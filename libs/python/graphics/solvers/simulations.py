@@ -1,6 +1,7 @@
 """Solvers that share one time, and whole frames of them that hold still while they are read."""
 
 from collections.abc import Mapping
+import ctypes
 from itertools import chain
 
 from expression import Error, Ok
@@ -94,21 +95,18 @@ class Frame(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                 return Ok(to_builtins(value))
             return queue.texture(value, keeper=self) if member.record is None else Ok(queue.rows(value, records.rows(member.record), keeper=self))
 
-        def filled(signature: Signature, /) -> Outcome[Mapping[str, object]]:
-            outputs = {given.name: records.types.native(msgspec.structs.replace(given, pointer=given.pointer - 1))() for given in signature.parameters[2:-1]}
+        def answered(signature: Signature, /) -> Outcome[Mapping[str, object]]:
+            outputs = signature.parameters[2:-1]
+            filled = {given.name: records.types.structure(given.type)() for given in outputs if given.type in layouts}
+            pictures = {given.name: ctypes.c_void_p() for given in outputs if given.type not in layouts}
 
             def told(_: None, /) -> Outcome[Mapping[str, object]]:
-                members = chain.from_iterable(
-                    ((member, getattr(outputs[given.name], member.name)) for member in layouts[given.type].members.values())
-                    if given.type in layouts
-                    else ((Field(name=given.name), outputs[given.name].value),)
-                    for given in signature.parameters[2:-1]
-                )
-                return keyed((member.name, shown(member, value)) for member, value in members)
+                held = ((member, getattr(filled[given.name], member.name)) for given in outputs if given.name in filled for member in layouts[given.type].members.values())
+                return keyed((member.name, shown(member, value)) for member, value in chain(held, ((Field(name=name), picture.value) for name, picture in pictures.items())))
 
-            return self.library.call(function, solver.kind, solver.native, self.native, *outputs.values()).bind(told)
+            return self.library.call(function, solver.kind, solver.native, self.native, *(filled.get(given.name, pictures.get(given.name)) for given in outputs)).bind(told)
 
-        return named(records.listing.interface.functions, function, solver.kind).bind(filled)
+        return named(records.listing.interface.functions, function, solver.kind).bind(answered)
 
 
 class Simulation(msgspec.Struct, frozen=True, kw_only=True, eq=False):

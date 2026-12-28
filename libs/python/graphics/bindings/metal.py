@@ -1,7 +1,7 @@
 """The Metal queue libraries compute on together, with textures and buffers from and to NumPy."""
 
-from collections.abc import Callable, Iterator, Mapping
-from contextlib import AbstractContextManager
+from collections.abc import Callable, Generator, Iterator, Mapping
+from contextlib import contextmanager
 import ctypes
 from functools import partial
 from importlib import import_module
@@ -121,8 +121,7 @@ class Queue(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     @property
     def native(self) -> int:
         """Address of the queue, which a library opens on."""
-        address: int = self.objc.pyobjc_id(self.commands)
-        return address
+        return msgspec.convert(self.objc.pyobjc_id(self.commands), int)
 
     @property
     def name(self) -> str:
@@ -131,10 +130,11 @@ class Queue(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     # --- [CALLS]
 
-    def pool(self) -> AbstractContextManager[object]:
+    @contextmanager
+    def pool(self) -> Generator[None]:
         """Drains what the calls inside leave to the Objective-C runtime."""
-        drained: AbstractContextManager[object] = self.objc.autorelease_pool()
-        return drained
+        with self.objc.autorelease_pool():
+            yield
 
     def failure(self, error: object, /) -> Mapping[str, object]:
         """Reads and releases the `NSError` a call left, its domain naming what opens the keys of its details."""

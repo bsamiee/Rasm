@@ -2,6 +2,7 @@
 
 from collections.abc import Buffer, Callable, Iterable, Mapping
 import ctypes
+from dataclasses import dataclass, field
 from functools import cache, partial
 from pathlib import Path
 from typing import Self, Unpack
@@ -12,8 +13,8 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 
-from rasm.bindings import listing as declarations
 from rasm.bindings.library import NativeLibrary, Opening
+import rasm.bindings.listing
 from rasm.bindings.metal import Pixels, Queue, Texture
 from rasm.bindings.values import Records
 from rasm.records.faults import keyed, Outcome
@@ -36,7 +37,8 @@ class _Memory(msgspec.Struct, frozen=True, eq=False):
         return self.upload(numpy.empty(shape, scalar))
 
 
-class MaterialLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False):
+@dataclass(frozen=True, slots=True, kw_only=True, eq=False)
+class MaterialLibrary:
     """An opened material library, which reads, edits and writes designs on any machine.
 
     `device` holds the pixels materials are formed in, or says why this machine forms none. Threads can form
@@ -46,8 +48,8 @@ class MaterialLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     listing: Listing
     native: NativeLibrary[Queue | None]
     device: Outcome[Queue | _Memory]
-    _pictures: "WeakValueDictionary[object, Texture]" = msgspec.field(default_factory=WeakValueDictionary)
-    _domains: "WeakKeyDictionary[object, Mapping[str, Texture]]" = msgspec.field(default_factory=WeakKeyDictionary)
+    _pictures: "WeakValueDictionary[object, Texture]" = field(default_factory=WeakValueDictionary, init=False, repr=False)
+    _domains: "WeakKeyDictionary[object, Mapping[str, Texture]]" = field(default_factory=WeakKeyDictionary, init=False, repr=False)
 
     @classmethod
     def open(cls, queue: Queue | None = None, /, *, path: Path = SHIPPED, shaders: Iterable[Path] = (), **options: Unpack[Opening]) -> Outcome[Self]:
@@ -70,7 +72,7 @@ class MaterialLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
         def loaded(listing: Listing, /) -> Outcome[Self]:
             properties = {"material_property": lambda name: listing.channel(name).map(lambda channel: channel.property)}
-            records = Records(listing=declarations.Listing(interface=listing.interface), resolved=properties)
+            records = Records(listing=rasm.bindings.listing.Listing(interface=listing.interface), resolved=properties)
             shared: Outcome[Queue | None] = Ok(None) if not sources else _queue() if queue is None else Ok(queue)
             device = shared.map(lambda held: _Memory(records) if held is None else held)
             native = NativeLibrary[Queue | None].open(path, shared.default_value(None), records=records, shaders=sources, failure=partial(_failure, records), **options)
