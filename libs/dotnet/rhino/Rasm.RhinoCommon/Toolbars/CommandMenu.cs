@@ -161,7 +161,7 @@ public static class CommandMenu {
             menu => IO.lift(() => ignore(control.ContextMenu = menu.ValueUnsafe())).OnMainThread));
 
     public static CommandMenu<Macro> For(RhinoDoc document, Seq<Seq<CommandItem<Macro>>> groups)
-        => For(document, groups, static (doc, macro) => (macro with { FromMenu = true }).Run(doc));
+        => For(document, groups, static (doc, macro) => macro.Run(doc, fromMenu: true));
 
     public static CommandMenu<TAction> For<TAction>(
         RhinoDoc document, Seq<Seq<CommandItem<TAction>>> groups, Func<RhinoDoc, TAction, IO<Unit>> dispatch) where TAction : notnull

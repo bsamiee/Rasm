@@ -34,14 +34,6 @@ public sealed partial class FlyoutStyle {
     public string LinkStyle { get; }
 }
 
-public closed record ToolbarPlacement {
-    public sealed record Docked(DockSide Side) : ToolbarPlacement;
-
-    public sealed record Floating(DockSide Returns) : ToolbarPlacement {
-        public Option<System.Drawing.Rectangle> Bounds { get; init; }
-    }
-}
-
 public sealed record ToolbarDefinition(CommandPresentation Presentation, Seq<Seq<CommandItem<Macro>>> Groups) {
     public Guid Id(Guid file) => Uuid.NewNameBased(file, $"tool_bar/{Presentation.Name}");
 }
@@ -56,7 +48,9 @@ public sealed record ToolbarTab(ToolbarDefinition Toolbar) {
 }
 
 public sealed record ToolbarContainer(CommandPresentation Presentation, IterableNE<ToolbarTab> Tabs) {
-    public ToolbarPlacement Placement { get; init; } = new ToolbarPlacement.Docked(DockSide.Top);
+    public DockSide Side { get; init; } = DockSide.Top;
+    public bool Floating { get; init; }
+    public Option<System.Drawing.Rectangle> FloatingBounds { get; init; }
     public bool Visible { get; init; } = true;
     public bool HidesSingleTab { get; init; }
     public Option<ToolbarDefinition> Selected { get; init; }

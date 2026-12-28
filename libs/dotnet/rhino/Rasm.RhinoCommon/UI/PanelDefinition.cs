@@ -44,7 +44,7 @@ public sealed record PanelDefinition<TState>(Type Identity, Interface<TState> In
         };
 
     public CommandDefinition Open
-        => new(Presentation.Name, new CommandInput.Document(run => Show(run.Document, expand: true).Map(unit))) { Presentation = Panel.Presentation };
+        => new(Presentation.Name, run => Show(run.Document, expand: true).Map(unit)) { Presentation = Panel.Presentation };
 
     public IO<Unit> Follow(Func<RhinoDoc, ShownInterface<TState>, IO<Unit>>? observe = null)
         => DocumentEvents.Each(doc => Show(doc).Bind(shown => shown.Followed >> (observe is null ? unitIO : observe(doc, shown))).OnMainThread,

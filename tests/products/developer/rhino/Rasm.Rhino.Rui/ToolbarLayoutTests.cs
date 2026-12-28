@@ -99,10 +99,8 @@ public sealed class ToolbarLayoutTests {
     public void TheAlternateClickExplainsTheExtraOptionItAppliesToTheSameDay() {
         Property<Placement, DayOfWeek> day = Property.Of(static (Placement state) => state.Day);
         Property<Placement, bool> centered = Property.Of(static (Placement state) => state.Centered);
-        CommandDefinition command = new("Place", new CommandInput.Document(static _ => unitIO) {
-            Properties = CommandProperties.Of(Some(new Placement(DayOfWeek.Friday, Centered: false)), day, centered),
-        });
-        ToolbarDefinition bar = new("Days", (PropertyItems.Of(command, day) with {
+        CommandDefinition command = new("Place", static _ => unitIO, CommandProperties.Of(Some(new Placement(DayOfWeek.Friday, Centered: false)), day, centered));
+        ToolbarDefinition bar = new("Days", (command.Items(day) with {
             Stops = [DayOfWeek.Monday],
             Alternate = [centered.To(value: true)],
             Presented = static value => new CommandPresentation(value.ToString()) { Help = "Monday, at its start" },

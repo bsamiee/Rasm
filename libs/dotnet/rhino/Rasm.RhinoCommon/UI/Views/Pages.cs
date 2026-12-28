@@ -24,8 +24,7 @@ public sealed partial class PageDialog {
     public partial Window? WindowForPage(OptionsDialogPage page);
 
     public IO<Unit> Open(RhinoDoc doc, string englishTitle)
-        => IO.lift(() => ScriptValue.Word(englishTitle))
-            .Bind(word => new Macro(Command, [new MacroStep.Literal(new ScriptValue.Named(word.English))]).Run(doc));
+        => IO.lift(() => ScriptWord.Validated(englishTitle)).Bind(word => new Macro(Command, [word]).Run(doc));
 }
 
 internal sealed class DefinedOptionsPage : OptionsDialogPage, IDisposable {

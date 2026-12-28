@@ -174,12 +174,7 @@ public sealed record WindowLayout(string Name) {
         => from open in CommandInvocation.OpenDocument(doc)
            from writable in IO.lift(Fault.Unless(Kind != Some(WindowLayoutKind.Default), RhinoReason.Declined, Name))
            from valid in IO.lift(Fault.Unless(!string.IsNullOrWhiteSpace(Name), RhinoReason.Invalid, Name))
-           from outcome in new Macro("SaveWindowLayout", [new MacroStep.Literal(new ScriptValue.Quoted(Name)), new MacroStep.Enter()]) {
-               Entry = MacroEntry.Input,
-               Scripted = true,
-           }.Invoke(open)
-           from result in IO.lift(outcome.RequireCompleted(Name))
-           from succeeded in IO.lift(result.ToFin(Name))
+           from written in new Macro("SaveWindowLayout", [Name, ScriptWord.Enter]) { Entry = MacroEntry.Input, Scripted = true }.Completed(open)
            from saved in Installed(WindowLayoutKind.Saved)
            from completed in IO.lift(Fault.Unless(saved.Exists(layout => string.Equals(layout.Name, Name, StringComparison.OrdinalIgnoreCase)), RhinoReason.Unfinished, Name))
            select unit;

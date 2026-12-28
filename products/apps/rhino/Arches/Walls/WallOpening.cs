@@ -90,7 +90,7 @@ internal static class WallOpening {
     private const string Id = nameof(Id);
     private const string CommandName = "ArchOpening";
 
-    public static CommandDefinition Definition { get; } = new(CommandName, new CommandInput.Document(static run =>
+    public static CommandDefinition Definition { get; } = new(CommandName, static run =>
         (PickWall(run) with {
             Options = PromptOptions.Choose([
                 (nameof(Arch), _ =>
@@ -112,7 +112,7 @@ internal static class WallOpening {
                     id => run.Commit("Update wall", EditTransaction.Run(transaction =>
                         Found(run.Document, id).Bind(wall => RestoreWall(run, transaction, wall, keepArches: true))))).Ask(run.Document)),
             ]),
-        }).Ask(run.Document).Flatten())) {
+        }).Ask(run.Document).Flatten()) {
         Presentation = new(CommandName) { Caption = "Opening", Help = "Cut or restore a wall around its arches", Icon = ArchesPlugIn.Icon("Opening") },
         History = Some(History),
     };
@@ -191,7 +191,7 @@ internal static class WallOpening {
                 .Map(static cuts => cuts.Flatten().Strict()))
             from valid in IO.lift(() => Fault.Unless(!pieces.IsEmpty && pieces.ForAll(static piece => piece.IsSolid && piece.IsValid),
                 RhinoReason.Declined, nameof(WallOpening)))
-            from whole in BrepCombination.Appended.Single(tolerances, pieces)
+            from whole in new BrepCombination.Appended().Single(tolerances, pieces)
             select whole).Bracket();
 
     // --- [EDITS]
@@ -333,9 +333,7 @@ internal static class WallOpening {
 
     public static IO<Unit> For(RhinoDoc document, Guid arch, bool restore = false) {
         Seq<string> options = restore ? [Restore, Id] : [nameof(Arch)];
-        Macro macro = Macro.Of(Definition, [.. options.Map(static option => new MacroStep.Literal(new ScriptValue.Named(option))),
-            new MacroStep.Literal(ScriptValue.Of(arch))]);
-        return (macro with { FromMenu = true, Scripted = true }).Run(document);
+        return (Macro.Of(Definition, [.. options.Map(static option => ScriptWord.Create(option)), ScriptValue.Of(arch)]) with { Scripted = true }).Run(document, fromMenu: true);
     }
 
     private static Prompt<IO<Unit>> Picked(string prompt, ObjectType types, Func<RhinoObject, bool> offered, Func<Guid, IO<Unit>> apply, bool preselect = true)

@@ -215,13 +215,13 @@ public static class PromptOptions {
             };
 
         private static Func<GetBaseClass, RhinoDoc, IO<PromptOption<T>>> Labeled(Command<TState> command, Func<GetBaseClass, LocalizeStringPair, IO<PromptOption<T>>> add)
-            => (getter, _) => IO.lift(command.Name.ToFin(Fault.Of(RhinoReason.Missing, typeof(TState))).Bind(ScriptValue.OptionWord)).Bind(name => add(getter, name));
+            => (getter, _) => IO.lift(command.Name.ToFin(Fault.Of(RhinoReason.Missing, typeof(TState))).Bind(ScriptWord.OptionName)).Bind(name => add(getter, name));
     }
 
     // --- [LOWERING]
 
     public static PromptOptions<T> Choose<T>(string name, Func<RhinoDoc, IO<T>> chosen)
-        => new() { Rows = [(getter, doc) => IO.lift(ScriptValue.OptionWord(name)).Bind(word => Plain(getter, word, None, hidden: false, () => chosen(doc)))] };
+        => new() { Rows = [(getter, doc) => IO.lift(ScriptWord.OptionName(name)).Bind(word => Plain(getter, word, None, hidden: false, () => chosen(doc)))] };
 
     public static PromptOptions<T> Choose<T>(Seq<(string Name, Func<RhinoDoc, IO<T>> Chosen)> choices)
         => new() { Rows = choices.Bind(static choice => Choose(choice.Name, choice.Chosen).Rows).Strict() };
@@ -235,13 +235,13 @@ public static class PromptOptions {
         };
 
     internal static PromptOptions<T> Choices<TValue, T>(string prompt, Seq<TValue> items, Option<TValue> current, Func<TValue, IO<T>> chosen) where TValue : notnull
-        => items.Traverse(static item => ScriptValue.OptionWord(NameOf(item)).Map(name => (Item: item, Name: name))).As().Match(
+        => items.Traverse(static item => ScriptWord.OptionName(NameOf(item)).Map(name => (Item: item, Name: name))).As().Match(
             Succ: options => new PromptOptions<T> {
                 Rows = options.Map<Func<GetBaseClass, RhinoDoc, IO<PromptOption<T>>>>(entry =>
                     (getter, _) => Plain(getter, entry.Name, None, hidden: false, () => chosen(entry.Item))),
             },
             Fail: _ => new PromptOptions<T> {
-                Rows = [(getter, _) => IO.lift(ScriptValue.OptionWord(prompt)).Bind(name => ListedValues(getter, name, items, current, chosen))],
+                Rows = [(getter, _) => IO.lift(ScriptWord.OptionName(prompt)).Bind(name => ListedValues(getter, name, items, current, chosen))],
             });
 
     internal static Seq<TValue> Offered<TValue>(Domain<TValue> domain) where TValue : notnull
@@ -305,7 +305,7 @@ public static class PromptOptions {
         Property<TState, TValue> property, Option<TValue> current, Func<GetBaseClass, RhinoDoc, LocalizeStringPair, IO<PromptOption<T>>> add)
         where TState : notnull where TValue : notnull
         => (getter, doc) =>
-            from name in IO.lift(ScriptValue.OptionWord(property))
+            from name in IO.lift(ScriptWord.OptionName(property))
             from option in add(getter, doc, name)
             from varied in IO.lift(() => getter.SetOptionVaries(option.Index, current.IsNone))
             select option;
@@ -407,11 +407,7 @@ public static class PromptOptions {
     internal static Fin<LocalizeStringPair> Worded<TValue>(TValue value) where TValue : notnull => Valued(NameOf(value));
 
     private static string NameOf<TValue>(TValue value) where TValue : notnull
-        => ScriptValue.Of(value) switch {
-            ScriptValue.Named { Value: var word } => word,
-            ScriptValue.Case { Type: var type } => type.Name,
-            ScriptValue.Quoted or ScriptValue.Number => Item.Named(unit, value).Name,
-        };
+        => ScriptValue.Of(value).Word.IfNone(() => Item.Named(unit, value).Name);
 
-    private static Fin<LocalizeStringPair> Valued(string word) => ScriptValue.ValueWord(word, LocalText.Value(word).Local);
+    private static Fin<LocalizeStringPair> Valued(string word) => ScriptWord.OptionValue(word, LocalText.Value(word).Local);
 }

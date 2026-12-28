@@ -147,9 +147,7 @@ internal sealed class RuiDocument(Guid plugInId, Assembly source) {
             .Filter(static macro => macro.Definition.IsSome)
             .Traverse(macro =>
                 from command in toSeq(commands[macro.Command]).Head.ToFin(Fault.Of(RuiReason.Unregistered, macro.Command))
-                from accepted in toSeq(macro.Steps.OfType<MacroStep.Assign>())
-                    .Traverse(step => command.Accepts(step).MapFail(error => Fault.Of(RuiReason.Refused, (macro.Command, step.Option), inner: error)))
-                    .As()
+                from accepted in command.Accepts(macro.Steps).MapFail(error => Fault.Of(RuiReason.Refused, macro.Command, inner: error))
                 select unit)
             .As()
             .Map(static _ => unit);

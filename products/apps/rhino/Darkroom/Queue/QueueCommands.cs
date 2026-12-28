@@ -27,9 +27,9 @@ internal static class QueueCommands {
         public Option<RunAct> Act { get; init; }
     }
 
-    public static CommandDefinition Queue { get; } = new("DarkroomQueue", new CommandInput.Document(static run => Queued(run.Document)));
+    public static CommandDefinition Queue { get; } = new("DarkroomQueue", static run => Queued(run.Document));
 
-    public static CommandDefinition RenderJob { get; } = new("DarkroomRenderJob", new CommandInput.Document(QueueRun.Job));
+    public static CommandDefinition RenderJob { get; } = new("DarkroomRenderJob", QueueRun.Job);
 
     public static Seq<CommandDefinition> All { get; } = [Queue, RenderJob];
 

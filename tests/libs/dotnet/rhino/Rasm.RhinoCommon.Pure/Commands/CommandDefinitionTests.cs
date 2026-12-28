@@ -15,9 +15,8 @@ public sealed class CommandDefinitionTests {
 
     [Fact]
     public void AnOptionNamingTwoDerivedLeavesCannotSilentlyChooseOneOfThem() {
-        CommandProperties properties = CommandProperties.Of(Option<Frame>.None, Property.Derived<Frame>());
-        MacroStep.Assign step = new(nameof(Size.Width).ToUpperInvariant(), new ScriptValue.Number(5));
+        CommandDefinition command = new(nameof(Frame), static _ => unitIO, CommandProperties.Of(Option<Frame>.None, Property.Derived<Frame>()));
 
-        Expect.FailedReason(properties.Accepts(step), RhinoReason.Repeated);
+        Expect.FailedReason(command.Accepts(new MacroStep(nameof(Size.Width).ToUpperInvariant(), 5d)), RhinoReason.Repeated);
     }
 }

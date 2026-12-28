@@ -311,7 +311,7 @@ internal static class ArchMenu {
         bool keyed = current.Stone.Keystone;
         StateEdit Run(IO<Unit> command) => new((on, at) => close.Ran(on, at) >> MainLoop.Post(command));
         IO<Unit> Menu(CommandDefinition command, params Seq<MacroStep> steps)
-            => (Macro.Of(command, steps) with { FromMenu = true }).Run(state.Document);
+            => Macro.Of(command, steps).Run(state.Document, fromMenu: true);
         Fin<ArchState> Stones(ArchState held) => ArchParameters.Ring.Written(held, stone ? 0d : held.Stone.Crown * held.Metres);
         Fin<ArchState> Key(ArchState held) => ArchParameters.Keystone.Written(held, !keyed);
         Fin<ArchState> Pin(ArchState held) => held with { Thrust = !current.Thrust };
@@ -349,15 +349,14 @@ internal static class ArchMenu {
                 Run(WallOpening.For(state.Document, current.Owner, restore: cut)), _ => GuideDrawing.Plan(current.Arch)),
             Action(new Key.Named(ArchEditing.Stones.EnglishName), keep ? "Copy stones" : "Split stones",
                 keep ? "Make numbered stone solids and keep the arches that cut the wall" : "Make each stone a solid, numbered from the left foot", split,
-                Run(keep ? (Macro.Of(ArchEditing.Stones, MacroStep.Of(ArchEditing.KeepOriginal, value: true), new MacroStep.Enter()) with {
-                    FromMenu = true, Scripted = true,
-                }).Run(state.Document) : Menu(ArchEditing.Stones)),
+                Run(keep ? (Macro.Of(ArchEditing.Stones, MacroStep.Of(ArchEditing.KeepOriginal, value: true), ScriptWord.Enter) with { Scripted = true })
+                    .Run(state.Document, fromMenu: true) : Menu(ArchEditing.Stones)),
                 _ => Monoid.combine(state.Targets.Map(static held => s_numbers.GetValue(held.Arch, Numbered)))),
             current.Arch.Row.Rail.IsSome
                 ? Action(new Key.Named(ArchEditing.Straight), "Straighten row", "Lay the bays on a straight baseline", None,
                     state.Press("Straighten row", held => held.Arch.Rowed(held.Arch.Row with { Rail = None }).Map(held.With)), static _ => Widget.Empty)
                 : Action(new Key.Named(ArchEditing.AlongCurve), "Along curve", "Set a guide curve for the bays", None,
-                    Run(Menu(ArchEditing.Edit, new MacroStep.Literal(new ScriptValue.Named(ArchEditing.AlongCurve)))), static _ => Widget.Empty),
+                    Run(Menu(ArchEditing.Edit, ScriptWord.Create(ArchEditing.AlongCurve))), static _ => Widget.Empty),
             Action(new Key.Named(ArchEditing.Edit.EnglishName), "Edit values", "Enter dimensions or set a curve for the bays", None,
                 Run(Menu(ArchEditing.Edit)), static _ => Widget.Empty),
         ];

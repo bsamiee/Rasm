@@ -7,14 +7,11 @@ namespace Rasm.RhinoCommon.Pure.Tests.Commands;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class ScriptsTests {
+public sealed class MacroTests {
     [Fact]
     public void AQuotedArgumentCannotSplitTheCommandOrRestartItsNestedContinuation() {
-        Macro next = new("Zoom", [new MacroStep.Literal(new ScriptValue.Named("Extents"))]) { Entry = MacroEntry.Nested };
-        Macro macro = new("SaveAs", [
-            new MacroStep.Literal(new ScriptValue.Quoted("study 2 ! _Delete.3dm")),
-            new MacroStep.Enter(),
-        ]) { Scripted = true, Then = Some(next) };
+        Macro next = new("Zoom", [ScriptWord.Create("Extents")]) { Entry = MacroEntry.Nested };
+        Macro macro = new("SaveAs", ["study 2 ! _Delete.3dm", ScriptWord.Enter]) { Scripted = true, Then = Some(next) };
 
         Assert.Equal("! _-SaveAs \"study 2 ! _Delete.3dm\" _Enter '_Zoom _Extents", macro.Text.ThrowIfFail());
     }
@@ -24,7 +21,7 @@ public sealed class ScriptsTests {
     [Theory]
     [MemberData(nameof(Unquotable))]
     public void AnUnquotableArgumentInALaterCommandRejectsTheEntireMacro(string name) {
-        Macro save = new("SaveAs", [new MacroStep.Literal(new ScriptValue.Quoted(name)), new MacroStep.Enter()]) { Scripted = true };
+        Macro save = new("SaveAs", [name, ScriptWord.Enter]) { Scripted = true };
         Macro chain = new("SelAll", []) { Then = Some(save) };
         Assert.Equal(name, Expect.FailedReason(chain.Text, RhinoReason.Unqualified).Subject);
     }

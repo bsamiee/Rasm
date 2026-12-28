@@ -102,7 +102,7 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
     internal static IconResource Icon(string name) => new IconResource.Embedded(typeof(ArchesPlugIn).Assembly, $"{name}.svg");
 
     private static Seq<CommandItem<Macro>> Items(ArchFamily family)
-        => (PropertyItems.Of(ArchPlacement.Definitions[family], ArchPlacement.Type) with {
+        => (ArchPlacement.Definitions[family].Items(ArchPlacement.Type) with {
             Arrangement = ItemArrangement.FlyoutUnderCommand,
             Stops = family.Types,
             Alternate = [ArchPlacement.BothSides.To(value: true)],

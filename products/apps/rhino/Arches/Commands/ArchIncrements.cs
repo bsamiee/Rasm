@@ -18,7 +18,7 @@ internal sealed record ArchIncrements(bool Enabled = true, bool PartsOfSpan = fa
 
     internal static HostEvent<Unit> Changed { get; } = HostEvent.Of(s_current).Signal();
 
-    internal static CommandDefinition Definition { get; } = new(nameof(ArchIncrements), new CommandInput.Document(static run =>
+    internal static CommandDefinition Definition { get; } = new(nameof(ArchIncrements), static run =>
         from store in Store
         from current in store.Read
         from next in Prompt.Choose("Arch increments", IO.pure(current with { Enabled = !current.Enabled }), PromptOptions.Choose([
@@ -35,7 +35,7 @@ internal sealed record ArchIncrements(bool Enabled = true, bool PartsOfSpan = fa
             (true, false) => "Arch increments in document units",
             (false, _) => "Arch increments off",
         })
-        select unit)) {
+        select unit) {
         Presentation = new(nameof(ArchIncrements)) {
             Caption = "Increments", Help = "Step by the arch's own increments when Grid Snap is off", Icon = ArchesPlugIn.Icon("Grid"),
         },
@@ -46,13 +46,13 @@ internal sealed record ArchIncrements(bool Enabled = true, bool PartsOfSpan = fa
     internal static IO<Unit> Load => Store.Bind(static store => store.Read.Bind(Applied));
 
     internal static CommandItem<Macro>.Run Item => Definition.Item with {
-        Action = Macro.Of(Definition, new MacroStep.Enter()),
+        Action = Macro.Of(Definition, ScriptWord.Enter),
         Marked = new Condition<Option<RhinoDoc>>(static _ => IO.lift(static () => Current.Enabled)) {
             Menus = true,
             Changed = static _ => Changed,
         },
         Alternate = new CommandItem<Macro>.Run(Definition.Presentation with { Caption = "Change increment units" },
-            Macro.Of(Definition, new MacroStep.Literal(new ScriptValue.Named("ChangeUnits")))),
+            Macro.Of(Definition, ScriptWord.Create("ChangeUnits"))),
     };
 
     private static IO<Preference<ArchIncrements>> Store => IO.lift(static () => Preference.Current(new Key.Named(nameof(ArchIncrements)), new ArchIncrements()));

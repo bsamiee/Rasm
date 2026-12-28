@@ -199,7 +199,7 @@ internal static class ArchPlacement {
             .DistinctBy(static property => property.Key)).Strict();
         IO<StageStep<PlacementSession, PlacedArch>> Reopened() => Current(review).Map(state => Revised(stage, review with { Refusals = [] }, state));
         IO<StageStep<PlacementSession, PlacedArch>> Edited(Commit<ArchState> change) => review.Source.Write(change).Bind(_ => Reopened());
-        Seq<Rasm.Skia.Interfaces.Command<ArchState>> rows = opening ? [] : ArchEditing.RowOptions(doc, review.Source, review.Source.Write);
+        Seq<Rasm.Skia.Interfaces.Command<ArchState>> rows = opening ? [] : ArchEditing.RowOptions(doc, review.Source, review.Source.Apply);
         return Prompt.Of("Review the arch or press Enter to place it", new WidgetRequest<ArchState>(
             opening ? ArchWidget.Opening : ArchWidget.Review, review.Source),
             state => Finished(doc, stage, state.Arch, state.Arch == review.Snapshot.Arch ? review.Refusals : [])) with {
@@ -269,9 +269,7 @@ internal static class ArchPlacement {
     public static FrozenDictionary<ArchFamily, CommandDefinition> Definitions { get; } = ArchFamily.Items.ToFrozenDictionary(static family => family, static family => {
         string name = family.Key + nameof(Arch);
         PlacementSession first = PlacementSession.First(family);
-        return new CommandDefinition(name, new CommandInput.Document(run => Placed(run, family, first)) {
-            Properties = CommandProperties.Of(Some(first), s_options.Map(static option => option.Value)),
-        }) {
+        return new CommandDefinition(name, run => Placed(run, family, first), CommandProperties.Of(Some(first), s_options.Map(static option => option.Value))) {
             Presentation = new(name) { Caption = family.Title, Help = $"{family.Title} Arch: {family.Forms}", Icon = ArchesPlugIn.Icon(first.Type.Key) },
             History = Some(WallOpening.History),
         };

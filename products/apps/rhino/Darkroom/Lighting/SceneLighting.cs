@@ -78,8 +78,7 @@ internal static class SceneLighting {
     // --- [EDITS]
 
     internal static IO<Unit> Add(Workspace workspace, string command)
-        => Picking(workspace, from result in CommandInvocation.Execute(workspace.Document, command)
-                              from placed in IO.lift(result.ToFin(command))
+        => Picking(workspace, from placed in new Macro(command, []).Completed(workspace.Document)
                               from lights in Lights.Read(workspace.Document)
                               from focused in Focus(workspace.Document,
                                   lights.Map(static light => light.Id).Find(id => !workspace.SceneLights.Exists(held => held.Id == id)))

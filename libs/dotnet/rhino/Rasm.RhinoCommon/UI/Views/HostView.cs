@@ -51,11 +51,11 @@ public closed record HostView {
         public HostPanel Host => new(Identity.GUID) { Kind = Kind, Placement = Placement };
 
         public CommandDefinition Command
-            => new(Presentation.Name, new CommandInput.Document(run => run.Mode switch {
+            => new(Presentation.Name, run => run.Mode switch {
                 RunMode.Scripted => Floated(run.Document, Some(Panels.FloatPanelMode.Toggle)),
                 RunMode.Interactive => Show(run.Document, Panels.FloatPanelMode.Toggle),
-            })) {
-                Help = Help,
+            }) {
+                Help = _ => Help,
             };
 
         internal IO<Unit> Floated(RhinoDoc doc, Option<Panels.FloatPanelMode> unanswered)

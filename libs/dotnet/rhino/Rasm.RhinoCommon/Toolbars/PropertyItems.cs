@@ -82,18 +82,6 @@ public sealed record PropertyItems<TState, T>(CommandDefinition Command, Propert
         }
     }
 
-    public Fin<Seq<Seq<CommandItem<Macro>>>> CheckedGroups {
-        get {
-            Seq<Seq<CommandItem<Macro>>> groups = Groups.Strict();
-            Seq<MacroStep.Assign> assigns = toSeq(groups.Flatten()
-                .Bind(static item => item.Runs)
-                .Bind(static run => run.Cons(run.Alternate.ToSeq()))
-                .Bind(static run => run.Action.Steps)
-                .OfType<MacroStep.Assign>()).Distinct().Strict();
-            return assigns.Traverse(Command.Accepts).As().Map(_ => groups);
-        }
-    }
-
     private CommandItem<Macro>.Run WithAlternate(CommandPresentation shown, Seq<Assignment<TState>> assigned, Seq<Assignment<TState>> configured, Option<T> chosen) {
         Seq<Assignment<TState>> alternates = configured.IsEmpty
             ? Typed(chosen.Exists(static value => value is false)).Map(Property.To).ToSeq()
@@ -113,16 +101,10 @@ public sealed record PropertyItems<TState, T>(CommandDefinition Command, Propert
 
     private CommandItem<Macro>.Run Run(CommandPresentation presented, Seq<Assignment<TState>> assigned) {
         bool Holds(TState state) => assigned.ForAll(assignment => assignment.Holds(state));
-        return new(presented, Shaped(Macro.Of(Command, assigned.Map<MacroStep>(static assignment => assignment.Step)))) {
+        return new(presented, Shaped(Macro.Of(Command, assigned.Map(static assignment => assignment.Step)))) {
             Enabled = Enabled,
             Marked = assigned.IsEmpty ? None : (DocumentMarks.Map(read => Condition.WhenAvailable(read, Holds))
                 || Marks.Map(marks => Condition.Over((Option<RhinoDoc> _) => marks, Holds))).Map(static rule => rule with { Menus = true }),
         };
     }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public static class PropertyItems {
-    public static PropertyItems<TState, T> Of<TState, T>(CommandDefinition command, Property<TState, T> property) where TState : notnull where T : notnull => new(command, property);
 }

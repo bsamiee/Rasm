@@ -218,7 +218,7 @@ internal closed record OutputExport {
     ];
 
     private static CommandDefinition Asked<TChoice>(string name, string promptKey, TChoice fallback, Func<TChoice, OutputExport> export) where TChoice : notnull
-        => new(name, new CommandInput.Document(run => {
+        => new(name, run => {
             Seq<Property<TChoice>> properties = Property.Derived<TChoice>();
             Preference<TChoice> stored = run.Stored(properties, fallback);
             return from held in stored.Read
@@ -227,5 +227,5 @@ internal closed record OutputExport {
                    from kept in stored.Write(chosen)
                    from ran in export(chosen).Run(run.Document)
                    select ran;
-        }));
+        });
 }
