@@ -39,7 +39,7 @@ struct Shown {
 
 class Planner {
 public:
-    Planner(std::span<const Stage_inputs> stages, std::size_t surface)
+    Planner(std::span<const Stage_inputs> stages [[clang::lifetimebound]], std::size_t surface)
         : stages_{stages}, end_{.surface = surface} {}
 
     auto planned() -> Forming_plan {
