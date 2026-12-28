@@ -146,7 +146,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
                     + HostEvent.Of(cameras.Ready).Signal()
                     + HostEvent.Of(hosting).Signal())
                 .Within(_ => refreshed)
-            from drafted in source.Drafted.Traverse(draft => Drafts(draft, store, live)).As()
+            from drafted in Drafts(source.Drafted, store, live)
             from pointed in TracksViewport || InViewport.IsSome || source.Host is WidgetHost.Overlay or WidgetHost.Drawn || source.InspectionKey.IsSome
                 ? Pointer.Events.Choose(mouse => Conversions.Present(live.Value && !document.IsClosing
                     && mouse.Kind is not (MouseEventKind.EndMove or MouseEventKind.EndDown or MouseEventKind.EndUp)

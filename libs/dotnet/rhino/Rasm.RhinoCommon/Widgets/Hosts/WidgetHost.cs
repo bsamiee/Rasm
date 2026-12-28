@@ -62,10 +62,10 @@ public closed record GripStatePublication<TState> where TState : notnull {
 
 public sealed record ObjectResponses<TState> where TState : notnull {
     public Option<Func<TState, Transform, Fin<TState>>> Transformed { get; init; }
-    public Option<Func<Transform, IO<Unit>>> Transforming { get; init; }
+    public Func<Transform, IO<Unit>> Transforming { get; init; } = static _ => unitIO;
     public Option<Func<TState, Seq<uint>, Fin<TState>>> GripsDeleted { get; init; }
-    public Option<Func<Guid, IO<Unit>>> Removed { get; init; }
-    public Option<Func<Guid, IO<Unit>>> Detached { get; init; }
+    public Func<Guid, IO<Unit>> Removed { get; init; } = static _ => unitIO;
+    public Func<Guid, IO<Unit>> Detached { get; init; } = static _ => unitIO;
     public Option<Func<TState, Fidelity, IO<RhinoObject>>> Replaced { get; init; }
     public GripStatePublication<TState> GripPublication { get; init; } = new GripStatePublication<TState>.Source();
 }

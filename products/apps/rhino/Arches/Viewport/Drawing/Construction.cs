@@ -88,10 +88,8 @@ internal static class Construction {
         Readout precision = ((Readout)"Free").Shown(free) + mode.Shown(1d - free);
         Readout follows = state.Held ? proportions + " · " + precision
             : crown.Grip.Click.IsSome ? proportions + " · Click for profiles" : proportions;
-        Handle placed = crown.Gripped(grip => grip with { Readout = grip.Readout.Map(readout => profile + readout) }) with {
-            Baseline = Some<Func<Scalar, ScalarPoint>>(at => ScalarPoint.On(beside, side * (edge + 29d * unit), at * factor)),
-            Follows = follows,
-        };
+        Handle placed = crown.Gripped(grip => grip with { Readout = grip.Readout.Map(readout => profile + readout) })
+            .RuledAlong(at => ScalarPoint.On(beside, side * (edge + 29d * unit), at * factor)) with { Follows = follows };
         Option<(Property<ArchState, double> Span, double Anchor)> spanEdit = ArchParameters.Feet.Map(static (end, index) => (end.Span, end.Heading, Anchor: 0.5d * index))
             .Rev().Find(end => state.Holds(end.Span) || state.Holds(end.Heading)).Map(static end => (end.Span, end.Anchor));
         (Property<ArchState, double> spanProperty, double anchor) = spanEdit.IfNone(() => held.Draft.Exists(static draft => draft.Centered)
@@ -345,9 +343,8 @@ internal static class Construction {
                             Style = s_pull with { PickboxRadius = 7d, Opacity = Some((1d - new Scalar.Proximity(grip) / 100d).Max(0.47d)) },
                             Shown = Some(vector.Length >= 54d * unit),
                         });
-                        return Marked(pull, arch, along, paint(arc.Center)) with {
+                        return Marked(pull, arch, along, paint(arc.Center)).RuledAlong(at => ScalarPoint.On(plane, at, 21d * unit)) with {
                             Follows = Readout.Of($"Rise  {Readout.Length(double.Abs(arch.Rise))}"),
-                            Baseline = Some<Func<Scalar, ScalarPoint>>(at => ScalarPoint.On(plane, at, 21d * unit)),
                         };
                     });
                 }).IfNone([]);
