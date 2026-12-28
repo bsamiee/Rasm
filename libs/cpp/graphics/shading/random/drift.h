@@ -23,7 +23,7 @@ static inline float drift_layer(const uint32_t field, const int64_t place, const
 #pragma METAL fp math_mode(safe)
 #pragma METAL fp contract(off)
 #endif
-    const uint64_t at = (uint64_t)place;
+    const uint64_t at = place < 0 ? ~(uint64_t)(-(place + 1)) : (uint64_t)place;
     const uint32_t shift = 32U - (uint32_t)doublings;
     const uint64_t span = (uint64_t)1U << shift;
     const uint32_t knot = (uint32_t)(at >> shift & 0xFFFFFFFFU);
