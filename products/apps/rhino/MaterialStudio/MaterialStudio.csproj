@@ -6,6 +6,7 @@
         <Version>0.1.0</Version>
         <Description>Design brick, stone, wood and other surfaces at real size, place them on a model, and export their texture maps</Description>
         <PlugInId>25ff818a-4ae0-4bd6-9fb9-a967be5518f3</PlugInId>
+        <SupportedPlatforms>macOS;Windows</SupportedPlatforms>
         <GenerateRhinoToolbars>true</GenerateRhinoToolbars>
     </PropertyGroup>
 
@@ -17,7 +18,7 @@
 
     <ItemGroup Label="Packages">
         <PackageReference Include="LanguageExt.Core" />
-        <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
+        <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" Condition="$([MSBuild]::IsOSPlatform('OSX'))" />
         <PackageReference Include="NetTopologySuite" />
         <PackageReference Include="NodaTime" />
         <PackageReference Include="SkiaSharp" />
