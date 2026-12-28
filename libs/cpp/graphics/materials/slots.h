@@ -71,6 +71,7 @@ typedef struct material_guide {
     uint32_t lane MEANING("Lane of the field, 0 to 3");
     float least MEANING("Value where the field gives 0, in the unit of the slot");
     float most MEANING("Value where the field gives 1");
+    packed_float2 extent PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Width and height of the area prepared around the origin, for a figure read in the frame of a piece, 0 for the whole domain");
     uint32_t reserved;
 #ifdef __METAL_VERSION__
     auto operator()(Surface_location at) const -> Dual<2>;
@@ -92,7 +93,7 @@ typedef struct material_guide {
     } row##_rows
 
 static_assert(sizeof(material_curve) == 68U && sizeof(material_picture_slot) == 24U && sizeof(material_field_map) == 32U);
-static_assert(sizeof(material_guide) == 120U && alignof(material_guide) == 8U && __builtin_offsetof(material_guide, field) == 100U);
+static_assert(sizeof(material_guide) == 128U && alignof(material_guide) == 8U && __builtin_offsetof(material_guide, field) == 100U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
