@@ -36,7 +36,7 @@ internal static class CameraGuides {
                 from valid in CameraRail.Through(vertices, points.Smooth, points.Closed)
                 select workspace with {
                     Queue = workspace.Queue.Replaced(held with { Series = Some(drawn.Series.With(drawn.Path.Redrawn(points))) }),
-                    View = workspace.View with { PinnedPrints = [], PinnedGrade = None },
+                    View = workspace.View with { Pinned = None },
                 }),
         };
     }

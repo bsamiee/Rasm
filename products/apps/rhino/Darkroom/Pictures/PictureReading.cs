@@ -250,8 +250,8 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
                 || stopped.Exists(item => shown.DismissedStop != Some(item.Id) && held.Exists(opened => opened.Id == item.Id))
             let browsing = shown.Entry.Filter(_ => !inProgress)
             from saved in browsing.Traverse(entry => {
-                bool pinned = shown.PinnedPrints.Values.Take(1).Any(kept => kept.Entry == entry);
-                Option<KeptGeneration> pin = shown.PinnedPrints.Find(shown.Moment).Filter(_ => pinned);
+                bool pinned = shown.Pinned.Exists(held => held.Prints.Values.Take(1).Any(kept => kept.Entry == entry));
+                Option<KeptGeneration> pin = shown.Pinned.Filter(_ => pinned).Bind(held => held.Prints.Find(shown.Moment));
                 return (pinned ? IO.pure(pin.IsSome) : ViewList.Contains(doc, entry)).Bind(present => present ? KeptFrames.Pair(entry, shown.Moment, pin)
                     : IO.pure((Current: Option<KeptGeneration>.None, Previous: Option<KeptGeneration>.None)));
             }).As()

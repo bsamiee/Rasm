@@ -181,7 +181,7 @@ internal static class CameraMotion {
 
     internal static IO<Unit> Edited(RhinoDoc doc, Guid id, string message, Func<QueuedRender, Fin<QueuedRender>> update)
         => CameraNavigation.Stop(doc) >> ViewRows.Changed(doc, id, Wording.Write(LocalText.Culture, message), update)
-            >> Workspace.Write(doc, view => view.Entry == Some(id) ? view with { CameraFrame = None, Moment = 0, PinnedPrints = [], PinnedGrade = None } : view);
+            >> Workspace.Write(doc, view => view.Entry == Some(id) ? view.At(id, 0, atFrame: false) with { Pinned = None } : view);
 
     internal static IO<Unit> Stilled(RhinoDoc doc, Guid id) => Edited(doc, id, "Camera.RemoveMotion", static held => held with { Series = None });
 

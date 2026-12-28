@@ -312,8 +312,7 @@ internal static class RenderPreview {
            from view in Workspace.ViewOf(doc).Read
            from current in LookLibrary.ReadWithGrade(doc)
            from grade in current.Looks.Resolve(doc, entry.Look, current.Grade.Stack)
-           let moment = int.Clamp(view.Head.Bind(held => held.CameraFrame.Filter(frame => frame.Entry == entry.Id).Map(static frame => frame.Frame)
-               || held.Entry.Filter(id => id == entry.Id).Map(_ => held.Moment)).IfNone(0), 0, int.Max(0, entry.Frames - 1))
+           let moment = int.Clamp(view.Head.Filter(held => held.Entry == Some(entry.Id)).Map(static held => held.Moment).IfNone(0), 0, int.Max(0, entry.Frames - 1))
            from job in entry.JobFor(doc)
            from selected in entry.PreviewMoment(doc, moment, job.Camera)
            from accepted in Accept(doc, job.At(selected.Moment, selected.Previous), settings)
@@ -374,11 +373,9 @@ internal static class RenderPreview {
         => new RenderPlan(doc, [job]) { Reserve = settings.FreeSpace }.Check().Bind(static found => IO.lift(RenderFinding.Accepted(found)));
 
     private static IO<Unit> ShowPrint(RhinoDoc doc, KeptGeneration kept, Option<EffectChain> grade = default, Option<KeptGeneration> replaced = default)
-        => Workspace.Write(doc, view => view with {
-            Entry = Some(kept.Entry),
-            Moment = kept.Moment.To(),
-            PinnedPrints = HashMap((kept.Moment.To(), kept)),
-            PinnedGrade = grade || view.PinnedGrade.Filter(_ => replaced.Exists(source => view.PinnedPrints.Find(source.Moment.To()) == Some(source))),
+        => Workspace.Write(doc, view => view.At(kept.Entry, kept.Moment.To(), view.AtFrame) with {
+            Pinned = Some((HashMap((kept.Moment.To(), kept)),
+                grade || view.Pinned.Filter(held => replaced.Exists(source => held.Prints.Find(source.Moment.To()) == Some(source))).Bind(static held => held.Grade))),
         });
 
     private static IO<Unit> Preview(IO<Unit> render)
