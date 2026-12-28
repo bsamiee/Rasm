@@ -102,10 +102,7 @@ public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
         => from blended in IO.lift(Fault.Unless(view.InkCount > 0 || view.Page == view.Encoding, ImagingReason.Unsupported, view.Encoding))
            from rows in IO.lift(() => VectorRows.Of(view))
            let page = view.InkCount is 0 ? Some(view.Page) : Option<ColorEncoding>.None
-           from textures in rows.Paints.MapM(row => _paints.Find(held => ReferenceEquals(held.Paint, row.Paint) && held.Page == page).Match(Some: IO.pure, None: () =>
-               (from frame in renderer.Rendered(row.Stored)
-                from lease in use(IO.lift(() => renderer.Textures.Leased(frame)))
-                select (row.Paint, Page: page, Texture: lease.Detached())).Bracket()))
+           from textures in rows.Paints.MapM(row => Painted(row, page))
            from shown in IO.lift(() => {
                lock (_using)
                    return Shown(rows, textures.Map(static row => (row.Paint, row.Texture)), partly).Map(trace => {
@@ -114,6 +111,12 @@ public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
                    });
            })
            select shown;
+
+    private IO<(Picture Paint, Option<ColorEncoding> Page, IMTLTexture Texture)> Painted((Picture Paint, Picture Stored) row, Option<ColorEncoding> page)
+        => _paints.Find(held => ReferenceEquals(held.Paint, row.Paint) && held.Page == page).Match(Some: IO.pure, None: () =>
+            (from frame in renderer.Rendered(row.Stored)
+             from lease in use(IO.lift(() => renderer.Textures.Leased(frame)))
+             select (row.Paint, Page: page, Texture: lease.Detached())).Bracket());
 
     private Fin<Trace> Shown(VectorRows rows, Seq<(Picture Paint, IMTLTexture Texture)> textures, bool partly) {
         return _traced.Filter(held => partly && held.Source with { Drawing = rows.Source.Drawing } == rows.Source).Match(Some: Changed, None: () =>
