@@ -134,7 +134,9 @@
     SEEN(coarse_glint_roughness, 169U, 1, (0.0F), area, held.flakes.roughness.y, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Perceptual roughness of the face of one of them")) \
     SEEN(coarse_glint_share, 170U, 1, (0.0F), area, held.flakes.coarse, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light all facets mirror that comes off them")) \
     HELD(leveled, 171U, 1, (0.0F), area, Differential, leveled, PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Way the line of the face came down under tools that plane it, which a chip or a dent leaves alone")) \
-    SEEN(wall, 172U, 4, (0.0F, 0.0F, 0.0F, 0.0F), front, float4(way, wall.lean, wall.roughness), TRANSFORM(gradient) PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Way in meters to the right and down to the nearest wall inside the body, as a crack, a cut edge or a cleft, the largest number where none is near. Then the angle it leans from square, above 0 where its foot lies farther off, and its roughness"))
+    SEEN(wall, 172U, 4, (0.0F, 0.0F, 0.0F, 0.0F), front, float4(way, wall.lean, wall.roughness), TRANSFORM(gradient) PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Way in meters to the right and down to the nearest wall inside the body, as a crack, a cut edge or a cleft, the largest number where none is near. Then the angle it leans from square, above 0 where its foot lies farther off, and its roughness")) \
+    SEEN(wall_depth, 176U, 1, (0.0F), front, walled ? wall.depth : 0.0F, PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Depth that wall reaches below the face, 0 where none is near and the largest number where it goes through the body")) \
+    SEEN(wall_share, 177U, 1, (1.0F), front, wall.share, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Part of that wall that stands open and mirrors, less than 1 where a crack closed again"))
 
 #define MATERIAL_DERIVED(DERIVED) \
     DERIVED(color, 256U, 4, material_property_base, (material_property_base, material_property_conductor, material_property_conductor_weight, material_property_haze, material_property_haze_within, material_property_geometry_opacity), float4(sent_back(), held(material_property_geometry_opacity).x), COLORED PARAMETER(parameter_unit_one, 0.0F, 1.1F, "Color of the body and the metal together, linear Rec.709, and opacity")) \
@@ -172,6 +174,7 @@ typedef enum material_transform : uint32_t {
 typedef struct material_texel {
     metal_surface_properties surface;
     MATERIAL_PROPERTIES(TEXEL_ROW, TEXEL_ROW, TEXEL_ROW)
+    float reserved[2];
 } material_texel;
 
 typedef struct material_highlight {

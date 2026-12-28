@@ -386,8 +386,9 @@ template <uint... Row>
     const float2 body = body_place(part, plane, toward, place);
     const material_texel seen = texel_at(part, body, place, rows);
     const auto parted = [&] {
-        return with<&material_texel::wall, &material_texel::piece_depth>(
-            seen, packed_float4(row_at(part, place, material_property_wall / 4U)), row_at(part, place, material_property_piece_depth / 4U)[material_property_piece_depth % 4U]);
+        const float4 reach = row_at(part, place, material_property_wall_depth / 4U);
+        return with<&material_texel::wall, &material_texel::wall_depth, &material_texel::wall_share>(
+            seen, packed_float4(row_at(part, place, material_property_wall / 4U)), reach[material_property_wall_depth % 4U], reach[material_property_wall_share % 4U]);
     };
     return {seen.surface.transmission.a * seen.surface.thickness > 0.0F ? parted() : seen, body};
 }

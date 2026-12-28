@@ -192,7 +192,7 @@ static inline auto growth_frame(const material_attitude growth) -> metal::float3
         const Dual<2> relief = (standing * normal_quantile(unit_draws(key, 4U).x) - exp(-squared(wall / parting)) * groove) * seen;
         const auto frosted = with<&metal_surface_properties::roughness>(beneath(held.surface, float3(1.0F)), 1.0F);
         return held.replaced(frosted, mouth * whitening, held.constituent)
-            .with<&Surface_state::pieces>(held.pieces.parted(key, 0.0F).cracked({wall, -metal::asin(closing), 0.5F * whitening}, held.surface.thickness))
+            .with<&Surface_state::pieces>(held.pieces.parted(key, 0.0F).cracked({wall, -metal::asin(closing), 0.5F * whitening, held.surface.thickness}))
             .raised(relief);
     };
     return metal::min(breadth, parting) > 0.0F ? loosened() : held;

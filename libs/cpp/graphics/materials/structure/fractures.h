@@ -1250,7 +1250,7 @@ static inline auto slotted(const material_fractures& set, const Fractured& found
     -> Surface_pieces {
     const float depth = metal::isfinite(reach) ? reach : set.wall();
     const auto broken = [&](const Surface_wall wall) { return with<&Surface_wall::roughness>(wall, roughness); };
-    const auto opened_up = [&] { return pieces.cracked(broken(found.nearest), depth > 0.0F ? metal::min(depth, found.deep) : INFINITY); };
+    const auto opened_up = [&] { return pieces.cracked(with<&Surface_wall::depth>(broken(found.nearest), depth > 0.0F ? metal::min(depth, found.deep) : INFINITY)); };
     const auto parted = [&] { return opened_up().parted(with<&Surface_piece::depth, &Surface_piece::wall>(found.shape, depth, broken(found.shape.wall))); };
     return set.filling.healed() ? pieces : found.shape.key != 0U ? parted() : opened_up();
 }

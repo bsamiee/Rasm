@@ -160,7 +160,7 @@ static inline auto either(const Dual<2> a, const Dual<2> b) -> Dual<2> { return 
         const auto walled = [&] {
             const float along = wedge(planar_normal(at, wall.distance), at.point.xy);
             const float steps = uneven(float3(along / (1.0F + stretch), 0.0F, float(wall.key & 0xFFFU) * hackle), hackle, brownian, 1.0F, at.footprint(), branch(seed, 1U));
-            return before.pieces.cracked({wall.distance, found.lean, metal::saturate(roughness * steps)}, float(sheet + 1U) * pane.ply);
+            return before.pieces.cracked({wall.distance, found.lean, metal::saturate(roughness * steps), float(sheet + 1U) * pane.ply});
         };
         const Broken_glass held = with<&Broken_glass::pieces, &Broken_glass::open>(
             before, metal::isfinite(wall.distance.value) ? walled() : before.pieces, sheet == 0U ? either(before.open, pane.line(opening, wall.distance, found.gap)) : before.open);
@@ -196,7 +196,7 @@ static inline auto either(const Dual<2> a, const Dual<2> b) -> Dual<2> { return 
     const float mouth = metal::max(blow.hole, blow.crater);
     const auto coned = [&] {
         const Dual<2> away = star.radius - mouth;
-        return before.pieces.cracked({abs(away), metal::copysign(metal::precise::atan2(blow.cone - mouth, pane.ply), -away.value)}, pane.ply);
+        return before.pieces.cracked({abs(away), metal::copysign(metal::precise::atan2(blow.cone - mouth, pane.ply), -away.value), 0.0F, pane.ply});
     };
     const float powder = blow.crushed > 0.0F ? metal::exp(-metal::max(rim.value, 0.0F) / blow.crushed) : 0.0F;
     const bool dusted = powder > 0x1p-7F;
