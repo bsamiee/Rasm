@@ -104,12 +104,13 @@ auto samples_in_line(const imaging_video_path& path) -> double {
     return std::ceil((path.samples > 0.0F ? double{path.samples} : 4.0) * carrier.cycles / carrier.run);
 }
 
-auto playable(const imaging_video_path& path) -> std::expected<void, scheduling_refusal> {
+auto playable(const imaging_video& video) -> std::expected<void, scheduling_refusal> {
+    const auto& path = video.path;
     const auto& raster = path.standard.raster;
     const auto fields = imaging_raster_fields(raster.active);
-    return every(within("path.standard.carrier.run", path.standard.carrier.run, 1.0, std::numeric_limits<std::uint32_t>::max()),
+    return every(within_limits(video, path.samples, path.standard.carrier, raster),
+        within("path.standard.carrier.run", path.standard.carrier.run, 1.0, std::numeric_limits<std::uint32_t>::max()),
         within("path.samples", samples_in_line(path), imaging_video_lanes, imaging_video_sample_limit),
-        within("path.standard.raster.line", raster.line, least_normal, greatest_finite),
         within("path.standard.raster.lines", raster.lines, fields, imaging_video_line_limit),
         within("path.standard.raster.active.count", raster.active.count, 1.0, static_cast<double>(raster.lines) - static_cast<double>(fields) * raster.field_sync),
         within("path.standard.raster.picture", double{raster.lead} + double{raster.picture}, 0.0, raster.line),
@@ -126,7 +127,7 @@ auto viewable(const imaging_video& video) -> std::expected<void, scheduling_refu
 }
 
 auto accepted(const imaging_video& video) -> std::expected<void, scheduling_refusal> {
-    const auto path = transmits(video) ? playable(video.path) : std::expected<void, scheduling_refusal>{};
+    const auto path = transmits(video) ? playable(video) : std::expected<void, scheduling_refusal>{};
     return path.and_then([&] { return displays(video) || !transmits(video) ? viewable(video) : std::expected<void, scheduling_refusal>{}; });
 }
 

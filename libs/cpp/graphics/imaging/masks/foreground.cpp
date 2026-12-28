@@ -58,9 +58,10 @@ auto coverage(Plan& plan, const imaging_foreground& settings, Resource picture, 
     const bool lasts = share > 0.0 && settings.halvings == 0U && !plan.holds(imaging_foreground_role_previous);
     const auto found = [&] {
         const auto content = as_role(role, plan.picture(lasts || settings.halvings > 0U || !plan.wants(role) ? scheduling_format_r16_float : scheduling_format_any));
-        const auto kept = lasts ? plan.kept(role, forgetting(content, until_faded(share, half_digits)))
-                                : Kept{.previous = plan.supplied(imaging_foreground_role_previous, standing_whole(any_size(content))), .next = plan.result(role, content)};
-        const auto motion = plan.supplied(imaging_foreground_role_motion, any_size(plan.picture(scheduling_format_any)));
+        const auto kept = lasts
+                              ? plan.kept(role, forgetting(content, until_faded(share, half_digits)))
+                              : Kept{.previous = share > 0.0 ? plan.supplied(imaging_foreground_role_previous, standing_whole(any_size(content))) : Resource::none, .next = plan.result(role, content)};
+        const auto motion = kept.previous == Resource::none ? Resource::none : plan.supplied(imaging_foreground_role_motion, any_size(plan.picture(scheduling_format_any)));
         fit_coverage(plan, settings, reaches, {.picture = picture, .matte = matte, .before = kept.previous, .motion = motion}, kept.next);
         return kept.next;
     };
@@ -143,8 +144,8 @@ auto planned(const imaging_foreground& settings, const scheduling_request& reque
     return every(scheduling::sized(request, settings.halvings == 0U ? double{shading_grid_longest_side} : double{shading_grid_longest_side} * double{shading_grid_longest_side}),
         scheduling::inside_whole(settings, request),
         motion_span(settings.motion,
-            includes(request.held, imaging_foreground_role_motion) && !includes(request.held, imaging_foreground_role_coverage)
-                && (kept_share(settings) > 0.0F || includes(request.held, imaging_foreground_role_previous))),
+            includes(request.held, imaging_foreground_role_motion) && !includes(request.held, imaging_foreground_role_coverage) && kept_share(settings) > 0.0F
+                && (settings.halvings == 0U || includes(request.held, imaging_foreground_role_previous))),
         scheduling::within("halvings", settings.halvings, resumes || coarse || gathers ? 1.0 : 0.0, std::bit_width(static_cast<std::uint32_t>(shading_grid_longest_side)) - 1U),
         supplies(request, imaging_foreground_role_front, "front", resumes),
         supplies(request, imaging_foreground_role_back, "back", resumes),

@@ -169,7 +169,7 @@ auto measured(const imaging_relief& asked, const scheduling_request& request) ->
                          : plan.wants(imaging_relief_role_levels)  ? levels
                                                                    : pictured();
     std::ranges::for_each(std::views::indices(leads ? 0 : 1), [&](int) {
-        const auto shares = asked.complete != 0U ? Resource::none : plan.scratch(pyramid(scheduling_format_r16_unorm, 1U));
+        const auto shares = asked.complete != 0U ? Resource::none : plan.scratch(pyramid(scheduling_format_r32_float, 1U));
         const auto gather = [&](std::uint32_t level, Resource finer) {
             plan.add(mip("relief_level", level),
                 {written(0U, levels, level),

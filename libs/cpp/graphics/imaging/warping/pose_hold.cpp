@@ -11,6 +11,7 @@
 
 #include "data/outcomes/borrowed.hxx"
 #include "graphics/imaging/filters/downsampling.hxx"
+#include "graphics/imaging/motion.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/kernel.h"
@@ -37,10 +38,14 @@ auto ground(Plan& plan, Resource picture, Resource timing) -> Resource {
 
 auto planned(const imaging_pose_hold& hold, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     const auto poses = data::outcomes::borrowed(hold.poses, hold.count);
+    const bool stated = hold.camera.span != 0.0F;
+    const bool moving = stated && scheduling::includes(request.held, imaging_pose_role_camera);
     return every(scheduling::sized(request),
         scheduling::supplies(request, imaging_pose_role_picture, "picture"),
         scheduling::supplies(request, imaging_pose_role_objects, "objects"),
         scheduling::within_limits(hold, hold.count),
+        motion_span(hold.camera, moving, "camera.span"),
+        scheduling::within("interval", moving ? hold.interval : 0.0F, 0.0, scheduling::greatest_finite),
         scheduling::within("poses", poses.size(), hold.count, hold.count),
         scheduling::each_row(poses, [](const imaging_pose& pose, std::uint32_t row) static { return scheduling::entry_within_limits<&imaging_pose_hold::poses>(pose, row); }))
         .transform([&] {
@@ -56,10 +61,9 @@ auto planned(const imaging_pose_hold& hold, const scheduling_request& request) -
                 table[pose.object] = order * imaging_pose_stride + pose.frames;
             });
             const auto timing = plan.run({.function = "imaging_pose_timing"}, plan.picture(scheduling_format_r32_float), {.resources = {objects}, .records = {Record{table}, Record{last}}});
-            const auto stated = std::abs(hold.camera.span) > 0.0F;
-            auto field = stated ? hold.camera : shading_motion_field_displacement(-1.0F);
+            auto field = moving ? hold.camera : shading_motion_field_displacement(-1.0F);
             field.confident = hold.camera.confident;
-            const auto seconds = stated && hold.interval > 0.0F ? -hold.interval : -std::abs(field.span);
+            const auto seconds = moving && hold.interval > 0.0F ? -hold.interval : -std::abs(field.span);
             const auto active = [&](std::uint32_t frames) { return std::ranges::contains(poses, frames, &imaging_pose::frames); };
             auto durations = std::views::iota(2U, std::uint32_t{imaging_pose_longest} + 1U) | std::views::filter(active);
             std::array<Resource, imaging_pose_layers> light{};
