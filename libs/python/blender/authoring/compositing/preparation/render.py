@@ -48,8 +48,8 @@ from rasm.records.hashes import content_hash
 from rasm.records.transactions import unwrap
 from rasm.render.capture.stored_passes import StoredPasses
 from rasm.render.compositor_effects import COLOR_INPUT, COLOR_RESULT
-from rasm.render.execution.render import FrameFinished, listening, render, render_scope, RenderCall, rendered_as
-from rasm.render.execution.replay import engined, PassSource, replaying, ScenePasses
+from rasm.render.execution.render import FrameFinished, listening, render, render_scope, RenderCall
+from rasm.render.execution.replay import PassSource, replaying, ScenePasses
 from rasm.render.files.written import Written
 from rasm.render.resolution.framing import render_rasters, stated_rasters
 
@@ -105,9 +105,8 @@ class _StagedJob:
                 def staged_entry(target: Preparation) -> Outcome[None]:
                     return self.staging.prefix(target, path, camera).bind(lambda _: self.inputs.stage(target, path, rasters[1])).map(lambda held: prepared.update({held.entry: held}))
 
-                with replaying(f"{namespace}_prefix", lambda source, layer: self.held_passes(source, sample.frame).map(lambda found: found.get(layer))) as engine:
-                    entered = engine.bind(lambda name: engined(self.staging.sources, name, lambda: completed(map(staged_entry, targets))))
-                return entered.map(lambda _: self.prepared.update({sample.frame: tuple(prepared.values())}))
+                with replaying(f"{namespace}_prefix", self.staging.sources, lambda source, layer: self.held_passes(source, sample.frame).map(lambda found: found.get(layer))) as entered:
+                    return entered.bind(lambda _: completed(map(staged_entry, targets))).map(lambda _: self.prepared.update({sample.frame: tuple(prepared.values())}))
 
             return combined(CameraFrame.of(scene, namespace), render_rasters(scene, namespace)).bind(prepare)
 
@@ -127,8 +126,7 @@ class _StagedJob:
 
         def prepared(spans: tuple[range | None, ...], authored: tuple[Authored, ...]) -> Outcome[tuple[Written, ...]]:
             hooks = ((bpy.app.handlers.frame_change_pre, self.selected), (bpy.app.handlers.render_post, self.inputs.freed))
-            with self.staging.held() as scope, ExitStack() as rollback, listening(*hooks) as faults:
-                sized = accumulated(rendered_as(scope, source, scene) for source in self.staging.sources)
+            with self.staging.held(), ExitStack() as rollback, listening(*hooks) as faults:
                 rollback.callback(lambda: unwrap(self.restored(authored)))
 
                 def run(span: range | None) -> Outcome[tuple[Written, ...]]:
@@ -147,7 +145,7 @@ class _StagedJob:
 
                         return completed(map(stage, samples)).bind(framed)
 
-                files = sized.bind(lambda _: completed(map(run, spans))).map(lambda groups: tuple(chain.from_iterable(groups)))
+                files = completed(map(run, spans)).map(lambda groups: tuple(chain.from_iterable(groups)))
                 return files.bind(lambda wrote: Error((faults[0], *faults[1:])) if faults else Ok(wrote))
 
         return combined(replayed.spans(scene), accumulated(Authored.of(entry) for entry in dict.fromkeys(target[0] for target in staged))).bind(prepared)

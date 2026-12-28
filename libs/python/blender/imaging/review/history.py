@@ -44,6 +44,7 @@ from rasm.render.capture.frames import CompletedRender, picture_hash, RenderOrig
 from rasm.render.capture.results import Queued, RENDERS, ResultRead
 from rasm.render.capture.slots import holds_picture, shown_slot
 from rasm.render.delivery.deliverables import FinishedPicture
+from rasm.render.execution.replay import own_settings
 from rasm.render.execution.slots import RENDER_HISTORY
 from rasm.render.previews.feeds import PictureFeed, PreviewPriority
 from rasm.review.stored_renders import RenderFiles, StoredRender, StoredRenders
@@ -218,13 +219,14 @@ class RenderHistory:
         return RENDER_HISTORY.read(self.addon).bind(lambda held: combined(content, space, Ok(held.capacity)).bind(stored) if held.capacity else Ok(NOTHING))
 
     def prepare(self, scene: bpy.types.Scene, _config: PyOpenColorIO.Config, /) -> Outcome[Callable[[CompletedRender], Outcome[None]]]:
-        """Reads the settings a render is stored with while its scene still has them."""
-        moment = datetime.datetime.now(datetime.UTC)
+        """Reads the settings a render is stored with while its scene still has them, those the render itself works with left as someone set them."""
+        moment, own = datetime.datetime.now(datetime.UTC), own_settings(scene)
 
         def consumed(settings: Snapshot, completed: CompletedRender) -> Outcome[None]:
             return self.store(completed, settings, moment).map(lambda _: None)
 
-        return Snapshot.capture(scene, owned=self.addon.owns).map(lambda settings: partial(consumed, settings))
+        held = Snapshot.capture(scene, owned=self.addon.owns)
+        return held.map(lambda settings: partial(consumed, Snapshot(struct=settings.struct, values={path: own.get(path, value) for path, value in settings.values.items()})))
 
     # --- [SESSION]
 
