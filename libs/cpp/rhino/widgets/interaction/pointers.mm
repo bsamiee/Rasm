@@ -30,10 +30,10 @@ namespace rhino::widgets {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 auto Snap_mark::of(const CRhinoSnapEvent& event) -> std::optional<Snap_mark> {
-    const auto source = event.m_bConstructionPointSnap  ? Snap_source::construction_point
-                        : event.m_snap_point_index >= 0 ? Snap_source::added_point
-                        : event.m_bInferred             ? Snap_source::inference
-                                                        : Snap_source::geometry;
+    const auto source = event.m_bConstructionPointSnap  ? rhino_display_snap_source_construction_point
+                        : event.m_snap_point_index >= 0 ? rhino_display_snap_source_added_point
+                        : event.m_bInferred             ? rhino_display_snap_source_inference
+                                                        : rhino_display_snap_source_geometry;
     return observed(event) && event.m_snap___point.IsValid() ? std::optional{Snap_mark{.point = event.m_snap___point, .mode = event.m_snap_mode, .source = source}} : std::nullopt;
 }
 
@@ -49,11 +49,11 @@ auto port_of(const CRhinoViewport& viewport, ON_2iPoint window) -> std::optional
 
 auto modifiers_of(NSEventModifierFlags flags) -> std::uint32_t { return static_cast<std::uint32_t>(flags & NSEventModifierFlagDeviceIndependentFlagsMask); }
 
-auto dpi_at(const CRhinoViewport& viewport) -> std::optional<double> { return borrowed(viewport.DisplayPipeline()).transform(dpi_of); }
-
 }
 
 auto modifiers() -> std::uint32_t { return modifiers_of(NSEvent.modifierFlags); }
+
+auto dpi_at(const CRhinoViewport& viewport) -> std::optional<double> { return borrowed(viewport.DisplayPipeline()).transform(dpi_of); }
 
 auto ray_at(const CRhinoViewport& viewport, ON_2dPoint screen) -> std::optional<ON_Line> {
     ON_Line ray;
@@ -133,8 +133,7 @@ auto context_at(const CRhinoViewport& viewport, ON_2dPoint screen, std::optional
 
 auto past_grip_threshold(const ON_2dPoint& origin, const CRhinoViewport& viewport, const Pointer& pointer) -> bool {
     const double tolerance = RhinoApp().AppSettings().MouseSettings().m_mouse_move_grip_tol;
-    const double dpi = borrowed(viewport.DisplayPipeline()).transform(dpi_of).value_or(1.0);
-    return pointer.typed.has_value() || origin.DistanceTo(pointer.screen) > tolerance * dpi;
+    return pointer.typed.has_value() || origin.DistanceTo(pointer.screen) > tolerance * dpi_at(viewport).value_or(1.0);
 }
 
 // --- [CONTACTS]
@@ -166,19 +165,6 @@ auto pointer_contact(
     const bool known_ray = ray && ray->IsValid();
     const bool known_source = source && source->IsValid();
     const bool known_pressure = pressure && ON_IsValid(*pressure);
-    const auto snap_source = [](Snap_source provenance) {
-        switch (provenance) {
-        case Snap_source::geometry:
-            return rhino_display_snap_source_geometry;
-        case Snap_source::added_point:
-            return rhino_display_snap_source_added_point;
-        case Snap_source::construction_point:
-            return rhino_display_snap_source_construction_point;
-        case Snap_source::inference:
-            return rhino_display_snap_source_inference;
-        }
-        __builtin_verbose_trap("interaction", "unknown snap provenance");
-    };
     return {
         .viewport = std::bit_cast<rhino_uuid>(viewport.transform(&CRhinoViewport::ViewportId).value_or(ON_nil_uuid)),
         .device = local.transform([](ON_2dPoint point) { return rhino_vector2d{.x = point.x, .y = point.y}; }).value_or(rhino_vector2d{}),
@@ -190,7 +176,7 @@ auto pointer_contact(
         .pressure = known_pressure ? *pressure : 0.0,
         .viewport_serial = viewport ? viewport->RuntimeSerialNumber() : 0U,
         .snap_mode = snap ? static_cast<std::uint32_t>(snap->mode) : 0U,
-        .snap_source = snap ? snap_source(snap->source) : rhino_display_snap_source_geometry,
+        .snap_source = snap ? snap->source : rhino_display_snap_source_geometry,
         .flags = values::held_flags(std::array{
             values::Row{.encoded = rhino_display_pointer_flags_device, .decoded = local.has_value()},
             values::Row{.encoded = rhino_display_pointer_flags_dpi, .decoded = known_scale},

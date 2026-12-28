@@ -14,12 +14,10 @@ namespace rhino::widgets {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum class Snap_source : std::uint8_t { geometry, added_point, construction_point, inference };
-
 struct Snap_mark {
     ON_3dPoint point;
     CRhinoAppSettings::osnap_mode mode;
-    Snap_source source{Snap_source::geometry};
+    rhino_display_snap_source source;
 
     static auto observed(const CRhinoSnapEvent& event) -> bool {
         return event.m_snap_mode != CRhinoAppSettings::os_none || event.m_bInferred || event.m_bConstructionPointSnap || event.m_snap_point_index >= 0;
@@ -53,6 +51,8 @@ struct Pointer {
 // --- [INPUT]
 
 auto modifiers() -> std::uint32_t;
+
+auto dpi_at(const CRhinoViewport& viewport) -> std::optional<double>;
 
 auto pointer_of(const CRhinoMouseEventArgs& mouse, const ON_3dPoint& point, Clock::time_point now, std::optional<const CRhinoGetPoint&> getter = std::nullopt) -> Pointer;
 

@@ -1,3 +1,5 @@
+#include "rhino/widgets/interaction/drags.hpp"
+
 #import <AppKit/NSApplication.h>
 #include <boost/scope/scope_exit.hpp>
 
@@ -23,12 +25,11 @@
 #include "rhino/text.hpp"
 #include "rhino/viewport/displays.hpp"
 #include "rhino/viewport/picks.hpp"
-#include "rhino/widgets/interaction/constraints.hpp"
 #include "rhino/widgets/interaction/events.hpp"
-#include "rhino/widgets/interaction/getters.hpp"
-#include "rhino/widgets/interaction/monitors.hpp"
+#include "rhino/widgets/interaction/gestures.hpp"
+#include "rhino/widgets/interaction/guides.hpp"
 #include "rhino/widgets/interaction/pointers.hpp"
-#include "rhino/widgets/interaction/steps.hpp"
+#include "rhino/widgets/lists.h"
 
 using data::outcomes::borrowed;
 
@@ -300,7 +301,7 @@ auto projected(const Press& press, const widgets::Pointer& pointer, const CRhino
         const bool missing = (required & bit(axis)) != 0U && solver.ScaleGripDistance(axis) == 0.0;
         return missing ? radial * solver.Axis(axis) : solver.m_scale_grip_distance[axis];
     });
-    const bool geometry = steps.prefer_geometry && pointer.snap && pointer.snap->source == widgets::Snap_source::geometry;
+    const bool geometry = steps.prefer_geometry && pointer.snap && pointer.snap->source == rhino_display_snap_source_geometry;
     ON_3dPoint point;
     Pose raw{.frame = solver};
     const bool solved = solver.GetDragToPoint(pick, pointer.point, pointer.ray, point) && solver.DragTo(pick, settings, press.anchor, point, raw.frame, raw.line);

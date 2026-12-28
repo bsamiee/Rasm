@@ -4,11 +4,16 @@
 #include <boost/scope/unique_resource.hpp>
 
 #include <cstdint>
+#include <expected>
 #include <functional>
 #include <memory>
+#include <optional>
 
+#include "events.hpp"
 #include "holds.hpp"
+#include "rhino/errors.hpp"
 #include "rhino/widgets/lists/lists.hpp"
+#include "rhino/widgets/lists/scenes.hpp"
 #include "rhino/widgets/styles/transitions.hpp"
 
 namespace rhino::widgets {
@@ -39,6 +44,20 @@ private:
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [RUNS]
+
+auto gizmo(Scene& state, std::shared_ptr<List> list, const CRhinoDoc& document, Clock::time_point now) -> std::expected<void, values::Rhino_error>;
+
+auto drag(Scene& state,
+    const std::shared_ptr<List>& list,
+    std::uint32_t part,
+    const CRhinoDoc& document,
+    const CRhinoMouseEventArgs& mouse,
+    Clock::time_point now,
+    const std::shared_ptr<Authority>& authority = {}) -> std::optional<CRhinoCommand::result>;
+
+// --- [TRACKPAD]
 
 auto monitor_of(NSEventMask mask, std::function<bool(NSEvent* event, Clock::time_point now)> consumes) -> boost::scope::unique_resource<id, Remove_monitor>;
 
