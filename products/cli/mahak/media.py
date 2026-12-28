@@ -11,9 +11,8 @@ import msgspec
 import OpenImageIO
 
 from rasm.mahak import kits
-from rasm.mahak.evidence import Capture, digest, Pictures
-from rasm.mahak.kits import BLIND, CACHE, Codes, read, written
-from rasm.mahak.subjects import FILMS
+from rasm.mahak.kits import BLIND, CACHE, Codes, digest, read, written
+from rasm.mahak.subjects.captures import Capture, Captures, CLIPS
 from rasm.mahak.views import windows
 from rasm.mahak.views.frames import Frame, Side
 from rasm.mahak.views.shots import CROP
@@ -50,7 +49,7 @@ class _Probe(msgspec.Struct, frozen=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def capture_views(side: Side, pictures: Pictures, /) -> Outcome[tuple[str, Views]]:
+def capture_views(side: Side, pictures: Captures, /) -> Outcome[tuple[str, Views]]:
     """Prepares the original captures once, independent of a study's crop selection."""
     files = dict.fromkeys(Path(capture.file) for capture in pictures.captures)
     try:
@@ -86,7 +85,7 @@ def capture_views(side: Side, pictures: Pictures, /) -> Outcome[tuple[str, Views
                 return written(folder / whole.file, codes).map(lambda path: ((whole, path),))
 
             def acquired() -> Outcome[Views]:
-                views = decode_video(file, frame, folder) if file.suffix.lower() in FILMS else read(file).bind(still)
+                views = decode_video(file, frame, folder) if file.suffix.lower() in CLIPS else read(file).bind(still)
                 return views.bind(lambda frames: record.written(tuple(frame for frame, _ in frames)).map(lambda _: frames))
 
             return record.found().bind(lambda found: found.map(lambda stored: Ok(tuple((item, folder / item.file) for item in stored))).default_with(acquired))

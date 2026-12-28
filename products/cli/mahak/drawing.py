@@ -23,10 +23,11 @@ import numpy
 from numpy.typing import NDArray
 import OpenImageIO
 
-from rasm.mahak.evidence import digest, Provenance, Route
-from rasm.mahak.kits import CACHE, read, written
+from rasm.mahak.kits import CACHE, digest, read, written
 from rasm.mahak.rendering.drawings import Job, Relief
-from rasm.mahak.subjects import Design, Maps
+from rasm.mahak.subjects.captures import Provenance, Route
+from rasm.mahak.subjects.designs import Design
+from rasm.mahak.subjects.maps import Maps
 from rasm.mahak.tasks import gathered
 from rasm.mahak.views.frames import Frame
 from rasm.mahak.views.windows import Window
@@ -131,7 +132,7 @@ def designed(design: Design, source: Shaders, subject: str, /) -> Outcome[Drawin
     """Resolves a design by the grammar of the material library into the records and the chain a sandbox builds, named by the whole text its compiler reads."""
     listed = source.units
     try:
-        records, text = chained(design.stages)
+        records, text = chained(design.document.stages)
     except (KeyError, ValueError, msgspec.ValidationError) as error:
         return Error(Fault.of(Reason.INVALID, "pointwise material design", error))
     strangers = records.keys() - frozenset[str]().union(*listed.values())
@@ -165,7 +166,7 @@ def designed(design: Design, source: Shaders, subject: str, /) -> Outcome[Drawin
             name = digest(whole, channels, plate, lowered)
             return Drawing(
                 name=name,
-                provenance=Provenance(route=Route.CPU, producer="plate.cpp", revision=name, specimen=subject, input=msgspec.json.encode(design).decode()),
+                provenance=Provenance(route=Route.CPU, producer="plate.cpp", revision=name, specimen=subject, input=msgspec.json.encode(design.document).decode()),
                 shared={**headers, **files, "channels.json": channels, "plate.cpp": plate, lowering: lowered},
             )
 
@@ -271,7 +272,7 @@ def mapped(maps: Maps, /) -> Outcome[Drawing]:
                         meters, agreement = 0.0, 1.0
                 scale = maps.relief if maps.relief is not None else meters
                 depth = Relief(meters=scale if agreement > TRUSTED else 0.0, datum=float(numpy.percentile(level, 99.8)))
-        provenance = maps.provenance or Provenance(route=Route.MAPS, input=str(maps.folder))
+        provenance = maps.origin
         name = digest(msgspec.json.encode((bounds, depth)), *(part for file in files for part in (file.name, file)))
         return Ok(Drawing(name=name, maps=maps, bounds=bounds, native=native, relief=depth, provenance=provenance))
     except (OSError, IndexError, ValueError) as error:
@@ -360,7 +361,7 @@ def renderer(pins: tuple[Path, ...], /) -> tuple[str, Mapping[str, bytes]]:
         "draw.sh": (HERE / "draw.sh").read_bytes(),
         **{
             f"python/{namespace}/{package}/{name}": (HERE / name).read_bytes()
-            for name in ("__init__.py", "scene.py", "evidence.py", *(str(file.relative_to(HERE)) for part in ("rubric", "views", "rendering") for file in sorted((HERE / part).glob("*.py"))))
+            for name in ("__init__.py", "scene.py", *(str(file.relative_to(HERE)) for part in ("rubric", "views", "rendering") for file in sorted((HERE / part).glob("*.py"))))
         },
         **{f"python/{namespace}/{module.name}/{file.relative_to(module)}": file.read_bytes() for module in sources for file in sorted(module.rglob("*.py"))},
     }

@@ -1,10 +1,10 @@
 """The media a grade is given in, each with its judges, its views and what the ten attributes ask of it."""
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from enum import StrEnum
 from typing import Final, Self
 
-from rasm.mahak.rubric.attributes import Attribute
+from rasm.mahak.rubric.attributes import Attribute, table
 from rasm.mahak.views.shots import View
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -21,7 +21,7 @@ _INK: Final[Mapping[Attribute, str]] = {
     Attribute.HISTORY: "Wear of plate, set-off, fade and fold",
     Attribute.BEAUTY: "Sheet one would frame",
 }
-_SHEETS: Final = (View.SHEET, View.HAND, View.LENS, View.PORE, View.TILTED)
+_SHEETS: Final = (View.SHEET, View.HAND, View.LOUPE, View.MICROSCOPE, View.TILTED)
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -32,7 +32,7 @@ class Medium(StrEnum):
     MATERIAL = (
         "material",
         2,
-        (View.WALL, View.ARM, View.HAND, View.LENS, View.PORE, View.GRAZING, View.BODY, View.SWEEP, View.WALK, View.KIN, View.MAPS),
+        (View.WALL, View.ARM, View.HAND, View.LOUPE, View.MICROSCOPE, View.GRAZING, View.OBJECT, View.MOVING_LIGHT, View.APPROACH, View.SAMPLES, View.MAPS),
         "Judge the material and the processes evident in its shape, reflection, transmission and changes of scale.",
     )
     SCENE = (
@@ -112,11 +112,20 @@ class Medium(StrEnum):
 
     judges: int
     views: tuple[View, ...]
-    context: str
+    lead: str
+    meanings: Mapping[Attribute, str]
 
     def __new__(cls, name: str, judges: int, views: tuple[View, ...], lead: str, meanings: Mapping[Attribute, str] = {}) -> Self:
         """Builds a medium that holds its count of judges, its views and what to look at in it."""
         member = str.__new__(cls, name)
-        member._value_, member.judges, member.views = name, judges, views
-        member.context = "\n".join((lead, *(f"- {attribute.label}: {meaning}" for attribute, meaning in meanings.items())))
+        member._value_, member.judges, member.views, member.lead, member.meanings = name, judges, views, lead, meanings
         return member
+
+    def context(self, attributes: Iterable[Attribute] = tuple(Attribute), /) -> str:
+        """Tells a judge what to look at in this medium, what some attributes mean in it and, on a surface, what the steps of each look like."""
+        asked = tuple(attributes)
+        meant = (f"- {attribute.label}: {self.meanings[attribute]}" for attribute in asked if attribute in self.meanings)
+        looks = (
+            f"{attribute.label}\n\n{table(('Grade', 'Picture'), ((f'{grade:g}', look) for grade, look in attribute.looks.items()))}" for attribute in asked if self in {Medium.MATERIAL, Medium.SCENE}
+        )
+        return "\n\n".join(filter(None, ("\n".join((self.lead, *meant)), *looks)))

@@ -17,8 +17,7 @@ from expression import Error, Ok, Some
 from expression.extra.result import catch
 import msgspec
 
-from rasm.mahak.evidence import digest
-from rasm.mahak.kits import BLIND, Half, Kit, read, Role, written
+from rasm.mahak.kits import BLIND, digest, Half, Kit, read, Role, written
 from rasm.mahak.rubric.attributes import Attribute, Discrimination, scaled, Severity, tables
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.tasks import gathered
@@ -389,9 +388,9 @@ def assessment_packets(kit: Kit, choices: tuple[Look, ...] = (), /) -> tuple[Pac
             sides=sides,
             regions=regions,
             prompt=f"{instructions} The numbers follow presentation order. Infer motion only from adjacent times or a change of viewing angle.\n{context}\n"
-            f"{kit.medium.context}\nReturn one rating per side for each of {' '.join(values)}. Cite one exact filename from that side and concrete visible evidence for each rating. "
+            f"{kit.medium.context(values)}\nReturn one rating per side for each of {' '.join(values)}. Cite one exact filename from that side and concrete visible evidence for each rating. "
             "Give null and the missing evidence for a value you cannot judge. List the sizes of distinct visible defects for that value once each. "
-            "An empty list means no observed defect. Avoid counting the same feature in successive frames.\n\n" + tables(),
+            "An empty list means no observed defect. Avoid counting the same feature in successive frames.\n\n" + tables(values),
         )
 
     def batches(group: tuple[tuple[Frame, ...], ...], /) -> Iterator[tuple[tuple[Frame, ...], ...]]:
@@ -489,7 +488,7 @@ async def critiqued(kit: Kit, judged: Judged, limiter: anyio.CapacityLimiter, /)
         name="diagnosis",
         form=Diagnosis,
         files=files,
-        prompt=f"Critique {kit.subject}. Files starting with candidate show the candidate. The scores are settled. {kit.medium.context}\n{index}\n{observed}\n{locations}\n"
+        prompt=f"Critique {kit.subject}. Files starting with candidate show the candidate. The scores are settled. {kit.medium.context()}\n{index}\n{observed}\n{locations}\n"
         "Describe specific strengths to preserve. For each material difference give the value, candidate filename, center x and y from its top left, "
         "span in pixels and severity. Describe what is visible on both sides, including proportions, scale or changes with light and time. "
         "Where no reference is present, state that limit. For each plausible cause give an alternative and the observation that would distinguish them. "

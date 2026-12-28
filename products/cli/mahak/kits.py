@@ -3,6 +3,7 @@
 from collections.abc import Iterator, Mapping
 from enum import auto, StrEnum
 from functools import cached_property
+import hashlib
 from itertools import combinations, islice
 from pathlib import Path
 from typing import Final
@@ -14,9 +15,9 @@ from numpy.typing import NDArray
 import OpenImageIO
 import platformdirs
 
-from rasm.mahak.evidence import Anchor, Capture, digest, Provenance, Route
 from rasm.mahak.rubric import attributes
 from rasm.mahak.rubric.media import Medium
+from rasm.mahak.subjects.captures import Anchor, Capture, Provenance, Route
 from rasm.mahak.views.coverage import missing
 from rasm.mahak.views.frames import differences, Frame, Side
 from rasm.mahak.views.lights import Light
@@ -73,6 +74,7 @@ class Kit(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     study: str
     seed: int
     frames: tuple[Frame, ...]
+    folders: Mapping[str, str]
     origins: Mapping[Side, Provenance] = {}
     sources: Mapping[Side, str] = {}
     captures: Mapping[Side, tuple[Capture, ...]] = {}
@@ -106,7 +108,7 @@ class Kit(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def path(self, file: str, /) -> Path:
         """File of a shared view or of this study's assembled evidence."""
-        return CACHE / "views" / self.pictures[file].folder / file if file in self.pictures else self.folder / file
+        return CACHE / "views" / self.folders[file] / file if file in self.folders else self.folder / file
 
     @property
     def real_reference(self) -> bool:
@@ -158,6 +160,20 @@ class Kit(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def digest(*parts: bytes | str | Path) -> str:
+    """Identifies an ordered collection by the bytes of each part."""
+
+    def fingerprint(part: bytes | str | Path, /) -> bytes:
+        match part:
+            case Path():
+                with part.open("rb") as stream:
+                    return hashlib.file_digest(stream, "sha256").digest()
+            case _:
+                return hashlib.sha256(part.encode() if isinstance(part, str) else part).digest()
+
+    return hashlib.sha256(b"".join(map(fingerprint, parts))).hexdigest()[:24]
 
 
 def comparable(first: Frame, second: Frame, /) -> bool:

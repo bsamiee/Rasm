@@ -14,14 +14,16 @@ import numpy
 import OpenImageIO
 
 from rasm.mahak.drawing import designed, Drawing, drawn, mapped, Shaders
-from rasm.mahak.evidence import Capture, digest, Pictures, Provenance, Route
 from rasm.mahak.judges import consulted, Judge, Judged
-from rasm.mahak.kits import Kit, publish, read
+from rasm.mahak.kits import digest, Kit, publish, read
 from rasm.mahak.media import capture_views, neighborhoods, Views
 from rasm.mahak.record import Grade, grade
 from rasm.mahak.rendering.drawings import Report
 from rasm.mahak.rubric.media import Medium
-from rasm.mahak.subjects import Design, Maps, Subject
+from rasm.mahak.subjects.captures import Captures, Evidence, Scale
+from rasm.mahak.subjects.catalog import Subject
+from rasm.mahak.subjects.designs import Design
+from rasm.mahak.subjects.maps import Maps
 from rasm.mahak.tasks import gathered
 from rasm.mahak.views.frames import Frame, Side
 from rasm.mahak.views.lights import Light
@@ -45,22 +47,10 @@ class Study(msgspec.Struct, frozen=True, kw_only=True):
     lights: frozenset[Light]
     pixels: int | None
     seed: int
-    kind: Medium | None
     identifier: str
     judges: Mapping[Judge, tuple[str, anyio.CapacityLimiter]]
     history: tuple[Grade, ...]
     drawing: anyio.CapacityLimiter
-
-
-class Evidence(msgspec.Struct, frozen=True, kw_only=True):
-    """One source and the native images acquired from it."""
-
-    frames: Views
-    identity: str
-    provenance: Provenance
-    captures: tuple[Capture, ...] = ()
-    facts: tuple[Report, ...] = ()
-    omitted: tuple[str, ...] = ()
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -71,12 +61,18 @@ class Evidence(msgspec.Struct, frozen=True, kw_only=True):
 async def compare(plan: Study, subject: Subject, reference: Subject | None, /) -> Outcome[Grade]:
     """Compares captured and drawn sources using the conditions each can actually supply."""
     sources = {side: item for side, item in ((Side.CANDIDATE, subject), (Side.REFERENCE, reference)) if item is not None}
-    loose = isinstance(subject.source, Pictures) and subject.source.provenance.route is Route.PICTURE
-    kind = plan.kind if loose and plan.kind is not None else subject.kind
+    stated = dict.fromkeys(item.medium for item in sources.values() if item.medium is not None)
+    match tuple(stated):
+        case (medium,):
+            kind = medium
+        case ():
+            return Error(Fault.of(Reason.UNMET, subject.name, member=f"--medium, one of {', '.join(Medium)}"))
+        case several:
+            return Error(Fault.of(Reason.INVALID, subject.name, f"One side is {several[0]} and the other {several[1]}"))
 
-    def prepared(item: Subject, /) -> Outcome[Pictures | Drawing]:
+    def prepared(item: Subject, /) -> Outcome[Captures | Drawing]:
         match item.source:
-            case Pictures() as source if source.kind is kind or source.provenance.route is Route.PICTURE:
+            case Captures() as source:
                 return Ok(source)
             case Maps() as source if kind is Medium.MATERIAL:
                 return mapped(source)
@@ -85,16 +81,16 @@ async def compare(plan: Study, subject: Subject, reference: Subject | None, /) -
             case _:
                 return Error(Fault.of(Reason.UNMET, subject.name, member=f"a comparable {kind} reference"))
 
-    async def acquire(group: tuple[Pictures | Drawing, ...], /) -> Outcome[Kit]:
+    async def acquire(group: tuple[Captures | Drawing, ...], /) -> Outcome[Kit]:
         drawings = tuple(source for source in group if isinstance(source, Drawing))
         domains = tuple(source.bounds for source in drawings if source.bounds is not None)
         bounds = (min(size[0] for size in domains), min(size[1] for size in domains)) if domains else None
         paired = len(drawings) == len(Side)
-        shots = {side: await to_thread.run_sync(capture_views, side, source) for side, source in zip(sources, group, strict=True) if isinstance(source, Pictures)}
+        shots = {side: await to_thread.run_sync(capture_views, side, source) for side, source in zip(sources, group, strict=True) if isinstance(source, Captures)}
 
-        async def exposed(side: Side, source: Pictures | Drawing, /) -> Outcome[Evidence]:
+        async def exposed(side: Side, source: Captures | Drawing, /) -> Outcome[Evidence]:
             match source:
-                case Pictures():
+                case Captures():
                     return shots[side].map(lambda held: Evidence(frames=held[1], identity=held[0], provenance=source.provenance, captures=source.captures))
                 case Drawing():
                     windows = planned(
@@ -131,19 +127,19 @@ def rendered(source: Drawing, windows: tuple[Window, ...], folders: tuple[Path, 
     def produced(facts: tuple[Report, ...], /) -> Evidence:
         origin = source.provenance
         metadata = {key: ", ".join(sorted({fact.settings[key] for fact in facts if key in fact.settings})) for key in dict.fromkeys(key for fact in facts for key in fact.settings)}
-        settings = {
-            **origin.settings,
-            **metadata,
-            **({"source renderer": origin.renderer, "source transform": origin.output_transform} if origin.renderer or origin.output_transform else {}),
-            **({"physical scale": "assumed"} if source.maps is not None and source.maps.width is None else {}),
-        }
+        settings = {**origin.settings, **metadata, **({"source renderer": origin.renderer, "source transform": origin.output_transform} if origin.renderer or origin.output_transform else {})}
         return Evidence(
             frames=tuple((measured(window, frame, file), file) for window, frame, file in requested if file in present),
             omitted=(*(f"missing render {frame.file}" for _, frame, file in requested if file not in present), *dict.fromkeys(item for fact in facts for item in fact.omitted)),
             identity=source.name,
-            facts=facts,
+            faults=tuple(dict.fromkeys(fault for fact in facts for fault in fact.faults)),
+            motion={name: max(fact.motion.get(name, 0.0) for fact in facts) for name in dict.fromkeys(name for fact in facts for name in fact.motion)},
             provenance=msgspec.structs.replace(
-                origin, renderer=", ".join(dict.fromkeys(fact.renderer for fact in facts)), output_transform=", ".join(dict.fromkeys(fact.output_transform for fact in facts)), settings=settings
+                origin,
+                scale=Scale.ASSUMED if source.maps is not None and source.maps.width is None else origin.scale,
+                renderer=", ".join(dict.fromkeys(fact.renderer for fact in facts)),
+                output_transform=", ".join(dict.fromkeys(fact.output_transform for fact in facts)),
+                settings=settings,
             ),
         )
 
@@ -153,11 +149,10 @@ def rendered(source: Drawing, windows: tuple[Window, ...], folders: tuple[Path, 
 def assemble(plan: Study, subject: Subject, kind: Medium, sources: Mapping[Side, Evidence], /) -> Outcome[Kit]:
     """Collects native originals and their crops with separate evidence and study identities."""
     origins = {side: source.provenance for side, source in sources.items()}
-    facts = tuple(fact for source in sources.values() for fact in source.facts)
     commit = plan.shaders.commit if plan.shaders and isinstance(subject.source, Design) else origins[Side.CANDIDATE].revision
 
     def assembled(groups: tuple[Views, ...], /) -> Outcome[Kit]:
-        frames = tuple(msgspec.structs.replace(frame, source=frame.source or sources[frame.side].identity, folder=path.parent.name, content=digest(path)) for group in groups for frame, path in group)
+        frames = tuple(msgspec.structs.replace(frame, source=frame.source or sources[frame.side].identity, content=digest(path)) for group in groups for frame, path in group)
         match len(frames) - len({frame.file for frame in frames}):
             case 0:
                 return publish(
@@ -170,12 +165,13 @@ def assemble(plan: Study, subject: Subject, kind: Medium, sources: Mapping[Side,
                         anchor=subject.anchor,
                         missing=subject.missing,
                         frames=frames,
+                        folders={frame.file: path.parent.name for group in groups for frame, path in group},
                         origins=origins,
                         sources={side: source.identity for side, source in sources.items()},
                         captures={side: source.captures for side, source in sources.items() if source.captures},
                         omitted=tuple(item for source in sources.values() for item in source.omitted),
-                        faults=tuple(dict.fromkeys(fault for fact in facts for fault in fact.faults)),
-                        motion={name: max(fact.motion.get(name, 0.0) for fact in facts) for name in dict.fromkeys(name for fact in facts for name in fact.motion)},
+                        faults=tuple(dict.fromkeys(fault for source in sources.values() for fault in source.faults)),
+                        motion={name: max(source.motion.get(name, 0.0) for source in sources.values()) for name in dict.fromkeys(name for source in sources.values() for name in source.motion)},
                     )
                 )
             case _:
@@ -197,7 +193,7 @@ async def judged(plan: Study, subject: Subject, kit: Kit, /) -> Outcome[Grade]:
         match statistics(kit):
             case Ok(numbers):
                 measures, values = numbers
-                return grade(kit, subject.token, subject.families, judges, measures, values, plan.history, at=datetime.now(UTC))
+                return grade(kit, subject.word, subject.families, judges, measures, values, at=datetime.now(UTC))
             case Error() as refused:
                 return refused
 
