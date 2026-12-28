@@ -59,7 +59,7 @@ internal import Synchronization
         public var instance: UInt32 = 0
         public var face: UInt32 = 0
 
-        @unsafe fileprivate func record(in library: MaterialLibrary, arena: Arena) throws(RenderingError) -> material_instance {
+        @unsafe func record(in library: MaterialLibrary, arena: Arena) throws(RenderingError) -> material_instance {
             let held = try unsafe textures.map { texture throws(RenderingError) in try unsafe texture.map(library.opaque) }
             var record = unsafe material_instance()
             unsafe record.textures = arena.buffer(held)
@@ -69,7 +69,7 @@ internal import Synchronization
         }
     }
 
-    @safe private final class Signal: Sendable {
+    @safe final class Signal: Sendable {
         private let stopped = unsafe UnsafeMutablePointer<Atomic<UInt32>>.allocate(capacity: 1)
 
         init() { unsafe stopped.initialize(to: Atomic(0)) }
@@ -77,6 +77,12 @@ internal import Synchronization
         func stop() { unsafe stopped.pointee.store(1, ordering: .relaxed) }
 
         @unsafe var address: UnsafePointer<UInt32> { unsafe UnsafeRawPointer(stopped).assumingMemoryBound(to: UInt32.self) }
+
+        static func stopping<Value>(_ work: (UnsafePointer<UInt32>) throws(RenderingError) -> Value) async throws(RenderingError) -> Value {
+            try RenderingError.checkCancellation()
+            let signal = Signal()
+            return try await withTaskCancellationHandler { () async throws(RenderingError) in try unsafe work(signal.address) } onCancel: { signal.stop() }
+        }
 
         deinit {
             unsafe stopped.deinitialize(count: 1)
@@ -172,10 +178,8 @@ internal import Synchronization
         reporting progress: (@Sendable (Double) async -> Void)?, _ step: (UInt32, UnsafePointer<UInt32>, UnsafeMutablePointer<Double>) throws(RenderingError) -> Void
     ) async throws(RenderingError) {
         func next() async throws(RenderingError) -> Double? {
-            try RenderingError.checkCancellation()
-            let signal = Signal()
             var share = 0.0
-            try await withTaskCancellationHandler { () async throws(RenderingError) in try unsafe step(progress == nil ? 0 : 1, signal.address, &share) } onCancel: { signal.stop() }
+            try await Signal.stopping { signal throws(RenderingError) in try unsafe step(progress == nil ? 0 : 1, signal, &share) }
             await progress?(share)
             return share < 1 ? share : nil
         }

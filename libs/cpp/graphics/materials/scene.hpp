@@ -33,8 +33,21 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct material_lighting {
-    std::shared_ptr<const graphics::materials::Library> library;
+namespace graphics::materials {
+
+struct Surrounding_maps {
+    std::vector<std::byte> key;
+    id<MTLTexture> _Nullable panorama;
+    id<MTLTexture> radiance;
+    id<MTLTexture> filtered;
+};
+
+struct Leveled_texture {
+    id<MTLTexture> given;
+    id<MTLTexture> ready;
+};
+
+struct Lighting {
     std::uint64_t identity;
     material_light_rig rig;
     std::vector<metal_light> stated;
@@ -42,18 +55,23 @@ struct material_lighting {
     std::vector<light_mask> stated_masks;
     std::vector<light_mask> masks;
     std::vector<lamp_emitter> emitters;
-    std::vector<id<MTLTexture>> retained;
+    std::vector<Leveled_texture> textures;
     std::vector<id<MTLAllocation>> reached;
-    id<MTLTexture> radiance;
-    id<MTLTexture> filtered;
+    Surrounding_maps maps;
     metal_environment environment;
 };
 
-namespace graphics::materials {
+struct Baked_rows {
+    material_texel texel;
+    std::uint64_t row_mask;
+    id<MTLTexture> _Nullable rows;
+    packed_float2 extent;
+};
 
 struct Surface_rows {
     std::vector<std::byte> key;
     std::shared_ptr<const Program> program;
+    std::vector<id<MTLTexture>> inputs;
     Baked_rows baked;
 
     auto varies(material_property property) const -> bool { return (baked.row_mask >> material_row(property) & 1U) != 0U; }
@@ -61,6 +79,20 @@ struct Surface_rows {
     auto scatters() const -> bool;
     auto is_pane() const -> bool;
     auto is_opaque() const -> bool;
+};
+
+struct Bake_place {
+    std::uint32_t object;
+    std::size_t ordinal;
+    std::size_t slot;
+    std::vector<std::byte> domain;
+
+    auto operator==(const Bake_place&) const -> bool = default;
+};
+
+struct Held_bake {
+    Bake_place place;
+    std::shared_ptr<material_bake> bake;
 };
 
 struct Section {
@@ -157,16 +189,36 @@ inline auto placed_at(std::string place) {
 
 // --- [LIGHTING]
 
-auto make_lighting(const Library& library, const material_light_rig& rig) -> std::expected<material_lighting, scheduling::Failure>;
+auto make_lighting(const Library& library, const material_light_rig& rig, std::shared_ptr<const Lighting> former = {}) -> std::expected<std::shared_ptr<const Lighting>, scheduling::Failure>;
 
 // --- [SHAPES]
 
 auto traces_rays(id<MTLDevice> device) -> bool;
 
-auto formed_shapes(const Library& library, std::span<const material_shape> stated, std::optional<const Shapes&> former) -> std::expected<std::shared_ptr<const Shapes>, scheduling::Failure>;
+auto formed_shapes(const Library& library, std::span<const material_shape> stated, std::optional<const Shapes&> former, std::vector<Held_bake>& bakes, const std::uint32_t* _Nullable cancelled)
+    -> std::expected<std::shared_ptr<const Shapes>, scheduling::Failure>;
 
 auto with_rays(const Shapes& shapes) -> std::expected<std::shared_ptr<const Shapes>, scheduling::Failure>;
 
 }
+
+struct material_lighting {
+    explicit material_lighting(std::shared_ptr<const graphics::materials::Library> owner)
+        : library{std::move(owner)} {}
+
+    auto standing() const -> std::shared_ptr<const graphics::materials::Lighting> {
+        const std::unique_lock held{turn};
+        return lit;
+    }
+
+    auto edit(const material_light_rig& rig) -> std::expected<void, graphics::scheduling::Failure>;
+
+    std::shared_ptr<const graphics::materials::Library> library;
+
+private:
+    std::shared_ptr<const graphics::materials::Lighting> lit{};
+    std::mutex editing{};
+    mutable std::mutex turn{};
+};
 
 #pragma clang assume_nonnull end

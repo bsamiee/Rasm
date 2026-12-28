@@ -17,12 +17,18 @@ public struct MaterialEditor: View {
     }
 
     private enum Look: Hashable {
-        case one(material_view)
+        case face
+        case grazing
+        case close
+        case corner
         case all
 
         var views: [material_view] {
             switch self {
-            case .one(let view): [view]
+            case .face: [.face]
+            case .grazing: [.grazing]
+            case .close: [.close]
+            case .corner: [.corner]
             case .all: [.face, .grazing, .close, .corner]
             }
         }
@@ -33,7 +39,7 @@ public struct MaterialEditor: View {
     @State private var revision: UInt = 0
     @State private var meters: Float?
     @State private var form = MaterialPreview.Form.tile
-    @State private var look = Look.one(.face)
+    @State private var look = Look.face
     @State private var program: MaterialProgram?
     @State private var refusal: RenderingError?
     private let library: MaterialLibrary
@@ -59,10 +65,10 @@ public struct MaterialEditor: View {
                         Text("Cube", bundle: .module).tag(MaterialPreview.Form.cube)
                     }
                     Picker(LocalizedStringResource("View", bundle: .module), selection: $look) {
-                        Text("Face", bundle: .module).tag(Look.one(.face))
-                        Text("Grazing", bundle: .module).tag(Look.one(.grazing))
-                        Text("Close-up", bundle: .module).tag(Look.one(.close))
-                        Text("Corner", bundle: .module).tag(Look.one(.corner))
+                        Text("Face", bundle: .module).tag(Look.face)
+                        Text("Grazing", bundle: .module).tag(Look.grazing)
+                        Text("Close-up", bundle: .module).tag(Look.close)
+                        Text("Corner", bundle: .module).tag(Look.corner)
                         Text("Contact sheet", bundle: .module).tag(Look.all)
                     }
                     Button(LocalizedStringResource("Reload images", bundle: .module), systemImage: "arrow.clockwise") { revision &+= 1 }.labelStyle(.iconOnly)

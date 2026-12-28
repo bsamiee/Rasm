@@ -2,6 +2,7 @@
 
 #include <stddef.h>
 
+#include "design.h"
 #include "geometry.h"
 #include "geometry/meshes/body.h"
 #include "graphics/scheduling/pace.h"
@@ -48,10 +49,11 @@ typedef struct material_light_rig {
 typedef struct material_surface {
     material_texel texel MEANING("Rows an array of baked rows leaves out, or the whole of an even surface");
     material_program* _Nullable program MEANING("Material the scene bakes over the extent, in place of given rows");
+    const material_instance* _Nullable instance MEANING("Pictures and fields of this surface alone, null for those of the program");
     void* _Nullable rows MEANING("Array texture of baked rows, null for an even surface");
     const material_environment* _Nullable environment MEANING("Surroundings of the program at the size of its bake, null for what the bake measures by itself");
     uint64_t row_mask MEANING("Bit of every row the array holds, as in material_bake");
-    packed_float2 extent PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Size the maps cover before they repeat. 0 for the size of the shape, then the width the program shows itself at, then 1 m");
+    packed_float2 extent PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Size the maps cover before they repeat. 0 for the size of the shape, then the width the program shows itself at");
     packed_float2 corner PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Where on the material's endless surface the bake starts");
     uint32_t texels MEANING("Texels of that bake along its longer side, 0 for 1,024");
     uint32_t identity PARAMETER(parameter_unit_one, 0U, 0xFFFFFFFU, "Number the caller gives this material, which the identity plane shows");
@@ -75,7 +77,8 @@ typedef struct material_shape {
     size_t point_count;
     const uint32_t* _Nullable segments MEANING("First control point of each segment, copied");
     size_t segment_count;
-    uint64_t contents MEANING("Number of what the pointers of this shape and its surfaces lead to. The same number means the same contents wherever they lie, 0 compares the pointers");
+    uint64_t contents MEANING("Number of what the pointers of this shape and its surfaces lead to, programs and instances aside, which are always compared. The same number means the same contents "
+                              "wherever they lie, 0 compares the textures and lists by their places");
     metal_fiber fiber MEANING("How light crosses each strand. The maps color it, scales open toward its last control point");
     uint32_t object MEANING("Number the caller gives this object, to which the identity plane adds the part of a mesh");
     uint32_t cut PARAMETER(parameter_unit_one, 0U, 15U, "Cutting plane that opened this surface, counted from 1. 0 for a surface of the model");
@@ -88,11 +91,11 @@ typedef struct material_bounds {
 
 // --- [SHOTS]
 
-typedef enum __attribute__((enum_extensibility(closed))) material_view : uint32_t {
-    material_view_face MEANING("Straight on from +z, without perspective"),
-    material_view_grazing MEANING("Low from the front, where relief and shine show"),
-    material_view_close MEANING("The middle of the face at about a fifth of its width"),
-    material_view_corner MEANING("From above a front corner")
+typedef struct material_view {
+    packed_float3 toward MEANING("Direction from the middle of the scene to the camera, of any length");
+    packed_float3 up MEANING("Direction that points up in the picture, all 0 for +z, or for +y where the camera looks along z");
+    float distance PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Radii of the scene from its middle to the camera, which stays outside them. 0 for a picture without perspective") USUAL(1.5F, 10.0F);
+    float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Part of what frames the whole scene that the picture shows around its middle, 0 for all of it") USUAL(0.05F, 1.0F);
 } material_view;
 
 typedef enum __attribute__((enum_extensibility(closed))) material_method : uint32_t {
@@ -166,6 +169,14 @@ PRESET material_light_rig material_light_rig_sunlit = {
     .gain = {1.0F, 1.0F, 1.0F}
 };
 
+PRESET material_view material_view_face = {.toward = {0.0F, 0.0F, 1.0F}, .share = 1.0F};
+
+PRESET material_view material_view_grazing = {.toward = {-0.27F, -0.75F, 0.6F}, .distance = 2.5F, .share = 1.0F};
+
+PRESET material_view material_view_close = {.toward = {0.0F, 0.0F, 1.0F}, .share = 0.18F};
+
+PRESET material_view material_view_corner = {.toward = {-0.56F, -0.7F, 0.45F}, .distance = 6.0F, .share = 1.0F};
+
 PRESET material_shot material_shot_quick = {.method = material_method_traced, .samples = 48U, .bounces = 8U, .scatterings = 32U, .brightest = 10.0F, .white_luminance = 1.0F, .exterior_ior = 1.0F};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -175,28 +186,47 @@ PRESET material_shot material_shot_quick = {.method = material_method_traced, .s
     OPERATION(lighting_create, \
         material_status, \
         (material_library * library, const material_light_rig* _Nullable rig, material_lighting* _Nullable* _Nonnull lighting, const material_error* _Nullable* _Nullable error), \
-        MEANING("Null lights as a photographer does, at the size of the scene. The lighting retains its textures and makes the levels of any that has one alone")) \
+        MEANING("Null lights as a photographer does, at the size of the scene. The lighting retains its textures and makes the levels of any that has one alone. A refusal names its place, as " \
+                "lights[2].masks")) \
+    OPERATION(lighting_edit, \
+        material_status, \
+        (material_lighting * lighting, const material_light_rig* _Nullable rig, const material_error* _Nullable* _Nullable error), \
+        MEANING("Takes the rig as it is now. The map of the surroundings stays while the panorama, the backdrop and both sides do, and so do the levels of every texture it holds, so a moved lamp " \
+                "costs nothing on the GPU. A picture under way keeps the rig it began with, and a failure leaves the lighting as it was")) \
     OPERATION(lighting_rig_read, \
         material_light_rig, \
         (const material_lighting* _Nullable lighting), \
-        MEANING("Rig a lighting was made from, whose lights live as long as it. Null gives the photographic one")) \
-    OPERATION(lighting_environment_read, metal_environment, (const material_lighting* lighting, void* _Nullable* _Nullable radiance, void* _Nullable* _Nullable filtered)) \
+        MEANING("Rig a lighting stands at, whose lists live until its next edit. Null gives the photographic one")) \
+    OPERATION(lighting_environment_read, \
+        metal_environment, \
+        (const material_lighting* lighting, void* _Nullable* _Nullable radiance, void* _Nullable* _Nullable filtered), \
+        MEANING("Maps of the surroundings, which live until an edit replaces them")) \
     OPERATION(lighting_destroy, void, (material_lighting* _Nullable lighting)) \
     OPERATION(scene_create, \
         material_status, \
-        (material_library * library, const material_shape* shapes, size_t count, material_scene* _Nullable* _Nonnull scene, const material_error* _Nullable* _Nullable error), \
+        (material_library * library, \
+            const material_shape* shapes, \
+            size_t count, \
+            const uint32_t* _Nullable cancelled MEANING("Another thread sets it to 1 to stop the call after the command in flight"), \
+            material_scene* _Nullable* _Nonnull scene, \
+            const material_error* _Nullable* _Nullable error), \
         MEANING("Bakes, copies and builds what the shapes state. The scene retains their programs and textures, and everything else can go when the call returns. A refusal names its place, as " \
                 "shapes[1].surfaces[0]")) \
     OPERATION(scene_edit, \
         material_status, \
-        (material_scene * scene, const material_shape* shapes, size_t count, const material_error* _Nullable* _Nullable error), \
+        (material_scene * scene, \
+            const material_shape* shapes, \
+            size_t count, \
+            const uint32_t* _Nullable cancelled MEANING("Another thread sets it to 1 to stop the call after the command in flight"), \
+            const material_error* _Nullable* _Nullable error), \
         MEANING("Takes the shapes as they are now and keeps every bake and form that stays the same, so a moved shape costs its place alone. The first shape of an object follows the first of that " \
-                "object before, the second the second. A failure leaves the scene as it was")) \
+                "object before, the second the second. A surface whose program or instance changes goes on from its first changed stage at the next change, as long as a quarter of the free memory " \
+                "holds what came before it. A failure leaves the scene as it was")) \
     OPERATION(scene_bounds_read, material_bounds, (const material_scene* scene), MEANING("Least and most corner in meters")) \
     OPERATION(scene_shot_read, \
         material_shot, \
         (const material_scene* scene, material_view view, float aspect MEANING("Width of the picture over its height")), \
-        MEANING("Usual shot that frames the whole scene from one side")) \
+        MEANING("Usual shot that frames the scene from a direction")) \
     OPERATION(scene_render, \
         material_status, \
         (material_scene * scene, \
@@ -205,8 +235,10 @@ PRESET material_shot material_shot_quick = {.method = material_method_traced, .s
             size_t count, \
             const material_picture* picture, \
             scheduling_pace pace, \
+            const uint32_t* _Nullable cancelled MEANING("Another thread sets it to 1 to stop the call after the sample in flight"), \
             const material_error* _Nullable* _Nullable error), \
-        MEANING("Returns once the picture is whole. Shaded and traced samples add to those the radiance texture holds until a shape, the lights, the camera or the shot changes, which starts them " \
+        MEANING("Returns once the picture is whole, or with material_status_cancelled and the whole samples it reached, which scene_samples_read counts and the next call goes on from. Shaded and " \
+                "traced samples add to those the radiance texture holds until a shape, the lights, the camera or the shot changes, which starts them " \
                 "anew. A denoised picture carries its history through all of these. Where no shape stands the picture shows the surroundings with no coverage")) \
     OPERATION(scene_samples_read, uint32_t, (const material_scene* scene, void* radiance), MEANING("Samples a texture holds of its last picture, 0 for one this scene never drew")) \
     OPERATION(scene_destroy, void, (material_scene* _Nullable scene))

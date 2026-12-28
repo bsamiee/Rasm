@@ -570,25 +570,6 @@ auto material_bake::edit(const material_program& program, std::optional<const ma
     return instanced(program.state, instance).and_then(compatible).and_then(taken);
 }
 
-// --- [PREVIEW]
-
-auto graphics::materials::rasterized(const material_program& program, const material_domain& domain, const material_environment& environment, scheduling_pace pace, std::uint64_t wanted)
-    -> std::expected<Baked_rows, Failure> {
-    const auto device = program.state->library->device();
-    const auto texel = domain.placement.texel;
-    const packed_float2 extent{texel * static_cast<float>(domain.width), texel * static_cast<float>(domain.height)};
-    return material_bake::create(program, {}, domain, environment, 0.5F, pace).and_then([&](const auto& bake) {
-        return bake->measure(wanted).and_then([&](const std::optional<material_measure>& measure) -> std::expected<Baked_rows, Failure> {
-            const auto described = [&](id<MTLTexture> _Nullable image) { return Baked_rows{.texel = measure->least, .row_mask = measure->varying, .rows = image, .extent = extent}; };
-            const auto slices = static_cast<std::size_t>(std::popcount(measure->varying));
-            const scheduling::Shape shape{.format = MTLPixelFormatRGBA32Float, .extent = MTLSizeMake(domain.width, domain.height, 1U), .slices = slices};
-            return slices == 0U ? std::expected<Baked_rows, Failure>{described(nil)} : scheduling::texture(device, shape).and_then([&](id<MTLTexture> image) {
-                return bake->write({.rows = (__bridge void*)image, .row_mask = measure->varying}).transform([&] { return described(image); });
-            });
-        });
-    });
-}
-
 // --- [INTERFACE]
 
 auto material_program_domain_read(const material_program* program, float width, uint32_t columns, uint32_t rows) noexcept -> material_domain {

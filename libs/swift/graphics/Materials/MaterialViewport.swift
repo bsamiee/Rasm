@@ -144,10 +144,10 @@ public final class MaterialViewport: Sendable {
         return try await edits.withLock { () async throws(RenderingError) in
             switch state.withLock(\.scene) {
             case let scene? where owner == nil || owner === scene.library:
-                try scene.edit(sized)
+                try await scene.edit(sized)
                 return scene
             case nil, .some:
-                let scene = try MaterialScene(sized)
+                let scene = try await MaterialScene(sized)
                 state.withLock { held in held.scene = scene }
                 return scene
             }
@@ -170,14 +170,15 @@ public final class MaterialViewport: Sendable {
 extension MaterialSurface {
     fileprivate var source: MaterialProgram? {
         switch self {
-        case .program(let program, _, _, _, _): program
+        case .program(let program, _, _, _, _, _): program
         case .uniform, .baked: nil
         }
     }
 
     fileprivate func baked(over texels: Int) -> Self {
         switch self {
-        case .program(let program, let extent, let corner, _, let environment): .program(program, extent: extent, corner: corner, texels: texels, environment: environment)
+        case .program(let program, let extent, let corner, _, let environment, let instance):
+            .program(program, extent: extent, corner: corner, texels: texels, environment: environment, instance: instance)
         case .uniform, .baked: self
         }
     }

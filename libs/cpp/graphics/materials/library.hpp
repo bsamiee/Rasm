@@ -57,13 +57,6 @@ struct Library : std::enable_shared_from_this<Library> {
     auto stride(const std::string& kernel, NSUInteger slot) const -> std::size_t;
 };
 
-struct Baked_rows {
-    material_texel texel;
-    std::uint64_t row_mask;
-    id<MTLTexture> _Nullable rows;
-    packed_float2 extent;
-};
-
 }
 
 struct material_library {
@@ -178,9 +171,6 @@ auto library_of(const material_program& program [[clang::lifetimebound]]) -> con
 
 auto compile_program(const Library& library, Built made, id _Nullable backing = nil)
     -> std::expected<std::unique_ptr<material_program, std::constant_wrapper<material_program_destroy>>, scheduling::Failure>;
-
-auto rasterized(const material_program& program, const material_domain& domain, const material_environment& environment, scheduling_pace pace, std::uint64_t wanted)
-    -> std::expected<Baked_rows, graphics::scheduling::Failure>;
 
 }
 

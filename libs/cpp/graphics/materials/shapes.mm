@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -23,6 +24,7 @@
 #include <utility>
 #include <vector>
 
+#include "baking/bake.hpp"
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "graphics/scheduling/schedule.hpp"
@@ -34,18 +36,20 @@
 using data::outcomes::each;
 using data::outcomes::traverse;
 using graphics::materials::available;
+using graphics::materials::Bake_place;
 using graphics::materials::Baked_rows;
 using graphics::materials::borrowed;
 using graphics::materials::facts;
 using graphics::materials::Form;
 using graphics::materials::Form_key;
 using graphics::materials::handle;
+using graphics::materials::Held_bake;
 using graphics::materials::Library;
 using graphics::materials::loaded;
-using graphics::materials::Node;
 using graphics::materials::placed_at;
 using graphics::materials::Placed_shape;
 using graphics::materials::Program;
+using graphics::materials::Progress;
 using graphics::materials::Rays;
 using graphics::materials::refused;
 using graphics::materials::Section;
@@ -79,8 +83,8 @@ constexpr auto most_usual_cells = 1024U;
 constexpr auto smooth_cells = 384U;
 constexpr auto edge_vertices = 3U;
 constexpr auto usual_rounding = 0.1F;
-constexpr auto overlap_share = 0.125F;
-constexpr auto feather_share = 0.25F;
+constexpr auto whole_share = 0.5F;
+constexpr auto held_share = 0.25F;
 constexpr auto most_refits = 8U;
 constexpr auto strand_controls = 4UZ;
 constexpr auto triangle_corners = 3UZ;
@@ -109,19 +113,8 @@ auto unset(packed_float2 size) -> bool { return size.x == 0.0F && size.y == 0.0F
 
 // --- [SURFACES]
 
-auto shown_width(const Program& program) -> float {
-    const auto& nodes = program.surfaces.nodes;
-    const auto forms = [&](const Node& node) {
-        return program.library->catalog->record(node.stage).transform([](const auto& stage) static { return stage.role == material_role_substance; }).value_or(false);
-    };
-    const auto last = std::ranges::find_last_if(nodes, forms);
-    const auto width = [&](const Node& node) { return program.library->catalog->record(node.stage).transform([](const auto& stage) static { return stage.width; }).value_or(0.0F); };
-    return nodes.empty() ? 0.0F : width(last.empty() ? nodes.back() : last.front());
-}
-
 auto extent_of(const material_shape& shape, const material_surface& surface) -> packed_float2 {
-    const auto shown = surface.program != nullptr ? shown_width(*surface.program->state) : 0.0F;
-    const auto side = shown > 0.0F ? shown : 1.0F;
+    const auto side = surface.program != nullptr ? surface.program->state->width() : 1.0F;
     return !unset(surface.extent) ? surface.extent : !unset(shape.size) ? shape.size : packed_float2{side, side};
 }
 
@@ -136,49 +129,146 @@ auto repeats(const material_shape& shape, packed_float2 extent) -> bool {
                                             : shape.form != material_form_strands && !(covers(shape.origin.x, size.x, extent.x) && covers(shape.origin.y, size.y, extent.y));
 }
 
-auto surface_key(const material_shape& shape, const material_surface& surface, std::size_t slot, packed_float2 extent) -> std::vector<std::byte> {
-    const auto place = shape.contents == 0U ? 0UZ : slot;
-    const auto baked = [&] {
-        auto key = facts(surface.program->state.get(), extent, surface.corner, surface.texels, repeats(shape, extent), shape.contents, place, surface.environment != nullptr);
-        std::ranges::for_each(data::outcomes::borrowed(shape.contents == 0U ? surface.environment : nullptr), [&](const material_environment& around) { key.append_range(facts(around)); });
+auto surrounded(const material_shape& shape, const material_environment& around, std::size_t slot) -> std::vector<std::byte> {
+    const auto& [given, passes] = around;
+    const auto stated = [&] {
+        auto key = facts(given, passes.finest);
+        const auto added = [&](const auto* _Nullable pass) {
+            key.append_range(data::outcomes::borrowed(pass).transform([](const auto& held) static { return facts(true, held); }).value_or(facts(false)));
+        };
+        added(passes.relaxation);
+        added(passes.exposure);
+        added(passes.weathering);
+        added(passes.wash);
+        added(passes.grouping);
+        added(passes.outline);
         return key;
     };
-    return surface.program != nullptr ? baked() : facts(surface.texel, shape.contents == 0U ? surface.rows : nullptr, shape.contents, place, surface.row_mask, extent);
+    return shape.contents != 0U ? facts(shape.contents, slot) : stated();
 }
 
-auto form_surface(const Library& library, const material_shape& shape, const material_surface& surface, packed_float2 extent, std::vector<std::byte> key)
-    -> std::expected<std::shared_ptr<const Surface_rows>, Failure> {
-    const auto kept = [&](std::shared_ptr<const Program> program, Baked_rows rows) {
-        return std::make_shared<const Surface_rows>(Surface_rows{.key = std::move(key), .program = std::move(program), .baked = std::move(rows)});
+auto particular(const material_instance& instance) -> std::vector<std::byte> {
+    auto key = facts(instance.object, instance.instance, instance.face, instance.texture_count, instance.given_count);
+    key.append_range(std::as_bytes(viewed(instance.textures, instance.texture_count)));
+    std::ranges::for_each(viewed(instance.given, instance.given_count), [&](const material_node& node) {
+        key.append_range(facts(node.size, node.control_count));
+        key.append_range(std::as_bytes(std::span{std::string_view{node.stage}}));
+        key.append_range(std::as_bytes(std::span{std::string_view{node.place != nullptr ? node.place : ""}}));
+        key.append_range(viewed(static_cast<const std::byte*>(node.record), node.size));
+        key.append_range(std::as_bytes(viewed(node.controls, node.control_count)));
+    });
+    return key;
+}
+
+auto domain_key(const material_shape& shape, const material_surface& surface, std::size_t slot, packed_float2 extent) -> std::vector<std::byte> {
+    auto key = facts(extent, surface.corner, surface.texels, repeats(shape, extent));
+    key.append_range(data::outcomes::borrowed(surface.environment).transform([&](const material_environment& around) { return surrounded(shape, around, slot); }).value_or(std::vector<std::byte>{}));
+    return key;
+}
+
+auto surface_key(const material_shape& shape, const material_surface& surface, std::size_t slot, packed_float2 extent) -> std::vector<std::byte> {
+    const auto baked = [&] {
+        auto key = facts(surface.program->state.get());
+        key.append_range(domain_key(shape, surface, slot, extent));
+        key.append_range(data::outcomes::borrowed(surface.instance).transform(particular).value_or(std::vector<std::byte>{}));
+        return key;
+    };
+    return surface.program != nullptr ? baked() : facts(surface.texel, shape.contents == 0U ? surface.rows : nullptr, shape.contents, shape.contents == 0U ? 0UZ : slot, surface.row_mask, extent);
+}
+
+// --- [BAKES]
+
+auto domain_of(const material_program& program, const material_shape& shape, const material_surface& surface, packed_float2 extent) -> material_domain {
+    const auto texels = surface.texels != 0U ? surface.texels : usual_texels;
+    const auto texel = std::max(extent.x, extent.y) / static_cast<float>(texels);
+    auto domain = material_program_domain_read(&program, extent.x, whole(extent.x / texel), whole(extent.y / texel));
+    domain.placement.origin = {.x = surface.corner.x, .y = surface.corner.y, .z = 0.0F};
+    const auto alone = [&] {
+        domain.across = domain.down = metal_wrap_mode_code_clamp;
+        domain.overlap = domain.feather = domain.stretch = 0.0F;
+        return domain;
+    };
+    return repeats(shape, extent) ? domain : alone();
+}
+
+auto opened(const material_surface& surface, const material_domain& domain, const std::optional<Bake_place>& place, std::vector<Held_bake>& bakes)
+    -> std::expected<std::shared_ptr<material_bake>, Failure> {
+    const auto instance = data::outcomes::borrowed(surface.instance);
+    const auto found = std::ranges::find_if(bakes, [&](const Held_bake& held) { return place == held.place; });
+    const auto edited = [&] {
+        std::ranges::rotate(bakes.begin(), found, std::ranges::next(found));
+        const auto bake = bakes.front().bake;
+        return bake->edit(*surface.program, instance).transform([&] { return bake; });
+    };
+    const auto created = [&] {
+        return material_bake::create(*surface.program, instance, domain, data::outcomes::borrowed(surface.environment), place ? held_share : whole_share, scheduling_pace_shared)
+            .transform([&](auto made) {
+                const std::shared_ptr<material_bake> bake{std::move(made)};
+                std::ranges::for_each(place, [&](const Bake_place& at) { bakes.insert(bakes.begin(), Held_bake{.place = at, .bake = bake}); });
+                return bake;
+            });
+    };
+    return found != bakes.end() ? edited() : created();
+}
+
+auto delivered(id<MTLDevice> device, material_bake& bake, const material_domain& domain, const std::uint32_t* _Nullable cancelled) -> std::expected<Baked_rows, Failure> {
+    const Progress progress{.cancelled = cancelled};
+    const auto texel = domain.placement.texel;
+    return bake.measure(wanted_rows, progress).and_then([&](const std::optional<material_measure>& measure) -> std::expected<Baked_rows, Failure> {
+        const auto described = [&](id<MTLTexture> _Nullable image) {
+            return Baked_rows{.texel = measure->least, .row_mask = measure->varying, .rows = image, .extent = {texel * static_cast<float>(domain.width), texel * static_cast<float>(domain.height)}};
+        };
+        const auto slices = static_cast<std::size_t>(std::popcount(measure->varying));
+        const graphics::scheduling::Shape shape{.format = MTLPixelFormatRGBA32Float, .extent = MTLSizeMake(domain.width, domain.height, 1U), .slices = slices};
+        const auto written = [&](id<MTLTexture> image) { return bake.write({.rows = (__bridge void*)image, .row_mask = measure->varying}, progress).transform([&] { return described(image); }); };
+        return slices == 0U ? std::expected<Baked_rows, Failure>{described(nil)} : graphics::scheduling::texture(device, shape).and_then(written);
+    });
+}
+
+auto keep_within(std::vector<Held_bake>& bakes, std::span<const material_shape> stated, id<MTLDevice> device) -> void {
+    std::erase_if(bakes, [&](const Held_bake& held) { return std::cmp_less_equal(std::ranges::count(stated, held.place.object, &material_shape::object), held.place.ordinal); });
+    const auto room = static_cast<double>(held_share) * static_cast<double>(available(device));
+    const auto size = [](const Held_bake& held) static { return static_cast<double>(held.bake->cost().bytes); };
+    const auto fits = [&](std::size_t index) { return index == 0U || std::ranges::fold_left(bakes | std::views::take(index + 1U) | std::views::transform(size), 0.0, std::plus{}) <= room; };
+    const auto kept = std::ranges::count_if(std::views::indices(bakes.size()), fits);
+    bakes.erase(bakes.begin() + kept, bakes.end());
+}
+
+auto form_surface(const Library& library,
+    const material_shape& shape,
+    const material_surface& surface,
+    packed_float2 extent,
+    std::vector<std::byte> key,
+    const std::optional<Bake_place>& place,
+    std::vector<Held_bake>& bakes,
+    const std::uint32_t* _Nullable cancelled) -> std::expected<std::shared_ptr<const Surface_rows>, Failure> {
+    const auto kept = [&](std::shared_ptr<const Program> program, std::vector<id<MTLTexture>> inputs, Baked_rows rows) {
+        return std::make_shared<const Surface_rows>(Surface_rows{.key = std::move(key), .program = std::move(program), .inputs = std::move(inputs), .baked = std::move(rows)});
     };
     const auto supplied = [&] -> std::expected<std::shared_ptr<const Surface_rows>, Failure> {
         const auto rows = borrowed(surface.rows);
         return library.rows(rows, surface.row_mask, MTLTextureUsageShaderRead)
-                   ? std::expected<std::shared_ptr<const Surface_rows>, Failure>{kept({}, {.texel = surface.texel, .row_mask = surface.row_mask, .rows = rows, .extent = extent})}
+                   ? std::expected<std::shared_ptr<const Surface_rows>, Failure>{kept({}, {}, {.texel = surface.texel, .row_mask = surface.row_mask, .rows = rows, .extent = extent})}
                    : failure(Cause::invalid, "the row mask and readable floating point array do not describe the same rows on this device");
     };
     const auto baked = [&] {
         const auto& program = *surface.program;
-        const auto texels = surface.texels != 0U ? surface.texels : usual_texels;
-        const auto texel = std::max(extent.x, extent.y) / static_cast<float>(texels);
-        const bool tiles = repeats(shape, extent);
-        const auto overlap = tiles ? overlap_share * std::min(extent.x, extent.y) : 0.0F;
-        const auto wrap = tiles ? metal_wrap_mode_code_periodic : metal_wrap_mode_code_clamp;
-        const material_domain domain{
-            .placement = {.origin = {.x = surface.corner.x, .y = surface.corner.y, .z = 0.0F}, .texel = texel},
-            .width = whole(extent.x / texel),
-            .height = whole(extent.y / texel),
-            .across = wrap,
-            .down = wrap,
-            .overlap = overlap,
-            .feather = feather_share * overlap
+        const auto domain = domain_of(program, shape, surface, extent);
+        const auto rendered = [&](const std::shared_ptr<material_bake>& bake) {
+            return delivered(library.device(), *bake, domain, cancelled).transform([&](Baked_rows rows) {
+                auto inputs = bake->inputs();
+                std::ranges::for_each(data::outcomes::borrowed(surface.instance), [&](const material_instance& instance) {
+                    inputs.append_range(
+                        viewed(instance.textures, instance.texture_count) | std::views::transform(borrowed) | std::views::filter([](id<MTLTexture> _Nullable image) static { return image != nil; }));
+                });
+                return kept(program.state, std::move(inputs), std::move(rows));
+            });
         };
         return graphics::scheduling::valid({{.holds = program.state->library.get() == &library, .reason = "the program belongs to another material library"},
-                                               {.holds = texels <= library.longest_side(), .reason = "the maps exceed this device's resolution"},
+                                               {.holds = std::max(domain.width, domain.height) <= library.longest_side(), .reason = "the maps exceed this device's resolution"},
                                                {.holds = std::isfinite(surface.corner.x) && std::isfinite(surface.corner.y), .reason = "the bake needs a finite corner"}})
-            .and_then(
-                [&] { return graphics::materials::rasterized(program, domain, data::outcomes::borrowed(surface.environment).value_or(material_environment{}), scheduling_pace_shared, wanted_rows); })
-            .transform([&](Baked_rows rows) { return kept(program.state, std::move(rows)); });
+            .and_then([&] { return opened(surface, domain, place, bakes); })
+            .and_then(rendered);
     };
     return !positive(extent) ? failure(Cause::invalid, "maps state their finite positive extent in meters") : surface.program != nullptr ? baked() : supplied();
 }
@@ -669,7 +759,9 @@ auto graphics::materials::Surface_rows::is_opaque() const -> bool { return baked
 
 auto graphics::materials::traces_rays(id<MTLDevice> device) -> bool { return device.supportsRaytracing && [device supportsFamily:MTLGPUFamilyApple9]; }
 
-auto graphics::materials::formed_shapes(const Library& library, std::span<const material_shape> stated, std::optional<const Shapes&> former) -> std::expected<std::shared_ptr<const Shapes>, Failure> {
+auto graphics::materials::formed_shapes(
+    const Library& library, std::span<const material_shape> stated, std::optional<const Shapes&> former, std::vector<Held_bake>& bakes, const std::uint32_t* _Nullable cancelled)
+    -> std::expected<std::shared_ptr<const Shapes>, Failure> {
     const auto edit = former.transform([](const Shapes& before) static { return before.edit + 1U; }).value_or(1U);
     const auto standing = former.transform([](const Shapes& before) static { return std::span<const Placed_shape>{before.placed}; }).value_or(std::span<const Placed_shape>{});
     const auto ordinals = numbered(stated);
@@ -679,14 +771,24 @@ auto graphics::materials::formed_shapes(const Library& library, std::span<const 
         const auto found = same.begin();
         return found != same.end() ? std::optional<const Placed_shape&>{*found} : std::nullopt;
     };
-    const auto surfaced = [&](const material_shape& shape, const material_surface& surface, std::size_t slot) {
+    const auto place_of = [&](std::size_t index, const material_surface& surface, std::size_t slot, packed_float2 extent) {
+        const auto changed = former_of(index).transform([&](const Placed_shape& before) { return slot < before.surfaces.size() && before.surfaces[slot]->program != nullptr; }).value_or(false);
+        return changed && surface.program != nullptr
+                   ? std::optional{Bake_place{.object = stated[index].object, .ordinal = ordinals[index], .slot = slot, .domain = domain_key(stated[index], surface, slot, extent)}}
+                   : std::nullopt;
+    };
+    const auto surfaced = [&](std::size_t index, const material_surface& surface, std::size_t slot) {
+        const auto& shape = stated[index];
         const auto extent = extent_of(shape, surface);
         auto key = surface_key(shape, surface, slot, extent);
         const auto held = std::ranges::find(known, key, [](const auto& rows) static { return rows->key; });
-        return held != known.end() ? std::expected<std::shared_ptr<const Surface_rows>, Failure>{*held} : form_surface(library, shape, surface, extent, std::move(key)).transform([&](auto made) {
-            known.push_back(made);
-            return made;
-        });
+        const auto formed = [&] {
+            return form_surface(library, shape, surface, extent, std::move(key), place_of(index, surface, slot, extent), bakes, cancelled).transform([&](auto made) {
+                known.push_back(made);
+                return made;
+            });
+        };
+        return held != known.end() ? std::expected<std::shared_ptr<const Surface_rows>, Failure>{*held} : formed();
     };
     const auto placed = [&](const auto& entry) {
         const auto& [position, shape] = entry;
@@ -718,7 +820,7 @@ auto graphics::materials::formed_shapes(const Library& library, std::span<const 
         const auto formed = [&] {
             return traverse(std::views::enumerate(surfaces), [&](const auto& row) {
                 const auto& [slot, surface] = row;
-                return surfaced(shape, surface, static_cast<std::size_t>(slot)).transform_error(placed_at(std::format("shapes[{}].surfaces[{}]", index, slot)));
+                return surfaced(index, surface, static_cast<std::size_t>(slot)).transform_error(placed_at(std::format("shapes[{}].surfaces[{}]", index, slot)));
             });
         };
         return accepted(library, shape, std::format("shapes[{}]", index)).and_then(formed).transform(standing_at);
@@ -749,8 +851,12 @@ auto graphics::materials::formed_shapes(const Library& library, std::span<const 
                : !traces_rays(library.device()) ? failure(Cause::unsupported, "this device draws one plane alone, as it has no intersection function buffers")
                                                 : make_rays(library, stated, made.placed, made.earlier).transform(traced);
     };
-    return stated.empty() || stated.size() > UINT32_MAX / material_ray_kinds ? failure(Cause::invalid, "a scene needs one or more shapes")
-                                                                             : traverse(std::views::enumerate(stated), placed).and_then(assembled);
+    const auto formed = [&] {
+        auto shapes = traverse(std::views::enumerate(stated), placed);
+        keep_within(bakes, stated, library.device());
+        return std::move(shapes).and_then(assembled);
+    };
+    return stated.empty() || stated.size() > UINT32_MAX / material_ray_kinds ? failure(Cause::invalid, "a scene needs one or more shapes") : formed();
 }
 
 auto graphics::materials::with_rays(const Shapes& shapes) -> std::expected<std::shared_ptr<const Shapes>, Failure> {

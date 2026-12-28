@@ -35,8 +35,10 @@ using data::outcomes::each;
 using graphics::materials::answered;
 using graphics::materials::available;
 using graphics::materials::borrowed;
+using graphics::materials::Held_bake;
 using graphics::materials::independent;
 using graphics::materials::Library;
+using graphics::materials::Lighting;
 using graphics::materials::loaded;
 using graphics::materials::Rays;
 using graphics::materials::refused;
@@ -61,6 +63,7 @@ using graphics::scheduling::Range;
 using graphics::scheduling::required;
 using graphics::scheduling::Schedule;
 using graphics::scheduling::Shape;
+using graphics::scheduling::stopped;
 using graphics::scheduling::texture;
 using graphics::scheduling::Transient;
 using graphics::scheduling::Transients;
@@ -76,6 +79,8 @@ constexpr auto rays_at_surface = 3U;
 constexpr auto most_samples = 65536U;
 constexpr auto depth_span = 100.0F;
 constexpr auto least_radius = 1.0e-6F;
+constexpr auto least_turn = 1.0e-12F;
+constexpr auto least_distance = 1.01F;
 
 }
 
@@ -128,7 +133,8 @@ struct material_scene {
     std::shared_ptr<const Library> library;
     std::shared_ptr<const Shapes> shapes;
     std::vector<std::shared_ptr<Picture>> pictures{};
-    std::optional<material_lighting> photographic{};
+    std::vector<Held_bake> bakes{};
+    std::shared_ptr<const Lighting> photographic{};
     std::mutex editing{};
     std::mutex lighting{};
     mutable std::mutex turn{};
@@ -138,7 +144,7 @@ namespace {
 
 struct Drawing {
     const Shapes& shapes;
-    const material_lighting& lighting;
+    const Lighting& lighting;
     std::vector<std::byte> lamps;
     std::vector<id<MTLAllocation>> reached;
     id<MTLBuffer> _Nullable traced_openings;
@@ -151,10 +157,9 @@ struct Lamps {
     id<MTLBuffer> masks;
 };
 
-struct Framing {
-    simd_float3 toward;
-    float distance;
-    float share;
+struct Drawn_part {
+    material_scene::Drawn_shot shown;
+    bool whole;
 };
 
 struct Clip_matrices {
@@ -227,30 +232,21 @@ auto clip_matrices(const metal_depth_view& view) -> Clip_matrices {
     };
 }
 
-auto framing_of(material_view view) -> Framing {
-    switch (view) {
-    case material_view_face:
-        return {.toward = {0.0F, 0.0F, 1.0F}, .distance = 0.0F, .share = 1.0F};
-    case material_view_close:
-        return {.toward = {0.0F, 0.0F, 1.0F}, .distance = 0.0F, .share = 0.18F};
-    case material_view_grazing:
-        return {.toward = {-0.27F, -0.75F, 0.6F}, .distance = 2.5F, .share = 1.0F};
-    case material_view_corner:
-        return {.toward = {-0.56F, -0.7F, 0.45F}, .distance = 6.0F, .share = 1.0F};
-    }
-}
-
-auto framed(const material_bounds& bounds, material_view view, float aspect) -> metal_depth_view {
-    const auto [toward, distance, share] = framing_of(view);
+auto framed(const material_bounds& bounds, const material_view& view, float aspect) -> metal_depth_view {
+    const auto toward = loaded(view.toward);
+    const auto share = view.share > 0.0F ? view.share : 1.0F;
     const auto low = loaded(bounds.least);
     const auto high = loaded(bounds.most);
     const auto middle = simd_mix(low, high, simd_float3(0.5F));
     const auto radius = std::max(0.5F * simd_distance(low, high), least_radius);
-    const auto back = simd_normalize(toward);
-    const auto right = simd_normalize(simd_cross(std::abs(back.z) < 1.0F ? simd_float3{0.0F, 0.0F, 1.0F} : simd_float3{0.0F, 1.0F, 0.0F}, back));
+    const simd_float3 upright{0.0F, 0.0F, 1.0F};
+    const auto back = simd_length_squared(toward) > 0.0F ? simd_normalize(toward) : upright;
+    const auto across = [&](simd_float3 above) { return simd_cross(above, back); };
+    const auto sideways = std::array{across(loaded(view.up)), across(upright), across(simd_float3{0.0F, 1.0F, 0.0F})};
+    const auto right = simd_normalize(*std::ranges::find_if(sideways, [](simd_float3 side) static { return simd_length_squared(side) > least_turn; }));
     const auto up = simd_cross(back, right);
-    const bool parallel = distance == 0.0F;
-    const auto away = radius * (parallel ? 2.0F : distance);
+    const bool parallel = !(view.distance > 0.0F);
+    const auto away = radius * (parallel ? 2.0F : std::max(view.distance, least_distance));
     const auto eye = middle + away * back;
     const auto reach = [&](std::uint32_t at) {
         const auto offset = simd_float3{(at & 1U) != 0U ? high.x : low.x, (at & 2U) != 0U ? high.y : low.y, (at & 4U) != 0U ? high.z : low.z} - eye;
@@ -269,7 +265,7 @@ auto framed(const material_bounds& bounds, material_view view, float aspect) -> 
 
 // --- [LAMPS]
 
-auto lamps_of(const material_lighting& lighting, const material_bounds& bounds, id<MTLDevice> device) -> std::expected<Lamps, Failure> {
+auto lamps_of(const Lighting& lighting, const material_bounds& bounds, id<MTLDevice> device) -> std::expected<Lamps, Failure> {
     const auto low = loaded(bounds.least);
     const auto high = loaded(bounds.most);
     const bool stands = lighting.rig.size > 0.0F;
@@ -328,14 +324,20 @@ auto arguments_of(const Drawing& drawing, const material_path_view& view, id<MTL
     return arguments;
 }
 
-auto shade(const Drawing& drawing, Schedule& schedule, const material_path_view& first, std::uint32_t samples, id<MTLBuffer> _Nullable openings, std::vector<id<MTLTexture> _Nullable> planes)
+auto gathered(std::uint32_t samples, const std::uint32_t* _Nullable cancelled, auto draw) -> std::expected<std::uint32_t, Failure> {
+    return data::outcomes::iterate(0U, [&](std::uint32_t done) -> std::expected<std::optional<std::uint32_t>, Failure> {
+        const bool ends = done == samples || stopped(data::outcomes::borrowed(cancelled));
+        return ends ? std::expected<std::optional<std::uint32_t>, Failure>{std::nullopt} : draw(done).transform([&] { return std::optional{done + 1U}; });
+    });
+}
+
+auto shade(const Drawing& drawing, Schedule& schedule, const material_path_view& first, id<MTLBuffer> _Nullable openings, std::vector<id<MTLTexture> _Nullable> planes)
     -> std::expected<void, Failure> {
     const bool lit = planes.front() != nil;
     const auto rounds = lit ? std::max((first.light_count + material_shaded_lamps - 1U) / material_shaded_lamps, 1U) : 1U;
-    return each(std::views::indices(rounds * samples), [&](std::uint32_t index) {
+    return each(std::views::indices(rounds), [&](std::uint32_t round) {
         auto view = first;
-        view.frame += index / rounds;
-        view.round = index % rounds;
+        view.round = round;
         view.rounds = rounds;
         const auto& lens = view.view.camera.lens;
         return schedule.run(Pass{
@@ -348,7 +350,8 @@ auto shade(const Drawing& drawing, Schedule& schedule, const material_path_view&
     });
 }
 
-auto trace(const Drawing& drawing, Schedule& schedule, const material_path_view& first, std::uint32_t samples, id<MTLTexture> picture) -> std::expected<void, Failure> {
+auto trace(const Drawing& drawing, Schedule& schedule, const material_path_view& first, std::uint32_t samples, id<MTLTexture> picture, const std::uint32_t* _Nullable cancelled = nullptr)
+    -> std::expected<std::uint32_t, Failure> {
     const auto device = drawing.shapes.library->device();
     const auto& lens = first.view.camera.lens;
     const auto pieces = [](std::size_t length, std::size_t piece) static { return (length + piece - 1U) / piece; };
@@ -360,10 +363,10 @@ auto trace(const Drawing& drawing, Schedule& schedule, const material_path_view&
     const auto height = std::size_t{lens.height};
     const auto rows = rounds == 1U ? height : std::min(height, full >= traced_side ? full / traced_side * traced_side : full);
     const auto strips = pieces(height, std::max(rows, 1UZ));
-    const auto traced = [&](id<MTLBuffer> paths, std::size_t index) {
-        const auto row = index / rounds / samples * rows;
+    const auto traced = [&](id<MTLBuffer> paths, std::uint32_t sample, std::size_t index) {
+        const auto row = index / rounds * rows;
         auto view = first;
-        view.frame += static_cast<std::uint32_t>(index / rounds % samples);
+        view.frame += sample;
         view.row = static_cast<std::uint32_t>(row);
         view.round = static_cast<std::uint32_t>(index % rounds);
         view.rounds = static_cast<std::uint32_t>(rounds);
@@ -382,7 +385,8 @@ auto trace(const Drawing& drawing, Schedule& schedule, const material_path_view&
     };
     return rows == 0U ? failure(Cause::out_of_memory, "a row of paths does not fit in device memory")
                       : buffer(device, sizeof(material_path) * (rounds > 1U ? lens.width * rows : 1U)).and_then([&](id<MTLBuffer> paths) {
-                            return each(std::views::indices(strips * samples * rounds), [&](std::size_t index) { return traced(paths, index); });
+                            return gathered(
+                                samples, cancelled, [&](std::uint32_t sample) { return each(std::views::indices(strips * rounds), [&](std::size_t index) { return traced(paths, sample, index); }); });
                         });
 }
 
@@ -486,8 +490,8 @@ auto denoise(const Drawing& drawing, Schedule& schedule, const material_path_vie
         return schedule.run(Command{.touched = {{.resource = from}, {.resource = output, .written = true}}, .encode = copy});
     };
     return prepared()
-        .and_then([&] { return shade(drawing, schedule, inside, 1U, drawing.shaded_openings, planes); })
-        .and_then([&] { return trace(drawing, schedule, inside, samples, guide(0U)); })
+        .and_then([&] { return shade(drawing, schedule, inside, drawing.shaded_openings, planes); })
+        .and_then([&] { return trace(drawing, schedule, inside, samples, guide(0U)).transform([](std::uint32_t) static {}); })
         .and_then(rebuilt)
         .and_then([&] { return each(filled(denoiser.staged), delivered); });
 }
@@ -545,7 +549,8 @@ auto draw_shot(const Drawing& drawing,
     std::uint32_t index,
     MTLSize size,
     std::span<const id<MTLTexture> _Nullable, plane_count> planes,
-    std::optional<material_scene::Drawn_shot> held) -> std::expected<material_scene::Drawn_shot, Failure> {
+    std::optional<material_scene::Drawn_shot> held,
+    const std::uint32_t* _Nullable cancelled) -> std::expected<Drawn_part, Failure> {
     const auto& library = *drawing.shapes.library;
     const auto edit = drawing.shapes.edit;
     const auto lighting = drawing.lighting.identity;
@@ -583,12 +588,17 @@ auto draw_shot(const Drawing& drawing,
         std::vector<id<MTLTexture> _Nullable> chosen{nil};
         chosen.append_range(beside);
         const bool wanted = start == 0U && std::ranges::any_of(beside, [](id<MTLTexture> _Nullable plane) static { return plane != nil; });
-        return wanted ? shade(drawing, schedule, view, 1U, openings, std::move(chosen)) : std::expected<void, Failure>{};
+        return wanted ? shade(drawing, schedule, view, openings, std::move(chosen)) : std::expected<void, Failure>{};
     };
-    const auto gathered = [&] {
+    const auto added = [&] {
         const auto view = view_at(size);
-        return (shot.method == material_method_traced ? trace(drawing, schedule, view, shot.samples, planes.front()) : shade(drawing, schedule, view, shot.samples, openings, {planes.front()}))
-            .transform([&] { return kept(std::saturating_add(start, shot.samples), 0U, std::nullopt); });
+        const auto shaded = [&](std::uint32_t sample) {
+            auto next = view;
+            next.frame += sample;
+            return shade(drawing, schedule, next, openings, {planes.front()});
+        };
+        return (shot.method == material_method_traced ? trace(drawing, schedule, view, shot.samples, planes.front(), cancelled) : gathered(shot.samples, cancelled, shaded))
+            .transform([&](std::uint32_t done) { return Drawn_part{.shown = kept(std::saturating_add(start, done), 0U, std::nullopt), .whole = done == shot.samples}; });
     };
     const auto rebuilt = [&] {
         const auto pixels = [](MTLSize extent) static { return reconstruction_size{.width = static_cast<std::uint32_t>(extent.width), .height = static_cast<std::uint32_t>(extent.height)}; };
@@ -608,24 +618,28 @@ auto draw_shot(const Drawing& drawing,
             view.centered = 1U;
             view.seed += frames;
             return denoise(drawing, schedule, view, shot.samples, follows, denoiser, planes.front()).transform([&] {
-                return kept(std::saturating_add(follows ? known->samples : 0U, shot.samples), frames + 1U, std::move(denoiser));
+                return Drawn_part{.shown = kept(std::saturating_add(follows ? known->samples : 0U, shot.samples), frames + 1U, std::move(denoiser)), .whole = true};
             });
         };
         return (follows ? std::expected<material_scene::Denoiser, Failure>{*std::move(prior)} : resized()).and_then(draw);
     };
-    return guide().and_then([&] { return denoised ? rebuilt() : gathered(); });
+    return guide().and_then([&] { return denoised ? rebuilt() : added(); });
 }
 
 auto render(material_scene& scene,
     std::shared_ptr<const Shapes> shapes,
-    const material_lighting& lighting,
+    const Lighting& lighting,
     std::span<const material_shot> shots,
     const std::array<id<MTLTexture> _Nullable, plane_count>& planes,
-    scheduling_pace pace) -> std::expected<void, Failure> {
+    scheduling_pace pace,
+    const std::uint32_t* _Nullable cancelled) -> std::expected<void, Failure> {
     const auto& library = *scene.library;
     const auto takes = [&](material_method method) { return std::ranges::contains(shots, method, &material_shot::method); };
     const bool traces = takes(material_method_traced) || takes(material_method_denoised);
-    const auto lined = [&](const Rays& rays, const Kernel& kernel, bool needed) { return needed ? openings_of(library, rays, kernel) : std::expected<id<MTLBuffer>, Failure>{nil}; };
+    const auto lined = [&](const Rays& rays, const Kernel& kernel, bool needed) {
+        const auto found = [&] { return library.queue->prepare(std::span{&kernel, 1UZ}, data::outcomes::borrowed(cancelled)).and_then([&] { return openings_of(library, rays, kernel); }); };
+        return needed ? found() : std::expected<id<MTLBuffer>, Failure>{nil};
+    };
     const auto drawn = [&](id<MTLBuffer> _Nullable traced, id<MTLBuffer> _Nullable shaded, Lamps lamps) -> std::expected<void, Failure> {
         const auto radiance = planes.front();
         const auto stream = scene.picture(radiance);
@@ -639,19 +653,24 @@ auto render(material_scene& scene,
         drawing.reached.append_range(std::array{filled(traced), filled(shaded)} | std::views::join);
         auto held = std::exchange(stream->shots, {});
         held = held.size() == shots.size() ? std::move(held) : std::vector<material_scene::Drawn_shot>{};
-        std::vector<material_scene::Drawn_shot> done{};
+        std::vector<Drawn_part> done{};
         done.reserve(shots.size());
         const auto step = [&](Schedule& schedule, const auto& entry) {
             const auto& [index, shot] = entry;
             const auto at = static_cast<std::size_t>(index);
-            return draw_shot(drawing, schedule, shot, static_cast<std::uint32_t>(at), size, planes, at < held.size() ? std::optional{std::move(held[at])} : std::nullopt)
-                .transform([&](material_scene::Drawn_shot shown) { done.push_back(std::move(shown)); });
+            auto before = at < held.size() ? std::optional{std::move(held[at])} : std::nullopt;
+            const auto next = [&] { return draw_shot(drawing, schedule, shot, static_cast<std::uint32_t>(at), size, planes, std::move(before), cancelled); };
+            const auto left = [&] { return std::expected<Drawn_part, Failure>{Drawn_part{.shown = std::move(before).value_or(material_scene::Drawn_shot{}), .whole = false}}; };
+            return (stopped(data::outcomes::borrowed(cancelled)) ? left() : next()).transform([&](Drawn_part part) { done.push_back(std::move(part)); });
         };
         const auto finished = independent(planes, drawing.reached)
                                   ? library.queue->submit([&](Schedule& schedule) { return each(std::views::enumerate(shots), [&](const auto& entry) { return step(schedule, entry); }); },
                                         {.pace = pace.command > 0.0F || takes(material_method_traced) ? pace : scheduling_pace_frame})
                                   : failure(Cause::invalid, "the planes of the picture overlap one another or an input of the scene");
-        return finished.transform([&] { stream->shots = std::move(done); });
+        return finished.and_then([&]() -> std::expected<void, Failure> {
+            stream->shots = done | std::views::transform([](Drawn_part& part) static { return std::move(part.shown); }) | std::ranges::to<std::vector>();
+            return std::ranges::all_of(done, &Drawn_part::whole) ? std::expected<void, Failure>{} : failure(Cause::cancelled, "the caller stopped the picture");
+        });
     };
     const auto open = [&](Lamps lamps) {
         const bool guides = std::ranges::any_of(planes | std::views::drop(1U), [](id<MTLTexture> _Nullable plane) static { return plane != nil; });
@@ -675,20 +694,26 @@ auto material_method_supports(const material_library* library, material_method m
         .value_or(false);
 }
 
-auto material_scene_create(material_library* library, const material_shape* shapes, size_t count, material_scene* _Nullable* _Nonnull scene, const material_error* _Nullable* _Nullable error) noexcept
-    -> material_status {
+auto material_scene_create(material_library* library,
+    const material_shape* shapes,
+    size_t count,
+    const uint32_t* _Nullable cancelled,
+    material_scene* _Nullable* _Nonnull scene,
+    const material_error* _Nullable* _Nullable error) noexcept -> material_status {
     return answered(data::outcomes::borrowed(error), contain([&] {
+        std::vector<Held_bake> bakes{};
         return graphics::materials::on_device(*library)
-            .and_then([&](const Library& opened) { return graphics::materials::formed_shapes(opened, viewed(shapes, count), std::nullopt); })
+            .and_then([&](const Library& opened) { return graphics::materials::formed_shapes(opened, viewed(shapes, count), std::nullopt, bakes, cancelled); })
             .transform([&](std::shared_ptr<const Shapes> formed) { *scene = std::make_unique<material_scene>(library->state, std::move(formed)).release(); });
     }));
 }
 
-auto material_scene_edit(material_scene* scene, const material_shape* shapes, size_t count, const material_error* _Nullable* _Nullable error) noexcept -> material_status {
+auto material_scene_edit(material_scene* scene, const material_shape* shapes, size_t count, const uint32_t* _Nullable cancelled, const material_error* _Nullable* _Nullable error) noexcept
+    -> material_status {
     return answered(data::outcomes::borrowed(error), contain([&] {
         const std::unique_lock editing{scene->editing};
         const auto former = scene->standing();
-        return graphics::materials::formed_shapes(*scene->library, viewed(shapes, count), *former).transform([&](std::shared_ptr<const Shapes> formed) {
+        return graphics::materials::formed_shapes(*scene->library, viewed(shapes, count), *former, scene->bakes, cancelled).transform([&](std::shared_ptr<const Shapes> formed) {
             const std::unique_lock turn{scene->turn};
             scene->shapes = std::move(formed);
         });
@@ -709,24 +734,23 @@ auto material_scene_render(material_scene* scene,
     size_t count,
     const material_picture* picture,
     scheduling_pace pace,
+    const uint32_t* _Nullable cancelled,
     const material_error* _Nullable* _Nullable error) noexcept -> material_status {
     return answered(data::outcomes::borrowed(error), contain([&] -> std::expected<void, Failure> {
         const auto& library = *scene->library;
         const auto stated = viewed(shots, count);
         const auto planes = planes_of(*picture);
-        const auto photographic = [&] -> std::expected<const material_lighting*, Failure> {
+        const auto photographic = [&] {
             const std::unique_lock held{scene->lighting};
-            const auto made = [&] {
-                return graphics::materials::make_lighting(library, material_light_rig_photographic).transform([&](material_lighting rig) -> const material_lighting* {
-                    return &scene->photographic.emplace(std::move(rig));
-                });
-            };
-            return scene->photographic ? std::expected<const material_lighting*, Failure>{&*scene->photographic} : made();
+            return graphics::materials::make_lighting(library, material_light_rig_photographic, scene->photographic).transform([&](std::shared_ptr<const Lighting> made) {
+                scene->photographic = made;
+                return made;
+            });
         };
-        const auto lit = [&] -> std::expected<const material_lighting*, Failure> {
+        const auto lit = [&] -> std::expected<std::shared_ptr<const Lighting>, Failure> {
             return lighting == nullptr                               ? photographic()
                    : lighting->library.get() != scene->library.get() ? failure(Cause::invalid, "the lighting belongs to another material library")
-                                                                     : std::expected<const material_lighting*, Failure>{lighting};
+                                                                     : std::expected<std::shared_ptr<const Lighting>, Failure>{lighting->standing()};
         };
         const auto standing = [&]() -> std::expected<std::shared_ptr<const Shapes>, Failure> {
             const auto shapes = scene->standing();
@@ -742,8 +766,8 @@ auto material_scene_render(material_scene* scene,
             const bool flat = std::ranges::all_of(stated, [](material_method method) static { return method == material_method_shaded; }, &material_shot::method);
             return shapes->rays || flat ? std::expected<std::shared_ptr<const Shapes>, Failure>{shapes} : traced();
         };
-        return accepted(library, stated, planes).and_then(lit).and_then([&](const material_lighting* used) {
-            return standing().and_then([&](const std::shared_ptr<const Shapes>& shapes) { return render(*scene, shapes, *used, stated, planes, pace); });
+        return accepted(library, stated, planes).and_then(lit).and_then([&](const std::shared_ptr<const Lighting>& used) {
+            return standing().and_then([&](const std::shared_ptr<const Shapes>& shapes) { return render(*scene, shapes, *used, stated, planes, pace, cancelled); });
         });
     }));
 }
