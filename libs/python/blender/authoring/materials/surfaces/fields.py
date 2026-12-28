@@ -461,6 +461,9 @@ def _measured(maps: MaterialMaps, /) -> dict[str, Plane]:
 
     A coat, a colored haze or a mix of metals needs the full OpenPBR closure. A film can lie directly
     on the measured conductor, and shares its normal and both highlights.
+
+    Returns:
+        One index and extinction in three bands and the area they cover, or nothing for an unmatched finish.
     """
     metal, edge = maps["conductor"], maps["edge_tint"]
     part = maps.listing.parts.get("metal_conductor")
@@ -516,9 +519,7 @@ def _restated(maps: MaterialMaps, white_luminance: float, /) -> dict[str, Plane]
     }
 
 
-def interior(
-    maps: MaterialMaps, coordinates: Input, /, *, meters_per_unit: float = 1.0, extension: Literal["REPEAT", "EXTEND", "CLIP", "MIRROR"] = "EXTEND"
-) -> tuple[MaterialMaps, Expr | None]:
+def interior(maps: MaterialMaps, coordinates: Input, /, *, meters_per_unit: float = 1.0, extension: Literal["REPEAT", "EXTEND", "CLIP", "MIRROR"] = "EXTEND") -> tuple[MaterialMaps, Expr | None]:
     """Separates the medium of a solid from its interfaces, leaving a thin wall its surface tint.
 
     `coordinates` locate a point inside the body on its maps without a surface UV. Pass `None` on
