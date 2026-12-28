@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Generator, Mapping
 from contextlib import nullcontext
-from functools import cached_property, partial
+from functools import cached_property, partial, reduce
 from pathlib import Path
 from types import MappingProxyType
 from typing import Annotated, ClassVar, Final
@@ -134,7 +134,7 @@ class Delivery(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def files(self, addon: Addon, pictures: tuple[FinishedPicture, ...], *, told: tuple[TextKey | NumberKey, ...] = ()) -> Outcome[tuple[Callable[[], Outcome[Path]], ...]]:
         """Returns one write per picture and used deliverable, every path and encoding settled before the first runs.
 
-        No file is written over another. Camera and scene are added to a template under which two pictures would share one, and a deliverable that shares name, format and folder with an earlier one is numbered.
+        No file is written over another. Camera and scene are added to a template under which two pictures would share one, and a deliverable whose name an earlier one of its format and folder has takes the next free number.
 
         Args:
             addon: Add-on holding the list.
@@ -152,12 +152,15 @@ class Delivery(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             return OutputName.of(settings.template).bind(whole)
 
         def placed(rows: tuple[DeliverableSettings, ...], name: OutputName) -> Outcome[tuple[Callable[[], Outcome[Path]], ...]]:
-            alike = tuple((row.name, row.format, row.folder) for row in rows)
-            items = tuple(f"{row.name} {earlier + 1}" if (earlier := alike[:index].count(alike[index])) else row.name for index, row in enumerate(rows))
+            def titled(titles: tuple[tuple[str, str, str], ...], row: DeliverableSettings) -> tuple[tuple[str, str, str], ...]:
+                taken = {title.casefold() for title, *place in titles if place == [row.format, row.folder]}
+                free = (row.name, *(f"{row.name} {number}" for number in range(2, len(rows) + 1)))
+                return (*titles, (next(title for title in free if title.casefold() not in taken), row.format, row.folder))
+
             return accumulated(
                 scene_named(picture.fields).bind(lambda scene: combined(row.deliverable(scene), ScenePaths.path(addon, scene)).bind(partial(located, name, item, picture, scene)))
                 for picture in pictures
-                for row, item in zip(rows, items, strict=True)
+                for row, (item, *_) in zip(rows, reduce(titled, rows, ()), strict=True)
             )
 
         def located(name: OutputName, item: str, picture: FinishedPicture, scene: bpy.types.Scene, deliverable: Deliverable, path: OutputPath) -> Outcome[Callable[[], Outcome[Path]]]:
