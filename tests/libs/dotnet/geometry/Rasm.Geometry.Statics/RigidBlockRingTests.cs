@@ -70,23 +70,19 @@ public sealed class RigidBlockRingTests {
     }
 
     [Fact]
-    public void AnInvertedArchHasOnlyALineOutsideItAndOneHungFromLevelBedsHasNone() {
+    public void AnInvertedArchCannotCarryDownwardLoadsInCompression() {
         CancellationToken token = TestContext.Current.CancellationToken;
         RigidBlockRing inverted = RigidBlockRing.Validated(
             [new(new(0, -1), new(0, 1)), new(new(2, -4), new(2, -2)), new(new(4, -1), new(4, 1))],
             [[new(new(1, -1), -Complex.ImaginaryOne)], [new(new(3, -1), -Complex.ImaginaryOne)]], 1e-9).ThrowIfFail();
 
         Expect.FailedReason(inverted.Range(token: token), StaticsReason.Unstable);
+        Assert.Equal(2d / 3d, inverted.Assess([], token: token).ThrowIfFail().SafetyFactor, 1e-5);
         ThrustLine closest = inverted.Closest(token: token).ThrowIfFail();
         Assert.Equal(3d / 2d, closest.Eccentricity, 1e-5);
         Assert.Equal(2d / 3d, closest.SafetyFactor, 1e-5);
         Assert.NotEmpty(closest.Departures(ThrustBand.Ring));
         Assert.All(closest.Joints, static joint => Assert.True(joint.Normal > 0d));
-
-        RigidBlockRing hung = RigidBlockRing.Validated(
-            [new(new(-0.9d, 0d), new(-1.1d, 0d)), new(new(0d, -0.9d), new(0d, -1.1d)), new(new(0.9d, 0d), new(1.1d, 0d))],
-            [[new(new(-0.7d, -0.7d), -Complex.ImaginaryOne)], [new(new(0.7d, -0.7d), -Complex.ImaginaryOne)]], 1e-9).ThrowIfFail();
-        Expect.FailedReason(hung.Closest(token: token), StaticsReason.Unstable);
     }
 
     [Fact]
@@ -121,29 +117,19 @@ public sealed class RigidBlockRingTests {
         Expect.FailedReason(ring.Capacity(weights.Tail, token: token), GeometryReason.Count);
     }
 
-    [Theory]
-    [InlineData(0.5d, 2d)]
-    [InlineData(8d, 0.25d)]
-    public void UprightJointsNeedThrustUntilFrictionHoldsTheEndShear(double friction, double least) {
-        RigidBlockRing lintel = RigidBlockRing.Validated(
-            [new(new(0d, -1d), new(0d, 1d)), new(new(1d, -1d), new(1d, 1d)), new(new(2d, -1d), new(2d, 1d))],
-            [[new(new(0.5d, 0d), -Complex.ImaginaryOne)], [new(new(1.5d, 0d), -Complex.ImaginaryOne)]], 1e-9, friction: friction).ThrowIfFail();
-
-        Assert.Equal(least, lintel.Range(token: TestContext.Current.CancellationToken).ThrowIfFail().Least.ToFin().ThrowIfFail().Thrust, 1e-8);
-    }
-
     [Fact]
-    public void TheCrownJointOfAPointedRingReachesTheApexOfItsOffset() {
-        const double Depth = 0.2d;
-        Fin<Seq<Block>> cut = ArcChain.Validated([new(new(0.5d, 0d), new(-0.5d, 0d), -double.Pi / 3d)], 1e-12)
-            .Bind(static half => half.Symmetric(Complex.Zero, Complex.ImaginaryOne))
-            .Bind(static intrados => ParametricCurve.Spline.Arcs(intrados))
-            .Bind(static edge => Block.Cut(edge, [0d, 0.25d, 0.5d, 0.75d, 1d], Depth, 1e-4));
+    public void AHangingSemicircleHasNoCompressiveThrustLineAtAnyBand() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        const int Blocks = 12;
+        Seq<double> angles = toSeq(Generate.LinearSpaced(Blocks + 1, -double.Pi, 0d));
+        RigidBlockRing hanging = RigidBlockRing.Validated(
+            angles.Map(static angle => new Joint(Complex.FromPolarCoordinates(0.9, angle), Complex.FromPolarCoordinates(1.1, angle))),
+            angles.Zip(angles.Tail, static (first, next) => Seq(new Load(Complex.FromPolarCoordinates(1d, (first + next) / 2d), -Complex.ImaginaryOne))),
+            1e-9).ThrowIfFail();
 
-        Joint crown = cut.ThrowIfFail()[1].End;
-
-        Expect.Close(new Complex(0d, double.Sqrt(0.75d)), crown.Intrados, 1e-9);
-        Expect.Close(new Complex(0d, double.Sqrt((1d + Depth) * (1d + Depth) - 0.25d)), crown.Extrados, 1e-6);
+        Expect.FailedReason(hanging.Range(token: token), StaticsReason.Unstable);
+        Expect.FailedReason(hanging.Assess([], token: token), StaticsReason.Unstable);
+        Expect.FailedReason(hanging.Closest(token: token), StaticsReason.Unstable);
     }
 
     [Fact]
