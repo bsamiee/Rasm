@@ -81,7 +81,7 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
                           let hidden = selected.Choose(id => Optional(doc.Objects.FindId(id))
                               .Filter(owner => drafting || (held.Contains(id) && ArchObjects.Definition.State(owner).ToOption().Exists(static arch => arch.Ring.IsSome))))
                               .Bind(ArchObjects.Definition.ObjectIds).Distinct().Strict()
-                          let next = hidden.IsEmpty ? Seq<ObjectLook>() : Seq(new ObjectLook(new ObjectScope { Objects = hidden }, [new LookEffect.Hidden()]))
+                          let next = hidden.IsEmpty ? Seq<ObjectLook>() : Seq(new ObjectLook(new ObjectScope { Objects = hidden }) { Hidden = true })
                           from changed in looks.SwapMaybeIO(prior => prior == next ? None : Some(next))
                           select unit
                from watched in (HostEvent.Of(drafted).Signal() + HostEvent.Of(pinned).Signal()
@@ -90,8 +90,8 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
                    .PerTurn().Within(_ => read)
                from readied in read
                from enabled in new ViewConduit {
-                   Binding = new ConduitBinding.Bound(doc, [new ViewportSet.Every(ViewTypeFilter.All, Details: true)]),
-                   LiveOnly = true,
+                   Binding = new ConduitBinding(doc, new ViewportSet.Every(ViewTypeFilter.All, Details: true)),
+                   InCaptures = false,
                    Looks = Some(looks),
                }.Enable(new Redraw.AllViews(Deferred: true))
                select unit;

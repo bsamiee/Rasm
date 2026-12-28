@@ -180,7 +180,7 @@ internal sealed class GripHost : CustomObjectGrips {
 
     protected override void OnDraw(GripsDrawEventArgs args) {
         _ = Optional(_attachment).Iter(held => ignore(Session.Run(
-            when(!_publishing && !_interrupted && !FrameStage.Completes(args.Display) && NewLocation && Dragging(), Queued(held)).As() >> held.Shown.Draw(args.Display))));
+            when(!_publishing && !_interrupted && !args.Display.IsCapturing && NewLocation && Dragging(), Queued(held)).As() >> held.Shown.Draw(args.Display))));
         base.OnDraw(args);
     }
 

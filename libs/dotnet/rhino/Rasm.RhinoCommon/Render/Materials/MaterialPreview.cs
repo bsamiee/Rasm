@@ -90,11 +90,11 @@ public sealed class MaterialPreview {
            let whole = reached.Filter(row => mapping.IsNone && row.Faces.IsEmpty && row.Within.IsNone).Map(static row => row.Object.Id).Distinct().Strict()
            from figures in reached.Filter(row => mapping.IsSome || !row.Faces.IsEmpty || row.Within.IsSome).MapM(row => Shaded(row, shading, mapping))
            let raised = new Figure.Held(new DrawState { ZBiasMode = ZBiasMode.TowardsCamera }, figures.Strict())
-           let overlays = new ConduitChannel.Figures(Atom(Seq<Figure>(raised)), FrameStage.AfterObjects) { IncludeInCapture = false }
-           from drawn in when(!reached.IsEmpty, new ViewConduit(Conversions.Present<ConduitChannel>(!figures.IsEmpty, overlays).ToSeq()) {
-               Binding = new ConduitBinding.Bound(_document, [new ViewportSet.Every(ViewTypeFilter.All, Details: true)]),
-               LiveOnly = true,
-               Looks = Conversions.Present(!whole.IsEmpty, Atom(Seq(new ObjectLook(new ObjectScope { Objects = whole }, [new LookEffect.Shaded(surface)])))),
+           from drawn in when(!reached.IsEmpty, new ViewConduit {
+               Binding = new ConduitBinding(_document, new ViewportSet.Every(ViewTypeFilter.All, Details: true)),
+               InCaptures = false,
+               PostDrawObjects = Conversions.Present(!figures.IsEmpty, new StageDrawing(Seq<Figure>(raised))).ToSeq(),
+               Looks = Conversions.Present(!whole.IsEmpty, Atom(Seq(new ObjectLook(new ObjectScope { Objects = whole }) { Material = surface }))),
            }.Enable(new Redraw.AllViews(Deferred: true))).As()
            select toHashSet(reached.Bind(static row => row.Object.Id.Cons(row.Within.Map(static held => held.Instance.Id).ToSeq())));
 

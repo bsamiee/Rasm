@@ -170,8 +170,9 @@ internal sealed partial class ViewportArea : IDisposable {
     // --- [CAPTURES]
 
     internal IO<Unit> Captured(IO<Mount> mounted)
-        => new ViewConduit(new ConduitChannel.Drawn(FrameStage.Foreground, args => ignore(Session.Run(Painted(mounted, args))))) {
-            Binding = new ConduitBinding.Bound(_doc, [new ViewportSet.Every(ViewTypeFilter.All, Details: false)]),
+        => new ViewConduit {
+            DrawForeground = [new(args => ignore(Session.Run(Painted(mounted, args))))],
+            Binding = new ConduitBinding(_doc, new ViewportSet.Every(ViewTypeFilter.All, Details: false)),
         }.Enable(new Redraw.Silent());
 
     private IO<Unit> Painted(IO<Mount> mounted, DrawEventArgs args)

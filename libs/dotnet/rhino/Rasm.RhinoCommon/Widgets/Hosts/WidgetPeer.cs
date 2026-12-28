@@ -247,7 +247,7 @@ internal sealed unsafe class WidgetPeer<TState>(
         Seq<CameraPicture> exposed = pictures.Value;
         ignore(_mount.Swap(current => (Some(fresh), None, current.Handle, current.Sending)));
         bool CurrentPicture() => !Volatile.Read(ref _closing) && _mount.Value.Shown.Exists(frame => ReferenceEquals(frame, fresh));
-        Func<DisplayPipeline, FrameStage, Seq<CameraAperture>, IO<Unit>> apertures = (pipeline, stage, rows)
+        Func<DisplayPipeline, DrawFrameStages, Seq<CameraAperture>, IO<Unit>> apertures = (pipeline, stage, rows)
             => IO.lift(CurrentPicture).Bind(current => current
                 ? Native.Call<Unit>(pipeline, (session, _) => PublishedApertures(session, fresh.List, pipeline, stage, rows))
                     | @catch(static error => error.Only(RhinoReason.Missing, RhinoReason.Declined), static _ => unitIO)
@@ -269,7 +269,7 @@ internal sealed unsafe class WidgetPeer<TState>(
     }
 
     private bool ShowsPicture(DisplayPipeline pipeline)
-        => pipeline.Viewport is { Id: var id, ParentView: var view } && (FrameStage.Completes(pipeline)
+        => pipeline.Viewport is { Id: var id, ParentView: var view } && (pipeline.IsCapturing
             ? source.Host switch {
                 WidgetHost.Overlay { Restricted: true } => _attached.Value.Keys.Any(port => port.Id == id
                     && (view?.Document is not { } owner || port.Document == owner.RuntimeSerialNumber)),
@@ -284,7 +284,7 @@ internal sealed unsafe class WidgetPeer<TState>(
                 .Exists(pattern => FigureDrawing.Shade(Seq(pattern.Mesh), pattern.Material, Some(Native.Argb(new rhino_color { argb = fill })))(pipeline).IsSucc)
             ? rhino_status.done : rhino_status.declined;
 
-    private rhino_status PublishedApertures(rhino_session* session, DisplayList list, DisplayPipeline pipeline, FrameStage stage, Seq<CameraAperture> apertures) {
+    private rhino_status PublishedApertures(rhino_session* session, DisplayList list, DisplayPipeline pipeline, DrawFrameStages stage, Seq<CameraAperture> apertures) {
         Seq<(CameraAperture Area, (uint Part, ulong Identity, uint Primitive) Target)> accepted = apertures.Filter(Paintings.CanEdit)
             .Choose(area => list.Aperture(area).Map(target => (area, target))).Strict();
         rhino_display_aperture[] rows = [.. accepted.Zip(accepted.Scan(0u, static (first, row) => first + (uint)row.Area.Vertices.Count),
@@ -305,8 +305,8 @@ internal sealed unsafe class WidgetPeer<TState>(
         fixed (rhino_display_aperture_vertex* verticesAt = vertices)
             return HostNative.rhino_display_list_apertures_set(session, _mount.Value.Handle, _nativeDefinition,
                 (void*)Rhino.Runtime.Interop.NativeNonConstPointer(pipeline),
-                stage == FrameStage.AfterObjects ? rhino_pipeline_stage_flags.middleground
-                    : stage == FrameStage.Foreground ? rhino_pipeline_stage_flags.foreground : rhino_pipeline_stage_flags.overlays,
+                stage == DrawFrameStages.PostDrawObjects ? rhino_pipeline_stage_flags.middleground
+                    : stage == DrawFrameStages.DrawForeGround ? rhino_pipeline_stage_flags.foreground : rhino_pipeline_stage_flags.overlays,
                 rowsAt, (nuint)rows.Length, verticesAt, (nuint)vertices.Length);
     }
 

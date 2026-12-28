@@ -126,8 +126,11 @@ internal sealed class CameraPresentation(
 
     private IO<Unit> Enabled
         => Scopes.Released((_pages.Exchange(static _ => []).Map(unit) >> Observations(static (_, _) => true)).OnMainThread)
-            >> new ViewConduit(Seq(FrameStage.Overlay, FrameStage.AfterObjects, FrameStage.Foreground)
-                .Map<ConduitChannel>(stage => new ConduitChannel.Drawn(stage, args => Draw(args, stage)))).Enable(new Redraw.Overlays())
+            >> new ViewConduit {
+                PostDrawObjects = [new(args => Draw(args, DrawFrameStages.PostDrawObjects))],
+                DrawForeground = [new(args => Draw(args, DrawFrameStages.DrawForeGround))],
+                DrawOverlay = [new(args => Draw(args, DrawFrameStages.DrawOverlay))],
+            }.Enable(new Redraw.Overlays())
             >> HostEvent.Of(pictures).Within(_ => pictures.ValueIO.Bind(Trimmed).OnMainThread)
             >> HostEvent.Of<ViewEventArgs>(static h => RhinoView.Destroy += h, static h => RhinoView.Destroy -= h)
                 .Within(args => Trim(key => key.View == args.View.RuntimeSerialNumber, pictures.Value, Some(args.View.RuntimeSerialNumber)).OnMainThread);
@@ -173,12 +176,12 @@ internal sealed class CameraPresentation(
 
     // --- [DRAWING]
 
-    private void Draw(DrawEventArgs args, FrameStage stage) {
+    private void Draw(DrawEventArgs args, DrawFrameStages stage) {
         if (args.Viewport is not { } viewport) return;
         RhinoView? view = viewport.ParentView;
         DisplayPipeline pipeline = args.Display;
-        bool complete = FrameStage.Completes(pipeline);
-        if (stage == (complete ? FrameStage.Overlay : FrameStage.Foreground) || (!complete && view is null)
+        bool complete = pipeline.IsCapturing;
+        if (stage == (complete ? DrawFrameStages.DrawOverlay : DrawFrameStages.DrawForeGround) || (!complete && view is null)
             || (args.RhinoDoc ?? view?.Document)?.RuntimeSerialNumber != document.RuntimeSerialNumber) return;
         Seq<CameraPicture> adopted = pictures.Value;
         LengthUnit unit = Viewports.Units(document, viewport);
@@ -191,35 +194,35 @@ internal sealed class CameraPresentation(
                     >> (metal && active.IsEmpty ? Status(Some((view.RuntimeSerialNumber, viewport.Id, stage, pipeline))) : unitIO));
         _ = Session.Run(active switch {
             [] => absent,
-            _ => IO.lift(environment => new DrawState { DepthMode = Conversions.Present(stage == FrameStage.AfterObjects, DepthMode.Neutral) }.Around(
+            _ => IO.lift(environment => new DrawState { DepthMode = Conversions.Present(stage == DrawFrameStages.PostDrawObjects, DepthMode.Neutral) }.Around(
                     _ => MetalFrame.Draw(args, tolerances.Absolute,
                         frame => Paint(pipeline, viewport, frame, view, unit, active, stage).Bracket().RunSafe(environment)))(pipeline))
                 | @catch(static error => error.Only(RhinoReason.Unsupported) || error.Only(RhinoReason.Missing), _ => absent),
         });
     }
 
-    private Seq<CameraPicture> Visible(Seq<CameraPicture> adopted, DisplayPipeline pipeline, RhinoViewport viewport, RhinoView? view, LengthUnit unit, FrameStage stage, bool complete) {
+    private Seq<CameraPicture> Visible(Seq<CameraPicture> adopted, DisplayPipeline pipeline, RhinoViewport viewport, RhinoView? view, LengthUnit unit, DrawFrameStages stage, bool complete) {
         Guid id = viewport.Id;
         uint? window = view?.RuntimeSerialNumber;
         Seq<CameraPicture> active = adopted.Filter(picture => picture.Opacity > 0f && (!complete || picture.Output)
             && picture.Occurrence.Bind(static at => at.Part.Viewport).ForAll(target => target == id)
             && picture.Serves?.Invoke(pipeline) is not false && picture.Projection switch {
-                PictureProjection.Matched matched => stage != FrameStage.AfterObjects && matched.Viewport.ForAll(target => target == id),
-                PictureProjection.Screen screen => stage != FrameStage.AfterObjects && window == screen.View && view?.MainViewport.Id == id,
-                PictureProjection.Standing or PictureProjection.Worn => stage == FrameStage.AfterObjects,
+                PictureProjection.Matched matched => stage != DrawFrameStages.PostDrawObjects && matched.Viewport.ForAll(target => target == id),
+                PictureProjection.Screen screen => stage != DrawFrameStages.PostDrawObjects && window == screen.View && view?.MainViewport.Id == id,
+                PictureProjection.Standing or PictureProjection.Worn => stage == DrawFrameStages.PostDrawObjects,
             }).Strict();
         Option<CameraPose> matched = active.Exists(static picture => picture.Projection is PictureProjection.Matched) ? Viewed(viewport) : None;
         return active.Filter(picture => picture.Projection is not PictureProjection.Matched || matched.Exists(current => picture.Camera.In(unit).Pose.Matches(current, tolerances)))
             .Strict();
     }
 
-    private static IO<Unit> Apertures(Seq<CameraPicture> adopted, DisplayPipeline pipeline, FrameStage stage,
-        Seq<(Func<DisplayPipeline, FrameStage, Seq<CameraAperture>, IO<Unit>> Publish, CameraAperture Aperture)> drawn)
-        => adopted.Filter(picture => picture.Projection.Flat == (stage == FrameStage.Overlay))
+    private static IO<Unit> Apertures(Seq<CameraPicture> adopted, DisplayPipeline pipeline, DrawFrameStages stage,
+        Seq<(Func<DisplayPipeline, DrawFrameStages, Seq<CameraAperture>, IO<Unit>> Publish, CameraAperture Aperture)> drawn)
+        => adopted.Filter(picture => picture.Projection.Flat == (stage == DrawFrameStages.DrawOverlay))
             .Choose(static picture => Optional(picture.Published)).Distinct()
             .IterM(publish => publish(pipeline, stage, drawn.Filter(row => row.Publish == publish).Map(static row => row.Aperture).Strict()));
 
-    private IO<Unit> Paint(DisplayPipeline pipeline, RhinoViewport viewport, MetalFrame frame, RhinoView? view, LengthUnit unit, Seq<CameraPicture> active, FrameStage stage) {
+    private IO<Unit> Paint(DisplayPipeline pipeline, RhinoViewport viewport, MetalFrame frame, RhinoView? view, LengthUnit unit, Seq<CameraPicture> active, DrawFrameStages stage) {
         MetalFrameInfo facts = frame.Facts;
         IMTLRenderCommandEncoder encoder = frame.Encoder;
         NativeHandle device = frame.Device.Handle;
@@ -236,7 +239,7 @@ internal sealed class CameraPresentation(
             .Bind(held => _presenters.SwapIO(cache => cache.TryAdd(handle, held.Value))
                 .Bind(cache => ReferenceEquals(cache[handle], held.Value) ? IO.pure(held.Value) : held.Release.Map(_ => cache[handle])));
 
-    private IO<Unit> Passed(DisplayPipeline pipeline, RhinoViewport viewport, RhinoView? view, LengthUnit length, Seq<CameraPicture> active, FrameStage stage, Pass pass) {
+    private IO<Unit> Passed(DisplayPipeline pipeline, RhinoViewport viewport, RhinoView? view, LengthUnit length, Seq<CameraPicture> active, DrawFrameStages stage, Pass pass) {
         Option<RhinoView> live = Optional(view).Filter(_ => !pass.Facts.RequiresCompleteDraw && !pass.Facts.Printing && !pass.Facts.ViewCapture);
         Rectangle logical = viewport.Bounds;
         Guid id = pass.Facts.Viewport;
@@ -276,17 +279,17 @@ internal sealed class CameraPresentation(
         }
     }
 
-    private IO<Unit> Outdated(uint view, Guid viewport, FrameStage stage, Option<NativeHandle> device = default, Seq<CameraPicture> active = default) {
+    private IO<Unit> Outdated(uint view, Guid viewport, DrawFrameStages stage, Option<NativeHandle> device = default, Seq<CameraPicture> active = default) {
         HashSet<CameraPicture.Slot> wanted = toHashSet(active.Map(Batch));
         return when(_pages.Value.Keys.Any(OutdatedKey) || _clips.Value.Keys.Any(key => OutdatedKey(key.Page)), Trim(OutdatedKey, pictures.Value)).As();
 
         bool OutdatedKey(SlotKey key) => key.View == view && key.Viewport == viewport
-            && stage == (key.Slot.Projection.Flat ? FrameStage.Overlay : FrameStage.AfterObjects)
+            && stage == (key.Slot.Projection.Flat ? DrawFrameStages.DrawOverlay : DrawFrameStages.PostDrawObjects)
             && (device != Some(key.Device) || !wanted.Contains(key.Slot));
     }
 
-    private IO<Unit> Sampled(RhinoViewport viewport, RhinoView? view, FrameStage stage, Option<CameraSample> sample)
-        => view is not null && view.ActiveViewportID == viewport.Id && stage == FrameStage.Overlay
+    private IO<Unit> Sampled(RhinoViewport viewport, RhinoView? view, DrawFrameStages stage, Option<CameraSample> sample)
+        => view is not null && view.ActiveViewportID == viewport.Id && stage == DrawFrameStages.DrawOverlay
             ? Observations((serial, _) => serial == view.RuntimeSerialNumber, sample.Map(found => (view.RuntimeSerialNumber, found)))
             : unitIO;
 
@@ -414,7 +417,7 @@ internal sealed class CameraPresentation(
            where sample.Tones.IsSome || sample.Surface.IsSome
            select sample;
 
-    private IO<Unit> Status(Option<(uint Window, Guid Viewport, FrameStage Stage, DisplayPipeline Pipeline)> pass = default, Option<uint> closing = default)
+    private IO<Unit> Status(Option<(uint Window, Guid Viewport, DrawFrameStages Stage, DisplayPipeline Pipeline)> pass = default, Option<uint> closing = default)
         => from current in pictures.ValueIO
            let slots = current.ToLookup(Batch)
            let submitted = toHashMap(toSeq(_pages.Value.AsIterable()).Bind(page => {
@@ -424,7 +427,7 @@ internal sealed class CameraPresentation(
                    .Map(picture => picture.ReadinessAt(viewport)).Choose(key => statuses.Find(key).Map(status => (key, status)));
            }))
            let skipped = pass.ToSeq().Bind(draw => current
-               .Filter(picture => picture.Projection.Flat == (draw.Stage == FrameStage.Overlay)
+               .Filter(picture => picture.Projection.Flat == (draw.Stage == DrawFrameStages.DrawOverlay)
                    && picture.ActiveIn(Some(draw.Viewport)) && picture.Serves?.Invoke(draw.Pipeline) is not false)
                .Map(picture => picture.ReadinessAt(Some(draw.Viewport))).Filter(key => !submitted.ContainsKey(key))
                .Map(key => (key, draw.Window))).Strict()

@@ -62,6 +62,9 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
 
     // --- [SHOWING]
 
+    public IO<ShownWidget> Show(RhinoDoc doc, StateSource<TState> state)
+        => Shown(new WidgetSource<TState>.State(state, new WidgetHost.Overlay { Document = Some(doc) }));
+
     public IO<ShownWidget> Show(WidgetSource<TState> source)
         => source switch {
             WidgetSource<TState>.State state => Shown(state),
@@ -294,7 +297,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
 
     private static HostEvent<DrawEventArgs> Draws(RhinoDoc document)
         => HostEvent.Of<DrawEventArgs>(static handler => DisplayPipeline.PostDrawObjects += handler, static handler => DisplayPipeline.PostDrawObjects -= handler, mainThread: true)
-            .Choose(args => Conversions.Present(args.Display is { } pipeline && !FrameStage.Completes(pipeline)
+            .Choose(args => Conversions.Present(args.Display is { } pipeline && !pipeline.IsCapturing
                 && args.Viewport is { ParentView: { } view } && (args.RhinoDoc ?? view.Document) is { IsClosing: false } doc
                 && doc.RuntimeSerialNumber == document.RuntimeSerialNumber, args));
 
