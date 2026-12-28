@@ -90,7 +90,7 @@
         <_BindingFunction Include="Tan" Declaration="tanf" />
         <_BindingFunction Include="Tanh" Declaration="tanhf" />
         <_BindingFunction Include="Truncate" Declaration="truncf" />
-        <_BindingBody Include="--generate=funcs-with-body=true;--remap=packed_float2.x=X;--remap=packed_float2.y=Y;--remap=packed_float3.x=X;--remap=packed_float3.y=Y;--remap=packed_float3.z=Z;--remap=packed_float4.x=X;--remap=packed_float4.y=Y;--remap=packed_float4.z=Z;--remap=packed_float4.w=W;--remap=metal_packed_float4x4.rows=GetRow;--remap=__builtin_inff=float.PositiveInfinity;@(_BindingFunction->'--remap=__builtin_%(Declaration)=float.%(Identity)')" />
+        <_BindingBody Include="--generate=funcs-with-body=true;--with-using=%2a=System.Runtime.Intrinsics;--remap=packed_float2.x=X;--remap=packed_float2.y=Y;--remap=packed_float3.x=X;--remap=packed_float3.y=Y;--remap=packed_float3.z=Z;--remap=packed_float4.x=X;--remap=packed_float4.y=Y;--remap=packed_float4.z=Z;--remap=packed_float4.w=W;--remap=simd_float2.x=GetElement(0);--remap=simd_float2.y=GetElement(1);--remap=simd_uint2.x=GetElement(0);--remap=simd_uint2.y=GetElement(1);--remap=simd_float3.x=GetElement(0);--remap=simd_float3.y=GetElement(1);--remap=simd_float3.z=GetElement(2);--remap=simd_float4.x=GetElement(0);--remap=simd_float4.y=GetElement(1);--remap=simd_float4.z=GetElement(2);--remap=simd_float4.w=GetElement(3);--remap=metal_packed_float4x4.rows=GetRow;--remap=__builtin_inff=float.PositiveInfinity;@(_BindingFunction->'--remap=__builtin_%(Declaration)=float.%(Identity)')" />
     </ItemGroup>
 
     <ItemGroup Label="Bundled Libraries" Condition="'@(BindingHeader->HasMetadata('LibraryPath')->WithoutMetadataValue(`LibraryScope`, `System`))' != ''">
