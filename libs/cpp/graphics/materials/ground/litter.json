@@ -130,7 +130,7 @@
             "fullness": 6.0,
             "tilt": 0.5,
             "raggedness": 0.1,
-            "source": "FHWA-RD-95-202, Table of rock salt gradings: all of the fine grade passes 6.3 mm, 30 to 80 percent 2.36 mm and up to 20 percent 0.3 mm. Its shape is an estimate"
+            "source": "Estimated: a fine grade that all passes 6.3 mm, 30 to 80 percent 2.36 mm and up to 20 percent 0.3 mm, by an extract of FHWA-RD-95-202 whose table was not opened. Its shape is an estimate too"
         },
         "grit_grain": { "base": "salt_grain", "length": 0.005, "thickness": 0.0026, "slimness": 0.3, "raggedness": 0.16, "source": "Assumed: crushed stone of 2 to 5 mm, as footways are sanded with" },
         "gravel_stone": {
