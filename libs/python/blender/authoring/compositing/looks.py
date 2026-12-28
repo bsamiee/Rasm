@@ -163,14 +163,14 @@ class LookFiles(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def give(self, addon: Addon, scene: bpy.types.Scene, file: LookFile, /) -> Outcome[None]:
         """Gives a scene the look of a file in place of its own, or leaves it as it was when a step fails."""
-        effects, closing = self.chain.commands.on(addon, scene), self.chain.closing
+        effects = self.chain.commands.on(addon, scene)
 
         def viewed(scope: ExitStack) -> Outcome[object]:
             return Ok(None) if file.view is None else shown(scene, file.view, scope)
 
         def finished(rollback: ExitStack) -> Outcome[object]:
             """Shows the view again where no effect forms the picture, as the one the scene had before gives the scene its own view back when it goes."""
-            return Ok(None) if closing is not None and effects.entries(closing) else viewed(rollback)
+            return Ok(None) if any(effects.catalog.closes(held.effect) for held in effects.entries()) else viewed(rollback)
 
         with ExitStack() as rollback:
             look = file.look.opened(scope=rollback).bind(partial(relinked, addon, file.files))

@@ -27,6 +27,7 @@ from rasm.compositing.stacks.layers import Adjustment, LayerStack, RenderPass, S
 from rasm.compositing.stacks.looks import Look
 from rasm.compositing.stacks.store import SceneStacks
 from rasm.datablocks.animation import animated_paths, sample
+from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.rna.values import parse_length
 from rasm.datablocks.rna.writes import write
 from rasm.image_data.color import display_view
@@ -94,8 +95,8 @@ def test_effects_keep_scene_light_ahead_of_the_formed_picture(scene: bpy.types.S
 def test_a_rival_takes_the_place_the_blend_and_the_keyframes_of_the_one_before(scene: bpy.types.Scene) -> None:
     """Trying another tone mapper keeps the finishing around it. Once it is removed, an effect of its name finds no keyframe left."""
     effects, share = SceneEffects(scene, CATALOG, STUDIO), item_key(Entry.blend, Blend.opacity)
-    for record in (_Glare(), _Tail()):
-        settled(effects.place(Entry(record)))
+    settled(effects.place(Entry(_Glare())))
+    tail = settled(effects.place(Entry(_Tail())))
     first = settled(effects.place(Entry(_RivalA(), blend=Blend(opacity=0.5))))
     assert settled(first.input(share)).keyframe_insert("value", frame=1)
     second = settled(effects.place(Entry(_RivalB())))
@@ -104,7 +105,8 @@ def test_a_rival_takes_the_place_the_blend_and_the_keyframes_of_the_one_before(s
     assert settled(second.read()).blend == Blend(opacity=0.5)
     assert settled(sample(opacity, "value", (1.0,))).tolist() == [0.5]
     assert settled(animated_paths(scene)) == (opacity.path_from_id("value"),)
-    settled(effects.remove(second.owner.name))
+    refused(effects.remove(second.owner.name), BlenderReason.REFUSED)
+    settled(effects.clear((tail.owner.name, second.owner.name)))
     settled(effects.place(Entry(_RivalB())))
     assert settled(animated_paths(scene)) == ()
 

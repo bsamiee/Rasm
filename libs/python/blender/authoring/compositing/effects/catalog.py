@@ -86,8 +86,8 @@ class Offer(msgspec.Struct, frozen=True, kw_only=True):
 class EffectCatalog(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Effects on offer in processing order, with the groups that keep an end of the stack.
 
-    `closing` is the effect that forms the picture for a display. Phases before the one that holds it work on scene-linear light, and no edit moves their effects behind it.
-    Effects that rank behind it read display color, so a scene that runs one of them has it as well.
+    The closing rank forms the picture for a display. Phases before it work on scene-linear light, and no edit moves their effects behind it.
+    Effects that rank behind it read display color, so a scene that runs one of them takes `closing` unless a rival already forms the picture.
     """
 
     phases: tuple[Phase, ...]
@@ -121,9 +121,13 @@ class EffectCatalog(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Whether a stack holds one effect of this rank at a time."""
         return self._ranks[effect.kind][2]
 
+    def closes(self, effect: CompositorEffect | None, /) -> bool:
+        """Whether this effect occupies the rank that forms the picture for a display."""
+        return self.closing is not None and effect is not None and self.rank(effect) == self.rank(self.closing)
+
     def forms(self, entries: Iterable[Entry], /) -> bool:
         """Whether one of these forms the picture for a display."""
-        return self.closing is not None and any(type(entry.record) is self.closing.record for entry in entries)
+        return any(self.closes(self.keyed.get(item_key(type(entry.record)))) for entry in entries)
 
     def reads_display(self, kind: Identifier, /) -> bool:
         """Whether effects of a kind read display color, as those do that rank behind the one that forms the picture for a display."""
@@ -132,7 +136,7 @@ class EffectCatalog(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def unformed(self, kinds: Iterable[Identifier], /) -> bool:
         """Whether effects of these kinds read display color with none among them that forms the picture."""
         held = frozenset(kinds)
-        return self.closing is not None and self.closing.kind not in held and any(map(self.reads_display, held))
+        return any(map(self.reads_display, held)) and not any(self.closes(self.keyed.get(kind)) for kind in held)
 
     @cached_property
     def form(self) -> TypeForm[CompositorRecord]:
