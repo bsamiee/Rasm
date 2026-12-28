@@ -103,7 +103,6 @@ Each case names the production change that turns it red and the metric that show
 - `SceneChanges` `ReplaceAll`: `Merged` drops its count branch (`alloc_bytes`)
 - `SceneMotion` `Dragged`: `Motions` or `After` reads every instance in place of those that changed (`wall_ns`, `alloc_bytes`)
 - `ContentRows` `RenameOne`: `Reread` lists the whole table in place of looking up one id (`wall_ns`)
-- `ContentRows` `UndoElsewhere`: `Swept` reads every material again in place of those with a new stamp (`wall_ns`, `alloc_bytes`)
 - `RenderChannel` `Interleaved`: `Woven` runs serially in place of `Parallel.For` (`wall_ns`)
 - `RenderFrame` `Frame`: rGBA frames lose the pass-through and copy a second buffer (`alloc_bytes`)
 - `RenderFrame` `Tile`: `Exact` reads the whole window and crops (`alloc_bytes`, `wall_ns`)

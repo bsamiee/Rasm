@@ -153,10 +153,7 @@ public static class Contents {
             + HostEvent.Of<RenderContentEventArgs>(static h => RenderContent.ContentRenamed += h, static h => RenderContent.ContentRenamed -= h).Choose(static args => Touched(args.Content))
             + HostEvent.Of<RenderContentEventArgs>(static h => RenderContent.ContentReplaced += h, static h => RenderContent.ContentReplaced -= h).Choose(static args => Touched(args.Content))
             + HostEvent.Of<RenderContentChangedEventArgs>(static h => RenderContent.ContentChanged += h, static h => RenderContent.ContentChanged -= h)
-                .Choose(static args => args.ChangeContext is RenderContent.ChangeContexts.Ignore ? None : Touched(args.Content))
-            + HostEvent.Of<RenderContentFieldChangedEventArgs>(static h => RenderContent.ContentFieldChanged += h, static h => RenderContent.ContentFieldChanged -= h)
-                .Choose(static args => args.ChangeContext is RenderContent.ChangeContexts.Ignore or RenderContent.ChangeContexts.UI or RenderContent.ChangeContexts.Program
-                    or RenderContent.ChangeContexts.Drop or RenderContent.ChangeContexts.Tree ? None : Touched(args.Content))
+                .Choose(static args => Touched(args.Content))
             + s_removed
             + s_described
             + DocumentEvents.ContentsChanged.Choose(static table => Conversions.Serial(table.Change.Document).ToSeq().Bind(document => table.Change switch {
@@ -164,10 +161,7 @@ public static class Contents {
                     .Choose(static id => Conversions.Present(id)).Map(id => new ContentChange(document, table.Kind, Some(id))),
                 { EventType: RhinoDoc.RenderContentTableEventType.Loaded or RhinoDoc.RenderContentTableEventType.Cleared } => Seq(new ContentChange(document, table.Kind, None)),
                 _ => [],
-            }))
-            + DocumentEvents.UndoRedone.Choose(static args => args.IsEndUndo || args.IsEndRedo
-                ? s_tables.Map(table => new ContentChange(args.DocumentSerialNumber, table.Kind, None))
-                : [])).Subscribe,
+            }))).Subscribe,
         static change => Some(change.Document));
 
     private static Option<ContentChange> Touched(RenderContent? content)
@@ -341,11 +335,9 @@ public static class Contents {
     public static IO<RenderContent> Write(RenderContent content, params Seq<(string Name, object Value)> parameters)
         => Edited(content, Written(parameters), doc => Recorded(
             doc, content, undo => parameters.ForAll(row => undo.TweakContent(content, row.Name)),
-            from slots in IO.lift(() => Slots(content))
-            from held in parameters.MapM(row => content.ReadParameter<object>(row.Name).Map(value => value.Map(found => (row.Name, Value: found))))
-            select (Slots: slots, Held: held.Somes().Strict()),
+            parameters.MapM(row => content.ReadParameter<object>(row.Name).Map(value => value.Map(found => (row.Name, Value: found)))),
             Changed(content, RenderContent.ChangeContexts.Program, Written(parameters)),
-            static (top, prior) => IO.lift(() => ChildAt(top, prior.Slots)).Bind(target => Changed(target, RenderContent.ChangeContexts.Program, Written(prior.Held)))));
+            static (target, prior) => Changed(target, RenderContent.ChangeContexts.Program, Written(prior.Somes()))));
 
     private static Seq<Step<RenderContent>> Written(Seq<(string Name, object Value)> parameters)
         => parameters.Map(row => Step.Write<RenderContent>(target => target.WriteParameter(row.Name, row.Value))).Strict();
@@ -356,16 +348,18 @@ public static class Contents {
             None: () => Changed(content, RenderContent.ChangeContexts.Ignore, steps))).OnMainThread;
 
     private static IO<RenderContent> Recorded(RhinoDoc doc, RenderContent content, IO<RenderContent> edit)
-        => Recorded(doc, content, undo => undo.ModifyContent(content), Pending(Calls.Of(() => Top(content).MakeCopy())), edit, (top, prior) => IO.lift(() => Swapped(doc, top, prior)));
+        => Recorded(doc, content, undo => undo.ModifyContent(content), Pending(Calls.Of(() => Top(content).MakeCopy())), edit, (target, prior) => IO.lift(() => Swapped(doc, Top(target), prior)));
 
     private static IO<RenderContent> Recorded<TPrior>(
         RhinoDoc doc, RenderContent content, Func<ContentUndoHelper, bool> record, IO<TPrior> prior, IO<RenderContent> edit, Func<RenderContent, TPrior, IO<RenderContent>> restore)
         => Commits.Commit(doc, content.Name, (from undo in use(() => new ContentUndoHelper(doc))
                                               from recorded in Calls.Accepted(() => !doc.UndoRecordingIsActive || record(undo))
-                                              from id in IO.lift(() => Top(content).Id)
-                                              from edited in EditTransaction.Recorded(prior, Changing(doc, edit), (held, _) => IO.lift(() => Live<RenderContent>(doc, id))
-                                                  .Bind(live => live.Traverse(top => Changing(doc, restore(top, held))).As().Map(static _ => unit)))
+                                              from edited in Restorable(doc, content, prior, Changing(doc, edit), (target, held) => Changing(doc, restore(target, held)).Map(static _ => unit))
                                               select edited).Bracket());
+
+    internal static IO<T> Restorable<TPrior, T>(RhinoDoc doc, RenderContent content, IO<TPrior> prior, IO<T> write, Func<RenderContent, TPrior, IO<Unit>> restore)
+        => IO.lift(() => (Top: Top(content).Id, Slots: Slots(content))).Bind(place => EditTransaction.Recorded(prior, write, (held, _) => IO.lift(() => Live<RenderContent>(doc, place.Top))
+            .Bind(live => live.Traverse(top => IO.lift(() => ChildAt(top, place.Slots)).Bind(target => restore(target, held))).As().Map(static _ => unit))));
 
     private static Fin<RenderContent> Swapped(RhinoDoc doc, RenderContent content, RenderContent by) {
         Guid id = content.Id;

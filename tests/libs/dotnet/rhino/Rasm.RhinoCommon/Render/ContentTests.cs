@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Numerics;
+using System.Text.Json;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Materials;
@@ -137,10 +138,9 @@ public sealed class ContentTests(Fixtures fixtures) {
                 from removed in use(() => doc.RenderMaterials.Find(glass)).Bind(content => Calls.Accepted(() => doc.RenderMaterials.Remove(content))).Bracket()
                 from renamed in Contents.Find<RenderMaterial>(doc, brick).Bind(static content => Renamed(content, "Clay"))
                 from edited in materials.State(doc).Read
-                let again = read.Value.Distinct().Strict()
                 from back in Calls.Accepted(doc.Undo)
                 from undone in materials.State(doc).Read
-                select (edited.Rows, again, undone.Rows, brick, twin, pasted))));
+                select (edited.Rows, read.Value.Distinct().Strict(), undone.Rows, brick, twin, pasted))));
 
         Assert.Equal([(brick, "Clay"), (twin, "Brick"), (pasted, "Brick")], edited);
         Assert.Equal(toHashSet(Seq(brick, pasted)), toHashSet(again));
@@ -166,6 +166,33 @@ public sealed class ContentTests(Fixtures fixtures) {
 
         Assert.Same(refusal, outcome.RequireFailure());
         Assert.Equal(before, after);
+    }
+
+    [Fact]
+    public async Task ARefusedCommitPutsBackTheDataAMaterialHeldAndLeavesNoneWhereItHeldNone() {
+        Error refusal = Error.New(nameof(ARefusedCommitPutsBackTheDataAMaterialHeldAndLeavesNoneWhereItHeldNone));
+        ContentData<string> finish = new(Guid.NewGuid(), JsonSerializerOptions.Default.GetTypeInfo<string>());
+        (Fin<Unit> outcome, Option<string> kept, Option<string> bare, Option<string> removed) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+            from registered in finish.Register
+            from plaster in Made(doc, "Plaster")
+            from glass in Made(doc, "Glass")
+            from stored in finish.Write(plaster, "Matte")
+            from outcome in Commits.Commit(doc, "Finish", Commits.Commit(doc, "Refused",
+                from rewritten in finish.Write(plaster, "Gloss")
+                from cleared in finish.Remove(plaster)
+                from added in finish.Write(glass, "Clear")
+                from refused in IO.fail<Unit>(refusal)
+                select refused).Try().Run().As())
+            from kept in finish.Read(plaster)
+            from bare in finish.Read(glass)
+            from cleared in finish.Remove(plaster)
+            from removed in finish.Read(plaster)
+            select (outcome, kept, bare, removed)));
+
+        Assert.Same(refusal, outcome.RequireFailure());
+        Assert.Equal(Some("Matte"), kept);
+        Assert.Equal(None, bare);
+        Assert.Equal(None, removed);
     }
 
     private static IO<RenderContent> Made(RhinoDoc doc, string name)

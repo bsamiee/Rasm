@@ -49,8 +49,10 @@ TEST_CASE("Content registries and edits reject workers before accessing RDK stat
     const auto rows = test::counting_rows(deliveries);
     CHECK(test::worker_then_caller(rhino_content_data_read, content, key, rows) == invalid);
     CHECK(test::worker_then_caller(rhino_content_data_write, content, key, nullptr, 0UZ) == invalid);
+    CHECK(test::worker_then_caller(rhino_content_data_remove, content, key) == invalid);
     const rhino_content_data_key absent{.plugin = test::new_uuid(), .key = test::new_uuid()};
     CHECK(test::worker_then_caller(rhino_content_data_read, content, absent, rows) == std::array{rhino_status_declined, rhino_status_missing});
+    CHECK(test::worker_then_caller(rhino_content_data_remove, content, absent) == std::array{rhino_status_declined, rhino_status_done});
     CHECK(deliveries == 0U);
     CHECK(rhino_content_serializer_read(test::nul_split_text(3UZ), &registered) == rhino_status_invalid);
 }

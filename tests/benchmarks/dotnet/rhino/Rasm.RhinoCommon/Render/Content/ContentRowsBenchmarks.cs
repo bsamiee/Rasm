@@ -1,6 +1,5 @@
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
-using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Host;
@@ -14,7 +13,7 @@ namespace Rasm.RhinoCommon.Benchmarks.Render.Content;
 
 public enum ListChange {
     RenameOne = 0,
-    UndoElsewhere = 1,
+    LoadAll = 1,
 }
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
@@ -42,15 +41,15 @@ public class ContentRowsBenchmarks {
             from doc in RhinoBenchHost.HeadlessDocument
             from made in Range(0, Materials).ToSeq().MapM(index => Contents.Create(doc, new ContentSource.Type(ContentUuids.PhysicallyBasedMaterialType), Some($"Brick {index % 8}")))
             from added in Contents.Attach(doc, made)
-            from datum in Commits.Commit(doc, "Datum", IO.lift(() => doc.Objects.AddPoint(Point3d.Origin)))
             from rows in s_materials.Read(doc)
             from raised in atomIO(Seq<Func<ContentRows<(Guid Id, string Name, uint Hash)>, IO<ContentRows<(Guid Id, string Name, uint Hash)>>>>())
             from watched in s_materials.Updates(doc).Subscribe(patch => ignore(raised.Swap(held => held.Add(patch))))
             let id = rows.Rows[Materials / 2].Id
-            select IO.lift(() => ignore(Change switch {
-                ListChange.RenameOne => Renamed(doc.RenderMaterials.Find(id)),
-                ListChange.UndoElsewhere => doc.GetRedoRecords().Length > 0 ? doc.Redo() : doc.Undo(),
-            })).Bind(_ => raised.ValueIO).Bind(patches => raised.SwapIO(static _ => []).Bind(_ => patches.FoldM(rows, static (held, patch) => patch(held)))).OnMainThread,
+            select (Change switch {
+                ListChange.RenameOne => IO.lift(() => Renamed(doc.RenderMaterials.Find(id))).Bind(_ => raised.ValueIO)
+                    .Bind(patches => raised.SwapIO(static _ => []).Bind(_ => patches.FoldM(rows, static (held, patch) => patch(held)))),
+                ListChange.LoadAll => s_materials.Read(doc),
+            }).OnMainThread,
             (read, cancellation) => {
                 _read = read;
                 Require(RhinoBenchHost.Run(read, cancellation));
@@ -66,8 +65,5 @@ public class ContentRowsBenchmarks {
         => DigestValidator.Require(nameof(Read), rows.Rows.Count == Materials
             && rows.Rows.Filter(static row => !row.Name.StartsWith("Brick", StringComparison.Ordinal)).Count <= (Change is ListChange.RenameOne ? 1 : 0));
 
-    private static bool Renamed(RenderMaterial material) {
-        material.SetName(material.Name is "Clay" ? "Brick" : "Clay", renameEvents: true, ensureNameUnique: false);
-        return true;
-    }
+    private static void Renamed(RenderMaterial material) => material.SetName(material.Name is "Clay" ? "Brick" : "Clay", renameEvents: true, ensureNameUnique: false);
 }

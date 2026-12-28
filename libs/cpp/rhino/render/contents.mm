@@ -178,6 +178,25 @@ extern "C" rhino_status rhino_content_data_write(const void* content, rhino_cont
         borrowed(static_cast<const CRhRdkContent*>(content)));
 }
 
+extern "C" rhino_status rhino_content_data_remove(const void* content, rhino_content_data_key key) noexcept {
+    return values::boundary(
+        [&key](const CRhRdkContent& target) {
+            return with_data(target, key, [&target](const Data_key&, auto prior) {
+                return prior
+                    .transform([&target](const CRhRdkContent::ICustomUserData& data) {
+                        auto* const held = const_cast<CRhRdkContent::ICustomUserData*>(&data);
+                        const auto edited = begin_content_change(target);
+                        return values::require(edited().DetachCustomUserData(held), values::Rhino_error::declined).transform([&] {
+                            const std::unique_ptr<CRhRdkContent::ICustomUserData> detached{held};
+                            edited().Changed();
+                        });
+                    })
+                    .value_or(std::expected<void, values::Rhino_error>{});
+            });
+        },
+        borrowed(static_cast<const CRhRdkContent*>(content)));
+}
+
 // --- [SERIALIZERS]
 
 extern "C" rhino_status rhino_content_serializer_read(rhino_text extension, bool* registered) noexcept {

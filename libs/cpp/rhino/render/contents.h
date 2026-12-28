@@ -64,6 +64,8 @@ typedef struct rhino_bake_need {
 
 [[gnu::nothrow]] rhino_status rhino_content_data_write(const void* content, rhino_content_data_key key, const uint8_t* _Nullable data, size_t count);
 
+[[gnu::nothrow]] rhino_status rhino_content_data_remove(const void* content, rhino_content_data_key key);
+
 // --- [SERIALIZERS]
 
 [[gnu::nothrow]] rhino_status rhino_content_serializer_read(rhino_text extension, bool* registered);
