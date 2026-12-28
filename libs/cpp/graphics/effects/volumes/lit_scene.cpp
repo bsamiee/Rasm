@@ -1,4 +1,4 @@
-#include "scene.h"
+#include "lit_scene.h"
 
 #include <algorithm>
 #include <array>
@@ -8,6 +8,8 @@
 #include <expected>
 #include <initializer_list>
 #include <iterator>
+#include <limits>
+#include <numbers>
 #include <ranges>
 #include <span>
 #include <utility>
@@ -30,18 +32,19 @@ using scheduling::as_role;
 using scheduling::buffer;
 using scheduling::each_row;
 using scheduling::every;
+using scheduling::forgetting;
 using scheduling::greatest_finite;
 using scheduling::Handle;
 using scheduling::includes;
 using scheduling::least_normal;
+using scheduling::listed;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
 using scheduling::Resource;
+using scheduling::until_faded;
 using scheduling::within;
 using scheduling::within_limits;
-
-// --- [VALUES] --------------------------------------------------------------------------
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -234,11 +237,6 @@ auto supplied(Plan& plan, std::uint32_t first, std::uint32_t count, scheduling_r
            | std::ranges::to<std::vector>();
 }
 
-template <typename Row>
-auto record_of(std::span<const Row> rows) -> Record {
-    return rows.empty() ? Record{Row{}} : Record{rows};
-}
-
 auto lit_by(const Lit_scene& lit, std::span<const Resource> pictures) -> scheduling::Reads {
     std::vector lamps(std::from_range, lit.lamps);
     std::vector masks(std::from_range, lit.masks);
@@ -252,7 +250,7 @@ auto lit_by(const Lit_scene& lit, std::span<const Resource> pictures) -> schedul
         named(lamps[index].profile, 1UZ, index * sizeof(metal_light) + offsetof(metal_light, profile));
     });
     std::ranges::for_each(std::views::indices(masks.size()), [&](std::size_t index) { named(masks[index].picture, 3UZ, index * sizeof(light_mask) + offsetof(light_mask, picture)); });
-    return {.records = {Record{lit.frame}, record_of(std::span<const metal_light>{lamps}), record_of(lit.shades), record_of(std::span<const light_mask>{masks})}, .handles = std::move(handles)};
+    return {.records = {Record{lit.frame}, listed(lamps, metal_light{}), listed(lit.shades, effect_volume_shade{}), listed(masks, light_mask{})}, .handles = std::move(handles)};
 }
 
 auto joined(std::initializer_list<std::span<const Resource>> lists) -> std::vector<Resource> {
@@ -280,10 +278,8 @@ auto prepare_grids(Plan& plan, const Lit_scene& lit) -> std::vector<Resource> {
 auto prepare_matter(Plan& plan, const Lit_scene& lit) -> Resource {
     const auto count = std::max(lit.frame.volumes, 1U);
     const auto matter = plan.scratch(buffer(std::uint64_t{count} * sizeof(Volume_matter)));
-    plan.update({.function = "effect_volume_matter", .grid = {count, 1U, 1U}},
-        matter,
-        {.records = {record_of(std::span<const effect_volume>{lit.volumes}), record_of(std::span<const Volume_places>{lit.places})}},
-        scheduling_access_written);
+    plan.update(
+        {.function = "effect_volume_matter", .grid = {count, 1U, 1U}}, matter, {.records = {listed(lit.volumes, effect_volume{}), listed(lit.places, Volume_places{})}}, scheduling_access_written);
     return matter;
 }
 
@@ -348,9 +344,14 @@ auto prepare_light(Plan& plan, const Lit_scene& lit) -> Prepared {
 
 auto averaged(Plan& plan, const effect_volume_scene& scene, const effect_froxels& froxels, Resource drawn, const Slices& slices) -> void {
     const auto& [roles, content] = slices;
-    const Froxel_history history{.accumulation = scene.accumulation, .current = {.camera = scene.view.camera.camera, .reach = froxels.reach, .growth = froxels.growth}, .previous = scene.previous};
+    const auto& settings = scene.accumulation;
+    const auto left = std::exp2(-double{settings.interval} / std::max(settings.half_life, settings.response));
+    const Froxel_history history{.accumulation = settings, .current = {.camera = scene.view.camera.camera, .reach = froxels.reach, .growth = froxels.growth}, .previous = scene.previous};
     const auto kept = [&](std::uint32_t role, scheduling_format format) {
-        auto stored = content;
+        constexpr auto half_digits = 11.0;
+        constexpr auto averaging = std::numbers::log2e;
+        const auto digits = format == scheduling_format_rgba32_float ? double{std::numeric_limits<float>::digits} : half_digits;
+        auto stored = forgetting(content, until_faded(left, digits + averaging));
         stored.format = format;
         stored.role = role;
         return plan.kept(role, stored, any_size(stored));
@@ -433,13 +434,10 @@ auto planned(const effect_volume_scene& scene, const scheduling_request& request
 
 // --- [INTERFACE]
 
-extern "C" {
-
 extern "C" auto effect_volume_plan(const effect_volume_scene* scene, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
     return scheduling::stated([&] { return planned(*scene, *request); }, storage, size, refusal);
 }
 
 extern "C" auto effect_volume_froxels(const effect_volume_scene* scene) noexcept -> effect_froxels { return froxels_of(*scene, stated_volumes(*scene)); }
-}
 
 }

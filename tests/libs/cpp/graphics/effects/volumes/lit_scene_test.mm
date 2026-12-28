@@ -11,7 +11,7 @@
 #include <numbers>
 #include <ranges>
 
-#include "graphics/effects/volumes/scene.h"
+#include "graphics/effects/volumes/lit_scene.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/light/media.h"
 #include "graphics/shading/light/sources.h"
