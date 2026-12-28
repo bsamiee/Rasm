@@ -3,6 +3,7 @@
 #include <stddef.h>
 
 #include "graphics/scheduling/plan.h"
+#include "graphics/shading/parameter.h"
 #include "lines.h"
 #include "marks.h"
 #include "measures.h"
