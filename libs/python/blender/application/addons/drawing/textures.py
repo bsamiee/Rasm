@@ -31,8 +31,8 @@ class TexelEncoding(Flag):
 
 
 def image_texture(image: bpy.types.Image, /) -> Option[tuple[gpu.types.GPUTexture, TexelEncoding]]:
-    """Returns the texture Blender draws an image from, loading it when nothing has yet, with the encoding of its texels, Nothing for an image Blender cannot load or a background run."""
-    if bpy.app.background or not all(image.size):
+    """Returns Blender's texture and its texel encoding, loading the image on demand, or Nothing when the image or GPU is unavailable."""
+    if not all(image.size):
         return NOTHING
 
     alpha, generated = image.alpha_mode, image.type == "UV_TEST"
@@ -44,7 +44,7 @@ def image_texture(image: bpy.types.Image, /) -> Option[tuple[gpu.types.GPUTextur
             encoding = TexelEncoding.LINEAR_REC709
         case _:
             encoding = TexelEncoding.SCENE_LINEAR
-    return bpy_call(image, gpu.texture.from_image, image).to_option().map(lambda texture: (texture, encoding if associated else encoding | TexelEncoding.STRAIGHT_ALPHA))
+    return ensure_gpu().bind(lambda _: bpy_call(image, gpu.texture.from_image, image)).to_option().map(lambda texture: (texture, encoding if associated else encoding | TexelEncoding.STRAIGHT_ALPHA))
 
 
 def uploaded(

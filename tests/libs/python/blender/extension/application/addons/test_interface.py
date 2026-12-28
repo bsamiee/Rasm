@@ -96,6 +96,7 @@ def test_a_panel_shows_why_an_item_fails_and_draws_the_others(extension: Extensi
 # --- [SHORTCUTS]
 
 
+@pytest.mark.usefixtures("window")
 def test_viewport_keymap_installs_native_shortcuts_and_releases_them(extension: Extension) -> None:
     """A shortcut with Ctrl also takes Command on a Mac, and the button that selects is the left one, clicked, as Blender is installed. Both go with the extension."""
 

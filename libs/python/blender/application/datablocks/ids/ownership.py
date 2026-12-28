@@ -241,7 +241,11 @@ class Ownership[T: bpy.types.ID](msgspec.Struct, frozen=True, kw_only=True):
         self, namespace: str, block: T, /, *, fill: Callable[[T], Outcome[T]] = Ok, scope: ExitStack | None = None, data: bpy.types.BlendData | None = None, **origin: Unpack[_Origin]
     ) -> Outcome[T]:
         """Takes a data-block another call made, such as a copy, a linked character or its override, and removes it when `fill` fails or the scope closes."""
-        tag, runtime, fake_user = OwnershipTag(key=self.key, **origin), self.persistence is Persistence.RUNTIME, self.persistence is Persistence.FAKE_USER
+        tag = OwnershipTag(key=self.key, **origin)
+        return build_id(Ok(block), lambda held: tag.write(namespace, held, data=data).bind(lambda _: self._persist(held)).bind(fill), scope, data=data)
+
+    def _persist(self, block: T, /) -> Outcome[T]:
+        runtime, fake_user = self.persistence is Persistence.RUNTIME, self.persistence is Persistence.FAKE_USER
 
         def persist() -> None:
             if block.is_runtime_data != runtime:
@@ -249,7 +253,7 @@ class Ownership[T: bpy.types.ID](msgspec.Struct, frozen=True, kw_only=True):
             if block.use_fake_user != fake_user:
                 block.use_fake_user = fake_user
 
-        return build_id(Ok(block), lambda held: tag.write(namespace, held, data=data).bind(lambda _: bpy_call(held, persist)).bind(lambda _: fill(held)), scope, data=data)
+        return bpy_call(block, persist).map(lambda _: block)
 
     def replace(self, namespace: str, successors: Mapping[T, Callable[[], Outcome[T]]], /, *, data: bpy.types.BlendData | None = None) -> Outcome[tuple[T, ...]]:
         """Puts a new data-block in the place of each held one, under its name, tag and users, and removes the held ones, an override with its hierarchy.
@@ -261,30 +265,39 @@ class Ownership[T: bpy.types.ID](msgspec.Struct, frozen=True, kw_only=True):
         """
         database = bpy.data if data is None else data
         leaving = tuple(hierarchy_members(tuple(successors), database))
+        kept = _LibraryTags(database, namespace)
 
         def succeeded(held: T, build: Callable[[], Outcome[T]], tag: OwnershipTag) -> Outcome[T]:
-            name = held.name
+            name, tagged = held.name, kept.find(held) is not None
 
             def adopted(block: T) -> Outcome[T]:
                 return (
                     bpy_call(block, block.rename, name, mode="ALWAYS" if held.library is None else "NEVER")
                     .filter_with(lambda _: block.name == name, lambda _: Fault.of(BlenderReason.TAKEN, name, member=collection_name(self.kind)))
-                    .bind(lambda _: self.adopt(namespace, block, data=data, source=tag.source, content=tag.content, slot=tag.slot))
+                    .bind(lambda _: Ok(None) if tagged and _reloads(block) else tag.write(namespace, block, data=data))
+                    .bind(lambda _: self._persist(block))
                 )
 
             def remapped(block: T) -> Outcome[T]:
                 rollback.callback(remove_ids, tuple(hierarchy_members((block,), database)), data=data)
-                return bpy_call(held, held.user_remap, block).map(lambda _: rollback.callback(block.user_remap, held)).map(lambda _: block)
+                result = bpy_call(held, held.user_remap, block).map(lambda _: rollback.callback(block.user_remap, held))
+                if not tagged and _reloads(block):
+                    rollback.callback(kept.drop, block)
+                return result.map(lambda _: block)
 
-            if _LibraryTags(database, namespace).drop(held):
-                rollback.callback(tag.write, namespace, held, data=data)
             rollback.callback(lambda: held.rename(name, mode="ALWAYS") if held.name != name else None)
             return build_id(build(), adopted, rollback, data=data).bind(remapped)
+
+        def replaced(blocks: tuple[T, ...]) -> Outcome[tuple[T, ...]]:
+            for block in blocks:
+                if not _reloads(block):
+                    kept.drop(block)
+            return remove_ids((*successors, *leaving), data=data).map(lambda _: blocks)
 
         with ExitStack() as rollback:
             tags = accumulated(present(held, namespace, self.tag(namespace, held)) for held in successors)
             made = tags.bind(lambda found: completed(succeeded(held, build, tag) for (held, build), tag in zip(successors.items(), found, strict=True)))
-            return commit(made, rollback).bind(lambda blocks: remove_ids((*successors, *leaving), data=data).map(lambda _: blocks))
+            return commit(made, rollback).bind(replaced)
 
     def remove(self, namespace: str, /, *, source: bpy.types.ID | None = None, unused: bool = False, data: bpy.types.BlendData | None = None) -> Outcome[int]:
         """Removes the data-blocks `blocks` lists, an override with its hierarchy, only those without users when `unused` is set, and returns how many went."""
