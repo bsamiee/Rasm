@@ -27,7 +27,7 @@ typedef struct material_slabs {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto material_slabs::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_slabs::operator()(const Surface_state held) const -> Surface_state {
     constexpr float quarry = 32.0F;
     const bool boxed = match == material_match_box;
     const float2 whole(boxed || match == material_match_book ? 2.0F : 1.0F, boxed ? 2.0F : 1.0F);

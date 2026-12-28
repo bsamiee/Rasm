@@ -11,5 +11,4 @@ MATERIAL_SPACINGS(material_units);
 MATERIAL_STAGE(material_pointing);
 MATERIAL_JOIN(material_joint_filler);
 MATERIAL_STAGE(material_bevel);
-MATERIAL_STAGE(material_unit_variety);
 MATERIAL_STAGE(material_shade_variation);

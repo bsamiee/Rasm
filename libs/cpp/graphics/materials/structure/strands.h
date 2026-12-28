@@ -323,8 +323,6 @@ static inline auto widened(const metal_surface_properties surface, const Dual<2>
 
 static inline auto hidden(const float3 spread) -> Dual<2> { return hidden(metal::float2x2(spread.x, spread.z, spread.z, spread.y)); }
 
-static inline auto roughened(const metal_surface_properties surface, const float3 spread, const Surface_location at) -> metal_surface_properties { return widened(surface, hidden(spread), at); }
-
 // --- [ONE_STRAND]
 
 static inline auto rested_on(const Dual<2> strand, const Dual<2> ground, const float clear, const float stiffness) -> Dual<2> {

@@ -35,8 +35,8 @@ typedef struct material_node {
     const char* _Nonnull const* _Nullable stated MEANING(
         "Places inside the record its author set, as kiln.heat, the rest coming from its presets. Null in a composed graph states what differs from them");
     size_t stated_count;
-    uint32_t before MEANING("Node that made the surface a stage takes, or first field a field takes, counted from 1, 0 for none");
-    uint32_t second MEANING("Node or field a join adds, 0 for none");
+    uint32_t before MEANING("Node that made the surface a stage takes, counted from 1, 0 for none. A field leaves it at 0 and names other fields in its record");
+    uint32_t second MEANING("Node a join adds, 0 for none");
 } material_node;
 
 typedef struct material_image {

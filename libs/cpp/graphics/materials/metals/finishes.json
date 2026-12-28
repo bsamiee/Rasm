@@ -78,9 +78,9 @@
     },
     "material_finish": {
         "mirror": { "source": "BSSA, Specifying finishes for stainless steel flat products: 2P bright polished, Ra below 0.1 um", "passes": [{ "name": "buff", "base": "buff", "waves": ["sheet", "buffed"], "seed": 110 }] },
-        "rolled": { "source": "BSSA, Specifying finishes for stainless steel flat products: 2B cold rolled and skin passed, Ra 0.1 to 0.5 um. Fitted to 0.17", "passes": [{ "name": "roll", "base": "roll_ground", "seed": 120 }] },
+        "rolled": { "source": "BSSA, Specifying finishes for stainless steel flat products: 2B cold rolled and skin passed, Ra 0.1 to 0.5 um. Simulated at 0.17", "passes": [{ "name": "roll", "base": "roll_ground", "seed": 120 }] },
         "bright_annealed": {
-            "source": "BSSA, Specifying finishes for stainless steel flat products: 2R cold rolled and bright annealed, Ra 0.05 to 0.1 um. Fitted to 0.07",
+            "source": "BSSA, Specifying finishes for stainless steel flat products: 2R cold rolled and bright annealed, Ra 0.05 to 0.1 um. Simulated at 0.07",
             "passes": [{ "name": "roll", "base": "roll_ground", "tool": { "grit": { "grooves": { "base": "roll", "depth": -5e-7 } } }, "roughness": 0.09, "mottle": 0.1, "haze": 0.06, "haze_spread": 0.3, "seed": 300 }]
         },
         "polished_grain": { "passes": [{ "name": "polish", "base": "polish", "waves": ["sheet", "buffed"], "seed": 260 }] },
@@ -91,14 +91,14 @@
             ]
         },
         "satin": {
-            "source": "BSSA, Specifying finishes for stainless steel flat products: 2J brushed or dull polished, Ra 0.2 to 1.5 um. Grit 120 then 180, fitted to 0.67",
+            "source": "BSSA, Specifying finishes for stainless steel flat products: 2J brushed or dull polished, Ra 0.2 to 1.5 um. Grit 120 then 180, simulated at 0.59",
             "passes": [
                 { "name": "coarse", "base": "belt_120", "waves": ["sheet"], "seed": 130 },
                 { "name": "fine", "base": "belt_180", "seed": 131 }
             ]
         },
         "hairline": {
-            "source": "BSSA, Specifying finishes for stainless steel flat products: 2J brushed or dull polished, Ra 0.2 to 1.5 um. Fitted to 0.33",
+            "source": "BSSA, Specifying finishes for stainless steel flat products: 2J brushed or dull polished, Ra 0.2 to 1.5 um. Simulated at 0.33",
             "passes": [
                 { "name": "lines", "base": "long_belt", "waves": ["sheet"], "seed": 140 },
                 { "name": "fine", "base": "belt_240", "tool": { "grit": { "grooves": { "base": "belt", "length": 0.3, "orientation_spread": 0.002, "density": 0.08 }, "mesh": 240.0, "grades": 3 }, "removal": 0.0, "bridging": 0.05 }, "seed": 141 }
@@ -186,14 +186,14 @@
             ]
         },
         "honed": {
-            "source": "ASME B46.1, honing with a cross hatch, Ra 0.05 to 0.4 um. A plateau hone, fitted to 0.25",
+            "source": "ASME B46.1, honing with a cross hatch, Ra 0.05 to 0.4 um. A plateau hone, simulated at 0.28",
             "passes": [
                 { "name": "hone", "tool": { "grit": { "grooves": "hone", "abundance": 1.5, "unevenness": 0.0566, "pad": 0.03, "lap": 0.4, "grades": 2 }, "share": 1.0, "removal": 1.5e-5, "bridging": 0.05 }, "roughness": 0.17, "mottle": 0.1, "mottle_size": 0.01, "haze": 0.1, "haze_spread": 0.3, "seed": 310 },
                 { "name": "plateau", "tool": { "grit": { "grooves": "stone", "abundance": 2.0, "unevenness": 0.0283, "pad": 0.03, "lap": 0.4, "grades": 2 }, "share": 1.0, "removal": 1.6e-6, "bridging": 0.05 }, "roughness": 0.11, "mottle": 0.1, "mottle_size": 0.01, "haze": 0.05, "haze_spread": 0.3, "seed": 311 }
             ]
         },
         "rotary_ground": {
-            "source": "ASME B46.1, grinding, Ra 0.1 to 1.6 um. A segmented wheel crossing back over its own arcs, fitted to 0.37",
+            "source": "ASME B46.1, grinding, Ra 0.1 to 1.6 um. A segmented wheel crossing back over its own arcs, simulated at 0.36",
             "passes": [
                 {
                     "name": "leading",
@@ -218,7 +218,7 @@
             ]
         },
         "bead_blasted": {
-            "source": "Airblast, Glass bead blasting: 0.1 to 0.2 mm beads leave Ra 1.5 um",
+            "source": "Airblast, Glass bead blasting: 0.1 to 0.2 mm beads leave Ra 1.5 um. Simulated at 1.6",
             "passes": [
                 {
                     "name": "beads",
@@ -236,7 +236,7 @@
             ]
         },
         "grit_blasted": {
-            "source": "ISO 8503-1:2012, grit comparator segment 2, Ry5 60 um. Fitted to 60",
+            "source": "ISO 8503-1:2012, grit comparator segment 2, Ry5 60 um. Simulated at 60",
             "passes": [
                 {
                     "name": "grit",
@@ -253,7 +253,7 @@
             ]
         },
         "shot_peened": {
-            "source": "ASME B46.1, shot peening, Ra 1.6 to 6.3 um. Fitted to 4",
+            "source": "ASME B46.1, shot peening, Ra 1.6 to 6.3 um. Simulated at 3.8",
             "passes": [
                 {
                     "name": "shot",
@@ -270,7 +270,7 @@
             ]
         },
         "cast": {
-            "source": "ASME B46.1, sand casting, Ra 12.5 to 25 um. Fitted to 16",
+            "source": "ASME B46.1, sand casting, Ra 12.5 to 25 um. Simulated at 17",
             "passes": [
                 { "name": "skin", "base": "sand_skin", "waves": [{ "amplitude": 0.0006, "wavelength": 0.12, "stretch": 1.0 }, "uneven", { "amplitude": 5e-5, "wavelength": 0.006, "stretch": 1.0 }], "seed": 190 },
                 { "name": "pores", "base": "gas_pores", "seed": 191 }
@@ -278,8 +278,9 @@
         },
         "cast_pitted": {
             "base": "cast",
+            "source": "ASME B46.1, sand casting, Ra 12.5 to 25 um. Simulated at 13 beside the pores",
             "passes": [
-                { "name": "skin", "dents": [{ "name": "grains", "share": 2.0, "size": 0.0005, "depth": -0.15 }], "seed": 290 },
+                { "name": "skin", "dents": [{ "name": "grains", "share": 2.0, "size": 0.0005, "depth": -0.17 }], "seed": 290 },
                 { "name": "pores", "dents": [{ "name": "pores", "share": 0.118, "size": 0.0014, "depth": 0.275, "clustering": { "reach": [0.015, 0.015, 0.0], "contrast": 1.8 } }], "seed": 291 }
             ]
         },
@@ -310,12 +311,12 @@
             ]
         },
         "milled": {
-            "source": "ASME B46.1, face milling, Ra 0.8 to 3.2 um. Wiper inserts on 6 teeth at 0.8 mm a tooth, fitted to 1.2 with the runout",
+            "source": "ASME B46.1, face milling, Ra 0.8 to 3.2 um. Wiper inserts on 6 teeth at 0.8 mm a tooth, simulated at 0.9 with the runout",
             "passes": [
                 {
                     "name": "mill",
                     "tool": {
-                        "cut": { "feed": 0.0008, "nose": 0.03, "flank": 0.12, "heel": 0.2, "runout": 3e-6, "chatter": 8e-7, "chatter_wavelength": 0.0035, "chatter_shift": 0.2, "burr": 2e-6, "burr_width": 6e-5, "teeth": 6 },
+                        "cut": { "feed": 0.0008, "nose": 0.03, "flank": 0.12, "heel": 0.2, "runout": 6e-6, "chatter": 8e-7, "chatter_wavelength": 0.0035, "chatter_shift": 0.2, "burr": 2e-6, "burr_width": 6e-5, "teeth": 6 },
                         "grit": { "grooves": "wheel", "abundance": 2.5, "pad": 0.01, "grades": 1 },
                         "lay": { "waver": { "amplitude": 1e-5, "wavelength": 0.004, "stretch": 1.0 }, "sweep": 0.04, "pitch": 0.058, "tilt": 0.0004 },
                         "share": 1.0,

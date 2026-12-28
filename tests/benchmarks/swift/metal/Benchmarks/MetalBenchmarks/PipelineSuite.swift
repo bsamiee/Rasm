@@ -57,7 +57,7 @@ private struct Compiler: Sendable {
     }
 }
 
-private let chartPasses = ["Buffer fill": "clear", "density_accumulate": "accumulate", "density_resolve": "resolve", "hillshade": "hillshade"]
+private let chartPasses = ["Buffer fill": "clear", "density_accumulate": "accumulate", "density_resolve": "resolve", "viewport_terrain_mapped": "terrain", "viewport_lit": "light", "viewport_toned": "tone"]
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -75,9 +75,7 @@ internal func registerPipelines() {
         }
         try await prepareOnGPU(on: density.device, label: "Layout") { graph throws(RenderingError) in try graph.optimizeForGPU([density, relief] + terrains) }
         return Workload(measuringPasses: true) { step throws(RenderingError) in
-            try ChartVisualization.density(points[cycling: step], count: 8_192, into: density, grid: grid, viewport: region, ramp: ramp, referenceCount: 8) + [
-                RasterVisualization.hillshade(terrains[cycling: step], into: relief, cellSize: SIMD2(1, 1), exaggeration: 2, lights: lights, ramp: ramp)
-            ]
+            try ChartVisualization.density(points[cycling: step], count: 8_192, into: density, grid: grid, viewport: region, ramp: ramp, referenceCount: 8) + RasterVisualization.hillshade(terrains[cycling: step], into: relief, cellSize: SIMD2(1, 1), exaggeration: 2, lights: lights, ramp: ramp)
         } answer: { _, read in
             let (density, relief) = (try await read(density), try await read(relief))
             return [
@@ -87,7 +85,7 @@ internal func registerPipelines() {
         }
     }
 
-    ["image_layer_styles", "viewport_ground_reflection"].forEach { function in
+    ["image_layer_styles", "viewport_reflected"].forEach { function in
         let configuration = Measurement.current.configuration(tags: ["function": function], timing: [MetalMetrics.archiveBytes, MetalMetrics.libraryBytes])
         Benchmark("Pipeline.compileUncached", configuration: configuration) { (benchmark: Benchmark, compiler: Compiler) in
             blackHole(try await compiler.compile(function, iteration: benchmark.currentIteration))

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "fibers.h"
+#include "graphics/shading/fields/rows.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
@@ -10,10 +11,54 @@ enum { material_yarn_plies = 24 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [SPINNING]
+
+typedef struct material_melange {
+    packed_float3 color COLOR("Color of these fibers, linear Rec.709");
+    float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the yarn spun from them");
+    uint32_t plies PARAMETER(parameter_unit_one, 0, material_yarn_plies, "Whole plies spun from them, 0 where they mix through every ply");
+} material_melange;
+
+ROWS(material_melange);
+
+typedef struct material_slub {
+    packed_float3 color COLOR("Color of the fibers it is spun from, linear Rec.709");
+    float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of those fibers in its middle, 0 for a thick place of the yarn's own color and near 1 for a fleck");
+    float frequency PARAMETER(parameter_unit_per_meter, 0.0F, 1000.0F, "Places per meter of yarn") USUAL(0.0F, 30.0F);
+    float length PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Length of one") USUAL(0.003F, 0.05F);
+    float swell PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Thickness it gains over the mean") USUAL(0.3F, 1.5F);
+} material_slub;
+
+ROWS(material_slub);
+
+// --- [DYEING]
+
+typedef struct material_dye_stretch {
+    packed_float3 color COLOR("Color of the stretch, linear Rec.709");
+    float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Strength of that color over the yarn's own, 0 where the yarn was tied off");
+    float length PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Length of yarn it covers") USUAL(0.005F, 0.5F);
+} material_dye_stretch;
+
+ROWS(material_dye_stretch);
+
+typedef struct material_dyeing {
+    material_dye_stretch_rows stretches MEANING("Colors along the yarn in order, laid before it is woven or knitted, as ikat and space dye are. None leaves one color");
+    uint32_t mirrored PARAMETER(parameter_unit_one, 0, 1, "1 where the stretches turn back at their ends");
+    uint32_t bundle PARAMETER(parameter_unit_one, 0, 4096, "Yarns tied and dyed as one, each for itself below 2");
+    float bleed PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Length over which one color wicks into the next") USUAL(0.0F, 0.02F);
+    float slip PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Standard deviation of where the colors fall on one bundle against the next") USUAL(0.0F, 0.01F);
+    float stray PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Standard deviation of where they fall on one yarn of a bundle against the next, which feathers an edge") USUAL(0.0F, 0.005F);
+    float step PARAMETER(parameter_unit_meter, -10.0F, 10.0F, "Shift of the colors from each bundle to the next, which draws them into slants") USUAL(-0.01F, 0.01F);
+} material_dyeing;
+
+// --- [YARN]
+
 typedef struct material_yarn {
     packed_float3 color COLOR("Color of a mass of the fibers, linear Rec.709");
-    packed_float3 blend COLOR("Color of a second fiber spun among them");
-    float blend_share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that second fiber");
+    material_melange_rows melange MEANING("Fibers of other colors spun among them");
+    float streaks PARAMETER(parameter_unit_one, 0.0F, 0.95F, "How far one color keeps together where the fibers were mixed poorly, an even melange at 0") USUAL(0.0F, 0.7F);
+    float streak_length PARAMETER(parameter_unit_meter, 0.0001F, 10.0F, "Length of a streak of one color along the yarn") USUAL(0.01F, 0.2F);
+    material_dyeing dyeing;
     packed_float3 core COLOR("Color of the fibers dye never reached");
     float core_share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a crest wear laid bare down to them");
     float dye_depth PARAMETER(parameter_unit_meter, 0.0F, 0.025F, "Depth of the dye ring, 0 where fiber color is uniform through its depth");
@@ -27,11 +72,7 @@ typedef struct material_yarn {
     float unevenness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of thickness over its mean") USUAL(0.02F, 0.3F);
     float reach PARAMETER(parameter_unit_meter, 0.0001F, 10.0F, "Length over which thickness changes") USUAL(0.005F, 0.05F);
     float drift PARAMETER(parameter_unit_one, 1.0F, 100.0F, "Length of the slower changes under those, over that length") USUAL(3.0F, 10.0F);
-    float slubs PARAMETER(parameter_unit_per_meter, 0.0F, 1000.0F, "Thick places per meter") USUAL(0.0F, 30.0F);
-    float slub_length PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Length of a thick place") USUAL(0.003F, 0.05F);
-    float slub_swell PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Thickness a thick place gains over the mean") USUAL(0.3F, 1.5F);
-    packed_float3 slub_color COLOR("Color of the fibers a thick place is spun from");
-    float slub_share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of those fibers in the middle of a thick place, as in tweed with flecks");
+    material_slub_rows slubs MEANING("Thick places and flecks, each kind with its own number, length and color");
     float looseness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the radius that is loose fiber, which frays the outline and hides the plies") USUAL(0.02F, 0.4F);
     float shade PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of tone between one yarn and the next, and along each") USUAL(0.0F, 0.2F);
     float wander PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of a yarn's place over its diameter") USUAL(0.0F, 0.2F);
@@ -47,6 +88,7 @@ typedef struct material_yarn {
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/distributions.h"
 #include "graphics/shading/random/hash.h"
+#include "yarn_order.h"
 
 struct Yarn_crest {
     Dual<2> x;
@@ -70,7 +112,7 @@ struct Yarn_path {
     Dual<2> across;
     float2 heading;
     Dual<2> lift;
-    float flatness;
+    Dual<2> flatness;
     Dual<2> radius;
     Dual<2> crest = 1.0F;
     uint key;
@@ -79,6 +121,7 @@ struct Yarn_path {
     float pitch = 0.0F;
     Dual<2> projected_width = 0.0F;
     Dual<2> limit MEANING("Height all matter above was rubbed away at") = 0x1p20F;
+    float fineness MEANING("Length of a gram over that of the mean yarn, a finer one twisting tighter") = 1.0F;
 
     auto end_face() const -> float { return cut * metal::abs(lay.y); }
 
@@ -101,6 +144,8 @@ struct Yarn_section {
     float worn;
     float2 wear;
     float slub;
+    float3 slub_color;
+    float streak;
     float shade;
     float along;
     float lift;
@@ -108,6 +153,7 @@ struct Yarn_section {
     float fiber;
     float projected_run;
     float end_face;
+    uint ply;
     uint key;
 
     auto area() const -> Dual<2> { return {cover, edge}; }
@@ -127,8 +173,9 @@ struct Yarn_section {
 
 inline auto Yarn_irregularity::along(const material_yarn yarn, const uint key, const float length) -> Yarn_irregularity {
     const float phase = length / yarn.reach;
-    const Yarn_irregularity near = drawn(key, phase);
-    const Yarn_irregularity far = drawn(branch(key, 1U), phase / yarn.drift);
+    const float2 start = unit_draws(key, 4U).xy;
+    const Yarn_irregularity near = drawn(key, phase + start.x);
+    const Yarn_irregularity far = drawn(branch(key, 1U), phase / yarn.drift + start.y);
     return {
         M_SQRT1_2_F * (near.value + far.value),
         (M_SQRT1_2_F / yarn.reach) * (near.slope + far.slope / yarn.drift),
@@ -148,18 +195,30 @@ inline auto Yarn_irregularity::displacement(const material_yarn yarn, const floa
 struct Yarn_slub {
     Dual<2> swell;
     float dye;
+    float3 color;
 };
 
 static inline auto yarn_slub(const material_yarn yarn, const uint key, const Dual<2> along) -> Yarn_slub {
-    const float cell = metal::max(safe_div(1.0F, yarn.slubs), yarn.slub_length);
-    const float first = metal::floor(safe_div(along.value, cell)) - 1.0F;
-    return fold(Steps<3U>(yarn.slubs * yarn.slub_length > 0.0F ? 3U : 0U), Yarn_slub{}, [&](const uint index, const Yarn_slub held) {
-        const float site = first + float(index);
-        const float4 draw = unit_draws(key, as_type<uint>(int(site)), 0U, 2U);
-        const float reach = 0.5F * yarn.slub_length * (0.5F + draw.z);
-        const Dual<2> t = (along - (site + draw.x) * cell) / reach;
-        const Dual<2> s = max(0.0F, 1.0F - squared(t));
-        return Yarn_slub{held.swell + (2.0F * draw.w * yarn.slub_swell) * squared(s), held.dye + s.value};
+    return fold(Steps<field_rows_limit>(yarn.slubs.count), Yarn_slub{}, [&](const uint row, const Yarn_slub before) {
+        const material_slub slub = yarn.slubs.first[row];
+        const float cell = metal::max(safe_div(1.0F, slub.frequency), slub.length);
+        const float first = metal::floor(safe_div(along.value, cell)) - 1.0F;
+        return fold(Steps<3U>(slub.frequency * slub.length > 0.0F ? 3U : 0U), before, [&](const uint index, const Yarn_slub held) {
+            const float site = first + float(index);
+            const float4 draw = unit_draws(key, as_type<uint>(int(site)), row, 2U);
+            const float reach = 0.5F * slub.length * (0.5F + draw.z);
+            const Dual<2> t = (along - (site + draw.x) * cell) / reach;
+            const Dual<2> s = max(0.0F, 1.0F - squared(t));
+            const float dye = slub.share * s.value;
+            return Yarn_slub{held.swell + (2.0F * draw.w * slub.swell) * squared(s), held.dye + dye, held.color + dye * float3(slub.color)};
+        });
+    });
+}
+
+static inline auto broadest_slub(const material_yarn yarn) -> float2 {
+    return fold(Steps<field_rows_limit>(yarn.slubs.count), float2(0.0F), [&](const uint row, const float2 held) {
+        const material_slub slub = yarn.slubs.first[row];
+        return slub.frequency > 0.0F ? metal::max(held, float2(2.0F * slub.swell, slub.length)) : held;
     });
 }
 
@@ -169,11 +228,13 @@ static inline auto ply_radius(const material_yarn yarn) -> float {
 }
 
 static inline auto yarn_section(const material_yarn yarn, const Yarn_path path, const metal::float2x2 footprint) -> Yarn_section {
-    const Yarn_irregularity changes = Yarn_irregularity::along(yarn, path.key, path.along.value);
-    const Yarn_slub slub = yarn_slub(yarn, path.key, path.along);
-    const Dual<2> thickness = changes.girth(yarn, path.along) * (1.0F + slub.swell);
-    const Dual<2> radius = path.radius * thickness * metal::rsqrt(path.flatness);
-    const Dual<2> across = path.across - changes.displacement(yarn, path.pitch, path.along);
+    const Dual<2> distance = path.along / path.fineness;
+    const Yarn_irregularity changes = Yarn_irregularity::along(yarn, path.key, distance.value);
+    const Yarn_slub slub = yarn_slub(yarn, path.key, distance);
+    const Dual<2> thickness = changes.girth(yarn, distance) * (1.0F + slub.swell);
+    const Dual<2> pressed = sqrt(path.flatness);
+    const Dual<2> radius = path.radius * thickness / pressed;
+    const Dual<2> across = path.across - changes.displacement(yarn, path.pitch, distance);
     const Dual<2> reached = length(path.forward, across);
     const Dual<2> pixel = path.projected_width.value > 0.0F ? path.projected_width : strand_width(reached.value > 0.0F ? reached : across, footprint);
     const Dual<2> fringe = max(yarn.looseness * radius, max(pixel, 0.5F * yarn.fiber.diameter));
@@ -199,7 +260,7 @@ static inline auto yarn_section(const material_yarn yarn, const Yarn_path path, 
             float radius;
             uint index;
         };
-        const Dual<2> angle = angle_of(v) - math_tau * yarn.ply_twist * path.along;
+        const Dual<2> angle = angle_of(v) - math_tau * yarn.ply_twist * distance;
         const Dual<2> offset = across / radius;
         const auto twisted = [&]() -> Ply {
             const float plies = float(metal::min(yarn.plies, uint(material_yarn_plies)));
@@ -221,13 +282,13 @@ static inline auto yarn_section(const material_yarn yarn, const Yarn_path path, 
             return {arc, outline, coherence, width, as_type<uint>(int(strand - plies * metal::floor(strand / plies)))};
         };
         const Ply ply = yarn.plies > 1U ? twisted() : Ply{angle + (offset - v) / facing, 1.0F, 1.0F, 1.0F, 0U};
-        const float girth = 0.5F * yarn.diameter * metal::rsqrt(path.flatness) * ply.radius;
-        const float leaning = math_tau * yarn.twist * girth;
+        const float girth = 0.5F * yarn.diameter * metal::rsqrt(path.fineness) * ply.radius / pressed.value;
+        const float leaning = math_tau * yarn.twist * girth / path.fineness;
         const float lay = metal::rsqrt(1.0F + leaning * leaning);
         const Dual<2> elevation = (radius - u * path.forward - v * across) / dome;
         const Dual<2> azimuth = mix(ply.arc, offset, end_face);
         const uint key = pcg(uint3(path.key, ply.index, 3U)).x;
-        const Fiber_path fibers{girth * lay * (azimuth - math_tau * yarn.twist * path.along), path.along / lay, key, ply.coherence};
+        const Fiber_path fibers{girth * lay * (azimuth - math_tau * yarn.twist * distance), path.along / lay, key, ply.coherence};
 
         const float run = path.projected_run(yarn.fiber);
         const float2 tuft = yarn.fiber.diameter * float2(yarn.fiber.tuft, run);
@@ -254,6 +315,8 @@ static inline auto yarn_section(const material_yarn yarn, const Yarn_path path, 
             .worn = worn.value,
             .wear = worn.slope,
             .slub = metal::saturate(slub.dye),
+            .slub_color = safe_div(slub.color, float3(slub.dye)),
+            .streak = yarn.streaks > 0.0F ? Yarn_irregularity::drawn(branch(path.key, 5U + ply.index), distance.value / yarn.streak_length).value.x : 0.0F,
             .shade = changes.value.z,
             .along = path.along.value,
             .lift = path.lift.value,
@@ -261,6 +324,7 @@ static inline auto yarn_section(const material_yarn yarn, const Yarn_path path, 
             .fiber = yarn.fiber.diameter,
             .projected_run = run,
             .end_face = end_face,
+            .ply = ply.index,
             .key = path.key
         };
     };
@@ -370,12 +434,53 @@ static inline auto exposed_core(const material_yarn yarn, const float crest, con
     return metal::mix(yarn.core_share * crest, 1.0F, yarn.dye_depth > 0.0F ? metal::smoothstep(yarn.dye_depth, yarn.dye_depth + yarn.fiber.diameter, worn) : 0.0F);
 }
 
-static inline auto average_yarn_width(const material_yarn yarn) -> float { return yarn.diameter * (1.0F + (8.0F / 15.0F) * metal::saturate(yarn.slubs * yarn.slub_length) * yarn.slub_swell); }
+struct Slub_mean {
+    float swell;
+    float share;
+    float3 color;
+};
+
+static inline auto average_slubs(const material_yarn yarn) -> Slub_mean {
+    const Slub_mean mean = fold(Steps<field_rows_limit>(yarn.slubs.count), Slub_mean{}, [&](const uint row, const Slub_mean held) {
+        const material_slub slub = yarn.slubs.first[row];
+        const float thick = metal::saturate(slub.frequency * slub.length);
+        const float share = slub.share * thick * (2.0F / 3.0F + (16.0F / 35.0F) * slub.swell);
+        return Slub_mean{held.swell + (8.0F / 15.0F) * thick * slub.swell, held.share + share, held.color + share * float3(slub.color)};
+    });
+    return {mean.swell, metal::saturate(mean.share / (1.0F + mean.swell)), safe_div(mean.color, float3(mean.share))};
+}
+
+static inline auto average_yarn_width(const material_yarn yarn) -> float { return yarn.diameter * (1.0F + average_slubs(yarn).swell); }
+
+template <typename Gathered>
+static inline auto spun_color(const material_yarn yarn, const float3 dyed, const uint ply, const Gathered gathered) -> float3 {
+    struct Spun {
+        float3 color;
+        float share;
+        float taken;
+        uint plies;
+    };
+
+    const Spun spun = fold(Steps<field_rows_limit>(yarn.melange.count), Spun{dyed, 0.0F, 0.0F, 0U}, [&](const uint row, const Spun held) {
+        const material_melange fiber = yarn.melange.first[row];
+        const auto plied = [&]() -> Spun {
+            const uint last = held.plies + fiber.plies;
+            const float own = metal::select(float(ply >= held.plies && ply < last), metal::min(float(fiber.plies) / float(metal::max(yarn.plies, 1U)), 1.0F), ply == ~0U);
+            return {held.color + own * (float3(fiber.color) - dyed), held.share, held.taken, last};
+        };
+        const auto mixed = [&]() -> Spun {
+            const float share = metal::min(held.share + fiber.share, 1.0F);
+            const float taken = gathered(share);
+            return {held.color + (taken - held.taken) * (float3(fiber.color) - dyed), share, taken, held.plies};
+        };
+        return fiber.plies > 0U ? plied() : mixed();
+    });
+    return spun.color;
+}
 
 static inline auto average_yarn_color(const material_yarn yarn, const float3 dyed, const float crest = 1.0F) -> float3 {
-    const float thick = metal::saturate(yarn.slubs * yarn.slub_length);
-    const float share = yarn.slub_share * thick * (2.0F / 3.0F + (16.0F / 35.0F) * yarn.slub_swell) * yarn.diameter / average_yarn_width(yarn);
-    const float3 spun = metal::mix(metal::mix(dyed, float3(yarn.blend), yarn.blend_share), float3(yarn.slub_color), share);
+    const Slub_mean slubs = average_slubs(yarn);
+    const float3 spun = metal::mix(spun_color(yarn, dyed, ~0U, [](const float share) { return share; }), slubs.color, slubs.share);
     const float depth = yarn.abrasion * crest;
     const auto worn = [&] {
         const float cut = depth - yarn.dye_depth;
@@ -404,13 +509,15 @@ static inline auto shade_yarn_section(const material_yarn yarn, const Yarn_secti
         const float clumping = fiber.clumping * fibers.coherence.value;
         const auto gathered = [&](const float amount) {
             const auto among = [&] {
-                return normal_survival((normal_quantile(1.0F - metal::min(amount, 1.0F)) - clumping * bundles.dye) * metal::rsqrt(1.0F - clumping * clumping * metal::saturate(bundles.variance)));
+                const float2 kept(clumping, yarn.streaks * metal::sqrt(1.0F - clumping * clumping));
+                const float left = 1.0F - kept.x * kept.x * metal::saturate(bundles.variance) - kept.y * kept.y;
+                return normal_survival((normal_quantile(1.0F - metal::min(amount, 1.0F)) - metal::dot(kept, float2(bundles.dye, section.streak))) * metal::rsqrt(left));
             };
             const float parts = amount > 0.0F ? among() : 0.0F;
             return metal::mix(parts, float(fine.rank < parts), finest.value * fibers.coherence.value);
         };
         const float crest = section.crest * section.facing * section.facing;
-        const float3 spun = metal::mix(metal::mix(dyed, float3(yarn.blend), gathered(yarn.blend_share)), float3(yarn.slub_color), gathered(yarn.slub_share * section.slub));
+        const float3 spun = metal::mix(spun_color(yarn, dyed, section.ply, gathered), section.slub_color, gathered(section.slub));
         const float3 mixed = metal::mix(spun, float3(yarn.core), gathered(exposed_core(yarn, crest, section.worn)));
         const float variances = metal::saturate(bundles.variance) + finest.value * finest.value / 3.0F;
         const float mottle = fiber.mottle * fibers.coherence.value;
@@ -428,6 +535,22 @@ static inline auto shade_yarn_section(const material_yarn yarn, const Yarn_secti
         return Cloth_sample::lying(fiber, color, tangent, normal, height, packing, section.key);
     };
     return fiber.diameter > 0.0F ? fibered() : Cloth_sample::lying(fiber, 0.0F, float3(section.heading, 0.0F), slope_normal(smooth.slope), smooth, 0.0F, section.key);
+}
+
+static inline auto dyed_along(const material_dyeing dyeing, const float3 own, const float along, const float span, const float number, const uint seed) -> float3 {
+    const auto stretched = [&] {
+        const float bundle = metal::floor(number / float(metal::max(dyeing.bundle, 1U)));
+        const float2 fallen = normal_quantile(float2(unit_draws(as_type<uint>(int(bundle)), seed, 8U).x, unit_draws(as_type<uint>(int(number)), seed, 9U).x));
+        const float middle = along + dyeing.step * bundle + metal::dot(fallen, float2(dyeing.slip, dyeing.stray));
+        const float width = metal::max3(span, dyeing.bleed, FLT_EPSILON * metal::max(metal::abs(middle), 1.0F));
+        const auto length = [&](const uint index) { return metal::max(dyeing.stretches.first[index].length, FLT_MIN); };
+        const auto laid = [&](const float3 sum, const uint index, const float share) {
+            const material_dye_stretch stretch = dyeing.stretches.first[index];
+            return sum + share * metal::mix(own, float3(stretch.color), stretch.share);
+        };
+        return sequence_fold(dyeing.stretches.count, dyeing.mirrored != 0U, middle + 0.5F * width * float2(-1.0F, 1.0F), float3(0.0F), length, laid);
+    };
+    return dyeing.stretches.count > 0U ? stretched() : own;
 }
 
 static inline auto yarn_rounding(const material_yarn yarn, const float flatness, const float exposed) -> float {

@@ -1,4 +1,3 @@
-#include "graphics/shading/instantiation.h"
 #include "graphics/shading/kernel.h"
 #include "layout.h"
 #include "unit_list.h"
@@ -95,5 +94,5 @@ template <typename Laying>
     listed(layout, wall, search, grid_position(), written);
 }
 
-INSTANTIATE_KERNEL("material_layout_units_measured", units_measured, material_layout);
-INSTANTIATE_KERNEL("material_layout_units_listed", units_listed, material_layout);
+INSTANTIATE("material_layout_units_measured", kernel, units_measured, material_layout);
+INSTANTIATE("material_layout_units_listed", kernel, units_listed, material_layout);

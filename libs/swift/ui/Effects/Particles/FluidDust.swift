@@ -7,7 +7,7 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct FluidDust: DrawnEffect {
+@MemberwiseInit(.public) public struct FluidDust: RenderedEffect {
     public var motes: Scatter = Scatter(spacing: 0.034, size: 0.002, brightness: -2.6, levels: 3, growth: 0.45, rise: 0.8, parallax: 0.4, seed: 17)
     public var speed: Double = 0.02
     public var direction: Angle = .degrees(40)

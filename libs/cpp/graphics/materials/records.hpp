@@ -89,7 +89,7 @@ struct Picture {
 };
 
 struct Value {
-    std::variant<std::vector<Control>, std::vector<Record>, Picture, Guide, Response> held{};
+    std::variant<std::vector<Control>, std::vector<Record>, Picture, Guide, Response, Source> held{};
     bool stated{};
 };
 

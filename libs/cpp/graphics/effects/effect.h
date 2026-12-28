@@ -14,7 +14,6 @@
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/scatter.h"
 #include "graphics/shading/fields/signed_distance.h"
-#include "graphics/shading/instantiation.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/hash.h"
@@ -520,7 +519,7 @@ template <typename Effect>
     output.write(applied<Effect>(effect_site<Effect>(Layer_site<Texture_layer>{site, layer}, 0, 0), record, frame.size, part_of(mask, placed.mask), placed), pixel);
 }
 
-#define INSTANTIATE_NAMED_EFFECT(name, ...) INSTANTIATE_KERNEL(name, effect_drawn, __VA_ARGS__)
+#define INSTANTIATE_NAMED_EFFECT(name, ...) INSTANTIATE(name, kernel, effect_drawn, __VA_ARGS__)
 
 #define INSTANTIATE_EFFECT(record) INSTANTIATE_NAMED_EFFECT(#record, record)
 

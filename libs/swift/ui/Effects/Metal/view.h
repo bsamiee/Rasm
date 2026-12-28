@@ -6,7 +6,7 @@
 
 #include "graphics/effects/effect.h"
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/instantiation.h"
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
@@ -72,6 +72,6 @@ template <typename Effect>
     return half4(load_record<effect_placement>(placement, placement_size, [&] { return view_content(input, position); }, shown));
 }
 
-#define INSTANTIATE_NAMED_VIEW(name, ...) INSTANTIATE_STITCHABLE(name, effect_view, __VA_ARGS__)
+#define INSTANTIATE_NAMED_VIEW(name, ...) INSTANTIATE(name, stitchable, effect_view, __VA_ARGS__)
 
 #define INSTANTIATE_VIEW(record) INSTANTIATE_NAMED_VIEW(#record "_view", record)

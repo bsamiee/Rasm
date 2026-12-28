@@ -4,7 +4,7 @@
 #include "constituents.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/primitives.h"
-#include "relief.h"
+#include "roughness.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -12,6 +12,7 @@ enum { material_fracture_divisions = 24, material_fracture_sheets = 6, material_
 
 #ifdef __METAL_VERSION__
 
+#include "graphics/shading/fields/gaussian_field.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
@@ -79,7 +80,7 @@ typedef struct material_fracture_filling {
 } material_fracture_filling;
 
 typedef struct material_fracture_network {
-    material_fracture_walls walls;
+    material_roughness walls MEANING("Departure of a wall from its plane");
     float across PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance between the oldest fractures across the set") USUAL(0.01F, 2.0F);
     float along PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Length of the oldest fractures, or of a fragment along the set") USUAL(0.01F, 4.0F);
     float down PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Their depth into the body, 0 for a surface alone") USUAL(0.01F, 4.0F);
@@ -304,8 +305,8 @@ struct Fracture_frame {
     float unseen_slope;
     metal::float3x3 axes;
     Surface_location stock;
-    Unevenness<Dual<2>> texture;
-    Unevenness<Dual<2>> gathering;
+    Dual<2> texture;
+    Dual<2> gathering;
     float3 density;
     Dual<2> likely;
     Dual<2> aperture;
@@ -353,9 +354,8 @@ struct Fracture_frame {
 
     auto opening_factor(const material_fracture_network& set, const uint name) const -> Dual<2> {
         const auto varied = [&] {
-            const float draw = normal_quantile(unit_draws(uint2(name << 16U)).x);
-            const auto distribution = set.zone > 0.0F ? Unevenness<Dual<2>>{M_SQRT1_2_F * (draw + texture.standard), 0.5F + 0.5F * texture.seen} : Unevenness<Dual<2>>{draw};
-            return distribution(set.aperture_spread);
+            const Dual<2> draw = normal_quantile(unit_draws(uint2(name << 16U)).x);
+            return uneven(set.zone > 0.0F ? M_SQRT1_2_F * (texture + draw) : draw, set.aperture_spread);
         };
         return set.aperture_spread > 0.0F ? varied() : 1.0F;
     }
@@ -373,7 +373,7 @@ struct Fractured {
     metal::float3x3 bend = metal::float3x3(0.0F);
     uint piece;
     Surface_piece shape MEANING("That piece as a later crack meets it"){};
-    Unevenness<Dual<2>> gathering;
+    Dual<2> gathering;
     Dual<2> gap;
     Dual<2> side;
     float deep MEANING("Meters the crack in view reaches below the face") = INFINITY;
@@ -489,7 +489,8 @@ static inline auto swerved(const float near) -> float2 {
 }
 
 inline auto material_fracture_network::spaced(const float scale) const -> material_fracture_network {
-    const auto rough = with<&material_fracture_walls::amplitude, &material_fracture_walls::reach>(walls, scale * walls.amplitude, scale * walls.reach);
+    const auto rougher =
+        with<&material_roughness::amplitude, &material_roughness::wavelength, &material_roughness::finest>(walls, scale * walls.amplitude, scale * walls.wavelength, scale * walls.finest);
     return with<&material_fracture_network::walls,
         &material_fracture_network::across,
         &material_fracture_network::along,
@@ -499,19 +500,7 @@ inline auto material_fracture_network::spaced(const float scale) const -> materi
         &material_fracture_network::segment,
         &material_fracture_network::fringe,
         &material_fracture_network::band>(
-        *this, rough, scale * across, scale * along, scale * down, scale * finest, scale * step, scale * segment, scale * fringe, packed_float2(scale * float2(band)));
-}
-
-template <uint Most>
-static inline auto patches(const Surface_location at, const float3 pitch, const uint seed) -> Unevenness<Dual<2>> {
-    const float lasting = metal::exp2(-2.0F * brownian);
-    const float whole = summed_octaves(lasting, float(Most));
-    const float reached = metal::clamp(1.0F - metal::log2(metal::max((at * (1.0F / pitch)).footprint(), FLT_MIN)), 0.0F, float(Most));
-    const Dual<2> level = fold(Steps<Most>(metal::ceil(reached)), Dual<2>(), [&](const uint octave, const Dual<2>& held) {
-        const float amplitude = metal::exp2(-brownian * float(octave)) * metal::saturate(reached - float(octave));
-        return held + undulation(at, pitch * metal::exp2(-float(octave)), branch(seed, octave)) * amplitude;
-    });
-    return {level / metal::sqrt(whole), summed_octaves(lasting, reached) / whole};
+        *this, rougher, scale * across, scale * along, scale * down, scale * finest, scale * step, scale * segment, scale * fringe, packed_float2(scale * float2(band)));
 }
 
 static inline auto widest_margin(const material_fracture_filling& filling) -> float { return filling.margin_width * metal::exp(filling.margin_spread); }
@@ -542,10 +531,11 @@ static inline auto widest_margin(const material_fracture_filling& filling) -> fl
     };
     const auto axes = fringed ? bordering() : set.attitude();
     const auto across = metal::transpose(axes);
-    const Wander strayed = wander(stock.point, set.walls.reach, set.walls.hurst, set.walls.ductility, blur, branch(set.seed, walls));
-    const auto drawn_over = [&](const uint stream) { return set.zone > 0.0F ? patches<2U>(sample, float3(set.zone), branch(set.seed, stream)) : Unevenness<Dual<2>>{}; };
-    const auto textured = drawn_over(textures);
-    const auto bent = [&](const uint axis) { return float3(uint3(0U, 1U, 2U) == axis) + set.walls.amplitude * strayed.rate[int(axis)].xyz; };
+    const auto rugged = set.walls.fields(stock, branch(set.seed, walls), footprint);
+    const auto laid_over = lay_axes(set.walls.direction, set.walls.stretch);
+    const auto strayed = Dual_vector<3, 3>::made([&](const int axis) { return rugged.volume(axis).pulled_back(laid_over) * set.walls.amplitude; });
+    const auto drawn_over = [&](const uint stream) { return rough<2U>(sample, float3(set.zone), brownian, branch(set.seed, stream)).pulled_back(step); };
+    const auto bent = [&](const int axis) { return float3(int3(0, 1, 2) == axis) + float3(strayed[0].slope[axis], strayed[1].slope[axis], strayed[2].slope[axis]); };
     const auto strung = [&] {
         const Dual<2> swell = saturate(undulation(sample, float3(filling.bead), branch(set.seed, beads)).pulled_back(step) + 1.0F);
         const float seen = metal::saturate(metal::log2(filling.bead / metal::max(blur, FLT_MIN)) - 1.0F);
@@ -558,8 +548,7 @@ static inline auto widest_margin(const material_fracture_filling& filling) -> fl
     const float3 density = safe_div(float3(1.0F), set.size());
     const uint drawn = stopped ? branch(set.seed, met.key) : fringed ? branch(set.seed, ground.unit.own.element) : set.seed;
     const float faded = metal::max3(filling.alteration_reach, filling.clarity, cracks.motion.curl_reach * float(cracks.motion.curl * scale.value != 0.0F));
-    const auto span = metal::float2x3(stock.dx, stock.dy) * set.walls.amplitude;
-    const auto bend = [&](const int axis) { return strayed.relief(axis).curvature * span; };
+    const auto bend = [&](const int axis) { return strayed[axis].curvature * metal::float2x3(stock.dx, stock.dy); };
 
     const float turning = set.bending();
     const float2 swerve = stopped && turning > 0.0F ? swerved(metal::max(met.wall.value, 0.0F) / turning) : float2(0.0F);
@@ -595,32 +584,32 @@ static inline auto widest_margin(const material_fracture_filling& filling) -> fl
         const float3 middle(stock.point.xy + away - period * metal::rint(safe_div(away, period)), stock.point.z);
         const float3 lengthwise(along.x, -along.y, 0.0F);
         const float reach = metal::max(half_extent.x, half_extent.y);
-        const auto rough = [&] { return wander<2U>(middle, set.walls.reach, set.walls.hurst, set.walls.ductility, metal::max(blur, reach), branch(set.seed, walls)).shift.xyz * set.walls.amplitude; };
+        const auto stray = [&] {
+            const auto broad = set.walls.fields<2U>(with<&Surface_location::point>(stock, middle), branch(set.seed, walls), metal::max(footprint, reach));
+            return float3(broad.volume(0).value, broad.volume(1).value, broad.volume(2).value) * set.walls.amplitude;
+        };
         return Fracture_unit{
-            across * (set.walls.amplitude > 0.0F ? middle + rough() : middle) + aside,
-            across * (lengthwise * half_extent.x),
-            across * (float3(-lengthwise.y, lengthwise.x, 0.0F) * half_extent.y),
-            strength
+            across * (set.walls.active() ? middle + stray() : middle) + aside, across * (lengthwise * half_extent.x), across * (float3(-lengthwise.y, lengthwise.x, 0.0F) * half_extent.y), strength
         };
     };
     const Fracture_unit own = rounds ? unit_at(float3(laid.center), float3(laid.half_extent), float3(laid.along), adhesion.x) : Fracture_unit{};
     const Fracture_unit other = rounds && beside ? unit_at(float3(laid.neighbor_center), float3(laid.neighbor_half_extent), float3(laid.neighbor_along), adhesion.y) : own;
     const Dual<2> joint = rounds ? 0.5F * (ground.gap - max(ground.edge, 0.0F) - ground.edge) : Dual<2>();
 
-    const float3 straight = across * (stock.point + set.walls.amplitude * strayed.shift.xyz) + aside;
+    const float3 straight = across * (stock.point + strayed.value()) + aside;
     const Dual<2> bordered = fringed ? (ground.edge.value < 0.0F ? exp(ground.edge * (1.0F / set.fringe)) : Dual<2>()) : Dual<2>(1.0F);
     const Fracture_frame frame{
         .at = straight - inside * (turning * swerve.x),
         .aside = aside,
-        .rate = (metal::float3x3(1.0F) - Dual<3>::outer(inside, inside * swerve.y)) * across * metal::float3x3(bent(0U), bent(1U), bent(2U)),
+        .rate = (metal::float3x3(1.0F) - Dual<3>::outer(inside, inside * swerve.y)) * across * metal::float3x3(bent(0), bent(1), bent(2)),
         .bend = {{bend(0), bend(1), bend(2)}},
-        .unseen_slope = set.walls.amplitude * set.walls.amplitude * strayed.unseen_slope,
+        .unseen_slope = strayed[0].slope_variance() / 3.0F,
         .axes = axes,
         .stock = stock,
-        .texture = {textured.standard.pulled_back(step), textured.seen},
-        .gathering = strayed.uneven(3, stock),
+        .texture = set.zone > 0.0F ? drawn_over(textures) : Dual<2>(),
+        .gathering = rugged[3],
         .density = density,
-        .likely = bordered * set.share * exp(set.zoning * swing * drawn_over(zones).standard.pulled_back(step)),
+        .likely = bordered * set.share * (set.zoning * set.zone > 0.0F ? uneven(drawn_over(zones), set.zoning * swing) : Dual<2>(1.0F)),
         .aperture = set.aperture * scale,
         .feathering = filling.feathered_share(),
         .widest = metal::exp(widest_standard * set.aperture_spread) * (1.0F + filling.feathered_share()),
@@ -634,19 +623,16 @@ static inline auto widest_margin(const material_fracture_filling& filling) -> fl
         .units = {{own, other}},
         .detour = rounds ? metal::max(metal::length(own.place - straight), metal::length(other.place - straight)) : 0.0F,
         .joint = joint,
-        .stray = rounds ? strayed.uneven(3, stock).standard * (ground.gap + min(ground.edge, 0.0F)) * keeping : Dual<2>(),
+        .stray = rounds ? rugged[3] * (ground.gap + min(ground.edge, 0.0F)) * keeping : Dual<2>(),
         .inward = rounds ? safe_normalize(reciprocal * joint.slope) : float3(0.0F)
     };
     const auto banded = [&] {
         const float2 band(set.band);
         const Dual_vector<3, 2> place{{{frame.projected(frame.at.y, float3(0.0F, 1.0F, 0.0F)) / band.x, frame.projected(frame.at.x, float3(1.0F, 0.0F, 0.0F)) / band.y, 0.0F}}};
-        const Wander grain = wander<2U>(place.value(), 1.0F, brownian, 1.0F, blur / metal::min(band.x, band.y), branch(set.seed, bands));
-        const Dual<2> standard = composed<2>(grain.relief(0), place) / grain.deviation;
-        const Dual<2> covered = saturate(0.5F + (standard + normal_quantile(set.gathered)) / metal::max(set.fraying, FLT_EPSILON));
-        return mix(Dual<2>(set.gathered), covered, grain.seen);
+        return patches(self_affine<2U>(place, float3(1.0F), brownian, branch(set.seed, bands)).height, set.gathered, set.fraying);
     };
     const bool grouped = set.gathered > 0.0F && set.gathered < 1.0F && metal::min(set.band.x, set.band.y) > 0.0F;
-    const auto selected = [&] { return max(set.shortest * set.finest * exp(M_LN2_F * set.coarsening * saturate(0.5F + 0.5F * frame.gathering.standard)), FLT_EPSILON); };
+    const auto selected = [&] { return max(set.shortest * set.finest * exp(M_LN2_F * set.coarsening * saturate(0.5F + 0.5F * frame.gathering)), FLT_EPSILON); };
     return with<&Fracture_frame::least, &Fracture_frame::gathered>(frame, set.shortest * set.finest > 0.0F ? selected() : Dual<2>(), grouped ? banded() : Dual<2>(1.0F));
 }
 
@@ -654,7 +640,7 @@ static inline auto widest_margin(const material_fracture_filling& filling) -> fl
 
 static inline auto openness(const Fracture_frame& frame, const uint name) -> Dual<2> {
     const float fading = metal::clamp(metal::min(frame.likely.value, 1.0F - frame.likely.value), FLT_EPSILON, 0.25F);
-    return Fractured::contact_share(saturate(0.5F + 0.5F * ((frame.likely - unit_draws(uint2(name)).x) / fading + frame.texture.standard)));
+    return Fractured::contact_share(saturate(0.5F + 0.5F * ((frame.likely - unit_draws(uint2(name)).x) / fading + frame.texture)));
 }
 
 static inline auto openness(const Fracture_frame& frame, const uint name, const float span) -> Dual<2> {
@@ -1232,7 +1218,7 @@ static inline auto slotted(const material_fractures& set, const Fractured& found
     const Dual<2> split = filling.feathered_share() * found.opening;
     const Dual<2> bare = found.presence.value > 0.0F ? coverage((found.edge + found.opening) * found.side) * filling.asymmetry : 0.0F;
     const Dual<2> batter = filling.batter * (1.0F - filling.asymmetry + bare);
-    const Dual<2> residue = 0.5F * (1.0F - bare) * (1.0F - found.gap) * min(found.presence * filling.margin_width * found.gathering(filling.margin_spread), widest_margin(filling));
+    const Dual<2> residue = 0.5F * (1.0F - bare) * (1.0F - found.gap) * min(found.presence * filling.margin_width * uneven(found.gathering, filling.margin_spread), widest_margin(filling));
     const bool near = found.presence.value > 0.0F && found.edge.value < residue.value + split.value + blur.value;
     const Dual<2> reach = filling.clarity > 0.0F && found.edge.value > 0.0F ? filling.clarity * found.facing() : 0.0F;
     const auto visible = [&] {
@@ -1281,7 +1267,7 @@ static inline auto slotted(const material_fractures& set, const Fractured& found
         rise,
         crest,
         edged,
-        metal::mix(float3(1.0F), float3(filling.alteration), metal::saturate(filling.alteration_strength * found.altered * found.gathering(filling.alteration_spread).value)),
+        metal::mix(float3(1.0F), float3(filling.alteration), metal::saturate(filling.alteration_strength * found.altered * uneven(found.gathering, filling.alteration_spread).value)),
         slot.light,
         chip.share.value,
         slot.depth + chip.loss

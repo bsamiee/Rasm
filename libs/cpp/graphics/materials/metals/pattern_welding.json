@@ -39,6 +39,5 @@
         "opposed_twist": { "base": "twist", "billet": { "beds": { "thickness": 0.0006 } }, "forging": "opposed_twist" },
         "mosaic": { "base": "straight", "billet": { "folds": [{ "name": "major", "amplitude": 0.0045, "wavelength": 0.018, "hinge": 0.3, "persistence": 0.03, "roughness": 0.35, "octaves": 2 }], "beds": { "thickness": 0.0009, "variation": 0.3, "seed": 7 }, "seed": 7 }, "forging": "mosaic" },
         "mirrored_mosaic": { "base": "mosaic", "forging": "mirrored_mosaic" }
-    },
-    "material_pattern_welded_steel": { "blade": { "steel": { "alloy": "nickel", "finish": "satin" }, "pattern": "random" }, "dial": { "steel": { "alloy": "stainless_steel", "finish": "mirror" }, "pattern": "raindrop" } }
+    }
 }

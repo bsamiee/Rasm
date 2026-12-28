@@ -1,6 +1,5 @@
 #pragma once
 
-#include <simd/vector_types.h>
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
 #else

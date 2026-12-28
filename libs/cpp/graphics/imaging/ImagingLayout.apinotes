@@ -142,6 +142,28 @@ Globals:
     - { Name: film_gauge_standard8, SwiftName: Film_gauge.standard8 }
     - { Name: film_gauge_still35, SwiftName: Film_gauge.still35 }
     - { Name: film_gauge_medium645, SwiftName: Film_gauge.medium645 }
+    - { Name: film_damage_print, SwiftName: Film_damage.print }
+    - { Name: film_damage_aged, SwiftName: Film_damage.aged }
+    - { Name: film_gate_camera, SwiftName: Film_gate.camera }
+    - { Name: film_gate_projector, SwiftName: Film_gate.projector }
+    - { Name: film_gate_scanner, SwiftName: Film_gate.scanner }
+    - { Name: film_marks_dust, SwiftName: Film_marks.dust }
+    - { Name: film_marks_lint, SwiftName: Film_marks.lint }
+    - { Name: film_marks_scratches, SwiftName: Film_marks.scratches }
+    - { Name: film_marks_abrasion, SwiftName: Film_marks.abrasion }
+    - { Name: film_marks_cinch, SwiftName: Film_marks.cinch }
+    - { Name: film_marks_chips, SwiftName: Film_marks.chips }
+    - { Name: film_marks_mold, SwiftName: Film_marks.mold }
+    - { Name: film_marks_water, SwiftName: Film_marks.water }
+    - { Name: film_marks_gate_hair, SwiftName: Film_marks.gateHair }
+    - { Name: film_marks_gate_dust, SwiftName: Film_marks.gateDust }
+    - { Name: film_marks_running_scratch, SwiftName: Film_marks.runningScratch }
+    - { Name: film_marks_tear, SwiftName: Film_marks.tear }
+    - { Name: film_marks_splice, SwiftName: Film_marks.splice }
+    - { Name: film_marks_tape, SwiftName: Film_marks.tape }
+    - { Name: light_leak_camera_back, SwiftName: Light_leak.cameraBack }
+    - { Name: light_leak_edge_fog, SwiftName: Light_leak.edgeFog }
+    - { Name: light_leak_roll_end, SwiftName: Light_leak.rollEnd }
     - { Name: ink_newsprint_black, SwiftName: Print_ink.newsprintBlack }
     - { Name: ink_newsprint_cyan, SwiftName: Print_ink.newsprintCyan }
     - { Name: ink_newsprint_magenta, SwiftName: Print_ink.newsprintMagenta }

@@ -399,7 +399,7 @@
                 {
                     "stage": "material_metal_finish",
                     "tool": {
-                        "cut": { "feed": 0.0008, "nose": 0.03, "flank": 0.12, "heel": 0.2, "runout": 3e-6, "chatter": 8e-7, "chatter_wavelength": 0.0035, "chatter_shift": 0.2, "burr": 2e-6, "burr_width": 6e-5, "teeth": 6 },
+                        "cut": { "feed": 0.0008, "nose": 0.03, "flank": 0.12, "heel": 0.2, "runout": 6e-6, "chatter": 8e-7, "chatter_wavelength": 0.0035, "chatter_shift": 0.2, "burr": 2e-6, "burr_width": 6e-5, "teeth": 6 },
                         "grit": { "grooves": "wheel", "abundance": 2.5, "pad": 0.01, "grades": 1 },
                         "lay": { "waver": { "amplitude": 1e-5, "wavelength": 0.004, "stretch": 1.0 }, "sweep": 0.04, "pitch": 0.058, "tilt": 0.0004 },
                         "share": 1.0,
@@ -863,7 +863,7 @@
                     "base": "sand_skin",
                     "waves": [{ "amplitude": 0.0006, "wavelength": 0.12, "stretch": 1.0 }, "uneven", { "amplitude": 5e-5, "wavelength": 0.006, "stretch": 1.0 }],
                     "seed": 290,
-                    "dents": [{ "name": "grains", "share": 2.0, "size": 0.0005, "depth": -0.15 }],
+                    "dents": [{ "name": "grains", "share": 2.0, "size": 0.0005, "depth": -0.17 }],
                     "name": "skin"
                 },
                 { "stage": "material_metal_finish", "base": "gas_pores", "seed": 291, "dents": [{ "name": "pores", "share": 0.118, "size": 0.0014, "depth": 0.275, "clustering": { "reach": [0.015, 0.015, 0.0], "contrast": 1.8 } }], "name": "pores" }

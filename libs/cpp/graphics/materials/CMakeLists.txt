@@ -1,18 +1,11 @@
-project(
-    rasm-materials
-    VERSION 0.1.0
-    DESCRIPTION "Form procedural materials from stages, then bake them to textures or sample them at points on the GPU, through a C23 interface"
-    LANGUAGES C CXX OBJCXX
-)
+project(rasm-materials VERSION 0.1.0 DESCRIPTION "Form procedural materials from stages, then bake them to textures or sample them at points on the GPU, through a C23 interface")
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
-set(package_dependencies glaze magic_enum utf8proc)
 find_package(glaze CONFIG REQUIRED GLOBAL)
 find_package(magic_enum CONFIG REQUIRED GLOBAL)
 find_package(utf8proc CONFIG REQUIRED GLOBAL)
 include(metallib)
-include(GNUInstallDirs)
 include(listing.cmake)
 
 # --- [PATHS] ----------------------------------------------------------------------------

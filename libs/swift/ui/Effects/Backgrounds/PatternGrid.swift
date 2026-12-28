@@ -11,7 +11,7 @@ internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct PatternGrid: DrawnEffect {
+@MemberwiseInit(.public) public struct PatternGrid: RenderedEffect {
     public enum Pattern: Hashable, CaseIterable, Sendable {
         case grid
         case dots

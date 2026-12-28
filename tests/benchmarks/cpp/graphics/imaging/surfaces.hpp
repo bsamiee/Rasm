@@ -237,6 +237,8 @@ auto register_workload(const std::expected<std::shared_ptr<Bench_context>, std::
 
 auto register_optics(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void;
 
+auto register_film(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void;
+
 auto register_camera(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void;
 
 auto register_focus(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void;

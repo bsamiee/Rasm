@@ -75,7 +75,6 @@ typedef struct Defocus_radius {
     packed_float2 zone PARAMETER(parameter_unit_meter, 0.0F, 1.0e+9F, "Distances before and behind the focus that stay sharp, past which the blur grows as it does from the focus");
     packed_float2 strength PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Factors on the blur in front of the focus and behind it") USUAL(0.0F, 2.0F);
     float limit MEANING("Widest radius in pixels");
-    uint32_t reserved;
 #ifdef __METAL_VERSION__
     auto operator()(float inverse, float2 uv, float height, float factor) const -> float;
 #endif
@@ -91,14 +90,14 @@ typedef struct Defocus_gather {
     uint32_t reserved;
 } Defocus_gather;
 
-static_assert(sizeof(Defocus) == 268U && alignof(Defocus) == 4U);
+static_assert(sizeof(Defocus) == 288U && alignof(Defocus) == 4U);
 static_assert(sizeof(Defocus_level) == 32U && alignof(Defocus_level) == 4U);
 static_assert(sizeof(Defocus_view) == 64U && alignof(Defocus_view) == 4U);
 static_assert(sizeof(Defocus_shapes) == 132U && alignof(Defocus_shapes) == 4U && __builtin_offsetof(Defocus_shapes, channel_scale) == 84U && __builtin_offsetof(Defocus_shapes, columns) == 124U);
-static_assert(__builtin_offsetof(Defocus, glass) == 176U && __builtin_offsetof(Defocus, zone) == 212U && __builtin_offsetof(Defocus, radius) == 244U);
-static_assert(sizeof(Defocus_radius) == 216U && alignof(Defocus_radius) == 8U);
+static_assert(__builtin_offsetof(Defocus, glass) == 196U && __builtin_offsetof(Defocus, zone) == 232U && __builtin_offsetof(Defocus, radius) == 264U);
+static_assert(sizeof(Defocus_radius) == 232U && alignof(Defocus_radius) == 8U);
 static_assert(sizeof(Defocus_gather) == 88U && alignof(Defocus_gather) == 8U);
-static_assert(__builtin_offsetof(Defocus_radius, lens) == 16U && __builtin_offsetof(Defocus_radius, zone) == 192U && __builtin_offsetof(Defocus_radius, limit) == 208U);
+static_assert(__builtin_offsetof(Defocus_radius, lens) == 16U && __builtin_offsetof(Defocus_radius, zone) == 212U && __builtin_offsetof(Defocus_radius, limit) == 228U);
 static_assert(__builtin_offsetof(Defocus_gather, channel_scale) == 48U && __builtin_offsetof(Defocus_gather, depth) == 72U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -229,9 +228,9 @@ typedef struct Defocus_shot {
 [[gnu::nothrow]] MEANING("Passes that blur a scene as its lens would. They start from a depth, from radii, from fields, or from one radius for the whole picture") size_t
     imaging_defocus_plan(const Defocus_shot* shot, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
-[[gnu::nothrow]] MEANING(
-    "Passes that draw the shape a point takes for each depth down the picture and each place across it. The light of a shape adds up to the share the barrel lets through, and one alone is the spread of a convolution. "
-    "Reads the aperture and gives the picture among the roles of a defocus") size_t
+[[gnu::nothrow]] MEANING("Passes that draw the shape a point takes for each depth down the picture and each place across it. The light of a shape adds up to the share the barrel lets through, and "
+                         "one alone is the spread of a convolution. "
+                         "Reads the aperture and gives the picture among the roles of a defocus") size_t
     imaging_defocus_shapes_plan(const Defocus_shapes* shapes, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #pragma clang assume_nonnull end

@@ -248,19 +248,6 @@ extension ImageColorStep {
         return Self(record, attaching: [(\.scan, scan)])
     }
 
-    public static func damage(_ record: Picture_damage, marks: [Film_marks]) throws(RenderingError) -> Self {
-        try record.damage.requireDrawable(marks)
-        var counted = record
-        counted.damage.populations = UInt32(marks.count)
-        return Self(calling: "picture_damage", ImageRecord(counted, followedBy: [ImageRecord(packing: marks)]), alpha: (.premultiplied, .premultiplied))
-    }
-
-    public static func flicker(stops: any MTLTexture) throws(RenderingError) -> Self {
-        try RenderingError.require(stops.pixelFormat == .r32Float, .pixelFormat(stops.pixelFormat))
-        try RenderingError.require(stops.width == 1 && stops.height == 1, .matchingExtent)
-        return Self(Flicker_gain(), attaching: [(\.stops, stops)])
-    }
-
     // --- [LIGHT]
 
     public static func defocusRadius(_ record: Defocus_radius, scaleCoverage: (any MTLTexture)? = nil) throws(RenderingError) -> Self {
@@ -356,7 +343,6 @@ extension World_position_parameters: ColorRecord { public static let function = 
 
 extension Defocus_radius: ColorRecord { public static let function = "defocus_radius" }
 
-extension Flicker_gain: ColorRecord { public static let function = "flicker_gain" }
 
 extension Film_parameters: ColorRecord { public static let function = "film" }
 

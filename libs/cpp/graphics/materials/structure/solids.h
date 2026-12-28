@@ -21,7 +21,6 @@
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
 #include "relief.h"
-#include "strands.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -145,14 +144,6 @@ typedef struct ROLE(substance, 0.2F) material_solid {
 } material_solid;
 
 #ifdef __METAL_VERSION__
-
-struct Figure_relief {
-    Dual<2> height;
-    float3 spread = 0.0F;
-
-    Figure_relief(const Dual<2> relief)
-        : height(relief) {}
-};
 
 struct Inclusion_optics {
     float4 light = float4(0.0F);

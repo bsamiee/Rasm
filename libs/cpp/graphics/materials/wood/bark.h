@@ -12,7 +12,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum material_bark_part : uint32_t { material_bark_part_scale, material_bark_part_break, material_bark_part_climber, material_bark_part_wood } material_bark_part;
+typedef enum material_bark_part : uint32_t { material_bark_part_scale, material_bark_part_break, material_bark_part_wood } material_bark_part;
 
 // --- [STEM]
 
@@ -138,17 +138,7 @@ typedef struct material_bark_stripping {
 #endif
 } material_bark_stripping;
 
-// --- [COVER]
-
-typedef struct material_climbers {
-    material_strands stems MEANING("Stems that climb along the trunk, a density of 0 for none");
-    packed_float3 color COLOR("Color of their own bark, linear Rec.709");
-    float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of that bark") USUAL(0.5F, 0.95F);
-    float variety PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Spread of absorption between stems") USUAL(0.0F, 0.5F);
-#ifdef __METAL_VERSION__
-    auto over(const Surface_state held, const Surface_location stem) const -> Surface_state;
-#endif
-} material_climbers;
+// --- [DAMP]
 
 typedef struct material_bark_damp {
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its open pores water keeps filled on the shaded side at the foot, 0 for a dry stem");
@@ -177,8 +167,6 @@ typedef struct ROLE(substance, 1.0F) material_bark {
     material_bark_wound_rows wounds MEANING("Blazes, torn strips and carvings, each healing since its own year");
     material_bark_stripping stripping MEANING("Harvest of cork");
     material_bark_damp damp;
-    material_growth growth MEANING("Moss, lichen or algae on the finished bark, an age of 0 for none");
-    material_climbers climbers;
     float heading PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction down the stem on the surface, 1.57 for a standing tree");
     float lasting PARAMETER(parameter_unit_year, 0.0F, 200.0F, "Time half the smooth bark stays on once it split, the lips of the furrows losing it first") USUAL(0.0F, 20.0F);
     float reach PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Distance from the lip over which a ridge rounds") USUAL(0.003F, 0.03F);
@@ -472,18 +460,7 @@ static inline auto lengthened(const material_spots shoot, const float thick) -> 
     return metal::min(rhythm.thickness, width) > 0.0F ? circled() : Dual<2>();
 }
 
-// --- [COVER]
-
-[[gnu::always_inline]] inline auto material_climbers::over(const Surface_state held, const Surface_location stem) const -> Surface_state {
-    const auto climbed = [&] {
-        const Strand_sample vine = stems.sampled(straight_guide(stem, 0.0F));
-        const Dual<2> share = saturate(vine.area());
-        const float shade = metal::exp(variety * triangular_quantile(unit_draws(uint2(vine.element)).x));
-        const auto rind = dielectric_surface(reflectance_scaled(float3(color), float3(shade)), roughness);
-        return held.replaced(rind, share, uint(material_bark_part_climber)).with<&Surface_state::element>(held.dominated_by(rind, share.value) ? vine.element : held.element).raised(vine.height);
-    };
-    return stems.active() ? climbed() : held;
-}
+// --- [DAMP]
 
 inline auto material_bark_damp::held(const Dual<2> right, const Dual<2> above, const float thick) const -> Dual<2> {
     const auto soaked = [&] { return squared(0.5F + 0.5F * cos(right * (1.0F / thick) - north)) * exp(-max(above, 0.0F) / height) * share; };
@@ -623,18 +600,14 @@ inline auto material_bark_damp::held(const Dual<2> right, const Dual<2> above, c
 
     // --- [SURFACE]
 
-    const Surface_state bark =
-        opened
-            .with<&Surface_state::stock, &Surface_state::edge, &Surface_state::element, &Surface_state::local_visibility, &Surface_state::moisture, &Surface_state::age>(held.stock,
-                max(held.edge, -crack.edge),
-                plate,
-                held.local_visibility * dressed.seen * light,
-                max(held.moisture.field(), damp.held(-place[1], above, thick.value)),
-                metal::min(held.age, dressed.years))
-            .raised(swell);
-    const float pitch = metal::max3(rough.skin.pitch, cork.pitch, rough.scales.rhythm.thickness);
-    const float detail = frequency_clamp(safe_div(growth.fronts.preference.reach, pitch));
-    return climbers.over(growth.over(bark, mix(held.height + swell - sunk, bark.height, detail)), stem);
+    return opened
+        .with<&Surface_state::stock, &Surface_state::edge, &Surface_state::element, &Surface_state::local_visibility, &Surface_state::moisture, &Surface_state::age>(held.stock,
+            max(held.edge, -crack.edge),
+            plate,
+            held.local_visibility * dressed.seen * light,
+            max(held.moisture.field(), damp.held(-place[1], above, thick.value)),
+            metal::min(held.age, dressed.years))
+        .raised(swell);
 }
 
 #endif

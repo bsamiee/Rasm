@@ -1,5 +1,5 @@
 {
-    "material_fracture_walls": { "ice": { "amplitude": 0.01, "reach": 0.2, "hurst": 0.8, "ductility": 0.45 } },
+    "material_roughness": { "ice": { "amplitude": 0.00425, "wavelength": 0.2, "hurst": 0.8, "ductility": 0.45 } },
     "material_solid": {
         "black_ice": {
             "matrix": "ice",
@@ -9,7 +9,7 @@
                 {
                     "cracks": {
                         "network": {
-                            "walls": { "amplitude": 0.035, "reach": 0.5, "hurst": 0.8, "ductility": 0.35 },
+                            "walls": { "amplitude": 0.0145, "wavelength": 0.5, "hurst": 0.8, "ductility": 0.35 },
                             "attitude": { "strike": 0.4, "lean": 0.15 },
                             "across": 0.75,
                             "along": 0.8,
@@ -98,7 +98,7 @@
                 {
                     "cracks": {
                         "network": {
-                            "walls": { "amplitude": 0.004, "reach": 0.05, "hurst": 0.8, "ductility": 0.5 },
+                            "walls": { "amplitude": 0.00172, "wavelength": 0.05, "hurst": 0.8, "ductility": 0.5 },
                             "attitude": { "strike": 2.1, "lean": 0.6 },
                             "across": 0.035,
                             "along": 0.03,
@@ -151,7 +151,7 @@
                 {
                     "cracks": {
                         "network": {
-                            "walls": { "amplitude": 0.012, "reach": 0.3, "hurst": 0.8, "ductility": 0.5 },
+                            "walls": { "amplitude": 0.00517, "wavelength": 0.3, "hurst": 0.8, "ductility": 0.5 },
                             "attitude": { "strike": 0.3, "lean": 0.5 },
                             "across": 0.35,
                             "along": 0.6,

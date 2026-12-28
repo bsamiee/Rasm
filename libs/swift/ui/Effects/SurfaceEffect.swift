@@ -100,7 +100,13 @@ public protocol SurfaceEffect: Effect, Equatable {
 
 public protocol InlineSurfaceEffect: SurfaceEffect { func inlinePass(in frame: EffectFrame) -> InlinePass }
 
-public protocol ComputeEffect: Effect { func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) }
+public protocol ComputeEffect: Effect {
+    var appliesLimit: Bool { get }
+
+    func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError)
+}
+
+internal protocol MaskedEffect: ComputeEffect {}
 
 internal protocol FiniteSurfaceEffect: SurfaceEffect { func animationWindows(in frame: EffectFrame) -> [Range<Double>]? }
 
@@ -117,6 +123,8 @@ extension Effect {
 
     internal func isEnabled(context: EffectContext, budget: EffectBudget) -> Bool { budget.permitsShaders && !(context.reduceTransparency && degradesOnReduceTransparency) }
 }
+
+extension ComputeEffect { public var appliesLimit: Bool { false } }
 
 extension SurfaceEffect {
     public var resolvesOverTime: Bool { false }
@@ -228,7 +236,7 @@ extension InlineSurfaceEffect {
     public static func buildLimitedAvailability(_ chain: Self) -> Self { chain }
 }
 
-public struct ImageEffectChain: ComputeEffect {
+public struct ImageEffectChain: ComputeEffect, MaskedEffect {
     private let effects: [any ComputeEffect]
     public let drivers: EffectDriver
     public let authoredColors: Set<Color>
@@ -252,7 +260,7 @@ public struct ImageEffectChain: ComputeEffect {
     public func encode(
         _ textures: EffectTextures, encodedAs sourceColor: metal_pixel_encoding, highlights: HighlightMapping? = nil, in frame: EffectFrame, into graph: inout PassGraph
     ) throws(RenderingError) {
-        let source = try textures.content()
+        let source = try textures.unmasked.content()
         let active = effects.enumerated().filter { $0.element.isEnabled(context: frame.context, budget: frame.budget) }
         let finalColor = metal_pixel_encoding(space: frame.context.destination)
         let workingColor = metal_pixel_encoding(space: frame.context.destination.linear)
@@ -295,7 +303,8 @@ public struct ImageEffectChain: ComputeEffect {
                 let step = firstEffect + index
                 let from = step == 0 ? source : links[(step - 1) % count]
                 let to = step == lastEffect && !finish ? textures.destination : links[step % count]
-                try entry.element.encode(EffectTextures(source: from, destination: to, session: textures.session.instance(entry.offset)), in: frame.with(context: working), into: &graph)
+                let held = EffectTextures(source: from, picture: textures.picture, mask: textures.mask, destination: to, session: textures.session.instance(entry.offset))
+                try graph.encode(entry.element, held, in: frame.with(context: working))
             }
             let completion =
                 finish
@@ -311,11 +320,21 @@ public struct ImageEffectChain: ComputeEffect {
     }
 }
 
-extension EffectChain: ComputeEffect {
+extension EffectChain: ComputeEffect, MaskedEffect {
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let drawn = entries.compactMap { entry in entry.effect as? any ComputeEffect }
         try RenderingError.require(drawn.count == entries.count, .effectCase)
         try ImageEffectChain(drawn).encode(textures, in: frame, into: &graph)
+    }
+}
+
+extension PassGraph {
+    public mutating func encode(_ effect: some ComputeEffect, _ textures: EffectTextures, in frame: EffectFrame) throws(RenderingError) {
+        switch (effect.isEnabled(context: frame.context, budget: frame.budget), textures.mask == nil || effect is any MaskedEffect) {
+        case (false, _): try transferEffect(textures.unmasked.content(), into: textures.destination, context: frame.context)
+        case (true, true): try effect.encode(textures, in: frame, into: &self)
+        case (true, false): try Limited(base: effect, limit: EffectLimit()).encode(textures, in: frame, into: &self)
+        }
     }
 }
 

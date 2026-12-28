@@ -55,7 +55,7 @@ inline auto material_pilling::operator()(const Surface_state held) const -> Surf
         [&](const Pills over, const Pills drawn, const Boolean_level sieve) -> Pills {
             return {over.rise + drawn.rise * sieve.seen + sieve.bowls(2.0F * height), metal::mix(share, drawn.cover, sieve.seen), drawn.tone * sieve.seen};
         });
-    return redyed(held, [&](const float3 own) { return own * metal::mix(1.0F, (1.0F - pale) * metal::exp(pills.tone), pills.cover); }).raised(pills.rise);
+    return redyed(held, [&](const Band_spectrum own) { return own * metal::mix(1.0F, (1.0F - pale) * metal::exp(-pills.tone), pills.cover); }).raised(pills.rise);
 }
 
 #endif

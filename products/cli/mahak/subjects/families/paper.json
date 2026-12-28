@@ -14,7 +14,14 @@
         "name": "cotton-canvas",
         "title": "Natural Cotton Canvas Paper_13183_Poliigon",
         "width": 0.4,
-        "formed": [{ "stage": "material_weave", "base": "canvas", "warp": { "yarn": { "color": [0.61, 0.538, 0.47], "unevenness": 0.22, "slubs": 4.0, "slub_length": 0.012, "slub_swell": 0.5 }, "compression": 0.5 }, "weft": { "yarn": { "color": [0.61, 0.538, 0.47], "unevenness": 0.25 }, "compression": 0.5 } }]
+        "formed": [
+            {
+                "base": "canvas",
+                "stage": "material_weave",
+                "warp": { "yarn": { "color": [0.61, 0.538, 0.47], "unevenness": 0.22, "slubs": [{ "name": "slub", "frequency": 4.0, "length": 0.012, "swell": 0.5 }] }, "compression": 0.5 },
+                "weft": { "yarn": { "color": [0.61, 0.538, 0.47], "unevenness": 0.25 }, "compression": 0.5 }
+            }
+        ]
     },
     { "name": "ambientcg-paper-001", "title": "Paper 001_ambientCG", "formed": [{ "stage": "material_paper", "base": "watercolor", "pulp": { "color": [0.909, 0.9, 0.885] }, "tooth": { "amplitude": 3.9e-5, "wavelength": 0.0011 } }] },
     {

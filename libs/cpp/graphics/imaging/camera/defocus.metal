@@ -281,7 +281,7 @@ static inline auto gather_defocus_layers(const metal::texture2d<float, metal::ac
     const float2 at = shading::sample_position(position);
     const float2 extent = float2(texture_extent(output));
     const Defocus plain = record;
-    const Field_site site(Surface_location{float3(at, 0.0F), float3(1.0F, 0.0F, 0.0F), float3(0.0F, 1.0F, 0.0F)}, plain.time, plain.lens.exposure.seconds);
+    const Field_site site(Surface_location{float3(at, 0.0F), float3(1.0F, 0.0F, 0.0F), float3(0.0F, 1.0F, 0.0F)}, plain.time, plain.lens.exposure.shutter.seconds);
     const Defocus here = fields_followed(fields, shared_fields(), site, Field_textures{pictures, extent}, plain);
     const auto measured = [&] { return lens_blur(here.lens, float2(here.zone), float2(here.strength), inverse_distance(depth.read(position).r), at / extent); };
     const float share = metal::is_null_texture(depth) ? here.radius : measured();
@@ -332,11 +332,12 @@ static inline auto gather_defocus_layers(const metal::texture2d<float, metal::ac
     threadgroup metal::atomic_uint widest;
     const uint2 position = grid_position();
     const uint2 extent = texture_extent(light);
-    const Lens_pupil pupil = record.lens.pupil;
+    const Lens lens = record.lens;
+    const Lens_pupil pupil = lens.pupil;
     const Blurred_plane plane = Blurred_plane::of(light, blur, record, level);
     const Blur_window window = Blur_window::of(pupil, plane);
     const float arriving = arriving_radius(plane, window, position - local, group, {lane, group.x * group.y}, widest);
-    const auto opening = lens_opening(pupil, field_offset(pixel_offset(position, float2(extent)), float2(extent)), glass_of(glass, pupil.iris.circumradius));
+    const auto opening = lens_opening(pupil, lens.field(shading::sample_position(position), float2(extent)), glass_of(glass, pupil.iris.circumradius));
     const Level_light here = level_light(plane, window, float4(record.channel_scale), position, arriving, opening);
     const Pupil_light coarse = upsampled(coarse_light, coarse_share, position, extent);
     const Pupil_light joined = coarse.within(here.own.share);
@@ -368,9 +369,10 @@ static inline auto gather_defocus_layers(const metal::texture2d<float, metal::ac
     threadgroup metal::atomic_uint widest[2];
     const uint2 position = grid_position();
     const uint2 extent = texture_extent(scene);
-    const Lens_pupil pupil = record.lens.pupil;
+    const Lens lens = record.lens;
+    const Lens_pupil pupil = lens.pupil;
     const Worker worker{lane, group.x * group.y};
-    const auto opening = lens_opening(pupil, field_offset(pixel_offset(position, float2(extent)), float2(extent)), glass_of(glass, pupil.iris.circumradius));
+    const auto opening = lens_opening(pupil, lens.field(shading::sample_position(position), float2(extent)), glass_of(glass, pupil.iris.circumradius));
     const auto sided = [&](const float side, threadgroup metal::atomic_uint& arrived) __attribute__((always_inline)) {
         const Blurred_plane plane = Blurred_plane::of(scene, blur, record, with<&Defocus_level::side, &Defocus_level::hidden>(Defocus_level(level), side, side < 0.0F ? 0.0F : level.hidden));
         const Blur_window window = Blur_window::of(pupil, plane);

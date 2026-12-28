@@ -8,7 +8,7 @@
 #include "log.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/materials/structure/sections.h"
+#include "graphics/materials/structure/ridges.h"
 #include "graphics/materials/textiles/cloth.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/noise.h"

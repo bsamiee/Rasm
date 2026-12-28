@@ -35,7 +35,7 @@ typedef struct material_cell_corner {
 typedef struct material_cell_part {
     uint32_t sides PARAMETER(parameter_unit_one, 0, material_cell_corners, "Corners the unit takes in turn, 2 spanning a rectangle and 0 for no unit");
     packed_float2 pitch PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Lengths and heights across after which the unit repeats by itself, as in courses of their own width, 0 to repeat with the cell");
-    uint32_t kind PARAMETER(parameter_unit_one, 0, 3, "Kind of unit it is, for stages that treat headers, dots or every other tile differently");
+    uint32_t kind WORD("Name of its kind, as header or dot, for stages that treat some pieces differently");
     float rise PARAMETER(parameter_unit_meter, -0.25F, 0.25F, "Face height above the course for a projecting or recessed unit");
 } material_cell_part;
 
@@ -91,7 +91,7 @@ typedef struct material_arch {
     float ring PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Radial thickness of the ring, one unit length with its joint at 0");
     float jamb PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Height of the opening below the springing line, 0 for an arch inlaid in its wall");
     uint32_t voussoirs PARAMETER(parameter_unit_one, 0, material_arch_units, "Number of wedges, 0 to derive an odd count from the course height");
-    uint32_t kind PARAMETER(parameter_unit_one, 0, 3, "Kind passed to finishes for the bricks of the ring");
+    uint32_t kind WORD("Name of the kind the bricks of the ring are");
 } material_arch;
 
 typedef struct ROLE(finish, 1.0F) material_units {
@@ -407,6 +407,10 @@ struct Unit_layout {
     auto draws(const int4 name) const -> float4 { return unit_draws(words(named(name))); }
 
     auto identified(const uint key, const uint kind) const -> Unit_identity { return {metal::max(words(key).x, 1U), metal::max(key, 1U), kind, 0U}; }
+
+    auto numbered(const uint kind) const -> uint {
+        return fold(Steps<material_cell_units>(), 0U, [](const uint, const uint held) { return held + 1U; }, [&](const uint held) { return units.cell.parts[held].kind != kind; });
+    }
 
     auto centered(const float2 middle) const -> float3 { return float3(float2(units.origin) + grid.tile.laid * grid.tile.homed(middle), 0.0F); }
 
@@ -1242,7 +1246,7 @@ template <typename Distort>
                                   gap,
                                   depth,
                                   own.own.element,
-                                  own.own.kind,
+                                  layout.numbered(own.own.kind),
                                   0.0F,
                                   with<&Surface_corner::visibility>(pair.first.corner, seen),
                                   joined ? beside_own : own)

@@ -21,7 +21,7 @@ public enum EffectLibrary: Sendable {
 
     private static let families: [any EffectFunction.Type] = [
         CoverageFunction.self, MediaFunction.self, ColorDrawing.Function.self, ColorFunction.self, BlurFunction.self, OpticsFunction.self, GlassFunction.self, LiquidFunction.self, FinishFunction.self,
-        LightFunction.self, WarpFunction.self, InterfaceFunction.self, InterfaceMark.self, InlineFunction.self, BackdropFunction.self, FinishingFunction.self, ProceduralFunction.self
+        LightFunction.self, WarpFunction.self, InterfaceFunction.self, InterfaceMark.self, InlineFunction.self, BackdropFunction.self, FinishingFunction.self, FilmFunction.self, ProceduralFunction.self
     ]
 
     // --- [PIPELINES]

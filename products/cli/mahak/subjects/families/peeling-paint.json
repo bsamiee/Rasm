@@ -233,7 +233,7 @@
                 },
                 "cracks": {
                     "network": {
-                        "walls": { "amplitude": 0.0012, "reach": 0.03, "hurst": 0.9 },
+                        "walls": { "amplitude": 0.000447, "wavelength": 0.03, "hurst": 0.9 },
                         "across": 0.01,
                         "along": 0.14,
                         "attitude": { "strike": 1.5708 },
@@ -287,7 +287,7 @@
                 "loss": { "fronts": { "preference": { "reach": 0.01, "clustering": 1.4, "cluster": 0.8, "seam": 1.5 }, "sites": { "spacing": 0.5, "delay": 9.0, "speed": 0.03, "speed_spread": 1.5, "raggedness": 0.5, "generations": 7 }, "seed": 85 }, "dose": 1.5, "breakage": 0.6, "scatter": 0.01, "crazing": 0.04 },
                 "cracks": {
                     "network": {
-                        "walls": { "amplitude": 0.0012, "reach": 0.03, "hurst": 0.9 },
+                        "walls": { "amplitude": 0.000447, "wavelength": 0.03, "hurst": 0.9 },
                         "across": 0.03,
                         "along": 0.09,
                         "attitude": { "strike": 1.5708 },

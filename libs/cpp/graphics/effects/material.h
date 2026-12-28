@@ -4,9 +4,6 @@
 #include <metal_stdlib>
 #else
 #include <stdint.h>
-#if __STDC_HOSTED__ && __has_include(<simd/vector_types.h>)
-#include <simd/vector_types.h>
-#endif
 #endif
 
 #include "graphics/shading/primitives.h"

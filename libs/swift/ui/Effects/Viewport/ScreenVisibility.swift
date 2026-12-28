@@ -91,7 +91,7 @@ public struct AccumulatedView: Sendable {
         let vectors = motion.map { [.rg8Snorm, .rg16Snorm, .rg16Float, .rg32Float].contains($0.pixelFormat) } ?? false
         let frame = motion_field(across: frame_motion_field.across, down: frame_motion_field.down, span: frame_motion_field.span, moment: 0, confident: vectors ? 0 : 1, fit: .stretched)
         let record = History_parameters(accumulation: started, depth: try camera.view(of: color).depth, motion: field ?? frame)
-        let textures: [(any MTLTexture)?] = [color, state, surface, picture, motion, depth, normals, previous?.color, previous?.state, previous?.surface]
+        let textures: [(any MTLTexture)?] = [color, state, surface, picture, motion, depth, normals, previous?.color, previous?.state, previous?.surface, nil, nil, nil]
         return EffectLibrary.pass("history_accumulate", textures: textures, buffers: [.value(record)])
     }
 

@@ -312,8 +312,7 @@ auto bokeh_workload(const Compute_harness& harness, const benchmark::State& stat
         .lens = {.projection = default_projection(extent), .focus = focus, .pupil = {}, .exposure = {}},
         .zone = {},
         .strength = {1.0F, 1.0F},
-        .limit = cap,
-        .reserved = 0U
+        .limit = cap
     };
     const Defocus_gather gather_parameters{
         .pupil = {.iris = default_iris, .axial_color = 0.0F, .spherical = 0.0F, .coma = 0.0F, .astigmatism = 0.0F, .barrel = 0.0F, .swirl = 0.0F},

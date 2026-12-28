@@ -93,7 +93,7 @@ public enum LightingEffect: Sendable {
         }
     }
 
-    @MemberwiseInit(.public) public struct LayerStyles: DrawnEffect {
+    @MemberwiseInit(.public) public struct LayerStyles: RenderedEffect {
         @MemberwiseInit(.public) public struct Glow: Equatable, Sendable {
             public var radius: CGFloat
             public var opacity: CGFloat = 1
@@ -198,7 +198,7 @@ public enum LightingEffect: Sendable {
 
     // --- [EFFECTS]
 
-    @MemberwiseInit(.public) public struct Bloom: DrawnEffect {
+    @MemberwiseInit(.public) public struct Bloom: RenderedEffect {
         public var thresholdStops: CGFloat? = nil
         public var intensity: CGFloat = 0.12
         public var radius: CGFloat = 0.5
@@ -249,7 +249,7 @@ public enum LightingEffect: Sendable {
         }
     }
 
-    @MemberwiseInit(.public) public struct Halation: DrawnEffect {
+    @MemberwiseInit(.public) public struct Halation: RenderedEffect {
         public var radius: CGFloat = 12.8 / 1080
         public var strength: CGFloat = 0.24
         public var threshold: Float = 0.65
@@ -324,7 +324,7 @@ public enum LightingEffect: Sendable {
         }
     }
 
-    @MemberwiseInit(.public) public struct LensFlare: DrawnEffect {
+    @MemberwiseInit(.public) public struct LensFlare: RenderedEffect {
         public var lightOrigin: UnitPoint = UnitPoint(x: 0.3, y: 0.4)
         public var intensity: CGFloat = 1
         public var streakScale: CGFloat = 0.486 * 16 / 9
@@ -400,7 +400,7 @@ public enum LightingEffect: Sendable {
         }
     }
 
-    @MemberwiseInit(.public) public struct GodRays: DrawnEffect {
+    @MemberwiseInit(.public) public struct GodRays: RenderedEffect {
         public var lightOrigin: UnitPoint = .center
         public var density: CGFloat = 1
         public var decay: CGFloat = 1
@@ -491,7 +491,7 @@ public enum LightingEffect: Sendable {
         }
     }
 
-    @MemberwiseInit(.public) public struct AmbientWash: DrawnEffect {
+    @MemberwiseInit(.public) public struct AmbientWash: RenderedEffect {
         public var primaryColor: Color? = nil
         public var secondaryColor: Color? = nil
         public var speed: CGFloat = 0.5
@@ -524,7 +524,7 @@ public enum LightingEffect: Sendable {
         }
     }
 
-    @MemberwiseInit(.public) public struct RadianceCascades: DrawnEffect {
+    @MemberwiseInit(.public) public struct RadianceCascades: RenderedEffect {
         public var reach: CGFloat = 32
         public var intensity: CGFloat = 0.65
         public var emissionThreshold: CGFloat = 0.55
@@ -558,7 +558,7 @@ public enum LightingEffect: Sendable {
         }
     }
 
-    @MemberwiseInit(.public) public struct IndirectLighting: DrawnEffect {
+    @MemberwiseInit(.public) public struct IndirectLighting: RenderedEffect {
         public var radius: CGFloat = 14
         public var aoStrength: CGFloat = 0.45
         public var bounceStrength: CGFloat = 0.35

@@ -105,7 +105,7 @@ auto sensor_workload(const Compute_harness& harness, const benchmark::State& sta
         .sensor = sensor,
         .flicker = {.depth = {.x = 0.6F, .y = 0.5F, .z = 0.8F}, .frequency = 100.0F, .duty = 0.0F, .start = 0.0F},
         .development = imaging_sensor_development_camera,
-        .exposure = {.seconds = 0.004F, .sensitivity = 6400.0F, .transmission = 1.0F},
+        .exposure = {.shutter = {.seconds = 0.004F, .opening = 0.0F, .closing = 0.0F, .phase = 0.0F, .readout = {}}, .sensitivity = 6400.0F, .transmission = 1.0F},
         .height = 0.024F,
         .bias = 0.0F,
         .temperature = 303.0F,

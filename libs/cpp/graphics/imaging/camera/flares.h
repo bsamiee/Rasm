@@ -99,10 +99,10 @@ typedef struct Ray_march {
 
 static_assert(sizeof(Anchor_parameters) == 180U && alignof(Anchor_parameters) == 4U);
 static_assert(sizeof(Flare_ramp) == 12U && sizeof(Flare_spectra) == 60U && alignof(Flare_spectra) == 4U);
-static_assert(sizeof(Flare_layer) == 712U && alignof(Flare_layer) == 8U);
+static_assert(sizeof(Flare_layer) == 736U && alignof(Flare_layer) == 8U);
 static_assert(sizeof(Flare_occlusion) == 184U && sizeof(Ray_occlusion) == 180U && sizeof(Ray_march) == 216U);
 static_assert(__builtin_offsetof(Anchor_parameters, target) == 152U && __builtin_offsetof(Anchor_parameters, projected) == 176U);
-static_assert(__builtin_offsetof(Flare_layer, lens) == 8U && __builtin_offsetof(Flare_layer, spectra) == 540U && __builtin_offsetof(Flare_layer, hotspot_gain) == 600U);
+static_assert(__builtin_offsetof(Flare_layer, lens) == 8U && __builtin_offsetof(Flare_layer, spectra) == 560U && __builtin_offsetof(Flare_layer, hotspot_gain) == 620U);
 static_assert(__builtin_offsetof(Ray_march, reach) == 192U && __builtin_offsetof(Ray_march, gain) == 200U && __builtin_offsetof(Ray_march, density) == 212U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

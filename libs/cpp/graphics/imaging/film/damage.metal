@@ -1,57 +1,71 @@
 #include <metal_stdlib>
 
 #include "damage.h"
-#include "emulsions.h"
-#include "graphics/shading/fields/coverage.h"
-#include "graphics/shading/fields/noise.h"
-#include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/kernel.h"
-#include "graphics/shading/numerics/iteration.h"
-#include "graphics/shading/primitives.h"
-#include "graphics/shading/random/hash.h"
-#include "graphics/shading/random/sequences.h"
+#include "graphics/shading/numerics/reduction.h"
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+[[gnu::always_inline]] static inline auto listed_marks(
+    const Film_marked marked, const float2 middle, const float2 half_box, const Worker worker, threadgroup metal::atomic_uint& count, threadgroup Film_found (&found)[film_damage_limit_listed]) {
+    constexpr uint budget = 0x10000U;
+    static_cast<void>(worker.lane == 0U ? (metal::atomic_store_explicit(&count, 0U, metal::memory_order_relaxed), 0U) : 0U);
+    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+    each(Steps<film_damage_limit_populations>(marked.marking.marks), [&](const uint order) {
+        const Film_population held = marked.population(order, middle, half_box);
+        each_share<budget>(held.count, worker, [&](const uint step) {
+            const Film_candidate near = marked.candidate(held, step);
+            const uint slot = near.kept ? metal::atomic_fetch_add_explicit(&count, 1U, metal::memory_order_relaxed) : film_damage_limit_listed;
+            static_cast<void>(slot < film_damage_limit_listed ? (found[slot] = near.found, 0U) : 0U);
+        });
+    });
+    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+    return [marked, total = metal::atomic_load_explicit(&count, metal::memory_order_relaxed), &found](const float2 point, const Film_layers layers) {
+        const auto summed = [&] {
+            return fold(Steps<film_damage_limit_listed>(total), float4(0.0F), [&](const uint index, const float4 sum) { return sum + marked.wear(found[index], point, layers); });
+        };
+        return total <= film_damage_limit_listed ? summed() : marked.worn(point, layers);
+    };
+}
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel]] void film_damage(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> dyes [[texture(1)]],
-    metal::texture2d<float, metal::access::read> table [[texture(2)]],
-    constant Film_damage& parameters [[buffer(0)]]) {
+[[kernel]] void imaging_film_damage(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::read> film [[texture(1)]],
+    metal::texture2d_array<float, metal::access::sample> drawings [[texture(2)]],
+    metal::texture2d<float, metal::access::sample> guide [[texture(3)]],
+    metal::texture2d<float, metal::access::read> table [[texture(4)]],
+    const device Film_damage& record [[buffer(0)]],
+    const uint lane [[thread_index_in_threadgroup]],
+    const uint2 within [[thread_position_in_threadgroup]],
+    const uint2 group [[threads_per_threadgroup]]) {
+    threadgroup metal::atomic_uint count;
+    threadgroup Film_found found[film_damage_limit_listed];
     const uint2 at = grid_position();
-    const constant Film_marks* const marks = reinterpret_cast<const constant Film_marks*>(&parameters + 1);
-    output.write(damaged(dyes.read(at), at, parameters, marks, Film_table{table}.depths(parameters.format.stage)), at);
+    const Film_damage damage = record;
+    const Film_marked marked{damage.marking, film_place_code_strip, Film_rows::after(&record + 1, damage.marking), {drawings, guide}};
+    const float2 half_box = 0.5F * float2(group);
+    const auto marks = listed_marks(marked, damage.marking.frame.gate(float2(at - within) + half_box), half_box * damage.marking.frame.pixel, {lane, group.x * group.y}, count, found);
+    const float2 place = shading::sample_position(at);
+    const float4 held = film.read(at);
+    output.write(damage.stock == film_stock_code_none ? damaged(held, place, damage, Film_table{table}.depths(damage.marking.frame.stage), marks) : damaged_picture(held, place, damage, marks), at);
 }
 
-[[stitchable]] auto picture_damage(const float4 color, const uint2 position, const uint2, const device uchar* const step) -> float4 {
-    return damaged(color, position, parameters_of<Picture_damage>(step), reinterpret_cast<const device Film_marks*>(payload_after<Picture_damage>(step)));
-}
-
-[[kernel]] void flicker_stops(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Flicker_stops& parameters [[buffer(0)]]) {
-    output.write(flicker_stops(parameters), grid_position());
-}
-
-[[stitchable]] auto flicker_gain(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
-    return float4(color.rgb * metal::exp2(parameters_of<Flicker_gain>(step).stops.read(uint2(0U)).x), color.a);
-}
-
-[[kernel]] void film_gate(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::sample> picture [[texture(1)]], constant Film_gate& gate [[buffer(0)]]) {
+[[kernel]] void imaging_film_gate(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::sample> picture [[texture(1)]],
+    metal::texture2d_array<float, metal::access::sample> drawings [[texture(2)]],
+    metal::texture2d<float, metal::access::sample> guide [[texture(3)]],
+    const device Film_gate& record [[buffer(0)]],
+    const uint lane [[thread_index_in_threadgroup]],
+    const uint2 within [[thread_position_in_threadgroup]],
+    const uint2 group [[threads_per_threadgroup]]) {
     constexpr metal::sampler linear(metal::coord::pixel, metal::filter::linear, metal::address::clamp_to_edge);
-    constexpr uint most = 16U;
+    threadgroup metal::atomic_uint count;
+    threadgroup Film_found found[film_damage_limit_listed];
     const uint2 at = grid_position();
-    const uint field = seeded(gate.seed);
-    const auto wander = [&](const uint axis) { return 3.0F * gradient_noise(gate.phase, branch(field, axis)); };
-    const float lifted = gate.breathing * wander(2U);
-    const float pixel = gate.format.pixel;
-    const float2 middle = 0.5F * float2(gate.frame);
-    const float2 center = shading::sample_position(at + uint2(gate.origin.x, gate.origin.y)) * pixel - middle;
-    const float2 shift = float2(gate.weave) * float2(wander(0U), wander(1U)) + float2(0.0F, gate.jump * normal_draws(int4(int(gate.index), 0, 0, 0), field).x);
-    const float2 place = shading::sample_position(at) + (center * (lifted / gate.focal_length) - shift) / pixel;
-    const float radius = 0.5F * metal::abs(lifted) * gate.defocus / pixel;
-    const uint taps = radius > 0.0F ? most : 1U;
-    const float4 seen = fold(Steps<most>(taps), float4(0.0F), [&](const uint tap, const float4 sum) {
-        return sum + picture.sample(linear, place + radius * fibonacci_point(tap, taps).disc());
-    }) / float(taps);
-    const float edge = shape_sample(rounded_box(middle * gate.opening, gate.corner), center).distance;
-    output.write(float4(seen.rgb * shape_coverage(edge, metal::max(gate.edge, pixel)), seen.a), at);
+    const Film_gate gate = record;
+    const Film_marked marked{gate.marking, film_place_code_gate, Film_rows::after(&record + 1, gate.marking), {drawings, guide}};
+    const float2 half_box = 0.5F * float2(group);
+    const auto marks = listed_marks(marked, gate.marking.frame.gate(float2(at - within) + half_box), half_box * gate.marking.frame.pixel, {lane, group.x * group.y}, count, found);
+    output.write(projected([&](const float2 place) { return picture.sample(linear, place); }, shading::sample_position(at), gate, marks), at);
 }

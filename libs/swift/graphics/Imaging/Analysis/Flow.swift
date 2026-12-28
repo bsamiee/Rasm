@@ -81,7 +81,8 @@ extension Frame_motion: ImageKernel {
 
     public func passes(from depth: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         try ImageGPU.match([depth], target)
-        return [Pass(Self.function, bindings: Pass.bindings([target, depth], buffers: [.value(self)]), library: .imaging)]
+        let bindings = Pass.bindings([target, depth] + repeatElement(nil, count: 8), buffers: [.value(self)]).filter { slot, _ in slot != .texture(2) }
+        return [Pass(Self.function, bindings: bindings, library: .imaging)]
     }
 
     public func passes(from depth: any MTLTexture, identifiers: any MTLTexture, objects: [Object_motion], into target: any MTLTexture, reactive: any MTLTexture) throws(RenderingError) -> [Pass] {
@@ -89,7 +90,7 @@ extension Frame_motion: ImageKernel {
         try RenderingError.require(identifiers.pixelFormat == .r32Uint, .pixelFormat(identifiers.pixelFormat))
         let count = UInt32(clamping: objects.count)
         let held = objects.isEmpty ? [Object_motion()] : objects.sorted { $0.first < $1.first }
-        let bindings = Pass.bindings([target, depth, identifiers, reactive], buffers: [.value(Self(current: current, previous: previous, objects: count)), .array(held)])
+        let bindings = Pass.bindings([target, depth, identifiers, reactive] + repeatElement(nil, count: 6), buffers: [.value(Self(current: current, previous: previous, objects: count)), .array(held)])
         return [Pass(Self.function, bindings: bindings, library: .imaging, constants: [Int(frame_motion_constant_objects): .bool(true)])]
     }
 }

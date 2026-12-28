@@ -34,7 +34,7 @@ public enum GlassEffect: Sendable {
         internal static let clear = Self(transmittance: SIMD3(repeating: 1), recessOpacity: 0)
     }
 
-    @MemberwiseInit(.public) public struct Clear: DrawnEffect {
+    @MemberwiseInit(.public) public struct Clear: RenderedEffect {
         public var cornerRadii: SIMD4<Float>? = nil
         public var continuousCorners: Bool = true
         public var tint: Color? = nil

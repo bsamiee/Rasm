@@ -12,7 +12,7 @@ internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public protocol ColorEffect: DrawnEffect { func drawing(in frame: EffectFrame) -> ColorDrawing }
+public protocol ColorEffect: RenderedEffect { func drawing(in frame: EffectFrame) -> ColorDrawing }
 
 public struct ColorDrawing: Sendable {
     internal struct Function: EffectFunction, Equatable {
@@ -26,7 +26,8 @@ public struct ColorDrawing: Sendable {
         static let allCases =
             (grades.map { $0.function } + [
                 "cube", "primary_gamut_compression", "rgb_curve", "ramp", Film_parameters.function, "range_\(Eetf_parameters.function)", "range_\(Tone_curve_parameters.function)",
-                "range_\(Tone_curve_rational_parameters.function)", "\(Tone_curve_parameters.function)_range", "\(Tone_curve_rational_parameters.function)_range", Lens_vignette.function, imaging_density_picture.function
+                "range_\(Tone_curve_rational_parameters.function)", "\(Tone_curve_parameters.function)_range", "\(Tone_curve_rational_parameters.function)_range", Lens_vignette.function,
+                imaging_density_picture.function
             ]).map(Self.init(name:))
 
         let name: String

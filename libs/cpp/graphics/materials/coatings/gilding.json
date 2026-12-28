@@ -30,7 +30,7 @@
     },
     "material_fracture_network": {
         "leaf": {
-            "walls": { "amplitude": 0.0006, "reach": 0.008, "hurst": 0.75, "ductility": 0.2 },
+            "walls": { "amplitude": 0.000245, "wavelength": 0.008, "hurst": 0.75, "ductility": 0.2 },
             "across": 0.03,
             "along": 0.04,
             "turn": 0.6,

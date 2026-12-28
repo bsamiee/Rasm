@@ -59,6 +59,7 @@ typedef struct material_layup {
     float bond PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Thickness of it between two plies") USUAL(0.0F, 0.0002F) SUBJECT(joints);
     material_patches dry MEANING("Places in a bond the adhesive never reached");
     float gap PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Depth such a place, or a gap between two pieces, runs in from a cut edge") USUAL(0.0F, 0.002F) SUBJECT(joints);
+    float relief PARAMETER(parameter_unit_meter, -0.01F, 0.01F, "Height a bond stands over the plies it joins on a cut face, negative where it sits back") USUAL(-0.0001F, 0.0001F) SUBJECT(relief);
     uint32_t seed SEED("Draw of the layup");
 #ifdef __METAL_VERSION__
     auto whole() const -> struct Ply_stack;
@@ -217,13 +218,8 @@ template <typename Form>
         const float hidden = open.value * safe_div(gap * gap, gap * gap + bond * bond);
         return held
             .with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::element, &Surface_state::pores, &Surface_state::hardness, &Surface_state::local_visibility>(
-                adhesive.stated() ? adhesive.surface() : held.surface,
-                joint,
-                branch(pressed, 2U * line + 1U),
-                open,
-                adhesive.hardness > 0.0F ? Dual<2>(adhesive.hardness) : held.hardness,
-                held.local_visibility * (1.0F - hidden))
-            .raised(adhesive.relief - open * gap);
+                adhesive.stated() ? adhesive.surface() : held.surface, joint, branch(pressed, 2U * line + 1U), open, adhesive.resistance(held.hardness), held.local_visibility * (1.0F - hidden))
+            .raised(relief - open * gap);
     };
     const auto joined = [&](const uint step, const Surface_state section) __attribute__((always_inline)) {
         const Laid_ply ply = step > 0U ? laid(beside, stack) : own;

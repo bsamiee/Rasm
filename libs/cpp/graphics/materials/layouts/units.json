@@ -29,7 +29,7 @@
                 { "reach": [3, 0, 0, 3] },
                 { "reach": [5, 0, 0, 4] }
             ],
-            "parts": [{ "sides": 2 }, { "sides": 2, "kind": 1, "rise": 0.009 }, { "sides": 2 }, { "sides": 2 }, { "sides": 2, "kind": 1, "rise": 0.009 }, { "sides": 2 }, { "sides": 2 }, { "sides": 2, "kind": 1, "rise": 0.009 }, { "sides": 2 }, { "sides": 2 }, { "sides": 2 }],
+            "parts": [{ "sides": 2 }, { "sides": 2, "kind": "raised", "rise": 0.009 }, { "sides": 2 }, { "sides": 2 }, { "sides": 2, "kind": "raised", "rise": 0.009 }, { "sides": 2 }, { "sides": 2 }, { "sides": 2, "kind": "raised", "rise": 0.009 }, { "sides": 2 }, { "sides": 2 }, { "sides": 2 }],
             "along": [5, 0, 0, 0],
             "up": [0, 0, 0, 4]
         },
@@ -59,11 +59,11 @@
                 { "reach": [3, 0, 0, 3] },
                 { "reach": [4, 0, 0, 4] }
             ],
-            "parts": [{ "sides": 2 }, { "sides": 2, "kind": 1 }, { "sides": 2 }, { "sides": 2, "kind": 1 }, { "sides": 2 }, { "sides": 2 }, { "sides": 2, "kind": 1 }, { "sides": 2 }, { "sides": 2 }, { "sides": 2, "kind": 1 }, { "sides": 2 }],
+            "parts": [{ "sides": 2 }, { "sides": 2, "kind": "glazed" }, { "sides": 2 }, { "sides": 2, "kind": "glazed" }, { "sides": 2 }, { "sides": 2 }, { "sides": 2, "kind": "glazed" }, { "sides": 2 }, { "sides": 2 }, { "sides": 2, "kind": "glazed" }, { "sides": 2 }],
             "along": [4, 0, 0, 0],
             "up": [0, 0, 0, 4]
         },
-        "checker": { "corners": [{}, { "reach": [1.0, 0.0, 0.0, 1.0] }, { "reach": [1.0, 0.0, 0.0, 0.0] }, { "reach": [2.0, 0.0, 0.0, 1.0] }], "parts": [{ "sides": 2 }, { "sides": 2, "kind": 1 }], "along": [2.0, 0.0, 0.0, 0.0], "up": [1.0, 0.0, 0.0, 1.0] },
+        "checker": { "corners": [{}, { "reach": [1.0, 0.0, 0.0, 1.0] }, { "reach": [1.0, 0.0, 0.0, 0.0] }, { "reach": [2.0, 0.0, 0.0, 1.0] }], "parts": [{ "sides": 2 }, { "sides": 2, "kind": "dark" }], "along": [2.0, 0.0, 0.0, 0.0], "up": [1.0, 0.0, 0.0, 1.0] },
         "header": { "corners": [{}, { "reach": [0.5, 0.0, 0.0, 1.0] }], "parts": [{ "sides": 2 }], "along": [0.5, 0.0, 0.0, 0.0], "up": [0.25, 0.0, 0.0, 1.0] },
         "soldier": {
             "corners": [{}, { "reach": [1.0, 0.0, 0.0, 1.0] }, { "reach": [0.0, 0.0, 0.0, 1.0] }, { "reach": [0.0, 1.0, 1.0, 1.0] }],
@@ -74,28 +74,28 @@
             "along": [1.0, 0.0, 0.0, 0.0],
             "up": [0.0, 0.0, 1.0, 1.0]
         },
-        "flemish": { "corners": [{}, { "reach": [1.0, 0.0, 0.0, 1.0] }, { "reach": [1.0, 0.0, 0.0, 0.0] }, { "reach": [1.5, 0.0, 0.0, 1.0] }], "parts": [{ "sides": 2 }, { "sides": 2, "kind": 1 }], "along": [1.5, 0.0, 0.0, 0.0], "up": [0.75, 0.0, 0.0, 1.0] },
+        "flemish": { "corners": [{}, { "reach": [1.0, 0.0, 0.0, 1.0] }, { "reach": [1.0, 0.0, 0.0, 0.0] }, { "reach": [1.5, 0.0, 0.0, 1.0] }], "parts": [{ "sides": 2 }, { "sides": 2, "kind": "header" }], "along": [1.5, 0.0, 0.0, 0.0], "up": [0.75, 0.0, 0.0, 1.0] },
         "monk": {
             "corners": [{}, { "reach": [1.0, 0.0, 0.0, 1.0] }, { "reach": [1.0, 0.0, 0.0, 0.0] }, { "reach": [2.0, 0.0, 0.0, 1.0] }, { "reach": [2.0, 0.0, 0.0, 0.0] }, { "reach": [2.5, 0.0, 0.0, 1.0] }],
-            "parts": [{ "sides": 2 }, { "sides": 2 }, { "sides": 2, "kind": 1 }],
+            "parts": [{ "sides": 2 }, { "sides": 2 }, { "sides": 2, "kind": "header" }],
             "along": [2.5, 0.0, 0.0, 0.0],
             "up": [1.25, 0.0, 0.0, 1.0]
         },
         "sussex": {
             "corners": [{}, { "reach": [1.0, 0.0, 0.0, 1.0] }, { "reach": [1.0, 0.0, 0.0, 0.0] }, { "reach": [2.0, 0.0, 0.0, 1.0] }, { "reach": [2.0, 0.0, 0.0, 0.0] }, { "reach": [3.0, 0.0, 0.0, 1.0] }, { "reach": [3.0, 0.0, 0.0, 0.0] }, { "reach": [3.5, 0.0, 0.0, 1.0] }],
-            "parts": [{ "sides": 2 }, { "sides": 2 }, { "sides": 2 }, { "sides": 2, "kind": 1 }],
+            "parts": [{ "sides": 2 }, { "sides": 2 }, { "sides": 2 }, { "sides": 2, "kind": "header" }],
             "along": [3.5, 0.0, 0.0, 0.0],
             "up": [1.75, 0.0, 0.0, 1.0]
         },
         "english": {
             "corners": [{}, { "reach": [1.0, 0.0, 0.0, 1.0] }, { "reach": [-0.25, 0.0, 0.0, 1.0] }, { "reach": [0.25, 0.0, 0.0, 2.0] }, { "reach": [0.25, 0.0, 0.0, 1.0] }, { "reach": [0.75, 0.0, 0.0, 2.0] }],
-            "parts": [{ "sides": 2 }, { "sides": 2, "kind": 1 }, { "sides": 2, "kind": 1 }],
+            "parts": [{ "sides": 2 }, { "sides": 2, "kind": "header" }, { "sides": 2, "kind": "header" }],
             "along": [1.0, 0.0, 0.0, 0.0],
             "up": [0.0, 0.0, 0.0, 2.0]
         },
         "dutch": {
             "corners": [{}, { "reach": [1.0, 0.0, 0.0, 1.0] }, { "reach": [-0.25, 0.0, 0.0, 1.0] }, { "reach": [0.25, 0.0, 0.0, 2.0] }, { "reach": [0.25, 0.0, 0.0, 1.0] }, { "reach": [0.75, 0.0, 0.0, 2.0] }],
-            "parts": [{ "sides": 2 }, { "sides": 2, "kind": 1 }, { "sides": 2, "kind": 1 }],
+            "parts": [{ "sides": 2 }, { "sides": 2, "kind": "header" }, { "sides": 2, "kind": "header" }],
             "along": [1.0, 0.0, 0.0, 0.0],
             "up": [0.5, 0.0, 0.0, 2.0]
         },
@@ -112,7 +112,7 @@
                 { "reach": [0.25, 0.0, 0.0, 3.0] },
                 { "reach": [0.75, 0.0, 0.0, 4.0] }
             ],
-            "parts": [{ "sides": 2 }, { "sides": 2 }, { "sides": 2 }, { "sides": 2, "kind": 1 }, { "sides": 2, "kind": 1 }],
+            "parts": [{ "sides": 2 }, { "sides": 2 }, { "sides": 2 }, { "sides": 2, "kind": "header" }, { "sides": 2, "kind": "header" }],
             "along": [1.0, 0.0, 0.0, 0.0],
             "up": [0.0, 0.0, 0.0, 4.0]
         },
@@ -133,7 +133,7 @@
                 { "reach": [0.25, 0.0, 0.0, 5.0] },
                 { "reach": [0.75, 0.0, 0.0, 6.0] }
             ],
-            "parts": [{ "sides": 2 }, { "sides": 2 }, { "sides": 2 }, { "sides": 2 }, { "sides": 2 }, { "sides": 2, "kind": 1 }, { "sides": 2, "kind": 1 }],
+            "parts": [{ "sides": 2 }, { "sides": 2 }, { "sides": 2 }, { "sides": 2 }, { "sides": 2 }, { "sides": 2, "kind": "header" }, { "sides": 2, "kind": "header" }],
             "along": [1.0, 0.0, 0.0, 0.0],
             "up": [0.0, 0.0, 0.0, 6.0]
         },
@@ -224,7 +224,7 @@
                 { "reach": [1.0, 0.0, 0.0, 0.29289323] },
                 { "reach": [0.70710677, 0.0, 0.0, 0.0] }
             ],
-            "parts": [{ "sides": 8 }, { "sides": 4, "kind": 1 }],
+            "parts": [{ "sides": 8 }, { "sides": 4, "kind": "dot" }],
             "along": [1.0, 0.0, 0.0, 0.0],
             "up": [0.0, 0.0, 0.0, 1.0]
         },
@@ -265,7 +265,7 @@
                 { "reach": [2.5, 0.0, 1.3660254, 0.0], "bulge": 0.41421357 },
                 { "reach": [2.0, 0.0, 1.8660254, 0.0], "bulge": 0.41421357 }
             ],
-            "parts": [{ "sides": 4, "kind": 1 }, { "sides": 4 }, { "sides": 4 }, { "sides": 4 }],
+            "parts": [{ "sides": 4, "kind": "dot" }, { "sides": 4 }, { "sides": 4 }, { "sides": 4 }],
             "along": [2.0, 0.0, 0.0, 0.0],
             "up": [1.0, 0.0, 1.7320508, 0.0]
         },
@@ -284,7 +284,7 @@
                 { "reach": [0.7057, 0.0, -0.2943, 0.0] },
                 { "reach": [0.7943, 0.0, -0.2057, 0.0], "bulge": -0.41421357 }
             ],
-            "parts": [{ "sides": 4 }, { "sides": 8, "kind": 1 }],
+            "parts": [{ "sides": 4 }, { "sides": 8, "kind": "infill" }],
             "along": [1.0, 0.0, 0.0, 0.0],
             "up": [0.5, 0.0, 0.5, 0.0]
         }
@@ -296,7 +296,7 @@
         "ribbed": { "rise": [0.012, 0.0], "fullness": 2.5, "share": 0.2, "rolls": 4 },
         "combed": { "rise": [-0.0025, 0.0], "fullness": 2.0, "share": 0.3, "rolls": 20 }
     },
-    "material_arch": { "segmental": { "spring": [1.25, -1.57], "span": 1.58, "rise": 0.42, "kind": 2 } },
+    "material_arch": { "segmental": { "spring": [1.25, -1.57], "span": 1.58, "rise": 0.42, "kind": "voussoir" } },
     "material_edge_section": {
         "square": { "fullness": 2.0 },
         "eased": { "width": 0.002, "depth": 0.002, "fullness": 2.0, "corner": 0.001 },

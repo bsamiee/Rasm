@@ -231,7 +231,7 @@
             "base": "venetian",
             "source": "Panels of two mixes. Loosening estimated",
             "panels": { "cell": "checker", "size": [0.5984, 0.5984], "joint": [0.0016, 0.0016] },
-            "mixes": [{ "name": "dark", "base": "verona_mix", "kind": 1 }, { "name": "floor" }],
+            "mixes": [{ "name": "dark", "base": "verona_mix", "kind": "dark" }, { "name": "floor" }],
             "exposure": { "hold": 0.2, "hold_spread": 0.08, "loosening": 0.1, "gap": 0.0002 }
         },
         "figured_terrazzo": {

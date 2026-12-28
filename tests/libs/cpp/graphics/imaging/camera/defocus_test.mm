@@ -206,8 +206,7 @@ TEST_CASE("Defocus changes sign through the focal plane and clips only after loc
             .lens = {.projection = {}, .focus = wide, .pupil = {}, .exposure = {}},
             .zone = {},
             .strength = {1.0F, 1.0F},
-            .limit = 6,
-            .reserved = 0
+            .limit = 6
         };
         const auto actual = image.color_program("defocus_radius", settings, image.solid({distance, 0.0F, 0.0F, 1.0F}, scales.size()), {mask});
         image.each_pixel(actual, [&](std::size_t x, std::size_t, const auto& texel) {

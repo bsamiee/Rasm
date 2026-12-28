@@ -7,7 +7,7 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct BokehParticles: DrawnEffect {
+@MemberwiseInit(.public) public struct BokehParticles: RenderedEffect {
     public var lights: Scatter = Scatter(spacing: 0.21, size: 0.033, density: 0.32, brightness: -1.05, evenness: 0.4, levels: 3, growth: 1.15, rise: 0.25)
     public var speed: Double = 0.007
     public var direction: Angle = .degrees(-40)

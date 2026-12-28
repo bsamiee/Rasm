@@ -12,7 +12,7 @@ internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct PixelSort: DrawnEffect {
+@MemberwiseInit(.public) public struct PixelSort: RenderedEffect {
     public var lowThreshold: CGFloat = 0.2
     public var highThreshold: CGFloat = 0.85
     public var metric: Sort_metric = .luma
@@ -52,36 +52,25 @@ internal import simd
         } ?? .unchanged
     }
 
+    public var appliesLimit: Bool { true }
+
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
         let encoding = frame.context.destination.stored(in: source.pixelFormat).displayEncoding
         switch record(in: frame, encoding: encoding) {
         case nil: try graph.transferEffect(source, into: textures.destination, context: frame.context)
         case let record? where run(of: record, in: frame) <= Float(Spans_parameters.viewRun):
-            try draw(in: frame).encode(source: source, destination: textures.destination, context: frame.context, into: &graph)
+            try draw(in: frame).encode(source: source, destination: textures.destination, context: frame.context, budget: frame.budget, into: &graph, mask: textures.limit)
         case let record?:
             try textures.destination.requireExtent(of: [source])
-            try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
-                input, output, graph throws(RenderingError) in
-                let moves = try textures.session.resources(of: Self.self, for: (input.width, input.height), in: graph) { allocator throws(RenderingError) in
-                    try allocator.texture(width: input.width, height: input.height, pixelFormat: .rg32Float, label: "Warp.SortMoves")
+            try textures.mixed(in: frame, into: &graph) { textures, frame, graph throws(RenderingError) in
+                try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
+                    input, output, graph throws(RenderingError) in
+                    let moves = try textures.session.resources(of: Self.self, for: (input.width, input.height), in: graph) { allocator throws(RenderingError) in
+                        try allocator.texture(width: input.width, height: input.height, pixelFormat: .rg32Float, label: "Warp.SortMoves")
+                    }
+                    return try record.moves(of: source, into: moves) + ImageSorting.moved(input, by: moves, into: output)
                 }
-                return try record.moves(of: source, into: moves) + ImageSorting.moved(input, by: moves, into: output)
-            }
-        }
-    }
-
-    public func encode(_ textures: EffectTextures, limitedBy limit: EffectLimit, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        let source = try textures.content()
-        let encoding = frame.context.destination.stored(in: source.pixelFormat).displayEncoding
-        switch record(in: frame, encoding: encoding) {
-        case let record? where run(of: record, in: frame) <= Float(Spans_parameters.viewRun):
-            let mask = try limit.prepare(textures.mask, over: textures.destination, context: frame.context, session: textures.session, into: &graph)
-            try draw(in: frame).encode(source: source, destination: textures.destination, context: frame.context, into: &graph, image: textures.picture, mask: mask)
-        case _:
-            try limit.composite(source: source, coverage: textures.mask, into: textures.destination, context: frame.context, session: textures.session, graph: &graph) {
-                picture, working, graph throws(RenderingError) in
-                try encode(EffectTextures(source: source, picture: textures.picture, destination: picture, session: textures.session), in: frame.with(context: working), into: &graph)
             }
         }
     }

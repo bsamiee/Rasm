@@ -45,6 +45,60 @@ function read_kernel(text, templated, form, name) {
     }
 }
 
+function declared_constant(text, name, value) {
+    value = index(text, " = ")
+    if (value && text !~ /^[^=]*[&*(]/) {
+        name = substr(text, 1, value - 1)
+        sub(/^.* /, "", name)
+        if (name !~ /\[/ && follows_pass(substr(text, value + 3))) {
+            stated[name] = 1
+            sub(/constant_space /, "static thread_local ", text)
+            return substr(text, 1, index(text, " = ") - 1) "{}; static metal::Registered_value registered_" name "{[] { " substr(text, index(text, name " = ")) " }};"
+        }
+    }
+    if (text !~ /&/) {
+        sub(/constant_space /, "const ", text)
+    }
+    return text
+}
+
+function follows_pass(text, words, count_of, at) {
+    count_of = split(text, words, /[^A-Za-z0-9_]+/)
+    for (at = 1; at <= count_of; ++at) {
+        if (words[at] in stated) {
+            return 1
+        }
+    }
+    return 0
+}
+
+# --- [CONSTANTS] ------------------------------------------------------------------------
+
+/^constant_space .*\[\[function_constant\(/ {
+    name = substr($0, 1, index($0, " [[") - 1)
+    sub(/^.* /, "", name)
+    stated[name] = 1
+}
+
+/^constant_space / && !/\[\[/ && !/\{$/ {
+    declaring = 1
+    declaration = ""
+    lines = 0
+}
+
+declaring {
+    sub(/^ +/, "")
+    declaration = declaration (lines++ ? " " : "") $0
+    if ($0 ~ /[;{]$/) {
+        declaring = 0
+        print declared_constant(declaration)
+        while (--lines > 0) {
+            print ""
+        }
+    }
+    next
+}
+
 # --- [KERNELS] --------------------------------------------------------------------------
 
 { print }

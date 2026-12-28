@@ -120,5 +120,30 @@
         "leather_hard_clay": { "base": "soft_clay", "pressure": 770000.0, "stiffening": 0.4, "heave": 0.4, "crumb": 0.0005, "source": "Assumed: 150 kPa undrained strength, 5.14 times which bears a plate" },
         "packed_snow": { "base": "snow", "pressure": 400000.0, "stiffening": 0.8, "packing": 0.5, "source": "Assumed: snow of 465 kg/m3 as vehicles leave it, studies/evidence/masonry/ground.md [05]" },
         "rubber": { "pressure": 1000000.0, "stiffening": 1.0, "recovery": 0.97, "repose": 1.2, "standing": 1.0, "binding": 1.0, "source": "Assumed: a sheet of 5 MPa stiffness, which keeps a few hundredths of the depth pressed into it" }
+    },
+    "material_imprints": {
+        "hands_in_concrete": {
+            "marks": [
+                { "name": "left", "indenter": "hand", "place": [-0.13, 0.02], "direction": -1.75, "load": 2.6, "mirrored": 1 },
+                { "name": "right", "indenter": "hand", "place": [0.13, 0.0], "direction": -1.4, "load": 2.6 }
+            ],
+            "strength": "fresh_concrete",
+            "wetness": 0.8,
+            "seed": 1,
+            "source": "Assumed: both hands pressed into a slab just floated"
+        },
+        "seal_in_clay": { "marks": [{ "name": "seal", "indenter": "round_stamp", "place": [0.0, 0.0], "direction": -1.5708, "load": 3.0 }], "strength": "leather_hard_clay", "seed": 2, "source": "Assumed: a round seal leaned on leather-hard clay" },
+        "dog_over_a_rut": {
+            "marks": [
+                { "name": "tire", "indenter": "tractor_tire", "place": [0.0, 0.0], "direction": -1.5708 },
+                { "name": "hind", "indenter": "dog_paw", "place": [0.36, 0.12], "direction": -0.9, "load": 1.2 },
+                { "name": "fore", "indenter": "dog_paw", "place": [0.3, -0.2], "direction": -0.9, "load": 1.4 }
+            ],
+            "strength": "clay",
+            "wetness": 0.95,
+            "seed": 3,
+            "source": "studies/evidence/masonry/ground.md [02]: a tractor tire in wet clay loam, then a dog across the rim it raised"
+        },
+        "tire_over_dry_plates": { "marks": [{ "name": "tire", "indenter": "tractor_tire", "place": [0.25, 0.0], "direction": -1.1 }], "strength": "clay", "breaking": "crushed", "seed": 4, "source": "Assumed: a second tire over plates that had dried" }
     }
 }

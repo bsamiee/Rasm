@@ -5,15 +5,13 @@
 
 #include <metal_stdlib>
 #else
-#include <simd/types.h>
-#include <simd/vector_types.h>
 #include <stdint.h>
 #endif
 
 #include "graphics/effects/coverage.h"
+#include "graphics/shading/fields/scatter.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/fields/scatter.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
