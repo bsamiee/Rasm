@@ -462,6 +462,37 @@ static inline auto projected(const Display_projection projection, const Display_
     return {Sight{point, scale * seen.step, seen.toward, seen.normal, seen.down, blur}, depth > 0.0F && outside < 1.0F ? arriving : 0.0F};
 }
 
+// --- [VIEWS]
+
+template <typename Panel, typename Masked, typename Read, typename Zones, typename Glow, typename Surface>
+[[gnu::always_inline]] static inline auto panel_seen(
+    const Panel panel, const Display_view view, const float2 pixel, const float2 output, const Masked mask, const Read read, const Zones zones, const Glow glow, const Surface surface) -> float4 {
+    const Display_face face = panel->screen.face;
+    const Display_wall wall = panel->screen.wall;
+    const Display_projection projection = panel->projection;
+    const float2 middle = 0.5F * float2(face.size);
+    const auto lit = [&](const Sight sight, const Wall_face shown) {
+        const auto registered = [&](const Footprint cell, const bool older) {
+            const auto grown = [&](const float growth) { return read(shown, Footprint{(cell.center - middle) / (1.0F + growth) + middle, cell.extent}, older); };
+            const float3 light = read(shown, cell, older);
+            return projection.fringe != 0.0F ? float3(grown(projection.fringe).r, light.g, grown(-projection.fringe).b) : light;
+        };
+        return panel_light(panel, view, sight, shown, mask, registered, zones);
+    };
+    const auto direct = [&] {
+        const auto behind = [&](const float2 point, const Wall_face shown) { return panel->screen.layout.indexed != 0U ? float3(0.0F) : glow(point, shown); };
+        return viewed(face, wall, view, pixel, output, [&](const Sight sight, const Wall_face shown) { return float4(lit(sight, shown), 1.0F); }, behind);
+    };
+    const auto cast = [&] {
+        const Sight seen = sighted(with<&Display_face::curvature>(face, packed_float2(0.0F)), face.size[1], view, float2(view.center), pixel, output);
+        const Beamed beamed = projected(projection, face, panel->screen.pitch, seen);
+        const float3 arriving = beamed.light > 0.0F ? beamed.light * lit(beamed.sight, wall_face(face, wall, uint2(0U))) : float3(0.0F);
+        const float3 returned = float3(projection.wall) * surface(pixel / output) * (view.ambient + projection.gain * arriving);
+        return metal::all(metal::isfinite(seen.point)) ? float4(metal::exp2(view.exposure) * returned, 1.0F) : float4(0.0F);
+    };
+    return projection.distance > 0.0F ? cast() : direct();
+}
+
 }
 
 #endif
