@@ -16,10 +16,10 @@
 #include <expected>
 #include <format>
 #include <functional>
+#include <initializer_list>
 #include <limits>
 #include <map>
 #include <numbers>
-#include <numeric>
 #include <optional>
 #include <ranges>
 #include <set>

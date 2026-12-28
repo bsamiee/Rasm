@@ -69,7 +69,7 @@ auto planes_of(const Relief_requests& requests, const Relief_survey& survey) -> 
     std::map<Formed_map, Formed_plane> made{};
     const auto lanes = [](material_property property, std::uint32_t count) static { return lanes_of(std::array{material_lane{.property = property}}, 0U, count); };
     const auto state = [&](bool holds, Formed_map map, MTLPixelFormat format, std::vector<material_lane> held) {
-        std::ranges::for_each(holds ? std::optional{Formed_plane{.format = format, .lanes = std::move(held)}} : std::nullopt, [&](Formed_plane& plane) { made.emplace(map, std::move(plane)); });
+        std::ranges::for_each(std::views::indices(holds ? 1 : 0), [&](int) { made.emplace(map, Formed_plane{.format = format, .lanes = std::move(held)}); });
     };
     const auto colored = [&](material_property color, material_property beside) {
         auto held = lanes(color, 3U);
@@ -327,7 +327,7 @@ auto Surveys::needs_of(const Window& window, std::size_t count) const -> std::ma
     };
     require(count, window);
     std::ranges::for_each(std::views::indices(held.size()) | std::views::reverse | std::views::filter([&](std::size_t survey) { return needs.contains(survey) && !whole(held[survey]); }),
-        [&](std::size_t survey) { require(held[survey].source, window_over(held[survey], needs.at(survey))); });
+        [&](std::size_t survey) { require(held[survey].source, window_over(held[survey], needs[survey])); });
     return needs;
 }
 
@@ -395,7 +395,7 @@ auto Surveys::begin(std::size_t index, const Window& over) -> void {
 auto Surveys::finish(std::size_t index, const Window& over, const Window& need) -> void {
     auto& survey = held[index];
     const auto requests = requests_of(survey);
-    const auto& made = forming.at(index);
+    const auto& made = forming[index];
     const auto extent = over.size.grid();
     const auto measured_over = domain.over(over);
     const auto heights = made.heights;
