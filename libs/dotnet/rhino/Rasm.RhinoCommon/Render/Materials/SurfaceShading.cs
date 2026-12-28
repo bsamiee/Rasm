@@ -1,6 +1,8 @@
+using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Metal;
+using Rasm.Imaging.Shading;
 using ObjCRuntime;
 using Rasm.Materials;
 using Rasm.RhinoCommon.Documents;
@@ -20,12 +22,12 @@ internal sealed unsafe class SurfaceShading {
 
     private SurfaceShading(rhino_handle shading) => _shading = shading;
 
-    internal static IO<SurfaceShading> Open(RhinoDoc document, Func<rhino_shading_event, IO<Unit>> on)
+    internal static IO<SurfaceShading> Open(RhinoDoc document, Func<rhino_shading_event, IO<Unit>> changed)
         => from scope in IO.env
            from handle in Native.Register<Func<rhino_shading_event, Fin<rhino_status>>>(document.RuntimeSerialNumber,
-               raised => Session.Run(on(raised).Scoped(Some(scope)), nameof(SurfaceShading)).Map(static _ => rhino_status.done),
+               raised => Session.Run(changed(raised).Scoped(Some(scope)), nameof(SurfaceShading)).Map(static _ => rhino_status.done),
                (session, context, handle) => HostNative.rhino_shading_register(session, document.RuntimeSerialNumber, rhino_shading_flags.none,
-                   new() { on = &Raised, released = &Native.Released, context = context }, handle))
+                   new() { @on = &Raised, released = &Native.Released, context = context }, handle))
            select new SurfaceShading(handle);
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
@@ -61,6 +63,21 @@ internal sealed unsafe class SurfaceShading {
                 }
             }
         });
+
+    internal IO<Unit> Light(Option<(metal_environment Environment, IMTLTexture Radiance, IMTLTexture Filtered)> around)
+        => Native.Call<Unit>(nameof(Light), (session, _) => {
+            nint held = (nint)session;
+            rhino_status status = Native.Sent<rhino_shading_environment, rhino_status>(around.Map(Row), row => HostNative.rhino_shading_environment_set((rhino_session*)held, _shading, row));
+            GC.KeepAlive(around);
+            return status;
+        });
+
+    private static rhino_shading_environment Row((metal_environment Environment, IMTLTexture Radiance, IMTLTexture Filtered) around) {
+        rhino_shading_environment row = new() { radiance_texture = (void*)(nint)around.Radiance.Handle, filtered_texture = (void*)(nint)around.Filtered.Handle, white_nits = 100f };
+        new Vector4(around.Environment.turn.X, around.Environment.turn.Y, around.Environment.turn.Z, around.Environment.turn.W).CopyTo(row.document_to_map_quaternion);
+        around.Environment.gain.CopyTo(row.gain_rgb);
+        return row;
+    }
 
     [UnsafeAccessor(UnsafeAccessorKind.Method)]
     private static extern nint ConstPointer(CommonObject value);
