@@ -241,7 +241,7 @@ auto windowed(const Block& block, const vector_view& view, std::uint32_t row, st
         const auto across = Window_side::cut(left, margin(), view.extent[0], view.origin[0], view.place[0]);
         const auto down = Window_side::cut(top, margin(), view.extent[1], view.origin[1], view.place[1]);
         const Box pixels{.low = {0, 0}, .high = {static_cast<double>(across.extent), static_cast<double>(down.extent)}};
-        const auto placed = projection.from({static_cast<double>(across.origin), static_cast<double>(down.origin)});
+        const auto placed = projection.from(simd_double2{static_cast<double>(across.origin), static_cast<double>(down.origin)});
         const auto first = firsts[view.first_node];
         const auto end = firsts[view.node_count == 0U ? firsts.size() - 1U : view.first_node + view.node_count];
         Window window{};
@@ -811,7 +811,7 @@ vector_view vector_view_changed(vector_view view, const vector_change change) no
     const std::span extent{view.extent};
     const std::span place{view.place};
     const auto shown = Projective::of(view.transform)
-                           .from({static_cast<double>(origin[0]), static_cast<double>(origin[1])})
+                           .from(simd_double2{static_cast<double>(origin[0]), static_cast<double>(origin[1])})
                            .around(Box::of(change.bounds))
                            .grown(std::ceil(static_cast<double>(change.margin) + static_cast<double>(view.spread)) + 1.0)
                            .shared({.low = {0, 0}, .high = {static_cast<double>(extent[0]), static_cast<double>(extent[1])}});
