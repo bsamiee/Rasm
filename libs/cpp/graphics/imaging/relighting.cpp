@@ -16,6 +16,7 @@ namespace {
 
 using scheduling::as_role;
 using scheduling::every;
+using scheduling::listed;
 using scheduling::Plan;
 using scheduling::Record;
 using scheduling::Resource;
@@ -51,7 +52,7 @@ auto planned(const Relit_scene& scene, const scheduling_request& request) -> std
             plan.output({.function = "imaging_relight"},
                 as_role(relighting_role_picture, plan.picture(scheduling_format_any)),
                 {.resources = {picture, depth, plan.supplied(relighting_role_normals), albedo, light},
-                    .records = {Record{scene.relighting}, lamps.empty() ? Record{Relighting_lamp{}} : Record{lamps}}});
+                    .records = {Record{scene.relighting}, listed(lamps, Relighting_lamp{})}});
             return plan;
         });
 }
