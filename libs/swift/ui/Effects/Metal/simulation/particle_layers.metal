@@ -14,9 +14,8 @@
 
 constant bool ribbon_planar [[function_constant(0)]];
 constant bool ribbon_volume [[function_constant(1)]];
-constant uint image_pairing [[function_constant(2)]];
-constant bool image_covered = image_pairing == shader_image_pairing_covered;
-constant bool image_authored = image_pairing == shader_image_pairing_authored;
+constant bool image_covered [[function_constant(2)]];
+constant bool image_authored [[function_constant(3)]];
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
