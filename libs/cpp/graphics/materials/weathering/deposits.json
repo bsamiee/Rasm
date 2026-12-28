@@ -41,6 +41,7 @@
         "dust_grains": { "source": "Size range from backlit flint glass. Clustering and grain profile estimated", "base": "specks", "clustering": { "reach": [0.005, 0.005, 0.0], "contrast": 2.1 }, "depth": -0.75, "stretch": 0.45, "turn": 1.5708, "raggedness": 0.09, "halvings": 1, "size": 0.00022, "share": 0.35 }
     },
     "material_dust": {
+        "ground_in": {"base": "stove_black", "years": 1, "fall": 0.045, "preference": {"seam": 3.6, "pit": 3, "reach": 0.012}, "sizes": {"contrast": 0.86, "most": 0.066, "reach": 0.18}, "source": "Carbon fraction of the grit missed in washing. Bond and Bergstrom 2006 as for lampblack. Loading after cleaning and shelter at corners estimated."},
         "household": {
             "synonyms": ["dusty"],
             "source": "Lint falls indoors at 1586 to 11130 fibers a day on a square meter by Dris and others 2017, 6360 here. Fibers in house dust are 0.05 to 4 mm long by a review of 2022, PMC9400961. Gray specks span 0.07 to 0.12 mm on backlit flint glass. Crowding, grain profiles, fiber width and curl are estimates",
