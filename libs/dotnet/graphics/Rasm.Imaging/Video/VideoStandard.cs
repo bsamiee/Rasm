@@ -16,13 +16,13 @@ public sealed partial class VideoStandard {
 
     public Vector3 Luminance => new((float)Ybr.Kr, (float)Ybr.Kg, (float)Ybr.Kb);
 
-    public static Transfer Encoding(EffectContext context) => context.Formed ? new Transfer.Linear() : context.Display.Encoding.Transfer;
+    public static Transfer Encoding(EffectContext context) => context.DisplayReferred ? new Transfer.Linear() : context.Display.Encoding.Transfer;
 
     public Fin<Picture> Decomposed(Picture input, EffectContext context, Func<Picture, Fin<Picture>> planes)
         => Transmitted(input, context, light => VideoSignal.Decomposed(light, Ybr, Encoding(context), planes));
 
     internal static Fin<Picture> Transmitted(Picture input, EffectContext context, Func<Picture, Fin<Picture>> codec)
-        => context.Formed ? codec(input) : codec(context.Decoded(input)).Map(coded => context.Encoded(coded));
+        => context.DisplayReferred ? codec(input) : codec(context.Decoded(input)).Map(coded => context.Encoded(coded));
 }
 
 [ValueObject<int>(

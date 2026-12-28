@@ -53,7 +53,7 @@ public sealed record EffectGraph(EffectContext Start, Seq<EffectStep> Steps, Pic
         Seq<Effect> kept = All.Filter(effect => effect.Kind.Stage == stage).Strict();
         return Steps.ForAll(step => step.Effect.Kind.Stage == stage)
             ? this with { Chain = kept }
-            : stage == EffectStage.Display && !Start.Formed
+            : stage == EffectStage.Display && !Start.DisplayReferred
                 ? Stepped(Prefix([], kept), All.Filter(static effect => effect.Kind.Stage == EffectStage.Formation)).Bind(prior => {
                     EffectContext formed = prior.Context with { Depth = Start.Depth };
                     return Stepped(new EffectGraph(formed, [], prior.Root, formed) { Chain = kept }, kept);
@@ -73,7 +73,7 @@ public sealed record EffectGraph(EffectContext Start, Seq<EffectStep> Steps, Pic
 
     internal static Fin<EffectGraph> Stepped(EffectGraph initial, Seq<Effect> effects)
         => effects.Filter(static effect => effect.Runs)
-            .FoldM(initial, static (graph, effect) => effect.Stepped(graph.Root, graph.Context with { Depth = graph.Context.Formed ? graph.Start.Depth : None })
+            .FoldM(initial, static (graph, effect) => effect.Stepped(graph.Root, graph.Context with { Depth = graph.Context.DisplayReferred ? graph.Start.Depth : None })
                 .Map(found => found.Map(step => graph with { Steps = graph.Steps.Add(step), Root = step.Mixed, Context = step.Context }).IfNone(graph)))
             .As()
             .Map(static graph => graph with { Through = StageOf(graph.Context) });
@@ -87,7 +87,7 @@ public sealed record EffectGraph(EffectContext Start, Seq<EffectStep> Steps, Pic
             Some: last => this with { Steps = steps, Root = last.Mixed, Context = last.Context, Through = StageOf(last.Context), Chain = chain },
             None: () => this with { Steps = [], Root = Steps.Head.Map(static step => step.Input).IfNone(Root), Context = Start, Through = StageOf(Start), Chain = chain });
 
-    private static EffectStage StageOf(EffectContext context) => context.Formed ? EffectStage.Display : EffectStage.SceneLight;
+    private static EffectStage StageOf(EffectContext context) => context.DisplayReferred ? EffectStage.Display : EffectStage.SceneLight;
 
     private static Option<int> IndexOf<T>(Seq<T> items, Func<T, bool> match)
         => items.Map(static (item, index) => (Item: item, Index: index)).Find(entry => match(entry.Item)).Map(static entry => entry.Index);

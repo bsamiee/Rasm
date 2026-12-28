@@ -353,7 +353,7 @@ internal closed record OutputTarget {
             }).Prepared(print.Frame));
 
     private static Fin<(Picture Pass, ColorEncoding Encoding)> Formed(Picture pass, EffectContext context, ImageFormation formation)
-        => context.Formed
+        => context.DisplayReferred
             ? (pass, context.Encoding)
             : formation.Pass(pass, context).Bind(result => result.Match<Fin<(Picture, ColorEncoding)>>(
                 Some: formed => formed switch {

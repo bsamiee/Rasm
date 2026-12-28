@@ -168,7 +168,7 @@ public sealed record ImageFormation(ToneMapping View, Option<DisplayDevice> Devi
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         DisplayDevice device = Shown(context.Display);
-        return context.Formed
+        return context.DisplayReferred
             ? EffectResult.Graded(input, context.Encoding.To(device.Encoding))
             : View.Transform(context.Working, device).Map(view => EffectResult.Graded(input, view.Formed(context.Encoding, device.Encoding)));
     }

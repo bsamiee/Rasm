@@ -49,7 +49,6 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     public uint Stream { get; init; }
 
     public bool DisplayReferred { get; init; }
-    public bool Formed => DisplayReferred;
     public ColorEncoding Encoding => new(Working, Signal);
     public float ReferenceWhite { get; init; } = 1f;
     public BlendingSpace Blending

@@ -461,7 +461,7 @@ public sealed class EffectChainTests(Fixtures fixtures) {
         EffectGraph graph = chain.Graph(input, context, EffectFiles.Create()).Run();
 
         Assert.DoesNotContain(graph.Steps, static step => step.Effect.Kind.Stage == EffectStage.Display);
-        Assert.Equal(formed, graph.Context.Formed);
+        Assert.Equal(formed, graph.Context.DisplayReferred);
         Assert.Equal(formed ? 1 : 0, graph.Steps.Count);
     }
 
