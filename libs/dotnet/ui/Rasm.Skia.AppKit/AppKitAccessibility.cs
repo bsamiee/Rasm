@@ -298,7 +298,7 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement, IAXChart {
 }
 
 internal sealed class AppKitAccessibilityTree(NSView pane, Func<InputEvent, bool> send) {
-    private AccessibilityPeers<AppKitAccessibility, NSView> _elements = AccessibilityPeers<AppKitAccessibility, NSView>.Empty;
+    private AccessibilityPeers<AppKitAccessibility, NSView> _elements = new();
 
     internal Option<TextSession> Entering { get; private set; }
 

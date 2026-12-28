@@ -16,14 +16,14 @@ namespace Rasm.Skia.Eto;
 [SupportedOSPlatform("windows")]
 internal static class WpfAccessibility {
     internal sealed class Surface(Func<InputEvent, bool> sent, Func<Unit> focused, Func<Option<TextSession>> entering) : FrameworkElement {
-        private AccessibilityPeers<WpfElementPeer, Control> _elements = AccessibilityPeers<WpfElementPeer, Control>.Empty;
+        private AccessibilityPeers<WpfElementPeer, Control> _elements = new();
 
         internal Option<TextSession> Entering => entering();
 
         internal AccessibilityTree Tree => _elements.Tree;
 
         internal void Cleared() {
-            _elements = AccessibilityPeers<WpfElementPeer, Control>.Empty;
+            _elements = new();
             UIElementAutomationPeer.FromElement(this)?.ResetChildrenCache();
         }
 

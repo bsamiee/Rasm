@@ -472,7 +472,7 @@ public sealed record AccessibilityTree(Seq<AccessibilityNode> Roots, QuantityFor
 }
 
 public sealed record AccessibilityPeers<TPeer, TControl>(AccessibilityTree Tree) where TPeer : class where TControl : class {
-    public static AccessibilityPeers<TPeer, TControl> Empty { get; } = new(AccessibilityTree.Empty);
+    public AccessibilityPeers() : this(AccessibilityTree.Empty) { }
 
     public HashMap<Key, TPeer> Peers { get; private init; }
     public HashMap<Key, TControl> Controls { get; private init; }
