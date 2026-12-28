@@ -228,15 +228,15 @@ internal static class ProceduralKernels {
                 from noise in layer.Source.Parameters(layer.Time)
                 from bend in layer.Warp is 0f ? default(metal_noise_source_parameters) : (layer.Source with { Basis = layer.WarpBasis }).Parameters(layer.Time)
                 let vortex = layer.Vortex.IfNone(static () => VortexField.Default with { Radius = ShortSideLength.Create(0f) })
-                select (Work)new Work.Kernel(Parameters.Of(bind => new density_picture {
-                    paint = new density_transfer {
+                select (Work)new Work.Kernel(Parameters.Of(bind => new imaging_density_picture {
+                    paint = new imaging_density_transfer {
                         colors = bind(ColorKernels.Table(layer.Colors.Samples.AsSpan(), layer.Encoding.Transfer)),
                         glow = layer.Glow.Map(ramp => bind(ColorKernels.Table(ramp.Samples.AsSpan(), layer.Encoding.Transfer))).IfNone(default(metal_table_texture)),
                         extinction = new Vector3(layer.Extinction.IfNone(-1f)), absorbed = 1f, toward = new Vector3(layer.Lighting, 0f), shadow = layer.Shadow,
                         lit = layer.Lit, risen = layer.Risen, level = layer.Level,
                     },
                     cover = new metal_varying_parameters { value = 1f, least = 1f },
-                    matter = new noise_density {
+                    matter = new imaging_noise_density {
                         noise = noise, bend = bend, seed = layer.Seed.Parameters(), bend_reach = layer.Warp,
                         vortex_radius = vortex.Radius, vortex_twist = (float)vortex.Twist.Revolutions, vortex_tunnel = vortex.Tunnel, vortex_turns = vortex.Turns(layer.Time),
                         vortex_arms = (uint)vortex.Arms,

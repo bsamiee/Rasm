@@ -6,11 +6,11 @@
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel]] void imaging_density(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant density_picture& picture [[buffer(0)]]) {
+[[kernel]] void imaging_density(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant imaging_density_picture& picture [[buffer(0)]]) {
     const uint2 position = grid_position();
     output.write(density_applied(float4(0.0F), shading::sample_position(position), picture), position);
 }
 
-[[stitchable]] auto density(const float4 color, const uint2 position, const uint2, const device uchar* const step) -> float4 {
+[[stitchable]] auto imaging_density_step(const float4 color, const uint2 position, const uint2, const device uchar* const step) -> float4 {
     return run<density_applied>(color, shading::sample_position(position), step);
 }

@@ -275,7 +275,7 @@ extension ImageColorStep {
         return Self(calling: "shape_vignette", ImageRecord(program, attaching: [(\.color, color)], followedBy: shape.steps), alpha: (.premultiplied, .premultiplied))
     }
 
-    public static func density(_ record: density_picture, colors: any MTLTexture, glow: (any MTLTexture)? = nil, cover: (any MTLTexture)? = nil) -> Self {
+    public static func density(_ record: imaging_density_picture, colors: any MTLTexture, glow: (any MTLTexture)? = nil, cover: (any MTLTexture)? = nil) -> Self {
         Self(record, attaching: [(\.paint.colors, colors), (\.paint.glow, glow), (\.cover.coverage, cover)])
     }
 
@@ -381,8 +381,8 @@ extension Overlay: ColorRecord {
     public static let alpha = ImageColorProgram.Alpha.premultiplied
 }
 
-extension density_picture: ColorRecord {
-    public static let function = "density"
+extension imaging_density_picture: ColorRecord {
+    public static let function = "imaging_density_step"
     public static let alpha = ImageColorProgram.Alpha.premultiplied
 }
 
