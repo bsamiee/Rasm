@@ -115,7 +115,7 @@ class Project(msgspec.Struct, frozen=True, kw_only=True):
             texts: Outcome[Corpus | None] = Ok(None) if fonts.corpus is None else RecordFile(path=declaration.parent / fonts.corpus, decoder=msgspec.json.Decoder(Corpus)).read()
             return combined(texts, fonts.selected(*names), _sources(library), _sources(program), inspecting).map(
                 lambda corpus, faces, drawing, running, inspector: cls(
-                    faces=tuple(copy.replace(face, coverage=copy.replace(face.coverage, texts=corpus)) for face in fonts.faces),
+                    faces=tuple(msgspec.structs.replace(face, coverage=copy.replace(face.coverage, texts=corpus)) for face in fonts.faces),
                     selected=frozenset(face.postscript for face in faces),
                     root=declaration.parent,
                     approvals=declaration.parent / fonts.approvals,

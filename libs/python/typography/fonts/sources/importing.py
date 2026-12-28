@@ -45,7 +45,7 @@ def imported(original: OpenTypeFont, face: Face | OrnamentFace, /) -> Outcome[So
 def _read(original: OpenTypeFont, face: Face | OrnamentFace, /) -> Outcome[Source]:
     font = original.tables
     cmap, order, glyphs = font.getBestCmap() or {}, font.getGlyphOrder(), font.getGlyphSet()
-    gsub, gpos = (native_layout(font.get(tag) if isinstance(face, Face) else None) for tag in ("GSUB", "GPOS"))
+    gsub, gpos = map(native_layout, (font.get("GSUB"), font.get("GPOS")) if isinstance(face, Face) else (None, None))
     native, features = gsub[2], _registrations(*gsub)
     held = {index: tuple(subtables(native[index])) for index in features}
     decoded = {index: tuple((sub, _chains(sub, order=order)) for sub in group if _rules(sub) is None) for index, group in held.items()}
