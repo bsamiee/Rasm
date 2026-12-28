@@ -371,7 +371,7 @@ public sealed partial class RepairResult {
 
 public closed record Deblurring : IEffect<Deblurring> {
     public sealed record Focus : Deblurring {
-        public ShortSideLength Radius { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(4d));
+        [Range(0d, double.PositiveInfinity)][Usual(0.001d, 0.01d)] public ShortSideLength Radius { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(4d));
         public LensPupil Pupil { get; init; } = LensPupil.Round;
     }
 

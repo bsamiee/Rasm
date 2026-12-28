@@ -5,6 +5,7 @@ using System.Numerics;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Pixels;
 using UnitsNet.Units;
 using Wacton.Unicolour;
 
@@ -72,8 +73,7 @@ public closed record GradingPrimary : IEffect<GradingPrimary> {
     [Range(0f, 4f)] public float Saturation { get; init; } = 1f;
     [Range(-1f, 1f)] public float Vibrance { get; init; }
     [Range(0f, 1f)] public float PreserveHue { get; init; }
-    public float ClampBlack { get; init; } = float.NegativeInfinity;
-    public float ClampWhite { get; init; } = float.PositiveInfinity;
+    public LevelRange Clamp { get; init; } = new(None, None);
 
     public Option<ColorTransform> Graded(Gamut working) {
         return this switch {
@@ -91,10 +91,10 @@ public closed record GradingPrimary : IEffect<GradingPrimary> {
                 black, white, Vector3.One / video.Gamma.Product(LowerBound));
 
         Option<ColorTransform> Corrected(Vector3 offset, float anchor, Vector3 scale, float black, float white, Vector3 power, Vector3 raised = default)
-            => raised == Vector3.Zero && Saturation is 1f && Vibrance is 0f && ClampBlack is float.NegativeInfinity && ClampWhite is float.PositiveInfinity && power == Vector3.One
+            => raised == Vector3.Zero && Saturation is 1f && Vibrance is 0f && Clamp.Lower.IsNone && Clamp.Upper.IsNone && power == Vector3.One
                 ? offset == Vector3.Zero && scale == Vector3.One ? None
                     : new ColorTransform.Affine(Matrix4x4.CreateScale(scale) * Matrix4x4.CreateTranslation((offset - new Vector3(anchor)) * scale + new Vector3(anchor)))
-                : new ColorTransform.Primary(offset, anchor, scale, black, white, power, Saturation, Vibrance, float.Min(ClampBlack, ClampWhite), ClampWhite, working) {
+                : new ColorTransform.Primary(offset, anchor, scale, black, white, power, Saturation, Vibrance, float.Min(Clamp.Low, Clamp.High), Clamp.High, working) {
                     Lift = raised, PreserveHue = PreserveHue,
                 };
 

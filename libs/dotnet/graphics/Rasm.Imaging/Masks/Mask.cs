@@ -32,13 +32,13 @@ public sealed record MaskKey(PixelMeasure Measure) {
 
     public static MaskKey Clipping(LevelRange levels)
         => new(PixelMeasure.Least) {
-            Levels = Some(levels with { High = float.PositiveInfinity }), Outside = true,
-            Or = new MaskKey(PixelMeasure.Peak) { Levels = Some(new LevelRange(float.NegativeInfinity, float.BitDecrement(levels.High))), Outside = true },
+            Levels = Some(levels with { Upper = None }), Outside = true,
+            Or = new MaskKey(PixelMeasure.Peak) { Levels = Some(new LevelRange(None, levels.Upper.Map(float.BitDecrement))), Outside = true },
         };
 
     public static MaskKey Rising(PixelMeasure measure, float from, float to)
         => new(measure) {
-            Levels = Some(from <= to ? new LevelRange((from + to) * 0.5f, float.PositiveInfinity) : new LevelRange(float.NegativeInfinity, (from + to) * 0.5f)),
+            Levels = Some(from <= to ? new LevelRange((from + to) * 0.5f, None) : new LevelRange(None, (from + to) * 0.5f)),
             Softness = float.Abs(to - from) * 0.5f,
         };
 }

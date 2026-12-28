@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Text.Json;
 using Rasm.Testing;
 using Rhino.Geometry;
 using Xunit;
@@ -80,7 +81,9 @@ public sealed class GrasshopperTreeTests {
             """{"M00":1,"M01":0,"M02":0,"M03":2,"M10":0,"M11":1,"M12":0,"M13":-3,"M20":0,"M21":0,"M22":1,"M23":4,"M30":0,"M31":0,"M32":0,"M33":1}""");
 
         static void Sent<T>(T value, string type, [StringSyntax(StringSyntaxAttribute.Json)] string data) where T : notnull {
-            Assert.Equal(new GrasshopperItem(type, data), Assert.Single(GrasshopperTree.Of(value).Wire("value", 7, static _ => unit).ThrowIfFail().InnerTree["{0}"]));
+            GrasshopperItem sent = Assert.Single(GrasshopperTree.Of(value).Wire("value", 7, static _ => unit).ThrowIfFail().InnerTree["{0}"]);
+            Assert.Equal(type, sent.Type);
+            Assert.True(JsonElement.DeepEquals(JsonElement.Parse(data), JsonElement.Parse(sent.Data)));
             Assert.Equal([value], GrasshopperTree.Of(new GrasshopperItem(type, data)).Values<T>().ThrowIfFail());
         }
     }

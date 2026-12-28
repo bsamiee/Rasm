@@ -74,7 +74,7 @@ public sealed record CoverageHandles(Scale LightStops, WidgetPaint Outline,
         Widget Light(WidgetState<CoverageSource.Light> light)
             => light.Value.Channel != EdgeChannel.Luma ? Widget.Empty : LightBar(LightStops, sheet, Seq(a: true, b: false).Choose(first => {
                 Bound<double> end = light.Of(new Property<CoverageSource.Light, double>(new Key.Ordinal(first ? 0u : 1u), Names.Light,
-                    held => Some(first ? held.Levels.Low : held.Levels.High).Filter(float.IsFinite).Map(level => StopsAt(LightStops, level))) {
+                    held => (first ? held.Levels.Lower : held.Levels.Upper).Map(level => StopsAt(LightStops, level))) {
                     Domain = _ => new Domain<double>.Measured(LightStops),
                     Write = Some<Func<CoverageSource.Light, double, Fin<CoverageSource.Light>>>((held, stops) => held with { Levels = Ended(held, first, Metering.Light(stops)) }),
                 });
@@ -101,6 +101,6 @@ public sealed record CoverageHandles(Scale LightStops, WidgetPaint Outline,
 
     private LevelRange Ended(CoverageSource.Light light, bool first, float moved) {
         float apart = light.LuminanceRamp ? float.Exp2((float)LightStops.Step) : 1f;
-        return first ? light.Levels with { Low = float.Min(moved, light.Levels.High / apart) } : light.Levels with { High = float.Max(moved, light.Levels.Low * apart) };
+        return first ? light.Levels with { Lower = float.Min(moved, light.Levels.High / apart) } : light.Levels with { Upper = float.Max(moved, light.Levels.Low * apart) };
     }
 }

@@ -14,7 +14,7 @@ namespace Rasm.Materials.Tests.Forming;
 
 public sealed class MaterialProgramTests : IDisposable {
     private static readonly material_texture s_authored = new() {
-        color = Vector128.Create(0.5f, 0.25f, 0.125f, 1f), normal = Vector3.UnitZ, metalness = 0.375f, roughness = 0.25f, ior = 1.75f, film = 0.5f, film_ior = 1.375f,
+        color = Vector128.Create(0.5f, 0.25f, 0.125f, 1f), normal = Vector3.UnitZ, metalness = 0.375f, roughness = 0.125f, ior = 1.75f, film = 0.5f, film_ior = 1.375f,
     };
 
     private readonly MaterialLibrary _library = MaterialLibrary.Open().Run();
@@ -30,9 +30,9 @@ public sealed class MaterialProgramTests : IDisposable {
             MaterialProperty.Conductor, MaterialProperty.SpecularRoughness, MaterialProperty.SpecularIor, MaterialProperty.ThinFilmThickness, MaterialProperty.ThinFilmIor,
         ]).RunAsync(token);
 
+        Assert.Equal(0.625f, Surface(maps, new(27, 13)).roughness, 1e-5f);
         shading_surface_properties left = Surface(maps, new(5, 2));
         Expect.Close([0.375f, 0.375f, 1.75f, 0.5f, 1.375f], [left.conductor[3], left.roughness, left.ior, left.film_thickness, left.film_ior], 1e-5f);
-        Assert.Equal(0.625f, Surface(maps, new(27, 13)).roughness, 1e-5f);
 
         ImmutableArray<Vector4> sampled = await program.Sample(MaterialProperty.Conductor, new[] { Vector3.Zero, Vector3.One }, UnitsNet.Length.FromMillimeters(1)).RunAsync(token);
         Assert.Equal(2, sampled.Length);

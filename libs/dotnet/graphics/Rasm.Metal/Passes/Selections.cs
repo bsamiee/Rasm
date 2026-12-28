@@ -62,7 +62,7 @@ internal static class Selections {
     private static Seq<MaskKey> Keys(MaskKey key) => key.Cons(key.Or.ToSeq().Bind(Keys)).Strict();
 
     private static Field Keyed(MaskKey key, Field picture, shading_color_alpha alpha) {
-        LevelRange levels = key.Levels.IfNone(static () => new LevelRange(float.NegativeInfinity, float.PositiveInfinity));
+        LevelRange levels = key.Levels.IfNone(static () => new LevelRange(None, None));
         return Field.Of(new imaging_key {
             measure = key.Measure, alpha = key.Covering ? shading_color_alpha.opaque : alpha, light = new imaging_light_weights { rgb = key.Axis }, stops = key.Stops.Flag,
             answer = key.Levels.IsNone ? imaging_key_answer.value : key.Outside ? imaging_key_answer.outside : imaging_key_answer.window,

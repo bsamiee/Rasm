@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.ComponentModel.DataAnnotations;
 using System.Drawing;
 using System.IO.Hashing;
 using System.Numerics;
@@ -478,7 +479,12 @@ public closed record PixelSource {
     public sealed record Deferred(UInt128 Key, PixelContent Content, IO<PixelReader> Opened) : PixelSource;
 }
 
-public sealed record LevelRange(float Low, float High);
+public sealed record LevelRange(
+    [property: Range(float.MinValue, float.MaxValue)] Option<float> Lower,
+    [property: Range(float.MinValue, float.MaxValue)] Option<float> Upper) {
+    public float Low => Lower.IfNone(float.NegativeInfinity);
+    public float High => Upper.IfNone(float.PositiveInfinity);
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

@@ -134,7 +134,7 @@ public sealed record BrightnessKey : IEffect<BrightnessKey> {
     public static BrightnessKey Default { get; } = new();
     public static BrightnessKey Edges { get; } = new() { Span = Some(ShortSideLength.Create(PixelExtent.Reference.Share(1d))), Threshold = Fraction.Clamped(0.1f) };
 
-    public Fraction Threshold { get; init; } = Fraction.Half;
+    [Unit(RatioUnit.DecimalFraction)][Range(0f, 1f)][Usual(0.1d, 0.9d)] public Fraction Threshold { get; init; } = Fraction.Half;
     public Fraction Softness { get; init; } = Fraction.Clamped(0.05f);
     public Option<ShortSideLength> Span { get; init; }
     public bool Inverted { get; init; }
@@ -222,7 +222,7 @@ public sealed record InkLines : IEffect<InkLines> {
     public static InkLines Default { get; } = new();
     public static InkLines Brush { get; } = new() { Width = ShortSideLength.Create(PixelExtent.Reference.Share(4d)), Fill = 0.15f };
 
-    public ShortSideLength Width { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(1.5d));
+    [Range(0d, double.PositiveInfinity)][Usual(0.0005d, 0.004d)] public ShortSideLength Width { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(1.5d));
     public ShortSideLength Smoothing { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(1.5d));
     public float Threshold { get; init; } = 0.025f;
     public Fraction Softness { get; init; } = Fraction.Clamped(0.02f);

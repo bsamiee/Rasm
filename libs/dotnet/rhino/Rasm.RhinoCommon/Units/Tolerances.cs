@@ -29,9 +29,16 @@ public sealed partial class Tolerances {
     public Fin<Tolerances> Scaled(double factor) => Validated(Absolute * factor, Relative, Angle);
 
     public bool Matches(Plane left, Plane right)
-        => left.IsValid && right.IsValid && left.Origin.DistanceTo(right.Origin) <= Absolute
-        && left.XAxis.IsParallelTo(right.XAxis, Angle) is 1
-        && left.YAxis.IsParallelTo(right.YAxis, Angle) is 1;
+        => Orthonormal(left) && Orthonormal(right) && left.Origin.DistanceTo(right.Origin) <= Absolute
+            && Aligned(left.XAxis, right.XAxis) && Aligned(left.YAxis, right.YAxis);
+
+    private static bool Orthonormal(Plane plane)
+        => plane.Origin.IsValid && plane.XAxis.IsUnitVector && plane.YAxis.IsUnitVector && plane.ZAxis.IsUnitVector
+            && double.Abs(plane.XAxis * plane.YAxis) <= RhinoMath.SqrtEpsilon
+            && (Vector3d.CrossProduct(plane.XAxis, plane.YAxis) - plane.ZAxis).Length <= RhinoMath.SqrtEpsilon;
+
+    private bool Aligned(Vector3d left, Vector3d right)
+        => double.Atan2(Vector3d.CrossProduct(left, right).Length, left * right) <= Angle;
 }
 
 [SmartEnum]

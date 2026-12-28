@@ -143,7 +143,7 @@ internal static class MaskTool {
             .. held.Bind(_ => caption).Map(name => Selecting(Wording.Write(culture, "Part.AddOwner", ("name", name)), tool with { Occurrence = alike.Count }, chosen: false)).ToSeq(),
             .. placed.Bind(static layer => layer.Source is CoverageSource.Light light ? Some(light) : None).Map(light =>
                 Changing("Part.LightBand", static layer => layer.Source is CoverageSource.Light lit ? layer with { Source = lit with { Levels = Banded(lit.Levels) } } : layer)
-                    .Chosen(float.IsFinite(light.Levels.Low) && float.IsFinite(light.Levels.High))).ToSeq(),
+                    .Chosen(light.Levels.Lower.IsSome && light.Levels.Upper.IsSome)).ToSeq(),
             .. placed.Map(layer => Changing("Part.Invert", static changed => changed with { Inverted = !changed.Inverted }).Chosen(layer.Inverted)).ToSeq(),
             .. held.Filter(_ => tool.Occurrence > 0 || !where.Layers[0].Source.Alike(tool.By)).Map(_ =>
                 Row.Choose<Workspace, MaskOperation>(Wording.Write(culture, "Part.Combine"), static _ => toSeq(MaskOperation.Items),
@@ -164,10 +164,10 @@ internal static class MaskTool {
     }
 
     private static LevelRange Banded(LevelRange range)
-        => (float.IsFinite(range.Low), float.IsFinite(range.High)) switch {
-            (true, true) => range with { High = float.PositiveInfinity },
-            (false, true) => range with { Low = Metering.Light(CoverageHandles.StopsAt(CoverageControls.LightStops, range.High, by: -2d)) },
-            (true, false) => range with { High = Metering.Light(CoverageHandles.StopsAt(CoverageControls.LightStops, range.Low, by: 2d)) },
+        => (range.Lower.IsSome, range.Upper.IsSome) switch {
+            (true, true) => range with { Upper = None },
+            (false, true) => range with { Lower = Metering.Light(CoverageHandles.StopsAt(CoverageControls.LightStops, range.High, by: -2d)) },
+            (true, false) => range with { Upper = Metering.Light(CoverageHandles.StopsAt(CoverageControls.LightStops, range.Low, by: 2d)) },
             (false, false) => new LevelRange(Metering.Light(-2d), Metering.Light(2d)),
         };
 

@@ -75,7 +75,7 @@ public sealed record GeometryOutline(float Step = 0.05f, float Alignment = 0f) :
             from surfaces in Surfaces.Traverse(row => context.Required(row.Role).Map(guide => (row.Line, Source: (row.Marks, Guide: guide)))).As()
             from masked in Masked.Traverse(mask => mask.Place.Plane(input, context)
                 .Map(plane => plane.Map<(LineClass Line, (ContourMarks Marks, Picture Guide) Source)>(covered => (mask.Line, (new ContourMarks.Identity(), new Picture.Masked(covered, [
-                    new Mask(MaskOperation.Multiply, MaskKey.Lightness(context.Working) with { Levels = Some(new LevelRange(0.5f, float.PositiveInfinity)) }, None, Inverted: false),
+                    new Mask(MaskOperation.Multiply, MaskKey.Lightness(context.Working) with { Levels = Some(new LevelRange(0.5f, None)) }, None, Inverted: false),
                 ])))))).As()
             let sources = surfaces + masked.Flatten().ToSeq()
             from lines in toSeq(LineClass.Items)

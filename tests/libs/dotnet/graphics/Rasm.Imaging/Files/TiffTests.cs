@@ -230,10 +230,10 @@ public sealed class TiffTests(ImageProbeFixture probe, Fixtures fixtures) {
     public async Task MetadataSurvivesARasterTheDecoderCannotRead() {
         string path = await fixtures.PathAsync("press.tif");
         using (Tiff tiff = Tiff.Open(path, "w")) {
-            State(tiff, (TiffTag.BITSPERSAMPLE, [1]), (TiffTag.SAMPLEFORMAT, [SampleFormat.UINT]), (TiffTag.SAMPLESPERPIXEL, [5]), (TiffTag.PHOTOMETRIC, [Photometric.MINISBLACK]),
+            State(tiff, (TiffTag.BITSPERSAMPLE, [16]), (TiffTag.SAMPLEFORMAT, [SampleFormat.INT]), (TiffTag.SAMPLESPERPIXEL, [1]), (TiffTag.PHOTOMETRIC, [Photometric.MINISBLACK]),
                 (TiffTag.SOFTWARE, ["Press"]), (TiffTag.IMAGEDESCRIPTION, ["Caption: North: winter\nfree text\nView: West"]),
                 (TiffTag.XRESOLUTION, [100f]), (TiffTag.YRESOLUTION, [50f]), (TiffTag.RESOLUTIONUNIT, [ResUnit.CENTIMETER]));
-            Assert.True(tiff.WriteScanline([0], 0));
+            Assert.True(tiff.WriteScanline(Bytes((short)-1), 0));
         }
 
         SixLabors.ImageSharp.ImageInfo info = await SixLabors.ImageSharp.Image.IdentifyAsync(path, TestContext.Current.CancellationToken);

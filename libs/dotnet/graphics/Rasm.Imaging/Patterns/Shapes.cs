@@ -246,7 +246,7 @@ public sealed record Shapes(ShapePrimitive First, ShapeStyle Style, int Seed = 0
         Style = Default.Style with { Fill = new Unicolour(ColourSpace.Rgb, 0d, 0d, 0d, 0.65d), OutlineWidth = None },
         Copies = new Scatter(ShortSideLength.Create(0.009f), ShortSideLength.Create(0.0036f)) {
             Density = new Varying<float>(1f) {
-                Follows = Some<Coverage>(CoverageSource.Light.Default with { Levels = new LevelRange(float.NegativeInfinity, 0.5f), Softness = 2f }),
+                Follows = Some<Coverage>(CoverageSource.Light.Default with { Levels = new LevelRange(None, 0.5f), Softness = 2f }),
             },
             Evenness = 0.8f,
         },

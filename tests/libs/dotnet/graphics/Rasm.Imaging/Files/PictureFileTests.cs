@@ -8,6 +8,7 @@ using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Video;
 using Rasm.Testing;
+using SixLabors.ImageSharp.Metadata.Profiles.Exif;
 using Xunit;
 
 namespace Rasm.Imaging.Tests.Files;
@@ -260,8 +261,9 @@ public sealed class PictureFileTests(ImageProbeFixture probe, Fixtures fixtures)
         using (SixLabors.ImageSharp.Image<SixLabors.ImageSharp.PixelFormats.Rgba32> image = new(1, 1)) {
             image.Metadata.ResolutionUnits = SixLabors.ImageSharp.Metadata.PixelResolutionUnit.PixelsPerMeter;
             (image.Metadata.HorizontalResolution, image.Metadata.VerticalResolution) = (10_000d, 10_000d);
-            image.Metadata.ExifProfile = new();
-            image.Metadata.ExifProfile.SetValue(SixLabors.ImageSharp.Metadata.Profiles.Exif.ExifTag.DateTimeOriginal, "2031:01:02 00:15:05");
+            ExifProfile profile = new();
+            profile.SetValue(ExifTag.DateTimeOriginal, "2031:01:02 00:15:05");
+            image.Metadata.ExifProfile = profile;
             await SixLabors.ImageSharp.ImageExtensions.SaveAsPngAsync(image, path, TestContext.Current.CancellationToken);
         }
 

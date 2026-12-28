@@ -56,7 +56,7 @@ public sealed class EffectLimitsTests {
         { Posterize.Default with { Levels = 2 }, Posterize.Default with { Levels = 1 } },
         { Posterize.Default with { DitherCell = ShortSideLength.Create(0.01f) }, Posterize.Default with { DitherCell = ShortSideLength.Create(0f) } },
         { Lit(1000d), Lit(0d) },
-        { Growing(1.5f), Growing(1.6f) },
+        { Growing(16), Growing(17) },
         { Grid.Default with { Cell = ShortSideLength.Create(1e-10f) }, Grid.Default with { Cell = ShortSideLength.Create(0f) } },
         { RadialWarp.Kaleidoscope with { Zoom = 24f }, RadialWarp.Kaleidoscope with { Zoom = float.NaN } },
     };
@@ -79,6 +79,6 @@ public sealed class EffectLimitsTests {
     private static Starfield Lit(double kelvins)
         => Starfield.Default with { Spectrum = new Blackbody(UnitsNet.Temperature.FromKelvins(kelvins), UnitsNet.Temperature.FromKelvins(6200d)) };
 
-    private static Flakes Growing(float stops)
-        => Flakes.Default with { Elements = new Scatter(ShortSideLength.Create(0.01f), ShortSideLength.Create(0.005f)) { Levels = 4, Sizes = Distribution.PerLevel(stops, 4) } };
+    private static Flakes Growing(int levels)
+        => Flakes.Default with { Elements = new Scatter(ShortSideLength.Create(0.01f), ShortSideLength.Create(0.005f)) { Levels = levels, Sizes = Distribution.PerLevel(0.15f, levels) } };
 }

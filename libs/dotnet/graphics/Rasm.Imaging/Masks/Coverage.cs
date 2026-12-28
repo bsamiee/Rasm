@@ -66,7 +66,7 @@ public closed record CoverageSource {
         EdgeChannel Channel,
         LevelRange Levels,
         [property: Range(0d, 2d)] float Softness = 1f) : CoverageSource {
-        public static Light Default { get; } = new(EdgeChannel.Luma, new LevelRange(Metering.MiddleGray, float.PositiveInfinity));
+        public static Light Default { get; } = new(EdgeChannel.Luma, new LevelRange(Metering.MiddleGray, None));
 
         public bool LuminanceRamp { get; init; }
     }
@@ -263,7 +263,7 @@ public closed record CoverageSource {
                 from camera in context.View
                 select Some<Picture>(new Picture.Masked(new Picture.Positional(depth, new PositionalOperation.WorldPosition(camera, Matrix4x4.Identity)), [
                     new Mask(MaskOperation.Multiply, MaskKey.Rising(PixelMeasure.Light, (float)low.Meters, (float)high.Meters) with { Axis = Vector3.UnitZ }, None, Inverted: false),
-                    new Mask(MaskOperation.Multiply, new MaskKey(PixelMeasure.Distance) { Levels = Some(new LevelRange(float.NegativeInfinity, float.PositiveInfinity)) }, Some(depth), Inverted: false),
+                    new Mask(MaskOperation.Multiply, new MaskKey(PixelMeasure.Distance) { Levels = Some(new LevelRange(None, None)) }, Some(depth), Inverted: false),
                 ])),
             Facing { Toward: var toward, Within: var within } =>
                 from valid in Fault.Unless(
@@ -295,10 +295,10 @@ public closed record CoverageSource {
         return channel.Measure switch {
             PixelMeasure.Hue => new MaskKey(PixelMeasure.Hue) { Levels = Some(levels), Softness = softness * 0.125f },
             var share and (PixelMeasure.Saturation or PixelMeasure.Coverage) => new MaskKey(share) { Levels = Some(levels), Softness = softness * 0.25f },
-            var light => new MaskKey(light) { Axis = working.Luminance, Levels = Some(new LevelRange(Stops(levels.Low), Stops(levels.High))), Stops = true, Softness = softness * 0.75f },
+            var light => new MaskKey(light) { Axis = working.Luminance, Levels = Some(new LevelRange(levels.Lower.Map(Stops), levels.Upper.Map(Stops))), Stops = true, Softness = softness * 0.75f },
         };
 
-        static float Stops(float light) => float.IsFinite(light) ? float.Log2(float.Max(light, 1e-6f)) : light;
+        static float Stops(float light) => float.Log2(float.Max(light, 1e-6f));
     }
 
     private static Picture Leveled(Picture plane, Vector3 weights, float low, float high)
@@ -343,8 +343,8 @@ public sealed record ChromaKey(params Seq<Vector3> Backings) : PositionalOperati
 public sealed record Coverage(params Seq<CoverageLayer> Layers) {
     public static Coverage Whole { get; } = new();
 
-    public static Coverage Highlights { get; } = new CoverageSource.Light(EdgeChannel.Luma, new LevelRange(Metering.Light(2d), float.PositiveInfinity));
-    public static Coverage Shadows { get; } = new CoverageSource.Light(EdgeChannel.Luma, new LevelRange(float.NegativeInfinity, Metering.Light(-2d)));
+    public static Coverage Highlights { get; } = new CoverageSource.Light(EdgeChannel.Luma, new LevelRange(Metering.Light(2d), None));
+    public static Coverage Shadows { get; } = new CoverageSource.Light(EdgeChannel.Luma, new LevelRange(None, Metering.Light(-2d)));
     public static Coverage Peaks { get; } = CoverageSource.Peaks.Default;
     public static Coverage Dust { get; } = CoverageSource.Dust.Default;
     public static Coverage Sky { get; } = CoverageSource.Sky.Default;

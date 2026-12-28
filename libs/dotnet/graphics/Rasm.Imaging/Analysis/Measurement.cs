@@ -19,7 +19,7 @@ public interface IMeasurement<T> where T : notnull {
 public sealed record SteadyReading(
     NodaTime.Duration Interval,
     NodaTime.Duration Rise, NodaTime.Duration Fall) {
-    public LevelRange Within { get; init; } = new(float.NegativeInfinity, float.PositiveInfinity);
+    public LevelRange Within { get; init; } = new(None, None);
 }
 
 public closed record Measurement {

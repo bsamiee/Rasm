@@ -1,9 +1,11 @@
+using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Pixels;
+using UnitsNet.Units;
 using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Masks;
@@ -25,7 +27,7 @@ public sealed record ScreenKey(Seq<Unicolour> Backings) : IEffect<ScreenKey>, ID
     public Unicolour Light { get; init; } = new(ColourSpace.Rgb, 0d);
     public Option<Coverage> Core { get; init; }
     public Option<Coverage> Holdout { get; init; }
-    public Fraction Balance { get; init; } = Fraction.Half;
+    [Unit(RatioUnit.DecimalFraction)][Range(0f, 1f)] public Fraction Balance { get; init; } = Fraction.Half;
     public LevelRange Bounds { get; init; } = new ChromaKey().Bounds;
     public Fraction Spill { get; init; } = Fraction.Half;
 
