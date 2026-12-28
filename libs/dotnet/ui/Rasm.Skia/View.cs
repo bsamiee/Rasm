@@ -1,4 +1,7 @@
+using System.ComponentModel;
 using System.Numerics;
+using System.Reflection;
+using LanguageExt.ClassInstances;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
@@ -213,11 +216,14 @@ public sealed record Pinned(Vector2 At, View View) {
 }
 
 public sealed record Context(SolvedTheme Theme, Phase Phase, Tier Tier, QuantityFormat Format, float Width) {
-    internal sealed class Measurement(LayoutPass pass, Seq<Key> path) {
+    internal sealed class Measurement(LayoutPass pass, Seq<Key> path, Atom<HashMap<MethodInfo, object>> memory) {
+        private sealed record Kept<TInputs, TValue>(TInputs Inputs, TValue Value);
+
         private readonly Atom<HashSet<PhysicalAxis>> _read = Atom(HashSet<PhysicalAxis>());
 
         internal LayoutPass Pass { get; private set; } = pass;
         internal Seq<Key> Path { get; } = path;
+        internal Atom<HashMap<MethodInfo, object>> Memory => memory;
 
         internal View Drawn(View.Component component, Context context) {
             try {
@@ -234,6 +240,15 @@ public sealed record Context(SolvedTheme Theme, Phase Phase, Tier Tier, Quantity
 
         internal bool Adapts(SKSize room)
             => _read.Value.Exists(along => along.Of(room).CompareTo(along.Of(new SKSize(Pass.Width, Pass.Height))) is not 0);
+
+        internal TValue Recalled<TInputs, TValue>(TInputs inputs, Func<TInputs, TValue> build) where TInputs : notnull where TValue : notnull
+            => memory.Value.Find(build.Method)
+                .Bind(held => held is Kept<TInputs, TValue> kept && EqDefault<TInputs>.Equals(kept.Inputs, inputs) ? Some(kept.Value) : None)
+                .IfNone(() => {
+                    TValue made = build(inputs);
+                    _ = memory.Swap(slots => slots.AddOrUpdate(build.Method, new Kept<TInputs, TValue>(inputs, made)));
+                    return made;
+                });
     }
 
     internal Option<Cascade> Enclosing { get; init; }
@@ -253,6 +268,10 @@ public sealed record Context(SolvedTheme Theme, Phase Phase, Tier Tier, Quantity
     public T Style<T>() where T : Monoid<T> => Cascade.Sheet.Of<T>();
 
     internal float Length(StyleRole role, LengthProperty length) => Cascade.Resolve(role, [])[length];
+
+    [Description("Keeps what a static function made of equal inputs, for as long as the component stays at its place")]
+    public TValue Remembered<TInputs, TValue>(TInputs inputs, Func<TInputs, TValue> build) where TInputs : notnull where TValue : notnull
+        => Scope.Map(scope => scope.Recalled(inputs, build)).IfNone(() => build(inputs));
 
     public SKSize Measure(View view, Option<SKSize> offered = default) {
         SKSize asked = offered.IfNone(() => new SKSize(Width, Height));

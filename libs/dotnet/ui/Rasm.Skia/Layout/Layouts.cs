@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Reflection;
 using Rasm.Editing;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Plotting;
@@ -127,7 +128,8 @@ internal static class Layouts {
             HashMap<Seq<Key>, LayoutNode> earlier = prior.Map(static held => HashMap<Seq<Key>, LayoutNode>()
                 .AddOrUpdateRange(held.Members.Map(static child => (child.Path, child)))).IfNone([]);
             Option<Context.Measurement> scope = node.Case<View.Component>().Map(_ => shell.Room(pass, offer))
-                .Map(room => new Context.Measurement(descendants with { Width = room.Width, Height = room.Height }, path));
+                .Map(room => new Context.Measurement(descendants with { Width = room.Width, Height = room.Height }, path,
+                    prior.Bind(static held => held.Scope).Map(static held => held.Memory).IfNone(static () => Atom(HashMap<MethodInfo, object>()))));
             LayoutPass nearby = scope.Map(static held => held.Pass).IfNone(descendants);
             Seq<(LayoutNode Layout, int Ordinal)> built = (node switch {
                 View.List list => window.Map(held => held.Visible(pass, list)).IfNone([])
