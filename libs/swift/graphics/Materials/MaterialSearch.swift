@@ -100,7 +100,7 @@ public import Rendering
                 name: arena.text(entry.name), terms: arena.buffer(entry.terms.map { term in unsafe arena.text(term) }), term_count: entry.terms.count,
                 text: entry.design.map { design in unsafe arena.text(design) })
         }
-        let own: [(Origin, MaterialLook)] = entries.enumerated().compactMap { index, entry in entry.look.map { look in (.entry(index), look) } }
+        let own: [(Origin, MaterialLook)] = entries.enumerated().compactMap { index, entry in entry.look.map { look in (Origin.entry(index), look) } }
         looks = try (file.map(MaterialLook.listed) ?? [:]).merging(own) { _, look in look }
         let made = try unsafe library.runtime.made { search, error in unsafe library.runtime.search_create(library.handle, arena.buffer(records), records.count, search, error) }
         self.library = library

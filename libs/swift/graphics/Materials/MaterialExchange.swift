@@ -40,7 +40,8 @@ struct PictureFile: Sendable {
         return (0..<count * lanes).map { place in
             let (texel, lane) = place.quotientAndRemainder(dividingBy: lanes)
             let share = min(1, max(0, shares[texel][lane]))
-            return UInt16(((isColor && lane < 3 ? shading_srgb_encoded(share) : share) * full).rounded())
+            let coded: Float = isColor && lane < 3 ? shading_srgb_encoded(share) : share
+            return UInt16((coded * full).rounded())
         }
     }
 }
@@ -116,17 +117,22 @@ struct MeasuredPicture: Sendable {
 
     func file(of stem: String) -> PictureFile {
         let isHeld = SIMD4<Float>((0..<4).map { lane -> Float in (lane < 3 && picture.isColor ? isColorful : varies(lane)) ? 1 : 0 })
-        let (gain, start) = picture.isWhole ? (.one, .zero) : (isHeld / scale, 1 - isHeld - offset / scale * isHeld)
-        return PictureFile(name: "\(stem)_\(picture.suffix).png", lanes: varies(3) ? 4 : 3, isDeep: picture.isDeep, isColor: picture.isColor, gain: gain, offset: start)
+        let gain: SIMD4<Float> = picture.isWhole ? .one : isHeld / scale
+        let start: SIMD4<Float> = 1 - isHeld - offset / scale * isHeld
+        return PictureFile(
+            name: "\(stem)_\(picture.suffix).png", lanes: varies(3) ? 4 : 3, isDeep: picture.isDeep, isColor: picture.isColor, gain: gain, offset: picture.isWhole ? .zero : start)
     }
 }
 
 // --- [READING] -------------------------------------------------------------------------
 
 extension MaterialBake {
-    private static let read: UInt64 = [material_property.height, .coat_height, .visibility, .slope_covariance, .coverage].reduce(
-        (1 << UInt64(MemoryLayout<metal_surface_properties>.size / MemoryLayout<SIMD4<Float>>.size)) - 1
-    ) { held, property in held | 1 << UInt64(Int(property.rawValue) / SIMD4<Float>.scalarCount) }
+    private static let read: UInt64 = {
+        let surface = MemoryLayout<metal_surface_properties>.size / MemoryLayout<SIMD4<Float>>.size
+        let beside: [material_property] = [.height, .coat_height, .visibility, .slope_covariance, .coverage]
+        let rows = Array(0..<surface) + beside.map { property in Int(property.rawValue) / SIMD4<Float>.scalarCount }
+        return rows.reduce(0) { held, row in held | UInt64(1) << UInt64(row) }
+    }()
 
     func measured(_ pictures: [ExchangePicture], within measure: material_measure) async throws(RenderingError) -> [String: MeasuredPicture] {
         let bounds = try await bounds(of: pictures.map(\.pack), within: measure, material_exchanged)
@@ -215,11 +221,10 @@ struct ShapeVertices: Sendable {
         case .sheet(let across, let down):
             try RenderingError.require(across > 0 && down > 0, .parameters)
             let repeats = SIMD2(Float(across), Float(down))
-            let side = domain.placement.texel > 0 ? SIMD2(Float(domain.width), Float(domain.height)) * domain.placement.texel : .one
-            self.init(
-                [SIMD2<Float>(0, 0), SIMD2(1, 0), SIMD2(1, 1), SIMD2(0, 0), SIMD2(1, 1), SIMD2(0, 1)].map { at in
-                    Corner(position: SIMD3((at - 0.5) * side * repeats, 0), normal: SIMD3(0, 0, 1), coordinate: at * repeats)
-                })
+            let extent = SIMD2(Float(domain.width), Float(domain.height)) * domain.placement.texel
+            let size: SIMD2<Float> = domain.placement.texel > 0 ? extent * repeats : repeats
+            let corners: [SIMD2<Float>] = [SIMD2(0, 0), SIMD2(1, 0), SIMD2(1, 1), SIMD2(0, 0), SIMD2(1, 1), SIMD2(0, 1)]
+            self.init(corners.map { at -> Corner in Corner(position: SIMD3((at - 0.5) * size, 0), normal: SIMD3(0, 0, 1), coordinate: at * repeats) })
         case .mesh(let mesh): try self.init(mesh)
         }
     }
@@ -236,10 +241,11 @@ struct ShapeVertices: Sendable {
         let frame = unsafe body.frame.map { frame in unsafe frame.pointee }
         let axes = frame.map { frame in simd_float3x3(SIMD3(frame.x), SIMD3(frame.y), SIMD3(frame.z)) } ?? matrix_identity_float3x3
         let isMirrored = axes.determinant < 0
-        let places = stated.map { place in axes * place + (frame.map { frame in SIMD3(frame.origin) } ?? .zero) }
+        let origin: SIMD3<Float> = frame.map { frame in SIMD3(frame.origin) } ?? .zero
+        let places = stated.map { place in axes * place + origin }
         let turn = axes.inverse.transpose
         self.init(
-            stride(from: 0, to: triangles.count, by: 3).flatMap { first in
+            stride(from: 0, to: triangles.count, by: 3).flatMap { first -> [Corner] in
                 let corners = (isMirrored ? [0, 2, 1] : [0, 1, 2]).map { corner in first + corner }
                 let held = corners.map { corner in places[Int(triangles[corner])] }
                 let flat = simd_normalize(simd_cross(held[1] - held[0], held[2] - held[0]))
@@ -256,14 +262,16 @@ struct ShapeVertices: Sendable {
             let (near, far) = (positions[corners[1]] - positions[corners[0]], positions[corners[2]] - positions[corners[0]])
             let (one, other) = (coordinates[corners[1]] - coordinates[corners[0]], coordinates[corners[2]] - coordinates[corners[0]])
             let turn: Float = one.x * other.y - other.x * one.y < 0 ? -1 : 1
+            let (across, up): (SIMD3<Float>, SIMD3<Float>) = (near * other.y - far * one.y, far * one.x - near * other.x)
             corners.forEach { corner in
-                sums[corner].across += turn * (near * other.y - far * one.y)
-                sums[corner].up += turn * (far * one.x - near * other.x)
+                sums[corner].across += turn * across
+                sums[corner].up += turn * up
             }
         }
         return zip(sums, normals).map { sum, normal in
-            let across = sum.across - normal * simd_dot(normal, sum.across)
-            let tangent = simd_normalize(simd_length_squared(across) > 0 ? across : simd_cross(normal, abs(normal.x) < 0.9 ? SIMD3(1, 0, 0) : SIMD3(0, 1, 0)))
+            let across: SIMD3<Float> = sum.across - normal * simd_dot(normal, sum.across)
+            let beside: SIMD3<Float> = abs(normal.x) < 0.9 ? SIMD3(1, 0, 0) : SIMD3(0, 1, 0)
+            let tangent = simd_normalize(simd_length_squared(across) > 0 ? across : simd_cross(normal, beside))
             return SIMD4(tangent, simd_dot(simd_cross(normal, tangent), sum.up) < 0 ? -1 : 1)
         }
     }

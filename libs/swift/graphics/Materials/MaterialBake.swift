@@ -20,7 +20,7 @@ public enum MaterialLanes: Sendable {
                 case .each(let lanes): (lanes, lanes.count)
                 }
             try RenderingError.require((1...4).contains(stated.count), .capacity(stated.count, limit: 4))
-            let lane = { index in stated[min(index, stated.count - 1)] }
+            let lane = { (index: Int) in stated[min(index, stated.count - 1)] }
             return ((lane(0), lane(1), lane(2), lane(3)), UInt32(count))
         }
     }

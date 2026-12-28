@@ -104,7 +104,7 @@ extension MaterialMember {
         }
     }
 
-    @safe public static func rows<Row: BitwiseCopyable>(_ rows: [Row], at member: KeyPath<Record, UnsafePointer<Row>?>) -> Self { unsafe self.rows(rows.map { row in MaterialRecord(row) }, at: member) }
+    @safe public static func rows<Row: BitwiseCopyable>(_ rows: [Row], at member: KeyPath<Record, UnsafePointer<Row>?>) -> Self { self.rows(rows.map { row in MaterialRecord(row) }, at: member) }
 
     @safe public static func picture(_ picture: FieldPicture, at member: KeyPath<Record, field_picture_slot>) -> Self {
         unsafe Self(at: member) { statement, place throws(RenderingError) in [.write(place, try statement.parts.stated(picture))] }
@@ -182,9 +182,9 @@ final class MaterialStatement {
 
     func lanes(at place: String) -> Int {
         let bare = place.hasPrefix("variants.") ? place.split(separator: ".", maxSplits: 2).last.map(String.init) ?? place : place
-        let standing = (design.steps + design.fields).flatMap { step in [step.place, step.name].compactMap(\.self).map { start in (start: start, stage: step.stage.name) } }
-        let stages = laid.values.map { stage in (start: stage.place, stage: stage.type) } + standing
-        let stage = stages.filter { stage in bare.hasPrefix("\(stage.start).") }.max { one, other in one.start.count < other.start.count }
+        let standing = (design.steps + design.fields).flatMap { step -> [(start: String, stage: String)] in [step.place, step.name].compactMap(\.self).map { start in (start: start, stage: step.stage.name) } }
+        let stated: [(start: String, stage: String)] = laid.values.map { stage in (start: stage.place, stage: stage.type) }
+        let stage = (stated + standing).filter { stage in bare.hasPrefix("\(stage.start).") }.max { one, other in one.start.count < other.start.count }
         return max(1, stage.flatMap { stage in design.library.parameters(along: bare.dropFirst(stage.start.count), of: stage.stage).last?.parameter.lanes } ?? 1)
     }
 

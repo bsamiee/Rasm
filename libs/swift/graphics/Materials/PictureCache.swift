@@ -115,7 +115,7 @@ final class PictureCache: Sendable {
     }
 
     private static func layout(_ facts: [String: Any]) -> BitmapLayout {
-        let depth = BitmapLayout.Depth(bits: facts[kCGImagePropertyDepth as String] as? Int ?? Float.bitWidth, isFloating: facts[kCGImagePropertyIsFloat as String] as? Bool ?? false)
+        let depth = BitmapLayout.Depth(bits: facts[kCGImagePropertyDepth as String] as? Int ?? UInt32.bitWidth, isFloating: facts[kCGImagePropertyIsFloat as String] as? Bool ?? false)
         return BitmapLayout(depth, isGray: facts[kCGImagePropertyColorModel as String] as? String == kCGImagePropertyColorModelGray as String, isOpaque: facts[kCGImagePropertyHasAlpha as String] as? Bool != true)
     }
 

@@ -91,7 +91,7 @@ public import ShadingLayout
 
     public var device: any MTLDevice { queue.device }
 
-    public convenience init(
+    @safe public convenience init(
         folder: URL, queue: any MTL4CommandQueue, archives: URL? = nil, shipped: URL? = nil, script: URL? = nil, memory: scheduling_memory = unsafe scheduling_memory()
     ) throws(RenderingError) {
         let adjacent = folder.appending(component: "lib\(Self.name).dylib")
@@ -106,7 +106,7 @@ public import ShadingLayout
             memory: memory)
     }
 
-    public init(
+    @safe public init(
         binary: URL, shaders: [(library: URL, listing: URL)], queue: any MTL4CommandQueue, archives: URL? = nil, shipped: URL? = nil, script: URL? = nil,
         memory: scheduling_memory = unsafe scheduling_memory()
     ) throws(RenderingError) {

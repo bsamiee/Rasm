@@ -22,7 +22,7 @@ extension SurfaceGraph.Node {
 extension SurfaceGraph {
     var text: String {
         let ports = [("surfaceshader", surface), ("displacementshader", displacement)].compactMap { name, value in value.map { value in Self.input(name, value) } }
-        let stated = statement.isEmpty ? [] : [("statement", statement.json)]
+        let stated: [(String, String)] = statement.isEmpty ? [] : [("statement", statement.json)]
         let kinds = stated.map { name, _ in
             Self.element("attributedef", [("name", "AD_\(name)"), ("attrname", name), ("type", "string"), ("value", ""), ("elements", "surfacematerial")])
         }
@@ -46,6 +46,7 @@ extension SurfaceGraph {
 extension SurfaceGraph.Value {
     fileprivate var attributes: [(String, String)] {
         let meters = [("unittype", "distance"), ("unit", "meter")]
+        func stated(_ key: String, _ text: String?) -> [(String, String)] { text.map { text in [(key, text)] } ?? [] }
         return switch self {
         case .number(let value): [("value", "\(value)")]
         case .integer(let value): [("value", "\(value)")]
@@ -56,8 +57,8 @@ extension SurfaceGraph.Value {
         case .length(let value): [("value", "\(value)")] + meters
         case .size(let value): [("value", "\(value.x), \(value.y)")] + meters
         case .text(let value): [("value", value)]
-        case .file(let value, let space): [("value", value)] + (space.map { space in [("colorspace", space)] } ?? [])
-        case .link(let link): [("nodename", link.node)] + (link.outlet.map { outlet in [("output", outlet)] } ?? [])
+        case .file(let value, let space): [("value", value)] + stated("colorspace", space)
+        case .link(let link): [("nodename", link.node)] + stated("output", link.outlet)
         }
     }
 }
@@ -114,7 +115,9 @@ private struct OpenPbrGraph {
             return graph.mixed("\(lobe)_material", by: isSplit ? graph.value("base_metalness") : nil) { graph, isMetal in
                 let layer = "\(lobe)_\(isMetal ? "metal" : "body")"
                 return graph.mixed(layer, by: graph.value("geometry_thin_walled")) { graph, isThin in
-                    let stated = [graph.highlight(isBroad: isBroad), graph.substrate(isMetal: isMetal, isBroad: isBroad), ["geometry_thin_walled": .flag(isThin)]]
+                    let stated: [OrderedDictionary<String, SurfaceGraph.Value>] = [
+                        graph.highlight(isBroad: isBroad), graph.substrate(isMetal: isMetal, isBroad: isBroad), ["geometry_thin_walled": .flag(isThin)]
+                    ]
                     return graph.graph.add("\(layer)_\(isThin ? "sheet" : "solid")", "open_pbr_surface", "surfaceshader", stated.reduce(shared) { held, part in held.merging(part) { _, latest in latest } })
                 }
             }
@@ -193,14 +196,18 @@ private struct OpenPbrGraph {
         let stated = maps.keys.filter { name in !Self.composed.contains(name) }.compactMap { name in value(name).map { held in (name, held) } }
         let spread = maps["dispersion"].flatMap { map in map.most.x > 0 ? map : nil }
         let reach = maps["subsurface_radius_scale"].flatMap { map in map.most.max() > 0 ? map : nil }
+        let scattering = value("scattering")
+        let dispersion: SurfaceGraph.Value? = spread.map { map in map.isMap ? image("dispersion", map) : .number(1) }
+        let abbe: SurfaceGraph.Value? = spread.map { map in .number(1 / (map.isMap ? map.range.upperBound : map.most.x)) }
+        let radius: SurfaceGraph.Value? = reach.map { map in .length(map.isMap ? map.range.upperBound : map.most.max()) }
+        let tint: SurfaceGraph.Value? = reach.map { map in map.isMap ? image("subsurface_radius_scale", map) : .color(map.most / map.most.max()) }
         let rest: [(String, SurfaceGraph.Value?)] = [
-            ("transmission_scatter", value("scattering")), ("transmission_dispersion_scale", spread.map { map in map.isMap ? image("dispersion", map) : .number(1) }),
-            ("transmission_dispersion_abbe_number", spread.map { map in .number(1 / (map.isMap ? map.range.upperBound : map.most.x)) }),
-            ("subsurface_radius", reach.map { map in .length(map.isMap ? map.range.upperBound : map.most.max()) }),
-            ("subsurface_radius_scale", reach.map { map in map.isMap ? image("subsurface_radius_scale", map) : .color(map.most / map.most.max()) })
+            ("transmission_scatter", scattering), ("transmission_dispersion_scale", dispersion), ("transmission_dispersion_abbe_number", abbe), ("subsurface_radius", radius),
+            ("subsurface_radius_scale", tint)
         ]
         let coat = direction("coat_anisotropy", "coat", along: "geometry_coat_normal", "coat_roughness_anisotropy", "geometry_coat_tangent")
-        return OrderedDictionary(uniqueKeysWithValues: stated + rest.compactMap { name, value in value.map { value in (name, value) } }).merging(coat) { _, latest in latest }
+        let held: [(String, SurfaceGraph.Value)] = rest.compactMap { name, value in value.map { value in (name, value) } }
+        return OrderedDictionary(uniqueKeysWithValues: stated + held).merging(coat) { _, latest in latest }
     }
 
     private mutating func mixed(_ name: String, by amount: SurfaceGraph.Value?, _ branch: (inout Self, Bool) -> SurfaceGraph.Value) -> SurfaceGraph.Value {
@@ -264,8 +271,8 @@ extension MaterialBake {
         let bounds = try await bounds(of: reads, within: found.measure, lower)
         let maps = zip(files, bounds).map { file, bounds in
             let peak = file.lanes.indices.prefix(3).map { lane in bounds.most[lane] }.max() ?? 0
-            let least = file.lanes.count > 1 && bounds.least.min() >= 0 ? 0 : bounds.least.x
-            let range = file.isColor ? 0...max(1, peak) : found.limits(of: file.lanes[0], isColor: false) ?? least...max(least, peak)
+            let least: Float = file.lanes.count > 1 && bounds.least.min() >= 0 ? 0 : bounds.least.x
+            let range: ClosedRange<Float> = file.isColor ? 0...max(1, peak) : found.limits(of: file.lanes[0], isColor: false) ?? least...max(least, peak)
             return (file.suffix, OpenPbrMap(file: file, bounds: bounds, range: range, isLength: library.properties[file.lanes[0].stored]?.unit == parameter_unit_meter))
         }
         let written = OpenPbrGraph(

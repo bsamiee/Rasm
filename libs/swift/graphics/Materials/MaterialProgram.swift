@@ -222,7 +222,13 @@ extension MaterialProgram.Drawing: Equatable {
 extension MaterialProgram.Outline: Equatable { public static func == (one: Self, other: Self) -> Bool { one.source == other.source && identical(one.stock, other.stock) } }
 
 extension MaterialProgram.Environment: Equatable {
-    private static func same<Record: BitwiseCopyable>(_ one: Record?, _ other: Record?) -> Bool { one.map { one in other.map { other in identical(one, other) } ?? false } ?? (other == nil) }
+    private static func same<Record: BitwiseCopyable>(_ one: Record?, _ other: Record?) -> Bool {
+        switch (one, other) {
+        case (let one?, let other?): identical(one, other)
+        case (nil, nil): true
+        case (.some, nil), (nil, .some): false
+        }
+    }
 
     public static func == (one: Self, other: Self) -> Bool {
         let passes: [Bool] = [

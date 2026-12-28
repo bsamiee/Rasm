@@ -36,10 +36,10 @@ public struct MaterialSpacing: Identifiable, Sendable {
 
     // --- [TILES]
 
-    public func fit(on tile: material_tile) -> material_spacing_fit { withExtendedLifetime(library) { unsafe library.runtime.spacing_fit_read(steps, tile) } }
+    public func fit(on tile: material_tile) -> material_spacing_fit { withExtendedLifetime(library) { library.runtime.spacing_fit_read(steps, tile) } }
 
     public func closing(_ control: Control, on tile: material_tile) -> (edit: MaterialDesign.Edit, value: Double, change: Float) {
-        let found = withExtendedLifetime(library) { unsafe library.runtime.spacing_value_read(steps, control.number, tile) }
+        let found = withExtendedLifetime(library) { library.runtime.spacing_value_read(steps, control.number, tile) }
         return (.set(control.place, found.value), found.value, found.change)
     }
 }

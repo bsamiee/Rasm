@@ -50,7 +50,8 @@ extension MaterialLibrary {
         path.split(separator: ".").reduce((stage: stages[stage], found: [(parameter: Parameter, row: Int?)]())) { held, name in
             let parameter = held.stage?.parameters[String(name.prefix { letter in letter != "[" })]
             let row = Int(name.drop { letter in letter != "[" }.dropFirst().dropLast())
-            return (parameter?.part.flatMap { part in stages[part] }, held.found + (parameter.map { parameter in [(parameter: parameter, row: row)] } ?? []))
+            let known: [(parameter: Parameter, row: Int?)] = parameter.map { parameter in [(parameter: parameter, row: row)] } ?? []
+            return (parameter?.part.flatMap { part in stages[part] }, held.found + known)
         }.found
     }
 }
@@ -59,7 +60,8 @@ extension MaterialDesign {
     public func titles(at place: String) -> [String] {
         (steps + fields).first { step in place == step.place || place.hasPrefix("\(step.place).") }.map { step in
             let along = library.parameters(along: place.dropFirst(step.place.count), of: step.stage.name)
-            return [step.stage.title] + along.map { parameter, row in row.map { row in "\(parameter.title) \(row + 1)" } ?? parameter.title }
+            let titles: [String] = along.map { parameter, row in row.map { row in "\(parameter.title) \(row + 1)" } ?? parameter.title }
+            return [step.stage.title] + titles
         } ?? []
     }
 }
