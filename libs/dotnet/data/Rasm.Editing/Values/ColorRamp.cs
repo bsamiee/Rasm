@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -204,6 +205,22 @@ internal sealed class UnicolourJson : JsonConverter<Unicolour> {
 
     public override void Write(Utf8JsonWriter writer, Unicolour value, JsonSerializerOptions options)
         => JsonSerializer.Serialize<double[]>(writer, [.. value.ConvertToConfiguration(Configuration.Default).RgbLinear.Triplet.ToArray(), value.Alpha.A], options);
+}
+
+[Description("A published colour map by its name. One of a studio's own takes a converter the studio lists")]
+internal sealed class ColourmapJson : JsonConverter<Colourmap> {
+    internal static Seq<(string Identifier, object Item)> Published { get; } = toSeq(typeof(Colourmaps).GetFields(BindingFlags.Public | BindingFlags.Static))
+        .Choose(static field => field.GetValue(obj: null) is Colourmap map ? Some((field.Name, (object)map)) : None).Strict();
+
+    public override Colourmap Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) {
+        string? name = JsonSerializer.Deserialize<string>(ref reader, options);
+        return Published.Find(row => string.Equals(row.Identifier, name, StringComparison.Ordinal)).Map(static row => row.Item).ValueUnsafe() as Colourmap
+            ?? throw new JsonException($"No {nameof(Colourmap)} is published as {name}");
+    }
+
+    public override void Write(Utf8JsonWriter writer, Colourmap value, JsonSerializerOptions options)
+        => writer.WriteStringValue(Published.Find(row => ReferenceEquals(row.Item, value)).Map(static row => row.Identifier)
+            .IfNone(() => throw new JsonException($"{value.GetType().Name} is no published {nameof(Colourmap)}")));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

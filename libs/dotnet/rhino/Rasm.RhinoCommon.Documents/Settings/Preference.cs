@@ -241,12 +241,11 @@ public static class Preference {
                           from held in read.Refused.Find(static row => row.Setting is Key.Path { Segments.IsEmpty: true }).Match<Fin<Unit>>(
                               Some: row => Fault.Of(RhinoReason.Unreadable, name, inner: row.Reason), None: static () => unit)
                           select (read.State, read.Refused),
-            None: () => RhinoJson.Decoded(name, () => node.Deserialize<T>(RhinoJson.Options)).Map(static held => (State: held, Refused: Seq<(Key Setting, Error Reason)>()))));
+            None: () => RhinoJson.Options.Restored<T>(node).Map(static read => (read.State, read.Refused)).MapFail(error => Fault.Of(RhinoReason.Unreadable, name, inner: error))));
 
     [Description("A value as text that states its version, beside the names of a newer version in the text it takes the place of")]
     internal static string Encoded<T>(string name, T held, Option<string> stored, Seq<Func<JsonNode, Fin<JsonNode>>> migrations = default) where T : notnull {
-        JsonNode? node = RhinoJson.Options.Stored(held, stored.Bind(text => Migrated(name, text, migrations).ToOption())
-            .Map(prior => RhinoJson.Options.Restored(prior, held).Unknown).IfNone(static () => []));
+        JsonNode? node = RhinoJson.Options.Stored(held, stored.Bind(text => Migrated(name, text, migrations).ToOption()));
         return (migrations.IsEmpty ? node : new JsonObject([
             KeyValuePair.Create<string, JsonNode?>(Version, migrations.Count + 1),
             .. node is JsonObject record ? record.Select(static entry => KeyValuePair.Create(entry.Key, entry.Value?.DeepClone())) : [KeyValuePair.Create(Contents, node)],

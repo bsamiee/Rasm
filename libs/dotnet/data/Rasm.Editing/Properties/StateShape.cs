@@ -10,8 +10,10 @@ using PolyType.Abstractions;
 using PolyType.ReflectionProvider;
 using PolyType.Utilities;
 using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
 using Thinktecture.Internal;
 using Wacton.Unicolour;
+using Wacton.Unicolour.Datasets;
 
 namespace Rasm.Editing.Properties;
 
@@ -133,6 +135,7 @@ public closed partial record StateShape {
                 var day when day == typeof(NodaTime.LocalDate) => Measured(new Notation.Time(NodaTime.Duration.FromDays(1))),
                 var time when time.Assembly == typeof(NodaTime.Duration).Assembly => Measured(new Notation.Time(NodaTime.Duration.FromSeconds(1))),
                 var colour when colour.IsAssignableTo(typeof(Unicolour)) => Measured(None),
+                var map when map == typeof(Colourmap) => Some<StateShape>(Chosen(objectShape, ColourmapJson.Published)),
                 { IsAbstract: true } root when objectShape.Provider is ReflectionTypeShapeProvider && ClosedRecord.Below(root) is { IsEmpty: false } below
                     => Some<StateShape>(Cased(objectShape, below)),
                 _ => Option<StateShape>.None,
