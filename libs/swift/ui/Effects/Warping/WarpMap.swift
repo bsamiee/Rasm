@@ -50,7 +50,7 @@ public struct WarpMap: Sendable {
 extension WarpMap {
     private init<Record: BitwiseCopyable & Sendable>(
         _ kind: imaging_warp_map_kind, _ record: Record, members: [FieldMember<Record>] = [], rows: Int = 0, picture: FieldPicture? = nil,
-        at plane: (WritableKeyPath<Record, shading_texture_table> & Sendable)? = nil, needsTexture: Bool = false, measures: PictureWindows.Reach? = nil, refusals: [RenderingError.Refusal] = [],
+        at plane: (any WritableKeyPath<Record, shading_texture_table> & Sendable)? = nil, needsTexture: Bool = false, measures: PictureWindows.Reach? = nil, refusals: [RenderingError.Refusal] = [],
         leading payload: @escaping @Sendable (_ head: AuthoredRecord, _ isHeld: Bool) -> AuthoredRecord = { head, _ in head }
     ) {
         self.init(
@@ -77,13 +77,13 @@ extension WarpMap {
     }
 
     public init(_ motion: imaging_warp_motion, in picture: FieldPicture, members: [FieldMember<imaging_warp_motion>] = []) {
-        self.init(.motion, motion, members: members, picture: picture, at: \.plane, needsTexture: true, measures: picture.source == .content ? PictureWindows.Reach.whole : nil)
+        self.init(.motion, motion, members: members, picture: picture, at: \imaging_warp_motion.plane, needsTexture: true, measures: picture.source == .content ? PictureWindows.Reach.whole : nil)
     }
 
     init(moving moves: (any MTLTexture)?, farthest: SIMD2<Float>, measures: PictureWindows.Reach, refusals: [RenderingError.Refusal], in frame: EffectFrame) {
         let share = Float(frame.context.pixelLength) / frame.bounds.size.extent.min()
         let record = imaging_warp_picture(.offsets, gain: .moving(by: SIMD2(repeating: share)), farthest: farthest * share, sampling: .nearest)
-        self.init(.picture, record, picture: moves.map { moves in .texture(moves) }, at: \.plane, needsTexture: true, measures: measures, refusals: refusals) { head, _ in
+        self.init(.picture, record, picture: moves.map { moves in .texture(moves) }, at: \imaging_warp_picture.plane, needsTexture: true, measures: measures, refusals: refusals) { head, _ in
             head.followed(by: RecordRows([effect_plane(width: 0, height: 0, source: .drawn, level: 0)]))
         }
     }
@@ -104,7 +104,7 @@ extension WarpMap {
         case .picture(let picture):
             let (isContent, isWhole) = (picture.source == .content, picture.part == nil)
             let measured = isWhole ? PictureWindows.Reach.zero : .whole
-            self.init(.picture, record, members: members, picture: picture, at: \.plane, measures: isContent ? measured : nil) { head, isHeld in
+            self.init(.picture, record, members: members, picture: picture, at: \imaging_warp_picture.plane, measures: isContent ? measured : nil) { head, isHeld in
                 head.followed(by: placed(.zero, isHeld ? isContent && isWhole ? .drawn : .table : .image))
             }
         case .light(let texel):

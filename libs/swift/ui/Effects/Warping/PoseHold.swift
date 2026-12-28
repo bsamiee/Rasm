@@ -25,7 +25,8 @@ internal import ShadingLayout
         let (picture, encoding) = try textures.working(.linear, in: frame, into: &graph)
         let field = camera?.reading(over: picture) ?? shading_motion_field()
         func read(in frame: EffectFrame, _ graph: inout PassGraph) throws(RenderingError) -> [imaging_pose_role: any MTLTexture] {
-            var given = try graph.textures(of: [imaging_pose_role.objects: objects, .plate: plate], over: textures, in: frame) { role in role == .objects ? .labels : .picture(encoding) }
+            let sources: [imaging_pose_role: FieldPicture?] = [.objects: objects, .plate: plate]
+            var given = try graph.textures(of: sources, over: textures, in: frame) { role -> PictureUse in role == .objects ? .labels : .picture(encoding) }
             given[.camera] = try graph.texture(of: camera, over: textures, in: frame)
             return given
         }

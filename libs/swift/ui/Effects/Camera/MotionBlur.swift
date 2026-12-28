@@ -2,6 +2,7 @@ internal import CoreGraphics
 internal import Encoding
 public import Imaging
 public import ImagingLayout
+internal import Interface
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
 internal import ParametersLayout

@@ -115,7 +115,7 @@ extension shading_color_pixel {
 }
 
 extension EffectFrame {
-    fileprivate var window: SIMD4<Float>? {
+    fileprivate var canvasRegion: SIMD4<Float>? {
         canvas.flatMap { canvas in
             canvas == bounds
                 ? nil
@@ -142,8 +142,9 @@ extension PictureTransition: RenderedTransition {
         let drift = maps.motion ?? gridded
         record.scene.motion = (maps.motion == nil ? motion?.field : nil) ?? record.scene.motion.stated(over: 1)
         record.scene.returning = record.scene.returning.stated(over: -1)
-        record.scene.frame.window = stage.frame.window ?? record.scene.frame.window
-        let extent = SIMD2(Float(output.width), Float(output.height)) * (stage.frame.window?.highHalf ?? .one)
+        let region = stage.frame.canvasRegion
+        record.scene.frame.window = region ?? record.scene.frame.window
+        let extent = SIMD2(Float(output.width), Float(output.height)) * (region?.highHalf ?? .one)
         let footprint = withUnsafePointer(to: record) { transition in unsafe effect_transition_footprint(transition, extent) }
         let shrinks = stage.changes && (footprint > 1 || record.scene.frame.taps > 1)
         let filtered = { (image: any MTLTexture, pixels: shading_color_pixel, graph: inout PassGraph) throws(RenderingError) in

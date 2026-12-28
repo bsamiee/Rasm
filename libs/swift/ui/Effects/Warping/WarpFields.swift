@@ -2,8 +2,9 @@ public import CoreGraphics
 internal import Encoding
 internal import Imaging
 public import ImagingLayout
+internal import Interface
 internal import MemberwiseInit
-@unsafe @preconcurrency public import Metal
+@unsafe @preconcurrency internal import Metal
 public import Rendering
 public import ShadingLayout
 public import SwiftUI
@@ -202,7 +203,7 @@ extension Warp {
 
         private func landed(in frame: EffectFrame) -> [WarpMap] {
             let rows = points.count / columns
-            let nodes = points.enumerated().map { index, point in SIMD4(point, SIMD2(heights.indices.contains(index) ? heights[index] : 0, 1)) }
+            let nodes = points.enumerated().map { index, point in SIMD4(lowHalf: point, highHalf: SIMD2(heights.indices.contains(index) ? heights[index] : 0, 1)) }
             let extent = frame.bounds.size.extent
             return nodes.withUnsafeBufferPointer { nodes in
                 unsafe nodes.baseAddress.map { first in
@@ -218,7 +219,7 @@ extension Warp {
             switch nodes {
             case _ where columns < 2 || points.count / columns < 2 || !points.count.isMultiple(of: columns) || points.count > Int(imaging_warp_most_cells): []
             case .landings: landed(in: frame)
-            case .sources: [WarpMap(.grid(points.map { point in SIMD4(point, SIMD2(0, 1)) }, columns: columns), reading: .lattice, in: frame)]
+            case .sources: [WarpMap(.grid(points.map { point in SIMD4(lowHalf: point, highHalf: SIMD2(0, 1)) }, columns: columns), reading: .lattice, in: frame)]
             }
         }
     }
@@ -331,7 +332,7 @@ extension shading_motion_field {
             let stored = from.min() >= 0 && from.x < size.x && from.y < size.y ? texels[Int(from.y) * columns + Int(from.x)] : .zero
             let moved: SIMD2<Float> = stored.x * across + stored.y * down
             let way = taken(moved * extent / covered, confident == 0 ? 1 : min(max(stored.z, 0), 1))
-            return SIMD4(way.x.isFinite && way.y.isFinite ? way : .zero, SIMD2(0, 1))
+            return SIMD4(lowHalf: way.x.isFinite && way.y.isFinite ? way : .zero, highHalf: SIMD2(0, 1))
         }
     }
 }

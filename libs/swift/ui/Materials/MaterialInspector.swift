@@ -382,7 +382,7 @@ private struct MaterialResponse: View {
 
     private func store(_ knots: [FieldResponse.Knot]) { changing(\.knots).wrappedValue = knots.sorted { one, other in one.at < other.at } }
 
-    private func changing<Value: Sendable>(_ member: WritableKeyPath<FieldResponse, Value> & Sendable) -> Binding<Value> {
+    private func changing<Value: Sendable>(_ member: any WritableKeyPath<FieldResponse, Value> & Sendable) -> Binding<Value> {
         Binding(
             get: { response[keyPath: member] },
             set: { value in

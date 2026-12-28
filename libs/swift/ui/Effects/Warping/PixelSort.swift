@@ -155,7 +155,7 @@ internal import simd
     }
 
     private func plan(
-        _ record: imaging_spans, of scene: any MTLTexture, share: (any MTLTexture)? = nil, into picture: (any MTLTexture)? = nil, moves: (any MTLTexture)? = nil, over textures: EffectTextures,
+        _ record: imaging_spans, of scene: any MTLTexture, share: (any MTLTexture)? = nil, picture: (any MTLTexture)? = nil, moves: (any MTLTexture)? = nil, over textures: EffectTextures,
         in frame: EffectFrame, into graph: inout PassGraph
     ) throws(RenderingError) -> Pass.Plan {
         let origin = frame.part?.origin ?? .init()
@@ -176,7 +176,7 @@ internal import simd
         case nil: try graph.transferEffect(source, into: textures.destination, context: frame.context)
         case let record?:
             try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
-                input, output, graph throws(RenderingError) in [.plan(try plan(record.held, of: input, share: limit.picture, into: output, over: textures, in: frame, into: &graph))]
+                input, output, graph throws(RenderingError) in [.plan(try plan(record.held, of: input, share: limit.picture, picture: output, over: textures, in: frame, into: &graph))]
             }
         }
     }
