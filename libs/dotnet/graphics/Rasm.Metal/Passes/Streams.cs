@@ -13,8 +13,38 @@ using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
 using Rasm.Metal.Textures;
 using Rasm.Storage.Digests;
+using Rasm.Traversals;
 
 namespace Rasm.Metal.Passes;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+[Description("A signal watched as it comes: the stream it goes on by, the frame it is at and the picture that shows")]
+internal sealed class LiveSignal(GraphicsStream stream) : IDisposable {
+    private (int Number, UInt128 Digest) _shown;
+    private Option<TextureLease> _picture;
+
+    internal GraphicsStream Stream => stream;
+
+    [Description("Goes on to a frame, and answers how many went by since the one it was at, and whether that one looked the same")]
+    internal (int Gone, bool Same) Passed(int number, UInt128 digest) {
+        ((int before, UInt128 looked), _shown) = (_shown, (number, digest));
+        return (number - before, digest == looked);
+    }
+
+    [Description("Picture of a size that a frame is drawn into and shown from")]
+    internal Fin<TextureLease> Picture(TexturePool pool, PixelExtent extent)
+        => _picture.Filter(held => held.Shape.Extent == extent).Match(Some: Fin.Succ, None: () => pool.Leased(extent, channels: 4, TargetKind.Written).Map(made => {
+            _picture.Iter(static held => held.Dispose());
+            _picture = made;
+            return made;
+        })).Bind(static held => held.Retain().ToFin(Fault.Of(MetalReason.Missing, nameof(LiveSignal))));
+
+    public void Dispose() {
+        stream.Dispose();
+        _picture.Iter(static held => held.Dispose());
+    }
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -24,17 +54,44 @@ internal static class Streams {
         => new Work.Render(
             hash => hash.Appended((new XxHash128().Integer(frame.Key), []), (frame.Picture, extent, frame switch {
                 CodedFrame coded => (object)(coded.Motion, coded.Drag, coded.Older),
-                PlayedFrame played => (played.Settings, (played.Time, played.Held, played.Since, played.Interval), played.Later, played.Drives, (played.Wall, played.Tile, played.Window)),
+                PlayedFrame played => (played.Settings, (played.Time, played.Held, played.Period.IsSome ? NodaTime.Duration.Zero : played.Since, played.Interval), played.Later, played.Drives, (played.Wall, played.Tile, played.Window)),
                 PaneFrame pane => (pane.Settings, (pane.Time, pane.Interval, pane.Passing), pane.Whole, pane.Form, pane.Window),
                 PartedFrame parted => (parted.Settings, (parted.Time, parted.Interval, parted.Passing), parted.Motion),
             })),
-            (scope, node) => {
-                bool follows = keeps || scope.Coding.Exists(coded => coded.Digest == node.Digest);
-                return (from elapsed in follows && scope.Coding.IsNone && frame is not CodedFrame ? scope.Elapsed(frame.GetType(), frame.Time.TotalSeconds) : IO.pure(Interval(frame))
-                        from operation in IO.lift(() => Stated(frame, extent, scope.Stands, elapsed))
-                        from image in scope.Produced(node, extent, shown => Drawn(scope, frame, operation.Following(follows, operation.Name), extent, shown))
-                        select new Made(image)).Bracket();
-            }, Stable: stable);
+            (scope, node) => (frame is PlayedFrame { Period.IsSome: true } live ? Watched(scope, node, live, extent) : Continued(scope, node, frame, extent, keeps)).Bracket(), Stable: stable);
+
+    private static IO<Made> Continued(CommandScope scope, Node node, StreamFrame frame, PixelExtent extent, bool keeps) {
+        bool follows = keeps || scope.Coding.Exists(coded => coded.Digest == node.Digest);
+        return from elapsed in follows && scope.Coding.IsNone && frame is not CodedFrame ? scope.Elapsed(frame.GetType(), frame.Time.TotalSeconds) : IO.pure(Interval(frame))
+               from operation in IO.lift(() => Stated(frame, extent, scope.Stands, elapsed))
+               from image in scope.Produced(node, extent, shown => Drawn(scope, frame, operation.Following(follows, operation.Name), extent, shown))
+               select new Made(image);
+    }
+
+    [Description("A signal keeps its own rate however often it is drawn. After a pause one drawing takes the last four frames, the first of them as long as all that went by. One that changes while it stands is drawn again where it stands")]
+    private static IO<Made> Watched(CommandScope scope, Node node, PlayedFrame frame, PixelExtent extent) {
+        const int Most = 4;
+        double period = frame.Period.Map(static held => held.TotalSeconds).IfNone(0d);
+        return from held in scope.Step(typeof(LiveSignal), static () => GraphicsStream.Create().Map(static stream => new LiveSignal(stream)))
+               from cleared in when(!held.Continues, IO.lift(held.State.Stream.Cleared)).As()
+               from passed in IO.lift(() => held.State.Passed(frame.Number, node.Digest))
+               let gone = held.Continues ? int.Abs(passed.Gone) : 0
+               let due = gone is 0 && held.Continues && passed.Same ? 0 : int.Clamp(gone, 1, Most)
+               from picture in IO.lift(() => held.State.Picture(scope.Renderer.Textures, extent).Map(scope.Stream.Resources.Hold))
+               from drawn in toSeq(Range(0, due)).Rev().IterM(behind => Taken(
+                   held.State.Stream, behind, int.Sign(passed.Gone), period * (behind == due - 1 ? gone - behind : 1), behind is 0 ? [new PlannedSource(Some(picture.Texture))] : []))
+               from last in scope.Wrap(picture.Texture)
+               from image in scope.Produced(node, extent, shown => scope.Dispatch(new KernelRecord(ShaderFunction.ImagingPresentCopy), shown, [last]))
+               select new Made(image);
+
+        IO<Unit> Taken(GraphicsStream stream, int behind, int way, double interval, Seq<PlannedSource> into) {
+            PixelExtent size = behind is 0 ? extent : frame.Passing.IfNone(extent);
+            return from at in IO.lift(behind is 0 ? frame : frame.Earlier(frame.Number - way * behind))
+                   from operation in IO.lift(() => Stated(at, size, scope.Stands, interval))
+                   from recorded in scope.Record(operation.Following(follows: true, stream), size, into)
+                   select unit;
+        }
+    }
 
     [Description("A coded picture goes through half floats, as its stream keeps it, so one drawn after a jump equals one played to. A pane or a cut-out on the way to another finds alone what its stream keeps")]
     private static IO<Unit> Drawn(CommandScope scope, StreamFrame frame, PlannedOperation operation, PixelExtent extent, MPSImage shown)

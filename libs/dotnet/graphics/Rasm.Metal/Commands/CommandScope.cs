@@ -206,9 +206,9 @@ internal sealed class CommandScope {
     [Description("Seconds of a step's own clock since the frame before, either way. 0 where it doesn't go on from one")]
     internal IO<double> Elapsed(object key, double seconds) => Step(key, static () => Fin.Succ(new StepClock())).Map(held => held.State.Passed(seconds, held.Continues));
 
-    [Description("What a step keeps from frame to frame, empty where it doesn't continue")]
+    [Description("What a step keeps from frame to frame, empty where it doesn't continue. A stream in place of a name is that itself")]
     internal IO<GraphicsStream> Kept(object key)
-        => Coding.Match(Some: static coded => IO.pure(coded.Stream), None: () =>
+        => key is GraphicsStream own ? IO.pure(own) : Coding.Match(Some: static coded => IO.pure(coded.Stream), None: () =>
             from held in Step(key, GraphicsStream.Create)
             from cleared in when(!held.Continues, IO.lift(held.State.Cleared)).As()
             select held.State);

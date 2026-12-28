@@ -119,16 +119,17 @@ public sealed record PlayedVideo : IEffect<PlayedVideo>, IDomains<PlayedVideo> {
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         return from room in Fault.Unless(Drives.Count <= 4, ImagingReason.Range, Drives.Count)
                from whole in context.Entire(input)
-               from frame in context.Time.Bind(_ => context.Shot).Filter(shot => Clock.Pace is not 0f && !shot.Unstated && context.Number >= 0).Match(
-                   Some: shot => Streamed(Rate(shot), whole.Input, whole.Context),
-                   None: () => Frame(whole.Input, whole.Context, context).Map(static StreamFrame (alone) => alone))
+               from frame in context.Time.Filter(_ => Clock.Pace is not 0f).Bind(_ => context.Shot.Filter(static shot => !shot.Unstated).Match(
+                   Some: shot => context.Number >= 0 ? Some(Streamed(Rate(shot), whole.Input, whole.Context)) : None,
+                   None: () => Raster.Map(raster => Live(raster.Line * (double)raster.Lines, whole.Input, whole.Context))))
+                   .IfNone(() => Frame(whole.Input, whole.Context, context).Map(static StreamFrame (alone) => alone))
                let shown = context.Field(frame).Converted(ColorEncoding.LinearSrgb, context.Encoding)
                select Some<EffectResult>(Display.IsSome ? shown : input.Recolored(shown));
 
         Fin<StreamFrame> Streamed(double rate, Picture picture, EffectContext known) {
             int last = context.Time.Map(now => int.Max(PictureSequence.At(now, rate), 0)).IfNone(0);
             return StreamFrame.Keys(context, Drives, last + 1, Moment).Bind(keys => {
-                return Built(last).Map(StreamFrame (frame) => View.Exists(static view => view.Shutter > NodaTime.Duration.Zero) ? frame with { Since = Clock.At(context).Held - frame.Held } : frame);
+                return Built(last).Map(Filmed);
 
                 Fin<PlayedFrame> Built(int number)
                     => from held in context.Ahead(context.Numbered(Moment(number)), context.Window.Map(_ => known.Extent)).BindFail(error => number == last ? (State: (IEffect)this, Input: picture, Context: known) : error)
@@ -145,6 +146,17 @@ public sealed record PlayedVideo : IEffect<PlayedVideo>, IDomains<PlayedVideo> {
 
             NodaTime.Duration Moment(int number) => NodaTime.Duration.FromSeconds(number / rate);
         }
+
+        Fin<StreamFrame> Live(NodaTime.Duration period, Picture picture, EffectContext known) {
+            int last = PictureSequence.At(Clock.At(known).Time, 1d / period.TotalSeconds);
+            return Frame(picture, At(last), context).Map(frame => Filmed(frame with { Number = last, Period = Some(period), Earlier = number => Passed(frame, number) }));
+
+            EffectContext At(int number) => known with { Time = Clock.When(known, number * period) };
+
+            StreamFrame Passed(PlayedFrame frame, int number) => Clock.At(At(number)) switch { var (time, held, _) => frame with { Number = number, Time = time, Held = held } };
+        }
+
+        StreamFrame Filmed(PlayedFrame frame) => View.Exists(static view => view.Shutter > NodaTime.Duration.Zero) ? frame with { Since = Clock.At(context).Held - frame.Held } : frame;
     }
 
     [Description("One frame of the whole picture on its way, to be drawn in the window of another context. What it hands on has the size of the whole view, so one on the way to another shows a single pixel")]
@@ -188,6 +200,9 @@ public sealed record PlayedFrame(PlayedVideo Settings, Picture Picture) : Stream
 
     [Description("Time from there to the moment a camera films it, which moves the bar its shutter leaves on a tube")]
     public NodaTime.Duration Since { get; init; }
+
+    [Description("Time a frame of the signal stands, where a video is watched as it comes. A drawing takes the frames that went by since the one before, each with the picture in hand, and shows the last again where none did")]
+    public Option<NodaTime.Duration> Period { get; init; }
 
     [Description("Picture a field later, which every field but the first shows")]
     public Option<Picture> Later { get; init; }
