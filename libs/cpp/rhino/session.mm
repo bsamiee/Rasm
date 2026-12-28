@@ -38,7 +38,6 @@
 #include "rhino/render/contents.h"
 #include "rhino/render/realtime.h"
 #include "rhino/render/sessions.hpp"
-#include "rhino/shading/leases.hpp"
 #include "rhino/shading/shadings.hpp"
 #include "rhino/shading/surfaces.h"
 #include "rhino/viewport/displays.hpp"
@@ -384,20 +383,16 @@ extern "C" rhino_status rhino_host_lists_read(rhino_session* session, rhino_obje
 // --- [SHADING]
 
 extern "C" rhino_status rhino_shading_register(rhino_session* session, uint32_t document, rhino_shading_flags flags, rhino_shading_callbacks callbacks, rhino_handle* shading) noexcept {
-    return entry<&Session::shading>(session, borrowed(shading), std::bind_back(shading::add_shading, document, flags, callbacks));
+    return entry<&Session::shading>(session, borrowed(shading), std::bind_back(&shading::Shadings::add, document, flags, callbacks));
 }
 
-extern "C" rhino_status rhino_shading_surfaces_set(rhino_session* session, rhino_handle shading, const rhino_shaded_surface* _Nullable surfaces, size_t count) noexcept {
-    return entry<&Session::shading>(session, std::bind_back(shading::set_surfaces, shading, surfaces, count));
+extern "C" rhino_status rhino_shading_edit_apply(rhino_session* session, rhino_handle shading, const rhino_shading_edit* edit) noexcept {
+    return entry<&Session::shading>(session, std::bind_back(&shading::Shadings::apply, shading), borrowed(edit));
 }
 
-extern "C" rhino_status rhino_shading_environment_set(rhino_session* session, rhino_handle shading, const rhino_shading_environment* _Nullable environment) noexcept {
-    return entry<&Session::shading>(session, std::bind_back(shading::set_environment, shading, environment));
-}
-
-extern "C" rhino_status rhino_shading_lease_open(rhino_session* session, rhino_handle shading, rhino_uuid viewport, rhino_shading_view* view, rhino_shading_lease* _Nullable* _Nonnull lease) noexcept {
-    return entry<&Session::shading>(
-        session, borrowed(lease), [shading, viewport](const shading::Shadings& held, rhino_shading_view& seen) { return shading::open_lease(held, shading, viewport, seen); }, borrowed(view));
+extern "C" rhino_status rhino_shading_snapshot_open(
+    rhino_session* session, rhino_handle shading, rhino_uuid viewport, rhino_shading_view* view, rhino_shading_snapshot* _Nullable* _Nonnull snapshot) noexcept {
+    return entry<&Session::shading>(session, borrowed(snapshot), std::bind_back(&shading::Shadings::open, shading, viewport), borrowed(view));
 }
 
 }

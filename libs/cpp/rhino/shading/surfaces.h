@@ -54,9 +54,18 @@ typedef struct rhino_shading_environment {
     float white_nits;
 } rhino_shading_environment;
 
+typedef struct rhino_shading_edit {
+    const rhino_shaded_surface* _Nullable surfaces;
+    size_t surface_count;
+    const rhino_shading_environment* _Nullable environment;
+    bool replaces_surfaces;
+    bool replaces_environment;
+    uint8_t reserved[6];
+} rhino_shading_edit;
+
 // --- [VIEWS]
 
-typedef enum rhino_shading_event_kind : uint32_t { rhino_shading_event_kind_changed, rhino_shading_event_kind_finish_before_return, rhino_shading_event_kind_closed } rhino_shading_event_kind;
+typedef enum rhino_shading_event_kind : uint32_t { rhino_shading_event_kind_changed, rhino_shading_event_kind_show_before_return, rhino_shading_event_kind_closed } rhino_shading_event_kind;
 
 typedef struct rhino_shading_event {
     rhino_uuid viewport;
@@ -71,9 +80,9 @@ typedef struct rhino_shading_callbacks {
     void* _Nullable context;
 } rhino_shading_callbacks;
 
-// --- [LEASES]
+// --- [SNAPSHOTS]
 
-typedef struct rhino_shading_lease rhino_shading_lease;
+typedef struct rhino_shading_snapshot rhino_shading_snapshot;
 
 typedef struct rhino_shading_view {
     rhino_uuid viewport;
@@ -110,7 +119,7 @@ typedef struct rhino_shading_map {
     uint32_t reserved;
 } rhino_shading_map;
 
-typedef struct rhino_shading_finish {
+typedef struct rhino_shading_material {
     const material_texel* mean_texel;
     const rhino_shading_map* _Nullable maps;
     size_t map_count;
@@ -120,25 +129,22 @@ typedef struct rhino_shading_finish {
     uint32_t pixels_per_texel;
     bool unlit;
     uint8_t reserved[7];
-} rhino_shading_finish;
+} rhino_shading_material;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::nothrow]] rhino_status rhino_shading_register(rhino_session* session, uint32_t document, rhino_shading_flags flags, rhino_shading_callbacks callbacks, rhino_handle* shading);
 
-[[gnu::nothrow]] rhino_status rhino_shading_surfaces_set(rhino_session* session, rhino_handle shading, const rhino_shaded_surface* _Nullable surfaces, size_t count);
+[[gnu::nothrow]] rhino_status rhino_shading_edit_apply(rhino_session* session, rhino_handle shading, const rhino_shading_edit* edit);
 
-[[gnu::nothrow]] rhino_status rhino_shading_environment_set(rhino_session* session, rhino_handle shading, const rhino_shading_environment* _Nullable environment);
+[[gnu::nothrow]] rhino_status rhino_shading_snapshot_open(
+    rhino_session* session, rhino_handle shading, rhino_uuid viewport, rhino_shading_view* view, rhino_shading_snapshot* _Nullable* _Nonnull snapshot);
 
-[[gnu::nothrow]] rhino_status rhino_shading_lease_open(rhino_session* session, rhino_handle shading, rhino_uuid viewport, rhino_shading_view* view, rhino_shading_lease* _Nullable* _Nonnull lease);
+[[gnu::nothrow]] rhino_status rhino_shading_snapshot_read(rhino_shading_snapshot* snapshot, const rhino_shading_pixels* _Nullable pixels, rhino_rows areas);
 
-[[gnu::nothrow]] rhino_status rhino_shading_lease_areas(rhino_shading_lease* lease, rhino_rows areas);
+[[gnu::nothrow]] rhino_status rhino_shading_snapshot_show(rhino_shading_snapshot* snapshot, const rhino_shading_material* materials, size_t count);
 
-[[gnu::nothrow]] rhino_status rhino_shading_lease_read(rhino_shading_lease* lease, const rhino_shading_pixels* pixels);
-
-[[gnu::nothrow]] rhino_status rhino_shading_lease_finish(rhino_shading_lease* lease, const rhino_shading_finish* finishes, size_t count);
-
-[[gnu::nothrow]] void rhino_shading_lease_close(rhino_shading_lease* _Nullable lease);
+[[gnu::nothrow]] void rhino_shading_snapshot_close(rhino_shading_snapshot* _Nullable snapshot);
 
 #pragma clang assume_nonnull end
 
