@@ -5,16 +5,23 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/shapes.h"
+#include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/sequences.h"
+#include "graphics/shading/textures.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 typedef enum __attribute__((enum_extensibility(closed))) Print_limit { print_limit_reach = 4U, print_limit_footprint = 16U } Print_limit;
 
-typedef enum __attribute__((enum_extensibility(closed))) Screen_tile { screen_tile_side = 256U, screen_tile_fields = 8U } Screen_tile;
+typedef enum __attribute__((enum_extensibility(closed))) Screen_tile {
+    screen_tile_side = 256U,
+    screen_tile_width MEANING("Columns of the screens: those of a tile, then one with the order a mark starts at for each step of its share") = screen_tile_side + 1U,
+    screen_tile_fields = 8U
+} Screen_tile;
 
 enum { screen_constant_upright = 1 };
 
@@ -47,13 +54,48 @@ struct Sheet_window {
 struct Screen_bend {
     float2 shift;
     metal::float2x2 rates;
-    Solved_rows rows;
+    Solved_rows rows{};
+    Stripe_numbers numbers{};
+    Ruled_place swell MEANING("Waves counted along the rows, which start anew nowhere"){};
 };
 
 struct Screen_place {
     float2 cell;
     float2 along;
     float2 across;
+};
+
+struct Screen_name {
+    int2 mark;
+    float sense MEANING("-1 for a mark that lies half a turn around from what the rows here say") = 1.0F;
+};
+
+struct Screen_names {
+    Stripe_numbers field;
+    Screen_place place;
+    int2 heading;
+    float2 phase;
+
+    auto followed() const -> bool { return metal::any(field.place.across != 0.0F); }
+
+    auto operator()(const int2 mark, const float middle = 0.5F) const -> Screen_name {
+        const auto counted = [&] {
+            const Stripe_jump jump = field.beside(ruled_offset(place.along, place.across, float2(mark) + middle - place.cell));
+            const int2 turned(heading.x * jump.added.x + heading.y * jump.added.y, heading.x * jump.added.y - heading.y * jump.added.x);
+            return Screen_name{int(jump.sense) * mark + turned + int2(metal::rint((1.0F - jump.sense) * (phase + 0.5F - middle))), jump.sense};
+        };
+        return followed() ? counted() : Screen_name{mark};
+    }
+
+    auto parted() const -> bool {
+        constexpr int reach = 2;
+        const int2 home = int2(metal::floor(place.cell));
+        return fold(Steps<9U>(), false, [&](const uint around, const bool held) {
+            const int2 at = home + reach * (int2(uint2(around % 3U, around / 3U)) - 1);
+            const Screen_name name = (*this)(at);
+            return held || name.sense < 0.0F || metal::any(name.mark != at);
+        });
+    }
 };
 
 #endif
@@ -156,7 +198,11 @@ typedef struct SUBJECT(pattern) Print_screen {
 
     auto place(float2 point, Plate_tone tone, uint draw, Screen_bend bent) const -> Screen_place;
     auto density(float2 along, float2 across) const -> float;
-    auto held(float2 cell, float tone, uint draw) const -> float;
+
+    auto uneven() const -> bool { return grain.dot == 0.0F && (sequence.dispersion > 0.0F || sequence.jitter > 0.0F || mark.outline == mark_outline_star || mark.outline == mark_outline_heart); }
+
+    template <typename Name>
+    auto held(float2 cell, float tone, uint draw, Name name) const -> float;
     auto edge(float order, float tone, float slope, float pitch) const -> float;
     auto contrast(float scattered) const -> float;
     auto unresolved_contrast(float scattered, float texel) const -> float;
@@ -264,20 +310,23 @@ inline auto Print_screen::place(const float2 point, const Plate_tone tone, const
     };
     const Axes axes = followed ? solved() : straight();
     const auto waved = [&] {
-        const float turns = axes.local.x / wave.length;
+        const bool counted = followed && metal::any(bent.swell.along != 0.0F);
+        const float sense = metal::dot(bent.swell.along, axes.right) < 0.0F ? -1.0F : 1.0F;
+        const float turns = counted ? sense * bent.swell.cell.x - 0.25F : axes.local.x / wave.length;
         const float folded = metal::fract(turns) - 0.5F;
         const float2 round(metal::cospi(2.0F * turns), -math_tau * metal::sinpi(2.0F * turns));
         const float2 sharp(4.0F * metal::abs(folded) - 1.0F, metal::copysign(4.0F, folded));
-        return wave.amplitude * metal::mix(round, sharp, wave.sharpness) / float2(1.0F, wave.length);
+        const float2 swung = wave.amplitude * metal::mix(round, sharp, wave.sharpness);
+        return float3(swung.x, swung.y * (counted ? sense * bent.swell.along : axes.right / wave.length));
     };
     const auto wandered = [&] {
         const float4 noise = gradient_noise<float4>(float2((followed ? point : axes.local) / wander.size), draw) * wander.amplitude;
         const float2 slope = noise.xy / wander.size;
         return float3(noise.w, followed ? slope : slope.x * axes.right + slope.y * axes.up);
     };
-    const float2 swinging = wave.amplitude > 0.0F ? waved() : float2(0.0F);
+    const float3 swinging = wave.amplitude > 0.0F ? waved() : float3(0.0F);
     const float3 straying = wander.amplitude > 0.0F ? wandered() : float3(0.0F);
-    const float2 swung = axes.up + axes.right * swinging.y + straying.yz - relief * tone.slope;
+    const float2 swung = axes.up + swinging.yz + straying.yz - relief * tone.slope;
     const float2 plane(axes.local.x, axes.local.y + swinging.x + straying.x + relief * (0.5F - tone.level));
     const auto wound = [&] {
         const float radius = metal::length(plane);
@@ -330,8 +379,23 @@ inline auto Screen_mark::reached(const float2 at) const -> float {
     return ring > 0.0F ? 2.0F * metal::abs(distance(full * ring, at)) : grown();
 }
 
-template <typename Growth>
-static inline auto marks_order(const Print_screen screen, const float2 cell, const Growth growth) -> float {
+struct Mark_growth {
+    Screen_mark mark;
+    metal::texture2d<float, metal::access::read> picture;
+
+    auto operator()(const float2 at) const -> float {
+        const auto pictured = [&] {
+            const float2 place = at / float2(mark.size) + 0.5F;
+            const bool inside = metal::all(place >= 0.0F && place <= 1.0F);
+            return inside ? luminance(sampled(picture, place * float2(texture_extent(picture)), {metal_sampling_code_linear, 1, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp}))
+                          : 1.0F + metal::length(at);
+        };
+        return metal::is_null_texture(picture) ? mark.reached(at) : pictured();
+    }
+};
+
+template <typename Name>
+static inline auto marks_order(const Print_screen screen, const float2 cell, const Mark_growth growth, const Name name) -> float {
     constexpr uint reach = 2U;
     constexpr uint span = 2U * reach + 1U;
     const Screen_lattice lattice = screen.lattice;
@@ -350,14 +414,33 @@ static inline auto marks_order(const Print_screen screen, const float2 cell, con
     };
     const float2 nearest = fold(Steps<span * span>(), float2(INFINITY), [&](const uint index, const float2 held) {
         const float2 at = home + float2(uint2(index % span, index / span)) - float(reach);
-        const int2 own = (int2(at) % columns + columns) % columns;
+        const Screen_name named = name(int2(at));
+        const int2 own = (named.mark % columns + columns) % columns;
         const float4 drawn = unit_draws(int4(own, 0, 0), sequence.seed);
         const float place = metal::mix(bayer_threshold(uint2(own), doublings), drawn.z, sequence.disorder);
-        const float mark = sized(cell - at - 0.5F - sequence.jitter * (2.0F * drawn.xy - 1.0F));
+        const float mark = sized(named.sense * (cell - at - 0.5F) - sequence.jitter * (2.0F * drawn.xy - 1.0F));
         const float hole = shape.joining > 0.0F ? sized(cell - at) : 0.0F;
         return metal::min(held, float2(sequence.dispersion * (place + float(mark > 1.0F)) + grown * mark, hole));
     });
     return nearest.x - shape.joining * grown * nearest.y;
+}
+
+template <typename Table>
+static inline auto order_share(const Table thresholds, const uint plate, const float order) -> float {
+    constexpr uint side = screen_tile_side;
+    const auto held = [&](const uint at) { return thresholds.read(uint2(side, side * plate + at)).x; };
+    const uint below = partition_point(0U, side, [&](const uint at) { return held(at) < order; });
+    const uint through = partition_point(below, side, [&](const uint at) { return held(at) <= order; });
+    const auto between = [&] { return float(below) - 0.5F + linearstep(held(below - 1U), held(below), order); };
+    return metal::saturate((through > below ? 0.5F * float(below + through) : below > 0U && below < side ? between() : float(below)) / float(side));
+}
+
+template <typename Table>
+static inline auto named_order(const Table thresholds, const uint plate, const Print_screen screen, const float2 cell, const Mark_growth growth, const Screen_names names) -> float3 {
+    constexpr float step = 1.0F / 64.0F;
+    const auto share = [&](const float2 offset) { return order_share(thresholds, plate, marks_order(screen, cell + offset, growth, names)); };
+    const float held = share(float2(0.0F));
+    return float3(held, (share(float2(step, 0.0F)) - held) / step, (share(float2(0.0F, step)) - held) / step);
 }
 
 template <typename Table>
@@ -405,12 +488,13 @@ inline auto Print_screen::contrast(const float scattered) const -> float { retur
 
 inline auto Print_screen::unresolved_contrast(const float scattered, const float texel) const -> float { return contrast(scattered) * (1.0F - screen_resolved(ruling / meters_per_inch * texel)); }
 
-inline auto Print_screen::held(const float2 cell, const float tone, const uint draw) const -> float {
+template <typename Name>
+inline auto Print_screen::held(const float2 cell, const float tone, const uint draw, const Name name) const -> float {
     const bool dark = tone > 0.5F;
     const float share = dark ? 1.0F - tone : tone;
     const auto thinned = [&] {
-        const float2 owner = dark ? metal::rint(cell) : metal::floor(cell);
-        const float kept = unit_draws(int4(int2(owner), int(dark), 0), draw).x * least_dot < share ? least_dot : 0.0F;
+        const int2 owner = name(int2(dark ? metal::rint(cell) : metal::floor(cell)), dark ? 0.0F : 0.5F).mark;
+        const float kept = unit_draws(int4(owner, int(dark), 0), draw).x * least_dot < share ? least_dot : 0.0F;
         return dark ? 1.0F - kept : kept;
     };
     return share < least_dot ? thinned() : tone;
@@ -454,8 +538,9 @@ static inline auto screened_edge(
         const float level = even ? tone.level : tone.ruled(allowed * frequency, ratio);
         const auto edge = [&] {
             const float pitch = 1.0F / cells;
-            const float held = screen.held(place.cell, ruled ? bend.rows.evened(level) : level, field);
-            const float3 order = threshold(place);
+            const Screen_names names{bend.numbers, place, screen.heading(), float2(screen.phase)};
+            const float held = screen.held(place.cell, ruled ? bend.rows.evened(level) : level, field, names);
+            const float3 order = threshold(place, names);
             const float slope = metal::length(order.y * place.along + order.z * place.across) * texel;
             return held <= 0.0F ? pitch : held >= 1.0F ? -pitch : screen.edge(order.x, held, slope, pitch);
         };

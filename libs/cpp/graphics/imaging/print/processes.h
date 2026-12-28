@@ -452,21 +452,28 @@ static inline auto screen_bend(const metal::texture2d<float, metal::access::samp
         const auto shift = [&](const float2 offset) { return bends.sample(smooth, (point + offset) / size + 0.5F).xy; };
         const float2 across = (shift(float2(step.x, 0.0F)) - shift(float2(-step.x, 0.0F))) / (2.0F * step.x);
         const float2 down = (shift(float2(0.0F, step.y)) - shift(float2(0.0F, -step.y))) / (2.0F * step.y);
-        return Screen_bend{shift(float2(0.0F)), metal::float2x2(float2(across.x, down.x), float2(across.y, down.y)), {}};
+        return Screen_bend{shift(float2(0.0F)), metal::float2x2(float2(across.x, down.x), float2(across.y, down.y))};
     };
-    return metal::is_null_texture(bends) ? Screen_bend{float2(0.0F), metal::float2x2(0.0F), {}} : bent();
+    return metal::is_null_texture(bends) ? Screen_bend{float2(0.0F), metal::float2x2(0.0F)} : bent();
 }
 
 template <typename Fields>
-static inline auto screen_rows(const Print_screen screen, const Fields stripes, const Fields waves, const float2 size, const float2 point) -> Solved_rows {
+static inline auto followed_bend(
+    const Print_screen screen, const Screen_bend bend, const Fields stripes, const Fields waves, const Fields swells, const Fields swell_waves, const float2 size, const float2 point) -> Screen_bend {
     const uint field = metal::min(screen.field, uint(screen_tile_fields) - 1U);
-    return screen.layout == screen_layout_form && !metal::is_null_texture(stripes[field]) ? solved_rows(stripes[field], waves[field], point / size + 0.5F, 1.0F / size, screen.lattice.stagger)
-                                                                                          : Solved_rows{};
+    const float2 uv = point / size + 0.5F;
+    const float2 pixel = 1.0F / size;
+    const bool follows = screen.layout == screen_layout_form && !metal::is_null_texture(stripes[field]);
+    const bool swings = follows && screen.wave.amplitude > 0.0F && !metal::is_null_texture(swells[field]);
+    const Solved_rows rows = follows ? solved_rows(stripes[field], waves[field], uv, pixel, screen.lattice.stagger) : Solved_rows{};
+    const Ruled_place swell = swings ? solved_rows(swells[field], swell_waves[field], uv, pixel, 0.0F).place : Ruled_place{};
+    return {bend.shift, bend.rates, rows, {stripes[field], waves[field], rows.place, float2(0.0F), uv, pixel, screen.lattice.stagger}, swell};
 }
 
 template <typename Table, typename Tone>
 static inline auto exposed_edge(const device Print_plate& plate,
     const Table thresholds,
+    const metal::texture2d<float, metal::access::read> mark,
     const uint index,
     const Tone tone,
     const float2 point,
@@ -487,8 +494,12 @@ static inline auto exposed_edge(const device Print_plate& plate,
         return Plate_tone{sums.x / sums.w, sums.yz / sums.w * 6.0F / radius};
     };
     const Plate_tone held = screen.tool > 0.5F * texel ? rounded(screen.tool) : Plate_tone{laid(point), float2(0.0F)};
-    const auto order = [&](const Screen_place place) { return tile_order(thresholds, index, screen, place); };
-    const float edge = screened_edge(screen, order, point, held, texel, field, {bend.shift * screen.bend, bend.rates * screen.bend, bend.rows}, compensation * plate.press.spread);
+    const bool uneven = screen.uneven() || (screen.grain.dot == 0.0F && !metal::is_null_texture(mark));
+    const auto order = [&](const Screen_place place, const Screen_names names) {
+        return uneven && names.followed() && names.parted() ? named_order(thresholds, index, screen, place.cell, {screen.mark, mark}, names) : tile_order(thresholds, index, screen, place);
+    };
+    const float edge =
+        screened_edge(screen, order, point, held, texel, field, {bend.shift * screen.bend, bend.rates * screen.bend, bend.rows, bend.numbers, bend.swell}, compensation * plate.press.spread);
     const float reach = plate.press.reach();
     const auto deeper = [&] {
         const float level = rounded(reach).level;
@@ -521,12 +532,13 @@ static inline auto halftone_applied(const float4 color, const float2 point, cons
         const float edge = exposed_edge(
             plate,
             halftone.thresholds,
+            metal::texture2d<float, metal::access::read>{},
             index,
             [&](const float2) { return tone; },
             at,
             texel,
             branch(chance, index),
-            Screen_bend{float2(0.0F), metal::float2x2(0.0F), {}},
+            Screen_bend{float2(0.0F), metal::float2x2(0.0F)},
             process.separation.gain_compensation);
         const float share = screened_coverage(screen, edge, edge * texel - spread, spread, texel, texel);
         const float around = metal::mix(spread_tone(screen, plate.press.area(tone), spread), share, screen.contrast(process.stock.spread));
