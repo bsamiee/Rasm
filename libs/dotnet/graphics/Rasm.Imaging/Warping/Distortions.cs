@@ -13,12 +13,6 @@ namespace Rasm.Imaging.Warping;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum PolarUnrolling {
-    None,
-    [Description("Winds the rows of the picture into rings")] Disc,
-    [Description("Unrolls rings of the picture into rows")] Strip,
-}
-
 public sealed record RadialWarp([property: Description("Swelling of the middle above 0, pinching below")][property: Range(-1f, 1f)] float Swell = 0f)
     : IEffect<RadialWarp> {
     [Description("Middle as a share of the picture")][Usual(0d, 1d)] public Vector2 Center { get; init; } = new(0.5f);
