@@ -405,9 +405,6 @@ private:
     class Cache;
     class Lowering;
 
-#ifndef __OBJC__
-    auto trim() const -> std::function<void()>;
-#endif
     auto perform(const std::function<std::expected<void, Failure>(Schedule&)>& record, const Submission& submission) const -> std::expected<void, Failure>;
     auto lowered(std::span<const Operation> operations, bool ahead, bool lent = false) const -> std::expected<std::shared_ptr<Lowering>, Failure>;
     auto recorded(std::span<const Operation> operations, bool marked, bool lent = false) const -> std::expected<Recording, Failure>;

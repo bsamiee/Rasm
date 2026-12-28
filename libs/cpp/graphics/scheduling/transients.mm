@@ -1,5 +1,8 @@
 #include "transients.hxx"
 
+#include <functional>
+#include <memory>
+
 #include "data/outcomes/overloaded.hxx"
 #include "data/outcomes/traversal.hxx"
 
@@ -15,11 +18,6 @@ constexpr MTLResourceOptions transient_options = MTLResourceStorageModePrivate |
 constexpr auto minimum_buffer_length = 16UZ;
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-struct Cache_entry {
-    void* _Nullable context;
-    void (*release)(void*) noexcept;
-};
 
 struct Heap_block {
     std::size_t length;
@@ -73,9 +71,8 @@ auto pack(std::span<Heap_block> blocks) -> void {
 // --- [CACHES]
 
 Memory::Registration::Registration(const Memory& memory, void* context, void (*release)(void*) noexcept)
-    : caches_{memory.caches} {
-    const Cache_entry cache{context, release};
-    entry_ = [NSMutableData dataWithBytes:&cache length:sizeof(cache)];
+    : caches_{memory.caches}, entry_{[NSMutableData dataWithLength:sizeof(Entry)]} {
+    std::construct_at(static_cast<Entry*>(entry_.mutableBytes), context, release);
     @synchronized(caches_) {
         [caches_ addObject:entry_];
     }
@@ -86,7 +83,7 @@ Memory::Registration::~Registration() {
         [caches_ removeObjectIdenticalTo:entry_];
     }
     @synchronized(entry_) {
-        entry_.length = 0U;
+        static_cast<Entry*>(entry_.mutableBytes)->context = nullptr;
     }
 }
 
@@ -96,11 +93,11 @@ auto Memory::trim() const -> void {
         entries = [caches copy];
     }
     [entries enumerateObjectsUsingBlock:[](NSMutableData* entry, NSUInteger, BOOL*) {
-        @synchronized(entry) {
-            Cache_entry cache{};
-            [entry getBytes:&cache length:entry.length];
-            std::ranges::for_each(filled(cache.context), cache.release);
-        }
+        static_cast<Entry*>(entry.mutableBytes)->trim([&](auto visit) {
+            @synchronized(entry) {
+                visit();
+            }
+        });
     }];
 }
 

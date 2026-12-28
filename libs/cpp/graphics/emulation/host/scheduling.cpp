@@ -179,13 +179,51 @@ auto Kernel::operator<(const Kernel& other) const -> bool {
     return key(*this) < key(other);
 }
 
+// --- [CACHES]
+
+struct Memory::Caches {
+    std::mutex lock{};
+    std::vector<std::shared_ptr<Entry>> entries{};
+};
+
+Memory::Registration::Registration(const Memory& memory, void* context, void (*release)(void*) noexcept)
+    : caches_{memory.caches}, entry_{std::make_shared<Entry>(context, release)} {
+    std::ranges::for_each(borrowed(caches_.get()), [&](Caches& list) {
+        const std::unique_lock held{list.lock};
+        list.entries.push_back(entry_);
+    });
+}
+
+Memory::Registration::~Registration() {
+    std::ranges::for_each(borrowed(caches_.get()), [&](Caches& list) {
+        const std::unique_lock held{list.lock};
+        std::erase(list.entries, entry_);
+    });
+    const std::unique_lock held{entry_->lock};
+    entry_->context = nullptr;
+}
+
+auto Memory::trim() const -> void {
+    std::ranges::for_each(borrowed(caches.get()), [](Caches& list) static {
+        const auto entries = [&] {
+            const std::unique_lock held{list.lock};
+            return list.entries;
+        }();
+        std::ranges::for_each(entries, [](const std::shared_ptr<Entry>& entry) static {
+            entry->trim([&](auto visit) {
+                const std::unique_lock held{entry->lock};
+                visit();
+            });
+        });
+    });
+}
+
 // --- [QUEUE]
 
 struct Queue::State {
-    scheduling_memory memory;
+    Memory memory;
     std::vector<id<MTLLibrary>> libraries;
     std::chrono::steady_clock::time_point (*now)() noexcept {std::chrono::steady_clock::now};
-    id<MTLDevice> device{MTLCreateSystemDefaultDevice()};
     id<MTLComputePipelineState> pipeline{std::make_shared<MTLComputePipelineState>()};
     mutable std::mutex lock{};
     std::map<Kernel, Timings> timings{};
@@ -225,14 +263,14 @@ auto Queue::open(id<MTL4CommandQueue>, const Opening& opening) -> std::expected<
         std::vector<id<MTLLibrary>> libraries{std::make_shared<MTLLibrary>(borrowed(emulation::emulation_kernels.first))};
         libraries.append_range(opened);
         libraries.append_range(opening.libraries);
-        const auto state = std::make_shared<State>(opening.memory, std::move(libraries));
-        return std::make_shared<Queue>(state, opening.limit(state->device));
+        const Memory memory{.device = MTLCreateSystemDefaultDevice(), .host = opening.memory, .caches = std::make_shared<Memory::Caches>()};
+        return std::make_shared<Queue>(std::make_shared<State>(memory, std::move(libraries)), opening.limit(memory.device));
     });
 }
 
-auto Queue::device() const -> id<MTLDevice> { return state_->device; }
+auto Queue::device() const -> id<MTLDevice> { return state_->memory.device; }
 
-auto Queue::memory() const -> Memory { return {.device = device(), .host = state_->memory, .trim = trim()}; }
+auto Queue::memory() const -> Memory { return state_->memory; }
 
 auto Queue::usage() const -> scheduling_usage {
     const std::unique_lock held{state_->lock};

@@ -8,14 +8,18 @@
 #include <objc/objc.h>
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <format>
-#include <functional>
 #include <limits>
+#ifndef __OBJC__
+#include <memory>
+#include <mutex>
+#endif
 #include <numeric>
 #include <optional>
 #include <ranges>
@@ -36,10 +40,32 @@ namespace graphics::scheduling {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Memory {
+    struct Entry {
+        void* _Nullable context;
+        void (*release)(void*) noexcept;
+        bool busy{};
+#ifndef __OBJC__
+        std::recursive_mutex lock{};
+#endif
+
+        auto trim(auto guard) -> void {
+            const std::atomic_ref claimed{busy};
+            const auto available = claimed.exchange(true) ? std::nullopt : std::optional<Entry&>{*this};
+            std::ranges::for_each(available, [&](Entry& entry) {
+                guard([&] { std::ranges::for_each(filled(entry.context), [&](void* owner) { entry.release(owner); }); });
+                claimed.store(false);
+            });
+        }
+    };
+
     id<MTLDevice> device;
     scheduling_memory host{};
 #ifdef __OBJC__
     NSMutableArray<NSMutableData*>* _Nullable caches{};
+#else
+    struct Caches;
+    std::shared_ptr<Caches> caches{};
+#endif
 
     class Registration {
     public:
@@ -48,12 +74,13 @@ struct Memory {
         ~Registration();
 
     private:
-        NSMutableArray<NSMutableData*>* _Nullable caches_;
+        decltype(Memory::caches) caches_;
+#ifdef __OBJC__
         NSMutableData* entry_;
-    };
 #else
-    std::function<void()> trim{[] static {}};
+        std::shared_ptr<Entry> entry_;
 #endif
+    };
 
     auto room(std::uint64_t bytes) const -> std::uint64_t {
         return host.room != nullptr ? host.room(host.context, bytes) : std::saturating_sub<std::uint64_t>(device.recommendedMaxWorkingSetSize, device.currentAllocatedSize);
@@ -70,11 +97,8 @@ struct Memory {
         return required<Object>(made != nil || length == 0U ? made : retry(), std::format("{} bytes do not fit in memory", length), Cause::out_of_memory);
     }
 
-#ifdef __OBJC__
-
 private:
     auto trim() const -> void;
-#endif
 };
 
 #ifdef __OBJC__

@@ -347,14 +347,8 @@ auto refused(const scheduling_refusal& refusal) -> std::unexpected<Failure> {
 
 class Queue::Cache {
 public:
-    Cache(const Queue& owner, std::uint64_t limit)
-        : limit_{limit}
-#ifdef __OBJC__
-          ,
-          registration_{owner.memory(), this, [](void* context) static noexcept { static_cast<Cache*>(context)->clear(); }}
-#endif
-    {
-    }
+    Cache(const Memory& memory, std::uint64_t limit)
+        : limit_{limit}, registration_{memory, this, [](void* context) static noexcept { static_cast<Cache*>(context)->clear(); }} {}
 
     auto keeps() const -> bool { return limit_ > 0U; }
 
@@ -389,11 +383,6 @@ public:
         return found != entries_.end() ? taken() : std::nullopt;
     }
 
-    auto clear() -> void {
-        const std::unique_lock held{lock_};
-        entries_.clear();
-    }
-
     auto keep(std::uint64_t key, Transients made) -> void {
         const std::unique_lock held{lock_};
         entries_.insert(entries_.begin(), {.key = key, .kept = std::move(made)});
@@ -408,13 +397,19 @@ private:
         Transients kept;
     };
 
+    auto clear() noexcept -> void {
+        std::vector<Entry> entries;
+        std::vector<std::vector<std::byte>> plans;
+        const std::unique_lock held{lock_};
+        entries.swap(entries_);
+        plans.swap(plans_);
+    }
+
     std::uint64_t limit_;
     std::mutex lock_{};
     std::vector<Entry> entries_{};
     std::vector<std::vector<std::byte>> plans_{};
-#ifdef __OBJC__
     Memory::Registration registration_;
-#endif
 };
 
 // --- [LOWERING]
@@ -908,13 +903,7 @@ auto Queue::Lowering::timed(const Queue& queue) const -> std::expected<double, F
 // --- [EXECUTION]
 
 Queue::Queue(std::shared_ptr<State> state, std::uint64_t kept)
-    : state_{std::move(state)}, cache_{std::make_shared<Cache>(*this, kept)} {}
-
-#ifndef __OBJC__
-auto Queue::trim() const -> std::function<void()> {
-    return [cache = cache_] { cache->clear(); };
-}
-#endif
+    : state_{std::move(state)}, cache_{std::make_shared<Cache>(memory(), kept)} {}
 
 auto Queue::lowered(std::span<const Operation> operations, bool ahead, bool lent) const -> std::expected<std::shared_ptr<Lowering>, Failure> {
     auto lowering = std::make_shared<Lowering>(*this, ahead, lent);
