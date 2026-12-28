@@ -301,7 +301,6 @@ auto material_bake::survey_steps(std::size_t index, const Window& need) -> std::
     made.push_back(
         {.run =
                 [=, this] {
-                    stages.forget_controls();
                     surveys.begin(index, over);
                 },
             .lasts = true});
