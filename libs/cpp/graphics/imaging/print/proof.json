@@ -2,7 +2,8 @@
     "Print_proof": {
         "offset": {
             "process": "offset",
-            "sheet": "flat", "light": "window",
+            "sheet": "flat",
+            "light": "window",
             "plates": [
                 { "name": "black", "base": "offset", "ink": "offset_black", "screen": { "angle": 0.785398 }, "neutral": 0.6 },
                 { "name": "cyan", "base": "offset", "ink": "offset_cyan", "screen": { "angle": 0.261799 } },
@@ -12,7 +13,8 @@
         },
         "stochastic_offset": {
             "process": "offset",
-            "sheet": "flat", "light": "window",
+            "sheet": "flat",
+            "light": "window",
             "plates": [
                 { "name": "black", "base": "stochastic_offset", "ink": "offset_black", "neutral": 0.6 },
                 { "name": "cyan", "base": "stochastic_offset", "ink": "offset_cyan" },
@@ -23,7 +25,8 @@
         "offset_two_inks": {
             "source": "Usual angles where no black prints, the strongest ink at 45 degrees and the other 30 away",
             "process": "offset",
-            "sheet": "flat", "light": "window",
+            "sheet": "flat",
+            "light": "window",
             "plates": [
                 { "name": "cyan", "base": "offset", "ink": "offset_cyan", "screen": { "angle": 0.785398 } },
                 { "name": "magenta", "base": "offset", "ink": "offset_magenta", "screen": { "angle": 1.308997 } }
@@ -31,7 +34,8 @@
         },
         "offset_on_card": {
             "process": "offset_on_card",
-            "sheet": "flat", "light": "window",
+            "sheet": "flat",
+            "light": "window",
             "plates": [
                 { "name": "black", "base": "offset_on_card", "ink": "uncoated_black", "screen": { "angle": 0.785398 }, "neutral": 0.6 },
                 { "name": "cyan", "base": "offset_on_card", "ink": "uncoated_cyan", "screen": { "angle": 0.261799 } },
@@ -42,7 +46,8 @@
         "flexography": { "process": "flexography", "sheet": "flat", "light": "window", "plates": [{ "name": "red", "base": "flexography", "ink": "pyrrole_red" }] },
         "newsprint": {
             "process": "newsprint",
-            "sheet": "flat", "light": "window",
+            "sheet": "flat",
+            "light": "window",
             "plates": [
                 { "name": "black", "base": "newsprint", "ink": "newsprint_black", "screen": { "angle": 0.785398 }, "neutral": 0.7 },
                 { "name": "cyan", "base": "newsprint", "ink": "newsprint_cyan", "screen": { "angle": 0.261799 } },
@@ -53,7 +58,8 @@
         "black_newsprint": { "base": "newsprint", "plates": [{ "name": "black", "base": "newsprint", "ink": "newsprint_black", "screen": { "angle": 0.785398 }, "neutral": 0.7 }] },
         "risograph": {
             "process": "risograph",
-            "sheet": "flat", "light": "window",
+            "sheet": "flat",
+            "light": "window",
             "plates": [
                 { "name": "yellow", "base": "risograph", "ink": "risograph_yellow" },
                 { "name": "fluorescent_pink", "base": "risograph", "ink": "risograph_fluorescent_pink" },
@@ -63,7 +69,8 @@
         },
         "screen_print": {
             "process": "screen_print",
-            "sheet": "flat", "light": "window",
+            "sheet": "flat",
+            "light": "window",
             "plates": [
                 { "name": "yellow", "base": "screen_print", "ink": "hansa_yellow", "screen": { "angle": 0.392699 } },
                 { "name": "red", "base": "screen_print", "ink": "pyrrole_red", "screen": { "angle": 0.916298 } },
@@ -73,7 +80,8 @@
         },
         "letterpress": {
             "process": "letterpress",
-            "sheet": "flat", "light": "window",
+            "sheet": "flat",
+            "light": "window",
             "plates": [
                 { "name": "red", "base": "letterpress", "ink": "pyrrole_red", "screen": { "tool": 8e-5 } },
                 { "name": "black", "base": "letterpress", "ink": "carbon_black", "screen": { "base": "letterpress", "angle": 0.785398 }, "neutral": 0.9 }
@@ -83,7 +91,8 @@
         "mezzotint": { "process": "mezzotint", "sheet": "intaglio", "light": "raking", "plates": [{ "name": "black", "base": "mezzotint", "ink": "bone_black", "neutral": 1.0 }] },
         "linocut": {
             "process": "linocut",
-            "sheet": "flat", "light": "window",
+            "sheet": "flat",
+            "light": "window",
             "plates": [
                 { "name": "ochre", "base": "linocut", "ink": "yellow_ochre", "screen": { "tool": 0.0007 } },
                 { "name": "green", "base": "linocut", "ink": "phthalo_green", "screen": { "tool": 0.0006 } },
@@ -92,7 +101,8 @@
         },
         "woodblock": {
             "process": "woodblock",
-            "sheet": "flat", "light": "window",
+            "sheet": "flat",
+            "light": "window",
             "plates": [
                 { "name": "yellow", "base": "woodblock", "ink": "gamboge", "screen": { "tool": 0.0005 } },
                 { "name": "indigo", "base": "woodblock", "ink": "indigo", "screen": { "tool": 0.0005 } },
@@ -106,7 +116,8 @@
         "dot_matrix": { "process": "dot_matrix", "sheet": "flat", "light": "window", "plates": [{ "name": "black", "base": "dot_matrix", "ink": "ribbon_black", "neutral": 1.0 }], "head": { "marks": "dot_matrix", "diffusion": "single_dots" } },
         "screen_print_on_dark": {
             "process": "screen_print_on_dark",
-            "sheet": "flat", "light": "window",
+            "sheet": "flat",
+            "light": "window",
             "plates": [
                 { "name": "white", "base": "screen_print", "ink": "opaque_white", "screen": { "angle": 1.178097 }, "growth": -0.00025 },
                 { "name": "yellow", "base": "screen_print", "ink": "hansa_yellow", "screen": { "angle": 0.392699 } },
@@ -118,7 +129,8 @@
         "photogravure": { "process": "photogravure", "sheet": "intaglio", "light": "raking", "plates": [{ "name": "black", "base": "photogravure", "ink": "bone_black", "neutral": 1.0 }] },
         "inkjet": {
             "process": "inkjet",
-            "sheet": "flat", "light": "window",
+            "sheet": "flat",
+            "light": "window",
             "plates": [
                 { "name": "black", "base": "inkjet", "ink": "inkjet_black", "neutral": 0.6 },
                 { "name": "cyan", "base": "inkjet", "ink": "inkjet_cyan" },

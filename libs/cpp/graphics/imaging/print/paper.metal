@@ -495,9 +495,9 @@ template <typename Paths>
     const float hole = crossed > 0.0F ? (0.85F - crossed * crushed_sheet.strain) * stock.crossing + fiber * torn_strands : INFINITY;
 
     const uint strewn = branch(field, 5U);
-    const Marked_sheet marks = fold(Steps<paper_limit_marks>(rows.counts->marks), stained(stock.flecks, point, texel, branch(field, 4U), Marked_sheet{}), [&](const uint index, const Marked_sheet held) {
-        return stained(rows.marks()[index], point, texel, branch(strewn, index), held);
-    });
+    const Marked_sheet marks = fold(Steps<paper_limit_marks>(rows.counts->marks),
+        stained(stock.flecks, point, texel, branch(field, 4U), Marked_sheet{}),
+        [&](const uint index, const Marked_sheet held) { return stained(rows.marks()[index], point, texel, branch(strewn, index), held); });
 
     const Paper_burn burn = sheet.burn;
     const bool burns = metal::isfinite(cut.front);
@@ -523,8 +523,8 @@ template <typename Paths>
     const float3 laid = float3(crushed_sheet.height.value, crushed_sheet.height.slope) + plate_marked(sheet.plate_mark, point).xyz + rubbed(sheet.rubbing, point, texel, branch(field, 3U)).xyz
                         + cut.lip + burn.flake_lift * float3(flake.x, flake.y * cut.heading) + marks.relief;
     const uint swelling = branch(field, 8U);
-    const float3 relief =
-        fold(Steps<paper_limit_waves>(rows.counts->waves), laid, [&](const uint index, const float3 held) { return held + waved(rows.waves()[index], stock.grade.grain, point, branch(swelling, index)); });
+    const float3 relief = fold(
+        Steps<paper_limit_waves>(rows.counts->waves), laid, [&](const uint index, const float3 held) { return held + waved(rows.waves()[index], stock.grade.grain, point, branch(swelling, index)); });
     const float2 slope = relief.yz + (place.stretch - 1.0F) * metal::dot(relief.yz, place.heading) * place.heading;
     const float inside = place.face == 0.0F ? -texel : metal::min3(cut.inside, hole, flake.z);
     const auto edged = [&] { return sheet.age.edge * metal::exp(-metal::max(least(edge_depths(float2(sheet.size), point)), 0.0F) / sheet.age.edge_reach * (1.0F + 0.25F * strands)); };

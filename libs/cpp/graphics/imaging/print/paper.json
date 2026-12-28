@@ -48,12 +48,7 @@
         "intaglio": {
             "source": "Estimated",
             "base": "flat",
-            "paper": {
-                "size": [0.28, 0.38],
-                "age": { "yellowing": 0.1 },
-                "plate_mark": { "size": [0.18, 0.24], "depth": 2.2e-4, "corner": 0.0018, "bevel": 0.0014, "flattening": 0.75 },
-                "tear": { "sides": [0.0015, 0.0015, 0.0015, 0.0015], "wander": 0.02, "core": 8e-4 }
-            }
+            "paper": { "size": [0.28, 0.38], "age": { "yellowing": 0.1 }, "plate_mark": { "size": [0.18, 0.24], "depth": 2.2e-4, "corner": 0.0018, "bevel": 0.0014, "flattening": 0.75 }, "tear": { "sides": [0.0015, 0.0015, 0.0015, 0.0015], "wander": 0.02, "core": 8e-4 } }
         },
         "dog_eared": { "source": "Estimated", "base": "flat", "curls": [{ "from": [0.075, -0.15], "to": [0.106, -0.112], "radius": [9e-4, 0.0016], "turn": 2.7 }] }
     },
