@@ -66,7 +66,7 @@ typedef struct ROLE(wear, 2.0F) SUBJECT(pattern) material_vines {
     STAGE
 } material_vines;
 
-static_assert(sizeof(material_vine_paths) == 124U && sizeof(material_vine_reading) == 124U);
+static_assert(sizeof(material_vine_paths) == 120U && sizeof(material_vine_reading) == 120U);
 
 #ifdef __METAL_VERSION__
 

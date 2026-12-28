@@ -196,8 +196,7 @@
             "needs": { "fallout": 160.0 },
             "building": 60.0,
             "thickness": 0.0012
-        },
-        "bleaching": { "matter": { "ior": 1.0 }, "fronts": { "preference": { "facing": [0.0, -1.0, 0.0], "shade": -3.0, "clustering": 0.2, "cluster": 1.0 }, "sites": { "spacing": 1.0, "speed": 10.0 }, "seed": 10 }, "building": 4.0, "fading": 0.8 }
+        }
     },
     "material_growth": {
         "moss": { "cover": "moss", "years": "of_its_place" },
@@ -217,8 +216,7 @@
         "efflorescence": { "cover": "efflorescence", "years": { "age": 0.7 } },
         "copper_salts": { "cover": "copper_salts", "years": { "age": { "field": { "stage": "material_setting", "base": "north_wall", "quantity": "years" } } } },
         "soot": { "cover": "soot", "years": { "age": { "field": { "stage": "material_setting", "base": "north_wall", "quantity": "years" } }, "fallout": { "field": { "stage": "material_setting", "base": "north_wall", "quantity": "fallout" }, "lane": "z" } } },
-        "black_crust": { "synonyms": ["gypsum crust", "sulfated marble", "city grime under a cornice"], "cover": "black_crust", "years": { "age": { "field": { "stage": "material_setting", "base": "smoky_street", "quantity": "years" } }, "fallout": { "field": { "stage": "material_setting", "base": "smoky_street", "quantity": "fallout" } } } },
-        "bleaching": { "cover": "bleaching", "years": { "age": { "field": { "stage": "material_setting", "base": "north_wall", "quantity": "years", "span": [2021.0, 0.0] } } } }
+        "black_crust": { "synonyms": ["gypsum crust", "sulfated marble", "city grime under a cornice"], "cover": "black_crust", "years": { "age": { "field": { "stage": "material_setting", "base": "smoky_street", "quantity": "years" } }, "fallout": { "field": { "stage": "material_setting", "base": "smoky_street", "quantity": "fallout" } } } }
     },
     "material_community": {
         "coping": {

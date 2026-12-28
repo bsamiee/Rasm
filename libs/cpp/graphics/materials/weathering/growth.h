@@ -46,7 +46,6 @@ typedef struct SUBJECT(age) material_needs {
         USUAL(0.2F, 1.2F);
     float fallout PARAMETER(parameter_unit_milligram_per_square_meter_day, 0.0F, 100000.0F, "What settles in a good year of the matter it is made of, its rate in proportion, 0 for what needs none");
     float upkeep PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Share of the growth of a good year it spends on staying alive. Nothing grows where a year gives no more") USUAL(0.05F, 0.6F);
-    uint32_t reserved;
 } material_needs;
 
 typedef struct SUBJECT(age) material_growing_years {
@@ -84,7 +83,6 @@ typedef struct SUBJECT(age) material_cover {
     float bleed PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance it soaks past the front");
     float stain PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Thickness of what it leaves at the front, thinning out over that distance");
     float soaking PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the pores behind the front that fill with liquid");
-    float fading PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the pigment behind the front that light destroys");
     float overgrowth PARAMETER(parameter_unit_year, -1000.0F, 1000.0F, "Years it can arrive after another cover of its community and still grow over it, 0 for whichever came first")
         USUAL(0.0F, 20.0F);
     float regrowth PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the ground it covers again once its oldest part has fallen, as new leaves take the place of old. 0 where the middle stays bare")
@@ -110,13 +108,12 @@ typedef struct ROLE(wear, 0.5F) material_community {
     STAGE
 } material_community;
 
-static_assert(sizeof(material_crust) == 52U && sizeof(material_needs) == 24U && sizeof(material_growing_years) == 32U);
-static_assert(sizeof(material_cover) == 600U && sizeof(material_growth) == 632U && sizeof(material_community) == 48U && alignof(material_community) == 8U);
+static_assert(sizeof(material_crust) == 52U && sizeof(material_needs) == 20U && sizeof(material_growing_years) == 32U);
+static_assert(sizeof(material_cover) == 592U && sizeof(material_growth) == 624U && sizeof(material_community) == 48U && alignof(material_community) == 8U);
 
 #ifdef __METAL_VERSION__
 
 #include "graphics/materials/structure/roughness.h"
-#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/iteration.h"
@@ -298,12 +295,10 @@ inline auto material_growing_years::vigor(const material_needs needs, const Dual
     const Deposit even{progress * left * zoned * body.section * (1.0F + edge * edge * rim) * thickness, years, {}, 0.0F};
     const Grown_crust skin = thickness > 0.0F ? crust(fronts, held, since, even, 1.0F) : Grown_crust{even, 0.0F};
     const material_deposit toned = (hem > 0.0F ? matter.hemmed(margin, shape_coverage(body.inside - hem).value) : matter).parted(skin.seen);
-    const float4 base = held.surface.base;
-    const auto host = with<&metal_surface_properties::base>(held.surface, float4(reflectance_scaled(base.rgb, float3(1.0F - fading * progress.value)), base.a));
     const Deposit seen = skin.layer.worn(held.surroundings.worn);
     const Surface_state eaten = etching > 0.0F ? held.raised(min(since, fallen_by) * body.covered * -etching) : held;
     const Surface_state stained_host = stained(eaten, matter, front.beyond(bleed) * territory.share * stain);
-    const Surface_state coated = stained_host.replaced(shade_deposit(host, toned, seen), body.covered, name, stained_host.pores);
+    const Surface_state coated = stained_host.replaced(shade_deposit(held.surface, toned, seen), body.covered, name, stained_host.pores);
     const float opened = body.covered.value <= 0.5F ? INFINITY : left.value < 0.5F ? since.value - fallen_by : seen.hiding(matter) > 0.5F ? since.value : INFINITY;
     const Surface_state grown =
         seen.laid(coated, matter, body.covered, stained_host).with<&Surface_state::moisture, &Surface_state::age>(max(held.moisture.field(), soaking * progress * body.covered), metal::min(held.age, opened));
