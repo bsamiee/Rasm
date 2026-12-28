@@ -3,21 +3,19 @@
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import ExitStack
-from functools import cache, partial
+from functools import partial
 from itertools import chain
 from typing import Literal
 
 import bpy
-from expression import Error, Ok, option, Some
+from expression import option, Some
 import numpy
 
-from rasm.datablocks.ids.blocks import copy_id
 from rasm.datablocks.rna.structs import path_from_id, struct_at
 from rasm.datablocks.rna.writes import write
-from rasm.materials.baking.passes import Closures, Displacement, Signal
-from rasm.nodes.expressions.values import combine_xyz, Input, socket_type_of
+from rasm.materials.baking.passes import Signal
+from rasm.nodes.expressions.values import Input, socket_type_of
 from rasm.nodes.groups.definitions import group_input, NodeGroup
-from rasm.nodes.groups.graphs import RESULT
 from rasm.nodes.interfaces.panels import Interface
 from rasm.nodes.interfaces.socket_types import base_socket
 from rasm.nodes.interfaces.sockets import Socket
@@ -26,7 +24,7 @@ from rasm.nodes.trees.keys import KeyedTree
 from rasm.nodes.trees.links import links_of, new_link
 from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.nodes.trees.sockets import socket_index
-from rasm.records.faults import combined, completed, Fault, Outcome, Reason
+from rasm.records.faults import completed, Fault, Outcome, Reason
 from rasm.records.transactions import remove_on_exit
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -50,14 +48,14 @@ def group_outputs(groups: Mapping[bpy.types.Material, bpy.types.ShaderNodeGroup]
     return {key: socket for ports in candidates for key, socket in ports.items() if counts[key] == 1}
 
 
-def field_tree(scope: ExitStack, value: Input, inputs: tuple[Socket, ...] = (), /) -> Outcome[bpy.types.ShaderNodeTree]:
-    """Builds a shader tree that evaluates an expression over its inputs, until the scope closes."""
+def field_tree(scope: ExitStack, outputs: Mapping[str, Input], inputs: tuple[Socket, ...] = (), /) -> Outcome[bpy.types.ShaderNodeTree]:
+    """Builds a shader tree that evaluates expressions over its inputs, until the scope closes and in no file saved meanwhile."""
 
     def installed(group: NodeGroup, tree: bpy.types.ShaderNodeTree) -> Outcome[bpy.types.ShaderNodeTree]:
-        return reconcile_tree(group, tree, f"_bake_{tree.session_uid}", scope=scope).map(lambda _: tree)
+        return write(tree, {"is_runtime_data": True}).bind(lambda _: reconcile_tree(group, tree, f"_bake_{tree.session_uid}", scope=scope)).map(lambda _: tree)
 
-    interface = Interface(inputs=inputs, outputs=(Socket(key=RESULT, kind=socket_type_of(value)),))
-    return NodeGroup.of("bake_field", interface, {RESULT: value}, bpy.types.ShaderNodeTree).bind(
+    interface = Interface(inputs=inputs, outputs=tuple(Socket(key=key, kind=socket_type_of(value)) for key, value in outputs.items()))
+    return NodeGroup.of("bake_field", interface, outputs, bpy.types.ShaderNodeTree).bind(
         lambda group: remove_on_exit(scope, bpy.data.node_groups.remove, new_group(bpy.types.ShaderNodeTree, group.name)).bind(partial(installed, group))
     )
 
@@ -66,7 +64,7 @@ def route_signal(
     scope: ExitStack,
     tree: bpy.types.ShaderNodeTree,
     material: bpy.types.Material | None,
-    route: bpy.types.ShaderNodeTree | Closures | Displacement | Mapping[bpy.types.Material, Signal] | None,
+    route: bpy.types.ShaderNodeTree | Mapping[bpy.types.Material, Signal] | None,
     ports: Callable[[bpy.types.Material | None], Mapping[str | int, bpy.types.NodeSocket]],
     name: str,
     /,
@@ -74,9 +72,7 @@ def route_signal(
     kind: Literal["EMIT", "NORMAL"] = "EMIT",
     displaced: bool = True,
 ) -> Outcome[None]:
-    """Shows a field, sockets, closure values or a group output in place of a surface, over the mesh as the material displaces it or before."""
-    if isinstance(route, Closures):
-        return _undisplaced(scope, tree).bind(lambda _: show_closures(scope, tree, route))
+    """Shows a field, sockets or a group output in place of a surface, over the mesh as the material displaces it or before."""
 
     def node[N: bpy.types.Node](kind: type[N], /) -> Outcome[N]:
         return remove_on_exit(scope, tree.nodes.remove, new_node(tree, kind))
@@ -109,7 +105,7 @@ def route_signal(
         displacement = ()
         if isinstance(prior, bpy.types.ShaderNodeOutputMaterial):
             scope.callback(setattr, prior, "is_active_output", prior.is_active_output)
-            displacement = tuple(("Displacement", source) for source in displacement_sources(tree)) if displaced and not isinstance(route, Displacement) else ()
+            displacement = tuple(("Displacement", source) for source in displacement_sources(tree)) if displaced else ()
 
         def output(added: bpy.types.ShaderNodeOutputMaterial, /) -> Outcome[None]:
             added.target = "CYCLES"
@@ -127,8 +123,6 @@ def route_signal(
     match route:
         case bpy.types.ShaderNodeTree():
             signal = node(bpy.types.ShaderNodeGroup).bind(lambda added: set_group_tree(added, route).map(lambda _: added.outputs[0]))
-        case Displacement():
-            signal = node(bpy.types.ShaderNodeVectorMath).bind(lambda added: wired(added, enumerate(displacement_sources(tree)))).map(lambda added: added.outputs[0])
         case _:
             signal = option.of_optional(selected(route)).to_result_with(lambda: Fault.of(Reason.ABSENT, material or tree, member=name)).bind(emitted)
     shader, inlet = (bpy.types.ShaderNodeBsdfDiffuse, "Normal") if kind == "NORMAL" else (bpy.types.ShaderNodeEmission, "Color")
@@ -142,32 +136,7 @@ def displacement_sources(tree: bpy.types.ShaderNodeTree, /) -> tuple[bpy.types.N
     return tuple(link.from_socket for link in (links_of(sockets) if sockets is not None else ()) if not link.is_muted and link.is_valid and link.from_socket is not None)
 
 
-def _undisplaced(scope: ExitStack, tree: bpy.types.ShaderNodeTree, /) -> Outcome[None]:
-    """Unlinks the displacement of a working tree until the scope closes."""
-    output = tree.get_output_node("CYCLES")
-    if not isinstance(output, bpy.types.ShaderNodeOutputMaterial) or output.inputs is None:
-        return Error(Fault.of(Reason.ABSENT, tree, member="material output"))
-    target = output.inputs["Displacement"]
-    for link in links_of(target):
-        if link.from_socket is not None:
-            scope.callback(tree.links.new, link.from_socket, target)
-            tree.links.remove(link)
-    return Ok(None)
-
-
 # --- [CLOSURES]
-
-
-def closure_nodes(tree: bpy.types.ShaderNodeTree, /) -> tuple[bpy.types.Node, ...]:
-    """Finds the nodes of one tree that start a closure and feed it to something, those muted left out."""
-
-    def starts(node: bpy.types.Node, /) -> bool:
-        shaders = tuple(outlet for outlet in node.outputs if isinstance(outlet, bpy.types.NodeSocketShader) and links_of(outlet))
-        return bool(shaders) and not (
-            node.mute or isinstance(node, bpy.types.ShaderNodeGroup | bpy.types.NodeGroupInput) or any(isinstance(inlet, bpy.types.NodeSocketShader) for inlet in node.inputs)
-        )
-
-    return tuple(filter(starts, tree.nodes))
 
 
 def closure_inputs(node: bpy.types.Node, /) -> tuple[dict[str, Input], dict[str, tuple[Socket, bpy.types.NodeSocket]]]:
@@ -188,58 +157,6 @@ def closure_inputs(node: bpy.types.Node, /) -> tuple[dict[str, Input], dict[str,
         return lanes if any(lanes) or isinstance(inlet, bpy.types.NodeSocketColor) else None
 
     return {inlet.name: group_input(linked[inlet.name][0]) if inlet.name in linked else held(inlet) for inlet in live}, linked
-
-
-def show_closures(scope: ExitStack, tree: bpy.types.ShaderNodeTree, source: Closures, /) -> Outcome[None]:
-    """Puts an emission of each closure's values in its place, until the scope closes. A vector link brings them, as a color socket stores nothing below 0."""
-
-    @cache
-    def private(group: bpy.types.ShaderNodeTree, /) -> Outcome[bpy.types.ShaderNodeTree]:
-        copied = remove_on_exit(scope, bpy.data.node_groups.remove, copy_id(group))
-        return copied.bind(lambda made: show(made).map(lambda _: made))
-
-    def shown(held: bpy.types.ShaderNodeTree, closure: bpy.types.Node, /) -> Outcome[None]:
-        inputs, linked = closure_inputs(closure)
-        lanes = source.lanes(closure, inputs)
-        outlet = next(outlet for outlet in closure.outputs if isinstance(outlet, bpy.types.NodeSocketShader))
-        targets = tuple(link.to_socket for link in links_of(outlet) if link.to_socket is not None)
-        for target in targets:
-            scope.callback(held.links.new, outlet, target)
-
-        def placed[N: bpy.types.Node](kind: type[N], /) -> Outcome[N]:
-            return remove_on_exit(scope, held.nodes.remove, new_node(held, kind))
-
-        def constant(node: bpy.types.ShaderNodeCombineXYZ, /) -> Outcome[bpy.types.NodeSocket]:
-            return write(node, {f"inputs[{index}].default_value": lane for index, lane in enumerate(lanes)}).map(lambda _: node.outputs[0])
-
-        def fed(node: bpy.types.ShaderNodeGroup, group: bpy.types.ShaderNodeTree, /) -> Outcome[bpy.types.NodeSocket]:
-            wires = set_group_tree(node, group).bind(lambda _: completed(new_link(held, wire, node.inputs[name]) for name, (_, wire) in linked.items()))
-            return wires.map(lambda _: node.outputs[0])
-
-        def lit(light: bpy.types.ShaderNodeEmission, value: bpy.types.NodeSocket, /) -> Outcome[None]:
-            pairs = ((value, light.inputs["Color"]), *((light.outputs[0], target) for target in targets))
-            return completed(new_link(held, *pair) for pair in pairs).map(lambda _: None)
-
-        value = (
-            placed(bpy.types.ShaderNodeCombineXYZ).bind(constant)
-            if all(isinstance(lane, int | float) for lane in lanes)
-            else combined(placed(bpy.types.ShaderNodeGroup), field_tree(scope, combine_xyz(*lanes), tuple(socket for socket, _ in linked.values()))).bind(fed)
-        )
-        return combined(placed(bpy.types.ShaderNodeEmission), value).bind(lit)
-
-    def show(held: bpy.types.ShaderNodeTree, /) -> Outcome[None]:
-        closures, groups = closure_nodes(held), tuple(node for node in held.nodes if isinstance(node, bpy.types.ShaderNodeGroup) and not node.mute)
-
-        def owned(node: bpy.types.ShaderNodeGroup, /) -> Outcome[None]:
-            match node.node_tree:
-                case bpy.types.ShaderNodeTree() as inner:
-                    return private(inner).bind(lambda made: write(node, {"node_tree": made}, scope=scope)).map(lambda _: None)
-                case _:
-                    return Ok(None)
-
-        return completed(chain(map(owned, groups), (shown(held, closure) for closure in closures))).map(lambda _: None)
-
-    return show(tree)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
