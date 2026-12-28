@@ -7,9 +7,11 @@ using Rasm.Materials.Designs;
 using Rasm.Materials.Forming;
 using Rasm.RhinoCommon.Display.Analysis;
 using Rasm.RhinoCommon.Display.Drawing;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Materials;
 using Rasm.RhinoCommon.Widgets;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
 using Rhino.Render;
@@ -41,13 +43,14 @@ internal static class ControlEditor {
 
     internal static Widget Model(WidgetState<StudioState> state) {
         (StudioState studio, Option<Key> hovered) = (state.Value, state.Hovered.Filter(_ => !state.Held));
-        Seq<SurfaceTarget> walls = studio.Selected.Filter(static row => !row.IsFormed).Map(static row => row.Target).Strict();
+        Seq<SelectedSurface> walls = studio.Selected.Filter(static row => !row.IsFormed).Strict();
         return (from finish in studio.Finish
                 where !walls.IsEmpty && !studio.Bench.Original && (state.Session.Shows(StudioTools.Edit) || state.Session.Shows(StudioTools.Graph)) && DesignMaterial.Forming.IsSucc
                 select Widget.Deferred((nameof(Probe), finish.Formed), Probe(studio.Document, finish), probe =>
-                    Widget.Deferred((walls, finish.MappingChannel, finish.Projected(finish.Formed)), new MaterialTarget.Surfaces(walls).Reached(studio.Document).Bind(reached => finish.Repeated(studio.Document, reached)), meshes =>
+                    Widget.Deferred((walls.Map(static row => (row.Target, row.Revision)).Strict(), finish.MappingChannel, finish.Projected(finish.Formed)), Laid(studio, finish, walls), meshes =>
                         hovered.Bind(key => Place(finish.Design, key)).Map(place => Widget.Deferred((finish.Design, place),
-                            Shown(studio.Document, meshes, probe.Rest(finish.Design, place) | @catch(static error => !error.IsCancellation, static _ => IO.pure(Option<MaterialInfluence>.None))),
+                            Shown(studio.Document, meshes, DesignMaterial.Resolve(finish.Design, Some(studio.Document)).Bind(design => probe.Rest(design, place))
+                                | @catch(static error => !error.IsCancellation, static _ => IO.pure(Option<MaterialInfluence>.None))),
                             requiredForPresentation: false)).IfNone(Widget.Empty),
                     requiredForPresentation: false),
                 requiredForPresentation: false)).IfNone(Widget.Empty);
@@ -58,6 +61,10 @@ internal static class ControlEditor {
         return segments.Zip(segments.Tail).Rev().Choose(pair => pair is (Key.Named { Name: var step }, Key.Named { Name: var path })
             && design.Step(step).Exists(held => held.Lanes(path).IsSome) ? Some($"{step}.{path}") : None).Head;
     }
+
+    private static IO<Seq<Mesh>> Laid(StudioState studio, MaterialFinish finish, Seq<SelectedSurface> walls)
+        => new MaterialTarget.Surfaces(walls.Map(static row => row.Target).Strict()).Reached(studio.Document).Bind(reached => reached.MapM(surface =>
+            finish.Repeated(studio.Document, [surface]) | @catch(static error => error.HasReason(RhinoReason.Missing), static _ => IO.pure(Seq<Mesh>())))).Map(static meshes => meshes.Flatten().Strict());
 
     private static IO<InfluenceProbe> Probe(RhinoDoc doc, MaterialFinish finish)
         => (from design in DesignMaterial.Resolve(finish.Design, Some(doc))

@@ -121,8 +121,10 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
 
     public IO<SessionState> Shown => IO.lift(() => Volatile.Read(ref _applied).State);
 
+    [Description("What it shows, and the control a pointer rests on, or else the one a person has reached by keys")]
     public IO<(SessionView View, SolvedTheme Theme, Option<Key> Hovered)> Observed
-        => IO.lift(() => Volatile.Read(ref _applied)).Map(static held => (held.View, held.Mount.Theme, held.State.Hovered));
+        => IO.lift(() => Volatile.Read(ref _applied)).Map(static held => (held.View, held.Mount.Theme,
+            held.State.Hovered || held.Mount.Keys.Focus.Filter(static focus => focus.Traversed).Bind(focus => Named(held.Mount, focus.Node))));
 
     public Source<SessionState> Changed => _changes.Source;
 
@@ -395,17 +397,18 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
 
     // --- [TURNS]
 
-    private static Option<Key> Hovered(Held held) {
-        Mount mount = held.Mount;
-        return mount.Pointers.Hover.Head.Match(Some: path => {
-            Seq<Key> segments = new Key.Path(path).Segments;
-            return mount.Laid.Map.Owners(path).Choose(owner => owner.Interaction is Interaction.Choose choose
-                ? new ChoiceTiles(choose, owner.Layout).Under(path).Map(static tile => tile.Key)
-                : None).Head
-                || mount.Laid.Map.Node(path).Bind(static layout => layout.View.Case<View.Mark>()).Bind(static mark => mark.Key)
-                || s_properties.Find(property => segments.Window(property.Segments.Count).Any(run => run.SequenceEqual(property.Segments))).Map(static property => property.Key)
-                || path.Rev().Find(static key => key is Key.Named or Key.Path);
-        }, None: () => mount.Pointers.Capture.IsSome || held.State.Hidden || mount.Stage.Phase != StagePhase.Active ? None : held.SceneHover);
+    private static Option<Key> Hovered(Held held)
+        => held.Mount.Pointers.Hover.Head.Match(Some: path => Named(held.Mount, path),
+            None: () => held.Mount.Pointers.Capture.IsSome || held.State.Hidden || held.Mount.Stage.Phase != StagePhase.Active ? None : held.SceneHover);
+
+    private static Option<Key> Named(Mount mount, Seq<Key> path) {
+        Seq<Key> segments = new Key.Path(path).Segments;
+        return mount.Laid.Map.Owners(path).Choose(owner => owner.Interaction is Interaction.Choose choose
+            ? new ChoiceTiles(choose, owner.Layout).Under(path).Map(static tile => tile.Key)
+            : None).Head
+            || mount.Laid.Map.Node(path).Bind(static layout => layout.View.Case<View.Mark>()).Bind(static mark => mark.Key)
+            || s_properties.Find(property => segments.Window(property.Segments.Count).Any(run => run.SequenceEqual(property.Segments))).Map(static property => property.Key)
+            || path.Rev().Find(static key => key is Key.Named or Key.Path);
     }
 
     private static Fin<(Held Next, Dispatch Dispatch)> Settled(Held held, (Mount Next, Dispatch Dispatch) stepped)

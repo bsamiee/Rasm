@@ -71,25 +71,35 @@ internal static class DrawingEditor {
                             select written)
             select laid);
 
-    private static IO<Unit> Read(StudioState state, string path, FilePath file)
+    private static IO<Unit> Read(StudioState state, string path, FilePath file, Option<UnitsNet.Length> wide)
         => from drawing in SvgFile.Read(file.To()).OffMainThread | @catch(static error => error.HasReason(ImagingReason.Unsupported), static error =>
                IO.fail<VectorDrawing>(Error.New(error.Code, LocalText.Write("This drawing holds something that cannot come along: {what}. Turn text into outlines and flatten filters, then choose the file again.", ("what", error.Message)), error)))
            from slack in IO.lift(Slack(state))
            from places in IO.lift(drawing.Waypoints(slack, state.Bench.Clears))
-           from own in IO.lift(Across(places).Filter(static width => width > UnitsNet.Length.Zero).ToFin(Fault.Of(RhinoReason.Missing, nameof(VectorDrawing.Shapes))))
-           from asked in StudioPanel.Interface.Ask(state.Document,
-               TextureImport.Sized("Size of the drawing", "Width", Drawn(state).Filter(_ => Followed(state) == Some(file)).IfNone(own), "Lines that state a width of their own grow with it."),
-               width => Led(state, path, drawing with { Unit = Some(drawing.Unit.IfNone(VectorDrawing.UserUnit) * (width / own)) }, file))
-           select asked;
+           from laid in Across(places).Filter(static width => width > UnitsNet.Length.Zero).Match(
+               Some: own => StudioPanel.Interface.Ask(state.Document,
+                   TextureImport.Sized("Size of the drawing", "Width", wide.IfNone(own), "Lines that state a width of their own grow with it."),
+                   width => Led(state, path, drawing with { Unit = Some(drawing.Unit.IfNone(VectorDrawing.UserUnit) * (width / own)) }, file)),
+               None: () => Led(state, path, drawing, file))
+           select laid;
+
+    private static IO<Unit> Again(StudioState state, string path, FilePath file)
+        => IO.lift(() => FilePath.From(DesignMaterial.FindAsset(state.Document, file.To()))).OnMainThread.Bind(found => Read(state, path, found, Drawn(state)));
 
     private static Fin<UnitsNet.Length> Slack(StudioState state)
         => state.Finish.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialFinish))).Map(static finish => finish.Formed / finish.Texels / 2);
 
     private static IO<Unit> Led(StudioState state, string path, VectorDrawing drawing, Option<FilePath> file)
         => from slack in IO.lift(Slack(state))
+           from places in IO.lift(drawing.Waypoints(slack, state.Bench.Clears)).OffMainThread
            from edit in IO.lift(() => MaterialEdit.Follow(path, drawing, slack, state.Bench.Clears, file.Map(static held => held.To()))).OffMainThread
-           from written in StudioState.Source(state.Document).Write(new Commit<StudioState>("Follow a Drawing", now => StudioState.Designed.Changed(now, design => design.Edit(edit))))
+           from written in StudioState.Source(state.Document).Write(new Commit<StudioState>("Follow a Drawing", now => StudioState.Designed.Changed(now, design => design.Edit(edit)).Map(next =>
+               next.Finish.Map(finish => next.With(Holding(finish, places))).IfNone(next))))
            select written;
+
+    private static MaterialFinish Holding(MaterialFinish finish, Seq<field_waypoint> places)
+        => places.Map(static at => (double)(float.Max(at.position.X, at.position.Y) + at.width)).Max(0d) / finish.Formed.Meters.ToDouble() is > 1d and var repeats
+            ? finish.Widened((int)double.Ceiling(repeats)) : finish;
 
     private static IO<Unit> Laid(StudioState state, string label, Seq<Placed<PieceDrawing>> pieces)
         => StudioState.Source(state.Document).Write(new Commit<StudioState>(label, now => now.With((_, own) => own with { Drawings = pieces })));
@@ -113,15 +123,15 @@ internal static class DrawingEditor {
             Help = "Closed curves, open curves and hatches in one plane, at their size. Pick them again after you change them.",
         },
         Row.Run<StudioState>("Choose a File…", static state => Follower(state).ToFin(Fault.Of(RhinoReason.Missing, nameof(field_stroke))).Map(path => StockDialog
-            .File("Choose a Drawing", new FileRules(FileChoice.Open) { Kinds = [("SVG", ["svg"])] }, state.Document).Bind(file => Read(state, path.Place, file)))) with {
+            .File("Choose a Drawing", new FileRules(FileChoice.Open) { Kinds = [("SVG", ["svg"])] }, state.Document).Bind(file => Read(state, path.Place, file, Drawn(state).Filter(_ => Followed(state) == Some(file)))))) with {
             Shown = static state => Follower(state).IsSome,
-            Help = "An SVG stays sharp at any size. You set how wide it is.",
+            Help = "An SVG stays sharp at any size. You set how wide it is. One larger than a repeat of the material makes the repeat larger, so nothing of it is cut off.",
         },
         StudioTools.Note("Followed", static state => Followed(state).Map(static file => LocalText.Write("Follows {file}", ("file", LocalText.Isolated(Path.GetFileName(file.To())))))
             || Conversions.Present(Laid(state) > 0 && Follower(state).IsNone, state).Map(static held => LocalText.Write("{count, plural, one {{count, number} drawn piece} other {{count, number} drawn pieces}}", ("count", Laid(held))))),
-        Row.Run<StudioState>("Read the File Again", static state => (Follower(state), Followed(state)).Apply((path, file) => Read(state, path.Place, file)).As().ToFin(Fault.Of(RhinoReason.Missing, nameof(SvgFile)))) with {
-            Shown = static state => Followed(state).Exists(static file => File.Exists(file.To())),
-            Help = "Takes what you changed in the file since.",
+        Row.Run<StudioState>("Read the File Again", static state => (Follower(state), Followed(state)).Apply((path, file) => Again(state, path.Place, file)).As().ToFin(Fault.Of(RhinoReason.Missing, nameof(SvgFile)))) with {
+            Shown = static state => Followed(state).IsSome,
+            Help = "Takes what you changed in the file since. A file that is not where it was is looked for beside the model.",
         },
         Row.Run<StudioState>("Take the Drawing Off", static state => Follower(state).Match(
             Some: path => StudioState.Source(state.Document).Write(new Commit<StudioState>("Take the Drawing Off", now => StudioState.Designed.Changed(now, design => design.Edit(path.Path.Reset())))),

@@ -28,6 +28,7 @@ namespace Rasm.RhinoCommon.Render.Materials;
 [Description("A design with its scale, how it lies and how finely it forms, as an object wears it")]
 public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance {
     private const long HeldTexels = 1L << 24;
+    private const int FinestSide = 1 << 13;
 
     internal (Option<MaterialDesign> Previous, Option<string> Shaders, Option<string> Origin) Reading { get; init; }
 
@@ -63,6 +64,16 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
             OffsetMeters = new Vector3d(Across, Up, 0d) * Width.Meters.ToDouble(), Rotation = new Vector3d(0d, 0d, Rotation),
         },
     };
+
+    [Description("The same material with so many of its repeats in one, where they lay, each formed as finely as far as 8,192 texels on a side go. What is drawn over it has that much more room before it comes round")]
+    public MaterialFinish Widened(int repeats)
+        => this with {
+            Placed = Some(Width * repeats),
+            Across = Across / repeats,
+            Up = Up / repeats,
+            MappedScale = MappedScale * repeats,
+            Texels = int.Max(Texels, int.Min(FinestSide, int.CreateSaturating((long)Texels * repeats))),
+        };
 
     // --- [READING]
 
