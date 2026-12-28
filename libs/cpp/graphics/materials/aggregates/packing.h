@@ -347,11 +347,18 @@ private:
     static constexpr constant float edge_radius
         MEANING("Radius of the edge two neighboring faces meet in, times the exponent less one, over their distance from the middle, each turned 63.4 degrees from the next") = 3.0776835F;
 
-    static auto corner_exponent(const float roundness) -> float { return 1.0F + metal::mix(edge_radius, 1.0F, roundness) / roundness; }
+    static auto corner_exponent(const float roundness) -> float { return 1.0F + edge_radius / roundness; }
 
     static auto facet_swell(const float exponent) -> float { return metal::powr(1.0F + 0.5F * float(faces) / (exponent + 1.0F), 1.0F / exponent); }
 
-    static auto facet_extent(const float exponent) -> float { return metal::powr(1.0F + 0.5F * float(faces) * metal::powr(1.0F / 3.0F, 0.5F * exponent), -1.0F / exponent); }
+    static constexpr constant float corner_facing MEANING("Cosine between a corner of the body and each of the three faces that meet in it") = 0.7946545F;
+
+    static auto facet_extent(const float exponent) -> float { return metal::powr(1.0F + 3.0F * metal::powr(corner_facing, exponent), -1.0F / exponent); }
+
+    MEANING("Growth of the body its faces are cut from, so that what they leave falls through the same hole and fills as much as the whole one") auto facet_growth() const -> float {
+        const float cap = (shape.facets * shape.facets + shape.facets_spread * shape.facets_spread / 3.0F) * (3.0F - shape.facets) / 4.0F;
+        return metal::exp(float(faces) * shape.breakage * cap / 3.0F);
+    }
 
     auto shaped(const Site site, const float3 normal) const -> Shape;
 
@@ -776,7 +783,7 @@ inline auto material_packing::shaped(const Site site, const float3 normal) const
     const float3 radii = site.breadth * float3(1.0F / drawn.x, 1.0F, drawn.y);
     const metal::float3x3 frame = Shape::oriented(site.lean, site.alignment);
     const float exponent = corner_exponent(drawn.z);
-    const float swell = facet_swell(exponent);
+    const float swell = facet_growth() * facet_swell(exponent);
     const float extent = swell * facet_extent(exponent);
     return {frame, radii, exponent, swell, extent, extent * metal::length(radii * (normal * frame)), form.zwx, chances.xyz};
 }
@@ -801,10 +808,9 @@ inline auto material_packing::shaped(const Site site, const float3 normal) const
     const float fullest = thinned * (1.0F - metal::log(1.0F + thinned) / (2.0F + thinned));
     const float whole = metal::min(safe_div(volume, form.solidity()), crowding);
     const float2 poured = whole * float2(1.0F, rolled.reach > 0.0F ? metal::min(rolled.content, safe_div(crowding, whole, 1.0F)) : 1.0F);
-    const float cap = (form.facets * form.facets + form.facets_spread * form.facets_spread / 3.0F) * (3.0F - form.facets) / 4.0F;
-    const float body = M_PI_F / 6.0F * slenderness * metal::exp(-float(faces) * form.breakage * cap);
+    const float body = M_PI_F / 6.0F * slenderness;
     const float even = safe_div(1.0F, clustering.ceiling() * richest);
-    const float longest = facet_swell(corner_exponent(form.proportions(1.0F).z)) * facet_extent(corner_exponent(least.z)) / least.x;
+    const float longest = facet_growth() * facet_swell(corner_exponent(form.proportions(1.0F).z)) * facet_extent(corner_exponent(least.z)) / least.x;
     const auto loaded = [&](const uint index, const Loaded& held) __attribute__((always_inline)) {
         const material_grading::Sizes sizes = grading.step(index);
         const float2 share = poured * sizes.share;
