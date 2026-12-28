@@ -452,42 +452,44 @@ inline auto material_interlacing::step() const -> shading_pattern_steps {
     });
 
     const auto drawn = [&](const Crossing_strand laid) __attribute__((always_inline)) -> Interlacing_sample {
-        const material_interlaced_way own = ways.first[laid.way];
-        const Dual<2> along = laid.along;
-        const uint4 words = pcg(uint4(weave.numbered(laid.way, laid.number), seed, laid.way, 0U));
-        const float2 forward = along.slope * safe_div(1.0F, metal::length_squared(along.slope));
-        const Dual<2> phase = along + own.advance * own.wavelength * laid.number;
-        const Dual<2> path = own.course(phase, 0.0F);
-        const Dual<2> raised = own.lift == 0.0F ? Dual<2>() : (own.lead > 0.0F ? own.course(phase, own.lead) : path) * own.lift;
-        const float together = 1.0F - metal::smoothstep(0.0F, parted, metal::abs(own.sway * metal::dot(path.slope, forward)));
-        const auto coiled = [&](const float quarter, const float reach)
-                                __attribute__((always_inline)) { return own.twist > 0.0F ? cospi(along * (2.0F / own.twist) + (laid.number - quarter)) * (0.5F * reach * together) : Dual<2>(); };
-        const float drift = own.tolerance > 0.0F ? own.tolerance * normal_quantile(unit_draws(words)).x : 0.0F;
-        const Dual<2> aside = path * own.sway + coiled(0.0F, own.width) + drift;
-        const float slant = metal::dot(aside.slope, forward);
-        const float narrowing = metal::rsqrt(1.0F + slant * slant);
-        const Dual<2> offset = (laid.across - aside) * Dual<2>(narrowing, aside.curvature * forward * (-slant * narrowing * narrowing * narrowing));
+        return by_reference([&]() __attribute__((always_inline)) -> Interlacing_sample {
+            const material_interlaced_way own = ways.first[laid.way];
+            const Dual<2> along = laid.along;
+            const uint4 words = pcg(uint4(weave.numbered(laid.way, laid.number), seed, laid.way, 0U));
+            const float2 forward = along.slope * safe_div(1.0F, metal::length_squared(along.slope));
+            const Dual<2> phase = along + own.advance * own.wavelength * laid.number;
+            const Dual<2> path = own.course(phase, 0.0F);
+            const Dual<2> raised = own.lift == 0.0F ? Dual<2>() : (own.lead > 0.0F ? own.course(phase, own.lead) : path) * own.lift;
+            const float together = 1.0F - metal::smoothstep(0.0F, parted, metal::abs(own.sway * metal::dot(path.slope, forward)));
+            const auto coiled = [&](const float quarter, const float reach)
+                                    __attribute__((always_inline)) { return own.twist > 0.0F ? cospi(along * (2.0F / own.twist) + (laid.number - quarter)) * (0.5F * reach * together) : Dual<2>(); };
+            const float drift = own.tolerance > 0.0F ? own.tolerance * normal_quantile(unit_draws(words)).x : 0.0F;
+            const Dual<2> aside = path * own.sway + coiled(0.0F, own.width) + drift;
+            const float slant = metal::dot(aside.slope, forward);
+            const float narrowing = metal::rsqrt(1.0F + slant * slant);
+            const Dual<2> offset = (laid.across - aside) * Dual<2>(narrowing, aside.curvature * forward * (-slant * narrowing * narrowing * narrowing));
 
-        const Crossing_contact crossed = laid.met.nearest(along.value);
-        const auto touching = [&] {
-            const material_interlaced_way beyond = ways.first[crossed.way];
-            const float leaning = metal::abs(metal::sin(own.direction - beyond.direction));
-            const float past = metal::max(metal::abs(along.value - crossed.place) * leaning - 0.5F * beyond.width, 0.0F);
-            const float round = crossed.side > 0.0F ? metal::max(0.5F * own.width - metal::abs(offset.value), 0.0F) : 0.0F;
-            return float2(past + round, crossed.side < 0.0F ? 1.0F - shaded * metal::exp(-safe_div(past, beyond.thickness, INFINITY)) : 1.0F);
-        };
-        const float2 near = crossed.side != 0.0F ? touching() : float2(INFINITY, 1.0F);
-        return {
-            .height = laid.met.lift(along, level) + raised + coiled(0.5F, own.thickness) + rest + own.cut(offset),
-            .area = own.cover(offset),
-            .edge = abs(offset) - 0.5F * own.width,
-            .heading = bearing(2.0F * (own.direction + metal::atan(slant))),
-            .contact = near.x,
-            .visibility = near.y,
-            .run = {Dual<2>(along.value, along.slope / narrowing), offset, false},
-            .key = words.x,
-            .way = laid.way
-        };
+            const Crossing_contact crossed = laid.met.nearest(along.value);
+            const auto touching = [&] {
+                const material_interlaced_way beyond = ways.first[crossed.way];
+                const float leaning = metal::abs(metal::sin(own.direction - beyond.direction));
+                const float past = metal::max(metal::abs(along.value - crossed.place) * leaning - 0.5F * beyond.width, 0.0F);
+                const float round = crossed.side > 0.0F ? metal::max(0.5F * own.width - metal::abs(offset.value), 0.0F) : 0.0F;
+                return float2(past + round, crossed.side < 0.0F ? 1.0F - shaded * metal::exp(-safe_div(past, beyond.thickness, INFINITY)) : 1.0F);
+            };
+            const float2 near = crossed.side != 0.0F ? touching() : float2(INFINITY, 1.0F);
+            return {
+                .height = laid.met.lift(along, level) + raised + coiled(0.5F, own.thickness) + rest + own.cut(offset),
+                .area = own.cover(offset),
+                .edge = abs(offset) - 0.5F * own.width,
+                .heading = bearing(2.0F * (own.direction + metal::atan(slant))),
+                .contact = near.x,
+                .visibility = near.y,
+                .run = {Dual<2>(along.value, along.slope / narrowing), offset, false},
+                .key = words.x,
+                .way = laid.way
+            };
+        });
     };
 
     const auto covered = [&](const uint way) -> Dual<2> {

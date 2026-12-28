@@ -63,7 +63,7 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(light) material_oiling {
     const Dual<2> filled = cut + pored * (1.0F - cut);
     const Dual<2> clouded = area * (veil * softness * softness * metal::exp(-worn / clinging));
     const Dual<2> covered = max(filled, clouded);
-    const auto level = [&] {
+    const auto level = [&]() __attribute__((always_inline)) {
         const Dual<2> groove = cut.value > 0.0F ? risen(held.recess, 1.0F - grooves) * cut : Dual<2>();
         const Dual<2> cells = held.cells.field();
         const Dual<2> pores = (held.pores - (1.0F - cells) * pored) * (1.0F - cut);

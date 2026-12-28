@@ -211,35 +211,37 @@ struct Cloth_sample {
             const float rounding = float(CHAR_BIT) * FLT_EPSILON * (metal::length_squared(shared) + 1.0F);
             const float total = hidden.x + hidden.y;
             const auto fibered = [&]() __attribute__((always_inline)) {
-                const float share = safe_div(1.0F, 1.0F - mean.solid);
-                const float2 spread = safe_div(float2(hidden.x - hidden.y, 2.0F * hidden.z), float2(total));
-                const float2 combed = total > rounding ? spread / metal::max(metal::length(spread), 1.0F) : float2(0.0F);
-                const float width = metal::sqrt(metal::sqrt(metal::saturate(total)));
-                const float3 body = metal::saturate(mean.color * share);
-                return with<&shading_surface_properties::base,
-                    &shading_surface_properties::diffuse_roughness,
-                    &shading_surface_properties::roughness,
-                    &shading_surface_properties::anisotropy,
-                    &shading_surface_properties::ior,
-                    &shading_surface_properties::opacity,
-                    &shading_surface_properties::thin_wall,
-                    &shading_surface_properties::subsurface,
-                    &shading_surface_properties::haze,
-                    &shading_surface_properties::haze_roughness,
-                    &shading_surface_properties::haze_anisotropy,
-                    &shading_surface_properties::haze_within>(dielectric_surface(),
-                    float4(body, 1.0F),
-                    1.0F,
-                    width,
-                    combed,
-                    cover > 0.0F ? mean.ior * share : shading_surface_properties_dielectric.ior,
-                    metal::saturate(cover),
-                    float(mean.passing > 0.0F),
-                    float4(body, mean.passing * share),
-                    float4(float3(1.0F), mean.flash * share),
-                    metal::min(M_SQRT2_F * width, 1.0F),
-                    combed,
-                    float(mean.flash > 0.0F));
+                return by_reference([&]() __attribute__((always_inline)) {
+                    const float share = safe_div(1.0F, 1.0F - mean.solid);
+                    const float2 spread = safe_div(float2(hidden.x - hidden.y, 2.0F * hidden.z), float2(total));
+                    const float2 combed = total > rounding ? spread / metal::max(metal::length(spread), 1.0F) : float2(0.0F);
+                    const float width = metal::sqrt(metal::sqrt(metal::saturate(total)));
+                    const float3 body = metal::saturate(mean.color * share);
+                    return with<&shading_surface_properties::base,
+                        &shading_surface_properties::diffuse_roughness,
+                        &shading_surface_properties::roughness,
+                        &shading_surface_properties::anisotropy,
+                        &shading_surface_properties::ior,
+                        &shading_surface_properties::opacity,
+                        &shading_surface_properties::thin_wall,
+                        &shading_surface_properties::subsurface,
+                        &shading_surface_properties::haze,
+                        &shading_surface_properties::haze_roughness,
+                        &shading_surface_properties::haze_anisotropy,
+                        &shading_surface_properties::haze_within>(dielectric_surface(),
+                        float4(body, 1.0F),
+                        1.0F,
+                        width,
+                        combed,
+                        cover > 0.0F ? mean.ior * share : shading_surface_properties_dielectric.ior,
+                        metal::saturate(cover),
+                        float(mean.passing > 0.0F),
+                        float4(body, mean.passing * share),
+                        float4(float3(1.0F), mean.flash * share),
+                        metal::min(M_SQRT2_F * width, 1.0F),
+                        combed,
+                        float(mean.flash > 0.0F));
+                });
             };
             const auto drawn = [&]() __attribute__((always_inline)) {
                 return with<&shading_surface_properties::opacity>(widened(beneath, metal::float2x2(hidden.x, hidden.z, hidden.z, hidden.y)), beneath.opacity * metal::saturate(cover));

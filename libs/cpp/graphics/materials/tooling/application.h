@@ -247,31 +247,33 @@ inline auto material_application::spacings() const -> metal::array<shading_patte
             const uint2 count = metal::min(uint2(metal::max(metal::floor(place + around) - first + 1.0F, 0.0F)), most);
 
             const auto patch_at = [&](const uint index) __attribute__((always_inline)) -> Patch {
-                const float2 cell = first + float2(index % count.x, index / count.x);
-                const uint4 words = hashed(int4(lattice.wrapped(int2(cell)), 0, 0), seed);
-                const float4 draws = unit_draws(words);
-                const float own = unit_draws(uint2(words.x << 16U)).x;
-                const float2 center = lattice.cell * (cell + 0.5F + straying * (draws.xy - 0.5F));
-                const auto over = [&] {
-                    return area(with<&Surface_location::point, &Surface_location::dx, &Surface_location::dy, &Surface_location::curvature>(
-                        at, float3(center, 0.0F), float3(sides[0], 0.0F), float3(sides[1], 0.0F), metal::float3x3(0.0F)));
-                };
-                const Dual<2> inside = area.field != 0U ? over() : Dual<2>(1.0F);
-                const float2 inward = inside.slope / size;
-                const float beside = bordering && metal::any(inward != 0.0F) ? metal::precise::atan2(-inward.x, inward.y) : 0.0F;
-                const float turned = swing * (2.0F * draws.z - 1.0F) + turn.mean(center, sides) + beside;
-                const metal::float2x2 frame = base * rotation(turned);
-                const Dual<2> along = plane_axis(at, frame[0]) - metal::dot(center, frame[0]);
-                const Dual<2> across = plane_axis(at, frame[1]) - metal::dot(center, frame[1]);
-                const auto lined = [&] { return Strand_guide{along, across + squared(along) * (0.5F * bow) + stray, false}; };
-                const Strand_guide guide = circling ? round_guide(at, center).steered(stray) : lined();
-                const Dual<2> edge = circling ? half_size.y - guide.across : min(half_size.x - abs(along), half_size.y - abs(guide.across));
-                const float2 after = cell - home;
-                const float row = (after.y * float(most.x) + after.x) * metal::sign(ordered);
-                const float2 worked_on = day_at(center);
-                const float2 days_after = worked_on - today;
-                const float order = metal::mix(draws.w, row, metal::abs(ordered)) + later * (3.0F * days_after.y + days_after.x);
-                return {guide, own < missed || inside.value <= 0.0F ? Dual<2>(-INFINITY) : edge, order, words.y, metal::any(days.pitch > 0.0F) ? days.key(worked_on, seed, 1U).x : 0U};
+                return by_reference([&]() __attribute__((always_inline)) -> Patch {
+                    const float2 cell = first + float2(index % count.x, index / count.x);
+                    const uint4 words = hashed(int4(lattice.wrapped(int2(cell)), 0, 0), seed);
+                    const float4 draws = unit_draws(words);
+                    const float own = unit_draws(uint2(words.x << 16U)).x;
+                    const float2 center = lattice.cell * (cell + 0.5F + straying * (draws.xy - 0.5F));
+                    const auto over = [&] {
+                        return area(with<&Surface_location::point, &Surface_location::dx, &Surface_location::dy, &Surface_location::curvature>(
+                            at, float3(center, 0.0F), float3(sides[0], 0.0F), float3(sides[1], 0.0F), metal::float3x3(0.0F)));
+                    };
+                    const Dual<2> inside = area.field != 0U ? over() : Dual<2>(1.0F);
+                    const float2 inward = inside.slope / size;
+                    const float beside = bordering && metal::any(inward != 0.0F) ? metal::precise::atan2(-inward.x, inward.y) : 0.0F;
+                    const float turned = swing * (2.0F * draws.z - 1.0F) + turn.mean(center, sides) + beside;
+                    const metal::float2x2 frame = base * rotation(turned);
+                    const Dual<2> along = plane_axis(at, frame[0]) - metal::dot(center, frame[0]);
+                    const Dual<2> across = plane_axis(at, frame[1]) - metal::dot(center, frame[1]);
+                    const auto lined = [&] { return Strand_guide{along, across + squared(along) * (0.5F * bow) + stray, false}; };
+                    const Strand_guide guide = circling ? round_guide(at, center).steered(stray) : lined();
+                    const Dual<2> edge = circling ? half_size.y - guide.across : min(half_size.x - abs(along), half_size.y - abs(guide.across));
+                    const float2 after = cell - home;
+                    const float row = (after.y * float(most.x) + after.x) * metal::sign(ordered);
+                    const float2 worked_on = day_at(center);
+                    const float2 days_after = worked_on - today;
+                    const float order = metal::mix(draws.w, row, metal::abs(ordered)) + later * (3.0F * days_after.y + days_after.x);
+                    return {guide, own < missed || inside.value <= 0.0F ? Dual<2>(-INFINITY) : edge, order, words.y, metal::any(days.pitch > 0.0F) ? days.key(worked_on, seed, 1U).x : 0U};
+                });
             };
             const auto over = fold(Steps<most.x * most.y>(count.x * count.y), Ranking<deepest>{}, [&](const uint index, const auto held) {
                 const Patch next = patch_at(index);

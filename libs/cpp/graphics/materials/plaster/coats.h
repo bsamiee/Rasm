@@ -151,21 +151,23 @@ struct Plaster_sample {
 
             const float3 path(mix.matrix.body.solved().free_path);
             const auto covering = [&](const Dual<2> area, const Dual<2> depth) __attribute__((always_inline)) {
-                const auto veiled = [&]() __attribute__((always_inline)) {
-                    const material_constituent paste{.color = shown.surface.base.rgb, .free_path = path, .ior = 1.0F};
-                    return recolored(shown.surface, paste.over(shading_surface_color(ground.surface), depth.value));
-                };
-                const Dual<2> edge = metal::isfinite(gone.inside.value) ? -gone.inside : Dual<2>(material_texel_unformed().edge_distance);
-                const Surface_state coat =
-                    ground.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat>(metal::all(path > 0.0F) ? veiled() : shown.surface, ground.coat + depth, ground.coat + depth)
-                        .with<&Surface_state::color_ior, &Surface_state::pores, &Surface_state::pore_depth, &Surface_state::pore_light, &Surface_state::moisture, &Surface_state::soaked>(
-                            shown.color_ior, shown.pores, shown.pore_depth, shown.pore_light, max(ground.moisture.field(), shown.moisture.field()), shown.soaked)
-                        .with<&Surface_state::hardness, &Surface_state::body_hardness, &Surface_state::constituent>(shown.hardness, shown.body_hardness, shown.constituent)
-                        .with<&Surface_state::constituent_edge, &Surface_state::constituent_breadth, &Surface_state::constituent_cleavage>(
-                            shown.constituent_edge, shown.constituent_breadth, shown.constituent_cleavage)
-                        .with<&Surface_state::edge, &Surface_state::deposit, &Surface_state::wear>(edge, 0.0F, metal::saturate(safe_div(whole.value - depth.value, whole.value)))
-                        .with<&Surface_state::pieces, &Surface_state::age>(dry.plates, mending ? mended : ground.age);
-                return area.value < 1.0F ? covered(ground, coat, area, 1.0F) : coat;
+                return by_reference([&]() __attribute__((always_inline)) {
+                    const auto veiled = [&]() __attribute__((always_inline)) {
+                        const material_constituent paste{.color = shown.surface.base.rgb, .free_path = path, .ior = 1.0F};
+                        return recolored(shown.surface, paste.over(shading_surface_color(ground.surface), depth.value));
+                    };
+                    const Dual<2> edge = metal::isfinite(gone.inside.value) ? -gone.inside : Dual<2>(material_texel_unformed().edge_distance);
+                    const Surface_state coat =
+                        ground.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat>(metal::all(path > 0.0F) ? veiled() : shown.surface, ground.coat + depth, ground.coat + depth)
+                            .with<&Surface_state::color_ior, &Surface_state::pores, &Surface_state::pore_depth, &Surface_state::pore_light, &Surface_state::moisture, &Surface_state::soaked>(
+                                shown.color_ior, shown.pores, shown.pore_depth, shown.pore_light, max(ground.moisture.field(), shown.moisture.field()), shown.soaked)
+                            .with<&Surface_state::hardness, &Surface_state::body_hardness, &Surface_state::constituent>(shown.hardness, shown.body_hardness, shown.constituent)
+                            .with<&Surface_state::constituent_edge, &Surface_state::constituent_breadth, &Surface_state::constituent_cleavage>(
+                                shown.constituent_edge, shown.constituent_breadth, shown.constituent_cleavage)
+                            .with<&Surface_state::edge, &Surface_state::deposit, &Surface_state::wear>(edge, 0.0F, metal::saturate(safe_div(whole.value - depth.value, whole.value)))
+                            .with<&Surface_state::pieces, &Surface_state::age>(dry.plates, mending ? mended : ground.age);
+                    return area.value < 1.0F ? covered(ground, coat, area, 1.0F) : coat;
+                });
             };
             const Dual<2> area = section.area * face.cover * (lap > 0.0F ? Dual<2>(1.0F) : kept);
             const Surface_state sealed = area.value > 0.0F ? covering(area, section.thickness) : ground;

@@ -625,40 +625,42 @@ inline auto material_cord::sampled(const Cordage& work, const Cord_path& path, c
         const float rate = math_tau / turn;
 
         const auto course = [&](const Dual<2> t, const float number, const float side) __attribute__((always_inline)) -> Yarn_crest {
-            const Dual<2> phase = t * (1.0F / turn) + number / whole_circuit;
-            const Dual<2> place = phase * (2.0F * whole_circuit);
-            const float whole = metal::floor(place.value);
-            const Dual<2> part = place - whole;
-            const float2 levels(level(whole, number, side), level(whole + 1.0F, number, side));
-            const float change = bearing_height * (levels.y - levels.x);
-            const Dual<2> raised = bearing_height * levels.x + change * (0.5F - 0.5F * cospi(part));
-            const Dual<2> climb = (change * M_PI_F * whole_circuit / turn) * cospi(part - 0.5F);
-            const float spin = flat ? math_tau : side * math_tau;
-            const float2 swing = bearing(spin * phase.value);
-            const Dual<2> cosine = phase.mapped(swing.x, -spin * swing.y, -spin * spin * swing.x);
-            const Dual<2> sine = phase.mapped(swing.y, spin * swing.x, -spin * spin * swing.y);
-            const auto banded = [&]() __attribute__((always_inline)) -> Yarn_crest {
-                const Dual<2> bend = sharpness * cosine;
-                const float reach = form.radius / sharpest;
-                return {t, -reach * asin(bend), raised, 0.5F * strand.diameter, 1.0F, (reach * sharpness * rate) * sine / sqrt(1.0F - squared(bend)), climb};
-            };
-            const auto rounded = [&]() __attribute__((always_inline)) -> Yarn_crest {
-                const Dual<2> reach = form.radius + raised;
-                const Dual<2> facing = sqrt(squared(cosine) + (squash * squash) * squared(sine));
-                const float turning = side * rate;
-                const float parted = form.depth / form.radius;
-                return {
-                    t,
-                    reach * sine,
-                    parted * reach * cosine,
-                    0.5F * strand.diameter * facing,
-                    1.0F,
-                    climb * sine + turning * reach * cosine,
-                    parted * (climb * cosine - turning * reach * sine),
-                    (0.5F * strand.diameter * (squash * squash - 1.0F) * turning) * sine * cosine / facing
+            return by_reference([&]() __attribute__((always_inline)) -> Yarn_crest {
+                const Dual<2> phase = t * (1.0F / turn) + number / whole_circuit;
+                const Dual<2> place = phase * (2.0F * whole_circuit);
+                const float whole = metal::floor(place.value);
+                const Dual<2> part = place - whole;
+                const float2 levels(level(whole, number, side), level(whole + 1.0F, number, side));
+                const float change = bearing_height * (levels.y - levels.x);
+                const Dual<2> raised = bearing_height * levels.x + change * (0.5F - 0.5F * cospi(part));
+                const Dual<2> climb = (change * M_PI_F * whole_circuit / turn) * cospi(part - 0.5F);
+                const float spin = flat ? math_tau : side * math_tau;
+                const float2 swing = bearing(spin * phase.value);
+                const Dual<2> cosine = phase.mapped(swing.x, -spin * swing.y, -spin * spin * swing.x);
+                const Dual<2> sine = phase.mapped(swing.y, spin * swing.x, -spin * spin * swing.y);
+                const auto banded = [&]() __attribute__((always_inline)) -> Yarn_crest {
+                    const Dual<2> bend = sharpness * cosine;
+                    const float reach = form.radius / sharpest;
+                    return {t, -reach * asin(bend), raised, 0.5F * strand.diameter, 1.0F, (reach * sharpness * rate) * sine / sqrt(1.0F - squared(bend)), climb};
                 };
-            };
-            return flat ? banded() : rounded();
+                const auto rounded = [&]() __attribute__((always_inline)) -> Yarn_crest {
+                    const Dual<2> reach = form.radius + raised;
+                    const Dual<2> facing = sqrt(squared(cosine) + (squash * squash) * squared(sine));
+                    const float turning = side * rate;
+                    const float parted = form.depth / form.radius;
+                    return {
+                        t,
+                        reach * sine,
+                        parted * reach * cosine,
+                        0.5F * strand.diameter * facing,
+                        1.0F,
+                        climb * sine + turning * reach * cosine,
+                        parted * (climb * cosine - turning * reach * sine),
+                        (0.5F * strand.diameter * (squash * squash - 1.0F) * turning) * sine * cosine / facing
+                    };
+                };
+                return flat ? banded() : rounded();
+            });
         };
         const auto crown_of = [&](const float number, const float side) -> Strand_crown {
             const float turns = path.along.value / turn + number / whole_circuit;

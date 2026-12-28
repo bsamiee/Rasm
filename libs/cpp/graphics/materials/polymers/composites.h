@@ -284,13 +284,15 @@ inline auto material_composite::spacings() const -> metal::array<shading_pattern
     // --- [FIBERS]
 
     const auto soaked = [&](const shading_surface_properties dry, const material_fiber fiber, const float load, const float polish) __attribute__((always_inline)) {
-        const auto turned = [&](const float outside) {
-            const float ratio = fiber.ior / outside;
-            return 8.0F * M_1_PI_F * load / fiber.diameter * mean_dielectric_fresnel(metal::max(ratio, 1.0F / ratio));
-        };
-        const Pigment wet{Pigment::from(Band_spectrum::reflecting(dry.base.rgb, dry.metamerism)).absorption * turned(1.0F), turned(resin.index())};
-        return with<&shading_surface_properties::opacity, &shading_surface_properties::roughness, &shading_surface_properties::thin_wall>(
-            beneath(dry, wet.over(Band_spectrum::reflecting(float3(layup.adhesive.solved().color)))), 1.0F, metal::max(dry.roughness, polish), 0.0F);
+        return by_reference([&]() __attribute__((always_inline)) {
+            const auto turned = [&](const float outside) {
+                const float ratio = fiber.ior / outside;
+                return 8.0F * M_1_PI_F * load / fiber.diameter * mean_dielectric_fresnel(metal::max(ratio, 1.0F / ratio));
+            };
+            const Pigment wet{Pigment::from(Band_spectrum::reflecting(dry.base.rgb, dry.metamerism)).absorption * turned(1.0F), turned(resin.index())};
+            return with<&shading_surface_properties::opacity, &shading_surface_properties::roughness, &shading_surface_properties::thin_wall>(
+                beneath(dry, wet.over(Band_spectrum::reflecting(float3(layup.adhesive.solved().color)))), 1.0F, metal::max(dry.roughness, polish), 0.0F);
+        });
     };
     const auto reinforce = [&](thread Cloth_layer& laid, const Laid_ply ply) __attribute__((noinline)) {
         const float scale = metal::exp2(ply.ply.coarsening);
@@ -319,23 +321,26 @@ inline auto material_composite::spacings() const -> metal::array<shading_pattern
         const Surface_location seat = before.stock.shifted(float3(repeat, 0.0F));
         const Dual<2> above = seat.along(outward);
         const auto overlooked = [&]() __attribute__((always_inline)) {
-            Cloth_layer layer{body.with<&Surface_state::stock>(seat), 0.0F};
-            const Dual<2> depth = above + sunken(layer, ply);
-            const Dual<2> filled = shape_coverage(-depth);
-            const Dual<2> cut = molded ? depth : max(depth, 0.0F);
-            const float share = layer.opacity.value;
-            const material_fiber fiber = ply.ply.body == material_ply_body_mat ? chopped.fiber : tows.weft_shows(cloth, seat.point.xy) ? cloth.weft.yarn.fiber : cloth.warp.yarn.fiber;
-            const auto bare = with<&shading_surface_properties::opacity, &shading_surface_properties::thin_wall>(layer.state.surface, 1.0F, 0.0F);
-            const auto wet = soaked(bare, fiber, fiber_volume * ply.ply.depth(), 0.0F);
-            const auto drowned = resin.over(phase_mixed(matrix, wet, share), metal::max(depth.value, 0.0F), molded ? roughness : torn);
-            const bool fibrous = share > 0.5F;
-            return layer.state.with<&Surface_state::stock, &Surface_state::height, &Surface_state::coat>(before.stock, before.height - cut, before.height - cut * (1.0F - filled * (1.0F - shrinkage)))
-                .with<&Surface_state::surface, &Surface_state::pores>(
-                    phase_mixed(phase_mixed(matrix, molded ? bare : wet, share), drowned, filled.value), max(before.pores, molded ? 1.0F - filled : Dual<2>()))
-                .with<&Surface_state::constituent, &Surface_state::element, &Surface_state::local_visibility>(
-                    uint(fibrous ? material_composite_constituent_fiber : material_composite_constituent_resin),
-                    fibrous ? layer.state.element : before.element,
-                    metal::mix(before.local_visibility, layer.state.local_visibility, share));
+            return by_reference([&]() __attribute__((always_inline)) {
+                Cloth_layer layer{body.with<&Surface_state::stock>(seat), 0.0F};
+                const Dual<2> depth = above + sunken(layer, ply);
+                const Dual<2> filled = shape_coverage(-depth);
+                const Dual<2> cut = molded ? depth : max(depth, 0.0F);
+                const float share = layer.opacity.value;
+                const material_fiber fiber = ply.ply.body == material_ply_body_mat ? chopped.fiber : tows.weft_shows(cloth, seat.point.xy) ? cloth.weft.yarn.fiber : cloth.warp.yarn.fiber;
+                const auto bare = with<&shading_surface_properties::opacity, &shading_surface_properties::thin_wall>(layer.state.surface, 1.0F, 0.0F);
+                const auto wet = soaked(bare, fiber, fiber_volume * ply.ply.depth(), 0.0F);
+                const auto drowned = resin.over(phase_mixed(matrix, wet, share), metal::max(depth.value, 0.0F), molded ? roughness : torn);
+                const bool fibrous = share > 0.5F;
+                return layer.state
+                    .with<&Surface_state::stock, &Surface_state::height, &Surface_state::coat>(before.stock, before.height - cut, before.height - cut * (1.0F - filled * (1.0F - shrinkage)))
+                    .with<&Surface_state::surface, &Surface_state::pores>(
+                        phase_mixed(phase_mixed(matrix, molded ? bare : wet, share), drowned, filled.value), max(before.pores, molded ? 1.0F - filled : Dual<2>()))
+                    .with<&Surface_state::constituent, &Surface_state::element, &Surface_state::local_visibility>(
+                        uint(fibrous ? material_composite_constituent_fiber : material_composite_constituent_resin),
+                        fibrous ? layer.state.element : before.element,
+                        metal::mix(before.local_visibility, layer.state.local_visibility, share));
+            });
         };
         const auto crossed = [&]() __attribute__((always_inline)) {
             const Dual<2> rise = above + 0.5F * ply.ply.thickness;

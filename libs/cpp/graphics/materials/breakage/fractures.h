@@ -1386,14 +1386,23 @@ MEANING("Reads every crack at a place. The last argument gives the share left th
         const auto struck = [&]() __attribute__((always_inline)) {
             const Crack_place star = cracks.star.at(frame.seed, with<&Surface_location::point>(stock, frame.axes * (frame.at - frame.aside)));
             const auto run = [&](const Fractured held, const Dual<2> away, const Dual<2> left, const float room, const float extent, const float side, const uint name) __attribute__((always_inline)) {
-                const auto entered = [&] {
-                    const Fracture_frame::Approach near{
-                        .ending = reciprocal * left.slope * frame.axes, .breadth = 0.5F * room, .limit = 0.25F * room, .span = room, .extent = extent, .closing = left.value, .open = 1.0F, .name = name
+                return by_reference([&]() __attribute__((always_inline)) {
+                    const auto entered = [&] {
+                        const Fracture_frame::Approach near{
+                            .ending = reciprocal * left.slope * frame.axes,
+                            .breadth = 0.5F * room,
+                            .limit = 0.25F * room,
+                            .span = room,
+                            .extent = extent,
+                            .closing = left.value,
+                            .open = 1.0F,
+                            .name = name
+                        };
+                        const float3 across = side * (reciprocal * away.slope * frame.axes);
+                        return held.joined(opened(cracks, frame, frame.approached(Fracture_frame::Route::straight(side), side * away.value, across, near), 0.0F, held), 0.0F);
                     };
-                    const float3 across = side * (reciprocal * away.slope * frame.axes);
-                    return held.joined(opened(cracks, frame, frame.approached(Fracture_frame::Route::straight(side), side * away.value, across, near), 0.0F, held), 0.0F);
-                };
-                return left.value > 0.0F && metal::isfinite(away.value) ? entered() : held;
+                    return left.value > 0.0F && metal::isfinite(away.value) ? entered() : held;
+                });
             };
             const auto radial = [&](const Fractured held, const Radial_crack crack, const Dual<2> away, const float side)
                                     __attribute__((always_inline)) { return crack.open(star.radius.value) ? run(held, away, crack.left(star.radius), star.breadth.x, 1.0F, side, crack.key) : held; };

@@ -275,21 +275,23 @@ template <typename Section>
                 const float way = direction + guided(lay, middle, breadth, 0.0F);
                 const float raised = standoff * metal::saturate(guided(clearance, middle, breadth, 1.0F));
                 const auto lying = [&](const Heap so, const float3 chance, const uint name) __attribute__((always_inline)) {
-                    const float2 heading = bearing(way + disorder * (2.0F * chance.x - 1.0F));
-                    const float size = longest * chance.y;
-                    const float foot = depth * chance.z;
-                    const float2 point = offset * rotation(heading) + float2(sprung ? 0.0F : 0.5F * size * reach.length, 0.0F);
-                    const float outside = metal::max(metal::abs(point.y) - 0.5F * size * reach.width, metal::max(-point.x, point.x - size * reach.length));
-                    const auto met = [&]() __attribute__((always_inline)) {
-                        const float order = raised + foot;
-                        const Heaped piece{point, heading, size, foot, raised, order, name, kind, false};
-                        const Heaped_section seen = section(piece, Dual<2>(point.x), Dual<2>(point.y));
-                        const float edge = seen.edge.value;
-                        const Heap near = with<&Heap::edge>(so, metal::min(so.edge, edge));
-                        const Heaped ranked = with<&Heaped::order, &Heaped::closed>(piece, sprung ? order + seen.rise.value : order, opaque && seen.whole && edge < -pixel - reach.stray);
-                        return seen.lies && edge < pixel + reach.stray ? near.laid(ranked) : near;
-                    };
-                    return outside < margin ? met() : so;
+                    return by_reference([&]() __attribute__((always_inline)) {
+                        const float2 heading = bearing(way + disorder * (2.0F * chance.x - 1.0F));
+                        const float size = longest * chance.y;
+                        const float foot = depth * chance.z;
+                        const float2 point = offset * rotation(heading) + float2(sprung ? 0.0F : 0.5F * size * reach.length, 0.0F);
+                        const float outside = metal::max(metal::abs(point.y) - 0.5F * size * reach.width, metal::max(-point.x, point.x - size * reach.length));
+                        const auto met = [&]() __attribute__((always_inline)) {
+                            const float order = raised + foot;
+                            const Heaped piece{point, heading, size, foot, raised, order, name, kind, false};
+                            const Heaped_section seen = section(piece, Dual<2>(point.x), Dual<2>(point.y));
+                            const float edge = seen.edge.value;
+                            const Heap near = with<&Heap::edge>(so, metal::min(so.edge, edge));
+                            const Heaped ranked = with<&Heaped::order, &Heaped::closed>(piece, sprung ? order + seen.rise.value : order, opaque && seen.whole && edge < -pixel - reach.stray);
+                            return seen.lies && edge < pixel + reach.stray ? near.laid(ranked) : near;
+                        };
+                        return outside < margin ? met() : so;
+                    });
                 };
                 const auto rooted = [&]() __attribute__((always_inline)) {
                     const uint count = Steps<material_heap_blades>(blades).count;

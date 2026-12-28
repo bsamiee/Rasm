@@ -537,58 +537,62 @@ struct Bed_reading {
         const Dual<2> joint = stain.vein > 0U && stain.reach > 0.0F ? fractures(veins.first[stain.vein - 1U].sized(), at.soaked, 1.0F, stain.reach).edge : Dual<2>(INFINITY);
 
         const auto beds_at = [&](const Strata_point place, const Strata_point rock, const float blur) __attribute__((always_inline)) {
-            const bool shown = blur <= 0.0F;
-            const auto softened = [&](const Strata_point held) __attribute__((always_inline)) {
-                return with<&Strata_point::depth>(held, with<&Dual<3>::variance>(held.depth, held.depth.variance + blur * blur * metal::length_squared(held.depth.slope)));
-            };
-            const Layer bed = layering.bed(softened(place), bedding);
-            const uint index = kind_of(bedded ? bed.key : at.element, bed.drawn.x);
-            const material_stratum kind = stratum(index);
-            const bool bushy = kind.growth.active();
-            const Strata_point base = with<&Strata_point::depth, &Strata_point::origin>(place, bed.height, float3(place.origin.x, 0.0F, place.origin.z));
-            const Strata_point within = bushy ? kind.growth.grown(base, branch(bed.key, bushes)) : place;
-            const Grain_sample lump = shown ? kind.grain(bushy || growth.active() ? within : rock, branch(bushy ? bed.key : layering.seed, crystals)) : Grain_sample{};
-            const Strata_point nucleus = shown ? within.displaced(lump.travel * (lump.seen * kind.purity)) : within;
-            const Stratigraphy_sample layers = layering.laminated(softened(nucleus), bed, Layer_grading{lamination.contrast * kind.lamination, lamination.coherence}, bushy);
+            return by_reference([&]() __attribute__((always_inline)) {
+                const bool shown = blur <= 0.0F;
+                const auto softened = [&](const Strata_point held) __attribute__((always_inline)) {
+                    return with<&Strata_point::depth>(held, with<&Dual<3>::variance>(held.depth, held.depth.variance + blur * blur * metal::length_squared(held.depth.slope)));
+                };
+                const Layer bed = layering.bed(softened(place), bedding);
+                const uint index = kind_of(bedded ? bed.key : at.element, bed.drawn.x);
+                const material_stratum kind = stratum(index);
+                const bool bushy = kind.growth.active();
+                const Strata_point base = with<&Strata_point::depth, &Strata_point::origin>(place, bed.height, float3(place.origin.x, 0.0F, place.origin.z));
+                const Strata_point within = bushy ? kind.growth.grown(base, branch(bed.key, bushes)) : place;
+                const Grain_sample lump = shown ? kind.grain(bushy || growth.active() ? within : rock, branch(bushy ? bed.key : layering.seed, crystals)) : Grain_sample{};
+                const Strata_point nucleus = shown ? within.displaced(lump.travel * (lump.seen * kind.purity)) : within;
+                const Stratigraphy_sample layers = layering.laminated(softened(nucleus), bed, Layer_grading{lamination.contrast * kind.lamination, lamination.coherence}, bushy);
 
-            const float3 own(kind.content);
-            const float3 across = bedded && bed.inside.value < 1.0F ? float3(stratum(kind_of(bed.beside, bed.drawn.y)).content) : own;
-            const float3 mean = bedded && bed.resolved.value < 1.0F ? averaged() : own;
-            const Dual<2> inside = bed.inside.pulled_back(place.pixel);
-            const Dual<2> seen = bed.resolved.pulled_back(place.pixel);
-            const auto content = [&](const int lane) { return mean[lane] + ((own[lane] - across[lane]) * inside + (across[lane] - mean[lane])) * seen; };
-            const Dual<2> drifting = swings.x > 0.0F ? mottle.drift(place, stream(clouds)) * swings.x : Dual<2>();
-            const Dual<2> patch = strayed + drifting + (swings.y > 0.0F ? veils.drift(place, stream(wisps)) * swings.y : Dual<2>());
-            const float4 layered = log_variance(bedding.contrast) + log_variance(lamination.contrast * kind.lamination);
-            const float4 clouded = gathering * gathering;
-            const auto fraction = [&](const int lane, const Dual<2> share) {
-                constexpr float poorest = 0.25F;
-                const Dual<2> unseen = layers.unseen[lane].pulled_back(place.pixel);
-                const Dual<2> lead = log(max(layers.grade[lane].pulled_back(place.pixel), poorest)) + 0.5F * (layered[lane] - unseen) + patch * gathering[lane];
-                return Mineral_fraction::of(share, lead, unseen + clouded[lane] * patch.variance, layered[lane] + clouded[lane] * swinging);
-            };
-            const Rock_texture mixture = Rock_texture::of(fraction(0, content(0)), fraction(1, content(1)), fraction(2, content(2)), levels);
-            const Rock_texture sorted = shown ? mixture.crystallized(lump, kind.purity) : mixture;
-            const Rock_texture seamed = fold(Steps<field_rows_limit>(partings.count), sorted, [&](const uint order, const Rock_texture held) __attribute__((always_inline)) {
-                const material_parting parting = partings.first[order];
-                const Seam_sample seam = parting.seam.laid(layers, stream(seams + order));
-                const Rock_texture filled = held.taken(parting.mineral, seam.share * (1.0F - parting.openness));
-                return parting.openness > 0.0F ? filled.opened(seam.share * parting.openness, seam.depth * (2.0F * parting.openness)) : filled;
+                const float3 own(kind.content);
+                const float3 across = bedded && bed.inside.value < 1.0F ? float3(stratum(kind_of(bed.beside, bed.drawn.y)).content) : own;
+                const float3 mean = bedded && bed.resolved.value < 1.0F ? averaged() : own;
+                const Dual<2> inside = bed.inside.pulled_back(place.pixel);
+                const Dual<2> seen = bed.resolved.pulled_back(place.pixel);
+                const auto content = [&](const int lane) { return mean[lane] + ((own[lane] - across[lane]) * inside + (across[lane] - mean[lane])) * seen; };
+                const Dual<2> drifting = swings.x > 0.0F ? mottle.drift(place, stream(clouds)) * swings.x : Dual<2>();
+                const Dual<2> patch = strayed + drifting + (swings.y > 0.0F ? veils.drift(place, stream(wisps)) * swings.y : Dual<2>());
+                const float4 layered = log_variance(bedding.contrast) + log_variance(lamination.contrast * kind.lamination);
+                const float4 clouded = gathering * gathering;
+                const auto fraction = [&](const int lane, const Dual<2> share) {
+                    constexpr float poorest = 0.25F;
+                    const Dual<2> unseen = layers.unseen[lane].pulled_back(place.pixel);
+                    const Dual<2> lead = log(max(layers.grade[lane].pulled_back(place.pixel), poorest)) + 0.5F * (layered[lane] - unseen) + patch * gathering[lane];
+                    return Mineral_fraction::of(share, lead, unseen + clouded[lane] * patch.variance, layered[lane] + clouded[lane] * swinging);
+                };
+                const Rock_texture mixture = Rock_texture::of(fraction(0, content(0)), fraction(1, content(1)), fraction(2, content(2)), levels);
+                const Rock_texture sorted = shown ? mixture.crystallized(lump, kind.purity) : mixture;
+                const Rock_texture seamed = fold(Steps<field_rows_limit>(partings.count), sorted, [&](const uint order, const Rock_texture held) __attribute__((always_inline)) {
+                    const material_parting parting = partings.first[order];
+                    const Seam_sample seam = parting.seam.laid(layers, stream(seams + order));
+                    const Rock_texture filled = held.taken(parting.mineral, seam.share * (1.0F - parting.openness));
+                    return parting.openness > 0.0F ? filled.opened(seam.share * parting.openness, seam.depth * (2.0F * parting.openness)) : filled;
+                });
+                const auto ringed = [&] {
+                    const Dual<2> fading = saturate((stain.reach - joint) * (4.0F / stain.reach));
+                    return seamed.taken(stain.mineral, stain.share * fading * (stain.rings.spacing > 0.0F ? stain.rings.settled(joint) : Dual<2>(1.0F)));
+                };
+                return Bed_reading{layers, kind, index, lump, with<&Rock_texture::fine>(joint.value < stain.reach ? ringed() : seamed, fraction(3, kind.porosity).share)};
             });
-            const auto ringed = [&] {
-                const Dual<2> fading = saturate((stain.reach - joint) * (4.0F / stain.reach));
-                return seamed.taken(stain.mineral, stain.share * fading * (stain.rings.spacing > 0.0F ? stain.rings.settled(joint) : Dual<2>(1.0F)));
-            };
-            return Bed_reading{layers, kind, index, lump, with<&Rock_texture::fine>(joint.value < stain.reach ? ringed() : seamed, fraction(3, kind.porosity).share)};
         };
         const auto bodied = [&](const Bed_reading& bed, const Strata_point& place) __attribute__((always_inline)) {
-            return fold(Steps<field_rows_limit>(inclusions.count), bed.texture, [&](const uint index, const Rock_texture rock) __attribute__((always_inline)) {
-                const material_inclusion kind = inclusions.first[index];
-                const bool draping = kind.draping > 0.0F;
-                const float content = draping ? 1.0F : kind.content(bed.index) * bed.layers.bed.grade[3].value;
-                const float crowding = draping ? 1.0F : kind.richest() * (1.0F + porosity.beds.contrast);
-                const auto hosted = [&](const Strata_point& middle) { return draping ? hosting(kind, middle) : content; };
-                return content * kind.bodies.volume > 0.0F ? rock.holding(kind, Rock_body::of(kind, place, crowding, stream(bodies + index), hosted)) : rock;
+            return by_reference([&]() __attribute__((always_inline)) {
+                return fold(Steps<field_rows_limit>(inclusions.count), bed.texture, [&](const uint index, const Rock_texture rock) __attribute__((always_inline)) {
+                    const material_inclusion kind = inclusions.first[index];
+                    const bool draping = kind.draping > 0.0F;
+                    const float content = draping ? 1.0F : kind.content(bed.index) * bed.layers.bed.grade[3].value;
+                    const float crowding = draping ? 1.0F : kind.richest() * (1.0F + porosity.beds.contrast);
+                    const auto hosted = [&](const Strata_point& middle) { return draping ? hosting(kind, middle) : content; };
+                    return content * kind.bodies.volume > 0.0F ? rock.holding(kind, Rock_body::of(kind, place, crowding, stream(bodies + index), hosted)) : rock;
+                });
             });
         };
         const float slab = sawn.surface.thickness;

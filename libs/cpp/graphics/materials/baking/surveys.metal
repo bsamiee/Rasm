@@ -172,30 +172,32 @@ MEANING("Entry of a piece in the table, taken where nobody has it yet, 0 where i
             return metal::array<Differential, 2>{{lanes[0], lanes[1]}};
         };
         const auto surrounded = [&](const Dual<2> loose, const Dual<2> water, const Dual<2> worn, const float laid) __attribute__((always_inline)) -> Surface_surroundings {
-            return with<&Surface_surroundings::sky,
-                &Surface_surroundings::visibility,
-                &Surface_surroundings::shapes,
-                &Surface_surroundings::finest,
-                &Surface_surroundings::narrowest,
-                &Surface_surroundings::runoff,
-                &Surface_surroundings::loose,
-                &Surface_surroundings::water,
-                &Surface_surroundings::worn,
-                &Surface_surroundings::washed,
-                &Surface_surroundings::region>(held.surroundings,
-                values_of(opened).xyz,
-                opened[3],
-                region.finest > 0.0F ? measured() : held.surroundings.shapes,
-                region.finest > 0.0F ? region.finest : held.surroundings.finest,
-                region.finest > 0.0F ? region.finest : held.surroundings.narrowest,
-                metal::is_null_texture(runoff) ? held.surroundings.runoff : flowing(),
-                loose,
-                water,
-                worn,
-                !metal::is_null_texture(washed) ? carried()[region.lane & 3U]
-                : laid > 0.0F                   ? laid
-                                                : held.surroundings.washed,
-                metal::is_null_texture(regions) ? held.surroundings.region : named());
+            return by_reference([&]() __attribute__((always_inline)) -> Surface_surroundings {
+                return with<&Surface_surroundings::sky,
+                    &Surface_surroundings::visibility,
+                    &Surface_surroundings::shapes,
+                    &Surface_surroundings::finest,
+                    &Surface_surroundings::narrowest,
+                    &Surface_surroundings::runoff,
+                    &Surface_surroundings::loose,
+                    &Surface_surroundings::water,
+                    &Surface_surroundings::worn,
+                    &Surface_surroundings::washed,
+                    &Surface_surroundings::region>(held.surroundings,
+                    values_of(opened).xyz,
+                    opened[3],
+                    region.finest > 0.0F ? measured() : held.surroundings.shapes,
+                    region.finest > 0.0F ? region.finest : held.surroundings.finest,
+                    region.finest > 0.0F ? region.finest : held.surroundings.narrowest,
+                    metal::is_null_texture(runoff) ? held.surroundings.runoff : flowing(),
+                    loose,
+                    water,
+                    worn,
+                    !metal::is_null_texture(washed) ? carried()[region.lane & 3U]
+                    : laid > 0.0F                   ? laid
+                                                    : held.surroundings.washed,
+                    metal::is_null_texture(regions) ? held.surroundings.region : named());
+            });
         };
         const auto weathered = [&]() __attribute__((always_inline)) {
             const auto levels = spread(ground);

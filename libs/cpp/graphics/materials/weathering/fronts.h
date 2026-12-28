@@ -398,16 +398,18 @@ inline auto material_preference::operator()(const Surface_state& held, const uin
             const auto resolved = [&](const int generation) { return frequency_clamp(pixel * metal::ldexp(1.0F, generation)); };
 
             const auto runner = [&](const int size, const Colony from, const Dual<2> outline) __attribute__((always_inline)) -> Front_arrival {
-                const float2 support = size == 0 ? float2(1.0F, 1.5F) : float2(0.5F, 1.0F);
-                const Dual<2> beside = along - from.origin.x;
-                const Dual<2> x = beside - min(max(beside, -from.cut.x), from.cut.y);
-                const Dual<2> y = across - from.origin.y;
-                const Front_outline rim(away(beside, y, size), outline);
-                const Dual<2> closed = 1.0F - shape_coverage(rim.away - 0.5F * (support.x + support.y), support.y - support.x) * (resolved(size) * from.near);
-                const Dual<2> path = max(reached(x, y), FLT_EPSILON * sites.spacing);
-                const Dual<2> bent = rim.distance(path);
-                const Dual<2> arrival = bent * (1.0F / from.pace) + from.wait;
-                return {arrival + closed * (arrival + exposure), x, y, bent, from.pace, from.wait};
+                return by_reference([&]() __attribute__((always_inline)) -> Front_arrival {
+                    const float2 support = size == 0 ? float2(1.0F, 1.5F) : float2(0.5F, 1.0F);
+                    const Dual<2> beside = along - from.origin.x;
+                    const Dual<2> x = beside - min(max(beside, -from.cut.x), from.cut.y);
+                    const Dual<2> y = across - from.origin.y;
+                    const Front_outline rim(away(beside, y, size), outline);
+                    const Dual<2> closed = 1.0F - shape_coverage(rim.away - 0.5F * (support.x + support.y), support.y - support.x) * (resolved(size) * from.near);
+                    const Dual<2> path = max(reached(x, y), FLT_EPSILON * sites.spacing);
+                    const Dual<2> bent = rim.distance(path);
+                    const Dual<2> arrival = bent * (1.0F / from.pace) + from.wait;
+                    return {arrival + closed * (arrival + exposure), x, y, bent, from.pace, from.wait};
+                });
             };
             const auto again = [&](const int4 site) __attribute__((always_inline)) { return runner(site.w, colony(site), strayed(site.w)); };
             const Nearest_arrivals race = fold(sizes, Nearest_arrivals{float2(INFINITY), int4(0), int4(0), -INFINITY, int4(0)}, [&](const uint generation, const Nearest_arrivals before) {

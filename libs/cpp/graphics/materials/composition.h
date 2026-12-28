@@ -207,7 +207,7 @@ inline auto material_contribution::lanes() const -> bool4 {
             return second.with<&Surface_state::surface, &Surface_state::conductor>(
                 *reinterpret_cast<const thread shading_surface_properties*>(&rows), named == uint(material_property_conductor) ? Band_spectrum() : second.conductor);
         };
-        const auto stated = [&] {
+        const auto stated = [&]() __attribute__((always_inline)) {
             const Surface_state taken = relief ? second.with<&Surface_state::recess, &Surface_state::recess_extent>(held.recess, held.recess_extent) : second;
             const auto around =
                 with<&Surface_surroundings::sky MATERIAL_PROPERTIES(NOTHING, AROUND_POINTER, NOTHING)>(taken.surroundings, taken.surroundings.sky MATERIAL_PROPERTIES(NOTHING, AROUND_BROAD, NOTHING));

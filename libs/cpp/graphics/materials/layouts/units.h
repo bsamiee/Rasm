@@ -701,21 +701,23 @@ public:
     [[gnu::always_inline]] auto courses(const Set_out_wall set, const Dual<2> trim) const -> Laid_units {
         const auto seen = [&](const float3 held) { return float2(held[lanes.x], held[lanes.y]); };
         const auto met = [&](const Laid_units held, const Unit_place unit) __attribute__((always_inline)) {
-            const auto opened = [&]() __attribute__((always_inline)) {
-                const float2 low = seen(2.0F * float3(unit.nominal.low) - float3(unit.piece.low));
-                const float2 high = seen(2.0F * float3(unit.nominal.high) - float3(unit.piece.high));
-                const auto beyond = [&](const float2 axis)
-                                        __attribute__((always_inline)) { return abs(plane_axis(at, axis) - 0.5F * metal::dot(low + high, axis)) - 0.5F * metal::dot(high - low, axis); };
-                return with<&Laid_units::opening>(held, min(held.opening, max(beyond(float2(1.0F, 0.0F)), beyond(float2(0.0F, 1.0F)))));
-            };
-            switch (row_at(units.bond.kinds, unit.kind).vacancy) {
-            case material_vacancy_none:
-                return with<&Laid_units::pair>(held, held.pair.met(clay(set, unit, trim)));
-            case material_vacancy_joint:
-                return held;
-            case material_vacancy_open:
-                return opened();
-            }
+            return by_reference([&]() __attribute__((always_inline)) {
+                const auto opened = [&]() __attribute__((always_inline)) {
+                    const float2 low = seen(2.0F * float3(unit.nominal.low) - float3(unit.piece.low));
+                    const float2 high = seen(2.0F * float3(unit.nominal.high) - float3(unit.piece.high));
+                    const auto beyond = [&](const float2 axis)
+                                            __attribute__((always_inline)) { return abs(plane_axis(at, axis) - 0.5F * metal::dot(low + high, axis)) - 0.5F * metal::dot(high - low, axis); };
+                    return with<&Laid_units::opening>(held, min(held.opening, max(beyond(float2(1.0F, 0.0F)), beyond(float2(0.0F, 1.0F)))));
+                };
+                switch (row_at(units.bond.kinds, unit.kind).vacancy) {
+                case material_vacancy_none:
+                    return with<&Laid_units::pair>(held, held.pair.met(clay(set, unit, trim)));
+                case material_vacancy_joint:
+                    return held;
+                case material_vacancy_open:
+                    return opened();
+                }
+            });
         };
         const auto window = [&](const float side) {
             float3 place = lanes.x == 0 && lanes.y == 1 ? float3(0.0F) : solid.point;

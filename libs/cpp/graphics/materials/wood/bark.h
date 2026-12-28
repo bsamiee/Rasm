@@ -493,10 +493,12 @@ inline auto material_bark_rings::around(const Strata_point& stem, const uint fie
         const float pulled = string.coverage() * unit_draws(uint2(string.element)).x;
         const float depth = metal::exp(variety * parting.share * triangular_quantile(unit_draws(int4(as_type<int>(plate), 0, 0, 0), seed).x));
         const auto toned = [&](const shading_surface_properties surface, const float shade, const Band_spectrum further, const float roughness) __attribute__((always_inline)) {
-            const Band_spectrum own = Pigment::from(Band_spectrum::reflecting(surface.base.rgb, surface.metamerism)).absorption;
-            const Band_spectrum seen = Pigment{own.mapped(further, [&](const float4 had, const float4 more) { return shade * metal::max(had + more, 0.0F); }), 1.0F}.opaque();
-            return with<&shading_surface_properties::base, &shading_surface_properties::metamerism, &shading_surface_properties::roughness, &shading_surface_properties::diffuse_roughness>(
-                surface, float4(seen.color(), 1.0F), seen.metamerism(), roughness, roughness);
+            return by_reference([&]() __attribute__((always_inline)) {
+                const Band_spectrum own = Pigment::from(Band_spectrum::reflecting(surface.base.rgb, surface.metamerism)).absorption;
+                const Band_spectrum seen = Pigment{own.mapped(further, [&](const float4 had, const float4 more) { return shade * metal::max(had + more, 0.0F); }), 1.0F}.opaque();
+                return with<&shading_surface_properties::base, &shading_surface_properties::metamerism, &shading_surface_properties::roughness, &shading_surface_properties::diffuse_roughness>(
+                    surface, float4(seen.color(), 1.0F), seen.metamerism(), roughness, roughness);
+            });
         };
         const auto faced = [&](const uint step, const Faced before) __attribute__((always_inline)) -> Faced {
             const uint index = step == 0U ? change.under : change.over;

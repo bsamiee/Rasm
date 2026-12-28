@@ -432,7 +432,7 @@ typedef struct material_aggregate {
     auto operator()(const Particle_bed bed, const Particle_exposure exposure, const Finish finish, const Around... around) const -> Surface_state;
 
     [[gnu::always_inline]] auto operator()(const Particle_bed bed, const Particle_exposure exposure) const -> Surface_state {
-        return (*this)(bed, exposure, [](const thread Particle_mineral& stone, const thread Aggregate_sample&) { return stone; });
+        return (*this)(bed, exposure, [](const thread Particle_mineral& stone, const thread Aggregate_sample&) __attribute__((always_inline)) { return stone; });
     }
 
     auto surface(const Aggregate_sample& found, const material_particle_kind& stone, const float3 host = 0.0F) const -> Particle_mineral;
@@ -629,7 +629,7 @@ struct material_packing::Particle {
             const float rate = metal::dot(initial.slope, normal);
             const float lower = -metal::dot(initial.slope, center) - metal::max(rate * depth, 0.0F);
             const float limit = rate > 0.0F ? depth : 0.0F;
-            const auto refined = [&] {
+            const auto refined = [&]() __attribute__((always_inline)) {
                 const auto across = section(normal);
                 const float2 end(limit, across(limit).z);
                 const float2 first(middle, rate / initial.gain);
@@ -1538,22 +1538,24 @@ template <typename Finish, typename... Around>
 
     const auto finished = [&](const thread Surface_state& host, const thread Particle_mineral& stone, const thread Aggregate_sample& place, const Dual<2> share, const uint constituent)
                               __attribute__((always_inline)) -> Filled_face {
-        const Particle_mineral work = finish(stone, place);
-        const auto patchy = [&] { return positive_share(undulation(place.stock, 0.5F * place.breadth, branch(place.element, 1U)) + normal_quantile(left)).value; };
-        const shading_surface_properties filmed = left > 0.0F ? phase_mixed(work.surface, binder.surface, left < 1.0F && place.share.value > 0.0F ? patchy() : left) : work.surface;
-        const bool named = place.share.value > 0.0F && host.dominated_by(filmed, share.value);
-        const Dual<2> firm = share * (1.0F - work.lumps);
-        const Dual<2> area = with<&Dual<2>::variance>(firm, firm.value * (1.0F - firm.value));
-        const Surface_state face = host.replaced(filmed, share, constituent, binder.pores * work.lumps)
-                                       .with<&Surface_state::wear, &Surface_state::hardness>(
-                                           metal::max(host.wear, work.wear * share.value), work.hardness.value > 0.0F ? mix(host.hardness, work.hardness, area) : host.hardness);
-        const uint element = host.element != 0U && place.element != 0U ? branch(host.element, place.element) : place.element;
-        return {
-            .state = named ? face.with<&Surface_state::stock, &Surface_state::element, &Surface_state::edge, &Surface_state::constituent_edge, &Surface_state::constituent_breadth>(
-                                 place.stock, element, place.edge, place.edge, place.breadth)
-                           : face,
-            .grains = work.relief * share
-        };
+        return by_reference([&]() __attribute__((always_inline)) -> Filled_face {
+            const Particle_mineral work = finish(stone, place);
+            const auto patchy = [&] { return positive_share(undulation(place.stock, 0.5F * place.breadth, branch(place.element, 1U)) + normal_quantile(left)).value; };
+            const shading_surface_properties filmed = left > 0.0F ? phase_mixed(work.surface, binder.surface, left < 1.0F && place.share.value > 0.0F ? patchy() : left) : work.surface;
+            const bool named = place.share.value > 0.0F && host.dominated_by(filmed, share.value);
+            const Dual<2> firm = share * (1.0F - work.lumps);
+            const Dual<2> area = with<&Dual<2>::variance>(firm, firm.value * (1.0F - firm.value));
+            const Surface_state face = host.replaced(filmed, share, constituent, binder.pores * work.lumps)
+                                           .with<&Surface_state::wear, &Surface_state::hardness>(
+                                               metal::max(host.wear, work.wear * share.value), work.hardness.value > 0.0F ? mix(host.hardness, work.hardness, area) : host.hardness);
+            const uint element = host.element != 0U && place.element != 0U ? branch(host.element, place.element) : place.element;
+            return {
+                .state = named ? face.with<&Surface_state::stock, &Surface_state::element, &Surface_state::edge, &Surface_state::constituent_edge, &Surface_state::constituent_breadth>(
+                                     place.stock, element, place.edge, place.edge, place.breadth)
+                               : face,
+                .grains = work.relief * share
+            };
+        });
     };
     const Packed packed = poured.met(faced.settings.section(binder.stock.moved(binder.stock.normal(), worn)), faced, Even_content{}, 1.0F, around...);
     const auto sanded = [&]() __attribute__((always_inline)) -> Filled_face {
@@ -1567,7 +1569,7 @@ template <typename Finish, typename... Around>
         return {.state = laid.state.constituent == 1U ? bordered() : laid.state, .grains = laid.grains};
     };
     const Filled_face filled = packed.fines.value > 0.0F ? sanded() : Filled_face{.state = binder};
-    const auto rendered = [&](const thread Aggregate_sample& found) {
+    const auto rendered = [&](const thread Aggregate_sample& found) __attribute__((always_inline)) {
         const auto stony = [&]() __attribute__((always_inline)) {
             const uint index = mineral(found.element, packing.grading.halvings(found.grade));
             const material_particle_kind stone = parts.first[index].kind;
