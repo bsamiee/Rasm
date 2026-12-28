@@ -78,7 +78,7 @@ typedef struct SUBJECT(pattern) material_ties {
 
     auto rim(const Surface_state& held) const -> Dual<2>;
 
-    auto operator()(const Surface_state held) const -> Surface_state;
+    auto operator()(const Surface_state& held) const -> Surface_state;
 
 private:
     auto laid() const -> bool { return metal::all(float2(fixings.spacing) > 0.0F) && radius > 0.0F; }
@@ -117,9 +117,9 @@ typedef struct SUBJECT(form) material_formwork {
     float prying PARAMETER(parameter_unit_one, 0.0F, 8.0F, "How much sooner the skin fails beside a joint or a tie, in standard deviations of its hold") USUAL(0.0F, 3.0F);
     uint32_t seed SEED("Draw of the boards and of the open places");
 #ifdef __METAL_VERSION__
-    auto pressed(const Surface_state held, const Dual<2> tied = INFINITY) const -> struct Formed_face;
+    auto pressed(const Surface_state& held, const Dual<2> tied = INFINITY) const -> struct Formed_face;
 
-    auto marked(const Surface_state body, const Surface_state lining, const Dual<2> skin) const -> Surface_state;
+    auto marked(const Surface_state& body, const Surface_state& lining, const Dual<2> skin) const -> Surface_state;
 #endif
 } material_formwork;
 
@@ -206,7 +206,7 @@ inline auto material_lift_joints::operator()(const Field_site& at, const Read re
 
 // --- [LINING]
 
-[[gnu::always_inline]] inline auto material_formwork::pressed(const Surface_state held, const Dual<2> tied) const -> Formed_face {
+[[gnu::always_inline]] inline auto material_formwork::pressed(const Surface_state& held, const Dual<2> tied) const -> Formed_face {
     return by_reference([&]() __attribute__((always_inline)) -> Formed_face {
         enum Stream : uint { sheets = 1U, openings, crumbs };
 
@@ -219,12 +219,12 @@ inline auto material_lift_joints::operator()(const Field_site& at, const Read re
             const auto near = [&](const Dual<2> distance) __attribute__((always_inline)) { return exp(max(distance, 0.0F) / -metal::max(leakage, finest_relief)); };
             const Dual<2> beside = divided ? near(-lining.edge) : Dual<2>();
             const Dual<2> bored = metal::isfinite(tied.value) ? near(tied) : Dual<2>();
-            const Dual<2> parted = divided ? patches(undulation(held.site, run, branch(seed, openings)), opened) : Dual<2>();
+            const Dual<2> parted = divided && opened > 0.0F ? patches(undulation(held.site, run, branch(seed, openings)), opened) : Dual<2>();
             const Dual<2> lost = max(parted * beside, bored);
             const Dual<2> drunk = lining.pores * (thirst * lognormal(variety, standard) / metal::max(uses, 1.0F));
 
             const Dual<2> weakness = variety * standard + prying * max(beside, bored);
-            const Dual<2> torn = with<&material_patches::seed>(tears, branch(tears.seed, key))(lining.unit.within, weakness);
+            const Dual<2> torn = tears.share * depth > 0.0F ? with<&material_patches::seed>(tears, branch(tears.seed, key))(divided ? lining.unit.within : held.site, weakness) : Dual<2>();
             const Dual<2> fallen = max(torn * depth, lost * washout);
             const Dual<2> broken = saturate(fallen / finest_relief);
 
@@ -255,7 +255,7 @@ inline auto material_lift_joints::operator()(const Field_site& at, const Read re
     });
 }
 
-[[gnu::always_inline]] inline auto material_formwork::marked(const Surface_state body, const Surface_state lining, const Dual<2> skin) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_formwork::marked(const Surface_state& body, const Surface_state& lining, const Dual<2> skin) const -> Surface_state {
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
         const float bled = skin.value * lining.pores.value * stain / metal::max(uses, 1.0F);
         const Dual<2> left = skin * fibers;
@@ -275,7 +275,7 @@ inline auto material_lift_joints::operator()(const Field_site& at, const Read re
 
 inline auto material_ties::rim(const Surface_state& held) const -> Dual<2> { return laid() ? nearest(held).distance() - radius : Dual<2>(INFINITY); }
 
-[[gnu::always_inline]] inline auto material_ties::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_ties::operator()(const Surface_state& held) const -> Surface_state {
     const auto bored = [&]() __attribute__((always_inline)) {
         const Fixing tie = nearest(held);
         const Dual<2> distance = tie.distance();

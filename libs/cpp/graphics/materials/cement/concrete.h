@@ -89,7 +89,7 @@ typedef struct ROLE(substance, 1.5F) SUBJECT(form) material_concrete {
     constexpr float halving = 12.0F;
     constexpr float held_air = 0.11F;
 
-    const Formed_face face = form.pressed(held, ties.rim(held));
+    const Formed_face face = form.pressed(held, form.transfer > 0.0F ? ties.rim(held) : Dual<2>(INFINITY));
     const bool layered = lifts.height > 0.0F;
     const Lift lift = layered ? lifts.laid(held.site, held.period) : Lift{};
     const Dual<2> worn = max(held.surroundings.worn, 0.0F);
@@ -97,8 +97,12 @@ typedef struct ROLE(substance, 1.5F) SUBJECT(form) material_concrete {
 
     const float risen = layered ? lifts.tone * lift.visibility(held.site).value * lift.standard + lift.gathered(lifts, held.site) : 0.0F;
     const uint pour = layered ? lift.key : face.draw;
-    const material_batch batch = row_at(batches, 1U + row_drawn<&material_batch::share, &material_batch::name>(batches, [&](const uint name) { return unit_draws(pour, seed, name).x; }));
+    const auto tint = [&] {
+        const uint index = row_drawn<&material_batch::share, &material_batch::name>(batches, [&](const uint name) { return unit_draws(pour, seed, name).x; });
+        return row_at(batches, 1U + index);
+    };
     const bool mixed = batches.count > 0U;
+    const material_batch batch = mixed ? tint() : material_batch{};
     const material_matrix closed = with<&material_matrix::skin, &material_matrix::seed>(
         matrix, with<&material_skin::burnish>(matrix.skin, matrix.skin.burnish * face.polish), layered && lifts.seam > 0.0F ? branch(matrix.seed, lift.key) : matrix.seed);
     const material_mix poured{
