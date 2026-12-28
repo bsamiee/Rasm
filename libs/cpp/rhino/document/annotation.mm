@@ -9,6 +9,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -21,6 +22,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <type_traits>
 #include <unordered_map>
 #include <utility>
@@ -849,23 +851,51 @@ auto line_record(const ON_Line& line) -> rhino_line { return {.from = std::bit_c
 
 auto arc_record(const ON_Arc& arc) -> rhino_arc { return {.plane = values::plane_record(arc.plane), .radius = arc.radius, .angle = std::bit_cast<rhino_interval>(arc.DomainRadians())}; }
 
-auto angular_display(const ON_DimAngular& dimension, const ON_DimStyle& style, double scale) -> std::expected<rhino_angular_display, values::Rhino_error> {
-    std::array<ON_3dPoint, 4> rect{};
-    static_cast<void>(dimension.GetTextRect(rect.data()));
-    std::array<ON_Line, 2> lines{};
-    std::array<bool, 2> has_line{};
+struct Dimension_drawing {
+    std::array<ON_3dPoint, 4> text{};
+    std::array<ON_Line, 3> lines{};
     std::array<ON_Arc, 2> arcs{};
-    std::array<bool, 2> has_arc{};
-    return values::require(dimension.GetDisplayLines(nullptr, &style, scale, rect.data(), lines.data(), has_line.data(), arcs.data(), has_arc.data(), 2, 2), values::Rhino_error::declined)
-        .transform([&] {
-            return rhino_angular_display{
-                .lines = {line_record(lines[0]), line_record(lines[1])},
-                .arcs = {arc_record(arcs[0]), arc_record(arcs[1])},
-                .has_line = {has_line[0], has_line[1]},
-                .has_arc = {has_arc[0], has_arc[1]},
-                .reserved = {}
-            };
-        });
+    std::array<bool, 3> lined{};
+    std::array<bool, 2> arced{};
+    bool has_text{};
+};
+
+auto drawing_of(const ON_Dimension& dimension, const ON_DimStyle& style, double scale) -> std::expected<Dimension_drawing, values::Rhino_error> {
+    const auto drawn_by = [&dimension](auto draw) {
+        Dimension_drawing seed{};
+        seed.has_text = dimension.GetTextRect(seed.text.data());
+        return values::filled(seed, values::Rhino_error::declined, draw);
+    };
+    return borrowed(ON_DimAngular::Cast(&dimension))
+        .transform([&](const ON_DimAngular& angular) {
+            return drawn_by([&](Dimension_drawing& drawn) {
+                return angular.GetDisplayLines(nullptr, &style, scale, drawn.text.data(), drawn.lines.data(), drawn.lined.data(), drawn.arcs.data(), drawn.arced.data(), 2, 2);
+            });
+        })
+        .or_else([&] {
+            return borrowed(ON_DimOrdinate::Cast(&dimension)).transform([&](const ON_DimOrdinate& ordinate) {
+                return drawn_by([&](Dimension_drawing& drawn) { return ordinate.GetDisplayLines(&style, scale, drawn.text.data(), drawn.lines.data(), drawn.lined.data(), 3); });
+            });
+        })
+        .value_or(std::unexpected{values::Rhino_error::mismatched});
+}
+
+template <typename Row, std::size_t Count, typename Record, std::regular_invocable<const Row&> Encode>
+auto encode_drawn(const std::array<Row, Count>& rows, const std::array<bool, Count>& drawn, std::span<Record, Count> records, Encode encode) -> std::uint32_t {
+    const auto written = std::ranges::transform(
+        std::views::zip(rows, drawn) | std::views::filter([](const auto& row) static { return std::get<1>(row); }), records.begin(), [&encode](const auto& row) { return encode(std::get<0>(row)); });
+    return static_cast<std::uint32_t>(std::ranges::distance(records.begin(), written.out));
+}
+
+auto dimension_display(const ON_Dimension& dimension, const ON_DimStyle& style, double scale) -> std::expected<rhino_dimension_display, values::Rhino_error> {
+    return drawing_of(dimension, style, scale).transform([](const Dimension_drawing& drawn) static {
+        rhino_dimension_display display{};
+        display.text = std::bit_cast<rhino_text_corners>(drawn.text);
+        display.has_text = drawn.has_text;
+        display.line_count = encode_drawn(drawn.lines, drawn.lined, std::span{display.lines}, line_record);
+        display.arc_count = encode_drawn(drawn.arcs, drawn.arced, std::span{display.arcs}, arc_record);
+        return display;
+    });
 }
 
 }
@@ -891,9 +921,9 @@ extern "C" rhino_status rhino_dimension_layer_set(uint32_t document, rhino_uuid 
     });
 }
 
-extern "C" rhino_status rhino_dim_angular_display_lines_read(const void* dimension, const void* style, double scale, rhino_angular_display* display) noexcept {
+extern "C" rhino_status rhino_dimension_display_read(const void* dimension, const void* style, double scale, rhino_dimension_display* display) noexcept {
     return values::boundary(
-        borrowed(display), [dimension, style, scale] { return values::build_from(angular_display, values::as<ON_DimAngular>(dimension), values::as<ON_DimStyle>(style), values::positive(scale)); });
+        borrowed(display), [dimension, style, scale] { return values::build_from(dimension_display, values::as<ON_Dimension>(dimension), values::as<ON_DimStyle>(style), values::positive(scale)); });
 }
 
 // --- [HATCHES]

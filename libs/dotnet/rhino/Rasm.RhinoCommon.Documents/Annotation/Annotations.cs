@@ -340,26 +340,35 @@ public static class Annotations {
 
     public static IO<(Seq<Line> Lines, Seq<Arc> Arcs, Seq<Point3d> Text)> Display(AnnotationBase annotation, DimensionStyle style, double scale)
         => IO.lift(Fin<(Seq<Line> Lines, Seq<Arc> Arcs, Seq<Point3d> Text)> () => {
-            static (Seq<Line> Lines, Seq<Arc> Arcs, Seq<Point3d> Text) Drawing(
-                System.Collections.Generic.IEnumerable<Line> lines, Point3d[] corners, System.Collections.Generic.IEnumerable<Arc> arcs)
-                => (toSeq(lines).Filter(static line => line.IsValid).Strict(), toSeq(arcs).Filter(static arc => arc.IsValid).Strict(), toSeq(corners));
+            static (Seq<Line> Lines, Seq<Arc> Arcs, Seq<Point3d> Text) Drawing(System.Collections.Generic.IEnumerable<Line> lines, Point3d[] corners)
+                => (toSeq(lines).Filter(static line => line.IsValid).Strict(), [], toSeq(corners));
 
             return Fault.Unless(scale is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, scale).Bind(_ => annotation switch {
                 LinearDimension linear when linear.GetTextRectangle(out Point3d[] text) && linear.GetDisplayLines(style, scale, out System.Collections.Generic.IEnumerable<Line> lines)
-                    => Drawing(lines, text, []),
+                    => Drawing(lines, text),
                 RadialDimension radial when radial.GetTextRectangle(out Point3d[] text) && radial.GetDisplayLines(style, scale, out System.Collections.Generic.IEnumerable<Line> lines)
-                    => Drawing(lines, text, []),
-                OrdinateDimension ordinate when ordinate.GetTextRectangle(out Point3d[] text) && ordinate.GetDisplayLines(style, scale, out System.Collections.Generic.IEnumerable<Line> lines)
-                    => Drawing(lines, text, []),
-                Centermark mark when mark.GetDisplayLines(style, scale, out System.Collections.Generic.IEnumerable<Line> lines) => Drawing(lines, [], []),
-                AngularDimension angular when angular.GetTextRectangle(out Point3d[] text) && angular.GetDisplayLines(style, scale, out Line[] lines, out Arc[] arcs)
-                    => Drawing(lines.Where(static line => line.Length > 0d), text, arcs.Where(static arc => arc.Radius > 0d)),
+                    => Drawing(lines, text),
+                Centermark mark when mark.GetDisplayLines(style, scale, out System.Collections.Generic.IEnumerable<Line> lines) => Drawing(lines, []),
+                Dimension dimension and (AngularDimension or OrdinateDimension) => DimensionDisplay(dimension, style, scale),
                 Leader leader => LeaderDisplay(leader, style, scale),
                 TextEntity note => TextDisplay(note),
                 Dimension => Fault.Of(RhinoReason.Declined, annotation.AnnotationType),
                 _ => Fault.Of(RhinoReason.Unsupported, annotation.AnnotationType),
             });
         }).OnMainThread;
+
+    private static unsafe Fin<(Seq<Line> Lines, Seq<Arc> Arcs, Seq<Point3d> Text)> DimensionDisplay(Dimension dimension, DimensionStyle style, double scale)
+        => Native.Value<rhino_dimension_display>(
+                dimension.AnnotationType,
+                display => DocumentNative.rhino_dimension_display_read(
+                    (void*)Interop.NativeGeometryConstPointer(dimension), (void*)Native.ConstPointer(style), scale, display),
+                dimension, style)
+            .Map(static display => (
+                Lines: LanguageExt.Seq.createRange(((ReadOnlySpan<Line>)display.lines)[..checked((int)display.line_count)]),
+                Arcs: LanguageExt.Seq.createRange(((ReadOnlySpan<Arc>)display.arcs)[..checked((int)display.arc_count)]),
+                Text: Conversions.Present(display.has_text, display.text).Map(Corners).IfNone([])));
+
+    private static Seq<Point3d> Corners(rhino_text_corners held) => LanguageExt.Seq.createRange((ReadOnlySpan<Point3d>)held.corners);
 
     private static Fin<(Seq<Line> Lines, Seq<Arc> Arcs, Seq<Point3d> Text)> LeaderDisplay(Leader leader, DimensionStyle style, double scale) {
         Seq<Point3d> points = Conversions.Rows(leader.Points3D);
@@ -385,6 +394,6 @@ public static class Annotations {
                 corners => DocumentNative.rhino_annotation_text_corners_read((void*)Interop.NativeGeometryConstPointer(annotation), corners),
                 annotation)
             .ToOption()
-            .Map(static held => Seq(held.corners[0], held.corners[1], held.corners[2], held.corners[3]).Filter(static point => point.IsValid).Strict())
+            .Map(static held => Corners(held).Filter(static point => point.IsValid).Strict())
             .Filter(static points => points.Count is 4);
 }

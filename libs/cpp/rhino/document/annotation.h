@@ -99,17 +99,19 @@ typedef struct rhino_text_run {
     bool has_font;
 } rhino_text_run;
 
-typedef struct rhino_angular_display {
-    rhino_line lines[2];
-    rhino_arc arcs[2];
-    bool has_line[2];
-    bool has_arc[2];
-    uint8_t reserved[4];
-} rhino_angular_display;
-
 typedef struct rhino_text_corners {
     rhino_point corners[4];
 } rhino_text_corners;
+
+typedef struct rhino_dimension_display {
+    rhino_line lines[3];
+    rhino_arc arcs[2];
+    rhino_text_corners text;
+    uint32_t line_count;
+    uint32_t arc_count;
+    bool has_text;
+    uint8_t reserved[7];
+} rhino_dimension_display;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -129,7 +131,7 @@ typedef struct rhino_text_corners {
 
 [[gnu::nothrow]] rhino_status rhino_annotation_runs_write(void* annotation, const rhino_text_run* _Nullable runs, size_t count);
 
-[[gnu::nothrow]] rhino_status rhino_dim_angular_display_lines_read(const void* dimension, const void* style, double scale, rhino_angular_display* display);
+[[gnu::nothrow]] rhino_status rhino_dimension_display_read(const void* dimension, const void* style, double scale, rhino_dimension_display* display);
 
 [[gnu::nothrow]] rhino_status rhino_annotation_text_corners_read(const void* annotation, rhino_text_corners* corners);
 
