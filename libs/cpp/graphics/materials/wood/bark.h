@@ -442,8 +442,8 @@ inline auto material_bark_rings::around(const Strata_point& stem, const uint fie
         .motion = motion,
         .filling = {.open = 1.0F}
     };
-    const auto cracked = [&] { return fractures(cracks, grown, parting.opening * (1.0F / parting.opening.value), reach > 0.0F ? -metal::log(least_share) * reach : 0.0F); };
-    const Fractured crack = parting.opening.value > 0.0F ? cracked() : Fractured{.edge = INFINITY, .stock = grown};
+    const Fractured crack = parting.opening.value > 0.0F ? fractures(cracks, grown, parting.opening * (1.0F / parting.opening.value), reach > 0.0F ? -metal::log(least_share) * reach : 0.0F)
+                                                         : Fractured{.edge = INFINITY, .stock = grown};
     const uint plate = furrows.divides() && parting.share > 0.0F ? crack.piece : held.element;
     const Surface_location seated = crack.stock;
     const bool split = crack.edge.value < INFINITY;

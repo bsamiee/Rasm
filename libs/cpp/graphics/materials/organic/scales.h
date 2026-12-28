@@ -115,7 +115,7 @@ struct Nearest_scale {
         const float open = rounded(site.width.value);
         const float rim = metal::exp2(0.5F * open * (1.0F - 2.0F * rows.nesting - corner * open));
         const float2 lapped(1.0F / metal::max((1.0F - rows.nesting) * (1.0F - overlap), shortest), 1.0F);
-        const auto crowned = [&] {
+        const auto crowned = [&]() __attribute__((always_inline)) {
             const float2 behind(site.along.value - site.body.nape, site.counted.value);
             const auto large = rows.around(site, branch(seed, 1U), metal::exp2(pearl));
             return collected<row_neighbors>([&](const uint index) {
@@ -147,7 +147,9 @@ struct Nearest_scale {
             const auto way = [&](const uint rank) { return own[rank].apart(site).value(); };
             const auto clear = [&](const uint rank, const float2 at) __attribute__((always_inline)) {
                 const auto place = Dual_vector<2, 2>::variables(way(rank) + at);
-                return length(place) * (1.0F - rim / radius(own[rank], place));
+                const Dual<2> distance = length(place);
+                const float2 extent = own[rank].half_extent;
+                return distance - rim * safe_div(distance, radius(own[rank], place), Dual<2>(metal::min(extent.x, extent.y)));
             };
             const Seat seat = fold(Steps<4U>(), Seat{(way(0U) + way(1U) + way(2U)) / -3.0F, 0.0F, INFINITY}, [&](const uint, const Seat held) {
                 const Dual<2> first = clear(0U, held.at);
@@ -202,7 +204,7 @@ struct Nearest_scale {
 }
 
 [[gnu::always_inline]] inline auto material_scaled_skin::operator()(const Surface_state held) const -> Surface_state {
-    const auto scaled = [&] {
+    const auto scaled = [&]() __attribute__((always_inline)) {
         constexpr uint rings = 4U;
         const Skin_place skin = anatomy.mapped(held.stock, branch(seed, 0U));
         const Nearest_scale found = scales.nearest(skin, branch(seed, 1U));

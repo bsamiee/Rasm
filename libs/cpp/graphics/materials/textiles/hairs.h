@@ -41,10 +41,10 @@ typedef struct ROLE(finish, 0.05F) SUBJECT(form) material_hairs {
     float lie PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How flat those hairs lie, upright at 0") USUAL(0.3F, 0.8F);
 #ifdef __METAL_VERSION__
     MEANING("Chance of a hair at its middle for a single hair, at the sample for hairs too fine to see apart") template <uint Visits = material_strand_visits, typename Rooted = struct Rooted_anywhere>
-    auto brushed(const Surface_state held, const Dual<2> opacity, const Rooted rooted = {}) const -> struct Cloth_layer;
+    auto brushed(const Surface_state& held, const Dual<2> opacity, const Rooted rooted = {}) const -> struct Cloth_layer;
 
     MEANING("Hairs that stand out from the edge of a piece, a pitch apart, their density the share of places along it that hold one. The air past the edge shows them alone") auto fringed(
-        const Surface_state held) const -> Surface_state;
+        const Surface_state& held) const -> Surface_state;
 #endif
     STAGE
 } material_hairs;
@@ -128,7 +128,7 @@ inline auto material_hair_color::operator()(const float place, const float stret
 // --- [HAIRS]
 
 template <uint Visits, typename Rooted>
-[[gnu::always_inline]] inline auto material_hairs::brushed(const Surface_state held, const Dual<2> opacity, const Rooted rooted) const -> Cloth_layer {
+[[gnu::always_inline]] inline auto material_hairs::brushed(const Surface_state& held, const Dual<2> opacity, const Rooted rooted) const -> Cloth_layer {
     return by_reference([&]() __attribute__((always_inline)) -> Cloth_layer {
         const float kept = 1.0F - shorn;
         const float3 ground = held.surface.base.rgb;
@@ -164,7 +164,7 @@ template <uint Visits, typename Rooted>
     });
 }
 
-[[gnu::always_inline]] inline auto material_hairs::fringed(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_hairs::fringed(const Surface_state& held) const -> Surface_state {
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
         constexpr float seated = 0.1F;
         const Surface_location at = held.stock;

@@ -75,9 +75,9 @@ typedef struct material_panel_substance {
     material_flaking flakes MEANING("How a mat of that wood was cut and strewn");
     material_pressed_fibers fibers MEANING("What a core is pressed from");
 #ifdef __METAL_VERSION__
-    auto sheeted(const Laid_ply ply, const Surface_state start) const -> Surface_state;
-    auto flaked(const Laid_ply ply, const Laid_ply under, const Surface_state start, const Surface_state binder, const Dual<2> wet) const -> Surface_state;
-    auto pressed(const Laid_ply ply, const Surface_state start) const -> Surface_state;
+    auto sheeted(const Laid_ply ply, const Surface_state& start) const -> Surface_state;
+    auto flaked(const Laid_ply ply, const Laid_ply under, const Surface_state& start, const Surface_state& binder, const Dual<2> wet) const -> Surface_state;
+    auto pressed(const Laid_ply ply, const Surface_state& start) const -> Surface_state;
 #endif
 } material_panel_substance;
 
@@ -107,12 +107,12 @@ typedef struct ROLE(substance, 0.5F) material_panel {
 
 // --- [SHEETS]
 
-inline auto material_lathe_checks::opened(const Surface_location& sheet, const float thickness, const uint key) const -> Lumen_sample {
+[[gnu::always_inline]] inline auto material_lathe_checks::opened(const Surface_location& sheet, const float thickness, const uint key) const -> Lumen_sample {
     constexpr float deepest = 8.0F;
     const float usual = depth * (thickness - thinnest);
     const auto place = sheet.coordinates();
     const bool up = unit_draws(key, 7U).x < outward;
-    const Dual<2> from = up ? -place[2] : place[2] + thickness;
+    const Dual<2> from = max(up ? -place[2] : place[2] + thickness, 0.0F);
     const Dual<2> across = place[1] + from * metal::tan(lean);
     const float column = metal::floor(across.value / spacing);
     const Dual<2> along = place[0] / run + unit_draws(int2(int(column), 0), key).x;
@@ -123,13 +123,13 @@ inline auto material_lathe_checks::opened(const Surface_location& sheet, const f
         const Dual<2> gape = (1.0F - from / reach) * width;
         return outline_coverage(across - (column + 0.25F + 0.5F * draw.y) * spacing, gape);
     };
-    const Dual<2> near = reach.value > metal::max(from.value, 0.0F) ? parted() : Dual<2>();
-    const Dual<2> mean = max(1.0F - from / usual, 0.0F) * (width / (3.0F * spacing));
+    const Dual<2> near = reach.value > from.value ? parted() : Dual<2>();
+    const Dual<2> mean = saturate((1.0F - from / usual) * (width / (3.0F * spacing)));
     const Dual<2> share = mix(mean, near, frequency_clamp(length(gradient(across.without_unresolved_variance())) / spacing));
     return {share, share * min(max(reach - from, 0.0F), deepest * width)};
 }
 
-[[gnu::always_inline]] inline auto material_panel_substance::sheeted(const Laid_ply ply, const Surface_state start) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_panel_substance::sheeted(const Laid_ply ply, const Surface_state& start) const -> Surface_state {
     const Surface_state sheet = wood.grown(start, veneer.cut(start));
     const auto checked = [&]() __attribute__((always_inline)) {
         const Lumen_sample crack = checks.opened(start.stock, ply.ply.thickness, start.element);
@@ -142,12 +142,12 @@ inline auto material_lathe_checks::opened(const Surface_location& sheet, const f
 
 // --- [MATS]
 
-[[gnu::always_inline]] inline auto material_panel_substance::flaked(const Laid_ply ply, const Laid_ply under, const Surface_state start, const Surface_state binder, const Dual<2> wet) const
+[[gnu::always_inline]] inline auto material_panel_substance::flaked(const Laid_ply ply, const Laid_ply under, const Surface_state& start, const Surface_state& binder, const Dual<2> wet) const
     -> Surface_state {
     constexpr float lengths = 32.0F;
     constexpr float bundles = 4.0F;
     const uint lowest = under.index == ply.index ? 1U : 0U;
-    const auto laid = [&](const uint step, const Surface_state below) __attribute__((always_inline)) -> Surface_state {
+    const auto laid = [&](const uint step, const Surface_state& below) __attribute__((always_inline)) -> Surface_state {
         const uint layer = lowest + step;
         const bool deeper = layer == 0U;
         const material_strands cut_to = layer == 1U ? flakes.fines : flakes.chips;
@@ -157,7 +157,7 @@ inline auto material_lathe_checks::opened(const Surface_location& sheet, const f
         const auto strands = with<&material_strands::length, &material_strands::width, &material_strands::seed>(cut_to, cut_to.length * scale, cut_to.width * scale, branch(cut_to.seed, mat.index));
         const Strand_guide guide = straight_guide(at, 0.0F, start.period);
         const Strand_sample flake = strands.sampled<4U * material_strand_visits>(guide);
-        const auto exposed = [&] {
+        const auto exposed = [&]() __attribute__((always_inline)) {
             const float4 draw = unit_draws(flake.element, wood.seed);
             const Dual<2> along = flake.half_length > 0.0F ? flake.run * flake.half_length : guide.along;
             const Dual<2> across = flake.half_length > 0.0F ? flake.offset : guide.across;
@@ -182,7 +182,7 @@ inline auto material_lathe_checks::opened(const Surface_location& sheet, const f
 
 // --- [FIBERS]
 
-[[gnu::always_inline]] inline auto material_panel_substance::pressed(const Laid_ply ply, const Surface_state start) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_panel_substance::pressed(const Laid_ply ply, const Surface_state& start) const -> Surface_state {
     constexpr float random = 0.5F;
     const Surface_location at = start.stock;
     const float upright = metal::abs(at.normal().z);
@@ -228,16 +228,16 @@ inline auto material_lathe_checks::opened(const Surface_location& sheet, const f
 
     // --- [PLIES]
 
-    const auto bound = [](const material_constituent adhesive, const Surface_state beneath) __attribute__((always_inline)) {
+    const auto bound = [](const material_constituent adhesive, const Surface_state& beneath) __attribute__((always_inline)) {
         return beneath
             .with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::pores, &Surface_state::cells, &Surface_state::pore_depth, &Surface_state::pore_light, &Surface_state::hardness>(
                 adhesive.surface(), uint(material_wood_joint), 0.0F, Dual<2>(), 0.0F, 0.0F, adhesive.resistance(beneath.hardness));
     };
-    const auto laid = [&](const uint step, const Surface_state body) __attribute__((always_inline)) -> Surface_state {
+    const auto laid = [&](const uint step, const Surface_state& body) __attribute__((always_inline)) -> Surface_state {
         const bool outer = step > 0U;
         const material_layup plies = outer ? band : layup;
         const Ply_stack order = outer ? strips : stack;
-        const auto formed = [&](const Laid_ply ply, const Surface_state start) __attribute__((always_inline)) -> Surface_state {
+        const auto formed = [&](const Laid_ply ply, const Surface_state& start) __attribute__((always_inline)) -> Surface_state {
             const material_panel_substance substance = substances.first[metal::clamp(ply.ply.substance, 1U, substances.count) - 1U];
             const auto matted = [&]() __attribute__((always_inline)) {
                 const Laid_ply next = plies.laid(metal::min(ply.index + 1U, order.count - 1U), order);
@@ -257,11 +257,7 @@ inline auto material_lathe_checks::opened(const Surface_location& sheet, const f
             }
         };
         const Surface_state cut = plies.cut(outer ? held.with<&Surface_state::stock>(turned()) : held, uint(material_wood_joint), formed, outer ? inward : level, outer ? Dual<2>() : parting);
-        const auto glued = [&] {
-            const Surface_state glue = bound(band.adhesive, held);
-            return covered(covered(body, cut, strip), glue, outline_coverage(inward - strips.depth, band.bond));
-        };
-        return outer ? glued() : cut;
+        return outer ? covered(covered(body, cut, strip), bound(band.adhesive, held), outline_coverage(inward - strips.depth, band.bond)) : cut;
     };
     const Surface_state whole = fold(Steps<2U>(substances.count == 0U ? 0U : strip.value > 0.0F ? 2U : 1U), held, laid);
 

@@ -101,7 +101,7 @@ typedef struct SUBJECT(color) material_corium {
     material_strands fibers MEANING("Bundles of fiber thick enough to see one by one, none in a bead, which stays closed where it is bared");
 #ifdef __METAL_VERSION__
     template <size_t Parts = 1>
-    auto beneath(const Surface_state grown, const uint seed, const metal::array<Dual<2>, Parts> ground = {{-INFINITY}}) const -> Surface_state;
+    auto beneath(const Surface_state& grown, const uint seed, const metal::array<Dual<2>, Parts>& ground = {{-INFINITY}}) const -> Surface_state;
 #endif
 } material_corium;
 
@@ -409,7 +409,7 @@ static inline auto crease_profile(const Dual<2>& distance, const Dual<2> reach, 
 
 template <size_t Parts>
 MEANING("Shows it wherever wear went through the layer over it, or a grinder that took those meters off equal parts of the face") [[gnu::always_inline]] inline auto material_corium::beneath(
-    const Surface_state grown, const uint seed, const metal::array<Dual<2>, Parts> ground) const -> Surface_state {
+    const Surface_state& grown, const uint seed, const metal::array<Dual<2>, Parts>& ground) const -> Surface_state {
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
         const auto bared = [&]() __attribute__((always_inline)) {
             const Dual<2> layer = (1.0F + rough(grown.stock, reach, brownian, seed) * spread) * depth;

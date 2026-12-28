@@ -774,7 +774,7 @@ template <typename Present>
 
 // --- [RAYS]
 
-[[gnu::always_inline]] static inline auto rays_cut(const material_rays set, const Grain_point& at, const uint field, const float sight) -> Lumen_sample {
+static inline auto rays_cut(const material_rays set, const Grain_point& at, const uint field, const float sight) -> Dual<2> {
     constexpr float golden = 0.618034F;
     const float faded = metal::abs(sight);
     const float way = sight > 0.0F ? -1.0F : 1.0F;
@@ -784,7 +784,7 @@ template <typename Present>
     };
     const float tallest = metal::exp2(set.spread);
     const float pitch = set.pitch / tallest;
-    const auto cut = [&]() __attribute__((always_inline)) {
+    const auto cut = [&] {
         const float side = metal::copysign(1.0F, at.through.value);
         const bool across = metal::abs(at.through.value) > metal::abs(at.across.value);
         const Dual<2> around = across ? turn(at.through * side, -at.across * side) : turn(at.across, at.through);
@@ -792,15 +792,15 @@ template <typename Present>
         const Dual<2> width = max(length(gradient(around.without_unresolved_variance())) * math_tau * radius, FLT_EPSILON * pitch);
         const Dual<2> crowded = max(width / pitch, length(gradient(at.along.without_unresolved_variance())) / set.height);
         const Dual<2> seen = frequency_clamp(0.5F * crowded);
-        const Lumen_sample mean{set.share(), 0.0F};
+        const Dual<2> mean = set.share();
         const Dual<2> doublings = M_LOG2E_F * log(max(radius.without_unresolved_variance() / pitch, 1.0F));
         constexpr float2 shift(0.0F, 0.5F);
         const float2 bands = metal::floor(doublings.value + shift);
         const float2 births = bands - shift + 0.5F;
         const float2 counts = metal::rint(math_tau * metal::exp2(births));
         const auto height = at.along / (tallest * set.height);
-        const auto near = [&]() __attribute__((always_inline)) {
-            return fold(Steps<2U>(), Lumen_sample{}, [&](const uint lane, const Lumen_sample& held) __attribute__((always_inline)) {
+        const auto near = [&] {
+            return fold(Steps<2U>(), Dual<2>(), [&](const uint lane, const Dual<2> held) {
                 constexpr uint columns = 8U;
                 const float count = counts[lane];
                 const float origin = across ? 0.25F * count * side : 0.0F;
@@ -809,12 +809,12 @@ template <typename Present>
                 const Dual<2> span = (width + set.width * tallest + 6.0F * faded) / max(arc, FLT_EPSILON * pitch);
                 const Dual<2> folded = smoothstep(float(columns) - 1.5F, float(columns) - 0.5F, span);
                 const Dual<2> removed = 2.0F * abs(doublings - births[lane]);
-                const auto rows = [&]() __attribute__((always_inline)) {
+                const auto rows = [&] {
                     const auto blur = max(FLT_EPSILON, min(length(gradient(doublings)), min(removed, 1.0F - removed)));
                     const float first = metal::ceil(column.value - 0.75F - 0.5F * span.value);
                     const float last = metal::floor(column.value - 0.25F + 0.5F * span.value);
                     const float touched = metal::min(last - first + 1.0F, count);
-                    return fold(Steps<2U * columns>(2.0F * touched), Lumen_sample{}, [&](const uint index, const Lumen_sample& sum) __attribute__((always_inline)) {
+                    return fold(Steps<2U * columns>(2.0F * touched), Dual<2>(), [&](const uint index, const Dual<2> sum) {
                         const float place = first + float(index >> 1U);
                         const float number = place + metal::floor(origin);
                         const float wrapped = number - count * metal::floor(number / count);
@@ -827,16 +827,15 @@ template <typename Present>
                         const Dual<2> reach = 0.5F * set.width * size * max(1.0F - squared(rise.without_unresolved_variance()), 0.0F);
                         const Dual<2> offset = (column - place - 0.25F - 0.5F * draw.x) * arc * way;
                         const auto crossed = [&](const Dual<2> border) { return entered(border + 0.5F * width) - entered(border - 0.5F * width); };
-                        const Dual<2> share = reach.value > 0.0F ? present * saturate((crossed(reach - offset) - crossed(-reach - offset)) / width) : Dual<2>();
-                        return sum + Lumen_sample{share, 0.5F * share * reach};
+                        return reach.value > 0.0F ? sum + present * saturate((crossed(reach - offset) - crossed(-reach - offset)) / width) : sum;
                     });
                 };
-                return held + mean * ((1.0F - removed) * folded) + (folded.value < 1.0F && removed.value < 1.0F ? rows() * (1.0F - folded) : Lumen_sample{});
+                return held + mean * ((1.0F - removed) * folded) + (folded.value < 1.0F && removed.value < 1.0F ? rows() * (1.0F - folded) : Dual<2>());
             });
         };
         return seen.value > 0.0F ? near() * seen + mean * (1.0F - seen) : mean;
     };
-    return set.pitch * set.height * set.width > 0.0F ? cut() : Lumen_sample{};
+    return set.pitch * set.height * set.width > 0.0F ? cut() : Dual<2>();
 }
 
 // --- [FIBERS]
@@ -860,7 +859,7 @@ inline auto material_fibers::sample_mottle(const Surface_location& at, const uin
         const float walls = slope * (1.0F - wood.cells.solid.value);
         const auto run = [&](const float3 way, const float share) -> Cell_run {
             const float3 laid = way * surface_axes(at);
-            const float level = 1.0F - laid.z * laid.z;
+            const float level = metal::max(1.0F - laid.z * laid.z, 0.0F);
             const float dive = -laid.z * metal::rsqrt(metal::max(level, FLT_EPSILON));
             const float2 across = at.differential(metal::cross(at.normal(), way));
             const float power = walls * walls * share;
@@ -1014,7 +1013,7 @@ inline auto material_log_stain::reached(const Grain_point& at, const float radiu
         const Dual<2> beside = plane_axis(within, float2(0.0F, 1.0F));
         const Dual<2> swing = safe_div(z * middle.x - y * middle.y, length(y, z)) * nearness;
         const Dual<2> lever = z * outward.x - y * outward.y;
-        const float leaning = wedge(middle, across) * nearness * (middle.y * outward.x - middle.x * outward.y) * nearness;
+        const float leaning = wedge(middle, across) * nearness * wedge(outward, middle) * nearness;
         const float winding = 2.0F * wood.spiral * lost.y / ((1.0F + lost.y) * metal::length(float2(distance, half_extent.y)));
         const Dual<2> rise = (swing * lever - beside * leaning) * (lost.y - lost.x) + plane_axis(within, float2(1.0F, 0.0F)) * beside * winding;
 
@@ -1029,7 +1028,7 @@ inline auto material_log_stain::reached(const Grain_point& at, const float radiu
                 inside.y < inside.x ? board.edge + narrowed : board.edge, board.gap + (board.edge.value < 0.0F ? narrowed : 2.0F * narrowed), unit)
             .raised(rise);
     };
-    return drying != 0.0F && metal::isfinite(half_extent.y) && metal::determinant(steps) != 0.0F ? shrunk() : board;
+    return drying != 0.0F && half_extent.y > 0.0F && metal::isfinite(half_extent.y) && metal::determinant(steps) != 0.0F ? shrunk() : board;
 }
 
 [[gnu::always_inline]] inline auto material_log::grown(const Surface_state& held, const Wood_cut& flat) const -> Surface_state {
@@ -1072,8 +1071,8 @@ inline auto material_log_stain::reached(const Grain_point& at, const float radiu
         const Dual<2> core = wood.pith_width > 0.0F ? shape_coverage(length(straight.across, straight.through) - 0.5F * wood.pith_width * metal::sqrt(point.size)) : Dual<2>();
         const float2 seat = straight.section();
         const float sight = fibers.light_depth * safe_div(wedge(seat, facing), metal::length(seat));
-        const Lumen_sample ray = rays_cut(wood.broad_rays, bent, branch(body, 13U), sight) + rays_cut(wood.fine_rays, bent, branch(body, 14U), sight);
-        const Dual<2> radiating = saturate(ray.share) * (1.0F - point.knot) * (1.0F - core);
+        const Dual<2> ray = rays_cut(wood.broad_rays, bent, branch(body, 13U), sight) + rays_cut(wood.fine_rays, bent, branch(body, 14U), sight);
+        const Dual<2> radiating = saturate(ray) * (1.0F - point.knot) * (1.0F - core);
         const material_vessels opening = wood.latewood_vessels.diameter > 0.0F && year.closed.value > 0.5F ? wood.latewood_vessels : wood.earlywood_vessels;
         const float reach = light_spread * fibers.light_depth;
         const Lumen_sample vessels = sample_vessel_relief(wood, wound, year, facing, fibers.length, branch(body, 12U));
@@ -1117,7 +1116,7 @@ inline auto material_log_stain::reached(const Grain_point& at, const float radiu
         const Dual<2> fibrous = saturate(mix(mix(gravity * (1.0F + bundle * fibers.contrast), usual, radiating), wood.latewood_density, max(point.knot, radiating)) * (1.0F / wall_density));
         const Dual<2> solid = mix(fibrous, pith_solid, core);
         const float late = year.late.value;
-        const float tissue = metal::min(gravity.value * wood.packed(late) / metal::mix(wood.earlywood_density, wood.latewood_density, late), densest_tissue);
+        const float tissue = metal::min(safe_div(gravity.value * wood.packed(late), metal::mix(wood.earlywood_density, wood.latewood_density, late), gravity.value), densest_tissue);
         const float leaning = wood.affinity < 0.0F ? (1.0F - late) / metal::max(1.0F - year.share.value, FLT_EPSILON) : late / metal::max(year.share.value, FLT_EPSILON);
         const float taken = metal::saturate(ripe * wood.extractive_share * year.grade.y * metal::exp(board.y) * metal::mix(1.0F, leaning, metal::abs(wood.affinity))) * (1.0F - point.resin);
         const float3 clear = metal::mix(steepened(wood.tissue(ripe), board.w), kubelka_munk_ratio(float3(stem.branches.color)), point.resin) * (1.0F + point.bark);

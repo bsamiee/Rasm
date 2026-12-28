@@ -153,8 +153,9 @@ struct Culm_node {
     const Grain_point frayed{grain.growth, grain.along, grain.across * scale, grain.through * scale};
     const Dual<2> depth = (radius - reach) / wall;
     const auto standing = [&](const float beyond) __attribute__((always_inline)) { return 1.0F - thinning * saturate(depth - beyond / wall); };
-    const auto bundled = [&] { return strands.seen(frayed, normal.yz, fibers.length, branch(stalk, 4U), standing(0.0F), [&](const float beyond) { return standing(beyond).value; }); };
-    const Lumen_sample cut = strands.crowding * strands.diameter > 0.0F ? bundled() : Lumen_sample{};
+    const Lumen_sample cut = strands.crowding * strands.diameter > 0.0F
+                                 ? strands.seen(frayed, normal.yz, fibers.length, branch(stalk, 4U), standing(0.0F), [&](const float beyond) { return standing(beyond).value; })
+                                 : Lumen_sample{};
     const float inside = float(depth.value > 0.0F && depth.value < 1.0F);
     const Dual<2> share = saturate(cut.share) * inside;
 
@@ -213,7 +214,7 @@ struct Culm_node {
 
     // --- [AGE]
 
-    const auto spotted = [&] {
+    const auto spotted = [&]() __attribute__((always_inline)) {
         const Surface_location unrolled = Surface_location::of({{{stem[0], angle * (math_tau * radius), Dual<2>()}}});
         return stains.settled(stalked.with<&Surface_state::stock>(unrolled), covered).with<&Surface_state::stock>(at);
     };

@@ -11,6 +11,7 @@
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
@@ -59,11 +60,6 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(relief) material_sawing {
 
     auto leafed() const -> bool { return match != material_match_continuous && metal::any(leaf > 0.0F); }
 
-    MEANING("Whether the knife goes round the log, so sheets clipped from its cut follow one another along the peel") auto peels() const -> bool {
-        constexpr float centered = 0x1p-4F;
-        return metal::abs(arc * distance - 1.0F) < centered;
-    }
-
     MEANING("Girth of the log along the side of a tile a peel runs round it, 0 for a flat cut, along a side that ends at joints, and at a slant, which no tile closes") auto girth() const -> float2 {
         const bool2 onward = metal::abs(bearing(direction)).yx > 1.0F - 0x1p-20F;
         return metal::select(float2(0.0F), float2(safe_div(math_tau, arc)), onward && !(leafed() && leaf > 0.0F));
@@ -71,7 +67,7 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(relief) material_sawing {
 
     auto spacings() const -> metal::array<shading_pattern_steps, 1> { return {{grid_steps(metal::select(girth(), row() * leaf, leafed() && leaf > 0.0F))}}; }
 
-    auto cut(const Surface_state held, const Dual<2> level = {}, const Dual_vector<3, 2> motion = {}) const -> struct Wood_cut;
+    auto cut(const Surface_state& held, const Dual<2> level = {}, const Dual_vector<3, 2>& motion = {}) const -> struct Wood_cut;
 #endif
     STAGE
 } material_sawing;
@@ -96,7 +92,7 @@ struct Wood_cut {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::always_inline]] inline auto material_sawing::cut(const Surface_state held, const Dual<2> level, const Dual_vector<3, 2> motion) const -> Wood_cut {
+[[gnu::always_inline]] inline auto material_sawing::cut(const Surface_state& held, const Dual<2> level, const Dual_vector<3, 2>& motion) const -> Wood_cut {
     return by_reference([&]() __attribute__((always_inline)) -> Wood_cut {
         const bool scattered = match == material_match_random;
         const bool boxed = match == material_match_box;
@@ -107,7 +103,7 @@ struct Wood_cut {
 
         const Surface_location within = held.unit.within;
         const float2 half_extent = float3(held.unit.half_extent).xy;
-        const bool pieced = present(half_extent);
+        const bool pieced = present(half_extent) && metal::all(half_extent > 0.0F);
         const float growth = round && pieced ? radius / half_extent.y : 1.0F;
         const float drawn = round ? safe_div(growth, metal::length(metric_relief(held.site, plane_axis(within, float2(1.0F, 0.0F))).slope), growth) : 1.0F;
         const auto own = (within * float3(drawn, growth, growth)).coordinates() + motion;
@@ -157,14 +153,15 @@ struct Wood_cut {
         const bool closed = metal::any(turns.count > 0.0F);
         const float curve = closed ? math_tau / metal::max(turns.pitch.x, turns.pitch.y) : arc;
         const float wider = safe_div(1.0F, curve) - safe_div(1.0F, arc);
-        const bool rolled = match == material_match_slip && peels();
+        constexpr float centered = 0x1p-4F;
+        const bool rolled = match == material_match_slip && metal::abs(arc * distance - 1.0F) < centered;
         const float clipped = leafed() ? leaves.pitch.y : pieced ? 2.0F * half_extent.y : 0.0F;
         const Dual<2> along = local[1] + (place.y + (rolled ? piece.order * clipped : 0.0F));
         const Dual<2> depth = (own[2] + front + level.without_unresolved_variance()) * side - (rolled ? 0.0F : piece.depth(feed, kerf, side)) - along * (closed ? 0.0F : feed * arc / math_tau);
         const float turned = along.value * curve;
         const float2 onward = bearing(-turned);
         const float2 outward(-onward.y, onward.x);
-        const float2 track = along.value * safe_div(metal::sin(0.5F * turned), 0.5F * turned, 1.0F) * bearing(-0.5F * turned) + float2(0.0F, wider);
+        const float2 track = along.value * sinc(turned / math_tau) * bearing(-0.5F * turned) + float2(0.0F, wider);
         const auto path = Dual_vector<2, 2>::made([&](const int axis) {
             const Dual<2> travel = along.mapped(track[axis], onward[axis], -curve * outward[axis]);
             return travel + depth * along.mapped(outward[axis], curve * onward[axis], -curve * curve * outward[axis]);

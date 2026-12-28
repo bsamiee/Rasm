@@ -39,8 +39,9 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(relief) material_tooling {
         parameter_unit_one, 0.0F, 1.0F, "Share of the face under dust of its own wood, as a sander leaves it, which spreads the light that leaves the fibers until an oil or a film wets it")
         USUAL(0.0F, 0.05F);
     uint32_t seed SEED("Draw of the marks");
+    uint32_t reserved;
 #ifdef __METAL_VERSION__
-    auto worked(const Surface_state held, const Dual<2> taken = 0.0F) const -> struct Tooled_wood;
+    auto worked(const Surface_state& held, const Dual<2> taken = 0.0F) const -> struct Tooled_wood;
 #endif
     WEAR
 } material_tooling;
@@ -57,9 +58,7 @@ typedef struct ROLE(finish, 0.5F) SUBJECT(age) material_charring {
     float crown PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Height a scale of charcoal rises above the cracks around it") USUAL(0.0F, 0.002F);
     float reach PARAMETER(parameter_unit_meter, 0.0001F, 0.1F, "Distance from a crack over which it rises") USUAL(0.001F, 0.01F);
 #ifdef __METAL_VERSION__
-    [[gnu::always_inline]] auto split() const -> material_fractures { return {.network = cracks, .motion = motion, .filling = {.open = 1.0F}}; }
-
-    auto cracked(const Surface_state held) const -> struct Grain_split;
+    auto cracked(const Surface_state& held) const -> struct Grain_split;
 #endif
     WEAR
 } material_charring;
@@ -86,7 +85,7 @@ typedef struct ROLE(wear, 1.0F) SUBJECT(age) material_greying {
     float patch_length PARAMETER(parameter_unit_one, 0.1F, 100.0F, "Length of such a place along the stem over its width") USUAL(1.0F, 10.0F);
     float unevenness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Spread of the weather between those places, soft wood taking more of it");
 #ifdef __METAL_VERSION__
-    auto met(const Surface_state held) const -> struct Weathered_wood;
+    auto met(const Surface_state& held) const -> struct Weathered_wood;
 #endif
     WEAR
 } material_greying;
@@ -137,7 +136,7 @@ struct Weathered_wood {
 
 // --- [MACHINING]
 
-[[gnu::always_inline]] inline auto material_tooling::worked(const Surface_state held, const Dual<2> taken) const -> Tooled_wood {
+[[gnu::always_inline]] inline auto material_tooling::worked(const Surface_state& held, const Dual<2> taken) const -> Tooled_wood {
     return by_reference([&]() __attribute__((always_inline)) -> Tooled_wood {
         const Surface_location face = worked_frame(held);
         const uint field = branch(seed, held.element);
@@ -149,7 +148,7 @@ struct Weathered_wood {
         const float lifted = tears.active() ? lifting : 0.0F;
         constexpr float fraying = 0.12F;
         constexpr float splintered = 0.3F;
-        const auto torn = [&]() -> Lumen_sample {
+        const auto torn = [&]() __attribute__((always_inline)) -> Lumen_sample {
             const Strand_guide straight = straight_guide(face, heading, held.period);
             const Dual<2> fibers = rough(straight.location(), float3(tears.length, 0.5F * tears.width, 0.5F * tears.width), brownian, branch(field, tears.seed + 1U));
             const Strand_guide frayed = with<&Strand_guide::along>(straight, straight.along + fibers * (fraying * tears.length));
@@ -179,7 +178,7 @@ struct Grain_face {
     Surface_location chart MEANING("Place across the grain and along it, and on an end of the wood around the pith and out along the rays");
     bool end;
 
-    [[gnu::always_inline]] static auto of(const Surface_state held) -> Grain_face {
+    [[gnu::always_inline]] static auto of(const Surface_state& held) -> Grain_face {
         return by_reference([&]() __attribute__((always_inline)) -> Grain_face {
             constexpr float lengthwise = 0.01F;
             constexpr float apart = 4.0F;
@@ -202,7 +201,7 @@ struct Grain_face {
         });
     }
 
-    [[gnu::always_inline]] auto split(const material_fractures set, const Surface_state held, const float opened, const float reach) const -> Grain_split {
+    [[gnu::always_inline]] auto split(const material_fractures& set, const Surface_state& held, const float opened, const float reach) const -> Grain_split {
         return by_reference([&]() __attribute__((always_inline)) -> Grain_split {
             const auto ground = with<&Fracture_ground::pieces, &Fracture_ground::worn>(Fracture_ground(chart), held.pieces, held.surroundings.worn.value);
             const auto parted = [&]() __attribute__((always_inline)) -> Grain_split {
@@ -219,9 +218,9 @@ struct Grain_face {
 
 constexpr constant float3 charring_temperatures(293.0F, 573.0F, 873.0F);
 
-static inline auto charcoal(const float heat) -> float { return metal::saturate((heat - charring_temperatures.y) / (charring_temperatures.z - charring_temperatures.y)); }
-
-[[gnu::always_inline]] inline auto material_charring::cracked(const Surface_state held) const -> Grain_split { return Grain_face::of(held).split(split(), held, degree, crown > 0.0F ? reach : 0.0F); }
+[[gnu::always_inline]] inline auto material_charring::cracked(const Surface_state& held) const -> Grain_split {
+    return Grain_face::of(held).split({.network = cracks, .motion = motion, .filling = {.open = 1.0F}}, held, degree, crown > 0.0F ? reach : 0.0F);
+}
 
 [[gnu::always_inline]] inline auto material_charring::lost(const Surface_state held) const -> Surface_loss {
     const Grain_split found = cracked(held);
@@ -262,7 +261,7 @@ static inline auto charcoal(const float heat) -> float { return metal::saturate(
 
 // --- [WEATHERING]
 
-[[gnu::always_inline]] inline auto material_greying::met(const Surface_state held) const -> Weathered_wood {
+[[gnu::always_inline]] inline auto material_greying::met(const Surface_state& held) const -> Weathered_wood {
     return by_reference([&]() __attribute__((always_inline)) -> Weathered_wood {
         constexpr float standing = 0.8F;
         constexpr float lateness = 4.0F;
@@ -286,7 +285,7 @@ static inline auto charcoal(const float heat) -> float { return metal::saturate(
         const Dual<2> sunned = elapsed * light;
         const float rinsed = safe_div(rain * (around.rain + around.splash), washing);
         const float soaked = soaked_share(held, 0.0F).value;
-        const float coal = charcoal(held.heat);
+        const float coal = metal::saturate((held.heat - charring_temperatures.y) / (charring_temperatures.z - charring_temperatures.y));
         const Dual<2> spent = -expm1(sunned * safe_div(-1.0F, lifetime)) * (1.0F - coal);
         const float settled = -expm1(-metal::powr(elapsed.value * safe_div(metal::max(wet, soaked), settling), lateness));
         const bool blocked = face.end && blocks.aperture > 0.0F;

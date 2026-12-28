@@ -357,9 +357,8 @@ struct Leaf_turn {
 // --- [STEMS]
 
 static inline auto arc_point(const float distance, const float turning) -> float2 {
-    const float half_turn = 0.5F * distance * turning;
-    const float2 chord = bearing(half_turn);
-    return distance * safe_div(chord.y, half_turn, 1.0F) * chord;
+    const float angle = distance * turning;
+    return distance * sinc(angle / math_tau) * bearing(0.5F * angle);
 }
 
 static inline auto along_arc(const Dual<2>& along, const Dual<2>& across, const float bend) -> Dual_vector<2, 2> {
@@ -519,7 +518,7 @@ static inline auto veil(const float3 color, const float share) -> Pigment { retu
         const bool spread = origin == material_leaf_origin_blade;
         const bool spotted = origin == material_leaf_origin_spot;
         const bool deep = spots.depth * spots.size > thickness;
-        const auto spotting = [&] {
+        const auto spotting = [&]() __attribute__((always_inline)) {
             const float2 outward = planar_normal(at, blade.margin);
             const auto rich = [&](const Surface_location mark) {
                 const float inland = -blade.margin.value - metal::dot(outward, mark.point.xy - at.point.xy);
@@ -690,7 +689,7 @@ static inline auto veil(const float3 color, const float share) -> Pigment { retu
             const float4 draw = unit_draws(branch(seed, 90U), number);
             const float distance = (float(number) + 0.5F + straying * (draw.x - 0.5F)) * spacing;
             const float2 way = axes * bearing(distance * bend);
-            const float level = metal::abs(way.x * down.y - way.y * down.x);
+            const float level = metal::abs(wedge(way, down));
             const float size = leaf.drop * metal::powr(draw.y, 1.0F / 3.0F) * level * metal::length(gravity);
             const float2 from = float2(tip) + axes * arc_point(distance, bend) + down * (0.5F * (width + thickening * distance) / metal::max(level, flattest));
             return distance > 0.0F && distance < length && size > 0.0F ? hung(below, water, held.stock, from - held.stock.point.xy, down, size) : below;
