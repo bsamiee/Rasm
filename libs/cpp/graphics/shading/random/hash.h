@@ -303,7 +303,7 @@ static inline auto lattice_at(const Point point, const float rate) {
 template <int Rank, int Spread = Rank, typename T, typename Step>
 [[gnu::always_inline]] static inline auto neighborhood(const T initial, const Step step) -> T {
     constexpr metal::array<uint, 5> stride{{1U, 3U, 9U, 27U, 81U}};
-    return fold(Steps<stride[Spread]>(), initial, [&](const uint index, const T held) {
+    return fold(Steps<stride[Spread]>(), initial, [&](const uint index, const T& held) __attribute__((always_inline)) {
         return step(held, lanes_of<Lattice<Rank>::lanes, int>([&](const int axis) { return axis < Spread ? int(index / stride[uint(axis)] % 3U) - 1 : 0; }));
     });
 }
