@@ -28,7 +28,7 @@ internal sealed class WearType : IDefined<TypeDefinition> {
 internal sealed class Weathering : IDefined<ObjectDefinition> {
     public static ObjectDefinition Definition { get; } = new ComponentDefinition(
         new(0x0c4e8d61, 0x7f25, 0x4b93, 0xa8, 0x1e, 0x35, 0xd2, 0x96, 0x7b, 0x40, 0xef),
-        static (Wear wear) => wear.GetType().Name);
+        static (Wear wear) => wear switch { Wear.Even => nameof(Wear.Even), Wear.Edged => nameof(Wear.Edged) });
 }
 
 internal sealed class FormerWeathering : IDefined<ObjectDefinition> {

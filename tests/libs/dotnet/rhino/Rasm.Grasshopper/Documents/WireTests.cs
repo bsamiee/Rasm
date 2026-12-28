@@ -178,7 +178,7 @@ public sealed class WireTests {
             let wires = Seq<(IParameter Source, IParameter Target)>(
                 (relays[0], relays[1]), (relays[1], relays[2]), (relays[2], relays[3]),
                 (relays[0], graph.Component.Parameters.Input(0)), (graph.Component.Parameters.Output(0), next.Parameters.Input(1)), (next.Parameters.Output(0), relays[3]))
-            let cut = Seq(incoming, true, outgoing, incoming, true, outgoing)
+            let cut = toSeq(new[] { incoming, true, outgoing, incoming, true, outgoing })
             let held = fun(() => wires.Map(static wire => Definition.Wired(wire.Source, wire.Target)).Strict())
             from wired in IO.lift(() => {
                 Assert.True(graph.Document.Objects.Add(next));

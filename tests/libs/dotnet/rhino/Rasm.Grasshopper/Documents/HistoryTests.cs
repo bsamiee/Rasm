@@ -166,7 +166,7 @@ public sealed class HistoryTests {
             let shown = graph[0].UserName
             from withdrawn in replaced.Traverse(static preview => preview.Withdraw).As()
             from observed in IO.lift(() => {
-                Assert.Equal(("oak", Some(true), "ash"), (shown, withdrawn, graph[0].UserName));
+                Assert.Equal(("oak", Some(value: true), "ash"), (shown, withdrawn, graph[0].UserName));
                 Assert.Equal(named.Node, Some(Assert.Single(graph.Document.Undo.CentralUndoSequence)));
             })
             select unit).Bracket().OnMainThread);
