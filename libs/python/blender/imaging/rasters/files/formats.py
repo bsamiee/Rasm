@@ -236,6 +236,19 @@ def generations(rgb: NDArray[numpy.uint8], *, quality: int, subsampling: Subsamp
         return Error(Fault.of(Reason.FAILED, generations, error))
 
 
+def jpeg_encoded(rgb: NDArray[numpy.uint8], /, *, quality: int = 90) -> bytes:
+    """Returns eight-bit RGB as the bytes of a JPEG with full color at every pixel, for a picture a record keeps."""
+    return imagecodecs.jpeg8_encode(numpy.ascontiguousarray(rgb), level=quality, subsampling="444")
+
+
+def jpeg_decoded(data: bytes, /) -> Outcome[NDArray[numpy.uint8]]:
+    """Reads the pixels of a JPEG in memory, a fault for bytes that are none."""
+    try:
+        return Ok(imagecodecs.jpeg8_decode(data))
+    except (imagecodecs.Jpeg8Error, ValueError) as error:
+        return Error(Fault.of(Reason.INVALID, jpeg_decoded, error))
+
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Codec", "Compression", "Deflate", "Dwa", "Format", "Plain", "Quality", "Storage", "Subsampling", "generations"]
+__all__ = ["Codec", "Compression", "Deflate", "Dwa", "Format", "Plain", "Quality", "Storage", "Subsampling", "generations", "jpeg_decoded", "jpeg_encoded"]

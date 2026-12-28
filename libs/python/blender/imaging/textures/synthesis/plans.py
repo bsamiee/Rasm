@@ -1,13 +1,14 @@
 """One choice of patches, read in windows of any property the exemplars hold."""
 
 from collections.abc import Callable, Generator, Mapping, Sequence
-from functools import cache
+from functools import cache, partial
 from itertools import accumulate
 import math
 from types import MappingProxyType
 from typing import Final, Self
 
 from expression import Error, Ok
+from expression.extra.result import catch
 import msgspec
 import numpy
 from numpy.typing import NDArray
@@ -15,8 +16,8 @@ from scipy.ndimage import distance_transform_edt, median
 from scipy.sparse import coo_array
 from scipy.sparse.linalg import splu, SuperLU
 
-from rasm.rasters.files.buffers import by_rows
-from rasm.records.faults import Outcome
+from rasm.rasters.files.buffers import by_rows, pack_array, unpack_array
+from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.progress import portion
 from rasm.textures.materials.listing import Channel, Plane, Transform
 from rasm.textures.materials.maps import COVERAGE, Window
@@ -105,6 +106,15 @@ class PatchPlan(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     def extent(self) -> tuple[int, int]:
         """Rows and columns after which the patches come round again."""
         return round(self.period[1] / self.pitch), round(self.period[0] / self.pitch)
+
+    def packed(self) -> bytes:
+        """The plan as few bytes, some 90 KB for 1,056 by 1,536 texels, for a file to keep. `unpacked` reads them."""
+        return msgspec.msgpack.encode(self, enc_hook=pack_array)
+
+    @staticmethod
+    def unpacked(data: bytes, /) -> Outcome["PatchPlan"]:
+        """Reads a plan that `packed` wrote, a fault for bytes that hold none."""
+        return catch(_plans().decode, exception=msgspec.DecodeError)(data).map_error(partial(Fault.of, Reason.INVALID, PatchPlan))
 
     def under(self, rows: NDArray[numpy.intp], columns: NDArray[numpy.intp], /) -> NDArray[numpy.int32]:
         """Patches at every crossing of some rows and columns of the target as it comes round, -1 past what it covers."""
@@ -303,6 +313,11 @@ class _Reading(msgspec.Struct, frozen=True, eq=False):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+@cache
+def _plans() -> msgspec.msgpack.Decoder[PatchPlan]:
+    return msgspec.msgpack.Decoder(PatchPlan, dec_hook=unpack_array)
 
 
 def read_patches(
