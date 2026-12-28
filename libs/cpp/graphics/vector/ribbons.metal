@@ -237,62 +237,6 @@ struct Ribbon_line {
     float2 bristles;
     float pixels;
 
-    [[gnu::always_inline]] static auto of(
-        const Ribbon_piece& piece, const vector_stroke stroke, const device vector_station* const stations, const Ribbon_hand hand, constant vector_ribbon_view& view, const float2 pixel)
-        -> Ribbon_line {
-        return by_reference([&]() __attribute__((always_inline)) -> Ribbon_line {
-            const float2 segment = piece.end.xy - piece.start.xy;
-            const float projected = metal::saturate(safe_div(metal::dot(pixel - piece.start.xy, segment), metal::length_squared(segment)));
-            const float factor = projected * piece.nearness.y / metal::mix(piece.nearness.x, piece.nearness.y, projected);
-            const auto varied = [&] {
-                const float distance = metal::mix(piece.start.w, piece.end.w, factor);
-                return Pen_stations{stations, stroke, piece.whole}.profile(safe_div(distance, piece.whole)).tip.nib;
-            };
-            const metal::float2x3 axes = nib_axes(stroke.station_count > 0U ? varied() : stroke.tip.nib);
-            const metal::float2x2 inverse = Pen_frame::symmetric(axes[1]);
-            const float2 chord = inverse * (piece.end.xy - piece.start.xy);
-            const float2 reached = inverse * (pixel - piece.start.xy);
-            const float length = metal::length(chord);
-            const float2 unit = safe_normalize(chord);
-            const float2 heading = metal::any(unit != 0.0F) ? unit : float2(1.0F, 0.0F);
-            const float raw = metal::dot(reached, heading);
-            const bool2 square((piece.flags & ribbon_opens) != 0U && stroke.start.cap != vector_cap_round, (piece.flags & ribbon_closes) != 0U && stroke.end.cap != vector_cap_round);
-            const float foot = metal::clamp(raw, square.x ? -INFINITY : 0.0F, square.y ? INFINITY : length);
-            const float seen = metal::saturate(safe_div(raw, length));
-            const float nearness = metal::mix(piece.nearness.x, piece.nearness.y, seen);
-            const float share = seen * piece.nearness.y / nearness;
-            const float along = metal::mix(piece.start.w, piece.end.w, share);
-            const float rate =
-                safe_div((piece.end.w - piece.start.w) * piece.nearness.x * piece.nearness.y, metal::distance(piece.start.xy, piece.end.xy) * nearness * nearness, 1.0F / (view.scale * nearness));
-            const bool scaled = (stroke.unit == vector_unit_user || stroke.unit == vector_unit_drawing);
-            const float pixels = vector_length_in_pixels({1.0F, stroke.unit}, view.extent);
-            const float2 placed = safe_div(float2(along, piece.whole), float2(scaled ? 1.0F : rate * pixels));
-            const Band band = Pen_stations{stations, stroke, placed.y}.at(placed.x);
-            const float widened = scaled ? view.scale * nearness : pixels;
-            const bool sketched = is_function_constant_defined(sketched_stated) && sketched_stated;
-            const float pressed = metal::mix(piece.start.z, piece.end.z, seen) * (sketched ? hand.pressed(safe_div(along, piece.whole)) : 1.0F);
-            const float half_width = pressed * safe_div(band.left - band.right, stroke.width);
-            const float aside = (band.tip.offset + (sketched ? hand.stray(along) : 0.0F)) * widened + pressed * safe_div(band.left + band.right - 2.0F * band.tip.offset, stroke.width);
-            const float2 offset = reached - foot * heading - aside * float2(-heading.y, heading.x);
-            return {
-                piece,
-                stroke,
-                Pen_frame::symmetric(axes[0]),
-                inverse,
-                heading,
-                share,
-                rate,
-                half_width,
-                metal::saturate(safe_div(half_width, 0.5F * stroke.width * widened)),
-                along,
-                offset,
-                float2(raw, length - raw),
-                float2(band.tip.bristles) * widened,
-                pixels
-            };
-        });
-    }
-
     auto drawn(const Shape_contour held) const -> float {
         const float2 slope = held.slope * inverse;
         const float steepness = metal::max(metal::length(slope), FLT_MIN);
@@ -383,6 +327,60 @@ struct Ribbon_line {
         return page.space == vector_page_space_view ? viewed() : drawn();
     }
 };
+
+[[gnu::always_inline]] static inline auto ribbon_line(
+    const Ribbon_piece& piece, const vector_stroke stroke, const device vector_station* const stations, const Ribbon_hand hand, constant vector_ribbon_view& view, const float2 pixel) -> Ribbon_line {
+    return by_reference([&]() __attribute__((always_inline)) -> Ribbon_line {
+        const float2 segment = piece.end.xy - piece.start.xy;
+        const float projected = metal::saturate(safe_div(metal::dot(pixel - piece.start.xy, segment), metal::length_squared(segment)));
+        const float factor = projected * piece.nearness.y / metal::mix(piece.nearness.x, piece.nearness.y, projected);
+        const auto varied = [&] {
+            const float distance = metal::mix(piece.start.w, piece.end.w, factor);
+            return Pen_stations{stations, stroke, piece.whole}.profile(safe_div(distance, piece.whole)).tip.nib;
+        };
+        const metal::float2x3 axes = nib_axes(stroke.station_count > 0U ? varied() : stroke.tip.nib);
+        const metal::float2x2 inverse = Pen_frame::symmetric(axes[1]);
+        const float2 chord = inverse * segment;
+        const float2 reached = inverse * (pixel - piece.start.xy);
+        const float length = metal::length(chord);
+        const float2 unit = safe_normalize(chord);
+        const float2 heading = metal::any(unit != 0.0F) ? unit : float2(1.0F, 0.0F);
+        const float raw = metal::dot(reached, heading);
+        const bool2 square((piece.flags & ribbon_opens) != 0U && stroke.start.cap != vector_cap_round, (piece.flags & ribbon_closes) != 0U && stroke.end.cap != vector_cap_round);
+        const float foot = metal::clamp(raw, square.x ? -INFINITY : 0.0F, square.y ? INFINITY : length);
+        const float seen = metal::saturate(safe_div(raw, length));
+        const float nearness = metal::mix(piece.nearness.x, piece.nearness.y, seen);
+        const float share = seen * piece.nearness.y / nearness;
+        const float along = metal::mix(piece.start.w, piece.end.w, share);
+        const float rate = safe_div((piece.end.w - piece.start.w) * piece.nearness.x * piece.nearness.y, metal::length(segment) * nearness * nearness, 1.0F / (view.scale * nearness));
+        const bool scaled = (stroke.unit == vector_unit_user || stroke.unit == vector_unit_drawing);
+        const float pixels = vector_length_in_pixels({1.0F, stroke.unit}, view.extent);
+        const float2 placed = safe_div(float2(along, piece.whole), float2(scaled ? 1.0F : rate * pixels));
+        const Band band = Pen_stations{stations, stroke, placed.y}.at(placed.x);
+        const float widened = scaled ? view.scale * nearness : pixels;
+        const bool sketched = is_function_constant_defined(sketched_stated) && sketched_stated;
+        const float pressed = metal::mix(piece.start.z, piece.end.z, seen) * (sketched ? hand.pressed(safe_div(along, piece.whole)) : 1.0F);
+        const float half_width = pressed * safe_div(band.left - band.right, stroke.width);
+        const float aside = (band.tip.offset + (sketched ? hand.stray(along) : 0.0F)) * widened + pressed * safe_div(band.left + band.right - 2.0F * band.tip.offset, stroke.width);
+        const float2 offset = reached - foot * heading - aside * float2(-heading.y, heading.x);
+        return {
+            piece,
+            stroke,
+            Pen_frame::symmetric(axes[0]),
+            inverse,
+            heading,
+            share,
+            rate,
+            half_width,
+            metal::saturate(safe_div(half_width, 0.5F * stroke.width * widened)),
+            along,
+            offset,
+            float2(raw, length - raw),
+            float2(band.tip.bristles) * widened,
+            pixels
+        };
+    });
+}
 
 }
 
@@ -561,7 +559,7 @@ struct Ribbon_line {
     const vector_stroke stroke = strokes[number];
     const auto lined = [&] {
         const Ribbon_hand hand = sketched ? Ribbon_hand::of(sketches, number, ribbon.path, piece.flags) : Ribbon_hand{};
-        const Ribbon_line line = Ribbon_line::of(piece, stroke, stations, hand, view, pixel);
+        const Ribbon_line line = ribbon_line(piece, stroke, stations, hand, view, pixel);
         const float covered = line.covered(Dash_pattern::of(dashes + stroke.first_dash, stroke.dash_count, stroke.dash_phase), view.moving != 0U);
         const auto hidden = [&] {
             const vector_page sheet = page;
