@@ -205,10 +205,5 @@ struct Interval {
     return frame.layout == chart_layout_round ? float2(beside.x - whole * metal::rint((beside.x - shares.x) / whole), beside.y) : beside;
 }
 
-static inline auto covered(const Shape_contour contour, const metal::float2x2 step, const float2 point, const Shape_bounds bounds) -> float {
-    const float2 pixel(metal::length(float2(step[0].x, step[1].x)), metal::length(float2(step[0].y, step[1].y)));
-    return shape_coverage(contour.turned(metal::transpose(step)), point / pixel, Shape_bounds{bounds.half_size / pixel, bounds.filled});
-}
-
 }
 #endif
