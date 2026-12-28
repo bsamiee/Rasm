@@ -8,11 +8,33 @@
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/textures.h"
 #include "noise.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+typedef struct SUBJECT(color) paper_grade {
+    float weight PARAMETER(parameter_unit_kilogram_per_square_meter, 0.001F, 2.0F, "Mass of a square meter of the sheet") USUAL(0.005F, 0.4F);
+    float density PARAMETER(parameter_unit_kilogram_per_cubic_meter, 50.0F, 1600.0F, "Mass over volume of the dry sheet, 1500 without any air, which with the weight gives the caliper")
+        USUAL(250.0F, 1200.0F);
+    float scattering PARAMETER(parameter_unit_square_meter_per_kilogram,
+        0.0F,
+        500.0F,
+        "Light a kilogram over a square meter turns back, as ISO 9416 measures it, high for filler and loose fibers, low for fibers beaten together") USUAL(3.0F, 80.0F);
+    float grain PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Direction the machine laid the fibers in, which tooth, tears and waves follow") USUAL(-3.1415927F, 3.1415927F);
+    float formation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the weight from place to place over the mean, seen against light") USUAL(0.02F, 0.15F);
+    float floc PARAMETER(parameter_unit_meter, 0.0005F, 0.5F, "Longest distance between flocs, long for well dispersed pulp") USUAL(0.003F, 0.03F);
+#ifdef __METAL_VERSION__
+    auto caliper() const -> float { return weight / density; }
+
+    MEANING("Clouds of the pulp at a place, with a deviation of 1") [[gnu::always_inline]] auto clouds(const Surface_location at, const uint field) const -> Dual<2> {
+        constexpr float flocculation = 0.15F;
+        return self_affine(at, float3(M_SQRT2_F * floc), flocculation, field).height;
+    }
+#endif
+} paper_grade;
 
 typedef enum paper_tooth_limit : uint32_t { paper_tooth_limit_crossings = 8U } paper_tooth_limit;
 
@@ -36,6 +58,7 @@ typedef struct SUBJECT(relief) paper_tooth {
 #endif
 } paper_tooth;
 
+static_assert(sizeof(paper_grade) == 24U && alignof(paper_grade) == 4U);
 static_assert(sizeof(paper_tooth) == 48U && alignof(paper_tooth) == 4U && __builtin_offsetof(paper_tooth, laid) == 24U && __builtin_offsetof(paper_tooth, seed) == 44U);
 
 #ifdef __METAL_VERSION__

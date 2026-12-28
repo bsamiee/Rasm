@@ -19,8 +19,24 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(relief) material_impression {
     STAGE
 } material_impression;
 
+typedef struct ROLE(substance, 0.3F) SUBJECT(light) material_printed_sheet {
+    simd_float4 color COLOR("Light the sheet turns back over black, linear Rec.709, and its coverage, as print_role_reflectance holds them for one whose contact is 0");
+    simd_float4 passed PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light it passes from behind, linear Rec.709, then the share of metal in its face, as print_role_transmission holds them");
+    simd_float4 mirrored PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light its face mirrors straight on, linear Rec.709, then its roughness, as print_role_specular holds them");
+    simd_float4 emission PARAMETER(
+        parameter_unit_one, 0.0F, 1.0F, "Light its fluorescent inks give off, which the color holds too, then the wavelength that excites them, um, as print_role_emission holds them");
+    float height PARAMETER(parameter_unit_meter, -1.0F, 1.0F, "Height of its face over what it lies on, folds, lips and ink included, as print_role_surface holds it") USUAL(0.0F, 0.002F);
+    float caliper PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Thickness of the sheet") USUAL(0.00005F, 0.0005F);
+    float ink PARAMETER(parameter_unit_meter, 0.0F, 0.0001F, "Thickness of the ink, under which later wear bares the paper") USUAL(0.0000005F, 0.00002F);
+    packed_float3 paper COLOR("Light the bare paper turns back over black, linear Rec.709");
+    float pores PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the sheet that is air damp and later ink still reach") USUAL(0.1F, 0.6F);
+    float diffuse_roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Flattening of the diffuse falloff by loose fibers") USUAL(0.2F, 0.8F);
+    STAGE
+} material_printed_sheet;
+
 #ifdef __METAL_VERSION__
 
+#include "graphics/imaging/print/sheet_light.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/numerics/dual.h"
@@ -89,6 +105,20 @@ inline auto material_impression::operator()(const Surface_state held) const -> S
         held.surface.fluorescence * float4(float3(1.0F), metal::mix(1.0F, passed.b, seen)));
     const float rise = behind != 0U ? bite : laid * kept - bite;
     return held.with<&Surface_state::surface>(metallized(glowing(printed, ink.fluorescence, seen), ink.metal, seen)).raised(met * rise);
+}
+
+inline auto material_printed_sheet::operator()(const Surface_state held) const -> Surface_state {
+    const auto printed = printed_surface(color.rgb, mirrored, passed, emission);
+    const auto rubbed = [&](const float bared) {
+        const float3 bare(paper);
+        const float3 crossed = metal::sqrt(metal::saturate(safe_div(color.rgb, bare, float3(1.0F))));
+        const float3 clear = metal::min(safe_div(passed.rgb, crossed), 1.0F - bare);
+        return phase_mixed(printed, printed_surface(bare, float4(float3(surface_index_reflect(printed.ior)), mirrored.a), float4(clear, 0.0F)), bared);
+    };
+    const float bared = held.surroundings.bared(ink);
+    const auto sheet = with<&metal_surface_properties::diffuse_roughness, &metal_surface_properties::thickness, &metal_surface_properties::opacity>(
+        bared > 0.0F ? rubbed(bared) : printed, diffuse_roughness, caliper, color.a);
+    return held.replaced(sheet, 1.0F, held.constituent).with<&Surface_state::pores, &Surface_state::pore_depth>(pores, caliper).raised((height - caliper) * color.a);
 }
 
 #endif

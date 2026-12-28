@@ -1,4 +1,24 @@
 {
+    "paper_grade": {
+        "copy": {
+            "source": "80 g/m2 Soporset Premium Offset (2018): weight, caliper and opacity. Scattering fitted by two-flux theory at an assumed luminance of 0.86. Formation scaled by the square root of the weight from handsheets of 60 g/m2 (diva2:855738)",
+            "weight": 0.08,
+            "density": 755.0,
+            "scattering": 67.0,
+            "formation": 0.061,
+            "floc": 0.02
+        },
+        "newsprint": {
+            "source": "UPM News C sheet (2023), 45 g/m2: bulk 1.5 cm3/g, opacity 94 %. Scattering fitted by two-flux theory. Formation scaled from the same handsheets as copy",
+            "weight": 0.045,
+            "density": 667.0,
+            "scattering": 54.0,
+            "formation": 0.081,
+            "floc": 0.015
+        },
+        "laid": { "source": "Rag pulp from a hand mold. Weight, density, scattering and formation estimated", "weight": 0.095, "density": 560.0, "scattering": 34.0, "formation": 0.09, "floc": 0.02 },
+        "washi": { "source": "Scattering fitted to 9 % opacity of kozo tengujo (AIC Book and Paper Annual 37, 2018) at an assumed 5 g/m2. The rest estimated", "weight": 0.03, "density": 300.0, "scattering": 15.5, "formation": 0.17, "floc": 0.015 }
+    },
     "paper_tooth": {
         "copy": {
             "source": "Deviation from a mean height of 2.3 um over 50 mm of copy paper (Nanovea, paper surface finish). Longest distance of the copy sheet in materials/paper. Heights fall by half a power of the length, as profiles of 70 g/m2 printer paper do in Bertin, The physics of pencil drawing (2026), doi.org/10.21203/rs.3.rs-10448967/v1",
