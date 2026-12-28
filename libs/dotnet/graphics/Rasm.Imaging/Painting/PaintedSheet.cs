@@ -137,13 +137,17 @@ public sealed record PaintedSheet : IEffect<PaintedSheet> {
 
     // --- [PAINTING]
 
-    public EffectNeeds Needs => Sprays.Fold(Form.Map(static guides => guides.Needs).IfNone(EffectNeeds.None),
+    private Seq<Option<SprayMask>> Drawings => Sprays.Take(Steps.Fold(0, static (last, step) => int.Max(last, (int)step.Drawing)))
+        .Map((spray, index) => Steps.Exists(step => step.Drawing == index + 1) ? Some(spray) : None);
+
+    public EffectNeeds Needs => Drawings.Somes().Fold(Form.Map(static guides => guides.Needs).IfNone(EffectNeeds.None),
         static (needs, spray) => needs + spray.Aim.Needs + spray.Stencil.Needs);
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         Picture seen = input.Converted(context.Encoding, ColorEncoding.LinearSrgb);
         float finest = context.Canvas.Width * (float)(Steps.Fold(Width, static (least, step) => UnitMath.Min(least, step.Brush.Width)) / Width);
-        return from strokes in Sprays.Traverse(spray => spray.Drawn(input, context)).As()
+        return from strokes in Drawings.Traverse(slot => slot.Traverse(spray => spray.Drawn(input, context)).As()
+                   .Map(static drawn => drawn.IfNone((Option<Picture>.None, Option<Picture>.None)))).As()
                from lead in Form.Traverse(guides => guides.Led(seen, ColorEncoding.LinearSrgb, 0.25f * finest, context)).As()
                let paint = new PaintFilter(this) { Lead = lead.IfNone(static () => new FormLead()), Strokes = strokes }
                select Some<EffectResult>(new Picture.Filtered(seen, paint).Converted(ColorEncoding.LinearSrgb, context.Encoding));
