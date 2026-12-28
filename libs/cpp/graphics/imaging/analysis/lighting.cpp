@@ -21,6 +21,7 @@
 #include "graphics/imaging/filters/downsampling.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/light/rigs.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/vectors.h"
@@ -449,13 +450,23 @@ auto answered(const imaging_lighting& settings, std::span<const float> table, st
 auto brightest(packed_float3 color) -> float { return std::max({color.x, color.y, color.z}); }
 
 auto gel_through(const light_rig& rig, packed_float3 color) -> light_gel {
-    const auto tint = simd_length(placed(rig.tint)) > 0.0F ? placed(rig.tint) : simd_float3{1.0F, 1.0F, 1.0F};
-    const simd_float3 seen = (1.0F - rig.keeps_color) / std::max(brightest(color), faintest) * placed(color) * tint;
+    const auto tint = simd_length(unpacked(rig.tint)) > 0.0F ? unpacked(rig.tint) : simd_float3{1.0F, 1.0F, 1.0F};
+    const simd_float3 seen = (1.0F - rig.keeps_color) / std::max(brightest(color), faintest) * unpacked(color) * tint;
     return {.color = packed(simd_max(seen + simd_float3{rig.keeps_color, rig.keeps_color, rig.keeps_color}, simd_float3{}))};
 }
 
-auto followed_by(const light_rig& rig, const imaging_light& light, std::span<const imaging_light_accent> accents) -> std::vector<light_rig_lamp> {
+auto lamps_of(const light_rig& rig, const light_daylight& daylight) -> std::vector<light_rig_lamp> {
     const auto own = data::outcomes::borrowed(rig.lamps.first, rig.lamps.count);
+    const auto sun = light_rig_lamp_at(&rig, &daylight, rig.lamps.count);
+    const bool sunlit = std::isfinite(sun.stops) && !std::ranges::contains(own, light_rig_role_key, &light_rig_lamp::role);
+    const auto sided = [side = rig.mirrored != 0U ? -1.0F : 1.0F](light_rig_lamp lamp) {
+        lamp.azimuth *= side;
+        return lamp;
+    };
+    return std::views::concat(own | std::views::transform(sided), std::views::single(sun) | std::views::take(sunlit ? 1 : 0)) | std::ranges::to<std::vector>();
+}
+
+auto followed_by(const light_rig& rig, std::span<const light_rig_lamp> own, const imaging_light& light, std::span<const imaging_light_accent> accents) -> std::vector<light_rig_lamp> {
     const auto in_role = [&](light_rig_role role) { return data::outcomes::borrowed(std::ranges::find(own, role, &light_rig_lamp::role), own.end()); };
     const auto level = in_role(light_rig_role_key).transform([](const light_rig_lamp& key) static { return key.stops; }).value_or(0.0F);
     const auto stood = [&](light_rig_lamp lamp, simd_float3 toward, float stops, packed_float3 color) {
@@ -466,7 +477,7 @@ auto followed_by(const light_rig& rig, const imaging_light& light, std::span<con
         lamp.gel = gel_through(rig, color);
         return lamp;
     };
-    const auto way = placed(light.direction);
+    const auto way = unpacked(light.direction);
     const auto standing = own | std::views::transform([&](light_rig_lamp lamp) -> std::optional<light_rig_lamp> {
         lamp.stops -= level;
         switch (lamp.role) {
@@ -494,7 +505,10 @@ auto followed_by(const light_rig& rig, const imaging_light& light, std::span<con
             lamp.role = light_rig_role_accent;
             lamp.size = form ? form->size : narrow;
             lamp.focus = form ? form->focus : 0.0F;
-            return stood(lamp, {std::cos(up) * std::sin(across), std::sin(up), std::cos(up) * std::cos(across)}, raised + stops_between(brightest(accent.color), brightest(light.key)), accent.color);
+            return stood(lamp,
+                {std::cos(up) * std::sin(across), std::sin(up), std::cos(up) * std::cos(across)},
+                raised + stops_between(shading_luminance(accent.color), shading_luminance(light.key)),
+                accent.color);
         });
     return std::views::concat(standing, colored) | std::ranges::to<std::vector>();
 }
@@ -648,29 +662,36 @@ extern "C" auto imaging_light_read(const imaging_lighting* lighting, const float
                  : imaging_light{.direction = {0.0F, 0.0F, 1.0F}, .turn_spread = half_turn, .height_spread = 0.5F * half_turn, .size_spread = 0.5F * half_turn};
 }
 
-extern "C" auto imaging_rig_follow(
-    const light_rig* rig, const imaging_light* light, const imaging_light_accent* accents, std::size_t accent_count, std::uint32_t most, light_rig_lamp* lamps, light_rig_card* cards) noexcept
-    -> light_rig {
+extern "C" auto imaging_rig_follow(const light_rig* rig,
+    const light_daylight* daylight,
+    const imaging_light* light,
+    const imaging_light_accent* accents,
+    std::size_t accent_count,
+    std::uint32_t most,
+    light_rig_lamp* lamps,
+    light_rig_card* cards) noexcept -> light_rig {
+    const auto own = lamps_of(*rig, *daylight);
     const bool turned = light->steepest > 0.0F;
-    const auto standing = turned ? followed_by(*rig, *light, data::outcomes::borrowed(accents, accent_count)) : std::vector<light_rig_lamp>{};
+    const auto standing = turned ? followed_by(*rig, own, *light, data::outcomes::borrowed(accents, accent_count)) : std::vector<light_rig_lamp>{};
     const auto count = std::min(standing.size(), std::size_t{most});
     std::ranges::copy_n(standing.begin(), static_cast<std::ptrdiff_t>(count), data::outcomes::borrowed(lamps, count).begin());
-    const auto own = data::outcomes::borrowed(rig->lamps.first, rig->lamps.count);
     const auto key = data::outcomes::borrowed(std::ranges::find(own, light_rig_role_key, &light_rig_lamp::role), own.end());
     const auto side = rig->mirrored != 0U ? -1.0F : 1.0F;
-    const auto turn = turned ? std::atan2(light->direction.x, light->direction.z) - side * key.transform([](const light_rig_lamp& lamp) static { return lamp.azimuth; }).value_or(0.0F) : 0.0F;
+    const auto turn = turned ? std::atan2(light->direction.x, light->direction.z) - key.transform([](const light_rig_lamp& lamp) static { return lamp.azimuth; }).value_or(0.0F) : 0.0F;
     std::ranges::transform(data::outcomes::borrowed(rig->cards.first, rig->cards.count), data::outcomes::borrowed(cards, rig->cards.count).begin(), [=](light_rig_card card) {
         card.azimuth = side * card.azimuth + turn;
         return card;
     });
     const auto even = [&] { return light_sky{.level = 1.0F, .horizon = 1.0F, .ground = 1.0F, .gel = gel_through(*rig, light->key)}; };
     const auto around = [&] {
-        const auto level = over(brightest(light->ambient), brightest(light->key));
+        const auto level = over(shading_luminance(light->ambient), shading_luminance(light->key));
         return light_sky{.level = level, .horizon = rig->sky.horizon, .ground = rig->sky.ground, .gel = gel_through(*rig, light->ambient)};
     };
     auto followed = *rig;
+    followed.illuminance = light_rig_exposed(rig, daylight).illuminance;
     followed.mirrored = 0U;
     followed.sky = !turned ? even() : rig->sky.level > 0.0F ? around() : rig->sky;
+    followed.sky.sun = 0.0F;
     followed.lamps = {.first = lamps, .count = static_cast<std::uint32_t>(count)};
     followed.cards = {.first = cards, .count = rig->cards.count};
     followed.gradient = {};
