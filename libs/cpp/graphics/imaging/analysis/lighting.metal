@@ -86,10 +86,12 @@ constexpr constant float facing_lobe = 60.0F;
     metal::texture2d<float, metal::access::read> subject [[texture(2)]],
     metal::texture2d<float, metal::access::read> normals [[texture(3)]],
     metal::texture2d<float, metal::access::read> depth [[texture(4)]],
-    constant imaging_lighting& settings [[buffer(0)]]) {
+    constant imaging_lighting& settings [[buffer(0)]],
+    constant packed_float4& region [[buffer(1)]]) {
     const uint2 position = grid_position();
     const uint2 extent = texture_extent(output);
-    const float2 uv = shading::sample_position(position) / float2(extent);
+    const float4 part = region;
+    const float2 uv = part.xy + part.zw * shading::sample_position(position) / float2(extent);
     const shading_camera_view view = settings.view;
     const metal::float4x4 axes = transform(view.camera.view_to_world);
     const bool turned = metal::length_squared(axes[0].xyz) > 0.0F;

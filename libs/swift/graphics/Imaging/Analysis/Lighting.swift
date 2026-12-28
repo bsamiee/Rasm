@@ -46,11 +46,11 @@ public struct LightReadings: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension imaging_lighting {
-    public init(in gamut: Gamut, seen view: shading_camera_view = .init(), likeness: Float = 0.06, height: Float = 0.7, elapsed: Float = 0, settling: Float = 0) {
+    public init(in gamut: Gamut, seen view: shading_camera_view = .init(), likeness: Float = 0.06, height: Float = 0.7, elapsed: Float = 0, settling: Float = 0, region: Sample_region = .init()) {
         func primary(_ linear: SIMD3<Double>) -> packed_float3 { .init(SIMD3<Float>(PerceptualColor(gamut: gamut, linear: linear).xyz)) }
         self.init(
             light: .init(gamut.luminanceWeights), to_xyz: .init(c0: primary(SIMD3(1, 0, 0)), c1: primary(SIMD3(0, 1, 0)), c2: primary(SIMD3(0, 0, 1))), view: view, likeness: likeness, height: height,
-            elapsed: elapsed, settling: settling)
+            elapsed: elapsed, settling: settling, region: region)
     }
 
     public func plan(
