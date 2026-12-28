@@ -88,19 +88,19 @@ class _LayoutBuilder(Builder):
 
     @override
     def buildLookups_(self, tag: str) -> list[BaseTable]:
-        """Counts ten bytes for the head of each lookup and ten for each subtable in an extension of its own. Past the reach, rules that name equal or disjoint classes take one subtable by class, and where those are too many as well, rules in a row take one by the parts their classes share."""
+        """Counts ten bytes for the head of each lookup and ten for each subtable in an extension of its own, one for every lookup without rules in context, and leaves the last 4 KB of the reach to what those hold themselves. Past that, rules that name equal or disjoint classes take one subtable by class, and where those are too many as well, rules in a row take one by the parts their classes share."""
         lookups = [lookup for lookup in self.lookups_ if lookup.table == tag]
         contextual = [lookup for lookup in lookups if isinstance(lookup, ChainContextSubstBuilder | ChainContextPosBuilder)]
 
         def crowded(subtables: int, /) -> bool:
-            return 10 * (len(lookups) + subtables) > 0xFFFF
+            return 10 * (2 * len(lookups) - len(contextual) + subtables) > 0xF000
 
         if crowded(sum(not rule.is_subtable_break for lookup in contextual for rule in lookup.rules)):
             shared = crowded(sum(len(lookup.rulesets()) for lookup in contextual))
             for lookup in contextual:
                 vars(lookup)["getCompiledSize_"] = partial(_fewest, lookup.getCompiledSize_)
                 if shared:
-                    groups = tuple(_shared(tuple(rule for rule in lookup.rules if not rule.is_subtable_break), 64))
+                    groups = tuple(_shared(tuple(rule for rule in lookup.rules if not rule.is_subtable_break), 32))
                     lookup.rules.clear()
                     for group in groups:
                         lookup.rules.extend(group)
