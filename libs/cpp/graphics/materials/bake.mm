@@ -189,7 +189,6 @@ Bake::Bake(std::shared_ptr<const Program> stated, const Domain& over, Environmen
       },
       steps_{recorder, paced, {.settle = [this] { stages.settle(); }, .stop = [this] { stop(); }, .forget = [this] { forget(); }}},
       crosses_{crosses} {
-    domain.hold(recorder.storing);
     environment.hold(recorder.storing);
     stages.open(std::move(stated));
     surveys.plan(*stages.program, stages.evaluations, stages.formings());
