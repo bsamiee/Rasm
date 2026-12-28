@@ -943,7 +943,7 @@ auto release(Scene& state, rhino_handle handle) -> std::expected<void, values::R
                 const auto live = [&state](rhino_handle other) { return state.lists.find(other).has_value(); };
                 const auto serves = [&live](const std::shared_ptr<Host>& host) { return host->acts_alone() || std::ranges::any_of(host->lists(), live); };
                 const auto idle = [&](rhino_handle host) { return !state.hosts.copy(host).transform(serves).value_or(false); };
-                std::ranges::for_each(attached | std::views::filter(idle), [&state](rhino_handle host) { return state.hosts.take(host).transform(values::Protected_region::end); });
+                std::ranges::for_each(attached | std::views::filter(idle), [&state](rhino_handle host) { return state.hosts.take(host).transform(values::Protected_region::retire); });
                 retire_and_redraw(list);
             });
         });
