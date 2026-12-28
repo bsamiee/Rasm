@@ -37,15 +37,15 @@ namespace {
 
 using scheduling::as_role;
 using scheduling::each_row;
+using scheduling::entry_within_limits;
 using scheduling::every;
-using scheduling::greatest_finite;
 using scheduling::Handle;
-using scheduling::least_normal;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::within;
+using scheduling::within_limits;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -124,61 +124,50 @@ auto range_of(const Cloud_sky& sky, std::size_t deck, float stated, std::size_t 
 // --- [REFUSALS]
 
 auto bodied(const effect_cloud_deck& deck, std::uint32_t row) -> std::expected<void, scheduling_refusal> {
+    const auto& updrafts = deck.updrafts;
+    const auto& sheet = deck.sheet;
+    const auto& streaks = deck.streaks;
+    const auto& volume = deck.volume;
     switch (deck.body) {
     case effect_cloud_body_updrafts:
-        return every(within("clouds.decks.updrafts.spacing", deck.updrafts.spacing, 1.0, greatest_finite, row),
-            within("clouds.decks.updrafts.radius", deck.updrafts.radius, least_normal, greatest_finite, row),
-            within("clouds.decks.updrafts.succession", deck.updrafts.succession, least_normal, greatest_finite, row),
-            within("clouds.decks.updrafts.cap_width", deck.updrafts.cap > 0.0F ? deck.updrafts.cap_width : 1.0F, least_normal, greatest_finite, row));
+        return entry_within_limits<&effect_cloud_deck::updrafts>(updrafts, row, updrafts.spacing, updrafts.radius, updrafts.succession, updrafts.cap > 0.0F ? updrafts.cap_width : updrafts.radius);
     case effect_cloud_body_sheet:
-        return every(within("clouds.decks.sheet.cell", deck.sheet.cell, 1.0, greatest_finite, row),
-            within("clouds.decks.sheet.roll", deck.sheet.roll, least_normal, greatest_finite, row),
-            within("clouds.decks.sheet.gap", deck.sheet.gap, 0.0, 0.95, row),
-            within("clouds.decks.sheet.wavelength", deck.sheet.wave > 0.0F ? deck.sheet.wavelength : 1.0F, least_normal, greatest_finite, row),
-            within("clouds.decks.sheet.pouch", deck.sheet.hanging > 0.0F ? deck.sheet.pouch : 1.0F, least_normal, greatest_finite, row));
+        return entry_within_limits<&effect_cloud_deck::sheet>(
+            sheet, row, sheet.cell, sheet.roll, sheet.gap, sheet.wave > 0.0F ? sheet.wavelength : sheet.cell, sheet.hanging > 0.0F ? sheet.pouch : sheet.cell);
     case effect_cloud_body_streaks:
-        return every(within("clouds.decks.streaks.spacing", deck.streaks.spacing, 1.0, greatest_finite, row),
-            within("clouds.decks.streaks.radius", deck.streaks.radius, least_normal, greatest_finite, row),
-            within("clouds.decks.streaks.roll", deck.streaks.roll, least_normal, greatest_finite, row),
-            within("clouds.decks.streaks.strand", deck.streaks.strand, least_normal, greatest_finite, row),
-            within("clouds.decks.streaks.path.count", deck.streaks.path.count, 0.0, effect_cloud_most_stations, row));
+        return within("decks.streaks.path.count", streaks.path.count, 0.0, effect_cloud_most_stations, row).and_then([&] {
+            return entry_within_limits<&effect_cloud_deck::streaks>(streaks, row, streaks.spacing, streaks.radius, streaks.roll, streaks.strand);
+        });
     case effect_cloud_body_volume:
-        return every(within("clouds.decks.volume.size.x", deck.volume.size.x, least_normal, greatest_finite, row),
-            within("clouds.decks.volume.size.y", deck.volume.size.y, least_normal, greatest_finite, row),
-            within("clouds.decks.volume.threshold", deck.volume.kind == effect_cloud_grid_density ? deck.volume.threshold : 1.0F, least_normal, greatest_finite, row));
+        return entry_within_limits<&effect_cloud_deck::volume>(volume, row, volume.size, volume.kind == effect_cloud_grid_density ? volume.threshold : volume.size.x);
     case effect_cloud_body_noise:
-        return every(within("clouds.decks.noise.scale", deck.noise.scale, 1.0, greatest_finite, row), within("clouds.decks.noise.softness", deck.noise.softness, least_normal, greatest_finite, row));
+        return entry_within_limits<&effect_cloud_deck::noise>(deck.noise, row, deck.noise.scale, deck.noise.softness);
     }
 }
 
-auto drawable(const effect_cloud_deck& deck, std::uint32_t row) -> std::expected<void, scheduling_refusal> {
-    return bodied(deck, row).and_then([&] {
-        return every(within("clouds.decks.base_height", deck.base_height, 0.0, greatest_finite, row),
-            within("clouds.decks.depth", deck.depth, least_normal, greatest_finite, row),
-            within("clouds.decks.matter.diameter", deck.matter.diameter, 0.5e-6, 5.0e-3, row),
-            within("clouds.decks.matter.crystal", deck.matter.crystal, 1.0e-6, 1.0, row),
-            within("clouds.decks.edge.turbulence", deck.edge.turbulence, least_normal, greatest_finite, row),
-            within("clouds.decks.edge.stretch", deck.edge.stretch, least_normal, greatest_finite, row),
-            within("clouds.decks.edge.interface", deck.edge.interface, least_normal, greatest_finite, row),
-            within("clouds.decks.paint.look.colors", deck.paint.look.colors.handle, 0.0, 0.0, row),
-            within("clouds.decks.paint.look.glow", deck.paint.look.glow.handle, 0.0, 0.0, row));
-    });
+auto shaped(const Cloud_sky& sky, std::uint32_t row) -> std::expected<void, scheduling_refusal> {
+    const auto& stated = sky.decks()[row - 1U];
+    const auto& look = stated.paint.look;
+    const auto base = range_of(sky, row - 1U, stated.base_height, offsetof(effect_cloud_deck, base_height));
+    const auto depth = range_of(sky, row - 1U, stated.depth, offsetof(effect_cloud_deck, depth));
+    const auto stands = [&](float base_height, float rise) {
+        auto deck = stated;
+        deck.base_height = base_height;
+        deck.depth = rise;
+        return entry_within_limits<&effect_cloud_drawing::decks>(
+            deck, row, deck.base_height, deck.depth, deck.matter.diameter, deck.matter.crystal, deck.edge.turbulence, deck.edge.stretch, deck.edge.interface);
+    };
+    const auto followed = following_of(sky, row - 1U).transform([row](const effect_cloud_following& held) { return entry_within_limits<&effect_cloud_drawing::following>(held, row); });
+    return every(bodied(stated, row),
+        stands(base.least, depth.least == 0.0F ? depth.most : depth.least),
+        stands(base.most, depth.most),
+        followed.value_or(std::expected<void, scheduling_refusal>{}),
+        within("decks.paint.look.colors", look.colors.handle, 0.0, 0.0, row),
+        within("decks.paint.look.glow", look.glow.handle, 0.0, 0.0, row));
 }
 
 auto given(const scheduling_request& request, const Cloud_roles& roles, std::uint32_t number) -> bool {
     return number > 0U && number <= effect_cloud_most_textures && scheduling::includes(request.held, roles.textures + number - 1U);
-}
-
-auto answered(const Cloud_sky& sky, std::uint32_t row) -> std::expected<void, scheduling_refusal> {
-    const auto& deck = sky.decks()[row - 1U];
-    const auto base = range_of(sky, row - 1U, deck.base_height, offsetof(effect_cloud_deck, base_height));
-    const auto depth = range_of(sky, row - 1U, deck.depth, offsetof(effect_cloud_deck, depth));
-    const auto cells = following_of(sky, row - 1U).transform([](const effect_cloud_following& held) static { return held.cells; }).value_or(16U);
-    return every(within("clouds.following.base_height", base.least, 0.0, greatest_finite, row),
-        within("clouds.following.base_height", base.most, 0.0, greatest_finite, row),
-        within("clouds.following.depth", depth.least, 0.0, greatest_finite, row),
-        within("clouds.following.depth", depth.most, 0.0, greatest_finite, row),
-        within("clouds.following.cells", cells, 16.0, 4096.0, row));
 }
 
 auto supplied(const Cloud_sky& sky, const Cloud_roles& roles, const scheduling_request& request, std::uint32_t row) -> std::expected<void, scheduling_refusal> {
@@ -435,19 +424,9 @@ auto each_deck(std::span<const Cloud_row> rows, auto make) -> std::vector<Resour
 
 auto drawable(const Cloud_sky& sky, const Cloud_roles& roles, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     const auto& clouds = sky.clouds;
-    return every(within("clouds.count", clouds.count, 0.0, effect_cloud_most_decks),
-        within("clouds.reach", clouds.reach, 0.0, 1.0e7),
-        within("clouds.samples", clouds.samples, 1.0, effect_cloud_most_steps),
-        within("clouds.octaves", clouds.octaves, 0.0, 8.0),
-        within("clouds.shadow_steps", clouds.shadow_steps, 1.0, effect_cloud_most_shadow_steps),
-        within("clouds.near_steps", clouds.near_steps, 1.0, effect_cloud_most_near_steps),
-        within("clouds.cells", clouds.cells, 8.0, effect_cloud_most_cells),
-        within("clouds.share", clouds.share, 0.01, 1.0))
-        .and_then([&] {
-            return each_row(sky.decks(), [&](const effect_cloud_deck& deck, std::uint32_t row) {
-                return drawable(deck, row).and_then([&] { return answered(sky, row); }).and_then([&] { return supplied(sky, roles, request, row); });
-            });
-        });
+    return every(within("clouds.count", clouds.count, 0.0, effect_cloud_most_decks), within_limits(clouds)).and_then([&] {
+        return each_row(sky.decks(), [&](const effect_cloud_deck&, std::uint32_t row) { return shaped(sky, row).and_then([&] { return supplied(sky, roles, request, row); }); });
+    });
 }
 
 auto shaded(Plan& plan, const Cloud_sky& sky, const Cloud_roles& roles) -> Cloud_shadows {

@@ -21,14 +21,12 @@ namespace graphics::effects {
 namespace {
 
 using scheduling::as_role;
-using scheduling::every;
-using scheduling::greatest_finite;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
 using scheduling::Resource;
-using scheduling::unlimited;
 using scheduling::within;
+using scheduling::within_limits;
 
 constexpr auto tile_halvings = std::uint32_t{effect_indirect_light_tile_halvings};
 constexpr auto worth_skipping = 4.0F;
@@ -69,12 +67,7 @@ auto cascade(const effect_indirect_light& light, const scheduling_request& reque
     return {.request = request, .levels = levels, .spacing = spacing, .interval = light.interval > 0.0F ? std::min(light.interval, fitted) : fitted, .falloff = light.falloff};
 }
 
-auto carried(const effect_indirect_light& light) -> std::expected<void, scheduling_refusal> {
-    return every(within("reach", double{light.reach}, 1.0, unlimited),
-        within("falloff", double{light.falloff}, 0.0, greatest_finite),
-        within("interval", double{light.interval}, 0.0, greatest_finite),
-        within("levels", light.levels, 0.0, effect_indirect_light_level_limit));
-}
+auto carried(const effect_indirect_light& light) -> std::expected<void, scheduling_refusal> { return within_limits(light, light.reach, light.falloff, light.interval, light.levels); }
 
 auto carried(const Cascade& cascade) -> std::expected<void, scheduling_refusal> {
     const auto widest = std::ranges::fold_left(std::views::indices(cascade.levels), 0U, [&](std::uint32_t held, std::uint32_t level) {

@@ -85,7 +85,7 @@ typedef struct SUBJECT(light) effect_aurora {
         USUAL(-1.0F, 1.0F);
     packed_float4 area PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Middle of the painted current along x and z, then half its size along each") USUAL(-1.0e+6F, 1.0e+6F);
     float radius PARAMETER(parameter_unit_meter, 1.0e+5F, 1.0e+9F, "Distance from the middle of the planet to its ground. 6.36e6 on Earth");
-    float exposure PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Value of the picture that one candela a square meter takes. A bright curtain gives 0.02") USUAL(1.0F, 100.0F);
+    float exposure PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Value of the picture that one candela a square meter takes. A bright curtain gives 0.02") USUAL(1.0F, 100.0F);
     uint32_t samples PARAMETER(parameter_unit_one, 8, effect_aurora_sample_limit, "Most steps along a ray. Clear sky takes few of them") USUAL(48, 192);
     uint32_t resolution PARAMETER(parameter_unit_one, 256, 8192, "Texels along each side of the map of the sky the curtains are held in. 2048 holds 0.08° in every direction") USUAL(512, 4096);
     shading_camera_view view SUPPLIED("Camera with y up");

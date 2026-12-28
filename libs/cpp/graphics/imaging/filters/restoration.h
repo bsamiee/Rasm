@@ -157,6 +157,16 @@ static inline auto edge_signal(const float4 color, const Antialias record) -> fl
     return float2(record.light(record.encoded != 0U ? straight : srgb_encoded(straight)) * coverage, color.a);
 }
 
+struct Light_mix {
+    bool encoded;
+
+    auto operator()(const float4 color, const float4 other, const float share) const -> float4 {
+        const auto decoded = [](const float4 stored) { return map_unpremultiplied(stored, [](const float3 rgb) { return srgb_decoded(rgb); }); };
+        const auto held = [&] { return map_unpremultiplied(metal::mix(decoded(color), decoded(other), share), [](const float3 rgb) { return srgb_encoded(rgb); }); };
+        return encoded && share > 0.0F ? held() : metal::mix(color, other, share);
+    }
+};
+
 template <typename Signal, typename Color, typename Protection>
 static inline auto antialiased(const Signal signal, const Color color, const Protection protection, const float2 point, const float pixel, const Antialias record) -> float4 {
     const float2 x(pixel, 0.0F);
@@ -224,12 +234,7 @@ static inline auto antialiased(const Signal signal, const Color color, const Pro
         const bool sloped = slanted.y >= 2.0F;
         const float share = sloped ? slanted.x : straight();
         const float mask = share > 0.0F ? metal::min(exposed, 1.0F - metal::saturate(protection(point + across))) : 0.0F;
-        const auto joined = [&](const float4 one, const float4 other, const float amount) {
-            const auto decoded = [](const float4 stored) { return map_unpremultiplied(stored, [](const float3 rgb) { return srgb_decoded(rgb); }); };
-            const auto linear = [&] { return map_unpremultiplied(metal::mix(decoded(one), decoded(other), amount), [](const float3 rgb) { return srgb_encoded(rgb); }); };
-            return record.encoded != 0U && amount > 0.0F ? linear() : metal::mix(one, other, amount);
-        };
-        return joined(color(point), sloped ? 0.5F * (color(point + beside) + color(point + above)) : color(point + across), share * mask);
+        return Light_mix{record.encoded != 0U}(color(point), sloped ? 0.5F * (color(point + beside) + color(point + above)) : color(point + across), share * mask);
     };
     return exposed > 0.0F ? blended() : color(point);
 }

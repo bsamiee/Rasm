@@ -39,6 +39,7 @@ using scheduling::plane;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::within;
+using scheduling::within_limits;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -208,22 +209,13 @@ auto accepted(const effect_volume_scene& scene, const scheduling_request& reques
     const auto shines = [&](const metal_light& lamp, std::uint32_t row) {
         return every(shown("lamps.picture", lamp.picture, row), shown("lamps.profile", lamp.profile, row), within("lamps.mask_count", lamp.mask_count, 0.0, 0.0, row));
     };
-    return every(within("volume_count", scene.volume_count, 0.0, effect_volume_most),
+    return every(within_limits(scene, scene.volume_count, scene.lamp_count, scene.mask_count, scene.shade_count, view.slices, view.pixels, view.cells),
+        within_limits(scene, view.march.samples, view.march.octaves, view.shadow_samples, view.near_samples),
         within("volumes.form", lit.filled, 0.0, effect_volume_most_filled),
         within("volumes.fire", lit.fires.size(), 0.0, effect_volume_most_fires),
-        within("lamp_count", scene.lamp_count, 0.0, effect_volume_most_lamps),
-        within("mask_count", scene.mask_count, 0.0, light_most_masks),
-        within("shade_count", scene.shade_count, 0.0, effect_volume_most_shades),
         within("view.camera.lens.width", request.width, 1.0, grid_longest_side),
         within("view.camera.lens.height", request.height, 1.0, grid_longest_side),
-        within("view.march.samples", view.march.samples, 1.0, metal_march_most_samples),
-        within("view.march.octaves", view.march.octaves, 0.0, metal_march_most_octaves),
-        within("view.shadow_samples", view.shadow_samples, 1.0, effect_volume_most_shadow_samples),
-        within("view.near_samples", view.near_samples, 0.0, effect_volume_most_shadow_samples),
-        within("view.up", std::hypot(view.up.x, view.up.y, view.up.z), 0.999, 1.001),
-        within("view.cells", view.cells, 8.0, effect_volume_most_cells),
-        within("view.slices", view.slices, 1.0, effect_volume_most_slices),
-        within("view.pixels", view.pixels, 1.0, grid_longest_side))
+        within("view.up", std::hypot(view.up.x, view.up.y, view.up.z), 0.999, 1.001))
         .and_then([&] { return each_row(stated_volumes(scene), whole); })
         .and_then([&] { return each_row(lit.lamps, shines); })
         .and_then([&] { return each_row(lit.masks, [&](const light_mask& mask, std::uint32_t row) { return shown("masks.picture", mask.picture, row); }); })

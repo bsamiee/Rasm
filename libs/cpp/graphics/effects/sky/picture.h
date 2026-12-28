@@ -56,15 +56,15 @@ typedef struct effect_sky_scene {
     effect_sky_air air;
     effect_sky_body bodies[effect_sky_most_bodies];
     effect_sky_town towns[effect_sky_most_towns];
-    uint32_t count PARAMETER(parameter_unit_one, 0, effect_sky_most_bodies, "Suns and moons in the sky");
-    uint32_t town_count PARAMETER(parameter_unit_one, 0, effect_sky_most_towns, "Towns whose light the air takes up");
+    uint32_t count PARAMETER(parameter_unit_one, 0, effect_sky_most_bodies, "Suns and moons in the sky") COUNTS("bodies");
+    uint32_t town_count PARAMETER(parameter_unit_one, 0, effect_sky_most_towns, "Towns whose light the air takes up") COUNTS("towns");
     uint32_t discs MEANING("1 draws the bodies themselves. 0 leaves them to the lamps of effect_sky_lights_read, so an environment and those lamps light a scene once");
     uint32_t samples PARAMETER(parameter_unit_one, 1, effect_sky_most_samples, "Steps along a ray through the air") USUAL(16, 48);
-    float exposure PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Value of the picture that one candela a square meter takes. 1.27e-5 suits full daylight") USUAL(1.0e-6F, 10.0F);
+    float exposure PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Value of the picture that one candela a square meter takes. 1.27e-5 suits full daylight") USUAL(1.0e-6F, 10.0F);
     shading_camera_view view
         MEANING("Camera in meters with y up, over the ground of the site at y = 0. An equirectangular lens gives every direction at once, and shading_camera_part gives the view of a piece");
     shading_color_encoding encoding MEANING("Encoding of the finished picture. Every other role is linear");
-    float most PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Greatest value the picture holds. 65504 for halves, which can dim the disc of the sun");
+    float most PARAMETER(parameter_unit_one, 0x1p-126F, INFINITY, "Greatest value the picture holds. 65504 for halves, which can dim the disc of the sun");
     float time PARAMETER(parameter_unit_second, -INFINITY, INFINITY, "Time on the clock of the picture, by which the history of the clouds is forgotten");
     uint32_t fog_count PARAMETER(parameter_unit_one, 0, effect_sky_most_fogs, "Painted fogs, laid over the finished picture in their order");
     const effect_cloud_drawing* _Nullable clouds MEANING("Decks of cloud, null for a clear sky");

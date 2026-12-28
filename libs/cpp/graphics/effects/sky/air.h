@@ -33,7 +33,7 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_sky_datum : uint
 } effect_sky_datum;
 
 typedef struct SUBJECT(light) effect_sky_matter {
-    float extinction PARAMETER(parameter_unit_per_meter, 0.0F, INFINITY, "Light lost along a meter at 0.55 um where the matter is densest. 3.912 over the distance at which a dark hill fades")
+    float extinction PARAMETER(parameter_unit_per_meter, 0.0F, __FLT_MAX__, "Light lost along a meter at 0.55 um where the matter is densest. 3.912 over the distance at which a dark hill fades")
         USUAL(1.0e-6F, 0.05F);
     float power PARAMETER(parameter_unit_one, -1.0F, 4.0F, "Power of wavelength by which that loss falls. 4 for molecules, 1.3 for haze, 0 for fog");
     packed_float4 spectrum PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Loss at 0.45, 0.51, 0.57 and 0.63 um over that at 0.55. All 0 follows the power") USUAL(0.0F, 2.0F);
@@ -47,7 +47,7 @@ typedef struct SUBJECT(light) effect_sky_matter {
 
 typedef struct SUBJECT(light) effect_sky_air {
     effect_sky_matter matter[effect_sky_most_matter];
-    uint32_t count COUNTS("matter");
+    uint32_t count PARAMETER(parameter_unit_one, 0, effect_sky_most_matter, "Kinds of matter in the air") COUNTS("matter");
     packed_float3 ground COLOR("Share of light the ground sends back");
     float elevation PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Height of the ground of the site above sea level. 1200 in Tehran") USUAL(0.0F, 4000.0F);
     float radius PARAMETER(parameter_unit_meter, 1.0F, INFINITY, "Distance from the middle of the planet to sea level. 6.36e6 on Earth");
@@ -59,7 +59,7 @@ typedef struct SUBJECT(light) effect_sky_air {
 typedef struct SUBJECT(light) effect_sky_body {
     packed_float3 direction SUPPLIED("Unit direction toward it, y up");
     float angular_radius PARAMETER(parameter_unit_radian, 0.0F, 0.8F, "Half the angle it covers. 0.00465 for the sun and 0.0045 for the moon from Earth");
-    packed_float3 light PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Light above the air over that of the sun at Earth. 2.4e-6 for a full moon") USUAL(0.0F, 4.0F);
+    packed_float3 light PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Light above the air over that of the sun at Earth. 2.4e-6 for a full moon") USUAL(0.0F, 4.0F);
     float limb PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Darkening toward its rim. 0.6 for the sun, 0 for the moon");
     packed_float3 lit SUPPLIED("Unit direction from it toward the light it sends back, as from the moon toward the sun. All 0 for a body that shines itself");
     packed_float3 north SUPPLIED("Direction of its north pole, which turns the picture of its disc a caller gives");
@@ -68,7 +68,7 @@ typedef struct SUBJECT(light) effect_sky_body {
 typedef struct SUBJECT(light) effect_sky_town {
     packed_float2 center PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Middle of its lit ground along x and z of the scene") USUAL(-50000.0F, 50000.0F) LANES("x", "z");
     float radius PARAMETER(parameter_unit_meter, 1.0F, INFINITY, "Distance from there to its edge. Infinite for ground that glows everywhere") USUAL(500.0F, 30000.0F);
-    packed_float3 light PARAMETER(parameter_unit_candela_per_square_meter, 0.0F, INFINITY, "Light its ground sends up, 0.3 in the middle of a large city") USUAL(0.0F, 2.0F)
+    packed_float3 light PARAMETER(parameter_unit_candela_per_square_meter, 0.0F, __FLT_MAX__, "Light its ground sends up, 0.3 in the middle of a large city") USUAL(0.0F, 2.0F)
         LANES("red", "green", "blue");
 } effect_sky_town;
 

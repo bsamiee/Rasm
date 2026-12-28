@@ -22,7 +22,7 @@ enum { neural_pictures = 16, neural_group_width = 8, neural_group_height = neura
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum : uint32_t { neural_constant_width, neural_constant_weighs };
+typedef enum neural_constant : uint32_t { neural_constant_width, neural_constant_weighs } neural_constant;
 
 typedef struct imaging_neural_layer {
     uint32_t guides MEANING("Pictures of the caller it reads, from the first on. Those the layer before it wrote follow them, 16 in all at most");

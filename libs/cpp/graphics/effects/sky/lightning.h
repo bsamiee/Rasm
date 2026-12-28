@@ -85,7 +85,7 @@ typedef struct SUBJECT(form) effect_lightning {
     effect_lightning_channel channel;
     effect_lightning_flash flash;
     effect_lightning_gas gas;
-    float light PARAMETER(parameter_unit_watt_per_square_meter_steradian, 0.0F, INFINITY, "Light of the core at the peak of the first stroke, in the light of the picture") USUAL(1.0F, 1000.0F);
+    float light PARAMETER(parameter_unit_watt_per_square_meter_steradian, 0.0F, __FLT_MAX__, "Light of the core at the peak of the first stroke, in the light of the picture") USUAL(1.0F, 1000.0F);
     float glow PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Light at the edge of the core over that of the core, 0 for a bare channel") USUAL(0.0F, 1.0F);
     float air PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Distance over which the air lets 1/e of that light through") USUAL(0.1F, 100.0F);
     float brightening PARAMETER(parameter_unit_stop, -24.0F, 24.0F, "Stops of light the whole picture gains at the peak") USUAL(0.0F, 2.0F);

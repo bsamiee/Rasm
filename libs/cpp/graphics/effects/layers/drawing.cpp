@@ -39,12 +39,12 @@ using data::outcomes::borrowed;
 using scheduling::any_size;
 using scheduling::as_role;
 using scheduling::each_row;
-using scheduling::every;
 using scheduling::Plan;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::supplies;
 using scheduling::within;
+using scheduling::within_limits;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -200,10 +200,8 @@ auto carried(const effect_layer& layer) -> std::expected<void, scheduling_refusa
             .and_then([&] { return within_list("styles.first_color", style.first_color, style.ink == effect_layer_ink_regions ? rows.regions.size() : 0U, rows.colors.size(), row); });
     };
     const auto drawn = [&](const effect_layer_region& region, std::uint32_t row) { return within_list("regions.sides", region.first_side, region.sides, rows.sides.size(), row); };
-    return every(within("body.regions", layer.body.regions, 0.0, effect_layer_most_regions),
-        within("side_count", layer.side_count, 0.0, effect_layer_most_sides),
-        within("body.styles", layer.body.styles, 0.0, effect_layer_most_styles),
-        within("body.light.lamps", layer.body.light.lamps, 0.0, effect_layer_most_lamps))
+    return within("side_count", layer.side_count, 0.0, effect_layer_most_sides)
+        .and_then([&] { return within_limits(layer, layer.body.regions, layer.body.styles, layer.body.light.lamps); })
         .and_then([&] { return each_row(rows.regions, drawn); })
         .and_then([&] { return each_row(rows.styles, styled); })
         .and_then([&] {
@@ -216,7 +214,7 @@ auto carried(const effect_layer_drawing& drawing, const scheduling_request& requ
     const auto rows = Rows::of(drawing.layer);
     const auto measures = measures_opacity(drawing, rows);
     return carried(drawing.layer)
-        .and_then([&] { return every(within("pixel", drawing.pixel, 0x1p-10, 1024.0), within("reads", drawing.reads, 1.0, effect_most_reads)); })
+        .and_then([&] { return within_limits(drawing, drawing.pixel, drawing.reads); })
         .and_then([&] { return supplies(request, effect_layer_role_layer, "layer", measures); })
         .and_then([&] { return supplies(request, effect_layer_role_beside, "beside", reads_outline(drawing, rows) || reads_relief(drawing)); })
         .and_then(
@@ -232,7 +230,7 @@ auto carried(const effect_layer_sheet& sheet, const scheduling_request& request)
         };
         return named("groups.picture", group.picture).and_then([&] { return named("groups.beside", group.beside); }).and_then([&] { return carried(*group.layer); });
     };
-    return within("pixel", sheet.pixel, 0x1p-10, 1024.0).and_then([&] { return each_row(borrowed(sheet.groups, sheet.group_count), placed); });
+    return within_limits(sheet, sheet.pixel).and_then([&] { return each_row(borrowed(sheet.groups, sheet.group_count), placed); });
 }
 
 // --- [REACH]
