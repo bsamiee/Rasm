@@ -139,7 +139,7 @@ internal static class MaterialGallery {
 
     private static readonly Seq<Row<StudioState>> s_asked = [
         Row.Of<StudioState, string>("Length of the line",
-            static state => Query(state).Photo.Bind(static photo => photo.Known).Map(known => known.Length.Map(length => state.Units.Format(length)).IfNone("")),
+            static state => Query(state).Photo.Bind(static photo => photo.Known).Bind(static known => known.Length).Map(length => state.Units.Format(length)),
             static (state, text) => Conversions.Present(text.Trim()).Traverse(given => UnitText.ParseLength(given, state.Units.Length).RunSafe()).As()
                 .Map(length => Marked(state, photo => photo with { Known = photo.Known.Map(known => known with { Length = length }) })),
             static _ => new Domain<string>.Text(new TextRules { Placeholder = "215 mm" })) with {
@@ -239,10 +239,13 @@ internal static class MaterialGallery {
         },
         new Group<StudioState> {
             Key = new Key.Named(nameof(Found)),
-            Content = static (snapshot, words) => snapshot.Targets.Head.ToSeq().Bind(state => Found(state, words.Value.IfNone("").Trim()) switch {
-                var found => found.Note.Map(note => Kept(Row.Show<StudioState>(nameof(FoundTiles.Note), _ => new View.Text(note) { Role = TypeRole.Note }), words)).ToSeq()
-                    .Add(Results(found, words.Value.Exists(static typed => !string.IsNullOrWhiteSpace(typed)))),
-            }),
+            Content = static (snapshot, words) =>
+                from state in snapshot.Targets.Head.ToSeq()
+                let typed = words.Value.Map(static held => held.Trim()).Filter(static held => held.Length > 0)
+                let found = Found(state, typed)
+                from row in found.Note.Map(note => Kept(Row.Show<StudioState>(nameof(FoundTiles.Note), _ => new View.Text(note) { Role = TypeRole.Note }), words)).ToSeq()
+                    .Add(Results(found, typed.IsSome))
+                select row,
         },
         new Group<StudioState>(
             Row.Run<StudioState>("Choose the Studio Folder…", static state => SavedDesigns.Choose(state.Document)) with { Help = "Everyone who chooses this folder sees the designs kept in it." },
@@ -288,11 +291,11 @@ internal static class MaterialGallery {
 
     private static Seq<MaterialTile> Own(StudioState state) => (state.Materials.Map(MaterialTile.Of) + state.Gallery.Saved).Strict();
 
-    private static FoundTiles Found(StudioState state, string words) {
-        MaterialSearch asked = new() { Words = words, Look = Query(state).Look(state.Gallery.Photo), Likeness = Query(state).Likeness };
+    private static FoundTiles Found(StudioState state, Option<string> words) {
+        MaterialSearch asked = words.Fold(new MaterialSearch { Look = Query(state).Look(state.Gallery.Photo), Likeness = Query(state).Likeness }, static (search, typed) => search with { Words = typed });
         Option<HashSet<Guid>> worn = Among(state);
         FoundTiles offered = new(Own(state).Filter(tile => tile.IsAmong(worn)) + MaterialTile.Stock);
-        return state.Gallery.Catalog.Filter(_ => asked.Words.Length > 0 || asked.Look.IsSome)
+        return state.Gallery.Catalog.Filter(_ => words.IsSome || asked.Look.IsSome)
             .Map(made => made.Bind(catalog => catalog.Find(asked, state.Gallery.Looks, worn, state.Finish.Map(held => (state.Identity, state.Title, held.Design))))
                 .IfFail(error => offered with { Note = Some(error.Message) }))
             .IfNone(offered);
