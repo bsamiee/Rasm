@@ -202,7 +202,7 @@ def test_an_edit_of_animated_members_leaves_them_to_their_curves(scene: bpy.type
     bpy.context.evaluated_depsgraph_get()
     assert report is not None
     assert report.kept == (f"{item!r}.location",)
-    assert (tuple(item.location), item.hide_render) == ((7.0, 0.0, 10.0), True)
+    assert (item.location.to_tuple(), item.hide_render) == ((7.0, 0.0, 10.0), True)
 
 
 def test_an_override_holds_its_edit_through_a_library_reload_and_returns_to_the_library(scene: bpy.types.Scene, detached_library: Callable[[], Path]) -> None:
@@ -230,7 +230,7 @@ def test_an_override_holds_its_edit_through_a_library_reload_and_returns_to_the_
     assert isinstance(reference, bpy.types.Object)
     reference.location = (4.0, 0.0, 0.0)
     settled(edit.revert(override))
-    assert (tuple(override.location), tuple(override.scale)) == ((4.0, 0.0, 0.0), (2.0, 2.0, 2.0))
+    assert (override.location.to_tuple(), override.scale.to_tuple()) == ((4.0, 0.0, 0.0), (2.0, 2.0, 2.0))
 
 
 def test_a_refused_edit_changes_nothing_and_a_value_that_no_longer_fits_is_named(scene: bpy.types.Scene) -> None:
