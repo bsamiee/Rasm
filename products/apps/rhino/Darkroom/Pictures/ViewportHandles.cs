@@ -358,7 +358,8 @@ internal static class ViewportHandles {
         Bound<UnitRect> crop = workspace.Of(Property.Of(static (Workspace state) => state.View.Region)
             .Mapped(value => value.IfNone(bounds), static value => Some(value)));
         return new PictureCrop(camera.Sheet, tool.Ratio is FrameRatio.Whole ? Bound.ReadOnly(crop.Key, crop.Name, bounds) : crop) {
-            Resized = (prior, anchor, moved) => tool.Ratio.Resized(prior, anchor, moved, camera.Pixels),
+            Pixels = new Vector2(camera.Pixels.Width, camera.Pixels.Height),
+            Proportion = tool.Ratio.Aspect,
             Guides = tool.SafeFrames ? SafeAreas(workspace.Document, camera.Pixels) : [],
         };
     }
