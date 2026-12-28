@@ -43,7 +43,7 @@ public final class ComputeEffectSession: Sendable {
 
         func begin(
             at time: Double, of frame: Double, by clock: SimulationClock, isRecorded: Bool
-        ) -> (timeline: SimulationClock.Timeline, origin: Origin?, back: Double?, owed: Double, taken: Int) {
+        ) -> (timeline: SimulationClock.Timeline, origin: Origin?, back: Double?, owed: Double, taken: Int, isStill: Bool) {
             reached.withLock { held in
                 let before = isRecorded ? held.recorded : held.submitted
                 held.recorded = before
@@ -52,7 +52,7 @@ public final class ComputeEffectSession: Sendable {
                 held.taken = isRecorded ? held.taken : 0
                 held.clock = clock
                 let owed = held.submitted.timeline.owed(at: held.submitted.time, by: clock)
-                return (before.timeline, before.timeline.last == nil ? held.origin : nil, frame < before.frame ? frame : nil, owed, held.taken)
+                return (before.timeline, before.timeline.last == nil ? held.origin : nil, frame < before.frame ? frame : nil, owed, held.taken, !isRecorded && frame == before.frame)
             }
         }
 
@@ -323,7 +323,7 @@ public final class ComputeEffectSession: Sendable {
     // --- [TIME]
 
     public func evolve<each Key: Hashable & Sendable, State: Sendable>(
-        _ owner: Any.Type, for key: (repeat each Key), over extent: [Int] = [], keeping parts: [Int] = [], clock: SimulationClock, to time: Double,
+        _ owner: Any.Type, for key: (repeat each Key), over extent: [Int] = [], keeping parts: [Int] = [], clock: SimulationClock, to time: Double, retakes: Bool = false,
         into graph: inout PassGraph, make: (Allocator) throws(RenderingError) -> State, step: (State, SimulationStep, inout PassGraph) throws(RenderingError) -> Void
     ) throws(RenderingError) -> (state: State, last: SimulationStep, share: Double) {
         try RenderingError.require(clock.isValid && time.isFinite, .parameters)
@@ -363,7 +363,9 @@ public final class ComputeEffectSession: Sendable {
             return turn.timeline.reaching(origin.last)
         } ?? turn.timeline
         progress.record(start, missesInput: turn.origin != nil)
-        let moves = start.moves(to: time, by: clock, back: turn.back, owing: turn.owed, taken: turn.taken)
+        let steps = start.moves(to: time, by: clock, back: turn.back, owing: turn.owed, taken: turn.taken)
+        let again = steps.isEmpty && retakes && turn.isStill ? start.last.map { last in [(move: SimulationClock.Timeline.Move.take(last), timeline: start)] } : nil
+        let moves = again ?? steps
         _ = try moves.map { move, timeline throws(RenderingError) in
             switch move {
             case .restore(let slot):

@@ -26,23 +26,12 @@ internal import ShadingLayout
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let (picture, encoding) = try textures.working(.srgb, in: frame, into: &graph)
-        func plan(of step: SimulationStep, on stream: Pass.Plan.Stream) throws(RenderingError) -> Pass.Plan {
+        let shown = try textures.streamed(Self.self, for: picture.pixelFormat, like: picture, by: clock, showing: imaging_codec_role_shown, in: frame, into: &graph) {
+            step, _, stream throws(RenderingError) in
             let time = frame.context.looped(step.time)
             return try with { [changes] mosh in changes?(&mosh, time) }.plan(of: picture, at: time, step, in: frame.context, on: stream)
         }
-        let (stream, last, share) = try textures.session.evolve(
-            Self.self, for: picture.pixelFormat, over: [picture.width, picture.height], clock: clock, to: frame.context.time, into: &graph,
-            make: { allocator throws(RenderingError) in
-                let stream = Pass.Plan.Stream()
-                try stream.allocate(plan(of: .first, on: stream), on: allocator.device, reusing: allocator.earlier)
-                allocator.track(stream.allocations)
-                return stream
-            }, step: { stream, step, graph throws(RenderingError) in _ = try graph.encode(plan(of: step, on: stream)) })
-        let (before, after) = stream.states(of: imaging_codec_role_shown, at: last.index)
-        switch (share > 0 ? after : before)?.texture {
-        case let shown?: try textures.present(shown, as: encoding, in: frame, into: &graph)
-        case nil: throw .unmet(.requiredInput)
-        }
+        try textures.present(shown.picture, as: encoding, in: frame, into: &graph)
     }
 
     private func plan(of picture: any MTLTexture, at time: Double, _ step: SimulationStep, in context: EffectContext, on stream: Pass.Plan.Stream) throws(RenderingError) -> Pass.Plan {
