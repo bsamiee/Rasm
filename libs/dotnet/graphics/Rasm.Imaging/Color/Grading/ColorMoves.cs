@@ -14,7 +14,7 @@ public sealed record ColorMoves(Seq<ColorAnchor> Colors) : IEffect<ColorMoves> {
 
     public Fraction Share { get; init; } = Fraction.MaxValue;
 
-    public bool Idle => Share == Fraction.MinValue || Colors.ForAll(static anchor => anchor.From == anchor.To);
+    public bool Idle => Share == Fraction.MinValue || Colors.ForAll(static anchor => anchor.From.Equals(anchor.To));
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => EffectResult.Graded(input, LutSpace.Of(ColorEncoding.LinearSrgb).Around(context.Encoding, new ColorTransform.Moves(Colors.Map(static anchor => anchor.Move()), (float)Share)));
