@@ -58,10 +58,6 @@ struct Library : std::enable_shared_from_this<Library> {
 
     auto loss_of(std::string_view stage) const -> Material_loss;
 
-    auto spanned_by(const Node& node) const -> float;
-
-    auto remembers(const Node& node) const -> bool;
-
 private:
     auto measured_loss(const std::string& stage) const -> Material_loss;
     auto found_losses() const -> std::map<std::string, Material_loss, std::less<>>;
@@ -109,8 +105,6 @@ auto read(id<MTLTexture> texture, std::span<std::byte> texels) -> void;
 // --- [PROGRAMS]
 
 inline constexpr std::string_view weathering_stage = "material_weathering";
-inline constexpr std::string_view film_record = "material_film";
-inline constexpr std::string_view snow_record = "material_snow";
 inline constexpr std::string_view contribution_record = "material_contribution";
 inline constexpr std::string_view adjustment_stage = "material_adjustment";
 
@@ -133,15 +127,20 @@ auto states(const Library& library, const Node& node) -> std::expected<void, sch
 
 auto uploaded(const scheduling::Memory& memory, const Record_bytes& record) -> std::expected<id<MTLBuffer>, scheduling::Failure>;
 
-auto prepare(const Library& library, std::span<const Node> nodes) -> std::expected<void, scheduling::Failure>;
+auto spans_of(const Library& library, std::span<const Node> nodes) -> std::expected<std::vector<float>, scheduling::Failure>;
+
+auto remembers(const Library& library, std::span<const Node> nodes, std::span<const float> spans) -> bool;
+
+auto prepare(const Library& library, std::span<const Node> nodes, std::span<const float> spans) -> std::expected<void, scheduling::Failure>;
 
 struct Program {
-    Program(const Library& held, Built made, id<NSObject> _Nullable owner)
-        : library{held.shared_from_this()}, backing{owner}, surfaces{pictured(std::move(made.nodes)), pictured(std::move(made.fields)), made.formed} {}
+    Program(const Library& held, Built made, std::vector<float> stated, id<NSObject> _Nullable owner)
+        : library{held.shared_from_this()}, backing{owner}, surfaces{pictured(std::move(made.nodes)), pictured(std::move(made.fields)), made.formed}, spans{std::move(stated)} {}
 
     std::shared_ptr<const Library> library;
     id<NSObject> _Nullable backing;
     Graph surfaces;
+    std::vector<float> spans;
     std::vector<id<MTLTexture>> images{std::views::concat(surfaces.nodes, surfaces.fields) | std::views::transform([](const Node& node) static {
         return node.made.pictures | std::views::transform([&node](const Picture_slot& slot) { return borrowed(got<field_picture_slot>(node.made.at(slot.at)).texture); });
     }) | std::views::join | std::ranges::to<std::vector>()};

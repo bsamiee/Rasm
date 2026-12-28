@@ -359,6 +359,14 @@ template <typename Record>
 
 #define MATERIAL_SPACINGS(record) INSTANTIATE(#record "_spacings", kernel, material_stated_steps, record)
 
+template <typename Record>
+[[kernel]] void material_stated_span(const device Record& record [[buffer(0)]], device float& span [[buffer(1)]]) {
+    const Record own = record;
+    span = own.spanned();
+}
+
+#define MATERIAL_SPAN(record) INSTANTIATE(#record "_span", kernel, material_stated_span, record)
+
 #define MATERIAL_STAGE(stage, ...) INSTANTIATE(#stage, kernel, material_formed, stage, false __VA_OPT__(, ) __VA_ARGS__)
 
 #if __has_include(<metal_kernels>)
@@ -386,5 +394,7 @@ template <typename Stage>
 #define MATERIAL_LOSS(stage, ...) typedef stage material_lost_##stage __VA_OPT__(ANNOTATED("parts", #__VA_ARGS__))
 
 #define MATERIAL_SPACINGS(record)
+
+#define MATERIAL_SPAN(record)
 
 #endif

@@ -390,7 +390,7 @@ auto Stages::open(std::shared_ptr<const Program> stated) -> void {
         const auto& [index, node] = numbered;
         const auto loss = library.loss_of(node.stage);
         const bool meets = loss == material_loss_none || (node.stage != weathering_stage && !repeats(node));
-        const auto spanned = library.spanned_by(node);
+        const auto spanned = program->spans[static_cast<std::size_t>(index)];
         Stage_inputs made{.before = node.before, .second = node.second, .loss = loss, .meets = meets, .spanned = spanned > 2.0F * texel ? spanned : 0.0F};
         std::ranges::for_each(evaluations.needed(static_cast<std::size_t>(index)), [&](std::size_t evaluation) {
             const auto& read = evaluations.plan.evaluations[evaluation];
@@ -403,7 +403,7 @@ auto Stages::open(std::shared_ptr<const Program> stated) -> void {
         return std::ranges::fold_left(evaluation.results, Digest{}, [&](Digest held, std::uint32_t field) { return held.add(workload_of(catalog, fields[field - 1U], texel)); }).value();
     };
     inputs_.assign_range(std::views::enumerate(nodes) | std::views::transform(input));
-    losing_ = std::ranges::any_of(nodes, [&](const Node& node) { return library.remembers(node); });
+    losing_ = remembers(library, nodes, program->spans);
     plans_.assign_range(std::views::indices(nodes.size() + 1U) | std::views::transform([this](std::size_t surface) { return plan_formings(inputs_, surface); }));
     readings_.assign_range(plans_ | std::views::transform([this](const Forming_plan& plan)->id<MTLBuffer> _Nullable { return plan.readings.empty() ? nil : recorder.storing.copy(plan.readings); }));
     place_size_ = most(&Forming_plan::places) != 0U ? library.stride("material_placed", 7U) : 0U;

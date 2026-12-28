@@ -18,6 +18,8 @@ typedef struct material_contribution {
         "Width under which the first surface keeps its own departures, as the figure of a board under the tone of another. The widest a join states serves all of it, and 0 takes the second whole")
         USUAL(0.0F, 0.05F);
 #ifdef __METAL_VERSION__
+    MEANING("Meters of relief it wants evened out in both surfaces") auto spanned() const -> float { return detail; }
+
     auto lanes() const -> bool4;
     auto broad(const Surface_state held, const Surface_state second, const Surface_state held_level, const Surface_state second_level) const -> Surface_state;
     auto joined(const Surface_state held, const Surface_state second, const Dual<2> share, const Dual<2> lift) const -> Surface_state;

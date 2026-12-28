@@ -41,6 +41,9 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_snow {
     packed_float3 up PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Direction that was up as it fell, out of the face for level ground, 0 for the way the object stands");
     float hoar PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Size of the crystals a clear night grew on its face, 0 for none") USUAL(0.001F, 0.012F);
     packed_float3 dirt PARAMETER(parameter_unit_per_meter, 0.0F, 10000.0F, "Light that soot, dust and soil in the fresh snow absorb per channel, gathering at the face as it melts") USUAL(0.0F, 30.0F);
+#ifdef __METAL_VERSION__
+    MEANING("Meters of relief it wants evened out under it") auto spanned() const -> float { return leveling > 0.0F ? 2.0F * fall : 0.0F; }
+#endif
     STAGE
 } material_snow;
 
