@@ -107,6 +107,26 @@ extension RecordLayout.Field {
 extension RecordLayout {
     private var figures: OrderedDictionary<String, [Field]> { OrderedDictionary(grouping: fields.filter(\.isFigure), by: \.name) }
 
+    package func name(at offset: Int) -> String? { control(at: offset)?.name }
+
+    package func offset(of name: String) -> Int? { fields.first { field in field.name == name }?.offset }
+
+    package func place(of control: FieldControl) -> String? {
+        self.control(at: control.offset).map { place in
+            let count = fields.count { field in field.name == place.name }
+            return count == control.lanes ? place.name : "\(place.name)[\(place.lane)]"
+        }
+    }
+
+    package func control(at place: String, following: Following) -> FieldControl? {
+        let steps = place.split(separator: "[")
+        let named = fields.filter { field in field.name == place && field.number != nil }
+        let lane = named.isEmpty && steps.count > 1 ? steps.last.flatMap { step in Int(step.dropLast()) } : nil
+        let whole = place.dropLast(steps.last.map { step in step.count + 1 } ?? 0)
+        let lanes = lane.map { lane in Array(fields.filter { field in field.name == whole && field.number != nil }.dropFirst(lane).prefix(1)) } ?? named
+        return lanes.first.map { first in FieldControl(lanes, following: following, limits: limits(at: first.offset)) }
+    }
+
     internal func control(at offset: Int) -> (name: String, lane: Int)? {
         fields.first { field in field.offset == offset }.map { field in (field.name, fields.count(where: { other in other.name == field.name && other.offset < offset })) }
     }

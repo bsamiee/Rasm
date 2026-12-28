@@ -158,7 +158,7 @@ SwiftPM and app equivalents for shared settings:
 
 The root package raises the expression scope limit from 1,000 to 10,000 for suites and `TestSupport` to cover the code `#expect` and `#require` generate. Both macros take a comparison as written. The standalone `DarwinExports` suites keep the 1,000 limit.
 
-The Swift importer and the compiled layout targets resolve headers from the same include root. `Package.swift` derives it from the package directory. App targets inherit the corresponding `HEADER_SEARCH_PATHS` from `app.xcconfig`. The native graphics targets take `layoutSettings`. Their headers use Clang’s nullability extension to share annotated declarations with Swift, so these targets opt out of the diagnostic for the extension itself. Clang still diagnoses missing and contradictory annotations.
+The Swift importer and the compiled layout targets resolve headers from the same include root. `Package.swift` derives it from the package directory. App targets inherit the corresponding `HEADER_SEARCH_PATHS` from `app.xcconfig`. Every library product also brings `NativeHeaders`, whose `include/` folder links the categories of `libs/cpp`, so an app in another package resolves the same includes. That app states `.unsafeFlags(["-Xcc", "-std=c2y"])` in its `swiftSettings`, as the importer reads C11 by default and SwiftPM passes on no dialect. Link a new native category in that folder and exclude it in the target. The native graphics targets take `layoutSettings`. Their headers use Clang’s nullability extension to share annotated declarations with Swift, so these targets opt out of the diagnostic for the extension itself. Clang still diagnoses missing and contradictory annotations.
 
 Those targets compile the plans CMake compiles too, so `LIBCXX_HEADERS` gives them the same libc++ headers over the system library, as `xcode.cmake` does. They read their headers as text. A module of C++26 headers loses names one header takes through another, and calls hexadecimal floats an extension.
 
@@ -352,6 +352,7 @@ Add an effect from another package:
 2. Write the effect in one file of `Metal/`: `#include "view.h"`, a record, its function `drawn(record, site)`, `INSTANTIATE_EFFECT(record)` for textures and `INSTANTIATE_VIEW(record)` for views
 3. State the record as a Swift struct of the same name and layout, and return `EffectDraw(record, in: ShaderBundle(.module, digest: shaderInterfaceDigest))` from a `DrawnEffect`
 4. Take a `Varying` where a field may drive a number, and pass its `members(at:)` as `members:`
+5. Keep its members `Codable`, so a `Design` stores it with no registration, and put `@DefaultedCodable` before the type. Follow [Designs](../libs/swift/ui/Effects/Effects.docc/Designs.md)
 
 Add a C module:
 1. For a native package under `libs/cpp`, follow [the C++ module rules](architecture/Cpp.md#03-entry_files). A new source, shader or preset in the package needs no manifest entry

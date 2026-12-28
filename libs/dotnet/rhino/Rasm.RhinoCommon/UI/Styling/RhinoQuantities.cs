@@ -1,3 +1,4 @@
+using System.Globalization;
 using Rasm.Editing.Quantities;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
@@ -30,7 +31,7 @@ public static class RhinoQuantities {
 
     private static Option<(string Figure, Option<string> Unit)> Written(DocumentUnits units, Notation.Spatial notation, double amount)
         => Conversions.Present(amount).Bind(value => notation.Power is 1
-            ? Conversions.Present(units.Format(value, appendUnit: true, precision: notation.Places.Map(places => Resolution.Of(DistanceDisplayMode.Decimal, places, units.Length).Precision(units.Display, units.Length)))).Map(static figure => (figure, Option<string>.None))
+            ? Conversions.Present(units.Format(value, appendUnit: true, precision: notation.Places.Map(places => Resolution.Of(DistanceDisplayMode.Decimal, places, units.Length).Precision(units.Display, units.Length)), culture: CultureInfo.InvariantCulture)).Map(static figure => (figure, Option<string>.None))
             : Conversions.Present(Localization.FormatNumber(value, LengthUnit.None, DistanceDisplayMode.Decimal, notation.Places.IfNone(units.Precision), appendUnitSystemName: false))
                 .Map(figure => (figure, notation.Symbol(units.Length))));
 

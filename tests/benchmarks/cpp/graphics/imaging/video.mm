@@ -43,7 +43,7 @@ auto saved(const benchmark::State& state) -> Work {
         imaging_jpeg_history history;
     };
 
-    const auto made = std::make_shared<History>(History{.copy = {.save = {.coding = {.quality = 25, .color = jpeg_color_code_ratio420}}}});
+    const auto made = std::make_shared<History>(History{.copy = {.coding = {.quality = 25, .color = jpeg_color_code_ratio420}}});
     made->history = {.copies = &made->copy, .copy_count = 1U};
     return {
         .plan = {imaging_jpeg_plan, std::shared_ptr<const imaging_jpeg_history>{made, &made->history}},

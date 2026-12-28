@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using System.Xml.Linq;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -154,6 +155,28 @@ public sealed unsafe record SnapshotState(string Name) : NamedState(Table, Name)
     private static Fin<Unit> Store(RhinoDoc doc, ReadOnlyMemory<byte> data, Option<string> name = default, Guid client = default)
         => Native.Sent(name, title => Native.Pinned(data, bytes => Native.Value<Unit>(
             (name, client), _ => DocumentNative.rhino_snapshot_data_write(doc.RuntimeSerialNumber, title, client, bytes, (nuint)data.Length), doc)));
+
+    // --- [MATERIALS]
+
+    [Description("""
+        Those of these render contents a saved snapshot gives back to an object as its material. A restore looks for them in the model.
+        Rhino tells it on a Mac alone, so elsewhere a model with snapshots answers all of them
+        """)]
+    public static IO<Seq<Guid>> Holding(RhinoDoc doc, Seq<Guid> contents)
+        => IO.lift(() => (doc.Snapshots.Count, Native.Available) switch {
+            (0, _) => Seq<Guid>(),
+            (_, false) => contents,
+            (_, true) => Native.Read<byte, Seq<byte[]>>(nameof(doc.Snapshots), Assigned, rows => DocumentNative.rhino_snapshot_table_read(doc.RuntimeSerialNumber, *rows))
+                .Map(stored => contents.Filter(id => stored.Exists(data => data.AsSpan().IndexOf(id.ToByteArray()) >= 0)).Strict())
+                .IfFail(error => Session.Failed(error, nameof(Holding)).Return(contents)),
+        }).OnMainThread;
+
+    private static Seq<byte[]> Assigned(ReadOnlySpan<byte> table) {
+        using MemoryStream text = new(table.ToArray());
+        return toSeq(XDocument.Load(text).Descendants("object_clients").Descendants("snap_shot_client")
+            .SelectMany(static client => client.Attributes("client_data").Select(static held => held.Value).Concat(client.Elements("client_data").Select(static held => held.Value)))
+            .Distinct(StringComparer.Ordinal).Select(static data => Convert.FromBase64String(data[(data.LastIndexOf(':') + 1)..]))).Strict();
+    }
 
     // --- [VIEW]
 

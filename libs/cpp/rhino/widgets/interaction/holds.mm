@@ -181,6 +181,7 @@ auto press(
             const ON_UUID port = viewport.transform(&CRhinoViewport::ViewportId).value_or(ON_nil_uuid);
             const auto capture = authority ? authority : acquire(list, part, document, pointer.at, pointer_contact(viewport, pointer));
             capture->retarget(part);
+            capture->snap_tracks = snap_tracks_of(reader, outer);
             Hold held{new Holding{
                 .list = list,
                 .lowering = Lowering{list, increments.keys(), part},

@@ -75,7 +75,7 @@ public sealed class ObjectStageTests(RustFs server) : StageTests {
         (StoreAddress address, _) = await WorkspaceAsync();
         await using Store store = await address.Open(Now).RunAsync(token);
         _ = Expect.FailedReason(store.Check(StagedSet.Recover("jobs", NodaTime.Duration.Zero, condition)), StorageReason.Unsupported);
-        StageManifest stage = await store.Run(StagedSet.Prepare(Guid.NewGuid(), "jobs", [("a", "first")])).RunAsync(token);
+        StagedSet stage = await store.Run(StagedSet.Prepare(Guid.NewGuid(), "jobs", [("a", "first")])).RunAsync(token);
         _ = Expect.FailedReason(store.Check(stage.Commit(condition)), StorageReason.Unsupported);
     }
 }

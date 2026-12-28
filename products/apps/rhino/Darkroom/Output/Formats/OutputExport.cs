@@ -159,7 +159,7 @@ internal closed record OutputExport {
 
     private static IO<Unit> Exr(RhinoDoc doc, Stream stream, PixelFrame pixels, ExrChannels channels, Func<FileMetadata, FileMetadata> described,
         Option<CameraView> camera = default)
-        => OutputTarget.Metadata(doc, camera).Bind(metadata => new ImageFile.Exr([new(None, pixels, channels)],
+        => OutputTarget.Metadata(doc, camera).Bind(metadata => new PictureFile.Exr([new(None, pixels, channels)],
             OutputDepth.Float32, ExrCompression.Zip, Multipart: false).Write(described(metadata), stream));
 
     internal static Seq<Effect<LensProfile>> Lenses(EffectChain stack)
@@ -216,7 +216,7 @@ internal closed record OutputExport {
         Preference<ExportEdit> stored = Preference.Of(SettingsNode.Of(run.Command), type.Cons(toSeq(ExportKind.Items).Bind(static kind => kind.Settings())),
             new ExportEdit(ExportKind.Lut, Lut.Default.Table, new LegendChoice()));
         return from held in stored.Read
-               from chosen in (Stages.Edit(held, Wording.Write(LocalText.Culture, "Export.Prompt"), static edit => edit) with {
+               from chosen in (Prompt.Edit(Wording.Write(LocalText.Culture, "Export.Prompt"), held, static edit => edit) with {
                    Properties = edit => type.Cons(edit.Type.Settings()),
                }).Ask(run.Document)
                from kept in stored.Write(chosen)

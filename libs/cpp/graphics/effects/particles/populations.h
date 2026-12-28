@@ -333,7 +333,7 @@ struct Sprite {
         const float scale = size / drawn.radius;
         const auto sampled = [&](const float2 place) {
             const float2 local = facing.local(place);
-            return drawn.program.count == 0U ? disc(local, size) : shape_sample(Shape_program{outline, drawn.program}, local / scale);
+            return drawn.program.count == 0U ? disc(local, size) : Shape_program{outline, drawn.program}(local.x / scale, local.y / scale);
         };
         const float unit = drawn.program.count == 0U ? 1.0F : scale;
         return shaped(stamped, sampled(stamped.offset), facing.steepness([&](const float2 place) { return unit * sampled(place).distance; }, stamped.offset, pixel)).rough();
@@ -396,6 +396,11 @@ struct Stamps {
 
     template <typename Tint>
     [[gnu::always_inline]] auto painted(const float4 under, const thread Sprite& sprite, const Tint tint, const float4 ink) const -> float4 {
+        struct Walk {
+            const device uchar* record;
+            Shape_stack<> stack = {};
+        };
+
         struct Tap {
             float2 local;
             float size;
@@ -413,7 +418,6 @@ struct Stamps {
         each(Steps<most>(count()), [&](const uint rank) {
             const uint at = place(rank);
             offsets[at] = sprite.carried(latest[at]).offset;
-            fields[at] = shape_empty();
             slopes[at] = float2(0.0F);
         });
         const auto opened = [&](const uint group) {
@@ -425,9 +429,12 @@ struct Stamps {
             const float2 local = facing.local(offsets[at] + sprite.pixel * beside[tap]);
             return Tap{programmed ? local * sprite.drawn.radius / size : local, size, at, tap, tap == 0U || !facing.upright() ? steps : 0U};
         };
-        fold_groups(Steps<most_steps>(), count() * taps, Shape_walk<>{sprite.outline}, opened, [&](const Tap tap, const uint step, const Shape_walk<> held) __attribute__((always_inline)) {
-            const Shape_walk<> begun = step == 0U ? Shape_walk<>{sprite.outline} : held;
-            const Shape_walk<> walk = programmed ? begun.stepped(tap.local.x, tap.local.y) : begun;
+        fold_groups(Steps<most_steps>(), count() * taps, Walk{sprite.outline}, opened, [&](const Tap tap, const uint step, const Walk held) __attribute__((always_inline)) {
+            const Walk begun = step == 0U ? Walk{sprite.outline} : held;
+            const auto stepped = [&]() __attribute__((always_inline)) -> Walk {
+                return {next_record(begun.record), begun.stack.after(parameters_of<metal_field_instruction_parameters>(begun.record), tap.local.x, tap.local.y)};
+            };
+            const Walk walk = programmed ? stepped() : begun;
             const auto closed = [&]() __attribute__((always_inline)) {
                 const Shape_sample<float> field = programmed ? walk.stack.samples[0] : sprite.disc(tap.local, tap.size);
                 const float side = (tap.tap & 1U) != 0U ? field.distance : -field.distance;

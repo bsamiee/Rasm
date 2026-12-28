@@ -84,28 +84,25 @@ public sealed record Drag(params Seq<PartMotion> Motions) {
 
     private static Seq<Vector3d> Directions(GuideConstraint constraint)
         => constraint switch {
-            GuideConstraint.OnLine { Line: { IsValid: true, Length: > Rhino.RhinoMath.ZeroTolerance } line } => Seq(line.UnitTangent),
-            GuideConstraint.OnPlane { Plane: { IsValid: true } plane } => Seq(plane.XAxis, plane.YAxis),
-            GuideConstraint.OnCircle { Circle: { IsValid: true } circle } => Seq(circle.Plane.XAxis, circle.Plane.YAxis),
-            GuideConstraint.OnArc { Arc: { IsValid: true } arc } => Seq(arc.Plane.XAxis, arc.Plane.YAxis),
-            GuideConstraint.OnGeometry { Geometry: Curve curve } when curve.IsLinear()
+            Line { IsValid: true, Length: > Rhino.RhinoMath.ZeroTolerance } line => Seq(line.UnitTangent),
+            Plane { IsValid: true } plane => Seq(plane.XAxis, plane.YAxis),
+            Circle { IsValid: true } circle => Seq(circle.Plane.XAxis, circle.Plane.YAxis),
+            Arc { IsValid: true } arc => Seq(arc.Plane.XAxis, arc.Plane.YAxis),
+            GuideGeometry { Geometry: Curve curve } when curve.IsLinear()
                 && curve.TangentAtStart is { IsValid: true, Length: > Rhino.RhinoMath.ZeroTolerance } tangent => Seq(tangent),
-            GuideConstraint.OnGeometry { Geometry: Curve curve } when curve.TryGetPlane(out Plane flat) && flat.IsValid
+            GuideGeometry { Geometry: Curve curve } when curve.TryGetPlane(out Plane flat) && flat.IsValid
                 => Seq(flat.XAxis, flat.YAxis),
-            GuideConstraint.OnLine or GuideConstraint.OnArc or GuideConstraint.OnCircle or GuideConstraint.OnPlane
-                or GuideConstraint.OnSphere or GuideConstraint.OnCylinder or GuideConstraint.OnGeometry
-                or GuideConstraint.OnConstructionPlane or GuideConstraint.OnTargetPlane or GuideConstraint.OnVirtualPlane => [],
+            Line or Arc or Circle or Plane or Sphere or Cylinder or GuideGeometry or ViewPlane or null => [],
         };
 
     // --- [REQUESTS]
 
-    private readonly record struct Pointer(Point3d At, Option<System.Drawing.Point> Parent, Option<PointSnap> Snap, Option<ViewFrame> View, HeldKey Keys, bool Typed) {
-        internal bool Exact => Typed || Snap.Exists(static snap => snap.Mode is not OsnapModes.None || snap.At.IsSome);
-    }
+    private sealed record PointerReading(PointPick Pointer, Seq<DragReading> Values, Option<Transform> Preview);
 
-    private sealed record PointerReading(PointMove Pointer, Seq<DragReading> Values, Option<Transform> Preview);
+    private static bool Exact(PointPick pointer)
+        => pointer.GotDefault || pointer.WindowPoint.IsNone || pointer.Snap.Exists(static snap => snap.Mode is not OsnapModes.None || snap.At.IsSome);
 
-    internal IO<(PointRequest Request, Func<PointPick, IO<Unit>> Commit)> Requested(PartHold held, Rhino.RhinoDoc doc, PickMoment moment)
+    internal IO<(PointRequest Request, Func<PointPick, IO<Unit>> Commit)> Requested(PartHold held, Rhino.RhinoDoc doc, bool onMouseUp)
         => (from supported in IO.lift(() => Fault.Unless(Pressure.IsNone, RhinoReason.Unsupported, Pressure))
             from pressed in IO.lift(() => AtPress(held.Scope, held.Part.Motions))
             from placement in IO.lift(() => PartMotion.Placement(pressed.Scope, Carriers(held.Part.Motions)))
@@ -114,37 +111,35 @@ public sealed record Drag(params Seq<PartMotion> Motions) {
                 .ToFin(Fault.Of(RhinoReason.Invalid, held.Anchor)))
             from motions in Motions.MapM(motion => motion.Captured(pressed.Scope))
             let drag = pressed.Drag with { Motions = motions }
-            from path in Guide.Constraint.Match(Some: static guide => IO.pure(Some(guide)),
-                None: () => drag.Path(pressed.Scope, inverse * start).Bind(guide =>
-                    guide.Traverse(value => WorldGuide(value, placement)).As()))
+            from path in (Guide.Constraint.IsSome ? IO.pure(Guide.Constraint) : drag.Path(pressed.Scope, inverse * start))
+                .Bind(guide => guide.Traverse(value => WorldGuide(value, placement)).As())
+            from snaps in SnapCurves.MapM(snap => snap.Placed(pressed.Scope, placement).Map(placed => placed.Map(curve => (Snap: snap, Curve: curve))))
             from scrub in held.Contact.Filter(_ => Scrub.IsSome).Traverse(at => Viewports.With(doc, at.Viewport,
                 active => IO.lift(() => Viewports.Screen(active.Viewport).Map(screen => (at.Client, Axis: drag.Axis(pressed.Scope, start, placement, inverse, screen), at.Dpi))
                     .ToFin(Fault.Of(RhinoReason.Unavailable, at.Viewport))))).As()
-            select drag.Request(held with { Scope = pressed.Scope }, doc, moment, start, placement, inverse, path, scrub)).OnMainThread;
+            select drag.Request(held with { Scope = pressed.Scope }, doc, onMouseUp, start, placement, inverse, path, snaps.Somes().Strict(), scrub)).OnMainThread;
 
-    internal Seq<PartMotion> Carriers(Seq<PartMotion> motions)
-        => motions.Filter(held => !Motions.Exists(motion => ReferenceEquals(motion, held))).Strict();
+    private Seq<PartMotion> Carriers(Seq<PartMotion> motions)
+        => motions.Filter(held => !Motions.Exists(motion => motion.By.Key == held.By.Key) && !Joins.Exists(joined => joined.Of.Key == held.By.Key)).Strict();
 
     private static IO<GuideConstraint> WorldGuide(GuideConstraint constraint, Transform placement) {
         return placement.IsIdentity ? IO.pure(constraint) : constraint switch {
-            GuideConstraint.OnLine { Line: var line } => IO.pure<GuideConstraint>(new GuideConstraint.OnLine(new Line(placement * line.From, placement * line.To))),
-            GuideConstraint.OnPlane plane => IO.lift(() => PlacedPlane(plane)),
-            GuideConstraint.OnCircle { Circle: var circle } => Geometry(circle.ToNurbsCurve),
-            GuideConstraint.OnArc { Arc: var arc } => Geometry(arc.ToNurbsCurve),
-            GuideConstraint.OnSphere { Sphere: var sphere } => Geometry(sphere.ToNurbsSurface),
-            GuideConstraint.OnGeometry { Geometry: var geometry } => Geometry(geometry.Duplicate),
-            GuideConstraint.OnCylinder or GuideConstraint.OnConstructionPlane or GuideConstraint.OnTargetPlane or GuideConstraint.OnVirtualPlane
-                => IO.fail<GuideConstraint>(Fault.Of(RhinoReason.Unsupported, constraint)),
+            Line line => IO.pure<GuideConstraint>(new Line(placement * line.From, placement * line.To)),
+            Plane plane => Laid(plane).Map<GuideConstraint>(static laid => laid),
+            Circle circle => Geometry(circle.ToNurbsCurve),
+            Arc arc => Geometry(arc.ToNurbsCurve),
+            Sphere sphere => Geometry(sphere.ToNurbsSurface),
+            Cylinder cylinder => Geometry(cylinder.ToNurbsSurface),
+            GuideGeometry held => Geometry(held.Geometry.Duplicate, held),
+            ViewPlane { Crossed: { IsSome: true } crossed } => crossed.Traverse(Laid).As().Map(laid => laid.Map<GuideConstraint>(static plane => ViewPlane.Crossing(plane)).IfNone(constraint)),
+            ViewPlane or null => IO.pure(constraint),
         };
 
-        Fin<GuideConstraint> PlacedPlane(GuideConstraint.OnPlane guide) {
-            Plane plane = guide.Plane;
-            return plane.Transform(placement) ? guide with { Plane = plane } : Fault.Of(RhinoReason.Declined, placement);
-        }
+        IO<Plane> Laid(Plane plane) => IO.lift(() => Fault.Unless(plane.Transform(placement), RhinoReason.Declined, placement).Map(_ => plane));
 
-        IO<GuideConstraint> Geometry(Func<GeometryBase> build)
-            => Scopes.Acquired(IO.lift(build)).Bind(shape => Calls.Accepted(() => shape.Transform(placement))
-                .Map<GuideConstraint>(_ => new GuideConstraint.OnGeometry(shape)));
+        IO<GuideConstraint> Geometry(Func<GeometryBase> build, GuideGeometry? stated = null)
+            => Scopes.Acquired(Calls.Of(build)).Bind(shape => Calls.Accepted(() => shape.Transform(placement))
+                .Map<GuideConstraint>(_ => stated is null ? new GuideGeometry(shape) : stated with { Geometry = shape }));
     }
 
     private Seq<(Scalar When, Bound Of)> ActiveJoins(ScalarScope scope)
@@ -160,17 +155,17 @@ public sealed record Drag(params Seq<PartMotion> Motions) {
         });
     }
 
-    private (PointRequest Request, Func<PointPick, IO<Unit>> Commit) Request(PartHold held, Rhino.RhinoDoc doc, PickMoment moment, Point3d start,
-        Transform placement, Transform inverse, Option<GuideConstraint> path, Option<(Point2d Client, Vector2d Axis, double Dpi)> scrub) {
+    private (PointRequest Request, Func<PointPick, IO<Unit>> Commit) Request(PartHold held, Rhino.RhinoDoc doc, bool onMouseUp, Point3d start,
+        Transform placement, Transform inverse, Option<GuideConstraint> path, Seq<(SnapCurve Snap, Curve Curve)> snaps, Option<(Point2d Client, Vector2d Axis, double Dpi)> scrub) {
         ScalarScope scope = held.Scope;
         Atom<Option<PointerReading>> current = Atom(Option<PointerReading>.None);
         Option<Guid> captured = held.Contact.Filter(_ => !AcrossViewports || Scrub.IsSome).Map(static at => at.Viewport);
         Option<Vector3d> direction = path.Bind(constraint => Direction(constraint, start));
-        Option<Point3d> basis = Base.Map(place => place.Value(scope));
+        Option<Point3d> basis = Base.Map(place => placement * place.Value(scope));
         Seq<Guid> previews = toSeq(Previews.Distinct()).Strict();
         Point3d origin = inverse * start;
 
-        IO<Seq<DragReading>> Read(Pointer pointer, Option<PointerReading> previous)
+        IO<Seq<DragReading>> Read(PointPick pointer, Option<PointerReading> previous)
             => IO.lift(() => Fault.Unless(captured.ForAll(id => pointer.View.Exists(frame => frame.Viewport == id)),
                     RhinoReason.Declined, pointer.View))
                 .Bind(_ => {
@@ -180,20 +175,20 @@ public sealed record Drag(params Seq<PartMotion> Motions) {
                         None: () => IO.lift(() => Resolve(pointer, None, retained)));
                 });
 
-        Fin<Seq<DragReading>> Resolve(Pointer pointer, Option<RhinoViewport> view, Seq<DragReading> previous) {
+        Fin<Seq<DragReading>> Resolve(PointPick pointer, Option<RhinoViewport> view, Seq<DragReading> previous) {
             KeyModifiers modifiers = pointer.Keys.Modifiers;
             ScalarScope live = scope with { Held = () => modifiers };
             Option<(RhinoViewport Viewport, ViewportScreen Screen, Point2d Client, double Dpi)> client =
                 from port in view
                 from screen in Viewports.Screen(port)
-                from parent in pointer.Parent.Filter(static at => at.X is not Rhino.RhinoMath.UnsetIntIndex && at.Y is not Rhino.RhinoMath.UnsetIntIndex)
+                from parent in pointer.WindowPoint.Filter(static at => at.X is not Rhino.RhinoMath.UnsetIntIndex && at.Y is not Rhino.RhinoMath.UnsetIntIndex)
                 select (port, screen, Viewports.ToLocal(screen.Port, new Point2d(parent.X, parent.Y)), Dpi(port));
-            Option<Point3d> snapped = pointer.Exact
-                ? Some(pointer.At)
-                : client.Filter(_ => !SnapCurves.IsEmpty && Guide.Permits.HasFlag(GuidePermits.ObjectSnap))
-                    .Bind(at => ClosestSnap(live, basis.IfNone(start), pointer.At, at.Viewport, at.Screen, at.Client, at.Dpi));
+            Option<Point3d> snapped = Exact(pointer)
+                ? Some(pointer.Point)
+                : client.Filter(_ => !snaps.IsEmpty && Guide.Permits.HasFlag(GuidePermits.ObjectSnap))
+                    .Bind(at => ClosestSnap(snaps, basis.IfNone(start), pointer.Point, at.Viewport, at.Screen, at.Client, at.Dpi));
             return snapped.Map(at => At(at, exact: true)).IfNone(() =>
-                Scrub.IsSome && pointer.Parent.IsSome
+                Scrub.IsSome && pointer.WindowPoint.IsSome
                 ? (from at in client.ToFin(Fault.Of(RhinoReason.Declined, pointer.View))
                    from input in (scrub || at.Screen.Project(start).Map(atStart => (Client: atStart, Axis: Axis(live, start, placement, inverse, at.Screen), at.Dpi)))
                        .ToFin(Fault.Of(RhinoReason.Declined, start))
@@ -204,19 +199,18 @@ public sealed record Drag(params Seq<PartMotion> Motions) {
                      from constraint in path
                      where GridSnap && !pointer.Keys.HasFlag(HeldKey.Option)
                      from project in Grid(DraftingAids.Current(port), constraint, direction)
-                     select project(pointer.At)).Match(Some: at => At(at, exact: true), None: () => At(pointer.At, exact: false)));
+                     select project(pointer.Point)).Match(Some: at => At(at, exact: true), None: () => At(pointer.Point, exact: false)));
 
             Fin<Seq<DragReading>> At(Point3d at, bool exact)
                 => Solved(live, origin, inverse * at, exact, view.Map(port => (port, pointer.Keys, placement)), previous, basis.Map(point => inverse * point));
         }
 
-        IO<Seq<DragReading>> Followed(PointMove move, Option<PointerReading> previous)
+        IO<Seq<DragReading>> Followed(PointPick move, Option<PointerReading> previous)
             => (from number in move.Typed from primary in Motions.Last where primary.By.Rows.Exists(static rows => rows.Count is 1) select (primary.By, number)).Match(
-                Some: typed => Viewports.With(doc, move.View.Viewport, live => IO.lift(() => typed.By.Read(new TypedNumber(typed.By, typed.number,
-                    Viewports.Units(doc, Some(live.Viewport)))).Bind(value => Typed(scope, typed.By, value)))),
-                None: () => Read(new Pointer(move.At, move.WindowPoint, move.Snap, move.View, move.Keys, Typed: false), previous));
+                Some: typed => IO.lift(() => typed.By.Read(new TypedNumber(typed.By, typed.number, move.Unit)).Bind(value => Typed(scope, typed.By, value))),
+                None: () => Read(move, previous));
 
-        IO<Unit> Preview(PointMove move)
+        IO<Unit> Preview(PointPick move)
             => (from previous in current.ValueIO
                 from readings in Followed(move, previous)
                 from written in held.Samples.Together(Applied(held, readings, EditPhase.Preview))
@@ -225,63 +219,53 @@ public sealed record Drag(params Seq<PartMotion> Motions) {
                 select unit) | @catch(static error => error.Only(RhinoReason.Declined), static _ => unitIO);
 
         IO<Unit> Commit(PointPick pick)
-            => from keys in HeldKeys.Read
-               from observed in current.ValueIO
-               from readings in observed.Filter(sample => Matches(pick, keys, sample.Pointer)).Match(
-                   Some: static sample => IO.pure(sample.Values),
-                   None: () => Read(new Pointer(pick.Point, pick.WindowPoint, pick.Snap, pick.View, keys, pick.GotDefault || pick.WindowPoint.IsNone), observed))
+            => from observed in current.ValueIO
+               from readings in observed.Filter(sample => Matches(pick, sample.Pointer)).Match(Some: static sample => IO.pure(sample.Values), None: () => Read(pick, observed))
                from applied in held.Samples.Together(Applied(held, readings, EditPhase.Commit))
                select unit;
 
-        static bool Matches(PointPick pick, HeldKey keys, PointMove sample)
-            => pick.WindowPoint == Some(sample.WindowPoint) && pick.View.Exists(view => view.Viewport == sample.View.Viewport)
-                && !pick.GotDefault && pick.Snap == sample.Snap && keys.Modifiers == sample.Keys.Modifiers
-                && sample.At == pick.Point && sample.Resolved == pick.Resolved;
+        static bool Matches(PointPick pick, PointPick sample)
+            => !pick.GotDefault && pick.WindowPoint == sample.WindowPoint && pick.View.Map(static view => view.Viewport) == sample.View.Map(static view => view.Viewport)
+                && pick.Snap == sample.Snap && pick.Keys.Modifiers == sample.Keys.Modifiers && pick.Point == sample.Point && pick.Resolved == sample.Resolved;
 
-        PointHandler painted = PointHandler.DynamicDraw(args => current.ValueIO.Bind(shown =>
-            shown.Bind(static sample => sample.Preview).Filter(static moved => !moved.IsIdentity)
-                .Map(moved => IO.lift(() => previews.Iter(id => Optional(doc.Objects.FindId(id)).Iter(obj => args.Display.DrawObject(obj, moved)))))
-                .IfNone(unitIO)));
-
-        return (new PointRequest {
-            Guide = Guide with { Constraint = path },
+        PointRequest request = new PointRequest {
+            Guide = Guide with { Constraint = path, DrawBounds = Guide.DrawBounds.Map(bounds => new BoundingBox(bounds.GetCorners(), placement)) },
             Base = basis | Some(start),
             Distance = Distance,
-            On = moment,
-            SnapPoints = SnapPoints,
-            ConstructionPoints = ConstructionPoints,
-            Handlers = previews.IsEmpty ? [PointHandler.MouseMove(Preview)] : [PointHandler.MouseMove(Preview), painted],
-        }, Commit);
+            OnMouseUp = onMouseUp,
+            SnapPoints = SnapPoints.Map(point => placement * point).Strict(),
+            ConstructionPoints = ConstructionPoints.Map(point => placement * point).Strict(),
+        }.OnMouseMove(Preview);
+        return (previews.IsEmpty ? request : request.OnDynamicDraw(args => current.ValueIO.Bind(shown =>
+            shown.Bind(static sample => sample.Preview).Filter(static moved => !moved.IsIdentity)
+                .Map(moved => IO.lift(() => previews.Iter(id => Optional(doc.Objects.FindId(id)).Iter(obj => args.Display.DrawObject(obj, moved)))))
+                .IfNone(unitIO))), Commit);
     }
 
     private static Option<Vector3d> Direction(GuideConstraint constraint, Point3d anchor)
         => constraint switch {
-            GuideConstraint.OnLine { Line: { IsValid: true, Length: > Rhino.RhinoMath.ZeroTolerance } line } => Conversions.Present(line.UnitTangent),
-            GuideConstraint.OnCircle { Circle: var circle } when circle.ClosestParameter(anchor, out double at)
+            Line { IsValid: true, Length: > Rhino.RhinoMath.ZeroTolerance } line => Conversions.Present(line.UnitTangent),
+            Circle circle when circle.ClosestParameter(anchor, out double at)
                 => Conversions.Present(circle.TangentAt(at)),
-            GuideConstraint.OnArc { Arc: { IsValid: true } arc } => Conversions.Present(arc.TangentAt(arc.ClosestParameter(anchor))),
-            GuideConstraint.OnGeometry { Geometry: Curve curve } when curve.ClosestPoint(anchor, out double at) => Conversions.Present(curve.TangentAt(at)),
-            GuideConstraint.OnLine or GuideConstraint.OnArc or GuideConstraint.OnCircle or GuideConstraint.OnPlane
-                or GuideConstraint.OnSphere or GuideConstraint.OnCylinder or GuideConstraint.OnGeometry
-                or GuideConstraint.OnConstructionPlane or GuideConstraint.OnTargetPlane or GuideConstraint.OnVirtualPlane => None,
+            Arc { IsValid: true } arc => Conversions.Present(arc.TangentAt(arc.ClosestParameter(anchor))),
+            GuideGeometry { Geometry: Curve curve } when curve.ClosestPoint(anchor, out double at) => Conversions.Present(curve.TangentAt(at)),
+            Line or Arc or Circle or Plane or Sphere or Cylinder or GuideGeometry or ViewPlane or null => None,
         };
 
     private Option<Func<Point3d, Point3d>> Grid(DraftingAids aids, GuideConstraint path, Option<Vector3d> direction)
         => path switch {
-            GuideConstraint.OnPlane { Plane: var plane } when Motions.Count > 1 || Motions is [PartMotion.Translate { Axes.Single: false }]
+            Plane plane when Motions.Count > 1 || Motions is [PartMotion.Translate { Axes.Single: false }]
                 => aids.Lattice(plane).Map<Func<Point3d, Point3d>>(static lattice => point =>
                     lattice.Plane.RemapToPlaneSpace(point, out Point3d local)
                         ? lattice.Plane.PointAt(Rounded(local.X, lattice.Spacing), Rounded(local.Y, lattice.Spacing), local.Z) : point),
-            GuideConstraint.OnLine or GuideConstraint.OnGeometry { Geometry: Curve }
+            Line or GuideGeometry { Geometry: Curve }
                 when Motions is [PartMotion.Translate { Axes.Single: true } or PartMotion.Along]
-                    && (path is not GuideConstraint.OnGeometry { Geometry: Curve curve } || curve.IsLinear())
+                    && (path is not GuideGeometry { Geometry: Curve curve } || curve.IsLinear())
                 => direction.Bind(aids.Lattice).Map<Func<Point3d, Point3d>>(static line => point => {
                     double at = line.ClosestParameter(point);
                     return point + (Rounded(at) - at) * line.Direction;
                 }),
-            GuideConstraint.OnLine or GuideConstraint.OnArc or GuideConstraint.OnCircle or GuideConstraint.OnPlane
-                or GuideConstraint.OnSphere or GuideConstraint.OnCylinder or GuideConstraint.OnGeometry
-                or GuideConstraint.OnConstructionPlane or GuideConstraint.OnTargetPlane or GuideConstraint.OnVirtualPlane => None,
+            Line or Arc or Circle or Plane or Sphere or Cylinder or GuideGeometry or ViewPlane or null => None,
         };
 
     private Vector2d Axis(ScalarScope scope, Point3d start, Transform placement, Transform inverse, ViewportScreen screen)
@@ -313,10 +297,10 @@ public sealed record Drag(params Seq<PartMotion> Motions) {
 
     private static double Rounded(double value, double spacing = 1d) => spacing * double.Round(value / spacing, MidpointRounding.AwayFromZero);
 
-    private Option<Point3d> ClosestSnap(ScalarScope scope, Point3d origin, Point3d point, RhinoViewport port, ViewportScreen screen, Point2d cursor, double dpi) {
+    private static Option<Point3d> ClosestSnap(Seq<(SnapCurve Snap, Curve Curve)> snaps, Point3d origin, Point3d point, RhinoViewport port, ViewportScreen screen, Point2d cursor, double dpi) {
         Plane construction = port.ConstructionPlane();
         double radius = ModelAidSettings.OsnapPickboxRadius * dpi;
-        return Closest(SnapCurves.Bind(curve => curve.Candidates(scope, origin, point, construction)), radius * radius,
+        return Closest(snaps.Bind(held => held.Snap.Candidates(held.Curve, origin, point, construction)), radius * radius,
             candidate => screen.Project(candidate).Map(projected => projected.DistanceToSquared(cursor)).IfNone(double.PositiveInfinity));
     }
 
@@ -345,7 +329,7 @@ public sealed record Drag(params Seq<PartMotion> Motions) {
             from inverse in Returned(outer)
             select (pressed.Drag, pressed.Scope, inverse))
             .Bind(state => state.Drag.Solved(state.Scope, state.inverse * held.Anchor, state.inverse * to, snapped: false, None, [],
-                Base.Map(place => state.inverse * place.Value(state.Scope))));
+                Base.Map(place => place.Value(state.Scope))));
 
     private sealed record TypedNumber(Bound Value, double Number, Rhino.LengthUnit Unit) : IShapeReader<Fin<double>> {
         public Fin<double> Read<T>() where T : notnull

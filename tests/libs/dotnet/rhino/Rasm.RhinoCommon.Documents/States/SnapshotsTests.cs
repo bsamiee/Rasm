@@ -54,7 +54,7 @@ public sealed class SnapshotsTests(Fixtures fixtures) {
     [Fact]
     public async Task AnInnerEditRefusedAfterASaveOverASnapshotReturnsItsTextsAndThePlaceOfItsClippingPlane() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        SnapshotText texts = new(doc.Snapshots, s_night.Name);
+        TextOwner texts = (doc.Snapshots, s_night.Name);
         (Fin<Unit> refused, Option<string> author, double place) = await RhinoHost.RunAsync(RhinoHost.Native(
             from id in IO.lift(() => doc.Objects.AddClippingPlane(new Plane(new Point3d(5d, 0d, 0d), Vector3d.ZAxis), 1d, 1d, doc.Views.ActiveView.ActiveViewportID))
             from saved in s_night.Save(doc)
@@ -79,7 +79,7 @@ public sealed class SnapshotsTests(Fixtures fixtures) {
     [InlineData(true)]
     public async Task OnlyAReplacementDropsOmittedKeysBesideAnExplicitDeletion(bool replaces) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        SnapshotText texts = new(doc.Snapshots, s_night.Name);
+        TextOwner texts = (doc.Snapshots, s_night.Name);
         HashMap<EqStringOrdinalIgnoreCase, string, string> read = await RhinoHost.RunAsync(RhinoHost.Native(
             from saved in s_night.Save(doc)
             from seeded in UserText.Write(texts,

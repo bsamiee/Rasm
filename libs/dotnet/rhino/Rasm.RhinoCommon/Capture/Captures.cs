@@ -4,6 +4,7 @@ using System.Drawing.Imaging;
 using System.Globalization;
 using System.Xml;
 using Rasm.Drafting;
+using Rasm.Editing;
 using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Annotation;
@@ -287,8 +288,8 @@ public static class Captures {
 
     public static IO<T> Clean<T>(RhinoDoc doc, ViewportSet views, IO<T> body)
         => (from rows in Viewports.Resolve(doc, views)
-            from unselected in Preference.Shared(doc, typeof(Selection), Preference.Of(Selection.Read(doc), held => held.Select(doc, SelectionChange.Replaced)))
-                .Held(Selection.Empty)
+            from unselected in Preference.Shared(doc, typeof(SelectionSet), Preference.Of(SelectionSet.Read(doc), held => held.Select(doc, SelectionChange.Replace)))
+                .Held(SelectionSet.Empty)
             from bare in rows.IterM(row => Seq(ViewportLook.Grid, ViewportLook.Axes, ViewportLook.ConstructionZAxis, ViewportLook.WorldAxes).IterM(look =>
                 Preference.Shared(doc, (row.Id, look), look.Of(doc, row.Target)).Held(value: false)))
             from inactive in Viewports.Views(rows).Choose(static view => Optional(view as RhinoPageView)).IterM(page =>

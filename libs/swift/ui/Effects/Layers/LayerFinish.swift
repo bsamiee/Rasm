@@ -1,5 +1,6 @@
 public import CoreGraphics
 public import EffectsLayout
+internal import Encoding
 internal import MemberwiseInit
 public import Rendering
 public import ShadingLayout
@@ -7,7 +8,7 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct LayerTilt: Equatable, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct LayerTilt: Equatable, Sendable {
     public var lean: CGVector = .zero
     public var toward: LayerPosition? = nil
     public var reach: CGFloat = 0.3
@@ -15,7 +16,7 @@ public import SwiftUI
     public var cyclesPerSecond: Double = 0.15
 }
 
-@MemberwiseInit(.public) public struct LayerFoil: Equatable, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct LayerFoil: Equatable, Sendable {
     public var relief: effect_foil_relief = .flat
     public var depth: Float = 1
     public var grating: metal_grating = metal_grating(period: 1.5, depth: 0.14, duty: 0.5)
@@ -30,7 +31,7 @@ public import SwiftUI
     public var seed: UInt32 = 0
 }
 
-@MemberwiseInit(.public) public struct LayerFlakes: Equatable, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct LayerFlakes: Equatable, Sendable {
     public var scatter: Scatter = .flakes
     public var color: EffectColor = .white
     public var strength: Float = 0.85
@@ -43,7 +44,7 @@ public import SwiftUI
     public var spikeAngle: Angle = .zero
 }
 
-@MemberwiseInit(.public) public struct SpecularSweep: DrawnEffect {
+@DefaultedCodable @MemberwiseInit(.public) public struct SpecularSweep: DrawnEffect {
     public var angle: Angle = .degrees(35)
     public var progress: CGFloat? = nil
     public var width: CGFloat = 0.18

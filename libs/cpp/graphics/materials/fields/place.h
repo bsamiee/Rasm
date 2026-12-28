@@ -18,12 +18,9 @@ typedef struct SUBJECT(age) material_place {
     shading_climate climate MEANING("Mean year of the air it stood in");
     float since PARAMETER(parameter_unit_year, -100000.0F, 100000.0F, "Calendar year it came to stand there, that of its building in the first row, below 0 before the common era");
     float until PARAMETER(parameter_unit_year, -100000.0F, 100000.0F, "Calendar year it left, that in which it is seen in the last row. Moving that one ages all that still goes on");
-    packed_float3 north PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Direction to the north in the coordinates of the object, 0 for a drawn wall, which takes its bearing");
-    float bearing PARAMETER(parameter_unit_radian,
-        -6.2831853F,
-        6.2831853F,
-        "Where a drawn wall looks, clockwise from north. For a drawn floor it is the way its lower edge looks, for an object without a north the way from its x a quarter turn clockwise, as seen from "
-        "above");
+    packed_float3 north PARAMETER(
+        parameter_unit_one, -1.0F, 1.0F, "Direction to the north in the coordinates of an object, of a drawn floor or of a roof, 0 for an upright drawn wall, which takes its bearing");
+    float bearing PARAMETER(parameter_unit_radian, -6.2831853F, 6.2831853F, "Where an upright drawn wall looks, clockwise from north. Rain and drying take whatever states no north for such a wall");
     float shelter PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the driven rain that what stands around keeps off, 0.6 in a town") USUAL(0.0F, 0.8F);
 } material_place;
 
@@ -131,8 +128,9 @@ struct Face_bearings {
         const auto stood = [&] {
             const metal::float3x3 axes = surface_axes(held.site);
             const float3 above = axes * up;
-            const float3 east = safe_normalize(metal::cross(float3(place.north), above));
-            return Face_bearings{metal::cross(above, east) * axes, up, east * axes};
+            const float side = -held.surroundings.rightward * held.site.outward;
+            const float3 east = side * safe_normalize(metal::cross(float3(place.north), above));
+            return Face_bearings{(side * metal::cross(above, east)) * axes, up, east * axes};
         };
         return metal::any(float3(place.north) != 0.0F) ? stood() : drawn();
     }

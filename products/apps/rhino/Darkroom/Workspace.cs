@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Drawing;
 using System.Globalization;
 using System.Runtime.CompilerServices;
@@ -43,24 +44,18 @@ namespace Darkroom;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal closed record SheetState(Option<Guid> Seen) {
-    internal sealed record Closed(Option<Guid> Seen) : SheetState(Seen);
-    internal sealed record Compare(Option<Guid> Seen, Option<Guid> Target = default) : SheetState(Seen);
-    internal sealed record Results(Option<Guid> Seen) : SheetState(Seen);
-}
-
 internal sealed record WorkspaceView {
     internal Option<Guid> SceneLight { get; init; }
     public Seq<Guid> Open { get; init; }
     public bool ViewsStrip { get; init; }
     public bool ShowViewport { get; init; }
     public Option<Guid> ModelReference { get; init; }
-    public Option<ViewportComparison> ViewportComparison { get; init; }
     public Seq<StyleVariation> StyleVariations { get; init; }
     public Option<PictureTool> Tool { get; init; }
     public UnitPoint Spot { get; init; } = UnitPoint.Center;
     public Option<PicturePreview> Preview { get; init; }
-    public SheetState Sheet { get; init; } = new SheetState.Closed(None);
+    [Description("Run with results a person has closed. The results of another open by themselves once it ends")]
+    internal Option<Guid> SeenRun { get; init; }
     public Option<Look.Stack> Naming { get; init; }
     public bool CornerHeld { get; init; }
     public bool PlacingCamera { get; init; }
@@ -72,14 +67,12 @@ internal sealed record WorkspaceView {
     public ScopeKind Scope { get; init; } = ScopeKind.Histogram;
     public WaveformSignal Waveform { get; init; } = WaveformSignal.Luma;
     public Option<WaveformCell> ScopeColumn { get; init; }
-    public HashSet<Key> Visible { get; init; }
     public Option<Guid> Entry { get; init; }
     internal Option<(Guid Entry, int Frame)> CameraFrame { get; init; }
     internal CameraLoop CameraLoop { get; init; }
     internal double CameraSpeed { get; init; } = 1d;
     internal bool CameraFields { get; init; } = true;
     internal Option<(Guid Entry, bool Target)> PlanPath { get; init; }
-
     internal Option<CameraPlayback> CameraPlayback { get; init; }
     public int Moment { get; init; }
     internal HashMap<int, KeptGeneration> PinnedPrints { get; init; }
@@ -88,7 +81,13 @@ internal sealed record WorkspaceView {
     public Option<Guid> DismissedStop { get; init; }
     public Option<RenderSize> Size { get; init; }
 
-    internal bool AcceptsPreview => ViewportComparison.IsNone && Tool.ForAll(static tool => tool is PictureTool.Layers { Channel.IsNone: true });
+    [Description("The viewport styles that are compared, a tool like any other. Leaving them leaves another tool open")]
+    public Option<ViewportComparison> ViewportComparison {
+        get => Held<PictureTool.Styles>().Map(static styles => styles.Comparison);
+        init => Tool = value.Map<PictureTool>(static comparison => new PictureTool.Styles(comparison)) || Tool.Filter(static tool => tool is not PictureTool.Styles);
+    }
+
+    internal bool AcceptsPreview => Tool.ForAll(static tool => tool is PictureTool.Layers { Channel.IsNone: true });
     internal Option<PicturePreview> Proof => Preview.Filter(_ => AcceptsPreview);
     internal Option<CompareSide.Model> ComparedModel => Held<PictureTool.Compare>()
         .Bind(static compare => compare.Against is CompareSide.Model model ? Some(model) : None);
@@ -158,10 +157,16 @@ internal sealed record Workspace(
                 tool is PictureTool.Strip or PictureTool.Part or PictureTool.Vary or PictureTool.HuePick or PictureTool.Compare or PictureTool.Frame or PictureTool.Changes)));
 
     public bool ShowsResults
-        => !Run.InProgress && (View.Sheet is SheetState.Results || (View.Sheet is SheetState.Closed
-        && Run.Work.Exists(work => work.Finished && Some(work.Id) != View.Sheet.Seen)));
+        => !Run.InProgress && (View.Held<PictureTool.Results>().IsSome
+            || (View.Held<PictureTool.Sheet>().IsNone && Run.Work.Exists(work => work.Finished && Some(work.Id) != View.SeenRun)));
 
-    public bool ShowsSheet => View.Sheet is SheetState.Compare || ShowsResults;
+    public bool ShowsSheet => View.Held<PictureTool.Sheet>().IsSome || ShowsResults;
+
+    [Description("The model shows where the page has a picture of it")]
+    internal bool ShowsModel(SessionView session)
+        => session.Tool == PanelInterface.Views ? View.ShowViewport
+            : session.Tool == PanelInterface.Picture && ShowingModel && View.Proof.IsNone
+                && View.Tool.ForAll(static tool => tool is PictureTool.Styles or PictureTool.Sheet or PictureTool.Results);
 
     public Seq<QueuedRender> Prints => Queue.Entries.Filter(entry => Run.Kept.ContainsKey(entry.Id) && Run.Skipped(entry.Id).IsNone);
 
@@ -175,8 +180,6 @@ internal sealed record Workspace(
         ? ShowsResults || View.DeliveryRun == Run.Work.Map(static work => work.Id) ? FinishedPrints : [] : Prints)
         .Filter(entry => !View.LeftOut.Contains(entry.Id));
 
-    public Workspace CloseSheet() => this with { View = View with { Sheet = new SheetState.Closed(Run.Work.Map(static item => item.Id) || View.Sheet.Seen), Preview = None } };
-
     public StripSource PictureStrip
         => LastOpen.Bind(static effect => effect.Kind.Strength.Map<StripSource>(member => new StripSource.Strengths(effect.Id, member.Key)))
             .IfNone(static () => new StripSource.Looks());
@@ -185,7 +188,7 @@ internal sealed record Workspace(
         => session switch {
             _ when session.Panel == PanelState.Closed || session.Hidden || View.PlacingCamera || ShowsResults || session.Tool == PanelInterface.Files
                 || StripLayout.Of(session).IsNone || HasWordsPill(session) => None,
-            _ when View.Sheet is SheetState.Compare && (session.Tool == PanelInterface.Picture || session.Tool == PanelInterface.Views)
+            _ when View.Held<PictureTool.Sheet>().IsSome && (session.Tool == PanelInterface.Picture || session.Tool == PanelInterface.Views)
                 => Some<StripContent>(new StripContent.Bands(new StripSource.Looks())),
             _ when Run.InProgress => Some<StripContent>(new StripContent.Run()),
             _ when session.Tool == PanelInterface.Views => Some<StripContent>(new StripContent.Views()),
@@ -221,7 +224,8 @@ internal sealed record Workspace(
                 PictureTool.Changes => new PictureKind.Isolated(stack, new CoverageSource.Objects(toSeq(Picture.Changes.Objects.Keys)), DimOutside: false, s_outline),
                 PictureTool.Layers { Channel: var channel } => channel.Filter(source => Picture.Frame.Exists(frame => frame.Channels.Exists(held => held == source)))
                     .Map<PictureKind>(static source => new PictureKind.Channel(source)).IfNone(graded),
-                PictureTool.Light or PictureTool.Strip or PictureTool.Compare or PictureTool.Frame or PictureTool.Vary or PictureTool.HuePick => graded,
+                PictureTool.Light or PictureTool.Strip or PictureTool.Compare or PictureTool.Frame or PictureTool.Vary or PictureTool.HuePick
+                    or PictureTool.Styles or PictureTool.Sheet or PictureTool.Results => graded,
             }),
             _ => graded,
         };
@@ -243,11 +247,12 @@ internal sealed record Workspace(
 
     // --- [EDITS]
 
+    [Description("Opens a tool in place of the one that is open. Results that lie over it count as seen")]
     public Workspace Tooled(Option<PictureTool> tool)
         => this with {
             View = View with {
                 Tool = tool,
-                ViewportComparison = None,
+                SeenRun = ShowsResults ? Run.Work.Map(static work => work.Id) : View.SeenRun,
                 Preview = None,
                 ScopeColumn = None,
                 Region = tool.Fold(View.Region, (area, active) => active is PictureTool.Frame frame && View.Held<PictureTool.Frame>().ForAll(held => held.Ratio is FrameRatio.Whole || held.Ratio.Aspect != frame.Ratio.Aspect)
@@ -255,6 +260,13 @@ internal sealed record Workspace(
                     : area),
             },
         };
+
+    internal Workspace Toggled<TTool>(TTool tool) where TTool : PictureTool => Tooled(View.Held<TTool>().IsSome ? None : Some<PictureTool>(tool));
+
+    public Workspace CloseSheet() => ShowsSheet ? Tooled(View.Tool.Filter(static tool => tool is not (PictureTool.Sheet or PictureTool.Results))) : this;
+
+    [Description("Shows every view beside the others, or closes what lies over the picture")]
+    internal Workspace Everywhere() => ShowsSheet ? CloseSheet() : Tooled(Some<PictureTool>(new PictureTool.Sheet()));
 
     public Fin<Workspace> Edited(Guid effect, Func<Effect, Fin<Effect>> edit)
         => Stack.Find(effect).ToFin(Fault.Of(FinishingReason.Missing, effect)).Bind(edit)
@@ -266,6 +278,7 @@ internal sealed record Workspace(
             { Naming.IsSome: true } => Some(writeView(static view => view with { Naming = None })),
             { CameraPlayback.IsSome: true } => Some(CameraNavigation.Stop(Document)),
             { CameraFrame.IsSome: true } => Some(writeView(static view => view with { CameraFrame = None })),
+            _ when ShowsSheet => Some(writeView(view => (this with { View = view }).CloseSheet().View)),
             { OutputProof.IsSome: true } when session.Tool == PanelInterface.Files => Some(OutputProof.Cancel(Document) >> OutputProof.Back(writeView)),
             { ViewportComparison.IsSome: true } => Some(writeView(static view => view with { ViewportComparison = view.ViewportComparison.Bind(static held => held.Back) })),
             { SceneLight.IsSome: true } when session.Tool == PanelInterface.Render => Some(SceneLighting.Focus(Document, None)),
@@ -273,10 +286,9 @@ internal sealed record Workspace(
             _ when View.Held<PictureTool.Layers>().Exists(static tool => tool.Channel.IsSome) => Some(writeView(static view => view with {
                 Tool = view.Held<PictureTool.Layers>().Map<PictureTool>(static tool => tool with { Channel = None }),
             })),
-            { Tool.IsSome: true } => Some(writeView(static view => view with { Tool = None, Preview = None, ScopeColumn = None })),
+            { Tool.IsSome: true } => Some(writeView(view => (this with { View = view }).Tooled(None).View)),
             _ when ShowingModel && session.Tool == PanelInterface.Picture => Some(writeView(static view => view with { ModelReference = None })),
             _ when Walking => Some(Picture.Approach(Document)),
-            _ when ShowsSheet => Some(writeView(view => (this with { View = view }).CloseSheet().View)),
             { Open.IsEmpty: false } => Some(writeView(static view => view with { Open = view.Open.Take(view.Open.Count - 1) })),
             _ => None,
         };
@@ -301,6 +313,9 @@ internal sealed record Workspace(
     // --- [SOURCES]
 
     internal static IO<Unit> Write(RhinoDoc doc, Func<WorkspaceView, WorkspaceView> change) => ViewOf(doc).Write(new Commit<WorkspaceView>("", view => change(view)));
+
+    [Description("Changes what this workspace shows, starting from what it shows by then")]
+    internal IO<Unit> Write(Func<Workspace, Workspace> change) => Write(Document, view => change(this with { View = view }).View);
 
     internal static IO<T> PickingCamera<T>(RhinoDoc doc, IO<T> pick)
         => (Scopes.Acquired(ViewOf(doc).Write(new Commit<WorkspaceView>("", view =>

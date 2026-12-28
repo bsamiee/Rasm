@@ -54,8 +54,8 @@ public class ObjectPlacementBenchmarks {
     public void Prepare() {
         _moves = [];
         Seq<ObjectPlacement> placements = Layout switch {
-            PlacementRegime.Tidy => [ObjectPlacement.Tidy],
-            PlacementRegime.Layered => [ObjectPlacement.Layered],
+            PlacementRegime.Tidy => [new ObjectPlacement.Tidy()],
+            PlacementRegime.Layered => [new ObjectPlacement.Layered()],
         };
         (_case, _scope) = RhinoBenchHost.OpenSession(
             from document in GrasshopperHost.Loaded >> GrasshopperHost.Inert

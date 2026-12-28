@@ -42,12 +42,13 @@ MEANING("Line the units around a zone are cut to, clockwise as an opening is: th
             const float length = run(side);
             const float past = open && next == 0U ? -gap : open && next + 1U == 2U * sides ? gap : 0.0F;
             const float before = fold(Steps<field_rows_limit>(side), 0.0F, [&](const uint passed, const float held) { return held + run(passed); });
-            const Curve_station at = zone.along_side(side, share + past / length);
+            const float slant = metal::length(zone.bedded(zone.along_side(side, share)).outward);
+            const Curve_station at = zone.along_side(side, share + past * slant / length);
             const float2 outward = zone.along_side((side + 1U) % sides, 0.0F).outward;
             const float kink = metal::precise::atan2(wedge(at.outward, outward), metal::dot(at.outward, outward));
             const bool ends = open && side + 1U == sides;
             const float bulge = next % 2U == 0U ? zone.corner(side).z : ends ? 0.0F : metal::tan(0.25F * kink);
-            return float3(at.place + at.outward * (rings.built(zone.rings.count, before + share * length) + gap), bulge);
+            return float3(at.place + zone.bedded(at).outward * (rings.built(zone.rings.count, before + share * length) + gap), bulge);
         };
         const auto jambs = [&](const uint next) {
             const float2 side(next < 2U ? 1.0F : -1.0F, next == 1U || next == 2U ? 1.0F : 0.0F);
@@ -241,7 +242,7 @@ MEANING("Corners of an outline with half of each joint taken off its sides") tem
     const Unit_module grid = laid.module(period);
     const float2 middle = frame.low + (float2(frame.square) + 0.5F) * frame.cell - start;
     const Surface_location seen{float3(grid.tile.stated * middle, 0.0F), float3(0.0F), float3(0.0F)};
-    const Unit_layout<Unit_distortion> layout{laid, grid, wall, seen, int2(0, 1), seen, 0.0F, {}, {}, object, 0U, start};
+    const Unit_layout<Unit_distortion> layout{laid, grid, wall, seen, seen, int2(0, 1), seen, 0.0F, {}, {}, object, 0U, start};
     const float2 scale(metal::length(grid.tile.laid[0]), metal::length(grid.tile.laid[1]));
     const auto visited = [&](const uint held, const auto unit) __attribute__((always_inline)) {
         const Unit_frame framed = layout.fitted(unit);
@@ -318,10 +319,15 @@ MEANING("Corners of an outline with half of each joint taken off its sides") tem
                 const Unit_place place{.address = Zone_rings::address(index, ring, voussoir, voussoirs)};
                 const auto corner = inset_corners([&](const uint next) { return wedge.corners[next % wedge.count]; }, wedge.count, joint);
                 const float2 half_extent = metal::max(wedge.half_extent - 0.5F * joint, finest_relief);
-                frame.holds(wedge.middle)
-                    ? rows.outlined(
-                          search, laid, laid.drawn(place, wall, object, 0U, grid.tile.period), place, {wedge.middle, half_extent, wedge.axis, joint, row.kind}, wedge.count, wedge.count, corner)
-                    : void();
+                frame.holds(wedge.middle) ? rows.outlined(search,
+                                                laid,
+                                                laid.drawn(place, wall, object, 0U, grid.tile.period),
+                                                place,
+                                                {wedge.middle, half_extent, wedge.axis, joint, own.rings.kind(ring, voussoir, voussoirs)},
+                                                wedge.count,
+                                                wedge.count,
+                                                corner)
+                                          : void();
             });
         });
         const auto lined = [&](const uint copy) {

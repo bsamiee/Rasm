@@ -82,15 +82,7 @@ struct Surface_location {
 
     auto span() const -> float3 { return metal::abs(dx) + metal::abs(dy); }
 
-    auto footprint() const -> float {
-        const float3 bounds = metal::max(metal::abs(dx), metal::abs(dy));
-        const float width = metal::max3(bounds.x, bounds.y, bounds.z);
-        const float3 x = safe_div(dx, float3(width));
-        const float3 y = safe_div(dy, float3(width));
-        const float a = metal::length_squared(x);
-        const float c = metal::length_squared(y);
-        return width * metal::sqrt(0.5F * (a + c + metal::length(float2(a - c, 2.0F * metal::dot(x, y)))));
-    }
+    auto footprint() const -> float { return footprint_width(metal::float2x3(dx, dy)); }
 
     auto pixel() const -> Dual<2> {
         const float width = footprint();

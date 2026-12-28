@@ -1,6 +1,7 @@
 internal import Algorithms
 public import CoreGraphics
 internal import EffectsLayout
+internal import Encoding
 public import SwiftUI
 internal import Vector
 internal import simd
@@ -27,6 +28,28 @@ public struct PathOutline: Equatable, Sendable {
     }
 
     public static func == (left: Self, right: Self) -> Bool { left.path == right.path && left.size == right.size && left.growth == right.growth }
+}
+
+// --- [DOCUMENTS] -----------------------------------------------------------------------
+
+extension PathOutline: Codable {
+    private enum CodingKeys: CodingKey { case path, size, growth }
+
+    public init(from decoder: any Decoder) throws(any Error) {
+        let stated = try decoder.container(keyedBy: CodingKeys.self)
+        let text: String = try stated.decode(forKey: .path)
+        switch Path(text) {
+        case let path?: self.init(path, drawnIn: try stated.decode(forKey: .size), growth: try stated.decode(forKey: .growth, default: 0))
+        case nil: throw DecodingError.dataCorruptedError(forKey: .path, in: stated, debugDescription: "\(text) is no path. One states the points of a step before its letter: 0 0 m 10 0 l h")
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        var stated = encoder.container(keyedBy: CodingKeys.self)
+        try stated.encode(path.description, forKey: .path)
+        try stated.encodeIfPresent(size, forKey: .size)
+        try stated.encode(growth, forKey: .growth)
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

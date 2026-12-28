@@ -125,8 +125,8 @@ internal static class SceneLighting {
                 select unit)).Strict())),
         ("Setup", static doc => LightingSetups.Offered(doc).Map(setups => setups.Choose(row => row.Setup.Rig.Lights.ToOption().Map(lights => (row.Title, Add: Rigged(doc, lights)))).Strict())),
         ("Match", static doc => IO.pure(RigMatch.Presets.Map(match => (match.Title, Add:
-            from file in Prompt.Of(Word("Match"), new FileRequest(new FileRules(FileChoice.Open) { Kinds = [(Word("Match"), toSeq(ImageFile.Extensions))] })).Ask(doc)
-            from photograph in ImageFile.Read(file.To())
+            from file in Prompt.Of(Word("Match"), new FileRequest(new FileRules(FileChoice.Open) { Kinds = [(Word("Match"), toSeq(PictureFile.Extensions))] })).Ask(doc)
+            from photograph in PictureFile.Read(file.To())
             from renderer in MetalRenderer.Default
             from rig in renderer.Measured(match.Value.Arranged(photograph))
             from lights in IO.lift(rig.Lights)
@@ -135,7 +135,7 @@ internal static class SceneLighting {
     ];
 
     private static IO<(RigTarget Subject, RigBasis Facing)> Surrounded(RhinoDoc doc, string prompt)
-        => from subjects in Prompt.Of(Word(prompt), new ObjectRequest(SurfaceTarget.Shapes) { End = new SelectionEnd.OnEnter() },
+        => from subjects in Prompt.Of(Word(prompt), new ObjectRequest(SurfaceTarget.Shapes) { Maximum = None },
                static refs => IO.lift(() => refs.Map(static held => held.ObjectId).Distinct().Strict())).Ask(doc)
            from lit in IO.lift(subjects.Head.Map(first => IterableNE.create(first, subjects.Tail.AsEnumerable())).ToFin(Fault.Of(RhinoReason.Missing, nameof(RigTarget.Subjects))))
            from viewport in Viewports.With(doc, ViewportTarget.Active, static view => IO.lift(() => view.Viewport.Id))
@@ -160,8 +160,8 @@ internal static class SceneLighting {
     // --- [EDITS]
 
     private static IO<Unit> Placed(RhinoDoc doc, PointEdit edit, LightState light)
-        => from shape in Prompt.Of(Word(edit.Name), (edit.Request(light) with { Base = light.Spec.Shape.Center }).Previewed(move =>
-                   edit.Point.Written(light, move.At).Map(next => next.Spec.Shape.Outline(new Plane(move.At, move.View.Direction))).IfFail(Widget.Empty)),
+        => from shape in Prompt.Of(Word(edit.Name), (edit.Request(light) with { Base = light.Spec.Shape.Center }).Previewed(pick => pick.View
+                   .Bind(view => edit.Point.Written(light, pick.Point).ToOption().Map(next => next.Spec.Shape.Outline(new Plane(pick.Point, view.Direction)))).IfNone(Widget.Empty)),
                pick => IO.lift(from _ in Fault.Unless(pick.View.Exists(static view => view.Space == Space.Model), RhinoReason.Invalid, pick.Point)
                                from placed in edit.Point.Written(light, pick.Point)
                                select placed.Spec.Shape)).Ask(doc)
@@ -222,15 +222,14 @@ internal static class SceneLighting {
     private static IO<LightState> Selected(RhinoDoc doc, Option<PointEdit> edit = default)
         => from lights in Lights.Read(doc).Map(held => held.Filter(light => light.Editable && edit.ForAll(asked => asked.Fits(light))).Strict())
            from offered in IO.lift(lights.IsEmpty ? Wording.Reason(LocalText.Culture, "Command.Empty") : Fin.Succ(unit))
-           from light in (Prompt.Of(Word(edit.Map(static asked => asked.Pick).IfNone("PickLight")), new ObjectRequest(ObjectType.Light) {
+           from light in Prompt.Of(Word(edit.Map(static asked => asked.Pick).IfNone("PickLight")), new ObjectRequest(ObjectType.Light) {
                Scope = SelectionScope.None,
                PreSelect = false,
                DeselectAllBeforePostSelect = false,
                UnselectObjectsOnExit = true,
                Filter = Some<GetObjectGeometryFilter>((item, _, _) => lights.Exists(held => held.Id == item.Id)),
-           }, refs => IO.lift(refs.Head.Bind(held => lights.Find(light => light.Id == held.ObjectId)).ToFin(Fault.Of(RhinoReason.Unwritable, nameof(LightObject))))) with {
-               Options = PromptOptions.Choose(lights.Map(held => (Named(held), new Func<RhinoDoc, IO<LightState>>(_ => IO.pure(held))))),
-           }).Ask(doc)
+           }, refs => IO.lift(refs.Head.Bind(held => lights.Find(light => light.Id == held.ObjectId)).ToFin(Fault.Of(RhinoReason.Unwritable, nameof(LightObject)))))
+               .Offering(lights.Map(held => (Named(held), new Func<RhinoDoc, IO<LightState>>(_ => IO.pure(held))))).Ask(doc)
            select light;
 
     private static IO<Unit> Found(RhinoDoc doc) => Selected(doc).Bind(light => Focus(doc, Some(light.Id)));
@@ -239,9 +238,8 @@ internal static class SceneLighting {
         => Workspace.PickingCamera(doc, Workspace.Read(doc).Bind(static workspace => IO.lift(() => Editable(workspace))).OnMainThread >> work);
 
     private static IO<Unit> Clicked(RhinoDoc doc, IO<Unit> work)
-        => MainLoop.Turn
-            >> IO.lift(() => Fault.Unless(RhinoDoc.ActiveDoc?.RuntimeSerialNumber == doc.RuntimeSerialNumber, RhinoReason.Unavailable, doc.RuntimeSerialNumber)).OnMainThread
-            >> IO.lift(() => RhinoApp.SetFocusToMainWindow(doc)).OnMainThread >> Picking(doc, work);
+        => IO.lift(() => Fault.Unless(RhinoDoc.ActiveDoc?.RuntimeSerialNumber == doc.RuntimeSerialNumber, RhinoReason.Unavailable, doc.RuntimeSerialNumber)).OnMainThread
+            >> FinishingPanel.Interface.Prompted(doc, Picking(doc, work));
 
     // --- [SAMPLES]
 

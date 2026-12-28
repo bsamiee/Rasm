@@ -41,11 +41,9 @@ public sealed partial class KeyName {
         => value.Length > 0 && !value.Contains(Separator, StringComparison.Ordinal) && !value.Contains('\0', StringComparison.Ordinal);
 }
 
-public sealed record SnapshotText(SnapshotTable Table, string Name);
-
 public readonly union TextOwner(
     RhinoDoc, File3dm, RhinoObject, ObjectAttributes, GeometryBase, RhinoViewport, Layer, Group, PageViewGroup, DimensionStyle, HatchPattern, Linetype, Material,
-    InstanceDefinitionGeometry, File3dmNamedSnapshot, SnapshotText);
+    InstanceDefinitionGeometry, File3dmNamedSnapshot, (SnapshotTable Table, string Snapshot));
 
 public sealed record UserTextAddress(TextOwner Owner, Option<KeyName> Section = default) : StoreAddress {
     protected override IO<StoreInterpreter> Connect(IO<Instant> now) => IO.lift<StoreInterpreter>(() => new UserTextInterpreter(now, Owner, Section));
@@ -59,7 +57,7 @@ internal class UserTextInterpreter(IO<Instant> now, TextOwner owner, Option<KeyN
 
     protected override StoreCapabilities Capabilities
         => StoreCapabilities.Documents | StoreCapabilities.DeleteDocument | StoreCapabilities.Values
-            | (owner is RhinoDoc or RhinoObject ? StoreCapabilities.Watch | StoreCapabilities.ReadyWatch : StoreCapabilities.None);
+            | (owner is RhinoDoc or RhinoObject ? StoreCapabilities.Watch : StoreCapabilities.None);
 
     protected virtual IO<T> Access<T>(IO<T> work) => work;
 
@@ -169,7 +167,7 @@ internal class UserTextInterpreter(IO<Instant> now, TextOwner owner, Option<KeyN
                         : None)),
                 RhinoObject held => IO.lift(() => ObjectChanges(held, root)),
                 File3dm or ObjectAttributes or GeometryBase or RhinoViewport or Layer or Group or PageViewGroup or DimensionStyle or HatchPattern or Linetype or Material
-                    or InstanceDefinitionGeometry or File3dmNamedSnapshot or SnapshotText
+                    or InstanceDefinitionGeometry or File3dmNamedSnapshot or ValueTuple<SnapshotTable, string>
                     => Fault.Of(StorageReason.Unsupported, (owner, Channel: channel)),
             };
 
@@ -245,7 +243,7 @@ public static class UserText {
             RhinoDoc doc => Conversions.Rows(doc.Strings.GetKeyNames()).Traverse(KeyName.Validated).As(),
             File3dm file => Conversions.Rows(file.Strings.GetKeyNames()).Traverse(KeyName.Validated).As(),
             RhinoObject or ObjectAttributes or GeometryBase or RhinoViewport or Layer or Group or PageViewGroup or DimensionStyle or HatchPattern or Linetype or Material
-                or InstanceDefinitionGeometry or File3dmNamedSnapshot or SnapshotText
+                or InstanceDefinitionGeometry or File3dmNamedSnapshot or ValueTuple<SnapshotTable, string>
                 => Fault.Of(RhinoReason.Unsupported, (Owner: owner, Sections: true)),
         }));
 
@@ -320,13 +318,13 @@ public static class UserText {
             Material held => Row(held.GetUserString, held.GetUserStrings, held.SetUserString),
             InstanceDefinitionGeometry held => Row(held.GetUserString, held.GetUserStrings, held.SetUserString),
             File3dmNamedSnapshot held => Row(held.GetUserString, held.GetUserStrings, held.SetUserString),
-            SnapshotText held => Fault.Unless(held.Table.Contains(held.Name), RhinoReason.Missing, held.Name).Bind(_ => Bag(
-                key => held.Table.GetUserString(held.Name, key), () => held.Table.GetUserStrings(held.Name),
-                changes => Commits.Write(held.Table.Document, changes.IterM(edit => EditTransaction.Recorded(
-                    IO.lift(() => Conversions.Present(held.Table.GetUserString(held.Name, edit.Key))), Texted(held, edit.Key, edit.Value), (prior, _) => Texted(held, edit.Key, prior)))))),
+            ValueTuple<SnapshotTable, string>(var table, var name) => Fault.Unless(table.Contains(name), RhinoReason.Missing, name).Bind(_ => Bag(
+                key => table.GetUserString(name, key), () => table.GetUserStrings(name),
+                changes => Commits.Write(table.Document, changes.IterM(edit => EditTransaction.Recorded(
+                    IO.lift(() => Conversions.Present(table.GetUserString(name, edit.Key))), Texted(table, name, edit.Key, edit.Value), (prior, _) => Texted(table, name, edit.Key, prior)))))),
         };
 
-        static IO<Unit> Texted(SnapshotText held, string key, Option<string> text) => Calls.Accepted(() => held.Table.SetUserString(held.Name, key, text.ValueUnsafe()));
+        static IO<Unit> Texted(SnapshotTable table, string name, string key, Option<string> text) => Calls.Accepted(() => table.SetUserString(name, key, text.ValueUnsafe()));
 
         Fin<Entries> Bag(Func<string, string?> get, Func<NameValueCollection> read, Func<Seq<(string Key, Option<string> Value)>, IO<Unit>> write)
             => Fault.Unless(section.IsNone, RhinoReason.Unsupported, (Owner: owner, Section: section))

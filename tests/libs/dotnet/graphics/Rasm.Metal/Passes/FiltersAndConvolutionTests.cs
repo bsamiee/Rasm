@@ -75,19 +75,19 @@ public sealed class FiltersAndConvolutionTests {
         PixelExtent scaled = PixelExtent.Validated(scaledWidth, 1).ThrowIfFail();
         Picture source = TextureSamples.Pass(PixelSamples.Create(width, 1, static p => new Vector4(p.X, 0f, 0f, 1f)), extent);
 
-        PixelFrame result = TestHost.Renderer.Rendered(new Picture.Filtered(source, new ImageFilter.Scale(scaled, Sampling.Nearest)), scaled).Run();
+        PixelFrame result = TestHost.Renderer.Rendered(new Picture.Filtered(source, new ImageFilter.Scale(scaled, Resampling.Nearest)), scaled).Run();
 
         Vector4[] texels = [.. result.View.Span];
         Expect.Close(expected, [.. texels.Select(static texel => texel.X)], 1e-5f);
     }
 
-    public static TheoryData<Sampling> WideScaleKernels { get; } = [
-        Sampling.Cubic, Sampling.Lanczos,
+    public static TheoryData<Resampling> WideScaleKernels { get; } = [
+        Resampling.CatmullRom, Resampling.Lanczos,
     ];
 
     [Theory]
     [MemberData(nameof(WideScaleKernels), DisableDiscoveryEnumeration = true)]
-    public void AScalingKernelWithSidelobesUsesNeighborsBeyondTheBilinearFootprint(Sampling sampling) {
+    public void AScalingKernelWithSidelobesUsesNeighborsBeyondTheBilinearFootprint(Resampling sampling) {
         PixelExtent extent = PixelExtent.Validated(8, 3).ThrowIfFail();
         PixelExtent enlarged = PixelExtent.Validated(16, 6).ThrowIfFail();
         Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, static p => p.X < 4 ? Vector4.UnitW : Vector4.One);

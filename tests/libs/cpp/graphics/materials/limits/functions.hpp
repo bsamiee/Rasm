@@ -52,17 +52,6 @@ struct Pressed {
     float steepness;
 };
 
-struct Loss {
-    float mean;
-    float variance;
-};
-
-struct Worn {
-    float bared;
-    float pierced;
-    float below;
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto rounds(std::uint32_t wanted) -> std::uint32_t;
@@ -84,7 +73,5 @@ auto tilted(const Plane& plane, std::array<float, 2> slope) -> std::array<float,
 auto damp_height(Wall wall, float years) -> float;
 
 auto fading_dose(float lightfastness, float filtered) -> float;
-
-auto worn(std::span<const Loss> events, float thickness) -> Worn;
 
 }

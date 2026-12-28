@@ -6,7 +6,7 @@ internal import simd
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 extension Camera {
-    fileprivate static func watching(from pose: CameraPose) throws -> Self { try #require(Self(pose, aspect: 1.6, from: pose.origin())) }
+    fileprivate static func watching(from pose: CameraPose) throws -> Self { try #require(Self(pose, aspect: 1.6, from: pose.eye)) }
 
     fileprivate func height(of point: SIMD3<Double>) throws -> Double {
         let clip = try SIMD4<Double>(matrix * SIMD4(scene(point), 1))

@@ -1,6 +1,8 @@
 {
     "imaging_resampling": {
         "area": { "title": "Area", "source": "Mean of the texels under a pixel, by the share each has in it", "filter": "box" },
+        "nearest": { "title": "Nearest", "source": "Texel under the middle of a pixel, which mixes no two", "filter": "nearest" },
+        "linear": { "title": "Linear", "source": "Tent one texel to each side, wider for a smaller picture", "filter": "linear" },
         "b_spline": { "title": "B-spline", "source": "Cubic B-spline, B of 1 and C of 0 in Mitchell and Netravali 1988, Reconstruction Filters in Computer Graphics", "filter": "cubic", "softness": 1 },
         "mitchell": { "title": "Mitchell", "source": "The filter Mitchell and Netravali 1988 recommend, B and C of a third", "filter": "cubic", "softness": 0.33333334, "overshoot": 0.33333334 },
         "catmull_rom": { "title": "Catmull-Rom", "source": "Catmull and Rom 1974, B of 0 and C of a half", "filter": "cubic", "overshoot": 0.5 },

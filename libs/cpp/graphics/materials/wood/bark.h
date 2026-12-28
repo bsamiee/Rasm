@@ -470,10 +470,10 @@ static inline auto lengthened(const material_spots shoot, const float thick) -> 
         const material_patches shed{.share = 0.5F, .size = width, .hurst = 0.74F, .stretch = safe_div(furrows.length, furrows.spacing), .seed = branch(branch(seed, lost), index)};
         return metal::abs(gone.value) < settled ? shed(grown, gone) * sound : gone.value > 0.0F ? sound : Dual<2>();
     };
-    const Change change = fold(Steps<field_rows_limit>(metal::subsat(faces.count, 1U)), Change{}, [&](const uint before, const Change held) -> Change {
+    const Change change = fold(Steps<field_rows_limit>(metal::subsat(faces.count, 1U)), Change{}, [&](const uint before, const Change prior) -> Change {
         const uint next = before + 1U;
         const Dual<2> share = arrived(faces.first[next].radius, faces.first[next].changing, next);
-        return share.value >= 1.0F - least_share ? Change{next, next} : share.value > least_share ? Change{held.over, next, share} : held;
+        return share.value >= 1.0F - least_share ? Change{next, next} : share.value > least_share ? Change{prior.over, next, share} : prior;
     });
 
     // --- [FACES]
@@ -491,8 +491,8 @@ static inline auto lengthened(const material_spots shoot, const float thick) -> 
         const uint index = step == 0U ? change.under : change.over;
         const material_bark_face face = index < faces.count ? material_bark_face(faces.first[index]) : material_bark_face{};
         const uint field = branch(branch(seed, scales), index);
-        const Strata_point worn = face.scales.shedding.restored(upright, branch(field, folds));
-        const Shed_bark scale = face.scales.shed(with<&Strata_point::depth>(worn, worn.depth - upright.depth + spread(reached)), plate, face.turning, field);
+        const Strata_point restored_point = face.scales.shedding.restored(upright, branch(field, folds));
+        const Shed_bark scale = face.scales.shed(with<&Strata_point::depth>(restored_point, restored_point.depth - upright.depth + spread(reached)), plate, face.turning, field);
         const Shed_bark dropped = face.plates.active() ? face.plates.fallen(seated, face.turning, branch(field, lost)) : Shed_bark{0.0F};
         const float2 newest = face.plates.active() ? dropped.recent : scale.recent;
         const Particle_bed formed = face.skin.formed(bed);

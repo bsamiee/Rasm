@@ -24,9 +24,9 @@ namespace Rasm.Metal.Pipelines;
 
 internal enum ShaderFunction {
     EffectBackgroundPoints, EffectBackgroundPointsVaried, EffectFlameDrawn, EffectPopulationLayer, EffectPopulationLayerVaried, EffectStarField, EffectStarFieldVaried, ImagingAcesTable,
-    ImagingColorMoves, ImagingColorProgram, ImagingColorProgramDrawn, ImagingCubicUpsample, ImagingDeband, ImagingDepth, ImagingDepthVeil, ImagingDifferenceShown,
+    ImagingColorMoves, ImagingColorProgram, ImagingColorProgramDrawn, ImagingDeband, ImagingDepth, ImagingDepthVeil, ImagingDifferenceShown,
     ImagingDigest, ImagingEdgeMatte, ImagingFilmDamage, ImagingFilmGate, ImagingFlickerRemoved, ImagingFringesRemoved, ImagingGainMapped,
-    ImagingGamutCheck, ImagingGamutFit, ImagingLightLeak, ImagingNegativeDesaturation, ImagingNormals, ImagingOpaque, ImagingOverlaid, ImagingPeakKey, ImagingPictureGrain,
+    ImagingGamutCheck, ImagingGamutFit, ImagingLightLeak, ImagingNegativeDesaturation, ImagingNormals, ImagingOpaque, ImagingOverlaid, ImagingPictureGrain,
     ImagingPremultiplied, ImagingPresentConvert, ImagingPresentConvertArray, ImagingPresentCopy, ImagingPresentCopyArray, ImagingPresentFragment, ImagingPresentPlacedVertex,
     ImagingPresentProjectedVertex, ImagingPresentSectionedFragment, ImagingPresentStep, ImagingPresentVertex, ImagingQuantized, ImagingReciprocal, ImagingReferencePicture,
     ImagingResidualRestored, ImagingSelectiveGrade, ImagingSharpen, ImagingToneCurveLogarithmic, ImagingToneCurveNeutral, ImagingToneCurveRational, ImagingToneCurveSegmented,
@@ -180,7 +180,7 @@ public static partial class ShaderTypes {
 
     internal static partial Tone_curve_segmented_parameters Parameters(this ToneCurveShape.Segmented source, Tone_curve_parameters tone_curve);
 
-    internal static partial Color_match Parameters(this Matching.Apply source);
+    internal static partial Color_match Parameters(this Matching.Region source);
 
     internal static partial Haze Parameters(this HazeRemoval source, Vector3 air);
 

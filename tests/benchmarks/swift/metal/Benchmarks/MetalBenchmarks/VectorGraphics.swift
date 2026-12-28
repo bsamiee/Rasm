@@ -19,7 +19,9 @@ private let outlines = (0..<32).map { index in
     }
     let sides = (0..<3).map { side in
         let (start, end) = (corners[side], corners[(side + 1) % 3])
-        return VectorSegment.quadratic(start, 0.5 * (start + end) + 0.1 * SIMD2(cos(Float(side)), sin(Float(side))), end)
+        let middle: SIMD2<Float> = 0.5 * (start + end)
+        let way = SIMD2<Float>(cos(Float(side)), sin(Float(side)))
+        return VectorSegment.quadratic(start, middle + 0.1 * way, end)
     }
     return GlyphOutline(contours: [sides])
 }
@@ -36,7 +38,7 @@ func discs(_ count: Int, moved phase: Float = 0) -> [VectorNode] {
             let (start, end) = (corners[quadrant], corners[(quadrant + 1) % 4])
             return VectorSegment.cubic(start, start + 0.552_284_8 * (end - center), end + 0.552_284_8 * (start - center), end)
         }
-        return .fill(VectorPath(segments), with: VectorPaint(SIMD4(share, 0.45, 1 - share, 0.85)), rule: index.isMultiple(of: 3) ? .evenodd : .nonzero)
+        return .fill(VectorPath(segments), with: VectorPaint(SIMD4(share, 0.45, 1 - share, 0.85)), rule: index.isMultiple(of: 3) ? .even_odd : .nonzero)
     }
 }
 
@@ -79,7 +81,8 @@ private func portrait(in medium: vector_medium) throws(RenderingError) -> HandDr
     }
     let practice = (0..<10).map { index in
         let (start, turn) = (SIMD2(12 * Float(index), 10), 0.3 * Float(index))
-        let end = start + 40 * SIMD2(cos(turn), sin(turn))
+        let way = SIMD2<Float>(cos(turn), sin(turn))
+        let end = start + 40 * way
         let segment: VectorSegment = index.isMultiple(of: 3) ? .quadratic(start, SIMD2(end.x, start.y - 30), end) : .line(start, end)
         return VectorPath([segment])
     }

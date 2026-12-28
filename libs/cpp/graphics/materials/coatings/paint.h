@@ -59,7 +59,7 @@ typedef struct SUBJECT(light) material_film {
 
     auto total() const -> float { return thickness * float(count()); }
 
-    auto spanned() const -> float { return metal::max(leveling, filling); }
+    MEANING("Meters of relief it wants evened out under it") auto spanned() const -> float { return thickness > 0.0F ? metal::max(leveling, filling) : 0.0F; }
 
     auto leveled() const -> float { return 1.0F - metal::powr(shrinkage, float(count())); }
 #endif

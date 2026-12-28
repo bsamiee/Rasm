@@ -64,13 +64,18 @@ public sealed record Weather : IEffect<Weather> {
 
     public EffectNeeds Needs => Clock.Needs with { OptionalGuides = [PlaneRole.Depth] };
 
+    [Description("A drop shows the scene of the whole picture, so a window reads its own pixels alone")]
+    public Option<EffectReach> Reach(EffectContext context)
+        => context.Reads.Bind(reads => Falling(new Picture.Frame(), context, Some((Input: (Picture)new Picture.Frame(), Context: context))).Bind(falling => reads(falling)).ToOption());
+
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => from camera in context.View
-           from whole in context.Surveyed()
-           select Some<EffectResult>(context.Field(new ProceduralField.Weather(this, camera, (Start + Clock.At(context).Time).TotalSeconds) {
-               Scene = Some(input.Converted(context.Encoding, s_light)), Depth = context.Guide(PlaneRole.Depth), Window = context.Window, Surroundings = context.Surroundings,
-               Whole = whole.Map(static held => held.Input.Converted(held.Context.Encoding, s_light)),
-           }).Converted(s_light, context.Encoding));
+        => context.Surveyed().Bind(whole => Falling(input, context, whole)).Map(falling => Some<EffectResult>(context.Field(falling).Converted(s_light, context.Encoding)));
+
+    private Fin<ProceduralField.Weather> Falling(Picture input, EffectContext context, Option<(Picture Input, EffectContext Context)> whole)
+        => context.View.Map(camera => new ProceduralField.Weather(this, camera, (Start + Clock.At(context).Time).TotalSeconds) {
+            Scene = Some(input.Converted(context.Encoding, s_light)), Depth = context.Guide(PlaneRole.Depth), Window = context.Window, Surroundings = context.Surroundings,
+            Whole = whole.Map(static held => held.Input.Converted(held.Context.Encoding, s_light)),
+        });
 }
 
 [Description("The picture seen through a pane that rain strikes, breath fogs and a hand wipes. Drops grow, run down and join from frame to frame")]

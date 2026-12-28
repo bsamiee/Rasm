@@ -271,15 +271,15 @@ auto facts_of(const Boolean_output& output, bool accepted) -> std::vector<rhino_
            | std::ranges::to<std::vector>();
 }
 
-auto deliver_meshes(Boolean_output& output, bool accepted, const rhino_rows& receiver) -> std::expected<void, values::Rhino_error> {
+auto meshes_of(Boolean_output& output, bool accepted) -> values::Geometry_rows<rhino_mesh_boolean_result, ON_Mesh> {
     auto meshes = accepted ? output.meshes.take() : std::vector<std::unique_ptr<ON_Mesh>>{};
-    const auto rows = std::views::indices(static_cast<int>(meshes.size())) | std::views::transform([&output](int index) {
+    auto rows = std::views::indices(static_cast<int>(meshes.size())) | std::views::transform([&output](int index) {
         const auto sources = borrowed(output.sources.At(index));
         return rhino_mesh_boolean_result{
             .sources = sources ? sources->Array() : nullptr, .source_count = sources ? sources->UnsignedCount() : 0U, .open = std::ranges::contains(output.open, index), .reserved = {}
         };
     }) | std::ranges::to<std::vector>();
-    return values::deliver(receiver, rows, std::span{meshes});
+    return {.rows = std::move(rows), .geometry = std::move(meshes)};
 }
 
 auto create_boolean(const rhino_mesh_boolean& request,
@@ -301,12 +301,10 @@ auto create_boolean(const rhino_mesh_boolean& request,
     auto notes = log.receive != nullptr ? std::optional<ON_TextLog>{std::in_place, output.log} : std::nullopt;
     const auto publish = [&](bool accepted) {
         const auto outcome = !accepted ? rhino_mesh_boolean_outcome_declined : output.changed ? rhino_mesh_boolean_outcome_changed : rhino_mesh_boolean_outcome_unchanged;
-        values::Text_rows texts;
         return require(outcome != rhino_mesh_boolean_outcome_changed || output.sources.Count() == output.meshes.items.Count(), values::Rhino_error::failed)
-            .and_then([&] { return texts.try_view(output.log); })
-            .and_then([&log](const rhino_text& written) { return values::answer(log, written); })
+            .and_then([&] { return values::answer_texts(log, borrowed(&output.log)); })
             .and_then([&] { return values::answer(facts, facts_of(output, accepted)); })
-            .and_then([&] { return deliver_meshes(output, accepted, meshes); })
+            .and_then([&] { return values::answer(meshes, meshes_of(output, accepted)); })
             .transform([outcome] { return outcome; });
     };
     return all(values::positive(request.tolerance), require(ON_IsValid(request.overlap_tolerance) && request.overlap_tolerance >= 0.0, values::Rhino_error::out_of_range))
@@ -452,23 +450,18 @@ extern "C" rhino_status rhino_edge_slider_create(const ON_Geometry* geometry,
     size_t vertex_count,
     double minimum_edge_length,
     rhino_edge_slider* _Nullable* _Nonnull slider) noexcept {
-    return values::boundary(borrowed(slider), [geometry, edges, edge_count, vertices, vertex_count, minimum_edge_length] {
-        return values::require_main_thread().and_then([&] {
-            return build_from(create_slider, piece_of<ON_Geometry>(geometry), values::elements_of(edges, edge_count), values::elements_of(vertices, vertex_count), values::valid(minimum_edge_length));
-        });
-    });
+    return values::boundary(borrowed(slider), values::main_thread_only([=] {
+        return build_from(create_slider, piece_of<ON_Geometry>(geometry), values::elements_of(edges, edge_count), values::elements_of(vertices, vertex_count), values::valid(minimum_edge_length));
+    }));
 }
 
 extern "C" void rhino_edge_slider_destroy(rhino_edge_slider* _Nullable slider) noexcept { values::Release_on_main_thread<rhino_edge_slider>{}(slider); }
 
 extern "C" rhino_status rhino_edge_slider_slide(rhino_edge_slider* slider, rhino_edge_slide slide, const rhino_point* _Nullable toward, rhino_edge_slide_result* result) noexcept {
-    return values::boundary(
-        borrowed(result),
-        [slide, toward](rhino_edge_slider& held) {
-            return values::require_main_thread().and_then([toward] { return decode_optional(borrowed(toward), values::point_of); }).and_then([&](std::optional<ON_3dPoint> at) {
-                return held.visit([&](auto& active) { return active.slide(slide, at); });
-            });
-        },
+    return values::boundary(borrowed(result),
+        values::main_thread_only([slide, toward](rhino_edge_slider& held) {
+            return decode_optional(borrowed(toward), values::point_of).and_then([&](std::optional<ON_3dPoint> at) { return held.visit([&](auto& active) { return active.slide(slide, at); }); });
+        }),
         borrowed(slider));
 }
 

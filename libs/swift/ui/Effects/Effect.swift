@@ -1,6 +1,7 @@
 internal import Algorithms
 internal import ConcurrencyExtras
 public import CoreGraphics
+internal import Encoding
 public import Foundation
 public import Imaging
 public import Interface
@@ -101,14 +102,12 @@ internal struct ResolvedEffectPass: Identifiable, Sendable {
 
 // --- [PROTOCOLS]
 
-public protocol Effect: Editable, Sendable {
+public protocol Effect: Ranged<EffectFrame>, Editable, Sendable {
     var drivers: EffectDriver { get }
     var authoredColors: [EffectColor] { get }
     var degradesOnReduceTransparency: Bool { get }
     var withoutFlashes: Self { get }
     var withoutTransparency: Self { get }
-
-    func refusals(in frame: EffectFrame) -> [RenderingError.Refusal]
 }
 
 public protocol SurfaceEffect: Effect, Equatable {
@@ -139,7 +138,7 @@ extension Effect {
 
     internal func settled(in context: EffectContext) -> Self { context.reduceTransparency ? withoutTransparency : self }
 
-    internal func isEnabled(context: EffectContext, budget: EffectBudget) -> Bool { budget.permitsShaders && !(context.reduceTransparency && degradesOnReduceTransparency) }
+    internal func isEnabled(context: EffectContext, budget: EffectBudget) -> Bool { !(self is UnreadEffect) && budget.permitsShaders && !(context.reduceTransparency && degradesOnReduceTransparency) }
 }
 
 extension ComputeEffect {
@@ -237,6 +236,27 @@ extension InlineSurfaceEffect { public func passes(context _: EffectContext, bud
     public static func buildLimitedAvailability(_ chain: Self) -> Self { chain }
 }
 
+extension EffectChain: Codable {
+    public init(from decoder: any Decoder) throws(any Error) {
+        let parts = DesignParts.of(decoder.userInfo)
+        parts.know(.effects)
+        let stated = try JSONValue(from: decoder)
+        self = .buildArray((stated.list ?? [stated]).map { entry in Self.read(entry, by: parts) })
+    }
+
+    private static func read(_ stated: JSONValue, by parts: DesignParts) -> Self {
+        let effect = stated.effect(by: parts)
+        let shown = effect as? any SurfaceEffect ?? UnreadEffect(stated, for: .refused(.init(.unfit, at: stated["effect"]?.text, stating: "This effect draws into a texture alone, and this chain lies on a view")))
+        return stated["name"].map { name in Self(shown, id: name.text) } ?? .buildExpression(shown)
+    }
+
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        let parts = DesignParts.of(encoder.userInfo)
+        parts.know(.effects)
+        try JSONValue.array(entries.map { entry throws(RenderingError) in try entry.effect.statement(named: entry.key.scope.first?.base as? String, by: parts) }).encode(to: encoder)
+    }
+}
+
 public struct ImageEffectChain: ComputeEffect {
     private let effects: [any ComputeEffect]
 
@@ -326,6 +346,24 @@ public struct ImageEffectChain: ComputeEffect {
     }
 }
 
+extension ImageEffectChain: Codable {
+    public init(from decoder: any Decoder) throws(any Error) {
+        let parts = DesignParts.of(decoder.userInfo)
+        parts.know(.effects)
+        let stated = try JSONValue(from: decoder)
+        self.init(
+            (stated.list ?? [stated]).map { entry in
+                entry.effect(by: parts) as? any ComputeEffect ?? UnreadEffect(entry, for: .refused(.init(.unfit, at: entry["effect"]?.text, stating: "This effect draws on a view alone, and this chain draws into a texture")))
+            })
+    }
+
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        let parts = DesignParts.of(encoder.userInfo)
+        parts.know(.effects)
+        try JSONValue.array(effects.map { effect throws(RenderingError) in try effect.statement(by: parts) }).encode(to: encoder)
+    }
+}
+
 extension EffectChain: ComputeEffect {
     public func sourceTime(at time: Double) -> Double { ImageEffectChain(entries.compactMap { entry in entry.effect as? any ComputeEffect }).sourceTime(at: time) }
 
@@ -361,7 +399,7 @@ extension RenderingError {
 
 // --- [EFFECTS]
 
-public struct ShaderEffect: InlineSurfaceEffect {
+public struct ShaderEffect: InlineSurfaceEffect, UnkeptEffect {
     public enum Kind: Equatable, Sendable {
         case color
         case distortion(maxSampleOffset: CGSize)
@@ -417,7 +455,7 @@ public struct ShaderEffect: InlineSurfaceEffect {
     }
 }
 
-public struct SurfaceKeyframeEffect<Input: Equatable & Sendable>: FiniteSurfaceEffect {
+public struct SurfaceKeyframeEffect<Input: Equatable & Sendable>: FiniteSurfaceEffect, UnkeptEffect {
     public let input: Input
     public let start: Double
     public let plays: Double

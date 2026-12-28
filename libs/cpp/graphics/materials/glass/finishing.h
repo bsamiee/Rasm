@@ -22,6 +22,7 @@
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
+#include "graphics/shading/surfaces/sheets.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -130,9 +131,7 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(joints) material_spacer {
         const float cooled = (1.0F - between(place.x, jets.x)) * (1.0F - between(place.y, jets.y));
         const float3 crossed = metal::sinpi(retardation * (1.0F - cooled) * uneven(at, grouped * metal::max(jets.x, jets.y), drift, seed).value / rgb_wavelengths);
         const float3 seen = 1.0F - polarized * crossed * crossed;
-        const float3 cleared = surface.transmission.rgb * metal::powr(seen, float3(safe_div(surface.transmission_depth, surface.thickness)));
-        return with<&metal_surface_properties::transmission, &metal_surface_properties::specular>(
-            surface, float4(cleared, surface.transmission.a), float4(surface.specular.rgb * seen, surface.specular.a));
+        return with<&metal_surface_properties::specular>(shading::stained_through(surface, seen), float4(surface.specular.rgb * seen, surface.specular.a));
     };
     const Surface_state waved = wave * wavelength > 0.0F ? held.raised(rolled()) : held;
     return retardation * polarized > 0.0F ? waved.with<&Surface_state::surface>(strained()) : waved;

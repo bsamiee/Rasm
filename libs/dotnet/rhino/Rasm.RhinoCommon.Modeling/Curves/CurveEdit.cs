@@ -199,7 +199,7 @@ public closed record CurveEdit : GeometryEdit<Curve> {
             ChamferCorners { Before: var before, After: var after } => Step.Then<Curve>(curve =>
                 from valid in IO.lift(Fault.Unless(
                     (before, after) is ( > 0d and < double.PositiveInfinity, > 0d and < double.PositiveInfinity), RhinoReason.OutOfRange, (before, after)))
-                let corners = new Spacing.Kinks()
+                let corners = new Spacing.Discontinuities()
                 from found in IO.lift(corners.On(conditions.Tolerances, curve))
                 from seated in IO.lift(curve.IsClosed && !found.IsEmpty && found[^1] >= curve.Domain.T1
                     ? from whole in Conversions.Required(Some(curve.GetLength()).Filter(static length => length > 0d))
@@ -241,7 +241,7 @@ public closed record CurveEdit : GeometryEdit<Curve> {
             RotationSymmetric { Axis: var axis, Radius: var radius } => Symmetrized(conditions, axis, Conversions.Unset(radius), rotate: true),
             Involute { Start: var start } => Step.Then<Curve>(curve =>
                 from at in IO.lift(() => curve.Parameter(start))
-                from kinks in IO.lift(new Spacing.Kinks().On(conditions.Tolerances, curve))
+                from kinks in IO.lift(new Spacing.Discontinuities().On(conditions.Tolerances, curve))
                 from smooth in IO.lift(Fault.Unless(kinks.IsEmpty, RhinoReason.Invalid, kinks.Count))
                 from lengths in IO.lift(ArcLengths.Of(curve))
                 from wound in IO.lift(lengths.At(at))
@@ -259,7 +259,7 @@ public closed record CurveEdit : GeometryEdit<Curve> {
                     Fault.Unless(Seq(0.25, 0.5, 0.75).ForAll(share
                         => curve.CurvatureAt(span.ParameterAt(share)).Length * length > RhinoMath.ZeroTolerance), RhinoReason.Invalid, span, index))))
             from maxima in IO.lift(Spacing.CurvatureMaxima.On(conditions.Tolerances, curve))
-            from breaks in IO.lift(new Spacing.Discontinuities(Continuity.G2_continuous).On(conditions.Tolerances, curve))
+            from breaks in IO.lift(new Spacing.Discontinuities { Kind = Continuity.G2_continuous }.On(conditions.Tolerances, curve))
             from traced in CurveForm.Traced(conditions,
                 t => curve.CurvatureAt(t) is { IsValid: true, SquareLength: > 0d } curvature ? curve.PointAt(t) + curvature / curvature.SquareLength : Point3d.Unset,
                 Joined(curve.Domain, maxima + breaks))
@@ -374,7 +374,7 @@ public closed record CurveDivision : IOperation<Curve, Shapes<Curve>> {
 
     public sealed record AtStations(Spacing Spacing) : CurveDivision;
 
-    public sealed record By(params Seq<CurveCutter> Cutters) : CurveDivision;
+    public sealed record By(params Seq<Operand> Cutters) : CurveDivision;
 
     public sealed record Beziers : CurveDivision {
         public Option<double> CubicAccuracy { get; init; }
@@ -384,10 +384,10 @@ public closed record CurveDivision : IOperation<Curve, Shapes<Curve>> {
         => Calls.OnGeometry([curve, .. this is By division ? division.Cutters.Bind(static cutter => cutter.Geometry) : []], (this switch {
             AtStations { Spacing: var spacing } => IO.lift(() => spacing.On(conditions.Tolerances, curve)).Bind(stations => Calls.Many(() => curve.Split(stations))),
             By { Cutters: var cutters } =>
-                from crossed in Calls.Each(cutters.Map(cutter => new CurveCrossing(cutter).Run(conditions, curve)))
-                let stations = crossed.Bind(static found => found.Events).Bind(static found => found.Parameters)
-                from pieces in Calls.Many(() => curve.Split(stations))
-                select pieces,
+                (from crossed in Scopes.Acquired(Scopes.Transfer(cutters.Map(cutter => new Crossing(cutter).Run(conditions, curve))))
+                 let stations = crossed.Bind(static found => found.Contacts).Bind(static found => found.Span.ToSeq()).Bind(static span => Seq(span.T0, span.T1)).Distinct()
+                 from pieces in Calls.Many(() => curve.Split(stations))
+                 select pieces).Bracket(),
             Plain => Calls.Many(curve.DuplicateSegments),
             Beziers { CubicAccuracy: var accuracy } =>
                 Scopes.Acquired(Calls.Many(() => accuracy.Match(

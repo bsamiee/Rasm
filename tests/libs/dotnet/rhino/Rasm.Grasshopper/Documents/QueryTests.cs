@@ -42,6 +42,24 @@ public sealed class QueryTests {
             })
             select unit).Bracket().OnMainThread);
 
+    [Fact]
+    public Task WhatFeedsAPanelIncludesAShoutThatNoWireLeadsTo()
+        => RhinoHost.RunAsync((
+            from document in GrasshopperHost.Inert
+            let origin = new Relay { UserName = "origin" }
+            let shout = new Shout { UserName = "height" }
+            let listen = new Listen { UserName = shout.InstanceId.ToString() }
+            let sink = new Relay { UserName = "sink" }
+            from wired in IO.lift(() => {
+                Assert.All(Seq<IParameter>(origin, shout, listen, sink), item => Assert.True(document.Objects.Add(item)));
+                Assert.All(Seq<(IParameter Source, IParameter Target)>((origin, shout), (listen, sink)), static wire => Assert.True(Connections.Connect(wire.Source, wire.Target, ActionList.Empty)));
+            })
+            from observed in IO.lift(() => {
+                Assert.Equal<IDocumentObject>([listen, shout, origin], new ObjectQuery(sink).Related(Relationship.Inputs).Find(document));
+                Assert.Equal<IDocumentObject>([shout, listen, sink], new ObjectQuery(origin).Related(Relationship.Outputs).Find(document));
+            })
+            select unit).Bracket().OnMainThread);
+
     [Theory]
     [InlineData(SelectionMode.Promote, 3, new[] { 1, 2, 5 })]
     [InlineData(SelectionMode.Include, 2, new[] { 0, 1, 2, 5 })]

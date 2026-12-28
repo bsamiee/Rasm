@@ -40,8 +40,9 @@ public import VectorLayout
         try RenderingError.require(!read.contains { input in written.contains { output in StorageIdentity.overlaps(input, output) } }, .disjointStorage)
         let request = vector_deposit_request(frame: frame, color: color, length: stroke.length, stroke: stroke.number, sample_count: UInt32(stroke.samples.count))
         let samples = stroke.samples.isEmpty ? [vector_pen_sample()] : stroke.samples
+        let inputs: [(any MTLTexture)?] = [try stroke.pressed(), stroke.places, earlier, heights]
         return Pass(
-            "vector_deposit", bindings: Pass.bindings(outputs + [try stroke.pressed(), stroke.places, earlier, heights], buffers: [.value(medium), .value(page), .value(request), .array(samples)]), library: .bundle(VectorScene.shaders),
+            "vector_deposit", bindings: Pass.bindings(outputs + inputs, buffers: [.value(medium), .value(page), .value(request), .array(samples)]), library: .bundle(VectorScene.shaders),
             grid: .threads(MTLSize(width: target.width, height: target.height, depth: 1)))
     }
 
@@ -55,7 +56,8 @@ public import VectorLayout
             }
         }
         let measured = Pass("vector_page_heights", bindings: Pass.bindings([levels[0], picture]), library: .bundle(VectorScene.shaders))
-        let reduced = try levels.count > 1 ? ImagePyramid.passes(of: levels[0], into: [nil] + levels.dropFirst().map(Optional.some), reduction: .average) : []
+        let smaller: [(any MTLTexture)?] = levels.enumerated().map { place, level in place == 0 ? nil : level }
+        let reduced = try levels.count > 1 ? ImagePyramid.passes(of: levels[0], into: smaller, reduction: .average) : []
         return [measured] + reduced
     }
 }

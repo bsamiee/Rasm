@@ -338,7 +338,7 @@ static inline auto sample_fiber_bundles(const material_fiber fiber, const Fiber_
         const Dual<2> center = number + 0.5F + 0.5F * (draw.y - 0.5F) + bend * curl.at(cells.along, 0U);
         const Dual<2> offset = (cells.across - center) / width;
         const auto traced = [&]() -> Fiber_course {
-            const Dual<2> profile = at.averaged(Profile<Crease_profile>{Crease_profile{1.0F}}, offset);
+            const Dual<2> profile = at.averaged(Sampled_section{Crease_profile{1.0F}}, offset);
             const float shade = M_SQRT1_2_F * (metal::sqrt(3.0F) * (2.0F * draw.w - 1.0F) + curl.value.y);
             const float dye = metal::dot(cohesion, float2(normal_quantile(unit_draws(pcg(key)).x), curl.value.w));
             const float drift = bend.value * pitch.value * curl.slope.x / run;

@@ -1,23 +1,23 @@
 public import Color
 internal import Darwin
+internal import Encoding
 internal import Imaging
 internal import ImagingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 internal import ShadingLayout
-public import SwiftUI
 internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct GainMap: RenderedEffect {
-    public enum Channels: Equatable, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct GainMap: RenderedEffect {
+    public enum Channels: String, Codable, Equatable, Sendable {
         case rgb
         case luminance
     }
 
-    public var image: Image? = nil
+    public var image: FieldPicture? = nil
     public var minimumLogGain: SIMD3<Float>
     public var maximumLogGain: SIMD3<Float>
     public var headroom: ClosedRange<Float>
@@ -53,12 +53,13 @@ internal import simd
     }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
-        fault == nil ? EffectDraw(record(applied: weight(on: frame.context.headroom)), picture: .image(image)) : .unchanged
+        fault == nil ? EffectDraw(record(applied: weight(on: frame.context.headroom)), picture: image) : .unchanged
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         try refuseFault()
-        try draw(in: frame).encode(textures, in: frame, into: &graph)
+        try RenderingError.require(image != nil, .requiredInput)
+        try with { map in map.image = image?.holding(.data) }.draw(in: frame).encode(textures, in: frame, into: &graph)
     }
 
     public func encodeGain(standard: any MTLTexture, hdr: any MTLTexture, in gamut: Gamut = .sRGB, to gain: any MTLTexture, into graph: inout PassGraph) throws(RenderingError) {

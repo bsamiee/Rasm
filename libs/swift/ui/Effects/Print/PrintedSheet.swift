@@ -10,7 +10,7 @@ public import ShadingLayout
 
 @MemberwiseInit(.public) public struct PrintedSheet: ComputeEffect {
     public enum Step: Sendable {
-        case print(ImagePrint, reading: [print_role: any MTLTexture] = [:])
+        case print(ImagePrint, reading: [imaging_print_role: any MTLTexture] = [:])
         case scan(Imaging_scan, moved: [Scan_key] = [], printing: Photocopier? = nil, times: Int = 1, onto: ImagePrint? = nil)
         case photograph(Imaging_page_photograph)
 
@@ -30,7 +30,7 @@ public import ShadingLayout
             }
         }
 
-        fileprivate var planes: [Imaging_scan_role: print_role] {
+        fileprivate var planes: [Imaging_scan_role: imaging_print_role] {
             switch self {
             case .print: [:]
             case .scan: [.imaging_scan_role_relief: .surface]
@@ -81,10 +81,10 @@ public import ShadingLayout
         try textures.present(pages.last?.picture ?? picture, as: encoding, in: frame, into: &graph)
     }
 
-    private func reads(after index: Int) -> [Imaging_scan_role: print_role] { steps[index].isSheet ? steps.dropFirst(index + 1).first?.planes ?? [:] : [:] }
+    private func reads(after index: Int) -> [Imaging_scan_role: imaging_print_role] { steps[index].isSheet ? steps.dropFirst(index + 1).first?.planes ?? [:] : [:] }
 
     private func passes(
-        of step: Step, from page: Page, into next: Page, writing planes: [print_role: any MTLTexture], on stream: Pass.Plan.Stream, in run: Run, into graph: inout PassGraph
+        of step: Step, from page: Page, into next: Page, writing planes: [imaging_print_role: any MTLTexture], on stream: Pass.Plan.Stream, in run: Run, into graph: inout PassGraph
     ) throws(RenderingError) -> [Pass] {
         switch step {
         case .print(let print, let held): return [.plan(dealt(print, in: run).plan(of: page.picture, reading: held, writing: planes, on: stream))]
@@ -111,6 +111,8 @@ public import ShadingLayout
 @MemberwiseInit(.public) public struct HalftonePrint: ComputeEffect {
     public var screens: ImagePrint.Screens
     public var corner: SIMD2<Float>? = nil
+
+    public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] { screens.process.refusals }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()

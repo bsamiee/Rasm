@@ -71,16 +71,20 @@ public sealed record PixelStream(PixelExtent Extent, Rectangle Window, PixelCont
 
     internal PixelStream As(PixelContent content) => this with { Content = content, Read = region => Read(region).Map(frame => frame.As(content)) };
 
+    [Description("A picture whose first region reads all of it, kept for the regions after")]
+    internal static PixelStream Whole(PixelExtent extent, Rectangle window, PixelContent content, IO<PixelFrame> read) {
+        Atom<Option<PixelFrame>> kept = Atom(Option<PixelFrame>.None);
+        return new(extent, window, content, _ => IO.lift(() => kept.Value).Bind(held => held.Match(Some: IO.pure, None: () => read.Map(frame => {
+            _ = kept.Swap(_ => Some(frame));
+            return frame;
+        }))));
+    }
+
     [Description("The picture upright, from the orientation its file states. One stored turned is read whole")]
     internal PixelStream Turned(int orientation) {
-        Atom<Option<PixelFrame>> upright = Atom(Option<PixelFrame>.None);
-        return orientation is < 2 or > 8 ? this : Declared(orientation >= 5 ? Extent.Transposed : Extent, Content) with {
-            Read = _ => IO.lift(() => upright.Value).Bind(held => held.Match(Some: IO.pure, None: () => Read(Window).Map(frame => {
-                PixelFrame turned = frame.Turned(orientation);
-                _ = upright.Swap(_ => Some(turned));
-                return turned;
-            }))),
-        };
+        PixelExtent upright = orientation >= 5 ? Extent.Transposed : Extent;
+        return orientation is < 2 or > 8 ? this
+            : Whole(upright, new Rectangle(0, 0, upright.Width, upright.Height), Content, Read(Window).Map(frame => frame.Turned(orientation)));
     }
 
     [Description("The same picture in another encoding, each part converted as it is read")]
@@ -184,23 +188,21 @@ public sealed record PixelStream(PixelExtent Extent, Rectangle Window, PixelCont
         private static int Middle(int at, int full, int size) => (int)((2L * at + 1L) * full / (2L * size));
     }
 
-    [Description("The same picture, and what its file states once each row has been read, with the light levels of those rows where PQ or HLG leaves them out. Linear light counts at a stated luminance of 1, or not at all")]
-    internal (PixelStream Pixels, IO<FileMetadata> Metadata) Metered(FileMetadata stated, Option<double> linear = default) {
+    [Description("The same picture, and what its file states once each row has been read, with the light levels of those rows where PQ or HLG leaves them out")]
+    internal (PixelStream Pixels, IO<FileMetadata> Metadata) Metered(FileMetadata stated) {
         Atom<(float Most, double Sum)> light = Atom((Most: 0f, Sum: 0d));
-        return Content.Encoding.Bind(Option<double> (encoding) => encoding.Transfer switch {
-            Transfer.Pq or Transfer.Hlg => Some(encoding.Transfer.Range.WhiteLuminance),
-            Transfer.Linear => linear,
-            Transfer.Gamma or Transfer.Log => None,
-        }).Filter(_ => stated.Peak.IsNone || stated.Average.IsNone).Match(
-            Some: white => (this with {
-                Read = region => Read(region).Map(frame => {
-                    (float most, double sum) = frame.Light(region.Top, region.Bottom);
-                    _ = light.Swap(held => (float.Max(held.Most, most), held.Sum + sum));
-                    return frame;
-                }),
-            }, IO.lift(() => stated.Levelled(
-                UnitsNet.Luminance.FromNits(light.Value.Most * white), UnitsNet.Luminance.FromNits(light.Value.Sum * white / ((double)Extent.Width * Extent.Height))))),
-            None: () => (this, IO.pure(stated)));
+        return Content.Encoding.Map(static encoding => encoding.Transfer)
+            .Filter(transfer => transfer is Transfer.Pq or Transfer.Hlg && (stated.Peak.IsNone || stated.Average.IsNone))
+            .Map(static transfer => transfer.Range.WhiteLuminance).Match(
+                Some: white => (this with {
+                    Read = region => Read(region).Map(frame => {
+                        (float most, double sum) = frame.Light(region.Top, region.Bottom);
+                        _ = light.Swap(held => (float.Max(held.Most, most), held.Sum + sum));
+                        return frame;
+                    }),
+                }, IO.lift(() => stated.Levelled(
+                    UnitsNet.Luminance.FromNits(light.Value.Most * white), UnitsNet.Luminance.FromNits(light.Value.Sum * white / ((double)Extent.Width * Extent.Height))))),
+                None: () => (this, IO.pure(stated)));
     }
 
     // --- [BANDS]
@@ -263,5 +265,5 @@ public sealed record PixelStream(PixelExtent Extent, Rectangle Window, PixelCont
         | (Fills ? ImageFacts.None : ImageFacts.Window);
 
     public IO<Unit> Save(string path, OutputDepth depth, Option<FileMetadata> metadata = default)
-        => IO.lift(ImageFile.Of(this, path, depth)).Bind(file => file.Save(path, metadata.IfNone(FileMetadata.Empty)));
+        => IO.lift(PictureFile.Of(this, path, depth)).Bind(file => file.Save(path, metadata.IfNone(FileMetadata.Empty)));
 }

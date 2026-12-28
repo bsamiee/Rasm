@@ -58,18 +58,18 @@ internal closed record Look(Guid Id, string Name, Option<PresetLocation> Locatio
 
     // --- [STORAGE]
 
-    internal static Fin<Look> Of(Preset<SavedLook> preset)
+    internal static Fin<Look> Of(PresetEntry<SavedLook> preset)
         => preset.Value.Bind<Look>(saved => saved switch {
             { Single: false } => new Stack(preset.Id, preset.Name, preset.Location, saved.Effects) { Basis = saved.Basis, Controls = saved.Controls },
             { Effects: { Effects: [var effect], Unread.IsEmpty: true } } => new Single(preset.Id, preset.Name, preset.Location, effect),
             _ => Fault.Of(RhinoReason.Unreadable, preset.Name),
         });
 
-    internal Fin<Preset<SavedLook>> Preset
+    internal Fin<PresetEntry<SavedLook>> Preset
         => (this switch {
             Stack stack => Fin.Succ(new SavedLook(stack.Effects, Basis: stack.Basis, Controls: stack.Controls)),
             Single single => EffectChain.Validated([single.Effect]).Map(static effects => new SavedLook(effects, Single: true)),
-        }).Map(saved => new Preset<SavedLook>(Id, Name.Trim(), saved) { Location = Location });
+        }).Map(saved => new PresetEntry<SavedLook>(Id, Name.Trim(), saved) { Location = Location });
 
     // --- [WORDS]
 

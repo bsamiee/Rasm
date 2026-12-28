@@ -41,15 +41,15 @@ public sealed class ObjectTargetTests {
                    let former = Seq(Member(edited), Member(deleted)).Strict()
                    from reshaped in Definitions.ModifyGeometry(doc, edited, [new GeometryPair(second, None)])
                    from removed in Definitions.Remove(doc, deleted, Prune.Delete)
-                   from every in ObjectTarget.All.Every(ObjectType.Point).IdList(doc)
-                   from inside in new ObjectTarget.All(new ObjectEnumeratorSettings { NormalObjects = false, LockedObjects = false, IdefObjects = true }).Count(doc)
+                   from every in ObjectTarget.All.Every(ObjectType.Point).In(doc)
+                   from inside in new ObjectTarget.All(new ObjectEnumeratorSettings { NormalObjects = false, LockedObjects = false, IdefObjects = true }).In(doc)
                    from kept in new ObjectTarget.All(new ObjectEnumeratorSettings {
                        NormalObjects = false, LockedObjects = false, IdefObjects = true, DeletedObjects = true,
-                   }).IdList(doc)
+                   }).In(doc)
                    from compared in IO.lift(() => {
-                       Assert.Equal<Guid>(Seq(standing, Member(edited)).Order(), every.Order());
-                       Assert.Equal(1, inside);
-                       Assert.Empty(former.Except(kept));
+                       Assert.Equal<Guid>(Seq(standing, Member(edited)).Order(), every.Map(static found => found.Id).Order());
+                       Assert.Single(inside);
+                       Assert.Empty(former.Except(kept.Map(static found => found.Id)));
                    })
                    select unit;
         }));

@@ -29,7 +29,7 @@ public closed record FrameArray {
 
     public sealed record Along(Rail Rail, Spacing Spacing) : FrameArray;
 
-    public sealed record OnSurface(Surface Surface, Seq<Point2d> At) : FrameArray;
+    public sealed record OnSurface(Surface Surface, Seq<SurfaceAddress> At) : FrameArray;
 
     internal Seq<GeometryBase> Guides => this switch {
         Along along => along.Rail.Guides,
@@ -61,8 +61,8 @@ public closed record FrameArray {
                 from frames in rail.Frames(at.Map(static row => row.Parameter))
                 from stations in Indexed(frames, at)
                 select stations,
-            OnSurface { Surface: var surface, At: var at } => Calls.Each(at, (uv, index) => surface.Within(uv, index)
-                .Bind(point => Fault.Unless(surface.FrameAt(point.X, point.Y, out Plane frame), RhinoReason.Declined, uv, index).Map(_ => frame))).Bind(static frames => Indexed(frames)),
+            OnSurface { Surface: var surface, At: var at } => Calls.Each(at, (place, index) => surface.Parameter(place, index)
+                .Bind(uv => Fault.Unless(surface.FrameAt(uv.X, uv.Y, out Plane frame), RhinoReason.Declined, uv, index).Map(_ => frame))).Bind(static frames => Indexed(frames)),
         };
 
     public Fin<Seq<(Station Station, Transform Xform)>> Placements(Tolerances tolerances, Plane basis, LawPlacement placement)

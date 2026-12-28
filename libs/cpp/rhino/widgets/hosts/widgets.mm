@@ -223,7 +223,6 @@ public:
         values::contain([this] {
             binding_->membership = Membership::released;
             const auto retire = [binding = binding_](Clock::time_point) {
-                const auto document = values::document_of(binding->document);
                 const auto purge = [&](CRhinoDoc& doc) {
                     const auto members = binding->members | std::views::keys | std::ranges::to<std::vector>();
                     return std::ranges::fold_left(members, true, [&](bool retired, unsigned int serial) {
@@ -233,7 +232,7 @@ public:
                         return removed && retired;
                     });
                 };
-                return !document || document->get().IsClosing() || purge(document->get());
+                return values::open_document(binding->document).transform(purge).value_or(true);
             };
             when_idle(binding_->grips, retire);
         });
@@ -601,8 +600,7 @@ private:
         const auto serial = binding ? pending.mapped().viewport : 0U;
         const auto current = [&] {
             const auto owner = binding && binding->live() ? active_object(*binding) : std::nullopt;
-            const auto doc = values::document_of(doc_serial);
-            return owner && owner->RuntimeSerialNumber() == pending.mapped().owner && doc && !doc->get().IsClosing() && (serial == 0U || viewport::viewport_of(serial, doc_serial));
+            return owner && owner->RuntimeSerialNumber() == pending.mapped().owner && values::open_document(doc_serial) && (serial == 0U || viewport::viewport_of(serial, doc_serial));
         };
         const auto access = current() ? hosted_list(*binding) : std::nullopt;
         const auto port = viewport::viewport_of(serial);

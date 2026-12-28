@@ -20,8 +20,6 @@ constant uint probe_case [[function_constant(0)]];
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum shading_csg_case : uint32_t { shading_csg_case_inverted, shading_csg_case_union, shading_csg_case_difference, shading_csg_case_intersection, shading_csg_case_morph } shading_csg_case;
-
 typedef enum shading_figure : uint32_t { shading_figure_box, shading_figure_disc, shading_figure_cross, shading_figure_ring } shading_figure;
 
 typedef enum shading_distortion_case : uint32_t {
@@ -113,29 +111,16 @@ static_assert(sizeof(shading_lamp_input) == 116 && sizeof(shading_shown_input) =
     const device metal_field_instruction_parameters* instructions [[buffer(1)]],
     const device packed_float2* points [[buffer(2)]],
     uint index [[thread_position_in_grid]]) {
-    const Shape_sample<float> drawn = shape_composed(instructions[index], points[index].x, points[index].y, shape_empty(), shape_empty());
+    const Shape_sample<float> drawn = shape_composed(instructions[index], points[index].x, points[index].y, {}, {});
     output[index] = packed_float2(drawn.distance, drawn.width);
 }
 
 [[kernel]] void csg_probe(
     device packed_float2* output [[buffer(0)]], const device packed_float4* fields [[buffer(1)]], const device float* amount [[buffer(2)]], uint index [[thread_position_in_grid]]) {
-    const Shape_sample<float> a{fields[index].x, fields[index].y};
-    const Shape_sample<float> b{fields[index].z, fields[index].w};
-    const float k = amount[index];
-    const Shape_sample<float> made = [&]() -> Shape_sample<float> {
-        switch (shading_csg_case(probe_case)) {
-        case shading_csg_case_inverted:
-            return shape_inverted(a);
-        case shading_csg_case_union:
-            return shape_union(a, b, k);
-        case shading_csg_case_difference:
-            return shape_difference(a, b, k);
-        case shading_csg_case_intersection:
-            return shape_intersection(a, b, k);
-        case shading_csg_case_morph:
-            return shape_morph(a, b, k);
-        }
-    }();
+    const float4 field(fields[index]);
+    const bool alone = probe_case == metal_distance_field_code_inverted;
+    const metal_field_instruction_parameters step{.operation = metal_distance_field_code(probe_case), .first = packed_float4(amount[index], 0.0F, 0.0F, 0.0F)};
+    const Shape_sample<float> made = shape_composed(step, 0.0F, 0.0F, {alone ? field.x : field.z, alone ? field.y : field.w}, {field.x, field.y});
     output[index] = packed_float2(made.distance, made.width);
 }
 
@@ -144,7 +129,7 @@ static_assert(sizeof(shading_lamp_input) == 116 && sizeof(shading_shown_input) =
     constant metal_field_program_parameters& program [[buffer(2)]],
     const device packed_float2* points [[buffer(3)]],
     uint index [[thread_position_in_grid]]) {
-    const Shape_sample<float> drawn = shape_sample(Shape_program{records, program}, float2(points[index]));
+    const Shape_sample<float> drawn = Shape_program{records, program}(points[index].x, points[index].y);
     output[index] = packed_float3(drawn.distance, drawn.width, shape_coverage(drawn, 0.0F, 1.0F));
 }
 
@@ -208,7 +193,7 @@ struct Limb_picture {
         case shading_figure_cross:
             return shape_coverage(cross_bars(extent, band, 0.0F), point, Shape_bounds::cross(extent, band));
         case shading_figure_ring:
-            return shape_coverage(superellipse_ring(extent, 2.0F, band), point, Shape_bounds::ring(figure.extent, band));
+            return shape_coverage(superellipse(extent, 2.0F, 1.0F - figure.band), point, Shape_bounds::disc(extent, 1.0F - figure.band));
         }
     }();
 }

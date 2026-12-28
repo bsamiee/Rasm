@@ -42,12 +42,12 @@ internal sealed record ArchSnap(bool Enabled = true, SnapSize SnapSize = SnapSiz
 
     internal static CommandDefinition Definition { get; } = new CommandDefinition(nameof(ArchSnap), static run =>
         from current in s_stored.Read
-        from next in Prompt.Choose("Arch snap", IO.pure(current with { Enabled = !current.Enabled }),
-            PromptOptions.Of([s_size], current, change => IO.lift(() => change.Change(current)), [
+        from next in Prompt.Choose("Arch snap", IO.pure(current with { Enabled = !current.Enabled }))
+            .Offering([s_size], current, change => IO.lift(() => change.Change(current)), [
                 Row.Change<ArchSnap>("On", static snap => snap with { Enabled = true }),
                 Row.Change<ArchSnap>("Off", static snap => snap with { Enabled = false }),
                 Row.Change<ArchSnap>("Toggle", static snap => snap with { Enabled = !snap.Enabled }),
-            ])).Ask(run.Document)
+            ]).Ask(run.Document)
         from saved in s_stored.Write(next)
         from changed in Applied(next)
         from told in Notice.Tell((next.Enabled, next.SnapSize) switch {
@@ -191,7 +191,7 @@ internal static class ArchPlacement {
 
     // --- [PROMPTS]
 
-    private static Prompt<PlacementSession> Next(CommandRun run, PlacementSession stage)
+    private static Prompt<PlacementSession> Asked(CommandRun run, PlacementSession stage)
         => stage.Site.Match(
             Some: site => site switch {
                 PlacementSite.Review review => Reviewing(run.Document, stage, review),
@@ -204,27 +204,23 @@ internal static class ArchPlacement {
             },
             None: () => Started(run, stage));
 
-    private static StageStep<PlacementSession, PlacementSession> Step(PlacementSession from, PlacementSession next)
+    private static Next<PlacementSession, PlacementSession> Step(PlacementSession next)
         => next.Editing || next.Site.Exists(static site => site is PlacementSite.Placed)
-            ? new StageStep<PlacementSession, PlacementSession>.Done(next)
-            : new StageStep<PlacementSession, PlacementSession>.Next(next) {
-                Undoable = from.Site.Map(static site => site.GetType()) != next.Site.Map(static site => site.GetType()),
-            };
+            ? Next.Done<PlacementSession, PlacementSession>(next) : Next.Loop<PlacementSession, PlacementSession>(next);
 
     private static Request<ArchState> Cutting(PlacementSession stage, WidgetRequest<ArchState> request)
         => stage.CuttingWall.Match<Request<ArchState>>(
-            Some: wall => Request.Opened<ArchState>(doc => WallAt(doc, wall).Bind(found => WallOpening.Preview(doc, found)).Map<Request<ArchState>>(cut =>
+            Some: wall => Prompt.Opened<ArchState>(doc => WallAt(doc, wall).Bind(found => WallOpening.Preview(doc, found)).Map<Request<ArchState>>(cut =>
                 request with { Definition = request.Definition with { Of = state => request.Definition.Of(state) + cut(state.Value.Arch) } })),
             None: () => request);
 
     private static Prompt<PlacementSession> Held(RhinoDoc doc, PlacementSession stage, string text, Property<ArchState, double> value,
-        ArchState start, Option<ArchState> repeated, ArchGround ground, Func<ArchState, IO<PlacementSession>> then)
-        => Prompt.Of(text, Cutting(stage, new WidgetRequest<ArchState>(ArchWidget.Prompted, start) { Holding = Some<Property<ArchState>>(value), Viewport = Some<ViewportTarget>(ground.View.Viewport) }), then) with {
-            Accepts = new() {
-                Nothing = repeated.Bind(state => value.Read(state).Map(length => new NothingEntry<PlacementSession>(
-                    Some(RhinoQuantities.Of(doc).Write(Scale.Length.Notation, length)), then(state)))),
-            },
-        };
+        ArchState start, Option<ArchState> repeated, ArchGround ground, Func<ArchState, IO<PlacementSession>> then) {
+        Prompt<PlacementSession> asked = Prompt.Of(text, Cutting(stage, new WidgetRequest<ArchState>(ArchWidget.Prompted, start) {
+            Holding = Some<Property<ArchState>>(value), Viewport = Some<ViewportTarget>(ground.View.Viewport),
+        }), then);
+        return repeated.Bind(state => value.Read(state).Map(length => asked.OnEnter(then(state), RhinoQuantities.Of(doc).Write(Scale.Length.Notation, length)))).IfNone(asked);
+    }
 
     private static IO<PlacementSession> Prepare(CommandRun run, PlacementSession stage, ArchGround ground, ArchState state) {
         (ArchState final, Seq<PlacementRefusal> refusals) = stage.Proportioned(state.Arch);
@@ -279,9 +275,8 @@ internal static class ArchPlacement {
         IO<PlacementSession> Edited(Commit<ArchState> change) => review.Source.Write(change).Bind(_ => Reopened());
         Seq<Rasm.Editing.Fields.Command<ArchState>> rows = opening ? [] : ArchEditing.RowOptions(doc, review.Source, review.Source.Write);
         return Prompt.Of("Review the arch or press Enter to place it", Cutting(stage, new WidgetRequest<ArchState>(opening ? ArchWidget.Opening : ArchWidget.Review, review.Source)),
-            state => Finished(doc, stage, review.Ground, state.Arch, state.Arch == review.Snapshot.Arch ? review.Refusals : [])) with {
-            Options = PromptOptions.Of(properties, review.Snapshot, Edited, [.. rows], Some(Reopened)),
-        };
+            state => Finished(doc, stage, review.Ground, state.Arch, state.Arch == review.Snapshot.Arch ? review.Refusals : []))
+            .Offering(properties, review.Snapshot, Edited, [.. rows], Some(Reopened));
     }
 
     private static IO<PlacementSession> Spanned(CommandRun run, PlacementSession stage, ArchGround ground, ArchState state)
@@ -295,15 +290,13 @@ internal static class ArchPlacement {
 
     private static Prompt<PlacementSession> Started(CommandRun run, PlacementSession stage)
         => Prompt.Of(stage.BothSides ? "Middle of span" : "Start of span", new PointRequest().OnFaces(ArchGround.Surface)
-            .Previewed(move => move.View.Space == Space.Model
-                ? GuideDrawing.Aimed(move, ArchGround.Resolved(move.Resolved, move.View, move.Face), stage.Plane) : Widget.Empty),
-            pick => Ground(run.Document, stage, pick).Bind(ground => IO.lift(stage.At(ground)))) with {
-            Options = PromptOptions.Choose([
+            .Previewed(pick => pick.View.Filter(static view => view.Space == Space.Model)
+                .Map(view => GuideDrawing.Aimed(pick, ArchGround.Resolved(pick.Resolved, view, pick.Face), stage.Plane)).IfNone(Widget.Empty)),
+            pick => Ground(run.Document, stage, pick).Bind(ground => IO.lift(stage.At(ground))))
+            .Offering(
                 (nameof(ArchEditing.Edit), _ => IO.pure(stage with { Editing = true })),
                 ("FromLine", _ => FromLine(run, stage)),
-                ("Wall", doc => WallOpening.AskWall(doc).Map(wall => stage with { Into = Some(wall), Plane = ArchPlane.Facing })),
-            ]),
-        };
+                ("Wall", doc => WallOpening.AskWall(doc).Map(wall => stage with { Into = Some(wall), Plane = ArchPlane.Facing })));
 
     private static IO<ArchGround> Ground(RhinoDoc doc, PlacementSession stage, PointPick pick)
         => from faced in stage.Into.Traverse(wall => WallAt(doc, wall).Map(found => WallFit.Facing(found, pick.Resolved))).As()
@@ -362,12 +355,13 @@ internal static class ArchPlacement {
         => from read in ArchState.Read(run.Document, includeSelected: true)
            from start in memory.Read.Map(held => run.Mode is RunMode.Scripted ? held with { Plane = ArchPlane.CPlane } : held)
            from placed in new Stages<PlacementSession, PlacementSession>(start with { Named = false, Metres = read.Metres, Beside = read.All },
-               stage => Next(run, stage).Bind(next => IO.pure(Step(stage, next)))) {
+               stage => Asked(run, stage).Bind(static next => IO.pure(Step(next)))) {
                Properties = stage => stage.Site.Exists(static site => site is PlacementSite.Review)
                    ? Conversions.Present<Property<PlacementSession>>(stage.Wall.IsSome, s_opening).ToSeq()
                    : s_options.Filter(option => option.Offered(stage)).Map(static option => option.Value),
                Rewind = static (current, previous) => current with { Site = previous.Site },
-               Changed = (stage, change) => Changed(run, stage, change).Map(next => Step(stage, next)),
+               Undoable = Some<Func<PlacementSession, PlacementSession, bool>>(static (from, next) => from.Site.Map(static site => site.GetType()) != next.Site.Map(static site => site.GetType())),
+               Changed = (stage, change) => Changed(run, stage, change).Map(Step),
            }.Ask(run.Document)
            from done in placed.Site.Bind(static site => site is PlacementSite.Placed held ? Some(held) : None).Match(
                Some: site => Added(run, placed, site) >> memory.Write(placed.Remembered(site.Arch)),

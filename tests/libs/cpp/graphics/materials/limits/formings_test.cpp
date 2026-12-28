@@ -24,6 +24,12 @@ TEST_CASE("a polish is shown alone beside a join of a broad tone, and not where 
     CHECK(plan_formings(read, read.size()).shown == 0U);
 }
 
+TEST_CASE("an event reads the height every texel stands at, also where the one before it took nothing", "[materials]") {
+    const std::vector<Stage_inputs> painted{{}, {.before = 1U, .loss = material_loss_worn}, {.before = 2U}, {.before = 3U, .loss = material_loss_worn}};
+    const auto plan = plan_formings(painted, painted.size());
+    CHECK(std::ranges::none_of(plan.steps, [](const Forming_step& step) static { return step.work == Forming_work::stage && step.worn != 0U && step.kept != 0U; }));
+}
+
 TEST_CASE("a break is found on what a storm bared, at the width of a join as at that of a texel", "[materials]") {
     constexpr std::size_t crack = 2U;
     const std::vector<Stage_inputs> wall{

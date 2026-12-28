@@ -81,25 +81,6 @@ typedef struct Relit_scene {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-MEANING("Lamp by the light that falls on a surface facing it: a distant one of half that angle, else a ball of that radius, a meter from the surface. None is smaller than the sun, as a point has no "
-        "radiance") static inline metal_light
-imaging_irradiance_lamp(const metal_light_shape shape, const packed_float3 center, const float size, const packed_float3 irradiance) {
-    const float smallest = 0.00465F;
-    const float widest = 1.5F;
-    const bool distant = shape == metal_light_shape_distant;
-    const float held = size < smallest ? smallest : distant && size > widest ? widest : size;
-    const float radius = distant ? __builtin_sinf(held) : held;
-    const float spread = 3.14159265F * radius * radius;
-    const metal_light lamp = {
-        .shape = distant ? shape : metal_light_shape_sphere,
-        .center = center,
-        .angular_radius = distant ? held : 0.0F,
-        .across = {radius, 0.0F, 0.0F},
-        .radiance = {irradiance.x / spread, irradiance.y / spread, irradiance.z / spread},
-    };
-    return lamp;
-}
-
 #ifdef __cplusplus
 extern "C" {
 #endif

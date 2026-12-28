@@ -1,6 +1,7 @@
 #pragma once
 
 #include "graphics/shading/color/spaces.h"
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "step_arguments.h"
@@ -99,6 +100,12 @@ typedef struct imaging_color_step {
     float kept PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the color before the step that stays, mixed outside the logarithm and the codes. 0 takes the whole step");
 } imaging_color_step;
 
+typedef struct imaging_color_part {
+    metal_grid_origin origin SUPPLIED("Pixel of the whole picture at the first pixel of this one, for a part of it");
+    metal_grid_origin whole SUPPLIED("Pixels of the whole picture, 0 where this one is all of it");
+} imaging_color_part;
+
+static_assert(sizeof(imaging_color_part) == 16U && alignof(imaging_color_part) == 4U);
 static_assert(sizeof(Color_program_limit) == 4U && sizeof(imaging_working_space) == 4U && sizeof(imaging_color_step_code) == 4U);
 static_assert(sizeof(imaging_color_step) == sizeof(metal_step_header) && alignof(imaging_color_step) == alignof(metal_step_header));
 
@@ -192,8 +199,8 @@ template <typename Answers = Step_numbers>
     const auto stepped_by = [&](const imaging_color_step_code code, const float4 light, const device uchar* const step, const uint place) __attribute__((always_inline)) -> float4 {
         switch (code) {
 #define IMAGING_COLOR_STEP_RUN(code, alpha, applied) \
-        case imaging_color_step_code_##code: \
-            return straight_worked<applied, metal_pixel_alpha_##alpha>(light, site, step, answers, place);
+    case imaging_color_step_code_##code: \
+        return straight_worked<applied, metal_pixel_alpha_##alpha>(light, site, step, answers, place);
             IMAGING_COLOR_STEPS(IMAGING_COLOR_STEP_RUN)
 #undef IMAGING_COLOR_STEP_RUN
         }

@@ -134,7 +134,7 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
     private double FootAt(int bay) => Row.OwnAt(bay).IfNone(this).Ring.Map(static ring => ring.Foot).IfNone(0d);
 
     internal int RowCapacity => int.Max(1, ArchRing.MaximumStones * ArchRing.MaximumStones /
-        int.Max(int.Max(1, Shape.Profile.Arcs.Count), Ring.Map(ring => ring.Rings * int.Clamp(ring.Count, 1, ArchRing.MaximumStones)
+        int.Max(int.Max(1, Shape.Profile.Arcs.Count), Ring.Map(ring => ring.Orders.Sum(static order => order.Headers) * int.Clamp(ring.Count, 1, ArchRing.MaximumStones)
             + (Stilt > 0d ? 2 * ArchRing.MaximumStones : 0)).IfNone(1)));
 
     internal Fin<Seq<Arch>> Bays => Resolved();
@@ -203,7 +203,8 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
     private Fin<ArchRing> Accepted(ArchRing ring, double tolerance)
         => from section in SectionOf(ring, tolerance)
            from depth in Fault.Unless(ring.Depth > tolerance && double.IsFinite(ring.Depth), ArchReason.DepthClosed, ring.Depth)
-           from orders in Fault.Unless((ring.Rings - 1) * ring.Step < ring.Depth - tolerance && double.IsFinite(ring.Step), ArchReason.OrdersDeep, (ring.Rings, ring.Step))
+           from orders in Fault.Unless(ring.Orders.ForAll(order => double.IsFinite(order.Kind.Projection) && -order.Kind.Projection < order.Depth.IfNone(ring.Depth) - tolerance),
+               ArchReason.OrdersDeep, ring.Orders)
            from jambs in Fault.Unless(1d + ring.Splay(ring.Depth) / Length is > 0d and < double.PositiveInfinity && double.IsFinite(ring.Skew(ring.Depth)),
                ArchReason.JambsCross, ring.Depth)
            select section.Ring.Projection == ring.Projection ? ring : ring with { Projection = section.Ring.Projection };

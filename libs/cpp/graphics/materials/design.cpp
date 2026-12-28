@@ -21,6 +21,7 @@
 
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
+#include "following.hpp"
 #include "graphics/scheduling/outcome.hpp"
 #include "textiles/weave.hpp"
 
@@ -1042,7 +1043,13 @@ auto opened(std::shared_ptr<const Catalog> catalog,
 
 }
 
-auto built(const Catalog& catalog, const Document& document) -> std::expected<Built, Refusal> { return Builder{.catalog = catalog, .document = document}.build(); }
+auto built(const Catalog& catalog, const Document& document) -> std::expected<Built, Refusal> {
+    return Builder{.catalog = catalog, .document = document}.build().and_then([&](Built made) {
+        return lowerable(catalog, made.nodes, made.fields).transform([&] { return std::move(made); }).transform_error([](scheduling::Failure held) static {
+            return Refusal{std::move(held), material_refusal_unfit};
+        });
+    });
+}
 
 auto textured(Built made, std::span<void* _Nullable const> textures) -> Built {
     auto slots = std::views::concat(made.nodes, made.fields)

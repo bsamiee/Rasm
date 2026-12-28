@@ -1,5 +1,6 @@
 public import CoreGraphics
 public import EffectsLayout
+internal import Encoding
 public import Foundation
 internal import MemberwiseInit
 public import Rendering
@@ -9,7 +10,7 @@ internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct LayerMaterial: Equatable, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct LayerMaterial: Equatable, Sendable {
     public var surface: metal_surface_properties
     public var tile: Data = Data()
     public var color: EffectColor? = nil

@@ -28,7 +28,7 @@ public sealed record PathBlur : IEffect<PathBlur> {
     [Description("Exposure along the path. Its seconds also follow what moves in a clip, found between its frames")]
     public Shutter Shutter { get; init; } = Shutter.Instant;
     [Description("Farthest what moves carries light over the whole exposure")]
-    public ShortSideLength Reach { get; init; } = FlowSettings.Default.Reach;
+    public ShortSideLength Farthest { get; init; } = FlowSettings.Default.Reach;
 
     [Description("Standard deviation of the light along the path as a share of its half, 16 for an even one")]
     [Range(0.2f, 16f), Usual(0.3d, 1d)] public float Softness { get; init; } = 16f;
@@ -51,13 +51,23 @@ public sealed record PathBlur : IEffect<PathBlur> {
 
     public EffectNeeds Needs => EffectNeeds.FromSettings(this) + (Follows ? new EffectNeeds { Shot = true, Time = true } : EffectNeeds.None);
 
-    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
+    [Description("None for a zoom, a spin and what moves in a clip, which the whole picture decides")]
+    public Option<EffectReach> Reach(EffectContext context)
+        => from places in Amount.Follows.Traverse(place => place.Reach(context)).As()
+           from reads in context.Reads
+           from smeared in Smeared(new Picture.Frame(), context).ToOption()
+           from reach in reads(smeared).ToOption()
+           select reach + places.IfNone(new EffectReach(0));
+
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) => Smeared(input, context).Map(smeared => Some<EffectResult>(new Picture.Filtered(input, smeared)));
+
+    private Fin<ImageFilter.Smeared> Smeared(Picture input, EffectContext context)
         => context.Varied(input, Amount).Map(amount => {
             float side = amount.Magnitude * context.Canvas.ShortSide;
-            return Some<EffectResult>(new Picture.Filtered(input, new ImageFilter.Smeared(side * Travel, context.Working) {
+            return new ImageFilter.Smeared(side * Travel, context.Working) {
                 Center = Center, Zoom = side * Zoom, Spin = side * Spin, Order = Order, Roundness = Roundness, Shutter = Shutter with { Seconds = Shutter.Seconds * amount.Magnitude },
-                Motion = (Follows ? context.Since(input, context.Encoding) : None).Map(static held => (held.Vectors, held.Field)), Reach = (float)Reach.Pixels(context.Canvas),
+                Motion = (Follows ? context.Since(input, context.Encoding) : None).Map(static held => (held.Vectors, held.Field)), Reach = (float)Farthest.Pixels(context.Canvas),
                 Share = amount.Shares, Softness = Softness, Dispersion = Dispersion, Steadiness = Steadiness, Border = Border,
-            }));
+            };
         });
 }

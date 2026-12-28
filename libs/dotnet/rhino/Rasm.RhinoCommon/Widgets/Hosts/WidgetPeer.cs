@@ -439,8 +439,8 @@ internal sealed unsafe class WidgetPeer<TState>(
                       from client in screen.Project(point)
                       let at = Viewports.ToParent(screen.Port, client)
                       select Picks.Within(row.Viewport,
-                          new PickRequest(new PickRegion.At(new System.Drawing.Point(
-                              (int)double.Round(at.X, MidpointRounding.ToEven), (int)double.Round(at.Y, MidpointRounding.ToEven)))) {
+                          new PickRequest(new System.Drawing.Point(
+                              (int)double.Round(at.X, MidpointRounding.ToEven), (int)double.Round(at.Y, MidpointRounding.ToEven))) {
                               SubObjectSelectionEnabled = true,
                           }, context => Offered(doc, first, onto, context))).IfNone(() => Invoke([first]))))
                     .IfNone(() => Invoke([first]))
@@ -690,7 +690,7 @@ internal sealed unsafe class WidgetPeer<TState>(
 
     private IO<TransferredShell> Replaced(RhinoDoc doc, TState state, CRhinoObject** replacement)
         => (from construct in IO.lift(source.Responses.Replaced.ToFin(Fault.Of(RhinoReason.Unsupported, typeof(TState))))
-            from made in Scopes.Acquired(construct(state, Fidelity.Final), static held => IO.lift(() => Release(held)).OnMainThread)
+            from made in Scopes.Acquired(construct(state, Quality.Final), static held => IO.lift(() => Release(held)).OnMainThread)
             from moved in IO.lift(() => Transfer(doc.Objects, made, replacement)).OnMainThread
             select moved).Bracket();
 

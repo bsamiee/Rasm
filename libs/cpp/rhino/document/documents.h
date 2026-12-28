@@ -88,6 +88,8 @@ typedef struct rhino_undo_records {
 
 [[gnu::nothrow]] rhino_status rhino_snapshot_data_read(uint32_t document, rhino_text name, rhino_uuid client, rhino_rows bytes);
 
+[[gnu::nothrow]] rhino_status rhino_snapshot_table_read(uint32_t document, rhino_rows text);
+
 [[gnu::nothrow]] rhino_status rhino_snapshot_data_write(uint32_t document, rhino_text name, rhino_uuid client, const uint8_t* _Nullable bytes, size_t count);
 
 [[gnu::nothrow]] rhino_status rhino_snapshot_client_partial_restore_set(uint32_t document, rhino_text name, rhino_uuid client, const bool* _Nullable partial, bool* held);

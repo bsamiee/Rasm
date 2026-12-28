@@ -1,5 +1,6 @@
 public import CoreGraphics
 internal import EffectsLayout
+internal import Encoding
 internal import Foundation
 internal import Imaging
 internal import ImagingLayout
@@ -12,15 +13,15 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct NeonTube: DrawnEffect {
-    @MemberwiseInit(.public) public struct Glow: Equatable, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct NeonTube: DrawnEffect {
+    @DefaultedCodable @MemberwiseInit(.public) public struct Glow: Equatable, Sendable {
         public var color: EffectColor
         public var strength: Float = 1
         public var radius: EffectLength
         public var ending: Float = 6
     }
 
-    @MemberwiseInit(.public) public struct Break: Equatable, Sendable {
+    @DefaultedCodable @MemberwiseInit(.public) public struct Break: Equatable, Sendable {
         public var center: LayerPosition
         public var radius: EffectLength
     }
@@ -66,11 +67,11 @@ public import SwiftUI
             power: power, flicker: flicker, flickers: Float(flickers), left: bloomAtBreak, glare: glare, source: edge.source, flow: Float(edge.flow), regions: UInt32(edge.regions.count),
             breaks: UInt32(gaps.count), seed: seed, reserved: (0, 0))
         return EffectDraw(
-            record, payload: edge.rows(followedBy: RecordRows(gaps)), picture: edge.image.map(FieldPicture.image), reach: .zero, spread: .square(max(effect_layer_tube_spread(record.held), 0)))
+            record, payload: edge.rows(followedBy: RecordRows(gaps)), picture: edge.picture, reach: .zero, spread: .square(max(effect_layer_tube_spread(record.held), 0)))
     }
 }
 
-@MemberwiseInit(.public) public struct BledInk: DrawnEffect {
+@DefaultedCodable @MemberwiseInit(.public) public struct BledInk: DrawnEffect {
     public var outline: LayerOutline = .rounded()
     public var color: EffectColor = .stated(Color(.displayP3, red: 0.1, green: 0.1, blue: 0.14))
     public var fibers: Angle = .zero
@@ -96,18 +97,26 @@ public import SwiftUI
             color: color.sRGB(in: frame.context), heading: fibers.direction, fiber: Float(frame.points(fiber)), length: stretch, spread: Float(frame.points(spread)),
             stroke: Float(frame.points(stroke)), share: share, age: Float(age), density: density, response: response, settled: settled, grain: grain, depletion: depletion, source: edge.source,
             flow: Float(edge.flow), regions: UInt32(edge.regions.count), seed: seed, reserved: (0, 0, 0))
-        return EffectDraw(record, payload: edge.rows(), picture: edge.image.map(FieldPicture.image), reach: .zero, spread: .square(effect_layer_bleed_reach(record.held)))
+        return EffectDraw(record, payload: edge.rows(), picture: edge.picture, reach: .zero, spread: .square(effect_layer_bleed_reach(record.held)))
     }
 }
 
-@MemberwiseInit(.public) public struct AlphaOutline: ComputeEffect, Equatable {
-    public enum Position: Float, Sendable {
-        case inside = -1
-        case center = 0
-        case outside = 1
+@DefaultedCodable @MemberwiseInit(.public) public struct AlphaOutline: ComputeEffect, Equatable {
+    public enum Position: String, Codable, Sendable {
+        case inside
+        case center
+        case outside
+
+        fileprivate var alignment: Float {
+            switch self {
+            case .inside: -1
+            case .center: 0
+            case .outside: 1
+            }
+        }
     }
 
-    private struct Drawn: DrawnEffect {
+    private struct Drawn: DrawnEffect, UnkeptEffect {
         let outline: AlphaOutline
         let distance: FieldPicture
         let range: Float
@@ -116,8 +125,8 @@ public import SwiftUI
         var authoredColors: [EffectColor] { outline.authoredColors }
 
         func draw(in frame: EffectFrame) -> EffectDraw {
-            let record = effect_alpha_outline(width: Float(outline.width.value), reach: Float(outline.maxDistance), alignment: outline.position.rawValue, range: range, margin: frame.margin)
-            let reach = Float(range > 0 ? min(outline.maxDistance, CGFloat(range)) : outline.maxDistance) + Float(frame.context.pixelLength)
+            let record = outline.record(range: range, margin: frame.margin)
+            let reach = (range > 0 ? min(record.held.reach, range) : record.held.reach) + Float(frame.context.pixelLength)
             return EffectDraw(record, members: outline.width.members(at: \.width, reach: .element), colors: [outline.color.displayP3(in: frame.context)], picture: distance, reach: .square(reach))
         }
     }
@@ -132,7 +141,13 @@ public import SwiftUI
     public var authoredColors: [EffectColor] { [color] }
     public var appliesLimit: Bool { true }
 
-    public func frame(distance: Image, range: CGFloat) -> some DrawnEffect { Drawn(outline: self, distance: .image(distance), range: Float(range)) }
+    private func record(range: Float = 0, margin: SIMD4<Float> = .zero) -> effect_alpha_outline {
+        effect_alpha_outline(width: Float(width.value), reach: Float(maxDistance), alignment: position.alignment, range: range, margin: margin)
+    }
+
+    public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] { record().refusals + (width.follows?.field.refusals ?? []) }
+
+    public func frame(distance: FieldPicture, range: CGFloat) -> some DrawnEffect { Drawn(outline: self, distance: distance, range: Float(range)) }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()

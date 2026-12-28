@@ -1,6 +1,8 @@
+using System.ComponentModel;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Modeling.Curves;
+using Rasm.RhinoCommon.Modeling.Intersections;
 using Rasm.RhinoCommon.Modeling.Surfaces;
 
 namespace Rasm.RhinoCommon.Modeling.Placement;
@@ -14,18 +16,19 @@ public closed record Rail(Curve Path) {
 
     public sealed record Roadlike(Curve Path, Vector3d Up) : Rail(Path);
 
-    public sealed record Surface(Curve Path, BrepTrim Trim) : Rail(Path);
+    [Description("Stands square to what the path runs on, whether that is a mesh, a surface or a solid. A sweep keeps to a surface beside a trim alone")]
+    public sealed record Surface(Curve Path, GeometryBase On) : Rail(Path);
 
     public static implicit operator Rail(Curve path) => new Freeform(path);
 
-    internal Seq<GeometryBase> Guides => this is Surface surface ? [Path, surface.Trim] : [Path];
+    internal Seq<GeometryBase> Guides => this is Surface surface ? [Path, surface.On] : [Path];
 
     internal Fin<(Curve Path, SweepFrame Frame, Vector3d Up)> ForSweep
         => this switch {
             Freeform => (Path, SweepFrame.Freeform, Vector3d.Unset),
             Roadlike { Up: var up } => Fault.Unless(up.IsValid && !up.IsZero, RhinoReason.Invalid, up).Map(_ => (Path, SweepFrame.Roadlike, up)),
-            Surface { Trim.Edge: null } surface => Fault.Of(RhinoReason.Mismatched, surface.Trim.TrimIndex),
-            Surface { Trim: var trim } => (trim, SweepFrame.AlignWithSurface, Vector3d.Unset),
+            Surface { On: BrepTrim { Edge: not null } trim } => (trim, SweepFrame.AlignWithSurface, Vector3d.Unset),
+            Surface surface => Fault.Of(RhinoReason.Mismatched, surface.On.ObjectType),
             Frenet => Fault.Of(RhinoReason.Unsupported, this),
         };
 
@@ -51,13 +54,16 @@ public closed record Rail(Curve Path) {
             Frenet => Calls.Each(at, (t, index) =>
                 Fault.Unless(Path.FrameAt(t, out Plane frame), RhinoReason.Declined, t, index).Map(_ => new Plane(frame.Origin, frame.YAxis, frame.ZAxis))),
             Roadlike { Up: var up } => Fault.Unless(up.Unitize(), RhinoReason.Invalid, up).Bind(_ => Railed(Path, at, up)),
-            Surface { Trim.Face: null } surface => Fault.Of(RhinoReason.Missing, surface.Trim.ComponentIndex()),
-            Surface { Trim: { Face: var face } trim } => Calls.Each(at.Map(t => (Parameter: t, Point: Path.PointAt(t), Tangent: Path.TangentAt(t))), (ray, index) =>
-                from normal in Path is BrepEdge edge && ReferenceEquals(edge.Brep, trim.Brep) && edge.EdgeIndex == trim.Edge?.EdgeIndex
-                    ? Fault.Unless(trim.GetTrimParameter(ray.Parameter, out double parameter), RhinoReason.Declined, ray.Parameter, index)
-                        .Map(_ => trim.PointAt(parameter)).Map(uv => face.OrientedNormalAt(uv.X, uv.Y))
-                    : Fault.Unless(face.ClosestPoint(ray.Point, out double u, out double v), RhinoReason.Declined, ray.Point, index)
-                        .Map(_ => face.OrientedNormalAt(u, v))
+            Surface { On: BrepTrim { Face: null } trim } => Fault.Of(RhinoReason.Missing, trim.ComponentIndex()),
+            Surface { On: var on } => Calls.Each(at.Map(t => (Parameter: t, Point: Path.PointAt(t), Tangent: Path.TangentAt(t))), (ray, index) =>
+                from normal in on switch {
+                    BrepTrim { Face: var face } trim when Path is BrepEdge edge && ReferenceEquals(edge.Brep, trim.Brep) && edge.EdgeIndex == trim.Edge?.EdgeIndex =>
+                        Fault.Unless(trim.GetTrimParameter(ray.Parameter, out double parameter), RhinoReason.Declined, ray.Parameter, index)
+                            .Map(_ => trim.PointAt(parameter)).Map(uv => face.OrientedNormalAt(uv.X, uv.Y)),
+                    BrepTrim { Face: var face } => Fault.Unless(face.ClosestPoint(ray.Point, out double u, out double v), RhinoReason.Declined, ray.Point, index)
+                        .Map(_ => face.OrientedNormalAt(u, v)),
+                    _ => Closest.Foot(on, ray.Point, None).Bind(foot => foot.Bind(static held => held.Normal).ToFin(Fault.Of(RhinoReason.Missing, (on.ObjectType, ray.Point), index))),
+                }
                 let side = Vector3d.CrossProduct(ray.Tangent, normal)
                 from crossed in Fault.Unless(side.IsValid && !side.IsTiny(), RhinoReason.Invalid, side, index)
                 select new Plane(ray.Point, normal, side)),

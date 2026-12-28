@@ -32,11 +32,13 @@ private struct StageTime: Sendable {
 
     private func around(_ tick: Double, by clock: SimulationClock, until screen: Double) -> (before: Double, after: Double) {
         func isReached(at time: Double) -> Bool { clock.tick(reaching: stage(at: time) - shift) >= tick }
-        return switch (isReached(at: 0), isReached(at: screen)) {
-        case (true, _): (0, 0)
+        let led = min(0, shift - stage(at: 0))
+        let first = stage(at: led) < stage(at: 0) ? led : 0
+        return switch (isReached(at: first), isReached(at: screen)) {
+        case (true, _): (first, first)
         case (false, false): (screen, screen)
         case (false, true):
-            (0..<64).reduce((before: 0, after: screen)) { span, _ in
+            (0..<64).reduce((before: first, after: screen)) { span, _ in
                 let middle = 0.5 * (span.before + span.after)
                 return isReached(at: middle) ? (span.before, middle) : (middle, span.after)
             }
@@ -319,6 +321,10 @@ public final class ComputeEffectSession: Sendable {
 
     internal func apart(_ turn: Int, by shift: Double) -> ComputeEffectSession {
         ComputeEffectSession(device: device, storage: storage, path: path, stage: StageTime(shift: shift, turn: turn, paced: stage.paced))
+    }
+
+    internal func led(by seconds: Double) -> ComputeEffectSession {
+        ComputeEffectSession(device: device, storage: storage, path: path, stage: StageTime(shift: stage.shift - seconds, turn: stage.turn, paced: stage.paced))
     }
 
     internal func paced(_ pace: @escaping @Sendable (Double) -> Double) -> ComputeEffectSession {

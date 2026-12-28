@@ -36,7 +36,8 @@ extension MTLTexture {
         let axes = [(origin.x, size.width, width, block.width), (origin.y, size.height, height, block.height), (origin.z, size.depth, depth, 1)]
         let fits = axes.allSatisfy { first, length, extent, unit in
             let room = max(1, extent >> level) - first
-            return first >= 0 && length > 0 && length <= room && first.isMultiple(of: unit) && (length.isMultiple(of: unit) || length == room)
+            let isWhole = length.isMultiple(of: unit) || length == room
+            return isWhole && first >= 0 && length > 0 && length <= room && first.isMultiple(of: unit)
         }
         try RenderingError.require(fits, .region)
         let (blocks, remainder) = bytesPerRow.quotientAndRemainder(dividingBy: block.bytes)

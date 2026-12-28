@@ -82,9 +82,11 @@ public sealed record WidgetPart(params Seq<Primitive> Primitives) {
         => new(new Primitive.Path(new ScalarPoint(-radius, 0d, 0d), new ScalarPoint(radius, 0d, 0d)),
             new Primitive.Path(new ScalarPoint(0d, -radius, 0d), new ScalarPoint(0d, radius, 0d))) { Frame = new PartFrame.Facing(at) };
 
+    [Description("A rectangle on the screen around a place, its middle and size in points. Labels that stand on it come after it in the widget, as one drawn before it moves aside or goes")]
     public static WidgetPart Plate(ScalarPoint at, Vector2d middle, Vector2d size)
         => Plate(at, new ScalarPoint(middle.X, middle.Y, 0d), (size.X, size.Y));
 
+    [Description("A rectangle on the screen around a place, its middle and size in points. Labels that stand on it come after it in the widget, as one drawn before it moves aside or goes")]
     public static WidgetPart Plate(ScalarPoint at, ScalarPoint middle, (Scalar Width, Scalar Height) size)
         => new(Primitive.Path.Rectangle(
             new ScalarPoint(middle.X - size.Width / 2d, middle.Y - size.Height / 2d, middle.Z),

@@ -1,4 +1,24 @@
 {
+    "weights": {
+        "conductor.3": { "always": ["conductor"], "changed": ["edge_tint", "conductor_weight"] },
+        "haze.3": { "always": ["haze", "haze_roughness"], "changed": ["haze_anisotropy", "haze_within", "haze_lean"] },
+        "transmission.3": {
+            "always": ["transmission", "thickness"],
+            "changed": ["transmission_depth", "scattering", "transmission_scatter_anisotropy", "dispersion"]
+        },
+        "subsurface.3": { "always": ["subsurface"], "changed": ["subsurface_radius", "subsurface_scatter_anisotropy"] },
+        "coat.3": {
+            "always": ["coat", "coat_roughness", "coat_ior", "coat_darkening"],
+            "changed": ["coat_anisotropy", "coat_thickness", "coat_slope", "coat_slope_variance", "coat_slope_covariance"]
+        },
+        "fuzz.3": { "always": ["fuzz", "fuzz_roughness"], "changed": ["fuzz_lean"] },
+        "thin_film_weight": { "always": ["thin_film_thickness", "thin_film_ior"] },
+        "emission.3": { "always": ["emission"] },
+        "fluorescence.3": { "always": ["fluorescence", "fluorescence_band"] },
+        "glint_density": { "changed": ["glint_roughness", "coarse_glint_density"] },
+        "coarse_glint_density": { "changed": ["coarse_glint_roughness", "coarse_glint_share"] },
+        "wall_depth": { "changed": ["wall", "wall_lean", "wall_roughness", "wall_share", "wall_from"] }
+    },
     "deliveries": {
         "exr": { "title": "OpenEXR", "otherwise": { "fidelity": "kept" }, "properties": {} },
         "textures": {

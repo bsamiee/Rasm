@@ -15,7 +15,7 @@
 [[kernel]] void material_open_sky(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> relief [[texture(1)]],
     constant Material_region& region [[buffer(2)]],
-    constant Material_supply* supplies [[buffer(material_supplies_buffer), function_constant(material_has_supplies)]]) {
+    constant Material_supply* supplies [[buffer(material_supplies_buffer), function_constant(material_supplies_stated)]]) {
     const uint2 pixel = grid_position();
     const Supplies known{supplies, Raster_place{shading::sample_position(pixel)}, region};
     output.write(float4(known.opened(held_lanes(relief.read(pixel)))[3].value), pixel);
@@ -32,12 +32,12 @@
     constant Material_region& region [[buffer(2)]],
     const device Surface_state* before [[buffer(3)]],
     device Surface_state* states [[buffer(4)]],
-    const device uchar* reached [[buffer(5)]],
-    const device Material_point* points [[buffer(material_points_buffer), function_constant(material_has_points)]],
-    constant Material_pages& table [[buffer(material_pages_buffer), function_constant(material_has_points)]],
-    const device Material_listed* listed [[buffer(material_listed_buffer), function_constant(material_has_points)]],
-    const device uint* slots [[buffer(material_slots_buffer), function_constant(material_has_points)]],
-    constant Material_supply* supplies [[buffer(material_supplies_buffer), function_constant(material_has_supplies)]]) {
+    const device float* reached [[buffer(5)]],
+    const device Material_point* points [[buffer(material_points_buffer), function_constant(material_points_stated)]],
+    constant Material_pages& table [[buffer(material_pages_buffer), function_constant(material_points_stated)]],
+    const device Material_listed* listed [[buffer(material_listed_buffer), function_constant(material_points_stated)]],
+    const device uint* slots [[buffer(material_slots_buffer), function_constant(material_points_stated)]],
+    constant Material_supply* supplies [[buffer(material_supplies_buffer), function_constant(material_supplies_stated)]]) {
     const Bake_pixel texel{region};
     const auto surround = [&] {
         const Surface_state held = before != nullptr ? before[texel.index] : states[texel.index];
@@ -48,10 +48,10 @@
         const auto pages = [&] { return Prepared_pages{table, listed, slots, points[texel.index].entry}; };
         const Supplies known{supplies, seat, region};
         const auto measured = [&] {
-            const float2 pitch = material_has_points ? float2(1.0F) : float2(region.domain.texel_size);
+            const float2 pitch = material_has_points() ? float2(1.0F) : float2(region.domain.texel_size);
             return fold(Steps<material_shape_scales>(), held.surroundings.shapes, [&](const uint scale, metal::array<Surface_shape, material_shape_scales> shapes) {
                 const float radius = metal::ldexp(region.finest, int(material_shape_octaves * scale));
-                const Dual<2> relief = material_has_points ? pages().relief(heights, within(held.site, region), radius) : relief_dual(heights, region.measured, windowed, radius);
+                const Dual<2> relief = material_has_points() ? pages().relief(heights, within(held.site, region), radius) : relief_dual(heights, region.measured, windowed, radius);
                 shapes[scale] = {safe_div(relief.slope, pitch), known.convexity(principal_curvature(relief, pitch).convexity, radius)};
                 return shapes;
             });
@@ -64,10 +64,10 @@
                 const auto lanes = held_lanes(float4(raster_up(found.xyz), 0.0F));
                 return metal::array<Dual<2>, 4>{{lanes[0], lanes[1], lanes[2], seat.seen(Dual<2>(found.w, rate))}};
             };
-            const auto joined = [&] { return known.opened(material_has_points ? pages().seen(sky, within(held.site, region)) : over()); };
+            const auto joined = [&] { return known.opened(material_has_points() ? pages().seen(sky, within(held.site, region)) : over()); };
             return metal::is_null_texture(sky) ? metal::array<Dual<2>, 4>{{around.sky.x, around.sky.y, around.sky.z, around.visibility.field()}} : joined();
         }();
-        const auto carried = [&] { return material_has_points ? values_of(spread(washed)) : washed.read(nearest(windowed, region.measured, washed)); };
+        const auto carried = [&] { return material_has_points() ? values_of(spread(washed)) : washed.read(nearest(windowed, region.measured, washed)); };
         const auto named = [&] { return regions.read(nearest(seat.at * float2(texture_extent(regions)) / float2(extent_of(region)), region.domain, regions)).x; };
         const auto flowing = [&] {
             const auto lanes = spread(runoff);
@@ -115,5 +115,5 @@
         const Surface_state left = has_erosion ? weathered() : held.with<&Surface_state::surroundings>(surrounded(held.surroundings.loose, held.surroundings.water, held.surroundings.worn, 0.0F));
         states[texel.index] = metal::is_null_texture(soil) ? left : wetted(left);
     };
-    (reached != nullptr && reached[texel.index] == 0U) ? void() : surround();
+    (reached != nullptr && reached[texel.index] <= 0.0F) ? void() : surround();
 }

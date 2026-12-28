@@ -9,7 +9,6 @@ using QuikGraph.Algorithms.Condensation;
 using QuikGraph.Graphviz;
 using QuikGraph.Graphviz.Dot;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.Traversals;
 
 namespace Rasm.Grasshopper.Documents;
 
@@ -31,7 +30,8 @@ public sealed class WireGraph {
         Graph = connectivity.AllNodes.Select(static node => node.Id)
             .ToBidirectionalGraph(id => connectivity.FindImmediateOutputs(id).Select(target => new SEquatableEdge<Guid>(id, target.Id)), allowParallelEdges: false)
             .ToArrayBidirectionalGraph();
-        IMutableBidirectionalGraph<AdjacencyGraph<Guid, SEquatableEdge<Guid>>, CondensedEdge<Guid, SEquatableEdge<Guid>, AdjacencyGraph<Guid, SEquatableEdge<Guid>>>> components = Components();
+        IMutableBidirectionalGraph<AdjacencyGraph<Guid, SEquatableEdge<Guid>>, CondensedEdge<Guid, SEquatableEdge<Guid>, AdjacencyGraph<Guid, SEquatableEdge<Guid>>>> components =
+            Graph.CondensateStronglyConnected<Guid, SEquatableEdge<Guid>, AdjacencyGraph<Guid, SEquatableEdge<Guid>>>();
         (Ranks, _layers) = Ranked(components);
         Cycles = toSeq(components.Vertices)
             .Filter(static component => component.VertexCount > 1 || !component.IsEdgesEmpty)
@@ -66,15 +66,6 @@ public sealed class WireGraph {
             });
     }
 
-    public bool HasCycles => !Cycles.IsEmpty;
-
-    public Seq<Guid> Sources => toSeq(Graph.Vertices.Where(Graph.IsInEdgesEmpty)).Strict();
-
-    public Seq<Guid> Sinks => toSeq(Graph.Vertices.Where(Graph.IsOutEdgesEmpty)).Strict();
-
-    public IMutableBidirectionalGraph<AdjacencyGraph<Guid, SEquatableEdge<Guid>>, CondensedEdge<Guid, SEquatableEdge<Guid>, AdjacencyGraph<Guid, SEquatableEdge<Guid>>>> Components()
-        => Graph.CondensateStronglyConnected<Guid, SEquatableEdge<Guid>, AdjacencyGraph<Guid, SEquatableEdge<Guid>>>();
-
     public static Option<(IParameter Source, IParameter Target)> Endpoints(Document document, WireEnds wire)
         => from source in Optional(document.Objects.FindParameter(wire.Source))
            from target in Optional(document.Objects.FindParameter(wire.Target))
@@ -91,17 +82,7 @@ public sealed class WireGraph {
                 .Map(source => new WireEnds(source, parameter.InstanceId)))
             .Strict();
 
-    public Seq<Guid> Upstream(Guid node) => toSeq(_connectivity.FindAllInputs(node)).Map(static source => source.Id).Strict();
-
-    public Seq<Guid> Downstream(Guid node) => toSeq(_connectivity.FindAllOutputs(node)).Map(static target => target.Id).Strict();
-
-    public WireGraph WithoutRelays(bool dangling = true, bool simple = true, bool complex = false)
-        => new(_connectivity.WithoutRelays(dangling, simple, complex));
-
     public Seq<SEquatableEdge<Guid>> Redundant() => _redundant.Value;
-
-    public Option<Seq<SEquatableEdge<Guid>>> Path(Guid upstream, Guid downstream, CancellationToken cancellationToken = default)
-        => Graph.ShortestPath(upstream, downstream, cancellationToken: cancellationToken);
 
     public string Dot()
         => Graph.ToGraphviz(algorithm => {

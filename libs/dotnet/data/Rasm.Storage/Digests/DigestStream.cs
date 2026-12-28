@@ -23,8 +23,6 @@ public sealed class DigestStream(
     private long _count;
     private int _disposed;
 
-    public Option<ContentDigest> VerifiedDigest => _result is Fin<ContentDigest>.Succ(var digest) ? Some(digest) : None;
-
     public ContentDigest Digest => _result switch {
         Fin<ContentDigest>.Succ(var digest) => digest,
         Fin<ContentDigest>.Fail(var cause) => throw new InvalidOperationException("Digest verification failed", cause.ToException()),

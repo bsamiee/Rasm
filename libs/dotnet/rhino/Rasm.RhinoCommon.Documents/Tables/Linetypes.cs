@@ -114,8 +114,6 @@ public sealed class Linetypes : CurrentTable<Linetype> {
             Guid or int or string => base.Located(doc, address, deleted),
         };
 
-    protected override Linetype Fresh() => new();
-
     protected override Linetype Copy(Linetype live) => new(live);
 
     protected override string FreeName(RhinoDoc doc) => doc.Linetypes.GetUnusedLinetypeName();
@@ -133,8 +131,8 @@ public sealed class Linetypes : CurrentTable<Linetype> {
     protected override bool Activate(RhinoDoc doc, int index) => doc.Linetypes.SetCurrentLinetypeIndex(index, quiet: true);
 
     protected internal override Func<Linetype, bool> InUse(RhinoDoc doc) {
-        Lazy<HashSet<int>> used = new(() => UnusedRows.Used(doc, ModelComponentType.LinePattern));
-        return row => row.InUse || row.Index == doc.Linetypes.CurrentLinetypeIndex || used.Value.Contains(row.Index);
+        Func<Linetype, bool> used = base.InUse(doc);
+        return row => row.InUse || used(row);
     }
 
     // --- [CONTENT]
@@ -246,12 +244,6 @@ public sealed class Linetypes : CurrentTable<Linetype> {
             .Map(line => Seq(AttributeSteps.Linetype(doc, line), AttributeSteps.PlotWeight(PlotWeight.Of(style.Width))));
 
     // --- [TABLES]
-
-    public static IO<int> LoadDefaults(RhinoDoc doc, bool ignoreDeleted = false)
-        => Commits.Write(doc, IO.lift(() => doc.Linetypes.LoadDefaultLinetypes(ignoreDeleted)));
-
-    public static IO<LinetypeRef> ForObject(RhinoDoc doc, RhinoObject target)
-        => IO.lift(() => Conversions.Required(LinetypeRef.FromHost(doc.Linetypes.LinetypeIndexForObject(target)), subject: target.Id)).OnMainThread;
 
     public static IO<LinetypeTableState> ReadTable(RhinoDoc doc)
         => IO.lift(() => Conversions.Required(LinetypeRef.Of(doc.Linetypes.CurrentLinetypeSource, doc.Linetypes.CurrentLinetypeIndex))

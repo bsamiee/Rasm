@@ -46,9 +46,7 @@ extension EffectFrame {
         return Int(min(max(share, Double(range.lowerBound)), Double(range.upperBound)))
     }
 
-    @safe internal func refusal<Record: BitwiseCopyable>(
-        of record: Record, by fits: (UnsafePointer<Record>, UInt32, UInt32, UnsafeMutablePointer<scheduling_refusal>?) -> Bool
-    ) -> RenderingError? {
+    @safe internal func refusal<Record: BitwiseCopyable>(of record: Record, by fits: (UnsafePointer<Record>, UInt32, UInt32, UnsafeMutablePointer<scheduling_refusal>?) -> Bool) -> RenderingError? {
         func pixels(_ points: CGFloat) -> UInt32 { UInt32(min(max((points / context.pixelLength).rounded(.up), 1), CGFloat(UInt32.max))) }
         var refusal = unsafe scheduling_refusal()
         let isDrawable = withUnsafePointer(to: record) { record in unsafe fits(record, pixels(bounds.width), pixels(bounds.height), &refusal) }
@@ -70,9 +68,8 @@ extension EffectFrame {
     public func at(_ time: Double) -> Self { with { frame in frame.context.time = time } }
 
     internal func laid(_ texture: any MTLTexture) -> Field {
-        let (size, margin) = (bounds.size.extent, margin)
-        let place = field_placement(basis: .site, origin: .init(x: -margin.x, y: -margin.y, z: 0), turn: .init())
-        return .picture(.texture(texture), at: place, extent: SIMD3(size + margin.lowHalf + margin.highHalf, 0))
+        let margin = margin
+        return .laid(texture, over: bounds.size.extent + margin.lowHalf + margin.highHalf, from: -margin.lowHalf)
     }
 }
 
@@ -84,12 +81,24 @@ extension EffectTextures {
         }
     }
 
+    internal func lit(
+        in encoding: shading_color_encoding, of frame: EffectFrame, label: String, into graph: inout PassGraph,
+        _ draw: (_ light: (any MTLTexture)?, _ picture: any MTLTexture, inout PassGraph) throws(RenderingError) -> Void
+    ) throws(RenderingError) {
+        let light = try source.map { _ throws(RenderingError) in try working(in: encoding, of: frame, into: &graph).picture }
+        let picture = try graph.effectTexture(like: destination, format: .rgba16Float, label: label, usage: [.shaderRead, .shaderWrite, .renderTarget])
+        try draw(light, picture, &graph)
+        try present(picture, as: metal_pixel_encoding(encoding: encoding, alpha: .premultiplied), in: frame, into: &graph)
+    }
+
     internal func standingIn(for made: any PictureSource) throws(RenderingError) -> any MTLTexture {
         switch picture {
         case let picture?: picture
         case nil:
             throw .refused(
-                .init(.missing, at: String(describing: type(of: made)), stating: "SwiftUI alone draws this picture. State it as a CGImage, a file or a texture, or give its texture as EffectTextures.picture"))
+                .init(
+                    .missing, at: String(describing: type(of: made)),
+                    stating: "SwiftUI alone draws this picture. State it as a CGImage, a file or a texture, or give its texture as EffectTextures.picture"))
         }
     }
 }

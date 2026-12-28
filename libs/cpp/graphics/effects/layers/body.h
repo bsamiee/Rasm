@@ -107,12 +107,12 @@ MEANING("Whether what lies under a body is seen through it") static inline bool 
 
 // --- [PATHS]
 
-struct Layer_exit {
-    float2 offset;
-    float passed;
-};
-
 struct Layer_crossing {
+    struct Exit {
+        float2 offset;
+        float passed;
+    };
+
     Layer_form form;
     float distance;
     float index;
@@ -120,7 +120,7 @@ struct Layer_crossing {
 
     auto reach() const -> float { return form.depth() / index + distance; }
 
-    auto operator()(const float density) const -> Layer_exit {
+    auto operator()(const float density) const -> Exit {
         const float bend = metal::max(density, 1.0F);
         const float3 outer = slope_normal(form.front.slope);
         const float3 inner = slope_normal(-form.back.slope);
@@ -181,7 +181,7 @@ template <typename Content>
     const Content content) -> Layer_passage {
     constexpr float widest = 0.9F;
     const Layer_crossing path{form, backing.distance, metal::max(material.ior, 1.0F), wall};
-    const Layer_exit straight = path(path.index);
+    const auto straight = path(path.index);
     const auto front = shading::Microfacets::rough(material.roughness, material.anisotropy);
     const auto spread = path.spread(front, backing.roughness, pixel);
     const auto indices = refractive_index(path.index, material.dispersion);
@@ -218,11 +218,6 @@ static inline auto flattened(const Dual<2> height, const float share) -> Dual<2>
 
 // --- [LIGHT]
 
-static inline auto slope_moments(const Dual<2> height) -> shading::Slope_moments {
-    const metal::float2x2 hidden = height.slope_covariance;
-    return {height.slope, hidden[0].x + hidden[1].y, float2(hidden[0].x - hidden[1].y, 2.0F * hidden[1].x)};
-}
-
 template <typename Content>
 [[gnu::always_inline]] static inline auto lit_body(const thread effect_layer_body& body,
     const thread metal_surface_properties& worn,
@@ -253,7 +248,8 @@ template <typename Content>
         }
     };
     const auto material = pictured();
-    const shading::Slope_moments moments = slope_moments(form.front);
+    const metal::float2x2 hidden = form.front.slope_covariance;
+    const shading::Slope_moments moments{form.front.slope, hidden[0].x + hidden[1].y, float2(hidden[0].x - hidden[1].y, 2.0F * hidden[1].x)};
     const auto surface =
         shading::Lit_surface::facing(material, {.base = moments, .coat = moments}, plane, toward, shading::Glints{point, metal::float2x2(pixel), shading::Flakes::of(body.glints.x, body.glints.y)});
     const auto response = surface.viewed_from(toward, 1.0F);
@@ -340,19 +336,19 @@ struct Unfinished {
     auto operator()(const Layer_form, const device metal_light*, const float3) const -> Layer_finished { return {}; }
 };
 
-template <typename Layer>
-static inline auto is_laid(const Layer) -> bool {
-    return true;
-}
-
-static inline auto is_laid(const Texture_layer layer) -> bool { return !metal::is_null_texture(layer.texture); }
-
 template <bool Bodied, typename Layer, typename Finish = Unfinished>
 [[gnu::always_inline]] static inline auto laid_out(const thread effect_layer_body& body, const Layer_site<Layer> at, const Finish finish = {}) -> Lit_layer {
     const Site site = at.site;
     const float2 origin = site.bounds.xy;
     const float2 point = site.position - origin;
-    const float4 under = is_laid(at.layer) ? site.linear(at.center()) : float4(0.0F);
+    const auto laid_down = [&] {
+        if constexpr (metal::is_same_v<Layer, Texture_layer>) {
+            return !metal::is_null_texture(at.layer.texture);
+        } else {
+            return true;
+        }
+    };
+    const float4 under = laid_down() ? site.linear(at.center()) : float4(0.0F);
     const float opacity = Bodied ? body.backing.opacity : 0.0F;
     const bool own = body.outline.source == effect_layer_outline_source_alpha;
     const Layer_rows rows = Layer_rows::after(site.payload, body.regions, body.styles, body.lines, body.light.lamps);

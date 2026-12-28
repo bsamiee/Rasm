@@ -346,9 +346,9 @@ internal static class FinishingPanel {
 
     internal static IO<Unit> Page(Workspace workspace, Key page, Func<WorkspaceView, WorkspaceView>? change = null)
         => from shown in Interface.Show(workspace.Document, expand: true)
-           from closed in Workspace.Write(workspace.Document, view => {
-               WorkspaceView closed = (workspace with { View = view }).CloseSheet().View;
-               return change is null ? closed : change(closed);
+           from closed in workspace.Write(live => {
+               Workspace closed = live.CloseSheet();
+               return change is null ? closed : closed with { View = change(closed.View) };
            })
            from opened in shown.Arrange(layout => layout with { Tool = page })
            select unit;

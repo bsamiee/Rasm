@@ -20,18 +20,18 @@ using Thinktecture.Text.Json.Serialization;
 using UnitsNet.Serialization.SystemTextJson;
 using UnitsNet.Serialization.SystemTextJson.Value;
 
-[assembly: TypeShapeExtension(typeof(Instant), Marshaler = typeof(Rasm.Storage.Serialization.InstantMarshaler))]
-[assembly: TypeShapeExtension(typeof(NodaTime.Duration), Marshaler = typeof(Rasm.Storage.Serialization.DurationMarshaler))]
-[assembly: TypeShapeExtension(typeof(LocalDate), Marshaler = typeof(Rasm.Storage.Serialization.LocalDateMarshaler))]
-[assembly: TypeShapeExtension(typeof(Index), Marshaler = typeof(Rasm.Storage.Serialization.IndexMarshaler))]
-[assembly: TypeShapeExtension(typeof(Option<>), Marshaler = typeof(Rasm.Storage.Serialization.OptionMarshaler<>))]
-[assembly: TypeShapeExtension(typeof(Seq<>), Marshaler = typeof(Rasm.Storage.Serialization.SeqMarshaler<>))]
-[assembly: TypeShapeExtension(typeof(Lst<>), Marshaler = typeof(Rasm.Storage.Serialization.LstMarshaler<>))]
-[assembly: TypeShapeExtension(typeof(Arr<>), Marshaler = typeof(Rasm.Storage.Serialization.ArrMarshaler<>))]
-[assembly: TypeShapeExtension(typeof(Set<>), Marshaler = typeof(Rasm.Storage.Serialization.SetMarshaler<>))]
-[assembly: TypeShapeExtension(typeof(HashSet<>), Marshaler = typeof(Rasm.Storage.Serialization.HashSetMarshaler<>))]
-[assembly: TypeShapeExtension(typeof(Map<,>), Marshaler = typeof(Rasm.Storage.Serialization.MapMarshaler<,>))]
-[assembly: TypeShapeExtension(typeof(HashMap<,>), Marshaler = typeof(Rasm.Storage.Serialization.HashMapMarshaler<,>))]
+[assembly: TypeShapeExtension(typeof(Instant), Marshaler = typeof(Rasm.Storage.Serialization.ValueMarshaler))]
+[assembly: TypeShapeExtension(typeof(NodaTime.Duration), Marshaler = typeof(Rasm.Storage.Serialization.ValueMarshaler))]
+[assembly: TypeShapeExtension(typeof(LocalDate), Marshaler = typeof(Rasm.Storage.Serialization.ValueMarshaler))]
+[assembly: TypeShapeExtension(typeof(Index), Marshaler = typeof(Rasm.Storage.Serialization.ValueMarshaler))]
+[assembly: TypeShapeExtension(typeof(Option<>), Marshaler = typeof(Rasm.Storage.Serialization.CollectionMarshaler<>))]
+[assembly: TypeShapeExtension(typeof(Seq<>), Marshaler = typeof(Rasm.Storage.Serialization.CollectionMarshaler<>))]
+[assembly: TypeShapeExtension(typeof(Lst<>), Marshaler = typeof(Rasm.Storage.Serialization.CollectionMarshaler<>))]
+[assembly: TypeShapeExtension(typeof(Arr<>), Marshaler = typeof(Rasm.Storage.Serialization.CollectionMarshaler<>))]
+[assembly: TypeShapeExtension(typeof(Set<>), Marshaler = typeof(Rasm.Storage.Serialization.CollectionMarshaler<>))]
+[assembly: TypeShapeExtension(typeof(HashSet<>), Marshaler = typeof(Rasm.Storage.Serialization.CollectionMarshaler<>))]
+[assembly: TypeShapeExtension(typeof(Map<,>), Marshaler = typeof(Rasm.Storage.Serialization.DictionaryMarshaler<,>))]
+[assembly: TypeShapeExtension(typeof(HashMap<,>), Marshaler = typeof(Rasm.Storage.Serialization.DictionaryMarshaler<,>))]
 
 namespace Rasm.Storage.Serialization;
 

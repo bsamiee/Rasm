@@ -106,62 +106,62 @@
             "source": "Grille of 0.31 mm and SMPTE C phosphors as commonly stated. Beam, landing, glass and supply estimated",
             "screen": { "face": { "size": [0.386, 0.2895], "curvature": [1.11, 0.0], "corner": 0.004, "bezel": 0.02, "frame": [0.03, 0.03, 0.032], "gloss": 0.06, "glass": "tinted" }, "rate": 29.97, "pitch": 0.00031, "layout": "aperture_grille" },
             "phosphor": "smpte_c",
-            "beam": { "lines": 480, "fields": 2, "spot": [0.00045, 0.00095], "red": [2e-5, 0.0], "blue": [-2e-5, 0.0], "misconvergence": 3.0, "backscatter": 0.03, "haze": 0.02, "swelling": 0.004, "loosening": 0.05, "supply_time": 0.004 }
+            "beam": { "lines": { "count": 480, "fields": 2 }, "spot": [0.00045, 0.00095], "red": [2e-5, 0.0], "blue": [-2e-5, 0.0], "misconvergence": 3.0, "backscatter": 0.03, "haze": 0.02, "swelling": 0.004, "loosening": 0.05, "supply_time": 0.004 }
         },
         "gdm_fw900": {
             "title": "Sony GDM-FW900",
             "source": "Picture of 482.1 by 308.2 mm and a grille of 0.23 to 0.27 mm as commonly stated. Beam, landing, glass and supply estimated",
             "screen": { "face": { "size": [0.4821, 0.3082], "corner": 0.003, "bezel": 0.015, "frame": [0.12, 0.12, 0.13], "gloss": 0.05, "glass": "tinted" }, "rate": 85.0, "pitch": 0.00025, "layout": "aperture_grille" },
             "phosphor": "p22",
-            "beam": { "lines": 1200, "spot": [0.00025, 0.00038], "red": [1e-5, 0.0], "blue": [-1e-5, 0.0], "misconvergence": 4.0, "backscatter": 0.02, "haze": 0.012, "swelling": 0.002, "loosening": 0.03, "supply_time": 0.004 }
+            "beam": { "lines": { "count": 1200 }, "spot": [0.00025, 0.00038], "red": [1e-5, 0.0], "blue": [-1e-5, 0.0], "misconvergence": 4.0, "backscatter": 0.02, "haze": 0.012, "swelling": 0.002, "loosening": 0.03, "supply_time": 0.004 }
         },
         "1084s": {
             "title": "Commodore 1084S",
             "source": "Slots of 0.42 mm as commonly stated. Beam, landing, glass and supply estimated",
             "screen": { "face": { "size": [0.27, 0.2], "curvature": [1.33, 1.33], "corner": 0.012, "bezel": 0.02, "frame": [0.55, 0.52, 0.45], "gloss": 0.05, "glass": "etched" }, "rate": 59.94, "pitch": 0.00084, "layout": "slot_mask" },
             "phosphor": "ebu",
-            "beam": { "lines": 240, "spot": [0.0005, 0.0011], "red": [5e-5, 3e-5], "blue": [-5e-5, -2e-5], "misconvergence": 4.0, "backscatter": 0.05, "haze": 0.04, "swelling": 0.02, "loosening": 0.25, "supply_time": 0.006 }
+            "beam": { "lines": { "count": 240 }, "spot": [0.0005, 0.0011], "red": [5e-5, 3e-5], "blue": [-5e-5, -2e-5], "misconvergence": 4.0, "backscatter": 0.05, "haze": 0.04, "swelling": 0.02, "loosening": 0.25, "supply_time": 0.006 }
         },
         "ibm_5153": {
             "title": "IBM 5153",
             "source": "Dots of 0.43 mm and 200 lines as commonly stated. Beam, landing, glass and supply estimated",
             "screen": { "face": { "size": [0.245, 0.18], "curvature": [1.67, 1.67], "corner": 0.012, "bezel": 0.025, "frame": [0.5, 0.47, 0.4], "gloss": 0.05, "glass": "etched" }, "rate": 59.92, "pitch": 0.00043, "layout": "dot_mask" },
             "phosphor": "p22",
-            "beam": { "lines": 200, "spot": [0.0004, 0.0008], "red": [8e-5, 5e-5], "blue": [-7e-5, -4e-5], "misconvergence": 4.0, "backscatter": 0.05, "haze": 0.04, "swelling": 0.02, "loosening": 0.25, "supply_time": 0.006 }
+            "beam": { "lines": { "count": 200 }, "spot": [0.0004, 0.0008], "red": [8e-5, 5e-5], "blue": [-7e-5, -4e-5], "misconvergence": 4.0, "backscatter": 0.05, "haze": 0.04, "swelling": 0.02, "loosening": 0.25, "supply_time": 0.006 }
         },
         "television_27_inch": {
             "title": "27 inch television",
             "source": "Estimated",
             "screen": { "face": { "size": [0.549, 0.411], "curvature": [0.91, 0.91], "corner": 0.025, "bezel": 0.03, "frame": [0.012, 0.012, 0.013], "gloss": 0.08, "glass": "clear" }, "rate": 29.97, "pitch": 0.0015, "layout": "slot_mask" },
             "phosphor": "p22",
-            "beam": { "lines": 480, "fields": 2, "spot": [0.0007, 0.0015], "red": [0.0001, 0.0001], "blue": [-8e-5, -0.0001], "misconvergence": 8.0, "backscatter": 0.06, "haze": 0.05, "swelling": 0.035, "loosening": 0.45, "supply_time": 0.005 }
+            "beam": { "lines": { "count": 480, "fields": 2 }, "spot": [0.0007, 0.0015], "red": [0.0001, 0.0001], "blue": [-8e-5, -0.0001], "misconvergence": 8.0, "backscatter": 0.06, "haze": 0.05, "swelling": 0.035, "loosening": 0.45, "supply_time": 0.005 }
         },
         "delta_gun": {
             "title": "Delta gun television",
             "source": "Estimated, a color set of the 1960s",
             "screen": { "face": { "size": [0.404, 0.303], "curvature": [1.54, 1.54], "corner": 0.045, "bezel": 0.03, "frame": [0.08, 0.045, 0.025], "gloss": 0.06, "glass": "clear" }, "rate": 29.97, "pitch": 0.0006, "layout": "dot_mask" },
             "phosphor": "p22",
-            "beam": { "lines": 480, "fields": 2, "spot": [0.0007, 0.0018], "red": [0.00025, 0.00015], "blue": [-0.0002, -0.00012], "misconvergence": 4.0, "backscatter": 0.09, "haze": 0.06, "swelling": 0.05, "loosening": 0.6, "supply_time": 0.008 }
+            "beam": { "lines": { "count": 480, "fields": 2 }, "spot": [0.0007, 0.0018], "red": [0.00025, 0.00015], "blue": [-0.0002, -0.00012], "misconvergence": 4.0, "backscatter": 0.09, "haze": 0.06, "swelling": 0.05, "loosening": 0.6, "supply_time": 0.008 }
         },
         "macintosh": {
             "title": "Macintosh",
             "source": "342 lines at 60.15 Hz as commonly stated. Beam, landing, glass and supply estimated",
             "screen": { "face": { "size": [0.178, 0.119], "curvature": [2.0, 2.0], "corner": 0.006, "bezel": 0.02, "frame": [0.52, 0.49, 0.42], "gloss": 0.05, "glass": "clear" }, "rate": 60.15 },
             "phosphor": "p4",
-            "beam": { "lines": 342, "spot": [0.0003, 0.00045], "backscatter": 0.05, "haze": 0.03, "swelling": 0.015, "loosening": 0.2, "supply_time": 0.004 }
+            "beam": { "lines": { "count": 342 }, "spot": [0.0003, 0.00045], "backscatter": 0.05, "haze": 0.03, "swelling": 0.015, "loosening": 0.2, "supply_time": 0.004 }
         },
         "ibm_5151": {
             "title": "IBM 5151",
             "source": "350 lines at 50 Hz on P39 as commonly stated. Beam, landing, glass and supply estimated",
             "screen": { "face": { "size": [0.224, 0.15], "curvature": [1.67, 1.67], "corner": 0.01, "bezel": 0.025, "frame": [0.5, 0.47, 0.4], "gloss": 0.05, "glass": "etched" }, "rate": 50.0 },
             "phosphor": "p39",
-            "beam": { "lines": 350, "spot": [0.0003, 0.0005], "backscatter": 0.05, "haze": 0.04, "swelling": 0.02, "loosening": 0.25, "supply_time": 0.005 }
+            "beam": { "lines": { "count": 350 }, "spot": [0.0003, 0.0005], "backscatter": 0.05, "haze": 0.04, "swelling": 0.02, "loosening": 0.25, "supply_time": 0.005 }
         },
         "amber_terminal": {
             "source": "Estimated",
             "screen": { "face": { "size": [0.224, 0.15], "curvature": [1.67, 1.67], "corner": 0.01, "bezel": 0.025, "frame": [0.3, 0.28, 0.24], "gloss": 0.05, "glass": "etched" }, "rate": 60.0 },
             "phosphor": "p3",
-            "beam": { "lines": 240, "spot": [0.00035, 0.0006], "backscatter": 0.05, "haze": 0.04, "swelling": 0.025, "loosening": 0.3, "supply_time": 0.005 }
+            "beam": { "lines": { "count": 240 }, "spot": [0.00035, 0.0006], "backscatter": 0.05, "haze": 0.04, "swelling": 0.025, "loosening": 0.3, "supply_time": 0.005 }
         },
         "desktop_lcd": {
             "title": "Desktop LCD",

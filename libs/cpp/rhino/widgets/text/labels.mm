@@ -141,6 +141,19 @@ auto Panel_footprint::overlaps(ON_BoundingBox other) const -> bool {
     return other.Intersection(box) && meets();
 }
 
+auto Panel_footprint::hides(const ON_3dPoint& root, const View& view) const -> bool {
+    return view.viewport
+        .transform([&](const ON_Viewport& camera) {
+            ON_Line sight;
+            double pixels = 0.0;
+            const auto met = plane.and_then([&](const ON_Plane& flat) { return camera.GetFrustumLine(root.x, root.y, sight) ? crossing_of(sight, flat) : std::nullopt; });
+            const double depth = met.transform([&camera](const ON_3dPoint& at) { return (camera.CameraLocation() - at) * camera.CameraZ(); }).value_or(farthest);
+            const double pixel = camera.GetWorldToScreenScale(depth, &pixels) && pixels > 0.0 ? 1.0 / pixels : 0.0;
+            return root.z - depth > pixel;
+        })
+        .value_or(false);
+}
+
 auto resolve_candidates(std::span<Label_slot> board, std::span<const Cover> covers, std::span<const Panel_footprint> panels, const View& view) -> void {
     struct Priced {
         double cost;
@@ -182,10 +195,15 @@ auto resolve_candidates(std::span<Label_slot> board, std::span<const Cover> cove
             return panel.part == candidate.part
                    || (menu && (panel.part == *menu || (slot.rows->facts[panel.part].menu == menu && slot.rows->parts[panel.part].group == slot.rows->parts[candidate.part].group)));
         };
+        const auto lies_on = [&](const Panel_footprint& panel) {
+            const bool below = panel.part < candidate.part && slot.rows && !slot.rows->facts[panel.part].menu;
+            const ON_3dPoint& root = candidate.root;
+            return below && (menu || (panel.box.IsPointIn(ON_3dPoint{root.x, root.y, 0.0}) && !panel.hides(root, view)));
+        };
         const auto obstructed = [&](const ON_BoundingBox& box) {
             return any_overlap(obstacles, box, [&](std::size_t index) {
                 const auto& panel = panels[index];
-                return (panel.list != slot.list || !owns(panel)) && panel.overlaps(box);
+                return (panel.list != slot.list || !(owns(panel) || lies_on(panel))) && panel.overlaps(box);
             });
         };
         const auto price = [&](std::uint32_t index) {
@@ -292,6 +310,7 @@ auto ranked(const Reader& reader, const View& view, const ON_3dPoint& at, Candid
     candidate.stands = candidate.claim == Claim::handle || (candidate.claim == Claim::readout && is_active(reader)) || (candidate.claim == Claim::inset && candidate.options.size() == 1U);
     candidate.part = reader.part();
     candidate.depth = -(view.projection.camera * at).z;
+    candidate.root = candidate.root.IsValid() ? candidate.root : rooted(view, at);
     const auto& kept = reader.evaluation().chosen;
     const auto found = candidate.options.empty() ? kept.end() : kept.find(candidate_key_of(candidate));
     candidate.chosen = found == kept.end() ? std::nullopt : std::optional{found->second};
@@ -435,7 +454,8 @@ auto ticks_of(const Reader& reader, CRhinoDisplayPipeline& pipeline, const View&
     const std::vector<Mark>& labels = marks_of(reader, primitive, drawn, pipeline).labels;
     return std::views::zip_transform(
                [&reader, &view, primitive, allowance = std::max(ruler.tick_spacing, style.gap)](std::uint32_t index, const Mark& mark) {
-                   return ranked(reader, view, reader.placement().frame.origin, {.anchor = mark.anchor, .most = allowance, .primitive = primitive, .run = index, .claim = Claim::tick});
+                   return ranked(
+                       reader, view, reader.placement().frame.origin, {.anchor = mark.anchor, .root = mark.root, .most = allowance, .primitive = primitive, .run = index, .claim = Claim::tick});
                },
                indices_of(labels),
                labels)
@@ -632,7 +652,8 @@ auto collect_panels(const List& list, Evaluation& held, const CRhinoDisplayPipel
         auto corners = style.corners;
         std::ranges::transform(corners, corners.begin(), [&](double corner) { return static_cast<double>(pixel_length(style, corner) + halo); });
         const auto on_copy = [&](std::uint32_t copy) {
-            const ON_Xform device = held.view.device * (pipeline.ModelTransform() * placement.frame.placed(copy));
+            const ON_Xform model = pipeline.ModelTransform() * placement.frame.placed(copy);
+            const ON_Xform device = held.view.device * model;
             const auto footprint = [&](std::uint32_t primitive) {
                 return as<rhino_path>(reader.rows().primitives[primitive])
                     .and_then([&](const rhino_path& path) { return panel_box_of(path, reader.cache(primitive), style, device); })
@@ -641,7 +662,19 @@ auto collect_panels(const List& list, Evaluation& held, const CRhinoDisplayPipel
                         drawn.InflateRect(halo, halo);
                         const ON_3dPoint low{static_cast<double>(drawn.left), static_cast<double>(drawn.top), 0.0};
                         const ON_3dPoint high{static_cast<double>(drawn.right), static_cast<double>(drawn.bottom), 0.0};
-                        return Panel_footprint{.box = ON_BoundingBox{low, high}, .corners = corners, .list = list.handle, .part = reader.part()};
+                        const Primitive_cache& built = reader.cache(primitive);
+                        ON_Plane plane;
+                        const bool flat = !built.strokes.empty() && built.strokes.front().curve->IsPlanar(&plane) && plane.Transform(model);
+                        ON_BoundingBox seen = built.bounds;
+                        const bool placed = seen.Transform(held.view.projection.camera * model);
+                        return Panel_footprint{
+                            .box = ON_BoundingBox{low, high},
+                            .corners = corners,
+                            .list = list.handle,
+                            .plane = flat ? std::optional{plane} : std::nullopt,
+                            .farthest = placed ? -seen.m_min.z : std::numeric_limits<double>::infinity(),
+                            .part = reader.part()
+                        };
                     });
             };
             panels.append_range(facts.strokes_on(copy) | std::views::transform(footprint) | std::views::join);

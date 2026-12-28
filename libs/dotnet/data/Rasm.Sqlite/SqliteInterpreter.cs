@@ -28,7 +28,8 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
     private static readonly ConditionalWeakTable<StoreSchema, ConcurrentDictionary<Option<string>, Lazy<Fin<SqliteSchema>>>> s_schemas = [];
     private static readonly HashMap<int, StorageReason> s_reasons = toHashMap(Seq<(StorageReason Reason, Seq<int> Codes)>(
             (StorageReason.Contended, [raw.SQLITE_BUSY, raw.SQLITE_LOCKED]),
-            (StorageReason.Unavailable, [raw.SQLITE_IOERR, raw.SQLITE_FULL, raw.SQLITE_CANTOPEN, raw.SQLITE_NOMEM, raw.SQLITE_PROTOCOL, raw.SQLITE_NOLFS]),
+            (StorageReason.Full, [raw.SQLITE_FULL]),
+            (StorageReason.Unavailable, [raw.SQLITE_IOERR, raw.SQLITE_CANTOPEN, raw.SQLITE_NOMEM, raw.SQLITE_PROTOCOL, raw.SQLITE_NOLFS]),
             (StorageReason.Taken, [raw.SQLITE_CONSTRAINT_UNIQUE, raw.SQLITE_CONSTRAINT_PRIMARYKEY, raw.SQLITE_CONSTRAINT_ROWID]),
             (StorageReason.Invalid, [raw.SQLITE_CONSTRAINT, raw.SQLITE_TOOBIG, raw.SQLITE_MISMATCH, raw.SQLITE_RANGE]),
             (StorageReason.Corrupt, [raw.SQLITE_CORRUPT, raw.SQLITE_NOTADB]),
@@ -143,15 +144,15 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
     private IO<Seq<SchemaStep>> ApplySchema(SchemaMode mode)
         => database.Session(SqlAccess.Write, None, db => database.Schema.Apply(db, mode), suspendForeignKeys: true);
 
-    protected override Fin<Execution<Seq<MaintenanceStep>>> Maintain(MaintenanceMode mode, Retention retention) {
-        return Fault.Unless(retention.SilentSubscribers.IsNone, StorageReason.Unsupported, (Engine: typeof(SqliteInterpreter), retention.SilentSubscribers))
+    protected override Fin<Execution<Seq<MaintenanceStep>>> Maintain(Maintenance policy, bool inspect) {
+        return Fault.Unless(policy.SilentSubscribers.IsNone, StorageReason.Unsupported, (Engine: typeof(SqliteInterpreter), policy.SilentSubscribers))
             .Bind(_ => Session(SqlAccess.Write, MaintainDatabase));
 
         IO<Seq<MaintenanceStep>> MaintainDatabase(DataConnection db, Instant at)
-            => from cleared in Cleared<long>(db, at, mode, retention)
-               from merged in database.Schema.Merged(db, mode)
+            => from cleared in Cleared<long>(db, at, policy, inspect)
+               from merged in database.Schema.Merged(db, inspect)
                from freed in IO.liftAsync(env => db.ExecuteAsync<long>("SELECT freelist_count FROM pragma_freelist_count", env.Token))
-               from settled in when(mode is MaintenanceMode.Apply, db.Executed("PRAGMA incremental_vacuum; PRAGMA optimize;"))
+               from settled in unless(inspect, db.Executed("PRAGMA incremental_vacuum; PRAGMA optimize;"))
                from found in database.Schema.Damaged(db)
                select cleared + merged + Emptied("freelist", freed) + found;
     }
@@ -266,18 +267,18 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
 
     // --- [SEARCH]
 
-    protected override Fin<Execution<Seq<Hit<TRow>>>> QueryIndex<TRow>(SearchMode mode, Option<Filter<TRow>> filter, int limit)
+    protected override Fin<Execution<Seq<Hit<TRow>>>> QueryIndex<TRow>(SearchRequest request, Option<Filter<TRow>> filter, int limit)
         => (database.Schema.Table(typeof(TRow)), filter.Traverse(held => held.Predicate(Mapping)).As())
             .Apply(static (table, predicate) => (table, predicate))
             .As()
             .Bind(search => Searched<TRow, long>(
-                mode,
+                request,
                 limit,
                 search.table.RowId,
                 search.table.Lexical.ToSeq().Bind(static index => index.Columns.Map(static entry => entry.Column)),
                 search.predicate,
                 (rowId, lexemes, depth) => IndexQueries.Worded(search.table, rowId, lexemes, search.predicate, depth),
-                (rowId, embedding, depth) => IndexQueries.Embedded(database.Schema.Vec0.IsSome, search.table, rowId, embedding, search.predicate, mode.VectorSearch, depth),
+                (rowId, embedding, depth) => IndexQueries.Embedded(database.Schema.Vec0.IsSome, search.table, rowId, embedding, search.predicate, request.Exact, depth),
                 search.table.Vector.Map(static vector => vector.Metric)));
 
     protected override Fin<Execution<Unit>> RebuildIndex<TRow>()

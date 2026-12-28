@@ -1,4 +1,3 @@
-public import EffectsLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
 public import SwiftUI
@@ -7,7 +6,7 @@ public import SwiftUI
 
 public protocol BackgroundEffect: DrawnEffect {}
 
-private struct BackgroundSurface<Background: BackgroundEffect>: FiniteSurfaceEffect {
+private struct BackgroundSurface<Background: BackgroundEffect>: FiniteSurfaceEffect, UnkeptEffect {
     let effect: Background
     let configuration: MetalSurfaceConfiguration
 

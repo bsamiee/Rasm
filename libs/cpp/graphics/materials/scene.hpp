@@ -59,6 +59,12 @@ struct material_vertex {
     packed_float2 place MEANING("Meters from the corner of the surface the maps cover");
 };
 
+enum __attribute__((flag_enum)) material_part_flags : uint32_t {
+    material_part_flags_none = 0U,
+    material_part_flags_sheet MEANING("The form has no inside, as a plane without depth. Light crosses the thickness its material states there, and goes on in the open") = 1U << 0U,
+    material_part_flags_pane MEANING("Light may cross it as a clear pane, whose color its shadow takes") = 1U << 1U
+};
+
 struct material_part {
     material_texel uniform_texel MEANING("Rows every texel shares");
 #ifdef __METAL_VERSION__
@@ -73,7 +79,7 @@ struct material_part {
     DEVICE_POINTER(uint32_t) objects MEANING("Part each triangle belongs to, which counts on from the object of the shape, null for one");
     packed_float2 extent MEANING("Meters the maps cover");
     uint32_t material MEANING("Number of the material in the identity plane");
-    uint32_t sheet MEANING("1 where the form has no inside, as a plane without depth. Light crosses the thickness its material states there, and goes on in the open");
+    material_part_flags flags;
     metal_fiber fiber MEANING("How light crosses each strand, unused by triangles");
 };
 
@@ -124,8 +130,6 @@ enum __attribute__((flag_enum)) material_path_state : uint32_t {
     material_path_state_scattered = 1U << 2U,
     material_path_state_dispersed = 1U << 3U
 };
-
-enum material_ray : uint32_t { material_ray_path, material_ray_shadow, material_ray_kinds };
 
 struct material_path {
     packed_float3 origin MEANING("Where the path stands, in meters");

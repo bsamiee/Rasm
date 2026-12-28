@@ -90,6 +90,10 @@ inline auto screen_point(const ON_Xform& screen, const ON_3dPoint& point) -> std
     return projected(screen, point).transform([](const ON_3dPoint& at) static { return ON_2dPoint{at}; });
 }
 
+inline auto rooted(const View& view, const ON_3dPoint& point) -> ON_3dPoint {
+    return screen_point(view.device, point).transform([&](const ON_2dPoint& at) { return ON_3dPoint{at.x, at.y, -(view.projection.camera * point).z}; }).value_or(ON_3dPoint::UnsetPoint);
+}
+
 inline auto clip_planes(const CRhinoDisplayPipeline& pipeline, std::optional<const ON_Xform&> world_to_local = std::nullopt) -> ON_SimpleArray<ON_PlaneEquation> {
     const auto* const engine = pipeline.Engine();
     return engine != nullptr && engine->UseClipPlanes() ? engine->GetEnabledClipPlanes(world_to_local ? &*world_to_local : nullptr) : ON_SimpleArray<ON_PlaneEquation>{};

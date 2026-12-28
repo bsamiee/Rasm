@@ -90,6 +90,9 @@ auto CRhinoDisplayPipeline_Fill2dDisplayPathGradient(CRhinoDisplayPipeline* _Non
     CRhinoCacheHandle* _Nullable cache) noexcept -> void;
 }
 
+auto draw_annotation_with_pen(CRhinoDisplayPipeline& pipeline, ON_Annotation* _Nonnull annotation, const CRhinoDisplayPen& pen, CRhinoCacheHandle* _Nullable cache)
+    -> void __asm__("__ZN23CRhinoAnnotationDrawing16DrawOnAnnotationER21CRhinoDisplayPipelineP13ON_AnnotationRK16CRhinoDisplayPenP17CRhinoCacheHandle");
+
 using data::outcomes::all;
 using data::outcomes::borrowed;
 using data::outcomes::build_from;
@@ -417,40 +420,70 @@ auto draw_preview(CRhinoDisplayPipeline& target, const rhino_preview& preview, c
     });
 }
 
+auto draw_annotation(CRhinoDisplayPipeline& target, const ON_Annotation& stated, const rhino_annotation_preview& settings, rhino_color color) -> std::expected<void, values::Rhino_error> {
+    const std::unique_ptr<ON_Geometry> held{stated.Duplicate()};
+    const auto size = [&](ON_Annotation& drawn) {
+        const auto* const document = target.GeometrySource();
+        return present(CRhinoDimStyle::ParentDimstyle(document, drawn.DimensionStyleId()), values::Rhino_error::missing).and_then([&](const ON_DimStyle& parent) {
+            const ON_DimStyle& style = drawn.DimensionStyle(parent);
+            return values::positive(settings.height / (style.TextHeight() * CRhinoAnnotation::GetAnnotationScale(document, &style, target.GetRhinoVP()))).transform([&](double scale) {
+                drawn.ScaleOverrideDimstyle(&parent, scale);
+            });
+        });
+    };
+    return build_from(
+        [&](ON_Annotation& drawn, const CRhinoDisplayEngine&, const auto& pen) {
+            return (settings.height == 0.0 ? all<values::Rhino_error>() : size(drawn)).transform([&] { draw_annotation_with_pen(target, &drawn, *pen, nullptr); });
+        },
+        present(ON_Annotation::Cast(held.get()), values::Rhino_error::out_of_memory),
+        present(target.Engine(), values::Rhino_error::declined),
+        values::positive(settings.thickness).and_then([&](double) {
+            return make_pen(
+                {.color = color,
+                    .thickness_space = std::to_underlying(ON::coordinate_system::screen_cs),
+                    .pattern_scale = 1.0F,
+                    .thickness = settings.thickness,
+                    .taper_thickness = -1.0F,
+                    .end_thickness = -1.0F});
+        }));
+}
+
 auto outlined(const rhino_object& object) -> std::expected<std::reference_wrapper<const CRhinoObject>, values::Rhino_error> {
-    return all(values::require_main_thread(), require(!ON_UuidIsNil(std::bit_cast<ON_UUID>(object.id)), values::Rhino_error::invalid)).and_then([&object] { return values::object_of(object); });
+    return require(!ON_UuidIsNil(std::bit_cast<ON_UUID>(object.id)), values::Rhino_error::invalid).and_then([&object] { return values::object_of(object); });
 }
 
 }
 
 extern "C" rhino_status rhino_preview_draw(CRhinoDisplayPipeline* pipeline, const rhino_preview* preview) noexcept {
-    return values::boundary(
-        [](CRhinoDisplayPipeline& target, const rhino_preview& described) static {
-            return values::require_main_thread().and_then([&] {
-                return values::visit_enumerator(described.kind,
-                    Overloaded{
-                        [&](magic_enum::enum_constant<rhino_preview_kind_zebra>) { return draw_preview(target, described, zebra_of(described.data.zebra)); },
-                        [&](magic_enum::enum_constant<rhino_preview_kind_curvature>) {
-                            return curvature_of(described.data.curvature).and_then([&](const auto& curvature) { return draw_preview(target, described, curvature); });
-                        },
-                        [&](magic_enum::enum_constant<rhino_preview_kind_draft_angle>) { return draw_preview(target, described, draft_angle_of(described.data.draft_angle)); },
-                        [&](magic_enum::enum_constant<rhino_preview_kind_silhouette>) {
-                            const rhino_silhouette_preview& settings = described.data.silhouette;
-                            return outlined(described.object).and_then([&](const CRhinoObject& object) {
-                                return require(target.DrawSilhouette(&object, settings.thickness, values::color_of(described.color), settings.pattern), values::Rhino_error::declined);
-                            });
-                        },
-                        [&](magic_enum::enum_constant<rhino_preview_kind_technical_wires>) {
-                            const rhino_technical_preview& settings = described.data.technical_wires;
-                            return outlined(described.object).and_then([&](const CRhinoObject& object) {
-                                return present(target.Engine(), values::Rhino_error::declined).transform([&](CRhinoDisplayEngine& engine) {
-                                    engine.DrawTechnicalWires(object, values::color_of(described.color), settings.border, settings.silhouette, settings.crease);
-                                });
-                            });
-                        }
+    return values::boundary(values::main_thread_only([](CRhinoDisplayPipeline& target, const rhino_preview& described) static {
+        return values::visit_enumerator(described.kind,
+            Overloaded{
+                [&](magic_enum::enum_constant<rhino_preview_kind_zebra>) { return draw_preview(target, described, zebra_of(described.data.zebra)); },
+                [&](magic_enum::enum_constant<rhino_preview_kind_curvature>) {
+                    return curvature_of(described.data.curvature).and_then([&](const auto& curvature) { return draw_preview(target, described, curvature); });
+                },
+                [&](magic_enum::enum_constant<rhino_preview_kind_draft_angle>) { return draw_preview(target, described, draft_angle_of(described.data.draft_angle)); },
+                [&](magic_enum::enum_constant<rhino_preview_kind_silhouette>) {
+                    const rhino_silhouette_preview& settings = described.data.silhouette;
+                    return outlined(described.object).and_then([&](const CRhinoObject& object) {
+                        return require(target.DrawSilhouette(&object, settings.thickness, values::color_of(described.color), settings.pattern), values::Rhino_error::declined);
                     });
+                },
+                [&](magic_enum::enum_constant<rhino_preview_kind_technical_wires>) {
+                    const rhino_technical_preview& settings = described.data.technical_wires;
+                    return outlined(described.object).and_then([&](const CRhinoObject& object) {
+                        return present(target.Engine(), values::Rhino_error::declined).transform([&](CRhinoDisplayEngine& engine) {
+                            engine.DrawTechnicalWires(object, values::color_of(described.color), settings.border, settings.silhouette, settings.crease);
+                        });
+                    });
+                },
+                [&](magic_enum::enum_constant<rhino_preview_kind_annotation>) {
+                    return present(described.geometry, values::Rhino_error::invalid)
+                        .and_then([](const ON_Geometry& subject) static { return present(ON_Annotation::Cast(&subject), values::Rhino_error::unsupported); })
+                        .and_then([&](const ON_Annotation& stated) { return draw_annotation(target, stated, described.data.annotation, described.color); });
+                }
             });
-        },
+    }),
         borrowed(pipeline),
         borrowed(preview));
 }

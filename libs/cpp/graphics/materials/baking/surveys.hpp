@@ -1,6 +1,6 @@
 #pragma once
 
-#import <Metal/MTLTexture.h>
+#include <Metal/Metal.h>
 #include <objc/objc.h>
 
 #include <algorithm>
@@ -126,6 +126,11 @@ struct Wanted_measures {
 };
 
 struct Surveys {
+    Surveys(Recorder& into, const Environment& around)
+        : recorder{into}, environment{around} {}
+
+    Surveys(const Surveys&) = delete;
+
     Recorder& recorder;
     const Environment& environment;
     Wanted_measures wanted{};
@@ -137,6 +142,7 @@ struct Surveys {
     std::map<std::size_t, Relief_forming> forming{};
     const Surveys* _Nullable storms{};
     bool measured{};
+    std::vector<std::vector<std::size_t>> nodes{};
 
     auto plan(const Program& program, const Evaluations& evaluations, std::span<const Forming_plan> formings) -> void;
 
@@ -193,8 +199,8 @@ struct Surveys {
     }
 
     auto measured_before(std::size_t surface) const -> bool {
-        const auto measures = [=, this](std::size_t index) { return sites[index + 1U].input || !sites[index + 1U].fields.empty() || (index + 1U < surface && sites[index + 1U].output); };
-        return (surface > 0U && sites[0].output) || std::ranges::any_of(nodes_[surface], measures);
+        const auto measures = [surface, this](std::size_t index) { return sites[index + 1U].input || !sites[index + 1U].fields.empty() || (index + 1U < surface && sites[index + 1U].output); };
+        return (surface > 0U && sites[0].output) || std::ranges::any_of(nodes[surface], measures);
     }
 
 private:
@@ -203,8 +209,6 @@ private:
     struct Support;
 
     auto support_of(const Relief_survey& survey) const -> Support;
-
-    std::vector<std::vector<std::size_t>> nodes_{};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

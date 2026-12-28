@@ -370,7 +370,7 @@ internal sealed record CalloutSheet(double Radius, Option<LensOutline> Outline, 
                    from width in StyleLength.Validated((float)path.Width)
                    let holes = path.Holes.Filter(static hole => !hole.IsEmpty && hole.ForAll(static point => point.IsValid))
                    select stroke.IsSome || fill.IsSome || hatch.IsSome
-                       ? Some(Traced(new Rasm.Skia.Figures.Figure.Path(path.Through.Map(At)) {
+                       ? Some(Traced(new Figure.Path(path.Through.Map(At)) {
                            Closed = path.Closed || fill.IsSome || hatch.IsSome || !holes.IsEmpty,
                            Holes = holes.Map(static hole => hole.Map(At)),
                            Interpolation = path.Interpolation,
@@ -388,7 +388,7 @@ internal sealed record CalloutSheet(double Radius, Option<LensOutline> Outline, 
             CalloutMark.Dot dot when dot.Center.IsValid && dot.Radius is > 0d and < double.PositiveInfinity
                 => from color in Color(dot.Color)
                    from diameter in StyleLength.Validated((float)(2d * dot.Radius))
-                   select Some(Traced(new Rasm.Skia.Figures.Figure.Points([At(dot.Center)]), ViewStyle.Unpainted with {
+                   select Some(Traced(new Figure.Points([At(dot.Center)]), ViewStyle.Unpainted with {
                        Strokes = Seq(new Stroke(new ColorValue.Fixed(color))),
                        Lengths = [(LengthProperty.Stroke, diameter)],
                    })),
@@ -469,7 +469,7 @@ internal sealed record CalloutSheet(double Radius, Option<LensOutline> Outline, 
         }
     }
 
-    private static Positioned Traced(Rasm.Skia.Figures.Figure figure, ViewStyle style) => new(Vector2.Zero, new View.Mark(figure) { Style = Styled(s_traced, style) });
+    private static Positioned Traced(Figure figure, ViewStyle style) => new(Vector2.Zero, new View.Mark(figure) { Style = Styled(s_traced, style) });
 
     private static ElementStyle Styled(StyleRole role, ViewStyle style) => new(role) { Rules = new StyleSheet(HashMap((role, style))) };
 

@@ -224,39 +224,34 @@ inline auto material_zoning::operator()(const Surface_state held) const -> Surfa
 }
 
 inline auto material_inclusions::operator()(const Surface_state held) const -> Surface_state {
-    struct Suspension {
-        Embedded_body seen;
-        float displaced MEANING("Meters of the body that gas stands in place of") = 0.0F;
-    };
-
     const Clear_matter host = Clear_matter::of(held.surface);
     const float body = host.thickness;
     const auto suspended = [&] {
-        const bool solid = matter.stated();
-        const Gas_wall wall{host.medium.index()};
-        const float3 color = solid ? float3(matter.solved().color) : float3(1.0F);
-        const float stopping = solid ? 1.0F : wall.turned();
         const float3 inward = -held.stock.normal();
         const auto drawn = lay_axes(direction, stretch);
         const float rate = metal::length(drawn * inward);
         const float above = shallowest * body;
+        const float middle = 0.5F * (shallowest + deepest) * body;
         const Packed packed = bodies.met(drawn * held.stock.shifted(inward * above), {.settings = {.recess = rate * (deepest * body - above)}});
         const Aggregate_sample front = packed.front;
-        const auto entered = [&] {
-            const Dual<2> rim = max(1.0F + front.edge * (2.0F / front.breadth), 0.0F);
-            const float turned = solid ? front.share.value : wall.turned(rim) * front.visible.value;
-            const float chord = front.breadth * metal::sqrt(metal::max(1.0F - rim.value * rim.value, 0.0F));
-            return Suspension{Embedded_body{}.behind(color, turned, above - front.crown.value / rate), metal::max(front.share.value - turned, 0.0F) * chord};
-        };
-        const Suspension found = front.breadth < INFINITY ? entered() : Suspension{};
         const float fines = packed.fines.value;
-        const float crossed = -metal::log(metal::max(1.0F - fines, FLT_EPSILON)) / body;
-        const auto clouded = [&] {
-            const float3 turned = (1.0F - host.medium.asymmetry) * float3(host.medium.scattering) + crossed * stopping * color;
-            return host.medium.attenuating(float3(host.medium.absorption) + crossed * (1.0F - color), turned, 0.0F).filling(held.surface, metal::max(body - found.displaced, 0.0F));
+        const float below = above - front.crown.value / rate;
+        const auto stones = [&] {
+            const float3 color(matter.solved().color);
+            return Embedded_body{}.behind(color, front.share.value, below).clouded(color, fines, middle);
         };
-        const auto seen = host.laid ? found.seen.behind(color, fines * stopping, 0.5F * (shallowest + deepest) * body) : found.seen;
-        return seen.seen_in(!host.laid && crossed + found.displaced > 0.0F ? held.with<&Surface_state::surface>(clouded()) : held, material_solid_constituent_inclusion);
+        const auto bubbles = [&] {
+            const float3 white(1.0F);
+            const Gas_wall wall{host.medium.index(), metal::mix(1.0F, bodies.shape.flatness, bodies.alignment) / rate};
+            const auto met = [&] {
+                const Dual<2> rim = max(1.0F + front.edge * (2.0F / front.breadth), 0.0F);
+                const float chord = wall.steepness * front.breadth * metal::sqrt(metal::max(1.0F - rim.value * rim.value, 0.0F));
+                return Embedded_body{}.clouded(white, wall.turned(rim) * front.visible.value, below, front.share.value * chord);
+            };
+            const Embedded_body seen = front.breadth < INFINITY ? met() : Embedded_body{};
+            return fines > 0.0F ? seen.clouded(white, 1.0F - metal::powr(1.0F - fines, wall.turned()), middle) : seen;
+        };
+        return (matter.stated() ? stones() : bubbles()).seen_in(held, material_solid_constituent_inclusion);
     };
     return bodies.volume * bodies.grading.coarsest() * body > 0.0F && deepest > shallowest ? suspended() : held;
 }

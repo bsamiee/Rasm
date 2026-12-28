@@ -25,6 +25,14 @@ typedef enum Paper_limit {
     paper_limit_marks = 32U
 } Paper_limit;
 
+enum : uint32_t {
+    rip_table_steps = 256U,
+    rip_table_run = 16U,
+    rip_table_runs = rip_table_steps / rip_table_run,
+    rip_table_width MEANING("Points of the path, then the circle around each run of them, then the length of the whole, the side torn away and whether it starts inside the sheet") = rip_table_steps
+        + rip_table_runs + 1U
+};
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 // --- [MARKS]
@@ -214,7 +222,7 @@ typedef struct Whole_sheet {
     Paper_marks_rows marks MEANING("Stains, drops, runs, pleats, ridges, bubbles and specks, in the order they came to the sheet");
 } Whole_sheet;
 
-static_assert(sizeof(Paper_marks) == 88U && sizeof(Paper_stock) == 268U && alignof(Paper_stock) == 4U);
+static_assert(sizeof(Paper_marks) == 88U && sizeof(Paper_stock) == 272U && alignof(Paper_stock) == 4U);
 static_assert(sizeof(Rip_point) == 8U && alignof(Rip_point) == 4U && sizeof(Paper_tear) == 24U && sizeof(Paper_rip) == 36U && sizeof(Paper_fastener) == 48U && alignof(Paper_fastener) == 4U);
 static_assert(sizeof(Paper_curl) == 28U && sizeof(Paper_waves) == 20U && sizeof(Paper_plate_mark) == 36U && sizeof(Paper_rubbing) == 16U);
 static_assert(sizeof(Paper_burn) == 68U && sizeof(Paper_age) == 32U && sizeof(Paper_punches) == 16U);
@@ -229,14 +237,6 @@ static inline auto tooth_of(const Paper_stock stock, const metal::texture2d<floa
     const auto own = with<&paper_tooth::seed>(stock.tooth, stock.tooth.seed + as_type<uint>(draw.seed) + draw.draw + draw.stream);
     const Paper_relief laid = own(along * point, along * texel, heights);
     return {laid.seen.pulled_back(along), laid.whole.pulled_back(along)};
-}
-
-static inline auto printed_place(const metal::texture2d<float, metal::access::read> places, const uint2 position, const float2 pixel) -> float2 {
-    const auto moved = [&] {
-        const float4 place = places.read(position);
-        return (pixel + place.xy) * float2(metal::copysign(1.0F, place.w), 1.0F);
-    };
-    return metal::is_null_texture(places) ? pixel : moved();
 }
 
 static inline auto swell(const float2 point, const float2 size, const float angle, const uint field) -> Dual<2> {

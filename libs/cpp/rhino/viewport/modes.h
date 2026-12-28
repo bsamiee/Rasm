@@ -99,9 +99,9 @@ typedef struct rhino_pipeline_stage {
 } rhino_pipeline_stage;
 
 typedef struct rhino_pipeline_callbacks {
-    rhino_status (*on)(void* context, const rhino_pipeline_stage* stage);
-    void (*released)(void* context);
-    void* context;
+    rhino_status (*on)(void* _Nullable context, const rhino_pipeline_stage* stage);
+    void (*_Nullable released)(void* _Nullable context);
+    void* _Nullable context;
 } rhino_pipeline_callbacks;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -6,6 +6,7 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/surfaces/location.h"
@@ -41,6 +42,7 @@ typedef struct SLOT(guide) material_guide {
     auto stated() const -> bool { return field != 0U || response.knots.count != 0U; }
 
     auto operator()(Surface_location at) const -> Dual<2>;
+    auto edge(Surface_location at) const -> Dual<2>;
     auto mean(float2 middle, metal::float2x2 sides) const -> float;
 #endif
 } material_guide;
@@ -87,6 +89,25 @@ inline auto material_field_map::mean(const float2 middle, const metal::float2x2 
 }
 
 inline auto material_guide::operator()(const Surface_location at) const -> Dual<2> { return response(field != 0U ? map(at) : Dual<2>()); }
+
+MEANING("The distance from an edge it holds, as the way to an edge that leaves the same share of the pixel below 0, since the mean of a distance loses what is thinner than a pixel") inline auto
+material_guide::edge(const Surface_location at) const -> Dual<2> {
+    const Dual<2> found = (*this)(at);
+    const float2 pitch(map.domain.texel_size);
+    const float width = at.footprint();
+    const float breadth = width / metal::min(pitch.x, pitch.y);
+    const auto counted = [&] {
+        const float level = metal::max(metal::log2(breadth) - 3.0F, 0.0F);
+        const float share = tapped_share([&](const float2 tap) {
+            const float2 place = at.point.xy + at.dx.xy * tap.x + at.dy.xy * tap.y - float2(map.origin);
+            return response(domain_sample(map.texture, map.domain, place / pitch, level).x).x / width;
+        });
+        const float away = width * metal::sin(metal::asin(1.0F - 2.0F * share) / 3.0F);
+        const float2 heading = metal::any(found.slope != 0.0F) ? safe_normalize(found.slope) : float2(1.0F, 0.0F);
+        return Dual<2>(share <= 0.0F ? metal::max(away, found.value) : share >= 1.0F ? metal::min(away, found.value) : away, width * heading);
+    };
+    return field != 0U && breadth > 1.0F && metal::abs(found.value) < 2.0F * width ? counted() : found;
+}
 
 inline auto material_guide::mean(const float2 middle, const metal::float2x2 sides) const -> float { return response(field != 0U ? map.mean(middle, sides) : 0.0F).x; }
 

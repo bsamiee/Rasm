@@ -201,6 +201,15 @@ static inline auto luminance(const metal::vec<T, 4> color, const float3 weights 
     return luminance(unpremultiply(color).rgb, weights);
 }
 
+static inline auto component_signal(const float3 code, const float2 shares = rec601_luma_weights.xz) -> float3 {
+    const float luma = code.g + metal::dot(code.rb - code.g, shares);
+    return float3(luma, code.br - luma);
+}
+
+static inline auto component_code(const float3 signal, const float2 shares = rec601_luma_weights.xz) -> float3 {
+    return signal.x + float3(signal.z, -metal::dot(shares, signal.zy) / (1.0F - shares.x - shares.y), signal.y);
+}
+
 static inline auto bright_light(const float3 color, const float threshold, const float knee) -> float3 {
     const float peak = metal::max3(color.r, color.g, color.b);
     const float bend = metal::min(knee, threshold);

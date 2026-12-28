@@ -79,7 +79,7 @@ auto wound(std::vector<simd_double2> line, vector_fill_rule rule) {
             return spans && start.x + (at.y - start.y) / (end.y - start.y) * (end.x - start.x) < at.x ? (start.y < end.y ? 1 : -1) : 0;
         });
         const auto winding = std::ranges::fold_left(crossed, 0, std::plus{});
-        return rule == vector_fill_rule_evenodd ? winding % 2 != 0 : winding != 0;
+        return rule == vector_fill_rule_even_odd ? winding % 2 != 0 : winding != 0;
     };
 }
 
@@ -136,7 +136,7 @@ auto fills() -> std::vector<Filled> {
     const auto starred = [&](vector_fill_rule rule) { return Filled{"star", Outline::line(std::span{star}.first(5U), true), rule, wound(star, rule)}; };
     return {
         starred(vector_fill_rule_nonzero),
-        starred(vector_fill_rule_evenodd),
+        starred(vector_fill_rule_even_odd),
         {"one curve that ends where it starts", Outline::cubic(loop), vector_fill_rule_nonzero, wound(traced([=](double t) { return cubic_at(loop, t); }), vector_fill_rule_nonzero)}
     };
 }

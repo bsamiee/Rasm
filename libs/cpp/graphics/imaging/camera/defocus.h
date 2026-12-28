@@ -194,7 +194,7 @@ typedef struct imaging_defocus_shot {
     imaging_defocus_shapes shapes MEANING("What the sheet of shapes holds, read where that is wanted");
     uint32_t halvings SUPPLIED("Times the whole picture was halved to the light that spreads far, 0 where a window gathers that light from around itself");
     metal_grid_origin origin SUPPLIED("First pixel of the picture in the whole one, for a part of it. The pictures of the fields lie over the whole, all others over the part");
-    metal_grid_origin whole SUPPLIED("Pixels of the whole picture. 0 where the picture is all of it");
+    metal_grid_origin whole SUPPLIED("Pixels of the whole picture. The projection and the sensor of the lens, the radius and the limit are then those of the whole. 0 where the picture is all of it");
 } imaging_defocus_shot;
 
 [[gnu::nothrow]]

@@ -7,7 +7,7 @@ internal import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct Painting: ComputeEffect {
+@MemberwiseInit(.public) public struct Painting: ComputeEffect, Simulated {
     public var painting: ImagePainting
     public var width: Double = 0.3
     public var pictures: [imaging_paint_role: any MTLTexture] = [:]
@@ -19,9 +19,7 @@ internal import ShadingLayout
 
     public var drivers: EffectDriver { motion == nil ? [] : .clock }
 
-    public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] {
-        painting.refusals + imaging_paint_work.refusals(of: depth, at: \.depth)
-    }
+    public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] { painting.refusals + imaging_paint_work.refusals(of: depth, at: \.depth) }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()

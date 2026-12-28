@@ -30,14 +30,17 @@ internal static partial class NativeFiles {
     private const int InvalidArgument = 22;
     private const int NotTty = 25;
     private const int TextFileBusy = 26;
+    private const int NoSpace = 28;
     private const int ReadOnlyFs = 30;
     private const int DarwinWouldBlock = 35;
     private const int LinuxNoSys = 38;
     private const int DarwinNotSupported = 45;
+    private const int DarwinOverQuota = 69;
     private const int DarwinStale = 70;
     private const int LinuxOpNotSupported = 95;
     private const int DarwinOpNotSupported = 102;
     private const int LinuxStale = 116;
+    private const int LinuxOverQuota = 122;
     private const int AtSymlinkNoFollow = 0x0100;
     private const int AtEmptyPath = 0x1000;
     private const uint StatxBasicMask = 0x0101u;
@@ -54,23 +57,37 @@ internal static partial class NativeFiles {
     private const int WinNotSameDevice = 17;
     private const int WinSharingViolation = 32;
     private const int WinLockViolation = 33;
+    private const int WinHandleDiskFull = 39;
     private const int WinNotSupported = 50;
     private const int WinFileExists = 80;
+    private const int WinDiskFull = 112;
     private const int WinAlreadyExists = 183;
 
+    private interface IFileStatus {
+        public ulong VolumeId { get; }
+        public ulong FileId { get; }
+        public ushort Mode { get; }
+    }
+
     [StructLayout(LayoutKind.Explicit, Size = 144)]
-    private readonly struct DarwinStat {
-        [FieldOffset(0x00)] public readonly int Dev;
-        [FieldOffset(0x04)] public readonly ushort Mode;
-        [FieldOffset(0x08)] public readonly ulong Ino;
+    private readonly struct DarwinStat : IFileStatus {
+        [FieldOffset(0x00)] private readonly int _device;
+        [FieldOffset(0x04)] private readonly ushort _mode;
+        [FieldOffset(0x08)] private readonly ulong _inode;
+        public ulong VolumeId => unchecked((uint)_device);
+        public ulong FileId => _inode;
+        public ushort Mode => _mode;
     }
 
     [StructLayout(LayoutKind.Explicit, Size = 256)]
-    private readonly struct LinuxStatx {
-        [FieldOffset(0x1C)] public readonly ushort Mode;
-        [FieldOffset(0x20)] public readonly ulong Ino;
-        [FieldOffset(0x88)] public readonly uint DevMajor;
-        [FieldOffset(0x8C)] public readonly uint DevMinor;
+    private readonly struct LinuxStatx : IFileStatus {
+        [FieldOffset(0x1C)] private readonly ushort _mode;
+        [FieldOffset(0x20)] private readonly ulong _inode;
+        [FieldOffset(0x88)] private readonly uint _major;
+        [FieldOffset(0x8C)] private readonly uint _minor;
+        public ulong VolumeId => ((ulong)_major << 32) | _minor;
+        public ulong FileId => _inode;
+        public ushort Mode => _mode;
     }
 
     [StructLayout(LayoutKind.Explicit, Size = 52)]
@@ -128,6 +145,9 @@ internal static partial class NativeFiles {
             DarwinWouldBlock or DarwinStale when OperatingSystem.IsMacOS() => StorageReason.Contended,
             LinuxWouldBlock or LinuxStale when !OperatingSystem.IsMacOS() => StorageReason.Contended,
             Exists => StorageReason.Taken,
+            NoSpace => StorageReason.Full,
+            DarwinOverQuota when OperatingSystem.IsMacOS() => StorageReason.Full,
+            LinuxOverQuota when !OperatingSystem.IsMacOS() => StorageReason.Full,
             CrossDevice => StorageReason.Invalid,
             InvalidArgument or NotTty when durability => StorageReason.Unsupported,
             InvalidArgument => StorageReason.Invalid,
@@ -145,6 +165,7 @@ internal static partial class NativeFiles {
             WinAccessDenied => StorageReason.AccessDenied,
             WinSharingViolation or WinLockViolation => StorageReason.Contended,
             WinFileExists or WinAlreadyExists => StorageReason.Taken,
+            WinHandleDiskFull or WinDiskFull => StorageReason.Full,
             WinNotSameDevice => StorageReason.Invalid,
             WinInvalidFunction or WinNotSupported => StorageReason.Unsupported,
             _ => StorageReason.Unavailable,
@@ -176,21 +197,31 @@ internal static partial class NativeFiles {
         => left.Exists(held => right.Exists(other => other.FileId == held.FileId));
 
     internal static Fin<Option<(ulong VolumeId, ulong FileId)>> Identity(FilePath path, bool follow)
-        => OperatingSystem.IsWindows()
-            ? WindowsIdentity(path, follow)
-            : UnixIdentity(StatUnix(path, follow), path, missingAllowed: true);
+        => (OperatingSystem.IsWindows(), OperatingSystem.IsMacOS(), follow) switch {
+            (true, _, _) => WindowsIdentity(path, follow),
+            (_, true, true) => Identified(DarwinStatus(path, out DarwinStat stat), stat, path, missingAllowed: true),
+            (_, true, false) => Identified(DarwinLinkStatus(path, out DarwinStat stat), stat, path, missingAllowed: true),
+            _ => Identified(Statx(LinuxAtFdCwd, path, follow ? 0 : AtSymlinkNoFollow, StatxBasicMask, out LinuxStatx stat), stat, path, missingAllowed: true),
+        };
 
     internal static Fin<Option<(ulong VolumeId, ulong FileId)>> Identity(SafeFileHandle handle, object subject)
-        => OperatingSystem.IsWindows()
-            ? WindowsHandleIdentity(handle, subject)
-            : UnixIdentity(StatHandleUnix(handle), subject, missingAllowed: false);
+        => (OperatingSystem.IsWindows(), OperatingSystem.IsMacOS()) switch {
+            (true, _) => WindowsHandleIdentity(handle, subject),
+            (_, true) => Identified(DarwinHandleStatus(handle, out DarwinStat stat), stat, subject, missingAllowed: false),
+            _ => Identified(StatxHandle(handle, "", AtEmptyPath, StatxBasicMask, out LinuxStatx stat), stat, subject, missingAllowed: false),
+        };
 
-    private static Fin<Option<(ulong VolumeId, ulong FileId)>> UnixIdentity((int Result, int Error, ulong Device, ulong Inode, ushort Mode) stat,
-        object subject, bool missingAllowed)
-        => stat switch {
-            (0, _, var device, var inode, var mode) => Some((VolumeId: device, FileId: inode)).Filter(_ => (mode & FileTypeMask) is RegularFile),
-            (_, NoEntry or NotDirectory, _, _, _) when missingAllowed => Option<(ulong VolumeId, ulong FileId)>.None,
-            (_, var code, _, _, _) => Refusal(code, subject),
+    [Description("Identity of the file the name leads to on the server, as a network drive answers a status by name from memory for seconds")]
+    internal static Fin<Option<(ulong VolumeId, ulong FileId)>> Reopened(FilePath path) {
+        using SafeFileHandle handle = Opened(path).Handle;
+        return handle.IsInvalid ? Option<(ulong VolumeId, ulong FileId)>.None : Identity(handle, path);
+    }
+
+    private static Fin<Option<(ulong VolumeId, ulong FileId)>> Identified<TStat>(int result, TStat stat, object subject, bool missingAllowed) where TStat : struct, IFileStatus
+        => (result is 0 ? 0 : Marshal.GetLastPInvokeError()) switch {
+            0 => Some((stat.VolumeId, stat.FileId)).Filter(_ => (stat.Mode & FileTypeMask) is RegularFile),
+            NoEntry or NotDirectory when missingAllowed => Option<(ulong VolumeId, ulong FileId)>.None,
+            var code => Refusal(code, subject),
         };
 
     private static Fin<Option<(ulong VolumeId, ulong FileId)>> WindowsIdentity(FilePath path, bool follow) {
@@ -215,34 +246,6 @@ internal static partial class NativeFiles {
             ? Some((VolumeId: (ulong)info.VolumeSerialNumber, FileId: ((ulong)info.FileIndexHigh << 32) | info.FileIndexLow))
                 .Filter(_ => ((FileAttributes)info.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) is FileAttributes.None)
             : WindowsRefusal(Marshal.GetLastPInvokeError(), subject);
-
-    private static (int Result, int Error, ulong Device, ulong Inode, ushort Mode) StatUnix(string path, bool follow) {
-        (int result, ulong device, ulong inode, ushort mode) = (OperatingSystem.IsMacOS(), RuntimeInformation.ProcessArchitecture, follow) switch {
-            (true, Architecture.Arm64, true) => (DarwinStatArm64(path, out DarwinStat stat), unchecked((uint)stat.Dev), stat.Ino, stat.Mode),
-            (true, Architecture.Arm64, false) => (DarwinLStatArm64(path, out DarwinStat stat), unchecked((uint)stat.Dev), stat.Ino, stat.Mode),
-            (true, _, true) => (DarwinStatX64(path, out DarwinStat stat), unchecked((uint)stat.Dev), stat.Ino, stat.Mode),
-            (true, _, false) => (DarwinLStatX64(path, out DarwinStat stat), unchecked((uint)stat.Dev), stat.Ino, stat.Mode),
-            (false, _, _) => (
-                Statx(LinuxAtFdCwd, path, follow ? 0 : AtSymlinkNoFollow, StatxBasicMask, out LinuxStatx info),
-                ((ulong)info.DevMajor << 32) | info.DevMinor,
-                info.Ino,
-                info.Mode),
-        };
-        return (result, result is 0 ? 0 : Marshal.GetLastPInvokeError(), device, inode, mode);
-    }
-
-    private static (int Result, int Error, ulong Device, ulong Inode, ushort Mode) StatHandleUnix(SafeFileHandle handle) {
-        (int result, ulong device, ulong inode, ushort mode) = (OperatingSystem.IsMacOS(), RuntimeInformation.ProcessArchitecture) switch {
-            (true, Architecture.Arm64) => (DarwinFStatArm64(handle, out DarwinStat stat), unchecked((uint)stat.Dev), stat.Ino, stat.Mode),
-            (true, _) => (DarwinFStatX64(handle, out DarwinStat stat), unchecked((uint)stat.Dev), stat.Ino, stat.Mode),
-            (false, _) => (
-                StatxHandle(handle, "", AtEmptyPath, StatxBasicMask, out LinuxStatx info),
-                ((ulong)info.DevMajor << 32) | info.DevMinor,
-                info.Ino,
-                info.Mode),
-        };
-        return (result, result is 0 ? 0 : Marshal.GetLastPInvokeError(), device, inode, mode);
-    }
 
     // --- [FOLDERS]
 
@@ -311,9 +314,14 @@ internal static partial class NativeFiles {
             }, subject, durability: true);
 
     internal static Fin<Unit> Flush(FolderPath folder) {
-        (int descriptor, int error) = Retried(() => Open(folder, OperatingSystem.IsMacOS() ? DarwinCloseOnExec : LinuxCloseOnExec));
-        using SafeFileHandle handle = new(descriptor, ownsHandle: true);
-        return Settled((descriptor, error), folder, durability: true).Bind(_ => Settled(Retried(() => Fsync(handle)), folder, durability: true));
+        (SafeFileHandle opened, (int Result, int Error) answer) = Opened(folder);
+        using SafeFileHandle handle = opened;
+        return Settled(answer, folder, durability: true).Bind(_ => Settled(Retried(() => Fsync(handle)), folder, durability: true));
+    }
+
+    private static (SafeFileHandle Handle, (int Result, int Error) Answer) Opened(string path) {
+        (int Result, int Error) answer = Retried(() => Open(path, OperatingSystem.IsMacOS() ? DarwinCloseOnExec : LinuxCloseOnExec));
+        return (new SafeFileHandle(answer.Result, ownsHandle: true), answer);
     }
 
     // --- [IMPORTS]
@@ -346,22 +354,13 @@ internal static partial class NativeFiles {
     private static partial nint PathConf(string path, int name);
 
     [LibraryImport("libc", EntryPoint = "stat", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
-    private static partial int DarwinStatArm64(string path, out DarwinStat stat);
+    private static partial int DarwinStatus(string path, out DarwinStat stat);
 
     [LibraryImport("libc", EntryPoint = "lstat", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
-    private static partial int DarwinLStatArm64(string path, out DarwinStat stat);
-
-    [LibraryImport("libc", EntryPoint = "stat$INODE64", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
-    private static partial int DarwinStatX64(string path, out DarwinStat stat);
-
-    [LibraryImport("libc", EntryPoint = "lstat$INODE64", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
-    private static partial int DarwinLStatX64(string path, out DarwinStat stat);
+    private static partial int DarwinLinkStatus(string path, out DarwinStat stat);
 
     [LibraryImport("libc", EntryPoint = "fstat", SetLastError = true)]
-    private static partial int DarwinFStatArm64(SafeFileHandle handle, out DarwinStat stat);
-
-    [LibraryImport("libc", EntryPoint = "fstat$INODE64", SetLastError = true)]
-    private static partial int DarwinFStatX64(SafeFileHandle handle, out DarwinStat stat);
+    private static partial int DarwinHandleStatus(SafeFileHandle handle, out DarwinStat stat);
 
     [LibraryImport("libc", EntryPoint = "statx", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
     private static partial int Statx(int dirfd, string path, int flags, uint mask, out LinuxStatx stat);

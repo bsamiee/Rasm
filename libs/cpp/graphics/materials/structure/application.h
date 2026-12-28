@@ -401,7 +401,7 @@ inline auto material_application::spacings() const -> metal::array<Pattern_steps
     };
     const auto unpassed = [&] {
         const auto bounded = [&] {
-            const Dual<2> beyond = -area(at);
+            const Dual<2> beyond = -area.edge(at);
             const auto sprayed = [&] {
                 constexpr float falloff = 1.8937F;
                 constexpr float middle = 1.5F;

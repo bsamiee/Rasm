@@ -90,8 +90,8 @@ public static class WidgetSource {
             return multipart ? new WidgetSource<TState>.State(source, new WidgetHost.Overlay { Document = Some(doc), Owner = Some(id) })
                 : new WidgetSource<TState>.State(source, new WidgetHost.Grips(doc, id)) {
                     Responses = new() {
-                        Replaced = Some<Func<TState, Fidelity, IO<RhinoObject>>>((state, fidelity) =>
-                            objects.Construct(doc, state, Some(fidelity)).Bind(made => pending.SwapIO(_ => Some(made.RuntimeSerialNumber)).Map(_ => made))),
+                        Replaced = Some<Func<TState, Quality, IO<RhinoObject>>>((state, quality) =>
+                            objects.Construct(doc, state, Some(quality)).Bind(made => pending.SwapIO(_ => Some(made.RuntimeSerialNumber)).Map(_ => made))),
                         GripsMoved = (moved, _) => IO.lift(() => ignore(Installed(moved.Installed.RuntimeSerialNumber))),
                     },
                 };

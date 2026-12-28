@@ -156,20 +156,10 @@ static inline auto sample_crystal_section(const material_granite_phase phase, co
         const float facing = distinct ? 1.0F : mirrors.seen;
         const float returned = mineral.glance * facing * metal::saturate(1.0F + 2.0F * grain.mottle * mottle.value) * (1.0F - metal::max(broad.opened, cross.opened)) * (1.0F - rim);
         const float3 flash = zoned(mineral.luster, cores.y) * returned;
-        const float3 left = rock.base.rgb * (1.0F - returned);
-        const float3 part = safe_div(flash, flash + left);
-        const float share = metal::max3(part.x, part.y, part.z);
-        const float3 whole = metal::max(metal::min(safe_div(left, float3(1.0F - share)), 1.0F), safe_div(flash, float3(share)));
-        const auto lit = with<&metal_surface_properties::haze,
-            &metal_surface_properties::haze_roughness,
-            &metal_surface_properties::haze_within,
-            &metal_surface_properties::haze_lean,
-            &metal_surface_properties::edge>(recolored(rock, whole),
-            float4(safe_div(flash, share * whole), share),
+        const auto lit = flashing(rock,
+            flash,
             distinct ? mineral.luster_roughness : variance_roughness(metal::min(spread + metric_relief(at, mirrors.plane).slope_variance(), 1.0F)),
-            1.0F,
-            distinct ? across.xy * metal::copysign(1.0F, across.z) : float2(0.0F),
-            float3(1.0F));
+            distinct ? across.xy * metal::copysign(1.0F, across.z) : float2(0.0F));
         const float density = distinct ? 0.0F : safe_div(returned, phase.growth.habit.size * phase.growth.habit.size);
         return returned > 0.0F ? with<&Crystal_section::surface, &Crystal_section::flakes>(plain, lit, shading::Flakes::of(density, mineral.luster_roughness)) : plain;
     };

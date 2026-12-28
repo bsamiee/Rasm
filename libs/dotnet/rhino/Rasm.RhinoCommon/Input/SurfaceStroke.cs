@@ -3,7 +3,6 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Blocks;
-using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Viewport;
@@ -181,35 +180,26 @@ public sealed record BrushStroke(SurfaceStroke Stroke, Seq<PlacedObject> On, Uni
     [ and ] change the width, Shift turns Straight around while it is held, and a pen says how firm the stroke is
     """)]
 public sealed record StrokeRequest(UnitsNet.Length Width) : Request<BrushStroke> {
-    [Description("Faces the brush lies on")]
-    public Func<FaceHit, bool> Accepts { get; init; } = static _ => true;
+    [Description("Faces the brush lies on, any where none are stated, its color, and what else follows the pointer")]
+    public PointRequest Point { get; init; } = new();
 
     [Description("Draws from the place pressed to the pointer, over any corner between, in place of following the hand")]
     public bool Straight { get; init; }
 
-    public Option<System.Drawing.Color> Color { get; init; }
-
     [Description("Told each width a key sets, to keep it for the next stroke")]
     public Func<UnitsNet.Length, IO<Unit>> Resized { get; init; } = static _ => unitIO;
-
-    public Seq<PointHandler> Handlers { get; init; }
 
     public override IO<T> Ask<T>(RhinoDoc doc, Prompt<T> prompt, Func<BrushStroke, IO<T>> answered)
         => (from units in DocumentUnits.Read(doc)
             from held in atomIO(new HeldBrush(Quantities.As(Width, units.Length), units))
-            from sampled in Pen.Dragged(doc).Within(sample => held.SwapIO(brush => brush.Sampled(sample)).Map(unit))
+            from sampled in Pointer.Dragged(doc).Within(sample => held.SwapIO(brush => brush.Sampled(sample)).Map(unit))
             from keyed in HeldKeys.Pressed.Choose(static key => HeldBrush.Factor(key)).Within(factor => held.SwapIO(brush => brush.Resized(factor))
                 .Bind(brush => Resized(Quantities.From(brush.Width, units.Length))) >> IO.lift(doc.Views.Redraw))
-            from answer in new PointRequest {
-                On = PickMoment.Release,
-                Guide = new Guide { Permits = GuidePermits.None, Cursor = CursorStyle.CrossHair, SnapsToCurves = false },
-                Handlers = [
-                    PointHandler.MouseDown(_ => held.SwapIO(static brush => brush.Pressed()).Map(unit)),
-                    PointHandler.MouseMove(move => held.SwapIO(brush => brush.Moved(move, Straight)).Map(unit)),
-                    PointHandler.DynamicDraw(args => IO.lift(() => held.Value.Draw(args.Display, Color.IfNone(args.Source.DynamicDrawColor)))),
-                    .. Handlers,
-                ],
-            }.OnFaces(Accepts).Ask(doc, prompt, _ => held.ValueIO.Bind(brush => IO.lift(brush.Finished())).Bind(answered))
+            from answer in ((Point.Faces.IsSome ? Point : Point.OnFaces(static _ => true)) with { OnMouseUp = true, Guide = new Guide { Permits = GuidePermits.None, Cursor = CursorStyle.CrossHair, SnapsToCurves = false } })
+                .OnMouseDown(_ => held.SwapIO(static brush => brush.Pressed()).Map(unit))
+                .OnMouseMove(pick => held.SwapIO(brush => brush.Moved(pick, Straight)).Map(unit))
+                .OnDynamicDraw(args => IO.lift(() => held.Value.Draw(args.Display, args.Source.DynamicDrawColor)))
+                .Ask(doc, prompt, _ => held.ValueIO.Bind(brush => IO.lift(brush.Finished())).Bind(answered))
             select answer).Bracket();
 }
 
@@ -225,7 +215,7 @@ internal sealed record HeldBrush(double Width, DocumentUnits Units) {
 
     private Seq<BrushPlace> Laid { get; init; }
     private Seq<PenSample> Pen { get; init; }
-    private Option<PointMove> Over { get; init; }
+    private Option<PointPick> Over { get; init; }
     private Option<int> Anchor { get; init; }
     private bool Down { get; init; }
     private bool Erases { get; init; }
@@ -245,7 +235,7 @@ internal sealed record HeldBrush(double Width, DocumentUnits Units) {
         return Over.Bind(static move => move.Face).Map(hit => pressed.To(hit, Firmness(Pen.Last), straight: false)).IfNone(pressed) with { Pen = [] };
     }
 
-    internal HeldBrush Moved(PointMove move, bool straight) {
+    internal HeldBrush Moved(PointPick move, bool straight) {
         HeldBrush over = (this with { Over = Some(move) }).Ringed();
         bool ruled = straight != move.Keys.HasFlag(HeldKey.Shift);
         return Down && move.Keys.HasFlag(HeldKey.LeftButton)
@@ -263,10 +253,11 @@ internal sealed record HeldBrush(double Width, DocumentUnits Units) {
     // --- [PATH]
 
     [Description("Lays what the pen reported since the last move. Each place is where its line of sight meets the face before or the face after")]
-    private HeldBrush Passed(PointMove move, FaceHit next)
+    private HeldBrush Passed(PointPick move, FaceHit next)
         => (from last in Laid.Last
-            from port in Optional(RhinoViewport.FromId(move.View.Viewport))
-            select Pen.Take(int.Max(0, Pen.Count - 1)).Filter(sample => move.View.ParentView == Some(sample.View)).Fold(this, (brush, sample) =>
+            from view in move.View
+            from port in Optional(RhinoViewport.FromId(view.Viewport))
+            select Pen.Take(int.Max(0, Pen.Count - 1)).Filter(sample => view.ParentView == Some(sample.View)).Fold(this, (brush, sample) =>
                 Viewports.Sight(port, sample.Client).Bind(ray => Seen(ray, last.Hit, next)).Map(hit => brush.To(hit, sample.Pressure, straight: false)).IfNone(brush)))
             .IfNone(this);
 

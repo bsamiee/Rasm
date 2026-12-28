@@ -19,6 +19,8 @@ extern "C" {
 #include "graphics/imaging/analysis/measurement.h"
 }
 
+#include "graphics/imaging/analysis/measurement.hpp"
+
 namespace imaging {
 
 namespace {
@@ -30,8 +32,6 @@ using test::metal::Picture_size;
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 constexpr Light_weights even_light{.rgb = {.x = 0.25F, .y = 0.5F, .z = 0.25F}};
-
-auto whole(std::uint32_t width, std::uint32_t height) -> Sample_region { return {.left = 0, .top = 0, .right = static_cast<std::int32_t>(width), .bottom = static_cast<std::int32_t>(height)}; }
 
 auto asked(const Imaging_measured& pixels, imaging_measurement measurement) -> imaging_measurement {
     measurement.rows = &pixels;
@@ -74,7 +74,6 @@ TEST_CASE("Each reading and weight comes from straight light, and leaves out a p
     settings.measures = {.x = imaging_measure_light, .y = imaging_measure_peak, .z = imaging_measure_least, .w = imaging_measure_spread};
     settings.alpha = metal_pixel_alpha_premultiplied;
     settings.light = even_light;
-    settings.region = whole(first.size(), 1U);
     @autoreleasepool {
         const Operation_stage stage{first.size(), 1U};
         const auto actual = stage.picture(imaging_measurement_plan,
@@ -99,14 +98,22 @@ TEST_CASE("Tallies keep odd whole numbers past what a float holds", "[gpu][analy
         .rows = 1,
         .planes = 4,
         .levels = {.stops = 1, .start = 1, .bins = 1, .toe = 0},
-        .pixels = {.measures = {.x = imaging_measure_red, .y = imaging_measure_green, .z = imaging_measure_blue, .w = imaging_measure_light}, .alpha = metal_pixel_alpha_straight, .light = even_light}
+        .pixels = {
+            .measures = {.x = imaging_measure_red, .y = imaging_measure_green, .z = imaging_measure_blue, .w = imaging_measure_light},
+            .alpha = metal_pixel_alpha_straight,
+            .light = even_light,
+            .region = {.left = 0, .top = 0, .right = source.size(), .bottom = 1}
+        }
     };
     with_image(source.size(), 1, [&](const Image& image) {
         const auto bins = checked(image.gpu.upload(initial));
         checked(image.gpu.run(std::array<Step, 1>{test::metal::Dispatch{
             .entry = "imaging_scope_tally",
             .grid = MTLSizeMake(source.size(), 1, 1),
-            .buffers = {{.index = 0, .buffer = image.uniform(scope)}, {.index = 2, .buffer = bins}},
+            .buffers =
+                {{.index = 0, .buffer = image.uniform(scope)},
+                    {.index = 1, .buffer = image.uniform(Measured_place{.whole = {source.size(), 1U}, .pixels = source.size()})},
+                    {.index = 2, .buffer = bins}},
             .textures = {{.index = 0, .texture = image.plane(source, source.size())}}
         }}));
         CHECK_THAT(test::metal::buffer_span<const std::uint32_t>(bins), Catch::Matchers::RangeEquals(expected));
@@ -122,7 +129,7 @@ TEST_CASE("Tones of uneven tiles are their exact ends or a rank to a 63rd of dis
     const auto level = [](std::uint32_t x, std::uint32_t y) static { return (static_cast<float>(x + 2U * y) - 8.0F) / 256.0F; };
     const auto covered = [](std::uint32_t x, std::uint32_t y) static { return x < 35U || y >= 59U; };
     const imaging_tiles tiles{.columns = 3U, .rows = 2U, .low = low, .high = high};
-    const Imaging_measured pixels{.ranged = imaging_measure_light, .alpha = metal_pixel_alpha_straight, .light = even_light, .region = whole(size.width, size.height)};
+    const Imaging_measured pixels{.ranged = imaging_measure_light, .alpha = metal_pixel_alpha_straight, .light = even_light};
     @autoreleasepool {
         const Operation_stage stage{size.width, size.height};
         const auto picture = stage.plane([&](std::uint32_t x, std::uint32_t y) { return std::array{level(x, y), level(x, y), level(x, y), covered(x, y) ? 1.0F : 0.0F}; });

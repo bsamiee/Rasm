@@ -181,7 +181,7 @@ public sealed class TransactionTests(Fixtures fixtures) {
     [Fact]
     public async Task AStoreWithoutSubscribersRefusesTheirRetentionPolicy() {
         await using Store store = await new SqliteAddress().Open(s_now).RunAsync(TestContext.Current.CancellationToken);
-        _ = Expect.FailedReason(store.Check(Maintenance.Run(MaintenanceMode.Apply, new Retention(SilentSubscribers: NodaTime.Duration.FromMinutes(1)))), StorageReason.Unsupported);
+        _ = Expect.FailedReason(store.Check(new Maintenance(SilentSubscribers: NodaTime.Duration.FromMinutes(1)).Run()), StorageReason.Unsupported);
     }
 
     [Fact]

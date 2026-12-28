@@ -53,7 +53,7 @@ public sealed record MaterialExr : MaterialFormat {
                 .IfNone(() => new BlobSource.Writer(stream => image.Write(FileMetadata.Empty, stream)))));
         }));
 
-    public Fin<ImageFile.Exr> Image(MaterialMaps maps)
+    public Fin<PictureFile.Exr> Image(MaterialMaps maps)
         => Planes(maps).Map(planes => Image(planes, Fields(maps, maps.Values.Omitted(planes.Map(static plane => plane.Property)))) with { DisplayOrigin = maps.DisplayOrigin });
 
     private static Fin<Seq<(material_property Property, PixelStream Pixels, Option<LaneRange> Range)>> Planes(MaterialMaps maps)
@@ -70,7 +70,7 @@ public sealed record MaterialExr : MaterialFormat {
            from written in Image(planes, fields).Write(FileMetadata.Empty, stream)
            select written;
 
-    private ImageFile.Exr Image(Seq<(material_property Property, PixelStream Pixels, Option<LaneRange> Range)> planes, Map<string, string> fields)
+    private PictureFile.Exr Image(Seq<(material_property Property, PixelStream Pixels, Option<LaneRange> Range)> planes, Map<string, string> fields)
         => new(planes.Map(static plane => new ExrLayer<PixelStream>(plane.Property.Channel.Exchange, plane.Pixels, Layout(plane.Property.Channel))).Strict(),
             OutputDepth.Float32, Compression, Multipart) {
             Fields = fields.AddOrUpdate(PropertiesAttribute, s_properties.Value).AddOrUpdate(RangesAttribute, Ranges(planes.Choose(static plane => plane.Range.Map(range => (plane.Property.Channel, range))))),
@@ -167,7 +167,7 @@ public sealed record MaterialExr : MaterialFormat {
     // --- [READING]
 
     public override IO<Seq<MaterialImport>> Read(string path)
-        => ImageFile.Exr.Open(path, file => file.Metadata.Fields.Keys.Any(static key => key is TexelAttribute or PropertiesAttribute or ComponentsAttribute or PitchAttribute)
+        => PictureFile.Exr.Open(path, file => file.Metadata.Fields.Keys.Any(static key => key is TexelAttribute or PropertiesAttribute or ComponentsAttribute or PitchAttribute)
             ? Read(file, path).Map(maps => Seq(new MaterialImport(Path.GetFileNameWithoutExtension(path), maps, Unread(file))))
             : IO.pure(Seq<MaterialImport>())).Bind(read => read.IsEmpty ? new TextureSet().Read(path) : IO.pure(read));
 
@@ -214,7 +214,7 @@ public sealed record MaterialExr : MaterialFormat {
 
     private static Fin<Point> Origin(Seq<ExrPlane> planes)
         => planes.Choose(static plane => from display in plane.DisplayWindow from data in plane.DataWindow select (Display: display, Data: data)).Distinct().Strict() switch {
-            [] => Fault.Of(ImagingReason.NoSamples, nameof(ImageFile.Exr.Layers)),
+            [] => Fault.Of(ImagingReason.NoSamples, nameof(PictureFile.Exr.Layers)),
             [var window] => new Point(window.Display.MinX, window.Display.MinY),
             var windows => Fault.Of(ImagingReason.Mismatch, windows),
         };

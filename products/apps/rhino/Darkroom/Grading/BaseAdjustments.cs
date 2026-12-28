@@ -227,7 +227,7 @@ internal static class BaseAdjustments {
         Handle hand = Handles.Of(new Drag(new PartMotion.Translate(bound, axis, Axes.Z) {
             Spans = [(At(linear.Low.At), At(linear.High.At))],
         }) {
-            Guide = new Guide { Constraint = Some<GuideConstraint>(new GuideConstraint.OnLine(new Line(plane.Origin, along))) },
+            Guide = new Guide { Constraint = Some<GuideConstraint>(new Line(plane.Origin, along)) },
         });
         WidgetPart tip = hand.Grip with {
             Primitives = [new Primitive.Grip(ScalarPoint.Origin)],

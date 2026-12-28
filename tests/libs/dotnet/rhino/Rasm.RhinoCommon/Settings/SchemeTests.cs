@@ -1,5 +1,6 @@
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
+using Rhino;
 using Rhino.ApplicationSettings;
 using Xunit;
 
@@ -19,8 +20,7 @@ public sealed class SchemeTests {
                 return path;
             }), static path => IO.lift(() => File.Delete(path)))
             from rows in Scheme.Installed
-            from current in Scheme.Active
-            select (rows, current)).Bracket().OnMainThread);
+            select (rows, Scheme.TryCreate(RhinoApp.SchemeName, out Scheme? current) ? current : Scheme.Default)).Bracket().OnMainThread);
 
         Assert.Single(installed, scheme => scheme == Scheme.Create(name.ToUpperInvariant()));
         Assert.Single(installed, scheme => scheme == active);

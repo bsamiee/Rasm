@@ -1,5 +1,6 @@
 internal import Algorithms
 public import Color
+internal import Encoding
 package import Foundation
 public import ImagingLayout
 @unsafe @preconcurrency internal import Metal
@@ -19,7 +20,7 @@ public struct ColorTable: Equatable, Sendable {
 
     public init(_ rows: [[SIMD4<Float>]]) {
         let width = rows.lazy.map(\.count).max() ?? 0
-        self.init(width: width, texels: rows.flatMap { row in row + repeatElement(.zero, count: width - row.count) })
+        self.init(width: width, texels: rows.flatMap { row in row + repeatElement(SIMD4<Float>.zero, count: width - row.count) })
     }
 
     public init(_ table: FilmTable) { self.init(width: FilmTable.extent.width, bytes: table.texels) }
@@ -42,15 +43,18 @@ public struct ColorTable: Equatable, Sendable {
 
     fileprivate init(knots curves: [[SIMD3<Float>]], periods: [Float?]) {
         self.init(
-            zip(curves, periods).map { points, period in
+            zip(curves, periods).map { points, period -> [SIMD4<Float>] in
                 let knots = points.lazy.filter(\.isFinite).uniqued(on: \.x).sorted { left, right in left.x < right.x }
-                return [SIMD4(Float(knots.count), period ?? 0, period == nil ? 0 : 1, 0)] + knots.map { SIMD4($0, 0) }
+                let head = SIMD4<Float>(Float(knots.count), period ?? 0, period == nil ? 0 : 1, 0)
+                return [head] + knots.map { knot in SIMD4(knot, 0) }
             })
     }
 
     package var bytes: Data {
         let stride = MemoryLayout<Step_table>.stride + texels.count * MemoryLayout<SIMD4<Float>>.stride
-        return RecordRows([Step_table(stride: UInt32(stride), width: UInt32(width), height: UInt32(width == 0 ? 0 : texels.count / width), reserved: 0)]).bytes + RecordRows(texels).bytes
+        let height = width == 0 ? 0 : texels.count / width
+        let head = RecordRows([Step_table(stride: UInt32(stride), width: UInt32(width), height: UInt32(height), reserved: 0)])
+        return head.bytes + RecordRows(texels).bytes
     }
 }
 
@@ -67,8 +71,7 @@ public struct ColorStep: Equatable, Sendable {
     internal let code: imaging_color_step_code
     private let body: AuthoredRecord
     private let space: imaging_working_space
-    private var share: Float = 1
-    private var mask: Following? = nil
+    private var mix: Varying = 1
 
     private init(_ code: imaging_color_step_code, in space: imaging_working_space = .light, _ body: AuthoredRecord) { (self.code, self.space, self.body) = (code, space, body) }
 
@@ -76,26 +79,26 @@ public struct ColorStep: Equatable, Sendable {
         self.init(Record.code, in: space, AuthoredRecord(record, members).followed(by: RecordRows(bytes: tables.reduce(into: Data()) { bytes, table in bytes += table.bytes })))
     }
 
-    public func share(_ share: Float) -> Self {
+    public func share(_ share: Double) -> Self {
         var step = self
-        step.share = share
+        step.mix.value = share
         return step
     }
 
     public func limited(to mask: Following) -> Self {
         var step = self
-        step.mask = mask
+        step.mix.follows = mask
         return step
     }
 
-    private var isStill: Bool { mask == nil && body.controls.isEmpty && body.members.isEmpty }
+    private var isStill: Bool { mix.follows == nil && body.controls.isEmpty && body.members.isEmpty }
 
     public var followsColorAlone: Bool { isStill && space != .stored && code != .quantized && imaging_color_step_alpha(code) == .straight }
 
     package var authored: AuthoredRecord {
         let stride = MemoryLayout<imaging_color_step>.stride + RecordArena.aligned(body.bytes.count)
-        let kept = mask.map { mask in [FieldMember<imaging_color_step>.varying(\.kept, following: mask.scaled(from: 1, to: Double(1 - share)))] } ?? []
-        return AuthoredRecord(imaging_color_step(stride: UInt32(stride), code: code, space: space, kept: 1 - share), kept).followed(by: body)
+        let kept = mix.follows.map { mask in [FieldMember<imaging_color_step>.varying(\.kept, following: mask.scaled(from: 1, to: 1 - mix.value))] } ?? []
+        return AuthoredRecord(imaging_color_step(stride: UInt32(stride), code: code, space: space, kept: Float(1 - mix.value)), kept).followed(by: body)
     }
 }
 
@@ -113,7 +116,11 @@ extension ColorStep {
         _ members: FieldMember<Primary_parameters>...
     ) -> Self {
         let power = simd_max(gamma, SIMD3(repeating: .leastNormalMagnitude))
-        let scale = SIMD3<Float>((0..<3).map { index in pow(max(gain[index], 0), 1 / power[index]) })
+        let scale = SIMD3<Float>(
+            (0..<3).map { index -> Float in
+                let exponent: Float = 1 / power[index]
+                return pow(max(gain[index], 0), exponent)
+            })
         let record = Primary_parameters(
             offset: .init(.zero), anchor: 0, scale: .init(scale), black: 0, white: 1, power: .init(power), luminance: .luminance, saturation: saturation, vibrance: vibrance, clamp_black: -.infinity,
             clamp_white: .infinity, lift: .init(lift), preserve_hue: preserveHue)
@@ -291,8 +298,11 @@ extension ColorStep {
     }
 
     public static func gamut(compressing share: Float = 0.25, from onset: Float = 0.65, _ members: FieldMember<Gamut_compression_parameters>...) -> Self {
-        let threshold = 1 + (min(max(onset, 0), 0.999) - 1) * min(max(share, 0), 1)
-        return Self(Gamut_compression_parameters(threshold: .init(SIMD3(repeating: threshold)), scale: .init(SIMD3(repeating: 1 - threshold)), power: 1, inverted: 0), members).share(share > 0 ? 1 : 0)
+        let (start, amount): (Float, Float) = (min(max(onset, 0), 0.999), min(max(share, 0), 1))
+        let threshold: Float = 1 + (start - 1) * amount
+        let rest: Float = 1 - threshold
+        let parameters = Gamut_compression_parameters(threshold: .init(SIMD3(repeating: threshold)), scale: .init(SIMD3(repeating: rest)), power: 1, inverted: 0)
+        return Self(parameters, members).share(share > 0 ? 1 : 0)
     }
 
     public static func gamut(from source: Gamut, to target: Gamut, onset: Float = 0.8, peak: Float = 1, inverted: Bool = false, _ members: FieldMember<Imaging_gamut_fit>...) -> Self {
@@ -339,9 +349,44 @@ extension ColorStep {
 
 // --- [DOCUMENTS] -----------------------------------------------------------------------
 
-extension ColorStep: Codable {
-    private enum CodingKeys: CodingKey { case function, record, tables, space, share }
+extension ColorTable: Codable {
+    private enum CodingKeys: CodingKey { case width, texels }
 
+    private static let mostStated = 1_024
+
+    public init(from decoder: any Decoder) throws(any Error) {
+        switch try decoder.singleValueContainer().decodeIfMatching([[SIMD4<Float>]].self) {
+        case let rows?: self.init(rows)
+        case nil:
+            let stated = try decoder.container(keyedBy: CodingKeys.self)
+            self.init(width: try stated.decode(forKey: .width), bytes: try stated.decode(forKey: .texels))
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        switch texels.count {
+        case ...Self.mostStated:
+            var stated = encoder.singleValueContainer()
+            try stated.encode(texels.chunks(ofCount: max(width, 1)).map { row in Array(row) })
+        case _:
+            var stated = encoder.container(keyedBy: CodingKeys.self)
+            try stated.encode(width, forKey: .width)
+            try stated.encode(RecordRows(texels).bytes, forKey: .texels)
+        }
+    }
+
+    fileprivate static func listed(in bytes: Data, from start: Int) -> [Self] {
+        let head = MemoryLayout<Step_table>.stride
+        let tables = sequence(state: start) { place -> Self? in
+            let table: Step_table? = place + head > bytes.count ? nil : unsafe bytes.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(fromByteOffset: place, as: Step_table.self) }
+            defer { place += table.map { table in max(Int(table.stride), head) } ?? 0 }
+            return table.map { table in Self(width: Int(table.width), bytes: Data(bytes.dropFirst(place + head).prefix(Int(table.stride) - head))) }
+        }
+        return Array(tables)
+    }
+}
+
+extension ColorStep: Codable {
     private static let records = Dictionary(
         uniqueKeysWithValues: ([
             Affine_parameters.self, Range_parameters.self, Imaging_exposure.self, Primary_parameters.self, Cdl_parameters.self, Wheels_parameters.self, Tone_parameters.self, Rgb_curve_parameters.self,
@@ -352,43 +397,42 @@ extension ColorStep: Codable {
         ] as [any (ColorStepRecord & BitwiseCopyable).Type]).map { record in (record.function, record) })
 
     public init(from decoder: any Decoder) throws(any Error) {
-        let stated = try decoder.container(keyedBy: CodingKeys.self)
-        let function = try stated.decode(String.self, forKey: .function)
-        func body<Record: ColorStepRecord & BitwiseCopyable>(of _: Record.Type) throws(any Error) -> AuthoredRecord {
-            AuthoredRecord(try stated.decode(Record.self, forKey: .record)).followed(by: RecordRows(bytes: try stated.decode(Data.self, forKey: .tables)))
-        }
-        let whole = [Self.gamutCheck, .withoutNegatives].first { step in step.code.function == function }
+        let (stated, parts) = (try JSONValue(from: decoder).entries ?? [:], DesignParts.of(decoder.userInfo))
+        let name = stated["step"]?.text ?? ""
+        let own = stated.filter { key, _ in !["step", "working_space", "mix", "tables", "moves"].contains(key) }
+        let tables = try parts.decoded([ColorTable].self, from: stated["tables"] ?? .array([]), at: "\(name).tables")
+        let moves = try parts.decoded([Imaging_color_move].self, from: stated["moves"] ?? .array([]), at: "\(name).moves")
+        let whole = [Self.gamutCheck, .withoutNegatives].first { step in step.code.function == name }
         let step: (code: imaging_color_step_code, body: AuthoredRecord) =
-            switch (Self.records[function], whole) {
-            case (let record?, _): (record.code, try body(of: record))
+            switch (Self.records[name], whole) {
+            case (let record?, _): (record.code, try AuthoredRecord(own, as: record, by: parts))
             case (nil, let whole?): (whole.code, whole.body)
-            case (nil, nil): throw DecodingError.dataCorruptedError(forKey: .function, in: stated, debugDescription: "No color step is named \(function)")
+            case (nil, nil): throw RenderingError.refused(.init(.unknown, at: name, stating: "This build has no color step named \(name)"))
             }
-        let number = try stated.decode(UInt32.self, forKey: .space)
-        let known = imaging_working_space.stored.rawValue...imaging_working_space.display.rawValue
-        let space =
-            switch known.contains(number) ? imaging_working_space(rawValue: number) : nil {
-            case let space?: space
-            case nil: throw DecodingError.dataCorruptedError(forKey: .space, in: stated, debugDescription: "No working space has the number \(number)")
-            }
-        self = Self(step.code, in: space, step.body).share(try stated.decode(Float.self, forKey: .share))
+        let counted = step.code == .color_moves ? step.body.setting(\Imaging_color_moves.count, to: UInt32(moves.count)) : step.body
+        let rows = RecordRows(bytes: tables.reduce(into: Data()) { bytes, table in bytes += table.bytes }) + RecordRows(moves)
+        self.init(step.code, in: try parts.choice("working_space", of: stated) ?? .light, counted.followed(by: rows))
+        mix = try parts.decoded(Varying.self, from: stated["mix"] ?? .integer(1), at: "\(name).mix")
     }
 
     public func encode(to encoder: any Encoder) throws(any Error) {
-        let record =
-            switch isStill {
-            case true: Self.records[code.function]
-            case false: throw EncodingError.invalidValue(self, .init(codingPath: encoder.codingPath, debugDescription: "\(code.function) follows a field, which no document holds"))
-            }
-        var stated = encoder.container(keyedBy: CodingKeys.self)
-        func keep<Record: ColorStepRecord & BitwiseCopyable>(_: Record.Type) throws(any Error) {
-            try stated.encode(unsafe body.bytes.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: Record.self) }, forKey: .record)
-            try stated.encode(Data(body.bytes.dropFirst(RecordArena.aligned(MemoryLayout<Record>.size))), forKey: .tables)
-        }
-        try stated.encode(code.function, forKey: .function)
-        try stated.encode(space.rawValue, forKey: .space)
-        try stated.encode(share, forKey: .share)
-        _ = try record.map { record throws(any Error) in try keep(record) }
+        func behind<Record: BitwiseCopyable>(_: Record.Type) -> Int { RecordArena.aligned(MemoryLayout<Record>.size) }
+        let (parts, record) = (DesignParts.of(encoder.userInfo), Self.records[code.function])
+        let start = record.map { record in behind(record) } ?? body.bytes.count
+        let tables = code == .color_moves ? [] : ColorTable.listed(in: body.bytes, from: start)
+        let moves = code == .color_moves ? Self.moves(in: body.bytes.dropFirst(start)) : []
+        let (isLight, isWhole) = (space == .light, mix == 1)
+        let around: [String: JSONValue?] = try [
+            "step": .string(code.function), "working_space": isLight ? nil : parts.encoded(space), "mix": isWhole ? nil : parts.encoded(mix),
+            "tables": tables.isEmpty ? nil : parts.encoded(tables), "moves": moves.isEmpty ? nil : parts.encoded(moves)
+        ]
+        let own = try record.map { _ throws(RenderingError) in try body.stated(by: parts) } ?? [:]
+        try JSONValue.object(own.merging(around.compactMapValues(\.self)) { _, around in around }).encode(to: encoder)
+    }
+
+    private static func moves(in rows: Data) -> [Imaging_color_move] {
+        let stride = MemoryLayout<Imaging_color_move>.stride
+        return unsafe rows.withUnsafeBytes { rows in (0..<(rows.count / stride)).map { index in unsafe rows.loadUnaligned(fromByteOffset: index * stride, as: Imaging_color_move.self) } }
     }
 }
 

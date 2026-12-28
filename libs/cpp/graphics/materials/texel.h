@@ -228,9 +228,15 @@ static_assert(sizeof(material_survey) == sizeof(material_texel) + 16U && __built
 
 // --- [PROPERTIES]
 
+#ifdef __cplusplus
 static inline bool material_property_is_identity(const uint32_t property) { return property >= material_property_element && property <= material_property_part; }
 
+static inline bool material_property_is_measured(const uint32_t property) {
+    return property == material_property_sky || property == material_property_visibility || property == material_property_convexity;
+}
+
 static inline bool material_property_is_split(const uint32_t property) { return property >= material_property_element && property < material_property_constituent; }
+#endif
 
 // --- [DERIVED]
 
@@ -291,11 +297,10 @@ static constexpr auto material_property_rows(material_property property) -> uint
 
 MEANING("One a surface holds and does not work out of others, so a supply, a join and an adjustment can state it") static constexpr auto material_property_is_stated(material_property property)
     -> bool {
-    return MATERIAL_SURFACE(STATED_ROW) MATERIAL_PROPERTIES(STATED_ROW, STATED_ROW, DERIVED_FROM) property == material_property_sky || property == material_property_visibility
-           || property == material_property_convexity || property == material_property_runoff || property == material_property_element || property == material_property_lot
-           || property == material_property_constituent || property == material_property_region || property == material_property_part || property == material_property_glint_density
-           || property == material_property_glint_roughness || property == material_property_coarse_glint_density || property == material_property_coarse_glint_roughness
-           || property == material_property_coarse_glint_share;
+    return MATERIAL_SURFACE(STATED_ROW) MATERIAL_PROPERTIES(STATED_ROW, STATED_ROW, DERIVED_FROM) material_property_is_measured(property) || property == material_property_runoff
+           || property == material_property_element || property == material_property_lot || property == material_property_constituent || property == material_property_region
+           || property == material_property_part || property == material_property_glint_density || property == material_property_glint_roughness || property == material_property_coarse_glint_density
+           || property == material_property_coarse_glint_roughness || property == material_property_coarse_glint_share;
 }
 #endif
 
@@ -371,7 +376,7 @@ template <typename Step>
 
 // --- [FACETS]
 
-static inline auto flakes_of(const thread material_texel& texel) -> shading::Flakes {
+static inline auto flakes_of(const material_texel& texel) -> shading::Flakes {
     return {float2(texel.glint_density, texel.coarse_glint_density), float2(texel.glint_roughness, texel.coarse_glint_roughness), texel.coarse_glint_share};
 }
 

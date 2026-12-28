@@ -19,7 +19,7 @@ const decodeInstance = Schema.decodeOption(Instance.fields.instance);
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const diagnostics = ({ logFolders = () => Effect.succeed([]), serverLogFolders = [] }: { readonly logFolders?: ((application: typeof ApplicationCatalog.Application.Type) => Effect.Effect<Folders, Error>) | undefined; readonly serverLogFolders?: Folders | undefined }) =>
-    Effect.fnUntraced(function* ({ application, ...query }: Tool.Parameters<(typeof AutomationTools)['tools']['diagnostics']>) {
+    Effect.fnUntraced(function* ({ application, ...query }: NonNullable<Tool.Parameters<(typeof AutomationTools)['tools']['inspect']>['diagnostics']>) {
         const [client, handle, { findUnclaimed }, { logEntries }] = yield* Effect.all([AutomationClient, Handle, Target, AutomationTools.Limits]);
         const options = { limit: logEntries, ...query };
         return yield* UndefinedOr.match(application, {

@@ -49,6 +49,7 @@ struct Mirror_lobe {
 
     static constexpr constant float narrowest = 0x1p-8F;
     static constexpr constant float steepest_moment = 1.0F - 0x1p-12F;
+    static constexpr constant float width_over_quartile MEANING("The square root of 3, as a lobe holds x / sqrt(x² + width²) of its light within x of the middle") = 1.7320508F;
 
     // --- [CONSTRUCTION]
 
@@ -129,30 +130,34 @@ struct Mirror_lobe {
 
     auto leaving() const -> Mirror_lobe {
         const auto refracted = [&]() -> Mirror_lobe {
-            constexpr float half_quartiles = 0.8660254F;
             constexpr float steepest = 0x1p-12F;
             const metal::float3x3 surface = basis(outward, axis);
             const float3 ahead = metal::cross(surface[1], axis);
             const float2 widths(breadth(ahead), breadth(surface[1]));
             const float joined = breadth(ahead + surface[1]);
             const float rising = metal::max(metal::dot(axis, outward), narrowest);
-            const float slant = metal::dot(axis, surface[0]) / rising;
-            const float width = widths.x / (rising * rising);
-            const float critical = metal::rsqrt(metal::max((index - 1.0F) * (index + 1.0F), narrowest * narrowest));
-            const float2 margin = float2(-critical, critical) - slant;
-            const float2 escaping = margin * metal::rsqrt(width * width + margin * margin);
-            const auto bent = [&](const float share) {
+            const float critical = 1.0F / metal::max((index - 1.0F) * (index + 1.0F), narrowest * narrowest);
+            const auto slope_at = [&](const float share, const float center, const float width, const float squared) {
+                const float limit = metal::sqrt(metal::max(squared, narrowest * narrowest));
+                const float2 margin = float2(-limit, limit) - center;
+                const float2 escaping = margin * metal::rsqrt(width * width + margin * margin);
                 const float rank = metal::mix(escaping.x, escaping.y, share);
-                const float inside = metal::clamp(metal::fma(width, rank * metal::rsqrt(metal::max(1.0F - rank * rank, steepest)), slant), -critical, critical);
-                const float sine = index * inside * metal::rsqrt(metal::fma(inside, inside, 1.0F));
-                return sine * metal::rsqrt(metal::max(1.0F - sine * sine, narrowest * narrowest));
+                return metal::clamp(metal::fma(width, rank * metal::rsqrt(metal::max(1.0F - rank * rank, steepest)), center), -limit, limit);
             };
-            const float3 middle = safe_normalize(bent(0.5F) * surface[0] + outward);
+            const auto forward = [&](const float share) { return float3(slope_at(share, metal::dot(axis, surface[0]) / rising, widths.x / (rising * rising), critical), 0.0F, 1.0F); };
+            const float3 center = forward(0.5F);
+            const float aside = slope_at(0.75F, 0.0F, widths.y / rising, critical - center.x * center.x);
+            const float3 middle = safe_normalize(emerging(surface * center));
+            const auto beside = [&](const float3 inside, const float3 way) {
+                const float3 out = emerging(surface * inside);
+                return width_over_quartile * metal::dot(out, way) / metal::max(metal::dot(out, middle), narrowest);
+            };
+            const float3 front = metal::cross(surface[1], middle);
             return {
                 .axis = middle,
                 .normal = outward,
-                .along = metal::max(half_quartiles * (bent(0.75F) - bent(0.25F)) * metal::dot(middle, outward), narrowest),
-                .across = index * widths.y,
+                .along = metal::max(0.5F * (beside(forward(0.75F), front) - beside(forward(0.25F), front)) / metal::dot(middle, outward), narrowest),
+                .across = metal::max(beside(float3(center.x, aside, 1.0F), surface[1]), narrowest),
                 .facets = metal::min(index * facets, 1.0F),
                 .cosine = refraction_cosine(cosine, 1.0F / index),
                 .correlation = metal::clamp(0.5F * safe_div(joined * joined - metal::length_squared(widths), widths.x * widths.y), -steepest_moment, steepest_moment),
@@ -290,15 +295,12 @@ struct Microfacets {
         return metal::sqrt(metal::fma(cosine, cosine, coat_blur * roughness * away * away));
     }
 
-    auto leaned(const float cosine) const -> float { return leaned(cosine, alpha()); }
-
     auto leaned(const float3 direction) const -> float { return leaned(direction.z, alpha(direction)); }
 
-    auto visible() const -> Visible_facets { return Visible_facets::at(alpha()); }
-
-    auto visible(const float cosine) const -> Visible_facets { return Visible_facets::at(cosine, alpha()); }
-
-    auto visible(const float3 direction) const -> Visible_facets { return Visible_facets::at(direction.z, alpha(direction)); }
+    template <typename... At>
+    auto visible(const At... direction) const -> Visible_facets {
+        return Visible_facets::at(direction.z..., alpha(direction...));
+    }
 
     auto mean_variance() const -> float { return 0.5F * (variance.x + variance.y); }
 
@@ -421,7 +423,10 @@ struct Microflakes {
 
     auto reflected(const float cosine) const -> float { return rational(reflected_share, float3(cosine, roughness(), 0.0F)); }
 
-    auto reflected(const float3 direction) const -> float { return metal::min(slanted(direction) * reflected(incidence(direction)), 1.0F); }
+    auto reflected(const float3 direction) const -> float {
+        const float more = leaned(direction);
+        return (reflected(incidence(direction)) + more) / (1.0F + more);
+    }
 
     auto reflected() const -> float { return rational(mean_reflected_share, float3(0.0F, roughness(), 0.0F)); }
 
@@ -436,7 +441,7 @@ struct Microflakes {
             const float projected = projected_area(view) * light.z + projected_area(light) * view.z;
             const float depth = projected / (view.z * light.z);
             const float single = 0.25F * distribution(safe_normalize(view + light)) * -expm1(-depth) * (light.z / projected);
-            return metal::fma(M_1_PI_F * light.z / repeated(), repeated(incidence(view)) * repeated(incidence(light)), single);
+            return metal::fma(M_1_PI_F * light.z / repeated(), repeated(view) * repeated(light), single);
         };
         return view.z > 0.0F && light.z > 0.0F ? facing() : 0.0F;
     }
@@ -462,6 +467,10 @@ private:
         {{0.30674F, {0, 2, 0}}, {0.41325F, {0, 2, 1}}, {-0.01832F, {0, 1, 0}}}, {{1.0F, {0, 0, 0}}, {0.59208F, {0, 0, 1}}, {-0.69335F, {0, 1, 0}}, {0.90536F, {0, 3, 0}}, {0.97951F, {0, 3, 1}}}
     };
 
+    // --- [LEAST_SQUARES_FITS]
+
+    static constexpr constant float3 sharpening = float3(0.35F, 0.37F, 0.24F);
+
     auto projected_area(const float3 direction) const -> float { return metal::length(diagonal * direction + float3(metal::dot(lower.xy, direction.yz), lower.z * direction.z, 0.0F)); }
 
     auto upright_area_squared() const -> float { return metal::dot(lower.yz, lower.yz) + diagonal.z * diagonal.z; }
@@ -481,13 +490,17 @@ private:
         return M_1_PI_F / (diagonal.x * diagonal.y * diagonal.z * quadratic * quadratic);
     }
 
-    MEANING("Light a leaning pile sends back over an upright one, less along its lie than against it") auto slanted(const float3 direction) const -> float {
-        constexpr float leaning = 1.2F;
+    MEANING("Light a leaning pile sends back at its first bounce beyond an upright one, over what that leaves for further ones. Below 0 along its lie") auto leaned(const float3 direction) const
+        -> float {
+        const float cosine = incidence(direction);
         const float2 lie(diagonal.x * lower.y, metal::fma(lower.x, lower.y, diagonal.y * lower.z));
-        return metal::exp(leaning * metal::dot(direction.xy, lie) / (1.0F + diagonal.x * diagonal.y * diagonal.z));
+        const float sharpness = metal::dot(sharpening, float3(metal::length(lie), diagonal.x * diagonal.y * diagonal.z, direction.z));
+        return (reflected(cosine) - repeated(cosine)) * expm1(metal::dot(direction.xy, lie) / sharpness);
     }
 
     auto repeated(const float cosine) const -> float { return metal::min(rational(repeated_share, float3(cosine, roughness(), 0.0F)), reflected(cosine)); }
+
+    auto repeated(const float3 direction) const -> float { return repeated(incidence(direction)) / (1.0F + leaned(direction)); }
 
     auto repeated() const -> float { return rational(mean_repeated_share, float3(0.0F, roughness(), 0.0F)); }
 };

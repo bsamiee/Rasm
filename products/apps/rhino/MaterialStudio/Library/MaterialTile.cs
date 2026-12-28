@@ -2,6 +2,7 @@ using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Materials;
 using Rasm.Materials.Designs;
@@ -29,7 +30,7 @@ internal sealed record MaterialTile(Key Key, string Name, string Source, object 
 
     public Seq<string> Terms { get; init; }
     public Option<MaterialEntry> Entry { get; init; }
-    public Option<Preset<SavedDesign>> Kept { get; init; }
+    public Option<PresetEntry<SavedDesign>> Kept { get; init; }
     public Option<Appearance> Given { get; init; }
     public bool IsListed { get; init; }
     public bool IsLaid { get; init; }
@@ -50,7 +51,7 @@ internal sealed record MaterialTile(Key Key, string Name, string Source, object 
             Terms = [entry.Kind, entry.Tags], Entry = Some(entry), Read = entry.Finish.Map(static finish => new Lazy<Fin<MaterialDesign>>(() => finish.Design)),
         };
 
-    internal static MaterialTile Of(Preset<SavedDesign> preset)
+    internal static MaterialTile Of(PresetEntry<SavedDesign> preset)
         => new(Item.KeyOf(preset.Id), preset.Name, SavedDesigns.Source(preset), (preset.Id, preset.Value.Map(static saved => saved.Text).IfFail(static error => error.Message))) {
             Terms = [SavedDesigns.Source(preset)], Kept = Some(preset), Id = preset.Id, Read = Some(new Lazy<Fin<MaterialDesign>>(() => SavedDesigns.Read(preset))),
         };
@@ -129,7 +130,7 @@ internal sealed record MaterialTile(Key Key, string Name, string Source, object 
            from surface in MaterialAppearance.Read(content)
            from look in surface switch {
                PhysicalMaterial physical => physical.Textures.Find(static map => map is { Role: TextureType.PBR_BaseColor, Enabled: true }).Bind(static map => map.File).Match(
-                   Some: file => Rasm.Imaging.Files.ImageFile.Read(file.To()).Bind(picture => Measured(picture, physical.Repeat)),
+                   Some: file => PictureFile.Read(file.To()).Bind(picture => Measured(picture, physical.Repeat)),
                    None: () => IO.pure(Plain(physical.BaseColor))),
                _ => use(() => content.ToMaterial(RenderTexture.TextureGeneration.Skip)).Map(static simulation => Plain(new Color4f(simulation.DiffuseColor))).Bracket().OnMainThread,
            }

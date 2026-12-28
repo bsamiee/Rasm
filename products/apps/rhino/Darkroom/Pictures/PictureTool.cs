@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Drawing;
 using System.Globalization;
 using System.Numerics;
@@ -55,6 +56,7 @@ internal closed record PictureKind {
     internal sealed record Channel(RenderChannel Source) : PictureKind;
 }
 
+[Description("What a person has open over a viewport, one at a time")]
 internal closed record PictureTool {
     internal sealed record Light : PictureTool;
     internal sealed record Strip(TestStrip Bands) : PictureTool;
@@ -73,8 +75,8 @@ internal closed record PictureTool {
                 Sided(new CompareSide.Plain()),
                 .. workspace.Picture.RegisteredPrevious.Map(_ => Sided(new CompareSide.Prior())).ToSeq(),
                 .. workspace.Picture.Viewer.Map(viewer => Row.Run<Workspace>(Wording.Write(culture, "Pill.Model"), held =>
-                    ViewportComparison.CurrentOf(held.Document, viewer.Viewport).Bind(current => Workspace.Write(held.Document, view =>
-                        Adjusted(held with { View = view }, active => active with { Against = new CompareSide.Model(current.Mode.Id, viewer.Viewport) }).View)))
+                    ViewportComparison.CurrentOf(held.Document, viewer.Viewport).Bind(current => held.Write(live =>
+                        Adjusted(live, active => active with { Against = new CompareSide.Model(current.Mode.Id, viewer.Viewport) }))))
                     .Chosen(Against is CompareSide.Model)).ToSeq(),
                 Overlays.Folded(nameof(CompareSide.Look), Named<CompareSide.Look>("Strip.Looks"), workspace.Looks.Stacks.Map(look => Sided(new CompareSide.Look(look.Id)))),
                 Overlays.Folded(nameof(RenderChannel), Named<CompareSide.Channel>("Compare.Channels"), toSeq(RenderGuide.Items)
@@ -152,7 +154,7 @@ internal closed record PictureTool {
                     (FrameRatio.Whole or FrameRatio.Proportion, RenderSize.Fixed current)
                         => Sized(held, current with { Pixels = FrameRatio.Extent(current.Pixels.Width, ratio.AspectAt(view)) }),
                     (FrameRatio.Crop, _) or (_, RenderSize.Viewport) => unitIO,
-                } >> Workspace.Write(held.Document, draft => (held with { View = draft }).Tooled(Some<PictureTool>(this with { Ratio = ratio })).View);
+                } >> held.Write(live => live.Tooled(Some<PictureTool>(this with { Ratio = ratio })));
 
             static string Named(UnitSystem unit) => Localization.UnitSystemName(unit, capitalize: true, singular: false, abbreviate: false);
 
@@ -174,6 +176,15 @@ internal closed record PictureTool {
         public HashSet<Key> Hidden { get; init; }
         public Option<RenderChannel> Channel { get; init; }
     }
+
+    [Description("Styles of the viewport beside each other, or one of them while it is edited")]
+    internal sealed record Styles(ViewportComparison Comparison) : PictureTool;
+
+    [Description("Every view beside the others. A look taken from the strip goes to the target, or without one to the document")]
+    internal sealed record Sheet(Option<Guid> Target = default) : PictureTool;
+
+    [Description("Prints of a run a person opened again. Those of a run that just ended show without it")]
+    internal sealed record Results : PictureTool;
 }
 
 internal closed record PicturePreview {

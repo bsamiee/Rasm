@@ -2,7 +2,7 @@
 
 #include "copying.h"
 #include "graphics/imaging/camera/lens.h"
-#include "graphics/imaging/filters/downsampling.h"
+#include "graphics/imaging/filters/blur.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/noise.h"
@@ -67,18 +67,10 @@ struct Open_page {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto softened(const metal::texture2d<float, metal::access::sample> picture, const float2 uv, const float deviation) -> float4 {
-    constexpr metal::sampler linear(metal::coord::normalized, metal::filter::linear, metal::mip_filter::nearest, metal::address::clamp_to_edge);
-    constexpr float spline = 1.0F / 3.0F;
+    constexpr uint reads = 12U;
+    const float2 extent = float2(texture_extent(picture));
     const float variance = deviation * deviation;
-    const float level = metal::min(cubic_bspline_level(variance, imaging_downsample_variance), float(picture.get_num_mip_levels() - 1U));
-    const auto smoothed = [&](const float held) {
-        const float2 size = float2(texture_extent(picture, uint(held)));
-        return cubic_bspline_taps([&](const float2 at, const float weight) { return picture.sample(linear, at / size, metal::level(held)) * weight; }, uv * size - 0.5F, bool2(true));
-    };
-    const float finer = metal::floor(level);
-    const float share = variance < spline ? variance / spline : level - finer;
-    const float4 near = variance < spline ? picture.sample(linear, uv, metal::level(0.0F)) : smoothed(finer);
-    return share > 0.0F ? metal::mix(near, smoothed(variance < spline ? 0.0F : finer + 1.0F), share) : near;
+    return blurs::softened(blurs::Overlapping_levels{picture, extent}, uv * extent, float3(variance, variance, 0.0F), reads, imaging_blur_edge_clamp);
 }
 
 static inline auto settled_debris(const Scan_debris debris, const float2 point, const float texel, const uint field) -> float {

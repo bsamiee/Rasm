@@ -250,7 +250,7 @@ internal sealed class SceneStream(MetalMaterials library, Func<MaterialImage, IO
                from views in scene.Cameras.Traverse(camera => View(native, camera, bounds, extent)).As()
                from placed in scene.Cameras.Zip(views).Traverse(row => SceneCamera.Placed.Of(row.First, row.Second, extent)).As()
                from radiance in target switch {
-                   PixelExtent => PixelExtent.Validated(extent.Width * count, extent.Height).Bind(size => Gathering(renderer, size, scene.Sampling.Method)),
+                   PixelExtent => PixelExtent.Validated(extent.Width * count, extent.Height).Bind(size => Gathering(renderer, size)),
                    ScenePicture picture => TextureLease.Lent(picture.Radiance),
                }
                select new Aim(renderer, target is ScenePicture given ? given : new ScenePicture(radiance.Texture) { Follows = _outgrown.Map(static held => held.Texture) }, radiance, target is ScenePicture,
@@ -263,10 +263,8 @@ internal sealed class SceneStream(MetalMaterials library, Func<MaterialImage, IO
             SceneCamera.Placed placed => Fault.Unless(placed.Camera.Focus.IsNone, MetalReason.Unsupported, nameof(Camera.Focus)).Map(_ => placed.Parameters(bounds)),
         };
 
-    private Fin<TextureLease> Gathering(MetalRenderer renderer, PixelExtent size, SceneMethod method) {
-        TextureShape shape = method is SceneMethod.Denoised
-            ? new(size, MTLPixelFormat.RGBA16Float, MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite | MTLTextureUsage.RenderTarget)
-            : new(size, MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite);
+    private Fin<TextureLease> Gathering(MetalRenderer renderer, PixelExtent size) {
+        TextureShape shape = new(size, MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite);
         return _gathering.Filter(held => held.Shape == shape).Match(Some: Fin.Succ, None: () => renderer.Textures.Leased(shape).Map(made => {
             ignore(made.Detached());
             ignore(_outgrown.Iter(static held => held.Dispose()));
@@ -340,13 +338,13 @@ internal sealed unsafe class NativeScene : IDisposable {
         Func<Fin<NativeScene>> stated = () => {
             material_shape[] rows = shapes(pins);
             material_shape* first = pins.Of<material_shape>(rows);
-            return NativeCall.Watched(cancellation, progress: null, (cancelled, _) => held.Match(
+            return NativeCall.Watched(progress: null, (cancelled, _) => held.Match(
                 Some: scene => scene._native.Retained(address => library.Called((_, error) =>
                     (MetalMaterials.Interface->scene_edit((material_scene*)address, first, (nuint)rows.Length, cancelled, error), scene), nameof(MaterialScene))),
                 None: () => library.Created((native, error) => {
                     material_scene* made = null;
                     return (MetalMaterials.Interface->scene_create(native, first, (nuint)rows.Length, cancelled, &made, error), (nint)made);
-                }, nameof(MaterialScene), made => new NativeScene(library, made))));
+                }, nameof(MaterialScene), made => new NativeScene(library, made))), cancellation);
         };
         return programs.Fold(stated, static (inner, program) => () => program.Design.Bound.Bind(design => design.Retained(() => program.Native.Retained(_ => inner()))))();
     }
@@ -363,7 +361,7 @@ internal sealed unsafe class NativeScene : IDisposable {
 
     [Description("Samples the picture holds afterwards, whole ones also where the call was stopped")]
     internal Fin<uint> Render(ScenePicture picture, material_shot[] shots, NativeLighting lighting, WorkPace pace, CancellationToken stop)
-        => NativeCall.Watched(stop, progress: null, (cancelled, _) => lighting.Native.Retained(light => _native.Retained(address => _library.Called((_, error) => {
+        => NativeCall.Watched(progress: null, (cancelled, _) => lighting.Native.Retained(light => _native.Retained(address => _library.Called((_, error) => {
             material_picture planes = picture.Parameters;
             fixed (material_shot* first = shots) {
                 material_status status = MetalMaterials.Interface->scene_render(
@@ -373,5 +371,5 @@ internal sealed unsafe class NativeScene : IDisposable {
                 GC.KeepAlive(picture);
                 return (holds ? material_status.done : status, samples);
             }
-        }, nameof(ScenePicture)))));
+        }, nameof(ScenePicture)))), stop);
 }

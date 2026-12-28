@@ -43,7 +43,7 @@ internal static class SavedDesigns {
            from followed in Library.Follow
            select unit;
 
-    internal static string Source(Preset<SavedDesign> preset)
+    internal static string Source(PresetEntry<SavedDesign> preset)
         => preset.Location.Map(static location => location switch {
             PresetLocation.User => "Mine",
             PresetLocation.Document => "Mine, kept with this model",
@@ -64,7 +64,7 @@ internal static class SavedDesigns {
 
     // --- [DESIGNS]
 
-    internal static Fin<MaterialDesign> Read(Preset<SavedDesign> preset)
+    internal static Fin<MaterialDesign> Read(PresetEntry<SavedDesign> preset)
         => from saved in preset.Value
            from design in MaterialDesign.From(saved.Text)
            select (preset.Location.Bind(static location => location is PresetLocation.Shared { Folder: var folder } ? Some(folder.To()) : None) || saved.Folder)
@@ -94,7 +94,7 @@ internal static class SavedDesigns {
     internal static IO<string> Encoded(PixelFrame picture)
         => (from display in IO.lift(PictureRegion.Whole(picture.Size).Swatch(picture, PicturePixels).Bind(static small => small.Straight.Converted(ColorEncoding.Srgb)))
             from stream in use(static () => new MemoryStream())
-            from written in new ImageFile.Jpeg(display, JpegCodec.Default).Write(FileMetadata.Empty, stream)
+            from written in new PictureFile.Raster(display, ImageFormat.Jpeg, OutputDepth.UInt8).Write(FileMetadata.Empty, stream)
             select Convert.ToBase64String(stream.ToArray())).Bracket();
 
     internal static Fin<SKImage> Decoded(string picture)

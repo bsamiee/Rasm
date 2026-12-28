@@ -2,6 +2,7 @@
 
 #include "graphics/imaging/print/inks.h"
 #include "graphics/materials/stage.h"
+#include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -20,12 +21,12 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(relief) material_impression {
 } material_impression;
 
 typedef struct ROLE(substance, 0.3F) SUBJECT(light) material_printed_sheet {
-    simd_float4 color COLOR("Light the sheet turns back over black, linear Rec.709, and its coverage, as print_role_reflectance holds them for one whose contact is 0");
-    simd_float4 passed PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light it passes from behind, linear Rec.709, then the share of metal in its face, as print_role_transmission holds them");
-    simd_float4 mirrored PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light its face mirrors straight on, linear Rec.709, then its roughness, as print_role_specular holds them");
+    simd_float4 color COLOR("Light the sheet turns back over black, linear Rec.709, and its coverage, as imaging_print_role_reflectance holds them for one whose contact is 0");
+    simd_float4 passed PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light it passes from behind, linear Rec.709, then the share of metal in its face, as imaging_print_role_transmission holds them");
+    simd_float4 mirrored PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light its face mirrors straight on, linear Rec.709, then its roughness, as imaging_print_role_specular holds them");
     simd_float4 emission PARAMETER(
-        parameter_unit_one, 0.0F, 1.0F, "Light its fluorescent inks give off, which the color holds too, then the wavelength that excites them, um, as print_role_emission holds them");
-    float height PARAMETER(parameter_unit_meter, -1.0F, 1.0F, "Height of its face over what it lies on, folds, lips and ink included, as print_role_surface holds it") USUAL(0.0F, 0.002F);
+        parameter_unit_one, 0.0F, 1.0F, "Light its fluorescent inks give off, which the color holds too, then the wavelength that excites them, um, as imaging_print_role_emission holds them");
+    float height PARAMETER(parameter_unit_meter, -1.0F, 1.0F, "Height of its face over what it lies on, folds, lips and ink included, as imaging_print_role_surface holds it") USUAL(0.0F, 0.002F);
     float caliper PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Thickness of the sheet") USUAL(0.00005F, 0.0005F);
     float ink PARAMETER(parameter_unit_meter, 0.0F, 0.0001F, "Thickness of the ink, under which later wear bares the paper") USUAL(0.0000005F, 0.00002F);
     packed_float3 paper COLOR("Light the bare paper turns back over black, linear Rec.709");
@@ -77,7 +78,6 @@ static inline auto metallized(const metal_surface_properties printed, const Ink_
 }
 
 inline auto material_impression::operator()(const Surface_state held) const -> Surface_state {
-    constexpr float yielding = 0.25F;
     const Ink_layer film = filmed(ink_layer(ink, thickness), 1.0F, load);
     const float3 turned = metal::saturate(film.reflected.color());
     const float3 passed = metal::max(metal::min(metal::sqrt(metal::max((film.passed * film.passed).color(), 0.0F)), 1.0F - turned), FLT_MIN);
@@ -86,15 +86,11 @@ inline auto material_impression::operator()(const Surface_state held) const -> S
     const shading::Sheet stained = shading::layer_light(
         shading::layer_of(bare, held.surface.metamerism) + Pigment{Band_spectrum::reflecting(passed).mapped([&](const float4 band) { return -metal::log(metal::max(band, FLT_MIN)) * soaked; }), 0.0F});
     const float laid = thickness * load * (1.0F - soaked);
-    const float kept = behind == 0U ? 1.0F - metal::saturate(safe_div(held.surroundings.worn.value, laid)) : 1.0F;
+    const float kept = behind == 0U ? 1.0F - held.surroundings.bared(laid) : 1.0F;
     const float standing = (1.0F - soaked) * kept;
     const shading::Sheet left{turned * standing, metal::powr(passed, float3(standing))};
     const shading::Sheet inked = behind != 0U ? laid_over(stained, left) : laid_over(left, stained);
-    const auto reached = [&] {
-        const float soft = metal::sqrt(yielding * yielding * reach * reach + held.height.variance);
-        return normal_survival((held.height.without_unresolved_variance() + reach) * (-1.0F / soft));
-    };
-    const Dual<2> met = (reach > 0.0F && behind == 0U ? reached() : Dual<2>(1.0F)) * cover;
+    const Dual<2> met = (behind == 0U ? reached(held.height, reach) : Dual<2>(1.0F)) * cover;
     const float seen = met.value * kept * float(behind == 0U && thickness * load > 0.0F);
     const Band_spectrum paper = Band_spectrum::reflecting(bare.reflected, held.surface.metamerism);
     const auto printed = with<&metal_surface_properties::roughness, &metal_surface_properties::anisotropy, &metal_surface_properties::metamerism, &metal_surface_properties::fluorescence>(

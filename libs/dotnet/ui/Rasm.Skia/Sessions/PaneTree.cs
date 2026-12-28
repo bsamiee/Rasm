@@ -188,8 +188,8 @@ internal sealed record PaneTree {
             select SKRect.Inflate(Painted(figure, plot), node.Layout.Style.HalfStroke, node.Layout.Style.HalfStroke)).IfNone(node.Frame);
 
     private static SKRect Painted(Figure figure, PlotFrame plot) {
-        using Outline.Traced trace = Outline.Of(path => figure.Edges(path, plot, Pen.Hit));
-        return trace.Path.Bounds;
+        using SKPath trace = Outline.Built(path => figure.Edges(path, plot, Pen.Hit));
+        return trace.Bounds;
     }
 
     internal Seq<Seq<Key>> WithLabel(Seq<Key> path)

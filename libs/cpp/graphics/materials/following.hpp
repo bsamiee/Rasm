@@ -33,6 +33,14 @@ struct Field_evaluation {
     std::vector<std::uint32_t> surfaces{};
     std::vector<std::uint32_t> results{};
     std::vector<std::uint32_t> measured{};
+
+    auto samples(std::size_t texels) const -> std::size_t { return reach == field_reach_surface ? 1UZ : texels; }
+};
+
+struct Field_samples {
+    std::uint64_t address{};
+    std::size_t stride{};
+    std::uint32_t each{};
 };
 
 struct Followed_result {
@@ -73,18 +81,22 @@ auto reads_of(std::span<const Node> fields, std::uint32_t number) -> Surface_rea
 
 auto varies(std::span<const Node> fields, std::uint32_t number) -> bool;
 
-auto lays_out(std::string_view stage, std::size_t offset) -> bool;
-
 auto graph_of(std::span<const field_node> fields, std::span<const field_measurement> measurements = {}) -> field_graph;
 
 auto varies(std::span<const field_node> fields, const field_control& control) -> bool;
 
 auto plan_fields(std::span<const field_node> fields, std::span<const material_node> stages) -> std::expected<Field_plan, field_lowered>;
 
+auto guides_in(const Definition& definition, const Record_bytes& record) -> std::vector<Address>;
+
+auto field_failure(std::span<const Node> fields, const field_lowered& answer) -> scheduling::Failure;
+
+auto lowerable(const Catalog& catalog, std::span<const Node> stages, std::span<const Node> fields) -> std::expected<void, scheduling::Failure>;
+
 auto settled(std::span<const field_node> fields, std::span<const field_control> controls, Record_bytes record) -> Record_bytes;
 
 auto with_made_lists(const Definition& definition, Record_bytes record, const std::string& place) -> std::expected<Record_bytes, scheduling::Failure>;
 
-auto followed_record(const Followed_stage& stage, std::span<const std::uint64_t> samples, std::size_t stride, std::span<const field_measurement> measurements) -> Record_bytes;
+auto followed_record(const Followed_stage& stage, std::span<const Field_samples> samples, std::span<const field_measurement> measurements) -> Record_bytes;
 
 }

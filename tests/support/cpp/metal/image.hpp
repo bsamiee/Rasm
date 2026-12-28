@@ -162,7 +162,7 @@ struct Image {
         const auto uploaded = [&](std::span<const std::array<float, 4>> samples) { return plane(samples, extent.width, source); };
         const auto texture = input.visit(data::outcomes::Overloaded{uploaded, [](id<MTLTexture> resident) static { return resident; }});
         return pass({.entry = "imaging_color_program",
-                        .buffers = {{.buffer = steps}},
+                        .buffers = {{.buffer = steps}, {.index = 1U, .buffer = uniform(std::array<std::uint32_t, 4>{})}},
                         .textures = {{.index = 1U, .texture = texture}},
                         .indirect_resources = std::move(reads),
                         .stitched = test::metal::Stitched_graph{.function_name = "imaging_color_steps", .steps = std::move(functions)}},

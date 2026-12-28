@@ -20,9 +20,8 @@ internal static class Panes {
         => target.Scope.Record(nameof(NativeMethods.effect_layer_plan), pins => Stated(pins, glazed, target.Extent),
             (effect_layer_role.picture, target.Destination), [(effect_layer_role.layer, target.Source)]);
 
-    internal static unsafe PlannedOperation Planned(ImageFilter.Glazed glazed)
-        => new(BundledNativeLibrary.Export(nameof(NativeMethods.effect_layer_plan)), pins => (nint)pins.Of<effect_layer_drawing>(new[] { Stated(pins, glazed, glazed.Canvas) }),
-            glazed.Canvas, [new PlannedResource((uint)effect_layer_role.layer, None, Filled: true)]) { Wanted = 1UL << (int)effect_layer_role.picture };
+    internal static PlannedOperation Planned(ImageFilter.Glazed glazed)
+        => PlannedOperation.Asked(nameof(NativeMethods.effect_layer_plan), pins => Stated(pins, glazed, glazed.Canvas), glazed.Canvas, effect_layer_role.picture, [effect_layer_role.layer]);
 
     private static unsafe effect_layer_drawing Stated(PinnedMemory pins, ImageFilter.Glazed glazed, PixelExtent extent) {
         (Glass pane, PixelExtent canvas) = (glazed.Pane, glazed.Canvas);

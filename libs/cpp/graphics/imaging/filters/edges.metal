@@ -83,7 +83,7 @@ inline auto stroke_coverage(const float2 across, const float distance, const flo
 
 // --- [ANSWERS]
 
-[[host_name("imaging_edge_source")]] [[stitchable]] auto edge_source(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
+[[host_name("imaging_edge_source")]] [[stitchable]] auto edge_source(const float4 color, const uint2, const uint4, const device uchar* const step) -> float4 {
     const auto source = parameters_of<imaging_edge_source>(step);
     const float level = measured(source.measure, source.light, color);
     const auto turned = [&] {

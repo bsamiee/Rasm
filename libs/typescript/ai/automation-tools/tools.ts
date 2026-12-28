@@ -237,6 +237,15 @@ const view = Tool.make('view', {
     ...toolOptions,
 }).annotateMerge(Context.make(Tool.Destructive, false).pipe(Context.add(Annotations.AlwaysLoad, true)));
 const InspectParameters = Schema.Struct({
+    diagnostics: AutomationRpcs.Diagnostics.payloadSchema
+        .mapFields(({ since, limit, find }) => ({
+            application: Schema.optionalKey(Schema.String.annotate({ description: 'Name or instance ID, including an exited process. Omit for this server.' })),
+            since: Schema.optionalKey(since.schema.pipe(Schema.annotateEncoded({ description: 'Milliseconds back, at most to instance launch' }))),
+            limit: Schema.optionalKey(limit.annotate({ description: 'Maximum entries of each kind' })),
+            find: find.annotate({ description: 'Text in log lines and entries, ignoring case' }),
+        }))
+        .pipe(Schema.optionalKey)
+        .annotate({ description: 'Use alone for logs, crash reports and hang samples. Works without a selected target.' }),
     in: Schema.optionalKey(
         Schema.Union([ActionTarget, InterfaceQuery.fields.root.schema.cases.window, InterfaceQuery.fields.root.schema.cases.focused]).annotate({
             description: 'Use a session reference, focused root or window root for native inspection. Numbers and paths select controls or open a semantic container without inspection. With at, name the window by number, path or window root.',
@@ -250,39 +259,47 @@ const InspectParameters = Schema.Struct({
     from: Schema.optionalKey(InterfaceTree.Scope.cases.rows.fields.from.annotate({ description: 'First row of a collection read, 0 when absent' })),
     wait: Schema.optionalKey(Wait.pipe(Schema.annotateEncoded({ description: 'Maximum milliseconds to wait for a change since the last read' }))),
     query: Schema.Struct(Struct.omit(InterfaceQuery.fields, ['root', 'inspection', 'parameterized']))
-        .annotate({ description: 'Select native elements within the root. Choose ordered descendants or application-provided search, then project attributes from the matches.' })
+        .annotate({ description: 'Find native elements by role, identifier, label or value. Return attributes, requested details and writability on each match in the same call.' })
         .pipe(Schema.optionalKey),
-    parameterized: InterfaceQuery.Parameterized.annotate({
-        description: 'Read one Accessibility attribute on the selected element. Discover names in inspection details. Text offsets and lengths count UTF-16 code units. For rangeForPosition, pass at inside the attribute in the same space as the optional hit test.',
-    }).pipe(Schema.optionalKey),
+    parameterized: InterfaceQuery.Parameterized.annotate({ description: 'Read one advertised AX parameterized attribute. Text ranges use UTF-16 offsets with an exclusive end. Nested at uses the same space as the hit point. Layout points and sizes use native units.' }).pipe(Schema.optionalKey),
     inspection: Schema.optionalKey(
         InterfaceQuery.fields.inspection.schema.annotate({
-            description:
-                'Read a bounded Accessibility hierarchy. Use attributes for specific fields, [] for none or allAttributes in details for discovery. Set maxDepth to 0 for the root alone. To continue a root array or relationship, set its AX name and next zero-based index in arrayOffsets. Set xml to metadata for structure or unprotected for readable content.',
+            description: 'Read a bounded AX hierarchy. For names alone use attributes: [], details: ["attributeNames"]. Omit attributes with allAttributes to read values. Set maxDepth to 0 for the root. Continue a root array with its nextOffset in arrayOffsets. XML metadata omits user text.',
         }),
     ),
 });
-const isSemanticRead = (input: typeof InspectParameters.Type): input is typeof InspectParameters.Type & { readonly in?: typeof ElementTarget.Type; readonly at?: never; readonly inspection?: never; readonly query?: never; readonly parameterized?: never } =>
-    input.at === undefined && input.inspection === undefined && input.query === undefined && input.parameterized === undefined && !Predicate.isObjectKeyword(input.in);
+const isSemanticRead = (input: typeof InspectParameters.Type): input is typeof InspectParameters.Type & { readonly in?: typeof ElementTarget.Type; readonly diagnostics?: never; readonly at?: never; readonly inspection?: never; readonly query?: never; readonly parameterized?: never } =>
+    input.diagnostics === undefined && input.at === undefined && input.inspection === undefined && input.query === undefined && input.parameterized === undefined && !Predicate.isObjectKeyword(input.in);
 const queryLocation = { ...Struct.pick(InterfaceQuery.Results.fields, ['visited', 'limits']), at: Schema.optionalKey(InterfaceElement.Point), window: Schema.optionalKey(InterfaceElement.WindowNumber) };
 const inspect = Tool.make('inspect', {
-    description: 'Reads or searches the target interface, locates an element at a point, or inspects a bounded macOS Accessibility hierarchy',
+    description: 'Read the target interface, search native controls, inspect a point or request process diagnostics.',
     parameters: InspectParameters.check(
         Schema.makeFilter((input) => {
             const { at, in: container, space, find, kind, unopened, from, wait, inspection, query, parameterized } = input;
-            const native = !isSemanticRead(input);
+            const native = input.diagnostics === undefined && !isSemanticRead(input);
             return refusals({
+                diagnostics: input.diagnostics !== undefined && Struct.keys(input).length > 1 && 'use diagnostics alone',
                 ...Record.map({ find, kind, unopened, wait }, (value) => native && value !== undefined && value !== false && 'requires a semantic read'),
                 in: at !== undefined && Predicate.isObjectKeyword(container) && !InterfaceQuery.fields.root.schema.guards.window(container) && 'use a window number, path or window root with at',
                 query: query !== undefined && (inspection !== undefined || parameterized !== undefined) && 'choose query, inspection or parameterized',
                 parameterized: parameterized !== undefined && inspection !== undefined && 'choose parameterized or inspection',
-                space: space !== undefined && at === undefined && !InterfaceQuery.Parameterized.guards.rangeForPosition(parameterized) && 'takes at or rangeForPosition',
+                space: space !== undefined && at === undefined && !Predicate.hasProperty(parameterized, 'at') && 'takes a hit point or a screen point parameter',
                 from: from !== undefined && (native || container === undefined) && 'requires a collection reference or path',
             });
         }),
     ),
     success: Schema.Struct({
         tree,
+        diagnostics: AutomationRpcs.Diagnostics.successSchema
+            .mapFields(
+                Struct.evolve({
+                    reports: () => omitDefault(Schema.Array(Instance.CrashReport), []),
+                    samples: () => omitDefault(Schema.Array(Schema.URL), []),
+                    logs: (logs) => Schema.Array(logs.value.mapFields(Struct.evolve({ text: () => LogLine })).pipe(Schema.encodeKeys({ text: 'entry' }))),
+                    unreadable: () => omitDefault(Schema.Array(AutomationError.Thrown), []),
+                }),
+            )
+            .pipe(Schema.optionalKey),
         inspection: InterfaceQuery.Results.fields.inspection.schema.mapFields((fields) => ({ ...Struct.omit(fields, ['xml']), ...queryLocation })).pipe(Schema.optionalKey),
         query: Schema.Struct({ ...Struct.pick(InterfaceQuery.Results.fields, ['matches']), ...queryLocation }).pipe(Schema.optionalKey),
         parameterized: InterfaceQuery.Results.fields.parameterized.schema.mapFields(Struct.assign(queryLocation)).pipe(Schema.optionalKey),
@@ -295,7 +312,15 @@ const inspect = Tool.make('inspect', {
         ...hostState,
     }),
     ...toolOptions,
-}).annotateMerge(Context.make(Tool.Destructive, false).pipe(Context.add(Annotations.AlwaysLoad, true), Context.add(Annotations.Instructions, ['A semantic label path can open menus to reveal controls. Use inspection, query or parameterized for native reads of visible elements. Act takes each ref or path inspect prints.'])));
+}).annotateMerge(
+    Context.make(Tool.Destructive, false).pipe(
+        Context.add(Annotations.AlwaysLoad, true),
+        Context.add(Annotations.Instructions, [
+            'Use inspect with find or kind first. A label path can open menus. For a missing control, use at on a view image or query by AX role and identifier. Request actions and AXEnabled with the match. Pass its reference to act.at, view.of or inspect.in.',
+            'Read limits and per-field failures before concluding a control is absent. After uncertain input inspect the changed value before retrying. For a hang or exit use inspect with diagnostics.application set to the instance ID.',
+        ]),
+    ),
+);
 
 const clipboard = Tool.make('clipboard', {
     description: 'Reads the clipboard (text, text with its HTML, files, or a picture shown as an image) with its reference. A press step at that reference copies what to holds.',
@@ -305,7 +330,8 @@ const clipboard = Tool.make('clipboard', {
 const recoveries: readonly { readonly reasons: readonly Exclude<AutomationError['reason']['_tag'], 'cancelled' | 'ended' | 'foreign' | 'reported'>[]; readonly cause: string; readonly next: string }[] = [
     { reasons: ['notOpen', 'absent', 'undelivered'], cause: 'Element closed, left the interface, or took no input', next: inspect.name },
     { reasons: ['accessibilityResponse'], cause: 'The application returned incomplete or unsupported accessibility data', next: inspect.name },
-    { reasons: ['noChangeSeen', 'unansweredMayHaveRun', 'outsideWindow'], cause: 'Step may have run unseen, or its point lies outside the window', next: `${view.name} of front` },
+    { reasons: ['noChangeSeen', 'unansweredMayHaveRun'], cause: 'Step may have run unseen', next: `${inspect.name} the affected value before retrying` },
+    { reasons: ['outsideWindow'], cause: 'Point lies outside the window', next: `${view.name} of front` },
     { reasons: ['noBackingStore'], cause: 'Window is on another Space or on no active display', next: `${applications.name} open with activate` },
     { reasons: ['startsWindowDrag'], cause: 'Point lies on a draggable background or window edge', next: 'a press at a named control, or on the window frame with to' },
     { reasons: ['dropRefused'], cause: 'Target does not take what was dragged onto it', next: 'a drop elsewhere, or copy and paste' },
@@ -353,26 +379,7 @@ const executeScript = Tool.make('execute_script', {
     success: Schema.Struct({ result: Schema.OptionFromOptionalKey(Schema.Json), written: omitDefault(Action.WrittenFiles, [], { decode: 'absent' }), released: Schema.optionalKey(AutomationError.Thrown) }),
     ...toolOptions,
 }).annotate(Tool.OpenWorld, false);
-const diagnostics = Tool.make('diagnostics', {
-    description: 'Reads newest log lines of this server, or of an application beside its crash and hang reports, samples, and unified log entries',
-    parameters: Schema.Struct({
-        application: Schema.optionalKey(Schema.String.annotate({ description: 'Name or instance ID, including an exited process. Omit for this server.' })),
-        since: Schema.optionalKey(AutomationRpcs.Diagnostics.payloadSchema.fields.since.schema.pipe(Schema.annotateEncoded({ description: 'Milliseconds back, at most to instance launch' }))),
-        limit: Schema.optionalKey(AutomationRpcs.Diagnostics.payloadSchema.fields.limit.annotate({ description: 'Maximum entries of each kind' })),
-        find: AutomationRpcs.Diagnostics.payloadSchema.fields.find.annotate({ description: 'Text in log lines and entries, ignoring case' }),
-    }),
-    success: AutomationRpcs.Diagnostics.successSchema.mapFields(
-        Struct.evolve({
-            reports: () => omitDefault(Schema.Array(Instance.CrashReport), []),
-            samples: () => omitDefault(Schema.Array(Schema.URL), []),
-            logs: (logs) => Schema.Array(logs.value.mapFields(Struct.evolve({ text: () => LogLine })).pipe(Schema.encodeKeys({ text: 'entry' }))),
-            unreadable: () => omitDefault(Schema.Array(AutomationError.Thrown), []),
-        }),
-    ),
-    ...toolOptions,
-}).annotate(Tool.Readonly, true);
-
-const toolkit: Toolkit.Toolkit<Toolkit.ToolsByName<[typeof applications, typeof view, typeof inspect, typeof clipboard, typeof act, typeof executeScript, typeof diagnostics]>> = Toolkit.make(applications, view, inspect, clipboard, act, executeScript, diagnostics);
+const toolkit: Toolkit.Toolkit<Toolkit.ToolsByName<[typeof applications, typeof view, typeof inspect, typeof clipboard, typeof act, typeof executeScript]>> = Toolkit.make(applications, view, inspect, clipboard, act, executeScript);
 
 class AutomationTools extends toolkit {
     static readonly Limits = Context.Reference<{ readonly longestSide: number; readonly keyFrames: number; readonly rows: number; readonly logEntries: number }>('@rasm/automation-tools/tools/Limits', { defaultValue: () => ({ longestSide: 1568, keyFrames: 6, rows: 20, logEntries: 50 }) });

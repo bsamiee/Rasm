@@ -61,7 +61,7 @@ TEST_CASE("A plate image holds the first dot of a row in the highest bit", "[gpu
         exposed.storageMode = MTLStorageModeShared;
         exposed.usage = MTLTextureUsageShaderWrite;
         const id<MTLTexture> plate = [stage.device newTextureWithDescriptor:exposed];
-        stage.run(imaging_print_plan, proof, {.role = print_role_bits, .object = plate}, {{.role = print_role_picture, .object = picture}});
+        stage.run(imaging_print_plan, proof, {.role = imaging_print_role_bits, .object = plate}, {{.role = imaging_print_role_picture, .object = picture}});
         std::vector<std::byte> bytes(side);
         [plate getBytes:bytes.data() bytesPerRow:1U bytesPerImage:side fromRegion:MTLRegionMake2D(0U, 0U, 1U, side) mipmapLevel:0U slice:0U];
         CHECK(bytes == std::vector(side, std::byte{0b1110'0001}));
@@ -81,7 +81,7 @@ TEST_CASE("A view one millimeter across takes no picture wider than itself, what
     proof.light = {.toward = {-1.0F, 0.0F, 0.1F}, .spread = 0.05F};
     proof.sheet.marks = {.first = &drops, .count = 1U};
     proof.sheet.curls = {.first = &curl, .count = 1U};
-    const scheduling_request request{.width = 4096U, .height = 4096U, .held = std::uint64_t{1} << std::to_underlying(print_role_picture)};
+    const scheduling_request request{.width = 4096U, .height = 4096U, .held = std::uint64_t{1} << std::to_underlying(imaging_print_role_picture)};
     std::vector<std::max_align_t> storage(imaging_print_plan(&proof, &request, nullptr, 0U, nullptr) / sizeof(std::max_align_t) + 1U);
     REQUIRE(imaging_print_plan(&proof, &request, storage.data(), storage.size() * sizeof(std::max_align_t), nullptr) > 0U);
     const auto& plan = *static_cast<const scheduling_plan*>(static_cast<const void*>(storage.data()));

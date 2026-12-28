@@ -25,7 +25,9 @@ public import ShadingLayout
         making made: Set<imaging_paint_role> = [], on stream: Pass.Plan.Stream? = nil, step: Int? = nil
     ) throws(RenderingError) -> Pass.Plan {
         let drawn = try imaging_paint_role.drawings.numbering(drawings.flatMap { drawing in [drawing.deposit, drawing.contact] }, limit: 2 * Int(imaging_paint_limit_drawings.rawValue))
-        let read = drawn.merging(pictures.mapValues(Optional.some)) { _, given in given }.merging([.picture: picture ?? pictures[.picture]]) { _, given in given }
+        let given: [imaging_paint_role: (any MTLTexture)?] = pictures.mapValues { texture in texture }
+        let shown: [imaging_paint_role: (any MTLTexture)?] = [.picture: picture ?? pictures[.picture]]
+        let read = drawn.merging(given) { _, given in given }.merging(shown) { _, shown in shown }
         return Pass.Plan(reading: read.mapValues { texture in texture.map { .texture($0) } }, writing: results.mapValues { .texture($0) }, making: made, stream: stream, step: step, library: .imaging)
         { [sheet, media, steps, light] request, storage, size, refusal in
             let arena = RecordArena()

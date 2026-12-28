@@ -1,8 +1,8 @@
 using System.Buffers;
+using System.ComponentModel;
 using System.Drawing;
 using System.Globalization;
 using System.Numerics;
-using System.Runtime.InteropServices;
 using System.Text;
 using CommunityToolkit.HighPerformance;
 using CommunityToolkit.HighPerformance.Buffers;
@@ -23,11 +23,8 @@ internal static class RadianceFiles {
     private const string Exposure = "EXPOSURE";
     private const string Correction = "COLORCORR";
     private const string Primaries = "PRIMARIES";
-    private const int LongestRun = 127;
     private const int LongestLiteral = 128;
-    private const int ShortestRun = 4;
     private static readonly SearchValues<char> s_breaks = SearchValues.Create("\0\r\n");
-    private static readonly Vector3 s_brightest = new(float.ScaleB(255f / 256f, 127));
 
     private static ReadOnlySpan<byte> Signature => "#?"u8;
 
@@ -68,10 +65,10 @@ internal static class RadianceFiles {
     // --- [READING]
 
     internal static IO<OpenedImage> Image(ImageBytes bytes, string path)
-        => from stream in use(() => ImageFile.Reader(bytes))
+        => from stream in use(() => PictureFile.Reader(bytes))
            from header in IO.lift(() => Opened(stream, path))
            let lines = new Scanlines(stream, header)
-           select OpenedImage.Flat(header.Metadata, reading => IO.lift(Pixels(lines, header, path, reading)));
+           select OpenedImage.Of(header.Metadata, reading => IO.lift(Pixels(lines, header, path, reading)));
 
     private static Fin<PixelStream> Pixels(Scanlines lines, Header header, string path, ImageReading reading)
         => from stated in header.Content
@@ -205,80 +202,21 @@ internal static class RadianceFiles {
 
     // --- [WRITING]
 
-    internal static IO<Unit> Written(ImageFile.Radiance file, FileMetadata metadata, Stream stream)
+    [Description("The variables a Radiance header has for these facts, ahead of the lines and rows of the coder, which opens with its own signature as a comment")]
+    internal static IO<Unit> Written(PictureFile.Raster file, FileMetadata metadata, Stream stream)
         => from linear in IO.lift(Fault.Unless(file.Pixels.Content.Encoding.ForAll(static encoding => encoding.Transfer is Transfer.Linear), ImagingReason.Unsupported, file.Pixels.Content))
            from valid in IO.lift(metadata.Fields.ToSeq().Find(static field => field.Key.Length is 0 || field.Key[0] is '#' || field.Key.Contains('=', StringComparison.Ordinal)
                    || Reserved(field.Key) || field.Key.AsSpan().ContainsAny(s_breaks) || field.Value.AsSpan().ContainsAny(s_breaks))
                .Match<Fin<Unit>>(Some: static field => Fault.Of(ImagingReason.Malformed, field.Key), None: static () => unit))
-           let extent = file.Pixels.Extent
            let universal = metadata with { Created = metadata.Created.Map(static created => created.ToUniversalTime()) }
-           from opened in ImageFile.Sent(stream, Encoding.UTF8.GetBytes(string.Concat(Seq(
+           from opened in PictureFile.Sent(stream, Encoding.UTF8.GetBytes(string.Concat(Seq(
                    Seq("#?RADIANCE"),
                    Stated(Software, metadata.Software), Stated(Captured, metadata.Stamp), Stated(Universal, universal.Stamp),
                    metadata.Fields.ToSeq().Map(static field => $"{field.Key}={field.Value}"),
-                   Stated(Primaries, file.Pixels.Content.Encoding.Map(static encoding => string.Join(' ', encoding.Gamut.Coordinates.Map(static at => ((float)at).ToString(CultureInfo.InvariantCulture))))), Stated(Format, Some(Rgbe)),
-                   Seq("", string.Create(CultureInfo.InvariantCulture, $"-Y {extent.Height} +X {extent.Width}")))
+                   Stated(Primaries, file.Pixels.Content.Encoding.Map(static encoding => string.Join(' ', encoding.Gamut.Coordinates.Map(static at => ((float)at).ToString(CultureInfo.InvariantCulture))))))
                .Flatten().Map(static line => $"{line}\n"))))
-           let rows = int.Clamp((1 << 20) / (4 * extent.Width), 1, extent.Height)
-           from written in PixelStream.Strips(Seq(file.Pixels), rows,
-               (_, strip, frame, coded) => Encoded(frame, strip * rows, int.Min(rows, extent.Height - strip * rows), coded),
-               async (_, _, coded, token) => {
-                   await stream.WriteAsync(coded.WrittenMemory, token).ConfigureAwait(false);
-                   return unit;
-               })
+           from written in RasterFiles.Written(file, FileMetadata.Empty, stream)
            select written;
 
     private static Seq<string> Stated(string key, Option<string> value) => value.Map(held => $"{key}={held}").ToSeq();
-
-    private static void Encoded(PixelFrame frame, int top, int rows, ArrayPoolBufferWriter<byte> coded) {
-        int width = frame.Extent.Width;
-        using MemoryOwner<float> samples = MemoryOwner<float>.Allocate(3 * width);
-        using MemoryOwner<byte> planes = MemoryOwner<byte>.Allocate(4 * width);
-        for (int y = top; y < top + rows; y++) {
-            frame.Samples(y, samples.Span);
-            ReadOnlySpan<Vector3> colors = MemoryMarshal.Cast<float, Vector3>(samples.Span);
-            Span<byte> bytes = planes.Span;
-            for (int x = 0; x < width; x++) {
-                Vector3 color = Vector3.MinNumber(Vector3.MaxNumber(colors[x], Vector3.Zero), s_brightest);
-                float peak = float.Max(color.X, float.Max(color.Y, color.Z));
-                int exponent = peak > 1e-32f ? float.ILogB(peak) + 1 : -128;
-                Vector3 mantissa = exponent is -128 ? Vector3.Zero : Vector3.Truncate(color * float.ScaleB(1f, 8 - exponent));
-                (bytes[x], bytes[width + x], bytes[2 * width + x], bytes[3 * width + x]) = ((byte)mantissa.X, (byte)mantissa.Y, (byte)mantissa.Z, (byte)(exponent + 128));
-            }
-
-            if (width is >= 8 and <= short.MaxValue) {
-                Append(coded, 2, 2, (byte)(width >> 8), (byte)width);
-                for (int component = 0; component < 4; component++) Packed(bytes.Slice(component * width, width), coded);
-            } else {
-                Span<byte> pixels = coded.GetSpan(4 * width)[..(4 * width)];
-                for (int component = 0; component < 4; component++) bytes.Slice(component * width, width).CopyTo(pixels.AsSpan2D(width, 4).GetColumn(component));
-                coded.Advance(4 * width);
-            }
-        }
-    }
-
-    private static void Packed(ReadOnlySpan<byte> plane, ArrayPoolBufferWriter<byte> coded) {
-        while (!plane.IsEmpty) {
-            int run = Run(plane);
-            if (run >= ShortestRun) {
-                Append(coded, (byte)(LongestLiteral + run), plane[0]);
-                plane = plane[run..];
-                continue;
-            }
-
-            int literal = run;
-            while (literal < int.Min(plane.Length, LongestLiteral) && Run(plane[literal..]) is < ShortestRun and var next) literal += next;
-            literal = int.Min(literal, LongestLiteral);
-            Append(coded, (byte)literal);
-            Append(coded, plane[..literal]);
-            plane = plane[literal..];
-        }
-
-        static int Run(ReadOnlySpan<byte> rest) => int.Min(LongestRun, rest.IndexOfAnyExcept(rest[0]) is > 0 and var end ? end : rest.Length);
-    }
-
-    private static void Append(ArrayPoolBufferWriter<byte> coded, params ReadOnlySpan<byte> bytes) {
-        bytes.CopyTo(coded.GetSpan(bytes.Length));
-        coded.Advance(bytes.Length);
-    }
 }

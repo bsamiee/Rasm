@@ -120,28 +120,28 @@ struct Constituent_mixture {
             const float3 path(solved.free_path);
             const float3 scattered(solved.scattering);
             const auto crossed = [&] {
-                const float unturned = solved.transmitted(thickness).a;
-                const float turned = 1.0F - unturned + faintest;
+                const float direct = solved.transmitted(thickness).a;
+                const float diffused = 1.0F - direct + faintest;
                 const auto light = solved.matter().sheet(thickness);
                 return Slab{
-                    light * turned, turned * (light.reflected + faintest) * path, turned, unturned * metal::exp(-thickness * (float3(solved.absorption) + scattered)), unturned * scattered, unturned
+                    light * diffused, diffused * (light.reflected + faintest) * path, diffused, direct * metal::exp(-thickness * (float3(solved.absorption) + scattered)), direct * scattered, direct
                 };
             };
             const float3 color(solved.color);
             return thickness > 0.0F ? crossed() : Slab{.diffuse = {color, float3(0.0F)}, .traveled = (color + faintest) * path, .turned = 1.0F};
         }
 
-        [[gnu::always_inline]] auto matched(const material_constituent body, const float thickness) const -> material_constituent {
-            const auto cloud = body.matching(diffuse * float3(safe_div(1.0F, turned)), thickness, safe_div(traveled, diffuse.reflected + faintest * turned));
+        [[gnu::always_inline]] auto matched(const material_constituent body, const float depth) const -> material_constituent {
+            const auto cloud = body.matching(diffuse * float3(safe_div(1.0F, turned)), depth, safe_div(traveled, diffuse.reflected + faintest * turned));
             const float reduced = 1.0F - body.asymmetry;
             const auto crossed = [&]() -> metal::float2x3 {
                 const float3 hue = safe_div(veiled, float3(shading::channel_mean(veiled)), float3(1.0F));
                 const float3 lost = -metal::log(metal::max(collimated, FLT_MIN));
                 const float3 most = lost / (reduced + hue);
                 const float scattered = metal::min(-metal::log(metal::max(unturned, FLT_MIN)) / reduced, metal::min3(most.x, most.y, most.z));
-                return {metal::max((lost - scattered * (reduced + hue)) / thickness, material_constituent::clearest), metal::max(scattered * hue / thickness, material_constituent::clearest)};
+                return {metal::max((lost - scattered * (reduced + hue)) / depth, material_constituent::clearest), metal::max(scattered * hue / depth, material_constituent::clearest)};
             };
-            const auto losses = thickness > 0.0F ? crossed() : metal::float2x3(0.0F);
+            const auto losses = depth > 0.0F ? crossed() : metal::float2x3(0.0F);
             return with<&material_constituent::absorption, &material_constituent::scattering>(cloud, losses[0], losses[1]);
         }
 
@@ -149,7 +149,9 @@ struct Constituent_mixture {
             return {a.diffuse + b.diffuse, a.traveled + b.traveled, a.turned + b.turned, a.collimated + b.collimated, a.veiled + b.veiled, a.unturned + b.unturned};
         }
 
-        friend auto operator*(const Slab a, const float share) -> Slab { return {a.diffuse * share, a.traveled * share, a.turned * share, a.collimated * share, a.veiled * share, a.unturned * share}; }
+        friend auto operator*(const Slab a, const float factor) -> Slab {
+            return {a.diffuse * factor, a.traveled * factor, a.turned * factor, a.collimated * factor, a.veiled * factor, a.unturned * factor};
+        }
     };
 
     float thickness MEANING("Thickness of the piece, which settles what its patches let through, 0 where no light leaves its back") = 0.0F;
@@ -273,33 +275,60 @@ struct Gas_wall {
     float index MEANING("Refractive index of the matter around the gas");
     float steepness MEANING("Slope of the wall over that of a ball") = 1.0F;
 
-    auto critical() const -> float { return metal::rsqrt(1.0F + steepness * steepness * metal::max(index * index - 1.0F, 0.0F)); }
-
-    MEANING("Share both faces of a gap turn back together, at that slope of the walls") auto mirrored(const float slope) const -> float {
-        const float face = dielectric_fresnel(metal::rsqrt(1.0F + slope * slope), 1.0F / metal::max(index, 1.0F));
+    MEANING("Share both faces of a gap turn back together, by the cosine light meets them at") auto mirrored(const float cosine) const -> float {
+        const float face = dielectric_fresnel(cosine, 1.0F / metal::max(index, 1.0F));
         return 2.0F * face / (1.0F + face);
     }
 
-    auto turned() const -> float { return 1.0F - critical() * critical() * (1.0F - mirrored(0.0F)); }
+    MEANING("Share of the light it turns aside between two distances from its middle over its radius. Light bent on its way through counts by how far that takes it off its way, as the scattering of "
+            "a body does") auto
+    turned(const float2 span = float2(0.0F, 1.0F)) const -> float {
+        constexpr uint rings = 8U;
+        const float2 area = span * span;
+        const float sum = fold(Steps<rings>(), 0.0F, [&](const uint ring, const float held) {
+            const float covered = metal::mix(area.x, area.y, (float(ring) + 0.5F) / float(rings));
+            const float2 square(metal::max(1.0F - covered, 0.0F), steepness * steepness * covered);
+            const float2 wall = metal::sqrt(square / (square.x + square.y));
+            const float bent = metal::min(index * wall.y, 1.0F);
+            const float strayed = bent * wall.x - wall.y * metal::sqrt(1.0F - bent * bent);
+            return held + metal::min(2.0F * metal::mix(strayed * strayed, wall.x * wall.x, mirrored(wall.x)), 1.0F);
+        });
+        return sum / float(rings);
+    }
 
     auto turned(const Dual<2> rim) const -> float {
-        constexpr float outermost = 1.0F - 0x1p-10F;
-        const float limit = critical();
-        const float inside = metal::min3(rim.value, limit, outermost);
-        const float passed = shape_coverage(rim - limit).value * (1.0F - mirrored(steepness * inside * metal::rsqrt(1.0F - inside * inside)));
-        return shape_coverage(rim - 1.0F).value - passed;
+        const float blur = 0.5F * metal::length(rim.slope);
+        return rim.value - blur < 1.0F ? turned(metal::max(rim.value + float2(-blur, blur), 0.0F)) : 0.0F;
     }
 };
 
 struct Embedded_body {
     float4 light = float4(0.0F);
     float depth = 0.0F;
+    float3 turned MEANING("How often gas and matter too fine to see turn light aside on its way through") = 0.0F;
+    float3 absorbed MEANING("How often they absorb it") = 0.0F;
+    float hung MEANING("Depth of each, times how often it stops light") = 0.0F;
+    float hollow MEANING("Meters of the body gas stands in place of") = 0.0F;
 
-    auto behind(const float3 color, const float share, const float at) const -> Embedded_body { return over({float4(color, 1.0F), at}, metal::saturate(share)); }
+    auto behind(const float3 color, const float share, const float at) const -> Embedded_body { return over({.light = float4(color, 1.0F), .depth = at}, metal::saturate(share)); }
+
+    MEANING("Gas, or matter too fine to see, that stops that share of the light and sends its color on every way") auto clouded(
+        const float3 color, const float share, const float at, const float gas = 0.0F) const -> Embedded_body {
+        const float met = -metal::log(metal::max(1.0F - share, FLT_EPSILON));
+        return with<&Embedded_body::turned, &Embedded_body::absorbed, &Embedded_body::hung, &Embedded_body::hollow>(
+            *this, turned + met * color, absorbed + met * (1.0F - color), hung + met * at, hollow + gas);
+    }
 
     auto over(const Embedded_body next, const float seen) const -> Embedded_body {
         const float left = (1.0F - light.a) * seen;
-        return {metal::fma(float4(left), next.light, light), metal::fma(left, next.depth, depth)};
+        return {
+            metal::fma(float4(left), next.light, light),
+            metal::fma(left, next.depth, depth),
+            turned + seen * next.turned,
+            absorbed + seen * next.absorbed,
+            hung + seen * next.hung,
+            hollow + seen * next.hollow
+        };
     }
 
     auto seen_in(const Surface_state held, const uint kind) const -> Surface_state;
@@ -366,11 +395,11 @@ inline auto material_constituent::pigmented(const metal_colorant_rows pigments) 
         const Pigment plain{banded(lost), banded(body.scattering)};
         const Pigment whole =
             fold(kinds, plain * metal::max(1.0F - solids, 0.0F), [&](const uint index, const Pigment held) { return held + Pigment::from(pigments.first[index], clean.ior, solids); });
-        const float3 color = whole.opaque().mapped([&](const float4 within) { return saunderson_external(within, clean.ior); }).color();
+        const float3 reflected = whole.opaque().mapped([&](const float4 within) { return saunderson_external(within, clean.ior); }).color();
         const float3 turned = metal::max(whole.scattering.color(), 0.0F) / shading::two_stream_scattering;
         const float3 absorbed = metal::any(turned > 0.0F) ? float3(0.0F) : (1.0F - solids) * float3(clean.absorption);
         return with<&material_constituent::color, &material_constituent::free_path, &material_constituent::absorption, &material_constituent::scattering, &material_constituent::asymmetry>(
-            clean, metal::saturate(color), float3(0.0F), absorbed, turned, 0.0F);
+            clean, metal::saturate(reflected), float3(0.0F), absorbed, turned, 0.0F);
     };
     return solids > 0.0F ? stirred() : *this;
 }
@@ -438,7 +467,7 @@ template <typename Below>
     const float3 lost = float3(body.absorption) + scattered;
     const float mean = shading::channel_mean(lost);
     const float reach = safe_div(1.0F, mean);
-    const float straight = thickness > 0.0F ? body.transmitted(thickness).a : float(metal::all(scattered <= 0.0F));
+    const float clear = shading::Medium{float3(body.absorption), scattered}.clearness(asymmetry, thickness);
     return with<&metal_surface_properties::base,
         &metal_surface_properties::conductor,
         &metal_surface_properties::transmission,
@@ -452,7 +481,7 @@ template <typename Below>
         &metal_surface_properties::thickness>(host,
         float4(float3(body.color), 1.0F),
         float4(float3(body.color), metalness),
-        float4(metal::exp(-lost * reach), straight),
+        float4(metal::exp(-lost * reach), clear),
         float4(safe_div(scattered, lost), asymmetry),
         reach,
         float4(float3(body.color), 1.0F - metal::min(mean / densest, 1.0F)),
@@ -480,6 +509,19 @@ template <typename Below>
 
 [[gnu::always_inline]] static inline auto recolored(const metal_surface_properties surface, const Band_spectrum reflected, const float smoothing = 0.0F) -> metal_surface_properties {
     return with<&metal_surface_properties::metamerism>(recolored(surface, reflected.color(), smoothing), reflected.metamerism());
+}
+
+MEANING("Light that layers inside a body send back in a color of their own, taken from what the body returns. The body may be darker than it") [[gnu::always_inline]] static inline auto flashing(
+    const metal_surface_properties body, const float3 flash, const float roughness, const float2 lean) -> metal_surface_properties {
+    const float3 left = (1.0F - flash) * shading::sheet_light(body).reflected;
+    const float3 part = safe_div(flash, flash + left);
+    const float share = metal::max3(part.x, part.y, part.z);
+    const float3 whole = metal::max(metal::min(safe_div(left, float3(1.0F - share)), 1.0F), safe_div(flash, float3(share)));
+    return with<&metal_surface_properties::haze,
+        &metal_surface_properties::haze_roughness,
+        &metal_surface_properties::haze_within,
+        &metal_surface_properties::haze_lean,
+        &metal_surface_properties::edge>(recolored(body, whole), float4(safe_div(flash, share * whole), share), roughness, 1.0F, lean, float3(1.0F));
 }
 
 [[gnu::always_inline]] static inline auto sheeted(const metal_surface_properties body) -> metal_surface_properties {
@@ -546,7 +588,7 @@ static inline auto redyed(const Surface_state held, const Absorption absorption)
 
 [[gnu::always_inline]] static inline auto immersed(const Surface_state held, const metal_surface_properties body, const Clear_matter matter, const float depth, const Dual<2> share, const uint kind)
     -> Surface_state {
-    const auto seen = depth > 0.0F ? overlaid(body, matter.medium.transmitted(2.0F * depth).rgb, matter.medium.ior, matter.roughness, depth) : body;
+    const auto seen = depth > 0.0F ? matter.medium.over(body, depth, matter.roughness) : body;
     return held.replaced(seen, share, kind).with<&Surface_state::height>(select(held.height, held.coat - depth, share.value > 0.5F));
 }
 
@@ -558,12 +600,22 @@ static inline auto redyed(const Surface_state held, const Absorption absorption)
 }
 
 [[gnu::always_inline]] inline auto Embedded_body::seen_in(const Surface_state held, const uint kind) const -> Surface_state {
-    const auto submerged_body = [&] {
-        const Clear_matter host = Clear_matter::of(held.surface);
-        const float below = depth / light.a;
-        return immersed(held, light.rgb / light.a, host, below, light.a * host.medium.transmitted(2.0F * below).a, kind);
+    const Clear_matter host = Clear_matter::of(held.surface);
+    const float stopped = shading::channel_mean(turned + absorbed);
+    const bool crossed = !host.laid && host.thickness > 0.0F;
+    const auto filled = [&] {
+        const float rate = 1.0F / host.thickness;
+        const float left = metal::saturate(1.0F - hollow * rate);
+        const auto& own = host.medium;
+        const auto medium = own.attenuating(left * float3(own.absorption) + rate * absorbed, left * (1.0F - own.asymmetry) * float3(own.scattering) + rate * turned, 0.0F);
+        return held.with<&Surface_state::surface>(medium.filling(held.surface, host.thickness));
     };
-    return light.a > 0.0F ? submerged_body() : held;
+    const auto submerged = [&](const Embedded_body bodies, const Surface_state body) {
+        return immersed(body, bodies.light.rgb / bodies.light.a, Clear_matter::of(body.surface), bodies.depth / bodies.light.a, bodies.light.a, kind);
+    };
+    const Embedded_body bodies = !crossed && stopped > 0.0F ? behind(safe_div(turned, turned + absorbed), 1.0F - metal::exp(-stopped), hung / stopped) : *this;
+    const Surface_state body = crossed && stopped + hollow > 0.0F ? filled() : held;
+    return bodies.light.a > 0.0F ? submerged(bodies, body) : body;
 }
 
 // --- [CLOUDING]

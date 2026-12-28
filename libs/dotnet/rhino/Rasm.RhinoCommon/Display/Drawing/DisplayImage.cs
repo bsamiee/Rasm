@@ -39,6 +39,14 @@ public closed record DisplayImage {
             Optional(DrawingUtilities.PixelsFromSvg(Text, Size.Width, Size.Height, premultiplyAlpha: false, System.Drawing.Color.Empty))
                 .Map(bytes => new Pixels(bytes, Size) { Format = DisplayPixelFormat.Rgba8 })
                 .ToFin(Fault.Of(RhinoReason.Declined, (typeof(Svg), Size)))));
+
+        internal IO<DisplayBitmap> At(System.Drawing.Size size, Ref<Option<Owned<(System.Drawing.Size Size, DisplayBitmap Image)>>> held)
+            => held.Value.Map(static drawn => drawn.Value).Filter(drawn => drawn.Size == size).Match(
+                Some: IO.pure,
+                None: () => Scopes.Replace(held,
+                    from pixels in (this with { Size = size }).Raster
+                    from image in Scopes.Acquired(IO.lift(() => pixels.Bitmap()))
+                    select (Size: size, Image: image))).Map(static drawn => drawn.Image);
     }
     public sealed record Pixels(ReadOnlyMemory<byte> Data, System.Drawing.Size Size) : DisplayImage {
         public DisplayPixelFormat Format { get; init; } = DisplayPixelFormat.Bgra8;
@@ -75,12 +83,13 @@ public closed record DisplayImage {
             => Format.Stride(Size, RowBytes.Match(
                 Some: static bytes => (nuint)bytes, None: () => (nuint)Size.Width * (nuint)Format.Bytes), (nuint)Data.Length);
 
+        internal Fin<System.Drawing.Bitmap> Painted => Stride.Bind(stride => new PixelView(Size, stride, Format, Data.Span, BottomUp).ToBitmap());
+
         public Fin<DisplayBitmap> Bitmap()
-            => Stride.Bind(stride => new PixelView(Size, stride, Format, Data.Span, BottomUp).ToBitmap())
-                .Bind(bitmap => Try.lift(() => {
-                    using (bitmap)
-                        return new DisplayBitmap(bitmap);
-                }).Run());
+            => Painted.Bind(bitmap => Try.lift(() => {
+                using (bitmap)
+                    return new DisplayBitmap(bitmap);
+            }).Run());
     }
 
     public sealed record Path(VectorPath Outline) : DisplayImage {
@@ -96,15 +105,21 @@ public closed record DisplayImage {
                 }));
     }
 
+    // --- [DRAWING]
+
     internal IO<Func<DisplayPipeline, System.Drawing.Rectangle, Fin<Unit>>> Loaded
-        => Native.Available
-            ? Added.Map<Func<DisplayPipeline, System.Drawing.Rectangle, Fin<Unit>>>(handle => (pipeline, area) => Draw(pipeline, handle, area))
-            : Scopes.Acquired(this switch {
-                Pixels pixels => IO.lift(() => pixels.Bitmap()),
-                Svg svg => svg.Raster.Bind(static pixels => IO.lift(() => pixels.Bitmap())),
-                Path => IO.fail<DisplayBitmap>(Fault.Of(RhinoReason.Unavailable, typeof(Path))),
-            }).Map<Func<DisplayPipeline, System.Drawing.Rectangle, Fin<Unit>>>(bitmap => (pipeline, area) =>
-                Try.lift(() => pipeline.DrawBitmap(bitmap, area.X, area.Y, area.Width, area.Height)).Run());
+        => this switch {
+            Svg svg => from scope in IO.env
+                       from held in IO.lift(static () => Ref(Option<Owned<(System.Drawing.Size Size, DisplayBitmap Image)>>.None))
+                       select fun((DisplayPipeline pipeline, System.Drawing.Rectangle area) => svg.At(area.Size, held).Scoped(Some(scope)).RunSafe()
+                           .Bind(image => Laid(pipeline, image, area))),
+            Pixels pixels when !Native.Available => Scopes.Acquired(IO.lift(() => pixels.Bitmap()))
+                .Map<Func<DisplayPipeline, System.Drawing.Rectangle, Fin<Unit>>>(image => (pipeline, area) => Laid(pipeline, image, area)),
+            Pixels or Path => Added.Map<Func<DisplayPipeline, System.Drawing.Rectangle, Fin<Unit>>>(handle => (pipeline, area) => Draw(pipeline, handle, area)),
+        };
+
+    private static Fin<Unit> Laid(DisplayPipeline pipeline, DisplayBitmap image, System.Drawing.Rectangle area)
+        => Try.lift(() => pipeline.DrawBitmap(image, area.X, area.Y, area.Width, area.Height)).Run();
 
     public unsafe IO<rhino_handle> Added
         => this switch {

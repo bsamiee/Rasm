@@ -9,7 +9,7 @@ public import ShadingLayout
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @safe public final class MaterialLibrary: Sendable {
-    public struct Parameter: Identifiable, Sendable {
+    public struct Parameter: Identifiable, ListedParameter {
         public let name: String
         public let title: String
         public let meaning: String
@@ -28,20 +28,9 @@ public import ShadingLayout
         public let flags: material_parameter_flags
 
         public var id: String { name }
+        public var isWhole: Bool { scalar != parameter_scalar_float32 }
+        public var isSeed: Bool { flags.contains(.seed) }
         var width: Int { Int(parameter_scalar_size(scalar)) }
-
-        public func measurement(_ number: Double) -> Measurement<Dimension>? { unit.dimension.map { dimension in Measurement(value: number, unit: dimension) } }
-
-        public var displayUnit: Dimension? {
-            switch unit {
-            case parameter_unit_meter: usual.upperBound < 1 ? UnitLength.millimeters : UnitLength.meters
-            case parameter_unit_radian: UnitAngle.degrees
-            case parameter_unit_kelvin: UnitTemperature.celsius
-            default: unit.dimension
-            }
-        }
-
-        public func number<Unit: Dimension>(_ measurement: Measurement<Unit>) -> Double? { (unit.dimension as? Unit).map { dimension in measurement.converted(to: dimension).value } }
     }
 
     public struct Preset: Sendable {
@@ -163,7 +152,8 @@ public import ShadingLayout
         let opening = unsafe scheduling_opening(archives: archives.map(path), shipped: shipped.map(path), script: script.map(path), kept: 0, memory: memory)
         pictures = try PictureCache(on: queue.device)
         let handle = try unsafe runtime.made { library, error in
-            unsafe runtime.library_open(interfaceDigestForMaterialsLayout, Unmanaged.passUnretained(queue as AnyObject).toOpaque(), arena.copy(sources), sources.count, arena.copy([opening]), library, error)
+            unsafe runtime.library_open(
+                interfaceDigestForMaterialsLayout, Unmanaged.passUnretained(queue as AnyObject).toOpaque(), arena.copy(sources), sources.count, arena.copy([opening]), library, error)
         }
         self.binary = module
         self.runtime = runtime

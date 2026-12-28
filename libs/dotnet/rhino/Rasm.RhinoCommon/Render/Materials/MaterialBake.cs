@@ -207,8 +207,8 @@ public sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double Rel
                let name = $"{role}-{digest.ToString("x32", CultureInfo.InvariantCulture)}{(raw ? ImageFormat.Exr : ImageFormat.Png).Extension}"
                from file in IO.lift(FilePath.From(Path.Join(Folder, name)))
                from published in unless(IO.lift(() => File.Exists(file.To())), FilePublication.Write(file, stream => (raw switch {
-                   true => (Imaging.Files.ImageFile)new Imaging.Files.ImageFile.Exr([new(None, pixels, ExrChannels.Rgb)], OutputDepth.Float32, ExrCompression.Zip, Multipart: false),
-                   false => new Imaging.Files.ImageFile.Png(pixels, OutputDepth.UInt16, Alpha: false),
+                   true => (PictureFile)new PictureFile.Exr([new(None, pixels, ExrChannels.Rgb)], OutputDepth.Float32, ExrCompression.Zip, Multipart: false),
+                   false => new PictureFile.Raster(pixels, ImageFormat.Png, OutputDepth.UInt16) { Alpha = false },
                }).Write(FileMetadata.Empty, stream), durability: Durability.Atomic)).As()
                select name;
     }
@@ -216,7 +216,7 @@ public sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double Rel
     [Description("What a slot holds at each texel, colors in linear light, or none where it is the same everywhere")]
     public IO<Option<PixelFrame>> Picture(MaterialSlot slot)
         => slot.Textured
-            ? InBackground(Imaging.Files.ImageFile.Read(Path.Join(Folder, slot.Picture), values: true)
+            ? InBackground(PictureFile.Read(Path.Join(Folder, slot.Picture), values: true)
                 .Bind(stored => IO.lift(() => (MaterialTexture.Colored(slot.Role) ? MaterialSampling.Recoded(stored, Gamma, 1f) : Fin.Succ(stored)).Map(static pixels => Some(pixels)))))
             : IO.pure(Option<PixelFrame>.None);
 
@@ -232,7 +232,7 @@ public sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double Rel
 
     [Description("Texels of its pictures, or none where every slot is the same everywhere")]
     internal IO<Option<PixelExtent>> Extent
-        => Files.Head.Traverse(static file => Imaging.Files.ImageFile.Open(file.To(), static image => image.Pixels(new()).Map(static pixels => pixels.Extent))).As();
+        => Files.Head.Traverse(static file => PictureFile.Open(file.To(), static image => image.Pixels(new()).Map(static pixels => pixels.Extent))).As();
 
     internal IO<MaterialBake> Coded(float gamma) {
         MaterialBake next = this with { Gamma = gamma };
@@ -243,7 +243,7 @@ public sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double Rel
 
         IO<MaterialSlot> Recoded(MaterialSlot slot)
             => slot.Textured switch {
-                true => from stored in Imaging.Files.ImageFile.Read(Path.Join(Folder, slot.Picture), values: true)
+                true => from stored in PictureFile.Read(Path.Join(Folder, slot.Picture), values: true)
                         from pixels in IO.lift(() => MaterialSampling.Recoded(stored, Gamma, gamma))
                         from name in next.Published(slot.Role, pixels)
                         select slot with { Picture = name },

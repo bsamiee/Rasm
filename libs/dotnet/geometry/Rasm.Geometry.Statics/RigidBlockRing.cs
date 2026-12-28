@@ -207,6 +207,16 @@ public sealed record RigidBlockRing {
         => Fault.Unless(Hoops.IsEmpty && double.IsFinite(thrust) && double.IsFinite(start) && double.IsFinite(end), GeometryReason.OutOfRange, (thrust, start, end))
             .Bind(_ => Line(Joints[0].At(start), Joints[^1].At(end), _sides.Span * thrust));
 
+    [Description("The line through the middle of both feet and of the bed farthest from the chord between them, without the solver. It shows about where the thrust runs while the exact line is worked out")]
+    public Fin<ThrustLine> Estimate() {
+        (Complex foot, double trial) = (Joints[0].Middle, Complex.Abs(Resultant));
+        Complex chord = Joints[^1].Middle - foot;
+        int crown = Joints.Map((joint, bed) => (Apart: double.Abs(Off(joint.Middle)), Bed: bed)).MaxBy(static row => row.Apart).Bed;
+        return Thrust(trial, 0d, 0d).Bind(line => Thrust(trial * Off(line.Joints[crown].At) / Off(Joints[crown].Middle), 0d, 0d));
+
+        double Off(Complex at) => chord.Cross(at - foot);
+    }
+
     public Fin<(Option<ThrustLine> Least, Option<ThrustLine> Greatest)> Range(Option<ThrustBand> band = default, CancellationToken token = default)
         => WithSolver(solver => Range(solver, band.IfNone(ThrustBand.Ring), None, token), token);
 

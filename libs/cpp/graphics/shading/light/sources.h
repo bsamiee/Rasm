@@ -98,6 +98,31 @@ PRESET metal_studio metal_studio_photographic = {
     .softbox_width = 0.11F
 };
 
+#ifndef __METAL_VERSION__
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+MEANING("Lamp by the light that falls on a surface facing it: a distant one of half that angle, else a ball of that radius, a meter from the surface. None is smaller than the sun, as a point has no "
+        "radiance") static inline metal_light
+metal_light_facing(const metal_light_shape shape, const packed_float3 center, const float size, const packed_float3 irradiance) {
+    const float smallest = 0.00465F;
+    const float widest = 1.5F;
+    const bool distant = shape == metal_light_shape_distant;
+    const float held = size < smallest ? smallest : distant && size > widest ? widest : size;
+    const float radius = distant ? __builtin_sinf(held) : held;
+    const float spread = 3.14159265F * radius * radius;
+    const metal_light lamp = {
+        .shape = distant ? shape : metal_light_shape_sphere,
+        .center = center,
+        .angular_radius = distant ? held : 0.0F,
+        .across = {radius, 0.0F, 0.0F},
+        .radiance = {irradiance.x / spread, irradiance.y / spread, irradiance.z / spread},
+    };
+    return lamp;
+}
+
+#endif
+
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 }
 #endif
@@ -501,6 +526,25 @@ struct Light {
         return sight.share > 0.0F ? shining() : Lit{};
     }
 
+    MEANING("Light a response gives back of the whole face in even steps, for a lobe received cannot follow, as a wide or curved one. Fineness is the steps to a steradian") template <
+        typename Response>
+    auto gathered(const float3 point, const float fineness, const Response response) const -> Lit {
+        const Face face = seen_from(point);
+        const float distance = metal::length(face.middle);
+        const float covered = -metal::dot(area(face), face.middle) / (distance * distance * distance);
+        const float longest = 2.0F * metal::max(metal::length(face.across), metal::length(face.up)) / distance;
+        const float finest = masks().finest(point, area(face), face.middle, metal::max(pictured(), graded() ? graded_points : 0.0F));
+        const Steps<most_points> steps(metal::max3(finest, metal::ceil(metal::max(covered * fineness, longest * metal::sqrt(fineness))), 1.0F));
+        const float share = 1.0F / float(steps.count);
+        const auto stepped = [&](const uint index, const Lit sum) {
+            const Light_sample step = shone(point, face, steps.count > 1U ? spot(fibonacci_point(index, steps.count, float2(0.5F)).square.yx) : float2(0.0F), share);
+            const float seen = safe_div(share, step.density);
+            const float3 passed = seen * step.passed;
+            return Lit{sum.answered + passed * response(Incidence{.outside = step.direction, .inside = step.direction, .radius = metal::sqrt(M_1_PI_F * seen)}), sum.passed + passed};
+        };
+        return covered > 0.0F ? fold(steps, Lit{}, stepped) : Lit{};
+    }
+
     auto irradiance(const float3 point, const float3 normal) const -> float3 { return M_PI_F * float3(held.radiance) * received(point, Mirror_lobe::lambertian(normal), Cosine_response{}).passed; }
 
 private:
@@ -559,13 +603,14 @@ private:
 
     auto spot(const float2 random) const -> float2 { return round() ? Sample_point{random.yx}.disc() : 2.0F * random - 1.0F; }
 
-    auto shone(const float3 point, const Face face, const float2 at) const -> Light_sample {
+    auto shone(const float3 point, const Face face, const float2 at, const float covered = 0.0F) const -> Light_sample {
+        const float3 whole = area(face);
         const float3 offset = face.at(at);
         const float squared = metal::length_squared(offset);
         const float distance = metal::sqrt(squared);
-        const float facing = -metal::dot(area(face), offset);
+        const float facing = -metal::dot(whole, offset);
         const auto lit = [&] {
-            const float3 passed = patterned(face, at) * masks().passed(point, float3(0.0F), offset);
+            const float3 passed = patterned(face, at, covered) * masks().passed(point, covered * whole, offset);
             return Light_sample{offset / distance, float3(held.radiance) * passed, distant() ? INFINITY : distance, squared * distance / facing, passed};
         };
         return facing > 0.0F ? lit() : Light_sample::absent(safe_normalize(offset));
@@ -688,15 +733,12 @@ struct Lamps {
 
     template <typename Response>
     auto received(const float3 point, const Mirror_lobe lobe, const Response response, const fluorescence body = {}) const -> Received {
-        return fold(Steps<Most>(count), Received{}, [&](const uint lamp, const Received sum) {
-            const Light light{held[lamp]};
-            const Lit lit = light.received(point, lobe, response);
-            const auto shining = [&] {
-                const Seen_lamp seen = lamp_seen(lamp);
-                return Received{sum.radiance + seen.lit(lit.answered, response.metamerism), sum.glow + seen.fluoresced(body, lit.passed)};
-            };
-            return metal::any(lit.passed > 0.0F) ? shining() : sum;
-        });
+        return summed(response.metamerism, body, [&](const Light light) { return light.received(point, lobe, response); });
+    }
+
+    template <typename Response>
+    auto gathered(const float3 point, const float fineness, const Response response) const -> float3 {
+        return summed(response.metamerism, fluorescence{}, [&](const Light light) { return light.gathered(point, fineness, response); }).radiance;
     }
 
     auto irradiance(const float3 point, const float3 normal) const -> float3 { return M_PI_F * received(point, Mirror_lobe::lambertian(normal), Cosine_response{}).radiance; }
@@ -711,6 +753,19 @@ struct Lamps {
         const metal_light light = held[lamp];
         return {float3(light.radiance), light.emitter > 0U ? source_after(held + count, light.emitter) : lamp_source{}};
     }
+
+private:
+    template <typename Integral>
+    auto summed(const float4 metamerism, const fluorescence body, const Integral integral) const -> Received {
+        return fold(Steps<Most>(count), Received{}, [&](const uint lamp, const Received sum) {
+            const Lit lit = integral(Light{held[lamp]});
+            const auto shining = [&] {
+                const Seen_lamp seen = lamp_seen(lamp);
+                return Received{sum.radiance + seen.lit(lit.answered, metamerism), sum.glow + seen.fluoresced(body, lit.passed)};
+            };
+            return metal::any(lit.passed > 0.0F) ? shining() : sum;
+        });
+    }
 };
 
 // --- [SURROUNDINGS]
@@ -721,11 +776,20 @@ struct Surroundings {
     Lights lamps;
     float3 point;
 
+    auto arriving(const Mirror_lobe shown) const -> float3 {
+        return shown.reflected([&](const Mirror_lobe look) { return room.arriving(look); });
+    }
+
+    template <typename Response>
+    auto gathered(const float fineness, const Response response) const -> float3 {
+        return lamps.gathered(point, fineness, response);
+    }
+
     template <typename Response>
     auto received(const Mirror_lobe lobe, const Response response, const fluorescence body = {}) const -> Received {
         const Mirror_lobe shown = lobe.leaving();
         const auto around = [&] {
-            const float3 mirrored = shown.reflected([&](const Mirror_lobe look) { return room.arriving(look); });
+            const float3 mirrored = arriving(shown);
             const float weight = response.flashing(lobe.axis, lobe.slope());
             const auto flashed = [&] { return mirrored + (weight - 1.0F) * metal::fdim(mirrored, room.arriving(Mirror_lobe::lambertian(shown.axis))); };
             return weight == 1.0F ? mirrored : flashed();

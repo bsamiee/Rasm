@@ -4,6 +4,7 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Media;
 using Rasm.Imaging.Painting;
+using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Print;
 using Rasm.Imaging.Shading;
 using Rasm.Metal.Commands;
@@ -52,11 +53,17 @@ internal static class Painting {
            select drawn;
 
     internal static IO<Unit> Stipple(Target target, ImageFilter.Stippled stippled)
-        => target.Scope.Record(nameof(Planners.imaging_stipple_plan), _ => stippled.Dots.Parameters(working: stippled.Working, luminance: stippled.Working.Luminance, interval: stippled.Lead.Moved.Seconds, motion: stippled.Lead.Moved.Field),
-            (imaging_stipple_role.finished, target.Destination), [
-                (imaging_stipple_role.picture, target.Source), (imaging_stipple_role.form, stippled.Lead.Form), (imaging_stipple_role.stamp, stippled.Stamp),
-                (imaging_stipple_role.motion, stippled.Lead.Motion.Map(static motion => motion.Vectors)),
-            ], keeps: stippled.Lead.Motion.IsSome);
+        => target.Scope.Record(nameof(Planners.imaging_stipple_plan), _ => Stated(stippled), (stippled.Places ? imaging_stipple_role.sites : imaging_stipple_role.finished, target.Destination), [
+            (imaging_stipple_role.picture, target.Source), (imaging_stipple_role.form, stippled.Lead.Form), (imaging_stipple_role.stamp, stippled.Stamp),
+            (imaging_stipple_role.motion, stippled.Lead.Motion.Map(static motion => motion.Vectors)), (imaging_stipple_role.start, stippled.Start),
+        ], Some(target.Extent), keeps: stippled.Lead.Motion.IsSome);
+
+    [Description("Size of the picture that holds a texel for each dot")]
+    internal static Fin<PixelExtent> Dots(ImageFilter.Stippled stippled, PixelExtent picture)
+        => PlannedOperation.Asked(nameof(Planners.imaging_stipple_plan), _ => Stated(stippled), picture, imaging_stipple_role.sites, imaging_stipple_role.picture).Made;
+
+    private static imaging_stipple Stated(ImageFilter.Stippled stippled)
+        => stippled.Dots.Parameters(working: stippled.Working, luminance: stippled.Working.Luminance, interval: stippled.Lead.Moved.Seconds, motion: stippled.Lead.Moved.Field);
 
     private static bool Labeled(Option<IMTLTexture> regions) => regions.Exists(static texture => texture.PixelFormat is MTLPixelFormat.R32Uint);
 

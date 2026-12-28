@@ -27,7 +27,7 @@ public abstract class CacheTests {
                 .Traverse(static op => op).As();
 
         _ = await store.Run(Load(1)).RunAsync(token);
-        _ = await store.Run(Cache.EvictTag("mine", "open")).RunAsync(token);
+        _ = await store.Run(Cache.EvictTags("mine", "open")).RunAsync(token);
         Assert.Equal(Seq(2, 1, 1), await store.Run(Load(2)).RunAsync(token));
     }
 
@@ -39,7 +39,7 @@ public abstract class CacheTests {
             => Seq(("a", "x"), ("a", "y"), ("b", "x")).Traverse(
                 pair => Cache.Entry(pair.Item1, pair.Item2, Json).GetOrAdd(() => IO.pure(generation))).As();
         _ = await store.Run(Read(1)).RunAsync(token);
-        _ = await store.Run(Cache.Evict("a", "x")).RunAsync(token);
+        _ = await store.Run(Cache.Remove("a", "x")).RunAsync(token);
         Assert.Equal(Seq(2, 1, 1), await store.Run(Read(2)).RunAsync(token));
     }
 
@@ -151,7 +151,7 @@ public sealed class MemoryCacheTests : CacheTests {
         }).Bind(static _ => IO.fail<int>(Fault.Of(StorageReason.Unavailable, 1))));
         Task<Fault<StorageReason>> pending = Expect.FailReasonAsync(store.Run(old), StorageReason.Unavailable);
         await entered.Task.WaitAsync(token);
-        _ = await store.Run(Cache.Evict("tiles", 1)).RunAsync(token);
+        _ = await store.Run(Cache.Remove("tiles", 1)).RunAsync(token);
         _ = await store.Run(Cache.Entry<int, int>("tiles", 1).GetOrAdd(static () => IO.pure(2))).RunAsync(token);
         release.SetResult(unit);
         _ = await pending;
@@ -191,7 +191,7 @@ public sealed class MemoryCacheTests : CacheTests {
         CancellationToken token = TestContext.Current.CancellationToken;
         await using Store store = await Address.Open(Now).RunAsync(token);
         _ = await store.Run(Cache.Entry<int, int>("tiles", 1).GetOrAdd(static () => IO.pure(1))).RunAsync(token);
-        _ = await Expect.FailReasonAsync(store.Run(Cache.Evict("tiles", "1")), StorageReason.Invalid);
+        _ = await Expect.FailReasonAsync(store.Run(Cache.Remove("tiles", "1")), StorageReason.Invalid);
         Assert.Equal(1, await store.Run(Cache.Entry<int, int>("tiles", 1).GetOrAdd(static () => IO.pure(2))).RunAsync(token));
     }
 }

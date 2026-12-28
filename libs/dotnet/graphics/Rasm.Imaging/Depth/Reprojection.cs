@@ -46,6 +46,9 @@ public closed record Reprojection : ProceduralField {
 
         [Description("Noise between the moments, another draw of it for another frame")]
         public HashSeed Seed { get; init; }
+
+        [Description("Size of the whole picture and the first pixel of this part in it. The turning lens is that of the whole")]
+        public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
     }
 
     [Description("Pixels from each point to its place under the previous camera, trust from 0 to 1, and the change of distance in meters")]

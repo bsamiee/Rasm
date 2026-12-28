@@ -60,7 +60,7 @@ set_source_files_properties(processor/refusals.cpp PROPERTIES SKIP_LINTING ON CO
 if(TARGET rasm-scheduling)
     include(metallib)
     target_sources(${PROJECT_NAME} PRIVATE ${metal_host})
-    target_link_libraries(${PROJECT_NAME} PRIVATE $<COMPILE_ONLY:rasm-denoising> rasm-reconstruction-frames rasm-scheduling)
+    target_link_libraries(${PROJECT_NAME} PRIVATE rasm-reconstruction-frames rasm-scheduling)
     target_frameworks(${PROJECT_NAME} PRIVATE Foundation Metal)
     material_stages(stages ${kernels})
     target_metallib(

@@ -250,7 +250,7 @@ internal sealed class GripHost : CustomObjectGrips {
                 from staged in IO.lift(() => sampled.TraverseM(row => Hold(edits, capture, row.Binding, keys.Modifiers).Prepared(row.Place)).As())
                 from prepared in store.Prepare(staged.Flatten().Strict())
                 from candidate in source.Responses.Replaced.Match(
-                    Some: make => make(prepared.Candidate, Fidelity.Final).Using(shell => Stock(shell)
+                    Some: make => make(prepared.Candidate, Quality.Final).Using(shell => Stock(shell)
                         ? Calls.Of(shell.DuplicateGeometry).Map(shape => Made(shape, origin, Some(prepared.Candidate), prepared.Publish))
                         : IO.fail<Candidate>(Fault.Of(RhinoReason.Unsupported, shell.GetType())),
                         static shell => when(shell.Document is null, IO.lift(shell.Dispose)).As()),

@@ -178,7 +178,7 @@ public sealed class UpkeepTests(PostgresCluster cluster) {
             TimeSpan.FromMilliseconds(25), TimeSpan.FromSeconds(10), ct: token);
 
         await using Store managed = await owner.Open(IO.lift(static () => TimeProvider.System.GetCurrentInstant() + NodaTime.Duration.FromDays(2))).RunAsync(token);
-        _ = await managed.Run(Maintenance.Run(MaintenanceMode.Apply, new Retention(SilentSubscribers: NodaTime.Duration.FromDays(1)))).RunAsync(token);
+        _ = await managed.Run(new Maintenance(SilentSubscribers: NodaTime.Duration.FromDays(1)).Run()).RunAsync(token);
         Assert.Equal([retained], Assert.IsType<string[]>(await slots.ExecuteScalarAsync(token)));
     }
 
@@ -195,7 +195,7 @@ public sealed class UpkeepTests(PostgresCluster cluster) {
             FROM generate_series(1, (SELECT current_setting('max_replication_slots')::int - count(*) FROM pg_replication_slots)) AS n
             """, session);
         _ = await occupy.ExecuteNonQueryAsync(token);
-        Operation<Seq<MaintenanceStep>> inspect = Maintenance.Run(MaintenanceMode.Inspect, new Retention());
+        Operation<Seq<MaintenanceStep>> inspect = new Maintenance().Run(inspect: true);
         Seq<MaintenanceStep> full = await store.Run(inspect).RunAsync(token);
         MaintenanceStep.Finding warning = Assert.Single(full.OfType<MaintenanceStep.Finding>(), static item => item.Subject is "max_replication_slots");
         Assert.True(warning.Remedy.IsSome);
@@ -220,7 +220,7 @@ public sealed class UpkeepTests(PostgresCluster cluster) {
         await using NpgsqlCommand resolve = db.CreateCommand("""UPDATE readings SET "Sensor" = 'south' WHERE "Id" = 2""");
         _ = await resolve.ExecuteNonQueryAsync(token);
 
-        Seq<MaintenanceStep> steps = await store.Run(Maintenance.Run(MaintenanceMode.Apply, new Retention())).RunAsync(token);
+        Seq<MaintenanceStep> steps = await store.Run(new Maintenance().Run()).RunAsync(token);
         MaintenanceStep.Finding finding = Assert.Single(steps.OfType<MaintenanceStep.Finding>(), static item => item.Subject is "pgstattuple");
         Assert.True(finding.Remedy.IsSome);
         await using NpgsqlCommand repaired = db.CreateCommand("""
@@ -245,12 +245,12 @@ public sealed class UpkeepTests(PostgresCluster cluster) {
         int[] days = [-1, 0, 6, 7, 9, 10, 12, 14];
         _ = await store.Run(Tables.Write(WriteMode.Insert, toSeq(days.Select(day => new Reading(day, start + NodaTime.Duration.FromDays(day), "west"))))).RunAsync(token);
         clock.AdvanceDays(10);
-        Seq<MaintenanceStep> plan = await store.Run(Maintenance.Run(MaintenanceMode.Inspect, new Retention())).RunAsync(token);
+        Seq<MaintenanceStep> plan = await store.Run(new Maintenance().Run(inspect: true)).RunAsync(token);
         Assert.Contains(plan, static step => step is MaintenanceStep.Removed);
         await using NpgsqlDataSource db = NpgsqlDataSource.Create(direct);
         await using NpgsqlCommand ids = db.CreateCommand("""SELECT array_agg("Id" ORDER BY "Id") FROM readings""");
         Assert.Equal(days, Assert.IsType<int[]>(await ids.ExecuteScalarAsync(token)));
-        _ = await store.Run(Maintenance.Run(MaintenanceMode.Apply, new Retention())).RunAsync(token);
+        _ = await store.Run(new Maintenance().Run()).RunAsync(token);
         Assert.Equal(days.Where(static day => day >= 7), Assert.IsType<int[]>(await ids.ExecuteScalarAsync(token)));
         await using NpgsqlCommand overflow = db.CreateCommand("""SELECT array_agg("Id") FROM readings_default""");
         int[] remaining = Assert.IsType<int[]>(await overflow.ExecuteScalarAsync(token));
@@ -310,12 +310,12 @@ public sealed class UpkeepTests(PostgresCluster cluster) {
         await using NpgsqlTransaction held = await open.BeginTransactionAsync(token);
         await using NpgsqlCommand lockRow = new("""SELECT 1 FROM store.values WHERE "Key" = 'held' FOR UPDATE""", open, held);
         Assert.Equal(1, await lockRow.ExecuteScalarAsync(token));
-        Seq<MaintenanceStep> changes = await store.Run(Maintenance.Run(MaintenanceMode.Apply, new Retention())).RunAsync(token);
+        Seq<MaintenanceStep> changes = await store.Run(new Maintenance().Run()).RunAsync(token);
         Assert.Equal(1L, Assert.Single(changes.OfType<MaintenanceStep.Removed>()).Count);
         await using NpgsqlCommand keys = db.CreateCommand("""SELECT array_agg("Key"::text ORDER BY "Key") FROM store.values""");
         Assert.Equal(["held", "live"], Assert.IsType<string[]>(await keys.ExecuteScalarAsync(token)));
         await held.RollbackAsync(token);
-        _ = await store.Run(Maintenance.Run(MaintenanceMode.Apply, new Retention())).RunAsync(token);
+        _ = await store.Run(new Maintenance().Run()).RunAsync(token);
         Assert.Equal(["live"], Assert.IsType<string[]>(await keys.ExecuteScalarAsync(token)));
     }
 }

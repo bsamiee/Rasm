@@ -31,7 +31,7 @@ public import ShadingLayout
     public var drivers: EffectDriver { isMoving ? .clock : [] }
     internal var isMoving: Bool { form.folds.life > 0 || form.curls.life > 0 || form.ray_depth > 0 && form.ray_speed != 0 }
 
-    private func record(seen view: shading_camera_view, at time: Double, encoding: shading_color_encoding) -> effect_aurora {
+    @unsafe private func record(seen view: shading_camera_view, at time: Double, encoding: shading_color_encoding) -> effect_aurora {
         var aurora = unsafe effect_aurora()
         unsafe (aurora.way_count, aurora.curtains) = (UInt32(clamping: way.count), form)
         unsafe (aurora.green, aurora.red, aurora.nitrogen) = (packed_float3(green), packed_float3(red), packed_float3(nitrogen))

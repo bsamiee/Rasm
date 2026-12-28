@@ -49,7 +49,7 @@
             "regions": { "belly": 0.8, "neck": 0.6 },
             "seed": 1
         },
-        "shoulder": { "base": "calf", "rows": { "pitch": [0.0016, 0.0013] }, "steepness": 0.24, "regions": { "belly": 0.6, "neck": 1.2 }, "seed": 4 },
+        "shoulder": { "base": "calf", "rows": { "pitch": [0.0016, 0.0013] }, "regions": { "neck": 1.2 }, "seed": 4 },
         "morocco": {
             "base": "calf",
             "rows": { "pitch": [0.0011, 0.0013], "irregularity": 0.5 },
@@ -119,17 +119,16 @@
             "source": "Open mouths of one sample of cow crust, 2263 per cm2 at 51 um across and 1.89 times as long as wide, JALCA 111:308, 2016. Depth from the deviation and slope of nine tanned cattle hides, wet and unfinished, PMC11950221. Hairs drawn together in threes, authored"
         },
         "goat_coarse": {
-            "groups": { "pitch": [0.000628, 0.00051], "stagger": 0.5, "irregularity": 0.35 },
-            "members": 3,
-            "spacing": 0.00014,
+            "source": "Open mouths of goat crust, 936 coarse and 1248 fine per cm2 at 2.16 times as long as wide, neighbors 36 um apart, JALCA 111:308, 2016. Depth over width taken from cattle, rows of 3 authored",
+            "base": "cattle",
+            "groups": { "pitch": [0.000628, 0.00051], "irregularity": 0.35 },
             "arch": 0.35,
+            "gathering": 0.0,
             "scatter": 0.0875,
             "radius": 1.7e-5,
             "radius_spread": 0.2,
             "slant": 1.16,
-            "depth": 4.0,
-            "thinning": 0.5,
-            "source": "Open mouths of goat crust, 936 coarse and 1248 fine per cm2 at 2.16 times as long as wide, neighbors 36 um apart, JALCA 111:308, 2016. Depth over width taken from cattle, rows of 3 authored"
+            "regions": { "belly": 0.0 }
         },
         "goat_fine": { "base": "goat_coarse", "members": 4, "spacing": 3.6e-5, "lag": 0.00015, "radius": 9.4e-6, "source": "Same, their distance behind the coarse ones authored" },
         "sheep": { "base": "cattle", "groups": { "pitch": [0.00056, 0.00049] }, "radius": 8.9e-6, "radius_spread": 0.2, "slant": 1.01, "source": "Open mouths of hair sheep crust, 1099 per cm2 at 524 um2 and 2.01 times as long as wide, JALCA 111:308, 2016. Depth over width taken from cattle" },
@@ -297,6 +296,9 @@
             "patch": 0.3,
             "seed": 7
         }
+    },
+    "material_shrinkage": {
+        "perished_leather": { "source": "Spine of a morocco binding, Rijksmuseum BK-NM-9697: cracks of 0.1 to 0.3 mm every few millimeters. Depth estimated", "base": "gripped_coat", "pattern": { "network": { "seed": 51 } }, "depth": 0.0003, "spacing": 0.1, "loss": 0.06, "drying": 0.0, "curl": 0.2 }
     },
     "material_stain": { "rained": { "color": [0.36, 0.2, 0.1], "spacing": 0.12, "size": 0.03, "strength": 0.08, "tide": 0.6, "rim": 0.0012, "raggedness": 0.3, "seed": 4 } }
 }

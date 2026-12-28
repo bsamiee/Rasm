@@ -43,7 +43,7 @@ public sealed record StateEdit(Func<Seq<ObjRef>, Point3d, Option<Guid>, IO<Unit>
             from _ in Writable(field)
             let basis = field.InBaseCoordinates()
             from entered in Prompt.Of(field.Name, new ValueRequest<T>(basis.Domain) { Default = basis.Value }).Ask(document)
-            from written in entered.GotDefault ? unitIO : basis.Write(EditPhase.Commit, entered.Value)
+            from written in basis.Value.Exists(held => EqualityComparer<T>.Default.Equals(held, entered)) ? unitIO : basis.Write(EditPhase.Commit, entered)
             select written);
 
     public static StateEdit Gumball<T>(RhinoDoc document, Bound<T> field, Func<T, IO<GumballRequest>> request, Func<T, GumballMove, Fin<T>> change) where T : notnull
@@ -61,13 +61,13 @@ public sealed record StateEdit(Func<Seq<ObjRef>, Point3d, Option<Guid>, IO<Unit>
         Option<Func<Committed<GripPublication>, IO<Unit>>> published = default)
         => new((_, _, viewport) => (
             from references in source
-            from addresses in Grips.Capture(document, references)
+            from addresses in ObjectGrips.Capture(document, references)
             from primary in IO.lift(addresses.Head.ToFin(Fault.Of(RhinoReason.Missing, name)))
             from same in IO.lift(() => Fault.Unless(addresses.ForAll(address => address.OwnerSerial == primary.OwnerSerial), RhinoReason.Mismatched, references))
             from grips in addresses.MapM(address => address.Find(document))
             let origins = grips.Map(static grip => grip.CurrentLocation).Strict()
             let grip = grips[0]
-            from asked in request.Match(Some: prepare => prepare(grip), None: () => GumballRequest.ForGrip(grip))
+            from asked in request.Match(Some: prepare => prepare(grip), None: () => GumballRequest.On(grip))
             from move in Prompt.Of(name, InViewport(asked, viewport)).Ask(document)
             from transform in IO.lift(() => move switch { { Resting: true } or { Relocating: true } => Fin.Succ(Option<Transform>.None),
                 {
@@ -78,7 +78,7 @@ public sealed record StateEdit(Func<Seq<ObjRef>, Point3d, Option<Guid>, IO<Unit>
             })
             let mode = publication is GripCommit.InPlace && move.Edits is GumballEdits.Copy ? GripCommit.Copies : publication
             from written in transform.Traverse(affine => (
-                from receipt in Grips.PublishMotion(document, addresses.Map<GripReference>(static address => address), affine,
+                from receipt in ObjectGrips.PublishMotion(document, addresses.Map<GripReference>(static address => address), affine,
                     GripOrigin.Current, mode, name, new Redraw.AllViews(), expectedCurrent: Some(origins))
                 from sent in published.Map(send => send(receipt)).IfNone(unitIO)
                 from accepted in receipt.Value.Refusal.Match(Some: IO.fail<Unit>, None: () => unitIO)
@@ -137,24 +137,22 @@ internal sealed class WidgetMotion(HashMap<Key, object> prior, Option<NodaTime.D
     internal NodaTime.Duration Now => time.IfNone(NodaTime.Duration.Zero);
     internal bool Keyframed { get; } = keyframed;
 
-    internal MotionSample<T> Sample<T>(Key key, T target, TimingCurve curve, Option<NodaTime.Duration> at, Func<T, bool>? accepts) where T : notnull, IInterpolated<T>
+    internal (T Value, NodaTime.Duration Elapsed, double Velocity) Sample<T>(Key key, T target, TimingCurve curve, Option<NodaTime.Duration> at, Func<T, bool>? accepts) where T : notnull, IInterpolated<T>
         => (Keyframed ? None : at | time).Match(
             Some: now => Retargeted(key, target, now, curve, at.IsNone, accepts),
-            None: () => new MotionSample<T>(key, target, NodaTime.Duration.Zero, 0d));
-
-    internal static MotionSample<T> Sample<T>(Key key, Animation<T> motion, NodaTime.Duration at) where T : notnull, IInterpolated<T>
-        => at < motion.Start ? new(key, motion.From, NodaTime.Duration.Zero, 0d)
-            : new(key, motion.At(at), motion.Elapsed(at), motion.Velocity(at));
+            None: () => (target, NodaTime.Duration.Zero, 0d));
 
     internal Option<T> Destination<T>(Key key) where T : notnull, IInterpolated<T>
         => Previous<Transition<T>>(key).Map(static held => held.Motion.To);
 
-    private MotionSample<T> Retargeted<T>(Key key, T target, NodaTime.Duration now, TimingCurve curve, bool followClock, Func<T, bool>? accepts) where T : notnull, IInterpolated<T> {
+    private (T Value, NodaTime.Duration Elapsed, double Velocity) Retargeted<T>(Key key, T target, NodaTime.Duration now, TimingCurve curve, bool followClock, Func<T, bool>? accepts) where T : notnull, IInterpolated<T> {
         Animation<T> motion = Previous<Transition<T>>(key).Map(held => held.Motion.Retargeted(target, now, curve, retime: held.Curve != curve))
-            .Filter(moved => accepts?.Invoke(Sample(key, moved, now).Value) is not false).IfNone(() => new Animation<T>(target, target, now, curve));
+            .Filter(moved => accepts?.Invoke(At(moved)) is not false).IfNone(() => new Animation<T>(target, target, now, curve));
         if (followClock)
             Keep(key, new Transition<T>(curve, motion), !motion.Settled(now));
-        return Sample(key, motion, now);
+        return (At(motion), motion.Elapsed(now), motion.Velocity(now));
+
+        T At(Animation<T> moving) => now < moving.Start ? moving.From : moving.At(now);
     }
 
     internal Option<Fraction> Sample(Key key, MotionCycle cycle, Option<NodaTime.Duration> at = default)
@@ -246,9 +244,6 @@ public sealed record WidgetState<TState> where TState : notnull {
             TransitionScope = Some<Key>(new Key.Named(viewport.ToString())),
         };
 
-    public double Width(string text, double size, Font.FontWeight weight)
-        => Width(text, size, new WidgetStyle { Weight = weight });
-
     public double Width(string text, double size, WidgetStyle style) {
         CultureInfo culture = Theme.Map(static theme => theme.Host.Format.Culture).IfNone(LocalText.Culture);
         return Fonts.Layout([text], style.Typeface(WidgetStyle.DefaultFace(Theme)) with { Size = (float)size }, culture).Size.Width;
@@ -264,7 +259,7 @@ public sealed record WidgetState<TState> where TState : notnull {
     public T Sampled<T>(Key key, T target, TimingCurve curve, Option<NodaTime.Duration> at = default, bool fades = false) where T : notnull, IInterpolated<T>
         => Sample(key, target, curve, at, fades: fades).Value;
 
-    public MotionSample<T> Sample<T>(Key key, T target, TimingCurve curve, Option<NodaTime.Duration> at = default, Func<T, bool>? accepts = null, bool fades = false)
+    public (T Value, NodaTime.Duration Elapsed, double Velocity) Sample<T>(Key key, T target, TimingCurve curve, Option<NodaTime.Duration> at = default, Func<T, bool>? accepts = null, bool fades = false)
         where T : notnull, IInterpolated<T>
         => Transitions.Sample(TransitionKey(key), target, Theme.Map(theme => theme.Motion.Map(
             full: curve,
@@ -274,9 +269,6 @@ public sealed record WidgetState<TState> where TState : notnull {
                 (true, _) => curve,
             },
             none: TimingCurve.Instant)).IfNone(curve), at, accepts);
-
-    public MotionSample<T> Sample<T>(Key key, Animation<T> track, NodaTime.Duration at) where T : notnull, IInterpolated<T>
-        => WidgetMotion.Sample(TransitionKey(key), track, at);
 
     public Option<T> Destination<T>(Key key) where T : notnull, IInterpolated<T> => Transitions.Destination<T>(TransitionKey(key));
 
@@ -419,9 +411,9 @@ public sealed record WidgetRequest<TState>(WidgetDefinition<TState> Definition, 
            let accept = new Func<IO<Unit>, IO<Option<T>>>(edit => edit >> store.Now.Bind(next =>
                next.Refused.Find(value.Key).Match(Some: IO.fail<Option<T>>, None: static () => IO.pure(Option<T>.None))))
            let routes = held.Typed(prompt.Bind(static result => IO.pure(Some(result))), accept)
-           from run in held.Requested(doc, PickMoment.Press).Map(asked => asked.Request.Ask(doc, routes, pick => accept(asked.Commit(pick))))
+           from run in held.Requested(doc, onMouseUp: false).Map(asked => asked.Request.Ask(doc, routes, pick => accept(asked.Commit(pick))))
                | @catch(error => error.Only(RhinoReason.Invalid, RhinoReason.Unavailable, RhinoReason.Unsupported, RhinoReason.Declined, RhinoReason.Missing)
-                   && routes.Accepts.Values.Exists(static input => input.Result is GetResult.Number), _ =>
+                   && routes.Accepts(GetResult.Number), _ =>
                        IO.pure(routes.Run(doc, static () => new GetNumber(), static (getter, _) => IO.lift(getter.Get), static _ => [])))
            from routed in Holds.While(doc, held.Started >> shown.Edits.Together(held.Moved(held.Anchor, EditPhase.Begin)) >> run)
                .Ensuring(outcome => outcome is Fin<Option<T>>.Succ({ IsNone: true }) ? held.Released : held.Cancelled)
@@ -434,17 +426,16 @@ public sealed record WidgetRequest<TState>(WidgetDefinition<TState> Definition, 
         => Monad.recur(unit, _ => Awaiting(doc, prompt, answered, shown)).As();
 
     private IO<Next<Unit, T>> Awaiting<T>(RhinoDoc doc, Prompt<T> prompt, Func<TState, IO<T>> answered, ShownWidget shown) {
-        Prompt<IO<Next<Unit, T>>> routes = prompt.Bind(static result => IO.pure(IO.pure(Next.Done<Unit, T>(result))));
-        return new WindowRequest(WindowShape.Point) { Point = new PointRequest { On = PickMoment.Release } }.Ask(doc, routes with {
-            Accepts = routes.Accepts with { Nothing = new NothingEntry<IO<Next<Unit, T>>>(None, IO.pure(prompt.Answer(Now.Bind(answered)).Map(Next.Done<Unit, T>))) },
-        }, pick => IO.pure(Pressed(doc, shown, pick).Map(static _ => Next.Loop<Unit, T>(unit)))).Bind(identity);
+        Prompt<IO<Next<Unit, T>>> routes = prompt.Bind(static result => IO.pure(IO.pure(Next.Done<Unit, T>(result))))
+            .OnEnter(IO.pure(prompt.Answer(Now.Bind(answered)).Map(Next.Done<Unit, T>)));
+        return new PointRequest { OnMouseUp = true }.InWindow
+            .Ask(doc, routes, pick => IO.pure(pick.View.Map(frame => Pressed(doc, shown, pick.At, frame)).IfNone(unitIO).Map(static _ => Next.Loop<Unit, T>(unit)))).Bind(identity);
     }
 
-    private static IO<Unit> Pressed(RhinoDoc doc, ShownWidget shown, WindowPick pick)
-        => pick.At.Match(Left: window => pick.View.Map(frame => Viewports.With(doc, frame.Viewport, active => {
+    private static IO<Unit> Pressed(RhinoDoc doc, ShownWidget shown, System.Drawing.Point window, ViewFrame frame)
+        => Viewports.With(doc, frame.Viewport, active => {
             System.Drawing.Rectangle port = active.Viewport.Bounds;
             Point2d local = Viewports.ToLocal(port, new Point2d(window.X, window.Y));
             return when(port.Contains(window), shown.Pressed(doc, active.Viewport, new System.Drawing.Point((int)local.X, (int)local.Y))).As();
-        })).IfNone(unitIO),
-            Right: static _ => unitIO);
+        });
 }

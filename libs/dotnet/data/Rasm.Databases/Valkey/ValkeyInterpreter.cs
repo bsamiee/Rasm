@@ -39,11 +39,9 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
 
     internal const StoreCapabilities Supported = StoreCapabilities.WriteTransaction | StoreCapabilities.InteractiveTransaction
         | StoreCapabilities.Batch | StoreCapabilities.Documents | StoreCapabilities.DeleteDocument
-        | StoreCapabilities.Values | StoreCapabilities.Watch | StoreCapabilities.ReadyWatch | StoreCapabilities.Publish;
+        | StoreCapabilities.Values | StoreCapabilities.Watch | StoreCapabilities.DocumentBatchMatching | StoreCapabilities.Publish;
 
     protected override StoreCapabilities Capabilities => Supported;
-
-    protected override bool AcceptsDocumentBatchMatching => true;
 
     public override async ValueTask DisposeAsync() {
         await (commands is CommandScope.Direct ? connection.DisposeAsync().ConfigureAwait(false) : ValueTask.CompletedTask.ConfigureAwait(false));

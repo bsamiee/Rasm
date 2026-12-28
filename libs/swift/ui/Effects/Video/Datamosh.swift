@@ -61,8 +61,8 @@ internal import ShadingLayout
         (coded.interval, coded.time) = (Float(1 / clock.stepsPerSecond), Float(time))
         coded.frame = UInt32(clamping: Int(since(cuts + openings) ?? sinceStart))
         (coded.damage.pictures, coded.damage.holds) = opens ? (.zero, 0) : (coded.damage.pictures, coded.damage.holds)
-        coded.motion.field = motions[imaging_codec_role_motion]?.field ?? coded.motion.field
-        coded.drag.field = motions[imaging_codec_role_drag]?.field ?? coded.drag.field
+        coded.motion.field = (motions[imaging_codec_role_motion]?.field ?? coded.motion.field).stated(over: -coded.interval)
+        coded.drag.field = (motions[imaging_codec_role_drag]?.field ?? coded.drag.field).stated(over: -coded.interval)
         let earlier = [imaging_codec_role_older: older].compactMapValues(\.self)
         return try coded.plan(of: picture, reading: motions.mapValues(\.picture).merging(earlier) { motion, _ in motion }, following: opens ? [] : controls, on: stream, step: step.index, made: made)
     }

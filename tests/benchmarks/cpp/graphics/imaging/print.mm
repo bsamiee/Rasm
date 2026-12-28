@@ -45,8 +45,8 @@ auto crumpled(const benchmark::State& state) -> Work {
     sheet->proof.sheet.paper.crushing = {.size = 0.055F, .ratio = 0.62F, .count = 6U, .slope = 0.085F, .evenness = 0.15F, .patch = 0.1F, .width = 2.0e-4F, .wear = 0.35F, .seed = 5U};
     return {
         .plan = {imaging_print_plan, std::shared_ptr<const Print_proof>{sheet, &sheet->proof}},
-        .given = {{.role = print_role_picture, .content = evenly(Texel::of(0.4F, 0.4F, 0.4F))}},
-        .wanted = print_role_sheet,
+        .given = {{.role = imaging_print_role_picture, .content = evenly(Texel::of(0.4F, 0.4F, 0.4F))}},
+        .wanted = imaging_print_role_sheet,
         .expected = [](std::span<const Texel> texels) static {
             const auto light = mean_of(texels);
             return light > 0.05 && light < 1.0 && std::ranges::any_of(texels, [first = texels.front().lanes](const Texel& texel) { return texel.lanes != first; });
@@ -69,8 +69,8 @@ auto separated(const benchmark::State& state) -> Work {
     job->proof.rows = height;
     return {
         .plan = {imaging_print_plan, std::shared_ptr<const Print_proof>{job, &job->proof}},
-        .given = {{.role = print_role_picture, .content = shaded}},
-        .wanted = print_role_sheet,
+        .given = {{.role = imaging_print_role_picture, .content = shaded}},
+        .wanted = imaging_print_role_sheet,
         .expected = [](std::span<const Texel> texels) static { return varied(texels) && mean_of(texels) > 0.02 && mean_of(texels) < 1.0; },
         .renewed = true
     };

@@ -42,7 +42,7 @@ public sealed record PanelDefinition<TState>(Interface<TState> Interface, Func<R
     public required TimeProvider Clock { get; init; }
 
     public CommandPresentation Presentation {
-        get => field ?? new(Named) { Caption = Interface.Messages.Write(LocalText.Culture, Named) };
+        get => field ?? new(Interface.Tools.Head.Map(static tool => tool.Name).IfNone(Identity.Name));
         init;
     }
 
@@ -75,8 +75,6 @@ public sealed record PanelDefinition<TState>(Interface<TState> Interface, Func<R
         => DocumentEvents.Each(doc => Show(doc).Bind(shown => shown.Followed >> (observe is null ? unitIO : observe(doc, shown))).OnMainThread,
             HeadlessSources.None);
 
-    private string Named => Interface.Tools.Head.Map(static tool => tool.Name).IfNone(Identity.Name);
-
     internal Preference<SessionLayout> Layout
         => Preference.Current(new SessionLayout(Interface.Start.IfNone(() => new Key.Named(Identity.Name))), Some<Key>(new Key.Named(Identity.FullName ?? Identity.Name)));
 
@@ -91,6 +89,12 @@ public sealed record PanelDefinition<TState>(Interface<TState> Interface, Func<R
         => IO.lift(() => ignore(Session.StartAsync(Show(doc)
             .Bind(shown => shown.Session.Ask(question).OnMainThread)
             .Bind(answer => answer.Match(Some: accepted, None: static () => unitIO)).Bracket(), question.Title)));
+
+    [Description("Prompts a button of the panel opens, once its click has ended and Rhino's window has the keyboard. A person who worked the panel by keys goes on there once they end")]
+    public IO<T> Prompted<T>(RhinoDoc doc, IO<T> asked) {
+        IO<T> prompted = MainLoop.Turn >> IO.lift(() => RhinoApp.SetFocusToMainWindow(doc)).OnMainThread >> asked.OnMainThread;
+        return Present(doc).OnMainThread.Bind(present => present.Match(Some: shown => shown.Session.Lending(prompted), None: () => prompted));
+    }
 
     public IO<Unit> Toggle(RhinoDoc doc, PanelState hidden) => Show(doc).Bind(shown => shown.Arrange(layout => layout with { Panel = layout.Panel == PanelState.Docked ? hidden : PanelState.Docked })).OnMainThread;
 

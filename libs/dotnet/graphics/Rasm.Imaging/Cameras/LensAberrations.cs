@@ -62,7 +62,10 @@ public sealed record AxialAberration : IEffect<AxialAberration>, IDomains<AxialA
 
     bool IEffect<AxialAberration>.Idle => (float)Radius.Value is 0f || Aperture.Obstruction is 1f;
 
-    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => context.Varied(input, Radius).Map(radius => Some<EffectResult>(input.Through(
-            new ImageFilter.Defocused(LensPupil.Round with { Iris = Aperture }, 0d) { ChannelScale = new Vector4(Red, Green, Blue, 0f) }, radius)));
+    public Option<EffectReach> Reach(EffectContext context) => Bokeh.Reach(context, Radius, Blurred);
+
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) => Bokeh.Drawn(input, context, Blurred);
+
+    private Fin<Option<ImageFilter.Defocused>> Blurred(Picture input, EffectContext context)
+        => context.Varied(input, Radius).Map(radius => new ImageFilter.Defocused(LensPupil.Round with { Iris = Aperture }, 0d) { ChannelScale = new Vector4(Red, Green, Blue, 0f) }.Blurring(radius));
 }

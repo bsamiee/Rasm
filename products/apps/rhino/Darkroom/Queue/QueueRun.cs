@@ -225,7 +225,7 @@ internal static partial class QueueRun {
            from folder in assigned.Match(
                Some: IO.pure,
                None: () => Prompt.Of(Wording.Write(LocalText.Culture, "Queue.FolderPrompt"), new ValueRequest<string>(new Domain<string>.File(new FileRules(FileChoice.Folder))))
-                   .Ask(doc).Bind(static entered => IO.lift(FolderPath.From(entered.Value))))
+                   .Ask(doc).Bind(static entered => IO.lift(FolderPath.From(entered))))
            from started in assigned.IsNone ? ViewRendering.Start(folder)
                : IO.lift(() => ignore(ProcessEnvironment.WithInherited(Session.Activities.Map(static source => source.Name).ToOption(), inherited => Session.StartAsync(
                    ViewRendering.Rendered(folder).Ensuring(RhinoProcess.Quit.OnMainThread), nameof(RenderFolder),

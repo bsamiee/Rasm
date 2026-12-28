@@ -189,12 +189,12 @@ struct TraversalTests {
         let protected = Hierarchy<Int>.Node(
             id: 9, depth: 1, source: .element,
             fields: [.init(name: .containsProtectedContent, observation: .value(.bool(value: true))), .init(name: .value, observation: .value(.text(value: privateText)))],
-            edges: [.init(attribute: .children, elements: [7], count: 1)], actionNames: .success([custom]), parameterizedAttributeNames: nil, error: nil, limits: [],
-            descriptionResults: [custom: .success(privateText)])
+            edges: [.init(attribute: .children, elements: [7], count: 1)], metadata: .init(actions: .success([custom]), descriptions: [custom: .success(privateText)]), error: nil, limits: [])
         let node = Hierarchy<Int>.Node(
             id: 7, depth: 0, source: .bulk, fields: [.init(name: .title, observation: .value(.text(value: title))), .init(name: .value, observation: .missing)],
-            edges: [.init(attribute: .children, elements: [7, nil, protected.id], count: 4, offset: 1)], actionNames: .success([.press, custom]), parameterizedAttributeNames: .failure(.unanswered),
-            error: nil, limits: [.array], descriptionResults: [.press: .success(title), custom: .success(title)])
+            edges: [.init(attribute: .children, elements: [7, nil, protected.id], count: 4, offset: 1)],
+            metadata: .init(actions: .success([.press, custom]), descriptions: [.press: .success(title), custom: .success(title)], parameterizedAttributeNames: .failure(.unanswered)), error: nil,
+            limits: [.array])
         let graph = Hierarchy(root: node.id, nodes: [protected, node], limits: [.array])
         func export(_ content: Hierarchy<Int>.XMLContent) throws -> XMLDocument {
             var output = ""

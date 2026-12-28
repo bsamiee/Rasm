@@ -22,7 +22,9 @@ enum { simulation_most_sources = 1024, simulation_most_refinement = 8, simulatio
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum __attribute__((enum_extensibility(closed))) simulation_measure : uint32_t { simulation_measure_crossed, simulation_measure_uneven, simulation_measures } simulation_measure;
+typedef enum __attribute__((enum_extensibility(closed))) simulation_measure : uint32_t { simulation_measure_crossed, simulation_measure_uneven } simulation_measure;
+
+enum { simulation_measure_count = simulation_measure_uneven + 1 };
 
 typedef struct simulation_balance {
     uint32_t swelled MEANING("Sum over the open cells of a sealed box of the share each grows by, in whole numbers, so any order of adding gives the same")[2];
@@ -110,9 +112,10 @@ typedef enum __attribute__((enum_extensibility(closed))) simulation_quantity : u
     simulation_quantity_openness MEANING("Share of each cell no wall fills, in a flow that has held bodies"),
     simulation_quantity_vorticity MEANING("Twice the rate at which the flow turns about each axis, then its length, in 1/s, in a flow that tracks it"),
     simulation_quantity_divergence MEANING("Volume that leaves each volume in a second, in 1/s, in a flow that tracks it"),
-    simulation_quantity_motion MEANING("Velocity at the middle of each cell, in m/s, in a flow that tracks it. simulation_fluid_motion_read gives it as a picture where the flow is one cell deep"),
-    simulation_quantities
+    simulation_quantity_motion MEANING("Velocity at the middle of each cell, in m/s, in a flow that tracks it. simulation_fluid_motion_read gives it as a picture where the flow is one cell deep")
 } simulation_quantity;
+
+enum { simulation_quantity_count = simulation_quantity_motion + 1 };
 
 typedef struct simulation_fluid simulation_fluid;
 

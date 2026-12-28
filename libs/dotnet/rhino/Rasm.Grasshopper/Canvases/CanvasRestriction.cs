@@ -1,5 +1,4 @@
 using System.Linq.Expressions;
-using System.Reflection;
 using Eto.Forms;
 using Grasshopper2.Doc;
 using Grasshopper2.UI;
@@ -18,14 +17,13 @@ namespace Rasm.Grasshopper.Canvases;
 internal static class CanvasRestriction {
     internal static IO<Unit> Of(Canvas canvas, Seq<Expression<Func<CanvasActions, bool>>> denied)
         => from actions in IO.lift(() => canvas.AllowedActions)
-           from permissions in IO.lift(() => denied.Traverse(static Fin<PropertyInfo> (permission) => permission.Body is MemberExpression { Member: PropertyInfo { CanWrite: true } property }
-               ? property : Fault.Of(RhinoReason.Unsupported, permission)).As())
-           from barred in toSeq(permissions.Distinct()).MapM(property => Scopes.Changed(() => property.GetValue(actions) is true, value => property.SetValue(actions, value), value: false))
-           from objects in unless(actions.AllowObjectSelect, Scopes.Changed(() => canvas.WindowSelectObjects, value => canvas.WindowSelectObjects = value, value: false)
-               >> Scopes.Changed(() => canvas.WindowSelectGroups, value => canvas.WindowSelectGroups = value, value: false)).As()
+           from barred in denied.IterM(permission => Scopes.Changed(actions, permission, static _ => false))
+           from objects in unless(actions.AllowObjectSelect, Scopes.Changed(canvas, static held => held.WindowSelectObjects, static _ => false)
+               >> Scopes.Changed(canvas, static held => held.WindowSelectGroups, static _ => false)).As()
            from wires in unless(actions.AllowObjectSelect && actions.AlloWireSelect,
-               Scopes.Changed(() => canvas.WindowSelectWires, value => canvas.WindowSelectWires = value, value: false)).As()
-           from dragging in unless(actions.AllowDrag, Dragging(canvas)).As()
+               Scopes.Changed(canvas, static held => held.WindowSelectWires, static _ => false)).As()
+           from dragging in unless(actions.AllowDrag, canvas.InDocument(document => Scopes.Changed(document, static held => held.ViewportDragging, static _ => false,
+               (held, value) => _ = ReferenceEquals(held, canvas.Document) ? canvas.ViewportDragging = value : held.ViewportDragging = value))).As()
            from guard in Scopes.Acquired(IO.lift(() => Guarded(canvas)), guard => IO.lift(() => canvas.PopFocus(guard)))
            from over in IO.lift(static () => Ref(Option<IResponsive>.None))
            let leave = over.Exchange(static _ => None).Bind(static held => IO.lift(() => held.Iter(static prior => prior.Responder.MouseLeave())))
@@ -45,13 +43,6 @@ internal static class CanvasRestriction {
            from menu in Optional(Editor.Instance).Filter(editor => ReferenceEquals(editor.Canvas, canvas))
                .Map(editor => IO.lift(Conversions.Cast<EditorMainMenu>(editor.Menu)).Bind(host => Disabled(host, actions))).IfNone(unitIO)
            select unit;
-
-    private static IO<Unit> Dragging(Canvas canvas)
-        => canvas.InDocument(document => Scopes.Changed(
-            () => canvas.ViewportDragging,
-            value => ignore(ReferenceEquals(document, canvas.Document)
-                ? (canvas.ViewportDragging = value)
-                : (document.ViewportDragging = value)), value: false));
 
     private static ResponseHooks Guarded(Canvas canvas) {
         ResponseHooks guard = new();
@@ -98,8 +89,8 @@ internal static class CanvasRestriction {
             .Filter(static gate => !gate.Allowed)
             .Map(static gate => gate.Item)
             .Strict();
-        return barred.MapM(static item => Scopes.Changed(() => item.Shortcut, value => item.Shortcut = value, Keys.None)
-                >> Scopes.Changed(() => item.Enabled, value => item.Enabled = value, value: false))
+        return barred.IterM(static item => Scopes.Changed(item, static held => held.Shortcut, static _ => Keys.None)
+                >> Scopes.Changed(item, static held => held.Enabled, static _ => false))
             .Bind(_ => HostEvent.Of<EventArgs>(handler => menu.Edit.Opening += handler, handler => menu.Edit.Opening -= handler).Within(_ => IO.lift(() => barred.Iter(static item => item.Enabled = false))));
     }
 }

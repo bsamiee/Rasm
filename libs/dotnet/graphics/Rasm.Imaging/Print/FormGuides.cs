@@ -88,7 +88,7 @@ public sealed record FormGuides : IDomains<FormGuides> {
     // --- [PLACES]
 
     internal static Picture Whole(PixelFrame frame, EffectContext context)
-        => frame.Extent == context.Canvas ? Picture.Of(frame) : new Picture.Filtered(Picture.Of(frame), new ImageFilter.Scale(context.Canvas, Sampling.Linear));
+        => frame.Extent == context.Canvas ? Picture.Of(frame) : new Picture.Filtered(Picture.Of(frame), new ImageFilter.Scale(context.Canvas, Resampling.Linear));
 
     internal static Picture Laid(PixelFrame frame, EffectContext context) {
         Picture whole = Whole(frame, context);

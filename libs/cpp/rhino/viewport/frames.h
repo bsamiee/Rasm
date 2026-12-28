@@ -86,9 +86,9 @@ typedef struct rhino_frame_start {
 } rhino_frame_start;
 
 typedef struct rhino_frame_start_callbacks {
-    rhino_status (*on)(void* context, const rhino_frame_start* frame);
-    void (*released)(void* context);
-    void* context;
+    rhino_status (*on)(void* _Nullable context, const rhino_frame_start* frame);
+    void (*_Nullable released)(void* _Nullable context);
+    void* _Nullable context;
 } rhino_frame_start_callbacks;
 
 // --- [SCOPES]

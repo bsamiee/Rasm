@@ -240,7 +240,7 @@ internal static class GuideDrawing {
 
     // --- [PLACEMENT]
 
-    public static Widget Aimed(PointMove move, ArchGround ground, ArchPlane placement) {
+    public static Widget Aimed(PointPick pick, ArchGround ground, ArchPlane placement) {
         Point3d at = ground.At(placement);
         (Vector3d along, Vector3d normal, _) = placement.Laid(ground);
         Rhino.Geometry.Plane plane = new(at, along, Vector3d.CrossProduct(normal, along));
@@ -249,7 +249,7 @@ internal static class GuideDrawing {
         Widget axes = center + Traces(s_enclosing with { Stroke = Some<WidgetPaint>(Active) },
             new Primitive.Path(ScalarPoint.On(plane, -32d * unit, 0d), ScalarPoint.On(plane, 32d * unit, 0d)),
             new Primitive.Path(ScalarPoint.On(plane, 0d, -32d * unit), ScalarPoint.On(plane, 0d, 32d * unit)));
-        Widget snap = move.Snap.Bind(held => (held.At || held.Resolved).Map(marker => (Held: held, At: marker))).Map(mark =>
+        Widget snap = pick.Snap.Bind(held => (held.At || held.Resolved).Map(marker => (Held: held, At: marker))).Map(mark =>
             (Widget)new WidgetPart(new Primitive.Path(mark.At)) {
                 Role = WidgetRole.Caught,
                 Style = s_ink with { Stroke = Some<WidgetPaint>(Caught), Point = PointStyle.Circle, Extent = Some<Scalar>(7d) },

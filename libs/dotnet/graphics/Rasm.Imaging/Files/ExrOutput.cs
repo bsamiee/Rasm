@@ -197,7 +197,7 @@ internal static class ExrOutput {
 
     // --- [PLANNING]
 
-    private static Fin<Seq<PartPlan>> Planned(ImageFile.Exr file, FileMetadata metadata)
+    private static Fin<Seq<PartPlan>> Planned(PictureFile.Exr file, FileMetadata metadata)
         => from floating in Fault.Unless(file.Layers.Choose(static layer => layer.Depth).Add(file.Depth).ForAll(static depth => depth.Levels.IsNone), ImagingReason.Unsupported, file.Depth)
            from tiled in Fault.Unless(file.Tiles.ForAll(static tiles => tiles.Edge > 0), ImagingReason.Range, file.Tiles)
            from canvas in PixelStream.Canvas(file.Layers.Map(static layer => layer.Pixels))
@@ -207,7 +207,7 @@ internal static class ExrOutput {
                .Traverse(part => Planned(file, part.Index, part.Layers, canvas.Encoding, part.Index is 0 ? first : metadata, part.Index is 0 ? file.Attributes : [])).As()
            select parts;
 
-    private static Fin<PartPlan> Planned(ImageFile.Exr file, int index, Seq<ExrLayer<PixelStream>> sources, Option<ColorEncoding> encoding, FileMetadata metadata, Seq<HeaderAttribute> attributes)
+    private static Fin<PartPlan> Planned(PictureFile.Exr file, int index, Seq<ExrLayer<PixelStream>> sources, Option<ColorEncoding> encoding, FileMetadata metadata, Seq<HeaderAttribute> attributes)
         => from sized in sources.Traverse(static source => Fault.Unless(source.Channels.Names.Count is >= 1 and <= 4, ImagingReason.Range, source.Channels.Names)).As()
            let shape = sources[0].Pixels
            from aligned in Fault.Unless(sources.ForAll(layer => layer.Pixels.Window == shape.Window), ImagingReason.Mismatch, sources.Map(static layer => layer.Pixels.Window))
@@ -223,10 +223,10 @@ internal static class ExrOutput {
 
     // --- [WRITING]
 
-    internal static IO<Unit> Write(ImageFile.Exr file, FileMetadata metadata, Stream stream)
+    internal static IO<Unit> Write(PictureFile.Exr file, FileMetadata metadata, Stream stream)
         => Opened(file, metadata, stream, static (chunks, parts) => Stored(chunks, parts.Map(static part => (part, part.Layers.Map(static layer => layer.Source.Pixels).Strict())).Strict()));
 
-    internal static IO<Unit> Write(ImageFile.Exr file, FileMetadata metadata, Stream stream, Func<Func<int, PixelStream, IO<Unit>>, IO<Unit>> produce)
+    internal static IO<Unit> Write(PictureFile.Exr file, FileMetadata metadata, Stream stream, Func<Func<int, PixelStream, IO<Unit>>, IO<Unit>> produce)
         => Opened(file, metadata, stream, (chunks, parts) => produce((index, pixels) =>
             from declared in IO.lift(file.Layers.At(index).Map(static layer => layer.Pixels).ToFin(Fault.Of(ImagingReason.NoSamples, index)))
             from alone in IO.lift(Fault.Unless(file.Multipart || file.Layers.Count is 1, ImagingReason.Unsupported, file.Multipart))
@@ -236,7 +236,7 @@ internal static class ExrOutput {
             from stored in Stored(chunks, Seq((parts[index], Seq(pixels))))
             select stored));
 
-    private static IO<Unit> Opened(ImageFile.Exr file, FileMetadata metadata, Stream stream, Func<Chunks, Seq<PartPlan>, IO<Unit>> store)
+    private static IO<Unit> Opened(PictureFile.Exr file, FileMetadata metadata, Stream stream, Func<Chunks, Seq<PartPlan>, IO<Unit>> store)
         => from parts in IO.lift(Planned(file, metadata))
            from origin in IO.lift(() => stream.Position)
            from begun in IO.lift(() => new StreamDataSink(stream, origin, leaveOpen: true)).Using(sink =>

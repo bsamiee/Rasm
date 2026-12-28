@@ -57,7 +57,7 @@ auto close_tube() -> imaging_display {
     auto tube = imaging_display_pvm_20m4u;
     tube.screen.face.curvature = {0.0F, 0.0F};
     tube.screen.face.glass.reflectance = 0.0F;
-    tube.beam.lines = 96U;
+    tube.beam.lines.count = 96U;
     tube.beam.backscatter = 0.0F;
     tube.beam.haze = 0.0F;
     tube.beam.swelling = 0.0F;

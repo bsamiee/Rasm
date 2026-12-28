@@ -34,11 +34,11 @@
     },
     "material_molding": {
         "pinpoint_gate": {
-            "source": "Sink from Heuvers' circle. Shrinkage of ABS and ripple assumed",
+            "source": "Sink over a rib of 3.75 mm on a wall of 2.5 mm, 0.1 mm in ABS after 5 s at 50 MPa, US 5972276, comparative example 1, as a share of the excess of Heuvers' circle. Ripple assumed",
             "components": [{ "base": "pinpoint", "position": [-0.05, 0.04] }],
             "ribs": { "pitch": 0.06, "thickness": 0.0015 },
             "wall": 0.0025,
-            "shrinkage": 0.0055,
+            "shrinkage": 0.071,
             "warp": 5e-5,
             "span": 0.2,
             "surge": 0.012,
@@ -49,14 +49,14 @@
         },
         "opposed_gates": {
             "base": "pinpoint_gate",
-            "source": "Weld line up to 400 um wide and about 10 um deep in ABS, NDT&E International S0963869521000967. Rib half the wall, as for polypropylene",
+            "source": "Weld line up to 400 um wide and about 10 um deep in ABS, NDT&E International S0963869521000967. Rib half the wall, as for polypropylene, whose loss is an estimate from that of ABS",
             "components": [
                 { "base": "pinpoint", "position": [0.026, 0.082] },
                 { "base": "pinpoint", "position": [0.18, 0.075], "rate": 0.87, "delay": 0.012 },
                 { "base": "core_pin", "position": [0.062, 0.05] }
             ],
             "ribs": { "pitch": 0.045, "thickness": 0.00125 },
-            "shrinkage": 0.016,
+            "shrinkage": 0.12,
             "weld_width": 0.0002,
             "weld_depth": 1e-5,
             "weld_loss": 0.35
@@ -71,19 +71,20 @@
                 { "base": "core_pin", "position": [0.118, 0.108], "radius": 0.002 },
                 { "base": "ejector_pin", "position": [0.04, 0.02], "pitch": [0.07, 0.09] }
             ],
-            "shrinkage": 0.0055,
+            "shrinkage": 0.071,
             "freezing": 1.2,
             "weld_loss": 0.85
         },
         "wet_granules": { "components": [{ "base": "clipped", "position": [-0.045, -0.03] }], "wall": 0.002, "splay": "silver_streaks", "silvering": 1.6, "weld_width": 0.00012, "weld_depth": 6e-6, "jet": { "length": 0.055, "width": 0.0022, "turn": 0.6, "swing": 0.0045, "fold": 0.011, "dulling": 0.25 }, "seed": 3 },
         "crate": {
+            "source": "Loss of polyethylene over its ribs is an estimate from that of ABS, the rest a choice",
             "components": [
                 { "base": "torn", "position": [0.0, 0.0] },
                 { "base": "ejector_pin", "position": [0.012, -0.018], "pitch": [0.075, 0.09] }
             ],
             "ribs": { "pitch": 0.05, "thickness": 0.002 },
             "wall": 0.003,
-            "shrinkage": 0.022,
+            "shrinkage": 0.15,
             "packing": 0.3,
             "warp": 0.0004,
             "span": 0.25,
@@ -95,7 +96,7 @@
             "seed": 4
         }
     },
-    "material_seam": {
+    "material_raised_seam": {
         "molded_halves": { "source": "Flash of a rubber mold, assumed", "crown": { "corners": [{ "height": 0.625, "radius": 0.1 }, { "place": 0.5 }], "mirrored": 1 }, "width": 0.0004, "spacing": 0.12, "center": [0.0, 0.06], "torn": 0.5, "reach": 0.0016, "mismatch": 6e-5, "seed": 2 },
         "insert": { "source": "Edge of a slide in a tool, assumed", "crown": { "corners": [{ "height": 0.067, "radius": 0.1 }, { "place": 0.5 }], "mirrored": 1 }, "width": 0.00036, "center": [0.102, 0.13], "length": 0.18, "direction": 0.07, "torn": 0.6, "reach": 0.0014, "mismatch": 1.8e-5, "seed": 1 }
     },

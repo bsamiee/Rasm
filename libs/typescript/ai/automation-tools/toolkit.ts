@@ -17,7 +17,6 @@ import type { ApplicationInterface } from '#/application-interface';
 import { AutomationToolsError } from '#/errors';
 import { act } from '#/handlers/act';
 import { applications } from '#/handlers/applications';
-import { diagnostics } from '#/handlers/diagnostics';
 import { inspect } from '#/handlers/inspect';
 import { view } from '#/handlers/view';
 import { notices } from '#/notices';
@@ -33,7 +32,7 @@ interface Script {
     readonly description: string;
     readonly run: (target: ApplicationInterface, code: string, within?: Duration.Duration) => Effect.Effect<Tool.Success<Tools['execute_script']>, Error, AutomationClient>;
 }
-interface Options extends NonNullable<Parameters<typeof Target.make>[0]>, Omit<Parameters<typeof diagnostics>[0], 'serverLogFolders'> {
+interface Options extends NonNullable<Parameters<typeof Target.make>[0]>, Omit<Parameters<typeof inspect>[0], 'serverLogFolders'> {
     readonly tools?: readonly (keyof Tools)[] | undefined;
     readonly descriptions?: Readonly<Partial<Record<Exclude<keyof Tools, 'execute_script'>, string>>> | undefined;
     readonly script?: Script | undefined;
@@ -74,18 +73,10 @@ const scriptCommand: Script = {
 const Limit = Schema.Int.check(Schema.isGreaterThan(0));
 const limitSetting = <const Name extends string>(name: Name, fallback: number, description: string) => Cli.setting(name, { base: Flag.Int, schema: Limit, fallback }, description);
 
-const layerNoDeps = ({ tools = Struct.keys(AutomationTools.tools), descriptions, script = scriptCommand, render, source, logFolders, serverLogFolders }: Options & Pick<Parameters<typeof diagnostics>[0], 'serverLogFolders'> = {}) => {
+const layerNoDeps = ({ tools = Struct.keys(AutomationTools.tools), descriptions, script = scriptCommand, render, source, logFolders, serverLogFolders }: Options & Pick<Parameters<typeof inspect>[0], 'serverLogFolders'> = {}) => {
     const offered = { ...AutomationTools.tools, ...(render === undefined && { view: AutomationTools.viewWithoutObjects }) };
     const toolkit = Toolkit.make(...tools.map((name) => offered[name]));
-    const handlers = Effect.all({
-        applications: withServices(applications),
-        view: withServices(view(render)),
-        inspect: withServices(inspect),
-        clipboard: withServices(clipboard),
-        act: withServices(act),
-        execute_script: withServices(executeScript(script.run)),
-        diagnostics: withServices(diagnostics({ logFolders, serverLogFolders })),
-    });
+    const handlers = Effect.all({ applications: withServices(applications), view: withServices(view(render)), inspect: withServices(inspect({ logFolders, serverLogFolders })), clipboard: withServices(clipboard), act: withServices(act), execute_script: withServices(executeScript(script.run)) });
     return Server.toolkit(toolkit, { descriptions: { ...descriptions, execute_script: script.description } }).pipe(Layer.provide(AutomationTools.toLayer(handlers)), Layer.merge(notices), Layer.merge(skillResource), Layer.provideMerge(Target.layer({ source })), Layer.provide(SecureRandom.layerWebCrypto));
 };
 
@@ -120,7 +111,7 @@ const AutomationToolkit = {
             longestSide: limitSetting('longest-side', longestSide, 'Longest side in pixels of each image a view returns'),
             keyFrames: limitSetting('key-frames', keyFrames, 'Most key frames of a recording that names no number'),
             rows: limitSetting('rows', rows, 'Rows of a collection one read returns'),
-            logEntries: limitSetting('log-entries', logEntries, 'Newest log lines and entries of each kind where diagnostics names no limit'),
+            logEntries: limitSetting('log-entries', logEntries, 'Newest log lines and entries of each kind when inspect requests diagnostics without a limit'),
         };
         const { current } = Context.get(yield* Layer.build(Launchd.layer), Launchd);
         const job = yield* current;

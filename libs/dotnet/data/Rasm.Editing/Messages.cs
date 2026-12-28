@@ -68,6 +68,11 @@ public sealed partial record Messages(Func<CultureInfo, string, Option<string>> 
 
     public static Messages Of(Assembly assembly) => s_catalogs.GetValue(assembly, static held => held == typeof(Messages).Assembly ? s_library : Read(held) | s_library);
 
+    [Description("Languages an assembly has words of its own in")]
+    public static Seq<CultureInfo> Languages(Assembly assembly)
+        => toSeq(assembly.GetManifestResourceNames().Select(static name => Resource.Match(name)).Where(static match => match.Success)
+            .Select(static match => CultureInfo.GetCultureInfo(match.Groups["culture"].Value)).Distinct()).Strict();
+
     public Messages Combine(Messages rhs) => this | rhs;
 
     public static Messages operator |(Messages first, Messages then)

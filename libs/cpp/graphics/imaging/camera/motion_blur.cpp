@@ -26,11 +26,13 @@ using scheduling::any_size;
 using scheduling::as_role;
 using scheduling::every;
 using scheduling::greatest_finite;
+using scheduling::inside_whole;
 using scheduling::Plan;
 using scheduling::Reach;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::texels;
+using scheduling::whole_of;
 using scheduling::within;
 using scheduling::within_limits;
 
@@ -40,16 +42,10 @@ constexpr metal_packed_float4x4 still_camera{.rows = {{1.0F, 0.0F, 0.0F, 0.0F}, 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto whole_of(const imaging_motion_blur_scene& scene, const scheduling_request& request) -> metal_grid_origin {
-    return scene.whole.x > 0U && scene.whole.y > 0U ? scene.whole : metal_grid_origin{.x = request.width, .y = request.height};
-}
-
 auto accepted(const imaging_motion_blur_scene& scene, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     const auto& blur = scene.blur;
-    const auto whole = whole_of(scene, request);
     return every(within_limits(scene, blur.taps, blur.reach, blur.shutter.seconds),
-        within("origin.x", scene.origin.x, 0.0, static_cast<double>(whole.x) - request.width),
-        within("origin.y", scene.origin.y, 0.0, static_cast<double>(whole.y) - request.height),
+        inside_whole(scene, request),
         within("blur.light", blur.light.x, 0.0, blur.light.y),
         within("blur.poses", blur.poses, 0.0, scene.poses != nullptr ? greatest_finite : 0.0));
 }

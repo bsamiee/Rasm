@@ -75,7 +75,7 @@ public import ShadingLayout
     public var taking: Passage = .init()
     public var showing: Passage = .init()
     public var leaks: [Light_leak] = []
-    public var pictures: [film_role: any MTLTexture] = [:]
+    public var pictures: [imaging_film_role: any MTLTexture] = [:]
 
     public mutating func hold(in holder: inout RecordHolder) {
         holder.hold(&process)
@@ -101,7 +101,7 @@ public import ShadingLayout
     public func passes(from source: any MTLTexture, into target: any MTLTexture) -> [Pass] { [.plan(plan(reading: [.scene: .texture(source)], writing: [.picture: .texture(target)]))] }
 
     public func plan(
-        size: SIMD2<Int>? = nil, reading: [film_role: Pass.Plan.Resource?], writing: [film_role: Pass.Plan.Resource] = [:], making: Set<film_role> = [], stream: Pass.Plan.Stream? = nil,
+        size: SIMD2<Int>? = nil, reading: [imaging_film_role: Pass.Plan.Resource?], writing: [imaging_film_role: Pass.Plan.Resource] = [:], making: Set<imaging_film_role> = [], stream: Pass.Plan.Stream? = nil,
         after before: Double = .infinity
     ) -> Pass.Plan {
         let held = pictures.mapValues { picture in Pass.Plan.Resource?.some(.texture(picture)) }
@@ -109,7 +109,7 @@ public import ShadingLayout
             let arena = RecordArena()
             let photograph = unsafe Film_photograph(
                 process: process, gauge: gauge, exposure: exposure, seconds: seconds, first: first, starting: starting, stop: arena.list([stop].compactMap(\.self)),
-                burn: arena.list([burn].compactMap(\.self)), before: before, origin: origin, straight: straight ? 1 : 0, width: frame.x, height: frame.y, finish: finish,
+                burn: arena.list([burn].compactMap(\.self)), before: before, origin: origin, straight: straight ? 1 : 0, whole: metal_grid_origin(x: frame.x, y: frame.y), finish: finish,
                 camera: camera.record(in: arena), print: print.record(in: arena), print_gauge: printGauge, taking: taking.record(in: arena), showing: showing.record(in: arena),
                 leaks: arena.list(leaks), leak_count: leaks.count)
             return withExtendedLifetime(arena) { withUnsafePointer(to: photograph) { photograph in unsafe imaging_film_plan(photograph, request, storage, bytes, refusal) } }
@@ -154,7 +154,9 @@ extension Film_marking {
         let (populations, bursts) = (Int(Film_damage_limit.film_damage_limit_populations.rawValue), Int(Film_damage_limit.film_damage_limit_events.rawValue))
         try RenderingError.require(wear.marks.count <= populations, .capacity(wear.marks.count, limit: populations))
         try RenderingError.require(wear.events.count <= bursts, .capacity(wear.events.count, limit: bursts))
-        try RenderingError.require(wear.marks.allSatisfy { mark in Int(mark.first_point) + Int(mark.points) <= wear.points.count } && frame.pixel.isFinite && frame.pixel > 0, .parameters)
+        let ends = wear.marks.map { mark in Int(mark.first_point) + Int(mark.points) }
+        let isHeld = ends.allSatisfy { end in end <= wear.points.count }
+        try RenderingError.require(isHeld && frame.pixel.isFinite && frame.pixel > 0, .parameters)
         (marks, events) = (UInt32(wear.marks.count), UInt32(wear.events.count))
     }
 }
@@ -164,7 +166,8 @@ extension Film_damage {
         from picture: any MTLTexture, on stock: Film_stock = .vision_2383, wear: FilmWear = .init(), drawings: (any MTLTexture)? = nil, guide: (any MTLTexture)? = nil, into target: any MTLTexture
     ) throws(RenderingError) -> [Pass] {
         try ImageGPU.match([picture], target)
-        var record = self
+        try RenderingError.require(none: refusals)
+        var record = held
         (record.depths, record.pictured) = (film_dye_depths(stock), 1)
         try record.marking.carry(wear)
         return [ImageGPU.kernel("imaging_film_damage", into: target, reading: [picture, drawings, guide], buffers: [wear.following(record)])]
@@ -176,8 +179,8 @@ extension Film_gate {
         from light: any MTLTexture, wear: FilmWear = .init(), drawings: (any MTLTexture)? = nil, guide: (any MTLTexture)? = nil, into target: any MTLTexture
     ) throws(RenderingError) -> [Pass] {
         try ImageGPU.match([light], target)
-        try RenderingError.require(focal_length.isFinite && focal_length > 0 && opening.isFinite && opening >= 0, .parameters)
-        var record = self
+        try RenderingError.require(none: refusals)
+        var record = held
         try record.marking.carry(wear)
         return [ImageGPU.kernel("imaging_film_gate", into: target, reading: [light, drawings, guide], buffers: [wear.following(record)])]
     }
@@ -188,7 +191,8 @@ extension Light_leak {
         let limit = Int(light_leak_limit_leaks.rawValue)
         try ImageGPU.match([picture].compactMap(\.self), target)
         try RenderingError.require(leaks.count <= limit, .capacity(leaks.count, limit: limit))
-        try RenderingError.require(leaks.allSatisfy { leak in leak.frame.pixel > 0 && leak.distance > 0 && leak.reach > 0 && leak.exposure.isFinite }, .parameters)
-        return [ImageGPU.kernel("imaging_light_leak", into: target, reading: [picture], buffers: [.bytes(leaks.withUnsafeBytes { unsafe Array($0) }), .value(UInt32(leaks.count))])]
+        try RenderingError.require(none: leaks.refusals)
+        try RenderingError.require(leaks.allSatisfy { leak in leak.frame.pixel > 0 }, .parameters)
+        return [ImageGPU.kernel("imaging_light_leak", into: target, reading: [picture], buffers: [.bytes(leaks.map(\.held).withUnsafeBytes { unsafe Array($0) }), .value(UInt32(leaks.count))])]
     }
 }

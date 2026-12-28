@@ -21,7 +21,7 @@ public sealed class LightLevelTests {
         Mastered = Some(DisplayDevice.Rec2100PqHdr with { LimitingGamut = Gamut.DisplayP3, Black = Luminance.FromNits(0.005d) }),
     };
 
-    private static async Task<byte[]> WrittenAsync(ImageFile file) {
+    private static async Task<byte[]> WrittenAsync(PictureFile file) {
         await using MemoryStream stream = new();
         await file.Write(s_graded, stream).RunAsync(TestContext.Current.CancellationToken);
         return stream.ToArray();
@@ -31,7 +31,7 @@ public sealed class LightLevelTests {
 
     [Fact]
     public async Task APngStatesItsLevelsAndItsDisplayInTheChunksOfThePngStandard() {
-        byte[] file = await WrittenAsync(new ImageFile.Png(s_picture, OutputDepth.UInt16, Alpha: false));
+        byte[] file = await WrittenAsync(new PictureFile.Raster(s_picture, ImageFormat.Png, OutputDepth.UInt16) { Alpha = false });
 
         (ReadOnlyMemory<byte> levels, ReadOnlyMemory<byte> display) = (After(file, "cLLI"u8), After(file, "mDCV"u8));
         Assert.Equal((4_000_000u, 500_000u), (BinaryPrimitives.ReadUInt32BigEndian(levels.Span), BinaryPrimitives.ReadUInt32BigEndian(levels.Span[sizeof(uint)..])));
@@ -41,9 +41,12 @@ public sealed class LightLevelTests {
         Assert.Equal((10_000_000u, 50u), (BinaryPrimitives.ReadUInt32BigEndian(display.Span[16..]), BinaryPrimitives.ReadUInt32BigEndian(display.Span[20..])));
     }
 
-    [Fact]
-    public async Task AnAvifStatesItsLevelsInWholeNitsInTheBoxOfTheHeifStandard() {
-        byte[] file = await WrittenAsync(new ImageFile.Avif(s_picture, OutputDepth.UInt10, Alpha: false, 100));
+    public static TheoryData<ImageFormat> HeifFormats => [ImageFormat.Avif, ImageFormat.Heic];
+
+    [Theory]
+    [MemberData(nameof(HeifFormats), DisableDiscoveryEnumeration = true)]
+    public async Task AHeifFileStatesItsLevelsInWholeNitsInTheBoxOfItsStandard(ImageFormat format) {
+        byte[] file = await WrittenAsync(new PictureFile.Raster(s_picture, format, OutputDepth.UInt10) { Quality = 100 });
 
         ReadOnlyMemory<byte> levels = After(file, "clli"u8);
         Assert.Equal((400, 50), (BinaryPrimitives.ReadUInt16BigEndian(levels.Span), BinaryPrimitives.ReadUInt16BigEndian(levels.Span[sizeof(ushort)..])));

@@ -11,11 +11,11 @@
     },
     "material_constituent": { "residue": { "base": "dense", "roughness": 0.14 } },
     "material_fracture_filling": {
-        "streaked_calcite": { "body": { "base": "clouded_calcite" }, "core": { "base": "clouded_calcite" }, "margin": { "base": "clouded_calcite" }, "opacity": 0.95, "batter": 0.3, "core_share": 0.4, "band": 0.002, "banding": 0.8, "margin_width": 0.001, "margin_spread": 0.7, "feathering": 0.8 },
+        "streaked_calcite": { "adhesion": 1.0, "body": { "base": "clouded_calcite" }, "core": { "base": "clouded_calcite" }, "margin": { "base": "clouded_calcite" }, "opacity": 0.95, "batter": 0.3, "core_share": 0.4, "band": 0.002, "banding": 0.8, "margin_width": 0.001, "margin_spread": 0.7, "feathering": 0.8 },
         "red_paste": {
             "base": "streaked_calcite",
-            "source": "Calcite with 15 % of hematite and 3 of magnetite, Colors mixed from measured mineral spectra, USGS splib06a",
-            "body": { "color": [0.386, 0.139, 0.0872] },
+            "source": "Calcite with 15 % of hematite and 3 of magnetite, Colors mixed from measured mineral spectra, USGS splib06a. Outdoors it dissolves before the spar of white veins, library.tee.gr m2616, Lazzarini, so it is softer here",
+            "body": { "color": [0.386, 0.139, 0.0872], "hardness": 0.2 },
             "core": { "color": [0.717, 0.384, 0.281] },
             "margin": { "color": [0.294, 0.0549, 0.031] },
             "alteration": [0.9, 0.7, 0.62],
@@ -1064,7 +1064,7 @@
                     ]
                 }
             },
-            "splitting": { "walls": { "amplitude": 0.00319, "wavelength": 0.12, "hurst": 0.7 }, "riser": 0.8 }
+            "splitting": { "walls": { "amplitude": 0.00319, "wavelength": 0.12, "hurst": 0.7 }, "riser": 0.8, "raggedness": 0.35 }
         },
         "limestone_shell": {
             "source": "Shell beds between beds of lime mud, the mud in the color ECOSTRESS measured on fossiliferous limestone. Clay, bitumen and spar: Colors mixed from measured mineral spectra, USGS splib06a, pyrite standing for bitumen. Sizes and shares are designed",
@@ -1393,9 +1393,9 @@
         },
         "sandstone_split": {
             "base": "sandstone",
-            "source": "The sandstone parted by a wedge along its beds: 4.3 mm RMS once the bulge is off, 51 mm between crossings of the mean and an exponent of 0.73, on 23 blocks of a CC0 wall, studies/evidence/masonry/stone.md, Split face in a wall. Slope of the risers is designed",
+            "source": "The sandstone parted by a wedge along its beds: 4.3 mm RMS once the bulge is off, 51 mm between crossings of the mean and an exponent of 0.73, on 23 blocks of a CC0 wall, studies/evidence/masonry/stone.md, Split face in a wall. Slope of the risers and how far the ends of the laminae stand out are designed",
             "slabs": { "place": [2.0, 0.7, 1.0] },
-            "splitting": { "walls": { "amplitude": 0.0043, "wavelength": 0.102, "hurst": 0.73, "ductility": 0.1 }, "riser": 0.5 }
+            "splitting": { "walls": { "amplitude": 0.0043, "wavelength": 0.102, "hurst": 0.73, "ductility": 0.1 }, "riser": 0.5, "raggedness": 0.35 }
         },
         "sandstone_weathered": {
             "base": "sandstone_split",
@@ -1425,11 +1425,11 @@
             "mottle": { "size": 0.06, "stretch": 3.0, "contrast": 0.6, "hurst": 0.62 },
             "porosity": { "beds": { "contrast": 0.5, "coherence": 0.3 }, "laminae": { "contrast": 0.5, "coherence": 0.3 } },
             "strata": [{ "name": "ironstone", "share": 1.0, "content": [0.3, 0.06, 0.16], "lamination": 1.0, "grain": { "base": "sand", "size": 0.0001, "relief": 5e-5 }, "purity": 0.5, "porosity": 0.12 }],
-            "splitting": { "walls": { "amplitude": 0.02, "wavelength": 1.1, "hurst": 0.72, "ductility": 0.3 }, "riser": 0.7 },
+            "splitting": { "walls": { "amplitude": 0.02, "wavelength": 1.1, "hurst": 0.72, "ductility": 0.3 }, "riser": 0.7, "raggedness": 0.35 },
             "recession": 0.012
         },
         "slate": {
-            "source": "Roofing slate of 0.03 to 0.075 mm grain with white mica of 22 to 47 %, studies/evidence/masonry/stone.md, Grain size, minerals and fabric by rock (C\u00e1rdenes et al. 2014). Its ground has the color ECOSTRESS measured on slate, within the L* of 34 to 53 of fifty Iberian slates, Journal of Cultural Heritage 12, 2011. Colors mixed from measured mineral spectra, USGS splib06a, pyrite standing for graphite. Vein lengths, widths and their ratio of 451 by Philipp 2012. Leaves split under 3 mm. Relief of the split face and nodules are designed",
+            "source": "Roofing slate of 0.03 to 0.075 mm grain with white mica of 22 to 47 %, studies/evidence/masonry/stone.md, Grain size, minerals and fabric by rock (C\u00e1rdenes et al. 2014). Its ground has the color ECOSTRESS measured on slate, within the L* of 34 to 53 of fifty Iberian slates, Journal of Cultural Heritage 12, 2011. Colors mixed from measured mineral spectra, USGS splib06a, pyrite standing for graphite. Vein lengths, widths and their ratio of 451 by Philipp 2012. Leaves split under 3 mm. Relief of the split face, how far broken leaves stand out at its edges and nodules are designed",
             "veins": [
                 {
                     "name": "healed",
@@ -1458,7 +1458,7 @@
                     "concentration": 0.8
                 }
             ],
-            "splitting": { "walls": { "amplitude": 0.0008, "wavelength": 0.25, "hurst": 1.0, "ductility": 0.15 }, "riser": 0.1 },
+            "splitting": { "walls": { "amplitude": 0.0008, "wavelength": 0.25, "hurst": 1.0, "ductility": 0.15 }, "riser": 0.1, "raggedness": 0.8 },
             "synonyms": ["roofing slate", "سنگ لوح"]
         },
         "quartzite_banded": {
@@ -1693,6 +1693,13 @@
         "coursed_rubble": { "base": "snecked", "source": "https://law.resource.org/pub/in/bis/S03/is.1597.1.1992.pdf", "bond": "coursed_rubble", "size": [0.39, 0.19], "seed": 37 },
         "rubble_to_courses": { "base": "snecked", "source": "https://law.resource.org/pub/in/bis/S03/is.1597.1.1992.pdf", "bond": "rubble_to_courses", "tolerance": "rubble", "size": [0.057, 0.057], "joint": [0.018, 0.018], "depth": 0.05, "seed": 41 },
         "random_rubble": { "base": "rubble_to_courses", "source": "https://law.resource.org/pub/in/bis/S03/is.1597.1.1992.pdf", "bond": "random_rubble", "size": [0.32, 0.21], "joint": [0.02, 0.02], "seed": 43 },
+        "slipformed_rubble": {
+            "base": "random_rubble",
+            "source": "HABS SC-597-17, public domain, 29 stones read against its rod, studies/evidence/references/stone-and-tile.md [09]: long side 150, 200 and 274 mm and short side 102, 119 and 170 at the 10th, 50th and 90th percentile, 30 to 120 mm of mortar between them",
+            "size": [0.265, 0.184],
+            "joint": [0.065, 0.065],
+            "seed": 83
+        },
         "polygonal_rubble": { "base": "random_rubble", "source": "https://law.resource.org/pub/in/bis/S03/is.1597.1.1992.pdf", "bond": "polygonal", "tolerance": "squared", "size": [0.35, 0.29], "joint": [0.01, 0.01], "seed": 47 },
         "malun": { "source": "https://www.bartarsang.ir/c-4025/a-2570012", "base": "snecked", "bond": "uneven", "size": [0.3, 0.28], "joint": [0.03, 0.03], "seed": 53 },
         "dry_stone": { "base": "random_rubble", "source": "http://www.dswales.org.uk/files/StoneworkPDF24.pdf", "bond": "dry_stone", "size": [0.27, 0.092], "joint": [0.01, 0.008], "depth": 0.15, "seed": 59 },
@@ -1747,6 +1754,36 @@
                 { "stage": "material_dressing", "base": "split", "depth": 0.0, "margin": { "blades": [{ "base": "boaster", "lay": { "direction": 1.5708 } }], "width": 0.025, "depth": 0.03, "shoulder": 0.08 } },
                 { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.06, 0.06, 0.06] } } },
                 { "stage": "material_pointing", "base": "cement", "mortar": { "matrix": { "body": { "color": [0.27, 0.25, 0.22] } } }, "joint": { "recess": 0.031, "splay": 0.0, "hollow": 0.0 }, "smear": 0.0 }
+            ]
+        },
+        "rusticated_arch_wall": {
+            "width": 3.6,
+            "source": "Dressed stones among pitched ones, as the bridge of HAER AR-36, public domain, studies/evidence/references/stone-and-tile.md [09], which dresses its keystones and springers smooth. Its arch stones are pitched like the wall. Stone, span and ring are designed",
+            "synonyms": ["rock-faced arch", "rusticated voussoirs", "stone arch bridge"],
+            "fields": { "key": { "stage": "material_identity", "source": "kind", "named": "keystone" }, "feet": { "stage": "material_identity", "source": "kind", "named": "springer" }, "dressed": { "stage": "field_combination", "operation": "greatest", "first": "key", "second": "feet", "share": 1.0 } },
+            "stages": [
+                { "stage": "material_units", "base": "ashlar", "zones": [{ "base": "segmental", "place": [1.8, -2.4], "span": 2.4, "jamb": 1.2, "rings": [{ "kind": "voussoir", "key": "keystone", "springers": "springer", "crown": 0.6, "unit": 0.4 }] }] },
+                { "stage": "material_rock", "base": "sandstone" },
+                {
+                    "stage": "material_dressing",
+                    "base": "split",
+                    "depth": 0.0,
+                    "margin": {
+                        "blades": [{ "base": "boaster", "lay": { "direction": 1.5708 } }],
+                        "width": {
+                            "field": "dressed",
+                            "knots": [
+                                [0.0, 0.025],
+                                [1.0, 1.0]
+                            ],
+                            "blend": "linear"
+                        },
+                        "depth": 0.03,
+                        "shoulder": 0.08
+                    }
+                },
+                { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.1, 0.1, 0.1] } } },
+                { "stage": "material_pointing", "base": "cement", "mortar": { "matrix": { "body": { "color": [0.3, 0.28, 0.24] } } }, "joint": { "recess": 0.031, "splay": 0.0, "hollow": 0.0 }, "smear": 0.0 }
             ]
         },
         "sandstone_flags": {
@@ -1892,6 +1929,18 @@
                 { "stage": "material_pointing", "base": "lime", "mortar": { "base": "wintered_lime_mortar", "matrix": { "body": { "color": [0.27, 0.22, 0.15] } } }, "joint": { "recess": 0.007, "splay": 0.0, "hollow": -0.003 }, "smear": 0.1 }
             ]
         },
+        "slipformed_rubble_wall": {
+            "width": 2.4,
+            "source": "Stones packed into a form and concrete thrown behind them, HABS SC-597-17, public domain, 29 stones read against its rod, studies/evidence/references/stone-and-tile.md [09]. Mortar lies smooth where it met the form and has crumbled out beside the stones. The stone, how much mortar fell out and how deep are designed",
+            "synonyms": ["slipform stone masonry", "form-laid rubble", "rubble packed in a form", "desert masonry"],
+            "stages": [
+                { "stage": "material_units", "base": "slipformed_rubble" },
+                { "stage": "material_rock", "base": "sandstone" },
+                { "stage": "material_dressing", "base": "split", "depth": 0.0 },
+                { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.2, 0.2, 0.2] } } },
+                { "stage": "material_pointing", "base": "cement", "mortar": { "matrix": { "body": { "color": [0.33, 0.3, 0.25] } } }, "joint": { "recess": 0.0, "splay": 0.0, "hollow": 0.0 }, "missing": 0.15, "cavity": 0.02, "crumble": 0.05, "smear": 0.08 }
+            ]
+        },
         "polygonal_rubble_wall": {
             "width": 2.4,
             "source": "https://law.resource.org/pub/in/bis/S03/is.1597.1.1992.pdf",
@@ -2014,7 +2063,7 @@
                     "name": "mend",
                     "network": { "walls": { "amplitude": 0.012, "wavelength": 0.3, "hurst": 0.8, "ductility": 0.2 }, "attitude": { "strike": 0.7 }, "spacing": 0.9, "length": 0.9, "turn": 0.6, "share": 0.5, "aperture": 0.0008, "aperture_spread": 0.3, "finest": 0.5, "division": 0.8, "seed": 9 },
                     "motion": { "slip": 1.5 },
-                    "filling": { "body": { "color": [0.58, 0.46, 0.33], "free_path": [0.001, 0.0008, 0.0006], "roughness": 0.12, "ior": 1.55, "hardness": 0.2 }, "opacity": 0.92 }
+                    "filling": { "body": { "color": [0.58, 0.46, 0.33], "free_path": [0.001, 0.0008, 0.0006], "roughness": 0.12, "ior": 1.55, "hardness": 0.2 }, "adhesion": 1.0, "opacity": 0.92 }
                 },
                 { "stage": "material_abrasion", "base": "polished" }
             ]

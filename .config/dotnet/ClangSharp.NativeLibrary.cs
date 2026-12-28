@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Loader;
 
@@ -7,13 +8,17 @@ namespace Rasm.ClangSharp;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class BundledNativeLibrary {
-    private static Lazy<nint> s_bundled = new((nint)0);
+    private static readonly ConditionalWeakTable<Assembly, Lazy<nint>> s_bundled = [];
 
-    public static nint Export(string function) => NativeLibrary.GetExport(s_bundled.Value, function);
+    public static nint Export(string function)
+        => s_bundled.TryGetValue(typeof(BundledNativeLibrary).Assembly, out Lazy<nint>? image)
+            ? NativeLibrary.GetExport(image.Value, function)
+            : throw new DllNotFoundException(function);
 
     public static void Register(Assembly assembly, string library, bool shared = false) {
-        s_bundled = new(() => Located(assembly, library, shared));
-        NativeLibrary.SetDllImportResolver(assembly, (name, _, _) => string.Equals(name, library, StringComparison.Ordinal) ? s_bundled.Value : 0);
+        Lazy<nint> image = new(() => Located(assembly, library, shared));
+        s_bundled.Add(assembly, image);
+        NativeLibrary.SetDllImportResolver(assembly, (name, _, _) => string.Equals(name, library, StringComparison.Ordinal) ? image.Value : 0);
     }
 
     public static nint Located(Assembly assembly, string library, bool shared = false)

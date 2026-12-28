@@ -113,7 +113,7 @@ public sealed class LayersTests {
             from locked in use(() => new ObjectAttributes { LayerIndex = original.Index, Mode = ObjectMode.Locked })
             let points = Seq(hidden, locked).Map(style => doc.Objects.AddPoint(Point3d.Origin, style)).Strict()
             let before = Placement(doc)
-            from merged in Layers.Merge(doc, "Original", "Destination")
+            from merged in Layers.Merge(doc, ["Original"], "Destination")
             from moved in IO.lift(() => {
                 Assert.Equal([("Destination", ObjectMode.Hidden), ("Destination", ObjectMode.Locked)], points.Map(id => Worn(doc, id)));
                 Assert.Contains("Destination::Nested", Placement(doc).Map(static row => row.Path));
@@ -134,11 +134,11 @@ public sealed class LayersTests {
             from attributes in use(() => new ObjectAttributes { LayerIndex = survey.Index })
             let point = doc.Objects.AddPoint(Point3d.Origin, attributes)
             let before = Placement(doc)
-            from itself in Layers.Merge(doc, "Survey", "Survey").Try().Run().As()
-            from within in Layers.Merge(doc, "Survey", "Survey::Points::Control").Try().Run().As()
-            from taken in Layers.Merge(doc, "Survey", "Design").Try().Run().As()
+            from itself in Layers.Merge(doc, ["Survey"], "Survey").Try().Run().As()
+            from within in Layers.Merge(doc, ["Survey"], "Survey::Points::Control").Try().Run().As()
+            from taken in Layers.Merge(doc, ["Survey"], "Design").Try().Run().As()
             from current in Layers.Table.MakeCurrent(doc, "Survey")
-            from active in Layers.Merge(doc, "Survey", "Grid").Try().Run().As()
+            from active in Layers.Merge(doc, ["Survey"], "Grid").Try().Run().As()
             from observed in IO.lift(() => {
                 Expect.FailedReason(itself, RhinoReason.Invalid);
                 Expect.FailedReason(within, RhinoReason.Invalid);

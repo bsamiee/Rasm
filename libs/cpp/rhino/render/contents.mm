@@ -31,7 +31,6 @@
 using data::outcomes::all;
 using data::outcomes::borrowed;
 using data::outcomes::build_from;
-using data::outcomes::decode_optional;
 using data::outcomes::filled;
 using data::outcomes::present;
 using data::outcomes::require;
@@ -92,13 +91,10 @@ auto begin_content_change(const CRhRdkContent& content) -> CRhRdkContent::Change
 }
 
 extern "C" rhino_status rhino_content_refresh(const CRhRdkContent* content) noexcept {
-    return values::boundary(
-        [](const CRhRdkContent& target) static {
-            return values::require_main_thread().transform([&] {
-                const auto edited = begin_content_change(target);
-                edited().Changed();
-            });
-        },
+    return values::boundary(values::main_thread_only([](const CRhRdkContent& target) static {
+        const auto edited = begin_content_change(target);
+        edited().Changed();
+    }),
         borrowed(content));
 }
 
@@ -187,13 +183,13 @@ extern "C" rhino_status rhino_content_data_remove(const CRhRdkContent* content, 
 // --- [SERIALIZERS]
 
 extern "C" rhino_status rhino_content_serializer_read(rhino_text extension, bool* registered) noexcept {
-    return values::boundary(borrowed(registered), [&extension] {
-        return values::require_main_thread().and_then([&extension] { return values::terminated_text(extension); }).and_then([](const ON_wString& suffix) static {
+    return values::boundary(borrowed(registered), values::main_thread_only([&extension] {
+        return values::terminated_text(extension).and_then([](const ON_wString& suffix) static {
             return require(!suffix.IsEmpty(), values::Rhino_error::invalid).and_then([] { return require_rdk(values::Rhino_error::declined); }).transform([&] {
                 return RhRdkContentIOPlugIns().Find(suffix) != nullptr;
             });
         });
-    });
+    }));
 }
 
 // --- [SELECTION]
@@ -201,16 +197,14 @@ extern "C" rhino_status rhino_content_serializer_read(rhino_text extension, bool
 namespace {
 
 auto with_selector(std::uint32_t document, rhino_content_kind kind, auto operate) {
-    return values::require_main_thread().and_then([&] {
-        return build_from(
-            [&](const CRhinoDoc& doc, CRhRdkContent::Kinds selected) {
-                return require(selected != CRhRdkContent::Kinds::Unset, values::Rhino_error::invalid).and_then([] static { return require_rdk(values::Rhino_error::declined); }).and_then([&] {
-                    return std::invoke(operate, CRhRdkSdkContentSelector{doc, selected});
-                });
-            },
-            values::document_of(document),
-            content_kinds.decode(kind));
-    });
+    return build_from(
+        [&](const CRhinoDoc& doc, CRhRdkContent::Kinds selected) {
+            return require(selected != CRhRdkContent::Kinds::Unset, values::Rhino_error::invalid).and_then([] static { return require_rdk(values::Rhino_error::declined); }).and_then([&] {
+                return std::invoke(operate, CRhRdkSdkContentSelector{doc, selected});
+            });
+        },
+        values::document_of(document),
+        content_kinds.decode(kind));
 }
 
 }
@@ -289,13 +283,7 @@ auto bake_texture(const rhino_bake_request& request, const rhino_rows& filename)
                     &object, ancestry.CompleteTransform(), channel, request.front, {request.width, request.height}, name, request.asynchronous, request.allow_cancel, canceled, &ancestry, material);
                 const auto state = canceled ? rhino_bake_state_canceled : request.asynchronous ? rhino_bake_state_submitted : rhino_bake_state_written;
                 return require(canceled || (baked && (state != rhino_bake_state_written || !name.IsEmpty())), values::Rhino_error::declined).and_then([&] {
-                    values::Text_rows texts;
-                    return decode_optional(borrowed(state == rhino_bake_state_written ? &name : nullptr), [&texts](const ON_wString& label) {
-                        return texts.try_view(label);
-                    }).transform([&](const auto& rows) {
-                        values::deliver(filename, rows);
-                        return state;
-                    });
+                    return values::answer_texts(filename, borrowed(state == rhino_bake_state_written ? &name : nullptr)).transform([state] { return state; });
                 });
             });
     });

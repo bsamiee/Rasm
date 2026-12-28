@@ -74,6 +74,7 @@
                 }
             ]
         },
+        "foxed_flyleaf": { "synonyms": ["foxed paper", "fox marks"], "width": 0.44, "stages": [{ "chain": "watermarked_paper" }, { "stage": "material_dye", "base": "rag_browned" }, { "stage": "material_foxing", "base": "specks" }, { "stage": "material_foxing", "base": "blots" }] },
         "linen_finish": {
             "synonyms": ["linen-embossed paper", "laid finish card"],
             "source": "Depth fitted to a mean height of 3.5 um over 50 mm (Nanovea, paper surface finish). Pitch estimated",
@@ -165,7 +166,7 @@
         "corrugated_board": { "synonyms": ["cardboard box"], "width": 0.2, "stages": [{ "chain": "kraft_paper" }, { "stage": "material_corrugation", "base": "washboard_c" }] },
         "torn_corrugated_board": {
             "synonyms": ["torn cardboard", "torn carton"],
-            "source": "C flute between two liners, each sheet torn farther back than the one below it, with pulp of the outer liner left on the glued tips. The tears lie 25 degrees off the flutes and step from one to the next, as in EveryTexture 00040. Distances estimated",
+            "source": "C flute between two liners, each sheet torn farther back than the one below it, with pulp of the outer liner left on the glued tips. The tears lie 25 degrees off the flutes and step from one to the next, as in EveryTexture 00040. Its outer ply peels over wider patches than those torn through. Distances estimated",
             "width": 0.3,
             "fields": { "tips": { "stage": "field_pressing", "base": "c_flute" } },
             "stages": [
@@ -201,7 +202,8 @@
                     "with": [
                         { "stage": "material_paper", "base": "kraft" },
                         { "stage": "material_corrugation", "base": "washboard_c" },
-                        { "stage": "material_tearing", "base": "liner_torn_off", "share": 0.3, "outline": { "field": { "stage": "field_ramp", "start": [0.18, 0.15, 0.0], "end": [0.08937, 0.19226, 0.0] } }, "step": 0.00769, "stepping": 1.5708, "stray": 0.0012, "seed": 5 }
+                        { "stage": "material_tearing", "base": "liner_torn_off", "outline": { "field": { "stage": "field_ramp", "start": [0.19, 0.15, 0.0], "end": [0.09937, 0.19226, 0.0] } }, "depth": 0.5, "lift": 0.0, "seed": 5 },
+                        { "stage": "material_tearing", "base": "liner_torn_off", "share": 0.25, "outline": { "field": { "stage": "field_ramp", "start": [0.18, 0.15, 0.0], "end": [0.08937, 0.19226, 0.0] } }, "step": 0.00769, "stepping": 1.5708, "stray": 0.0012, "seed": 5 }
                     ]
                 }
             ]

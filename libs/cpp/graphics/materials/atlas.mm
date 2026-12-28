@@ -93,12 +93,10 @@ auto filled(const Laid_mesh& mesh, const mesh_raster& raster, id<MTLTexture> pos
         const mesh_window window{.x = 0U, .y = first, .width = raster.width, .height = std::min(lines, raster.height - first)};
         const mesh_places texels{.scene = nullptr, .sites = nullptr, .count = 0U, .atlas = mesh.atlas.get(), .window = window, .body = 0U, .detail = 0.0F};
         const auto region = MTLRegionMake2D(0U, first, window.width, window.height);
-        return settled(mesh_atlas_sites_read(mesh.atlas.get(), &window, 0U, nullptr, nullptr, nullptr, names.data()))
-            .and_then([&] { return settled(mesh_sites_read(&texels, mesh_space_body, {}, nullptr, nullptr, places.data(), nullptr, nullptr, nullptr, nullptr)); })
-            .transform([&] {
-                [positions replaceRegion:region mipmapLevel:0U withBytes:places.data() bytesPerRow:raster.width * sizeof(packed_float4)];
-                [charts replaceRegion:region mipmapLevel:0U withBytes:names.data() bytesPerRow:raster.width * sizeof(std::uint32_t)];
-            });
+        return settled(mesh_sites_read(&texels, mesh_space_body, {}, nullptr, nullptr, nullptr, names.data(), places.data(), nullptr, nullptr, nullptr, nullptr)).transform([&] {
+            [positions replaceRegion:region mipmapLevel:0U withBytes:places.data() bytesPerRow:raster.width * sizeof(packed_float4)];
+            [charts replaceRegion:region mipmapLevel:0U withBytes:names.data() bytesPerRow:raster.width * sizeof(std::uint32_t)];
+        });
     };
     return each(std::views::indices((raster.height + lines - 1U) / lines), band);
 }

@@ -42,6 +42,7 @@ struct Lettered_majors {
 
 struct Mark {
     Anchor anchor{};
+    ON_3dPoint root{};
     double reach{};
     double fade{};
     std::size_t graduation{};

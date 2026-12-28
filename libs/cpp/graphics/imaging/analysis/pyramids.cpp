@@ -17,10 +17,10 @@ namespace graphics::imaging {
 namespace {
 
 using scheduling::every;
-using scheduling::greatest_finite;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::within;
+using scheduling::within_limits;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -32,8 +32,7 @@ auto planned(const Imaging_pyramid& pyramid, const scheduling_request& request) 
         within("region.top", region.top, 0, longest),
         within("region.right", width, 1, longest),
         within("region.bottom", height, 1, longest),
-        within("restraint", pyramid.restraint, 0.0, greatest_finite),
-        within("ceiling", pyramid.ceiling, 0.0, greatest_finite))
+        within_limits(pyramid))
         .transform([&] {
             Plan plan{request, imaging_pyramid_role_level};
             const auto content = plane(scheduling_format_any, width, height);

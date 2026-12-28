@@ -130,7 +130,7 @@ typedef struct field_lowered {
     uint32_t entry MEANING("Entry of the author's list the reason concerns");
     uint32_t part MEANING("Side, corner or member of that entry");
     uint32_t bytes MEANING("Length of the chain, 0 where nothing varies");
-    uint32_t steps;
+    uint32_t steps MEANING("Steps of the chain, 0 where nothing varies");
     uint32_t pictures MEANING("Pictures and volumes to bind, in the order of their numbers");
     uint32_t moving MEANING("1 where another time gives another chain or another record");
     uint32_t content MEANING("1 where a field reads the picture under an effect");
@@ -144,7 +144,8 @@ static_assert(sizeof(field_made) == 24U && sizeof(field_list) == 24U && sizeof(f
 
 [[gnu::nothrow]] const field_type* field_kind_type(field_kind kind);
 
-[[gnu::nothrow]] field_lowered field_graph_lower(const field_graph* graph, const field_storage* storage);
+[[gnu::nothrow]] MEANING("Lays a graph out as one chain. A null storage asks whether it fits one and in how many steps, 0 where nothing varies, and makes no rows and lays out no bytes") field_lowered
+field_graph_lower(const field_graph* graph, const field_storage* _Nullable storage);
 
 #pragma clang assume_nonnull end
 
