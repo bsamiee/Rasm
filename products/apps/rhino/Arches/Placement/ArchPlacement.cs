@@ -92,13 +92,13 @@ internal static class ArchPlacement {
         Property<ArchState, T> member, Domain<T> beforeSpan, Func<ArchShape, bool>? shape = null, bool masonry = true, Func<PlacementSession, bool>? when = null) where T : notnull {
         bool Offered(ArchShape arch) => shape?.Invoke(arch) ?? true;
         return (new Property<PlacementSession, T>(member.Key, member.Name,
-            placing => placing.Edits.Find(member.Key).Bind(static edit => edit is PlacementEdit.Value<T> pending ? Some(pending.Target) : None)
+            placing => placing.Edits.Find(member.Key).Bind(static edit => edit.Target is T pending ? Some(pending) : None)
                 || placing.Shown.Bind(member.Read)) {
             Help = member.Help,
             Domain = placing => placing.Shown.Map(member.Domain).IfNone(beforeSpan),
             Write = Some<Func<PlacementSession, T, Fin<PlacementSession>>>((placing, value) =>
                 placing.Shown.Traverse(state => member.Written(state, value)).As().Map(_ => placing with {
-                    Edits = placing.Edits.AddOrUpdate(member.Key, new PlacementEdit.Value<T>(member, value, Offered, masonry)),
+                    Edits = placing.Edits.AddOrUpdate(member.Key, PlacementEdit.Of(member, value, state => Offered(state.Arch.Shape) && (!masonry || state.Arch.Ring.IsSome))),
                 })),
         },
             placing => (!masonry || placing.Stones) && Offered(placing.Shape) && when?.Invoke(placing) is not false
@@ -230,7 +230,7 @@ internal static class ArchPlacement {
         (ArchState final, Seq<PlacementRefusal> refusals) = stage.Proportioned(state.Arch);
         bool review = run.Mode is RunMode.Interactive && (stage.Stones || stage.CuttingWall.IsSome);
         QuantityFormat format = RhinoQuantities.Of(run.Document);
-        return (review, refusals.ForAll(static refusal => refusal.Adjustment.IsSome)) switch {
+        return (review, refusals.ForAll(static refusal => refusal.Adjusted)) switch {
             (_, false) => IO.fail<PlacementSession>(Error.New(string.Join(System.Environment.NewLine, refusals.Map(refusal => refusal.Written(format))))),
             (false, true) => Finished(run.Document, stage, ground, final.Arch, refusals),
             (true, true) => from valid in IO.lift(() => final.Arch.Accepted(run.Document.ModelAbsoluteTolerance))

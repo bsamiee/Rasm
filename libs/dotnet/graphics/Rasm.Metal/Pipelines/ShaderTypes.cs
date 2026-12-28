@@ -208,7 +208,7 @@ public static partial class ShaderTypes {
             Distribution.Tabulated { Shares: var rows } => new metal_distribution_parameters {
                 law = metal_distribution_code.tabulated, table = bind(Picture.Table([.. rows.Map(static row => new Vector4(row, 0f, 0f))]).ThrowIfFail()),
             },
-        } with { least = source.Least, most = source.Most.IfNone(float.PositiveInfinity) };
+        } with { least = source.Least, most = (float)source.End };
 
     private static partial metal_attitude_parameters Parameters(this Attitude source);
 

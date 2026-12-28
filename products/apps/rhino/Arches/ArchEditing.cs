@@ -109,8 +109,7 @@ internal static class ArchEditing {
         => (Prompt.Of("Arch of the row to change, or its number", new ObjectRequest(ObjectType.Curve | ObjectType.Brep) {
             Filter = Some<GetObjectGeometryFilter>((found, _, _) => ArchObjects.Definition.OwnerOf(found).Exists(owner => owner.Id == row.Owner)),
             PreSelect = false, DeselectAllBeforePostSelect = false, AlreadySelectedObjectSelect = true,
-        }, picks => IO.lift(() => Conversions.Present(picks[0].SelectionPoint()).Map(at => row.Arch.Stood.Map((bay, index) => (Index: index,
-                Distance: new Line(bay.Span.Start, bay.Span.End).ClosestPoint(at, limitToFiniteSegment: true).DistanceTo(at)))
+        }, picks => IO.lift(() => Conversions.Present(picks[0].SelectionPoint()).Map(at => row.Arch.Stood.Map((bay, index) => (Index: index, Distance: bay.Span.DistanceTo(at)))
                 .MinBy(static bay => bay.Distance).Index).ToFin(Fault.Of(ArchReason.NoArch, row.Owner)))) with {
             Accepts = new() { Values = [AcceptedValue.Of(new Domain<int>.Measured(Scale.Count.Within(1d, row.Bays)), static number => IO.pure(number - 1))] },
         }).Ask(doc);

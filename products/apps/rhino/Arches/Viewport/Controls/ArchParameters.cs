@@ -273,7 +273,7 @@ internal static class ArchParameters {
         Stone(static ring => ring.Depth) with { Write = Some<Func<ArchState, double, Fin<ArchState>>>(static (state, depth) => state.Arch.Deepened(depth).Bind(state.Fitted)) },
         static state => Scale.Length.Within(Limit.Of(Thinnest(state) + (state.Stone.Rings - 1d) * state.Stone.Step, ArchReason.DepthClosed), s_maximumDistance) with {
             Signed = true,
-            Detents = Shared(state, "depth", static other => other.Ring.Map(static ring => ring.Depth).IfNone(0d))
+            Detents = Shared(state, "depth", static other => other.Depth)
                 + state.Arch.Wall.Map(static wall => new Detent(wall.Depth, "Wall thickness")).ToSeq(),
         });
 

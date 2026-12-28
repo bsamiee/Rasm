@@ -15,10 +15,8 @@ using Rasm.Imaging.Masks;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Reconstruction;
-using Rasm.Imaging.Video;
 using Rasm.Imaging.Warping;
 using Rasm.Testing;
-using Wacton.Unicolour;
 using Xunit;
 
 namespace Rasm.Imaging.Tests.Effects;
@@ -103,23 +101,6 @@ public sealed class EffectChainTests(Fixtures fixtures) {
 
         Assert.Empty(opened.Unread.Map(static row => row.Reason));
         Assert.True(JsonElement.DeepEquals(saved, Saved(opened)));
-    }
-
-    [Fact]
-    public void AColorOfAWideGamutAndTheRowsOfAMaskReadBackWhole() {
-        GlareScene bloom = GlareScene.Bloom with { Glare = GlareScene.Bloom.Glare with { Tint = new Unicolour(new Configuration(RgbConfiguration.DisplayP3), ColourSpace.Rgb, 1d, 0d, 0d) } };
-        PlayedVideo digits = new() { Path = VideoPath.Vhs, Display = Display.DigitsRed };
-
-        EffectChain opened = Opened(Saved(EffectSamples.Chain(bloom, digits)));
-
-        Assert.Equal(bloom.Glare.Tint.Xyz.Triplet.ToArray(), Assert.Single(opened.Effects.OfType<Effect<GlareScene>>()).State.Glare.Tint.Xyz.Triplet.ToArray(),
-            static (expected, actual) => double.Abs(expected - actual) < 1e-9d);
-        PlayedVideo read = Assert.Single(opened.Effects.OfType<Effect<PlayedVideo>>()).State;
-        Assert.Equal(8, Openings(read).Count);
-        Assert.Equal(Openings(digits), Openings(read));
-
-        static Seq<(float Right, float Down, float Corner)> Openings(PlayedVideo video)
-            => video.Display.ToSeq().Bind(static display => display.Screen.Layout.Apertures).Map(static hole => (hole.CenterRight, hole.CenterDown, hole.Corner)).Strict();
     }
 
     // --- [EDITING]

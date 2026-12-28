@@ -70,7 +70,7 @@ internal sealed record PlannedOperation(nint Planner, Func<PinnedMemory, nint> R
     private static unsafe PlannedWindow Stated(scheduling_plan* plan)
         => new(SchedulingOutcome.Counted(plan->reach[0]), SchedulingOutcome.Counted(plan->reach[1]), (int)plan->step);
 
-    private static unsafe Fault<MetalReason> Refused(scheduling_refusal refusal)
+    internal static unsafe Fault<MetalReason> Refused(scheduling_refusal refusal)
         => Optional(Marshal.PtrToStringUTF8((nint)refusal.control)).Match(
             Some: control => Fault.Of(MetalReason.Invalid, new RefusedPlace(control) {
                 Row = SchedulingOutcome.Counted(refusal.row), Limits = Some((refusal.value, refusal.least, refusal.most)),

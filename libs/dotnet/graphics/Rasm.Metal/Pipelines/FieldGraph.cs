@@ -5,6 +5,7 @@ using System.Numerics;
 using System.Numerics.Tensors;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using Rasm.ClangSharp;
 using Rasm.Imaging;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
@@ -123,6 +124,16 @@ internal static class DrawnEffect {
         Half[] inks = new Half[4 * lit.Length];
         TensorPrimitives.ConvertToHalf(MemoryMarshal.Cast<Vector4, float>(lit), inks);
         return MemoryMarshal.AsBytes<Half>(inks).ToArray();
+    }
+
+    [Description("Whether a pixel of a picture this large can visit every place an effect asks for, as the library that draws it counts them. Past that, elements would go missing. "
+        + "A refusal names the control to change and the nearest value that passes")]
+    internal static unsafe Fin<Unit> Fits<T>(string check, Func<Func<Picture, metal_table_texture>, T> record, PixelExtent extent) where T : unmanaged {
+        T stated = record(static _ => new metal_table_texture { handle = ulong.MaxValue });
+        scheduling_refusal refusal = default;
+        return ((delegate* unmanaged[Cdecl]<void*, uint, uint, scheduling_refusal*, byte>)BundledNativeLibrary.Export(check))(&stated, (uint)extent.Width, (uint)extent.Height, &refusal) is not 0
+            ? unit
+            : PlannedOperation.Refused(refusal);
     }
 
     [Description("Kernel of an effect whose numbers follow fields, on a canvas where every pixel is a point. Followers count their offsets from the record of the effect. "

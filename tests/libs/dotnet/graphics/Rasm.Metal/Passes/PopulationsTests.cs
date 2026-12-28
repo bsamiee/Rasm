@@ -6,6 +6,7 @@ using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Shading;
 using Rasm.Testing;
 using Xunit;
 
@@ -24,6 +25,6 @@ public sealed class PopulationsTests {
                 .Bind(graph => TestHost.Renderer.Rendered(graph.Root, extent)).RunSafe();
 
         Assert.True(Drawn(400f).IsSucc);
-        Assert.Contains(nameof(Clustering.Members), Expect.FailedReason(Drawn(2_000_000f), ImagingReason.Range).Message, StringComparison.Ordinal);
+        Assert.Contains($"{nameof(metal_population_parameters.clusters)}.{nameof(metal_scatter_parameters.gain)}", Expect.FailedReason(Drawn(2_000_000f), MetalReason.Invalid).Message, StringComparison.Ordinal);
     }
 }

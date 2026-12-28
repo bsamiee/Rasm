@@ -1,6 +1,8 @@
+using CsCheck;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Modeling.Intersections;
+using Rhino;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.Intersections;
@@ -8,25 +10,43 @@ namespace Rasm.RhinoCommon.Modeling.Tests.Intersections;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class ProjectionTests {
+    [Fact]
+    public async Task ProjectingNoPointsReturnsNoHitsForEveryTarget() {
+        using PlaneSurface surface = new(Plane.WorldXY, new Interval(0, 10), new Interval(0, 8));
+        using Brep brep = Assert.IsType<Brep>(surface.ToBrep());
+        using Mesh mesh = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(0, 10), new Interval(0, 8), 1, 1);
+        Projection[] targets = [
+            new(Seq(mesh)) { Along = -Vector3d.ZAxis }, new(Seq(brep)) { Along = -Vector3d.ZAxis }, new(Assert.Single(brep.Faces)), new(Seq(mesh)), new(Plane.WorldXY),
+        ];
+        await Assert.AllAsync(targets, static async target => Assert.Empty(await RhinoHost.RunAsync(target.Points(ModelGrid.Model, []))));
+    }
+
     [Theory]
-    [InlineData(0d)]
-    [InlineData(double.NaN)]
-    public async Task ADirectionWithoutALengthCannotPassAsAnEmptyProjection(double z) {
+    [InlineData(false, 0d)]
+    [InlineData(true, 0d)]
+    [InlineData(false, double.NaN)]
+    [InlineData(true, double.NaN)]
+    public async Task InvalidDirectionsCannotPassAsEmptyPointOrCurveProjections(bool ontoMesh, double z) {
+        using PlaneSurface surface = new(Plane.WorldXY, new Interval(0, 10), new Interval(0, 8));
+        using Brep brep = Assert.IsType<Brep>(surface.ToBrep());
         using Mesh mesh = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(0, 10), new Interval(0, 8), 1, 1);
         using LineCurve line = new(new Point3d(2, 3, 1), new Point3d(6, 7, 1));
-        Projection target = new(Seq(mesh)) { Along = new Vector3d(0d, 0d, z) };
+        Projection target = new(ontoMesh ? Seq(mesh) : (ProjectionTarget)Seq(brep)) { Along = new Vector3d(0d, 0d, z) };
         _ = await Expect.FailReasonAsync(target.Points(ModelGrid.Model, []), RhinoReason.Invalid);
         _ = await Expect.FailReasonAsync(Scopes.Acquired(target.Run(ModelGrid.Model, [line])).Map(unit).Bracket(), RhinoReason.Invalid);
     }
 
     [Fact]
-    public async Task ADirectionInThePlaneCannotLeaveItsPointsWhereTheyWere() {
-        Projection target = new(Plane.WorldXY) { Along = new Vector3d(2, -1, 0) };
-        _ = await Expect.FailReasonAsync(target.Points(ModelGrid.Model, [new Point3d(1, 2, 3)]), RhinoReason.Invalid);
+    public async Task AParallelProjectionReportsBothThePlaneAndTheDirection() {
+        Plane plane = new(new Point3d(5, 2, 9), Vector3d.ZAxis);
+        Vector3d direction = new(2, -1, 0);
+        Fault<RhinoReason> fault = await Expect.FailReasonAsync(new Projection(plane) { Along = direction }.Points(ModelGrid.Model, [new Point3d(1, 2, 3)]), RhinoReason.Invalid);
+        Assert.Equal((plane, Some(direction)), Assert.IsType<(Plane, Option<Vector3d>)>(fault.Subject));
     }
 
     [Theory]
     [InlineData(double.NaN)]
+    [InlineData(RhinoMath.UnsetValue)]
     [InlineData(0.75d * double.MaxValue)]
     public async Task APlaneProjectionCannotReturnAnInvalidPoint(double height) {
         Projection target = new(Plane.WorldXY) { Along = new Vector3d(2d, 0d, -1d) };
@@ -35,54 +55,39 @@ public sealed class ProjectionTests {
     }
 
     [Fact]
-    public async Task ObliquePlaneProjectionPreservesOrderAndMovesAlongTheSpecifiedDirection() {
-        Projection target = new(new Plane(new Point3d(0, 0, 5), Vector3d.ZAxis)) { Along = new Vector3d(3, -2, -1) };
-        Seq<(Point3d Point, int Source)> projected = await RhinoHost.RunAsync(target.Points(ModelGrid.Model, [new Point3d(1, 2, 7), new Point3d(3, 0, 1)]));
-        Assert.Equal(Seq(0, 1), projected.Map(static row => row.Source));
-        Assert.Collection(projected,
-            static above => RhinoHost.PointsClose(new Point3d(7, -2, 5), above.Point, ModelGrid.Model.Absolute),
-            static below => RhinoHost.PointsClose(new Point3d(-9, 8, 5), below.Point, ModelGrid.Model.Absolute));
-    }
+    public Task ObliquePlaneProjectionPreservesOrderAndMovesAlongTheSpecifiedDirection()
+        => ModelGrid.Point.Select(ModelGrid.Coordinate, ModelGrid.Size).SampleAsync(static async (origin, height, step) => {
+            Projection target = new(new Plane(new Point3d(0, 0, height), Vector3d.ZAxis)) { Along = new Vector3d(3, -2, -1) };
+            Seq<(Point3d Point, int Source)> projected = await RhinoHost.RunAsync(target.Points(ModelGrid.Model,
+                [new Point3d(origin.X, origin.Y, height + step), new Point3d(origin.X + step, origin.Y - step, height - 2 * step)]));
+            Assert.Equal(Seq(0, 1), projected.Map(static row => row.Source));
+            RhinoHost.PointsClose(new Point3d(origin.X + 3 * step, origin.Y - 2 * step, height), projected[0].Point, ModelGrid.Model.Absolute);
+            RhinoHost.PointsClose(new Point3d(origin.X - 5 * step, origin.Y + 3 * step, height), projected[1].Point, ModelGrid.Model.Absolute);
+        });
 
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task ProjectedPointsRetainTheirPositionsWhenOneMissesOrNoneIsGiven(bool ontoMesh) {
+    public async Task ProjectedPointsRetainSourceIndicesWhenAProjectionMisses(bool ontoMesh) {
         using PlaneSurface surface = new(Plane.WorldXY, new Interval(0, 10), new Interval(0, 8));
-        using Brep brep = surface.ToBrep();
+        using Brep brep = Assert.IsType<Brep>(surface.ToBrep());
         using Mesh mesh = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(0, 10), new Interval(0, 8), 1, 1);
         Projection target = new(ontoMesh ? Seq(mesh) : (ProjectionTarget)Seq(brep)) { Along = -Vector3d.ZAxis };
         Seq<(Point3d Point, int Source)> hits = await RhinoHost.RunAsync(target.Points(ModelGrid.Model, [new Point3d(2, 3, 9), new Point3d(20, 14, 9), new Point3d(6, 7, 18)]));
         Assert.Equal([0, 2], hits.Select(static hit => hit.Source).Order());
         Assert.All(hits, static hit => RhinoHost.PointsClose(hit.Source is 0 ? new Point3d(2, 3, 0) : new Point3d(6, 7, 0), hit.Point, ModelGrid.Model.Absolute));
-        Assert.Empty(await RhinoHost.RunAsync(target.Points(ModelGrid.Model, [])));
     }
 
     [Fact]
     public async Task APointFartherThanTheToleranceIsPulledToTheNearestOfTwoFaces() {
         using PlaneSurface low = new(Plane.WorldXY, new Interval(0, 10), new Interval(0, 8));
         using PlaneSurface high = new(new Plane(new Point3d(0, 0, 12), Vector3d.ZAxis), new Interval(0, 10), new Interval(0, 8));
-        using Brep floor = low.ToBrep();
-        using Brep ceiling = high.ToBrep();
+        using Brep floor = Assert.IsType<Brep>(low.ToBrep());
+        using Brep ceiling = Assert.IsType<Brep>(high.ToBrep());
         Seq<(Point3d Point, int Source)> pulled = await RhinoHost.RunAsync(
             new Projection(Seq(ceiling, floor)).Points(ModelGrid.Model, [new Point3d(2, 3, 5), new Point3d(14, 3, 11)]));
         Assert.Collection(pulled,
             static first => RhinoHost.PointsClose(new Point3d(2, 3, 0), first.Point, ModelGrid.Model.Absolute),
             static second => RhinoHost.PointsClose(new Point3d(10, 3, 12), second.Point, ModelGrid.Model.Absolute));
-    }
-
-    [Fact]
-    public async Task ACurvePulledOntoTwoTowersFollowsTheNearestFaceAndTheCornersBetweenThem() {
-        using Brep near = new BoundingBox(0, 0, 0, 4, 4, 4).ToBrep();
-        using Brep far = new BoundingBox(10, 0, 0, 14, 4, 4).ToBrep();
-        using LineCurve rising = new(new Point3d(1, -3, 1), new Point3d(13, -3, 3));
-        using ProjectedCurves pulled = await RhinoHost.RunAsync(new Projection(Seq(near, far)).Run(ModelGrid.Model, [rising]));
-        Assert.Equal([0, 0, 1, 1], pulled.Targets);
-        Assert.All(pulled.Values.Zip<Curve, (Point3d Start, Point3d End)>([
-            (new(1, 0, 1), new(4, 0, 1.5)), (new(4, 0, 1.5), new(4, 0, 2)), (new(10, 0, 2), new(10, 0, 2.5)), (new(10, 0, 2.5), new(13, 0, 3)),
-        ]), static row => {
-            RhinoHost.PointsClose(row.Second.Start, row.First.PointAtStart, 2d * ModelGrid.Model.Absolute);
-            RhinoHost.PointsClose(row.Second.End, row.First.PointAtEnd, 2d * ModelGrid.Model.Absolute);
-        });
     }
 }

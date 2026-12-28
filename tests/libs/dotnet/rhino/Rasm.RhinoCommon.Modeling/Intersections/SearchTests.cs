@@ -35,15 +35,22 @@ public sealed class SearchTests {
     }
 
     [Fact]
-    public async Task BoxAndSphereQueriesKeepTheirOwnRowsIncludingAnEmptyRegion() {
-        Seq<BoundingBox> boxes = [new BoundingBox(0, 0, 0, 2, 2, 2), new BoundingBox(4, 4, 0, 6, 6, 2), new BoundingBox(4, 0, 0, 6, 2, 2)];
-        Assert.Collection(await RhinoHost.RunAsync(Search.Within(boxes, [
-            new BoundingBox(-2, -2, -2, 5, 5, 2), new Sphere(Point3d.Origin, 5d), new BoundingBox(-10, -10, -10, -8, -8, -8),
-        ])),
-            static row => Assert.Equal([0, 1, 2], row.Order()),
-            static row => Assert.Equal([0, 2], row.Order()),
-            static row => Assert.Empty(row));
-    }
+    public Task BoxAndSphereQueriesKeepTheirOwnRowsIncludingAnEmptyRegion()
+        => ModelGrid.Size.SampleAsync(static async size => {
+            Seq<BoundingBox> boxes = [
+                new BoundingBox(0, 0, 0, size, size, size),
+                new BoundingBox(2 * size, 2 * size, 0, 3 * size, 3 * size, size),
+                new BoundingBox(2 * size, 0, 0, 3 * size, size, size),
+            ];
+            Assert.Collection(await RhinoHost.RunAsync(Search.Within(boxes, [
+                new BoundingBox(-size, -size, -size, 2.5 * size, 2.5 * size, size),
+                new Sphere(Point3d.Origin, 2.5 * size),
+                new BoundingBox(-5 * size, -5 * size, -5 * size, -4 * size, -4 * size, -4 * size),
+            ])),
+                static row => Assert.Equal([0, 1, 2], row.Order()),
+                static row => Assert.Equal([0, 2], row.Order()),
+                static row => Assert.Empty(row));
+        });
 
     [Fact]
     public Task TheNearestIndicesMinimizeDistanceIndependentlyForEveryQuery()
@@ -69,12 +76,17 @@ public sealed class SearchTests {
         Seq<Point3d> queries = [Point3d.Origin, new Point3d(4, 0, 0), new Point3d(8, 0, 0)];
         Seq<Seq<int>> expected = empty ? [[], [], []] : [[1], [], [0]];
         Assert.Equal(expected, await RhinoHost.RunAsync(Search.Neighbors(scan, queries, new Proximity.Radius(2d))));
-        _ = await Expect.FailReasonAsync(Search.Neighbors(scan, queries, new Proximity.Radius(double.NaN)), RhinoReason.OutOfRange);
+        await Assert.AllAsync([-1d, double.NaN, double.PositiveInfinity], async radius =>
+            await Expect.FailReasonAsync(Search.Neighbors(scan, queries, new Proximity.Radius(radius)), RhinoReason.OutOfRange));
     }
 
-    [Fact]
-    public async Task CancellationStopsReadingQueries() {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CancellationStopsReadingQueriesEvenWhenTheIndexIsEmpty(bool empty) {
         using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        Seq<Point3d> points = empty ? [] : [Point3d.Origin];
+        Proximity proximity = empty ? new Proximity.Radius(1d) : new Proximity.Nearest(1);
         ConcurrentQueue<int> read = new();
         Seq<Point3d> queries = Seq(0, 1, 2).Map(index => {
             read.Enqueue(index);
@@ -82,7 +94,7 @@ public sealed class SearchTests {
             return new Point3d(index, 0, 0);
         });
         WrappedErrorExpectedException failure = await Assert.ThrowsAsync<WrappedErrorExpectedException>(() =>
-            Search.Neighbors(Seq(Point3d.Origin), queries, new Proximity.Nearest(1)).RunAsync(stop.Token).AsTask());
+            Search.Neighbors(points, queries, proximity).RunAsync(stop.Token).AsTask());
         Assert.Equal(Errors.Cancelled, failure.ToError());
         Assert.Equal([0, 1], read);
     }
