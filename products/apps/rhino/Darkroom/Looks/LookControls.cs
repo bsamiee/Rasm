@@ -93,7 +93,7 @@ internal static class LookRows {
         (Seq<Group<EffectChain>> closed, Group<EffectChain> last) = controls.Arranged.Fold(
             (Closed: Seq<Group<EffectChain>>(), Open: new Group<EffectChain>(Row.Of(controls.Settings[0])) { Name = active.DisplayName(culture) }),
             (held, control) => control is LookControl.Section
-                ? (held.Closed.Add(held.Open), new Group<EffectChain>() { Name = control.Name })
+                ? (held.Closed.Add(held.Open), new Group<EffectChain> { Name = control.Name })
                 : (held.Closed, held.Open with { Rows = held.Open.Rows + Drawn(controls, control, culture).ToSeq() }));
         Seq<Row<Workspace>> departures = controls.Edits(workspace.Stack).ToOption().Map(change => change.Rows.Map<Row<Workspace>>(row =>
             Row.Change<Workspace>(row.Said(format), state => row.Without(state.Stack).Map(grade => state with { Stack = grade })))).IfNone([]);

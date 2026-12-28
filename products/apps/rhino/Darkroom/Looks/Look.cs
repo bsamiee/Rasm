@@ -66,7 +66,7 @@ internal closed record Look(Guid Id, string Name, Option<PresetLocation> Locatio
 
     internal Fin<PresetEntry<SavedLook>> Preset
         => (this switch {
-            Stack stack => Fin.Succ(new SavedLook(stack.Effects, Basis: stack.Basis, Controls: stack.Controls)),
+            Stack stack => new SavedLook(stack.Effects, Basis: stack.Basis, Controls: stack.Controls),
             Single single => EffectChain.Validated([single.Effect]).Map(static effects => new SavedLook(effects, Single: true)),
         }).Map(saved => new PresetEntry<SavedLook>(Id, Name.Trim(), saved) { Location = Location });
 

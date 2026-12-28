@@ -60,7 +60,7 @@ internal sealed record TestStrip(StripSource Source, int StepZoom = 0, Option<(K
         => Source switch {
             StripSource.Looks => ComparisonPage.Count(workspace.Looks.Stacks.Count),
             StripSource.LookSettings selected => workspace.Looks.FindStack(selected.Look)
-                .Map(look => ComparisonPage.Count(s_shares.Count + workspace.Looks.Variations(look).Count)).IfNone(1),
+                .Map(look => ComparisonPage.Count(s_shares.Count + workspace.Looks.Controls(look).Variations.Count)).IfNone(1),
             StripSource.Family or StripSource.Strengths => 1,
         };
 
@@ -169,7 +169,7 @@ internal sealed record TestStrip(StripSource Source, int StepZoom = 0, Option<(K
 
     private static TestBand Unchanged(Workspace workspace, Key id, string label) => new(id, label, Some(workspace.Stack), unitIO) { Current = true };
 
-    private static Key Valued(double value) => new Key.Named(value.ToString("R", CultureInfo.InvariantCulture));
+    private static Key.Named Valued(double value) => new Key.Named(value.ToString("R", CultureInfo.InvariantCulture));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
