@@ -1,5 +1,5 @@
 using System.Linq.Expressions;
-using MaterialStudio.Files;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Render.Materials;
 using Rasm.RhinoCommon.UI.StockDialogs;
@@ -12,7 +12,7 @@ using Rhino.Display;
 using Rhino.Render;
 using Wacton.Unicolour;
 
-namespace MaterialStudio.Interface;
+namespace MaterialStudio.Editing;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -32,17 +32,16 @@ internal static class PhysicalEditor {
             Domain = _ => new Domain<double>.Measured(scale ?? Scale.Length.Above(0d)),
         });
 
-    private static Group<MaterialCatalog> InCatalog(Group<PhysicalMaterial> group)
-        => group.Under<MaterialCatalog>(static catalog => catalog.Physical,
-            static (catalog, material) => catalog with { Sample = Some<MaterialAppearance>(material) });
+    private static Group<StudioState> InStudio(Group<PhysicalMaterial> group)
+        => group.Under<StudioState>(static state => state.Physical, static (state, material) => state.With(material));
 
-    internal static Group<MaterialCatalog> Surface { get; } = InCatalog(new Group<PhysicalMaterial>(
+    private static readonly Group<StudioState> s_surface = InStudio(new Group<PhysicalMaterial>(
         Color(static material => material.BaseColor),
         Level(static material => material.Roughness),
         Level(static material => material.Metallic),
         Level(static material => material.Opacity)) { Name = "Surface" });
 
-    internal static Seq<Group<MaterialCatalog>> Details { get; } = Seq(
+    private static readonly Seq<Group<StudioState>> s_details = Seq(
         new Group<PhysicalMaterial>(
             Row.Of(static (PhysicalMaterial material) => material.BRDF) with { Name = "Reflection model" },
             Level(static material => material.ReflectiveIOR, s_ior) with { Name = "Reflection IOR" },
@@ -70,7 +69,7 @@ internal static class PhysicalEditor {
         new Group<PhysicalMaterial>(
             Color(static material => material.Emission),
             Level(static material => material.EmissionMultiplier, Scale.Free.Above(0d) with { Usual = Some((0d, 8d)) }) with { Name = "Strength" }) { Name = "Emission" })
-        .Map(static section => InCatalog(section with { Folded = true }));
+        .Map(static section => InStudio(section with { Folded = true }));
 
     // --- [TEXTURES]
 
@@ -141,9 +140,9 @@ internal static class PhysicalEditor {
         Terms = map.File.Map(static file => file.To()).ToSeq(),
     };
 
-    internal static Group<MaterialCatalog> Maps { get; } = new(
-        Row.Run<MaterialCatalog>("Add or Replace Maps", static catalog => TextureImport.Browse(catalog, add: true)),
-        InCatalog(new Group<PhysicalMaterial>(
+    private static readonly Group<StudioState> s_maps = new(
+        Row.Run<StudioState>("Add or Replace Maps", static state => TextureImport.Browse(state, add: true)),
+        InStudio(new Group<PhysicalMaterial>(
             Row.Choose<PhysicalMaterial, MaterialTexture>("Match Mapping", static material => material.Textures.Filter(static map => map.Projection.IsSome),
                 static (material, source) => material with {
                     Textures = material.Textures.Map(map => map with { Projection = source.Projection }).Strict(),
@@ -161,5 +160,16 @@ internal static class PhysicalEditor {
                     Body = s_fields,
                 },
                 Shown = static material => !material.Textures.IsEmpty,
-            }))) { Name = "Maps", Shown = static catalog => catalog.Physical.IsSome };
+            }))) { Name = "Maps", Shown = static state => state.Physical.IsSome };
+
+    // --- [SOURCE]
+
+    private static readonly Group<StudioState> s_source = new(
+        Row.Run<StudioState>("Edit Source Design", static state => state.Physical.Bind(static material => material.Original)
+            .Map(finish => StudioState.Draft(state.Document, finish, state.Name)).ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialFinish)))) with {
+            Shown = static state => state.Physical.Exists(static material => material.Original.IsSome),
+            Help = "Open a draft of the design these maps were baked from.",
+        });
+
+    internal static Seq<Group<StudioState>> Groups { get; } = [s_source, s_surface, s_maps, .. s_details];
 }

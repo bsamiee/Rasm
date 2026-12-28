@@ -1,5 +1,6 @@
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Materials;
+using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Materials;
@@ -11,10 +12,11 @@ using Rasm.Skia.Interfaces;
 using Rasm.Skia.Styling;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
+using Rhino;
 using Rhino.ApplicationSettings;
 using Rhino.DocObjects;
 
-namespace MaterialStudio.Files;
+namespace MaterialStudio.Editing;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -30,24 +32,29 @@ internal sealed record TextureImport(HashMap<TextureType, FilePath> Slots) {
             _ => StateShape.Worded(string.Join(' ', role.ToString().Split('_').Skip(1))),
         };
 
-    internal static IO<Unit> Browse(MaterialCatalog catalog, bool add = false)
+    internal static IO<Unit> Browse(StudioState state, bool add = false)
         => new ValueDialog<Seq<FilePath>>(LocalText.Of("Choose Texture Maps"), ValueKind.Files(new FileRules(FileChoice.Open)))
-            .Ask(Some(catalog.Document)).Bind(files => Choose(catalog, files, add));
+            .Ask(Some(state.Document)).Bind(files => Choose(state, files, add));
 
-    internal static IO<Unit> Choose(MaterialCatalog catalog, Seq<FilePath> files, bool add = false)
-        => files.Distinct().MapM(Images).Bind(sources => sources.Bind(identity).Distinct().Strict() switch {
+    internal static IO<Unit> Choose(StudioState state, Seq<FilePath> files, bool add = false)
+        => files.Distinct().MapM(file => Images(state.Document, file)).Bind(sources => sources.Bind(identity).Distinct().Strict() switch {
             [] => unitIO,
             var images => MaterialBake.InBackground(TextureSet.Read(images.Map(static file => file.To()))).Bind(packed => packed.Match(
                 Some: maps => MaterialBake.Import(maps).Bind(material => add
-                    ? catalog.UpdateMaps(current => current.WithTextures(maps, material))
-                    : catalog.Draft(material, files.Head.Map(static file => Path.GetFileNameWithoutExtension(file.To())))),
-                None: () => MaterialsPanel.Interface.Ask(catalog.Document, Plan(images, add), chosen => chosen.Create(catalog, add)))),
+                    ? state.Mapped(current => current.WithTextures(maps, material))
+                    : StudioState.Draft(state.Document, material, files.Head.Map(static file => Path.GetFileNameWithoutExtension(file.To())))),
+                None: () => StudioPanel.Interface.Ask(state.Document, Plan(images, add), chosen => chosen.Create(state, add)))),
         });
 
-    private static IO<Seq<FilePath>> Images(FilePath file)
+    private static IO<Seq<FilePath>> Images(RhinoDoc doc, FilePath file)
         => file.Extension.Exists(static extension => string.Equals(extension.Name, "zip", StringComparison.OrdinalIgnoreCase))
-            ? IO.lift(static () => FolderPath.From(Path.Join(FileSettings.LocalProfileDataFolder, nameof(MaterialTexture)))).OnMainThread
-                .Bind(folder => MaterialBake.InBackground(ImageFile.Extract(file, folder)))
+            ? from model in IO.lift(() => Conversions.Present(doc.Path).Bind(static path => FilePath.From(path).ToOption())).OnMainThread
+              from folder in IO.lift(() => FolderPath.From(model.Match(
+                  Some: static path => Path.Join(path.Folder.To(), $"{Path.GetFileNameWithoutExtension(path.To())} textures"),
+                  None: static () => Path.Join(FileSettings.LocalProfileDataFolder, nameof(MaterialTexture))))).OnMainThread
+              from images in MaterialBake.InBackground(ImageFile.Extract(file, folder))
+              from told in when(model.IsNone, CommandRun.Tell($"This model has no file yet, so its images are in {folder.To()}")).As()
+              select images
             : IO.pure(Seq(file));
 
     private static Question<TextureImport> Plan(Seq<FilePath> files, bool add) {
@@ -70,7 +77,7 @@ internal sealed record TextureImport(HashMap<TextureType, FilePath> Slots) {
                 Help = file.To(),
                 Face = static (_, role) => new Item<TextureType>(Title(role)),
             })])) {
-            Accept = add ? "Set maps" : "Make draft",
+            Accept = add ? "Set Maps" : "Make Material",
         };
     }
 
@@ -79,14 +86,14 @@ internal sealed record TextureImport(HashMap<TextureType, FilePath> Slots) {
         return this with { Slots = role is TextureType.None ? remaining : remaining.AddOrUpdate(role, file) };
     }
 
-    private IO<Unit> Create(MaterialCatalog catalog, bool add)
+    private IO<Unit> Create(StudioState state, bool add)
         => Slots.IsEmpty switch {
             true => IO.fail<Unit>(Fault.Of(RhinoReason.Missing, nameof(MaterialTexture))),
-            false => MaterialTexture.Images(catalog.Document, Slots.AsIterable().ToSeq())
+            false => MaterialTexture.Images(state.Document, Slots.AsIterable().ToSeq())
                 .Bind(maps => add switch {
-                    true => catalog.UpdateMaps(current => current.WithTextures(maps)),
+                    true => state.Mapped(current => current.WithTextures(maps)),
                     false => IO.lift(static () => new PhysicalMaterial())
-                        .Bind(material => catalog.Draft(material with { Textures = maps })),
+                        .Bind(material => StudioState.Draft(state.Document, material with { Textures = maps })),
                 }).OnMainThread,
         };
 }
