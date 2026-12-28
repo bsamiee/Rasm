@@ -14,7 +14,7 @@ public sealed class SubDChainTests {
             using Mesh mesh = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(0, 2), new Interval(0, 1), 2, 1);
             using SubD cage = SubD.CreateFromMesh(mesh);
             Assert.NotNull(cage);
-            Fault<RhinoReason> fault = await Expect.FailReasonAsync(SubDChain.Of(cage, id), RhinoReason.OutOfRange);
+            Fault<RhinoReason> fault = await Expect.FailReasonAsync(SubDChain.Boundary(cage, id), RhinoReason.OutOfRange);
             Assert.Equal((ComponentIndexType.SubdEdge, id), Assert.IsType<(ComponentIndexType, uint)>(fault.Subject));
         }, iter: 12, threads: 1);
 
@@ -24,19 +24,8 @@ public sealed class SubDChainTests {
         using SubD cage = SubD.CreateFromMesh(mesh);
         Assert.NotNull(cage);
         uint id = Assert.Single(cage.Edges, static edge => edge.FaceCount is 2).Id;
-        Fault<RhinoReason> fault = await Expect.FailReasonAsync(SubDChain.Of(cage, id), RhinoReason.Missing);
+        Fault<RhinoReason> fault = await Expect.FailReasonAsync(SubDChain.Boundary(cage, id), RhinoReason.Missing);
         Assert.Equal((ComponentIndexType.SubdEdge, id), Assert.IsType<(ComponentIndexType, uint)>(fault.Subject));
-    }
-
-    [Theory]
-    [InlineData(ChainDirection.Unset, SubDChainType.MixedTag)]
-    [InlineData(ChainDirection.Both, SubDChainType.Unset)]
-    public async Task GrowingAChainRequiresADirectionAndAnEdgeRule(ChainDirection direction, SubDChainType rule) {
-        using Mesh mesh = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(0, 2), new Interval(0, 1), 2, 1);
-        using SubD cage = SubD.CreateFromMesh(mesh);
-        Assert.NotNull(cage);
-        ChainSeed.Grown seed = new(cage.Edges.First().Id, direction, rule);
-        _ = await Expect.FailReasonAsync(SubDChain.Of(cage, seed), RhinoReason.Invalid);
     }
 
     [Theory]
@@ -47,9 +36,7 @@ public sealed class SubDChainTests {
         using SubD cage = SubD.CreateFromMesh(mesh);
         Assert.NotNull(cage);
         SubDEdge edge = cage.Edges.First(static link => link.FaceCount is 1);
-        (Option<NurbsCurve> limit, Option<NurbsCurve> loft) = await RhinoHost.RunAsync(new SubDChain([(edge.Id, reversed)], Closed: false).Curves(cage));
-        loft.Iter(static curve => curve.Dispose());
-        using NurbsCurve curve = Assert.Single(limit.ToSeq());
+        using NurbsCurve curve = await RhinoHost.RunAsync(new SubDChain([(edge.Id, reversed)], Closed: false).Rebound(cage).Bind(static chain => chain.Curve()));
         RhinoHost.PointsClose((reversed ? edge.VertexTo : edge.VertexFrom).SurfacePoint(), curve.PointAtStart, ModelGrid.Model.Absolute);
         RhinoHost.PointsClose((reversed ? edge.VertexFrom : edge.VertexTo).SurfacePoint(), curve.PointAtEnd, ModelGrid.Model.Absolute);
     }
