@@ -5,6 +5,7 @@ using System.Text.Json;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Masks;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
 using UnitsNet;
@@ -13,6 +14,15 @@ using Wacton.Unicolour;
 namespace Rasm.Imaging.Patterns;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+[Description("Two draws of a noise that pull a pattern across and up, in short sides of the picture")]
+public sealed record NoiseWarp(NoiseSource Noise, ShortSideLength Distance) {
+    internal (Field Across, Field Up) Drawn(PixelExtent extent, HashSeed seed) {
+        return (Pull(1u), Pull(2u));
+
+        Field Pull(uint use) => (Noise.Share(seed.Use(use, seed.Draw), FieldPlacement.Default, extent) - 0.5f) * (2f * Distance);
+    }
+}
 
 [SmartEnum<string>]
 public sealed partial class GridPattern {
@@ -44,6 +54,12 @@ public sealed record Grid(
 
     public Option<ShortSideLength> LineWidth { get; init; }
 
+    [Description("Where lines have their full width. They narrow to nothing where coverage falls to zero")]
+    public Option<Coverage> Widest { get; init; }
+
+    public Option<NoiseWarp> Warp { get; init; }
+    public EffectClock Clock { get; init; } = EffectClock.Default;
+
     [Description("Offset every N rows, 0 keeps all rows aligned")]
     [Range(0, 16)]
     public int OffsetPeriod { get; init; } = 2;
@@ -61,17 +77,25 @@ public sealed record Grid(
     [Description("Width over which lines and cell edges soften, one pixel when none")]
     public Option<ShortSideLength> Feather { get; init; }
 
-    public Option<EffectReach> Reach(EffectContext context) => new EffectReach(0);
+    public EffectNeeds Needs => Widest.Map(static held => held.Needs).IfNone(EffectNeeds.None) + (Warp.Exists(static held => held.Noise.Animated) ? Clock.Needs : EffectNeeds.None);
+
+    public Option<EffectReach> Reach(EffectContext context)
+        => Widest.Match(Some: held => held.Reach(context), None: static () => new EffectReach(0));
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => Some<EffectResult>(new EffectResult.Layer(context.Painted(Drawn(context.Canvas, context.Seeded(Seed)), softness: Feather.Pixels(context.Canvas))));
+        => from widths in context.Varied(input, new Varying<float>(LineWidth.Share) { Follows = Widest })
+           let drawn = Drawn(context.Canvas, context.Seeded(Seed), context.Placed(widths).Followed)
+           select Some<EffectResult>(new EffectResult.Layer(context.Painted(drawn, Clock.At(context).Held.TotalSeconds, Feather.Pixels(context.Canvas))));
 
     [Description("The grid over a whole picture. A line grows no wider than what covers a whole cell")]
-    public Field Drawn(PixelExtent extent, HashSeed seed) {
+    public Field Drawn(PixelExtent extent, HashSeed seed, Option<Field> widths = default) {
         (bool dotted, bool alternating) = (Pattern == GridPattern.Dots, Pattern == GridPattern.Checker);
         Vector4 cell = Field.Light(CellColor);
         float whole = Pattern.Map(
             lines: 1f, checker: 1f, brick: 1f, dots: float.Hypot(1f, (float)Aspect * (SquashPeriod > 0 ? float.Max((float)Squash, 1f) : 1f)), hexagon: 2f * Rise, triangle: 1f / (2f * Rise));
+        float scale = (dotted ? 2f : 1f) / Cell;
+        field_placement place = Placement.Laid(extent);
+        Option<(Field Across, Field Up)> pull = Warp.Map(warp => warp.Drawn(extent, seed));
         Field strap = Read(shading_ornament_reading.strap);
         return dotted || Pattern == GridPattern.Lines ? strap * LineColor : Field.Lerp(alternating
             ? Field.Lerp(cell, AlternateColor, Read(shading_ornament_reading.piece).Y)
@@ -86,9 +110,13 @@ public sealed record Grid(
                         squash = (float)Squash, squash_every = uint.CreateSaturating(SquashPeriod), alternating = alternating ? 1u : 0u,
                     },
                 },
-                strap = new shading_ornament_strap { width = float.Min((dotted ? 2f : 1f) * LineWidth.Share / Cell, whole), crown = 1f, seed = seed.Hashed },
-                place = Placement.Laid(extent), size = Cell, reading = reading,
+                strap = new shading_ornament_strap { width = float.Min(scale * LineWidth.Share, whole), crown = 1f, seed = seed.Hashed },
+                place = place, size = Cell, reading = reading,
             });
+            ornament = pull.Fold(ornament, (held, move) => held
+                .Following(static (ref field_ornament grid) => ref grid.place.origin.X, move.Across + place.origin.X)
+                .Following(static (ref field_ornament grid) => ref grid.place.origin.Y, place.origin.Y - move.Up));
+            ornament = widths.Fold(ornament, (held, width) => held.Following(static (ref field_ornament grid) => ref grid.strap.width, Field.Min(width * scale, whole)));
             return Pattern == GridPattern.Hexagon ? Celled(new Vector2(1.5f, Rise), new Vector2(0f, 2f * Rise), Even(6, Vector2.Zero, 0d))
                 : Pattern == GridPattern.Triangle ? Celled(
                     Vector2.UnitX, new Vector2(0.5f, Rise), Even(3, new Vector2(0.5f, Rise / 3f), 7d / 6d), Even(3, new Vector2(1f, Rise * 2f / 3f), 1d / 6d))
@@ -122,6 +150,11 @@ public sealed record Stripes(
     [Description("Share of a square-wave period occupied by the last ramp color")]
     public Fraction Duty { get; init; } = Fraction.Half;
 
+    [Description("Where the last color lasts for its full share of a square wave")]
+    public Option<Coverage> Longest { get; init; }
+
+    public Option<NoiseWarp> Warp { get; init; }
+
     [Description("Blend from straight or bent stripes to concentric rings")]
     public Fraction Radial { get; init; }
 
@@ -129,32 +162,39 @@ public sealed record Stripes(
 
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
-    public EffectNeeds Needs
-        => Speed switch {
-            0f => EffectNeeds.None,
-            _ => Clock.Needs,
-        };
+    private Option<Coverage> Square => Longest.Filter(_ => Profile == WaveProfile.Square);
 
-    public Option<EffectReach> Reach(EffectContext context) => new EffectReach(0);
+    public EffectNeeds Needs => Square.Map(static held => held.Needs).IfNone(EffectNeeds.None) + (Speed is not 0f || Warp.Exists(static held => held.Noise.Animated) ? Clock.Needs : EffectNeeds.None);
+
+    public Option<EffectReach> Reach(EffectContext context)
+        => Square.Match(Some: held => held.Reach(context), None: static () => new EffectReach(0));
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => Drawn(context.Canvas, Clock.At(context).Held.TotalSeconds).Map(colors => Some<EffectResult>(new EffectResult.Layer(context.Painted(colors))));
+        => from duties in context.Varied(input, new Varying<float>((float)Duty) { Follows = Square })
+           let seconds = Clock.At(context).Held.TotalSeconds
+           from colors in Drawn(context.Canvas, seconds, context.Placed(duties).Followed, context.Seeded(0))
+           select Some<EffectResult>(new EffectResult.Layer(context.Painted(colors, seconds)));
 
     [Description("The stripes over a whole picture, so many seconds after they began to pass")]
-    public Fin<Field> Drawn(PixelExtent extent, double seconds = 0d)
+    public Fin<Field> Drawn(PixelExtent extent, double seconds = 0d, Option<Field> duties = default, HashSeed seed = default)
         => from colors in Field.Ramped(Colors)
            let travel = Speed * seconds
            let start = Phase % 1f + travel % 1d + double.FusedMultiplyAdd(Speed, seconds, -travel) % 1d
-           let up = Placement.Way(extent, Vector2.Zero, Vector2.UnitY)
+           let pull = Warp.Map(warp => warp.Drawn(extent, seed))
+           let up = pull.Fold(Placement.Way(extent, Vector2.Zero, Vector2.UnitY), static (way, move) => way - move.Up)
+           let across = pull.Fold(Placement.Way(extent, Vector2.Zero, Vector2.UnitX), static (way, move) => way - move.Across)
            let bend = double.SinCos(Bend.Radians)
-           let straight = Bend == Angle.Zero ? up : Field.Abs(Placement.Way(extent, Vector2.Zero, Vector2.UnitX)) * (float)bend.Sin + up * (float)bend.Cos
-           let rings = Placement.Radius(extent, Vector2.Zero, Vector2.UnitX)
+           let straight = Bend == Angle.Zero ? up : Field.Abs(across) * (float)bend.Sin + up * (float)bend.Cos
+           let rings = pull.IsSome ? Field.Hypot(across, up) : Placement.Radius(extent, Vector2.Zero, Vector2.UnitX)
            let way = (float)Radial switch {
                0f => straight,
                1f => rings,
                var share => Field.Lerp(straight, rings, share),
            }
-           select (way + (float)(start - double.Floor(start)) * Wavelength).Repeated(Wavelength).Y.Through(Waved(colors));
+           let phase = (way + (float)(start - double.Floor(start)) * Wavelength).Repeated(Wavelength).Y
+           select duties.Filter(_ => Profile == WaveProfile.Square).Match(
+               Some: duty => Field.Lerp(colors.Knots[0].Value, colors.Knots[^1].Value, Field.Above(phase, 1f - duty)),
+               None: () => phase.Through(Waved(colors)));
 
     [Description("Colors along one wave, whose level runs over them. A square one gives the last of them for the share stated as its duty")]
     private Response<Vector4> Waved(Response<Vector4> colors) {

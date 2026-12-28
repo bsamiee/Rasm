@@ -101,6 +101,19 @@ public static class Populations {
 
     // --- [FIELDS]
 
+    [Description("Coverage, gain, draw and age of the top element. Within gives the place along its axes in radii, its draw and radius. The field clock adds to the time already on the scatter")]
+    public static Field Drawn(this PointScatter scatter, bool within = false, float softness = 0f, Vector2 drift = default, Option<Field> clock = default) {
+        RecordField<field_scatter> scattered = Field.Of<field_scatter>(bind => new() {
+            elements = Downward(new effect_population_scatter { elements = scatter.Parameters(picture => bind(picture)) }, Vector2.Zero).elements,
+            place = new field_placement { basis = field_basis.side }, softness = softness, drift = drift * s_down,
+            reading = within ? field_scatter_reading.within : field_scatter_reading.covered,
+        }).Following(static (ref field_scatter row) => ref row.elements.density, scatter.Density)
+            .Following(static (ref field_scatter row) => ref row.elements.size, scatter.Size)
+            .Following(static (ref field_scatter row) => ref row.elements.gain, scatter.Gain)
+            .Following(static (ref field_scatter row) => ref row.elements.attractor, scatter.Attractor);
+        return clock.Fold(scattered, static (held, time) => held.Reading(static (ref field_scatter row) => ref row.clock, time));
+    }
+
     [Description("The graph with what the density, radius, light and pull of a scatter follow, each read at the place of an element. The scatter starts so many bytes into the record")]
     internal static FieldGraph Followed(FieldGraph graph, PointScatter places, int start)
         => graph.Following(places.Density, static (ref shading_scatter_settings held) => ref held.density, start, FieldReach.Element)

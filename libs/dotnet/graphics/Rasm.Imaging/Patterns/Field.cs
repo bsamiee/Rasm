@@ -5,6 +5,7 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Rasm.Editing.Values;
+using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
@@ -84,6 +85,12 @@ public class Field {
     // --- [SOURCES]
 
     public static RecordField<TRecord> Of<TRecord>(TRecord record) where TRecord : unmanaged => new(record, []);
+
+    [Description("A field with pictures and volumes in the texture slots of its record")]
+    public static RecordField<TRecord> Of<TRecord>(Func<Func<KernelResource, KernelHandle>, TRecord> record) where TRecord : unmanaged {
+        BoundRecord bound = BoundRecord.Of<TRecord>(record);
+        return new(MemoryMarshal.Read<TRecord>(bound.Bytes.Span), bound.Handles.Map(static FieldPart (slot) => new FieldPart.Showing(slot.Offset, Some(slot.Source))).Strict());
+    }
 
     [Description("A picture over the whole of what the field is drawn on, or over a part of it, its numbers as they are stored. A scale and an offset turn what is stored into the quantity")]
     public static Field Of(Option<Picture> picture, Option<Sampling> sampling = default, float scale = 1f, float offset = 0f, Option<UnitRect> area = default)
@@ -274,6 +281,20 @@ public class Field {
     [Description("The numbers of the field over a picture of its own. A Picture.Pattern takes it as colors")]
     public Picture.Pattern Measured(PixelExtent extent) => new(extent, this) { Stated = new PixelContent.Values() };
 
+    [Description("Resolve a curve stated by area before drawing it or using it in another field. Each knot moves to the level below which that share of the picture lies")]
+    public Reading<Field> ByLevel(PixelExtent extent, double seconds = 0d)
+        => Response.Filter(static curve => curve.Measure == ResponseMeasure.Area && !curve.Knots.IsEmpty).Match(
+            Some: curve => {
+                Field driver = new(this, Lane);
+                Picture samples = new Picture.Pattern(extent, driver.Single) { Seconds = seconds, Stated = new PixelContent.Values() };
+                return samples.Opaque.Read(new Measurement.Percentiles(curve.Knots.Map(static knot => Fraction.Clamped((float)knot.At))) { Measure = PixelMeasure.Red })
+                    .Map(levels => Answered(driver.Single, curve with {
+                        Measure = ResponseMeasure.Value,
+                        Knots = curve.Knots.Zip(levels).Map(static pair => pair.First with { At = pair.Second }).Strict(),
+                    }));
+            },
+            None: () => Reading.Pure(this).As());
+
     [Description("Pictures it shows, itself or through a field it reads")]
     public Seq<Picture> Pictures
         => Ordered(this).Bind(static step => step.Parts.Choose(static part => part is FieldPart.Showing shown ? shown.Picture : None)).Distinct().Strict();
@@ -338,6 +359,9 @@ public sealed class RecordField<TRecord> : Field where TRecord : unmanaged {
         return With(new FieldPart.Following(Offset(member), lanes is 1 ? field.Single : field,
             typeof(TNumber) == typeof(uint) || typeof(TNumber) == typeof(int) ? typeof(TNumber) : typeof(float), lanes, once));
     }
+
+    public RecordField<TRecord> Following(FieldMember<TRecord, float> member, VaryingNumber number)
+        => number.Followed.Fold(this, (held, value) => held.Following(member, value));
 
     public RecordField<TRecord> Reading(FieldMember<TRecord, uint> member, Field field)
         => With(new FieldPart.Reading(Offset(member), field is { Lane: FieldLane.X, Response.IsNone: true } ? field : field.Shown));

@@ -24,13 +24,7 @@ namespace Rasm.Metal.Pipelines;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal enum ShaderFunction {
-    ImagingAcesTable,
-    ImagingColorMoves, ImagingColorProgram, ImagingColorProgramDrawn, ImagingDepth, ImagingDifferenceShown,
-    ImagingGamutCheck, ImagingGamutFit, ImagingNegativeDesaturation, ImagingNormals, ImagingOpaque, ImagingOverlaid, ImagingPictureGrain,
-    ImagingPremultiplied, ImagingPresentConvert, ImagingPresentConvertArray, ImagingPresentCopy, ImagingPresentCopyArray, ImagingPresentFragment, ImagingPresentPlacedVertex,
-    ImagingPresentProjectedVertex, ImagingPresentSectionedFragment, ImagingPresentStep, ImagingPresentVertex, ImagingQuantized, ImagingReciprocal, ImagingSelectiveGrade,
-    ImagingToneCurveLogarithmic, ImagingToneCurveNeutral, ImagingToneCurveRational, ImagingToneCurveSegmented,
-    ImagingToneCurveSigmoid, ImagingTransfer, ImagingUnpremultiplied,
+    ImagingPresentFragment, ImagingPresentPlacedVertex, ImagingPresentProjectedVertex, ImagingPresentSectionedFragment, ImagingPresentVertex,
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -200,6 +194,7 @@ public static partial class ShaderTypes {
             Distribution.LogNormal(var median, var width) => new shading_random_distribution { law = shading_random_law.log_normal, location = median, spread = width },
             Distribution.Power { Exponent: var exponent } => new shading_random_distribution { law = shading_random_law.power, spread = exponent },
             Distribution.Gamma(var shape, var scale) => new shading_random_distribution { law = shading_random_law.gamma, location = scale, spread = shape },
+            Distribution.Weibull(var shape, var scale) => new shading_random_distribution { law = shading_random_law.weibull, location = scale, spread = shape },
             Distribution.Poisson { Mean: var mean } => new shading_random_distribution { law = shading_random_law.poisson, location = mean },
             Distribution.MarshallPalmer(var rainfall, var unit) => new shading_random_distribution { law = shading_random_law.marshall_palmer, location = rainfall, spread = unit },
             Distribution.Tabulated { Shares: var rows } => new shading_random_distribution {

@@ -22,6 +22,8 @@ public closed record Distribution {
     public sealed record LogNormal(float Median, [property: Description("Deviation of the logarithm of a draw")] float Spread) : Distribution;
     public sealed record Power([property: Description("Draws above x fall as x to the minus this")] float Exponent) : Distribution;
     public sealed record Gamma(float Shape, float Scale) : Distribution;
+    [Description("Sizes of crushed and sieved grains by mass")]
+    public sealed record Weibull(float Shape, float Scale) : Distribution;
     public sealed record Poisson(float Mean) : Distribution;
     public sealed record MarshallPalmer(
         [property: Description("Rainfall in millimeters per hour")] float Rainfall,
@@ -59,6 +61,7 @@ public closed record Distribution {
             LogNormal(var median, var spread) => Positive(median) && Positive(spread),
             Power { Exponent: var exponent } => float.IsFinite(exponent) && Least > 0f && Most.Exists(float.IsFinite),
             Gamma(var shape, var scale) => Positive(shape) && Positive(scale),
+            Weibull(var shape, var scale) => Positive(shape) && Positive(scale),
             Poisson { Mean: var mean } => Positive(mean),
             MarshallPalmer(var rainfall, var perMeter) => Positive(rainfall) && Positive(perMeter),
             Tabulated { Shares: var rows } => rows.Count > 1 && rows.Zip(rows.Tail).ForAll(static pair => pair.First.X < pair.Second.X && pair.First.Y <= pair.Second.Y)

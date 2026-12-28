@@ -295,6 +295,8 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
 
     internal Fin<VaryingNumber> Varied(Picture input, Varying<ShortSideLength> length) => Varied(input, length.Map(size => (float)size.Pixels(Canvas)));
 
+    internal VaryingNumber Placed(VaryingNumber number) => Window.Fold(number, (held, window) => held.Within(window.Extent, new Rectangle(window.Origin, new Size(Extent.Width, Extent.Height))));
+
     public Fin<PointScatter> Scattered(Picture input, Scatter scatter, NodaTime.Duration time, uint draw = 0u)
         => Scattered(input, scatter, time, Seeded(scatter.Seed).Use(1u, draw));
 

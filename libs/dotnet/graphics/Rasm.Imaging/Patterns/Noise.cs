@@ -40,7 +40,10 @@ public closed record NoiseBasis;
 
 public sealed partial record Perlin : NoiseBasis;
 
-public sealed partial record Voronoi : NoiseBasis;
+public sealed partial record Voronoi : NoiseBasis {
+    [Description("Give the nearest cell a draw of its own in W")]
+    public bool Draw { get; init; }
+}
 
 public sealed partial record Gabor : NoiseBasis;
 
@@ -78,6 +81,9 @@ public sealed record NoiseSource(
     [Description("Times a second it turns into another pattern, 0 to keep one")]
     [Range(0f, float.MaxValue), Usual(0d, 4d)] public float Evolution { get; init; }
 
+    [Description("Time until the pattern repeats, zero for a noise that runs on")]
+    public NodaTime.Duration Period { get; init; }
+
     [Description("Another draw of the same pattern")] public int Seed { get; init; }
 
     [Description("How far from one half a level of one standard deviation lies in a share, 0 for a kind that answers from 0 to 1 itself")]
@@ -109,6 +115,7 @@ public sealed record NoiseSource(
         => new(
             stated.basis switch {
                 shading_noise_basis.voronoi => new Voronoi {
+                    Draw = stated.drawn != 0u,
                     Feature = (VoronoiFeature)stated.voronoi.feature, Exponent = stated.voronoi.exponent, Randomness = stated.voronoi.randomness, Smoothness = stated.voronoi.smoothness,
                     Sizes = stated.voronoi.sizes, Wall = stated.voronoi.wall, WallSpread = stated.voronoi.wall_spread, Corner = stated.voronoi.corner,
                 },
@@ -123,6 +130,7 @@ public sealed record NoiseSource(
             },
             ShortSideLength.Create(stated.wavelength.X), ShortSideLength.Create(stated.wavelength.Y)) {
             ScaleZ = ShortSideLength.Create(stated.wavelength.Z),
+            Period = NodaTime.Duration.FromSeconds(stated.period),
             Octaves = new Octaves {
                 Detail = stated.octaves.detail, Roughness = stated.octaves.roughness, Lacunarity = stated.octaves.lacunarity, Damping = stated.octaves.damping,
                 Advection = stated.octaves.advection, Turn = Angle.FromRadians(stated.octaves.turn),
@@ -133,6 +141,7 @@ public sealed record NoiseSource(
     [Description("The noise as a native record states it, its lengths as the reader counts them and its motion by the time of the reader")]
     public field_noise Parameters() {
         field_noise shared = new() {
+            period = (float)Period.TotalSeconds,
             wavelength = new Vector3(ScaleX, ScaleY, ScaleZ), drift = new Vector3(DriftX, DriftY, 0f), evolution = Evolution, seed = unchecked((uint)Seed), distortion = Distortion, stages = (uint)Stages, impulses = 8u,
             octaves = new shading_octaves {
                 detail = Octaves.Detail, roughness = Octaves.Roughness, lacunarity = Octaves.Lacunarity, damping = Octaves.Damping, advection = Octaves.Advection, turn = (float)Octaves.Turn.Radians,
@@ -145,6 +154,7 @@ public sealed record NoiseSource(
             },
             Voronoi held => shared with {
                 basis = shading_noise_basis.voronoi,
+                drawn = held.Draw ? 1u : 0u,
                 voronoi = new shading_voronoi {
                     feature = (shading_voronoi_feature)held.Feature, exponent = held.Exponent, randomness = held.Randomness, smoothness = held.Smoothness,
                     sizes = held.Sizes, wall = held.Wall, wall_spread = held.WallSpread, corner = held.Corner,
