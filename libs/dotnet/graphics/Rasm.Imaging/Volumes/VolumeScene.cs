@@ -53,9 +53,10 @@ public sealed partial record Volume {
     [Description("Number of the volume its color comes from, in place of the tint")]
     public Option<int> Color { get; init; }
 
-    [Description("This matter as solved volumes give it, each by its number, in the box they were solved in and as dense as they say")]
+    [Description("This matter as solved volumes give it, each by its number, in the box they were solved in and as dense as they say. A flame gives up its own form for theirs")]
     public Volume Solved(int density, Option<int> temperature = default, Option<int> burning = default, Option<int> color = default)
         => this with {
+            Form = VolumeForm.Filled,
             Density = density,
             Temperature = temperature,
             Burning = burning,
@@ -107,14 +108,24 @@ public sealed record VolumeScene : IEffect<VolumeScene> {
 
     public EffectNeeds Needs => (Volumes.Exists(static volume => volume.Moves) ? Clock.Needs : EffectNeeds.None) with { OptionalGuides = [PlaneRole.Depth] };
 
+    [Description("Light is gathered along the ray of each pixel, so a window reads its own pixels and those a coarser grid is laid back from. Hot air that bends what stands behind it reads all of the picture")]
+    public Option<EffectReach> Reach(EffectContext context)
+        => from reads in context.Reads
+           from camera in context.View.ToOption()
+           from reach in reads(Lit(new Picture.Frame(), camera, context.Guide(PlaneRole.Depth), context)).ToOption()
+           select reach;
+
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => context.View.Map(camera => Some<EffectResult>(Seen(input, camera, context.Guide(PlaneRole.Depth), context)));
 
     [Description("A picture seen through the scene by a camera")]
     internal Picture Seen(Picture input, Camera camera, Option<Picture> depth, EffectContext context)
-        => context.Field(new ProceduralField.Volumes(this, camera, Clock.At(context).Time.TotalSeconds, context.Stream) {
+        => context.Field(Lit(input, camera, depth, context)).Converted(s_light, context.Encoding);
+
+    private ProceduralField.Volumes Lit(Picture input, Camera camera, Option<Picture> depth, EffectContext context)
+        => new(this, camera, Clock.At(context).Time.TotalSeconds, context.Stream) {
             Scene = Some(input.Converted(context.Encoding, s_light)), Depth = depth, Grids = context.Volumes,
-        }).Converted(s_light, context.Encoding);
+        };
 
     private static VolumeScene Burning(Volume flame, double white) => new() { Volumes = [flame], White = UnitsNet.Luminance.FromCandelasPerSquareMeter(white) };
 
