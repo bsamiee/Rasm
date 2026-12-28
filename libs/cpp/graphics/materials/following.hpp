@@ -5,12 +5,14 @@
 #include <cstdint>
 #include <expected>
 #include <span>
+#include <string>
 #include <vector>
 
+#include "catalog.hpp"
 #include "design.h"
+#include "graphics/scheduling/outcome.hpp"
 #include "graphics/shading/fields/control.h"
 #include "graphics/shading/fields/lowering.h"
-#include "lists.hpp"
 
 namespace graphics::materials {
 
@@ -59,6 +61,10 @@ auto field_nodes(std::span<const material_node> fields, std::span<const field_ty
 
 auto plan_fields(const field_graph& fields, std::span<const material_node> stages) -> std::expected<Field_plan, field_lowered>;
 
-auto blocks_of(const Followed_stage& stage, std::span<const std::uint64_t> samples, std::size_t stride, std::span<const field_measurement> measurements) -> Record_blocks;
+auto settled(const field_graph& fields, std::span<const field_control> controls, Record_bytes record) -> Record_bytes;
+
+auto with_made_lists(const Definition& definition, Record_bytes record, const std::string& place) -> std::expected<Record_bytes, scheduling::Failure>;
+
+auto followed_record(const Followed_stage& stage, std::span<const std::uint64_t> samples, std::size_t stride, std::span<const field_measurement> measurements) -> Record_bytes;
 
 }

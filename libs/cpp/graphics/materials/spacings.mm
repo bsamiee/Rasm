@@ -14,10 +14,10 @@
 
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
+#include "following.hpp"
 #include "graphics/scheduling/queue.hpp"
 #include "graphics/scheduling/transients.hpp"
 #include "library.hpp"
-#include "lists.hpp"
 
 using data::outcomes::each;
 using graphics::scheduling::contain;
@@ -47,13 +47,12 @@ auto prepared(const Library& library, const Node& node, const Pattern_record& re
     return steps.and_then([&](id<MTLBuffer> found) {
         Variant_buffers made{.steps = found};
         const auto varied = [&](std::size_t variant) -> std::expected<void, Failure> {
-            const auto bytes = record.written(node.made, variant);
-            return blocks_of(definition, bytes, node.place).and_then([&](const Record_blocks& blocks) {
-                return linked(library.device(), bytes, blocks).transform([&](id<MTLBuffer> held) {
+            return with_made_lists(definition, record.written(node.made, variant), node.place).and_then([&](const Record_bytes& bytes) {
+                return uploaded(library.device(), bytes).transform([&](id<MTLBuffer> held) {
                     made.passes.push_back({
                         .kernel = {.name = record.kernel},
                         .grid = MTLSizeMake(1U, 1U, 1U),
-                        .arguments = {{.slot = 0U, .value = Range{.buffer = held, .offset = blocks.place(record.at)}}, {.slot = 1U, .value = Range{.buffer = found, .offset = variant * row}}},
+                        .arguments = {{.slot = 0U, .value = Range{.buffer = held, .offset = bytes.laid_at(record.at)}}, {.slot = 1U, .value = Range{.buffer = found, .offset = variant * row}}},
                         .written = {found},
                     });
                 });

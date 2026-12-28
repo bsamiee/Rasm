@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <format>
 #include <iterator>
 #include <optional>
 #include <ranges>
@@ -21,6 +22,9 @@
 
 using data::outcomes::each;
 using data::outcomes::fold;
+using graphics::scheduling::Cause;
+using graphics::scheduling::failure;
+using graphics::scheduling::Failure;
 using graphics::scheduling::viewed;
 
 namespace graphics::materials {
@@ -45,6 +49,36 @@ struct Surface_reads {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [LISTS]
+
+auto count_at(const Record_bytes& record, const Address& at) -> std::size_t { return got<std::uint32_t>(record.at({.list = at.list, .offset = at.offset + sizeof(void*)})); }
+
+auto making(std::string_view name) -> const field_type* _Nullable {
+    const auto kinds =
+        std::views::iota(field_kind_none + 1U, std::uint32_t{field_kind_added}) | std::views::transform([](std::uint32_t kind) static { return field_kind_type(static_cast<field_kind>(kind)); });
+    const auto found = std::ranges::find_if(kinds, [&](const field_type* type) { return type->made != nullptr && type->name == name; });
+    return found != kinds.end() ? *found : nullptr;
+}
+
+auto grown(Record_bytes record, const field_type& type, const field_member& member, const Part& part) -> std::expected<Record_bytes, Failure> {
+    const auto* const stated = record.at(part.at).data();
+    const auto rows = type.made(stated, nullptr);
+    const auto add = [&] {
+        const Address list{.list = part.at.list, .offset = part.at.offset + member.offset};
+        std::vector<std::byte> tree(rows.bytes);
+        type.made(stated, tree.data());
+        const auto authored = record.list_at(list);
+        const auto target = authored != 0U ? authored : record.lists.size() + 1U;
+        record.links.insert(record.links.end(), authored == 0U ? 1U : 0U, List_link{.block = list.list, .offset = list.offset, .target = target});
+        record.lists.resize(std::max(record.lists.size(), target));
+        record.lists[target - 1U] = std::move(tree);
+        record.linked();
+        return std::move(record);
+    };
+    return rows.reason != 0U ? failure(Cause::invalid, std::format("{} cannot be laid out for a shader. Entry {} is refused for reason {}", part.place, rows.entry, rows.reason))
+                             : std::expected<Record_bytes, Failure>{add()};
+}
 
 // --- [RECORDS]
 
@@ -203,7 +237,37 @@ auto plan_fields(const field_graph& fields, std::span<const material_node> stage
     });
 }
 
-auto blocks_of(const Followed_stage& stage, std::span<const std::uint64_t> samples, std::size_t stride, std::span<const field_measurement> measurements) -> Record_blocks {
+auto settled(const field_graph& fields, std::span<const field_control> controls, Record_bytes record) -> Record_bytes {
+    const auto lists = record.links | std::views::filter([](const List_link& link) static { return link.block == 0U; }) | std::views::transform([&](const List_link& link) {
+        auto& rows = record.lists[link.target - 1U];
+        const auto count = count_at(record, {.offset = link.offset});
+        return field_list{
+            .rows = rows.data(),
+            .place = static_cast<std::uint32_t>(link.offset) + 1U,
+            .count = static_cast<std::uint32_t>(count),
+            .size = static_cast<std::uint32_t>(rows.size() / std::max(count, 1UZ)),
+            .reserved = 0U
+        };
+    }) | std::ranges::to<std::vector>();
+    const field_storage storage{.record = record.record.data(), .lists = lists.data(), .list_count = lists.size()};
+    auto asked = fields;
+    asked.controls = controls.data();
+    asked.control_count = controls.size();
+    field_graph_lower(&asked, &storage);
+    return record;
+}
+
+auto with_made_lists(const Definition& definition, Record_bytes record, const std::string& place) -> std::expected<Record_bytes, Failure> {
+    const auto parts = parts_of(definition, record, {}, place);
+    return fold(parts | std::views::reverse, std::move(record), [](Record_bytes made, const Part& part) static {
+        const auto* const type = making(part.definition->name);
+        const auto members = viewed(type != nullptr ? type->members : nullptr, type != nullptr ? type->member_count : 0UZ)
+                             | std::views::filter([](const field_member& member) static { return member.kind == field_member_kind_made; });
+        return fold(members, std::move(made), [&](Record_bytes held, const field_member& member) { return grown(std::move(held), *type, member, part); });
+    });
+}
+
+auto followed_record(const Followed_stage& stage, std::span<const std::uint64_t> samples, std::size_t stride, std::span<const field_measurement> measurements) -> Record_bytes {
     const auto placed = [&](const field_control& control) {
         const auto held = std::ranges::find_if(
             measurements, [&](const field_measurement& measured) { return measured.field == stage.followed[control.field - 1U].field && measured.measure == control.response.measure; });
@@ -221,18 +285,19 @@ auto blocks_of(const Followed_stage& stage, std::span<const std::uint64_t> sampl
         .controls = {.first = nullptr, .count = static_cast<std::uint32_t>(stage.controls.size()), .offset = 0U},
         .followed = {.first = nullptr, .count = static_cast<std::uint32_t>(followed.size()), .offset = 0U},
     }};
-    Record_blocks made{.links = {{.block = 0U, .offset = offsetof(material_following, controls), .target = 1U}, {.block = 0U, .offset = offsetof(material_following, followed), .target = 2U}}};
-    const auto keep = [&](const auto& rows) { made.blocks.emplace_back(made.own.emplace_back(std::from_range, std::as_bytes(std::span{rows}))); };
-    keep(whole);
+    Record_bytes made{};
+    made.record.assign_range(std::as_bytes(std::span{whole}));
+    made.links = {{.block = 0U, .offset = offsetof(material_following, controls), .target = 1U}, {.block = 0U, .offset = offsetof(material_following, followed), .target = 2U}};
+    const auto keep = [&](const auto& rows) { made.lists.emplace_back(std::from_range, std::as_bytes(std::span{rows})); };
     keep(controls);
     keep(followed);
     std::ranges::for_each(std::views::enumerate(stage.controls), [&](const auto& numbered) {
         const auto& [index, control] = numbered;
         const auto place = static_cast<std::size_t>(index) * sizeof(field_control) + offsetof(field_control, response.knots.first);
-        made.links.insert(made.links.end(), control.response.knots.count != 0U ? 1U : 0U, List_link{.block = 1U, .offset = place, .target = made.blocks.size()});
+        made.links.insert(made.links.end(), control.response.knots.count != 0U ? 1U : 0U, List_link{.block = 1U, .offset = place, .target = made.lists.size() + 1U});
         keep(placed(control));
     });
-    return std::move(made).arranged();
+    return made;
 }
 
 }
