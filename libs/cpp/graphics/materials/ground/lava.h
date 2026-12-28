@@ -67,7 +67,8 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_lava {
         constexpr float hourly = 515.0F;
         constexpr float decade = 268.0F;
         constexpr float air = 288.0F;
-        return metal::clamp(hourly - decade * metal::log10(metal::max(hours, 1.0F / hour)), air, metal::max(core, air));
+        const float molten = metal::powr(10.0F, (hourly - metal::max(core, air)) / decade);
+        return metal::max(air, hourly - decade * metal::log10(hours + molten));
     };
 
     const auto flowing = [&](const uint index, const Surface_state beneath) __attribute__((always_inline)) -> Surface_state {
@@ -81,7 +82,7 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_lava {
         const float hours = cooling * renewed / hour;
         const auto sheet_flow = [&] { return at.mapped([&](const float3 step) { return float3(step.xy * rotation(heading), 0.0F); }, 1.0F); };
         const Surface_location local = spread ? sheet_flow() : Surface_location::of({{{along, across, Dual<2>()}}}).shifted(apart * piece.drawn(4U).xyz);
-        const auto carried = [&] { return rough<3U>(local, float3(4.0F * lobe, lobe, lobe), swell.hurst, branch(seed, 1U)); };
+        const auto carried = [&] { return rough<6U>(local, float3(4.0F * lobe, lobe, lobe), swell.hurst, branch(seed, 1U), folds.wavelength); };
         const Dual<2> streamed = spread ? (lobe * drag > 0.0F ? carried() : Dual<2>()) : max(1.0F - squared(across * (2.0F / (reach.width * piece.size))), 0.0F);
         const Surface_location flow = local.moved(float3(-drag, 0.0F, 0.0F), streamed);
         const auto ropes =
@@ -120,9 +121,8 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_lava {
             return metal::exp(-renewal * normal_survival(torn + streamed.value * safe_div(drag, span)));
         };
         const float exposure = spread && renewal > 0.0F && ropes.active() ? exposed() : 1.0F;
-        const float stretch = 1.0F + ropes.steepness * M_PI_F;
-        const float layers = (1.0F + gathered.value) * stretch;
-        const float thinning = ropes.active() ? metal::mix(layers, 1.0F / layers, metal::saturate(crest.value)) : 1.0F;
+        const float strain = M_PI_F * ropes.steepness * (gathered.value - crest.value);
+        const float thinning = metal::exp(strain);
         const float face = skin_temperature(hours * exposure * thinning * thinning);
         const float floor = metal::mix(face, metal::max(core, face), metal::saturate(safe_div(depth, setting * metal::sqrt(hours))));
         const float opened = cracked ? found.presence.value * metal::exp(-safe_div(metal::max(found.edge.value, 0.0F), halo * depth)) : 0.0F;
