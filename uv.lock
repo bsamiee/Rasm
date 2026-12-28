@@ -30,6 +30,7 @@ members = [
     "rasm-bench-records",
     "rasm-bench-telemetry",
     "rasm-bindings",
+    "rasm-bindings-tests",
     "rasm-cli",
     "rasm-cli-tests",
     "rasm-foundry",
@@ -37,12 +38,14 @@ members = [
     "rasm-records",
     "rasm-records-tests",
     "rasm-solvers",
+    "rasm-solvers-tests",
     "rasm-telemetry",
     "rasm-telemetry-tests",
     "rasm-testing",
     "rasm-typography",
     "rasm-typography-tests",
     "rasm-visual-effects",
+    "rasm-visual-effects-tests",
     "refurb-taraz",
     "refurb-taraz-tests",
 ]
@@ -7798,6 +7801,19 @@ metal = [
 ]
 
 [[package]]
+name = "rasm-bindings-tests"
+version = "0.1.0"
+source = { virtual = "tests/libs/python/graphics/bindings" }
+dependencies = [
+    { name = "expression" },
+    { name = "msgspec" },
+    { name = "pytest" },
+    { name = "rasm-bindings" },
+    { name = "rasm-records" },
+    { name = "rasm-testing" },
+]
+
+[[package]]
 name = "rasm-cli"
 version = "0.1.0"
 source = { editable = "libs/python/terminal/cli" }
@@ -7911,6 +7927,18 @@ dependencies = [
 [package.optional-dependencies]
 metal = [
     { name = "rasm-bindings", extra = ["metal"] },
+]
+
+[[package]]
+name = "rasm-solvers-tests"
+version = "0.1.0"
+source = { virtual = "tests/libs/python/graphics/solvers" }
+dependencies = [
+    { name = "msgspec" },
+    { name = "pytest" },
+    { name = "rasm-bindings" },
+    { name = "rasm-solvers" },
+    { name = "rasm-testing" },
 ]
 
 [[package]]
@@ -8062,6 +8090,21 @@ metal = [
 ]
 scenes = [
     { name = "rasm-solvers" },
+]
+
+[[package]]
+name = "rasm-visual-effects-tests"
+version = "0.1.0"
+source = { virtual = "tests/libs/python/graphics/visual_effects" }
+dependencies = [
+    { name = "expression" },
+    { name = "msgspec" },
+    { name = "numpy" },
+    { name = "pytest" },
+    { name = "rasm-bindings" },
+    { name = "rasm-records" },
+    { name = "rasm-testing" },
+    { name = "rasm-visual-effects", extra = ["scenes"] },
 ]
 
 [[package]]

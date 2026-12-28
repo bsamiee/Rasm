@@ -1,0 +1,13 @@
+# --- [PROJECT] --------------------------------------------------------------------------
+
+[project]
+name    = "rasm-solvers-tests"
+version = "0.1.0"
+
+dependencies = [
+    "msgspec",       # Listings built from declarations
+    "pytest",        # Fixtures and parameters
+    "rasm-bindings", # Native calls answered by a world of the suite
+    "rasm-solvers",  # Library under test: solvers brought to any time under changing settings
+    "rasm-testing",  # Outcome assertions, and declarations as a listing states them
+]
