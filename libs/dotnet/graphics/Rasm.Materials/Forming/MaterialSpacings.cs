@@ -100,21 +100,21 @@ public sealed unsafe class MaterialSpacings {
     // --- [SIZES]
 
     [Description("Widths nearest that of the tile at which every pattern closes. With a stretch of 0 none of them changes")]
-    public (Option<Length> Shorter, Option<Length> Longer) Widths(MaterialDomain.Tile tile) {
+    public (Option<UnitsNet.Length> Shorter, Option<UnitsNet.Length> Longer) Widths(MaterialDomain.Tile tile) {
         fixed (Pattern_steps* first = _steps)
             return Sizes(Library.Table->spacings_across_read(first, (nuint)_steps.Length, Sides(tile)));
     }
 
     [Description("Heights, as the widths")]
-    public (Option<Length> Shorter, Option<Length> Longer) Heights(MaterialDomain.Tile tile) {
+    public (Option<UnitsNet.Length> Shorter, Option<UnitsNet.Length> Longer) Heights(MaterialDomain.Tile tile) {
         fixed (Pattern_steps* first = _steps)
             return Sizes(Library.Table->spacings_down_read(first, (nuint)_steps.Length, Sides(tile)));
     }
 
-    private static (Option<Length> Shorter, Option<Length> Longer) Sizes(material_tile_sizes sizes) {
+    private static (Option<UnitsNet.Length> Shorter, Option<UnitsNet.Length> Longer) Sizes(material_tile_sizes sizes) {
         return (Side(sizes.shorter), Side(sizes.longer));
 
-        static Option<Length> Side(float meters) => meters > 0f ? Some(Length.FromMeters(meters)) : None;
+        static Option<UnitsNet.Length> Side(float meters) => meters > 0f ? Some(UnitsNet.Length.FromMeters(meters)) : None;
     }
 
     internal material_tile Sides(MaterialDomain.Tile tile) {

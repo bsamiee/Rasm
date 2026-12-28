@@ -3,6 +3,7 @@ using System.Numerics;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Video;
 using Rasm.Materials.Maps;
 using static Rasm.Imaging.Shading.ShadingTypes;
 using static Rasm.Materials.MaterialTypes;
