@@ -262,13 +262,13 @@ struct Leaf_light {
     Band_spectrum passed;
 
     static auto of(const Band_spectrum absorption, const Band_spectrum scattering) -> Leaf_light {
-        const Band_spectrum returned = absorption.mapped(scattering, [](const float4 taken, const float4 turned) { return layer_reflectance(taken, turned, float4(0.0F)); });
-        return {returned, returned, absorption.mapped(scattering, [](const float4 taken, const float4 turned) { return layer_transmittance(taken, turned); })};
+        const Band_spectrum returned = absorption.mapped(scattering, [](const float4 taken, const float4 turned) { return kubelka_munk_reflectance(taken, turned, float4(0.0F)); });
+        return {returned, returned, absorption.mapped(scattering, [](const float4 taken, const float4 turned) { return kubelka_munk_transmittance(taken, turned); })};
     }
 
     static auto covering(const float3 color, const float share) -> Leaf_light {
         const float turned = share / (1.0F - share);
-        return of(Band_spectrum::reflecting(color).mapped([&](const float4 seen) { return absorption_ratio(seen) * turned; }), turned);
+        return of(Band_spectrum::reflecting(color).mapped([&](const float4 seen) { return kubelka_munk_ratio(seen) * turned; }), turned);
     }
 
     auto over(const Leaf_light lower) const -> Leaf_light {
