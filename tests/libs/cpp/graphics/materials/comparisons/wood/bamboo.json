@@ -2,32 +2,32 @@
     {
         "name": "ambientcg-bamboo-001a",
         "reference": "Bamboo 001A_ambientCG#procedural",
-        "width": 1.3,
+        "width": 0.91,
         "formed": [
             { "stage": "material_units", "base": "culms" },
-            { "stage": "material_sawing", "base": "culm" },
-            { "stage": "material_culm", "base": "green" }
+            { "stage": "material_sawing", "base": "culm", "bow": 0.13 },
+            { "stage": "material_culm", "base": "green", "skin": [0.33, 0.346, 0.049] }
         ]
     },
     {
         "name": "polyhaven-bamboo-wall",
         "reference": "Bamboo Wall_Poly Haven",
-        "width": 2.0,
+        "width": 2,
         "formed": [
-            { "stage": "material_units", "base": "culm_fence" },
-            { "stage": "material_sawing", "base": "fence_culm" },
-            { "stage": "material_culm", "base": "dried" },
+            { "stage": "material_units", "base": "culm_fence", "tolerance": { "size": [0, 0.006] } },
+            { "stage": "material_sawing", "base": "fence_culm", "bow": 0.182 },
+            { "stage": "material_culm", "base": "dried", "splitting": 0.23 },
             { "stage": "material_lashing", "base": "wire" }
         ]
     },
     {
         "name": "substance-bamboo-wood-varnished",
         "reference": "Bamboo Wood Varnished_Substance",
-        "width": 0.8,
+        "width": 0.36,
         "formed": [
             { "stage": "material_units", "base": "plank_floor", "size": [1.8, 0.0196] },
-            { "stage": "material_sawing", "base": "strip" },
-            { "stage": "material_culm", "base": "carbonized", "ground": [0.66, 0.35, 0.13], "strand": [0.36, 0.15, 0.045], "nodes": { "color": [0.32, 0.135, 0.045] } },
+            { "stage": "material_sawing", "base": "strip", "pith_scatter": 0.002 },
+            { "stage": "material_culm", "base": "carbonized", "ground": [0.68, 0.38, 0.17], "strand": [0.41, 0.21, 0.091], "nodes": { "color": [0.486, 0.225, 0.104] } },
             { "stage": "material_paint", "coats": [{ "name": "finish", "base": "varnish" }] }
         ]
     }

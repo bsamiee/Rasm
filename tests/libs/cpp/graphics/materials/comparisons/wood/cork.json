@@ -1,1 +1,1 @@
-[{ "name": "ambientcg-cork-001", "reference": "Cork 001_ambientCG#approximated", "width": 0.3, "formed": [{ "stage": "material_terrazzo", "base": "cork" }] }]
+[{ "name": "ambientcg-cork-001", "reference": "Cork 001_ambientCG#approximated", "width": 0.3, "formed": [{ "stage": "material_terrazzo", "base": "cork_fine", "mixes": { "board": { "air": { "volume": 0.008 } } } }] }]
