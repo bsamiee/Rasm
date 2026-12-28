@@ -480,13 +480,13 @@ template <uint Finest, typename Near, typename Far>
 
 MEANING("Mean over a pixel of a cloth whose drawing repeats, from places spread over the pixel and over that repeat alike. Tap takes the step to one in meters from the middle of the pixel, point is "
         "that middle in the frame of the repeat, 0 along an axis without one") template <uint Taps, typename Tap>
-[[gnu::always_inline]] static inline auto sample_repeating_cloth(const Dual_vector<2, 2> point, const float2 repeats, const metal::float2x2 pixel, const Tap tap) -> decltype(tap(float2(0.0F))) {
+[[gnu::always_inline]] static inline auto sample_repeating_cloth(const Dual_vector<2, 2> point, const float2 repeats, const metal::float2x2 pixel, const Tap tap) {
     const metal::float2x2 change = metal::transpose(metal::float2x2(point[0].slope, point[1].slope));
     const metal::float2x2 inverse = inverted(change);
     const metal::float2x2 reach = change * pixel;
     const float2 span = metal::abs(reach[0]) + metal::abs(reach[1]);
     const float2 center = point.value();
-    return fold(Steps<Taps>(), decltype(tap(float2(0.0F))){}, [&](const uint index, const decltype(tap(float2(0.0F))) sum) {
+    return fold(Steps<Taps>(), decltype(tap(center)){}, [&](const uint index, const auto sum) {
         const float turn = float(index) + 0.5F;
         const float2 share(turn / float(Taps), metal::fract(0.61803399F * turn));
         const float2 phase = repeats * share;
