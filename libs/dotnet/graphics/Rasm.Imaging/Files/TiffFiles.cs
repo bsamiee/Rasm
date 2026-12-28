@@ -71,13 +71,14 @@ file sealed record TiffLayout(PixelExtent Extent, Size Cell, int Bytes, int Stri
                 : tiff.ReadEncodedStrip(tiff.ComputeStrip(top, plane), buffer.Array, buffer.Offset, buffer.Count);
             bool complete = read >= (long)Stride * (held.Bottom - top);
             Range(held.Top, held.Height).Iter(y => {
-                Span<Vector4> line = canvas.Span.GetRowSpan(y - region.Top).Slice(held.Left - region.Left, held.Width);
                 if (complete) decode(bytes.Span.Slice((y - top) * Stride, Stride), samples.Span);
-                else line.Clear();
+                else Line(y).Clear();
                 _ = lanes.Filter(_ => complete).Iter(lane => samples.Span.Slice((held.Left - left) * Interleaved, held.Width * Interleaved).AsSpan2D(held.Width, Interleaved)
-                    .GetColumn(lane.Sample % Interleaved).CopyTo(MemoryMarshal.Cast<Vector4, float>(line).AsSpan2D(held.Width, 4).GetColumn(lane.Component)));
+                    .GetColumn(lane.Sample % Interleaved).CopyTo(MemoryMarshal.Cast<Vector4, float>(Line(y)).AsSpan2D(held.Width, 4).GetColumn(lane.Component)));
             });
             return complete ? None : Some(new PixelDamage(held, Fault.Of(ImagingReason.Damaged, (plane, top, left, read))));
+
+            Span<Vector4> Line(int y) => canvas.Span.GetRowSpan(y - region.Top).Slice(held.Left - region.Left, held.Width);
         }
     }
 }
