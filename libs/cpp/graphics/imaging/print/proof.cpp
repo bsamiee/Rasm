@@ -125,7 +125,7 @@ auto solved_job(const Shop& shop) -> Record {
 
 auto separated_job(const Shop& shop) -> Record {
     return job_of(shop, {.size = shop.job.process.size, .separation = {.trap = shop.job.process.separation.trap}}, [](const Print_plate& plate) static {
-        return Print_plate{.tones = plate.tones, .channel = plate.channel, .curve = plate.curve, .growth = plate.growth};
+        return Print_plate{.tones = plate.tones, .channel = plate.channel, .curve = plate.curve, .tints = plate.tints, .growth = plate.growth};
     });
 }
 
@@ -173,7 +173,7 @@ auto carried(const Print_proof& proof, const scheduling_request& request, const 
         .and_then([&] {
             const auto& head = proof.head;
             return head.marks.resolution.x > 0.0F
-                       ? within_limits(proof, head.errors, head.sizes).and_then([&] { return within("head.errors.offset", head.errors.offset, 0.0, double{head.errors.columns} - 1.0); })
+                       ? within_limits(proof, head.errors, head.sizes).and_then([&] { return passes_on(head.errors); })
                        : accepted;
         })
         .and_then([&] { return printable(shop.job.plates, std::max(shop.job.process.size.x, shop.job.process.size.y)); })

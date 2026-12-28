@@ -16,8 +16,8 @@
 [[stitchable]] auto imaging_next_step(const device uchar* const step) -> const device uchar* { return next_record(step); }
 
 template <auto& Applied, metal_pixel_alpha Alpha>
-[[stitchable]] auto color_step(const float4 color, const uint2 position, const uint2 extent, const device uchar* const step) -> float4 {
-    return color_worked<Applied, Alpha>(color, {shading::sample_position(position), float2(extent)}, step);
+[[stitchable]] auto color_step(const float4 color, const uint2 position, const uint4 part, const device uchar* const step) -> float4 {
+    return color_worked<Applied, Alpha>(color, Step_site::of(position, part), step);
 }
 
 #define INSTANTIATE_COLOR_STEP(code, alpha, applied) INSTANTIATE(IMAGING_STEP_NAME(code), stitchable, color_step, applied, metal_pixel_alpha_##alpha);
@@ -25,24 +25,30 @@ template <auto& Applied, metal_pixel_alpha Alpha>
 IMAGING_COLOR_STEPS(INSTANTIATE_COLOR_STEP)
 IMAGING_PICTURE_STEPS(INSTANTIATE_COLOR_STEP)
 
-[[stitchable]] auto imaging_unpremultiplied(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 { return unpremultiply(color); }
+[[stitchable]] auto imaging_unpremultiplied(const float4 color, const uint2, const uint4, const device uchar* const) -> float4 { return unpremultiply(color); }
 
-[[stitchable]] auto imaging_premultiplied(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 { return associated(color); }
+[[stitchable]] auto imaging_premultiplied(const float4 color, const uint2, const uint4, const device uchar* const) -> float4 { return associated(color); }
 
 // --- [PROGRAMS]
 
-[[visible]] auto imaging_color_steps(float4 color, uint2 position, uint2 extent, const device uchar* step) -> float4;
+[[visible]] auto imaging_color_steps(float4 color, uint2 position, uint4 part, const device uchar* step) -> float4;
 
-[[kernel]] void imaging_color_program(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> input [[texture(1)]], const device uchar* steps [[buffer(0)]]) {
+static inline auto part_drawn(const imaging_color_part part, const uint2 extent) -> uint4 {
+    return uint4(part.origin.x, part.origin.y, part.whole.x > 0U ? part.whole.x : extent.x, part.whole.y > 0U ? part.whole.y : extent.y);
+}
+
+[[kernel]] void imaging_color_program(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::read> input [[texture(1)]],
+    const device uchar* steps [[buffer(0)]],
+    constant imaging_color_part& part [[buffer(1)]]) {
     const uint2 position = grid_position();
-    output.write(imaging_color_steps(input.read(position), position, texture_extent(output), steps), position);
+    output.write(imaging_color_steps(input.read(position), position, part_drawn(part, texture_extent(output)), steps), position);
 }
 
 [[fragment]] auto imaging_color_program_drawn(
-    const float4 at [[position]], metal::texture2d<float, metal::access::read> input [[texture(1)]], const device uchar* steps [[buffer(0)]], constant uint2& extent [[buffer(1)]]) -> float4 {
+    const float4 at [[position]], metal::texture2d<float, metal::access::read> input [[texture(1)]], const device uchar* steps [[buffer(0)]], constant imaging_color_part& part [[buffer(1)]]) -> float4 {
     const uint2 position = uint2(at.xy);
-    return imaging_color_steps(input.read(position), position, extent, steps);
+    return imaging_color_steps(input.read(position), position, part_drawn(part, texture_extent(input)), steps);
 }
 
 // --- [TABLES]

@@ -145,7 +145,7 @@ struct Void_candidates {
     };
     const uint2 extent = texture_extent(errors);
     const float2 ratio = float2(texture_extent(input)) / float2(extent);
-    const int2 origin(held.dither.first_column, held.dither.first_row);
+    const int2 origin(uint2(held.dither.origin.x, held.dither.origin.y));
     const uint2 thread = grid_position();
     const Front_row row = Front_row::of(thread.y, pass, origin.y);
     const bool opens = row.distance == 0;

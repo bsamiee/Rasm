@@ -4,12 +4,14 @@
 #include <array>
 #include <bit>
 #include <cstdint>
+#include <expected>
 #include <iterator>
 #include <ranges>
 #include <vector>
 
 #include "dither.h"
 #include "graphics/imaging/analysis/pyramids.hpp"
+#include "graphics/scheduling/limits.hpp"
 #include "graphics/scheduling/plan.hpp"
 
 #pragma clang assume_nonnull begin
@@ -25,6 +27,13 @@ struct Dither_source {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+inline auto passes_on(const imaging_error_diffusion& errors) -> std::expected<void, scheduling_refusal> {
+    using scheduling::within;
+    return within("errors.columns", errors.columns, 1.0, palette_limit_weights)
+        .and_then([&] { return within("errors.offset", errors.offset, 0.0, errors.columns - 1U); })
+        .and_then([&] { return scheduling::each_row(errors.weights | std::views::take(errors.offset + 1U), [](float weight, std::uint32_t row) { return within("errors.weights", weight, 0.0, 0.0, row); }); });
+}
 
 inline auto diffuse(scheduling::Plan& plan, const imaging_dither& dither, const Dither_source& from, scheduling::Resource picture, const scheduling_resource& content) -> void {
     using scheduling::Resource;

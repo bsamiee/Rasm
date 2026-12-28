@@ -130,7 +130,7 @@ template <typename Layer, typename Element>
 
 template <typename Read>
 [[gnu::always_inline]] static inline auto drawn(const thread effect_grade& record, const Site at, const Effect_elements<Read> elements) -> float4 {
-    return imaging_color_run(at.color, {at.texel(), at.extent() / at.pixel}, at.encoding, at.payload, record.count, elements.template rows<effect_grade_most_answers>(at.position));
+    return imaging_color_run(at.color, {at.texel(), at.extent() / at.pixel, uint2(at.texel())}, at.encoding, at.payload, record.count, elements.template rows<effect_grade_most_answers>(at.position));
 }
 
 static inline auto drawn(const imaging_gain_map record, const Site at) -> float4 {

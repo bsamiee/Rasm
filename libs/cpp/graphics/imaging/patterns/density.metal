@@ -24,6 +24,6 @@
     output.write(density_layer(float4(0.0F), at, here, colors, glow), position);
 }
 
-[[stitchable]] auto imaging_density_step(const float4 color, const uint2 position, const uint2 extent, const device uchar* const step) -> float4 {
-    return Step_call::run<density_applied>(color, {shading::sample_position(position), float2(extent)}, step);
+[[stitchable]] auto imaging_density_step(const float4 color, const uint2 position, const uint4 part, const device uchar* const step) -> float4 {
+    return Step_call::run<density_applied>(color, Step_site::of(position, part), step);
 }

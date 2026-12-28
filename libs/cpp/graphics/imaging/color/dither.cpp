@@ -35,7 +35,7 @@ using scheduling::within_limits;
 
 auto carried(const imaging_dither& dither, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     const auto& threshold = dither.rounding.dither;
-    const auto spreads = [&] { return within_limits(dither, dither.errors).and_then([&] { return within("errors.offset", dither.errors.offset, 0.0, dither.errors.columns - 1U); }); };
+    const auto spreads = [&] { return within_limits(dither, dither.errors).and_then([&] { return passes_on(dither.errors); }); };
     const auto screened = [&] {
         const bool reads = threshold.source == threshold_code_screen || threshold.source == threshold_code_picture;
         const double least = threshold.source == threshold_code_masks && !includes(request.held, imaging_dither_role_thresholds) ? 1.0 : 0.0;

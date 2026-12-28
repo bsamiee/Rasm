@@ -1,6 +1,7 @@
 #pragma once
 
 #include "graphics/shading/color/transfers.h"
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifndef __METAL_VERSION__
@@ -92,13 +93,12 @@ typedef struct SUBJECT(pattern) Dither_parameters {
     uint32_t doublings PARAMETER(parameter_unit_one, 0.0F, 11.0F, "Doublings of a dispersed screen from one pixel, 3 for the screen of 8 by 8");
     Threshold_code source MEANING("A supplied screen or noise mask, a dispersed screen, a sampling sequence or white noise");
     float cell PARAMETER(parameter_unit_one, 1.0F, 256.0F, "Side in pixels of the square that shares one threshold");
-    int32_t first_column SUPPLIED("Pixel of the whole picture the first one is, so windows drawn apart meet without a seam");
-    int32_t first_row SUPPLIED("Row of that pixel");
+    metal_grid_origin origin SUPPLIED("Pixel of the whole picture at the first pixel of this one, so parts drawn one by one meet without a seam");
 
 #ifdef __METAL_VERSION__
     template <typename Screen>
     auto threshold(const uint2 position, const Screen screen) const -> float3 {
-        const uint2 at = uint2(shading::sample_position(position + uint2(int2(first_column, first_row))) / metal::max(cell, 1.0F));
+        const uint2 at = uint2(shading::sample_position(position + uint2(origin.x, origin.y)) / metal::max(cell, 1.0F));
         const uint2 start = metal::select(uint2(0U), pcg(uint3(period, 0U, 0U)).xy >> 16U, period != 0U);
         switch (source) {
         case threshold_code_screen:

@@ -6,7 +6,7 @@ public import Rendering
 
 extension Dither_parameters {
     public init(_ source: Threshold_code, period: UInt32 = 0, frames: UInt32 = 1, doublings: UInt32 = 3, cell: Float = 1) {
-        self.init(thresholds: .init(), period: period, frames: frames, doublings: doublings, source: source, cell: cell, first_column: 0, first_row: 0)
+        self.init(thresholds: .init(), period: period, frames: frames, doublings: doublings, source: source, cell: cell, origin: .init())
     }
 }
 
