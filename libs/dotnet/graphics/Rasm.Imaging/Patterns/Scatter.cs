@@ -339,7 +339,7 @@ public sealed record Scatter(
 
 public sealed record Clustering(
     [property: Description("Places and radii of clusters. Their light is their richness, over which members multiply")] Scatter Places,
-    [property: Description("Members of a cluster of richness 1")] float Members) {
+    [property: Description("Members of a cluster of richness 1")][property: Range(1d, double.PositiveInfinity)] float Members) {
     private static readonly ShortSideLength s_alone = ShortSideLength.Create(16f);
 
     public Cluster Shape { get; init; } = new();

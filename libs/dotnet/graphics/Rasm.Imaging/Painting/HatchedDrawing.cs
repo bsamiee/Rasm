@@ -67,7 +67,7 @@ public sealed record HatchedDrawing(
     public HatchRelief Relief { get; init; } = HatchRelief.Height;
 
     [Description("Pixels a row moves for a full slope of that surface")]
-    public float Bend { get; init; } = 1f;
+    [Range(double.NegativeInfinity, double.PositiveInfinity)] public float Bend { get; init; } = 1f;
 
     public int Seed { get; init; }
 
@@ -82,8 +82,8 @@ public sealed record HatchedDrawing(
         Seq<HatchLayer> laid = Layers.Map(layer => layer with { Spacing = float.Max(1f, scale * layer.Spacing) }).Strict();
         float closest = laid.Fold(float.PositiveInfinity, static (held, layer) => float.Min(held, layer.Spacing));
         return from valid in Fault.Unless(
-                   Layers.Count is >= 1 and <= imaging_hatch_most_layers && float.IsNormal(scale) && scale > 0f && float.IsFinite(closest) && float.IsFinite(Bend), ImagingReason.Range,
-                   (Layers.Count, Spacing, Bend))
+                   Layers.Count is >= 1 and <= imaging_hatch_most_layers && float.IsNormal(scale) && scale > 0f && float.IsFinite(closest), ImagingReason.Range,
+                   (Layers.Count, Spacing))
                from map in Map.Traverse(context.Image).As()
                from lead in Form.Traverse(guides => guides.Led(seen, light, 0.5f * closest, context)).As()
                let drawn = new Picture.Filtered(seen, new HatchFilter(laid, context.Working.Linear(Ink), context.Working.Linear(Paper), context.Working) {

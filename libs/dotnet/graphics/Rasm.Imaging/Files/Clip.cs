@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
 using System.Globalization;
 using System.IO.Hashing;
 using System.Runtime.Versioning;
@@ -27,7 +28,7 @@ public sealed partial record Clip([property: Description("The movie, or any one 
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
     [Description("Pictures a second. Omit for the rate of the movie, or 24 for numbered pictures")]
-    public Option<double> Rate { get; init; }
+    [Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)] public Option<double> Rate { get; init; }
 
     [Description("What shows before its first picture and past its last")]
     public WrapMode Ending { get; init; } = WrapMode.Clamp;

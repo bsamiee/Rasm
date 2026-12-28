@@ -175,8 +175,8 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
 
     [Description("Pictures of a clip in the light of this one, at the rate the clip states")]
     public Fin<PictureSequence> Clip(Clip clip)
-        => (Clips.Find(clip.Path).ToFin(Fault.Of(ImagingReason.Missing, clip.Path)), Fault.Unless(clip.Rate.ForAll(static rate => rate is > 0d and < double.PositiveInfinity), ImagingReason.Range, clip.Rate))
-            .Apply((held, _) => held with { Rate = clip.Rate.IfNone(held.Rate), Picture = index => Lit(held.Picture(index)) }).As();
+        => Clips.Find(clip.Path).ToFin(Fault.Of(ImagingReason.Missing, clip.Path))
+            .Map(held => held with { Rate = clip.Rate.IfNone(held.Rate), Picture = index => Lit(held.Picture(index)) });
 
     private Picture Lit(Picture picture) => picture.Content.Encoding.Fold(picture, (source, stated) => source.Converted(stated, ColorEncoding.Linear(Working)));
 
@@ -315,10 +315,8 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
 
     public Fin<PointPopulation> Populated(Picture input, Scatter scatter, Option<Clustering> clustering, NodaTime.Duration time)
         => from elements in Scattered(input, scatter, time)
-           from clusters in clustering.Traverse(given =>
-               from valid in Fault.Unless(given.Members is >= 1f and < float.PositiveInfinity && given.Shape.KnotCount is >= 0 and <= 16, ImagingReason.Range, given)
-               from places in Scattered(input, given.Places, time, Seeded(given.Places.Seed).Use(2u))
-               select (Places: places with { Gain = places.Gain with { Value = places.Gain.Value * given.Members } }, given.Shape)).As()
+           from clusters in clustering.Traverse(given => Scattered(input, given.Places, time, Seeded(given.Places.Seed).Use(2u))
+               .Map(places => (Places: places with { Gain = places.Gain with { Value = places.Gain.Value * given.Members } }, given.Shape))).As()
            select new PointPopulation(elements, clusters);
 
     // --- [FIELDS]
