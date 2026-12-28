@@ -94,7 +94,7 @@ TEST_CASE("Rates act by the meter, so still water dries and clears alike at ever
         const auto arrivals = image.solid({0.0F, 0.0F, std::numeric_limits<float>::infinity(), 0.0F}, side, side);
         const auto standing = image.solid({0.0F, 0.0F, 1.0F, 1.0F}, side, side);
         const auto stepped = [&](const std::vector<std::array<float, 4>>& before, int) {
-            return image.pass("imaging_erosion_step", {nil, nil, nil, nil, image.plane(before, side), nil, nil, standing, shares, arrivals, nil}, {settings, domain, dose});
+            return image.pass("imaging_erosion_step", {nil, nil, nil, nil, image.plane(before, side), nil, nil, standing, shares, arrivals, nil, shares}, {settings, domain, dose});
         };
         const std::vector still(side * side, std::array{1.0F, 0.0F, 1.0F, static_cast<float>(load)});
         image.each_pixel(std::ranges::fold_left(std::views::indices(steps), still, stepped), [&](std::size_t x, std::size_t y, const auto& state) {
@@ -118,7 +118,7 @@ TEST_CASE("Coarse erosion refines onto finer relief, keeping its detail and ever
         const Ground ground{};
         const auto domain = domain_of(1.0F);
         const auto coarse = ground.plane({.width = half, .height = half}, [&](std::uint32_t x, std::uint32_t y) { return std::array{mean_of(x, y) - change(x, y), change(x, y), 0.25F, 0.0F}; });
-        const auto refined = image.pass("imaging_erosion_begin", {nil, nil, coarse, nil, ground.levels(domain, detail)}, {image.uniform(imaging_relief_erosion{}), image.uniform(domain)});
+        const auto refined = image.pass("imaging_erosion_begin", {nil, nil, nil, coarse, nil, nil, ground.levels(domain, detail)}, {image.uniform(imaging_relief_erosion{}), image.uniform(domain)});
         image.each_pixel(refined, [&](std::size_t x, std::size_t y, const auto& state) {
             CAPTURE(x, y);
             CHECK(std::abs(state[0] + state[1] - detail(static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(y))) < 1e-6F);
