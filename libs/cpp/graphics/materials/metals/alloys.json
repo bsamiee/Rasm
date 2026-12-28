@@ -116,7 +116,7 @@
     "material_scratches": {
         "ticks": { "strokes": { "length": 0.005, "length_spread": 1.0, "width": 6e-5, "width_spread": 1.2, "depth": -2e-6, "depth_spread": 1.2, "curvature_spread": 60.0, "orientation_spread": 3.1416, "density": 0.0004, "density_spread": 1.5, "taper": 0.6, "displaced": 0.6, "seed": 1 }, "reference": 0.28 }
     },
-    "material_fingerprints": { "carried": { "extent": [0.015, 0.02], "ridge": 0.00048, "spacing": 0.12, "share": 0.2, "direction": 1.5708, "disorder": 0.6, "slide": 0.4, "matter": { "base": "skin_grease", "fresh": { "roughness": 0.34 } }, "seed": 4 } },
+    "material_fingerprints": { "carried": { "base": "hand", "extent": [0.015, 0.02], "spacing": 0.12, "share": 0.2, "disorder": 0.6, "slide": 0.4, "matter": { "base": "skin_grease", "fresh": { "roughness": 0.34 } }, "seed": 4 } },
     "material_glow": {
         "forging": {
             "synonyms": ["hot forging", "glowing", "glowing forged steel"],
