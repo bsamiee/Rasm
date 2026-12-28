@@ -2,8 +2,10 @@
     {
         "name": "ambientcg-concrete-034",
         "reference": "Concrete 034_ambientCG#approximated",
+        "width": 1.1,
         "formed": [
-            { "stage": "material_plaster", "base": "gypsum_skim", "coats": { "undercoat": { "mix": { "matrix": { "body": { "color": [0.4975, 0.4975, 0.4975] }, "mottle": 0.05, "patch": 0.5, "relief": 0.0006 } }, "tool": { "direction": 0.0, "swing": 0.25, "bow": 0.6, "bead": 0.0006, "load": 0.35 }, "struck": 0.9 } } }
+            { "stage": "material_concrete", "base": "smooth_cast", "matrix": { "body": { "color": [0.497, 0.497, 0.497] } } },
+            { "stage": "material_application", "base": "trowel", "bead": 0.0006, "load": 0.35 }
         ]
     },
     {
@@ -94,11 +96,13 @@
     {
         "name": "polyhaven-granular-concrete",
         "reference": "Granular Concrete_Poly Haven",
+        "width": 2.4,
         "formed": [{ "stage": "material_concrete", "base": "washed_gravel", "matrix": { "body": { "color": [0.152, 0.133, 0.1] } }, "aggregate": { "base": "concrete", "packing": { "volume": 0.4 } }, "exposure": { "recess": 0.0009, "fillet": 0.0004, "hold": 0.12 } }]
     },
     {
         "name": "polyhaven-gravel-embedded-concrete",
         "reference": "Gravel Embedded Concrete_Poly Haven",
+        "width": 2.0,
         "formed": [
             {
                 "stage": "material_concrete",
@@ -127,6 +131,7 @@
     {
         "name": "polyhaven-concrete-layers-02",
         "reference": "Concrete Layers 02_Poly Haven",
+        "width": 2.0,
         "formed": [
             { "stage": "material_units", "base": "board_form", "size": [3.5975, 0.2475], "edge": { "chips": { "share": 0.2, "size": 0.03, "slope": 0.35, "jag": 0.4, "hurst": 0.62 } } },
             { "stage": "material_sawing", "base": "plain" },
@@ -206,6 +211,7 @@
     {
         "name": "polyhaven-concrete-floor-worn-001",
         "reference": "Concrete Floor Worn 001_Poly Haven",
+        "width": 3.0,
         "formed": [
             {
                 "stage": "material_concrete",
@@ -249,6 +255,97 @@
             },
             { "stage": "material_application", "base": "trowel" },
             { "stage": "material_fractures", "base": "slab_shrinkage" }
+        ]
+    },
+    {
+        "name": "brown-aggregate-8709",
+        "reference": "Asphalt Road Worn_8709_Poliigon/8K",
+        "width": 2.5,
+        "formed": [
+            { "stage": "material_concrete", "base": "washed_sand", "matrix": { "body": { "color": [0.188, 0.137, 0.105] } } },
+            { "stage": "material_abrasion", "base": "trodden" }
+        ]
+    },
+    {
+        "name": "bare-13",
+        "reference": "Concrete 13_Textures",
+        "width": 2.5,
+        "formed": [
+            { "stage": "material_concrete", "base": "blowholed", "matrix": { "body": { "color": [0.208, 0.193, 0.172] } } },
+            { "stage": "material_rind", "base": "spalled", "thickness": 0.008 },
+            { "stage": "material_growth", "base": "algae" }
+        ]
+    },
+    {
+        "name": "bare-4",
+        "reference": "Concrete 4_Textures",
+        "width": 1,
+        "formed": [
+            { "stage": "material_concrete", "base": "washed_gravel", "matrix": { "body": { "color": [0.173, 0.14, 0.11] } }, "exposure": { "recess": 0.0016 } },
+            { "stage": "material_abrasion", "base": "rubbed" }
+        ]
+    },
+    {
+        "name": "ww2-floor",
+        "reference": "WW II Concrete Floor_Textures",
+        "width": 2,
+        "formed": [
+            { "stage": "material_concrete", "base": "trowelled", "matrix": { "body": { "color": [0.16, 0.132, 0.104] } } },
+            { "stage": "material_rind", "base": "spalled", "thickness": 0.005 },
+            { "stage": "material_abrasion", "base": "trodden" },
+            { "stage": "material_dust", "base": "open_ledge", "years": 3 }
+        ]
+    },
+    {
+        "name": "floor-tiles-01",
+        "reference": "Concrete Floor Tiles 01_Flying Arch",
+        "width": 2.4,
+        "source": "Width estimated in the reference study",
+        "formed": [
+            { "stage": "material_units", "base": "large_tile", "size": [0.597, 0.297], "joint": [0.003, 0.003] },
+            { "stage": "material_concrete", "base": "trowelled", "matrix": { "body": { "color": [0.361, 0.352, 0.329] } } },
+            { "stage": "material_application", "base": "trowel" },
+            { "stage": "material_pointing", "base": "cement", "mortar": { "matrix": { "body": { "color": [0.52, 0.509, 0.485] } } }, "joint": { "recess": 0.001 } }
+        ]
+    },
+    {
+        "name": "floor-mottled-8716",
+        "reference": "ConcreteFloorMottled_8716_Poliigon/8K",
+        "width": 2.5,
+        "formed": [
+            { "stage": "material_concrete", "base": "washed_gravel", "matrix": { "body": { "color": [0.32, 0.266, 0.223] } }, "exposure": { "recess": 0.0004 } },
+            { "stage": "material_abrasion", "base": "honed" }
+        ]
+    },
+    {
+        "name": "honed-polished-8663",
+        "reference": "ConcreteHonedPolished_8663_Poliigon/8K",
+        "width": 2.5,
+        "formed": [
+            { "stage": "material_concrete", "base": "trowelled", "matrix": { "body": { "color": [0.192, 0.049, 0.008] } } },
+            { "stage": "material_fractures", "base": "crazing" },
+            { "stage": "material_abrasion", "base": "fine_honed" }
+        ]
+    },
+    {
+        "name": "panels-vertical-pigmented",
+        "reference": "ConcretePanelsVerticalPigmented003_Poliigon/8k",
+        "width": 3,
+        "formed": [
+            { "stage": "material_units", "base": "plywood_form", "size": [1.4985, 1.4985], "joint": [0.0015, 0.0015] },
+            { "stage": "material_panel", "base": "birch" },
+            { "stage": "material_paint", "base": "varnished" },
+            { "stage": "material_concrete", "base": "red_pigmented", "matrix": { "body": { "color": [0.45, 0.082, 0.037] } } }
+        ]
+    },
+    {
+        "name": "urban-wall-001",
+        "reference": "UrbanConcreteWall001_Poliigon",
+        "width": 2.5,
+        "formed": [
+            { "stage": "material_concrete", "base": "blowholed", "matrix": { "body": { "color": [0.146, 0.088, 0.061] } } },
+            { "stage": "material_spots", "base": "ironstone", "marks": { "share": 0.08, "size": 0.008 } },
+            { "stage": "material_stain", "base": "rained" }
         ]
     }
 ]

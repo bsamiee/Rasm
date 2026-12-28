@@ -71,7 +71,7 @@
         "name": "multi-coat-plaster",
         "reference": "Peeling Multi-Coat Painted Plaster, Cream_12249_Poliigon",
         "width": 2.5,
-        "missing": "A band of the wall where every coat failed further than below it",
+        "fields": { "course": { "stage": "field_ramp", "start": [0, 0, 0], "end": [0, 2.5, 0], "past": "held" } },
         "formed": [
             { "stage": "material_plaster", "base": "gypsum_skim" },
             {
@@ -90,7 +90,19 @@
                         },
                         "strokes": "brush",
                         "seed": 73,
-                        "loss": { "fronts": { "preference": { "reach": 0.01, "clustering": 1.4, "cluster": 1.1 }, "sites": { "spacing": 0.45, "delay": 3.5, "speed": 0.06, "speed_spread": 1.5, "raggedness": 0.9, "generations": 7 }, "seed": 82 }, "age": 1.0 }
+                        "loss": {
+                            "fronts": { "preference": { "reach": 0.01, "clustering": 1.4, "cluster": 1.1 }, "sites": { "spacing": 0.45, "delay": 3.5, "speed": 0.06, "speed_spread": 1.5, "raggedness": 0.9, "generations": 7 }, "seed": 82 },
+                            "age": {
+                                "field": "course",
+                                "knots": [
+                                    [0, 1.0],
+                                    [0.8, 1.7],
+                                    [1.25, 1.0],
+                                    [2.5, 0.72]
+                                ],
+                                "blend": "linear"
+                            }
+                        }
                     },
                     {
                         "name": "second",
@@ -105,7 +117,19 @@
                         },
                         "strokes": "brush",
                         "seed": 74,
-                        "loss": { "fronts": { "preference": { "reach": 0.01, "clustering": 1.4, "cluster": 1.1 }, "sites": { "spacing": 0.45, "delay": 3.5, "speed": 0.06, "speed_spread": 1.5, "raggedness": 0.9, "generations": 7 }, "seed": 82 }, "age": 1.35 }
+                        "loss": {
+                            "fronts": { "preference": { "reach": 0.01, "clustering": 1.4, "cluster": 1.1 }, "sites": { "spacing": 0.45, "delay": 3.5, "speed": 0.06, "speed_spread": 1.5, "raggedness": 0.9, "generations": 7 }, "seed": 82 },
+                            "age": {
+                                "field": "course",
+                                "knots": [
+                                    [0, 1.35],
+                                    [0.8, 2.295],
+                                    [1.25, 1.35],
+                                    [2.5, 0.972]
+                                ],
+                                "blend": "linear"
+                            }
+                        }
                     },
                     {
                         "name": "third",
@@ -120,7 +144,19 @@
                         },
                         "strokes": "brush",
                         "seed": 75,
-                        "loss": { "fronts": { "preference": { "reach": 0.01, "clustering": 1.4, "cluster": 1.1 }, "sites": { "spacing": 0.45, "delay": 3.5, "speed": 0.06, "speed_spread": 1.5, "raggedness": 0.9, "generations": 7 }, "seed": 82 }, "age": 1.7 }
+                        "loss": {
+                            "fronts": { "preference": { "reach": 0.01, "clustering": 1.4, "cluster": 1.1 }, "sites": { "spacing": 0.45, "delay": 3.5, "speed": 0.06, "speed_spread": 1.5, "raggedness": 0.9, "generations": 7 }, "seed": 82 },
+                            "age": {
+                                "field": "course",
+                                "knots": [
+                                    [0, 1.7],
+                                    [0.8, 2.89],
+                                    [1.25, 1.7],
+                                    [2.5, 1.224]
+                                ],
+                                "blend": "linear"
+                            }
+                        }
                     },
                     {
                         "name": "fourth",
@@ -135,7 +171,19 @@
                         },
                         "strokes": "brush",
                         "seed": 76,
-                        "loss": { "fronts": { "preference": { "reach": 0.01, "clustering": 1.4, "cluster": 1.1 }, "sites": { "spacing": 0.45, "delay": 3.5, "speed": 0.06, "speed_spread": 1.5, "raggedness": 0.9, "generations": 7 }, "seed": 82 }, "age": 2.0 }
+                        "loss": {
+                            "fronts": { "preference": { "reach": 0.01, "clustering": 1.4, "cluster": 1.1 }, "sites": { "spacing": 0.45, "delay": 3.5, "speed": 0.06, "speed_spread": 1.5, "raggedness": 0.9, "generations": 7 }, "seed": 82 },
+                            "age": {
+                                "field": "course",
+                                "knots": [
+                                    [0, 2.0],
+                                    [0.8, 3.4],
+                                    [1.25, 2.0],
+                                    [2.5, 1.44]
+                                ],
+                                "blend": "linear"
+                            }
+                        }
                     },
                     {
                         "name": "fifth",
@@ -150,7 +198,19 @@
                         },
                         "strokes": "brush",
                         "seed": 77,
-                        "loss": { "fronts": { "preference": { "reach": 0.01, "clustering": 1.4, "cluster": 1.1 }, "sites": { "spacing": 0.45, "delay": 3.5, "speed": 0.06, "speed_spread": 1.5, "raggedness": 0.9, "generations": 7 }, "seed": 82 }, "age": 2.3 }
+                        "loss": {
+                            "fronts": { "preference": { "reach": 0.01, "clustering": 1.4, "cluster": 1.1 }, "sites": { "spacing": 0.45, "delay": 3.5, "speed": 0.06, "speed_spread": 1.5, "raggedness": 0.9, "generations": 7 }, "seed": 82 },
+                            "age": {
+                                "field": "course",
+                                "knots": [
+                                    [0, 2.3],
+                                    [0.8, 3.91],
+                                    [1.25, 2.3],
+                                    [2.5, 1.656]
+                                ],
+                                "blend": "linear"
+                            }
+                        }
                     }
                 ]
             }
@@ -160,9 +220,8 @@
         "name": "concrete-ceiling",
         "reference": "Weathered Peeling Paint Concrete Ceiling, Grey_12128_Poliigon",
         "width": 2.5,
-        "missing": "Cover spalled in lines along the bars, with the rusted bars in the bottom of the groove",
         "formed": [
-            { "chain": "plywood_formed_concrete_wall" },
+            { "chain": "bars_through_lost_cover" },
             {
                 "stage": "material_paint",
                 "coats": [

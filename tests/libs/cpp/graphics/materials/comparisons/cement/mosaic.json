@@ -5,7 +5,8 @@
         "width": 2.000000238418579,
         "formed": [
             { "stage": "material_terrazzo", "base": "mixed_palladiana", "mixes": { "joints": { "chips": { "packing": { "volume": 0.25 } } } }, "panels": { "size": [0.62, 0.62], "joint": [0.05, 0.05], "depth": 0.003, "bond": "stack" } },
-            { "stage": "material_abrasion", "base": "honed" },
+            { "chain": "terrazzo_ground_and_grouted" },
+            { "stage": "material_abrasion", "base": "terrazzo_honed" },
             { "stage": "material_dust", "base": "household", "up": [0.0, 0.0, 1.0] }
         ]
     }

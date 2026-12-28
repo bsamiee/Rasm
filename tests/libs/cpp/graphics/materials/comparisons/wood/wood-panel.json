@@ -1,0 +1,6 @@
+[
+    { "name": "ambientcg-chipboard-004", "reference": "Chipboard 004_ambientCG#procedural", "width": 0.5, "formed": [{ "stage": "material_panel", "base": "chipboard" }] },
+    { "name": "substance-natural-cross-laminated-wood-timber", "reference": "Natural Cross Laminated Wood Timber_Substance", "width": 0.8, "formed": [{ "chain": "strip_glued_spruce" }] },
+    { "name": "polyhaven-oriented-strand-board", "reference": "Oriented Strand Board_Poly Haven", "width": 2.51, "formed": [{ "stage": "material_panel", "base": "oriented" }] },
+    { "name": "polyhaven-plywood", "reference": "Plywood_Poly Haven", "width": 0.5, "formed": [{ "chain": "rotary_meranti_veneer" }] }
+]

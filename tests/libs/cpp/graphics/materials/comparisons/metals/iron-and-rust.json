@@ -2,8 +2,56 @@
     {
         "name": "ambientcg-grate-002",
         "reference": "Grate 002_ambientCG#scan",
-        "missing": "A model, not a surface: frame, bars and the hole below. Its iron is the chain",
-        "formed": [{ "stage": "material_alloy", "base": "iron" }, { "chain": "sand_cast_skin" }, { "stage": "material_grain_structure", "base": "cast", "slope": 0.005 }, { "stage": "material_corrosion", "base": "layered_rust", "age": 15 }]
+        "width": 0.5,
+        "source": "Width estimated from a cast drain with bars on 50 mm centers",
+        "missing": "The openings show through the bars, but a surface cannot show the drain walls below them",
+        "fields": {
+            "frame": { "stage": "field_shape", "figures": [{ "base": "band", "shape": { "first": [0.214, 0.136, 0, 0] } }], "place": { "origin": [0.25, 0.25, 0] } },
+            "slots": { "stage": "field_stroke", "waypoints": "M.11 .151V.349M.16 .144V.356M.21 .144V.356M.26 .144V.356M.31 .144V.356M.36 .144V.356M.41 .151V.349", "width": 1, "reach": 0.025, "period": [0.5, 0.5] }
+        },
+        "formed": [
+            { "stage": "material_alloy", "base": "iron" },
+            { "chain": "sand_cast_skin" },
+            { "stage": "material_grain_structure", "base": "cast", "slope": 0.005 },
+            { "stage": "material_corrosion", "base": "layered_rust", "age": 15 },
+            {
+                "stage": "material_displacement",
+                "height": {
+                    "field": "frame",
+                    "knots": [
+                        [-0.005, 0.01],
+                        [0.005, -0.002]
+                    ],
+                    "blend": "linear"
+                }
+            },
+            {
+                "stage": "material_displacement",
+                "height": {
+                    "field": "slots",
+                    "knots": [
+                        [0.014, -0.023],
+                        [0.018, 0]
+                    ],
+                    "blend": "linear"
+                }
+            },
+            {
+                "stage": "material_adjustment",
+                "property": "geometry_opacity",
+                "operation": "over",
+                "value": [0, 0, 0, 0],
+                "share": {
+                    "field": "slots",
+                    "knots": [
+                        [0.012, 1],
+                        [0.013, 0]
+                    ],
+                    "blend": "linear"
+                }
+            },
+            { "stage": "material_abrasion", "base": "handled" }
+        ]
     },
     {
         "name": "corrugated-rust",
@@ -103,7 +151,7 @@
         "name": "peeling-metal-sheet",
         "reference": "Peeling Painted Metal Sheet, White And Rust_11110_Poliigon",
         "width": 2.5,
-        "missing": "Flakes that stand off and hide what is under them: a height has one value a place, so a curl ends at its own edge",
+        "missing": "A flake can curl up at its edge, but the height map cannot show its underside over the paint below",
         "formed": [
             { "stage": "material_alloy", "base": "carbon_steel" },
             { "stage": "material_metal_finish", "base": "roll_ground" },
@@ -199,6 +247,8 @@
         "reference": "Corten Weathering Steel Panel, Rust Orange_12544_Poliigon",
         "width": 2.5,
         "formed": [
+            { "stage": "material_units", "base": "sheets", "size": [1.242, 2.49], "joint": [0.008, 0.01], "depth": 0.014 },
+            { "stage": "material_profile", "base": "flat_plate", "pitch": 1.25 },
             { "stage": "material_alloy", "base": "carbon_steel" },
             { "stage": "material_metal_finish", "base": "roll_ground", "name": "roll" },
             { "stage": "material_corrosion", "base": "weathering_steel_10_years" }
@@ -243,6 +293,47 @@
             { "stage": "material_metal_finish", "base": "roll_ground", "name": "roll" },
             { "stage": "material_stamping", "base": "diamond", "worn": 0.0002 },
             { "stage": "material_corrosion", "base": "layered_rust", "age": 30, "system": { "outer": { "goethite": { "matter": { "sealing": 15 } } } } }
+        ]
+    },
+    {
+        "name": "polyhaven-metal-grate-rusty",
+        "reference": "Metal Grate Rusty_Poly Haven",
+        "width": 0.5,
+        "formed": [
+            { "stage": "material_stamping", "base": "tread_grate" },
+            { "stage": "material_alloy", "base": "carbon_steel" },
+            { "stage": "material_metal_finish", "base": "roll_ground", "name": "roll" },
+            { "stage": "material_corrosion", "base": "pitted_rust" }
+        ]
+    },
+    {
+        "name": "polyhaven-green-metal-rust",
+        "reference": "Green Metal Rust_Poly Haven",
+        "width": 1.0,
+        "formed": [
+            { "stage": "material_alloy", "base": "carbon_steel" },
+            { "stage": "material_metal_finish", "base": "roll_ground" },
+            { "stage": "material_protective_paint", "base": "weathered_steel" }
+        ]
+    },
+    {
+        "name": "ambientcg-rust-004",
+        "reference": "Rust 004_ambientCG#procedural",
+        "width": 0.4,
+        "formed": [
+            { "stage": "material_alloy", "base": "carbon_steel" },
+            { "stage": "material_metal_finish", "base": "roll_ground", "name": "roll" },
+            { "stage": "material_corrosion", "base": "pitted_rust" }
+        ]
+    },
+    {
+        "name": "polyhaven-rust-coarse-01",
+        "reference": "Rust Coarse 01_Poly Haven",
+        "width": 2.1999998092651367,
+        "formed": [
+            { "stage": "material_alloy", "base": "carbon_steel" },
+            { "stage": "material_metal_finish", "base": "roll_ground", "name": "roll" },
+            { "stage": "material_corrosion", "base": "weathering_steel_10_years" }
         ]
     }
 ]

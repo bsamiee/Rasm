@@ -2,6 +2,8 @@
     {
         "name": "ambientcg-cardboard-002",
         "reference": "Cardboard 002_ambientCG#procedural",
+        "width": 0.4,
+        "source": "Width estimated at the scale of the corrugated cardboard scan",
         "formed": [
             { "stage": "material_paper", "base": "kraft", "pulp": { "color": [0.495, 0.279, 0.074], "mottle": 0.14, "grade": { "weight": 0.6, "density": 500.0, "formation": 0.067, "floc": 0.03 } } },
             { "stage": "material_corrugation", "base": "washboard_e", "flutes": { "pitch": [0.0034, 0.0], "depth": -0.00012 } }
@@ -29,7 +31,13 @@
             }
         ]
     },
-    { "name": "ambientcg-paper-001", "reference": "Paper 001_ambientCG#approximated", "formed": [{ "stage": "material_paper", "base": "watercolor", "pulp": { "color": [0.909, 0.9, 0.885] }, "tooth": { "amplitude": 3.9e-5, "wavelength": 0.00361 } }] },
+    {
+        "name": "ambientcg-paper-001",
+        "reference": "Paper 001_ambientCG#approximated",
+        "width": 0.3,
+        "source": "Width estimated for a sheet of writing paper",
+        "formed": [{ "stage": "material_paper", "base": "watercolor", "pulp": { "color": [0.909, 0.9, 0.885] }, "tooth": { "amplitude": 3.9e-5, "wavelength": 0.00361 } }]
+    },
     {
         "name": "lokta",
         "reference": "Raw Nepalese Lokta Paper_10072_Poliigon",
@@ -63,6 +71,56 @@
                     { "strands": { "length": 0.013, "length_spread": 0.8, "width": 0.00016, "width_spread": 0.5, "depth": 3e-5, "curvature_spread": 160.0, "orientation_spread": 3.1416, "density": 0.012, "density_spread": 0.8, "taper": 0.3, "seed": 13 }, "color": [0.03, 0.045, 0.05], "scattering": 20.0, "lift": 1.0 }
                 ]
             }
+        ]
+    },
+    { "name": "cardboard-1", "reference": "Cardboard 1_Textures", "width": 0.5, "source": "Width estimated in the reference study", "formed": [{ "stage": "material_paper", "base": "kraft", "pulp": { "color": [0.338, 0.226, 0.162], "grade": { "weight": 0.22 } }, "roughness": 0.65 }] },
+    {
+        "name": "cardboard-2",
+        "reference": "Cardboard 2_Textures",
+        "width": 0.5,
+        "formed": [
+            { "stage": "material_paper", "base": "kraft", "pulp": { "color": [0.313, 0.206, 0.119], "grade": { "weight": 0.26 } }, "roughness": 0.64 },
+            { "stage": "material_pressing", "base": "shallow", "with": [] }
+        ]
+    },
+    {
+        "name": "cardboard-bottom",
+        "reference": "Cardboard Bottom Layer_Textures",
+        "width": 0.3,
+        "formed": [
+            { "stage": "material_paper", "base": "kraft", "pulp": { "color": [0.33, 0.205, 0.096], "grade": { "weight": 0.16 } }, "roughness": 0.88 },
+            { "stage": "material_corrugation", "base": "single_face", "flutes": { "pitch": [0.0075, 0] }, "residue": 0.5 }
+        ]
+    },
+    {
+        "name": "cardboard-top",
+        "reference": "Cardboard Top Layer_Textures",
+        "width": 0.3,
+        "formed": [
+            { "stage": "material_paper", "base": "kraft", "pulp": { "color": [0.368, 0.227, 0.11], "grade": { "weight": 0.16 } }, "roughness": 0.8 },
+            { "stage": "material_corrugation", "base": "double_backer", "flutes": { "pitch": [0.0075, 0] } }
+        ]
+    },
+    {
+        "name": "cardboard-wavy",
+        "reference": "Cardboard Wavy Layer_Textures",
+        "width": 0.3,
+        "source": "Width estimated in the reference study",
+        "formed": [
+            { "stage": "material_paper", "base": "kraft", "pulp": { "color": [0.532, 0.36, 0.196], "grade": { "weight": 0.125 } }, "roughness": 0.88 },
+            { "stage": "material_corrugation", "base": "medium_c", "flutes": { "pitch": [0.0075, 0] }, "glue": [0.00132, 0.00146], "residue": 0.7 }
+        ]
+    },
+    {
+        "name": "cardboard-dirty",
+        "reference": "Dirty Cardboard_Textures",
+        "width": 0.5,
+        "source": "Width estimated in the reference study",
+        "formed": [
+            { "stage": "material_paper", "base": "kraft", "pulp": { "color": [0.335, 0.194, 0.09], "grade": { "weight": 0.16 } }, "roughness": 0.84 },
+            { "stage": "material_corrugation", "base": "washboard_a" },
+            { "stage": "material_dust", "base": "household", "years": 4, "preference": { "pit": 2, "reach": 0.004 } },
+            { "stage": "material_stain", "base": "water_spots" }
         ]
     }
 ]

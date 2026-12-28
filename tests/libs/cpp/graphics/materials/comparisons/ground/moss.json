@@ -1,5 +1,15 @@
 [
     {
+        "name": "ambientcg-moss-001",
+        "reference": "Moss 001_ambientCG#scan",
+        "width": 0.45,
+        "formed": [
+            { "stage": "material_bed", "base": "loose_earth" },
+            { "stage": "material_litter", "base": "moss_shoots" },
+            { "stage": "material_litter", "base": "dry_leaves" }
+        ]
+    },
+    {
         "name": "reindeer-lichen",
         "reference": "Grey Reindeer Lichen_Textures",
         "width": 1.0,
@@ -37,7 +47,8 @@
                         "parts": { "limestone": { "share": 0.05 }, "sandstone": { "share": 0.55 }, "verona": { "share": 0.1 } }
                     }
                 }
-            }
+            },
+            { "stage": "material_growth", "base": "moss" }
         ]
     },
     {
@@ -57,7 +68,8 @@
         "formed": [
             { "chain": "trodden_clay" },
             { "stage": "material_litter", "base": "straw", "debris": { "straw": { "color": [[0, [0.2, 0.17, 0.07]]], "heap": { "share": 2.5, "clustering": { "reach": [0.6, 0.6, 0.0] } } } } },
-            { "stage": "material_litter", "base": "sparse_grass", "leaves": { "blade": { "leaf": { "changes": { "autumn": { "share": 0.5, "course": [] }, "death": { "share": 0.35 } } }, "heap": { "share": 2.5, "clustering": { "reach": [0.6, 0.6, 0.0] } } } } }
+            { "stage": "material_litter", "base": "sparse_grass", "leaves": { "blade": { "leaf": { "changes": { "autumn": { "share": 0.5, "course": [] }, "death": { "share": 0.35 } } }, "heap": { "share": 2.5, "clustering": { "reach": [0.6, 0.6, 0.0] } } } } },
+            { "stage": "material_litter", "base": "moss_shoots" }
         ]
     }
 ]

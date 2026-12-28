@@ -3,5 +3,6 @@
     { "name": "coarse-large", "reference": "Large Coarse Gravel_12328_Poliigon", "width": 2.5, "formed": [{ "stage": "material_bed", "base": "crushed_stone", "stones": { "aggregate": { "packing": { "grading": "astm_4" }, "parts": [{ "name": "sandstone", "kind": "sandstone", "share": 1.0 }] } } }] },
     { "name": "crushed-basalt", "reference": "Loose Crushed Basalt Gravel, Charcoal Grey_11558_Poliigon", "width": 2.5, "formed": [{ "stage": "material_bed", "base": "crushed_stone" }] },
     { "name": "loose", "reference": "Loose Gravel Ground_12422_Poliigon", "width": 2.5, "formed": [{ "stage": "material_bed", "base": "scree" }] },
-    { "name": "river-pebbles", "reference": "Pebbles_Textures", "width": 2.0, "formed": [{ "stage": "material_bed", "base": "shingle" }] }
+    { "name": "river-pebbles", "reference": "Pebbles_Textures", "width": 2.0, "formed": [{ "stage": "material_bed", "base": "shingle" }] },
+    { "name": "polyhaven-ganges-river-pebbles", "reference": "Ganges River Pebbles_Poly Haven", "width": 2.16, "formed": [{ "stage": "material_bed", "base": "river_pebbles" }] }
 ]

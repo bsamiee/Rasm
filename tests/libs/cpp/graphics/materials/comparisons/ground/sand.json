@@ -1,5 +1,14 @@
 [
     {
+        "name": "polyhaven-sand-01",
+        "reference": "Sand 01_Poly Haven",
+        "width": 1.5,
+        "formed": [
+            { "stage": "material_bed", "base": "sand", "fines": { "body": { "color": [0.408, 0.345, 0.232] } } },
+            { "stage": "material_crests", "base": "wind_ripples", "wavelength": 0.118, "steepness": 0.038, "spread": 0.46 }
+        ]
+    },
+    {
         "name": "compacted-fine",
         "reference": "Fine Compacted Sand_12368_Poliigon",
         "width": 2.5,

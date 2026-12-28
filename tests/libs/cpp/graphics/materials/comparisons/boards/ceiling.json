@@ -4,14 +4,14 @@
         "reference": "Ceiling Interior_Poly Haven",
         "width": 2.0,
         "formed": [
-            { "stage": "material_bed", "base": "sand", "fines": { "body": { "color": [0.2, 0.158, 0.13], "roughness": 0.76 }, "speckle": 0.0, "relief": 0.0002, "pitch": 0.01 }, "swell": { "amplitude": 0.00097, "wavelength": 1.31 } },
-            { "stage": "material_crests", "base": "wind_ripples", "wavelength": 0.035, "steepness": 0.09, "direction": 2.2, "run": 1.6, "spread": 0.55, "repose": 0.45, "sorting": 0.0 }
+            { "stage": "material_plaster", "base": "sand_float", "coats": { "undercoat": { "mix": { "matrix": { "body": { "color": [0.2, 0.158, 0.13], "roughness": 0.76 }, "relief": 0.00031, "pitch": 0.01 } } } } },
+            { "stage": "material_application", "base": "brush", "pass": [0.18, 0.1] }
         ]
     },
     {
         "name": "ambientcg-office-ceiling-005",
         "reference": "Office Ceiling 005_ambientCG#procedural",
         "width": 13.0,
-        "formed": [{ "stage": "material_acoustic_tile", "base": "fissured", "body": { "body": { "color": [0.89, 0.89, 0.89] } }, "tiles": { "size": [1.58, 1.58], "joint": [0.03, 0.03] }, "rail": { "color": [0.8, 0.8, 0.8] }, "fitting": { "color": [0.13, 0.13, 0.13], "roughness": 0.3, "ior": 1.5 }, "fittings": [4, 4] }]
+        "formed": [{ "stage": "material_acoustic_tile", "base": "fissured", "body": { "body": { "color": [0.89, 0.89, 0.89] } }, "tiles": { "size": [0.62, 0.62], "joint": [0.03, 0.03] }, "rail": { "color": [0.8, 0.8, 0.8] }, "fitting": { "color": [0.13, 0.13, 0.13], "roughness": 0.3, "ior": 1.5 }, "fittings": [5, 5] }]
     }
 ]

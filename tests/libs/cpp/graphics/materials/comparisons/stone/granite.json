@@ -11,6 +11,8 @@
     {
         "name": "ambientcg-granite-002a",
         "reference": "Granite 002A_ambientCG#procedural",
+        "width": 1,
+        "source": "Width estimated for a meter of cut granite",
         "formed": [
             { "stage": "material_granite", "base": "bianco_sardo", "growth": { "domain": 0.005, "seed": 23 } },
             { "stage": "material_abrasion", "base": "fine_honed" }
@@ -57,7 +59,7 @@
         "reference": "Polished Granite Stone Slab, Grey_11898_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_granite", "base": "quartzite" },
+            { "stage": "material_granite", "base": "bianco_sardo", "phases": { "mica": { "growth": { "population": { "share": 0.18 } } } } },
             { "stage": "material_abrasion", "base": "polished" }
         ]
     },
@@ -82,8 +84,9 @@
     {
         "name": "polyhaven-granite-tile",
         "reference": "Granite Tile_Poly Haven",
+        "width": 2.3,
         "formed": [
-            { "stage": "material_units", "base": "wall_tile", "bond": "stack", "size": [0.3, 0.3], "joint": [0.003, 0.003], "depth": 0.008 },
+            { "stage": "material_units", "base": "wall_tile", "bond": "stack", "size": [0.457, 0.457], "joint": [0.003, 0.003], "depth": 0.008 },
             { "stage": "material_granite", "base": "bianco_sardo" },
             { "stage": "material_abrasion", "base": "polished" },
             { "stage": "material_pointing", "base": "cement", "mortar": { "matrix": { "body": { "color": [0.29, 0.28, 0.27] } } }, "joint": { "recess": 0.0015 } }

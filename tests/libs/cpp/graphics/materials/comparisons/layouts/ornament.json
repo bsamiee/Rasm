@@ -1,0 +1,25 @@
+[
+    {
+        "name": "moorish-panel",
+        "reference": "Moorish Panel_Textures",
+        "width": 1,
+        "source": "Width estimated for a meter of carved interlace. The supplier gives no color, so the raised bands are brass over gypsum",
+        "fields": { "stars": { "stage": "field_ornament", "base": "octagon_stars", "size": 0.205, "strap": { "width": 0.19 } } },
+        "formed": [
+            { "stage": "material_plaster", "base": "gypsum" },
+            { "stage": "material_engraving", "base": "carved_leaves" },
+            {
+                "stage": "material_layer",
+                "share": { "field": "stars" },
+                "thickness": 0.007,
+                "leveling": 0.86,
+                "with": [
+                    { "stage": "material_alloy", "base": "brass" },
+                    { "stage": "material_metal_finish", "base": "hand_rub", "roughness": 0.42 },
+                    { "stage": "material_tarnish", "base": "aged_brass" }
+                ]
+            },
+            { "stage": "material_adjustment", "property": "height", "operation": "sum", "value": [0.002, 0, 0, 0], "share": { "field": "stars", "lane": "y" } }
+        ]
+    }
+]

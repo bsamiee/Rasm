@@ -2,6 +2,8 @@
     {
         "name": "ambientcg-onyx-015",
         "reference": "Onyx 015_ambientCG#procedural",
+        "width": 1,
+        "source": "Width estimated for a meter of sawn onyx",
         "formed": [
             { "stage": "material_rock", "base": "onyx" },
             { "stage": "material_abrasion", "base": "polished" }
@@ -12,15 +14,7 @@
         "reference": "Onyx Polished Marble Slab, Emerald Green_13123_Poliigon",
         "width": 2.5,
         "formed": [
-            {
-                "stage": "material_rock",
-                "base": "cipollino",
-                "slabs": { "turn": 1.05 },
-                "minerals": { "calcite": { "body": { "color": [0.27, 0.29, 0.19], "free_path": [0.0003, 0.0003, 0.0002] } }, "chlorite": { "body": { "color": [0.1, 0.135, 0.055] } }, "epidote": { "body": { "color": [0.25, 0.085, 0.02] } }, "muscovite": { "body": { "color": [0.16, 0.19, 0.105] } } },
-                "strata": { "schist": { "content": [0.42, 0.02, 0.3] } },
-                "layering": { "laminae": { "thickness": 0.003 }, "folds": { "major": { "amplitude": 0.05, "wavelength": 0.4 }, "crenulation": { "amplitude": 0.06, "wavelength": 1.2 } } },
-                "partings": [{ "name": "seams", "seam": { "thickness": 0.0022, "occupancy": 0.03, "reach": 0.12, "swelling": 2.5 }, "mineral": "epidote" }]
-            },
+            { "stage": "material_rock", "base": "onyx_green", "slabs": { "turn": 1.05 } },
             { "stage": "material_abrasion", "base": "polished" }
         ]
     },
@@ -53,53 +47,6 @@
                 "veins": { "healed": { "width": 0, "fractures": { "network": { "aperture": 0 } } } }
             },
             { "stage": "material_abrasion", "base": "polished" }
-        ]
-    },
-    {
-        "name": "quartzite-black-gold",
-        "reference": "Exotic Quartzite Polished Stone, Black And Gold_13118_Poliigon",
-        "width": 2.5,
-        "formed": [
-            {
-                "stage": "material_rock",
-                "base": "palissandro",
-                "slabs": { "turn": 0.5 },
-                "minerals": {
-                    "dolomite": { "body": { "color": [0.64, 0.6, 0.53], "roughness": 0.12 } },
-                    "phlogopite": { "body": { "color": [0.055, 0.062, 0.072] }, "gathering": 1.0 },
-                    "ankerite": { "body": { "color": [0.2, 0.21, 0.22], "roughness": 0.13 }, "gathering": -1.0 },
-                    "graphite": { "body": { "color": [0.72, 0.5, 0.2], "free_path": [0.0003, 0.0002, 0.0001], "roughness": 0.24 }, "gathering": -0.667, "laminae": { "contrast": 2.8, "coherence": 0.36 } }
-                },
-                "mottle": { "contrast": 0.87 },
-                "strata": { "cream": { "content": [0.5, 0.18, 0.12] }, "tan": { "content": [0.5, 0.18, 0.12] }, "brown": { "content": [0.5, 0.18, 0.12] }, "blue": { "content": [0.5, 0.18, 0.12] } },
-                "veins": { "fault": { "width": 0, "fractures": { "network": { "aperture": 0 } } } },
-                "inclusions": {
-                    "knots": {
-                        "bodies": {
-                            "grading": {
-                                "sieves": [
-                                    { "opening": 0.342, "passing": 1.0 },
-                                    { "opening": 0.0427, "passing": 0.0 }
-                                ]
-                            },
-                            "shape": { "flatness": 0.53, "raggedness": 0.133 },
-                            "volume": 0.0117,
-                            "film": 0.09,
-                            "clustering": { "reach": [3.4, 3.4, 3.4] }
-                        }
-                    }
-                }
-            },
-            { "stage": "material_abrasion", "base": "polished" }
-        ]
-    },
-    {
-        "name": "quartzite-honed-banded",
-        "reference": "Quartzite Honed Banded Stone_13184_Poliigon",
-        "width": 0.3,
-        "formed": [
-            { "stage": "material_rock", "base": "quartzite_banded" },
-            { "stage": "material_abrasion", "base": "honed" }
         ]
     }
 ]

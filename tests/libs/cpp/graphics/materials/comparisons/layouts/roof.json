@@ -2,9 +2,9 @@
     {
         "name": "polyhaven-clay-roof-tiles-02",
         "reference": "Clay Roof Tiles 02_Poly Haven",
-        "width": 4.5,
+        "width": 2.5,
         "formed": [
-            { "stage": "material_fired_clay", "base": "barrel_tile", "clays": { "red": { "body": { "matrix": { "body": { "color": [0.24, 0.075, 0.034] } } } } }, "kiln": { "lots": { "red": { "spread": 40.0 } } } },
+            { "stage": "material_fired_clay", "base": "barrel_tile", "clays": { "red": { "body": { "matrix": { "body": { "color": [0.24, 0.075, 0.034] } } } } }, "kiln": { "lots": { "red": { "spread": 40.0 } } }, "units": { "size": [0.106, 0.198], "lap": [0, 0.037] } },
             { "stage": "material_growth", "base": "soot" }
         ]
     },
@@ -23,20 +23,22 @@
         "name": "polyhaven-reed-roof-04",
         "reference": "Reed Roof 04_Poly Haven",
         "width": 2.5,
+        "missing": "The culms carry the color and relief of reeds but lack the hollow ends of cut bundles at the eaves",
         "formed": [
             {
                 "stage": "material_units",
-                "base": "barrel_tiles",
-                "size": [0.005, 0.183],
-                "joint": [0.0004, 0],
+                "base": "slender_culms",
+                "size": [0.183, 0.005],
+                "joint": [0, 0.0004],
                 "depth": 0.006,
                 "bond": { "base": "raking", "divisions": { "stretchers": { "scatter": [0.25, 0, 0] } } },
-                "tolerance": { "shift": [0.002, 0.03], "size": [0.001, 0.048], "tilt": [0.15, 0.03], "turn": 0.08, "thickness": 0.004, "wander": 0.0003, "reach": 0.03, "raggedness": 0.5, "drift": 0.02, "span": 0.6 },
-                "edge": { "width": 0.0015, "depth": 0.001, "fullness": 2, "corner": 0.001 },
-                "crown": { "rise": [0.0026, 0], "fullness": 2, "share": 1, "rolls": 1 },
-                "lap": [0, 0.045]
+                "tolerance": { "size": [0.045, 0.0007], "shift": [0.028, 0.001], "tilt": [0.03, 0.15], "turn": 0.08, "thickness": 0.003, "reach": 0.03, "span": 0.6 },
+                "edge": "square",
+                "lap": [0.045, 0],
+                "angle": 1.5708
             },
-            { "stage": "material_mix", "base": "clay_buff", "matrix": { "body": { "color": [0.37, 0.27, 0.155], "roughness": 0.85 }, "porosity": 0.3, "relief": 4e-5, "mottle": 0.12 }, "aggregate": { "packing": { "volume": 0.0 } } },
+            { "stage": "material_sawing", "base": "slender_culm", "radius": 0.0025, "wall": 0.0005 },
+            { "stage": "material_culm", "base": "dried", "radius": 0.0025, "wall": 0.0005, "skin": [0.37, 0.27, 0.155], "skin_roughness": 0.85 },
             { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.3, 0.32, 0.36], "roughness": 0.05 } } }
         ]
     }

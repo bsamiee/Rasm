@@ -2,6 +2,8 @@
     {
         "name": "ambientcg-ice-003",
         "reference": "Ice 003_ambientCG#procedural",
+        "width": 1,
+        "source": "Width estimated for a meter of lake ice",
         "formed": [
             { "stage": "material_solid", "base": "black_ice" },
             { "stage": "material_ice_bubbles", "base": "scattered" },

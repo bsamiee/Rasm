@@ -1,15 +1,5 @@
 [
     {
-        "name": "substance-aluminium-close-cell-foam",
-        "reference": "Aluminium Close Cell Foam_Substance",
-        "width": 0.05,
-        "formed": [
-            { "stage": "material_alloy", "base": "aluminum" },
-            { "stage": "material_metal_finish", "base": "bead_blast", "name": "beads" },
-            { "stage": "material_foaming", "base": "closed_cell_metal" }
-        ]
-    },
-    {
         "name": "ambientcg-metal-046b",
         "reference": "Metal 046B_ambientCG#procedural",
         "width": 0.5,
@@ -18,19 +8,6 @@
             { "stage": "material_metal_finish", "base": "roll_ground" },
             { "stage": "material_paint", "coats": [{ "name": "finish", "base": "mill_scale" }] }
         ]
-    },
-    { "name": "substance-cross-brushed-copper", "reference": "Cross Brushed Copper_Substance", "width": 1.0, "formed": [{ "stage": "material_alloy", "base": "copper" }, { "chain": "crosshatched_finish" }, { "stage": "material_tarnish", "base": "fresh" }, { "chain": "handling_marks" }] },
-    {
-        "name": "polyhaven-corrugated-iron",
-        "reference": "Corrugated Iron_Poly Haven",
-        "width": 1.1200000047683716,
-        "formed": [{ "chain": "corrugated_sheets" }, { "stage": "material_alloy", "base": "zinc" }, { "stage": "material_metal_finish", "base": "roll_ground", "name": "roll" }, { "stage": "material_corrosion", "base": "white_rust" }]
-    },
-    {
-        "name": "polyhaven-blue-metal-plate",
-        "reference": "Blue Metal Plate_Poly Haven",
-        "width": 2.5,
-        "formed": [{ "chain": "lapped_plates" }, { "stage": "material_alloy", "base": "carbon_steel" }, { "stage": "material_metal_finish", "base": "roll_ground" }, { "stage": "material_paint", "coats": [{ "name": "finish", "base": "plate_blue" }] }, { "stage": "material_metal_finish", "base": "scuffing" }]
     },
     {
         "name": "ambientcg-painted-metal-004",
@@ -50,58 +27,6 @@
         "formed": [{ "stage": "material_mail", "base": "flat_riveted" }, { "stage": "material_alloy", "base": "chromium" }, { "chain": "scuffed_finish" }, { "stage": "material_tarnish", "base": "straw", "thickness": 0.04 }, { "stage": "material_corrosion", "base": "flash_rust", "age": 0.02 }]
     },
     {
-        "name": "polyhaven-metal-grate-rusty",
-        "reference": "Metal Grate Rusty_Poly Haven",
-        "width": 0.5,
-        "formed": [
-            { "stage": "material_stamping", "base": "tread_grate" },
-            { "stage": "material_alloy", "base": "carbon_steel" },
-            { "stage": "material_metal_finish", "base": "roll_ground", "name": "roll" },
-            { "stage": "material_corrosion", "base": "pitted_rust" }
-        ]
-    },
-    {
-        "name": "polyhaven-green-metal-rust",
-        "reference": "Green Metal Rust_Poly Haven",
-        "width": 1.0,
-        "formed": [
-            { "stage": "material_alloy", "base": "carbon_steel" },
-            { "stage": "material_metal_finish", "base": "roll_ground" },
-            { "stage": "material_protective_paint", "base": "weathered_steel" }
-        ]
-    },
-    {
-        "name": "ambientcg-rust-004",
-        "reference": "Rust 004_ambientCG#procedural",
-        "width": 0.4,
-        "formed": [
-            { "stage": "material_alloy", "base": "carbon_steel" },
-            { "stage": "material_metal_finish", "base": "roll_ground", "name": "roll" },
-            { "stage": "material_corrosion", "base": "pitted_rust" }
-        ]
-    },
-    {
-        "name": "polyhaven-rust-coarse-01",
-        "reference": "Rust Coarse 01_Poly Haven",
-        "width": 2.1999998092651367,
-        "formed": [
-            { "stage": "material_alloy", "base": "carbon_steel" },
-            { "stage": "material_metal_finish", "base": "roll_ground", "name": "roll" },
-            { "stage": "material_corrosion", "base": "weathering_steel_10_years" }
-        ]
-    },
-    {
-        "name": "ambientcg-diamond-plate-008c",
-        "reference": "Diamond Plate 008C_ambientCG#procedural",
-        "width": 0.4,
-        "formed": [
-            { "stage": "material_stamping", "base": "teardrop" },
-            { "stage": "material_alloy", "base": "carbon_steel" },
-            { "stage": "material_metal_finish", "base": "roll_ground" },
-            { "stage": "material_paint", "coats": [{ "name": "finish", "base": "mill_scale" }] }
-        ]
-    },
-    {
         "name": "substance-battered-nickel",
         "reference": "Battered Nickel_Substance",
         "width": 1.0,
@@ -110,30 +35,5 @@
             { "stage": "material_alloy", "base": "nickel" },
             { "stage": "material_metal_finish", "base": "grit_blast", "name": "grit" }
         ]
-    },
-    {
-        "name": "ambientcg-foil-002",
-        "reference": "Foil 002_ambientCG#procedural",
-        "width": 0.3,
-        "formed": [
-            { "stage": "material_alloy", "base": "gold" },
-            { "stage": "material_metal_finish", "base": "mirror_polish", "name": "buff" },
-            { "stage": "material_folding", "base": "foil" }
-        ]
-    },
-    { "name": "ambientcg-metal-009", "reference": "Metal 009_ambientCG#procedural", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "stainless_steel" }, { "chain": "satin_finish" }, { "stage": "material_tarnish", "base": "straw" }] },
-    { "name": "ambientcg-metal-032", "reference": "Metal 032_ambientCG#procedural", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "carbon_steel" }, { "chain": "satin_finish" }, { "stage": "material_tarnish", "base": "blued" }] },
-    {
-        "name": "polyhaven-metal-plate",
-        "reference": "Metal Plate_Poly Haven",
-        "width": 0.5,
-        "formed": [
-            { "stage": "material_stamping", "base": "teardrop" },
-            { "stage": "material_alloy", "base": "carbon_steel" },
-            { "stage": "material_metal_finish", "base": "roll_ground" },
-            { "stage": "material_protective_paint", "base": "weathered_steel" },
-            { "stage": "material_dust", "base": "household", "up": [0.0, 0.0, 1.0] }
-        ]
-    },
-    { "name": "substance-random-brushed-titanium", "reference": "Random Brushed Titanium_Substance", "width": 1.0, "formed": [{ "stage": "material_alloy", "base": "titanium" }, { "chain": "angel_hair_finish" }, { "stage": "material_tarnish", "base": "passive_titanium" }, { "chain": "handling_marks" }] }
+    }
 ]

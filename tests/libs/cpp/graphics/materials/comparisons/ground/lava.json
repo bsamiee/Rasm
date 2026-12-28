@@ -1,4 +1,4 @@
 [
-    { "name": "ambientcg-lava-004", "reference": "Lava 004_ambientCG#procedural", "formed": [{ "stage": "material_lava", "base": "molten" }] },
-    { "name": "ambientcg-lava-005", "reference": "Lava 005_ambientCG#procedural", "formed": [{ "stage": "material_lava", "base": "crusting" }] }
+    { "name": "ambientcg-lava-004", "reference": "Lava 004_ambientCG#procedural", "width": 2.5, "source": "Width estimated at the scale of the volcanic flow", "formed": [{ "stage": "material_lava", "base": "molten" }] },
+    { "name": "ambientcg-lava-005", "reference": "Lava 005_ambientCG#procedural", "width": 2.5, "source": "Width estimated at the scale of the volcanic flow", "formed": [{ "stage": "material_lava", "base": "crusting" }] }
 ]

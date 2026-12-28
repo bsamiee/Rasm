@@ -1,1 +1,1 @@
-[{ "name": "cast", "reference": "Cast Silver Metal_13363_Poliigon", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "silver" }, { "chain": "sand_cast_skin" }] }]
+[{ "name": "cast", "reference": "Cast Silver Metal_13363_Poliigon", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "silver" }, { "chain": "sand_cast_skin" }, { "stage": "material_tarnish", "base": "silver", "age": 0.5, "thickness": 0.006, "rubbed": 0.00032 }] }]

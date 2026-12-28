@@ -1,4 +1,15 @@
 [
+    { "name": "polyhaven-mud-cracked-dry-03", "reference": "Mud Cracked Dry 03_Poly Haven", "width": 1.5, "formed": [{ "chain": "dried_mud" }] },
+    {
+        "name": "polyhaven-brown-mud-leaves-01",
+        "reference": "Brown Mud Leaves 01_Poly Haven",
+        "width": 1.3,
+        "formed": [
+            { "stage": "material_bed", "base": "laterite" },
+            { "stage": "material_litter", "base": "straw" },
+            { "stage": "material_litter", "base": "seedlings" }
+        ]
+    },
     { "name": "cracked-clay-wet", "reference": "Cracked Clay Ground_12358_Poliigon", "width": 2.5, "formed": [{ "chain": "drying_clay" }] },
     { "name": "cracked-playa", "reference": "Cracked Clay Playa Dry Lakebed Ground_12355_Poliigon", "width": 2.5, "formed": [{ "chain": "playa" }] },
     { "name": "laterite-topsoil", "reference": "Loose Laterite Topsoil, Red Brown_11117_Poliigon", "width": 2.5, "formed": [{ "stage": "material_bed", "base": "laterite" }] },

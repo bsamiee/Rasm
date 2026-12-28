@@ -65,7 +65,7 @@
     {
         "name": "substance-quartz-acrylic-polymer",
         "reference": "Quartz Acrylic Polymer_Substance",
-        "width": 0.2,
+        "width": 0.5,
         "formed": [
             {
                 "stage": "material_solid",
@@ -78,5 +78,6 @@
                 "thickness": 0.012
             }
         ]
-    }
+    },
+    { "name": "polyhaven-polystyrene", "reference": "Polystyrene_Poly Haven", "width": 1.5, "formed": [{ "chain": "expanded_polystyrene" }] }
 ]

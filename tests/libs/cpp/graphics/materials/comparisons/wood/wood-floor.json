@@ -3,5 +3,48 @@
     { "name": "chevron-dark", "reference": "Chevron Pattern Oak Wood Flooring_14064_Poliigon", "width": 2.5, "formed": [{ "chain": "smoked_oak_chevron_floor" }] },
     { "name": "chevron-rustic", "reference": "Chevron Rustic Oak Wood Board Flooring_14065_Poliigon", "width": 2.5, "formed": [{ "chain": "rustic_oak_chevron_floor" }] },
     { "name": "herringbone-dark", "reference": "Satin Herringbone Wood Board_14026_Poliigon", "width": 2.5, "formed": [{ "chain": "smoked_oak_herringbone_floor" }] },
-    { "name": "oak-staggered-natural", "reference": "Staggered Oak Wood Plank Flooring, Natural_13837_Poliigon", "width": 2.5, "formed": [{ "chain": "honey_oak_floor" }] }
+    { "name": "oak-staggered-natural", "reference": "Staggered Oak Wood Plank Flooring, Natural_13837_Poliigon", "width": 2.5, "formed": [{ "chain": "honey_oak_floor" }] },
+    { "name": "ambientcg-wood-floor-051", "reference": "Wood Floor 051_ambientCG#procedural", "width": 1.8, "formed": [{ "chain": "golden_oak_strip_floor" }] },
+    { "name": "polyhaven-wood-floor", "reference": "Wood Floor_Poly Haven", "width": 1.7, "formed": [{ "chain": "worn_brown_oak_floor" }] },
+    {
+        "name": "oak-varnish",
+        "reference": "Oak Wood Varnish_Flying Arch",
+        "width": 2,
+        "source": "Width estimated in the reference study",
+        "formed": [
+            { "stage": "material_units", "base": "strips", "size": [0.4995, 0.0795], "joint": [0.0005, 0.0005], "angle": 1.5708 },
+            { "stage": "material_sawing", "base": "plain_shorts" },
+            { "stage": "material_log", "base": "oak" },
+            { "stage": "material_tooling", "base": "brushed" },
+            { "stage": "material_oiling", "base": "brown", "tint": [0.31, 0.26, 0.201] },
+            { "stage": "material_paint", "base": "varnished", "coats": { "varnish": { "film": { "roughness": 0.52 } } } },
+            { "stage": "material_pointing", "base": "floor_dirt" }
+        ]
+    },
+    {
+        "name": "spruce-dark",
+        "reference": "Spruce Dark_Flying Arch",
+        "width": 2,
+        "source": "Width estimated in the reference study",
+        "formed": [
+            { "stage": "material_units", "base": "plank_floor", "size": [2.4, 0.124], "joint": [0.001, 0.001], "angle": 1.5708, "bond": "stack" },
+            { "stage": "material_sawing", "base": "plain" },
+            { "stage": "material_log", "base": "spruce" },
+            { "stage": "material_tooling", "base": "bandsawn" },
+            { "stage": "material_oiling", "base": "ebonized", "roughness": 0.68 }
+        ]
+    },
+    {
+        "name": "spruce-natural",
+        "reference": "Spruce Natural_Flying Arch",
+        "width": 2,
+        "source": "Width estimated in the reference study",
+        "formed": [
+            { "stage": "material_units", "base": "plank_floor", "size": [2.4, 0.124], "joint": [0.001, 0.001], "angle": 1.5708, "bond": "stack" },
+            { "stage": "material_sawing", "base": "plain" },
+            { "stage": "material_log", "base": "spruce", "drying": 0.09 },
+            { "stage": "material_tooling", "base": "planed" },
+            { "stage": "material_oiling", "base": "clear", "roughness": 0.54 }
+        ]
+    }
 ]

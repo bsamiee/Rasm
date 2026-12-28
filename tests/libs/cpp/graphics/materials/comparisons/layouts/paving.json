@@ -36,7 +36,7 @@
         "formed": [
             {
                 "stage": "material_units",
-                "base": "hexagon_pavers",
+                "base": "paving",
                 "turns": 2,
                 "size": [0.58, 0.29],
                 "joint": [0.0015, 0.0015],
@@ -88,7 +88,36 @@
             { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.15, 0.125, 0.095] } } }, "joint": { "recess": 0.006 } }
         ]
     },
-    { "name": "medieval-cobblestone", "reference": "Medieval Cobblestone Pavement_Textures", "width": 3.0, "formed": [{ "stage": "material_concrete", "base": "washed", "matrix": { "body": { "color": [0.13, 0.108, 0.078] } } }] },
+    {
+        "name": "medieval-cobblestone",
+        "reference": "Medieval Cobblestone Pavement_Textures",
+        "width": 3.0,
+        "formed": [
+            {
+                "stage": "material_bed",
+                "base": "river_pebbles",
+                "fines": { "body": { "color": [0.132, 0.092, 0.061] } },
+                "stones": {
+                    "aggregate": {
+                        "packing": {
+                            "volume": 0.81,
+                            "grading": {
+                                "sieves": [
+                                    { "opening": 0.193, "passing": 1 },
+                                    { "opening": 0.145, "passing": 0.69 },
+                                    { "opening": 0.075, "passing": 0.22 },
+                                    { "opening": 0.035, "passing": 0 }
+                                ]
+                            },
+                            "shape": { "base": "river", "roundness": 0.5, "roundness_spread": 0.26 }
+                        }
+                    },
+                    "exposure": { "recess": 0.041, "residue": 0.19 }
+                }
+            },
+            { "stage": "material_abrasion", "base": "trodden" }
+        ]
+    },
     {
         "name": "polyhaven-mossy-cobblestone",
         "reference": "Mossy Cobblestone_Poly Haven",

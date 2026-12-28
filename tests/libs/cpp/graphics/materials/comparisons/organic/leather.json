@@ -12,12 +12,25 @@
     {
         "name": "substance-calfskin-leather-mariposa-emboss",
         "reference": "Calfskin Leather Mariposa Emboss_Substance",
-        "width": 0.3,
-        "missing": "The drawing itself, a picture that pressing.plane follows with a depth of 0.0004, which a chain has no words for",
+        "width": 0.25,
         "formed": [
             { "stage": "material_hide", "base": "calf", "grain": { "rows": { "pitch": [0.0019, 0.0017] }, "joined": [1.0, 1.0], "steepness": 0.24 }, "body": { "color": [0.84, 0.5, 0.27] } },
             { "stage": "material_dye", "base": "cognac", "color": [0.803, 0.445, 0.225], "depth": 1.0, "absorption": 0.8, "mottling": 0.08, "reach": 0.05 },
             { "stage": "material_oiling", "base": "fatliquor" },
+            {
+                "stage": "material_pressing",
+                "base": "blind_tooled",
+                "plane": {
+                    "field": { "stage": "field_shape", "base": "palmette" },
+                    "knots": [
+                        [-0.003, 0],
+                        [0, -0.0004],
+                        [0.002, 0]
+                    ],
+                    "blend": "linear"
+                },
+                "with": []
+            },
             { "stage": "material_paint", "coats": [{ "name": "finish", "film": { "base": "patent", "thickness": 2e-5, "leveling": 0.0001, "roughness": 0.41 } }] }
         ]
     },

@@ -1,14 +1,4 @@
 [
-    { "name": "polyhaven-mud-cracked-dry-03", "reference": "Mud Cracked Dry 03_Poly Haven", "formed": [{ "chain": "dried_mud" }] },
-    {
-        "name": "polyhaven-brown-mud-leaves-01",
-        "reference": "Brown Mud Leaves 01_Poly Haven",
-        "formed": [
-            { "stage": "material_bed", "base": "laterite" },
-            { "stage": "material_litter", "base": "straw" },
-            { "stage": "material_litter", "base": "seedlings" }
-        ]
-    },
     {
         "name": "polyhaven-forest-leaves-02",
         "reference": "Forest Leaves 02_Poly Haven",
@@ -32,6 +22,7 @@
     {
         "name": "polyhaven-forrest-ground-01",
         "reference": "Forrest Ground 01_Poly Haven",
+        "width": 2.0,
         "formed": [
             { "stage": "material_bed", "base": "loose_earth" },
             { "stage": "material_litter", "base": "sparse_grass" },
@@ -50,36 +41,16 @@
             { "stage": "material_litter", "base": "dry_leaves" }
         ]
     },
-    {
-        "name": "polyhaven-leafy-grass",
-        "reference": "Leafy Grass_Poly Haven",
-        "formed": [
-            { "stage": "material_bed", "base": "loose_earth" },
-            { "stage": "material_litter", "base": "straw" },
-            { "stage": "material_litter", "base": "sparse_grass" },
-            { "stage": "material_litter", "base": "dry_leaves" }
-        ]
-    },
-    { "name": "polyhaven-ganges-river-pebbles", "reference": "Ganges River Pebbles_Poly Haven", "formed": [{ "stage": "material_bed", "base": "river_pebbles" }] },
-    {
-        "name": "ambientcg-moss-001",
-        "reference": "Moss 001_ambientCG#scan",
-        "formed": [
-            { "stage": "material_bed", "base": "loose_earth" },
-            { "stage": "material_litter", "base": "moss_shoots" },
-            { "stage": "material_litter", "base": "dry_leaves" }
-        ]
-    },
-    { "name": "polyhaven-moon-dusted-01", "reference": "Moon Dusted 01_Poly Haven", "formed": [{ "stage": "material_bed", "base": "regolith" }] },
+    { "name": "polyhaven-moon-dusted-01", "reference": "Moon Dusted 01_Poly Haven", "width": 0.37, "formed": [{ "stage": "material_bed", "base": "regolith" }] },
     {
         "name": "substance-moon-surface",
         "reference": "Moon Surface_Substance",
+        "width": 1.0,
         "formed": [
             { "stage": "material_bed", "base": "regolith" },
             { "stage": "material_spots", "base": "craters" }
         ]
     },
-    { "name": "polyhaven-sand-01", "reference": "Sand 01_Poly Haven", "formed": [{ "chain": "trodden_clay" }] },
     {
         "name": "ambientcg-wood-chips-002",
         "reference": "Wood Chips 002_ambientCG#scan",

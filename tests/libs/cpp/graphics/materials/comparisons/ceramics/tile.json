@@ -6,7 +6,7 @@
         "formed": [
             {
                 "stage": "material_units",
-                "base": "hexagon_pavers",
+                "base": "large_tile",
                 "turns": 1,
                 "size": [0.272, 0.203],
                 "joint": [0.006, 0.006],
@@ -96,17 +96,21 @@
         "reference": "Tiled Floor 001_Poly Haven",
         "width": 1.5,
         "formed": [
-            { "stage": "material_units", "base": "hexagon_pavers", "turns": 4, "size": [0.296, 0.296], "joint": [0.004, 0.004], "depth": 0.004, "bond": "stack", "tolerance": "machined", "edge": "eased", "cut": [4, 4, 4] },
-            { "stage": "material_mix", "base": "clay_terracotta", "matrix": { "body": { "color": [0.17, 0.108, 0.068], "roughness": 0.58 }, "mottle": 0.3, "patch": 0.12 } },
+            {
+                "stage": "material_fired_clay",
+                "base": "terracotta_tile",
+                "units": { "turns": 4, "size": [0.296, 0.296], "joint": [0.004, 0.004], "depth": 0.004, "bond": "stack", "tolerance": "machined", "edge": "eased", "cut": [4, 4, 4] },
+                "clays": { "red": { "body": { "matrix": { "body": { "color": [0.17, 0.108, 0.068], "roughness": 0.58 }, "mottle": 0.3, "patch": 0.12 } } } }
+            },
             { "stage": "material_pointing", "base": "cement", "mortar": { "matrix": { "body": { "color": [0.14, 0.115, 0.09] } } }, "joint": { "recess": 0.002 } }
         ]
     },
     {
         "name": "ambientcg-tiles-107",
         "reference": "Tiles 107_ambientCG#procedural",
-        "width": 1.2,
+        "width": 1,
         "formed": [
-            { "stage": "material_fired_clay", "base": "wall_tile", "units": { "size": [0.147, 0.147], "joint": [0.003, 0.003] } },
+            { "stage": "material_fired_clay", "base": "wall_tile", "units": { "size": [0.122, 0.122], "joint": [0.003, 0.003] } },
             { "stage": "material_ceramic_glazing", "base": "clear", "glazes": [{ "glaze": { "base": "clear", "melt": { "pigments": { "colorants": [{ "pigment": { "color": [0.9, 0.9, 0.9] }, "share": 1 }] }, "film": { "roughness": 0.05 } } } }] },
             { "stage": "material_pointing", "base": "tile_grout", "mortar": { "matrix": { "body": { "color": [0.42, 0.42, 0.4] } } } }
         ]
@@ -116,7 +120,7 @@
         "reference": "Worn Tile Floor_Poly Haven",
         "width": 2.0,
         "formed": [
-            { "stage": "material_units", "base": "hexagon_pavers", "turns": 4, "size": [0.4883, 0.4883], "joint": [0.0117, 0.0117], "depth": 0.006, "bond": "stack", "tolerance": "molded", "edge": "worn", "cut": [4, 4, 4] },
+            { "stage": "material_units", "base": "large_tile", "turns": 4, "size": [0.4883, 0.4883], "joint": [0.0117, 0.0117], "depth": 0.006, "bond": "stack", "tolerance": "molded", "edge": "worn", "cut": [4, 4, 4] },
             { "stage": "material_concrete", "base": "poured", "matrix": { "body": { "color": [0.08, 0.069, 0.049] } } },
             { "stage": "material_paint", "base": "alligatored" },
             { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.03, 0.026, 0.02] } } }, "joint": { "recess": 0.005 } }

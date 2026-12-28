@@ -5,19 +5,11 @@
         "width": 2.5,
         "formed": [
             {
-                "stage": "material_units",
-                "base": "hexagon_pavers",
-                "turns": 1,
-                "size": [0.5, 0.152],
-                "joint": [0.018, 0.016],
-                "depth": 0.02,
-                "bond": { "base": "running", "divisions": { "courses": { "scatter": [0, 0.03, 0] }, "stretchers": { "scatter": [0.3, 0, 0] }, "lapped": { "scatter": [0.3, 0, 0] } } },
-                "tolerance": "molded",
-                "edge": "worn",
-                "crown": "combed",
-                "cut": [1, 1, 1]
+                "stage": "material_fired_clay",
+                "base": "wirecut",
+                "units": { "turns": 1, "size": [0.314, 0.151], "joint": [0.018, 0.016], "depth": 0.02, "bond": "wild", "tolerance": "molded", "edge": "worn", "crown": "combed", "cut": [1, 1, 1] },
+                "clays": { "limy": { "body": { "matrix": { "body": { "color": [0.18, 0.077, 0.046] } } } } }
             },
-            { "stage": "material_mix", "base": "clay_terracotta", "matrix": { "body": { "color": [0.18, 0.077, 0.046] } } },
             { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.27, 0.2, 0.133] } } }, "joint": { "recess": 0.004 } }
         ]
     },
@@ -63,7 +55,7 @@
         "reference": "Peeling Paint Running Bond Brick_12541_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_fired_clay", "base": "handmade", "units": { "size": [0.245, 0.13], "joint": [0.014, 0.014], "bond": "english" }, "clays": { "red": { "body": { "matrix": { "body": { "color": [0.18, 0.063, 0.037] } } } } } },
+            { "stage": "material_fired_clay", "base": "handmade", "units": { "size": [0.243, 0.125], "joint": [0.014, 0.014], "bond": "running" }, "clays": { "red": { "body": { "matrix": { "body": { "color": [0.18, 0.063, 0.037] } } } } } },
             { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.5, 0.48, 0.45] } } }, "joint": { "recess": 0.003 } },
             { "stage": "material_paint", "base": "peeling_plaster" }
         ]
@@ -71,12 +63,12 @@
     {
         "name": "polyhaven-factory-brick",
         "reference": "Factory Brick_Poly Haven",
-        "width": 1.6,
+        "width": 1.5,
         "formed": [
             {
                 "stage": "material_fired_clay",
                 "base": "sandfaced",
-                "units": { "size": [0.29, 0.08], "joint": [0.018, 0.018], "bond": "running", "tolerance": { "base": "molded", "thickness": 0.0058, "tilt": [0.03, 0.05] } },
+                "units": { "size": [0.282, 0.076], "joint": [0.018, 0.018], "bond": "running", "tolerance": { "base": "molded", "thickness": 0.0058, "tilt": [0.03, 0.05] } },
                 "clays": { "limy": { "body": { "matrix": { "body": { "color": [0.263, 0.175, 0.104] } } } } },
                 "kiln": "clamp"
             },
@@ -104,7 +96,7 @@
         "reference": "Old Thick Mortar Running Bond Brick Wall, Red_11451_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_fired_clay", "base": "handmade", "units": { "size": [0.36, 0.112], "joint": [0.045, 0.04], "edge": "worn" }, "clays": { "red": { "body": { "matrix": { "body": { "color": [0.15, 0.052, 0.032] } } } } } },
+            { "stage": "material_fired_clay", "base": "handmade", "units": { "size": [0.37, 0.116], "joint": [0.045, 0.04], "edge": "worn", "bond": "flemish" }, "clays": { "red": { "body": { "matrix": { "body": { "color": [0.15, 0.052, 0.032] } } } } } },
             { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.28, 0.25, 0.23] } } }, "joint": { "recess": 0.006 } }
         ]
     },
@@ -122,7 +114,7 @@
         "reference": "Rough Brick Wall, White_10347_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_units", "base": "hexagon_pavers", "turns": 1, "size": [0.832, 0.306], "joint": [0.004, 0.006], "depth": 0.012, "bond": "running", "tolerance": "machined", "edge": "eased", "cut": [4, 4, 4] },
+            { "stage": "material_units", "base": "ashlar", "turns": 1, "size": [0.832, 0.306], "joint": [0.004, 0.006], "depth": 0.012, "bond": "running", "tolerance": "machined", "edge": "eased", "cut": [4, 4, 4] },
             {
                 "stage": "material_rock",
                 "base": "sandstone",
@@ -134,7 +126,6 @@
             { "stage": "material_pointing", "base": "cement", "mortar": { "matrix": { "body": { "color": [0.2, 0.18, 0.15] } } }, "joint": { "recess": 0.008 } }
         ]
     },
-    { "name": "wirecut-against-arch", "reference": "Sandfaced Arch Pattern Brick, Yellow_12527_Poliigon", "width": 2.5, "missing": "Historical mismatch of wirecut brick against a sandfaced arch", "formed": [{ "chain": "wirecut_brick" }] },
     {
         "name": "sandfaced-yellow",
         "reference": "Sandfaced Arch Pattern Brick, Yellow_12527_Poliigon",
@@ -185,7 +176,7 @@
         "reference": "Spotted Running Bond Brick Wall, Red_12074_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_fired_clay", "base": "pressed", "units": { "size": [0.21, 0.068], "joint": [0.012, 0.012] }, "clays": { "red": { "body": { "matrix": { "body": { "color": [0.195, 0.054, 0.031] } } } } }, "formings": ["sandfaced"] },
+            { "stage": "material_fired_clay", "base": "pressed", "units": { "size": [0.2658, 0.0713], "joint": [0.012, 0.012] }, "clays": { "red": { "body": { "matrix": { "body": { "color": [0.195, 0.054, 0.031] } } } } }, "formings": ["sandfaced"] },
             { "stage": "material_spots", "base": "pebbles", "color": [0.6, 0.5, 0.42], "dark": [0.45, 0.33, 0.25], "marks": { "share": 0.1744, "size": 0.02, "depth": 0.04 }, "opacity": 0.9 },
             {
                 "stage": "material_pointing",
@@ -238,9 +229,9 @@
     {
         "name": "polyhaven-medieval-red-brick",
         "reference": "Medieval Red Brick_Poly Haven",
-        "width": 2.2,
+        "width": 2,
         "formed": [
-            { "stage": "material_fired_clay", "base": "tumbled", "units": { "size": [0.19, 0.054], "joint": [0.02, 0.02] }, "clays": { "red": { "body": { "matrix": { "body": { "color": [0.154, 0.075, 0.056] } } } } }, "formings": ["handmade"] },
+            { "stage": "material_fired_clay", "base": "tumbled", "units": { "size": [0.2173, 0.049], "joint": [0.018, 0.0177] }, "clays": { "red": { "body": { "matrix": { "body": { "color": [0.154, 0.075, 0.056] } } } } }, "formings": ["handmade"] },
             { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.3, 0.23, 0.165] } } }, "joint": { "recess": 0.0045, "hollow": 0.003 }, "missing": 0.06, "cavity": 0.02, "crumble": 0.045, "smear": 0.12 }
         ]
     },
@@ -320,8 +311,55 @@
         "reference": "Old Running Bond Brick Wall, Red_12401_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_fired_clay", "base": "handmade", "units": { "size": [0.25, 0.075], "joint": [0.025, 0.022], "bond": "running" }, "clays": { "red": { "body": { "matrix": { "body": { "color": [0.121, 0.051, 0.034] } } } } } },
-            { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.2, 0.17, 0.14] } } }, "joint": { "recess": 0.003 }, "smear": 0.2, "reach": 0.03 }
+            { "stage": "material_fired_clay", "base": "handmade", "units": { "size": [0.288, 0.092], "joint": [0.025, 0.022], "bond": "running", "tolerance": "salvaged", "edge": "worn" }, "clays": { "red": { "body": { "matrix": { "body": { "color": [0.121, 0.051, 0.034] } } } } } },
+            { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.2, 0.17, 0.14] } } }, "joint": { "recess": 0.01, "hollow": 0.004 }, "smear": 0.22, "reach": 0.03, "missing": 0.04, "cavity": 0.027, "crumble": 0.08 },
+            { "stage": "material_growth", "base": "efflorescence" }
+        ]
+    },
+    {
+        "name": "old-painted-1d",
+        "reference": "Old Painted Bricks 1 D_Textures",
+        "width": 3,
+        "formed": [
+            { "stage": "material_fired_clay", "base": "soft_red", "units": { "size": [0.256, 0.065], "joint": [0.017, 0.014], "tolerance": { "base": "salvaged", "span": 1.45 } } },
+            { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.33, 0.27, 0.19] } } }, "joint": { "recess": 0.007 } },
+            { "stage": "material_paint", "base": "worn_limewash", "coats": { "wash": { "pigments": "ochre_lime", "loss": { "age": 24 } } } }
+        ]
+    },
+    {
+        "name": "plain-5",
+        "reference": "Plain Brick 5_Textures",
+        "width": 2,
+        "formed": [
+            { "stage": "material_fired_clay", "base": "pressed", "units": { "size": [0.24, 0.064], "joint": [0.01, 0.01] }, "clays": { "red": { "body": { "matrix": { "body": { "color": [0.417, 0.253, 0.148] } } } } } },
+            { "stage": "material_pointing", "base": "sanded", "mortar": { "matrix": { "body": { "color": [0.24, 0.18, 0.139] } } }, "joint": { "recess": 0.003 } }
+        ]
+    },
+    {
+        "name": "plain-7b",
+        "reference": "Plain Bricks 7 B_Textures",
+        "width": 2,
+        "formed": [
+            { "stage": "material_fired_clay", "base": "soft_red", "units": { "size": [0.253, 0.067], "joint": [0.014, 0.013], "edge": "handled" }, "clays": { "red": { "body": { "matrix": { "body": { "color": [0.161, 0.064, 0.033] } } } } } },
+            { "stage": "material_pointing", "base": "sanded", "mortar": { "matrix": { "body": { "color": [0.367, 0.301, 0.245] } } }, "joint": { "recess": 0.006 } }
+        ]
+    },
+    {
+        "name": "plain-red",
+        "reference": "Plain Red Bricks_Textures",
+        "width": 2.5,
+        "formed": [
+            { "stage": "material_fired_clay", "base": "pressed", "units": { "size": [0.238, 0.066], "joint": [0.012, 0.012] }, "clays": { "red": { "body": { "matrix": { "body": { "color": [0.13, 0.041, 0.022] } } } } } },
+            { "stage": "material_pointing", "base": "cement", "mortar": { "matrix": { "body": { "color": [0.277, 0.251, 0.218] } } }, "joint": { "recess": 0.0028 } }
+        ]
+    },
+    {
+        "name": "english-9158",
+        "reference": "BrickWallEnglish_9158_Poliigon/8K",
+        "width": 2.5,
+        "formed": [
+            { "stage": "material_fired_clay", "base": "clinker", "units": { "size": [0.17, 0.054], "joint": [0.0085, 0.0085] } },
+            { "stage": "material_pointing", "base": "cement", "mortar": { "matrix": { "body": { "color": [0.076, 0.065, 0.06] } } }, "joint": { "recess": 0.004 } }
         ]
     }
 ]

@@ -26,7 +26,7 @@
         "reference": "Rubber Tiles_Poly Haven",
         "width": 2.0,
         "formed": [
-            { "stage": "material_units", "base": "wall_tile", "size": [0.5, 0.5], "joint": [0.002, 0.002], "depth": 0.004, "angle": 1.5708, "bond": "running", "tolerance": { "shift": [0.0008, 0.0008], "thickness": 0.0004 }, "edge": { "width": 0.002, "depth": 0.0008 } },
+            { "stage": "material_units", "base": "wall_tile", "size": [0.498, 0.498], "joint": [0.002, 0.002], "depth": 0.004, "angle": 1.5708, "bond": "running", "tolerance": { "shift": [0.0008, 0.0008], "thickness": 0.0004 }, "edge": { "width": 0.002, "depth": 0.0008 } },
             { "stage": "material_compound", "base": "natural_rubber", "body": { "color": [0.014, 0.015, 0.018], "roughness": 0.55 } },
             { "stage": "material_marks", "base": "vdi_24" },
             { "stage": "material_scratches", "base": "nicks", "filling": 0.6 },

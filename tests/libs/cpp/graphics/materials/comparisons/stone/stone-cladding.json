@@ -1,0 +1,41 @@
+[
+    {
+        "name": "sandstone-rubble-bricks",
+        "reference": "Sandstone Rubble Bricks_Flying Arch",
+        "width": 2.5,
+        "source": "Width estimated in the reference study",
+        "formed": [
+            { "stage": "material_units", "base": "coursed_rubble", "size": [0.308, 0.13], "joint": [0.009, 0.009], "crown": "split_courses" },
+            { "stage": "material_rock", "base": "sandstone", "minerals": { "quartz": { "body": { "color": [0.144, 0.132, 0.123] } } } },
+            { "stage": "material_dressing", "base": "split", "breaking": { "amplitude": 0.0032, "wavelength": 0.26 } },
+            { "stage": "material_shade_variation", "base": "slight" },
+            { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.18, 0.165, 0.14] } } }, "joint": { "recess": 0.012 } }
+        ]
+    },
+    {
+        "name": "sandstone-wall-1",
+        "reference": "Sandstone Wall 1_Textures",
+        "width": 2,
+        "source": "Width estimated in the reference study",
+        "formed": [
+            { "stage": "material_units", "base": "ashlar", "size": [0.392, 0.192], "joint": [0.008, 0.008] },
+            { "stage": "material_rock", "base": "sandstone", "minerals": { "quartz": { "body": { "color": [0.386, 0.278, 0.172] } } } },
+            { "stage": "material_dressing", "base": "frame_sawn" },
+            { "stage": "material_shade_variation", "base": "slight" },
+            { "stage": "material_pointing", "base": "sanded", "mortar": { "matrix": { "body": { "color": [0.257, 0.216, 0.174] } } }, "joint": { "recess": 0.008 } }
+        ]
+    },
+    {
+        "name": "sandstone-wall-2",
+        "reference": "Sandstone Wall 2_Textures",
+        "width": 2,
+        "source": "Width estimated in the reference study",
+        "formed": [
+            { "stage": "material_units", "base": "random_ashlar", "size": [0.369, 0.173], "joint": [0.009, 0.009], "edge": "worn" },
+            { "stage": "material_rock", "base": "sandstone", "minerals": { "quartz": { "body": { "color": [0.351, 0.207, 0.091] } } } },
+            { "stage": "material_dressing", "base": "split", "breaking": { "amplitude": 0.0018, "wavelength": 0.21 } },
+            { "stage": "material_rind", "base": "patina", "tint": [1.14, 0.89, 0.61] },
+            { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.32, 0.267, 0.195] } } }, "joint": { "recess": 0.006 } }
+        ]
+    }
+]

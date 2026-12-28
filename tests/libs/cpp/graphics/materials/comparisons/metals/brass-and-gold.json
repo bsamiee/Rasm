@@ -22,5 +22,15 @@
             { "stage": "material_alloy", "base": "gold" },
             { "stage": "material_metal_finish", "base": "mirror_polish" }
         ]
+    },
+    {
+        "name": "ambientcg-foil-002",
+        "reference": "Foil 002_ambientCG#procedural",
+        "width": 0.3,
+        "formed": [
+            { "stage": "material_alloy", "base": "gold" },
+            { "stage": "material_metal_finish", "base": "mirror_polish", "name": "buff" },
+            { "stage": "material_folding", "base": "foil" }
+        ]
     }
 ]

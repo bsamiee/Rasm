@@ -101,7 +101,7 @@
     {
         "name": "substance-skyros-marble",
         "reference": "Skyros Marble_Substance",
-        "width": 1.0,
+        "width": 1.5,
         "formed": [
             { "stage": "material_rock", "base": "skyros" },
             { "stage": "material_abrasion", "base": "polished" }
@@ -128,7 +128,7 @@
     {
         "name": "substance-greco-scritto-marble",
         "reference": "Greco Scritto Marble_Substance",
-        "width": 1.0,
+        "width": 1.5,
         "formed": [
             { "stage": "material_rock", "base": "greco_scritto" },
             { "stage": "material_abrasion", "base": "polished" }

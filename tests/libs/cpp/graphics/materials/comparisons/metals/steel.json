@@ -1,6 +1,37 @@
 [
-    { "name": "brushed", "reference": "Brushed Steel Metal_13386_Poliigon", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "chromium" }, { "chain": "hairline_finish" }, { "stage": "material_scratches", "base": "ticks" }] },
-    { "name": "crosshatched", "reference": "Crosshatched Steel Metal_13389_Poliigon", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "chromium" }, { "chain": "crosshatched_finish" }] },
+    {
+        "name": "polyhaven-blue-metal-plate",
+        "reference": "Blue Metal Plate_Poly Haven",
+        "width": 2.5,
+        "formed": [{ "chain": "lapped_plates" }, { "stage": "material_alloy", "base": "carbon_steel" }, { "stage": "material_metal_finish", "base": "roll_ground" }, { "stage": "material_paint", "coats": [{ "name": "finish", "base": "plate_blue" }] }, { "stage": "material_metal_finish", "base": "scuffing" }]
+    },
+    {
+        "name": "ambientcg-diamond-plate-008c",
+        "reference": "Diamond Plate 008C_ambientCG#procedural",
+        "width": 0.4,
+        "formed": [
+            { "stage": "material_stamping", "base": "teardrop" },
+            { "stage": "material_alloy", "base": "carbon_steel" },
+            { "stage": "material_metal_finish", "base": "roll_ground" },
+            { "stage": "material_paint", "coats": [{ "name": "finish", "base": "mill_scale" }] }
+        ]
+    },
+    { "name": "ambientcg-metal-009", "reference": "Metal 009_ambientCG#procedural", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "stainless_steel" }, { "chain": "satin_finish" }, { "stage": "material_tarnish", "base": "straw" }] },
+    { "name": "ambientcg-metal-032", "reference": "Metal 032_ambientCG#procedural", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "carbon_steel" }, { "chain": "satin_finish" }, { "stage": "material_tarnish", "base": "blued" }] },
+    {
+        "name": "polyhaven-metal-plate",
+        "reference": "Metal Plate_Poly Haven",
+        "width": 0.5,
+        "formed": [
+            { "stage": "material_stamping", "base": "teardrop" },
+            { "stage": "material_alloy", "base": "carbon_steel" },
+            { "stage": "material_metal_finish", "base": "roll_ground" },
+            { "stage": "material_protective_paint", "base": "weathered_steel" },
+            { "stage": "material_dust", "base": "household", "up": [0.0, 0.0, 1.0] }
+        ]
+    },
+    { "name": "brushed", "reference": "Brushed Steel Metal_13386_Poliigon", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "stainless_steel" }, { "chain": "hairline_finish" }, { "stage": "material_scratches", "base": "ticks" }] },
+    { "name": "crosshatched", "reference": "Crosshatched Steel Metal_13389_Poliigon", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "stainless_steel" }, { "chain": "crosshatched_finish" }] },
     {
         "name": "riveted-plate-distressed",
         "reference": "Distressed Riveted Steel Plate, Dark Grey_12605_Poliigon",
@@ -9,16 +40,167 @@
     },
     { "name": "hammered", "reference": "Hammered Steel_Textures", "width": 0.4, "formed": [{ "stage": "material_alloy", "base": "carbon_steel" }, { "chain": "hammered_finish" }, { "stage": "material_paint", "coats": [{ "name": "finish", "base": "forge_scale" }] }] },
     { "name": "medieval-forged", "reference": "Medieval Metal 3_Textures", "width": 0.5, "formed": [{ "stage": "material_alloy", "base": "carbon_steel" }, { "chain": "scuffed_finish" }, { "stage": "material_tarnish", "base": "blued" }, { "stage": "material_corrosion", "base": "flash_rust" }] },
-    { "name": "cast-pitted", "reference": "Pitted Cast Steel Metal_13388_Poliigon", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "chromium" }, { "chain": "pitted_cast_skin" }] },
-    { "name": "polished", "reference": "Polished Steel Metal_13390_Poliigon", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "chromium" }, { "stage": "material_metal_finish", "base": "mirror_polish" }, { "chain": "handling_marks" }] },
+    { "name": "cast-pitted", "reference": "Pitted Cast Steel Metal_13388_Poliigon", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "stainless_steel" }, { "chain": "pitted_cast_skin" }] },
+    { "name": "polished", "reference": "Polished Steel Metal_13390_Poliigon", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "stainless_steel" }, { "stage": "material_metal_finish", "base": "mirror_polish" }, { "chain": "handling_marks" }] },
     {
         "name": "sandblasted",
         "reference": "Sandblasted Steel Metal_13392_Poliigon",
         "width": 0.3,
         "formed": [
-            { "stage": "material_alloy", "base": "chromium" },
+            { "stage": "material_alloy", "base": "stainless_steel" },
             { "stage": "material_metal_finish", "base": "grit_blast", "name": "grit" }
         ]
     },
-    { "name": "scratched-polished", "reference": "Scratched Polished Steel Metal_13391_Poliigon", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "chromium" }, { "chain": "scuffed_finish" }] }
+    { "name": "scratched-polished", "reference": "Scratched Polished Steel Metal_13391_Poliigon", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "stainless_steel" }, { "chain": "scuffed_finish" }] },
+    {
+        "name": "steel-cable-braided",
+        "reference": "Steel Cable_Textures",
+        "width": 0.1,
+        "source": "Width estimated in the reference study",
+        "formed": [
+            { "stage": "material_alloy", "base": "carbon_steel" },
+            { "stage": "material_metal_finish", "base": "roll_ground", "roughness": 0.49 },
+            { "stage": "material_laid_work", "base": "wire_rope", "lines": { "pitch": [0.01667, 0] } }
+        ]
+    },
+    {
+        "name": "stainless-brushed-elongated",
+        "reference": "MetalStainlessSteelBrushedElongated001_Poliigon/4k",
+        "width": 0.25,
+        "formed": [
+            { "stage": "material_alloy", "base": "stainless_steel" },
+            { "stage": "material_metal_finish", "base": "long_belt", "roughness": 0.36 }
+        ]
+    },
+    {
+        "name": "stainless-brushed-radial",
+        "reference": "MetalStainlessSteelRadial002_Poliigon/8k",
+        "width": 0.25,
+        "formed": [
+            { "stage": "material_alloy", "base": "stainless_steel" },
+            { "stage": "material_metal_finish", "base": "radial", "roughness": 0.32, "tool": { "lay": { "center": [0.125, 0.125] } } }
+        ]
+    },
+    {
+        "name": "black-metal-01",
+        "reference": "Black Metal 01_Flying Arch/8k",
+        "width": 0.5,
+        "source": "Width estimated in the reference study",
+        "formed": [
+            { "stage": "material_alloy", "base": "carbon_steel" },
+            { "stage": "material_metal_finish", "base": "clouded_polish", "roughness": 0.12 },
+            { "stage": "material_tarnish", "matter": "magnetite", "thickness": 0.72, "spread": 0.13, "size": 0.06 },
+            { "stage": "material_scratches", "base": "hairlines", "strokes": { "density": 0.004 } }
+        ]
+    },
+    {
+        "name": "black-metal-02",
+        "reference": "Black Metal 02_Flying Arch/8k",
+        "width": 0.5,
+        "formed": [
+            { "stage": "material_alloy", "base": "carbon_steel" },
+            { "stage": "material_metal_finish", "base": "gas_pores", "roughness": 0.24 },
+            { "stage": "material_tarnish", "matter": "magnetite", "thickness": 0.72, "spread": 0.13, "size": 0.06 },
+            { "stage": "material_scratches", "base": "keys", "strokes": { "density": 0.014 } }
+        ]
+    },
+    {
+        "name": "gunmetal-01",
+        "reference": "Gunmetal_01_Flying Arch/8k",
+        "width": 0.5,
+        "formed": [
+            { "stage": "material_alloy", "base": "carbon_steel" },
+            { "stage": "material_metal_finish", "base": "long_belt", "roughness": 0.113, "mottle": 0.2 },
+            { "stage": "material_tarnish", "base": "blued" }
+        ]
+    },
+    {
+        "name": "gunmetal-02",
+        "reference": "Gunmetal_02_Flying Arch/8k",
+        "width": 0.5,
+        "formed": [
+            { "stage": "material_alloy", "base": "carbon_steel" },
+            { "stage": "material_metal_finish", "base": "belt_240", "roughness": 0.17, "mottle": 0.28 },
+            { "stage": "material_tarnish", "base": "blued" },
+            { "stage": "material_scratches", "base": "hairlines", "strokes": { "density": 0.012 } }
+        ]
+    },
+    {
+        "name": "gunmetal-03",
+        "reference": "Gunmetal_03_Flying Arch/8k",
+        "width": 0.5,
+        "source": "Width estimated in the reference study",
+        "formed": [
+            { "stage": "material_alloy", "base": "carbon_steel" },
+            { "stage": "material_metal_finish", "base": "long_belt", "roughness": 0.18, "mottle": 0.5, "mottle_size": 0.08 },
+            { "stage": "material_tarnish", "base": "blued" },
+            { "stage": "material_abrasion", "base": "handled" },
+            { "stage": "material_scratches", "base": "wiping", "strokes": { "density": 0.017 } }
+        ]
+    },
+    {
+        "name": "steel-plain-1",
+        "reference": "Plain Steel 1_Textures",
+        "width": 0.5,
+        "source": "Width estimated at the scale of the other steel finishes",
+        "formed": [
+            { "stage": "material_alloy", "base": "carbon_steel" },
+            { "stage": "material_metal_finish", "base": "roll_ground", "roughness": 0.192, "mottle": 0.05 }
+        ]
+    },
+    {
+        "name": "steel-01",
+        "reference": "Steel 01_Flying Arch/8k",
+        "width": 0.5,
+        "formed": [
+            { "stage": "material_alloy", "base": "carbon_steel" },
+            { "stage": "material_metal_finish", "base": "long_belt", "roughness": 0.081, "mottle": 0.15 }
+        ]
+    },
+    {
+        "name": "steel-03",
+        "reference": "Steel 03_Flying Arch/8k",
+        "width": 0.5,
+        "formed": [
+            { "stage": "material_alloy", "base": "carbon_steel" },
+            { "stage": "material_metal_finish", "base": "long_belt", "roughness": 0.17, "mottle": 0.31 },
+            { "stage": "material_tarnish", "matter": "magnetite", "thickness": 0.021, "spread": 0.65, "size": 0.043 },
+            { "stage": "material_scratches", "base": "wiping", "strokes": { "density": 0.01 } }
+        ]
+    },
+    {
+        "name": "steel-04",
+        "reference": "Steel 04_Flying Arch/8k",
+        "width": 0.5,
+        "formed": [
+            { "stage": "material_alloy", "base": "carbon_steel" },
+            { "stage": "material_metal_finish", "base": "belt_180", "roughness": 0.29, "mottle": 0.39 },
+            { "stage": "material_tarnish", "matter": "magnetite", "thickness": 0.021, "spread": 0.65, "size": 0.043 },
+            { "stage": "material_scratches", "base": "keys", "strokes": { "density": 0.011 } }
+        ]
+    },
+    {
+        "name": "steel-05",
+        "reference": "Steel 05_Flying Arch/8k",
+        "width": 0.5,
+        "source": "Width estimated in the reference study",
+        "formed": [
+            { "stage": "material_alloy", "base": "carbon_steel" },
+            { "stage": "material_metal_finish", "base": "grit_blast", "roughness": 0.36 },
+            { "stage": "material_paint", "base": "mill_scale" },
+            { "stage": "material_abrasion", "base": "handled" },
+            { "stage": "material_scratches", "base": "keys", "strokes": { "density": 0.013 } }
+        ]
+    },
+    {
+        "name": "steel-07",
+        "reference": "Steel 07_Flying Arch/8k",
+        "width": 0.5,
+        "formed": [
+            { "stage": "material_alloy", "base": "carbon_steel" },
+            { "stage": "material_metal_finish", "base": "clouded_polish", "roughness": 0.16 },
+            { "stage": "material_tarnish", "base": "blued" },
+            { "stage": "material_scratches", "base": "hairlines", "strokes": { "density": 0.012 } }
+        ]
+    }
 ]

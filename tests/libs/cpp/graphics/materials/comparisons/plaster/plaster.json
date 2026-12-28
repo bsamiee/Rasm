@@ -2,6 +2,7 @@
     {
         "name": "polyhaven-beige-wall-001",
         "reference": "Beige Wall 001_Poly Haven",
+        "width": 3.0,
         "formed": [
             {
                 "stage": "material_drywall",
@@ -40,6 +41,7 @@
     {
         "name": "polyhaven-cracked-concrete-wall",
         "reference": "Cracked Concrete Wall_Poly Haven",
+        "width": 1.0,
         "formed": [
             { "stage": "material_plaster", "base": "sand_float", "coats": { "undercoat": { "mix": { "matrix": { "body": { "color": [0.571, 0.495, 0.39] } } } } } },
             { "stage": "material_paint", "base": "flaking_limewash" },
@@ -58,6 +60,8 @@
     {
         "name": "ambientcg-painted-plaster-017",
         "reference": "Painted Plaster 017_ambientCG#scan",
+        "width": 2,
+        "source": "Width estimated for a two-to-one patch a meter tall",
         "formed": [
             {
                 "stage": "material_plaster",
@@ -87,7 +91,7 @@
             }
         ]
     },
-    { "name": "polyhaven-painted-plaster-wall", "reference": "Painted Plaster Wall_Poly Haven", "formed": [{ "stage": "material_plaster", "base": "sand_float", "coats": { "undercoat": { "mix": { "matrix": { "body": { "color": [0.4192, 0.378, 0.3615] }, "mottle": 0.1, "patch": 0.35 } } } } }] },
+    { "name": "polyhaven-painted-plaster-wall", "reference": "Painted Plaster Wall_Poly Haven", "width": 2.0, "formed": [{ "stage": "material_plaster", "base": "sand_float", "coats": { "undercoat": { "mix": { "matrix": { "body": { "color": [0.4192, 0.378, 0.3615] }, "mottle": 0.1, "patch": 0.35 } } } } }] },
     {
         "name": "painted-blue",
         "reference": "Painted Plaster, Blue Grey_12522_Poliigon",
@@ -220,6 +224,122 @@
                 }
             },
             { "stage": "material_paint", "base": "limewash" }
+        ]
+    },
+    {
+        "name": "wall-7",
+        "reference": "Plaster Wall 7_Textures",
+        "width": 2.1,
+        "formed": [
+            { "stage": "material_plaster", "base": "sand_float", "coats": { "undercoat": { "mix": { "matrix": { "body": { "color": [0.38, 0.38, 0.367], "roughness": 0.82 } } } } } },
+            {
+                "stage": "material_paint",
+                "base": "peeling_plaster",
+                "coats": { "color": { "pigments": "white", "film": { "roughness": 0.8 } } },
+                "loss": {
+                    "age": {
+                        "field": { "stage": "field_ramp", "start": [0, 0, 0], "end": [0, 4.2, 0], "past": "held" },
+                        "knots": [
+                            [0, 4.8],
+                            [1.7, 3.8],
+                            [3.6, 0.8],
+                            [4.2, 1.8]
+                        ],
+                        "blend": "linear"
+                    }
+                }
+            },
+            {
+                "stage": "material_dust",
+                "base": "city_sill",
+                "years": 6,
+                "fall": {
+                    "field": { "stage": "field_ramp", "start": [0, 0, 0], "end": [0, 4.2, 0] },
+                    "knots": [
+                        [0, 2],
+                        [3.108, 7],
+                        [4.2, 125]
+                    ],
+                    "blend": "linear"
+                },
+                "settling": 0.14
+            }
+        ]
+    },
+    {
+        "name": "wall-8",
+        "reference": "Plaster Wall 8_Textures",
+        "width": 3.34,
+        "formed": [
+            { "stage": "material_plaster", "base": "sand_float", "coats": { "undercoat": { "mix": { "matrix": { "body": { "color": [0.316, 0.311, 0.303], "roughness": 0.84 } } } } } },
+            { "stage": "material_stain", "base": "rained" },
+            {
+                "stage": "material_dust",
+                "base": "city_sill",
+                "years": 7,
+                "fall": {
+                    "field": { "stage": "field_ramp", "start": [0, 0, 0], "end": [0, 3.34, 0] },
+                    "knots": [
+                        [0, 2],
+                        [2.472, 7],
+                        [3.34, 125]
+                    ],
+                    "blend": "linear"
+                },
+                "settling": 0.14
+            }
+        ]
+    },
+    {
+        "name": "fine",
+        "reference": "Fine Plaster_Flying Arch",
+        "width": 2,
+        "formed": [
+            { "stage": "material_plaster", "base": "gypsum_skim", "coats": { "undercoat": { "mix": { "matrix": { "body": { "color": [0.166, 0.162, 0.16], "roughness": 0.42 }, "relief": 0.00023, "pitch": 0.007 } } } } },
+            { "stage": "material_application", "base": "trowel" }
+        ]
+    },
+    { "name": "stucco-1", "reference": "Stucco 1_Textures", "width": 1, "formed": [{ "stage": "material_plaster", "base": "stucco_fine", "coats": { "finish": { "mix": { "matrix": { "body": { "color": [0.428, 0.405, 0.377], "roughness": 0.87 }, "relief": 0.00035, "pitch": 0.022 } } } } }] },
+    {
+        "name": "stucco-2",
+        "reference": "Stucco 2_Textures",
+        "width": 2,
+        "formed": [
+            { "stage": "material_plaster", "base": "stucco_fine", "coats": { "finish": { "mix": { "matrix": { "body": { "color": [0.42, 0.42, 0.416], "roughness": 0.61 }, "relief": 0.00085, "pitch": 0.028 } } } } },
+            { "stage": "material_application", "base": "trowel" }
+        ]
+    },
+    {
+        "name": "stucco-3",
+        "reference": "Stucco 3_Textures",
+        "width": 1,
+        "formed": [
+            { "stage": "material_plaster", "base": "stucco_fine", "coats": { "finish": { "mix": { "matrix": { "body": { "color": [0.429, 0.411, 0.389], "roughness": 0.51 }, "relief": 0.00045, "pitch": 0.014 } } } } },
+            { "stage": "material_spots", "base": "ironstone", "marks": { "share": 0.002, "size": 0.003 } }
+        ]
+    },
+    {
+        "name": "lime-09",
+        "reference": "Plaste 09_Flying Arch/8K",
+        "width": 2,
+        "source": "Width estimated in the reference study",
+        "formed": [{ "stage": "material_plaster", "base": "marmorino", "coats": { "finish": { "mix": { "matrix": { "body": { "color": [0.326, 0.046, 0.02], "roughness": 0.61 }, "mottle": 0.11, "patch": 0.43 } } } } }]
+    },
+    {
+        "name": "painted-10",
+        "reference": "Plaster 10_Flying Arch/8K",
+        "width": 2,
+        "source": "Width estimated in the reference study",
+        "formed": [{ "stage": "material_plaster", "base": "venetian", "coats": { "finish": { "mix": { "matrix": { "body": { "color": [0.399, 0.349, 0.261], "roughness": 0.46 }, "mottle": 0.095, "patch": 0.38 } } } } }]
+    },
+    {
+        "name": "painted-11",
+        "reference": "Plaster 11_Flying Arch/8K",
+        "width": 2,
+        "source": "Width estimated in the reference study",
+        "formed": [
+            { "stage": "material_plaster", "base": "venetian", "coats": { "finish": { "mix": { "matrix": { "body": { "color": [0.49, 0.483, 0.469], "roughness": 0.29 }, "mottle": 0.06, "patch": 0.52 } } } } },
+            { "stage": "material_oiling", "base": "soap" }
         ]
     }
 ]

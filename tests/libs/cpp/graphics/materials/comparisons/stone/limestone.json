@@ -3,7 +3,6 @@
         "name": "cracked-rock",
         "reference": "Cracked Limestone Rock_12408_Poliigon",
         "width": 2.5,
-        "missing": "Slabs that crazed in place, their pieces still fitting along the cracks, beside the fines they crumble to: stones are strewn alone, never broken from one slab",
         "formed": [
             {
                 "stage": "material_bed",
@@ -44,6 +43,16 @@
                     },
                     "exposure": { "recess": 0.012 }
                 }
+            },
+            {
+                "stage": "material_layer",
+                "share": { "field": { "stage": "material_patches", "share": 0.45, "size": 0.58, "finest": 0.047, "hurst": 0.78, "seed": 89 } },
+                "thickness": 0.012,
+                "leveling": 1,
+                "with": [
+                    { "stage": "material_rock", "base": "limestone_shell" },
+                    { "stage": "material_fractures", "base": "drying_plates", "network": { "walls": { "amplitude": 0.0018, "wavelength": 0.083 }, "spacing": 0.214, "length": 0.214, "finest": 0.063, "depth": 0.027, "aperture": 0.006 }, "motion": { "tilt": 0.085, "rise": 0.004 }, "chips": "crumbled_lip" }
+                ]
             }
         ]
     },

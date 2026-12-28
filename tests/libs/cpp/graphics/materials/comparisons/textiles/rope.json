@@ -2,6 +2,8 @@
     {
         "name": "ambientcg-rope-001",
         "reference": "Rope 001_ambientCG#procedural",
+        "width": 0.18,
+        "source": "Width estimated from the turns of 18 mm rope",
         "formed": [
             {
                 "stage": "material_laid_work",

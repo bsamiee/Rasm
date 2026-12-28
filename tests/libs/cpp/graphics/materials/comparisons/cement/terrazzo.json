@@ -43,9 +43,10 @@
                         }
                     }
                 },
-                "panels": { "size": [100, 100] }
+                "panels": { "size": [0, 0], "joint": [0, 0] }
             },
-            { "stage": "material_abrasion", "base": "deep_polished" }
+            { "chain": "venetian_ground_and_grouted" },
+            { "stage": "material_abrasion", "base": "terrazzo_polished" }
         ]
     },
     {
@@ -91,7 +92,8 @@
                 "panels": { "size": [0.592, 0.392], "joint": [0.008, 0.008], "bond": "running" },
                 "strips": []
             },
-            { "stage": "material_abrasion", "base": "honed" },
+            { "chain": "terrazzo_ground_and_grouted" },
+            { "stage": "material_abrasion", "base": "terrazzo_honed" },
             { "stage": "material_pointing", "base": "grey_grout", "mortar": { "matrix": { "body": { "color": [0.4, 0.345, 0.29], "roughness": 0.85 } } } }
         ]
     },
@@ -146,9 +148,10 @@
                         "exposure": { "cut": 0.12 }
                     }
                 },
-                "panels": { "size": [100, 100] }
+                "panels": { "size": [0, 0], "joint": [0, 0] }
             },
-            { "stage": "material_abrasion", "base": "polished" }
+            { "chain": "venetian_ground_and_grouted" },
+            { "stage": "material_abrasion", "base": "terrazzo_polished" }
         ]
     },
     {
@@ -185,9 +188,10 @@
                         }
                     }
                 },
-                "panels": { "size": [100, 100] }
+                "panels": { "size": [0, 0], "joint": [0, 0] }
             },
-            { "stage": "material_abrasion", "base": "deep_polished" }
+            { "chain": "resin_ground_and_grouted" },
+            { "stage": "material_abrasion", "base": "terrazzo_polished" }
         ]
     },
     {
@@ -227,7 +231,8 @@
                 "panels": { "size": [0.621, 0.621], "joint": [0.004, 0.004], "bond": "stack" },
                 "strips": []
             },
-            { "stage": "material_abrasion", "base": "deep_polished" },
+            { "chain": "resin_ground_and_grouted" },
+            { "stage": "material_abrasion", "base": "terrazzo_polished" },
             { "stage": "material_pointing", "base": "grey_grout" }
         ]
     },
@@ -277,8 +282,20 @@
                 "panels": { "size": [0.3285, 0.3285], "joint": [0.0015, 0.0015], "bond": "stack" },
                 "strips": []
             },
-            { "stage": "material_abrasion", "base": "honed" },
+            { "chain": "terrazzo_ground_and_grouted" },
+            { "stage": "material_abrasion", "base": "terrazzo_honed" },
             { "stage": "material_pointing", "base": "grey_grout", "mortar": { "matrix": { "body": { "color": [0.09, 0.05, 0.03] } } } }
+        ]
+    },
+    {
+        "name": "ambientcg-terrazzo-005",
+        "reference": "Terrazzo 005_ambientCG#procedural",
+        "width": 1,
+        "source": "Width estimated from the marble chips in the cement mix",
+        "formed": [
+            { "stage": "material_terrazzo", "base": "standard", "panels": { "size": [0, 0], "joint": [0, 0] }, "mixes": { "floor": { "matrix": { "body": { "color": [0.76, 0.71, 0.66] } }, "chips": { "packing": { "volume": 0.41 }, "parts": { "marquina": { "share": 0.54 }, "botticino": { "share": 0.21 } } } } } },
+            { "chain": "terrazzo_ground_and_grouted" },
+            { "stage": "material_abrasion", "base": "terrazzo_honed" }
         ]
     }
 ]

@@ -1,9 +1,10 @@
 [
+    { "name": "polyhaven-corrugated-iron", "reference": "Corrugated Iron_Poly Haven", "width": 1.1200000047683716, "formed": [{ "chain": "corrugated_sheets" }, { "chain": "galvanized_steel" }, { "stage": "material_corrosion", "base": "white_rust" }] },
     {
         "name": "galvanized-corrugated",
         "reference": "Galvanized Corrugated Metal, Gray_11184_Poliigon",
         "width": 2.5,
-        "formed": [{ "chain": "corrugated_sheets" }, { "stage": "material_alloy", "base": "zinc" }, { "stage": "material_metal_finish", "base": "grit_blast", "name": "grit" }, { "stage": "material_corrosion", "base": "white_rust" }]
+        "formed": [{ "stage": "material_units", "base": "corrugated_sheets", "angle": 1.5708 }, { "stage": "material_profile", "base": "corrugated" }, { "chain": "galvanized_steel" }, { "stage": "material_corrosion", "base": "spangle_white_rust" }]
     },
     { "name": "crosshatched", "reference": "Crosshatched Zinc Metal_13373_Poliigon", "width": 0.3, "formed": [{ "stage": "material_alloy", "base": "zinc" }, { "chain": "crosshatched_finish" }] }
 ]

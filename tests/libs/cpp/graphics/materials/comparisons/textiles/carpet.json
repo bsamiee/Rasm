@@ -1,5 +1,5 @@
 [
-    { "name": "ambientcg-carpet-016", "reference": "Carpet 016_ambientCG#scan", "formed": [{ "chain": "loop_carpet" }] },
+    { "name": "ambientcg-carpet-016", "reference": "Carpet 016_ambientCG#scan", "width": 1.7, "formed": [{ "chain": "loop_carpet" }] },
     { "name": "polyhaven-dirty-carpet", "reference": "Dirty Carpet_Poly Haven", "width": 0.6, "formed": [{ "chain": "berber_carpet" }] },
     {
         "name": "thick-pile",
@@ -18,5 +18,26 @@
             }
         ]
     },
-    { "name": "polyhaven-tatami-mat", "reference": "Tatami Mat_Poly Haven", "missing": "Cloth border strips along the edges of a mat, which a layout of units gives", "formed": [{ "stage": "material_plaiting", "base": "tatami", "ways": { "warps": { "pitch": 0.015 } } }] }
+    {
+        "name": "polyhaven-tatami-mat",
+        "reference": "Tatami Mat_Poly Haven",
+        "width": 1.8,
+        "formed": [
+            { "stage": "material_plaiting", "base": "tatami", "ways": { "warps": { "pitch": 0.015 } } },
+            {
+                "stage": "material_layer",
+                "share": {
+                    "field": { "stage": "field_ramp", "start": [0, 0, 0], "end": [0, 0.45, 0], "past": "mirrored" },
+                    "knots": [
+                        [0.041, 1],
+                        [0.043, 0]
+                    ],
+                    "blend": "linear"
+                },
+                "thickness": 0.0014,
+                "leveling": 1,
+                "with": [{ "stage": "material_weave", "base": "canvas", "warp": { "yarn": { "color": [0.071, 0.061, 0.021] } }, "weft": { "yarn": { "color": [0.107, 0.077, 0.032] } } }]
+            }
+        ]
+    }
 ]

@@ -3,6 +3,7 @@
     {
         "name": "polyhaven-rock-face-03",
         "reference": "Rock Face 03_Poly Haven",
+        "width": 2.7,
         "formed": [
             { "stage": "material_rock", "base": "ironstone" },
             { "stage": "material_rind", "base": "spalled" },
@@ -13,6 +14,7 @@
     {
         "name": "polyhaven-sandstone-cracks",
         "reference": "Sandstone Cracks_Poly Haven",
+        "width": 2.0,
         "formed": [
             { "stage": "material_rock", "base": "sandstone_weathered" },
             { "stage": "material_rind", "base": "spalled" },
@@ -47,6 +49,7 @@
     {
         "name": "polyhaven-mossy-rock",
         "reference": "Mossy Rock_Poly Haven",
+        "width": 3.0,
         "formed": [
             { "stage": "material_granite", "base": "basalt", "phases": { "plagioclase": { "mineral": { "body": { "color": [0.238, 0.238, 0.224] } } }, "groundmass": { "mineral": { "body": { "color": [0.102, 0.102, 0.096] } } } } },
             { "stage": "material_dressing", "base": "split", "depth": 0.0, "breaking": { "amplitude": 0.029, "wavelength": 5.55 } },

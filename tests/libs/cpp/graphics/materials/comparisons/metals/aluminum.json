@@ -1,0 +1,47 @@
+[
+    {
+        "name": "substance-aluminium-close-cell-foam",
+        "reference": "Aluminium Close Cell Foam_Substance",
+        "width": 0.05,
+        "formed": [
+            { "stage": "material_alloy", "base": "aluminum" },
+            { "stage": "material_metal_finish", "base": "bead_blast", "name": "beads" },
+            { "stage": "material_foaming", "base": "closed_cell_metal" }
+        ]
+    },
+    {
+        "name": "aluminum-clean-001",
+        "reference": "MetalAluminum001_Poliigon/4k",
+        "width": 0.75,
+        "formed": [
+            { "stage": "material_alloy", "base": "aluminum" },
+            { "stage": "material_metal_finish", "base": "long_belt", "roughness": 0.215, "tool": { "lay": { "direction": 1.5708 } } },
+            { "stage": "material_scratches", "base": "hairlines", "strokes": { "density": 0.003 } }
+        ]
+    },
+    {
+        "name": "aluminum-old",
+        "reference": "Old Aluminium_Textures",
+        "width": 0.3,
+        "source": "Width estimated in the reference study",
+        "formed": [
+            { "stage": "material_alloy", "base": "aluminum" },
+            { "stage": "material_metal_finish", "base": "caustic", "roughness": 0.43, "mottle": 0.26, "mottle_size": 0.055 },
+            { "stage": "material_corrosion", "base": "pitted_aluminum" },
+            { "stage": "material_scratches", "base": "wiping", "strokes": { "density": 0.02 } }
+        ]
+    },
+    {
+        "name": "aluminum-scratched",
+        "reference": "Scratched Aluminium_Textures",
+        "width": 0.3,
+        "source": "Width estimated in the reference study",
+        "formed": [
+            { "stage": "material_alloy", "base": "aluminum" },
+            { "stage": "material_metal_finish", "base": "caustic", "roughness": 0.51, "mottle": 0.35 },
+            { "stage": "material_corrosion", "base": "pitted_aluminum" },
+            { "stage": "material_scratches", "base": "wiping", "strokes": { "density": 0.06 } },
+            { "stage": "material_scratches", "base": "keys", "strokes": { "density": 0.018 } }
+        ]
+    }
+]

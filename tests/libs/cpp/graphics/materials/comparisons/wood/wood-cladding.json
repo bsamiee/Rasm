@@ -1,0 +1,30 @@
+[
+    { "name": "fence-weathered", "reference": "Old Weathered Vertical Wood Fence_11821_Poliigon", "width": 2.5, "formed": [{ "chain": "larch_fence" }] },
+    {
+        "name": "planks-scan",
+        "reference": "Wooden Planks_Textures",
+        "width": 2.0,
+        "formed": [
+            { "stage": "material_units", "base": "cladding", "size": [2.397, 0.195], "angle": 1.5708 },
+            { "stage": "material_sawing", "base": "plain" },
+            { "stage": "material_log", "base": "larch" },
+            { "stage": "material_tooling", "base": "planed" },
+            { "stage": "material_greying", "base": "seasoned" },
+            { "stage": "material_oiling", "base": "ebonized" },
+            { "stage": "material_pointing", "base": "cladding_dirt" }
+        ]
+    },
+    {
+        "name": "small-planks",
+        "reference": "Small Wood Planks_Flying Arch",
+        "width": 2,
+        "source": "Width estimated in the reference study",
+        "formed": [
+            { "stage": "material_units", "base": "slats", "size": [2, 0.058], "joint": [0.003, 0.017] },
+            { "stage": "material_sawing", "base": "plain" },
+            { "stage": "material_log", "base": "larch" },
+            { "stage": "material_tooling", "base": "bandsawn" },
+            { "stage": "material_stamping", "base": "iron_nails" }
+        ]
+    }
+]
