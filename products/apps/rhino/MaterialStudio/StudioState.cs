@@ -4,6 +4,7 @@ using MaterialStudio.Library;
 using MaterialStudio.Surfaces;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
+using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
@@ -65,6 +66,7 @@ internal sealed record Workbench {
     public Option<Subject> Tried { get; init; }
     public Option<Subject> Hovered { get; init; }
     public Option<MaterialTarget> Beside { get; init; }
+    public Option<(Guid Viewport, ViewLine Line)> Split { get; init; }
     public bool Original { get; init; }
     public Option<Reach> Reach { get; init; }
     public bool ReplacesFaces { get; init; }
@@ -77,7 +79,7 @@ internal sealed record Workbench {
     public DeliverySettings Delivery { get; init; } = new();
     internal int Revision { get; init; }
 
-    internal Workbench With(Subject subject) => this with { Subject = subject, Rival = None, ShowsRival = false, Beside = None, Tried = None, Hovered = None, Original = false, Pointed = None };
+    internal Workbench With(Subject subject) => this with { Subject = subject, Rival = None, ShowsRival = false, Beside = None, Split = None, Tried = None, Hovered = None, Original = false, Pointed = None };
 }
 
 internal sealed record Candidate(Option<MaterialEntry> Entry, Option<MaterialAppearance> Appearance, Option<string> Name) {
@@ -102,6 +104,7 @@ internal sealed record StudioState {
         internal Atom<Workbench> Bench { get; } = Atom(new Workbench());
         internal Atom<Option<StudioState>> Drafting { get; } = Atom(Option<StudioState>.None);
         internal Atom<bool> Visible { get; } = Atom(value: false);
+        internal Atom<ViewLine> Line { get; } = Atom(ViewLine.Middle);
 
         internal HostEvent<Unit> Changes => HostEvent.Of(Bench).Signal() + Edited + MaterialGallery.Changed(doc) + Building.Changed(doc)
             + s_materials.Changed(doc).Signal() + Viewports.ModeSwitched.In(doc).Signal()
@@ -192,7 +195,7 @@ internal sealed record StudioState {
     internal Option<MaterialEntry> Stored => Held.Entry;
     internal Option<MaterialFinish> Finish => Appearance.Bind(static held => Optional(held as MaterialFinish));
     internal Option<PhysicalMaterial> Physical => Appearance.Bind(static held => Optional(held as PhysicalMaterial));
-    private Option<Candidate> InPlace => Tried || Rival.Filter(_ => Bench.ShowsRival && Bench.Beside.IsNone);
+    private Option<Candidate> InPlace => Tried || Rival.Filter(_ => Bench.ShowsRival && Bench.Beside.IsNone && Bench.Split.IsNone);
     internal Candidate Shown => InPlace.IfNone(Held with { Name = Name, Appearance = Appearance });
     internal string Title => (Held with { Name = Name, Appearance = Appearance }).Title;
     internal bool IsDraft => Bench.Subject is Subject.Draft;
@@ -209,7 +212,7 @@ internal sealed record StudioState {
 
     internal static IO<bool> Visible(RhinoDoc doc) => Mounted(doc).Visible.ValueIO;
 
-    private Key Identity => Bench.Subject switch {
+    internal Key Identity => Bench.Subject switch {
         Subject.Draft { Id: var id } => Item.KeyOf(id),
         Subject.Stored { Id: var id } => Item.KeyOf(id),
         Subject.Selection => Worn.Map(static entry => entry.Key).IfNone(static () => new Key.Named(nameof(Subject.Selection))),
@@ -243,10 +246,11 @@ internal sealed record StudioState {
                            from state in held.Match(Some: IO.pure, None: () => session.Read)
                            from asked in when(visible && (!state.Bench.Guided || !state.Selected.IsEmpty),
                                Building.Ask(doc, state.Bench.Guided ? state.Selected.Map(static row => row.Target).Strict() : [])).As()
-                           let rows = visible ? state.Previewed : []
-                           from drawn in Seq(shownFirst, shownBeside).Map((preview, at) => rows.At(at).Match(
-                               Some: next => preview.Show(next.Appearance, next.Target, next.Placement),
-                               None: () => preview.Clear)).IterM(identity)
+                           from moved in state.Bench.Split.Traverse(split => session.Line.SwapMaybeIO(line => Conversions.Present(line != split.Line, split.Line))).As()
+                           from drawn in Seq((Preview: shownFirst, Worn: state.OnReach, Side: state.Side(rival: false)), (Preview: shownBeside, Worn: state.OnOther, Side: state.Side(rival: true)))
+                               .Map(half => half.Worn.Filter(_ => visible && !state.Bench.Original).Match(
+                                   Some: next => half.Preview.Show(next.Appearance, next.Target, next.Placement, half.Side),
+                                   None: () => half.Preview.Clear)).IterM(identity)
                            select unit
                from followed in (session.Changes + HostEvent.Of(session.Drafting).Signal() + HostEvent.Of(view.Changed).Signal()).PerTurn().Within(_ => shown)
                from opened in shown
@@ -267,10 +271,13 @@ internal sealed record StudioState {
            select row;
 
     private Option<(MaterialAppearance Appearance, MaterialTarget Target, Option<MaterialPlacement> Placement)> OnOther
-        => from wall in Bench.Beside
+        => from wall in Bench.Beside || Bench.Split.Bind(_ => Bench.SettingOut.Bind(static held => held.Walls()) || Showing)
            from other in Rival
            from appearance in other.Appearance
            select Bench.SettingOut.Map(held => held.On(appearance, wall)).IfNone((appearance, wall, Option<MaterialPlacement>.None));
+
+    private Option<ViewSide> Side(bool rival)
+        => Bench.Split.Filter(_ => Rival.IsSome).Map(split => new ViewSide(split.Viewport, Current.Line) { Opposite = rival == Bench.ShowsRival });
 
     internal bool Differs => Shown.Appearance.IsSome && (Bench.SettingOut.IsSome, InPlace.IsSome, Shown.Entry.IsSome) switch {
         (true, _, _) or (_, _, false) => true,
