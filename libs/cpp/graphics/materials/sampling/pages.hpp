@@ -115,6 +115,8 @@ struct Relief_pages {
 
     auto mark(Page_map& map, std::span<const Page> pages) const -> void;
 
+    MEANING("Has the pages of one object prepared anew") auto drop(std::uint32_t object) -> void;
+
     auto forget() -> void;
 
 private:

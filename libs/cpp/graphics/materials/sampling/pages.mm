@@ -86,7 +86,9 @@ auto planned(const Surveys& measured, const Relief_survey& survey, float texel) 
         return index;
     };
     const auto opened = [&](const Relief_sky_view& search) {
-        return place({.format = MTLPixelFormatRGBA16Float, .kernel = "material_pages_opened", .settings = bytes(search), .weight = search_weight(search, texel)});
+        const imaging_relief asked{.domain = {.texel_size = {texel, texel}}, .sky_view = search, .complete = 1U};
+        const auto weight = Recorder::weight<imaging_relief_plan>(asked, {imaging_relief_role_levels}, {imaging_relief_role_sky});
+        return place({.format = MTLPixelFormatRGBA16Float, .kernel = "material_pages_opened", .settings = bytes(search), .weight = weight});
     };
     const auto curved = [&](float radius) { return place({.format = MTLPixelFormatRGBA16Float, .kernel = "material_pages_curved", .settings = bytes(Relief_curvature{.radius = radius})}); };
     made.sky = requests.opens ? opened(measured.search_of(requests.search)) : 0U;
@@ -224,6 +226,12 @@ auto Relief_pages::choose(std::span<const Page> seen, std::span<const std::uint3
         std::ranges::for_each(maps(), [&](Page_map& map) { map.done[slot] = false; });
     });
     list(objects);
+}
+
+auto Relief_pages::drop(std::uint32_t object) -> void {
+    const auto shows = [&](std::uint32_t slot) { return slots[slot].held.transform([=](const Page& page) { return page.object == object; }).value_or(false); };
+    std::ranges::for_each(std::views::indices(static_cast<std::uint32_t>(count())) | std::views::filter(shows),
+        [this](std::uint32_t slot) { std::ranges::for_each(maps(), [=](Page_map& map) { map.done[slot] = false; }); });
 }
 
 auto Relief_pages::forget() -> void {
