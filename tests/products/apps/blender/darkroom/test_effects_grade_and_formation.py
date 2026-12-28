@@ -12,10 +12,10 @@ from numpy.typing import NDArray
 import PyOpenColorIO
 import pytest
 
-from rasm.blender_host.compositing import EffectPlacement, PreviewSampler
-from rasm.blender_host.plugin import Extension
 from rasm.addons.lifecycle.identity import Identity
+from rasm.blender_host.compositing import EffectPlacement, PreviewSampler
 from rasm.blender_host.pixels import assert_pixels_close
+from rasm.blender_host.plugin import Extension
 from rasm.compositing.effects.inputs import path_key
 from rasm.compositing.effects.records import Stage
 from rasm.compositing.effects.registration import SceneEffects
@@ -257,7 +257,7 @@ def test_neutral_matches_the_khronos_pbr_neutral_specification(
     entry = place_effect(camera_scene, extension.module("effects.formation.tone").neutral)
 
     probes = ((0.0, 0.0, 0.0, 1.0), (0.02, 0.05, 0.08, 1.0), (0.18, 0.18, 0.18, 1.0), (0.60, 0.25, 0.10, 1.0), (2.50, 0.80, 0.20, 1.0), (12.0, 3.00, 0.50, 1.0), (100.0, 100.0, 100.0, 1.0))
-    plane = swatch_row(probes)
+    plane = numpy.tile(numpy.asarray(probes, dtype=numpy.float32), (4, 1, 1))
     out = sampler((entry,), plane, alpha=True)
 
     rec709 = "lin_rec709_scene"
@@ -284,7 +284,9 @@ def test_tony_reads_the_published_table_at_its_own_nodes(
     rec709 = "lin_rec709_scene"
     stimulus = numpy.array([[node / (47.0 - node) for node in nodes] for nodes in ((16, 4, 40), (24, 24, 24))], dtype=numpy.float32)
     entering = ocio_rgb(ocio_config, PyOpenColorIO.ColorSpaceTransform(src=rec709, dst=PyOpenColorIO.ROLE_SCENE_LINEAR), stimulus)
-    out = sampler((place_effect(camera_scene, extension.module("effects.formation.tone").tony),), swatch_row(tuple((*map(float, rgb), 1.0) for rgb in entering)))
+    out = sampler(
+        (place_effect(camera_scene, extension.module("effects.formation.tone").tony),), numpy.tile(numpy.asarray(tuple((*map(float, rgb), 1.0) for rgb in entering), dtype=numpy.float32), (4, 1, 1))
+    )
     formed = ocio_rgb(ocio_config, PyOpenColorIO.ColorSpaceTransform(src=PyOpenColorIO.ROLE_SCENE_LINEAR, dst=rec709), out[0, :, :3])
     published = numpy.array([[0.3076745, 0.35129821, 0.97265989], [0.56936544, 0.56936777, 0.56936604]], dtype=numpy.float32)
     assert_pixels_close(formed, published, rtol=0.0, atol=2e-3, label="tony-published-nodes")
@@ -298,7 +300,7 @@ def test_film_stock_develops_as_the_stock_it_starts_from(
     film_mod = extension.module("effects.formation.film")
     stock = film_mod.STOCKS[name]
     probes = ((0.0, 0.0, 0.0, 1.0), (0.04, 0.04, 0.04, 1.0), (0.18, 0.18, 0.18, 1.0), (1.0, 0.4, 0.1, 1.0), (0.1, 0.5, 4.0, 1.0), (16.0, 16.0, 16.0, 1.0))
-    plane = swatch_row(probes)
+    plane = numpy.tile(numpy.asarray(probes, dtype=numpy.float32), (4, 1, 1))
     out = sampler((place_effect(camera_scene, film_mod.film_stock, record=settled(film_mod.FilmStock.of(stock))),), plane)
     rec709 = "lin_rec709_scene"
     in_709 = ocio_rgb(ocio_config, PyOpenColorIO.ColorSpaceTransform(src=PyOpenColorIO.ROLE_SCENE_LINEAR, dst=rec709), plane[0, :, :3])
@@ -318,7 +320,7 @@ def test_film_controls_move_the_print_the_way_their_names_say(
 ) -> None:
     """Middle gray, printed at 0.2 by the stock, answers printer points and exposure."""
     entry = place_effect(camera_scene, extension.module("effects.formation.film").film_stock, values=values)
-    red, green, blue = map(float, sampler((entry,), swatch_row(((0.18, 0.18, 0.18, 1.0),)))[0, 0, :3])
+    red, green, blue = map(float, sampler((entry,), numpy.tile(numpy.asarray(((0.18, 0.18, 0.18, 1.0),), dtype=numpy.float32), (4, 1, 1)))[0, 0, :3])
     assert holds(red, green, blue), (red, green, blue)
 
 
@@ -337,7 +339,7 @@ def test_tone_curves_pin_anchor_and_preserve_monotonic_tones(
 ) -> None:
     """White-pinned curves map scene white to display white. Sigmoid pins neutral gray."""
     probes = (0.0, 0.04, 0.18, 1.0, 4.0, 16.0)
-    plane = swatch_row(tuple((value, value, value, 1.0) for value in probes))
+    plane = numpy.tile(numpy.asarray(tuple((value, value, value, 1.0) for value in probes), dtype=numpy.float32), (4, 1, 1))
     entry = place_effect(camera_scene, extension.module("effects.formation.tone").tone_curve, values=values)
     out = sampler((entry,), plane)[0, :, 0]
     assert numpy.all(numpy.isfinite(out))
