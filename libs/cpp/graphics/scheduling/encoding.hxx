@@ -164,11 +164,11 @@ struct Work {
 
     auto cost() const -> scheduling_cost;
     auto needs_trial() const -> bool;
-    auto admitted(double limit, bool recording) const -> std::expected<void, Failure>;
+    auto admitted(double timeout, bool recording) const -> std::expected<void, Failure>;
 
     auto priced() const -> double;
     auto seconds(simd_ulong3 part) const -> double;
-    auto halves(simd_ulong3 part, double limit) const -> std::optional<Halves>;
+    auto halves(simd_ulong3 part, double limit, double timeout = 0.0) const -> std::optional<Halves>;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

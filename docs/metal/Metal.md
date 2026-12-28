@@ -139,7 +139,9 @@ A compute pass starts with one threadgroup where the kernel can move its origin.
 
 When the smallest part spans several groups and has no timing of its own, both `prepare` and `run` ask the planner for smaller pictures. They halve the longer side and measure matching passes on blank storage, from small to large. The pass must keep its position, kernel specialization, unit and group settings. The real run supplies the final timing. A caller can go straight to `run`.
 
-If a plan cannot shrink the pass, or a schedule has the pass alone, its first launch runs in a command of its own. Its duration is unknown until that command ends. A measurement that puts the smallest part over the command time returns `unsupported` with the kernel name. `record` submits no trials and refuses unmeasured work before writing into the caller's commands.
+If a plan cannot shrink an indivisible pass, or a schedule has the pass alone, its first launch runs in a command of its own. Its duration is unknown until that command ends. A part that exceeds the pace's `command` target runs alone and the queue allows the corresponding rest before the next command. When a measurement puts the smallest part above `timeout`, the scheduler returns `unsupported` with the kernel name before sending it.
+
+`record` submits no trials. Without `next` the predicted time of all the work must fit one buffer. With `next` an indivisible part can take a buffer of its own. The recorder refuses unmeasured compute work before it writes any commands.
 
 ## [06]-[ORDERING]
 

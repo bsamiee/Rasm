@@ -962,16 +962,16 @@ auto Work::needs_trial() const -> bool {
     return tried && (!known(price) || (!kernel.empty() && amount(simd_min(extent, least)) > price.proven));
 }
 
-auto Work::admitted(double limit, bool recording) const -> std::expected<void, Failure> {
+auto Work::admitted(double timeout, bool recording) const -> std::expected<void, Failure> {
     const auto refused = [&](std::string_view reason) { return failure(Cause::unsupported, std::format("'{}' {}", kernel, reason)); };
     const auto allowed = [&] {
         const auto price = cost();
         const auto work = amount(simd_min(extent, finest));
-        return recording && !known(price)                                                     ? refused("has no measurement on this device. Prepare or run the operation first")
-               : constrained && known(price) && scheduling_cost_estimate(price, work) > limit ? refused("cannot be divided to fit the command time")
-                                                                                              : std::expected<void, Failure>{};
+        return recording && !known(price)                                                      ? refused("has no measurement on this device. Prepare or run the operation first")
+               : !recording && known(price) && scheduling_cost_estimate(price, work) > timeout ? refused("cannot be divided to finish before the timeout")
+                                                                                               : std::expected<void, Failure>{};
     };
-    return limit > 0.0 && !kernel.empty() && (recording || constrained) ? allowed() : std::expected<void, Failure>{};
+    return !kernel.empty() && (recording || timeout > 0.0) ? allowed() : std::expected<void, Failure>{};
 }
 
 auto Work::priced() const -> double {
@@ -985,7 +985,7 @@ auto Work::seconds(simd_ulong3 part) const -> double {
     return known(cost) ? scheduling_cost_estimate(cost, amount(part)) : 0.0;
 }
 
-auto Work::halves(simd_ulong3 part, double limit) const -> std::optional<Halves> {
+auto Work::halves(simd_ulong3 part, double limit, double timeout) const -> std::optional<Halves> {
     const auto cost = this->cost();
     const auto unit = simd_any(part > grain) || !known(cost) ? grain : finest;
     const simd_ulong3 cuts = (part - 1U) / unit;
@@ -994,7 +994,9 @@ auto Work::halves(simd_ulong3 part, double limit) const -> std::optional<Halves>
     step[axis] = (cuts[axis] + 1U) / 2U * unit[axis];
     auto near = part;
     near[axis] = step[axis];
-    return cuts[axis] > 0U && scheduling_cost_permits(cost, amount(part), limit) == 0U ? std::optional{Halves{.near = near, .far = part - step, .step = step}} : std::nullopt;
+    const auto work = amount(part);
+    const bool divide = scheduling_cost_permits(cost, work, limit) == 0U || (timeout > 0.0 && scheduling_cost_estimate(cost, work) > timeout);
+    return cuts[axis] > 0U && divide ? std::optional{Halves{.near = near, .far = part - step, .step = step}} : std::nullopt;
 }
 
 auto time_of(std::span<const Work> works, bool preparing) -> Demand {
@@ -1021,7 +1023,10 @@ auto demand(std::span<const Work> works) -> Demand {
     return needed;
 }
 
-auto Demand::fits(scheduling_pace pace) const -> bool { return unmeasured == 0U && seconds <= std::fmax(static_cast<double>(scheduling_pace_resolve(pace).command), indivisible); }
+auto Demand::fits(scheduling_pace pace) const -> bool {
+    const auto resolved = scheduling_pace_resolve(pace);
+    return unmeasured == 0U && seconds <= std::min<double>(resolved.timeout, std::fmax(static_cast<double>(resolved.command), indivisible));
+}
 
 auto work_of(const Pipelines& pipelines, const std::shared_ptr<Timing>&, const Pass& pass) -> std::expected<Work, Failure> {
     const auto priced = [&](const Pipeline& pipeline, id<MTLComputePipelineState> state) {

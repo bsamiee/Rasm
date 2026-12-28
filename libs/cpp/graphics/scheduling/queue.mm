@@ -160,9 +160,9 @@ struct Queue::State {
           memory{.device = owner.device, .host = host, .caches = caches_of(owner)},
           stopwatch{owner.device} {}
 
-    auto works(const auto& steps, double limit, bool recording = false) const -> std::expected<std::vector<Work>, Failure> {
+    auto works(const auto& steps, double timeout = 0.0, bool recording = false) const -> std::expected<std::vector<Work>, Failure> {
         return data::outcomes::traverse(steps,
-            [&](const auto& step) { return work_of(*pipelines, transfers, step).and_then([&](Work work) { return work.admitted(limit, recording).transform([&] { return std::move(work); }); }); });
+            [&](const auto& step) { return work_of(*pipelines, transfers, step).and_then([&](Work work) { return work.admitted(timeout, recording).transform([&] { return std::move(work); }); }); });
     }
 };
 
@@ -220,7 +220,7 @@ public:
         constexpr auto open = [](const Work& work) static { return work.tried && work.encode != nullptr; };
         trial_ = true;
         return record([&] {
-            return state_->works(steps, pace_.command).and_then([&](const std::vector<Work>& works) { return each(works | std::views::filter(open), [&](const Work& work) { return grow(work); }); });
+            return state_->works(steps, pace_.timeout).and_then([&](const std::vector<Work>& works) { return each(works | std::views::filter(open), [&](const Work& work) { return grow(work); }); });
         });
     }
 
@@ -254,7 +254,7 @@ private:
             const bool ready = std::ranges::all_of(kernels, [&](const Kernel& kernel) { return pipelines.known(kernel).has_value(); });
             return require(ready, [&] { return submit(); })
                 .and_then([&] { return pipelines.ready(kernels, borrowed(submission_.cancelled)); })
-                .and_then([&] { return state_->works(steps, 0.0); })
+                .and_then([&] { return state_->works(steps); })
                 .and_then([&](const std::vector<Work>& works) {
                     const auto prices = works | std::views::transform(&Work::priced) | std::ranges::to<std::vector>();
                     const auto whole = std::ranges::fold_left(prices, 0.0, std::plus{});
@@ -271,7 +271,7 @@ private:
         return work.enqueue             ? enqueue(work)
                : !work.encode           ? std::expected<void, Failure>{}
                : work.timing == nullptr ? apart(charge)
-                                        : work.admitted(pace_.command, false).and_then([&] { return within_budget(charge, {}, work.extent); });
+                                        : work.admitted(pace_.timeout, false).and_then([&] { return within_budget(charge, {}, work.extent); });
     }
 
     auto grow(const Work& work) -> std::expected<void, Failure> {
@@ -322,17 +322,18 @@ private:
             auto& slot = *frame_->slot;
             const auto cost = work.cost();
             const auto amount = work.amount(part);
-            const auto budget = static_cast<double>(pace_.command);
+            const auto budget = static_cast<double>(std::min(pace_.command, pace_.timeout));
             const bool probing = !known(cost) || amount > cost.proven;
-            const bool full = !slot.workloads.entries.empty() && (probing || crowded(charge) || slot.workloads.predicted + scheduling_cost_estimate(cost, amount) > budget);
+            const auto seconds = scheduling_cost_estimate(cost, amount);
+            const bool full = !slot.workloads.entries.empty() && (probing || crowded(charge) || slot.workloads.predicted + seconds > budget);
             const bool waiting = crowded(charge) && !sent_.empty();
-            const auto halves = whole ? std::nullopt : work.halves(part, budget);
+            const auto halves = whole && (!known(cost) || seconds <= pace_.timeout) ? std::nullopt : work.halves(part, budget, pace_.timeout);
             const auto split = [&](const Halves& cut) { return within_budget(charge, first, cut.near).and_then([&] { return within_budget(charge, first + cut.step, cut.far); }); };
             const auto again = [&] { return within_budget(charge, first, part, whole); };
             const auto account = [&] {
                 slot.workloads.add(work.timing, amount);
                 frame_->completes += charge.portion * amount / work.amount(work.extent);
-                return require(!probing, [&] { return submit(true); });
+                return require(!probing && seconds <= budget, [&] { return submit(true); });
             };
             return halves ? split(*halves) : full ? submit().and_then(again) : waiting ? drain().and_then(again) : work.encode(slot, charge.accesses, first, part).and_then(account);
         });
@@ -545,12 +546,12 @@ auto Queue::pipeline(const Kernel& kernel) const -> std::expected<id<MTLComputeP
 }
 
 auto Queue::demand(std::span<const Step> steps) const -> std::expected<Demand, Failure> {
-    return state_->works(steps, 0.0).transform([](const std::vector<Work>& works) static { return scheduling::demand(works); });
+    return state_->works(steps).transform([](const std::vector<Work>& works) static { return scheduling::demand(works); });
 }
 
 auto Queue::prepare(std::span<const Step> steps, const Submission& submission) const -> std::expected<Demand, Failure> {
     const auto estimate = [&] {
-        return state_->works(steps, scheduling_pace_resolve(submission.pace).command).transform([](const std::vector<Work>& works) static { return scheduling::demand(works); });
+        return state_->works(steps, scheduling_pace_resolve(submission.pace).timeout).transform([](const std::vector<Work>& works) static { return scheduling::demand(works); });
     };
     const auto tried = [&](const Demand& needed) {
         const auto run = [&] {
@@ -662,7 +663,7 @@ auto Queue::encode(std::span<const Step> steps, scheduling_commands& commands, s
             return write(stated, works, std::span{pieces}.subspan(std::exchange(first, last), count));
         };
         return valid({{.holds = drawn_into || needed.unmeasured == 0U, .cause = Cause::unsupported, .reason = "a pass has never run on this device. Prepare the work or run it once before recording"},
-                         {.holds = drawn_into || commands.next != nullptr || needed.fits({.command = static_cast<float>(limit)}),
+                         {.holds = drawn_into || commands.next != nullptr || needed.seconds <= limit,
                              .cause = Cause::unsupported,
                              .reason = "the work takes longer than one command may, and the caller lends no further buffer"}})
             .and_then([&] {
@@ -694,7 +695,7 @@ auto Queue::encode(std::span<const Step> steps, scheduling_commands& commands, s
                          {.holds = drawn_into == (commands.attachments != nullptr), .reason = "a render encoder, and it alone, comes with the formats of its pass"},
                          {.holds = commands.attachments == nullptr || commands.attachments->color_formats[0] != 0U, .reason = "draws go into the first color attachment, which has no format"}})
             .and_then([&] { return compiled(kernels_of(stated)); })
-            .and_then([&] { return state_->works(stated, limit, true); })
+            .and_then([&] { return state_->works(stated, 0.0, true); })
             .and_then([&](const std::vector<Work>& works) { return entered(stated, works); });
     });
     return {.outcome = outcome, .retained = buffered ? nil : objects};
