@@ -140,7 +140,8 @@ class Comparison(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         Returns:
             Comparison, or `INVALID` where two pictures of one side answer to one name.
         """
-        frames = tuple(copy.replace(frame, side=side, content=frame.content or frame.source, specimen=frame.specimen or held.identity) for side, held in sides.items() for frame, _ in held.frames)
+        whole = Evidence.joined(tuple(sides.values()))
+        frames = tuple(copy.replace(frame, side=side, content=frame.content or frame.source, specimen=frame.specimen or own.identity) for side, own in sides.items() for frame, _ in own.frames)
         doubled = len(frames) - len({frame.file for frame in frames})
         if doubled:
             return Error(Fault.of(Reason.INVALID, self.subject, f"{doubled} pictures share the view, light, place, setting and moment of another"))
@@ -152,10 +153,10 @@ class Comparison(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             singles=tuple(frame for (frame,) in _detailed(singles, self.seed)),
             origins={side: evidence.provenance for side, evidence in sides.items()},
             sources={side: evidence.identity for side, evidence in sides.items()},
-            faults=tuple(dict.fromkeys(fault for evidence in sides.values() for fault in evidence.faults)),
-            motion={name: max(evidence.motion.get(name, 0.0) for evidence in sides.values()) for name in dict.fromkeys(name for evidence in sides.values() for name in evidence.motion)},
-            omitted=tuple(item for evidence in sides.values() for item in evidence.omitted),
-            rasters={frame.source: str(path) for evidence in sides.values() for frame, path in evidence.frames},
+            faults=whole.faults,
+            motion=whole.motion,
+            omitted=whole.omitted,
+            rasters={frame.source: str(path) for frame, path in whole.frames},
         )
         stated = copy.replace(held, subject="", word="", study="", home="", digest="", rasters={})
         return Ok(copy.replace(held, digest=self.digest or named(stated)).tried())

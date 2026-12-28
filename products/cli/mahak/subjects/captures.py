@@ -4,6 +4,7 @@ from collections import Counter
 from collections.abc import Mapping
 from enum import auto, StrEnum
 from functools import cache, reduce
+from itertools import chain
 import math
 from pathlib import Path
 from typing import Annotated, Final, override
@@ -22,7 +23,8 @@ from rasm.rasters.files.formats import Format
 from rasm.rasters.files.photos import develop, SUFFIXES
 from rasm.records.faults import Outcome
 from rasm.records.fields import Finite, Name, NonNegative, Positive
-from rasm.records.hashes import file_hash
+from rasm.records.hashes import content_hash, file_hash
+from rasm.records.iterables import grouped
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -209,6 +211,19 @@ class Evidence(msgspec.Struct, frozen=True, kw_only=True):
     faults: tuple[str, ...] = ()
     omitted: tuple[str, ...] = ()
     motion: Mapping[str, float] = {}
+
+    @classmethod
+    def joined(cls, parts: "tuple[Evidence, ...]", /) -> "Evidence":
+        """Brings together what was acquired of several pieces, under the origin of the first."""
+        motion = grouped(chain.from_iterable(part.motion.items() for part in parts))
+        return cls(
+            frames=tuple(chain.from_iterable(part.frames for part in parts)),
+            identity=parts[0].identity if len(parts) == 1 else content_hash(cls, *(part.identity for part in parts)).hex(),
+            provenance=parts[0].provenance,
+            faults=tuple(dict.fromkeys(chain.from_iterable(part.faults for part in parts))),
+            omitted=tuple(chain.from_iterable(part.omitted for part in parts)),
+            motion={name: max(shares) for name, shares in motion.items()},
+        )
 
 
 class ListedShot(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):

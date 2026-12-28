@@ -62,6 +62,7 @@ def planned(
     thickness: float | None = None,
     pixels: int | None = None,
     opposite: Iterable[Frame] = (),
+    piece: tuple[int, int] = (0, 1),
 ) -> tuple[Window, ...]:
     """Plans what a drawing shows.
 
@@ -78,12 +79,14 @@ def planned(
         thickness: Meters light crosses in a substance that passes it.
         pixels: Longest side of a drawn still, in place of its view's own or of the one opposite where that has more.
         opposite: Frames of the other side.
+        piece: Number of the thing drawn, from 0, and how many of its kind share the places between them.
 
     Returns:
         Windows of each view, without views the surface is far too small for and pictures no width is known of. Every frame states its lamps, what a white surface is to read under them, and its camera distance where it looks along the plane.
     """
-    chosen, facing = frozenset(views), tuple(opposite)
-    asked = facing or requested(side, (view for view in View if view in chosen), thickness=thickness, pixels=pixels)
+    chosen, facing, (at, pieces) = frozenset(views), tuple(opposite), piece
+    plain = requested(side, (view for view in View if view in chosen), thickness=thickness, pixels=pixels)
+    asked = (frame for frame in facing if frame.place % pieces == at) if facing else (copy.replace(frame, place=frame.place * pieces + at) for frame in plain)
     shown = tracks(frame for frame in asked if (frame.view is None or frame.view in chosen) and (frame.light is None or frame.light in lights))
     whole, *squares = beside(side, bounds, texel, seed, lights) if not facing and bounds is not None and texel > 0.0 else (None,)
     frames = chain.from_iterable(followed(track, side, lights, pixels or 8192) for track in shown)
