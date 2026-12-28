@@ -49,11 +49,12 @@ public sealed record Catalog(params Seq<Exhibit> Exhibits) : View.Component {
         ]) { Gap = Gap.Row }.Grown()).IfNone(() => content.IfNone(Empty));
 
         View Selection(Bound<Key> selected) {
-            HashMap<Key, Exhibit> indexed = toHashMap(matching.Map(static exhibit => (exhibit.Key, exhibit)));
-            Tabs tabs = new(matching.Map(static exhibit => exhibit.Key), key => indexed[key].Item, selected with {
-                Value = selected.Value.Filter(indexed.ContainsKey) || matching.Head.Map(static exhibit => exhibit.Key),
+            HashSet<Key> offered = toHashSet(matching.Map(static exhibit => exhibit.Key));
+            Tabs tabs = new(matching.Map(exhibit => new Destination(exhibit.Key, exhibit.Item) {
+                Content = offersMatrix ? Some<Func<View>>(() => Matrix([exhibit])) : None,
+            }), selected with {
+                Value = selected.Value.Filter(offered.Contains) || matching.Head.Map(static exhibit => exhibit.Key),
             }) {
-                Content = offersMatrix ? Some<Func<Key, View>>(key => Matrix([indexed[key]])) : None,
                 Ordered = false,
                 Removable = false,
             };
