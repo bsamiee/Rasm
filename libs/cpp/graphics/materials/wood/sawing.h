@@ -80,9 +80,9 @@ struct Wood_cut {
     uint log MEANING("Which log, the same for every board of one flitch");
     float outward MEANING("1 where right crossed with down points out of the board there, -1 where it points in");
     float pith = 0.0F;
+    float visibility = 1.0F;
     Dual<2> rise MEANING("Meters a stem left round stands over a flat face here") = 0.0F;
     Dual<2> beyond MEANING("Meters past the side of such a stem") = -INFINITY;
-    float visibility = 1.0F;
 
     auto location() const -> Surface_location { return Surface_location::of({{{point[0], point[1], point[2] + pith}}}, outward); }
 
