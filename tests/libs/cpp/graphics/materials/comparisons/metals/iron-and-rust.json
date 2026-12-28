@@ -199,8 +199,8 @@
         "formed": [
             { "stage": "material_alloy", "base": "carbon_steel" },
             { "stage": "material_metal_finish", "base": "roll_ground", "name": "roll" },
-            { "stage": "material_corrosion", "base": "layered_rust", "age": 13, "system": { "shedding": { "age": 0 } } },
-            { "stage": "material_tarnish", "matter": { "base": "magnetite", "fresh": { "color": [0.219, 0.141, 0.116], "roughness": 0.84 } }, "thickness": 0.27, "size": 0.011, "spread": 1.13 },
+            { "stage": "material_corrosion", "base": "layered_rust", "age": 7, "system": { "shedding": { "age": 0 } } },
+            { "stage": "material_tarnish", "matter": { "base": "magnetite", "fresh": { "color": [0.243, 0.114, 0.067], "roughness": 0.84 } }, "thickness": 0.27, "size": 0.011, "spread": 1.13 },
             {
                 "stage": "material_paint",
                 "coats": [
@@ -223,30 +223,31 @@
                     {
                         "name": "repaint",
                         "base": "enamel",
-                        "pigments": { "colorants": [{ "name": "repaint", "pigment": { "color": [0.541, 0.593, 0.59], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.025, "weather": { "least": 0.001406, "most": 0.18, "exponent": 1.36, "reach": 0.54, "contrast": 0.34, "bare": 0.07 } },
-                        "film": { "thickness": 0.000203, "roughness": 0.79, "coats": 1 },
+                        "pigments": { "colorants": [{ "name": "repaint", "pigment": { "color": [0.591, 0.704, 0.733], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.025, "weather": { "least": 0.001406, "most": 0.18, "exponent": 1.36, "reach": 0.54, "contrast": 0.34, "bare": 0.07 } },
+                        "film": { "thickness": 0.000109, "roughness": 0.79, "coats": 1 },
                         "blisters": { "share": 0 },
                         "loss": { "age": 0 },
-                        "cracks": { "spacing": 2.3, "loss": 0.019, "curl": 0.76, "loosened": 39 }
+                        "cracks": { "spacing": 2.3, "loss": 0.005, "curl": 0.14, "loosened": 6.4 }
                     }
                 ],
                 "loss": {
                     "base": "underfilm_rust",
                     "age": 12.5,
-                    "holding": 0.44,
+                    "holding": 0.16,
                     "fronts": {
-                        "sites": { "delay": 9, "speed": 0.022, "speed_spread": 0.77, "raggedness": 0.49, "sizes": { "least": 0.002031, "most": 0.26, "exponent": 1.47, "reach": 0.51, "contrast": 0.18, "bare": 0.2 } },
+                        "sites": { "delay": 4.85, "speed": 0.019, "speed_spread": 0.77, "raggedness": 0.43, "sizes": { "least": 0.0082, "most": 0.246, "exponent": 1.26, "reach": 0.64, "contrast": 0.3, "bare": 0.22 } },
                         "preference": { "seam": 3, "reach": 0.009, "pit": 1.3, "runoff": 1.1 },
                         "wander": 0.006,
                         "seed": 71,
-                        "scoring": 0.53,
-                        "drift": [0, 0.0385]
+                        "scoring": 0.29,
+                        "drift": [0, 0.0059]
                     },
-                    "crazing": 0.014,
+                    "crazing": 0.002,
                     "scatter": 0.005,
-                    "crumbling": 0.0031
+                    "crumbling": 0.0015
                 },
-                "undercoat": 0.93
+                "undercoat": 0.879,
+                "roll": { "sizes": { "least": 0.012, "most": 0.11, "exponent": 0.17, "reach": 0.43, "contrast": 0.78, "bare": 0.31 }, "spacing": 0.47, "radius": 12, "length": 920, "direction": 1.571, "bias": 0.82, "relaxation": 1.9 }
             }
         ],
         "source": "Old ochre and blue enamels repainted in grey. Underfilm corrosion lifts the coats together, exposing the earlier colors where the edges retreat."
@@ -266,28 +267,29 @@
                 "paint": {
                     "coats": {
                         "color": {
-                            "pigments": { "colorants": [{ "name": "chalk", "pigment": { "color": [0.51, 0.476, 0.42], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.008, "weather": { "least": 0.001406, "most": 0.18, "exponent": 1.36, "reach": 0.54, "contrast": 0.34, "bare": 0.07 } },
-                            "cracks": { "spacing": 3.8, "loss": 0.028, "loosened": 29, "curl": 0.26 },
-                            "film": { "roughness": 0.76, "thickness": 0.000145 },
-                            "loss": { "crazing": 0.026 }
+                            "pigments": { "colorants": [{ "name": "chalk", "pigment": { "color": [0.581, 0.547, 0.501], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.008, "weather": { "least": 0.001406, "most": 0.18, "exponent": 1.36, "reach": 0.54, "contrast": 0.34, "bare": 0.07 } },
+                            "cracks": { "spacing": 3.8, "loss": 0.009, "loosened": 5, "curl": 0.21 },
+                            "film": { "roughness": 0.76, "thickness": 0.00012 },
+                            "loss": { "crazing": 0.002 }
                         },
                         "primer": { "pigments": { "colorants": [{ "name": "zinc", "pigment": { "color": [0.181, 0.151, 0.129], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.025, "weather": { "least": 0.001406, "most": 0.18, "exponent": 1.36, "reach": 0.54, "contrast": 0.34, "bare": 0.07 } } }
                     },
                     "loss": {
-                        "age": 14.1,
-                        "holding": 2.4,
+                        "age": 15.4,
+                        "holding": 0,
                         "fronts": {
-                            "sites": { "delay": 11, "speed": 0.009, "speed_spread": 0.91, "raggedness": 0.25, "sizes": { "least": 0.00075, "most": 0.162, "exponent": 1.19, "reach": 0.37, "contrast": 0.43, "bare": 0.047 } },
+                            "sites": { "delay": 7, "speed": 0.016, "speed_spread": 0.54, "raggedness": 0.37, "sizes": { "least": 0.018, "most": 0.328, "exponent": 1.12, "reach": 0.4, "contrast": 0.38, "bare": 0.19 } },
                             "preference": { "seam": 3, "reach": 0.009, "pit": 1.3, "runoff": 1.1 },
                             "scoring": 0.1,
                             "drift": [0, 0.0008],
                             "wander": 0.002
                         },
-                        "crumbling": 0.00037,
-                        "lift": 0.00023,
-                        "crazing": 0.004
+                        "crumbling": 0.0016,
+                        "lift": 0,
+                        "crazing": 0.001
                     },
-                    "undercoat": 0.49
+                    "undercoat": 0.56,
+                    "roll": { "radius": 10, "length": 870 }
                 },
                 "system": {
                     "bleed": 0.00018,
