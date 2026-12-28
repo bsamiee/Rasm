@@ -162,7 +162,8 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
 
     [Description("Light of the frames before and after this one, each with the vectors that lead to it from the light of this one. Fewer where the shot begins or ends, none for a still")]
     internal Seq<(Picture Frame, Picture Motion)> Beside(Picture light)
-        => Seq(-1, 1).Choose(step => Ahead(Number + step, None).ToOption()).Map(static held => held.Context.Decoded(held.Input))
+        => Seq(-1, 1).Filter(step => Shot.Exists(shot => shot.Key(Number + step) != shot.Key(Number)))
+            .Choose(step => Ahead(Number + step, None).ToOption()).Map(static held => held.Context.Decoded(held.Input))
             .Map(frame => (Frame: frame, Motion: Field(new Reprojection.Flow(light, frame, FlowSettings.Default)))).Strict();
 
     [Description("Direction toward the sun of the scene")]

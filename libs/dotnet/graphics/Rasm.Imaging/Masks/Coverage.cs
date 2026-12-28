@@ -111,7 +111,7 @@ public closed record CoverageSource {
         [Description("Share in which bright specks count, as dust on a negative and scratches")]
         [Range(0f, 1f)] public float Bright { get; init; } = 1f;
 
-        [Description("Compares a frame of a shot with the ones before and after it, moved onto it, so fine things of the scene stay. A still needs this off")]
+        [Description("Compares a frame of a shot with the ones before and after it, moved onto it, so fine things of the scene stay. A still is compared with itself alone")]
         public bool Frames { get; init; }
 
         internal ImageFilter.Defects Search(EffectContext context) {
