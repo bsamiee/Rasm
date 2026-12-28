@@ -14,7 +14,7 @@ public sealed record ClockAxis(Instant Start, DateTimeZone Zone, Func<Instant, s
     public Func<float, float> Project { get; init; } = static value => value;
 
     public override View Build(BuildContext context)
-        => (from end in Expected || Measured
+        => (from end in Expected.Filter(finish => Measured.ForAll(at => at <= finish)) || Measured
             where end > Start
             from range in AxisRange.Validated(0f, (float)(end - Start).TotalSeconds).ToOption()
             from axis in Axis.Time.Validated(range, Start, Zone).ToOption()
@@ -22,7 +22,7 @@ public sealed record ClockAxis(Instant Start, DateTimeZone Zone, Func<Instant, s
 
     private View Draw(BuildContext context, Axis.Time axis, Instant end) {
         float width = float.IsFinite(context.Width) ? float.Max(1f, context.Width) : context.Theme.Control;
-        float labelWidth = context.Measure(Text(end)).Width;
+        float labelWidth = float.Max(context.Measure(Text(Start)).Width, context.Measure(Text(end)).Width);
         float spacing = float.Min(0.5f, (labelWidth + context.Theme.Control) / width);
         float measured = Measured.Map(at => float.Clamp(axis.At(at) / axis.Domain.Span, 0f, 1f)).IfNone(0f);
         float start = Project(0f);
