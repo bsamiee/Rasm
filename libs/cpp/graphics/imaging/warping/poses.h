@@ -130,8 +130,11 @@ static inline Warp_pinned warp_pinned(const Warp_corners from, const Warp_corner
     const Warp_row a = warp_edge_line(second, third, 1.0 / held.second);
     const Warp_row b = warp_edge_line(third, first, nearest * shown.fourth / held.fourth);
     const Warp_row c = warp_edge_line(first, second, nearest * shown.first / held.first);
+    const packed_float4 across = warp_corner_sum(a.x, b.x, c.x, to);
+    const packed_float4 down = warp_corner_sum(a.y, b.y, c.y, to);
+    const packed_float4 origin = warp_corner_sum(a.w, b.w, c.w, to);
     const Warp_pinned pinned = {
-        .matrix = {.rows = {warp_corner_sum(a.x, b.x, c.x, to), warp_corner_sum(a.y, b.y, c.y, to), {0.0F, 0.0F, 1.0F, 0.0F}, warp_corner_sum(a.w, b.w, c.w, to)}},
+        .matrix = {.rows = {{across.x, across.y, 0.0F, across.w}, {down.x, down.y, 0.0F, down.w}, {0.0F, 0.0F, 1.0F, 0.0F}, {origin.x, origin.y, 0.0F, origin.w}}},
         .fits = warp_convex(held) && warp_convex(shown) ? 1U : 0U
     };
     return pinned;

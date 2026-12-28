@@ -187,7 +187,7 @@ typedef struct Warp_face {
 
 static_assert(sizeof(Warp_map) == 20U && alignof(Warp_map) == 4U && sizeof(Warp_rows) == 24U);
 static_assert(sizeof(Warp_homography) == 84U && sizeof(Warp_lens) == 180U && sizeof(Warp_picture) == 120U && sizeof(Warp_motion) == 72U && sizeof(Warp_polar) == 88U);
-static_assert(sizeof(Warp_waves) == 96U && sizeof(Warp_turbulence) == 208U && sizeof(Warp_edges) == 32U);
+static_assert(sizeof(Warp_waves) == 96U && sizeof(Warp_turbulence) == sizeof(field_noise) + 28U && sizeof(Warp_edges) == 32U);
 static_assert(sizeof(Warp_ripple) == 32U && sizeof(Warp_pole) == 24U && sizeof(Warp_face) == 128U);
 static_assert(__builtin_offsetof(Warp_picture, plane) == 24U && __builtin_offsetof(Warp_picture, farthest) == 96U && __builtin_offsetof(Warp_motion, field) == 32U);
 
@@ -505,7 +505,7 @@ static inline auto warp_moved(const Warp_waves waves, const Warp_site site) -> W
 }
 
 [[gnu::always_inline]] static inline auto warp_moved(const Warp_turbulence turbulence, const Warp_site site) -> Warp_point {
-    const float2 offset = site.offset_from(0.5F);
+    const float2 offset = site.offset_from(float2(0.5F));
     const field_noise noise = turbulence.noise;
     const Field_site place(Surface_location{float3(offset.x, -offset.y, 0.0F), float3(0.0F), float3(0.0F)});
     const auto pair = [&](const uint draw) { return lanes_of<2, float>([&](const int axis) { return with<&field_noise::seed>(noise, branch(noise.seed, draw + uint(axis))).share(place).value; }); };
@@ -517,7 +517,7 @@ static inline auto warp_moved(const Warp_waves waves, const Warp_site site) -> W
 static inline auto warp_moved(const Warp_edges edges, const Warp_site site) -> Warp_point {
     const float down = site.at.y / site.extent.y;
     const float2 rolled = 1.0F - metal::smoothstep(0.0F, metal::max(edges.band, FLT_EPSILON), float2(down, 1.0F - down));
-    return site.moved(float2(site.offset_from(0.5F).x * edges.pinch * (rolled.x + rolled.y), edges.curl * (rolled.x - rolled.y)));
+    return site.moved(float2(site.offset_from(float2(0.5F)).x * edges.pinch * (rolled.x + rolled.y), edges.curl * (rolled.x - rolled.y)));
 }
 
 // --- [LISTED_MAPS]
