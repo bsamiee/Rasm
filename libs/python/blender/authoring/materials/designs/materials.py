@@ -48,7 +48,10 @@ class MaterialDesign(bpy.types.PropertyGroup):
     space: Annotated[
         Literal["OBJECT", "WORLD"],
         bpy.props.EnumProperty(
-            name="Coordinates", items=enum_items((("OBJECT", "Object", "The pattern moves with the object"), ("WORLD", "World", "The pattern runs on from one object to the next"))), default="OBJECT", update=heard
+            name="Coordinates",
+            items=enum_items((("OBJECT", "Object", "The pattern moves with the object"), ("WORLD", "World", "The pattern runs on from one object to the next"))),
+            default="OBJECT",
+            update=heard,
         ),
     ]
     origin: Annotated[Vector, bpy.props.FloatVectorProperty(name="Origin", subtype="TRANSLATION", size=3, update=heard)]
@@ -62,9 +65,12 @@ class MaterialDesign(bpy.types.PropertyGroup):
         float, bpy.props.FloatProperty(name="Reach", description="Distance within which the object and the scene hide the sky", min=0.001, soft_max=2.0, default=0.25, subtype="DISTANCE", update=heard)
     ]
     excluded: Annotated[
-        bpy.types.Collection | None, bpy.props.PointerProperty(name="Leave Out", description="Objects that hide no sky from this one, such as scaffolding or people", type=bpy.types.Collection, update=heard)
+        bpy.types.Collection | None,
+        bpy.props.PointerProperty(name="Leave Out", description="Objects that hide no sky from this one, such as scaffolding or people", type=bpy.types.Collection, update=heard),
     ]
-    use_adaptive_subdivision: Annotated[bool, bpy.props.BoolProperty(name="Adaptive Subdivision", description="Dice the object to two texels when it renders, so relief shows in its outline", update=heard)]
+    use_adaptive_subdivision: Annotated[
+        bool, bpy.props.BoolProperty(name="Adaptive Subdivision", description="Dice the object to two texels when it renders, so relief shows in its outline", update=heard)
+    ]
     use_live: Annotated[bool, bpy.props.BoolProperty(name="Live", description="Show each change on the active object as it is made", default=True)]
     formed: Annotated[str, bpy.props.StringProperty(description="Bake the material shows, blank for none", options={"HIDDEN"})]
     in_place: Annotated[bool, bpy.props.BoolProperty(description="Whether the next bake goes into the same images", options={"HIDDEN"})]

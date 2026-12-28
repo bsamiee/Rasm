@@ -49,8 +49,7 @@ class BakeChoices(bpy.types.PropertyGroup):
         bool, bpy.props.BoolProperty(name="Active Slot", description="Bake the material of the active slot alone, in place of every one that has a design", options={"SKIP_SAVE"})
     ]
     use_wearers: Annotated[
-        bool,
-        bpy.props.BoolProperty(name="Every Object", description="Bake every object of the scene that shows an older state of its designs, in place of the active one", options={"SKIP_SAVE"}),
+        bool, bpy.props.BoolProperty(name="Every Object", description="Bake every object of the scene that shows an older state of its designs, in place of the active one", options={"SKIP_SAVE"})
     ]
     advance: Annotated[bool, bpy.props.BoolProperty(name="Next Sample", description="Shift the origin of the active material by its width", options={"SKIP_SAVE"})]
 

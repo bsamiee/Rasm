@@ -20,7 +20,8 @@ from rasm.records.faults import Outcome
 class JobProgress:
     """Share done of the job an operator runs in steps, nothing while none runs."""
 
-    def declarations(self, _addon: Addon, /) -> Declarations:
+    @staticmethod
+    def declarations(_addon: Addon, /) -> Declarations:
         """Registers the jobs and the button."""
         return JOBS, stop_jobs
 

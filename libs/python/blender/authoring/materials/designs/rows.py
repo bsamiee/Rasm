@@ -84,7 +84,15 @@ class DesignRows(msgspec.Struct, frozen=True):
             export_material_atlas,
             import_material_atlas,
         )
-        return (shared_definitions(self.listing), LIBRARY, JobProgress(), *commands, Keymap("Node Editor", (({"type": "TAB"}, enter_design_group),)), *live_updates(addon), *_menus(addon, self.listing))
+        return (
+            shared_definitions(self.listing),
+            LIBRARY,
+            JobProgress(),
+            *commands,
+            Keymap("Node Editor", (({"type": "TAB"}, enter_design_group),)),
+            *live_updates(addon),
+            *_menus(addon, self.listing),
+        )
 
     @staticmethod
     def drawn(_addon: Addon, /) -> Outcome[Draw[BpyStruct]]:
