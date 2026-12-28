@@ -60,10 +60,56 @@ typedef struct ROLE(wear, 1.0F) SUBJECT(relief) material_crests {
     auto operator()(const Surface_location at, const Pattern_period period = {}) const -> Dual<2>;
 
 private:
+    struct Crest {
+        Dual<2> level MEANING("Height over the foot of a crest, over the height stated");
+        Dual<2> laid MEANING("Matter lying there, over the height stated");
+        Dual<2> covered;
+    };
+
+    struct Shape {
+        float lee;
+        float sharpness;
+        float top MEANING("Share of its flanks matter covers, down from the brink");
+
+        struct Flank {
+            float trough;
+            float run;
+            float climb;
+            float start;
+        };
+
+        auto flank(const float x) const -> Flank {
+            const float trough = metal::floor(x + lee);
+            const float wide = x < trough ? -lee : 1.0F - lee;
+            return {trough, wide, metal::max((x - trough) / wide + top - 1.0F, 0.0F), 1.0F + sharpness - 2.0F * sharpness * top};
+        }
+
+        auto feature() const -> float { return lee * top; }
+
+        auto integral(const float x) const -> float4 {
+            const auto [trough, wide, climb, a] = flank(x);
+            const float b = sharpness;
+            const auto filled = [&](const float p) { return p * p * float2(a / 2.0F + b * p / 3.0F, p * (a * a / 3.0F + p * (a * b / 2.0F + b * b * p / 5.0F))); };
+            return float4(trough * filled(top) + wide * filled(climb), climb * (a + b * climb), climb > 0.0F ? (a + 2.0F * b * climb) / wide : 0.0F);
+        }
+
+        auto steepness(const float x) const -> float {
+            const auto [trough, wide, climb, a] = flank(x);
+            const float b = sharpness;
+            const auto climbed = [&](const float p) { return p * (a * a + p * (2.0F * a * b + p * (4.0F * b * b / 3.0F))); };
+            return trough * climbed(top) / (lee * (1.0F - lee)) + climbed(climb) / wide;
+        }
+
+        auto bend(const float x) const -> float {
+            const Flank side = flank(x);
+            return side.climb > 0.0F ? 2.0F * sharpness / (side.run * side.run) : 0.0F;
+        }
+    };
+
     auto coherence() const -> float;
     auto reached(const float supply) const -> float;
     auto traveled(const Surface_location at, const Pattern_period period, const float2 pitch) const -> Dual<2>;
-    auto formed(const Surface_location at, const Pattern_period period, const Dual<2> supply) const -> struct Crest_sample;
+    auto formed(const Surface_location at, const Pattern_period period, const Dual<2> supply) const -> Crest;
 
 public:
 #endif
@@ -73,52 +119,6 @@ public:
 static_assert(sizeof(material_crests) == 128U && alignof(material_crests) == 8U && __builtin_offsetof(material_crests, way) == 16U);
 
 #ifdef __METAL_VERSION__
-
-struct Crest_sample {
-    Dual<2> level MEANING("Height over the foot of a crest, over the height stated");
-    Dual<2> laid MEANING("Matter lying there, over the height stated");
-    Dual<2> covered;
-};
-
-struct Crest_profile {
-    float lee;
-    float sharpness;
-    float top MEANING("Share of its flanks matter covers, down from the brink");
-
-    struct Flank {
-        float trough;
-        float run;
-        float climb;
-        float start;
-    };
-
-    auto flank(const float x) const -> Flank {
-        const float trough = metal::floor(x + lee);
-        const float run = x < trough ? -lee : 1.0F - lee;
-        return {trough, run, metal::max((x - trough) / run + top - 1.0F, 0.0F), 1.0F + sharpness - 2.0F * sharpness * top};
-    }
-
-    auto feature() const -> float { return lee * top; }
-
-    auto integral(const float x) const -> float4 {
-        const auto [trough, run, climb, a] = flank(x);
-        const float b = sharpness;
-        const auto filled = [&](const float p) { return p * p * float2(a / 2.0F + b * p / 3.0F, p * (a * a / 3.0F + p * (a * b / 2.0F + b * b * p / 5.0F))); };
-        return float4(trough * filled(top) + run * filled(climb), climb * (a + b * climb), climb > 0.0F ? (a + 2.0F * b * climb) / run : 0.0F);
-    }
-
-    auto steepness(const float x) const -> float {
-        const auto [trough, run, climb, a] = flank(x);
-        const float b = sharpness;
-        const auto climbed = [&](const float p) { return p * (a * a + p * (2.0F * a * b + p * (4.0F * b * b / 3.0F))); };
-        return trough * climbed(top) / (lee * (1.0F - lee)) + climbed(climb) / run;
-    }
-
-    auto bend(const float x) const -> float {
-        const Flank side = flank(x);
-        return side.climb > 0.0F ? 2.0F * sharpness / (side.run * side.run) : 0.0F;
-    }
-};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -159,7 +159,7 @@ inline auto material_crests::reached(const float supply) const -> float {
     return supply < whole ? scarce() : 1.0F;
 }
 
-[[gnu::always_inline]] inline auto material_crests::formed(const Surface_location at, const Pattern_period period, const Dual<2> supply) const -> Crest_sample {
+[[gnu::always_inline]] inline auto material_crests::formed(const Surface_location at, const Pattern_period period, const Dual<2> supply) const -> Crest {
     constexpr uint impulses = 3U;
     const Lattice_repeat cell = Lattice_repeat::fitted(period, float2(wavelength * coherence()));
     const Place<2, 2, true, true> place{in_plane(at) * (1.0F / cell.pitch), metal::float2x2(1.0F), int2(cell.count), seed, 0U};
@@ -188,7 +188,7 @@ inline auto material_crests::reached(const float supply) const -> float {
     const Dual<2> crowding = length(gradient(sure) * unit);
     const Dual<2> eased = crowding.value > 1.0F ? 1.0F / crowding : Dual<2>(1.0F);
     const float lee = metal::clamp(safe_div(steepness * (1.0F + metal::abs(sharpness)), metal::tan(repose), 0.5F), 0x1p-6F, 0.5F);
-    const Crest_profile ridge{lee, sharpness, reached(supply.value / eased.value)};
+    const Shape ridge{lee, sharpness, reached(supply.value / eased.value)};
     const auto side = ridge.flank(phase.value);
     const Dual<2> up = (sure - side.trough) * (1.0F / side.run);
     const auto slid = [&] {
@@ -203,7 +203,7 @@ inline auto material_crests::reached(const float supply) const -> float {
         return shown + Dual<2>(0.0F, 0.0F, metal::float2x2(0.0F), lobes.variance * share, lobes.slope_covariance * share);
     };
     const auto outward = [&](const Dual<2>& held) { return composed<2>(held, place.at); };
-    const Dual<2> climbed = local.averaged(Profile<Crest_profile>{ridge}, with<&Dual<2>::variance>(phase, phase.variance + 0.25F * (1.0F - seen)));
+    const Dual<2> climbed = local.averaged(Profile<Shape>{ridge}, with<&Dual<2>::variance>(phase, phase.variance + 0.25F * (1.0F - seen)));
     const Dual<2> level = outward((flows * tongue > 0.0F ? climbed + slid() : climbed) * eased);
     const Dual<2> covered = ridge.top < 1.0F ? mix(Dual<2>(ridge.top), shape_coverage(outward(1.0F - ridge.top - up)), seen) : Dual<2>(1.0F);
     const Dual<2> beyond = supply - outward(eased) * ridge.integral(1.0F).x;
@@ -226,7 +226,7 @@ inline auto material_crests::reached(const float supply) const -> float {
         const float bare = 1.0F - positive_share(moved + low).value + positive_share(low - moved).value;
         const Dual<2> under = with<&Dual<2>::variance, &Dual<2>::slope_covariance>(held.coat - moved, held.height.variance * bare, held.height.slope_covariance * bare);
         const float tallest = metal::max(height(), lowest);
-        const Crest_sample crest = formed(held.site, held.period, (positive_part(moved + low) - positive_part(low - moved)).without_unresolved_variance() * (1.0F / tallest));
+        const Crest crest = formed(held.site, held.period, (positive_part(moved + low) - positive_part(low - moved)).without_unresolved_variance() * (1.0F / tallest));
         const Dual<2> laid = crest.laid * tallest;
         const Dual<2> top = under + laid;
         const float covered = left.value > 0.0F ? 1.0F : crest.covered.value;

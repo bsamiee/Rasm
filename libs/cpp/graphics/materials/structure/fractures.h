@@ -127,9 +127,9 @@ typedef struct SUBJECT(pattern) material_fracture_network {
 
     auto banded() const -> bool { return bands.share > 0.0F && bands.share < 1.0F && bands.size > 0.0F; }
 
-    auto halvings(const float share) const -> float { return divides() ? metal::log2(share * spacing * length / (finest * finest) * (size().z > 0.0F ? depth / finest : 1.0F)) : 0.0F; }
+    auto halvings(const float part) const -> float { return divides() ? metal::log2(part * spacing * length / (finest * finest) * (size().z > 0.0F ? depth / finest : 1.0F)) : 0.0F; }
 
-    auto breadth(const float share) const -> float { return metal::sqrt(spacing * length * metal::powr(share, size().z > 0.0F ? 2.0F / 3.0F : 1.0F)); }
+    auto breadth(const float part) const -> float { return metal::sqrt(spacing * length * metal::powr(part, size().z > 0.0F ? 2.0F / 3.0F : 1.0F)); }
 
     MEANING("Meters a crack swerves that far from an older one, to end on it squarely, and the change of it") auto swerved(const float away) const -> float2 {
         const float reach = curving * (divides() ? finest : spacing);
@@ -296,13 +296,13 @@ struct Fracture_frame {
         float3 pole MEANING("Direction away from it in the stock") = 0.0F;
         bool jointed MEANING("It runs in a joint here") = false;
 
-        auto operator()(const Surface_location at) const -> Dual<2> { return with<&Dual<2>::value>(at.along(pole), distance); }
+        auto operator()(const Surface_location place) const -> Dual<2> { return with<&Dual<2>::value>(place.along(pole), distance); }
 
-        auto standing(const Surface_location at) const -> Surface_wall {
+        auto standing(const Surface_location place) const -> Surface_wall {
             constexpr float flattest = 0x1p-6F;
-            const float upright = metal::dot(pole, at.normal());
+            const float upright = metal::dot(pole, place.normal());
             const float across = metal::max(metal::sqrt(metal::max(1.0F - upright * upright, 0.0F)), flattest);
-            return {(*this)(at).mapped(distance / across, 1.0F / across), metal::precise::atan2(-upright, across)};
+            return {(*this)(place).mapped(distance / across, 1.0F / across), metal::precise::atan2(-upright, across)};
         }
 
         auto stopping(const float open) const -> Level {
@@ -432,12 +432,12 @@ struct Fracture_frame {
             const float2 beside(away(units[0]), away(units[1]));
             const bool2 split = before.broken || bool2(units[0].split(beside.x * steep, heading), units[1].split(beside.y * steep, heading));
             const float2 went = metal::copysign(float2(1.0F), metal::select(beside, float2(offside), split));
-            const float2 sides = metal::select(went, went.yx, before.gone);
+            const float2 taken = metal::select(went, went.yx, before.gone);
             const bool through = before.gone.x ? split.y : split.x;
-            const float level = joint.value * sides.x - stray.value;
-            const bool jointed = sides.x != sides.y && (!through || metal::abs(level) < metal::abs(offside) * steep);
-            const float side = jointed ? metal::copysign(1.0F, level) : sides.x;
-            return {sides.x, side, through || jointed, jointed, split, before.gone || (!split && went != side)};
+            const float level = joint.value * taken.x - stray.value;
+            const bool jointed = taken.x != taken.y && (!through || metal::abs(level) < metal::abs(offside) * steep);
+            const float side = jointed ? metal::copysign(1.0F, level) : taken.x;
+            return {taken.x, side, through || jointed, jointed, split, before.gone || (!split && went != side)};
         };
         return detour > 0.0F ? parted() : Route::straight(offside);
     }
@@ -577,7 +577,7 @@ inline auto material_fracture_network::spaced(const float scale) const -> materi
         const float seen = metal::saturate(metal::log2(filling.bead / metal::max(blur, FLT_MIN)) - 1.0F);
         return ((1.0F - swell * swell * (3.0F - 2.0F * swell)) * seen + mean_gap * (1.0F - seen)) * filling.beading;
     };
-    const Surface_piece met = set.arrest > 0.0F ? ground.pieces.met(cracks.wall()) : Surface_piece{};
+    const Surface_piece met = set.arrest > 0.0F ? ground.pieces.met(set.bottom(1.0F)) : Surface_piece{};
     const bool stopped = met.key != 0U && set.arrest >= 1.0F;
     const float3 stepping = met.key != 0U && !stopped ? set.arrest * set.size() * (unit_draws(met.key, set.seed, arrests).xyz - 0.5F) : float3(0.0F);
     const float3 aside = fringed ? stepping - float3(ground.edge.value + metal::dot(indoors, stock.point), 0.0F, 0.0F) : stepping;
