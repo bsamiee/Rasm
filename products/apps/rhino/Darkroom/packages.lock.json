@@ -176,6 +176,21 @@
         "resolved": "8.0.0",
         "contentHash": "BOTEJsSzwVGM4ovknAtOwY0SlfHQ2C4rjEhVPX6JeshVYzxr3iJiDHH4e+jX0iSujgqHuByOudIrXiHMgQabWA=="
       },
+      "bblanchon.PDFium.Linux": {
+        "type": "Transitive",
+        "resolved": "160.0.8193",
+        "contentHash": "weegEAohD1oD/cxucq+TrGQ2dex5NU6hDZlW+nXJWMn7+WnYzz/XdXUaeVtr3QRaWmUAkDyjqfqeJK55nL98cQ=="
+      },
+      "bblanchon.PDFium.macOS": {
+        "type": "Transitive",
+        "resolved": "160.0.8193",
+        "contentHash": "PPA4YTXS1O7fDjVAoHoWJVxcDAAaOI5oVMeoolRqfERb8VrY+hRxtExHJwOyv0FYgtnyXj4NhGfLKBez3KAQHA=="
+      },
+      "bblanchon.PDFium.Win32": {
+        "type": "Transitive",
+        "resolved": "160.0.8193",
+        "contentHash": "X/PKlgXjlaOaQ0et8WSfAAXmj+21tCHP1c2MHAZkLJBTd7iyLx+NCd7bgfZhKWZXqZR8HOp6Ao9+MuKexziPZQ=="
+      },
       "ExCSS": {
         "type": "Transitive",
         "resolved": "4.3.2",
@@ -185,6 +200,11 @@
         "type": "Transitive",
         "resolved": "6.6.0",
         "contentHash": "0P5SWSs7d2lhYzCQprw/ZxcqWnctypXwoyQc0ecaQm6Hs3jGijXTjxJpe5Sj6NO+MEsVoimP2jIDOD/4dWb/6g=="
+      },
+      "Microsoft.Bcl.Memory": {
+        "type": "Transitive",
+        "resolved": "11.0.1",
+        "contentHash": "SIaRgk38vJVWEI2rjd1RnMHmMiaVlphqIIYtmUm+yKTyVr6ShCcpksQ9x9mKk8fYE8GaBlMc/U4oJOA3h2rdAQ=="
       },
       "Microsoft.Extensions.DependencyInjection.AutoActivation": {
         "type": "Transitive",
@@ -215,6 +235,19 @@
           "NCalc.Domain": "7.7.0"
         }
       },
+      "SharpGen.Runtime": {
+        "type": "Transitive",
+        "resolved": "2.4.2-beta",
+        "contentHash": "niTtWAUov1F7wZGAlVeEvW+Tnqvg5yTmhI7rxmYu2Utoyu2TbC9tWWpUpMs0PQg5lu5svoYpCAztNjxCqMFP/w=="
+      },
+      "SharpGen.Runtime.COM": {
+        "type": "Transitive",
+        "resolved": "2.4.2-beta",
+        "contentHash": "9lxDFMiepqo3lJQzMSjECCIONeCc2f3Drokgj6HtrTLZcJSftNgcLbD6/iXYj2iphkwgrZb1oLsDOZxoFZkawQ==",
+        "dependencies": {
+          "SharpGen.Runtime": "2.4.2-beta"
+        }
+      },
       "SkiaSharp.SceneGraph": {
         "type": "Transitive",
         "resolved": "4.159.0",
@@ -232,6 +265,11 @@
         "type": "Transitive",
         "resolved": "11.0.0-beta02",
         "contentHash": "H7tOPLuTPmkP8THymqTT3vZtXFBYQ3EG0i3WpPQh9nFPLDX9OkI6qihiUXV106ceg4nRPa1QytJaz3mh00ChfA=="
+      },
+      "Vortice.Mathematics": {
+        "type": "Transitive",
+        "resolved": "2.1.0",
+        "contentHash": "KK+SjNSuKdP+zbavekubi+vaeb1Jo4k87ZF6CMkVWjr6RjJwc8peVtmgzXXDIMy4ZC3ZISyk3llY3q65ISOkBQ=="
       },
       "rasm.diagnostics": {
         "type": "Project",
@@ -305,6 +343,7 @@
           "MathNet.Numerics": "[6.0.0-beta2, )",
           "Microsoft.macOS.Ref.net10.0_26.0": "[26.0.11017, )",
           "NodaTime": "[3.3.7, )",
+          "PDFtoImage": "[6.1.0, )",
           "PolyType": "[2.0.0-rc.4, )",
           "Rasm.Diagnostics": "[0.1.0, )",
           "Rasm.Editing": "[0.1.0, )",
@@ -323,7 +362,6 @@
           "Thinktecture.Runtime.Extensions.Json": "[11.0.0-beta02, )",
           "TinyEXR.NET": "[1.3.0, )",
           "UnitsNet": "[6.0.0-pre021, )",
-          "UnitsNet.Serialization.SystemTextJson": "[6.0.0-pre021, )",
           "Wacton.Unicolour": "[8.0.0, )",
           "Wacton.Unicolour.Datasets": "[5.0.0, )"
         }
@@ -748,6 +786,9 @@
           "Rasm.Traversals": "[0.1.0, )",
           "Rasm.Typography": "[0.1.0, )",
           "SkiaSharp": "[4.159.0, )",
+          "Vortice.DXGI": "[4.0.0-beta, )",
+          "Vortice.Direct3D12": "[4.0.0-beta, )",
+          "Vortice.DirectX": "[4.0.0-beta, )",
           "Wacton.Unicolour": "[8.0.0, )"
         }
       },
@@ -1337,6 +1378,22 @@
           "OpenTelemetry": "[1.20.1, 2.0.0)"
         }
       },
+      "PDFtoImage": {
+        "type": "CentralTransitive",
+        "requested": "[6.1.0, )",
+        "resolved": "6.1.0",
+        "contentHash": "ac2XttGecG8W/afA4SUZ28S/k/+u9ob0KgGJXxbsGcndwN+7/Iw/B6//XFMXkvzyj2I69iEIgtiK9eXzQJU9FA==",
+        "dependencies": {
+          "Microsoft.Bcl.Memory": "11.0.1",
+          "SkiaSharp": "4.159.0",
+          "SkiaSharp.NativeAssets.Linux.NoDependencies": "4.159.0",
+          "SkiaSharp.NativeAssets.Win32": "4.159.0",
+          "SkiaSharp.NativeAssets.macOS": "4.159.0",
+          "bblanchon.PDFium.Linux": "160.0.8193",
+          "bblanchon.PDFium.Win32": "160.0.8193",
+          "bblanchon.PDFium.macOS": "160.0.8193"
+        }
+      },
       "PolyType": {
         "type": "CentralTransitive",
         "requested": "[2.0.0-rc.4, )",
@@ -1403,6 +1460,12 @@
         "requested": "[4.159.0, )",
         "resolved": "4.159.0",
         "contentHash": "gnBYeymB1iHntdZJEDEOcELRGjZnXRypMLTvL2xVg73AOFJpasPsdhhjd+eZNuhougZTfUeMty1SqW4Zrafz5A=="
+      },
+      "SkiaSharp.NativeAssets.Linux.NoDependencies": {
+        "type": "CentralTransitive",
+        "requested": "[4.159.0, )",
+        "resolved": "4.159.0",
+        "contentHash": "TNJ8884ReQvhX9AYsCOLcxRfxBBLjKvHeCZk45yyudADP4yNZ3eEyAktjcDc4jZU2inb8YLxfXRqInm3bCNo7g=="
       },
       "SkiaSharp.NativeAssets.macOS": {
         "type": "CentralTransitive",
@@ -1551,6 +1614,37 @@
         "requested": "[4.2.4, )",
         "resolved": "4.2.4",
         "contentHash": "TXeYy1K3/O8235YDD4vIhsNSHmJWC+l9dxm/ltT5J1enT7ykytt25PKgbbxSuCXga9CVK5fBlHepqiVLW7T8BA=="
+      },
+      "Vortice.Direct3D12": {
+        "type": "CentralTransitive",
+        "requested": "[4.0.0-beta, )",
+        "resolved": "4.0.0-beta",
+        "contentHash": "Ev01FIyE2wBaE8qR40KzeMED5bD0nnzxpkX7nTe7XHMoHSnz5oHMtm2vrLOjp0fFTNCxpzmPt5Qcw/lrtAzMjw==",
+        "dependencies": {
+          "SharpGen.Runtime": "2.4.2-beta",
+          "Vortice.DXGI": "4.0.0-beta"
+        }
+      },
+      "Vortice.DirectX": {
+        "type": "CentralTransitive",
+        "requested": "[4.0.0-beta, )",
+        "resolved": "4.0.0-beta",
+        "contentHash": "RQ97PbpnA97L7TMQT0WAJ5VgD/Kv2FtoPyeInz92IcBMqf8C0iSk2qXUY7gYwpPef0kNhPKQIuY3Jrw/yX6mrg==",
+        "dependencies": {
+          "SharpGen.Runtime": "2.4.2-beta",
+          "SharpGen.Runtime.COM": "2.4.2-beta",
+          "Vortice.Mathematics": "2.1.0"
+        }
+      },
+      "Vortice.DXGI": {
+        "type": "CentralTransitive",
+        "requested": "[4.0.0-beta, )",
+        "resolved": "4.0.0-beta",
+        "contentHash": "9kzuvHWIrgtZ0RB7UdePafgfxsWb94ftmictCNHh88Yb/CjKcvACK/3fEC+mklhmwd0h1/zXkaf4ApUo1FFnxQ==",
+        "dependencies": {
+          "SharpGen.Runtime": "2.4.2-beta",
+          "Vortice.DirectX": "4.0.0-beta"
+        }
       },
       "Wacton.Unicolour.Datasets": {
         "type": "CentralTransitive",

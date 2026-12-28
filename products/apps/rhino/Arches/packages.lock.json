@@ -167,6 +167,19 @@
           "NCalc.Domain": "7.7.0"
         }
       },
+      "SharpGen.Runtime": {
+        "type": "Transitive",
+        "resolved": "2.4.2-beta",
+        "contentHash": "niTtWAUov1F7wZGAlVeEvW+Tnqvg5yTmhI7rxmYu2Utoyu2TbC9tWWpUpMs0PQg5lu5svoYpCAztNjxCqMFP/w=="
+      },
+      "SharpGen.Runtime.COM": {
+        "type": "Transitive",
+        "resolved": "2.4.2-beta",
+        "contentHash": "9lxDFMiepqo3lJQzMSjECCIONeCc2f3Drokgj6HtrTLZcJSftNgcLbD6/iXYj2iphkwgrZb1oLsDOZxoFZkawQ==",
+        "dependencies": {
+          "SharpGen.Runtime": "2.4.2-beta"
+        }
+      },
       "SkiaSharp.SceneGraph": {
         "type": "Transitive",
         "resolved": "4.159.0",
@@ -184,6 +197,11 @@
         "type": "Transitive",
         "resolved": "11.0.0-beta02",
         "contentHash": "H7tOPLuTPmkP8THymqTT3vZtXFBYQ3EG0i3WpPQh9nFPLDX9OkI6qihiUXV106ceg4nRPa1QytJaz3mh00ChfA=="
+      },
+      "Vortice.Mathematics": {
+        "type": "Transitive",
+        "resolved": "2.1.0",
+        "contentHash": "KK+SjNSuKdP+zbavekubi+vaeb1Jo4k87ZF6CMkVWjr6RjJwc8peVtmgzXXDIMy4ZC3ZISyk3llY3q65ISOkBQ=="
       },
       "rasm.diagnostics": {
         "type": "Project",
@@ -570,6 +588,9 @@
           "Rasm.Traversals": "[0.1.0, )",
           "Rasm.Typography": "[0.1.0, )",
           "SkiaSharp": "[4.159.0, )",
+          "Vortice.DXGI": "[4.0.0-beta, )",
+          "Vortice.Direct3D12": "[4.0.0-beta, )",
+          "Vortice.DirectX": "[4.0.0-beta, )",
           "Wacton.Unicolour": "[8.0.0, )"
         }
       },
@@ -1336,6 +1357,37 @@
         "requested": "[4.2.4, )",
         "resolved": "4.2.4",
         "contentHash": "TXeYy1K3/O8235YDD4vIhsNSHmJWC+l9dxm/ltT5J1enT7ykytt25PKgbbxSuCXga9CVK5fBlHepqiVLW7T8BA=="
+      },
+      "Vortice.Direct3D12": {
+        "type": "CentralTransitive",
+        "requested": "[4.0.0-beta, )",
+        "resolved": "4.0.0-beta",
+        "contentHash": "Ev01FIyE2wBaE8qR40KzeMED5bD0nnzxpkX7nTe7XHMoHSnz5oHMtm2vrLOjp0fFTNCxpzmPt5Qcw/lrtAzMjw==",
+        "dependencies": {
+          "SharpGen.Runtime": "2.4.2-beta",
+          "Vortice.DXGI": "4.0.0-beta"
+        }
+      },
+      "Vortice.DirectX": {
+        "type": "CentralTransitive",
+        "requested": "[4.0.0-beta, )",
+        "resolved": "4.0.0-beta",
+        "contentHash": "RQ97PbpnA97L7TMQT0WAJ5VgD/Kv2FtoPyeInz92IcBMqf8C0iSk2qXUY7gYwpPef0kNhPKQIuY3Jrw/yX6mrg==",
+        "dependencies": {
+          "SharpGen.Runtime": "2.4.2-beta",
+          "SharpGen.Runtime.COM": "2.4.2-beta",
+          "Vortice.Mathematics": "2.1.0"
+        }
+      },
+      "Vortice.DXGI": {
+        "type": "CentralTransitive",
+        "requested": "[4.0.0-beta, )",
+        "resolved": "4.0.0-beta",
+        "contentHash": "9kzuvHWIrgtZ0RB7UdePafgfxsWb94ftmictCNHh88Yb/CjKcvACK/3fEC+mklhmwd0h1/zXkaf4ApUo1FFnxQ==",
+        "dependencies": {
+          "SharpGen.Runtime": "2.4.2-beta",
+          "Vortice.DirectX": "4.0.0-beta"
+        }
       },
       "Wacton.Unicolour.Datasets": {
         "type": "CentralTransitive",
