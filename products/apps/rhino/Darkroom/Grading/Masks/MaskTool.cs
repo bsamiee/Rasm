@@ -318,11 +318,7 @@ internal static class MaskTool {
     // --- [TEXT]
 
     internal static string Title(Workspace workspace, Coverage coverage, bool brief = false)
-        => coverage switch {
-            { Layers: [CoverageLayer { Source: CoverageSource.Distance distance } edge] } when distance.Near == distance.Far
-                => PartDistanceText(RhinoQuantities.Of(workspace.Document), edge, distance.Near),
-            var mask => mask.Title(id => Some(workspace.OwnerName(id)), length => Distance(workspace, length), brief),
-        };
+        => Wording.Where(coverage, id => Some(workspace.OwnerName(id)), RhinoQuantities.Of(workspace.Document), brief);
 
     private static string PartDistanceText(QuantityFormat format, CoverageLayer layer, UnitsNet.Length at)
         => Wording.Write(format.Culture, layer.Inverted ? "Part.WithinDistance" : "Part.BeyondDistance",
