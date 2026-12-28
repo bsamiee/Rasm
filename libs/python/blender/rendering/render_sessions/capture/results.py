@@ -4,6 +4,7 @@ from collections.abc import Callable, Generator
 from contextlib import AbstractContextManager, contextmanager, ExitStack, nullcontext
 from dataclasses import dataclass, field
 from functools import partial, reduce
+from operator import eq
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import current_thread, main_thread
@@ -34,6 +35,7 @@ from rasm.image_data.color.views import viewed
 from rasm.rasters.color.processors import color_space
 from rasm.rasters.color.viewing import captured_scene_source, DisplayView
 from rasm.rasters.files.buffers import Depth
+from rasm.rasters.files.multilayer import Multilayer
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.render_jobs.outputs import Output
 from rasm.render_outputs.files.receipts import Written
@@ -137,12 +139,15 @@ class Finishing(msgspec.Struct, frozen=True, kw_only=True):
 
 @dataclass(slots=True, kw_only=True, eq=False)
 class _Origins:
+    read: Callable[[bpy.types.Scene, Option[str]], Outcome[None]]
     requests: dict[int, _Request] = field(default_factory=dict)
+    rendering: dict[int, Option[str]] = field(default_factory=dict)
     consumers: list[ResultRead] = field(default_factory=list)
     finishers: list[Finishing] = field(default_factory=list)
 
     def renewed(self) -> Self:
         self.requests.clear()
+        self.rendering.clear()
         return self
 
     @contextmanager
@@ -197,6 +202,41 @@ def _registered[T](rows: list[T], row: T) -> Generator[Acquisitions]:
         rows.remove(row)
 
 
+def read_result(identity: Identity, scene: bpy.types.Scene, /) -> Outcome[None]:
+    """Hands the picture in the scene's active render slot to every consumer, as one that finished before they registered."""
+    return RENDER_ORIGINS[identity].read(scene, active_render_slot(scene).map(lambda slot: slot[1]))
+
+
+def displayed_slot(scene: bpy.types.Scene | None, space: bpy.types.SpaceImageEditor, /) -> Option[tuple[bpy.types.Scene, bpy.types.RenderSlot]]:
+    """Returns the scene and slot of the Render Result an Image Editor or Render Viewer shows."""
+    match space.render_scene if space.is_render_viewer else scene:
+        case bpy.types.Scene(render_image=bpy.types.Image(type="RENDER_RESULT") as image) as owner if space.image == image:
+            return active_render_slot(owner, space).map(lambda slot: (owner, image.render_slots[slot[0]]))
+        case _:
+            return NOTHING
+
+
+@contextmanager
+def _selected_slot(scene: bpy.types.Scene, name: str, /) -> Generator[Option[tuple[int, str]]]:
+    """Selects a render slot for the scope, Nothing once the scene has none of that name."""
+    with ExitStack() as scope:
+        for slots in option.of_optional(scene.render_image).map(lambda image: image.render_slots).to_list():
+            for index in (index for index, slot in enumerate(slots) if slot.name == name and index != slots.active_index):
+                scope.callback(setattr, slots, "active_index", slots.active_index)
+                slots.active_index = index
+        yield active_render_slot(scene).filter(lambda slot: slot[1] == name)
+
+
+def holds_picture(scene: bpy.types.Scene, slot: str, file: Multilayer, /) -> Outcome[bool]:
+    """Compares the pixels in a render slot with a stored file, since a viewport render replaces them and calls no handler."""
+    try:
+        with _selected_slot(scene, slot) as selected, TemporaryDirectory(dir=bpy.app.tempdir) as folder:
+            shown = save_canonical(scene.render.image_settings, partial(save_slot, scene, selected), Path(folder, "shown.exr"), ()).bind(Multilayer.read)
+            return combined(shown.bind(lambda held: held.fingerprint(lambda _: False)), file.fingerprint(lambda _: False)).map(eq)
+    except OSError as error:
+        return Error(Fault.of(Reason.UNWRITABLE, bpy.app.tempdir, error))
+
+
 def active_render_slot(scene: bpy.types.Scene, space: bpy.types.SpaceImageEditor | None = None) -> Option[tuple[int, str]]:
     """Reads the slot selected in the native render viewer or the scene's active slot."""
     match space:
@@ -237,10 +277,14 @@ def added_slot(scope: ExitStack, scene: bpy.types.Scene, name: str = "", /) -> O
 
 @contextmanager
 def _origins(identity: Identity) -> Generator[_Origins]:
-    service, intermediates = _Origins(), INTERMEDIATES[identity]
+    intermediates = INTERMEDIATES[identity]
+
+    def steady() -> bool:
+        """Whether nobody can edit a scene while it is read: on Blender's main thread, or under a render that locks the interface."""
+        return current_thread() is main_thread() or root_in(bpy.types.WindowManager, bpy.context).filter(lambda manager: manager.is_interface_locked).is_some()
 
     def reviewed(scene: bpy.types.Scene, job: _Request, receipts: Outcome[tuple[Written, ...]], finished: Outcome[None]) -> Outcome[None]:
-        if current_thread() is not main_thread() and root_in(bpy.types.WindowManager, bpy.context).filter(lambda manager: manager.is_interface_locked).is_none():
+        if not steady():
             return Error(Fault.of(Reason.UNMET, scene, member="native interface lock for automatic render capture"))
 
         config = PyOpenColorIO.GetCurrentConfig()
@@ -278,6 +322,25 @@ def _origins(identity: Identity) -> Generator[_Origins]:
         review = reviewed(scene, job, receipts, finished) if job.review and service.consumers else Ok(None)
         return combined(finished, review).map(lambda *_: None)
 
+    def unrequested(scene: bpy.types.Scene) -> bool:
+        """Whether Blender itself or another add-on rendered the scene while something here reads pictures."""
+        return bool(service.consumers) and scene.session_uid not in intermediates and scene.session_uid not in service.requests
+
+    def read(scene: bpy.types.Scene, name: Option[str]) -> Outcome[None]:
+        """Reads the picture in a slot, leaving out one removed since it was rendered."""
+
+        def captured(slot: str) -> Outcome[None]:
+            with _selected_slot(scene, slot) as selected:
+                job = _Request(files=NOTHING, layer=NOTHING, animation=False, review=True, origin=None)
+                return reviewed(scene, job, Ok(()), Ok(None)) if selected.is_some() else Ok(None)
+
+        return name.map(captured).default_value(Ok(None)) if unrequested(scene) else Ok(None)
+
+    def begun(scene: bpy.types.Scene) -> Outcome[None]:
+        if unrequested(scene):
+            service.rendering[scene.session_uid] = active_render_slot(scene).map(lambda slot: slot[1])
+        return Ok(None)
+
     def posted(scene: bpy.types.Scene) -> Outcome[None]:
         match request(scene):
             case _Request(animation=True, files=files) as job:
@@ -290,6 +353,12 @@ def _origins(identity: Identity) -> Generator[_Origins]:
 
     def ended(scene: bpy.types.Scene, *, written: bool = False) -> Outcome[None]:
         match request(scene):
+            case None if not written and unrequested(scene):
+                name = service.rendering.pop(scene.session_uid, NOTHING)
+                if steady():
+                    return read(scene, name)
+                later(Handle.of(scene), name)
+                return Ok(None)
             case _Request(animation=True, files=Some()) as job if written:
                 return job.delivered(completed(scene, job, written=True))
             case _Request(animation=False, posted=True) as job:
@@ -307,7 +376,11 @@ def _origins(identity: Identity) -> Generator[_Origins]:
 
     with ExitStack() as lifetime:
         defer = lifetime.enter_context(identity.scheduler.deferred(delivered, abandon=abandoned, origin=lambda _consume, _scope, origin: origin))
-        hooks = ((bpy.app.handlers.render_post, posted), (bpy.app.handlers.render_write, partial(ended, written=True)), (bpy.app.handlers.render_complete, ended))
+        later = lifetime.enter_context(
+            identity.scheduler.deferred(lambda handle, name: handle.resolve().bind(lambda scene: read(scene, name)).map(lambda _: NOTHING), origin=lambda _handle, _name: None)
+        )
+        service = _Origins(read=read)
+        hooks = ((bpy.app.handlers.render_pre, begun), (bpy.app.handlers.render_post, posted), (bpy.app.handlers.render_write, partial(ended, written=True)), (bpy.app.handlers.render_complete, ended))
         seq.iter(lambda hook: identity.telemetry.faulted(lifetime.enter_context(hook)))(SceneHandler(handlers=handlers, body=body).held(identity) for handlers, body in hooks)
         yield service
 
@@ -382,4 +455,4 @@ rewrite: Final = Finish(run=rewrite_exr, formats=EXR, depths=frozenset({Depth.HA
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["INTERMEDIATES", "RENDER_ORIGINS", "Finish", "Finishing", "ResultRead", "active_render_slot", "rewrite"]
+__all__ = ["INTERMEDIATES", "RENDER_ORIGINS", "Finish", "Finishing", "ResultRead", "active_render_slot", "displayed_slot", "holds_picture", "read_result", "rewrite"]

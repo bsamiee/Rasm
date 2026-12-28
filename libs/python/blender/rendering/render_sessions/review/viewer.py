@@ -13,9 +13,13 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.datablocks.rna.properties import annotated
+from rasm.editors.drawing.handlers import HandlerRefresh, Refresh
+from rasm.editors.images.compare import CompareView
 from rasm.editors.images.render_viewer import editor_image
-from rasm.editors.layout.containers import even, grouped
+from rasm.editors.images.views import draw_masks, overlaid, revealed
+from rasm.editors.resources.icons import Icon
+from rasm.editors.resources.previews import PREVIEWS
+from rasm.editors.resources.textures import Texture, Textures
 from rasm.editors.resources.theme import Color, display_color, Metrics
 
 from rasm.addons.commands.calls import Call
@@ -31,21 +35,17 @@ from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.operators import called
 from rasm.datablocks.rna.enums import choices, enum_choices, EnumItem, IconedItem, offered
 from rasm.datablocks.rna.paths import rna, RnaPath, rooted
+from rasm.datablocks.rna.properties import annotated
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.editors.drawing.handlers import HandlerRefresh, Refresh
-from rasm.editors.images.compare import CompareView
-from rasm.editors.images.views import coverage, draw_masks, overlaid, revealed
 from rasm.editors.layout.buttons import OperatorButton
+from rasm.editors.layout.containers import even, grouped
 from rasm.editors.layout.controls import Property
 from rasm.editors.layout.galleries import Gallery
 from rasm.editors.layout.members import Member
 from rasm.editors.layout.rows import Layout
 from rasm.editors.layout.sections import Section
 from rasm.editors.layout.text import Label
-from rasm.editors.resources.icons import Icon
-from rasm.editors.resources.previews import PREVIEWS
-from rasm.editors.resources.textures import Texture, Textures
 from rasm.editors.screens.areas import Located
 from rasm.editors.screens.arrangements import EditorState
 from rasm.image_data.color.views import viewed
@@ -172,12 +172,10 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         )
 
     def caption(self, identity: Identity, context: bpy.types.Context) -> Outcome[str]:
-        """Returns the shown frame's history name, the image's own name for a frame the history holds no entry of."""
+        """Returns the shown render's history name, or the image's own for one the history holds no entry of."""
         image = rooted(bpy.types.SpaceImageEditor, context).bind(lambda space: editor_image(context).to_result_with(partial(Fault.of, Reason.ABSENT, space, member="image")))
         return combined(image, self.history.held(identity)).map(
-            lambda shown, held: (
-                self.history.stored.marked(identity.manifest.id, shown).bind(lambda mark: mark.content).bind(lambda key: option.of_optional(held.names.get(key))).default_value(shown.name)
-            )
+            lambda shown, held: self.history.shown(identity, context).bind(lambda key: option.of_optional(held.names.get(key))).default_value(shown.name)
         )
 
     def note(self, identity: Identity, context: bpy.types.Context) -> tuple[str, ...]:
@@ -187,7 +185,7 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     # --- [FRAMES]
 
     def read(self, identity: Identity, context: bpy.types.Context) -> Outcome[tuple[bpy.types.Image, ImageFile, CompletedRender]]:
-        """Reads the opened history image and its scene-linear pixels."""
+        """Reads the shown stored render and its scene-linear pixels."""
         return self.history.selected(identity, context).bind(lambda held: self.history.working(held[1]).map(lambda file: (held[0], file, held[1])))
 
     def reference(self, identity: Identity, context: bpy.types.Context, baseline: Baseline, image: bpy.types.Image, shown: CompletedRender) -> Outcome[ReferenceFrame]:
@@ -232,7 +230,7 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             revision = reference.revision
 
             def prepare() -> Outcome[Texture[None]]:
-                return self.history.working(reference.shown).bind(partial(reference.formed, identity)).bind(lambda pixels: textures.stored(revision, pixels, 2, frozenset(), metadata=None))
+                return self.history.working(reference.shown).bind(partial(reference.formed, identity)).bind(lambda pixels: textures.stored(revision, pixels, 4, frozenset(), metadata=None))
 
             return textures.shown(revision).map(Ok).default_with(prepare).map(lambda held: Some((held[0], reference.captions)))
 
@@ -240,7 +238,7 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             return self.reference(identity, context, Baseline[browser.baseline], *shown)
 
         return (
-            combined(self.browsed(identity, context), self.history.selected(identity, context))
+            combined(self.browsed(identity, context), self.history.displayed(identity, context))
             .bind(source)
             .bind(picture)
             .or_else_with(lambda faults: Ok(NOTHING) if all(fault.reason is Reason.ABSENT for fault in faults) else Error(faults))
@@ -265,27 +263,38 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return self.side(identity, context, baseline, shown).bind(compared)
 
     def difference(self, identity: Identity, metrics: Metrics) -> Outcome[Option[tuple[Texture[Color], ...]]]:
-        """Returns the perceptual difference tint in the theme's error text color while difference shows."""
+        """Returns the perceptual difference tint in the theme's error text color while difference shows, measured once per pair of renders and view."""
         tint = display_color(metrics.preferences.themes[0].info.info_error_text)
-        context = bpy.context
+        context, textures = bpy.context, BEFORE_TEXTURES[identity]
 
-        def masked(browser: Browsing) -> Outcome[Option[tuple[Texture[Color], ...]]]:
-            if not browser.difference:
-                return Ok(NOTHING)
+        def masked(baseline: Baseline, image: bpy.types.Image, frame: CompletedRender) -> Outcome[Texture[None]]:
+            def measured(key: Hashable) -> Outcome[Texture[None]]:
+                return (
+                    self.history
+                    .working(frame)
+                    .bind(lambda file: self.measured(identity, context, baseline, (image, file, frame)))
+                    .map(lambda comparison: comparison.perceptual[..., :1])
+                    .bind(lambda plane: textures.stored(key, numpy.broadcast_to(plane, (*plane.shape[:2], 4)), 4, frozenset(), metadata=None))
+                )
+
             return (
                 self
-                .read(identity, context)
-                .bind(partial(self.measured, identity, context, Baseline[browser.baseline]))
-                .bind(lambda comparison: coverage(comparison.perceptual[..., 0]))
-                .map(lambda texture: Some(((texture, tint),)))
+                .reference(identity, context, baseline, image, frame)
+                .map(lambda reference: (Comparison, reference.revision, reference.projection))
+                .bind(lambda key: textures.shown(key).map(Ok).default_with(lambda: measured(key)))
             )
 
-        return self.browsed(identity, context).bind(masked)
+        def shown(browser: Browsing) -> Outcome[Option[tuple[Texture[Color], ...]]]:
+            return (
+                self.history.displayed(identity, context).bind(lambda pair: masked(Baseline[browser.baseline], *pair)).map(lambda held: Some(((held[0], tint),))) if browser.difference else Ok(NOTHING)
+            )
+
+        return self.browsed(identity, context).bind(shown)
 
     @cached_property
     def compare(self) -> CompareView:
         """Before frame over the shown image, redrawn on browser change and each stored render."""
-        return CompareView(key=f"{self.history.key}_compare", icon=self.icon, read=lambda identity, _metrics: self.before(identity), kinds=("IMAGE",), refreshes=self.refreshes)
+        return CompareView(key=f"{self.history.key}_compare", icon=self.icon, read=lambda identity, _metrics: self.before(identity), kinds=("IMAGE", "RENDER_RESULT"), refreshes=self.refreshes)
 
     def refreshes(self, identity: Identity) -> tuple[Refresh, ...]:
         """Returns a refresh per browser field and the stored render signal."""

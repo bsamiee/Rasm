@@ -9,11 +9,15 @@ from typing import ClassVar, Final
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
+from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 import PyOpenColorIO
+from rasm.editors.drawing.handlers import Signal
 from rasm.editors.images.render_viewer import editor_image
+from rasm.editors.resources.previews import PreviewKey, PREVIEWS
 
+from rasm.addons.lifecycle.callbacks import SceneHandler
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import Acquisitions, Declaration
 from rasm.addons.registration.resources import Resource
@@ -23,8 +27,6 @@ from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.ids.ownership import Ownership, Saved
 from rasm.datablocks.rna.paths import rooted
 from rasm.datablocks.snapshots.records import Snapshot, SNAPSHOT_DECODER
-from rasm.editors.drawing.handlers import Signal
-from rasm.editors.resources.previews import PreviewKey, PREVIEWS
 from rasm.image_data.color.views import viewed
 from rasm.image_data.pixels.conversion import normalized
 from rasm.rasters.color.viewing import converted_image, DisplayView
@@ -35,8 +37,8 @@ from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.files import atomic_write, copy_files, RecordFile, remove_file
 from rasm.records.hashes import content_hash, ContentHash
 from rasm.records.history import Dated, History, Retention
-from rasm.render_sessions.capture.frames import combined_pass, CompletedRender, RenderSource, stable_metadata_key
-from rasm.render_sessions.capture.results import ResultRead
+from rasm.render_sessions.capture.frames import combined_part, CompletedRender, Consume, RenderSource, stable_metadata_key
+from rasm.render_sessions.capture.results import displayed_slot, holds_picture, ResultRead
 from rasm.render_sessions.execution.slots import RENDER_HISTORY
 from rasm.render_sessions.previews.pending import PreviewJob, PreviewPriority
 from rasm.render_sessions.previews.scheduling import PreviewFeed, PreviewQueue
@@ -70,6 +72,7 @@ class Renders(msgspec.Struct, frozen=True, kw_only=True):
 RENDERS_DECODER: Final = msgspec.json.Decoder(Renders)
 SERVED: Final = Resource[dict[Path, Renders]](made=lambda _identity: nullcontext({}))
 COMPLETED: Final = Resource[dict[Path, tuple[str, CompletedRender]]](made=lambda _identity: nullcontext({}), renewed=Some(lambda _held: {}))
+SLOTS: Final = Resource[dict[tuple[int, int], object]](made=lambda _identity: nullcontext({}), renewed=Some(lambda _held: {}))
 
 
 class RenderHistory(msgspec.Struct, frozen=True, kw_only=True):
@@ -131,14 +134,33 @@ class RenderHistory(msgspec.Struct, frozen=True, kw_only=True):
         )
 
     @staticmethod
+    def shown(identity: Identity, context: bpy.types.Context) -> Option[ContentHash]:
+        """Returns the stored render the editor shows, opened from the history or produced by the render slot on display."""
+
+        def produced(image: bpy.types.Image) -> Option[ContentHash]:
+            slot = rooted(bpy.types.SpaceImageEditor, context).to_option().bind(lambda space: displayed_slot(context.scene, space))
+            held = slot.bind(lambda pair: option.of_optional(SLOTS[identity].get((image.session_uid, pair[1].as_pointer()))))
+            return held.bind(lambda key: option.of_optional(key if isinstance(key, bytes) else None))
+
+        return editor_image(context).bind(lambda image: RenderHistory.stored.marked(identity.manifest.id, image).bind(lambda mark: mark.content).or_else_with(lambda: produced(image)))
+
+    @staticmethod
+    def displayed(identity: Identity, context: bpy.types.Context) -> Outcome[tuple[bpy.types.Image, CompletedRender]]:
+        """Returns the editor's image and its stored render for drawing over it. Commands writing or measuring the picture read `selected`."""
+        missing = partial(Fault.of, Reason.ABSENT, context.space_data, member="stored render")
+        frame = RenderHistory.shown(identity, context).to_result_with(missing).bind(lambda key: RenderHistory.completed(identity, key, PyOpenColorIO.GetCurrentConfig()))
+        return combined(editor_image(context).to_result_with(missing), frame).outcome
+
+    @staticmethod
     def selected(identity: Identity, context: bpy.types.Context) -> Outcome[tuple[bpy.types.Image, CompletedRender]]:
-        """Returns the editor's image and its explicitly recorded frame."""
-        missing = partial(Fault.of, Reason.ABSENT, context.space_data, member="explicitly opened history render")
+        """Returns the editor's image and its stored render, refusing a render slot a viewport render has written over."""
 
-        def owned(image: bpy.types.Image) -> Outcome[tuple[bpy.types.Image, CompletedRender]]:
-            return RenderHistory.opened(identity, image, PyOpenColorIO.GetCurrentConfig()).bind(lambda found: found.map(lambda frame: (image, frame)).to_result_with(missing))
+        def confirmed(image: bpy.types.Image, frame: CompletedRender) -> Outcome[tuple[bpy.types.Image, CompletedRender]]:
+            slot = rooted(bpy.types.SpaceImageEditor, context).to_option().bind(lambda space: displayed_slot(context.scene, space))
+            same = slot.map(lambda pair: holds_picture(pair[0], pair[1].name, frame.file)).default_value(Ok(value=True))
+            return same.filter_with(bool, lambda _: Fault.of(Reason.UNMET, image, member="the picture its stored render holds, as a later render replaced it")).map(lambda _: (image, frame))
 
-        return editor_image(context).to_result_with(missing).bind(owned)
+        return RenderHistory.displayed(identity, context).bind(lambda pair: confirmed(*pair))
 
     @staticmethod
     def working(frame: CompletedRender, /, *, raw: bool = False, view: Option[str] = NOTHING) -> Outcome[ImageFile]:
@@ -176,7 +198,7 @@ class RenderHistory(msgspec.Struct, frozen=True, kw_only=True):
                 case _, _, Some() if layer.is_none():
                     return frame.read(view=view)
                 case _:
-                    return combined_pass(str(frame.file.path), config, layer, view=view)
+                    return combined_part(frame.file, config, layer=layer, view=view)
 
         return RenderHistory.completed(identity, key, config).bind(loaded)
 
@@ -209,6 +231,8 @@ class RenderHistory(msgspec.Struct, frozen=True, kw_only=True):
 
         def erased(key: ContentHash) -> Outcome[None]:
             COMPLETED[identity].pop(self.frame(identity, key), None)
+            slots = SLOTS[identity]
+            slots.update({slot: object() for slot, held in slots.items() if held == key})
             return combined(
                 accumulated(map(remove_file, (self.frame(identity, key), self.snapshot(identity, key).path))),
                 PREVIEWS[identity].dropped(key.hex()),
@@ -258,13 +282,13 @@ class RenderHistory(msgspec.Struct, frozen=True, kw_only=True):
             lambda pair: tuple(job for entry in pair[0].history.past for job in (self.tiled(identity, entry.value, pair[1], config),) if previews.read(entry.value.hex(), job.key).is_none())
         )
 
-    def recorded(self, identity: Identity, snapshot: Snapshot, moment: datetime.datetime, view: DisplayView, completed: CompletedRender) -> Outcome[Option[str]]:
-        """Stores a finished render from its canonical capture digest without re-hashing or re-copying EXRs unnecessarily."""
+    def recorded(self, identity: Identity, snapshot: Snapshot, moment: datetime.datetime, view: DisplayView, completed: CompletedRender) -> Outcome[ContentHash]:
+        """Stores a finished render and returns its key. Renders finishing close together each keep an entry."""
         raw, config = completed.raw.to_optional(), completed.config
         canonical_path = completed.capture.map(lambda cap: cap.path).default_value(completed.file.path)
         content: Outcome[ContentHash] = completed.capture.map(lambda cap: Ok(cap.digest)).default_with(lambda: completed.file.fingerprint(stable_metadata_key))
 
-        def stored(digest: ContentHash, space: str, renders: Renders, retention: Retention) -> Outcome[None]:
+        def stored(digest: ContentHash, space: str, renders: Renders, retention: Retention) -> Outcome[ContentHash]:
             samples = option.of_optional(completed.sample).to_list()
             key = content_hash(Renders, snapshot, space, raw, *samples, digest)
             added = msgspec.structs.replace(
@@ -286,34 +310,55 @@ class RenderHistory(msgspec.Struct, frozen=True, kw_only=True):
                 return self.tiled(identity, key, view, config).run() if fresh else Ok(None)
 
             committed = self.kept(identity, renders, added, staged) if fresh else self.kept(identity, renders, added)
-            return committed.bind(lambda _: scheduled())
+            return committed.bind(lambda _: scheduled()).map(lambda _: key)
 
-        retention = RENDER_HISTORY.read(identity).map(lambda held: held.retention)
+        retention = RENDER_HISTORY.read(identity).map(lambda held: msgspec.structs.replace(held.retention, interval=datetime.timedelta()))
         space = completed.space.to_result_with(partial(Fault.of, Reason.ABSENT, canonical_path, member="captured output encoding"))
-        return combined(content, space, self.held(identity), retention).bind(stored).map(lambda _: NOTHING)
+        return combined(content, space, self.held(identity), retention).bind(stored)
+
+    def captured(self, identity: Identity, scene: bpy.types.Scene, _config: PyOpenColorIO.Config) -> Outcome[Consume]:
+        """Prepares the settings a finished render is stored with, and links its slot unless another render starts there first."""
+        links, slot = SLOTS[identity], slot_key(scene)
+        token = slot.map(lambda key: links.setdefault(key, object())).to_optional()
+        moment, view = datetime.datetime.now(datetime.UTC), viewed(scene)
+
+        def linked(renders: Renders, key: ContentHash) -> Option[str]:
+            if any(entry.value == key for entry in renders.history.past):
+                links.update((held, key) for held in slot.to_list() if links.get(held) == token)
+            return NOTHING
+
+        def consumed(snapshot: Snapshot, completed: CompletedRender) -> Outcome[Option[str]]:
+            return self.recorded(identity, snapshot, moment, view, completed).bind(lambda key: self.held(identity).map(lambda renders: linked(renders, key)))
+
+        return Snapshot.capture(scene, owned=identity.owns).map(lambda snapshot: partial(consumed, snapshot))
 
     # --- [REGISTRATION]
 
     @property
     def prerequisites(self) -> tuple[Declaration, ...]:
-        """Served renders, the change signal, and the preview collection."""
-        return (SERVED, COMPLETED, self.signal, PREVIEWS)
+        """Served renders, the slots they came from, the change signal, and the preview collection."""
+        return (SERVED, COMPLETED, SLOTS, self.signal, PREVIEWS)
 
     def acquisitions(self, identity: Identity) -> Acquisitions:
-        """Returns the retention preference, the stored images, the tile feed, and the render read."""
-        return (
-            RENDER_HISTORY,
-            self.stored,
-            PreviewFeed(feed=self.jobs),
-            ResultRead(
-                capture=lambda scene, _config: Snapshot.capture(scene, owned=identity.owns).map(
-                    lambda snapshot: partial(self.recorded, identity, snapshot, datetime.datetime.now(datetime.UTC), viewed(scene))
-                )
-            ),
-        )
+        """Returns the retention preference, the stored images, the tile feed, the render read, and the release of a slot a render writes over."""
+
+        def replaced(scene: bpy.types.Scene) -> Outcome[None]:
+            links = SLOTS[identity]
+            for image in option.of_optional(scene.render_image).to_list():
+                live = {(image.session_uid, slot.as_pointer()) for slot in image.render_slots}
+                seq.iter(links.__delitem__)(tuple(key for key in links if key[0] == image.session_uid and key not in live))
+            links.update((key, object()) for key in slot_key(scene).to_list())
+            return Ok(None)
+
+        return (RENDER_HISTORY, SceneHandler(handlers=bpy.app.handlers.render_pre, body=replaced), self.stored, PreviewFeed(feed=self.jobs), ResultRead(capture=partial(self.captured, identity)))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def slot_key(scene: bpy.types.Scene, /) -> Option[tuple[int, int]]:
+    """Addresses the scene's active render slot while the slot exists."""
+    return option.of_optional(scene.render_image).bind(lambda image: option.of_optional(image.render_slots.active).map(lambda slot: (image.session_uid, slot.as_pointer())))
 
 
 def placed_file(source: Path, destination: Path) -> Outcome[None]:
