@@ -114,6 +114,22 @@ class CryptomatteKind(PassFlag):
         owner, member = (bpy.types.Material, "diffuse_color") if self is CryptomatteKind.MATERIAL else (bpy.types.Object, "color")
         return Descriptor(root=owner, prop=owner.bl_rna.properties[member])
 
+    def entities(self, layer: bpy.types.ViewLayer, /) -> tuple[tuple[str, bpy.types.Object | bpy.types.Material, tuple[float, float, float]], ...]:
+        """Returns name, block, and scene-linear color per Cryptomatte name of a layer in name order."""
+        shown = (item for item in rendered_objects(layer) if item.data is not None)
+
+        blocks: dict[str, bpy.types.Object | bpy.types.Material]
+        match self:
+            case CryptomatteKind.OBJECT:
+                blocks = {item.name: item for item in shown}
+            case CryptomatteKind.ASSET:
+                blocks = {root.name: root for root in map(_topmost, shown)}
+            case _:
+                blocks = {held.name: held for held in ((layer.material_override,) if layer.material_override else (slot.material for item in shown for slot in item.material_slots if slot.material))}
+        return tuple(
+            (name, block, (color[0], color[1], color[2])) for name, block in sorted(blocks.items()) for color in (block.diffuse_color if isinstance(block, bpy.types.Material) else block.color,)
+        )
+
     @property
     def matte_passes(self) -> "PassRequest":
         """Cryptomatte passes of these kinds, which Cycles and EEVEE write."""
@@ -345,21 +361,6 @@ def _shader_trees(scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> Iterabl
         else dict.fromkeys(slot.material for block in reachable(rendered_objects(layer), children) if isinstance(block, bpy.types.Object) for slot in block.material_slots if slot.material is not None)
     )
     return (tree for owner in (*materials, layer.world_override or scene.world) if owner is not None and isinstance(tree := owner.node_tree, bpy.types.ShaderNodeTree))
-
-
-def named_entities(layer: bpy.types.ViewLayer, entity: CryptomatteKind) -> tuple[tuple[str, bpy.types.Object | bpy.types.Material, tuple[float, float, float]], ...]:
-    """Returns name, block, and scene-linear color per Cryptomatte name of a layer in name order."""
-    shown = (item for item in rendered_objects(layer) if item.data is not None)
-
-    blocks: dict[str, bpy.types.Object | bpy.types.Material]
-    match entity:
-        case CryptomatteKind.OBJECT:
-            blocks = {item.name: item for item in shown}
-        case CryptomatteKind.ASSET:
-            blocks = {root.name: root for root in map(_topmost, shown)}
-        case _:
-            blocks = {held.name: held for held in ((layer.material_override,) if layer.material_override else (slot.material for item in shown for slot in item.material_slots if slot.material))}
-    return tuple((name, block, (color[0], color[1], color[2])) for name, block in sorted(blocks.items()) for color in (block.diffuse_color if isinstance(block, bpy.types.Material) else block.color,))
 
 
 def _topmost(item: bpy.types.Object, /) -> bpy.types.Object:

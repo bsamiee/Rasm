@@ -34,7 +34,7 @@ from rasm.render.compositor_effects import add_effect, COLOR_INPUT, COLOR_RESULT
 from rasm.render.files.nodes import FileItem, FileItems, FileLabels, render_layer, render_layers
 from rasm.render.formats import OutputFormat
 from rasm.render.paths.templates import OutputPath
-from rasm.render.view_layers.passes import add_used_passes, CryptomatteKind, Derived, enable_passes, Family, named_entities, PassFlags
+from rasm.render.view_layers.passes import add_used_passes, CryptomatteKind, Derived, enable_passes, Family, PassFlags
 from rasm.render.view_layers.selection import layer_of
 from rasm.render_jobs.outputs import Output, TextKey
 
@@ -185,7 +185,7 @@ def sources(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, rendered: Expr, 
             Ok((Expr(kind=bpy.types.CompositorNodeCryptomatteV2, members={"source": "RENDER", "scene": IdName.of(scene), "layer_name": source, "matte_id": name}, socket="Matte"), color))
             if "," not in name and name == name.strip()
             else Error(Fault.of(Reason.INVALID, name, f"{source} matte IDs split at commas and trim spaces"))
-            for name, _, color in named_entities(layer, entity)
+            for name, _, color in entity.entities(layer)
         ).map(
             lambda covers: (
                 sourced(

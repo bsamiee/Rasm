@@ -58,4 +58,4 @@ def image_texture(source: ImageSource, coordinates: Input = None, /, *, settings
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ()
+__all__ = ["ImagePlane", "image_texture"]

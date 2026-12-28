@@ -43,7 +43,7 @@ from rasm.render.files.passes import FileSocket, FileSplit, PASS_FILES, PassFile
 from rasm.render.paths.templates import OutputPath, ScenePaths
 from rasm.render.resolution.controls import FrameSize
 from rasm.render.resolution.framing import add_overscan
-from rasm.render.view_layers.passes import CryptomatteKind, Derived, Family, LightSlot, lobe_group, named_entities, PassFlags
+from rasm.render.view_layers.passes import CryptomatteKind, Derived, Family, LightSlot, lobe_group, PassFlags
 from rasm.render.view_layers.selection import colors, LAYER_TAG, LayerTag, rendered_layers, RenderedLayers, Role
 from rasm.render_jobs.outputs import Output
 
@@ -264,7 +264,7 @@ def ids_recolor(call: Call[Recoloring]) -> Outcome[OperatorResult]:
         return accumulated(
             entity.color.write(block, (*color, (block.diffuse_color if isinstance(block, bpy.types.Material) else block.color)[3]))
             for entity in kinds
-            for rows in (named_entities(layer, entity),)
+            for rows in (entity.entities(layer),)
             for (_, block, _), color in zip(rows, chosen(tuple(color for _, _, color in rows)))
         ).map(lambda priors: Finished() if any(prior.is_some() for prior in priors) else Cancelled(reason=f"{layer.name} {'ID colors hold chosen colors' if kinds else 'draws no ID colors'}"))
 

@@ -27,7 +27,7 @@ from rasm.rasters.files.buffers import rgba
 from rasm.records.faults import combined, Fault, Outcome, present, Reason
 from rasm.records.fields import Identifier, NonNegative, Unit
 from rasm.render.files.nodes import output_ports, render_layer, render_layers
-from rasm.render.view_layers.passes import CryptomatteKind, named_entities, PassRequest
+from rasm.render.view_layers.passes import CryptomatteKind, PassRequest
 from rasm.render.view_layers.selection import rendered_layers
 from rasm.visual_effects.operations import Operation, Result
 
@@ -149,7 +149,7 @@ class Cutout(DrawnEffect, frozen=True, kw_only=True):
             return Error(Fault.of(Reason.ABSENT, layer, member=source))
         if "," in self.name or self.name.strip() != self.name:
             return Error(Fault.of(Reason.INVALID, self.name, f"{source} matte IDs split at commas and trim spaces"))
-        if not any(name == self.name for name, _, _ in named_entities(layer, entity)):
+        if not any(name == self.name for name, _, _ in entity.entities(layer)):
             return Error(Fault.of(Reason.ABSENT, source, member=self.name or self.matte.name.lower()))
         return Ok(Expr(kind=bpy.types.CompositorNodeCryptomatteV2, members={"source": "RENDER", "scene": IdName.of(scene), "layer_name": source, "matte_id": self.name}, socket="Matte"))
 

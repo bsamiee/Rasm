@@ -259,4 +259,4 @@ RIGS: Final[Mapping[str, StatedRig]] = MappingProxyType(named_looks("shading_lig
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["RIGS", "StatedCard", "StatedLamp", "StatedRig", "StatedSky", "read_rig", "write_rig"]
+__all__ = ["RIGS", "StatedCard", "StatedLamp", "StatedRig", "StatedSky", "read_rig", "shining", "write_rig"]

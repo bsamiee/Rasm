@@ -128,4 +128,4 @@ def geometry_normal() -> Expr:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Orientation"]
+__all__ = ["Orientation", "uv_frame"]
