@@ -201,11 +201,11 @@ class SunPaths(ArrayRecord, frozen=True, kw_only=True, eq=False):
 
 
 class Study(msgspec.Struct, frozen=True, kw_only=True):
-    """Whole-day clock steps and other elapsed steps from a naive local start."""
+    """Moments from a naive local start, by whole days on the clock or by any other time that passes, one moment unless more are asked for."""
 
     start: Annotated[datetime.datetime, msgspec.Meta(tz=False)]
-    step: datetime.timedelta
-    frames: Count
+    step: datetime.timedelta = datetime.timedelta()
+    frames: Count = 1
 
     def moments(self, zone: zoneinfo.ZoneInfo) -> Outcome[tuple[datetime.datetime, ...]]:
         """Returns study moments on the zone clock, `OVERFLOW` fault past its calendar."""

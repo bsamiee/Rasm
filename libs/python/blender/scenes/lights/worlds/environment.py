@@ -28,8 +28,8 @@ from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
-from rasm.lights.panels.worlds import backdrop_panel
 from rasm.lights.emitters import effective_worlds
+from rasm.lights.panels.worlds import backdrop_panel
 from rasm.lights.worlds.atmosphere import angular_sky, SKY_DEFAULT
 from rasm.lights.worlds.backdrops import active_slots, Backdrop, BackdropSource, Environment, RaySlot
 from rasm.lights.worlds.clouds import cloud_density, CLOUD_MATERIAL, CLOUD_MESH, CLOUD_OBJECT, cloud_place
@@ -186,7 +186,9 @@ def followers(tree: bpy.types.NodeTree, addon: Addon) -> Outcome[tuple[SunFollow
 
     def found(environment: Environment) -> tuple[SunFollower, ...]:
         marked = KeyedTree.of(tree, addon.manifest.id).nodes
-        return tuple(held for slot, backdrop in active_slots(environment) if backdrop.use_sun for source in option.of_optional(marked.get(slot.source)).to_list() for held in follower(slot, backdrop, source))
+        return tuple(
+            held for slot, backdrop in active_slots(environment) if backdrop.use_sun for source in option.of_optional(marked.get(slot.source)).to_list() for held in follower(slot, backdrop, source)
+        )
 
     return _authored_environment(tree, addon).map(lambda environment: environment.map(found).default_value(()))
 

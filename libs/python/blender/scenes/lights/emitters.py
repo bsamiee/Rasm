@@ -1,6 +1,7 @@
 """Emitter discovery through active material output and nested shader trees."""
 
 from collections.abc import Iterable, Mapping
+from enum import auto, StrEnum
 from functools import cache
 from types import MappingProxyType
 from typing import Final, Literal
@@ -18,6 +19,28 @@ EMISSION_INPUTS: Final[Mapping[type[bpy.types.Node], tuple[tuple[str, str], ...]
     bpy.types.ShaderNodeBsdfOpenPBR: (("Emission Luminance", "Emission Color"),),
     bpy.types.ShaderNodeVolumePrincipled: (("Emission Strength", "Emission Color"), ("Blackbody Intensity", "Blackbody Tint")),
 })
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
+
+class Lobe(StrEnum):
+    """Ray kind a split child reaches, valued by the `Object` visibility member it holds."""
+
+    VISIBLE_DIFFUSE = auto()
+    VISIBLE_GLOSSY = auto()
+    VISIBLE_TRANSMISSION = auto()
+    VISIBLE_VOLUME_SCATTER = auto()
+
+    @property
+    def label(self) -> str:
+        """Name of the visibility member, naming split children and their light groups."""
+        return bpy.types.Object.bl_rna.properties[self.value].name
+
+    @property
+    def slot(self) -> int:
+        """Position among lobes, telling apart the split children of one light."""
+        return tuple(Lobe).index(self)
+
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -63,6 +86,12 @@ def objects_in(owners: Iterable[bpy.types.Scene | bpy.types.ViewLayer | bpy.type
     return tuple(dict.fromkeys(item for owner in owners for item in ((owner,) if isinstance(owner, bpy.types.Object) else owner.objects)))
 
 
+def effective_worlds(owner: bpy.types.Scene | bpy.types.ViewLayer, /) -> tuple[bpy.types.World, ...]:
+    """Returns distinct worlds used by the scene or view layer."""
+    scene, layers = (owner, owner.view_layers) if isinstance(owner, bpy.types.Scene) else (owner.id_data, (owner,))
+    return tuple(dict.fromkeys(world for layer in layers if (world := layer.world_override or scene.world) is not None)) if isinstance(scene, bpy.types.Scene) else ()
+
+
 def light_group(name: str, /) -> str:
     """Returns a name as `ViewLayer.lightgroups` holds it, which replaces dots with underscores."""
     return name.replace(".", "_")
@@ -70,4 +99,4 @@ def light_group(name: str, /) -> str:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["emitters", "emitting", "light_group", "objects_in", "strengths"]
+__all__ = ["Lobe", "effective_worlds", "emitters", "emitting", "light_group", "objects_in", "strengths"]
