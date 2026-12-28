@@ -260,7 +260,8 @@ typedef enum __attribute__((enum_extensibility(closed))) shading_ornament_readin
     shading_ornament_reading_piece
     MEANING("Distance to the edge of the strap around the piece, below 0 on the strap and beside a border, then the kind of the piece, a draw of its own from 0 to 1, and "
             "1 where the strap passes over. Seen from afar each gives its mean and spread"),
-    shading_ornament_reading_address MEANING("Stable element number, piece index in the repeat, kind, then strap coverage. The first three stay discrete at a boundary. Use the index as a picture layer or a palette column")
+    shading_ornament_reading_address
+    MEANING("Stable element number, piece index in the repeat, kind, then strap coverage. The first three stay discrete at a boundary. Use the index as a picture layer or a palette column")
 } shading_ornament_reading;
 
 typedef struct SUBJECT(pattern) field_ornament {
@@ -545,7 +546,7 @@ private:
         const float farthest = float(shading_ornament_farthest_stray);
         const float2 strayed = metal::clamp(float2(normal_quantile(draws.y), normal_quantile(draws.z)), -farthest, farthest);
         const uint element = 1U + (pcg(uint4(as_type<uint2>(own.address), side.band, 0U)).x >> 8U);
-        return {own.middle, float2(float(piece.kind), draws.x), uint2(element, side.band), piece.area >= 0.0F ? strayed : float2(0.0F)};
+        return {own.middle, float2(float(piece.kind), draws.x), side.band != shading_ornament_no_piece ? uint2(element, side.band) : uint2(0U), piece.area >= 0.0F ? strayed : float2(0.0F)};
     }
 
     auto chosen(const int2 address, const shading_ornament_strap strap) const -> uint {
@@ -804,7 +805,7 @@ inline auto shading_border::operator()(const Dual_vector<2, 2> at, const float p
         const float pace = 0.5F * (length_of(0U) + length_of(1U)) - lost;
         const float count = whole(float(sides) * pace);
         const Dual<2> run = own.along + (float(own.number) * pace + 0.5F * (length_of(0U) - lost) + (rounded ? 0.0F : 0.5F * width / bend.y));
-        return Border_place{run * (count / (float(sides) * pace)), own.depth / width, 1.0F, 0U, count};
+        return Border_place{run * safe_div(count, float(sides) * pace), own.depth / width, 1.0F, 0U, count};
     };
     const auto ringed = [&] {
         const float count = whole(math_tau * (half_size.x - 0.5F * width));
@@ -834,13 +835,15 @@ inline auto shading_border::operator()(const Dual_vector<2, 2> at, const float p
     const Ornament_sample found = drawn(ornament.strap, framed ? bordered() : spread());
     const Dual<2> kept = framed ? outline_coverage(beside, float(ornament.border.width)) : Dual<2>(1.0F);
     const Dual<2> edge = found.edge * ornament.size;
-    const auto strapped = [&] { return Field_sample(found.band * kept, found.height * kept, found.inlay * kept, Dual<2>(found.along)); };
-    const auto pieced = [&] { return Field_sample(framed ? min(edge, 0.5F * ornament.border.width - abs(beside)) : edge, found.kind, found.draw, found.over); };
-    const auto identified = [&] {
+    switch (ornament.reading) {
+    case shading_ornament_reading_strap:
+        return {found.band * kept, found.height * kept, found.inlay * kept, Dual<2>(found.along)};
+    case shading_ornament_reading_piece:
+        return {framed ? min(edge, 0.5F * ornament.border.width - abs(beside)) : edge, found.kind, found.draw, found.over};
+    case shading_ornament_reading_address:
         const float3 address = float3(found.address) * float(kept.value > 0.0F);
-        return Field_sample(Dual<2>(address.x), Dual<2>(address.y), Dual<2>(address.z), found.band * kept);
-    };
-    return ornament.reading == shading_ornament_reading_strap ? strapped() : ornament.reading == shading_ornament_reading_piece ? pieced() : identified();
+        return {Dual<2>(address.x), Dual<2>(address.y), Dual<2>(address.z), found.band * kept};
+    }
 }
 
 template <typename Read>
@@ -850,7 +853,9 @@ template <typename Read>
     const Dual_vector<3, 2> offset = place_duals(laid);
     const auto flattened = [&] { return safe_div(Dual<2>(2.0F * own.dome), length(offset) + offset[2]); };
     const Dual<2> scale = own.dome > 0.0F ? flattened() : Dual<2>(1.0F);
-    return answered(own, Dual_vector<2, 2>{{{offset[0] * scale, -offset[1] * scale}}}, own.dome > 0.0F ? float2(0.0F) : laid.period().xy, read.rows(made));
+    const auto block = read.rows(made);
+    return size > 0.0F && block != nullptr ? answered(own, Dual_vector<2, 2>{{{offset[0] * scale, -offset[1] * scale}}}, own.dome > 0.0F ? float2(0.0F) : laid.period().xy, block)
+                                           : Field_sample(float4(reading == shading_ornament_reading_piece ? INFINITY : 0.0F, 0.0F, 0.0F, 0.0F));
 }
 
 #endif
