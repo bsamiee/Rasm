@@ -19,7 +19,7 @@ typedef struct effect_warp {
     Warp_sampling sampling;
 } effect_warp;
 
-typedef enum effect_plane_source : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) effect_plane_source : uint32_t {
     effect_plane_source_rows MEANING("Four numbers a texel, which follow the record row by row"),
     effect_plane_source_image MEANING("Picture bound to the effect"),
     effect_plane_source_light MEANING("Light of the content as a height"),
