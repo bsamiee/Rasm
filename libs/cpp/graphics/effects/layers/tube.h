@@ -30,10 +30,10 @@ typedef struct SUBJECT(light) effect_layer_tube {
     simd_float4 glass MEANING("Color of the tube, and its opacity at the rim, where it is seen without lit gas");
     packed_float3 bloom MEANING("Light around the tube, at the tube itself");
     packed_float3 wall MEANING("Light the wall behind returns, where it is brightest");
-    packed_float2 bloom_reach MEANING("Radius in points of the light around the tube, and radii over which it ends");
-    packed_float2 wall_reach MEANING("Radius in points of the light on the wall, and radii over which it ends");
+    packed_float2 bloom_reach PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Radius in points of the light around the tube, and radii over which it ends") USUAL(0.0F, 64.0F);
+    packed_float2 wall_reach PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Radius in points of the light on the wall, and radii over which it ends") USUAL(0.0F, 64.0F);
     packed_float2 wall_offset MEANING("Points right and down from the tube to its light on the wall");
-    float place MEANING("Points from the outline to the middle of the tube, negative inside");
+    float place PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Points from the outline to the middle of the tube, negative inside") USUAL(-16.0F, 16.0F);
     float width PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points across the tube") USUAL(1.0F, 24.0F);
     float core_width PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Width of the hot middle over that of the tube");
     float falloff PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Power of the way of a ray through the gas. 0 for an even band, 1 for clear gas, more for a narrower glow") USUAL(0.0F, 4.0F);
@@ -43,7 +43,7 @@ typedef struct SUBJECT(light) effect_layer_tube {
     float left PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the bloom left around a break");
     float glare PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Opacity a unit of light takes on, as an optical depth, for a target that cannot add light. 0 where it can") USUAL(0.0F, 2.0F);
     effect_layer_outline_source source MEANING("Outline the tube follows");
-    float flow MEANING("Points over which regions run together");
+    float flow PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points over which regions run together") USUAL(0.0F, 32.0F);
     uint32_t regions PARAMETER(parameter_unit_one, 0U, effect_layer_most_regions, "effect_layer_region rows after the record");
     uint32_t breaks PARAMETER(parameter_unit_one, 0U, effect_layer_most_tube_breaks, "effect_layer_tube_break rows after those");
     uint32_t seed;

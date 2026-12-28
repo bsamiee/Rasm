@@ -41,14 +41,14 @@ typedef struct SUBJECT(light) effect_layer_light {
 } effect_layer_light;
 
 typedef struct SUBJECT(light) effect_layer_backing {
-    float thickness MEANING("Points between the back and the face, before its rim, dome and figures");
-    float distance MEANING("Points of air from the back to what lies behind");
+    float thickness PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points between the back and the face, before its rim, dome and figures") USUAL(0.0F, 64.0F);
+    float distance PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points of air from the back to what lies behind") USUAL(0.0F, 64.0F);
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Perceptual roughness of the back, beside the one the material states for the front") USUAL(0.0F, 0.6F);
     float saturation PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Factor on the color of what passes") USUAL(0.0F, 2.0F);
     float brightness PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Factor on the light of what passes") USUAL(0.5F, 1.5F);
     float opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the body over the layer, 0 for the layer itself with its styles");
     float legibility PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far the body flattens and clears where letters or lines lie behind it");
-    packed_float2 contrast MEANING("Step between neighboring pixels at which a letter starts and is certain");
+    packed_float2 contrast PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Step between neighboring pixels at which a letter starts and is certain") USUAL(0.0F, 1.0F);
 } effect_layer_backing;
 
 typedef struct SUBJECT(light) effect_layer_body {

@@ -17,6 +17,10 @@ internal import SwiftUI
     public var authoredColors: [EffectColor] { groups.flatMap(\.authoredColors) }
     public var withoutTransparency: Self { Self(groups: groups.enumerated().map { index, group in group.solid(over: groups.prefix(index).contains { below in below.covers(group) }) }) }
 
+    public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] {
+        groups.flatMap { group in group.body.refusals(in: EffectFrame(bounds: group.frame, context: frame.context, budget: frame.budget)) }
+    }
+
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let target = textures.destination
         switch textures.source {
@@ -65,7 +69,9 @@ private struct RowList<Row: BitwiseCopyable & Sendable>: Sendable {
     private let starts: [Int]
 
     init(_ lists: [[Row]]) {
-        rows = lists.flatMap(\.self)
+        var rows = lists.flatMap(\.self)
+        _ = RecordLayout(of: Row.self).hold(&rows)
+        self.rows = rows
         starts = lists.map(\.count).reductions(0) { start, count in start + count }
     }
 
