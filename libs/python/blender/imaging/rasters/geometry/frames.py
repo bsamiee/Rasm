@@ -256,6 +256,16 @@ def tapped(plane: NDArray[numpy.float64], raster: Raster, points: NDArray[numpy.
     return map_coordinates(plane, centers.reshape(-1, 2).T[::-1], order=1, mode="nearest", prefilter=False).reshape(points.shape[:-1])
 
 
+def resampled(plane: NDArray[numpy.float32], source: Raster, target: Raster, /, *, filtername: str = "triangle", filterwidth: float = 2.0) -> Outcome[NDArray[numpy.float32]]:
+    """Reads a `plane` covering `source` on the pixels of `target`, edges extended and detail finer than a target pixel filtered out."""
+    height, width = target.shape
+    across, down = source.step / target.step
+    left, top = (source.bounds.left - target.bounds.left) / target.step[0], (target.bounds.top - source.bounds.top) / target.step[1]
+    transform = tuple(map(float, (across, 0.0, 0.0, 0.0, down, 0.0, left, top, 1.0)))
+    roi = OpenImageIO.ROI(0, width, 0, height, 0, 1, 0, plane.shape[2])
+    return checked(OpenImageIO.ImageBufAlgo.warp(OpenImageIO.ImageBuf(numpy.ascontiguousarray(plane)), transform, filtername, filterwidth, wrap="clamp", roi=roi)).bind(pixels)
+
+
 def displaced(
     plane: NDArray[numpy.float32],
     raster: Raster,
@@ -275,4 +285,4 @@ def displaced(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Homography", "Quad", "Raster", "Rectangle", "StMap", "displaced", "slope", "softened", "tapped"]
+__all__ = ["Homography", "Quad", "Raster", "Rectangle", "StMap", "displaced", "resampled", "slope", "softened", "tapped"]
