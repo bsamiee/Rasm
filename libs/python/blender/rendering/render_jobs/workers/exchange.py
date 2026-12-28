@@ -13,6 +13,7 @@ from typing import Final, IO
 
 from expression import Error
 from expression.collections import seq
+from expression.extra.result import catch
 
 from rasm.records.faults import completed, Fault, Outcome, Reason
 from rasm.render_jobs.workers.processes import attended, shell_line, spawn, text_lines
@@ -61,7 +62,8 @@ def run_with_files(
                 _send(child.stdin, files)
             return completed(_results(child.stdout, folder, received) if child.stdout is not None else ()).map(lambda _: None)
         except (OSError, tarfile.TarError) as error:
-            child.kill()
+            if catch(child.wait, exception=subprocess.TimeoutExpired)(timeout=1.0).is_error():
+                child.kill()
             return Error(Fault.of(Reason.FAILED, shlex.join(program), error))
 
     with TemporaryDirectory(dir=scratch) as folder:
