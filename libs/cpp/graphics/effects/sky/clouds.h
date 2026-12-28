@@ -6,7 +6,7 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
-#include "graphics/shading/varying.h"
+#include "graphics/shading/textures.h"
 #include "graphics/shading/weather.h"
 #ifdef __METAL_VERSION__
 #include "air.h"
@@ -14,7 +14,6 @@
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/light/media.h"
 #include "graphics/shading/numerics/special_functions.h"
-#include "graphics/shading/textures.h"
 #include "halos.h"
 #endif
 
@@ -37,7 +36,7 @@ extern "C" {
 
 // --- [BODIES]
 
-typedef enum effect_cloud_body : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) effect_cloud_body : uint32_t {
     effect_cloud_body_updrafts MEANING("Rising thermals, from fair cumulus to a thunderhead with its anvil"),
     effect_cloud_body_sheet MEANING("A layer of cells, rolls or waves, from stratus to altocumulus"),
     effect_cloud_body_streaks MEANING("Ice or rain that falls from a head through the wind, and trails along a drawn line"),
@@ -64,7 +63,7 @@ typedef struct effect_cloud_updrafts {
     float cap PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Thickness of the smooth cap in the air lifted over a top, 0 for none") USUAL(0.0F, 200.0F);
 } effect_cloud_updrafts;
 
-typedef enum effect_cloud_cells : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) effect_cloud_cells : uint32_t {
     effect_cloud_cells_closed MEANING("Cloud in the middle of each cell"),
     effect_cloud_cells_open MEANING("Cloud in the walls between cells")
 } effect_cloud_cells;
@@ -105,7 +104,7 @@ typedef struct effect_cloud_streaks {
     float strand PARAMETER(parameter_unit_one, 1.0F, 100.0F, "Length of a filament down the fall over its width") USUAL(4.0F, 40.0F);
 } effect_cloud_streaks;
 
-typedef enum effect_cloud_grid : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) effect_cloud_grid : uint32_t {
     effect_cloud_grid_distance MEANING("Meters to the surface, below 0 inside"),
     effect_cloud_grid_density MEANING("Any density, whose surface stands at the threshold")
 } effect_cloud_grid;
@@ -911,7 +910,7 @@ template <uint Octaves = 8U>
         const float2 across = above * float2(matter.rain_slant);
         const float distance = cloud_surface(point + float3(-across.x, above, -across.y), deck).distance;
         const float inside = metal::saturate(-distance / (0.5F * deck.edge.turbulence));
-        return inside > 0.0F ? weather_extinction({matter.rain * inside * (1.0F - fallen) * (1.0F - fallen), 0.0F, 0.0F, 0.0F, 0U}) : 0.0F;
+        return inside > 0.0F ? shading_weather_extinction({matter.rain * inside * (1.0F - fallen) * (1.0F - fallen), 0.0F, 0.0F, 0.0F, 0U}) : 0.0F;
     };
     return drop > 0.0F && fallen < 1.0F ? falling() : 0.0F;
 }
