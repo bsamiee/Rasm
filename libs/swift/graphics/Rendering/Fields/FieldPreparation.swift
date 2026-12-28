@@ -26,8 +26,8 @@ internal import simd
         let repeats = period / simd_max(self.extent, SIMD2(repeating: .leastNormalMagnitude))
         let start = extent == self.extent ? corner : .zero
         return field_grid(
-            origin: packed(middle), across: packed(steps.0), down: packed(steps.1), inward: packed(steps.2), extent: extent, corner: SIMD2(start.x, start.y), right: packed(across * repeats.x), below: packed(down * repeats.y),
-            stretch: 1, time: Float(time), shutter: Float(max(0, shutter)), block: 0)
+            origin: packed(middle), across: packed(steps.0), down: packed(steps.1), inward: packed(steps.2), extent: extent, corner: SIMD2(start.x, start.y),
+            right: packed(across * repeats.x), below: packed(down * repeats.y), stretch: 1, time: Float(time), shutter: Float(max(0, shutter)), block: 0)
     }
 
     private func packed(_ vector: SIMD3<Float>) -> packed_float3 { packed_float3(x: vector.x, y: vector.y, z: vector.z) }
