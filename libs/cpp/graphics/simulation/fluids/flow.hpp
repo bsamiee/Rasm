@@ -18,8 +18,8 @@
 #include "graphics/scheduling/queue.hpp"
 #include "graphics/scheduling/transients.hpp"
 #include "graphics/simulation/domain.hpp"
+#include "graphics/simulation/followed_rows.hpp"
 #include "graphics/simulation/potentials/poisson.hpp"
-#include "graphics/simulation/rows.hpp"
 #include "graphics/simulation/world.hpp"
 
 #pragma clang assume_nonnull begin

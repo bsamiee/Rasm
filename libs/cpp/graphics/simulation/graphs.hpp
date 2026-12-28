@@ -4,7 +4,6 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <deque>
 #include <functional>
 #include <ranges>
@@ -29,7 +28,7 @@ public:
 
     Held_nodes(Held_nodes&&) = delete;
 
-    auto textures() const -> std::span<void* const> { return textures_; }
+    auto textures() const [[clang::lifetimebound]] -> std::span<void* const> { return textures_; }
 
     template <std::invocable<const field_node&> Size>
     auto hold(std::span<const field_node> nodes, Size size) -> std::span<const field_node> {
@@ -60,6 +59,18 @@ private:
         std::uint32_t offset;
     };
 
+    template <typename Value>
+    static auto taken(std::span<const std::byte> held) -> Value {
+        Value value{};
+        std::ranges::copy(held.first(sizeof(Value)), std::as_writable_bytes(std::span{&value, 1UZ}).begin());
+        return value;
+    }
+
+    template <typename Value>
+    static auto put(std::span<std::byte> held, const Value& value) -> void {
+        std::ranges::copy(std::as_bytes(std::span{&value, 1UZ}), held.begin());
+    }
+
     auto copied(const void* _Nullable bytes, std::size_t size) -> std::span<std::byte> {
         const auto stated = scheduling::listed(static_cast<const std::byte*>(bytes), size);
         const auto room = std::as_writable_bytes(std::span{rooms_.emplace_back(size / sizeof(std::max_align_t) + 1U)}).first(size);
@@ -79,17 +90,15 @@ private:
     auto settle(std::span<std::byte> place, const field_member& member) -> void {
         const bool lists = member.kind == field_member_kind_rows || member.kind == field_member_kind_authored;
         std::ranges::for_each(std::views::repeat(place, lists ? 1 : 0), [&](std::span<std::byte> held) {
-            List list{};
-            std::memcpy(&list, held.data(), sizeof(list));
+            auto list = taken<List>(held);
             list.first = copied(list.first, std::size_t{list.count} * member.size).data();
-            std::memcpy(held.data(), &list, sizeof(list));
+            put(held, list);
         });
         std::ranges::for_each(std::views::repeat(place, member.kind == field_member_kind_picture ? 1 : 0), [&](std::span<std::byte> held) {
-            field_picture_slot slot{};
-            std::memcpy(&slot, held.data(), sizeof(slot));
+            auto slot = taken<field_picture_slot>(held);
             slot.path = nullptr;
             textures_.append_range(std::views::repeat(slot.texture, slot.texture != nullptr ? 1 : 0));
-            std::memcpy(held.data(), &slot, sizeof(slot));
+            put(held, slot);
         });
     }
 

@@ -11,12 +11,12 @@
 #include <utility>
 #include <vector>
 
+#include "followed_rows.h"
 #include "graphics/scheduling/outcome.hpp"
 #include "graphics/shading/fields/control.h"
 #include "graphics/shading/fields/lowering.h"
 #include "graphics/shading/fields/pictures.h"
 #include "graphs.hpp"
-#include "rows.h"
 
 #pragma clang assume_nonnull begin
 
@@ -30,7 +30,7 @@ public:
 
     static auto of(const simulation_fields& stated) -> std::expected<std::shared_ptr<const Kept_fields>, scheduling::Failure>;
 
-    auto textures() const -> std::span<void* const> { return held_.textures(); }
+    auto textures() const [[clang::lifetimebound]] -> std::span<void* const> { return held_.textures(); }
 
     auto controls(std::size_t list, std::size_t row = 0U) const -> std::vector<field_control>;
     auto graph(std::span<const field_control> controls [[clang::lifetimebound]], double time, double interval) const -> field_graph;

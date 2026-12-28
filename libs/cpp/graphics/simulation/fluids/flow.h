@@ -4,7 +4,7 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/simulation/domain.h"
-#include "graphics/simulation/rows.h"
+#include "graphics/simulation/followed_rows.h"
 #include "matter.h"
 #ifndef __METAL_VERSION__
 #include <stddef.h>

@@ -5,13 +5,13 @@ module SimulationLayout {
     umbrella "."
     exclude header "domain.hpp"
     exclude header "fluids/flow.hpp"
+    exclude header "followed_rows.hpp"
     exclude header "graphs.hpp"
     exclude header "growth/trees.hpp"
     exclude header "interface_digest.h"
     exclude header "library.hpp"
-    exclude header "particles/system.hpp"
+    exclude header "particles/solver.hpp"
     exclude header "potentials/poisson.hpp"
-    exclude header "rows.hpp"
     exclude header "world.hpp"
     export *
 }
