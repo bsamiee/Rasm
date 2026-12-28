@@ -455,15 +455,15 @@ Use `photograph` for a direct specimen capture, `scan` for a digitized surface, 
 Each question goes to a judge that has seen nothing before it, and holds one matter with the few pictures it needs:
 
 1. Recognition: one plain still of each side, each alone. The judge says what it sees, names the substance and points at the place it would look at closer
-2. Preference: one pair at a time. The judge says what shows on each side, which side it wants, which side is real and how soon it could tell. The same pair with its sides swapped is another question, so an answer that follows the side shows
+2. Preference: one pair at a time. The judge says what shows on each side, which side it wants, which side is real and how soon it could tell. The same pair with its sides swapped is another question
 3. Ratings: one view in one light at a time, a whole with four crops of it. The judge rates both anonymous sides. It cites a picture, says what shows there, marks each defect with its place and severity, and gives the grade last. Null means the pictures do not show the attribute, and it is an answer
 4. One of these questions comes back with its sides exchanged, which shows how far the judge moves on the same pictures
-5. Places a judge pointed at in a reduced whole come back at full size on both sides
+5. Places a model pointed at in a reduced whole come back at full size on both sides
 6. Diagnosis: once every blind answer is in, the judge sees up to five of its own marks at full size, with the sides named and the reference beside them. It returns those the reference bears out, with likely causes, and adds what it only sees now
 
-Clips reach every judge as stills in order: five moments spread over the clip, then three runs of five adjacent frames in crops at full size. Gemini also takes video, but reads one frame a second at no more than an eighth of the detail, so it gets the stills as well.
+Pairs with a known answer stand among the others. Two show real pictures alone. Two show a real or made reference beside its own spoiled copy, once on either side, so a judge who always picks left misses one.
 
-Findings say who marked their place blind. A place nobody marked reads `first named after the reveal`, and the record lists marks the reference did not bear out.
+Clips reach every judge as stills in order: five moments spread over the clip, then three runs of five adjacent frames in crops at full size. Gemini also takes video, but reads one frame a second at no more than an eighth of the detail, so it gets the stills as well.
 
 ### [06.4]-[JUDGES]
 
@@ -479,24 +479,36 @@ Nobody is asked without `--judge`. The run then says how many questions and pict
 
 A study keeps the judges it was opened with, whatever `MAHAK_JUDGE` names. Judges typed beside its name take their place, and answers already given stay. A judge asked with a model of your choice (`gemini:gemini-4-neon`) goes by the name of that model, so two models of one service can sit side by side. Set a base address to reach a service through another host.
 
-Any other name is a person or an outside agent, and answers in a folder:
+Any other name is a person or an outside agent, who answers by hand in the folder `judges/<name>` of the study:
 
-- Each comparison has a folder in the study, named by the start of its digest. Give the judge `<digest>/sessions/<name>` and nothing else, and a judge who has seen no other comparison of the same reference. The path holds the name of the study, so leave the subject out of that name
-- Each question is a folder with its pictures, `question.txt` and `schema.json`, named in the order to answer them
-- The judge writes `answer.json` beside them. The next run of `--study NAME` reads it, refuses one out of form by its file and field, and writes the questions that depend on it
-- These answers count by the same rules as those of a model
+- People open `questions.html` in any browser. It asks one question after another, takes a defect drawn on the picture and keeps every draft, so a judge can stop and go on another day
+- `Save answers` writes `answers.json`. Put it beside the page, or have the judge send it back and put it there
+- Agents answer the numbered folders, each by a fresh session. A folder holds the pictures, `question.txt` and `schema.json`, and takes `answer.json`
+- Name an agent with its model (`reader:gpt-6.3-astra`). A name without a model is a person
+- Give the judge a copy of that folder and nothing else. It names no subject, no side and no other judge, and one folder serves every comparison of the study
 
-Models are paid by the picture. A run states the questions and pictures each judge will get before it starts, and each judgment keeps the tokens it took. Answers belong to the study, the judge, its model, the question and the exact pictures. The same study asks only for what is missing.
+The next run of `mahak --study NAME` reads the answers. One out of form is refused by its file and field, stays open and says so on the page. Once all blind questions are answered, the folder holds the diagnosis. The grade stands without it.
+
+Models are paid by the picture. A run states the questions and pictures each judge still has to answer before it asks, and each judgment keeps the tokens it took. Answers belong to the judge, its model, the question and the exact pictures, so a photograph added later asks nobody twice.
 
 ### [06.5]-[DECISION]
 
 - Score each attribute using the weaker of two blind judges or the lower middle of a larger set. The lowest supported view counts for each judge. With two judges, disagreement over half a point below 9, or any disagreement at 9 and above, leaves the attribute provisional
 - Require two independent judges for materials, scenes and film, and three for effects, prints, patterns and interfaces. Both sides need matched pictures that settle all ten attributes
-- Pairs count as told, or wanted, only when the judge says so both ways round. Swaps and controls never add to the count
 - Beside the real thing, a study shows up to 8 pairs, and passes when most independent samples cannot be told from it at 95 percent confidence (5 of 5, 7 of 8)
-- Beside a made opponent, it shows up to 16 pairs and needs 16 independent samples, three quarters of them wanted
+- Beside a made opponent, it shows up to 16 pairs and needs 16 independent samples, 12 of them wanted. The grade also counts how often the opponent was wanted and how often neither, which tells a tie from a loss
 - At least two judges must recognize the authentic reference before a majority calling the candidate a different substance can cap it at 3. Correct discrimination of an authentic reference in three quarters of original comparisons caps a grade at 6 if immediate or 8 after a look. A cap cannot pass
-- A passing study needs judges with a settled scale for its medium, tested on every attribute they grade, who agree, over complete evidence from one round
+
+[WHO_COUNTS]:
+- Judges are dropped for a spoiled copy they missed or a real picture they called made. If all of them doubt the same real picture, the picture is at fault and they stay
+- Answers about the thing under study drop nobody. A judge who cannot tell two things apart may follow one side, so a pair counts as told or wanted only when the judge says so both ways round
+- Names on one model are one voice, and the first of them counts. Both the model a judge was named with and the one that says it answered are compared
+- Judges with a settled scale for the medium decide alone once there are enough of them. Until then every judge without a mistake counts, and the grade stays provisional
+- Judges who have answered a part of their questions do not count yet
+
+[ASKED_AGAIN]:
+- Another study of the same two things that ended below 9.5 keeps this one from passing. Resume that study, or change the thing
+- Judges who counted in a study stay in it. A grade without one of them names who is gone and cannot pass
 
 Counts carry their proof. Each share is printed with the least the true share can be at 95 percent confidence (Clopper and Pearson), over independent specimens. Eight crops of one photograph are one specimen, and so are the answers of three judges to it.
 
@@ -514,21 +526,30 @@ Counts carry their proof. Each share is printed with the least the true share ca
 
 ### [06.6]-[RETURN]
 
-Each recorded grade holds provenance, file identity, the independent ratings of both sides, missing evidence, the counts, any cap and what the answers cost. The study keeps the pictures, and every answer with its question and the part of the evidence behind each neutral picture name. Findings keep a marked crop and the source coordinates in the orientation shown by the source image.
-
 ```text
-attribute: Relief
-defect: hand/raking, crop 3, x 412 y 655, 18 mm wide
-candidate: joint is a dark line
-reference: joint lies 4 mm back, with a sand floor and torn lip above
-cause: the color map describes a recess absent from the relief
+brick/sandfaced: 7.8 over 9 of 10, motion not shown, above 7.4 at 95%, provisional
+  color 8, relief 7.5, shine 7.5, light within 8, formation 8, variety 8, detail 7.5, history 8, beauty 8
+  0.1 to 1 m across, down to 0.1 mm a pixel, in overcast and raking
+  not told from the real thing in 3 of 8 (at least 11% of all)
+  wanted in 2 of 8 (at least 5% of all), the one beside it in 5 and neither in 1
+  Relief, large, 18 mm wide, seen blind by maria: joint is a dark line. The reference: joint lies 4 mm back
+    open <study>/comparisons/<digest>/defects/relief-<mark>.png, which is x 412 y 655 of <pictures>/arch.png
+  6 more in <study>/comparisons/<digest>/defects
+  still needs: maria has no settled scale for material
 ```
+
+- Each defect opens as one picture: its place at full size with a ring around it, and the same place of the reference to its right
+- `seen blind by` names the judges who marked the place before the sides were named. A place nobody marked reads `first named after the reveal`
+- Blind marks reach the maker at once. After the diagnosis, the marks the reference bore out take their place, with causes, and the record lists the others
+- `at least` is the least share of all such specimens the count proves
+- Records hold provenance, file identity, the ratings of both sides, the counts, any cap and what the answers cost. Studies keep the pictures, and every answer with its question and the part of the evidence behind each neutral picture name
 
 ## [07]-[STATES]
 
 - `unusable`: the drawing itself failed, with values that are not finite or a black or flat surface. It has no number
 - `capped`: strangers told it at once, told it after a look, or called it another substance. The number stops at what that leaves
-- `provisional`: something is missing, open or unproven. The number stands with the list of what it still needs
+- `provisional`: something is missing, open or unproven. The number stands with a line for each thing it `still needs`
+- `open`: something a judge can still add, such as causes, that changes neither the number nor the verdict
 
 A malformed or unreadable input is refused before anything is judged.
 
