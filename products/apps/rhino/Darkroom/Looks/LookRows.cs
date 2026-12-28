@@ -5,7 +5,6 @@ using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Imaging.Effects;
-using Rasm.RhinoCommon.UI.Styling;
 using Rasm.Skia.Panels;
 
 namespace Darkroom.Looks;
@@ -33,7 +32,6 @@ internal static class LookRows {
             (held, control) => control is LookControl.Section
                 ? (held.Closed.Add(held.Open), new Group<EffectChain>() { Name = control.Name })
                 : (held.Closed, held.Open with { Rows = held.Open.Rows + Drawn(controls, control, culture).ToSeq() }));
-        QuantityFormat format = RhinoQuantities.Of(workspace.Document);
         Seq<Row<Workspace>> departures = controls.Edits(workspace.Stack).ToOption().Map(change => change.Rows.Map<Row<Workspace>>(row =>
             Row.Change<Workspace>(row.Said(format), state => row.Without(state.Stack).Map(grade => state with { Stack = grade })))).IfNone([]);
         Seq<Command<Workspace>> arrange = active.Place.Writable
