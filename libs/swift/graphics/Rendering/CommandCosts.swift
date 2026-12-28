@@ -1,5 +1,4 @@
 internal import Algorithms
-internal import Concurrency
 internal import Containers
 internal import Foundation
 internal import SchedulingLayout
@@ -24,51 +23,54 @@ struct CommandCosts: Sendable {
         }
     }
 
-    let target: TimeInterval
-    private var costs = BoundedCache<Kind, (seconds: TimeInterval, measured: Double)>(capacity: 1_024)
+    private static let firstAmount = 262_144.0
 
-    init(target: TimeInterval = TimeInterval(scheduling_pace_frame.command)) { self.target = target }
+    private var costs = BoundedCache<Kind, scheduling_cost>(capacity: 1_024)
 
-    func count(of works: some Collection<Work>) -> Int {
-        let minimum = min(works.count, 1)
-        let cumulative = works.lazy.map(expected).reductions { total, cost in total + cost }
-        return max(minimum, cumulative.prefix { $0 <= target }.count)
+    private func cost(of kind: Kind) -> scheduling_cost { costs.peek(kind) ?? scheduling_cost() }
+
+    private func expected(_ work: Work) -> TimeInterval { scheduling_cost_estimate(cost(of: work.kind), work.amount) }
+
+    func permits(_ work: Work, within seconds: TimeInterval) -> Bool {
+        let cost = cost(of: work.kind)
+        return cost.work > 0 ? scheduling_cost_permits(cost, work.amount, seconds) != 0 : work.amount <= Self.firstAmount
     }
 
-    private func expected(_ work: Work) -> TimeInterval {
-        costs.peek(work.kind).flatMap { cost in cost.measured >= 262_144 || work.amount <= 8 * cost.measured ? cost.seconds * work.amount : nil } ?? .infinity
+    func count(of works: some Collection<Work>, within seconds: TimeInterval) -> Int {
+        let sums = works.lazy.map { work in work.amount > cost(of: work.kind).proven ? .infinity : expected(work) }.reductions { total, cost in total + cost }
+        return max(min(works.count, 1), sums.prefix { $0 <= seconds }.count)
     }
 
     mutating func record(_ works: some Collection<Work>, in seconds: TimeInterval) {
-        let took = max(seconds, 1e-7)
-        let known = max(works.reduce(0) { total, work in total + expected(work) }, 1e-7)
-        let change = max(took, known) > 0.25 * target ? max(took / known, (took / known + 1) / 2) : 1
-        let amounts = Dictionary(works.lazy.map { ($0.kind, $0.amount) }) { total, amount in total + amount }
-        amounts.forEach { kind, amount in
-            let before = costs.peek(kind)
-            let learned = before.flatMap { cost in known.isFinite ? cost.seconds * change : nil }
-            costs[kind] = (learned ?? took / (amount * Double(amounts.count)), max(before?.measured ?? 0, amount))
+        let predicted = works.reduce(0) { total, work in total + expected(work) }
+        let whole = works.reduce(0) { total, work in total + work.amount }
+        let change = seconds / predicted
+        (seconds.isFinite && seconds > 0 ? Dictionary(grouping: works, by: \.kind) : [:]).forEach { kind, alike in
+            let prior = cost(of: kind)
+            let amount = alike.reduce(0) { total, work in total + work.amount } / Double(alike.count)
+            costs[kind] =
+                switch (prior.work > 0, works.count, predicted.isFinite) {
+                case (false, _, _), (true, 1, _): scheduling_cost_observe(prior, amount, seconds * amount / whole)
+                case (true, _, true): scheduling_cost_scale(prior, change < 1 ? (change + 1) / 2 : change, alike.reduce(0) { most, work in max(most, work.amount) })
+                case (true, _, false): prior
+                }
         }
     }
 }
 
 final class CommandPacer: Sendable {
-    private let costs: Mutex<CommandCosts>
-
-    init(_ costs: CommandCosts = CommandCosts()) { self.costs = Mutex(costs) }
+    private let costs = Mutex(CommandCosts())
 
     func record(_ works: some Collection<CommandCosts.Work>, in seconds: TimeInterval) { costs.withLock { $0.record(works, in: seconds) } }
 
-    func sendsAtOnce(_ works: [CommandCosts.Work]) -> Bool { costs.withLock { $0.count(of: works) } == works.count }
+    func sendsAtOnce(_ works: [CommandCosts.Work], within seconds: TimeInterval) -> Bool { costs.withLock { $0.count(of: works, within: seconds) } == works.count }
 
-    func sendUntilLast(of works: ArraySlice<CommandCosts.Work>, _ send: (Range<Int>) async throws(RenderingError) -> Void) async throws(RenderingError) -> Range<Int> {
-        let end = works.startIndex + costs.withLock { $0.count(of: works) }
-        switch end {
-        case works.endIndex: return works.indices
-        default:
-            try RenderingError.checkCancellation()
-            try await send(works.startIndex..<end)
-            return try await sendUntilLast(of: works[end...], send)
+    func next(of passes: some Collection<PreparedPass>, within seconds: TimeInterval) -> (command: [PreparedPass], rest: [PreparedPass]) {
+        costs.withLock { costs in
+            let parts = passes.first?.split { work in costs.permits(work, within: seconds) } ?? passes.prefix(1).map(\.self)
+            let passes = parts + passes.dropFirst()
+            let end = costs.count(of: passes.map(\.work), within: seconds)
+            return (Array(passes[..<end]), Array(passes[end...]))
         }
     }
 }

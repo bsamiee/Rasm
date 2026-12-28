@@ -1,3 +1,4 @@
+internal import Algorithms
 @unsafe @preconcurrency internal import Metal
 internal import ShadingLayout
 
@@ -14,7 +15,7 @@ struct ReflectedArguments: Sendable {
     let buffers: Int
     let textures: Int
     let samplers: Int
-    let bindings: [Binding]
+    private(set) var bindings: [Binding]
 
     init(
         _ reflection: [any MTLBinding], arguments: [Pass.Binding: Pass.Argument], stages: MTLStages, device: any MTLDevice, shared: [Pass.Binding: Pass.Argument] = [:], allowsSpare: Bool = false
@@ -45,6 +46,23 @@ struct ReflectedArguments: Sendable {
     }
 
     var usages: [PassResourceUsage] { bindings.flatMap(\.usages) }
+
+    var gridOrigin: SIMD3<UInt32>? {
+        bindings.firstNonNil { binding in
+            switch binding.value {
+            case .bytes(let bytes, _, _, _) where binding.index == Int(grid_origin_slot): bytes.withUnsafeBytes { unsafe $0.loadUnaligned(as: SIMD3<UInt32>.self) }
+            default: nil
+            }
+        }
+    }
+
+    func moved(to origin: SIMD3<UInt32>) -> Self {
+        var moved = self
+        moved.bindings = bindings.map { binding in
+            binding.index == Int(grid_origin_slot) ? Binding(value: .value(origin), index: binding.index, alignment: binding.alignment, usages: binding.usages) : binding
+        }
+        return moved
+    }
 
     var threadgroupMemory: [(index: Int, length: Int)] {
         bindings.compactMap { binding in

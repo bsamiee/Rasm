@@ -64,6 +64,7 @@ public struct GPUSubmission: Sendable {
 }
 
 struct SubmissionRequest {
+    var pace = scheduling_pace_frame
     var drawable: (any CAMetalDrawable)? = nil
     var presentation = DrawablePresentation.immediate
     var label: String? = nil
@@ -108,6 +109,7 @@ public final class FrameRing: Sendable {
     private let programs = AsyncLock()
     private let programsWaiting = Atomic(0)
     private let schedule: FrameSchedule
+    private let clock: QueueClock
 
     public convenience init(device: any MTLDevice, depth: RingDepth = .triple, label: String = "MetalPipeline.FrameRing") throws(RenderingError) {
         try self.init(device: device, configuration: Configuration(depth: depth, label: label))
@@ -138,6 +140,7 @@ public final class FrameRing: Sendable {
         depth = configuration.depth
         passLimit = configuration.passLimit
         logState = configuration.logState
+        clock = QueueClock(queue: commandQueue)
         schedule = FrameSchedule(depth: configuration.depth.rawValue, limit: configuration.commandLimit, access: access)
     }
 
@@ -151,14 +154,15 @@ public final class FrameRing: Sendable {
 
     public func submit(
         drawable: (any CAMetalDrawable)? = nil, presentation: DrawablePresentation = .immediate, label: String? = nil, after producers: [GPUSubmission] = [], waitingFor: [QueueEventWait] = [],
-        signaling: [QueueEventSignal] = [], retainsResources: Bool = false, encode: (inout PassGraph) throws(RenderingError) -> Void
+        signaling: [QueueEventSignal] = [], retainsResources: Bool = false, pace: scheduling_pace = scheduling_pace_frame, encode: (inout PassGraph) throws(RenderingError) -> Void
     ) async throws(RenderingError) -> GPUSubmission {
-        let request = SubmissionRequest(drawable: drawable, presentation: presentation, label: label, signaling: signaling, retainsResources: retainsResources)
+        let request = SubmissionRequest(pace: pace, drawable: drawable, presentation: presentation, label: label, signaling: signaling, retainsResources: retainsResources)
         try await GPUSubmission.awaitSuccess(of: producers)
         try await waitForEvents(waitingFor)
         return try await PipelineWaits.retrying { compiling async throws(RenderingError) in
-            try await inTurn { () async throws(RenderingError) in
-                try await submit(request) { graph throws(RenderingError) in try compiling.collecting { () throws(RenderingError) in try encode(&graph) } }
+            let turn = try await clock.enter(pace)
+            return try await inTurn { () async throws(RenderingError) in
+                try await submit(request, in: turn) { graph throws(RenderingError) in try compiling.collecting { () throws(RenderingError) in try encode(&graph) } }
             }
         }
     }
@@ -178,9 +182,19 @@ public final class FrameRing: Sendable {
     }
 
     func submit(_ request: SubmissionRequest, _ encode: (inout PassGraph) throws(RenderingError) -> Void) async throws(RenderingError) -> GPUSubmission {
-        try await recoverFromFault()
-        let slot = try await schedule.acquire()
-        return try submit(request, on: slot) { graph throws(RenderingError) in
+        let turn = try await clock.enter(request.pace)
+        return try await submit(request, in: turn, encode)
+    }
+
+    private func submit(_ request: SubmissionRequest, in turn: QueueClock.Turn, _ encode: (inout PassGraph) throws(RenderingError) -> Void) async throws(RenderingError) -> GPUSubmission {
+        let slot = try await Result { () async throws(RenderingError) in
+            try await recoverFromFault()
+            return try await schedule.acquire()
+        }.mapError { error in
+            clock.leave(turn)
+            return error
+        }.get()
+        return try submit(request, in: turn, on: slot) { graph throws(RenderingError) in
             try RenderingError.checkCancellation()
             try encode(&graph)
             try RenderingError.checkCancellation()
@@ -198,18 +212,21 @@ public final class FrameRing: Sendable {
         case (let slot?, _, _):
             var request = request
             request.drawable = target
-            return try submit(request, on: slot, encode)
+            return try submit(request, in: QueueClock.Turn(request.pace), on: slot, encode)
         }
     }
 
-    private func submit(_ request: SubmissionRequest, on slot: Int, _ encode: (inout PassGraph) throws(RenderingError) -> Void) throws(RenderingError) -> GPUSubmission {
-        do throws(RenderingError) { return try recorder.withLock { held throws(RenderingError) in try submit(request, on: slot, in: &held, encode) } } catch {
+    private func submit(_ request: SubmissionRequest, in turn: QueueClock.Turn, on slot: Int, _ encode: (inout PassGraph) throws(RenderingError) -> Void) throws(RenderingError) -> GPUSubmission {
+        do throws(RenderingError) { return try recorder.withLock { held throws(RenderingError) in try submit(request, in: turn, on: slot, with: &held, encode) } } catch {
             schedule.release(slot)
+            clock.leave(turn)
             throw error
         }
     }
 
-    private func submit(_ request: SubmissionRequest, on index: Int, in held: inout Recorder, _ encode: (inout PassGraph) throws(RenderingError) -> Void) throws(RenderingError) -> GPUSubmission {
+    private func submit(
+        _ request: SubmissionRequest, in turn: QueueClock.Turn, on index: Int, with held: inout Recorder, _ encode: (inout PassGraph) throws(RenderingError) -> Void
+    ) throws(RenderingError) -> GPUSubmission {
         let options = MTL4CommandBufferOptions()
         options.logState = logState
         var tracker = held.tracker
@@ -251,14 +268,19 @@ public final class FrameRing: Sendable {
             retire: { [residency] in withExtendedLifetime((retentions, measurements)) { residency.release(resident) } })
         held.tracker = recordedTracker
         plans.commit(in: history)
-        commit(commands, as: ticket, presenting: request.drawable, request.presentation)
+        commit(commands, as: ticket, in: turn, presenting: request.drawable, request.presentation)
         submitted.values.forEach { $0() }
         return GPUSubmission(id: ticket, retentions: request.retainsResources ? retentions : nil, owner: self, result: result)
     }
 
-    private func commit(_ commands: any MTL4CommandBuffer, as ticket: GPUCommitMetrics.ID, presenting drawable: (any CAMetalDrawable)?, _ presentation: DrawablePresentation) {
+    private func commit(_ commands: any MTL4CommandBuffer, as ticket: GPUCommitMetrics.ID, in turn: QueueClock.Turn, presenting drawable: (any CAMetalDrawable)?, _ presentation: DrawablePresentation)
+    {
         let options = MTL4CommitOptions()
-        options.addFeedbackHandler { [schedule] feedback in schedule.complete(ticket, with: .init(start: feedback.gpuStartTime, end: feedback.gpuEndTime, error: feedback.error as NSError?)) }
+        let turn = clock.commit(turn)
+        options.addFeedbackHandler { [schedule, clock] feedback in
+            clock.land(turn, after: feedback.gpuEndTime - feedback.gpuStartTime)
+            schedule.complete(ticket, with: .init(start: feedback.gpuStartTime, end: feedback.gpuEndTime, error: feedback.error as NSError?))
+        }
         drawable.map(commandQueue.waitForDrawable)
         commandQueue.commit([commands], options: options)
         drawable.map(commandQueue.signalDrawable)
