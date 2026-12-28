@@ -48,13 +48,13 @@ public sealed class ComputeServerTests {
         await SentAsync(ComputeCall.Of(() => stored.As<Curve>().ClosestPoint(point, out parameter)), "/Rhino/Geometry/Curve/ClosestPoint-Curve_Point3d_Double", 2);
         await SentAsync(ComputeCall.Of(() => Intersection.CurveBrep(stored.As<Curve>(), stored.As<Brep>(), 0.01d, out overlaps, out points)),
             "/Rhino/Geometry/Intersect/Intersection/CurveBrep-Curve_Brep_Double_CurveArray_Point3dArray", 3);
-        await SentAsync(ComputeCall.Of<Mesh>(() => stored.As<Mesh>().Flip(true, true, true)), "/Rhino/Geometry/Mesh/Flip-Mesh_Bool_Bool_Bool", 4);
+        await SentAsync(ComputeCall.Of<Mesh>(() => stored.As<Mesh>().Flip(vertexNormals: true, faceNormals: true, faceOrientation: true)), "/Rhino/Geometry/Mesh/Flip-Mesh_Bool_Bool_Bool", 4);
         await SentAsync(ComputeCall.Of<double>("/walls/offset", 1, 2d), "/walls/offset", 2);
         await SentAsync(ComputeCall.Of(() => WallFunctions.Offset(0.2d)), $"/{typeof(WallFunctions).FullName?.Replace('.', '/')}/{nameof(WallFunctions.Offset)}-Double", 1);
         await SentAsync(ComputeCall.Of(() => WallFunctions.Offset(0.2d), "office.walls"), "/office/walls/Offset-Double", 1);
 
         static async Task SentAsync<T>(ComputeCall<T> call, string route, int arguments) where T : notnull {
-            Server server = new(static _ => (HttpStatusCode.OK, "null"));
+            using Server server = new(static _ => (HttpStatusCode.OK, "null"));
             _ = await Expect.RunSafeAsync(server.Client.Run(call));
             Received request = Assert.Single(server.Received);
             Assert.Equal((route, arguments), (request.Route, request.Json.GetArrayLength()));
@@ -73,13 +73,15 @@ public sealed class ComputeServerTests {
             (await AnsweredAsync(ComputeCall.Of(() => VolumeMassProperties.Compute(stored.As<Brep>())).Select(static mass => new { mass.Volume, mass.Centroid }), """[8, {"X":1,"Y":1,"Z":1}]"""))
             .ThrowIfFail());
 
-        static Task<Fin<T>> AnsweredAsync<T>(ComputeCall<T> call, string answer) where T : notnull
-            => Expect.RunSafeAsync(new Server(_ => (HttpStatusCode.OK, answer)).Client.Run(call));
+        static async Task<Fin<T>> AnsweredAsync<T>(ComputeCall<T> call, string answer) where T : notnull {
+            using Server server = new(_ => (HttpStatusCode.OK, answer));
+            return await Expect.RunSafeAsync(server.Client.Run(call));
+        }
     }
 
     [Fact]
     public async Task ABodyIsCompressedPastItsFloorOnceTheServerOffersGzip() {
-        Server server = new(static _ => (HttpStatusCode.OK, "1")) { CompressAbove = 1024 };
+        using Server server = new(static _ => (HttpStatusCode.OK, "1")) { CompressAbove = 1024 };
         string text = new('z', 2048);
 
         _ = (await Expect.RunSafeAsync(Seq(text, text, "z").MapM(sent => server.Client.Run(ComputeCall.Of<int>("echo", sent))))).ThrowIfFail();
@@ -89,7 +91,7 @@ public sealed class ComputeServerTests {
 
     [Fact]
     public async Task OnlySeveralCallsAreSentTogetherAndAnEmptyAnswerIsUnfinished() {
-        Server server = new(static request => (HttpStatusCode.OK, request.Route switch {
+        using Server server = new(static request => (HttpStatusCode.OK, request.Route switch {
             "/Rhino/Geometry/Curve/GetLength-Curve" => "10",
             "/Rhino/Geometry/Curve/GetLength-Curve?multiple=true" => "[10, 20]",
             _ => "",
@@ -118,15 +120,17 @@ public sealed class ComputeServerTests {
         Assert.Equal(new ScriptFailure("ValueError", "bad input", "line 1", "o", "e"), Expect.FailedReason(raised, RhinoReason.Raised).Subject);
         _ = Expect.FailedReason(await EvaluatedAsync(HttpStatusCode.Forbidden, """{"error":"ScriptingDisabled","message":"disabled"}"""), RhinoReason.Unsupported);
 
-        static Task<Fin<ScriptResult>> EvaluatedAsync(HttpStatusCode status, string body)
-            => Expect.RunSafeAsync(new Server(_ => (status, body)).Client.Run(ScriptLanguage.Python3.Call("area = 12.5", outputs: ["area"])));
+        static async Task<Fin<ScriptResult>> EvaluatedAsync(HttpStatusCode status, string body) {
+            using Server server = new(_ => (status, body));
+            return await Expect.RunSafeAsync(server.Client.Run(ScriptLanguage.Python3.Call("area = 12.5", outputs: ["area"])));
+        }
     }
 
     // --- [SERVERS]
 
     [Fact]
     public async Task AProxyIsReadByTheRoutesItAnswersWithoutARhinoChild() {
-        Server server = new(static request => request.Route switch {
+        using Server server = new(static request => request.Route switch {
             "/healthcheck" => (HttpStatusCode.OK, "healthy"),
             "/validate" => (HttpStatusCode.Unauthorized, "bad key"),
             "/activechildren" => (HttpStatusCode.OK, "0"),
@@ -147,7 +151,7 @@ public sealed class ComputeServerTests {
 
     [Fact]
     public async Task AServerShortOfWhatACallerNeedsNamesEveryShortcoming() {
-        Server server = new(static request => request.Route switch {
+        using Server server = new(static request => request.Route switch {
             "/version" => (HttpStatusCode.OK, """{"rhino":"9.4.26352.2002","compute":"9.0.2.0","git_sha":null}"""),
             "/plugins/rhino/installed" => (HttpStatusCode.OK, """{"Hops":"9.0.2"}"""),
             "/plugins/gh/installed" => (HttpStatusCode.OK, """{"Kangaroo2":"2.5.0"}"""),
@@ -194,7 +198,7 @@ public sealed class ComputeServerTests {
 
     [Fact]
     public async Task ASolveSendsTheKeyOfADefinitionAndItsBytesOnceTheServerForgotThem() {
-        Server server = new(static request => (request.Route, Keyed: request.Body.Contains("\"Pointer\"", StringComparison.Ordinal)) switch {
+        using Server server = new(static request => (request.Route, Keyed: request.Body.Contains("\"Pointer\"", StringComparison.Ordinal)) switch {
             ("/io", _) => Ports,
             (_, true) => (HttpStatusCode.BadRequest, """{"error":"Bad Request","message":"Unable to load grasshopper definition"}"""),
             _ => (HttpStatusCode.OK, """
@@ -210,9 +214,8 @@ public sealed class ComputeServerTests {
         });
 
         DefinitionResult solved = (await Expect.RunSafeAsync(
-            from panel in server.Client.Run(GrasshopperDefinition.Read(Encoding.UTF8.GetBytes("<ghx/>"), "panel.ghx"))
-            from made in server.Client.Run(panel.Solve(s_context, ("width", GrasshopperTree.Of(4.5d))) with { Metadata = Map(("project", (object)"panel")) })
-            select made)).ThrowIfFail();
+            server.Client.Run(GrasshopperDefinition.Read(Encoding.UTF8.GetBytes("<ghx/>"), "panel.ghx"))
+                .Bind(panel => server.Client.Run(panel.Solve(s_context, ("width", GrasshopperTree.Of(4.5d))) with { Metadata = Map(("project", (object)"panel")) })))).ThrowIfFail();
 
         Assert.Equal(["/io", "/grasshopper", "/grasshopper"], server.Received.Map(static request => request.Route));
         Assert.Equal("md5_KEY", server.Received[1].Json.GetProperty("Pointer").GetString());
@@ -236,7 +239,7 @@ public sealed class ComputeServerTests {
     public async Task AnArchiveOfGrasshopperIsSentAndGivenBackByteForByte() {
         byte[] stored = [0, 255, 10, 13];
         byte[] native = [.. "GH_ARCHIVE_NATIVE_BYTES"u8];
-        Server server = new(request => request.Route is "/io"
+        using Server server = new(request => request.Route is "/io"
             ? Ports
             : (HttpStatusCode.OK, $$$"""{"dataformat":1,"values":[],"values-grasshopper":{"Data":"{{{Convert.ToBase64String(native)}}}"}}"""));
 
@@ -251,7 +254,7 @@ public sealed class ComputeServerTests {
 
     [Fact]
     public async Task EveryUnknownAndMissingInputIsNamedBeforeASolveIsSent() {
-        Server server = new(static _ => Ports);
+        using Server server = new(static _ => Ports);
         GrasshopperDefinition panel = (await Expect.RunSafeAsync(server.Client.Run(GrasshopperDefinition.Read("panel.gh")))).ThrowIfFail();
 
         Fin<DefinitionResult> refused = await Expect.RunSafeAsync(server.Client.Run(panel.Solve(s_context, ("bogus", GrasshopperTree.Of(1)))));
@@ -264,7 +267,7 @@ public sealed class ComputeServerTests {
     [InlineData(HttpStatusCode.OK)]
     [InlineData(HttpStatusCode.InternalServerError)]
     public async Task AComponentErrorFailsASolveUnderEitherStatusAndKeepsItsOtherOutputs(HttpStatusCode status) {
-        Server server = new(request => request.Route is "/io"
+        using Server server = new(request => request.Route is "/io"
             ? (HttpStatusCode.OK, """{"Inputs":[],"Outputs":[]}""")
             : (status, """{"errors":["component failed"],"values":[{"ParamName":"count","InnerTree":{"{0}":[{"type":"System.Int32","data":"3"}]}}]}"""));
 
@@ -278,7 +281,7 @@ public sealed class ComputeServerTests {
 
     [Fact]
     public async Task AChildPoolReportsWhatItStoppedAndStartedAndRefusesATakenPort() {
-        Server server = new(static request => request.Route switch {
+        using Server server = new(static request => request.Route switch {
             "/launch-child?port=6005" => (HttpStatusCode.Conflict, "port taken"),
             "/launch-child?port=6006" => (HttpStatusCode.OK, """{"spawned":[6006]}"""),
             "/recycle-children" => (HttpStatusCode.OK, """{"shutdown":[6006],"spawned":[6007],"active":1}"""),
@@ -319,8 +322,8 @@ public sealed class ComputeServerTests {
         public JsonElement Json => JsonElement.Parse(Body);
     }
 
-    private sealed class Server(Func<Received, (HttpStatusCode Status, string Body)> answer) : HttpMessageHandler {
-        private readonly ConcurrentQueue<Received> _received = new();
+    private sealed class Server(Func<Received, (HttpStatusCode Status, string Body)> answer) : IDisposable {
+        private readonly Replies _replies = new(answer);
 
         public int? CompressAbove { get; init; }
 
@@ -328,16 +331,28 @@ public sealed class ComputeServerTests {
 
         public ComputeServer Client => field ??= new ComputeServer(s_endpoint) {
             ApiKey = Optional(ApiKey),
-            Client = new HttpClient(this),
+            Client = new HttpClient(_replies, disposeHandler: false),
             CompressAbove = Optional(CompressAbove),
         };
+
+        public Seq<Received> Received => _replies.Received;
+
+        public void Dispose() {
+            Client.Client.Dispose();
+            _replies.Dispose();
+        }
+    }
+
+    private sealed class Replies(Func<Received, (HttpStatusCode Status, string Body)> answer) : HttpMessageHandler {
+        private readonly ConcurrentQueue<Received> _received = new();
 
         public Seq<Received> Received => toSeq(_received).Strict();
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) {
             bool compressed = request.Content is { Headers.ContentEncoding.Count: > 0 };
             await using Stream sent = request.Content is { } content ? await content.ReadAsStreamAsync(cancellationToken) : Stream.Null;
-            using StreamReader text = new(compressed ? new GZipStream(sent, CompressionMode.Decompress) : sent);
+            await using GZipStream? decoded = compressed ? new GZipStream(sent, CompressionMode.Decompress, leaveOpen: true) : null;
+            using StreamReader text = new(decoded ?? sent, leaveOpen: true);
             Received received = new(
                 Assert.IsType<Uri>(request.RequestUri).PathAndQuery, await text.ReadToEndAsync(cancellationToken), compressed, Header("RhinoComputeKey"), Header("Rhino-Compute-Metadata"));
             _received.Enqueue(received);
