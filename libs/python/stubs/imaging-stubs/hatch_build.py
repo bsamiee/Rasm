@@ -9,7 +9,7 @@ from functools import reduce
 from importlib import import_module, metadata
 from importlib.resources import files
 from importlib.util import find_spec
-from itertools import accumulate, chain
+from itertools import accumulate, chain, takewhile
 from pathlib import Path
 from pkgutil import iter_modules
 import re
@@ -154,7 +154,7 @@ def denoise[A](
 
 
 class BindingSignatures(FixMissingImports, RewritePybind11EnumValueRepr, ExtractSignaturesFromPybind11Docstrings):
-    """Recover annotations and defaults omitted from pybind11's Python signatures."""
+    """Recover annotations and defaults omitted from pybind11's Python signatures, and require every argument that a required one follows."""
 
     _module: ModuleType | None = None
     _bindings: tuple[ModuleType, ...] = ()
@@ -189,7 +189,12 @@ class BindingSignatures(FixMissingImports, RewritePybind11EnumValueRepr, Extract
             return ResolvedType(name=QualifiedName.from_str("typing.Optional"), parameters=[annotation])
 
         def annotated(signature: Function, /) -> Function:
-            args = [replace(arg, annotation=optional(arg.annotation)) if arg.annotation is not None and str(arg.default) == "None" else arg for arg in signature.args]
+            positional = takewhile(lambda arg: not (arg.kw_only or arg.variadic or arg.kw_variadic), signature.args)
+            required = max((index for index, arg in enumerate(positional) if arg.default is None), default=0)
+            args = [
+                replace(arg, annotation=optional(arg.annotation) if arg.annotation is not None and str(arg.default) == "None" else arg.annotation, default=arg.default if index >= required else None)
+                for index, arg in enumerate(signature.args)
+            ]
             match signature.returns:
                 case ResolvedType(name=name, parameters=None) as result if _NULLABLE_RETURN.match(path[-1]) and is_nullable(name[-1]):
                     return replace(signature, args=args, returns=optional(result))
