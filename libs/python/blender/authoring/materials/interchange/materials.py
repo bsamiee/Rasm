@@ -75,7 +75,7 @@ class ImportedMaterial(Struct, frozen=True):
     losses: tuple[Fault, ...] = ()
 
 
-class _Pictures(Struct, frozen=True):
+class _Pictures(Struct):
     """Images a document names in a folder beside it, each with the function that writes its files."""
 
     folder: str
@@ -139,7 +139,7 @@ def write_materialx(
     pictures = _Pictures(f"{path.stem}.textures")
     if (scene := context.scene) is None:
         return Error(Fault.of(Reason.ABSENT, context, member="scene"))
-    meters = length_scale(scene.unit_settings)
+    meters = length_scale(scene)
 
     def stated(tree: bpy.types.ShaderNodeTree, /) -> Outcome[Document]:
         worn = _worn(context, receiver)
@@ -270,7 +270,7 @@ def import_materialx(
     Returns:
         The material with each choice Blender could not hold, or a fault naming a surface without any equivalent.
     """
-    worn, meters = _worn(context, receiver), 1.0 if context.scene is None else length_scale(context.scene.unit_settings)
+    worn, meters = _worn(context, receiver), length_scale(context.scene)
 
     def selected(document: Document, /) -> Outcome[Node]:
         materials = tuple(node for node in document.getMaterialNodes() if node.getCategory() == "surfacematerial") or tuple(document.getMaterialNodes())

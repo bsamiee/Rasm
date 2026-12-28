@@ -37,7 +37,7 @@ from rasm.compositing.stacks.layers import LayerStack, OWNERSHIP, StackLayer, St
 from rasm.compositing.stacks.looks import Look
 from rasm.compositing.stacks.store import PlacedStack, SceneStacks
 from rasm.datablocks.ids.references import IdReference
-from rasm.datablocks.rna.enums import EnumItem, IconedItem
+from rasm.datablocks.rna.enums import EnumItem
 from rasm.datablocks.rna.structs import BpyStruct, context_member, owning_id
 from rasm.datablocks.rna.writes import write
 from rasm.image_data.color import display_view
@@ -56,8 +56,6 @@ from rasm.render.delivery.exports import Layering
 # --- [VALUES] ---------------------------------------------------------------------------
 
 UNPICKED: Final = "NONE"
-SOURCES: Final = ("add_adjustment_layer", "add_render_pass_layer", "add_recombined_layer", "add_media", "add_node_layer", "add_nested_stack")
-STACKS: Final = ("new_stack", "duplicate_stack", "switch_stack", "edit_nested_stack", "copy_layer", "copy_all_layers", "clear_layers", "remove_stack")
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -159,7 +157,7 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Gallery of the looks, then the strength of the one picked."""
         return Layout(Property(DataPath(self.looking, "look"), draw=icon_view), Property(DataPath(self.looking, "strength"), slider=True))
 
-    def _offered(self, addon: Addon, owner: StackLook, _context: bpy.types.Context | None) -> tuple[EnumItem | IconedItem, ...]:
+    def _offered(self, addon: Addon, owner: StackLook, _context: bpy.types.Context | None) -> tuple[EnumItem | EnumItem[int], ...]:
         scene = owning_id(owner, bpy.types.Scene).to_optional()
 
         def icon(stem: str, read: Outcome[Look[LayerStack]]) -> int:
@@ -220,10 +218,12 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Menus that add a layer, add an effect to the selected layer, and hold the commands beside the list."""
         commands = self.layers.operators
         adding = commands["add_effect_to_layer"]
+        sources = ("add_adjustment_layer", "add_render_pass_layer", "add_recombined_layer", "add_media", "add_node_layer", "add_nested_stack")
+        stacks = ("new_stack", "duplicate_stack", "switch_stack", "edit_nested_stack", "copy_layer", "copy_all_layers", "clear_layers", "remove_stack")
         return (
-            Menu(key="add_layer", description="Add layer to stack", items=tuple(Button(commands[name]) for name in SOURCES)),
+            Menu(key="add_layer", description="Add layer to stack", items=tuple(Button(commands[name]) for name in sources)),
             self.commands.listed("layer_effect_add", adding.description, self.layers.accepted, lambda key: OperatorCall(adding, {"kind": key}), title="Add Effect"),
-            Menu(key=f"{OWNERSHIP.key}_specials", description="Commands of the layer stacks", items=tuple(Button(commands[name]) for name in STACKS)),
+            Menu(key=f"{OWNERSHIP.key}_specials", description="Commands of the layer stacks", items=tuple(Button(commands[name]) for name in stacks)),
         )
 
     def _edits(self, place: StackPlace, edits: tuple[Edit, ...], layout: bpy.types.UILayout, context: bpy.types.Context, addon: Addon, /, *, active: frozenset[Edit] = frozenset()) -> None:

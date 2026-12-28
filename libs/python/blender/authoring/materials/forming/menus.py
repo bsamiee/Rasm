@@ -22,7 +22,7 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import struct_at
 from rasm.datablocks.rna.values import length_scale
-from rasm.materials.forming.placement import displace, place_processes, rain_on, SURFACE_CHAIN, update_processes, vary_by_object
+from rasm.materials.forming.placement import crack_along, displace, place_processes, rain_on, SURFACE_CHAIN, update_processes, vary_by_object
 from rasm.materials.forming.processes import Process, summary
 from rasm.materials.forming.recipes import PROCESSES, RECIPES
 from rasm.nodes.groups.definitions import GroupFunction
@@ -98,10 +98,12 @@ class ProcessMenu(msgspec.Struct, frozen=True, kw_only=True):
             match call.context.space_data:
                 case bpy.types.SpaceNodeEditor(id=bpy.types.Material() as material, edit_tree=tree) if tree is not None and tree == material.node_tree:
                     active = option.of_optional(tree.nodes.active).filter(lambda node: SURFACE_CHAIN.socket(node, output=True) is not None).to_optional()
-                    return place_processes(material, start, after=active, meters_per_unit=_scaled(call.context)).map(lambda _: Finished())
+                    return place_processes(material, start, after=active, meters_per_unit=length_scale(call.context.scene)).map(lambda _: Finished())
                 case _:
                     return (
-                        _shown(call.context, "active_object", bpy.types.Object).bind(lambda receiver: place_processes(receiver, start, meters_per_unit=_scaled(call.context))).map(lambda _: Finished())
+                        _shown(call.context, "active_object", bpy.types.Object)
+                        .bind(lambda receiver: place_processes(receiver, start, meters_per_unit=length_scale(call.context.scene)))
+                        .map(lambda _: Finished())
                     )
 
         @Operator.of(RecipeChoice, key=f"start_{self.key}", label="Start Formed Material", condition=ACTIVE_OBJECT, icon="MATERIAL")
@@ -110,7 +112,7 @@ class ProcessMenu(msgspec.Struct, frozen=True, kw_only=True):
             key = call.properties.recipe
             return (
                 _shown(call.context, "active_object", bpy.types.Object)
-                .bind(lambda receiver: place_processes(receiver, self.recipes[key], name=label(key), meters_per_unit=_scaled(call.context)))
+                .bind(lambda receiver: place_processes(receiver, self.recipes[key], name=label(key), meters_per_unit=length_scale(call.context.scene)))
                 .map(lambda _: Finished())
             )
 
@@ -121,7 +123,7 @@ class ProcessMenu(msgspec.Struct, frozen=True, kw_only=True):
 
         materials = (("materials", Button(OperatorCall(start, {"recipe": key}), text=label(key))) for key in self.recipes)
         processes = ((trade, Button(OperatorCall(place, {"process": f"{trade}_{name}"}), text=label(name))) for trade, group in self.processes.items() for name in group)
-        mesh = (("mesh", Button(displace_formed_material)), ("mesh", Button(rain_on_object)))
+        mesh = (("mesh", Button(item)) for item in (displace_formed_material, rain_on_object, crack_along_curves))
         menu = Menu.grouped((*materials, *processes, *mesh), key=self.key, description="Form a material from the processes it went through", search=True)
         return (
             Append(target=NODE_MT_add, items=(Button(menu),), condition=_SHADER_EDITOR),
@@ -132,11 +134,6 @@ class ProcessMenu(msgspec.Struct, frozen=True, kw_only=True):
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
-
-
-def _scaled(context: bpy.types.Context, /) -> float:
-    scene = context.scene
-    return 1.0 if scene is None else length_scale(scene.unit_settings)
 
 
 def _shown[K](context: bpy.types.Context, path: str, kind: type[K], /) -> Outcome[K]:
@@ -172,7 +169,7 @@ def vary_control_by_object(call: Call[NameChoice]) -> Outcome[OperatorResult]:
 @Operator.of(ReliefChoice, condition=ACTIVE_OBJECT, icon="MOD_DISPLACE")
 def displace_formed_material(call: Call[ReliefChoice]) -> Outcome[OperatorResult]:
     """Moves the mesh of the active object by the relief of its material."""
-    units = _scaled(call.context)
+    units = length_scale(call.context.scene)
     worn = combined(_shown(call.context, "active_object", bpy.types.Object), _shown(call.context, "active_object.active_material", bpy.types.Material))
     return worn.bind(lambda receiver, material: displace(receiver, material, call.properties.spacing * units or None, meters_per_unit=units)).map(lambda _: Finished())
 
@@ -180,7 +177,14 @@ def displace_formed_material(call: Call[ReliefChoice]) -> Outcome[OperatorResult
 @Operator.of(condition=ACTIVE_OBJECT, icon="MOD_FLUIDSIM")
 def rain_on_object(call: Call) -> Outcome[OperatorResult]:
     """Rains on the active object, water and salt running over its mesh, at one moment or as the animation plays."""
-    return _shown(call.context, "active_object", bpy.types.Object).bind(lambda receiver: rain_on(receiver, meters_per_unit=_scaled(call.context))).map(lambda _: Finished())
+    return _shown(call.context, "active_object", bpy.types.Object).bind(lambda receiver: rain_on(receiver, meters_per_unit=length_scale(call.context.scene))).map(lambda _: Finished())
+
+
+@Operator.of(condition=ACTIVE_OBJECT, icon="MOD_EDGESPLIT")
+def crack_along_curves(call: Call) -> Outcome[OperatorResult]:
+    """Opens the selected curves as cracks in the active object, the first object of curves by name the widest."""
+    drawn = tuple(item for item in call.context.selected_objects if isinstance(item.data, bpy.types.Curve | bpy.types.Curves))
+    return _shown(call.context, "active_object", bpy.types.Object).bind(lambda receiver: crack_along(receiver, drawn, meters_per_unit=length_scale(call.context.scene))).map(lambda _: Finished())
 
 
 _EDITS: Final = (

@@ -1,6 +1,6 @@
 """What stages read from the file: images, attributes painted on a mesh, and curves drawn over it."""
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from contextlib import ExitStack
 from functools import partial
 from itertools import pairwise
@@ -179,7 +179,7 @@ def _waypoints(source: bpy.types.Object, receiver: Receiver, curves: GeometryCom
             "width": float(width[index]),
             "facing": facing[index].tolist(),
             "pressure": float(pressure[index]),
-            "from": row - 1 if joins else int(begins),
+            "from": row - 1 if joins else begins,
             "smoothness": 0.0,
         }
         for row, (index, joins) in enumerate(order)
@@ -201,7 +201,7 @@ def _facing(receiver: Receiver, places: NDArray[numpy.float64], /) -> NDArray[nu
     return turned / numpy.maximum(numpy.linalg.vector_norm(turned, axis=1, keepdims=True), numpy.finfo(numpy.float32).tiny)
 
 
-def draw_strokes(rows: Sequence[Mapping[str, object]], name: str, unit: float, scope: ExitStack, /) -> Outcome[bpy.types.Object]:
+def draw_strokes(rows: object, name: str, unit: float, scope: ExitStack, /) -> Outcome[bpy.types.Object]:
     """Builds a curve object from the places a design states, `unit` the meters of one length, with its width as radius."""
     held = msgspec.convert(rows, tuple[_Place, ...])
     starts = [index for index, place in enumerate(held) if place.before != index - 1]

@@ -64,7 +64,7 @@ _GRANITE: Final = Crystals(
     minerals=(
         Mineral(weight=0.09, color=(0.014, 0.013, 0.013, 1.0), shade=0.3, roughness=0.2, hardness=0.28, scattering=0.0),
         Mineral(weight=0.33, color=(0.55, 0.535, 0.54, 1.0), hardness=0.62),
-        Mineral(weight=0.23, color=(0.56, 0.49, 0.42, 1.0), hardness=0.6),
+        Mineral(weight=0.23, color=(0.56, 0.49, 0.42, 1.0)),
         Mineral(weight=0.35, color=(0.24, 0.23, 0.225, 1.0), shade=0.22, roughness=0.06, hardness=0.7, scattering=0.3),
     ),
 )
@@ -196,7 +196,7 @@ RECIPES: Final[Mapping[str, tuple[Process, ...]]] = MappingProxyType({
         Metal(),
         Blows(size=0.014, slope=0.12, softness=0.3),
         Tarnish(),
-        Corrosion(metal=Corroding.COPPER, age=25.0, pits=Population(share=0.0), preference=Preference(edge=0.2, pit=1.6, moisture=2.0)),
+        Corrosion(metal=Corroding.COPPER, age=25.0, pits=Population(share=0.0), preference=Preference(edge=0.2, pit=1.6)),
     ),
     "galvanized_steel": (Metal(alloy=Alloy.CUSTOM, measured=0.0, color=(0.56, 0.58, 0.60, 1.0), roughness=0.3), Crystals(size=0.012, shade=0.12, glint=0.35, border=0.05)),
 })

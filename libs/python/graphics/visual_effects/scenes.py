@@ -2,12 +2,13 @@
 
 from bisect import bisect_right
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
+import dataclasses
 from enum import auto, StrEnum
 from functools import partial, reduce
 from itertools import chain, pairwise, starmap
 from pathlib import Path
 import re
-from typing import Annotated, Final, Self
+from typing import Annotated, Final, final, Self
 
 from expression import Error, Ok
 from expression.extra.result import catch
@@ -86,12 +87,14 @@ class Curve(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
         return _mixed(before, after, passed if beyond else self.interpolation.share(passed))
 
 
+@final
 class File(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     """A picture or volume in a file, its path starting at the folder of the document."""
 
     file: str
 
 
+@final
 class SolverField(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     """A quantity of a solver at the time of the picture."""
 
@@ -99,6 +102,7 @@ class SolverField(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     field: str
 
 
+@final
 class LayerOutput(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     """A picture of an earlier layer."""
 
@@ -106,6 +110,7 @@ class LayerOutput(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     output: str = "picture"
 
 
+@final
 class Supplied(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     """A picture the caller hands over at each time, by its name, as what stands behind the scene."""
 
@@ -135,8 +140,8 @@ class Layer(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=Tru
 
     operation: str
     name: str = ""
-    record: dict[str, object] = msgspec.field(default_factory=dict)
-    inputs: dict[str, object] = msgspec.field(default_factory=dict)
+    record: Mapping[str, object] = msgspec.field(default_factory=dict)
+    inputs: Mapping[str, object] = msgspec.field(default_factory=dict)
     outputs: tuple[str, ...] = ()
     format: str = "rgba16_float"
 
@@ -175,7 +180,7 @@ class Document(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=
 
     size: tuple[Count, Count]
     layers: tuple[Layer, ...] = ()
-    solvers: dict[str, dict[str, object]] = msgspec.field(default_factory=dict)
+    solvers: Mapping[str, Mapping[str, object]] = msgspec.field(default_factory=dict)
     rate: Positive = 24.0
     seconds: NonNegative = 0.0
     frame: Positive | None = None
@@ -280,18 +285,19 @@ class Scene(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         return playback.edit(self).map(lambda _: playback)
 
 
-class Playback(msgspec.Struct, kw_only=True, eq=False):
+@dataclasses.dataclass(slots=True, kw_only=True, eq=False)
+class Playback:
     """A scene being drawn. One thread uses it at a time."""
 
     scene: Scene
     effects: EffectLibrary
     solvers: SolverLibrary | None
     read: Callable[[Path], Outcome["NDArray[numpy.generic]"]]
-    _pictures: Mapping[Path, Texture] = msgspec.field(default_factory=dict)
-    _targets: Mapping[LayerOutput, Texture] = msgspec.field(default_factory=dict)
-    _streams: tuple[Stream, ...] = ()
-    _time: float = 0.0
-    _timeline: Timeline | None = None
+    _pictures: Mapping[Path, Texture] = dataclasses.field(default_factory=dict, init=False)
+    _targets: Mapping[LayerOutput, Texture] = dataclasses.field(default_factory=dict, init=False)
+    _streams: tuple[Stream, ...] = dataclasses.field(default=(), init=False)
+    _time: float = dataclasses.field(default=0.0, init=False)
+    _timeline: Timeline | None = dataclasses.field(default=None, init=False)
 
     def at(self, time: float, /, *, supplied: Mapping[str, Texture] | None = None, pace: Mapping[str, float] | None = None, progress: Progress | None = None) -> Outcome[Mapping[str, Texture]]:
         """Draws the scene at a time, earlier or later than the last. Going back starts what its operations keep from picture to picture anew.

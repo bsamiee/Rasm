@@ -11,8 +11,8 @@ import numpy
 
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.ownership import Ownership, Persistence
-from rasm.datablocks.objects.creation import acquire_object
-from rasm.datablocks.objects.meshes import write_mesh
+from rasm.datablocks.meshes import write_mesh
+from rasm.datablocks.objects import acquire_object
 from rasm.datablocks.rna.values import length_scale
 from rasm.datablocks.rna.writes import write
 from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, vector_math
@@ -92,7 +92,7 @@ def cloud_density(
 def place_cloud_layer(scene: bpy.types.Scene, cloud: CloudLayer, namespace: str, /, *, scope: ExitStack | None = None) -> Outcome[bpy.types.Object]:
     """Places an independent native cloud volume that scatters and shadows under scene lighting."""
     name = f"{scene.name} Cloud Layer"
-    meters_per_unit = length_scale(scene.unit_settings)
+    meters_per_unit = length_scale(scene)
     position = Expr(kind=bpy.types.ShaderNodeTexCoord, socket="Object", socket_type=bpy.types.NodeSocketVector) * meters_per_unit
     density = cloud_density(position, combine_xyz(*cloud.extent[:]), cloud.coverage, cloud.mass_size, cloud.detail_size, cloud.erosion, cloud.rise, cloud.fall)
     extinction = density * (cloud.extinction * meters_per_unit)

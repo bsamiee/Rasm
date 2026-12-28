@@ -110,7 +110,7 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
         """Color of the light they give off and its brightness in stops, none while they give off none."""
         match self.emission:
             case OptionalEmission(use=True, intensity=int() | float() as intensity):
-                return self.emission.spectrum, float(intensity)
+                return self.emission.spectrum, intensity
             case _:
                 return None
 

@@ -29,7 +29,7 @@ from rasm.addons.settings.presets import file_label, Preset
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.scopes import Scoped
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.enums import IconedItem, items_or_none
+from rasm.datablocks.rna.enums import EnumItem, items_or_none
 from rasm.datablocks.rna.structs import BpyStruct, context_member
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import WriteReport
@@ -262,7 +262,7 @@ class PresetGallery[T: msgspec.Struct]:
         form: type[PickedPreset] = type(f"Pick_{key}", (PickedPreset,), {"__doc__": f"{label(key)} preset the gallery shows", "__annotations__": {"preset": definition}})
         return Attachment(key=f"{key}_pick", form=form, owner=bpy.types.WindowManager, callbacks=self._picking)
 
-    def _items(self, addon: Addon, context: bpy.types.Context | None, /) -> tuple[IconedItem, ...]:
+    def _items(self, addon: Addon, context: bpy.types.Context | None, /) -> tuple[EnumItem[int], ...]:
         return tuple(
             (stem, name, description, self.tile(addon, context, value).default_value(0), number)
             for (stem, name, description, _, number), found, _ in self.presets.preset.entries(addon)

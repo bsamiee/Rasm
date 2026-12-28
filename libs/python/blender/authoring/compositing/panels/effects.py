@@ -118,7 +118,13 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Section over the active entry, open by default and dimmed while the scene renders without compositing."""
         header = Layout.row(self.commanded, align=True)
         body = Layout(build=lambda addon: self.parts(addon, include_inputs=include_inputs).map(lambda draw: (draw,)))
-        return Panel(key="active_effect", items=(*self.leading, body, self.viewers, *self.trailing), header=(*self.header, header), data=ACTIVE_ENTRY, active=Equals(descriptor=Descriptor.of(bpy.types.Scene, "render.use_compositing", bpy.types.BoolProperty)))
+        return Panel(
+            key="active_effect",
+            items=(*self.leading, body, self.viewers, *self.trailing),
+            header=(*self.header, header),
+            data=ACTIVE_ENTRY,
+            active=Equals(descriptor=Descriptor.of(bpy.types.Scene, "render.use_compositing", bpy.types.BoolProperty)),
+        )
 
     @cached_property
     def stack(self) -> Layout:

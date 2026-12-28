@@ -16,8 +16,9 @@ from rasm.addons.screens.node_editor import NodeEditor
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.conditions import ACTIVE_OBJECT, Condition
 from rasm.datablocks.rna.structs import BpyStruct
+from rasm.datablocks.rna.values import length_scale
 from rasm.materials.designs.definitions import LIBRARY, Offered, offered_listing
-from rasm.materials.designs.materials import active_item, MaterialDesign, scene_unit
+from rasm.materials.designs.materials import active_item, MaterialDesign
 from rasm.materials.designs.nodes import GroupNode, StageNode
 from rasm.materials.designs.trees import design_trees, DesignTree
 from rasm.records.faults import Fault, Outcome, present, Reason
@@ -119,7 +120,7 @@ def _grown(context: bpy.types.Context, name: str, /) -> Outcome[DesignTree]:
 
     def started(receiver: bpy.types.Object, /) -> Outcome[DesignTree]:
         with ExitStack() as scope:
-            made = DesignTree.new(name, scene_unit(context), scope)
+            made = DesignTree.new(name, length_scale(context.scene), scope)
             return commit(made.bind(lambda tree: MaterialDesign.place(context, receiver, tree).map(lambda _: tree)), scope)
 
     match MaterialDesign.active(context).map(lambda design: design.design_tree):
@@ -148,7 +149,7 @@ def add_design_step(call: Call[StageChoice]) -> Outcome[OperatorResult]:
         chain = library.listing.chains[form.step]
         held = {"formed": chain} if isinstance(chain, list) else {"formed": stated(chain, "stages"), "fields": stated(chain, "fields") or {}}
         with ExitStack() as scope:
-            made = DesignTree.new(form.step, scene_unit(call.context), scope)
+            made = DesignTree.new(form.step, length_scale(call.context.scene), scope)
             return commit(Design.read(library, held).bind(lambda read: made.bind(lambda tree: tree.place(read).map(lambda _: tree))), scope)
 
     def added(laid: DesignTree | None, tree: DesignTree, /) -> Outcome[OperatorResult]:

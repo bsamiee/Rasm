@@ -20,6 +20,7 @@ from rasm.rasters.files.buffers import applied
 from rasm.rasters.files.clips import Clip
 from rasm.rasters.files.images import cicp_to_srgb, emitted, Subimage
 from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.hashes import ContentHash, file_hash
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -67,6 +68,20 @@ def develop(photo: pathlib.Path, target: pathlib.Path, /, *, exposure: float = 0
     color = (("ICCProfile", OpenImageIO.TypeDesc(f"uint8[{len(profile)}]"), numpy.frombuffer(profile, numpy.uint8)),)
     part = Subimage(spec=OpenImageIO.ImageSpec(width, height, channels, OpenImageIO.UINT16), attributes=(*color, *attributes), pixels=lambda: Ok(pixels))
     return emitted(target, (part,))
+
+
+def developed(file: pathlib.Path, folder: pathlib.Path, /) -> Outcome[pathlib.Path]:
+    """Develops camera raw and HEIC into a folder once, each below the hash of its content, and leaves any other file where it is.
+
+    Returns:
+        The file that `read_display` shows, or the faults of `develop`.
+    """
+
+    def kept(digest: ContentHash, /) -> Outcome[pathlib.Path]:
+        target = folder / digest.hex() / f"{file.name}.tif"
+        return Ok(target) if target.is_file() else develop(file, target)
+
+    return file_hash(file).bind(kept) if file.suffix.lower() in SUFFIXES else Ok(file)
 
 
 def distinct(files: Iterable[pathlib.Path], /) -> tuple[pathlib.Path, ...]:
@@ -126,4 +141,4 @@ def _attributes(exif: bytes) -> Iterator[tuple[str, OpenImageIO.TypeDesc, object
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["SUFFIXES", "develop", "distinct"]
+__all__ = ["SUFFIXES", "develop", "developed", "distinct"]

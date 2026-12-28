@@ -139,10 +139,19 @@ const plugin = Plugin({
                 const { doc, builds = [], hooked = false } = tables.get(posix.join(folder, MANIFEST)) ?? {};
                 const hatch = doc?.tool?.hatch?.build;
                 const pureBackend = PURE_BACKENDS.test(doc?.['build-system']?.['build-backend'] ?? '');
+                const cacheKeys = (doc?.tool?.uv?.['cache-keys'] ?? []).map((key) => (Predicate.isString(key) ? { file: key, env: undefined } : key));
                 const stubsOnly = (doc?.project?.classifiers ?? []).includes('Typing :: Stubs Only');
                 return {
                     project: doc?.project,
                     builds,
+                    cacheKeys: [
+                        ...cacheKeys
+                            .flatMap(({ file }) => Array.fromNullishOr(file))
+                            .map((glob) => posix.join(folder, glob))
+                            .filter(NxWorkspace.isContained)
+                            .map((glob) => NxWorkspace.fileset('.', glob)),
+                        ...cacheKeys.flatMap(({ env }) => Array.fromNullishOr(env)).map((env) => ({ env })),
+                    ],
                     pure: !hooked && pureBackend,
                     compiles: uvWorkspace.resolution[id]?.source?.virtual === undefined && (!pureBackend || (hooked && !stubsOnly)),
                     editables: (hatch?.['dev-mode-dirs'] ?? []).map((d) => context.relativize(resolve(context.workspaceRoot, folder, d))).filter(NxWorkspace.isWorkspacePath),
@@ -497,10 +506,13 @@ const plugin = Plugin({
                           }),
                       ]
                     : [];
-                const { builds = [], pure = false, compiles = false } = manifests[member.id] ?? {};
-                const buildable = builds.filter(({ platforms: named }) => named.length === 0 || named.some((target) => Option.contains(NxWorkspace.platform(target), process.platform) && Option.contains(NxWorkspace.architecture(target), process.arch)));
+                const { builds = [], cacheKeys = [], pure = false, compiles = false } = manifests[member.id] ?? {};
+                const isRunning = (target: string) => Option.contains(NxWorkspace.platform(target), process.platform) && Option.contains(NxWorkspace.architecture(target), process.arch);
+                const buildable = builds.filter(({ platforms: named }) => named.length === 0 || named.some(isRunning));
+                const systems = Array.dedupe(builds.flatMap(Struct.get('platforms')));
                 const wheelBuild = Array.make('uv', 'build', '--project', '.', '--package', member.name, '--no-sources', '--no-create-gitignore', ...flag('--python', range), '--out-dir', posix.relative(root, folder));
-                const released = Array.dedupe(Array.getSomes(builds.flatMap(Struct.get('platforms')).map(NxWorkspace.platform)));
+                const platformWheel = [...wheelBuild, '--wheel'];
+                const released = Array.dedupe(Array.getSomes(systems.map(NxWorkspace.platform)));
                 const packed = buildable.map((build) => {
                     const configuration = Predicate.isString(build.configuration) ? build.configuration : build.configuration?.[process.platform];
                     return { ...(configuration !== undefined && { configuration }), projects: [...build.projects], target: context.targetName('build') };
@@ -512,14 +524,14 @@ const plugin = Plugin({
                               release: versioned,
                               ...(released.length > 0 && { configurations: { release: released } }),
                               target: {
-                                  ...(buildable.some(({ platforms: named }) => named.length > 0)
-                                      ? { executor: context.nxExecutor('run'), options: { commands: [wheelBuild, { command: [...wheelBuild, '--wheel'], env: { WHEEL_PLATFORM: 'any' } }], cwd: root } }
-                                      : { executor: 'nx:run-commands', options: { command: wheelBuild, cwd: root } }),
+                                  ...(systems.some(isRunning)
+                                      ? { executor: context.nxExecutor('run'), options: { commands: [wheelBuild, platformWheel], cwd: root }, configurations: { release: systems.slice(0, 1).some(isRunning) ? {} : { commands: [platformWheel] } } }
+                                      : { executor: 'nx:run-commands', options: { command: wheelBuild, cwd: root }, ...(released.length > 0 && { configurations: { release: {} } }) }),
                                   cache: true,
-                                  ...(released.length > 0 && { configurations: { release: {} } }),
                                   ...(packed.length > 0 && { dependsOn: packed }),
                                   inputs: [
                                       ...projectFiles,
+                                      ...cacheKeys,
                                       ...(packed.length > 0 ? [{ dependentTasksOutputFiles: '**/*' }] : []),
                                       ...(isUvRoot ? [] : [NxWorkspace.fileset(root, MANIFEST)]),
                                       ...(pure ? [] : [...interpreterInputs, context.platformInput, ...(compiles ? UvEnvironment.compilerVariables.map((name) => ({ env: name })) : [])]),

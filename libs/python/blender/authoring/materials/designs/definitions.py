@@ -67,7 +67,8 @@ class _Offer:
         """Registers the classes, which Blender then gives every design of the open file."""
 
         def attached(_: None, /) -> None:
-            setattr(bpy.types.Material, ATTRIBUTE, bpy.props.PointerProperty(type=self.classes[-1], override={"LIBRARY_OVERRIDABLE"}))  # ty: ignore[invalid-argument-type]
+            design = next(kind for kind in self.classes if issubclass(kind, MaterialDesign))
+            setattr(bpy.types.Material, ATTRIBUTE, bpy.props.PointerProperty(type=design, override={"LIBRARY_OVERRIDABLE"}))
             self.held.callback(delattr, bpy.types.Material, ATTRIBUTE)
 
         return self.held.enter_context(registered(*self.classes)).bind(lambda _: bpy_call(ATTRIBUTE, attached, None))

@@ -1,5 +1,6 @@
 """Words and labels read from identifiers, file names and titles in any script."""
 
+from collections.abc import Iterable
 from functools import cache
 import re
 from typing import Final
@@ -43,6 +44,13 @@ def counted(name: str, /) -> tuple[tuple[bool, int, str], ...]:
     return tuple((part.isdecimal(), int(part) if part.isdecimal() else 0, part) for part in words(name))
 
 
+def numbered(names: Iterable[str], /) -> tuple[int, ...]:
+    """Returns the last number of each name where names differ in nothing else (`shot2_0001`, `shot2_0002`), and nothing where they do or one has none."""
+    parts = tuple(re.fullmatch(r"(.*?)(\d+)(\D*)", name) for name in names)
+    held = tuple(part for part in parts if part is not None)
+    return tuple(int(part[2]) for part in held) if len(held) == len(parts) and len({(part[1], part[3]) for part in held}) == 1 else ()
+
+
 def label(name: str, /) -> str:
     """Formats a name as title-cased words and preserves acronyms."""
     return " ".join(word if word.isupper() else word.capitalize() for word in words(name))
@@ -50,4 +58,4 @@ def label(name: str, /) -> str:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["counted", "label", "words"]
+__all__ = ["counted", "label", "numbered", "words"]

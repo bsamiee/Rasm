@@ -14,15 +14,15 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 
-from rasm.datablocks.animation import curves
-from rasm.datablocks.animation.curves import Animation, Keyframes
+from rasm.datablocks import animation
+from rasm.datablocks.animation import Animation, Keyframes
 from rasm.datablocks.ids.blocks import remove_ids
 from rasm.datablocks.ids.ownership import Ownership, Persistence
-from rasm.datablocks.objects.creation import acquire_object
-from rasm.datablocks.objects.meshes import write_mesh
+from rasm.datablocks.meshes import write_mesh
+from rasm.datablocks.objects import acquire_object
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import path_from_id
-from rasm.datablocks.rna.values import storable_floats, Value
+from rasm.datablocks.rna.values import storable, Value
 from rasm.datablocks.rna.writes import write
 from rasm.lighting_design.rigs.emitters import AngularSize
 from rasm.lighting_design.solar import Study, SunPaths, SunPosition
@@ -93,7 +93,7 @@ def editable_world_trees(scene: bpy.types.Scene) -> tuple[bpy.types.NodeTree, ..
 def clear_solar_keys(nodes: Iterable[bpy.types.Node], /) -> Outcome[None]:
     """Clears the keys a sun gave to skies and images."""
     held = tuple((tree, node) for node in nodes for tree in (node.id_data,) if isinstance(tree, bpy.types.NodeTree))
-    return accumulated(curves.clear_animation(tree, (path for path, _ in channels(SunFollower(node=node), all_models=True)), drivers=False) for tree, node in held).map(lambda _: None)
+    return accumulated(animation.clear_animation(tree, (path for path, _ in channels(SunFollower(node=node), all_models=True)), drivers=False) for tree, node in held).map(lambda _: None)
 
 
 def channels(follower: SunFollower, /, *, all_models: bool = False) -> tuple[tuple[str, Callable[[SunPosition], NDArray[numpy.float64]]], ...]:
@@ -155,7 +155,7 @@ def place_sun(
         return (
             write(sun, {"rotation_mode": "XYZ"})
             .bind(lambda _: write(light, {"angle": diameter, "color": study.color}))
-            .bind(lambda _: curves.animate((owner, Animation(path=path, source=Keyframes(frames=frames, values=samples))) for owner, path, samples in values))
+            .bind(lambda _: animation.animate((owner, Animation(path=path, source=Keyframes(frames=frames, values=samples))) for owner, path, samples in values))
             .bind(lambda _: accumulated(write(owner, {path: float(samples[now])}) for owner, path, samples in values))
             .bind(lambda _: write(scene, {"frame_end": frames[-1]} if study.step else {}))
             .map(lambda _: sun)
@@ -197,7 +197,7 @@ def place_paths(scene: bpy.types.Scene, study: SolarStudy, namespace: str, /, *,
 
     def draw_loops(curve: bpy.types.Curve) -> Outcome[None]:
         return accumulated(
-            storable_floats(SPLINE_POINT, numpy.column_stack((run * study.distance, numpy.ones(len(run))))).map(lambda points, cyclic=cyclic: (points, cyclic)) for run, cyclic in traced().arcs
+            storable(SPLINE_POINT, numpy.column_stack((run * study.distance, numpy.ones(len(run))))).map(lambda points, cyclic=cyclic: (points, cyclic)) for run, cyclic in traced().arcs
         ).bind(partial(write_splines, curve, style.bevel))
 
     unwanted = tuple(item for row, wanted in ((SKY_BAND, style.sky_band), (ANALEMMAS, style.analemmas)) if not wanted for item, _ in row.blocks(namespace, source=scene))

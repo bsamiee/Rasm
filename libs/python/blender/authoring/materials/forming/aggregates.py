@@ -2,20 +2,18 @@
 
 from functools import reduce
 from math import e
-from typing import Annotated, Final, override
+from typing import Annotated, override
 
 import bpy
 import msgspec
 
-from rasm.materials.forming.fields import Coverage, cracked, fading, Length, packed, Population, profile, Relief, Share, Stretch, Variation, Years
+from rasm.materials.forming.fields import Amount, Coverage, cracked, fading, Length, packed, Population, profile, Relief, Share, Stretch, Variation, Years
 from rasm.materials.forming.processes import Coating, Layer, number, Process, Solid, SurfaceState
 from rasm.materials.surfaces.inputs import Color
-from rasm.nodes.expressions.values import combine_xyz, Component, Expr, Input, math, mix, positive, vector_math
+from rasm.nodes.expressions.values import combine_transform, combine_xyz, Expr, Input, math, mix, positive, vector_math
+from rasm.nodes.geometry.fields import object_geometry, POSITION, self_object_transform, shader_attribute
+from rasm.nodes.groups.definitions import node_group
 from rasm.nodes.interfaces.sockets import Fixed
-
-# --- [VALUES] ---------------------------------------------------------------------------
-
-TRACES: Final[tuple[Component, ...]] = ("X", "Y", "Z")
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -102,7 +100,10 @@ class Aggregate(Process, frozen=True, kw_only=True):
 
 
 class Fractures(Process, frozen=True, kw_only=True):
-    """Cracks a surface piece by piece, each crack ending on an older one, and stains what they open."""
+    """Cracks a surface piece by piece, each crack ending on an older one, and stains what they open.
+
+    `attribute` names the distances `trace_distances` keeps on a mesh, whose curves then open as cracks.
+    """
 
     along: Annotated[Length, msgspec.Meta(description="Length of the oldest cracks", extra={"usual": (0.01, 4.0)})] = 0.09
     across: Annotated[Length, msgspec.Meta(description="Distance between them", extra={"usual": (0.01, 2.0)})] = 0.05
@@ -115,11 +116,10 @@ class Fractures(Process, frozen=True, kw_only=True):
     stain: Annotated[Color, msgspec.Meta(description="Color of the dirt that entered")] = (0.075, 0.045, 0.026, 1.0)
     stained: Annotated[Share, msgspec.Meta(description="Share of the light that dirt hides at a crack")] = 0.6
     soaking: Annotated[Length, msgspec.Meta(description="Distance the stain enters the body beside a crack", extra={"usual": (0.0, 0.003)})] = 0.0002
-    traces: Annotated[Input, bpy.types.NodeSocketVector, msgspec.Meta(description="Distance in meters to cracks drawn on the mesh, one lane for each generation. Below 0 reads none")] = (
-        -1.0,
-        -1.0,
-        -1.0,
-    )
+    traces: Annotated[
+        Input, bpy.types.NodeSocketVector, msgspec.Meta(description="Distance in meters to drawn cracks of three generations, the widest first, read where Attribute is empty. 0 reads none")
+    ] = (0.0, 0.0, 0.0)
+    attribute: Annotated[str, Fixed] = ""
     divisions: Annotated[int, Fixed] = 3
 
     @override
@@ -134,8 +134,8 @@ class Fractures(Process, frozen=True, kw_only=True):
             cut = positive(1.0 - distance / half) * opened * size * self.depth
             return math("MAXIMUM", groove, cut), math("MAXIMUM", dirt, fading(distance - half, self.soaking) * opened * size)
 
-        drawn = vector_math("ADD", self.traces, (0.0, 0.0, 0.0))
-        traced = ((drawn[axis], 1.0 - (drawn[axis] < 0.0), generation) for generation, axis in enumerate(TRACES))
+        drawn = shader_attribute(self.attribute, bpy.types.NodeSocketVector) if self.attribute else vector_math("ADD", self.traces, (0.0, 0.0, 0.0))
+        traced = ((lane, lane > 0.0, generation) for generation, lane in enumerate((drawn["X"], drawn["Y"], drawn["Z"])))
         grown = ((crack.distance, crack.opened, max(index - 1, 0)) for index, crack in enumerate(cracks))
         sized = ((distance, opened, math("POWER", self.scaling, float(generation))) for distance, opened, generation in (*grown, *traced))
         groove, dirt = reduce(deepened, sized, (number(0.0), number(0.0)))
@@ -166,6 +166,40 @@ def hidden(share: Input[float], /) -> Expr:
     return math("LOGARITHM", 1.0 - share * 0.999, e) * -1.0
 
 
+@node_group(
+    bpy.types.GeometryNodeTree, members={"is_modifier": True, "description": "Keeps how far each point of a mesh is from drawn curves, for a Fractures process to open them", "color_tag": "ATTRIBUTE"}
+)
+def trace_distances(
+    geometry: Annotated[Expr, bpy.types.NodeSocketGeometry],
+    /,
+    *,
+    primary: Annotated[Input, bpy.types.NodeSocketObject, msgspec.Meta(description="Curves of the widest cracks")] = None,
+    secondary: Annotated[Input, bpy.types.NodeSocketObject, msgspec.Meta(description="Curves of the next ones")] = None,
+    tertiary: Annotated[Input, bpy.types.NodeSocketObject, msgspec.Meta(description="Curves of the finest ones")] = None,
+    reach: Annotated[Length, msgspec.Meta(description="Farthest distance kept", extra={"usual": (0.005, 0.1)})] = 0.02,
+    sheet: Annotated[int | Expr, bpy.types.NodeSocketInt, msgspec.Meta(description="Number of the sheet a point lies on, where folds of a mesh come near each other")] = 0,
+    trace_sheet: Annotated[int | Expr, bpy.types.NodeSocketInt, msgspec.Meta(description="Number of the sheet a curve was drawn on")] = 0,
+    attribute: Annotated[Input, bpy.types.NodeSocketString, msgspec.Meta(description="Name a Fractures process reads the distances by")] = "drawn_cracks",
+    meters_per_unit: Annotated[Amount, msgspec.Meta(description="Meters in one unit of the scene")] = 1.0,
+) -> Expr:
+    """Stores the distance in meters from every point of a mesh to three sets of curves, as one vector attribute.
+
+    The mesh needs points about as close together as the cracks are wide.
+
+    Returns:
+        The mesh with the attribute, 0 standing for a set without curves.
+    """
+    place = self_object_transform() @ POSITION
+
+    def distance(drawn: Input, /) -> Expr:
+        wire = Expr.of(bpy.types.GeometryNodeCurveToMesh, object_geometry(drawn, combine_transform()), socket="Mesh", socket_type=bpy.types.NodeSocketGeometry)
+        nearest = Expr.of(bpy.types.GeometryNodeProximity, wire, trace_sheet, place, sheet, target_element="EDGES")
+        held = math("MINIMUM", math("MAXIMUM", nearest.at("Distance", bpy.types.NodeSocketFloat) * meters_per_unit, 0.000001), reach)
+        return held * nearest.at("Is Valid", bpy.types.NodeSocketBool)
+
+    return Expr.of(bpy.types.GeometryNodeStoreNamedAttribute, geometry, None, attribute, combine_xyz(*map(distance, (primary, secondary, tertiary))))
+
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Aggregate", "Fractures", "Matrix", "Patches", "Spots"]
+__all__ = ["Aggregate", "Fractures", "Matrix", "Patches", "Spots", "trace_distances"]

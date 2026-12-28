@@ -7,6 +7,7 @@ from subprocess import run
 import sys
 
 from defusedxml import ElementTree
+import msgspec
 import pytest
 
 from rasm.blender_host.runner import run_pytest, RunMode
@@ -42,16 +43,38 @@ def child_program(tmp_path: Path) -> Callable[[str], str]:
     [
         pytest.param("(artifacts / 'session-exit.json').write_text('{\"exit_code\": 5}')", 5, "", id="pytest-status-of-a-window"),
         pytest.param("sys.exit(23)", 23, "", id="blender-status"),
+        pytest.param("(artifacts / 'session-exit.json').write_text('{\"exit_code\":'); sys.exit(23)", 23, "", id="record-cut-off"),
         pytest.param("import os, signal; os.kill(os.getpid(), signal.SIGKILL)", 137, "", id="signal"),
         pytest.param("", 1, "before pytest did", id="quit-early"),
     ],
 )
 def test_session_ends_on_the_status_that_failed(tmp_path: Path, child_program: Callable[[str], str], source: str, status: int, fault: str) -> None:
-    """A window reports pytest's status in a file, as Blender itself then ends on 0."""
-    session = run_pytest(blender_bin=child_program(source), artifacts=tmp_path / "evidence")
+    """A window reports pytest's status in a file, as Blender itself then ends on 0, and the file of an earlier run in the same folder says nothing of this one."""
+    evidence = tmp_path / "evidence"
+    evidence.mkdir()
+    (evidence / "session-exit.json").write_text('{"exit_code": 0}', encoding="utf-8")
+    session = run_pytest(blender_bin=child_program(source), artifacts=evidence)
     assert session.exit_code == status
     assert bool(session.faults) is bool(fault)
     assert fault in "".join(session.faults)
+
+
+def test_blender_starts_without_what_the_terminal_sets(tmp_path: Path, child_program: Callable[[str], str], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Scripts, modules, caches and pytest options of the person who starts a run stay out of it, and Cycles is asked for both kinds of message its times are read from."""
+    own = str(tmp_path / "own")
+    for name in ("BLENDER_USER_RESOURCES", "BLENDER_USER_SCRIPTS", "PYTHONPATH", "PYTEST_ADDOPTS", "PYTEST_PLUGINS", "VIRTUAL_ENV", "XDG_CACHE_HOME"):
+        monkeypatch.setenv(name, own)
+    program = child_program("""
+import json
+import os
+(artifacts / "session-exit.json").write_text('{"exit_code": 0}')
+(artifacts / "started.json").write_text(json.dumps([sys.argv, dict(os.environ)]))
+""")
+    assert run_pytest(blender_bin=program, artifacts=tmp_path / "evidence", debug_cycles=True).exit_code == 0
+    words, variables = msgspec.json.decode((tmp_path / "evidence" / "started.json").read_bytes(), type=tuple[list[str], dict[str, str]])
+    assert own not in variables.values()
+    blender = words[: words.index("--")]
+    assert set(blender[blender.index("--log") + 1].split(",")) == {"cycles", "render"}
 
 
 def test_errors_no_case_saw_fail_a_session_that_passed(tmp_path: Path, child_program: Callable[[str], str]) -> None:
@@ -81,11 +104,12 @@ def test_refused_extension_states_what_blender_printed(tmp_path: Path, child_pro
 
 @pytest.mark.parametrize("ending,status", [pytest.param("sys.exit(23)", 23, id="blender-ends"), pytest.param("sleep(30)", 1, id="session-times-out")])
 def test_no_process_of_a_session_outlives_it(tmp_path: Path, child_program: Callable[[str], str], ending: str, status: int) -> None:
-    """A worker left holding a lock would hold it for the next session."""
+    """A worker left holding a lock would hold it for the next session, and a session that is ended keeps its evidence as one that ends does."""
     program = child_program(f"""
 from fcntl import flock, LOCK_EX
 import os
 from time import sleep
+Path(os.environ["TMPDIR"], "scene.crash.txt").write_text("stuck in worker")
 ready, started = os.pipe()
 if os.fork() == 0:
     if os.fork() == 0:
@@ -100,6 +124,7 @@ os.read(ready, 1)
     evidence = tmp_path / "evidence"
     assert run_pytest(blender_bin=program, artifacts=evidence, mode=RunMode.BENCH, timeout=3).exit_code == status
     run((sys.executable, "-c", "import fcntl, sys; fcntl.flock(open(sys.argv[1], 'rb'), fcntl.LOCK_EX)", str(evidence / "lock")), check=True, timeout=3)
+    assert (evidence / "main" / "scene.crash.txt").read_text(encoding="utf-8") == "stuck in worker"
 
 
 # --- [CASES]
@@ -108,7 +133,7 @@ os.read(ready, 1)
 @pytest.mark.timeout(300)
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows names no signal a process ends on")
 def test_each_case_of_a_divided_suite_is_reported_with_what_ended_it(tmp_path: Path, pytestconfig: pytest.Config) -> None:
-    """Two Blenders share an extension's suite, one of whose cases crashes, one hangs and one leaves its scene behind."""
+    """Two Blenders share an extension's suite, one of whose cases crashes, one hangs and one leaves its scene behind. A handler of the whole file outlasts every case, and one a case leaves outlasts none."""
     suite = tmp_path / "suite"
     suite.mkdir()
     (suite / "test_scenes.py").write_text(
@@ -116,9 +141,23 @@ def test_each_case_of_a_divided_suite_is_reported_with_what_ended_it(tmp_path: P
 import bpy
 import pytest
 
+from rasm.blender_host.plugin import no_datablock_leaks
+
+
+@pytest.fixture(scope="module", autouse=True)
+def lasting():
+    bpy.app.handlers.render_pre.append(print)
+    yield
+    bpy.app.handlers.render_pre.remove(print)
+
+
+def test_leaves_a_handler():
+    bpy.app.handlers.load_post.append(print)
+
 
 @pytest.mark.parametrize("name", ["first", "second"])
 def test_opens_empty(extension, scene, name):
+    assert (print in bpy.app.handlers.render_pre, print in bpy.app.handlers.load_post) == (True, False)
     assert not bpy.data.objects
     assert not bpy.app.online_access
     assert extension.package in bpy.context.preferences.addons
@@ -130,8 +169,12 @@ def test_fails(scene):
     assert scene.objects
 
 
-def test_leaves_a_handler():
-    bpy.app.handlers.load_post.append(print)
+def test_counts_what_a_block_leaves():
+    with pytest.raises(AssertionError, match="2 Mesh"), no_datablock_leaks():
+        for name in ("first", "second"):
+            bpy.data.meshes.new(name)
+    with no_datablock_leaks(ignore={"Mesh"}):
+        bpy.data.meshes.new("third")
 """,
         encoding="utf-8",
     )
@@ -172,14 +215,16 @@ def test_runs_after_them(scene):
     )
     outcomes = {case.get("name"): {outcome.tag: outcome.text or "" for outcome in case if outcome.tag != "properties"} for case in ElementTree.parse(report).iter("testcase")}
     assert {name: tuple(tags) for name, tags in outcomes.items()} == {
+        "test_leaves_a_handler": ("error",),
         "test_opens_empty[first]": (),
         "test_opens_empty[second]": (),
         "test_fails": ("failure",),
-        "test_leaves_a_handler": ("error",),
+        "test_counts_what_a_block_leaves": (),
         "test_crashes": ("failure",),
         "test_hangs": ("failure",),
         "test_runs_after_them": (),
     }
+    assert "bpy.app.handlers.load_post" in outcomes["test_leaves_a_handler"]["error"]
     crash, hang = outcomes["test_crashes"]["failure"], outcomes["test_hangs"]["failure"]
     assert all(told in crash for told in ("SIGSEGV", "# backtrace", "printed before the crash", "line 13 in test_crashes"))
     (scene,) = evidence.glob("workers/*/crashed.blend")

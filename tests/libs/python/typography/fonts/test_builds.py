@@ -116,7 +116,7 @@ def test_a_face_builds_to_equal_bytes_and_to_a_ufo_that_shapes_as_its_font(tmp_p
 def test_a_build_keeps_the_license_its_original_states() -> None:
     """The designer, license and embedding permission of an original reach the font and the UFO, where a person edits them."""
     with TTFont(BytesIO(draw_ttf({"a": (400, ((0, 0, 350, 500),))}))) as tables, BytesIO() as buffer:
-        tables["OS/2"].fsType = 8
+        vars(tables["OS/2"])["fsType"] = 8
         for number, text in ((9, "A Designer"), (13, "Licensed to one press")):
             tables["name"].setName(text, number, 3, 1, 0x409)
         tables.save(buffer)

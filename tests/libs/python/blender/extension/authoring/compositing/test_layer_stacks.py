@@ -23,7 +23,7 @@ from rasm.compositing.stacks.looks import Look
 from rasm.compositing.stacks.recombination import LightGroup, LightGroups
 from rasm.compositing.stacks.store import SceneStacks
 from rasm.compositing.strips import StripEffects
-from rasm.datablocks.animation.curves import animated_paths, sample
+from rasm.datablocks.animation import animated_paths, sample
 from rasm.image_data.color import display_view
 from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.interfaces.sockets import Fixed

@@ -9,9 +9,9 @@ from numpy.typing import NDArray
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def digest_array(array: NDArray[numpy.number | numpy.bool], /) -> str:
-    """Computes a 64-bit BLAKE2b digest of the shape, element type and values in C order, one digest however the array lies in memory."""
-    return hashlib.blake2b(f"{array.shape}:{array.dtype}".encode() + array.tobytes(), digest_size=8).hexdigest()
+def digest_array(array: "NDArray[numpy.generic[object]]", /) -> str:
+    """Computes a 64-bit BLAKE2b digest of the shape, element type and elements in C order, one digest however the array lies in memory, each element as plain bytes, since numpy copies no padding of a record."""
+    return hashlib.blake2b(f"{array.shape}:{array.dtype}".encode() + array.view(f"V{array.itemsize}").tobytes(), digest_size=8).hexdigest()
 
 
 def synthetic_hdr_grid(height: int, width: int, /, *, channels: Literal[3, 4] = 3, gain: float = 2.0, seed: int) -> NDArray[numpy.float32]:

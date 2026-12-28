@@ -423,12 +423,12 @@ def _amended(origin: Expr, found: Mapping[str, Input], changed: frozenset[str], 
         return _surface_terms(*_merged(shader, 1.0, ()))[0]
 
     def shows(terms: Mapping[str, Input], name: str, /) -> bool:
-        """Whether an input shades at all, a whole metal hiding what passes through and below."""
-        return _is_on(terms, name) and not (terms.get("base_metalness") == 1.0 and name.startswith(("transmission_", "subsurface_")))
+        """Whether an input decides anything, as the weight of a lobe does and the rest of one that is off or behind a whole metal does not."""
+        return (name in _LOBES.values() or _is_on(terms, name)) and not (terms.get("base_metalness") == 1.0 and name.startswith(("transmission_", "subsurface_")))
 
     def carried(shader: Expr | None, name: str, /) -> Expr | None:
         before = {} if shader is None else stated(shader)
-        if shader is None or not _is_on(found, name) or _is_alike(_term(before, name), found[name]):
+        if shader is None or not shows(found, name) or _is_alike(_term(before, name), found[name]):
             return shader
 
         def fits(held: Expr, /) -> bool:

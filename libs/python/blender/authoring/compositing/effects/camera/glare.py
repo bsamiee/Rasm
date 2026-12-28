@@ -142,7 +142,7 @@ class ApertureDiffraction(StagedEffect, frozen=True, kw_only=True):
         """Adds the highlights convolved with the diffraction pattern, or convolves the whole picture."""
 
         def starred(rasters: tuple[Raster, Raster]) -> Expr:
-            kernel = pupil_kernel(self.pupil, inputs.config, rasters)
+            kernel = pupil_kernel(self.pupil, inputs.context.config, rasters)
             controls = {
                 "Highlights Threshold": self.highlights.threshold,
                 "Highlights Smoothness": self.highlights.smoothness,
@@ -153,7 +153,7 @@ class ApertureDiffraction(StagedEffect, frozen=True, kw_only=True):
             whole = mix(self.strength, inputs.color, convolved(inputs.color, kernel))
             return switch(self.highlights.use, whole, add_light(inputs.color, filters.glare(inputs.color, "Kernel", inputs=controls)))
 
-        return Ok(inputs.color if inputs.rasters is None else starred(inputs.rasters))
+        return Ok(inputs.color if inputs.context.rasters is None else starred(inputs.context.rasters))
 
     @override
     def prepare(self, stage: Stage, /) -> Outcome[Option[Prepared]]:

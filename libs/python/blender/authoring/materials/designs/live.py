@@ -16,10 +16,11 @@ from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.lifecycle.scheduler import CapturedContext
 from rasm.addons.operators.jobs import JOBS
 from rasm.addons.registration.declarations import Declarations
+from rasm.datablocks.rna.values import length_scale
 from rasm.materials.baking.objects import ObjectBake
 from rasm.materials.baking.surfaces import pack_session_images, ShownMaps
 from rasm.materials.designs.definitions import LIBRARY
-from rasm.materials.designs.materials import MaterialDesign, scene_unit
+from rasm.materials.designs.materials import MaterialDesign
 from rasm.materials.designs.trees import design_trees, DesignTree
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.progress import run_steps
@@ -27,7 +28,6 @@ from rasm.records.progress import run_steps
 # --- [VALUES] ---------------------------------------------------------------------------
 
 _WAIT: Final = 0.25
-_REST: Final = 1.0
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -48,7 +48,8 @@ class LiveDesigns:
     _edited: bool = False
     _changed: set[int] = field(default_factory=set)
     _asked: set[int] = field(default_factory=set)
-    _noticed: bool = False
+    _heard: int = 0
+    _met: int = 0
     _deaf: bool = False
     _quiet: float = 0.0
     _bake: ObjectBake | None = None
@@ -60,7 +61,7 @@ class LiveDesigns:
 
     def notice(self, depsgraph: bpy.types.Depsgraph, /) -> Outcome[None]:
         """Has objects formed where an edit reached a design of theirs, what it reads, or the paint or mesh of the active one."""
-        item, changed = bpy.context.active_object, {update.id.original: update.is_updated_geometry for update in depsgraph.updates if update.id is not None}
+        item, changed = bpy.context.active_object, {block: update.is_updated_geometry for update in depsgraph.updates if update.id is not None and (block := update.id.original) is not None}
         if self._deaf:
             return Ok(None)
         uid = 0 if item is None else item.session_uid
@@ -87,9 +88,14 @@ class LiveDesigns:
         return fit_designs()
 
     def _ask(self, quiet: float, /) -> None:
-        self._noticed, self._quiet = True, time.monotonic() + quiet
+        self._heard, self._quiet = self._heard + 1, time.monotonic() + quiet
         self._captured = self.addon.scheduler.captured() or self._captured
         self.addon.scheduler.repeat(self.advance, persistent=False)
+
+    @property
+    def _noticed(self) -> bool:
+        """Whether something changed since the pass at work began."""
+        return self._met != self._heard
 
     # --- [FORMING]
 
@@ -97,7 +103,8 @@ class LiveDesigns:
         """Takes one step, in the window the last edit was made in."""
         override = None if self._captured is None else self._captured.override(editor=False)
         if override is None:
-            return self.stop().map(lambda _: None)
+            self.stop()
+            return Ok(None)
         self._course = self._course or self._forming()
         with override, self._unheard():
             try:
@@ -133,7 +140,7 @@ class LiveDesigns:
         while self._noticed:
             while self._occupied() or time.monotonic() < self._quiet:
                 yield _WAIT
-            self._noticed, item = False, bpy.context.active_object
+            self._met, item = self._heard, bpy.context.active_object
             if item is not None and (self._edited or item.session_uid in self._asked or any(design.formed for design in _live_designs(item))):
                 yield from self._formed(item, active=True)
             done = set() if item is None else {item.session_uid}
@@ -175,7 +182,7 @@ class LiveDesigns:
                 self._bake = bake if active else self._bake
                 if (active or item.session_uid in self._asked) and shows not in {full, coarse}:
                     yield from self._baking(bake.draft, coarse, whole=True)
-                rested = time.monotonic() + (_REST if active else 0.0)
+                rested = time.monotonic() + (4.0 * _WAIT if active else 0.0)
                 while shows != full and not self._noticed and time.monotonic() < rested:
                     yield _WAIT
                 if shows != full and not self._noticed and len(bake.tiles) == 1:
@@ -227,12 +234,11 @@ class LiveDesigns:
 
     # --- [LIFECYCLE]
 
-    def stop(self) -> Outcome[None]:
+    def stop(self) -> None:
         """Drops what is being formed and what was read of the object, before a change of the file takes it away."""
         if self._course is not None:
             self._course.close()
-        self._course, self._bake, self._noticed = None, None, False
-        return Ok(None)
+        self._course, self._bake, self._met = None, None, self._heard
 
     def store(self) -> Outcome[None]:
         """Packs the images of this session before a save, so the file opens with what it shows now."""
@@ -272,7 +278,7 @@ def live_updates(addon: Addon, /) -> Declarations:
     return (
         LIVE,
         Handler(events.depsgraph_update_post, edited),
-        *(Handler(event, heard(LiveDesigns.stop)) for event in (events.undo_pre, events.redo_pre, events.load_pre)),
+        *(Handler(event, heard(lambda live: Ok(live.stop()))) for event in (events.undo_pre, events.redo_pre, events.load_pre)),
         *(Handler(event, heard(LiveDesigns.revert)) for event in (events.undo_post, events.redo_post)),
         Handler(events.save_pre, heard(LiveDesigns.store)),
         Handler(events.load_post, fit_designs),
@@ -282,7 +288,7 @@ def live_updates(addon: Addon, /) -> Declarations:
 
 def fit_designs() -> Outcome[None]:
     """Holds the lengths of every design in the units of the scene, each as long as before."""
-    unit = scene_unit(bpy.context)
+    unit = length_scale(bpy.context.scene)
     for tree in design_trees():
         if tree.library is None and not math.isclose(tree.unit, unit, rel_tol=1e-6):
             tree.rescale(unit)

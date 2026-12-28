@@ -12,8 +12,7 @@ import PyOpenColorIO
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.compositing.color import transforms
-from rasm.compositing.color.luts import reloaded, TILES
-from rasm.compositing.color.transform_nodes import transform_nodes
+from rasm.compositing.color.transform_nodes import reloaded, TILES, transform_nodes
 from rasm.compositing.color.transforms import converted_color, pointwise_color
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, FromFile, Mix
 from rasm.compositing.effects.graphs import GraphInputs
@@ -40,7 +39,7 @@ class ConvertColorspace(CompositorRecord, frozen=True, kw_only=True):
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
         """Encodes straight color. Light at zero alpha keeps its encoding too, so that converting back returns it."""
-        return pointwise_color("conversion_scope", inputs.color, partial(converted_color, "conversion", inputs.config, self.source, self.target))
+        return pointwise_color("conversion_scope", inputs.color, partial(converted_color, "conversion", inputs.context.config, self.source, self.target))
 
 
 class CompressionLimits(StrEnum):
@@ -91,8 +90,8 @@ class GamutCompression(CompositorRecord, frozen=True, kw_only=True):
         cyan_threshold, magenta_threshold, yellow_threshold = (edge.threshold for edge in edges)
         custom = transforms.gamut_compressed(inputs.color, limits=(cyan, magenta, yellow), thresholds=(cyan_threshold, magenta_threshold, yellow_threshold), power=self.power)
         return (
-            reference(inputs.config, self.space)
-            .bind(lambda transform: transform_nodes("reference", "Reference Gamut Compression", inputs.config, transform, inputs.color))
+            reference(inputs.context.config, self.space)
+            .bind(lambda transform: transform_nodes("reference", "Reference Gamut Compression", inputs.context.config, transform, inputs.color))
             .map(lambda expr: menu_switch(self.mode, {MenuItem.of(CompressionLimits.REFERENCE): expr, MenuItem.of(CompressionLimits.CUSTOM): custom}))
         )
 
@@ -107,7 +106,7 @@ class LUT(CompositorRecord, frozen=True, kw_only=True):
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
         """Converts scene light to the input space, runs every operation of the file in nodes, and converts the output space back."""
-        config, working = inputs.config, PyOpenColorIO.ROLE_SCENE_LINEAR
+        config, working = inputs.context.config, PyOpenColorIO.ROLE_SCENE_LINEAR
 
         def applied(path: str, entering: Expr) -> Outcome[Expr]:
             return transform_nodes("file", Path(self.file).name, config, PyOpenColorIO.FileTransform(src=path, interpolation=PyOpenColorIO.INTERP_BEST), entering)

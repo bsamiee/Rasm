@@ -90,8 +90,10 @@ def test_materialx_document_returns_the_nodes_a_person_set(worn: tuple[bpy.types
 @pytest.mark.usefixtures("worn")
 def test_usd_stage_returns_the_nodes_a_person_set(scene: bpy.types.Scene, addon: Addon, tmp_path: Path) -> None:
     """The same nodes come back from a stage that also holds a Preview Surface, with the losses it was written with."""
-    path, options = tmp_path / "wall.usda", {"export_materials": True, "generate_preview_surface": True, "generate_materialx_network": True, "rename_uvmaps": False}
-    exported = settled(export_collection(bpy.ops.wm.usd_export, scene.collection, path, hook=export_hook, **options))
+    path, operator = tmp_path / "wall.usda", bpy.ops.wm.usd_export
+    exported = settled(
+        export_collection(operator, scene.collection, path, hook=export_hook, export_materials=True, generate_preview_surface=True, generate_materialx_network=True, rename_uvmaps=False)
+    )
     imported = settled(import_file(bpy.ops.wm.usd_import, path, hook=partial(import_hook, addon)))
     (material,) = (block for block in imported.blocks if isinstance(block, bpy.types.Material))
     (told,), (returned,) = exported.translated.values(), imported.translated.values()

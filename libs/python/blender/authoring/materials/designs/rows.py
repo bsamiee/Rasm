@@ -198,9 +198,10 @@ def _menus(addon: Addon, listing: Callable[[], Outcome[Listing]], /) -> tuple[Ap
 
     def placed(menu: type[NodeMenu], layout: bpy.types.UILayout, kind: str, title: str, settings: dict[str, str], /) -> None:
         held = getattr(menu.node_operator(layout, kind, label=title, translate=False), "settings", None)
-        for name, value in settings.items() if held is not None else ():
-            setting = held.add()
-            setting.name, setting.value = name, value
+        if held is not None:
+            for name, value in settings.items():
+                setting = held.add()
+                setting.name, setting.value = name, value
 
     def entry(menu: type[NodeMenu], stage: Stage, /) -> Draw[BpyStruct]:
         def drawn(layout: bpy.types.UILayout, context: bpy.types.Context, _holder: BpyStruct, _addon: Addon) -> None:

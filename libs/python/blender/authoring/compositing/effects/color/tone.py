@@ -16,7 +16,7 @@ import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 
-from rasm.compositing.color.luts import tabled, TILES
+from rasm.compositing.color.transform_nodes import tabled, TILES
 from rasm.compositing.color.transforms import AXES, extreme, nonnegative, preserved, spanned
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Mix, Prepared, Stage, StagedEffect
 from rasm.compositing.effects.entries import PlacedEffect
@@ -239,7 +239,7 @@ class ToneCurve(StagedEffect, frozen=True, kw_only=True):
         def shaped(channels: Expr) -> Expr:
             return menu_switch(self.curve, {MenuItem.of(choice): curve(channels) for choice, curve in self.curves.items()})
 
-        return rendering_basis(inputs.config, self.space).map(lambda basis: self.rendering(inputs.color, basis, shaped))
+        return rendering_basis(inputs.context.config, self.space).map(lambda basis: self.rendering(inputs.color, basis, shaped))
 
     @override
     def prepare(self, stage: Stage, /) -> Outcome[Option[Prepared]]:
@@ -308,7 +308,7 @@ class Tony(CompositorRecord, frozen=True, kw_only=True):
 
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
-        return tony_table().bind(lambda table: tabled(item_key(Tony), "Tony McMapface", *table, inputs.color, inputs.config))
+        return tony_table().bind(lambda table: tabled(item_key(Tony), "Tony McMapface", *table, inputs.color, inputs.context.config))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

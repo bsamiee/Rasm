@@ -27,7 +27,7 @@ from rasm.datablocks.rna.paths import prefixes
 from rasm.datablocks.rna.structs import BpyStruct, context_member, rna_definition
 from rasm.datablocks.rna.values import is_stored
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.datablocks.snapshots.storage import PropertyOwner, RecordProperty
+from rasm.datablocks.snapshots.storage import RecordProperty
 from rasm.records.faults import accumulated, combined, Fault, Outcome, present, Reason
 from rasm.records.fields import Identifier
 from rasm.records.history import Dated, History, Retention, Step
@@ -40,6 +40,8 @@ if TYPE_CHECKING:
 
 
 # --- [TYPES] ----------------------------------------------------------------------------
+
+type PropertyOwner = bpy.types.ID | bpy.types.Node | bpy.types.ViewLayer | bpy.types.AddonPreferences
 
 
 class Attached[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:

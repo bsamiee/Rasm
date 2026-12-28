@@ -101,7 +101,7 @@ class Dither(CompositorRecord, frozen=True, kw_only=True):
             dithered = mix(1.0, source, vector_math("SCALE", vector_math("MULTIPLY", room, noise), step * weight), blend="ADD")
             return menu_switch(self.method, {DitherMethod.BLUE_NOISE: dithered, DitherMethod.DIFFUSED: source})
 
-        return space_item(inputs.config, PyOpenColorIO.ROLE_DATA).map(noised)
+        return space_item(inputs.context.config, PyOpenColorIO.ROLE_DATA).map(noised)
 
     requested = PassRequest(precise=True)
 

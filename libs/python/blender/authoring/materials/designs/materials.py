@@ -147,7 +147,7 @@ class MaterialDesign(bpy.types.PropertyGroup):
                 tree = Ok(design)
             else:
                 title = name or ("Material" if design.substance is None else design.substance.name)
-                tree = DesignTree.new(title, scene_unit(context), scope).bind(lambda made: made.place(design).map(lambda _: made))
+                tree = DesignTree.new(title, length_scale(context.scene), scope).bind(lambda made: made.place(design).map(lambda _: made))
             return commit(tree.bind(worn), scope)
 
     def vary(self, context: bpy.types.Context, receiver: bpy.types.Object, /) -> Outcome["MaterialDesign"]:
@@ -166,7 +166,7 @@ class MaterialDesign(bpy.types.PropertyGroup):
             return MaterialDesign.place(context, receiver, tree, like=self.material, slots=slots or None)
 
         with ExitStack() as scope:
-            return commit(self.required.bind(lambda shared: DesignTree.new(f"{shared.name} {receiver.name}", scene_unit(context), scope).bind(partial(over, shared))), scope)
+            return commit(self.required.bind(lambda shared: DesignTree.new(f"{shared.name} {receiver.name}", length_scale(context.scene), scope).bind(partial(over, shared))), scope)
 
     # --- [BAKING]
 
@@ -218,11 +218,6 @@ def active_item(context: bpy.types.Context, /) -> Outcome[bpy.types.Object]:
 def is_shared(material: bpy.types.Material, item: bpy.types.Object | None, /) -> bool:
     """Whether other objects show a material too, on their own slots or on a mesh they share."""
     return material.users - material.use_fake_user > 1 or (item is not None and item.data is not None and item.data.users > 1)
-
-
-def scene_unit(context: bpy.types.Context, /) -> float:
-    """Meters of one unit of the scene."""
-    return length_scale(context.scene.unit_settings) if context.scene is not None else 1.0
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

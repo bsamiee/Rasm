@@ -444,7 +444,7 @@ class DrawnShape(CompositorRecord, frozen=True, kw_only=True):
             painted = vector_math("SCALE", color, filled) + vector_math("SCALE", outline.color, outlined)
             return set_alpha(painted + switch(self.glow.use, (0.0, 0.0, 0.0), vector_math("SCALE", light, covered)), filled + outlined)
 
-        return self.glow.emitter(inputs.config).map(lambda emit: lit(emit(covered)))
+        return self.glow.emitter(inputs.context.config).map(lambda emit: lit(emit(covered)))
 
 
 class FigureCombination(DescribedEnum):

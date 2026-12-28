@@ -28,7 +28,7 @@ import msgspec
 from opentelemetry.trace import get_tracer, Link, set_span_in_context, SpanContext
 from wakepy import keep
 
-from rasm.records.faults import Fault, Faults, Outcome, Reason
+from rasm.records.faults import combined, Fault, Faults, Outcome, Reason
 from rasm.records.files import make_folder, remove_file, Update
 from rasm.records.locks import with_lock
 from rasm.render_jobs.errors import JobReason
@@ -38,7 +38,7 @@ from rasm.render_jobs.queues.progress import Failure, Heartbeats, Progress, Rend
 from rasm.render_jobs.workers.batches import Batch, FinishedTask
 from rasm.render_jobs.workers.processes import attended, last_words, spawn
 from rasm.telemetry.logs import relay_output
-from rasm.telemetry.spans import record_result
+from rasm.telemetry.spans import record_faults
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -113,7 +113,7 @@ class HostCommands(msgspec.Struct, frozen=True, kw_only=True):
                 return self.launch(argv, owned=owned).bind(lambda child: attended(argv, child, work, lambda output: relay_output(lines(output), handler, Path(argv[0]).stem), owned=owned))
 
         with TRACER.start_as_current_span(type(self).run.__qualname__) as span:
-            return record_result(span, catch(self.logs, exception=OSError)(log).map_error(partial(Fault.of, Reason.UNWRITABLE, log)).bind(logged))
+            return catch(self.logs, exception=OSError)(log).map_error(partial(Fault.of, Reason.UNWRITABLE, log)).bind(logged).map_error(partial(record_faults, span))
 
     def missing(self, queue: RenderQueue, /) -> str | None:
         """Names what this machine lacks to render a queue as the machine that saved it would, `None` where it lacks nothing."""
@@ -256,7 +256,7 @@ class _Supervisor:
         """
         now = time.monotonic()
         with self.signal:
-            rendered, running = dict(self.finished), tuple(self.handed)
+            rendered, running = self.finished.copy(), tuple(self.handed)
         room = 0 if not takes else 1 if self.pace is None else max(1, math.ceil(self.settings.interval / max(self.pace, timedelta(milliseconds=1))))
 
         def advanced(queue: RenderQueue, seen: Progress, beats: Mapping[str, bytes]) -> Outcome[None]:
@@ -302,7 +302,7 @@ class _Supervisor:
 
     # --- [WORKER]
 
-    def traced(self, queue: RenderQueue, task: Task, elapsed: timedelta, answer: Outcome[None], /) -> int | None:
+    def traced(self, queue: RenderQueue, task: Task, elapsed: timedelta, faults: Faults | None = None, /) -> int | None:
         """Writes the span of a task that has just ended, linked to those it waited for, and returns its id, none for one nobody records."""
         submitted, end = self.progress.submitted, time.time_ns()
         origin = submitted.get_span_context()
@@ -315,7 +315,8 @@ class _Supervisor:
             start_time=end - elapsed // timedelta(microseconds=1) * 1000,
         )
         written = span.get_span_context().span_id if span.is_recording() else None
-        record_result(span, answer)
+        if faults is not None:
+            record_faults(span, faults)
         span.end(end)
         return written
 
@@ -329,7 +330,7 @@ class _Supervisor:
         for line in lines:
             match FinishedTask.read(line):
                 case Some(FinishedTask(task=task, elapsed=elapsed, files=files)):
-                    span = self.traced(queue, task, elapsed, Ok(None))
+                    span = self.traced(queue, task, elapsed)
                     mark = Rendered(frame=task.frame, tile=task.tile, elapsed=elapsed, machine=self.host.machine, files=tuple(map(named, files)), span=span)
                     with self.signal:
                         self.handed.pop(task, None)
@@ -359,7 +360,7 @@ class _Supervisor:
             reason, cause = faults[0].reason, faults[0].cause
             crashed = reason is JobReason.EXPIRED or (isinstance(cause, subprocess.CalledProcessError) and cause.returncode != 1)
             if lost:
-                self.traced(queue, lost[0], timedelta(seconds=time.monotonic() - self.started), Error(faults))
+                self.traced(queue, lost[0], timedelta(seconds=time.monotonic() - self.started), faults)
             match lost:
                 case (task, *_) if reason is not JobReason.CANCELLED and not self.interrupted:
                     self.crashes[task] += crashed
@@ -441,7 +442,7 @@ class _Supervisor:
                     case _ if quitting is not None and time.monotonic() - quitting > self.settings.machine_timeout.total_seconds():
                         return Error(Fault.of(JobReason.CANCELLED, batch.job.title))
                     case _:
-                        continue
+                        pass
             return Ok(None)
 
     # --- [RUN]
@@ -449,14 +450,16 @@ class _Supervisor:
     def supervise(self, turns: _Turns, /) -> Outcome[Progress]:
         """Takes part in the run until it has ended or this machine was asked to leave, and renders whenever its turn has come."""
         machine, records = self.host.machine, self.file.progress
+        parted: Outcome[object] = Ok(None)
 
         def started(held: Progress) -> Outcome[Progress]:
             """Makes the record where there is none, and answers an earlier request to leave, as someone started this machine since."""
             return Ok(msgspec.structs.replace(held, leaving=held.leaving - {machine}))
 
         def left() -> None:
+            nonlocal parted
             if machine in self.progress.machines:
-                records.update(lambda held: Ok(held.left(machine)), timeout=self.settings.interval)
+                parted = records.update(lambda held: Ok(held.left(machine)), timeout=self.settings.interval)
 
         def work() -> Outcome[None]:
             """Renders for as long as the run has a task for this machine, one job at a time while runs started earlier may want the machine back."""
@@ -478,7 +481,7 @@ class _Supervisor:
                 if outcome.is_ok() and self.present:
                     self.wait(self.settings.interval)
                     outcome = self.look(takes=False)
-        return outcome.map(lambda _: self.progress)
+        return combined(outcome, parted).map(lambda *_: self.progress)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -503,7 +506,7 @@ def supervise(
     Returns:
         The state of the run once it has ended, one that failed with the reasons in its failures, or once this machine has left it.
         `UNREADABLE` where this machine does not see the queue, `UNMET` where another Blender or extension saved it, which the run then says of every job,
-        `LOCKED` while it already takes part, and any other fault for a run it could not go on with.
+        `LOCKED` while it already takes part, and any other fault for a run it could not go on with, followed by why its record still lists this machine where it does.
     """
     told = list[Future[None]]()
     with ExitStack() as scope:

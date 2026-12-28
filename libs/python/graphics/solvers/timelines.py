@@ -1,8 +1,10 @@
 """Solvers whose settings change over time, brought to any time forward or back."""
 
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 from functools import reduce
 from itertools import starmap
+from typing import final
 
 from expression import Ok
 import msgspec
@@ -16,6 +18,7 @@ from rasm.solvers.simulations import Frame, Simulation, Solver
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
+@final
 class Follows(msgspec.Struct, frozen=True):
     """Place in a record for another solver of the same timeline, by its name."""
 
@@ -33,7 +36,8 @@ class Settings(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     made: Mapping[str, object] = msgspec.field(default_factory=dict)
 
 
-class Timeline(msgspec.Struct, kw_only=True, eq=False):
+@dataclass(slots=True, kw_only=True, eq=False)
+class Timeline:
     """A simulation that takes each change of its settings at the frame it belongs to, whatever order its times are asked in.
 
     One thread uses it at a time.
@@ -43,9 +47,9 @@ class Timeline(msgspec.Struct, kw_only=True, eq=False):
     frame: float
     history: int
     settings: Mapping[str, Settings]
-    _simulation: Simulation | None = None
-    _solvers: Mapping[str, Solver] = msgspec.field(default_factory=dict)
-    _driven: int = 0
+    _simulation: Simulation | None = field(default=None, init=False)
+    _solvers: Mapping[str, Solver] = field(default_factory=dict, init=False)
+    _driven: int = field(default=0, init=False)
 
     @property
     def solvers(self) -> Mapping[str, Solver]:
@@ -109,7 +113,7 @@ class Timeline(msgspec.Struct, kw_only=True, eq=False):
                 records = _followed({**settings.made, **settings.driven(0.0)}, held)
                 return records.bind(lambda records: simulation.add(settings.kind, **records)).map(lambda solver: {**held, name: solver})
 
-            nothing: Outcome[Mapping[str, Solver]] = Ok({})
+            nothing: Outcome[Mapping[str, Solver]] = Ok[Mapping[str, Solver]]({})
             made = reduce(lambda outcome, name: outcome.bind(lambda held: joined(held, name)), self.settings, nothing)
             return made.map(lambda solvers: self._begun(simulation, solvers))
 

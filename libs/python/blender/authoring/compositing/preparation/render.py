@@ -17,12 +17,12 @@ import OpenImageIO
 import PyOpenColorIO
 
 from rasm.compositing.effects.catalog import EffectCatalog, SceneEffects
-from rasm.compositing.effects.declaration import needs_preparation, Prepared, Stage, StagedEffect
+from rasm.compositing.effects.declaration import needs_preparation, Prepared, Stage, StagedEffect, Stateful
 from rasm.compositing.effects.entries import PlacedEffect
 from rasm.compositing.effects.graphs import CameraFrame, effect_group, GroupContext
 from rasm.compositing.preparation.graph import Authored, evaluated_scene, Owner, Preparation, stack_stages, StagedScene
 from rasm.compositing.stacks.store import SceneStacks
-from rasm.datablocks.animation.curves import animated_paths
+from rasm.datablocks.animation import animated_paths
 from rasm.datablocks.evaluation.depsgraph import SceneFrame
 from rasm.datablocks.ids.ownership import OwnershipTag, Persistence
 from rasm.datablocks.ids.references import IdName
@@ -213,13 +213,13 @@ class StagedRender(msgspec.Struct, frozen=True, kw_only=True):
 class PreparedStages:
     """Prepares each view and retains images until the native frame finishes."""
 
-    __slots__ = ("images", "kept", "precision", "rasters", "staging")
+    __slots__ = ("images", "precision", "rasters", "staging", "states")
 
     def __init__(self, staging: StagedScene, precision: Precision, rasters: Option[tuple[Raster, Raster]]) -> None:
         """Keep the input rasters and preparation state for this scene."""
         self.staging, self.precision, self.rasters = staging, precision, rasters
         self.images: dict[SceneFrame, list[bpy.types.Image]] = {}
-        self.kept: dict[object, object] = {}
+        self.states: dict[tuple[str, str], object] = {}
 
     def image(self, path: Path, buffers: tuple[tuple[str, OpenImageIO.ImageBuf], ...]) -> Outcome[bpy.types.Image]:
         """Writes prepared pixels as one EXR part per view and loads them as one premultiplied data image, multiview across views."""
@@ -272,10 +272,21 @@ class PreparedStages:
 
                     covered = self.rasters.map(lambda pair: projected(pair[0].bounds)).default_value(region)
                     rasters = (Raster(bounds=covered, shape=(spec.height, spec.width)), camera)
-                    stage = Stage(namespace=namespace, name=place, config=self.staging.config, image=image, rasters=rasters, scene=evaluated, precision=self.precision, kept=self.kept)
+                    stage = Stage(
+                        namespace=namespace, name=place, config=self.staging.config, image=image, rasters=rasters, scene=evaluated, precision=self.precision, state=self.states.get((place, name))
+                    )
 
                     held: Outcome[Option[Prepared]] = record.prepare(stage) if isinstance(record, StagedEffect) else Ok(NOTHING)
-                    return held.map(lambda found: (name, found, rasters))
+
+                    def stateless(found: Option[Prepared]) -> Option[Prepared]:
+                        match found.to_optional():
+                            case Stateful(image=picture, state=state):
+                                self.states[place, name] = state
+                                return Some(picture)
+                            case _:
+                                return found
+
+                    return held.map(lambda found: (name, stateless(found), rasters))
 
                 bounds = (
                     option

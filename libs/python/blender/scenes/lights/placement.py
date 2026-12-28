@@ -18,18 +18,17 @@ from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.addons.screens.areas import AreaQuery, EditorArea
+from rasm.datablocks.collections import create_collection
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.evaluation.depsgraph import evaluated_depsgraph
 from rasm.datablocks.evaluation.geometry import bound_corners
 from rasm.datablocks.ids.blocks import remove_ids
 from rasm.datablocks.ids.ownership import Ownership, Persistence, property_identifier
 from rasm.datablocks.ids.scopes import descendants
-from rasm.datablocks.objects.collections import create_collection
-from rasm.datablocks.objects.creation import acquire_object, create_object
-from rasm.datablocks.objects.state import ObjectState, StackEntry
+from rasm.datablocks.objects import acquire_object, create_object, ObjectState
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.datablocks.rna.values import Value
-from rasm.datablocks.rna.writes import write
+from rasm.datablocks.rna.writes import StackEntry, write
 from rasm.image_data.images import read_image
 from rasm.lighting_design.rigs.placement import Background, PlacedCard, PlacedLight, PlacedRig, Rig
 from rasm.lighting_design.rigs.presets import Matched

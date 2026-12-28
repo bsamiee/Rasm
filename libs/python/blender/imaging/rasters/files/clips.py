@@ -85,6 +85,12 @@ class Clip(msgspec.Struct, frozen=True, kw_only=True):
 
         return _decoded(path, measured)
 
+    @property
+    def profile(self) -> str:
+        """Its color encoding by the H.273 codes it states, as `Photograph.profile` names one, empty where it states none."""
+        primaries, transfer, matrix, _ = self.cicp
+        return "" if {primaries, transfer} == {2} else f"color tags {primaries}-{transfer}-{matrix}"
+
     def frames[T](self, numbers: Iterable[int], use: Callable[[int, NDArray[numpy.uint8]], Outcome[T]], /) -> Outcome[tuple[T, ...]]:
         """Passes each numbered picture to `use` as eight-bit RGB codes for an sRGB display, holding one at a time and stopping at the first fault.
 
