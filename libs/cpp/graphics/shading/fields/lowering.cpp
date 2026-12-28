@@ -392,6 +392,10 @@ auto fault_of(const Followed& found) -> std::optional<Refused> {
                                                              : std::nullopt;
 }
 
+auto earliest(auto faults) -> std::optional<Refused> {
+    return std::ranges::fold_left(faults, std::optional<Refused>{}, [](const std::optional<Refused>& held, const std::optional<Refused>& next) { return held ? held : next; });
+}
+
 auto planned(const field_graph& graph, const std::vector<Planned>& before, std::size_t index) -> Planned {
     const field_node& node = records(graph.fields, graph.field_count)[index];
     const field_type& type = type_of(graph, node.type);
@@ -429,8 +433,6 @@ auto planned(const field_graph& graph, const std::vector<Planned>& before, std::
         return Input{.field = number(held) - 1UZ, .offset = held.offset};
     }) | std::ranges::to<std::vector>();
     plan.reads.append_range(plan.inputs | std::views::transform(&Input::field));
-    auto faults = plan.own | std::views::transform(fault_of) | std::views::join;
-    const auto fault = faults.begin();
     const auto varying = plan.reads | std::views::filter([&](std::size_t field) { return !before[field].constant.has_value(); }) | std::views::transform([&](std::size_t field) {
         return before[field].source;
     }) | std::ranges::to<std::vector>();
@@ -444,7 +446,7 @@ auto planned(const field_graph& graph, const std::vector<Planned>& before, std::
     const bool stands =
         framed ? std::ranges::any_of(bases, [](std::uint32_t basis) { return basis == field_basis_site || basis == field_basis_stock; }) : surfaces.begin() == surfaces.end() && type.derived == 0U;
     plan.constant = even ? std::optional{lanes_of(value)} : std::nullopt;
-    plan.fault = fault != faults.end() ? std::optional{*fault} : std::nullopt;
+    plan.fault = earliest(plan.own | std::views::transform(fault_of));
     plan.source = type.derived != 0U && !varying.empty() && std::ranges::all_of(varying, std::bind_front(std::equal_to{}, varying.front())) ? varying.front() : index;
     plan.placed = !even && (stands || std::ranges::any_of(plan.reads, [&](std::size_t field) { return before[field].placed; }));
     return plan;
@@ -712,10 +714,9 @@ auto lowered(const field_graph& graph, const field_storage& storage) -> field_lo
         };
     };
     const Places places{plans, order};
-    auto faults = std::views::concat(order | std::views::transform([&](std::size_t field) { return plans[field].fault; }), varying | std::views::transform(fault_of)) | std::views::join;
-    const auto fault = faults.begin();
+    const auto fault = earliest(std::views::concat(order | std::views::transform([&](std::size_t field) { return plans[field].fault; }), varying | std::views::transform(fault_of)));
     const auto crowded = order.size() > field_steps_limit ? std::optional{Refused{.cause = field_refusal_steps, .field = order.back() + 1UZ}} : places.refused;
-    const auto stopped = fault != faults.end() ? std::optional{*fault} : crowded;
+    const auto stopped = fault ? fault : crowded;
     const auto chained = [&] {
         const Chain chain = Lowering{.graph = graph, .plans = plans, .roots = varying, .places = places.of}.chained(order);
         return chain.refused ? refusal(*chain.refused) : written(chain);
