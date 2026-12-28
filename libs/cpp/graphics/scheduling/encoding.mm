@@ -820,6 +820,37 @@ auto Workloads::learn(double elapsed, bool trial) const -> void {
     });
 }
 
+// --- [SPARSE_TEXTURES]
+
+auto Mapping::pages_of(id<MTLAllocation> allocation) -> id<MTLHeap> _Nullable { return static_cast<id<MTLHeap>>(objc_getAssociatedObject(allocation, @selector(placementSparsePageSize))); }
+
+auto Mapping::open(const Memory& memory, const Shape& shape, std::span<const scheduling_region> boxes) -> std::expected<Mapping, Failure> {
+    const auto device = memory.device;
+    auto descriptor = describe(shape, MTLResourceStorageModePrivate);
+    constexpr auto page = MTLSparsePageSize16;
+    descriptor.placementSparsePageSize = page;
+    const auto tile = [device sparseTileSizeWithTextureType:descriptor.textureType pixelFormat:descriptor.pixelFormat sampleCount:1 sparsePageSize:page];
+    std::vector<MTL4UpdateSparseTextureMappingOperation> tiles{};
+    const auto append = [](void* context, std::size_t x, std::size_t y, std::size_t z, std::size_t width, std::size_t offset) {
+        auto& operation = static_cast<decltype(tiles)*>(context)->emplace_back();
+        operation.mode = MTLSparseTextureMappingModeMap;
+        operation.textureRegion = MTLRegionMake3D(x, y, z, width, 1U, 1U);
+        operation.heapOffset = offset;
+    };
+    const auto count = scheduling_tiles(&boxes.front(), boxes.size(), tile.width, tile.height, tile.depth, append, &tiles);
+    auto pages = [MTLHeapDescriptor new];
+    pages.type = MTLHeapTypePlacement;
+    pages.storageMode = MTLStorageModePrivate;
+    pages.maxCompatiblePlacementSparsePageSize = page;
+    pages.size = count * [device sparseTileSizeInBytesForSparsePageSize:page];
+    return required([device newTextureWithDescriptor:descriptor], "a placement sparse volume").and_then([&](id<MTLTexture> texture) {
+        return memory.allocate<id<MTLHeap>>(pages.size, [&] { return [device newHeapWithDescriptor:pages]; }).transform([&](id<MTLHeap> heap) {
+            objc_setAssociatedObject(texture, @selector(placementSparsePageSize), heap, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            return Mapping{.texture = texture, .heap = heap, .tiles = std::move(tiles)};
+        });
+    });
+}
+
 // --- [RESOURCE_HAZARDS]
 
 auto History::follow(std::span<const Storage> accesses) -> Conflict {
@@ -934,7 +965,7 @@ auto Command_slot::order(std::span<const Storage> accesses) -> void {
     };
     std::ranges::for_each(needed, wait);
     std::ranges::for_each(accesses, [&](const Storage& storage) {
-        const auto heap = static_cast<id<MTLHeap>>(objc_getAssociatedObject(storage.allocation, @selector(placementSparsePageSize)));
+        const auto heap = Mapping::pages_of(storage.root);
         std::ranges::for_each(filled(heap), [&](id<MTLHeap> pages) { retain(pages); });
         [resident addAllocation:storage.allocation];
         [resources addObject:storage.resource];

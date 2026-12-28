@@ -26,10 +26,7 @@ extern "C" auto scheduling_tiles(const scheduling_region* regions, std::size_t c
             return std::views::iota(first / side, (first + length - 1U) / side + 1U);
         };
         const auto across = along(0U, width);
-        std::ranges::for_each(std::views::cartesian_product(along(2U, depth), along(1U, height)), [&](const auto& at) {
-            const auto& [z, y] = at;
-            rows.push_back({z, y, across.front(), across.back() + 1U});
-        });
+        std::ranges::for_each(along(2U, depth), [&](std::size_t z) { std::ranges::for_each(along(1U, height), [&](std::size_t y) { rows.push_back({z, y, across.front(), across.back() + 1U}); }); });
     });
     std::ranges::sort(rows);
     std::size_t offset{};

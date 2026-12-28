@@ -189,6 +189,9 @@ struct Mapping {
     id<MTLTexture> texture;
     id<MTLHeap> _Nullable heap;
     std::vector<MTL4UpdateSparseTextureMappingOperation> tiles;
+
+    static auto open(const Memory& memory, const Shape& shape, std::span<const scheduling_region> boxes) -> std::expected<Mapping, Failure>;
+    static auto pages_of(id<MTLAllocation> allocation) -> id<MTLHeap> _Nullable;
 };
 
 struct Step : std::variant<Pass, Fill, Copy, Command, Framework, Mapping, Drawing> {

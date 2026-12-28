@@ -466,9 +466,12 @@ auto awake(const simulation_fluid_step& step, const std::array<std::uint32_t, 3>
             const auto shape = reached(object.shape, controls_of(scene.follows, list, static_cast<std::size_t>(index)));
             const auto box = covered(step.domain, cells, std::span{&shape, 1UZ});
             const auto span = [&](std::size_t axis) { return std::views::iota(box.first[axis] / block_side, (box.first[axis] + box.cells[axis] + block_side - 1U) / block_side); };
-            std::ranges::for_each(std::views::cartesian_product(span(0), span(1), span(2)), [&](const auto& at) {
-                const auto [x, y, z] = at;
-                active[order(std::array{x, y, z})] = 1U;
+            const auto across = span(0U);
+            std::ranges::for_each(span(2U), [&](std::uint32_t z) {
+                std::ranges::for_each(span(1U), [&](std::uint32_t y) {
+                    const auto first = order(std::array{box.first[0] / block_side, y, z});
+                    std::ranges::fill(std::span{active}.subspan(first, across.size()), std::uint8_t{1U});
+                });
             });
         });
     };
@@ -483,9 +486,8 @@ auto awake(const simulation_fluid_step& step, const std::array<std::uint32_t, 3>
             const auto shifted = at[axis] + static_cast<std::uint32_t>(delta + 1) + side - 1U;
             return wraps ? shifted % side : std::clamp(shifted, side, 2U * side - 1U) - side;
         };
-        return std::ranges::any_of(std::views::cartesian_product(offsets, offsets, offsets), [&](const auto& by) {
-            const auto [x, y, z] = by;
-            return active[order(std::array{near(0, x), near(1, y), near(2, z)})] != 0U;
+        return std::ranges::any_of(offsets, [&](int z) {
+            return std::ranges::any_of(offsets, [&](int y) { return std::ranges::any_of(offsets, [&](int x) { return active[order(std::array{near(0U, x), near(1U, y), near(2U, z)})] != 0U; }); });
         });
     };
     const auto box = [&](std::uint32_t index) {

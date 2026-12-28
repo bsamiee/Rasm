@@ -412,6 +412,10 @@ auto library_of(id<MTLDevice>, const scheduling_shaders& shaders) -> std::expect
 
 // --- [RESOURCES]
 
+auto Mapping::pages_of(id<MTLAllocation>) -> id<MTLHeap> _Nullable { return nil; }
+
+auto Mapping::open(const Memory&, const Shape&, std::span<const scheduling_region>) -> std::expected<Mapping, Failure> { return failure(Cause::unsupported, "A placement sparse texture needs a GPU"); }
+
 auto aliases(id<MTLAllocation> _Nullable first, id<MTLAllocation> _Nullable second) -> bool {
     return first != nil && second != nil && first.object()->occupied().overlaps(second.object()->occupied());
 }

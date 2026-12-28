@@ -1,6 +1,5 @@
 #include <Metal/Metal.h>
 #include <objc/objc.h>
-#include <objc/runtime.h>
 #include <simd/simd.h>
 
 #include <algorithm>
@@ -486,31 +485,11 @@ private:
     auto timed(const Queue& queue, const Submission& trial, const Section& section, std::size_t index) const -> std::expected<double, Failure>;
 
     auto sparse(const scheduling_resource& content, MTLTextureUsage usage) -> std::expected<id<MTLResource>, Failure> {
-        const auto device = memory_.device;
-        auto descriptor = describe(shape_of(content, usage | MTLTextureUsageShaderRead), MTLResourceStorageModePrivate);
-        constexpr auto page = MTLSparsePageSize16;
-        descriptor.placementSparsePageSize = page;
-        const auto tile = [device sparseTileSizeWithTextureType:descriptor.textureType pixelFormat:descriptor.pixelFormat sampleCount:1 sparsePageSize:page];
-        std::vector<MTL4UpdateSparseTextureMappingOperation> tiles{};
-        const auto append = [](void* context, std::size_t x, std::size_t y, std::size_t z, std::size_t width, std::size_t offset) {
-            auto& operation = static_cast<decltype(tiles)*>(context)->emplace_back();
-            operation.mode = MTLSparseTextureMappingModeMap;
-            operation.textureRegion = MTLRegionMake3D(x, y, z, width, 1U, 1U);
-            operation.heapOffset = offset;
-        };
-        const auto boxes = borrowed(content.regions, content.region_count);
-        const auto count = scheduling_tiles(&boxes.front(), boxes.size(), tile.width, tile.height, tile.depth, append, &tiles);
-        auto pages = [MTLHeapDescriptor new];
-        pages.type = MTLHeapTypePlacement;
-        pages.storageMode = MTLStorageModePrivate;
-        pages.maxCompatiblePlacementSparsePageSize = page;
-        pages.size = count * [device sparseTileSizeInBytesForSparsePageSize:page];
-        return required([device newTextureWithDescriptor:descriptor], "a placement sparse volume").and_then([&](id<MTLTexture> texture) {
-            return memory_.allocate<id<MTLHeap>>(pages.size, [&] { return [device newHeapWithDescriptor:pages]; }).transform([&](id<MTLHeap> heap) -> id<MTLResource> {
-                objc_setAssociatedObject(texture, @selector(placementSparsePageSize), heap, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-                mappings_.emplace_back(Mapping{.texture = texture, .heap = heap, .tiles = std::move(tiles)});
-                return texture;
-            });
+        const auto shape = shape_of(content, usage | MTLTextureUsageShaderRead);
+        return Mapping::open(memory_, shape, borrowed(content.regions, content.region_count)).transform([&](Mapping mapping) -> id<MTLResource> {
+            const auto texture = mapping.texture;
+            mappings_.emplace_back(std::move(mapping));
+            return texture;
         });
     }
 
@@ -689,7 +668,7 @@ auto Queue::Lowering::advanced(const Operation& operation, const scheduling_plan
         auto kept = content;
         kept.regions = nullptr;
         kept.region_count = 0U;
-        const bool reusable = same && !operation.allocate && content.region_count == 0U && objc_getAssociatedObject(before->held, @selector(placementSparsePageSize)) == nil;
+        const bool reusable = same && !operation.allocate && content.region_count == 0U && Mapping::pages_of(before->held) == nil;
         working.push_back({.content = kept, .held = next, .spare = reusable ? before->held : nil});
         return Placed{.resource = next};
     };

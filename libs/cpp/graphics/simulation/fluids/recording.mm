@@ -82,10 +82,10 @@ auto packed(const openvdb::Vec3s& value) -> packed_float3 { return {value.x(), v
 auto cells(MTLSize size) -> openvdb::Vec3i { return {static_cast<int>(size.width), static_cast<int>(size.height), static_cast<int>(size.depth)}; }
 
 auto coordinates(MTLSize size) {
-    return std::views::cartesian_product(std::views::indices(size.depth), std::views::indices(size.height), std::views::indices(size.width)) | std::views::transform([](const auto& place) static {
-        const auto& [z, y, x] = place;
-        return openvdb::Coord{static_cast<int>(x), static_cast<int>(y), static_cast<int>(z)};
-    }) | std::views::enumerate;
+    return std::views::indices(size.width * size.height * size.depth) | std::views::transform([size](std::size_t index) {
+        const auto row = index / size.width;
+        return std::pair{index, openvdb::Coord{static_cast<int>(index % size.width), static_cast<int>(row % size.height), static_cast<int>(row / size.height)}};
+    });
 }
 
 template <typename Grid>
@@ -105,7 +105,7 @@ auto written(const Snapshot& snapshot, const Layer& layer, MTLSize size, const c
     auto access = grid->getAccessor();
     std::ranges::for_each(coordinates(size), [&](const auto& item) {
         const auto& [index, coordinate] = item;
-        const auto value = sample(static_cast<std::size_t>(index) * layer.lanes());
+        const auto value = sample(index * layer.lanes());
         std::ranges::for_each(std::views::repeat(value, openvdb::math::isExactlyEqual(value, outside) ? 0 : 1), [&](const auto& active) { access.setValue(coordinate, active); });
     });
     return grid;
@@ -209,7 +209,7 @@ auto opened(const Queue& queue, const char* path) -> std::expected<Snapshot, Fai
                     const float outside = layer.role == simulation_fluid_role_matter && lane == 0U ? snapshot.record.temperature : 0.0F;
                     std::ranges::for_each(coordinates(shape), [&](const auto& item) {
                         const auto& [index, coordinate] = item;
-                        data[static_cast<std::size_t>(index) * layer.lanes() + lane] = static_cast<Value>(access.getValue(coordinate) - outside);
+                        data[index * layer.lanes() + lane] = static_cast<Value>(access.getValue(coordinate) - outside);
                     });
                 };
                 std::ranges::for_each(std::views::iota(layer.vector ? 3UZ : 0UZ, layer.lanes()), scalar);
@@ -218,7 +218,7 @@ auto opened(const Queue& queue, const char* path) -> std::expected<Snapshot, Fai
                     auto access = grid->getConstAccessor();
                     std::ranges::for_each(coordinates(shape), [&](const auto& item) {
                         const auto& [index, coordinate] = item;
-                        const auto at = static_cast<std::size_t>(index) * layer.lanes();
+                        const auto at = index * layer.lanes();
                         const auto value = access.getValue(coordinate) * (layer.role == simulation_fluid_role_color ? float(data[at + 3U]) : 1.0F);
                         data[at] = static_cast<Value>(value.x());
                         data[at + 1U] = static_cast<Value>(value.y());
