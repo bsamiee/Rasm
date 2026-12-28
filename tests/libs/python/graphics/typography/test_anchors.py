@@ -29,7 +29,7 @@ NASKH = Face(family="Probe", style="Regular")
 def anchoring(corpus: Corpus) -> Callable[[], Source]:
     """Returns the anchor step over a fresh copy of an imported probe of the script's required letters, run once so every cache is warm before memray traces."""
     script = NASKH.script
-    data, _, _ = probe_font(22, with_features=True, required=(script.stem, script.head, script.teeth, script.dotted))
+    data, _ = probe_font(22, required=(script.stem, script.head, script.teeth, script.dotted))
     source = settled(imported(CompiledFont(data=data), NASKH))
 
     def applied() -> Source:

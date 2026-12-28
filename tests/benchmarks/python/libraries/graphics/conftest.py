@@ -45,7 +45,7 @@ def naskh_runs(naskh: CompiledFont, naskh_texts: tuple[tuple[str, str], ...]) ->
 def probe(face: Face) -> tuple[bytes, Corpus]:
     """Returns the probe font of the script's required letters and every other the probe draws, and the Persian corpus spelled in those letters alone."""
     script = face.script
-    data, _, codes = probe_font(22, with_features=True, required=(script.stem, script.head, script.teeth, script.dotted))
+    data, codes = probe_font(22, required=(script.stem, script.head, script.teeth, script.dotted))
     prose = (
         "این کتاب را برای دوستم فرستادم",
         "مردم در کوچه باران را دیدند",

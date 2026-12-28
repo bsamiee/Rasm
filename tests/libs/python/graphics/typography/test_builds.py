@@ -33,7 +33,7 @@ BEH = {"uni0628": (600, ((0, 0, 600, 150), (265, -200, 335, -130)))}
 @pytest.fixture(scope="module")
 def spelled() -> tuple[bytes, tuple[str, ...]]:
     """Returns a probe font and runs covering every letter and medial lam-alef shaping."""
-    data, _, codes = probe_font(22, with_features=True)
+    data, codes = probe_font(22)
     return data, ("سلام", *("".join(map(chr, codes[start : start + 5])) for start in range(len(codes))))
 
 
@@ -109,7 +109,7 @@ def test_an_ornament_set_builds_to_a_font_its_woff2_reads_back(corpus: Corpus) -
 
 def test_equal_inputs_build_equal_text_fonts_with_their_marks_attached(corpus: Corpus) -> None:
     """Two builds of one face are the same bytes, and the font holds glyph classes and mark positions the UFO states as feature code."""
-    data, _, _ = probe_font(2, with_features=True, required=(0x0627, 0x0628))
+    data, _ = probe_font(2, required=(0x0627, 0x0628))
     one, two = (settled(built(CompiledFont(data=data), NASKH, corpus=msgspec.structs.replace(corpus, prose=frozendict(fa=("ببا",))))) for _ in range(2))
     assert one.font.data == two.font.data
     assert {"GDEF", "GPOS"} <= set(one.font.tables.keys())

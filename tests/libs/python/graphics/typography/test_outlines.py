@@ -43,7 +43,7 @@ def _mapped(outline: Outline, matrix: Transform, /) -> Outline:
 @pytest.fixture(scope="module")
 def contours() -> tuple[tuple[tuple[Point, ...], ...], ...]:
     """Returns the contours of every probe glyph that fills any area, drawn outside the budget that reads them."""
-    font = CompiledFont(data=probe_font(22, with_features=True)[0])
+    font = CompiledFont(data=probe_font(22)[0])
     return tuple(outline.contours for name in font.order if (outline := font.outline(name)).area > 0)
 
 
