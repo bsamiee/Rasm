@@ -2,7 +2,7 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/geometry.h"
-#include "graphics/shading/numerics/morton.h"
+#include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 #include "hash.h"
 
@@ -65,18 +65,35 @@ static inline auto fibonacci_point(const uint index, const uint count, const flo
     return {float2(golden_sequence(index, offset.x), (float(index) + offset.y) / float(count))};
 }
 
+static inline auto every_second(const uint width) -> uint { return UINT_MAX / ((1U << width) + 1U); }
+
+static inline auto morton_code(const uint2 cell) -> uint {
+    const uint2 spread = fold(Steps<4U>(), cell & uint(USHRT_MAX), [](const uint halving, const uint2 held) {
+        const uint width = 8U >> halving;
+        return (held | (held << width)) & every_second(width);
+    });
+    return spread.x | (spread.y << 1U);
+}
+
+static inline auto morton_cell(const uint code) -> uint2 {
+    return fold(Steps<4U>(), uint2(code, code >> 1U) & every_second(1U), [](const uint doubling, const uint2 held) {
+        const uint width = 1U << doubling;
+        return (held | (held >> width)) & every_second(2U * width);
+    });
+}
+
 static inline auto sequence_depth(const uint count) -> uint { return uint(sizeof(uint) * CHAR_BIT) - metal::clz(metal::subsat(count, 1U)); }
 
 static inline auto sample_sequence(const uint2 pixel, const uint frame, const uint key, const uint count = 1U) -> Sample_sequence { return {morton_code(pixel), frame, key, sequence_depth(count)}; }
 
-static inline auto masked_draws(const metal_table_texture masks, const uint frames, const uint2 pixel, const uint frame, const uint key) -> float4 {
+static inline auto blue_noise(const metal_table_texture masks, const uint frames, const uint2 pixel, const uint frame, const uint key) -> float4 {
     const uint4 seeds = pcg(uint4(key, 0U, 0U, 1U));
     const uint2 extent(masks.get_width(), masks.get_height() / frames);
     const float4 stored = masks.read((pixel + (seeds.xy >> 16U)) % extent + uint2(0U, extent.y * (frame % frames)));
     return metal::fract(stored + unit_draws(uint4(sobol_time(frame / frames, seeds.xy), sobol_time(frame / frames, seeds.zw))));
 }
 
-static inline auto dispersed_threshold(const uint2 pixel, const uint doublings) -> float {
+static inline auto bayer_threshold(const uint2 pixel, const uint doublings) -> float {
     const uint depth = metal::min(doublings, uint((FLT_MANT_DIG - 1) / 2));
     const uint order = metal::reverse_bits(morton_code(uint2(pixel.x ^ pixel.y, pixel.y)));
     return metal::ldexp(float(metal::extract_bits(order, uint(sizeof(uint) * CHAR_BIT) - 2U * depth, 2U * depth)) + 0.5F, -2 * int(depth));

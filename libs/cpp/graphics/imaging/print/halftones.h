@@ -356,7 +356,7 @@ static inline auto marks_order(const Print_screen screen, const float2 cell, con
         const float2 at = home + float2(uint2(index % span, index / span)) - float(reach);
         const int2 own = (int2(at) % columns + columns) % columns;
         const float4 drawn = unit_draws(int4(own, 0, 0), sequence.seed);
-        const float place = metal::mix(dispersed_threshold(uint2(own), doublings), drawn.z, sequence.disorder);
+        const float place = metal::mix(bayer_threshold(uint2(own), doublings), drawn.z, sequence.disorder);
         const float mark = sized(cell - at - 0.5F - sequence.jitter * (2.0F * drawn.xy - 1.0F));
         const float hole = screen.mark.joining > 0.0F ? sized(cell - at) : 0.0F;
         return metal::min(held, float2(sequence.dispersion * (place + float(mark > 1.0F)) + grown * mark, hole));

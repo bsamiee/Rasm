@@ -65,10 +65,6 @@ struct Ranking {
 
 // --- [SAMPLING]
 
-static inline auto keyed(const int4 key, const uint field) -> uint4 { return pcg(as_type<uint4>(key) + uint4(0U, 0U, 0U, field)); }
-
-static inline auto drawn(const int4 key, const uint field) -> float4 { return unit_draws(keyed(key, field)); }
-
 static inline auto planar_normal(const Surface_location at, const Dual<2> edge) -> float2 {
     const float2 across(edge.slope.x * at.dy.y - edge.slope.y * at.dx.y, edge.slope.y * at.dx.x - edge.slope.x * at.dy.x);
     const float determinant = at.dx.x * at.dy.y - at.dx.y * at.dy.x;

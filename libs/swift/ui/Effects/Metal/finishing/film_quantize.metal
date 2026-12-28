@@ -96,7 +96,7 @@ struct Dither {
         const uint2 shift = pcg(uint3(record.seed, record.frame, 0U)).xy >> 16U;
         switch (record.threshold) {
         case shader_threshold_dispersed:
-            return float3(dispersed_threshold(pixel + shift, record.doublings));
+            return float3(bayer_threshold(pixel + shift, record.doublings));
         case shader_threshold_white:
             return unit_draws(pcg(uint3(pixel, branch(record.seed, record.frame))));
         case shader_threshold_blue:

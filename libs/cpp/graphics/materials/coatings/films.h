@@ -220,11 +220,11 @@ inline auto material_runs::operator()(const Surface_location at, const uint seed
     return fold(Steps<most_columns>(last - first + 1.0F), Dual<2>(), [&](const uint index, const Dual<2> held) {
         const int offset = int(first) + int(index);
         const int column = place.neighbor(int2(0, offset)).y;
-        const float shift = drawn(int4(column, 0, 0, 0), seed).x;
+        const float shift = unit_draws(as_type<uint>(column), seed).x;
         const float along = metal::fma(shift, cell.x, local.x);
         const float origin = metal::floor(along / cell.x);
         const int row = place.neighbor(int2(int(origin), 0)).x;
-        const float4 draw = drawn(int4(column, row, 0, 1), seed);
+        const float4 draw = unit_draws(int2(column, row), seed);
         const auto ran = [&] {
             const float size = metal::exp2(-spread * draw.y);
             const float extent = length * draw.z * size;
@@ -353,7 +353,7 @@ static inline auto sample_film_damage(const thread material_coating& coat, const
     const material_loss loss = coat.loss;
     const thread material_fractures& set = coat.cracks;
     const bool divided = set.network.divides();
-    const float4 pose = drawn(int4(as_type<int>(crack.piece), 0, 0, 0), branch(coat.seed, 5U));
+    const float4 pose = unit_draws(crack.piece, coat.seed, 5U);
     const bool exposed = loss.dose > 0.0F || weather.dose > 0.0F;
     const float broken = divided ? loss.breakage * frequency_clamp(attacked.site.footprint() / metal::min(set.network.across, set.network.along)) : 0.0F;
     const auto anchor = [&] {

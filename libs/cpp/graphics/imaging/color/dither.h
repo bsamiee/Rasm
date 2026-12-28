@@ -90,9 +90,9 @@ typedef struct Dither_parameters {
         case threshold_code_screen:
             return float3(thresholds.read((at + start) % texture_extent(thresholds)).x);
         case threshold_code_masks:
-            return masked_draws(thresholds, metal::max(frames, 1U), at, period, 0U).xyz - 0.5F;
+            return blue_noise(thresholds, metal::max(frames, 1U), at, period, 0U).xyz - 0.5F;
         case threshold_code_dispersed:
-            return float3(dispersed_threshold(at + start, doublings) - 0.5F);
+            return float3(bayer_threshold(at + start, doublings) - 0.5F);
         case threshold_code_sequence:
             return sample_sequence(at, period, 0U).triple(0U) - 0.5F;
         case threshold_code_white:
