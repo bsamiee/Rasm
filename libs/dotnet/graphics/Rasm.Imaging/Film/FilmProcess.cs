@@ -38,44 +38,17 @@ public sealed partial record FilmStage : IDomains<FilmStage> {
     [Description("The stock exposed as metered and developed as published")]
     public static implicit operator FilmStage(FilmStock stock) => new() { Stock = stock };
 
-    public override string ToString() => $"{Stock}";
+    public override string ToString() => Stock.Layers.IsEmpty ? "None" : $"{Stock}";
 }
 
-[Description("The way of light from the scene to the eye: a film, what it is printed on, and the lamp that shows it")]
-public sealed record FilmProcess([property: Description("Film in the camera, its exposure and its development")] FilmStage Camera) : IDomains<FilmProcess> {
-    private static readonly PixelExtent s_table = PixelExtent.Validated(MediaTypes.film_table_width, MediaTypes.film_table_height).ThrowIfFail();
+public sealed partial record FilmProcess : IDomains<FilmProcess> {
+    private static readonly PixelExtent s_table = PixelExtent.Validated(FilmTypes.film_table_width, FilmTypes.film_table_height).ThrowIfFail();
 
     public static Seq<DomainRule<FilmProcess>> Domains { get; } = [
-        DomainRule.Of(static (FilmProcess state) => state.Print, static state => (FilmStock.Presets.Map(static preset => (FilmStage)preset.Value) + state.Print.ToSeq()).Distinct()),
+        DomainRule.Of(static (FilmProcess state) => state.Print, static state => new FilmStage().Cons(FilmStock.Presets.Map(static preset => (FilmStage)preset.Value)).Add(state.Print).Distinct()),
     ];
 
-    public static FilmProcess Default { get; } = new(FilmStock.Vision3_250d);
-    public static FilmProcess Nostalgia { get; } = new(new FilmStage { Stock = FilmStock.Portra400, Stops = 0.7f });
-    public static FilmProcess Silver { get; } = new(FilmStock.TriX400);
-    public static FilmProcess Slide { get; } = new(FilmStock.Ektachrome100d) { Print = None };
-    public static FilmProcess Tungsten { get; } = new(FilmStock.Vision3_500t);
-    public static FilmProcess RemovedBacking { get; } = new(Tungsten.Camera with { Backing = 0f });
-    public static FilmProcess BleachBypass { get; } = Tungsten with { Print = new FilmStage { Stock = FilmStock.Vision2383, Development = new() { RetainedSilver = 1f } } };
-    public static FilmProcess Kodachrome { get; } = new(FilmStock.Kodachrome64) { Print = None };
-    public static FilmProcess ThreeStrip { get; } = new(FilmStock.ThreeStrip) { Print = Some<FilmStage>(FilmStock.DyeTransfer) };
-    public static FilmProcess CrossProcess { get; } = new(new FilmStage { Stock = FilmStock.Ektachrome100d, Development = new() { Image = FilmImage.Exposed } });
-    public static FilmProcess Instant { get; } = new(FilmStock.Instant) { Print = None };
-    public static FilmProcess PaperPrint { get; } = new(FilmStock.Portra400) { Print = Some<FilmStage>(FilmStock.ColorPaper), Printing = new() { Enlargement = 8f } };
-    public static FilmProcess SilverPrint { get; } = new(FilmStock.TriX400) { Print = Some<FilmStage>(FilmStock.SilverPaper), Printing = new() { Enlargement = 8f } };
-    public static FilmProcess Scan { get; } = new(FilmStock.Portra400) { Print = Some<FilmStage>(FilmStock.Scanner) };
-
-    public static Seq<(string Name, FilmProcess Process)> Presets { get; } = [
-        (nameof(Default), Default), (nameof(Nostalgia), Nostalgia), (nameof(Silver), Silver), (nameof(Slide), Slide), (nameof(Tungsten), Tungsten), (nameof(RemovedBacking), RemovedBacking),
-        (nameof(BleachBypass), BleachBypass), (nameof(Kodachrome), Kodachrome), (nameof(ThreeStrip), ThreeStrip), (nameof(CrossProcess), CrossProcess), (nameof(Instant), Instant),
-        (nameof(PaperPrint), PaperPrint), (nameof(SilverPrint), SilverPrint), (nameof(Scan), Scan),
-    ];
-
-    [Description("Film, paper or scanner the camera film is printed on. Omit to look through the camera film")]
-    public Option<FilmStage> Print { get; init; } = Some<FilmStage>(FilmStock.Vision2383);
-    [Description("Lights and lens of the printer")] public FilmPrinting Printing { get; init; } = FilmPrinting.Default;
-    [Description("Lamp and lens the last stage is seen by")] public FilmProjection Projection { get; init; } = FilmProjection.Default;
-
-    public override string ToString() => Presets.Find(preset => preset.Process.Equals(this)).Map(static preset => StateShape.Worded(preset.Name)).IfNone(() => $"{Camera}");
+    public override string ToString() => Presets.Find(preset => preset.Value.Equals(this)).Map(static preset => preset.Title).IfNone(() => $"{Camera}");
 
     public Fin<ViewTransform> Developed()
         => Table(Gamut.StandardRgb).Map(static table => new ViewTransform(ColorEncoding.LinearSrgb, [new ColorTransform.Film(table)], ColorEncoding.LinearSrgb));
@@ -100,7 +73,9 @@ public sealed record FilmPhotograph(FilmProcess Process) : IEffect<FilmPhotograp
     public static FilmPhotograph Slide { get; } = new(FilmProcess.Slide) { Gauge = FilmGauge.Still35 };
     public static FilmPhotograph NightStreet { get; } = new(FilmProcess.RemovedBacking) { Gauge = FilmGauge.Still35 };
     public static FilmPhotograph AuthenticVintage { get; } = new(FilmProcess.Tungsten) { Gauge = FilmGauge.Super16, Print = FilmWear.Vintage };
-    public static FilmPhotograph RetroGrainy { get; } = new(new FilmProcess(FilmProcess.Tungsten.Camera with { Stops = -2f, Development = new() { Push = 2f } })) { Gauge = FilmGauge.Super8 };
+    public static FilmPhotograph RetroGrainy { get; } = new(FilmProcess.Tungsten with {
+        Camera = FilmProcess.Tungsten.Camera with { Stops = -2f, Development = new() { Push = 2f } },
+    }) { Gauge = FilmGauge.Super8 };
     public static FilmPhotograph Damaged { get; } = Default with { Camera = FilmWear.Dusty, Print = FilmWear.Damaged };
     public static FilmPhotograph Burning { get; } = AuthenticVintage with { Gauge = FilmGauge.Super8, Burn = FilmBurn.Default };
 

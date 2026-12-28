@@ -101,7 +101,10 @@ public sealed record FilmRun(
 
 [Description("A finished picture as worn film shows it: the light that leaked in, then the age and marks of the strip, then the gate")]
 public sealed record WornFilm(FilmWear Wear) : IEffect<WornFilm>, IDomains<WornFilm> {
-    public static Seq<DomainRule<WornFilm>> Domains { get; } = [DomainRule.Of(static (WornFilm state) => state.Gauge, static state => FilmGauge.Presets.Offered(state.Gauge))];
+    public static Seq<DomainRule<WornFilm>> Domains { get; } = [
+        DomainRule.Of(static (WornFilm state) => state.Gauge, static state => FilmGauge.Presets.Offered(state.Gauge)),
+        DomainRule.Of(static (WornFilm state) => state.Stock, static state => FilmStock.Presets.Offered(state.Stock)),
+    ];
 
     public static WornFilm Default { get; } = new(FilmWear.Default);
     public static WornFilm GateHair { get; } = new(FilmWear.GateHair);
@@ -113,6 +116,8 @@ public sealed record WornFilm(FilmWear Wear) : IEffect<WornFilm>, IDomains<WornF
     public static WornFilm Leaking { get; } = new(new FilmWear()) { Leaks = [LightLeak.CameraBack] };
 
     [Description("Film the picture lies on")] public FilmGauge Gauge { get; init; } = FilmGauge.Super35;
+
+    [Description("Film whose layers a scratch cuts through")] public FilmStock Stock { get; init; } = FilmStock.Vision2383;
 
     [Description("Whether the marks lie on the negative the picture was printed from, where dust prints white")] public bool Negative { get; init; }
 

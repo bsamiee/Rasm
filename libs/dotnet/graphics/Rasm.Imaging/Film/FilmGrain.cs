@@ -29,6 +29,8 @@ public sealed record FilmGrain(
     public EffectClock Clock { get; init; } = EffectClock.Default with { Hold = Hold.Create(NodaTime.Duration.FromSeconds(1d / 24d)) };
 
     [Description("Share of the grain fast crystals give shadows, medium ones midtones and slow ones highlights")][Unit(RatioUnit.DecimalFraction), Range(0d, 4d)] public Vector3 Speeds { get; init; } = Vector3.One;
+    [Description("Size of the crystals against their stock's")][Range(0d, 10d), Usual(0.5d, 3d)] public float CrystalSize { get; init; } = 1f;
+    [Description("How the stock was developed, as a longer development forms more of each crystal")] public FilmDevelopment Development { get; init; } = FilmDevelopment.Default;
     [Description("Grain scan whose normal scores replace drawn crystals")] public Option<string> Scan { get; init; }
     [Description("Width of the scan on the film")][Range(1e-3d, 0.3d)] public UnitsNet.Length ScanWidth { get; init; } = FilmGauge.Super35.PictureWidth;
 
@@ -43,7 +45,7 @@ public sealed record FilmGrain(
         HashSeed seed = context.Seeded(Seed, Clock.At(context).Period);
         return from scores in Scan.Traverse(scan => context.Image(scan).Bind(frame => NormalScores(
                    Picture.Of(frame.As(new PixelContent.Values())), frame.Extent, extent.Width * (ScanWidth / FrameWidth)))).As()
-               select Some<EffectResult>(new Picture.Positional(input, new PositionalOperation.PictureGrain(Stock, FrameWidth / extent.Width, Intensity * Speeds, Chroma, seed) {
+               select Some<EffectResult>(new Picture.Positional(input, new PositionalOperation.PictureGrain(new FilmStage { Stock = Stock, CrystalSize = CrystalSize, Development = Development }, FrameWidth / extent.Width, Intensity * Speeds, Chroma, seed) {
                    Origin = origin,
                    Scan = scores.Map(tile => context.Field(new ProceduralField.Tiled(tile, Matrix3x2.CreateTranslation(origin.X, origin.Y), Some(seed)))),
                }));
