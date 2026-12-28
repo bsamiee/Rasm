@@ -233,6 +233,21 @@ static inline auto combined(const shading_dual_case operation, const Dual<2> x, 
     output[index] = {here.identity(), found(point + float2(3 * period, -2 * period)).identity(), packed_float2(point + here.first.from)};
 }
 
+[[kernel]] void tile_probe(device packed_float3* output [[buffer(0)]],
+    const device packed_float2* points [[buffer(1)]],
+    constant packed_float4& tile [[buffer(2)]],
+    constant packed_float2& reach [[buffer(3)]],
+    uint index [[thread_position_in_grid]]) {
+    const metal::float2x2 sides(float4(tile).xy, float4(tile).zw);
+    const metal_octaves_parameters octaves{.detail = 3.0F, .roughness = 0.6F, .lacunarity = 2.0F};
+    const auto laid = [&](const auto pattern, const float2 at) { return pattern.repeating(sides, float2(reach))(at).value; };
+    const auto drawn = [&](const float2 at) {
+        return float3(laid(fbm(5U, octaves), at), laid(gabor_noise(Wavelets<>{3.0F, 0.2F, 8U, {0.4F}}, 5U), at), laid(Cells<>{{}, 1.0F, 0.0F}.difference().octaves(Octaves<metal_fractal_code_fbm, 2U>{octaves}), at));
+    };
+    const float2 point = float2(points[index / 3U]);
+    output[index] = packed_float3(drawn(point + (index % 3U == 1U ? sides[0] : index % 3U == 2U ? sides[1] : float2(0.0F))));
+}
+
 // --- [BOOLEAN_MODEL]
 
 [[kernel]] void boolean_probe(device float* output [[buffer(0)]],

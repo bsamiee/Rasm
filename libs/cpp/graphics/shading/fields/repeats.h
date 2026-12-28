@@ -299,6 +299,48 @@ static inline auto tile_axes(const metal::float2x3 sides) -> metal::float3x3 {
 
 static inline auto inverted(const metal::float2x2 held) -> metal::float2x2 { return metal::float2x2(float2(held[1].y, -held[0].y), float2(-held[1].x, held[0].x)) * (1.0F / metal::determinant(held)); }
 
+struct Lattice_tiling {
+    metal::float2x2 laid MEANING("Takes a place counted in cells to one where whole cells lie from edge to edge of the tile");
+    int2 period MEANING("Cells after which the first axis and the second come round, 0 for never");
+    int slant MEANING("Cells the first axis has moved over each time the second comes round");
+};
+
+MEANING("Whole cells that lie nearest the two sides of a tile, each counted in cells, 0 for an open side") static inline auto lattice_tiling(const metal::float2x2 sides) -> Lattice_tiling {
+    struct Shared {
+        int2 up;
+        int2 level;
+    };
+
+    const auto fitted = [&] {
+        const auto rounded = [](const uint, const metal::float2x2 held) {
+            const float2 squared(metal::length_squared(held[0]), metal::length_squared(held[1]));
+            const float turns = metal::rint(safe_div(metal::dot(held[0], held[1]), metal::min(squared.x, squared.y)));
+            return squared.x > squared.y ? metal::float2x2(held[0] - turns * held[1], held[1]) : metal::float2x2(held[0], held[1] - turns * held[0]);
+        };
+        const metal::float2x2 tile = fold(Steps<6U>(), sides, rounded);
+        const auto counted = [](const float cells) { return metal::copysign(pattern_repeat_count(metal::abs(cells), metal::floor(metal::abs(cells))), cells); };
+        const auto whole = [&](const float2 side) {
+            const float2 near = metal::rint(side);
+            const float2 upright = metal::abs(side.x) >= metal::abs(side.y) ? float2(counted(side.x), 0.0F) : float2(0.0F, counted(side.y));
+            return near.x * near.y == 0.0F ? upright : near;
+        };
+        const float area = metal::determinant(tile);
+        const float2 first = whole(tile[0]);
+        const float2 met = whole(tile[1]);
+        const float beside = metal::copysign(metal::max(metal::rint(safe_div(metal::length(tile[1]), metal::length(first))), 1.0F), area);
+        const float2 second = area == 0.0F || area * wedge(first, met) > 0.0F ? met : beside * float2(-first.y, first.x);
+        const auto inverse = [&] { return area != 0.0F ? inverted(tile) : metal::transpose(tile) * safe_div(1.0F, metal::length_squared(tile[0]) + metal::length_squared(tile[1])); };
+
+        const auto stepped = [](const uint, const Shared held) { return Shared{held.level, held.up - held.up.y / held.level.y * held.level}; };
+        const Shared last = fold(Steps<40U>(), Shared{int2(second), int2(first)}, stepped, [](const Shared held) { return held.level.y != 0; });
+        const int across = metal::abs(last.level.x) + (last.up.y == 0 ? metal::abs(last.up.x) : 0);
+        const int aside = last.up.y > 0 ? last.up.x : last.up.y < 0 ? -last.up.x : 0;
+        return Lattice_tiling{metal::float2x2(1.0F) + (metal::float2x2(first, second) - tile) * inverse(), int2(across, metal::abs(last.up.y)), across > 0 ? aside % across : aside};
+    };
+    const Lattice_tiling open{metal::float2x2(1.0F), int2(0), 0};
+    return metal::any(sides[0] != 0.0F) || metal::any(sides[1] != 0.0F) ? fitted() : open;
+}
+
 MEANING("Lattice of two steps as the tile takes it. A second step of 0 makes lines one step apart that never end")
 
 static inline auto repeating(const metal::float2x2 cell, const Pattern_period period, const float angle = 0.0F) -> Repeating_lattice {

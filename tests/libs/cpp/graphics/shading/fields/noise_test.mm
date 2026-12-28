@@ -332,6 +332,21 @@ TEST_CASE_METHOD(shading::Probes, "Patterns keep the mean, the variance and the 
     magic_enum::enum_for_each<shading_pattern_case>(examined);
 }
 
+TEST_CASE_METHOD(shading::Probes, "Noise meets itself across each side of a tile that lies turned or stretched in its cells", "[gpu][shading][noise]") {
+    const auto tile = GENERATE(std::array{6.0F, 0.0F, 0.0F, 4.0F}, std::array{4.8F, 3.6F, -2.4F, 3.2F}, std::array{0.0F, 5.0F, -7.0F, 0.0F}, std::array{0.0F, 0.0F, 3.0F, 4.0F}, std::array{5.3F, 0.7F, 0.0F, 0.0F});
+    const auto reach = GENERATE(std::array{0.5F, 0.5F}, std::array{1.3F, 0.2F});
+    CAPTURE(tile, reach);
+    const auto points = std::views::indices(512U) | std::views::transform([](unsigned index) static {
+        const auto row = index / 32U;
+        return std::array{(float(index % 32U) * 0.37F) - 5.0F, (float(row) * 0.41F) - 3.0F};
+    }) | std::ranges::to<std::vector>();
+    const auto drawn = probe<packed_float3>("tile_probe", points.size() * 3U, points, tile, reach);
+    std::ranges::for_each(drawn | std::views::chunk(3), [](const auto& met) static {
+        const auto apart = [&](std::size_t side) { return std::max({std::abs(met[0].x - met[side].x), std::abs(met[0].y - met[side].y), std::abs(met[0].z - met[side].z)}); };
+        CHECK(std::max(apart(1), apart(2)) <= 2e-3F);
+    });
+}
+
 TEST_CASE_METHOD(shading::Probes, "Cells keep one site per identity, unchanged by whole periods", "[gpu][shading][noise]") {
     constexpr int period = 11;
     const auto points = std::views::indices(4096U) | std::views::transform([](unsigned index) static {

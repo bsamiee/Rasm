@@ -98,38 +98,56 @@ struct Place {
     metal::vec<int, lanes> period;
     uint stream;
     uint phase;
+    int slant MEANING("Cells the first axis has moved over each time the second comes round") = 0;
 
     // --- [DOMAINS]
 
-    [[gnu::always_inline]] auto moved(const Dual_vector<lanes, N> next) const -> Place { return {next, pixel, period, stream, phase}; }
+    [[gnu::always_inline]] auto moved(const Dual_vector<lanes, N> next) const -> Place { return {next, pixel, period, stream, phase, slant}; }
 
-    [[gnu::always_inline]] auto branched(const uint index) const -> Place { return {at, pixel, period, branch(stream, index), phase}; }
+    [[gnu::always_inline]] auto branched(const uint index) const -> Place { return {at, pixel, period, branch(stream, index), phase, slant}; }
 
-    [[gnu::always_inline]] auto animated(const uint turns) const -> Place { return {at, pixel, period, stream, phase + turns}; }
+    [[gnu::always_inline]] auto animated(const uint turns) const -> Place { return {at, pixel, period, stream, phase + turns, slant}; }
 
     [[gnu::always_inline]] auto tiled(const metal::vec<int, lanes> cells) const -> Place<Rank, N, Filtered, true> { return {at, pixel, cells, stream, phase}; }
 
+    [[gnu::always_inline]] auto closed(const metal::float2x2 sides) const -> Place<Rank, N, Filtered, true> {
+        const Lattice_tiling tiling = lattice_tiling(sides);
+        const auto laid = Dual_vector<lanes, N>::made(
+            [&](const int axis) __attribute__((always_inline)) -> Dual<N> { return axis < 2 ? at[0] * tiling.laid[0][axis] + at[1] * tiling.laid[1][axis] : at[axis]; });
+        return {laid, pixel, lanes_of<lanes, int>([&](const int axis) { return axis < 2 ? tiling.period[axis] : period[axis]; }), stream, phase, tiling.slant};
+    }
+
     [[gnu::always_inline]] auto scaled(const metal::vec<float, lanes> frequency) const -> Place {
         if constexpr (Tiled) {
-            const auto periodic = period > 0 && frequency != 0.0F;
+            constexpr float most = 0x1p30F;
             const metal::vec<float, lanes> times = metal::vec<float, lanes>(period) * metal::abs(frequency);
-            const auto cells = lanes_of<lanes, float>([&](const int axis) { return pattern_repeat_count(times[axis], metal::floor(times[axis])); });
-            const metal::vec<float, lanes> whole = metal::copysign(cells / metal::vec<float, lanes>(metal::max(period, 1)), frequency);
-            return {at * metal::select(frequency, whole, periodic), pixel, metal::select(period, metal::vec<int, lanes>(cells), periodic), stream, phase};
+            const auto multiplied = [&]() __attribute__((always_inline)) -> Place {
+                return {at * frequency, pixel, metal::vec<int, lanes>(metal::min(times, most)), stream, phase, int(metal::clamp(float(slant) * frequency[0] * metal::sign(frequency[1]), -most, most))};
+            };
+            const auto fitted = [&]() __attribute__((always_inline)) -> Place {
+                const auto cells = lanes_of<lanes, float>([&](const int axis) { return pattern_repeat_count(times[axis], metal::floor(times[axis])); });
+                const auto stretch = lanes_of<lanes, float>([&](const int axis) { return axis < 2 ? 1.0F : safe_div(cells[axis], times[axis], 1.0F); });
+                const Place deep{at * (frequency * stretch), pixel, metal::vec<int, lanes>(cells), stream, phase};
+                return deep.closed(metal::float2x2(float2(float(period[0]) * frequency[0], 0.0F), float2(float(slant) * frequency[0], float(period[1]) * frequency[1])));
+            };
+            return metal::all(frequency == metal::rint(frequency)) ? multiplied() : fitted();
         } else {
             return moved(at * frequency);
         }
     }
 
-    [[gnu::always_inline]] auto repeating(const float2 span, const float reach) const -> Place<Rank, N, Filtered, true> {
-        const Lattice_repeat repeat = Lattice_repeat::fitted(span, float2(reach));
-        const auto frequency = lanes_of<lanes, float>([&](const int axis) { return 1.0F / (axis < 2 ? repeat.pitch[axis] : reach); });
-        return moved(at * frequency).tiled(lanes_of<lanes, int>([&](const int axis) { return axis < 2 ? repeat.count[axis] : 0.0F; }));
+    [[gnu::always_inline]] auto repeating(const metal::float2x2 sides, const metal::vec<float, lanes> reach) const -> Place<Rank, N, Filtered, true> {
+        const metal::vec<float, lanes> frequency = 1.0F / reach;
+        return moved(at * frequency).closed(metal::float2x2(sides[0] * frequency.xy, sides[1] * frequency.xy));
+    }
+
+    [[gnu::always_inline]] auto repeating(const float2 span, const metal::vec<float, lanes> reach) const -> Place<Rank, N, Filtered, true> {
+        return repeating(metal::float2x2(float2(span.x, 0.0F), float2(0.0F, span.y)), reach);
     }
 
     // --- [COMPOSITION]
 
-    [[gnu::always_inline]] auto local_place() const -> Place<Rank, lanes, Filtered, Tiled> { return {Dual_vector<lanes, lanes>::variables(at.value()), footprint(), period, stream, phase}; }
+    [[gnu::always_inline]] auto local_place() const -> Place<Rank, lanes, Filtered, Tiled> { return {Dual_vector<lanes, lanes>::variables(at.value()), footprint(), period, stream, phase, slant}; }
 
     template <typename Generator>
     [[gnu::always_inline]] auto local(const Generator generator) const -> Dual<N> {
@@ -649,7 +667,8 @@ struct Field {
         return over([=](const auto& at) __attribute__((always_inline)) { return at.tiled(period); });
     }
 
-    auto repeating(const float2 period, const float reach) const {
+    template <typename Tile, typename Reach>
+    auto repeating(const Tile period, const Reach reach) const {
         return over([=](const auto& at) __attribute__((always_inline)) { return at.repeating(period, reach); });
     }
 
