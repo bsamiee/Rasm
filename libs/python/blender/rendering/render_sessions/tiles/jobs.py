@@ -9,15 +9,14 @@ from expression import NOTHING, Ok, Option, option, Some
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.render_sessions.previews.revisions import REVISIONS
+from rasm.editors.resources.previews import PreviewKey, PREVIEWS
+from rasm.image_data.color.views import viewed
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.compositing.effects.records import EffectScale
 from rasm.compositing.operations.motion import rate
-from rasm.datablocks.ids.references import Handle, retained
+from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.editors.resources.previews import PreviewKey, PREVIEWS
-from rasm.image_data.color.views import viewed
 from rasm.nodes.graphs.topology import Graph
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.geometry.frames import Rectangle
@@ -27,12 +26,13 @@ from rasm.render_sessions.previews.compositor import RoutedEntry
 from rasm.render_sessions.previews.fingerprints import content_fingerprint
 from rasm.render_sessions.previews.lighting import PreviewLighting
 from rasm.render_sessions.previews.pending import PreviewJob, PreviewPriority
+from rasm.render_sessions.previews.revisions import REVISIONS
 from rasm.render_sessions.tiles.rendering import Tiled, TilePlan, TileRenderer
 from rasm.render_sessions.tiles.sources import effect_preview, EffectPreview, prepare_proxy, Proxy
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type TileSlot = tuple[Handle[bpy.types.Scene], PreviewPriority, Hashable]
+type TileSlot = tuple[IdReference[bpy.types.Scene], PreviewPriority, Hashable]
 type FrameContext = tuple[Snapshot, DisplayView, float | None, float, ContentHash | None, int]
 type RequestedTile = tuple[TileSlot, int, EffectScale, Option[Rectangle], object, TilePlan, FrameContext]
 
@@ -42,11 +42,11 @@ type RequestedTile = tuple[TileSlot, int, EffectScale, Option[Rectangle], object
 def schedule_tiles(tiles: TileRenderer, identity: Identity, /) -> Outcome[tuple[PreviewJob, ...]]:
     """Returns jobs for current picture and icon requests that miss the preview cache."""
     sources, previews = tiles.states[identity], PREVIEWS[identity]
-    live = retained(sources, bpy.data.scenes)
+    live = IdReference.live(sources, bpy.data.scenes)
 
     def orphaned(slot: Hashable) -> bool:
         match slot:
-            case (owner, (Handle(kind=bpy.types.Scene) as source, str())) if owner is tiles.states and source not in live:
+            case (owner, (IdReference(kind=bpy.types.Scene) as source, str())) if owner is tiles.states and source not in live:
                 return True
             case _:
                 return False
@@ -70,7 +70,7 @@ def schedule_tiles(tiles: TileRenderer, identity: Identity, /) -> Outcome[tuple[
     lighting = PreviewLighting()
 
     @cache
-    def context(source: Handle[bpy.types.Scene]) -> Outcome[FrameContext]:
+    def context(source: IdReference[bpy.types.Scene]) -> Outcome[FrameContext]:
         """Reads each live source and its immutable rendering inputs once per feed."""
         scene = live[source]
         proxy = sources[source].proxy
@@ -78,12 +78,12 @@ def schedule_tiles(tiles: TileRenderer, identity: Identity, /) -> Outcome[tuple[
         return tiles.preview.engine(scene).map(lambda engine: (engine, viewed(scene), time, rate(scene), proxy.map(lambda held: held.key).to_optional(), revisions.revision(scene)))
 
     @cache
-    def routes(source: Handle[bpy.types.Scene]) -> tuple[RoutedEntry, ...]:
+    def routes(source: IdReference[bpy.types.Scene]) -> tuple[RoutedEntry, ...]:
         """Reads a live source's candidate routes once per feed."""
         return tiles.routed(identity, live[source])
 
     @cache
-    def input_at(source: Handle[bpy.types.Scene], side: int, scale: EffectScale, crop: Option[Rectangle]) -> Outcome[Option[Proxy]]:
+    def input_at(source: IdReference[bpy.types.Scene], side: int, scale: EffectScale, crop: Option[Rectangle]) -> Outcome[Option[Proxy]]:
         return prepare_proxy(config, sources[source].proxy, side, scale=scale, crop=crop)
 
     def job(request: RequestedTile, demand: Hashable, world: Graph) -> tuple[PreviewJob, ...]:

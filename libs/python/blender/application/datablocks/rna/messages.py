@@ -7,11 +7,11 @@ from typing import Literal
 import bpy
 
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.paths import definition_at, rna_definition, Struct
+from rasm.datablocks.rna.structs import BpyStruct, definition_at, rna_definition
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type MessageKey = bpy.types.bpy_prop | bpy.types.Struct | type[Struct] | tuple[bpy.types.Struct | type[Struct], str] | Descriptor
+type MessageKey = bpy.types.bpy_prop | bpy.types.Struct | type[BpyStruct] | tuple[bpy.types.Struct | type[BpyStruct], str] | Descriptor
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -30,7 +30,7 @@ def subscribe_rna(key: MessageKey, owner: object, notify: Callable[[], None], /,
 def _sent(key: MessageKey, send: partial[None], /) -> None:
     """Keys each definition by its own class, as two extensions can register property groups under one identifier."""
 
-    def held(source: object, /) -> type[Struct]:
+    def held(source: object, /) -> type[BpyStruct]:
         return type((source if isinstance(source, bpy.types.Struct) else rna_definition(source)).type_recast())
 
     match key:

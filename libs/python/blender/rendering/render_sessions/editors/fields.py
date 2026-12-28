@@ -12,13 +12,13 @@ import msgspec.inspect
 from typing_extensions import TypeForm
 from typing_inspection.introspection import AnnotationSource, inspect_annotation
 
-from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.graphs.content import Content
 from rasm.nodes.interfaces.menus import MenuItem
 from rasm.nodes.interfaces.ports import Fixed
 from rasm.nodes.interfaces.records import item_key
+from rasm.records.fields import Identifier
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -40,11 +40,11 @@ class FieldInfo(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def declared_fields(record: msgspec.Struct, /) -> Mapping[Key, tuple[FieldInfo, object]]:
+def declared_fields(record: msgspec.Struct, /) -> Mapping[Identifier, tuple[FieldInfo, object]]:
     """Reads current fields and values in preorder, retaining declared union keys and excluding node content."""
 
-    def fields(held: msgspec.Struct, lens: tuple[MemberDescriptorType, ...], parts: tuple[object, ...]) -> Iterator[tuple[Key, tuple[FieldInfo, object]]]:
-        def declared(field: msgspec.structs.FieldInfo) -> Iterator[tuple[Key, tuple[FieldInfo, object]]]:
+    def fields(held: msgspec.Struct, lens: tuple[MemberDescriptorType, ...], parts: tuple[object, ...]) -> Iterator[tuple[Identifier, tuple[FieldInfo, object]]]:
+        def declared(field: msgspec.structs.FieldInfo) -> Iterator[tuple[Identifier, tuple[FieldInfo, object]]]:
             name, annotation = field.name, field.type
             focused, keyed_path, val = (*lens, getattr(type(held), name)), (*parts, name), getattr(held, name)
             yield item_key(*keyed_path), (FieldInfo(lens=focused, annotation=annotation), val)

@@ -1,18 +1,17 @@
 """Static and dynamic Blender enum items derived from RNA, typed enums, and tagged union cases."""
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable
 import enum
-from functools import cache, reduce
+from functools import reduce
 import inspect
-from types import MappingProxyType
-from typing import get_args, get_origin, overload, override, Self, TypeAliasType
+from typing import overload, override, Self, TypeAliasType
 import zlib
 
 import bpy
 import numpy
 
 from rasm.records.names import label
-from rasm.records.structs import Case
+from rasm.records.structs import case_types
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -45,13 +44,31 @@ class DescribedEnum(enum.StrEnum):
 
 
 @overload
-def choices(rows: Iterable[bpy.types.EnumPropertyItem | tuple[str, str, str | None] | EnumItem]) -> tuple[EnumItem, ...]: ...
+def enum_items(source: type[enum.Enum] | TypeAliasType | Iterable[bpy.types.EnumPropertyItem | tuple[str, str, str | None] | EnumItem]) -> tuple[EnumItem, ...]: ...
 @overload
-def choices(rows: Iterable[IconedItem]) -> tuple[IconedItem, ...]: ...
+def enum_items(source: Iterable[IconedItem]) -> tuple[IconedItem, ...]: ...
 @overload
-def choices(rows: Iterable[bpy.types.EnumPropertyItem | tuple[str, str, str | None] | EnumItem | IconedItem]) -> tuple[EnumItem | IconedItem, ...]: ...
-def choices(rows: Iterable[bpy.types.EnumPropertyItem | tuple[str, str, str | None] | EnumItem | IconedItem]) -> tuple[EnumItem | IconedItem, ...]:
-    """Give each enum identifier a stable number representable exactly in a single-precision float."""
+def enum_items(source: Iterable[bpy.types.EnumPropertyItem | tuple[str, str, str | None] | EnumItem | IconedItem]) -> tuple[EnumItem | IconedItem, ...]: ...
+def enum_items(source: type[enum.Enum] | TypeAliasType | Iterable[bpy.types.EnumPropertyItem | tuple[str, str, str | None] | EnumItem | IconedItem]) -> tuple[EnumItem | IconedItem, ...]:
+    """Returns enum property items for an enum class, a tagged union of records, or rows, a row without a value numbered by its identifier so saved files keep their choice.
+
+    An enum member gives its name in words, a `DescribedEnum` member its description, a flag member its bits, and a union case its class name and docstring.
+    """
+    match source:
+        case type() as kind if issubclass(kind, enum.Flag):
+            return tuple((name, label(name.lower()), "", "NONE", member.value) for member in kind for name in (str(member.name),))
+        case type() as kind:
+            return numbered_items(
+                (member.value, label(member.name.lower()), member.description) if isinstance(member, DescribedEnum) else (member.name, label(member.name.lower()), "") for member in kind
+            )
+        case TypeAliasType() as union:
+            return numbered_items((tag, label(case.__name__), inspect.getdoc(case) or "") for tag, case in case_types(union).items())
+        case rows:
+            return numbered_items(rows)
+
+
+def numbered_items(rows: Iterable[bpy.types.EnumPropertyItem | tuple[str, str, str | None] | EnumItem | IconedItem], /) -> tuple[EnumItem | IconedItem, ...]:
+    """Gives a row without a value the number its identifier hashes to, exact in a single-precision float, refusing two identifiers of one number."""
     mask = (1 << (numpy.finfo(numpy.float32).nmant + 1)) - 1
 
     def hashed(identifier: str) -> int:
@@ -94,7 +111,7 @@ def choices(rows: Iterable[bpy.types.EnumPropertyItem | tuple[str, str, str | No
     return tuple(map(reserved, map(item, rows)))
 
 
-def offered[R: EnumItem | IconedItem](rows: tuple[R, ...], /) -> tuple[R | EnumItem, *tuple[R | EnumItem, ...]]:
+def items_or_none[R: EnumItem | IconedItem](rows: tuple[R, ...], /) -> tuple[R | EnumItem, *tuple[R | EnumItem, ...]]:
     """Returns a dynamic enum's rows, falling back to the host's `NONE` item at value 0 when empty."""
     match rows:
         case (first, *rest):
@@ -103,36 +120,11 @@ def offered[R: EnumItem | IconedItem](rows: tuple[R, ...], /) -> tuple[R | EnumI
             return (("NONE", "None", "", "NONE", 0),)
 
 
-def flagged[F: enum.Flag](kind: type[F], names: Iterable[str]) -> F:
+def enum_flag[F: enum.Flag](kind: type[F], names: Iterable[str]) -> F:
     """Returns the flag an `ENUM_FLAG` property's identifier set holds, iterating members in declaration order."""
     return reduce(kind.__or__, (kind[name] for name in names), kind(0))
 
 
-def titled(kind: type, /) -> str:
-    """Returns a class name split into title-cased words with acronym runs kept whole (`CDL`, `HDRTone` as `HDR Tone`)."""
-    return label(kind.__name__)
-
-
-@cache
-def case_types(union: TypeAliasType, /) -> Mapping[str, type[Case]]:
-    """Tagged record classes by enum identifier, in declaration order."""
-    return MappingProxyType({str(case.__struct_config__.tag): case for kind in get_args(union.__value__) for case in (get_origin(kind) or kind,)})
-
-
-def case_choices(union: TypeAliasType) -> tuple[EnumItem, ...]:
-    """Returns `choices` over a tagged union alias's cases: tag text as identifier, class name in `titled` words as name, docstring as description."""
-    return choices((tag, titled(case), inspect.getdoc(case) or "") for tag, case in case_types(union).items())
-
-
-def enum_choices(kind: type[enum.Enum], /) -> tuple[EnumItem, ...]:
-    """Returns an item per member, a `DescribedEnum` member by its value with its description, any other by its name."""
-    return (
-        tuple((name, label(name.lower()), "", "NONE", member.value) for member in kind for name in (str(member.name),))
-        if issubclass(kind, enum.Flag)
-        else choices((member.value, label(member.name.lower()), member.description) if isinstance(member, DescribedEnum) else (member.name, label(member.name.lower()), "") for member in kind)
-    )
-
-
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["DescribedEnum", "EnumItem", "EnumRow", "IconedItem", "case_choices", "case_types", "choices", "enum_choices", "flagged", "offered", "titled"]
+__all__ = ["DescribedEnum", "EnumItem", "EnumRow", "IconedItem", "enum_flag", "enum_items", "items_or_none"]

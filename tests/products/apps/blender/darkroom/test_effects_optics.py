@@ -7,6 +7,7 @@ import numpy
 import OpenImageIO
 import PyOpenColorIO
 import pytest
+
 from rasm.addons.lifecycle.identity import Identity
 from rasm.blender_host.pixels import assert_pixels_close
 from rasm.blender_host.plugin import CallOp, Installed
@@ -15,8 +16,8 @@ from rasm.compositing.effects.inputs import entered
 from rasm.compositing.effects.records import Entry
 from rasm.compositing.effects.registration import SceneEffects
 from rasm.compositing.operations.emission import Emission
-from rasm.datablocks.errors import HostReason
-from rasm.datablocks.rna.edits import assigned
+from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.rna.writes import assigned
 from rasm.rasters.geometry.frames import Raster, Rectangle
 from rasm.rasters.sampling.integration import Population
 from rasm.records.faults import Reason
@@ -129,7 +130,7 @@ def test_lens_effects_cover_defocus_camera_iris_distortion_aberration_and_vignet
     assert values["depth_of_field_f_stop"] == pytest.approx(4.0, abs=1e-5)
 
     dof.aperture_fstop = 0.0
-    closed = refused(call_op(identity, match_iris, {"name": defocus_entry.name}), HostReason.REFUSED, cause=RuntimeError)
+    closed = refused(call_op(identity, match_iris, {"name": defocus_entry.name}), BlenderReason.REFUSED, cause=RuntimeError)
     assert any(word in str(closed[0].cause) for word in ("f_stop", "positive"))
 
     grad = numpy.full((16, 16, 4), (0.0, 0.0, 0.3, 1.0), dtype=numpy.float32)

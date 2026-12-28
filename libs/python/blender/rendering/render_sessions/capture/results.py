@@ -17,6 +17,7 @@ from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 import PyOpenColorIO
+from rasm.image_data.color.views import viewed
 
 from rasm.addons.lifecycle.callbacks import SceneHandler
 from rasm.addons.lifecycle.identity import Identity
@@ -24,19 +25,17 @@ from rasm.addons.lifecycle.scheduler import Origin
 from rasm.addons.registration.declarations import Acquisitions, Declaration
 from rasm.addons.registration.resources import Resource
 from rasm.compositing.color.origins import flow
-from rasm.datablocks.errors import HostReason
-from rasm.datablocks.evaluation.depsgraph import SceneSample
-from rasm.datablocks.ids.blocks import tracked
-from rasm.datablocks.ids.references import Handle
-from rasm.datablocks.operators import called
-from rasm.datablocks.rna.edits import restored
-from rasm.datablocks.rna.paths import root_in
-from rasm.image_data.color.views import viewed
+from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.evaluation.depsgraph import SceneFrame
+from rasm.datablocks.ids.references import IdReference
+from rasm.datablocks.operators import call_operator
+from rasm.datablocks.rna.structs import context_member
 from rasm.rasters.color.processors import color_space
 from rasm.rasters.color.viewing import captured_scene_source, DisplayView
 from rasm.rasters.files.buffers import Depth
 from rasm.rasters.files.multilayer import Multilayer
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.transactions import remove_on_exit, unwrap
 from rasm.render_jobs.outputs import Output
 from rasm.render_outputs.files.receipts import Written
 from rasm.render_outputs.formats.images import EXR, storage_depth
@@ -263,14 +262,14 @@ def added_slot(scope: ExitStack, scene: bpy.types.Scene, name: str = "", /) -> O
                 case 1:
                     slot.clear(None)
                 case _:
-                    restored(called(bpy.ops.image.remove_render_slot, {}, override=Some(bpy.context.temp_override(edit_image=image))))
+                    unwrap(call_operator(bpy.ops.image.remove_render_slot, {}, override=Some(bpy.context.temp_override(edit_image=image))))
 
         def selected(slot: bpy.types.RenderSlot) -> Option[bpy.types.RenderSlot]:
             slots.active = slot
             return Some(slot)
 
-        made = catch(slots.new, exception=RuntimeError)(name=name).map_error(partial(Fault.of, HostReason.REFUSED, slots, member=slots.new.__name__))
-        return tracked(scope, closed, made).map(selected)
+        made = catch(slots.new, exception=RuntimeError)(name=name).map_error(partial(Fault.of, BlenderReason.REFUSED, slots, member=slots.new.__name__))
+        return remove_on_exit(scope, closed, made).map(selected)
 
     return option.of_optional(scene.render_image).filter(lambda _: not scene.is_runtime_data).map(opened).default_value(Ok(NOTHING))
 
@@ -281,7 +280,7 @@ def _origins(identity: Identity) -> Generator[_Origins]:
 
     def steady() -> bool:
         """Whether nobody can edit a scene while it is read: on Blender's main thread, or under a render that locks the interface."""
-        return current_thread() is main_thread() or root_in(bpy.types.WindowManager, bpy.context).filter(lambda manager: manager.is_interface_locked).is_some()
+        return current_thread() is main_thread() or context_member(bpy.context, bpy.types.WindowManager).to_option().filter(lambda manager: manager.is_interface_locked).is_some()
 
     def reviewed(scene: bpy.types.Scene, job: _Request, receipts: Outcome[tuple[Written, ...]], finished: Outcome[None]) -> Outcome[None]:
         if not steady():
@@ -357,7 +356,7 @@ def _origins(identity: Identity) -> Generator[_Origins]:
                 name = service.rendering.pop(scene.session_uid, NOTHING)
                 if steady():
                     return read(scene, name)
-                later(Handle.of(scene), name)
+                later(IdReference.of(scene), name)
                 return Ok(None)
             case _Request(animation=True, files=Some()) as job if written:
                 return job.delivered(completed(scene, job, written=True))
@@ -415,7 +414,7 @@ def _metadata(scene: bpy.types.Scene, layer: Option[str], config: PyOpenColorIO.
             optics = None
     output = flow(config, enabled, Some(linear)).default_value(Some(linear)).bind(resolved)
     return FrameCapture(
-        scene=Handle.of(scene),
+        scene=IdReference.of(scene),
         config=config,
         output=output,
         source_space=linear,
@@ -424,7 +423,7 @@ def _metadata(scene: bpy.types.Scene, layer: Option[str], config: PyOpenColorIO.
         requested_layer=layer,
         view=view,
         camera=optics,
-        sample=SceneSample.of(scene),
+        sample=SceneFrame.of(scene),
         consumers=consumers,
     )
 

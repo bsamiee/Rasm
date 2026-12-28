@@ -17,8 +17,8 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 
-from rasm.datablocks.rna.edits import assigned
-from rasm.datablocks.rna.paths import resolve_path
+from rasm.datablocks.rna.structs import resolve_path
+from rasm.datablocks.rna.writes import assigned
 from rasm.mahak.rendering.drawings import Job, Relief, Report
 from rasm.mahak.views.frames import Frame
 from rasm.mahak.views.lights import Lamp, Light, Rig

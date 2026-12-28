@@ -8,17 +8,17 @@ import bpy
 from expression import Ok, Option
 from expression.collections import seq
 import msgspec
-from rasm.datablocks.rna.properties import annotated
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.operators import Body, Draw
 from rasm.addons.commands.results import Answer, Done
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import Acquisitions
-from rasm.datablocks.ids.marks import Key
-from rasm.datablocks.rna.paths import preferred, rna_definition, rooted
+from rasm.datablocks.rna.definitions import annotated
+from rasm.datablocks.rna.structs import addon_preferences, context_member, rna_definition
 from rasm.datablocks.rna.writes import written
 from rasm.records.faults import Outcome
+from rasm.records.fields import Identifier
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -114,7 +114,7 @@ class Suppressible[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_o
     dialog: Callable[[bpy.types.Operator], set["rna_enums.OperatorReturnItems"]] = bpy.types.WindowManager.invoke_props_dialog
 
     @staticmethod
-    def flag(key: Key, /) -> str:
+    def flag(key: Identifier, /) -> str:
         """Name the preference that controls confirmation for this command."""
         return f"ask_{key}"
 
@@ -126,10 +126,15 @@ class Suppressible[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_o
             return body.identity.preferences(bpy.types.AddonPreferences).filter(lambda held: flag in rna_definition(held).properties)
 
         def answered(operator: _Suppressing, context: bpy.types.Context, answer: Answer) -> Answer:
-            write = partial(preferred, package=body.identity.package, write=lambda held: written(held, (flag,), value=False))
+            def write(preferences: bpy.types.Preferences) -> Outcome[None]:
+                def dirty(_: object) -> None:
+                    preferences.is_dirty = True
+
+                return addon_preferences(context, body.identity.package, bpy.types.AddonPreferences).bind(lambda held: written(held, (flag,), value=False)).map(dirty)
+
             match answer:
                 case Done() if operator.suppress and declared().is_some():
-                    skipped = rooted(bpy.types.Preferences, context).bind(write).swap().default_value(())
+                    skipped = context_member(context, bpy.types.Preferences).bind(write).swap().default_value(())
                     return msgspec.structs.replace(answer, skipped=(*answer.skipped, *skipped))
                 case _:
                     return answer

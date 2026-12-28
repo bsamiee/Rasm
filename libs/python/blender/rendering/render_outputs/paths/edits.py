@@ -15,18 +15,18 @@ from rasm.addons.commands.calls import Call
 from rasm.addons.commands.dialogs import Suppressible
 from rasm.addons.commands.operators import Operator
 from rasm.addons.commands.results import Answer, tallied, Unchanged
-from rasm.datablocks.rna.conditions import Setting
+from rasm.datablocks.rna.conditions import Equals
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.paths import rna_definition
+from rasm.datablocks.rna.structs import rna_definition
 from rasm.datablocks.rna.writes import written
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.render_jobs.outputs import stepped
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-EDITED: Final = Setting(
+EDITED: Final = Equals(
     descriptor=Descriptor(root=bpy.types.SpaceNodeEditor, prop=bpy.types.SpaceNodeEditor.bl_rna.properties["tree_type"]), accepted=(bpy.types.CompositorNodeTree.__name__,)
-) & Setting(descriptor=Descriptor(root=bpy.types.SpaceNodeEditor, owner=("edit_tree",), prop=bpy.types.ID.bl_rna.properties["is_editable"]))
+) & Equals(descriptor=Descriptor(root=bpy.types.SpaceNodeEditor, owner=("edit_tree",), prop=bpy.types.ID.bl_rna.properties["is_editable"]))
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -137,7 +137,7 @@ def output_replace(call: Call[Replace]) -> Outcome[Answer]:
     Bump,
     condition=Some(
         EDITED
-        & Setting(
+        & Equals(
             descriptor=Descriptor(root=bpy.types.SpaceNodeEditor, owner=("edit_tree", "nodes"), prop=bpy.types.Nodes.bl_rna.properties["active"]),
             accepted=(bpy.types.CompositorNodeOutputFile.__name__,),
         )

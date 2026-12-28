@@ -27,16 +27,15 @@ from rasm.addons.settings.attachments import Attached, Attachment
 from rasm.addons.settings.preferences import RetentionSettings
 from rasm.addons.settings.presets import Preset
 from rasm.compositing.render_layers.routing import PassRouting, RoutingRow
-from rasm.datablocks.errors import HostReason
-from rasm.datablocks.ids.blocks import retained
+from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.scopes import Scenes
-from rasm.datablocks.operators import called
+from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna import conditions
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.enums import enum_choices
-from rasm.datablocks.rna.paths import rooted
+from rasm.datablocks.rna.enums import enum_items
+from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.writes import written
-from rasm.datablocks.snapshots.records import Snapshot, SNAPSHOT_DECODER
+from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.recovery import Recovery
 from rasm.datablocks.snapshots.restoration import BeforeAfter
 from rasm.editors.elements.menus import PresetMenu
@@ -49,6 +48,7 @@ from rasm.editors.layout.stores import Store
 from rasm.records.faults import accumulated, combined, Fault, Outcome
 from rasm.records.hashes import content_hash
 from rasm.records.history import Retention
+from rasm.records.transactions import commit
 from rasm.render_outputs.framing.overscan import Framed, FrameSize
 from rasm.render_outputs.paths.templates import OutputPath, today
 from rasm.render_outputs.view_layers.selection import layer_of
@@ -81,7 +81,7 @@ class Launch(bpy.types.PropertyGroup):
 
     animation: Annotated[bool, bpy.props.BoolProperty(name="Animation")]
     write_still: Annotated[bool, bpy.props.BoolProperty(name="Write Still")]
-    slot: Annotated[str, bpy.props.EnumProperty(name="Slot", items=enum_choices(TargetSlot))]
+    slot: Annotated[str, bpy.props.EnumProperty(name="Slot", items=enum_items(TargetSlot))]
     use_layer: Annotated[bool, bpy.props.BoolProperty(name="View Layer", description="Render one view layer alone")]
     layer: Annotated[
         str, bpy.props.StringProperty(name="Layer", search=lambda _owner, context, _edit: tuple(layer.name for scene in option.of_optional(context.scene).to_list() for layer in scene.view_layers))
@@ -94,7 +94,7 @@ class RenderOverride(bpy.types.PropertyGroup):
     use_preset: Annotated[bool, bpy.props.BoolProperty(name="Value Set", description="Apply a scene value preset for the render")]
     preset: Annotated[str, bpy.props.StringProperty(name="Preset", description="Scene value preset applied for the render")]
     use_isolation: Annotated[bool, bpy.props.BoolProperty(name="Isolate Selection", description="Isolate selected objects for the render")]
-    isolation: Annotated[str, bpy.props.EnumProperty(name="Others", items=enum_choices(Isolation))]
+    isolation: Annotated[str, bpy.props.EnumProperty(name="Others", items=enum_items(Isolation))]
     catcher: Annotated[bool, bpy.props.BoolProperty(name="Shadow Catcher")]
 
 
@@ -120,8 +120,8 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     render: Renderer = NativeRenderer()
     override: ClassVar[Attachment[RenderOverride]] = Attachment(key="render_override", form=RenderOverride, owner=bpy.types.Scene)
-    presets: ClassVar[Preset[Snapshot]] = Preset(key="render_override", decoder=SNAPSHOT_DECODER)
-    bakes: ClassVar[Preset[Snapshot]] = Preset(key="bake", decoder=SNAPSHOT_DECODER)
+    presets: ClassVar[Preset[Snapshot]] = Preset(key="render_override", decoder=msgspec.json.Decoder(Snapshot))
+    bakes: ClassVar[Preset[Snapshot]] = Preset(key="bake", decoder=msgspec.json.Decoder(Snapshot))
     bake_presets: ClassVar[Opens] = Opens(target=PopupTarget(menu_key(bakes), PopupKind.MENU))
     prerequisites: ClassVar[tuple[Declaration, ...]] = (override, RENDER_HISTORY, RENDER_ORIGINS, FrameSize.attachment, *RoutingRow.prerequisites)
 
@@ -139,7 +139,7 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             Launch,
             invoke=Some(Popup[Launch].dialog()),
             options=frozenset(),
-            condition=Some(conditions.Setting(descriptor=Descriptor(root=bpy.types.SpaceView3D, prop=bpy.types.Space.bl_rna.properties["type"]), accepted=("VIEW_3D",))),
+            condition=Some(conditions.Equals(descriptor=Descriptor(root=bpy.types.SpaceView3D, prop=bpy.types.Space.bl_rna.properties["type"]), accepted=("VIEW_3D",))),
         )(BoundBody[RenderBinding, Launch](self.bound, self.render_viewport))
 
     # --- [OVERRIDES]
@@ -159,7 +159,7 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         def viewport(_identity: Identity, scene: bpy.types.Scene, options: RenderCall) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
             with render_scope(scene, options) as ready:
-                return ready.bind(lambda _: called(bpy.ops.render.opengl, {"animation": options.animation, "write_still": options.write_still}))
+                return ready.bind(lambda _: call_operator(bpy.ops.render.opengl, {"animation": options.animation, "write_still": options.write_still}))
 
         return self.launched(bound, call, viewport, NOTHING)
 
@@ -224,19 +224,19 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     .bind(rendered_call)
                 )
                 recovery.pop_all()
-                return retained(combined(outcome, bound.restored(day, scene)).map(lambda *_: Done()), rollback)
+                return commit(combined(outcome, bound.restored(day, scene)).map(lambda *_: Done()), rollback)
 
         def checked(scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> Outcome[Done]:
-            return bound.recovery.stored.read(scene).bind(lambda held: Error(Fault.of(HostReason.TAKEN, scene, member=bound.recovery.stored.name)) if held.is_some() else scene_render(scene, layer))
+            return bound.recovery.stored.read(scene).bind(lambda held: Error(Fault.of(BlenderReason.TAKEN, scene, member=bound.recovery.stored.name)) if held.is_some() else scene_render(scene, layer))
 
         def selected(scene: bpy.types.Scene) -> Outcome[Done]:
             def run_in(layer: bpy.types.ViewLayer) -> Outcome[Done]:
                 with call.context.temp_override(scene=scene, view_layer=layer):
                     return checked(scene, layer)
 
-            return chosen.map(lambda name: layer_of(scene, name)).default_with(lambda: rooted(bpy.types.ViewLayer, call.context)).bind(run_in)
+            return chosen.map(lambda name: layer_of(scene, name)).default_with(lambda: context_member(call.context, bpy.types.ViewLayer)).bind(run_in)
 
-        return rooted(bpy.types.Scene, call.context).bind(selected)
+        return context_member(call.context, bpy.types.Scene).bind(selected)
 
     # --- [REGISTRATION]
 

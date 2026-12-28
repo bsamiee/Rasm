@@ -6,15 +6,15 @@ from typing import Final, Self
 import bpy
 import msgspec
 import OpenImageIO
-from rasm.nodes.interfaces.ports import Socket
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.compositing.effects.inputs import DerivedInputs, entry_values
-from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.units import length_scale
 from rasm.datablocks.rna.values import Value
+from rasm.nodes.interfaces.ports import Socket
 from rasm.rasters.geometry.frames import Rectangle
 from rasm.records.faults import Outcome, typed
+from rasm.records.fields import Identifier
 from rasm.render_outputs.framing.overscan import FrameSize
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -35,7 +35,7 @@ class CameraFrame(msgspec.Struct, frozen=True, kw_only=True):
     meters: float
 
     @property
-    def values(self) -> dict[Key, Value]:
+    def values(self) -> dict[Identifier, Value]:
         """Frame input values by socket key."""
         return {FRAME_ASPECT.key: self.aspect, FRAME_SCALE.key: self.scale, FRAME_METERS.key: self.meters}
 

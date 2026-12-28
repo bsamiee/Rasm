@@ -7,7 +7,7 @@ import bpy
 from expression import Option, option
 import msgspec
 
-from rasm.datablocks.ids.references import Handle
+from rasm.datablocks.ids.references import IdReference
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -22,11 +22,11 @@ class ImportItem(msgspec.Struct, frozen=True, kw_only=True):
     kind: "rna_enums.IdTypeItems"
     action: Literal["UNSET", "KEEP_LINKED", "REUSE_LOCAL", "MAKE_LOCAL", "COPY_LOCAL"]
     info: frozenset[str]
-    block: Option[Handle[bpy.types.ID]]
-    source: Option[Handle[bpy.types.Library]]
+    block: Option[IdReference[bpy.types.ID]]
+    source: Option[IdReference[bpy.types.Library]]
     sources: tuple[Path, ...]
-    override: Option[Handle[bpy.types.ID]]
-    reusable: Option[Handle[bpy.types.ID]]
+    override: Option[IdReference[bpy.types.ID]]
+    reusable: Option[IdReference[bpy.types.ID]]
 
 
 class Imported(msgspec.Struct, frozen=True, kw_only=True):
@@ -48,11 +48,11 @@ class Imported(msgspec.Struct, frozen=True, kw_only=True):
                     kind=item.id_type,
                     action=item.append_action,
                     info=frozenset(item.import_info),
-                    block=option.of_optional(item.id).map(Handle.of),
-                    source=option.of_optional(item.source_library).map(Handle.of),
+                    block=option.of_optional(item.id).map(IdReference.of),
+                    source=option.of_optional(item.source_library).map(IdReference.of),
                     sources=tuple(Path(library.filepath) for library in item.source_libraries),
-                    override=option.of_optional(item.library_override_id).map(Handle.of),
-                    reusable=option.of_optional(item.reusable_local_id).map(Handle.of),
+                    override=option.of_optional(item.library_override_id).map(IdReference.of),
+                    reusable=option.of_optional(item.reusable_local_id).map(IdReference.of),
                 )
                 for item in context.import_items
             ),

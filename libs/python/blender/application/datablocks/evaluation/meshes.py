@@ -10,13 +10,13 @@ from expression.extra.result import catch
 from mathutils import Vector
 import msgspec
 
-from rasm.datablocks.errors import HostReason
+from rasm.datablocks.errors import BlenderReason
 from rasm.records.faults import Fault, Outcome, Reason
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class Hit(msgspec.Struct, frozen=True, kw_only=True):
+class SurfaceHit(msgspec.Struct, frozen=True, kw_only=True):
     """Object-space surface hit with location and normal coordinate tuples."""
 
     location: tuple[float, ...]
@@ -28,30 +28,30 @@ class Hit(msgspec.Struct, frozen=True, kw_only=True):
 
 
 @contextmanager
-def meshed(source: bpy.types.Object, depsgraph: bpy.types.Depsgraph, *, preserve_all_data_layers: bool = False) -> Generator[Outcome[bpy.types.Mesh]]:
+def evaluated_mesh(source: bpy.types.Object, depsgraph: bpy.types.Depsgraph, *, preserve_all_data_layers: bool = False) -> Generator[Outcome[bpy.types.Mesh]]:
     """Yields evaluated mesh, cleared at scope exit."""
     copy = source.evaluated_get(depsgraph)
     try:
         yield (
             catch(copy.to_mesh, exception=RuntimeError)(preserve_all_data_layers=preserve_all_data_layers, depsgraph=depsgraph)
-            .map_error(partial(Fault.of, HostReason.REFUSED, source))
+            .map_error(partial(Fault.of, BlenderReason.REFUSED, source))
             .bind(lambda mesh: option.of_optional(mesh).to_result_with(partial(Fault.of, Reason.ABSENT, source, member="to_mesh")))
         )
     finally:
         copy.to_mesh_clear()
 
 
-def hit(source: bpy.types.Object, depsgraph: bpy.types.Depsgraph, origin: Vector, distance: float, direction: Option[Vector] = NOTHING) -> Outcome[Option[Hit]]:
+def surface_hit(source: bpy.types.Object, depsgraph: bpy.types.Depsgraph, origin: Vector, distance: float, direction: Option[Vector] = NOTHING) -> Outcome[Option[SurfaceHit]]:
     """Find the first surface hit in object space, returning nothing on a miss."""
 
-    def surface(found: tuple[bool, Vector, Vector, int], /) -> Option[Hit]:
+    def surface(found: tuple[bool, Vector, Vector, int], /) -> Option[SurfaceHit]:
         struck, location, normal, face = found
-        return Some(Hit(location=location[:], normal=normal[:], face=face)) if struck else NOTHING
+        return Some(SurfaceHit(location=location[:], normal=normal[:], face=face)) if struck else NOTHING
 
     query = partial(source.ray_cast, origin, direction.value) if isinstance(direction, Some) else partial(source.closest_point_on_mesh, origin)
-    return catch(query, exception=RuntimeError)(distance=distance, depsgraph=depsgraph).map(surface).map_error(partial(Fault.of, HostReason.REFUSED, source))
+    return catch(query, exception=RuntimeError)(distance=distance, depsgraph=depsgraph).map(surface).map_error(partial(Fault.of, BlenderReason.REFUSED, source))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Hit", "hit", "meshed"]
+__all__ = ["SurfaceHit", "surface_hit", "evaluated_mesh"]

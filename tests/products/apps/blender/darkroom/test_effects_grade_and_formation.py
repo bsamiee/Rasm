@@ -11,6 +11,7 @@ import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 import pytest
+
 from rasm.addons.lifecycle.identity import Identity
 from rasm.blender_host.pixels import assert_pixels_close
 from rasm.blender_host.plugin import Installed
@@ -20,12 +21,12 @@ from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import Stage, StagedEffect
 from rasm.compositing.effects.registration import SceneEffects
 from rasm.compositing.operations.blending import blended
-from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.values import Value
 from rasm.rasters.color.film import Film
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.sampling.integration import Precision
 from rasm.records.faults import Reason
+from rasm.records.fields import Identifier
 from rasm.testing.outcomes import refused, settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -366,7 +367,7 @@ def test_tone_curves_pin_anchor_and_preserve_monotonic_tones(
 )
 def test_tone_curves_refuse_undefined_mapping(
     installed: Installed,
-    build_stage: Callable[[NDArray[numpy.float32], Mapping[Key, Value], Precision | None], Stage],
+    build_stage: Callable[[NDArray[numpy.float32], Mapping[Identifier, Value], Precision | None], Stage],
     effect: Callable[[ModuleType], CompositorEffect[StagedEffect]],
     color: float,
     values: dict[str, Value],

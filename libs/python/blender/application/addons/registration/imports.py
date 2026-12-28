@@ -12,10 +12,10 @@ from rasm.addons.lifecycle.callbacks import ImportHandler
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.acquisitions import Tier
 from rasm.addons.registration.resources import Resource
-from rasm.datablocks.ids.blocks import released
-from rasm.datablocks.ids.marks import Key, local_marks
-from rasm.datablocks.ids.ownership import MarkedIDs, Saved
+from rasm.datablocks.ids.blocks import remove_ids
+from rasm.datablocks.ids.ownership import OwnedIds, OwnershipTag, Persistence
 from rasm.records.faults import Outcome
+from rasm.records.fields import Identifier
 
 if TYPE_CHECKING:
     from rasm.addons.registration.declarations import Acquisitions
@@ -24,8 +24,8 @@ if TYPE_CHECKING:
 
 
 @contextmanager
-def merging(identity: Identity, /) -> Generator[defaultdict[type[bpy.types.ID], list[Key]]]:
-    rows: defaultdict[type[bpy.types.ID], list[Key]] = defaultdict(list)
+def merging(identity: Identity, /) -> Generator[defaultdict[type[bpy.types.ID], list[Identifier]]]:
+    rows: defaultdict[type[bpy.types.ID], list[Identifier]] = defaultdict(list)
 
     def merged(context: bpy.types.BlendImportContext) -> Outcome[None]:
         database = bpy.data
@@ -35,7 +35,7 @@ def merging(identity: Identity, /) -> Generator[defaultdict[type[bpy.types.ID], 
             (block, keeper)
             for kind, keys in rows.items()
             if kind in kinds
-            for local in (tuple((block, mark) for block, mark in local_marks(database, identity.manifest.id, kind) if mark.key in keys),)
+            for local in (tuple((block, mark) for block, mark in OwnershipTag.local(database, identity.manifest.id, kind) if mark.key in keys),)
             for keepers in ({mark: block for block, mark in sorted(local, key=lambda pair: pair[0].session_uid, reverse=True)},)
             for block, mark in local
             if block in imported and block != (keeper := keepers[mark])
@@ -43,15 +43,15 @@ def merging(identity: Identity, /) -> Generator[defaultdict[type[bpy.types.ID], 
 
         for block, keeper in duplicates:
             block.user_remap(keeper)
-        return released(tuple(dict.fromkeys(block for block, _ in duplicates)), data=database).map(lambda _: None)
+        return remove_ids(tuple(dict.fromkeys(block for block, _ in duplicates)), data=database).map(lambda _: None)
 
     with ImportHandler(handlers=bpy.app.handlers.blend_import_post, body=merged).held(identity):
         yield rows
 
 
-def ownership_merge(ownership: MarkedIDs, identity: Identity, /) -> "Acquisitions":
+def ownership_merge(ownership: OwnedIds, identity: Identity, /) -> "Acquisitions":
     """Subscribes a saved single-holder policy to its extension's import merge."""
-    if not ownership.single or ownership.saved is Saved.NEVER:
+    if not ownership.single or ownership.persistence is Persistence.RUNTIME:
         return ()
 
     @contextmanager

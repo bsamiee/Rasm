@@ -18,9 +18,8 @@ import PyOpenColorIO
 from rasm.addons.lifecycle.identity import Identity
 from rasm.compositing.color.transforms import with_alpha
 from rasm.compositing.effects.entries import added_entry, COLOR_INPUT, COLOR_RESULT
-from rasm.datablocks.errors import HostReason
-from rasm.datablocks.ids.blocks import tracked
-from rasm.datablocks.ids.ownership import Saved
+from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.ids.ownership import Persistence
 from rasm.datablocks.ids.references import IdName
 from rasm.nodes.expressions.placement import group_input
 from rasm.nodes.expressions.terms import Expr, mixed
@@ -31,6 +30,7 @@ from rasm.nodes.trees.reconciliation import install_group
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.files.multilayer import Multilayer
 from rasm.records.faults import combined, Fault, Outcome, Reason
+from rasm.records.transactions import remove_on_exit
 from rasm.render_outputs.files.nodes import FileItem, FileItems
 from rasm.render_sessions.capture.files import exr_format, file_output
 
@@ -73,7 +73,7 @@ def capture(identity: Identity, render: Callable[[bpy.types.Scene], Outcome[obje
                     aov.name, aov.type = name, "VALUE"
                     return {key: Expr(kind=bpy.types.CompositorNodeRLayers, members={"scene": IdName.of(scene)}, socket=socket) for key, socket in (("value", name), ("coverage", "Alpha"))}
 
-                return tracked(release, aovs.remove, catch(aovs.add, exception=RuntimeError)().map_error(partial(Fault.of, HostReason.REFUSED, scene, member=name))).map(named)
+                return remove_on_exit(release, aovs.remove, catch(aovs.add, exception=RuntimeError)().map_error(partial(Fault.of, BlenderReason.REFUSED, scene, member=name))).map(named)
 
             def attached(passes: dict[str, Expr]) -> Outcome[bpy.types.SceneCompositorEffect]:
                 sources = {"image": fitted, **passes}
@@ -84,8 +84,8 @@ def capture(identity: Identity, render: Callable[[bpy.types.Scene], Outcome[obje
                     content=Some(FileItems(items={key: FileItem(name=key, socket_type=DATA_TYPES[term.socket_type]) for key, term in sources.items()})),
                 )
                 group = build_group("preview_capture", Interface(inputs=(COLOR_INPUT,), outputs=(COLOR_RESULT,)), {COLOR_RESULT.key: image.keeping(sink)}, bpy.types.CompositorNodeTree)
-                tree = group.bind(lambda graph: install_group(msgspec.structs.replace(graph, saved=Saved.NEVER, single=False), identity.manifest.id))
-                return tracked(release, bpy.data.node_groups.remove, tree).bind(partial(added_entry, release, scene))
+                tree = group.bind(lambda graph: install_group(msgspec.structs.replace(graph, saved=Persistence.RUNTIME, single=False), identity.manifest.id))
+                return remove_on_exit(release, bpy.data.node_groups.remove, tree).bind(partial(added_entry, release, scene))
 
             def read(item: str, *channels: str) -> Outcome[NDArray[numpy.float32]]:
                 return Multilayer.read(Path(directory, f"{item}.exr")).bind(lambda file: file.picked(("",), channels))

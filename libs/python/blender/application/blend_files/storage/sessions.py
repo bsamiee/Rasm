@@ -9,11 +9,11 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
 
-from rasm.datablocks.errors import HostReason
-from rasm.datablocks.operators import called, Operation, Setting
-from rasm.datablocks.rna.edits import restored
+from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.operators import call_operator, OperatorFunction, OperatorValue
 from rasm.records.faults import Fault, Outcome
 from rasm.records.files import make_folder
+from rasm.records.transactions import unwrap
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -59,7 +59,7 @@ class Pending[T]:
         try:
             step = self.poll()
         except (OSError, ReferenceError, RuntimeError) as cause:
-            step = Error(Fault.of(HostReason.REFUSED, self.target, cause))
+            step = Error(Fault.of(BlenderReason.REFUSED, self.target, cause))
         match step:
             case Ok(Some(value)):
                 return self._finish(Ok(value)).map(lambda _: NOTHING)
@@ -77,7 +77,7 @@ class Pending[T]:
         """Cancels outstanding work and reports cancellation."""
         if self.finished is None:
             return
-        cancelled = Fault.of(HostReason.CANCELLED, self.target)
+        cancelled = Fault.of(BlenderReason.CANCELLED, self.target)
         try:
             self.cancel()
         finally:
@@ -86,20 +86,20 @@ class Pending[T]:
             case Error(faults) if faults == cancelled:
                 return
             case result:
-                restored(result)
+                unwrap(result)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def opened(path: Path, /, **params: Setting) -> Outcome[BlendFile]:
+def opened(path: Path, /, **params: OperatorValue) -> Outcome[BlendFile]:
     """Opens a blend and reads the replacement session."""
-    return called(bpy.ops.wm.open_mainfile, {**params, "filepath": str(path)}).map(lambda _: BlendFile.read())
+    return call_operator(bpy.ops.wm.open_mainfile, {**params, "filepath": str(path)}).map(lambda _: BlendFile.read())
 
 
-def saved(path: Path, operator: Operation = bpy.ops.wm.save_as_mainfile, /, **params: Setting) -> Outcome[Path]:
+def saved(path: Path, operator: OperatorFunction = bpy.ops.wm.save_as_mainfile, /, **params: OperatorValue) -> Outcome[Path]:
     """Saves the session through a save operator and its keywords, returning the file written."""
-    return make_folder(path.parent).bind(lambda _: called(operator, {**params, "filepath": str(path)})).map(lambda _: path if params.get("copy") is True else Path(bpy.data.filepath))
+    return make_folder(path.parent).bind(lambda _: call_operator(operator, {**params, "filepath": str(path)})).map(lambda _: path if params.get("copy") is True else Path(bpy.data.filepath))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

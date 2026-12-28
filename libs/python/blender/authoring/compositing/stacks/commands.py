@@ -12,6 +12,8 @@ from expression import NOTHING, Ok, Option, option, Some
 from expression.collections import Block
 from expression.extra.result import catch
 import msgspec
+from rasm.image_data.sources.files import loaded
+from rasm.image_data.sources.tags import Tag
 
 from rasm.addons.commands.calls import BoundBody, Call
 from rasm.addons.commands.dialogs import Popup
@@ -27,28 +29,28 @@ from rasm.compositing.effects.records import Entry
 from rasm.compositing.render_layers.recombination import Recombination, Recombined
 from rasm.compositing.stacks.layers import Adjustment, Edit, IMAGE_OUTPUT, LAYERS, LayerStack, NodeSource, Order, OWNERSHIP, RenderPass, Source, StackLayer, StackTarget, TITLE
 from rasm.compositing.stacks.service import LayerStackService, nested_tree, Selection
-from rasm.datablocks.errors import HostReason
-from rasm.datablocks.ids.blocks import released, retained, tracked
-from rasm.datablocks.ids.marks import Key, Mark
-from rasm.datablocks.rna.enums import case_choices, choices, enum_choices, EnumItem
-from rasm.datablocks.rna.paths import rooted, Struct, subclass
+from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.ids.blocks import remove_ids
+from rasm.datablocks.ids.ownership import OwnershipTag
+from rasm.datablocks.rna.enums import enum_items, EnumItem
+from rasm.datablocks.rna.structs import bpy_type, BpyStruct, context_member
 from rasm.datablocks.rna.writes import written
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.image_data.sources.files import loaded
-from rasm.image_data.sources.tags import Tag
 from rasm.nodes.interfaces.records import item_key
 from rasm.nodes.trees.editing import created, group_set
 from rasm.nodes.trees.ownership import owned
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.fields import Identifier
 from rasm.records.lenses import Lens
+from rasm.records.transactions import commit, remove_on_exit
 from rasm.render_outputs.view_layers.selection import used
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-def view_layer_items(_owner: Struct, context: bpy.types.Context | None) -> tuple[EnumItem, ...]:
+def view_layer_items(_owner: BpyStruct, context: bpy.types.Context | None) -> tuple[EnumItem, ...]:
     """Used view layer items of the context scene."""
-    return choices((layer.name, layer.name, "") for scene in option.of_optional(context).bind(lambda held: option.of_optional(held.scene)).to_list() for layer in used(scene))
+    return enum_items((layer.name, layer.name, "") for scene in option.of_optional(context).bind(lambda held: option.of_optional(held.scene)).to_list() for layer in used(scene))
 
 
 class Switched(bpy.types.PropertyGroup):
@@ -72,7 +74,7 @@ class NodeKind(bpy.types.PropertyGroup):
         bpy.props.EnumProperty(
             name="Node Type",
             description="Compositor node class of the source",
-            items=choices(
+            items=enum_items(
                 (struct.identifier, struct.name, struct.description)
                 for kind in (getattr(bpy.types, name) for name in dir(bpy.types))
                 if isinstance(kind, type) and issubclass(kind, bpy.types.CompositorNode) and kind.is_registered_node_type()
@@ -85,7 +87,7 @@ class NodeKind(bpy.types.PropertyGroup):
 class LayerEdit(bpy.types.PropertyGroup):
     """Edit of a layer, its effect, or a mask at either level."""
 
-    action: Annotated[str, bpy.props.EnumProperty(name="Edit", items=enum_choices(Edit))]
+    action: Annotated[str, bpy.props.EnumProperty(name="Edit", items=enum_items(Edit))]
     layer: Annotated[int, bpy.props.IntProperty(name="Layer", description="Bottom-first layer index", min=0)]
     entry: Annotated[int, bpy.props.IntProperty(name="Effect", description="Effect index within the layer", default=-1, min=-1)]
     mask: Annotated[int, bpy.props.IntProperty(name="Mask", description="Mask index within the blend", default=-1, min=-1)]
@@ -113,7 +115,7 @@ class RecombinedSourced(bpy.types.PropertyGroup):
     """View layer and the terms a recombined layer sums."""
 
     layer: Annotated[str, bpy.props.EnumProperty(name="View Layer", description="Source view layer", items=view_layer_items)]
-    recombination: Annotated[str, bpy.props.EnumProperty(name="Sum", description="Light passes or light groups summed into beauty", items=case_choices(Recombination))]
+    recombination: Annotated[str, bpy.props.EnumProperty(name="Sum", description="Light passes or light groups summed into beauty", items=enum_items(Recombination))]
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -123,7 +125,7 @@ class RecombinedSourced(bpy.types.PropertyGroup):
 
 def new_stack(stacking: LayerStackService, call: Call[Empty]) -> Outcome[Answer]:
     """Create layer stack."""
-    return rooted(bpy.types.Scene, call.context).bind(lambda scene: stacking.made(scene, call.context)).map(lambda _: Done())
+    return context_member(call.context, bpy.types.Scene).bind(lambda scene: stacking.made(scene, call.context)).map(lambda _: Done())
 
 
 def duplicate_stack(stacking: LayerStackService, call: Call[Empty]) -> Outcome[Answer]:
@@ -131,9 +133,9 @@ def duplicate_stack(stacking: LayerStackService, call: Call[Empty]) -> Outcome[A
 
     def copied(scene: bpy.types.Scene, held: tuple[bpy.types.SceneCompositorEffect, bpy.types.NodeTree]) -> Outcome[Answer]:
         with ExitStack() as rollback:
-            return retained(stacking.copied(rollback, scene, held[1]).bind(lambda owned_tree: stacking.switched(scene, owned_tree, call.context)).map(lambda _: Done()), rollback)
+            return commit(stacking.copied(rollback, scene, held[1]).bind(lambda owned_tree: stacking.switched(scene, owned_tree, call.context)).map(lambda _: Done()), rollback)
 
-    return rooted(bpy.types.Scene, call.context).bind(lambda scene: stacking.head(scene).bind(partial(copied, scene)))
+    return context_member(call.context, bpy.types.Scene).bind(lambda scene: stacking.head(scene).bind(partial(copied, scene)))
 
 
 def remove_stack(stacking: LayerStackService, call: Call[Empty]) -> Outcome[Answer]:
@@ -142,17 +144,17 @@ def remove_stack(stacking: LayerStackService, call: Call[Empty]) -> Outcome[Answ
     def remove(scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, tree: bpy.types.NodeTree) -> Outcome[Done]:
         return (
             catch(scene.compositor_effects.remove, exception=RuntimeError)(entry)
-            .map_error(partial(Fault.of, HostReason.REFUSED, tree.name))
-            .bind(lambda _: released((tree,) if tree.users == int(tree.use_fake_user) else ()))
+            .map_error(partial(Fault.of, BlenderReason.REFUSED, tree.name))
+            .bind(lambda _: remove_ids((tree,) if tree.users == int(tree.use_fake_user) else ()))
             .map(lambda _: Done())
         )
 
-    return rooted(bpy.types.Scene, call.context).bind(lambda scene: stacking.head(scene).bind(lambda held: remove(scene, *held)))
+    return context_member(call.context, bpy.types.Scene).bind(lambda scene: stacking.head(scene).bind(lambda held: remove(scene, *held)))
 
 
 def switch_stack(stacking: LayerStackService, call: Call[Switched]) -> Outcome[Answer]:
     """Edit another stack."""
-    return combined(rooted(bpy.types.Scene, call.context), stacking.named(call.properties.stack)).bind(lambda scene, named: stacking.switched(scene, named, call.context)).map(lambda _: Done())
+    return combined(context_member(call.context, bpy.types.Scene), stacking.named(call.properties.stack)).bind(lambda scene, named: stacking.switched(scene, named, call.context)).map(lambda _: Done())
 
 
 def edit_nested_stack(stacking: LayerStackService, call: Call[Empty]) -> Outcome[Answer]:
@@ -160,7 +162,7 @@ def edit_nested_stack(stacking: LayerStackService, call: Call[Empty]) -> Outcome
     inner = stacking.selected(call.context).bind(
         lambda held: held.layer.bind(lambda layer: nested_tree(stacking.identity, held.tree, layer).to_result_with(partial(Fault.of, Reason.ABSENT, TITLE, member=layer.node)))
     )
-    return combined(rooted(bpy.types.Scene, call.context), inner).bind(lambda scene, inner_tree: stacking.switched(scene, inner_tree, call.context)).map(lambda _: Done())
+    return combined(context_member(call.context, bpy.types.Scene), inner).bind(lambda scene, inner_tree: stacking.switched(scene, inner_tree, call.context)).map(lambda _: Done())
 
 
 # --- [LAYERS]
@@ -211,13 +213,13 @@ def add_render_pass_layer(stacking: LayerStackService, call: Call[PassSourced]) 
 def add_recombined_layer(stacking: LayerStackService, call: Call[RecombinedSourced]) -> Outcome[Answer]:
     """Add beauty from view layer light."""
     layer, picked = call.properties.layer, call.properties.recombination
-    recombination = catch(msgspec.convert, exception=msgspec.ValidationError)({"kind": picked}, Recombination.__value__).map_error(partial(Fault.of, HostReason.REFUSED, picked))
+    recombination = catch(msgspec.convert, exception=msgspec.ValidationError)({"kind": picked}, Recombination.__value__).map_error(partial(Fault.of, BlenderReason.REFUSED, picked))
     return recombination.bind(lambda chosen: insert_layers(stacking, call.context, (partial(sourced_layer, layer, Recombined(layer=layer, recombination=chosen)),))).map(lambda _: Done())
 
 
 def add_node_layer(stacking: LayerStackService, call: Call[NodeKind]) -> Outcome[Answer]:
     """Add source node at first enabled output."""
-    return subclass(bpy.types.Node, call.properties.node).bind(lambda kind: insert_layers(stacking, call.context, (partial(noded_layer, stacking, kind, Ok),))).map(lambda _: Done())
+    return bpy_type(bpy.types.Node, call.properties.node).bind(lambda kind: insert_layers(stacking, call.context, (partial(noded_layer, stacking, kind, Ok),))).map(lambda _: Done())
 
 
 def add_nested_stack(stacking: LayerStackService, call: Call[Switched]) -> Outcome[Answer]:
@@ -238,7 +240,7 @@ def add_media(stacking: LayerStackService, call: Call[Empty]) -> Outcome[Answer]
     ).map(lambda _: Done())
 
 
-def insert_layers(stacking: LayerStackService, context: bpy.types.Context, layers: tuple[Callable[[ExitStack, bpy.types.NodeTree, Key], Outcome[StackLayer]], ...]) -> Outcome[bool]:
+def insert_layers(stacking: LayerStackService, context: bpy.types.Context, layers: tuple[Callable[[ExitStack, bpy.types.NodeTree, Identifier], Outcome[StackLayer]], ...]) -> Outcome[bool]:
     """Inserts layers after the active layer under fresh keys."""
 
     def insert(held: Selection) -> Outcome[bool]:
@@ -246,7 +248,7 @@ def insert_layers(stacking: LayerStackService, context: bpy.types.Context, layer
 
         with ExitStack() as rollback:
             added = accumulated(layer(rollback, held.tree, key) for layer, key in zip(layers, keys))
-            return retained(
+            return commit(
                 added.bind(lambda made: stacking.replaced(context, held, LayerStack((*held.record.layers[:at], *made, *held.record.layers[at:])), at + len(made) - 1 if made else held.active)),
                 rollback,
             )
@@ -254,18 +256,18 @@ def insert_layers(stacking: LayerStackService, context: bpy.types.Context, layer
     return stacking.selected(context).bind(insert)
 
 
-def sourced_layer(name: str, source: Source, _scope: ExitStack, _tree: bpy.types.NodeTree, key: Key) -> Outcome[StackLayer]:
+def sourced_layer(name: str, source: Source, _scope: ExitStack, _tree: bpy.types.NodeTree, key: Identifier) -> Outcome[StackLayer]:
     """Layer under key whose source no node holds."""
     return Ok(StackLayer(key=key, name=name, source=source))
 
 
-def copied_layer(stacking: LayerStackService, source: bpy.types.NodeTree, layer: StackLayer, scope: ExitStack, tree: bpy.types.NodeTree, key: Key) -> Outcome[StackLayer]:
+def copied_layer(stacking: LayerStackService, source: bpy.types.NodeTree, layer: StackLayer, scope: ExitStack, tree: bpy.types.NodeTree, key: Identifier) -> Outcome[StackLayer]:
     """Copy of a layer of the `source` stack under key, with the settings of its source node there."""
     copy = msgspec.structs.replace(layer, key=key)
     return accumulated(
         Snapshot.capture(node).bind(
-            lambda snapshot_val: tracked(scope, tree.nodes.remove, created(tree, type(node))).bind(
-                lambda made: snapshot_val.apply(made).outcome.bind(lambda _: Mark(key=copy.node).write(stacking.identity.manifest.id, made))
+            lambda snapshot_val: remove_on_exit(scope, tree.nodes.remove, created(tree, type(node))).bind(
+                lambda made: snapshot_val.apply(made).outcome.bind(lambda _: OwnershipTag(key=copy.node).write(stacking.identity.manifest.id, made))
             )
         )
         for node in option.of_optional(owned(source, stacking.identity.manifest.id).get(layer.node)).to_list()
@@ -273,7 +275,7 @@ def copied_layer(stacking: LayerStackService, source: bpy.types.NodeTree, layer:
 
 
 def noded_layer(
-    stacking: LayerStackService, kind: type[bpy.types.Node], setup: Callable[[bpy.types.Node], Outcome[object]], scope: ExitStack, tree: bpy.types.NodeTree, key: Key
+    stacking: LayerStackService, kind: type[bpy.types.Node], setup: Callable[[bpy.types.Node], Outcome[object]], scope: ExitStack, tree: bpy.types.NodeTree, key: Identifier
 ) -> Outcome[StackLayer]:
     """Layer of a new owned source node set up by `setup`, reading the node's first enabled output."""
 
@@ -281,8 +283,8 @@ def noded_layer(
         output = Block.of_seq(node.outputs).filter(lambda socket: socket.enabled).try_head().to_result_with(partial(Fault.of, Reason.ABSENT, kind, member="outputs"))
         return output.map(lambda socket: StackLayer(key=key, name=node.bl_label, source=NodeSource(node=node.bl_idname, output=socket.name)))
 
-    return tracked(scope, tree.nodes.remove, created(tree, kind)).bind(
-        lambda node: Mark(key=item_key(key, StackLayer.source)).write(stacking.identity.manifest.id, node).bind(lambda _: setup(node)).bind(lambda _: first(node))
+    return remove_on_exit(scope, tree.nodes.remove, created(tree, kind)).bind(
+        lambda node: OwnershipTag(key=item_key(key, StackLayer.source)).write(stacking.identity.manifest.id, node).bind(lambda _: setup(node)).bind(lambda _: first(node))
     )
 
 
@@ -323,7 +325,7 @@ def edit_layer(stacking: LayerStackService, call: Call[LayerEdit]) -> Outcome[An
         done = held.record.edited(edit, target, lambda record: stacking.rows.offering(type(record)).bind(lambda row: row.seeded(scene)))
         return done.bind(lambda parts: stacking.replaced(context, held, parts[0], parts[1]).map(lambda changed: (changed, parts[2])))
 
-    def reindexed(scene: bpy.types.Scene, held: Selection, target: StackTarget, base: Key) -> Outcome[bool]:
+    def reindexed(scene: bpy.types.Scene, held: Selection, target: StackTarget, base: Identifier) -> Outcome[bool]:
         def moved(values: Snapshot, done: tuple[bool, Order]) -> Outcome[bool]:
             changed, order = done
             routes = tuple((item_key(base, prior + 1), item_key(base, new + 1)) for new, old in enumerate(order) if old != Some(new) for prior in old.to_list())
@@ -357,7 +359,7 @@ def edit_layer(stacking: LayerStackService, call: Call[LayerEdit]) -> Outcome[An
                 return within(target.layer).bind(lambda layer: reindexed(scene, held, target, target.prefix(layer.key)))
 
     return (
-        combined(rooted(bpy.types.Scene, context), stacking.selected(context))
+        combined(context_member(context, bpy.types.Scene), stacking.selected(context))
         .bind(applied)
         .map(lambda changed: Done() if changed else Unchanged(reason=f"{bpy.path.display_name(edit.name.lower())} changes nothing"))
     )
@@ -366,7 +368,7 @@ def edit_layer(stacking: LayerStackService, call: Call[LayerEdit]) -> Outcome[An
 def add_effect_to_layer(stacking: LayerStackService, call: Call[Choice]) -> Outcome[Answer]:
     """Add chosen effect to selected layer."""
     return (
-        combined(stacking.rows.offering(call.properties.kind).bind(lambda found: rooted(bpy.types.Scene, call.context).bind(found.seeded)), stacking.selected(call.context))
+        combined(stacking.rows.offering(call.properties.kind).bind(lambda found: context_member(call.context, bpy.types.Scene).bind(found.seeded)), stacking.selected(call.context))
         .bind(lambda record, selected: stacking.appended(call.context, selected, Entry(record)))
         .map(lambda _: Done())
     )
@@ -384,11 +386,11 @@ def operators(identity: Identity, stacking: Callable[[Identity], Outcome[LayerSt
     def command[T: bpy.types.PropertyGroup](body: Callable[[LayerStackService, Call[T]], Outcome[Answer]], form: type[T], invoke: Option[Invoke[T]] = NOTHING) -> tuple[object, Command]:
         return body, Operator[T](form=form, run=BoundBody(stacking, body), invoke=invoke)
 
-    def stacks(_owner: Struct, _context: bpy.types.Context | None) -> tuple[EnumItem, ...]:
-        return choices((tree.name, tree.name, "") for tree, _ in OWNERSHIP.held(identity.manifest.id))
+    def stacks(_owner: BpyStruct, _context: bpy.types.Context | None) -> tuple[EnumItem, ...]:
+        return enum_items((tree.name, tree.name, "") for tree, _ in OWNERSHIP.blocks(identity.manifest.id))
 
     def layers(owner: Copied, _context: bpy.types.Context | None) -> tuple[EnumItem, ...]:
-        return choices(
+        return enum_items(
             (row.key, row.name, "")
             for service in stacking(identity).to_option().to_list()
             for tree in service.named(owner.stack).to_option().to_list()
@@ -396,7 +398,7 @@ def operators(identity: Identity, stacking: Callable[[Identity], Outcome[LayerSt
         )
 
     switched, copied = rebound(Switched, stack=Callbacks(items=stacks)), rebound(Copied, stack=Callbacks(items=stacks), layer=Callbacks[Copied](items=layers))
-    chosen = rebound(Choice, kind=Callbacks(items=choices((row.kind, row.title, row.description) for row in accepted)))
+    chosen = rebound(Choice, kind=Callbacks(items=enum_items((row.kind, row.title, row.description) for row in accepted)))
     extensions = tuple(sorted(set(bpy.path.__dict__.get("extensions_image", ())) | set(bpy.path.__dict__.get("extensions_movie", ()))))
     return MappingProxyType(
         dict((

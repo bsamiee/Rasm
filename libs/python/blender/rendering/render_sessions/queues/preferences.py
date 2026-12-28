@@ -11,7 +11,7 @@ from expression import Option, Some
 from expression.extra.result import catch
 import numpy
 
-from rasm.datablocks.rna.enums import case_choices
+from rasm.datablocks.rna.enums import enum_items
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.render_jobs.queues.notices import Endpoint, Listener
 from rasm.render_jobs.workers.supervision import Machine
@@ -19,7 +19,7 @@ from rasm.render_jobs.workers.targets import JobFile, Renderon, Target
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-TARGET_CHOICES: Final = case_choices(Target)
+TARGET_CHOICES: Final = enum_items(Target)
 
 DEFAULT_TARGET: Final = TARGET_CHOICES[0][4]
 

@@ -11,7 +11,7 @@ from expression.extra.result import catch
 from mathutils import Matrix, Vector
 import msgspec
 
-from rasm.datablocks.errors import HostReason
+from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.evaluation.transforms import matrix_rows
 from rasm.rasters.geometry.frames import Rectangle
 from rasm.records.faults import combined, Fault, Outcome, Reason
@@ -46,7 +46,7 @@ class CameraProjection(msgspec.Struct, frozen=True, kw_only=True):
                 return Error(Fault.of(Reason.OUTSIDE, camera, member="linear render-view projection"))
             case bpy.types.Camera(type=("PERSP" | "ORTHO") as kind) as lens if min(size) > 0 and all(math.isfinite(value) and value > 0.0 for value in pixel_aspect):
                 projected = catch(source.calc_matrix_camera, exception=RuntimeError)(depsgraph, x=width, y=height, scale_x=scale_x, scale_y=scale_y).map_error(
-                    partial(Fault.of, HostReason.REFUSED, camera, member="calc_matrix_camera")
+                    partial(Fault.of, BlenderReason.REFUSED, camera, member="calc_matrix_camera")
                 )
             case bpy.types.Camera(type="PERSP" | "ORTHO"):
                 return Error(Fault.of(Reason.OUTSIDE, camera, (size, pixel_aspect), member="positive raster size and pixel aspect"))
@@ -62,7 +62,7 @@ class CameraProjection(msgspec.Struct, frozen=True, kw_only=True):
             matrix[0] -= (2.0 * shift * view_factor) * matrix[3]
             return engine.camera_model_matrix(evaluated), matrix
 
-        return projected.bind(lambda matrix: catch(posed, exception=RuntimeError)(matrix).map_error(partial(Fault.of, HostReason.REFUSED, camera))).map(
+        return projected.bind(lambda matrix: catch(posed, exception=RuntimeError)(matrix).map_error(partial(Fault.of, BlenderReason.REFUSED, camera))).map(
             lambda matrices: cls.from_matrices(*matrices, perspective=kind == "PERSP")
         )
 
@@ -85,7 +85,7 @@ class CameraProjection(msgspec.Struct, frozen=True, kw_only=True):
         """Copies the active projection of a Blender viewport region."""
         return (
             catch(view.view_matrix.inverted, exception=ValueError)()
-            .map_error(partial(Fault.of, HostReason.REFUSED, view, member="view_matrix"))
+            .map_error(partial(Fault.of, BlenderReason.REFUSED, view, member="view_matrix"))
             .map(lambda pose: cls.from_matrices(pose, view.window_matrix, perspective=view.is_perspective))
         )
 
@@ -102,7 +102,7 @@ class CameraProjection(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def view(self) -> Outcome[Matrix]:
         """World-to-camera transform."""
-        return catch(self.pose.inverted, exception=ValueError)().map_error(lambda error: Fault.of(HostReason.REFUSED, "camera pose", error))
+        return catch(self.pose.inverted, exception=ValueError)().map_error(lambda error: Fault.of(BlenderReason.REFUSED, "camera pose", error))
 
     def cropped(self, bounds: Rectangle, /) -> Self:
         """Fills the raster with the given normalized left, bottom, right, and top bounds."""
@@ -134,7 +134,7 @@ class CameraProjection(msgspec.Struct, frozen=True, kw_only=True):
         return (
             Ok(depth)
             .filter_with(lambda value: math.isfinite(value) and value > 0.0, lambda _: Fault.of(Reason.OUTSIDE, depth, member="positive camera depth"))
-            .bind(lambda _: catch(self.matrix.inverted, exception=ValueError)().map_error(partial(Fault.of, HostReason.REFUSED, self)))
+            .bind(lambda _: catch(self.matrix.inverted, exception=ValueError)().map_error(partial(Fault.of, BlenderReason.REFUSED, self)))
             .bind(lambda inverse: catch(projected, exception=ZeroDivisionError)(inverse).map_error(partial(Fault.of, Reason.OUTSIDE, self)))
         )
 

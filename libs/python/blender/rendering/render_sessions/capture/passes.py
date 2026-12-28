@@ -9,7 +9,7 @@ from expression import NOTHING, Option, Some
 import PyOpenColorIO
 
 from rasm.addons.lifecycle.identity import Identity
-from rasm.datablocks.evaluation.depsgraph import SceneSample
+from rasm.datablocks.evaluation.depsgraph import SceneFrame
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.snapshots.restoration import temporary
 from rasm.rasters.color.processors import color_space
@@ -46,7 +46,7 @@ def capture_passes(
     def captured(selected: Option[bpy.types.ViewLayer], space: PyOpenColorIO.ColorSpace) -> Outcome[None]:
         with ExitStack() as scope:
             scope.enter_context(intermediate(identity, scene))
-            SceneSample.preserve(scope, scene)
+            SceneFrame.preserve(scope, scene)
             temporary(
                 scope,
                 settings,
@@ -59,7 +59,7 @@ def capture_passes(
                 use_stamp_scene=True,
                 filepath=os.fsdecode(bpy.path.template_escape(os.fspath(path))),
             )
-            SceneSample(frame, subframe).apply(scene)
+            SceneFrame(frame, subframe).apply(scene)
             layers = selected.map(lambda held: (held,)).default_with(lambda: used(scene))
             requests = tuple(PassRequest(layer=held.name, flags=flags) for held in layers)
             return (

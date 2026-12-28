@@ -14,7 +14,7 @@ from numpy.typing import NDArray
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.compositing.render_layers.pass_files import ROUTING
-from rasm.datablocks.errors import HostReason
+from rasm.datablocks.errors import BlenderReason
 from rasm.rasters.files.buffers import Depth, unassociated
 from rasm.rasters.files.cryptomatte import Matte
 from rasm.rasters.files.documents import Document, LayerGroup, PixelLayer
@@ -46,7 +46,7 @@ def exported(scene: bpy.types.Scene, file: Written, identity: Identity) -> Outco
             .default_value(Ok(NOTHING))
             .bind(lambda view: path.literal(layer.name, Output.MATTE, Some(entity.pass_name), scene.frame_current, suffix=Some(f"{view.map(lambda held: held.file_suffix).default_value('')}.exr")))
             .map(str)
-            .filter_with(lambda target: target != file.path, lambda target: Fault.of(HostReason.TAKEN, target, member=file.path))
+            .filter_with(lambda target: target != file.path, lambda target: Fault.of(BlenderReason.TAKEN, target, member=file.path))
             .bind(
                 lambda target: matte.sampler().bind(
                     lambda coverage: Multilayer.written(

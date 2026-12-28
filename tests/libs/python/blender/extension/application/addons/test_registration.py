@@ -23,7 +23,7 @@ from rasm.addons.registration.registries import CliCommand
 from rasm.addons.registration.resources import Resource
 from rasm.addons.settings.attachments import Attachment
 from rasm.blender_host.plugin import BlendFile, Registered
-from rasm.datablocks.errors import HostReason
+from rasm.datablocks.errors import BlenderReason
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.testing.outcomes import refused, settled
 
@@ -118,7 +118,7 @@ def test_late_refusal_rolls_back_attachment_and_preserves_property_group_name(ad
     assert pointer not in bpy.types.Scene.bl_rna.properties
 
     with Registration(addon.__name__, (attachment, RefusingOperator)).opened() as outcome:
-        refused(outcome, HostReason.UNREGISTERED, subject=RefusingOperator.__name__, cause=RuntimeError)
+        refused(outcome, BlenderReason.UNREGISTERED, subject=RefusingOperator.__name__, cause=RuntimeError)
 
     assert pointer not in bpy.types.Scene.bl_rna.properties
     assert refusal not in dir(operators)
@@ -126,7 +126,7 @@ def test_late_refusal_rolls_back_attachment_and_preserves_property_group_name(ad
     assert ProbeSettings.__name__ == "ProbeSettings"
 
     with Registration(addon.__name__, (RefusingGroup,)).opened() as group_outcome:
-        refused(group_outcome, HostReason.UNREGISTERED, subject="RefusingGroup")
+        refused(group_outcome, BlenderReason.UNREGISTERED, subject="RefusingGroup")
     assert "bl_rna" not in vars(RefusingGroup)
     assert RefusingGroup.__name__ == "RefusingGroup"
 
@@ -157,7 +157,7 @@ def test_foreign_class_collision_preserves_foreign_operator(addon: ModuleType, i
         assert getattr(operators, foreign)() == {"FINISHED"}
         del scene["foreign_ran"]
         with Registration(addon.__name__, (attachment, ForeignOperator)).opened() as outcome:
-            refused(outcome, HostReason.UNREGISTERED, subject=ForeignOperator.__name__)
+            refused(outcome, BlenderReason.UNREGISTERED, subject=ForeignOperator.__name__)
         assert foreign in dir(operators)
         assert getattr(operators, foreign)() == {"FINISHED"}
         assert scene["foreign_ran"] is True
@@ -167,7 +167,7 @@ def test_foreign_class_collision_preserves_foreign_operator(addon: ModuleType, i
 def test_registration_refuses_cycles_without_acquiring_either_class(addon: ModuleType, identity: Identity) -> None:
     """A dependency cycle must leave neither class registered."""
     with Registration(addon.__name__, (CycleA, CycleB)).opened() as cyclic:
-        refused(cyclic, HostReason.UNREGISTERED)
+        refused(cyclic, BlenderReason.UNREGISTERED)
 
     assert all(bpy.types.PropertyGroup.bl_rna_get_subclass_py(identity.name(bpy.types.PropertyGroup, group.__name__)) is None for group in (CycleA, CycleB))
 
@@ -237,7 +237,7 @@ def test_cli_command_decodes_base64_json_and_refuses_missing_or_corrupt_args(reg
 
 
 def test_scheduler_and_telemetry_drain_bound_stalls_and_deduplicate_faults(tmp_path: Path) -> None:
-    """`Scheduler` drains multi-step work synchronously in background, bounds non-progress with `HostReason.LOCKED`, and `Telemetry` deduplicates identical faults."""
+    """`Scheduler` drains multi-step work synchronously in background, bounds non-progress with `BlenderReason.LOCKED`, and `Telemetry` deduplicates identical faults."""
     records: list[logging.LogRecord] = []
 
     class Capture(logging.Handler):
@@ -256,7 +256,7 @@ def test_scheduler_and_telemetry_drain_bound_stalls_and_deduplicate_faults(tmp_p
         settled(scheduler.waiting(_Work(map(steps.append, expected))))
         assert tuple(steps) == expected
 
-        refused(scheduler.waiting(_Work(repeat(None))), HostReason.LOCKED)
+        refused(scheduler.waiting(_Work(repeat(None))), BlenderReason.LOCKED)
 
         fault = Fault.of(Reason.INVALID, "probe", "bad input")
         assert telemetry.spanned("probe.fail", lambda: Error(fault)) == Error(fault)

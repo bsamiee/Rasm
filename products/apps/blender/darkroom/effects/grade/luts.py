@@ -12,6 +12,7 @@ from expression import NOTHING, Ok, Option, option, Some
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.image_data.color.views import ColorSpace
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.file_browser import Open, Save
@@ -26,11 +27,9 @@ from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.inputs import captured, entered, path_key, value, valued
 from rasm.compositing.effects.installation import CompositorEffect, FromFile
 from rasm.compositing.effects.records import CompositorRecord, Mix, Prepared, Stage, StagedEffect
-from rasm.datablocks.ids.marks import Key
-from rasm.datablocks.rna.enums import choices, enum_choices, EnumItem
-from rasm.datablocks.rna.paths import rooted
+from rasm.datablocks.rna.enums import enum_items, EnumItem
+from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
-from rasm.image_data.color.views import ColorSpace
 from rasm.nodes.expressions.terms import Expr
 from rasm.nodes.interfaces.declarations import Interface
 from rasm.nodes.interfaces.ports import Fixed, Socket
@@ -39,6 +38,7 @@ from rasm.rasters.color.processors import bracketed, converted, processor
 from rasm.rasters.files.buffers import located, pixels
 from rasm.rasters.files.luts import corrections, LutFormat
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, typed
+from rasm.records.fields import Identifier
 from rasm.render_sessions.calibration.lut_cache import reloaded
 from rasm.render_sessions.calibration.luts import extension, Writing
 from rasm.render_sessions.editors.fields import FilePath
@@ -90,7 +90,7 @@ class Exported(Writing):
     """Correction written in an exact transform format, alone or resolved between scene-linear conversions."""
 
     name: Annotated[str, bpy.props.StringProperty(name="Entry", description="Compositor entry name")]
-    source: Annotated[str, bpy.props.EnumProperty(name="Source", items=enum_choices(Source))]
+    source: Annotated[str, bpy.props.EnumProperty(name="Source", items=enum_items(Source))]
 
 
 class Lookup(StagedEffect, frozen=True, kw_only=True):
@@ -147,7 +147,7 @@ def _file_corrections(identity: Identity, path: str) -> Outcome[tuple[tuple[Opti
 def named_corrections(identity: Identity, operator: Imported, _context: bpy.types.Context | None) -> tuple[EnumItem, ...]:
     """ASC correction rows in file order, each value fixed to its file position."""
     found = typed(str, operator, getattr(operator, "filepath", None)).bind(partial(_file_corrections, identity))
-    return choices((str(position), name.default_value(str(position + 1)), "", "NONE", position) for rows in found.to_option().to_list() for position, (name, _) in enumerate(rows))
+    return enum_items((str(position), name.default_value(str(position + 1)), "", "NONE", position) for rows in found.to_option().to_list() for position, (name, _) in enumerate(rows))
 
 
 def import_cdl(call: Call[Imported]) -> Outcome[Answer]:
@@ -159,7 +159,7 @@ def import_cdl(call: Call[Imported]) -> Outcome[Answer]:
             partial(Fault.of, Reason.ABSENT, path, member=properties.correction)
         )
 
-    entry = rooted(bpy.types.Scene, call.context).bind(lambda scene: cdl.named(call.identity, scene, properties.name))
+    entry = context_member(call.context, bpy.types.Scene).bind(lambda scene: cdl.named(call.identity, scene, properties.name))
     return (
         combined(_file_corrections(call.identity, path).bind(chosen), entry)
         .bind(
@@ -185,7 +185,7 @@ def export_cdl(call: Call[Exported]) -> Outcome[Answer]:
                 return Ok(PyOpenColorIO.GroupTransform([held]))
 
     return (
-        rooted(bpy.types.Scene, call.context)
+        context_member(call.context, bpy.types.Scene)
         .bind(lambda scene: cdl.named(call.identity, scene, properties.name))
         .bind(lambda entry: captured(call.identity, entry))
         .map(valued)
@@ -196,7 +196,7 @@ def export_cdl(call: Call[Exported]) -> Outcome[Answer]:
     )
 
 
-def cdl_transform(values: Mapping[Key, Value]) -> Outcome[PyOpenColorIO.CDLTransform]:
+def cdl_transform(values: Mapping[Identifier, Value]) -> Outcome[PyOpenColorIO.CDLTransform]:
     """Fresh OCIO CDL operation of the entry's slope, offset, power, and saturation."""
 
     def correction(sop: tuple[tuple[float, float, float], ...], saturation: float) -> PyOpenColorIO.CDLTransform:
@@ -217,7 +217,7 @@ def lookup_parts(identity: Identity, record: Lookup, config: PyOpenColorIO.Confi
 def lookup_reload(call: Call[Named]) -> Outcome[Answer]:
     """Rebuild the entry from its LUT file."""
     return (
-        rooted(bpy.types.Scene, call.context)
+        context_member(call.context, bpy.types.Scene)
         .bind(lambda scene: lookup.named(call.identity, scene, call.properties.name).bind(lambda entry: lookup.revised(call.identity, scene, entry, Ok)))
         .map(lambda changed: Done() if changed else Unchanged(reason=f"{call.properties.name} matches its reloaded file"))
     )

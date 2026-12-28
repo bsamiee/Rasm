@@ -27,19 +27,19 @@ from rasm.addons.registration.declarations import Acquisitions, Declaration
 from rasm.addons.registration.registries import CliCommand
 from rasm.addons.settings.text import TextRecord
 from rasm.compositing.render_layers.routing import RoutingRow
-from rasm.datablocks.ids.blocks import retained
-from rasm.datablocks.ids.marks import Key
-from rasm.datablocks.rna.edits import assigned
-from rasm.datablocks.rna.paths import rooted
+from rasm.datablocks.rna.structs import context_member
+from rasm.datablocks.rna.writes import assigned
 from rasm.editors.elements.preferences import Preference
 from rasm.editors.layout import buttons, containers, rows
 from rasm.editors.layout.rows import FUNCTIONS
 from rasm.editors.layout.sections import Section
 from rasm.editors.layout.text import Label
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, typed
+from rasm.records.fields import Identifier
 from rasm.records.files import RecordFile
 from rasm.records.hashes import content_hash
 from rasm.records.names import label
+from rasm.records.transactions import commit
 from rasm.render_jobs.queues.files import RunFile
 from rasm.render_jobs.queues.inventory import FixedCamera, MarkedCamera, RenderFrames
 from rasm.render_jobs.queues.progress import Progress
@@ -74,7 +74,7 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
     preparing: Option[Callable[[Identity, Plan], Outcome[Plan]]] = NOTHING
     temporal: Option[Temporal] = NOTHING
     record: ClassVar[TextRecord[Queued]] = TextRecord(key="queue", form=Queued)
-    key: ClassVar[Key] = "render_queue"
+    key: ClassVar[Identifier] = "render_queue"
 
     # --- [COMMANDS]
 
@@ -255,8 +255,8 @@ def dispatch(dispatcher: Dispatcher, call: Call[Dispatch]) -> Outcome[Done]:
         combined(
             dispatcher.planned(context, call.properties, moment, revising=dispatcher.preparing),
             dispatcher.preference.read(identity),
-            rooted(bpy.types.WindowManager, context),
-            rooted(bpy.types.Preferences, context),
+            context_member(context, bpy.types.WindowManager),
+            context_member(context, bpy.types.Preferences),
         )
         .bind(planned)
         .bind(lambda done: dispatcher.watched().map(lambda _: done))
@@ -280,7 +280,7 @@ def launched(dispatcher: Dispatcher, plan: Plan, preferences: QueuePreferences, 
                 .bind(lambda _: assigned(queued, {("plan",): stem}))
                 .bind(lambda _: host.launch(host.argv(RunCommand.PREPARE, arguments, file=str(capture)), detached=True))
             )
-            return retained(child, rollback).map(partial(state.started, arguments)).map(reported)
+            return commit(child, rollback).map(partial(state.started, arguments)).map(reported)
 
     def reported(_: None) -> Done:
         identity.telemetry.logger.info("Plan sent", plan=stem, jobs=len(plan.scopes))

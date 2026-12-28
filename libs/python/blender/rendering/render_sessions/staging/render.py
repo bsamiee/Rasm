@@ -23,7 +23,7 @@ from rasm.compositing.effects.records import requires_preparation
 from rasm.compositing.effects.registration import SceneEffects
 from rasm.compositing.stacks.service import LayerStackService, stacked_by
 from rasm.compositing.stacks.staging import stack_stages
-from rasm.datablocks.evaluation.depsgraph import SceneSample
+from rasm.datablocks.evaluation.depsgraph import SceneFrame
 from rasm.rasters.geometry.frames import Raster
 from rasm.rasters.sampling.integration import Precision
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
@@ -69,7 +69,7 @@ class _StagedJob:
             case _:
                 return Ok(None)
 
-    def frame(self, directory: Path, sample: SceneSample, engine: str, original: tuple[Authored, ...], staged: tuple[Preparation, ...], call: RenderCall, *, spill: bool) -> Outcome[None]:
+    def frame(self, directory: Path, sample: SceneFrame, engine: str, original: tuple[Authored, ...], staged: tuple[Preparation, ...], call: RenderCall, *, spill: bool) -> Outcome[None]:
         """Captures the frame render once under the authored groups and engines, then prepares each staged entry from its replayed prefix."""
         path = directory / f"{sample.frame}_entering.exr"
         raw = call.raw if sample.subframe == 0.0 else None
@@ -118,7 +118,7 @@ class _StagedJob:
             return reader(layer)
 
         def read(source: bpy.types.Scene, layer: bpy.types.ViewLayer) -> Outcome[tuple[Tile, ...]]:
-            sample = SceneSample.of(scene)
+            sample = SceneFrame.of(scene)
             reader = self.replay.reader(sample, source)
             return Ok(()) if reader is None else loaded(reader, layer.name)
 
@@ -129,7 +129,7 @@ class _StagedJob:
 
                 def completed() -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
                     def framed(_: tuple[None, ...]) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
-                        seq.iter(SceneSample(frames[0], subframe).apply)(self.staging.sources)
+                        seq.iter(SceneFrame(frames[0], subframe).apply)(self.staging.sources)
                         return NativeRenderer().rendered(self.staging.identity, scene, msgspec.structs.replace(call, raw=None))
 
                     hooks = ((bpy.app.handlers.frame_change_pre, self.selected), (bpy.app.handlers.render_post, self.inputs.freed))
@@ -137,7 +137,7 @@ class _StagedJob:
 
                 def delivered(name: str) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
                     def stage(frame: int) -> Outcome[None]:
-                        return self.frame(directory, SceneSample(frame, subframe), name, authored, staged, call, spill=len(frames) > 1).bind(lambda _: self.inputs.freed(scene))
+                        return self.frame(directory, SceneFrame(frame, subframe), name, authored, staged, call, spill=len(frames) > 1).bind(lambda _: self.inputs.freed(scene))
 
                     try:
                         staged_frames = each(stage, frames)

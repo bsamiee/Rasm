@@ -11,9 +11,9 @@ from mathutils import Matrix
 import numpy
 from numpy.typing import NDArray
 from rasm.editors.drawing.rectangles import Rect
-from rasm.editors.drawing.state import balanced, matrices
 
-from rasm.datablocks.errors import attempt
+from rasm.datablocks.errors import bpy_call
+from rasm.editors.drawing.state import balanced, matrices
 from rasm.records.faults import Fault, Outcome, Reason
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -39,7 +39,7 @@ def _read_pixels(rect: Rect, read: Callable[[gpu.types.GPUFrameBuffer, int, int,
         pixels = numpy.asarray(read(gpu.state.active_framebuffer_get(), x, y, width, height), dtype=numpy.float32)
         return pixels.ravel()[: prod(shape)].reshape(shape)[::-1].copy()
 
-    return attempt(gpu.types.GPUFrameBuffer, copied)
+    return bpy_call(gpu.types.GPUFrameBuffer, copied)
 
 
 @contextmanager

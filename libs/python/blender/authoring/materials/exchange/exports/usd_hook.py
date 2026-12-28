@@ -5,17 +5,17 @@ from typing import Protocol
 
 import bpy
 from expression import Ok
+
+from rasm.datablocks.errors import bpy_call
+from rasm.datablocks.rna.units import length_scale
 from rasm.materials.exchange.bindings import sdr, shade, usd
 from rasm.materials.exchange.exports.materials import export_material
 from rasm.materials.exchange.exports.meshes import bound_meshes
-from rasm.materials.exchange.exports.rasters import field_rasterizer
-from rasm.textures.errors import MaterialXError
-
-from rasm.datablocks.errors import attempt
-from rasm.datablocks.rna.units import length_scale
 from rasm.materials.exchange.exports.networks import ShaderNetwork
+from rasm.materials.exchange.exports.rasters import field_rasterizer
 from rasm.materials.exchange.exports.sources import material_source, MaterialExport, MaterialSource
 from rasm.records.faults import Outcome
+from rasm.textures.errors import MaterialXError
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -49,7 +49,7 @@ def export_hook(*, renamed_uv: bool, retain_materialx: bool, universal: bool, re
 
     def on_material_export(context: MaterialExportContext, material: bpy.types.Material, target: object, /) -> bool:
         path = shade.Material.GetPath(target)
-        match attempt(path, material_source, context.export_texture, material, engine):
+        match bpy_call(path, material_source, context.export_texture, material, engine):
             case Ok(ok=source) if source is not None:
                 materials[path] = source
                 return True
@@ -72,7 +72,7 @@ def export_hook(*, renamed_uv: bool, retain_materialx: bool, universal: bool, re
             export_material(export, rasterize, engine=engine, retain_materialx=retain_materialx, universal=universal)
 
     def on_export(context: SceneExportContext, /) -> bool:
-        outcome = attempt(usd.Stage.GetRootLayer(context.get_stage()).identifier, complete, context)
+        outcome = bpy_call(usd.Stage.GetRootLayer(context.get_stage()).identifier, complete, context)
         report(outcome)
         return outcome.is_ok()
 

@@ -11,11 +11,11 @@ import bpy
 from expression import Error, Ok
 from expression.extra.result import catch
 from mathutils import Color
-from rasm.scene_editing.worlds.atmosphere import SUN_SIZE
 
-from rasm.datablocks.rna.enums import choices
+from rasm.datablocks.rna.enums import enum_items
 from rasm.lighting.solar import Site, Study
 from rasm.records.faults import combined, Fault, Outcome, Reason
+from rasm.scene_editing.worlds.atmosphere import SUN_SIZE
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -52,7 +52,9 @@ class SunSetup(bpy.types.PropertyGroup):
     ]
     timing: Annotated[
         str,
-        bpy.props.EnumProperty(name="Timing", description="Moment, or study keying one moment per frame", items=choices((timing.name, *timing.value) for timing in Timing), default=Timing.MOMENT.name),
+        bpy.props.EnumProperty(
+            name="Timing", description="Moment, or study keying one moment per frame", items=enum_items((timing.name, *timing.value) for timing in Timing), default=Timing.MOMENT.name
+        ),
     ]
     year: Annotated[int, bpy.props.IntProperty(name="Year", min=datetime.MINYEAR, max=datetime.MAXYEAR, default=2000)]
     month: Annotated[int, bpy.props.IntProperty(name="Month", min=1, max=12, default=1)]

@@ -16,27 +16,28 @@ import PyOpenColorIO
 from rasm.editors.drawing.handlers import Signal
 from rasm.editors.images.render_viewer import editor_image
 from rasm.editors.resources.previews import PreviewKey, PREVIEWS
+from rasm.image_data.color.views import viewed
+from rasm.image_data.pixels.conversion import normalized
 
 from rasm.addons.lifecycle.callbacks import SceneHandler
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import Acquisitions, Declaration
 from rasm.addons.registration.resources import Resource
-from rasm.datablocks.evaluation.depsgraph import SceneSample
-from rasm.datablocks.ids.blocks import released, retained, tracked
-from rasm.datablocks.ids.marks import Key
-from rasm.datablocks.ids.ownership import Ownership, Saved
-from rasm.datablocks.rna.paths import rooted
-from rasm.datablocks.snapshots.records import Snapshot, SNAPSHOT_DECODER
-from rasm.image_data.color.views import viewed
-from rasm.image_data.pixels.conversion import normalized
+from rasm.datablocks.evaluation.depsgraph import SceneFrame
+from rasm.datablocks.ids.blocks import remove_ids
+from rasm.datablocks.ids.ownership import Ownership, Persistence
+from rasm.datablocks.rna.structs import context_member
+from rasm.datablocks.snapshots.records import Snapshot
 from rasm.rasters.color.viewing import converted_image, DisplayView
 from rasm.rasters.files.buffers import fitted, rgba
 from rasm.rasters.files.images import ImageFile
 from rasm.rasters.files.multilayer import Multilayer
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.fields import Identifier
 from rasm.records.files import atomic_write, copy_files, RecordFile, remove_file
 from rasm.records.hashes import content_hash, ContentHash
 from rasm.records.history import Dated, History, Retention
+from rasm.records.transactions import commit, remove_on_exit
 from rasm.render_sessions.capture.frames import combined_part, CompletedRender, Consume, RenderSource, stable_metadata_key
 from rasm.render_sessions.capture.results import displayed_slot, holds_picture, ResultRead
 from rasm.render_sessions.execution.slots import RENDER_HISTORY
@@ -52,7 +53,7 @@ class Renders(msgspec.Struct, frozen=True, kw_only=True):
     history: History[ContentHash] = History()
     notes: Mapping[str, str] = msgspec.field(default_factory=dict)
     origins: Mapping[str, tuple[str, RenderSource | None]] = msgspec.field(default_factory=dict)
-    samples: Mapping[str, SceneSample] = msgspec.field(default_factory=dict)
+    samples: Mapping[str, SceneFrame] = msgspec.field(default_factory=dict)
 
     @property
     def names(self) -> Mapping[ContentHash, str]:
@@ -78,8 +79,8 @@ SLOTS: Final = Resource[dict[tuple[int, int], object]](made=lambda _identity: nu
 class RenderHistory(msgspec.Struct, frozen=True, kw_only=True):
     """Finished renders stored under retention from canonical single-EXR captures without re-hashing, each tiled for the preview collection."""
 
-    key: ClassVar[Key] = "history"
-    stored: ClassVar[Ownership[bpy.types.Image]] = Ownership(kind=bpy.types.Image, key="stored_render", saved=Saved.USED)
+    key: ClassVar[Identifier] = "history"
+    stored: ClassVar[Ownership[bpy.types.Image]] = Ownership(kind=bpy.types.Image, key="stored_render", persistence=Persistence.USED)
     signal: ClassVar[Resource[Signal]] = Resource[Signal](made=lambda _identity: nullcontext(Signal()))
 
     # --- [STORAGE]
@@ -102,7 +103,7 @@ class RenderHistory(msgspec.Struct, frozen=True, kw_only=True):
     @staticmethod
     def snapshot(identity: Identity, key: ContentHash) -> RecordFile[Snapshot]:
         """Returns a stored render's settings snapshot file."""
-        return RecordFile(path=RenderHistory.folder(identity) / f"{key.hex()}.json", decoder=SNAPSHOT_DECODER)
+        return RecordFile(path=RenderHistory.folder(identity) / f"{key.hex()}.json", decoder=msgspec.json.Decoder(Snapshot))
 
     @staticmethod
     def completed(identity: Identity, key: ContentHash, config: PyOpenColorIO.Config) -> Outcome[CompletedRender]:
@@ -126,11 +127,7 @@ class RenderHistory(msgspec.Struct, frozen=True, kw_only=True):
     def opened(identity: Identity, image: bpy.types.Image, config: PyOpenColorIO.Config) -> Outcome[Option[CompletedRender]]:
         """Returns an owned history image's immutable frame, absent for ordinary images."""
         return (
-            RenderHistory.stored
-            .marked(identity.manifest.id, image)
-            .bind(lambda mark: mark.content)
-            .map(lambda key: RenderHistory.completed(identity, key, config).map(Some))
-            .default_value(Ok(NOTHING))
+            RenderHistory.stored.tag(identity.manifest.id, image).bind(lambda mark: mark.content).map(lambda key: RenderHistory.completed(identity, key, config).map(Some)).default_value(Ok(NOTHING))
         )
 
     @staticmethod
@@ -138,11 +135,11 @@ class RenderHistory(msgspec.Struct, frozen=True, kw_only=True):
         """Returns the stored render the editor shows, opened from the history or produced by the render slot on display."""
 
         def produced(image: bpy.types.Image) -> Option[ContentHash]:
-            slot = rooted(bpy.types.SpaceImageEditor, context).to_option().bind(lambda space: displayed_slot(context.scene, space))
+            slot = context_member(context, bpy.types.SpaceImageEditor).to_option().bind(lambda space: displayed_slot(context.scene, space))
             held = slot.bind(lambda pair: option.of_optional(SLOTS[identity].get((image.session_uid, pair[1].as_pointer()))))
             return held.bind(lambda key: option.of_optional(key if isinstance(key, bytes) else None))
 
-        return editor_image(context).bind(lambda image: RenderHistory.stored.marked(identity.manifest.id, image).bind(lambda mark: mark.content).or_else_with(lambda: produced(image)))
+        return editor_image(context).bind(lambda image: RenderHistory.stored.tag(identity.manifest.id, image).bind(lambda mark: mark.content).or_else_with(lambda: produced(image)))
 
     @staticmethod
     def displayed(identity: Identity, context: bpy.types.Context) -> Outcome[tuple[bpy.types.Image, CompletedRender]]:
@@ -156,7 +153,7 @@ class RenderHistory(msgspec.Struct, frozen=True, kw_only=True):
         """Returns the editor's image and its stored render, refusing a render slot a viewport render has written over."""
 
         def confirmed(image: bpy.types.Image, frame: CompletedRender) -> Outcome[tuple[bpy.types.Image, CompletedRender]]:
-            slot = rooted(bpy.types.SpaceImageEditor, context).to_option().bind(lambda space: displayed_slot(context.scene, space))
+            slot = context_member(context, bpy.types.SpaceImageEditor).to_option().bind(lambda space: displayed_slot(context.scene, space))
             same = slot.map(lambda pair: holds_picture(pair[0], pair[1].name, frame.file)).default_value(Ok(value=True))
             return same.filter_with(bool, lambda _: Fault.of(Reason.UNMET, image, member="the picture its stored render holds, as a later render replaced it")).map(lambda _: (image, frame))
 
@@ -236,7 +233,7 @@ class RenderHistory(msgspec.Struct, frozen=True, kw_only=True):
             return combined(
                 accumulated(map(remove_file, (self.frame(identity, key), self.snapshot(identity, key).path))),
                 PREVIEWS[identity].dropped(key.hex()),
-                released(tuple(self.stored.found(identity.manifest.id, content=Some(key)).to_list())),
+                remove_ids(tuple(self.stored.find(identity.manifest.id, content=Some(key)).to_list())),
             ).map(lambda *_: None)
 
         def published(_: Path) -> Outcome[None]:
@@ -253,7 +250,7 @@ class RenderHistory(msgspec.Struct, frozen=True, kw_only=True):
             return combined(self.signal[identity].fired(), accumulated(erased(entry.value) for entry in before.history.past if entry.value.hex() not in live)).map(lambda *_: None)
 
         with ExitStack() as rollback:
-            written = retained(staged(rollback).bind(lambda _: self.record(identity).written(current)), rollback)
+            written = commit(staged(rollback).bind(lambda _: self.record(identity).written(current)), rollback)
         return written.bind(published)
 
     # --- [RECORDING]
@@ -278,7 +275,7 @@ class RenderHistory(msgspec.Struct, frozen=True, kw_only=True):
     def jobs(self, identity: Identity, context: bpy.types.Context) -> Outcome[tuple[PreviewJob, ...]]:
         """Returns stale tile requests from one history read and one scene view without copying the OCIO config."""
         previews, config = PREVIEWS[identity], PyOpenColorIO.GetCurrentConfig()
-        return combined(self.held(identity), rooted(bpy.types.Scene, context).map(viewed)).outcome.map(
+        return combined(self.held(identity), context_member(context, bpy.types.Scene).map(viewed)).outcome.map(
             lambda pair: tuple(job for entry in pair[0].history.past for job in (self.tiled(identity, entry.value, pair[1], config),) if previews.read(entry.value.hex(), job.key).is_none())
         )
 
@@ -303,7 +300,11 @@ class RenderHistory(msgspec.Struct, frozen=True, kw_only=True):
             def staged(rollback: ExitStack) -> Outcome[None]:
                 frame, settings = self.frame(identity, key), self.snapshot(identity, key)
                 remove = identity.telemetry.reported(remove_file)
-                return tracked(rollback, remove, placed_file(canonical_path, frame).map(lambda _: frame)).bind(lambda _: tracked(rollback, remove, settings.written(snapshot))).map(lambda _: None)
+                return (
+                    remove_on_exit(rollback, remove, placed_file(canonical_path, frame).map(lambda _: frame))
+                    .bind(lambda _: remove_on_exit(rollback, remove, settings.written(snapshot)))
+                    .map(lambda _: None)
+                )
 
             def scheduled() -> Outcome[None]:
                 PreviewQueue.invalidate(identity, feed=self.jobs)

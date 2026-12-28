@@ -14,7 +14,6 @@ import PyOpenColorIO
 from rasm.addons.lifecycle.identity import Identity
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.operations.blending import Blend
-from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.expressions.terms import Expr
 from rasm.nodes.interfaces.ports import Socket
@@ -22,13 +21,13 @@ from rasm.nodes.interfaces.records import decoded
 from rasm.rasters.geometry.frames import Raster
 from rasm.rasters.sampling.integration import Estimate, Precision
 from rasm.records.faults import Outcome
-from rasm.records.fields import Name
+from rasm.records.fields import Identifier, Name
 from rasm.records.structs import Case
 from rasm.render_outputs.view_layers.passes import PassRequest
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Prepared = OpenImageIO.ImageBuf | Estimate[OpenImageIO.ImageBuf] | Mapping[Key, Value] | tuple[Raster, Raster]
+type Prepared = OpenImageIO.ImageBuf | Estimate[OpenImageIO.ImageBuf] | Mapping[Identifier, Value] | tuple[Raster, Raster]
 
 
 class Mix(Enum):
@@ -58,7 +57,7 @@ class Stage(msgspec.Struct, frozen=True, kw_only=True):
     """Captured scene-linear image, camera geometry and evaluated entry inputs for one view of a preparation."""
 
     identity: Identity
-    values: Mapping[Key, Value]
+    values: Mapping[Identifier, Value]
     config: PyOpenColorIO.Config
     image: OpenImageIO.ImageBuf
     rasters: tuple[Raster, Raster]

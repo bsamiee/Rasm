@@ -18,13 +18,11 @@ from rasm.addons.commands.results import Answer
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import Acquisitions
 from rasm.addons.settings.presets import Preset
-from rasm.datablocks.errors import HostReason
-from rasm.datablocks.ids.blocks import retained, tracked
-from rasm.datablocks.ids.ownership import Ownership, Saved
+from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.paths import rooted
-from rasm.datablocks.rna.writes import written
-from rasm.datablocks.snapshots.assignments import Applied
+from rasm.datablocks.rna.structs import context_member
+from rasm.datablocks.rna.writes import WriteReport, written
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.editors.layout.buttons import OperatorButton
 from rasm.editors.layout.presets import Listing
@@ -32,6 +30,7 @@ from rasm.editors.layout.rows import ConditionalRow, realized, RowDraw
 from rasm.editors.layout.sections import Section
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Name
+from rasm.records.transactions import commit, remove_on_exit
 from rasm.render_outputs.view_layers.selection import layer_listing, spread, used
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -74,7 +73,7 @@ class FreestyleRow(ConditionalRow, frozen=True):
     """Row of Freestyle presets and copy button."""
 
     preset: ClassVar[Preset[Freestyle]] = Preset(key="freestyle", decoder=msgspec.json.Decoder(Freestyle))
-    ownership: ClassVar[Ownership[bpy.types.FreestyleLineStyle]] = Ownership(kind=bpy.types.FreestyleLineStyle, key="linestyle", saved=Saved.USED, single=False)
+    ownership: ClassVar[Ownership[bpy.types.FreestyleLineStyle]] = Ownership(kind=bpy.types.FreestyleLineStyle, key="linestyle", persistence=Persistence.USED, single=False)
 
     def listing(self, identity: Identity) -> Listing[Freestyle]:
         """Returns Freestyle presets over the context layer, applied to every used layer."""
@@ -109,7 +108,7 @@ def captured(layer: bpy.types.ViewLayer) -> Outcome[Freestyle]:
     return combined(Snapshot.capture(settings, Some(SETTINGS)), accumulated(map(lineset, settings.linesets))).map(lambda capture, linesets: Freestyle(settings=capture, linesets=linesets))
 
 
-def applied(identity: Identity, freestyle: Freestyle, layer: bpy.types.ViewLayer) -> Outcome[Applied]:
+def applied(identity: Identity, freestyle: Freestyle, layer: bpy.types.ViewLayer) -> Outcome[WriteReport]:
     """Writes Freestyle settings onto layer, then reconciles line sets by name in order, each line style's modifier stacks by name and type."""
     settings = layer.freestyle_settings
     linesets = settings.linesets
@@ -119,7 +118,7 @@ def applied(identity: Identity, freestyle: Freestyle, layer: bpy.types.ViewLayer
         held = getattr(style, identifier)
 
         def removed(modifier: bpy.types.LineStyleModifier) -> Outcome[None]:
-            return catch(held.remove, exception=RuntimeError)(modifier).map(lambda _: None).map_error(partial(Fault.of, HostReason.REFUSED, style))
+            return catch(held.remove, exception=RuntimeError)(modifier).map(lambda _: None).map_error(partial(Fault.of, BlenderReason.REFUSED, style))
 
         def applied(item: Option[bpy.types.LineStyleModifier], modifier: StyleModifier) -> Outcome[None]:
             if item.is_some():
@@ -129,7 +128,7 @@ def applied(identity: Identity, freestyle: Freestyle, layer: bpy.types.ViewLayer
             except TypeError as error:
                 return Error(Fault.of(Reason.OUTSIDE, f"{style!r}.{identifier}", error))
             except RuntimeError as error:
-                return Error(Fault.of(HostReason.REFUSED, f"{style!r}.{identifier}", error))
+                return Error(Fault.of(BlenderReason.REFUSED, f"{style!r}.{identifier}", error))
             return Ok(None)
 
         return _reconciled(held, wanted, lambda item, row: (item.name, item.type) == (row.name, row.kind), removed, applied).map(lambda _: None)
@@ -138,13 +137,13 @@ def applied(identity: Identity, freestyle: Freestyle, layer: bpy.types.ViewLayer
     with ExitStack() as rollback:
 
         def created(row: LineSet) -> Outcome[bpy.types.FreestyleLineSet]:
-            made = catch(linesets.new, exception=RuntimeError)(row.name).map_error(partial(Fault.of, HostReason.REFUSED, settings))
-            return tracked(rollback, linesets.remove, made)
+            made = catch(linesets.new, exception=RuntimeError)(row.name).map_error(partial(Fault.of, BlenderReason.REFUSED, settings))
+            return remove_on_exit(rollback, linesets.remove, made)
 
         def removed(held: bpy.types.FreestyleLineSet) -> Outcome[None]:
-            return catch(linesets.remove, exception=RuntimeError)(held).map_error(partial(Fault.of, HostReason.REFUSED, settings))
+            return catch(linesets.remove, exception=RuntimeError)(held).map_error(partial(Fault.of, BlenderReason.REFUSED, settings))
 
-        def styled(held: bpy.types.FreestyleLineSet, row: LineSet, *, fresh: bool) -> Outcome[Applied]:
+        def styled(held: bpy.types.FreestyleLineSet, row: LineSet, *, fresh: bool) -> Outcome[WriteReport]:
             style = row.style
             if style is None:
                 values = row.values.apply(held)
@@ -152,9 +151,9 @@ def applied(identity: Identity, freestyle: Freestyle, layer: bpy.types.ViewLayer
 
             current = held.linestyle
 
-            def filled(block: bpy.types.FreestyleLineStyle) -> Outcome[Applied]:
-                def attached(_: tuple[None, ...]) -> Outcome[Applied]:
-                    result = Applied.join((style.apply(block), row.values.apply(held)))
+            def filled(block: bpy.types.FreestyleLineStyle) -> Outcome[WriteReport]:
+                def attached(_: tuple[None, ...]) -> Outcome[WriteReport]:
+                    result = WriteReport.join((style.apply(block), row.values.apply(held)))
                     return (
                         result.outcome
                         .bind(lambda _: written(held, ("linestyle",), block))
@@ -168,19 +167,19 @@ def applied(identity: Identity, freestyle: Freestyle, layer: bpy.types.ViewLayer
             match current:
                 case bpy.types.FreestyleLineStyle(is_editable=True, users=1) if fresh:
                     current.name = name
-                    return ownership.owned(identity.manifest.id, current, scope=Some(rollback)).bind(filled)
-                case bpy.types.FreestyleLineStyle(is_editable=True, users=1) if ownership.marked(identity.manifest.id, current).is_some():
+                    return ownership.adopt(identity.manifest.id, current, scope=Some(rollback)).bind(filled)
+                case bpy.types.FreestyleLineStyle(is_editable=True, users=1) if ownership.tag(identity.manifest.id, current).is_some():
                     return filled(current)
                 case _:
-                    return ownership.made(
-                        identity.manifest.id, lambda: catch(bpy.data.linestyles.new, exception=RuntimeError)(name).map_error(partial(Fault.of, HostReason.REFUSED, held)), scope=Some(rollback)
+                    return ownership.acquire(
+                        identity.manifest.id, lambda: catch(bpy.data.linestyles.new, exception=RuntimeError)(name).map_error(partial(Fault.of, BlenderReason.REFUSED, held)), scope=Some(rollback)
                     ).bind(filled)
 
-        def configured(held: Option[bpy.types.FreestyleLineSet], row: LineSet) -> Outcome[Applied]:
+        def configured(held: Option[bpy.types.FreestyleLineSet], row: LineSet) -> Outcome[WriteReport]:
             return held.map(Ok).default_with(lambda: created(row)).bind(lambda item: styled(item, row, fresh=held.is_none()))
 
         result = first.outcome.bind(lambda _: _reconciled(linesets, freestyle.linesets, lambda held, row: held.name == row.name, removed, configured))
-        return retained(result.map(lambda parts: Applied.join((first, *parts))), rollback)
+        return commit(result.map(lambda parts: WriteReport.join((first, *parts))), rollback)
 
 
 def _reconciled[H, W, T](
@@ -195,7 +194,7 @@ def _reconciled[H, W, T](
 @Operator.of(Empty)
 def freestyle_copy(call: Call[Empty]) -> Outcome[Answer]:
     """Copy active layer Freestyle settings and line sets to other used layers."""
-    return combined(rooted(bpy.types.Scene, call.context), rooted(bpy.types.ViewLayer, call.context)).bind(
+    return combined(context_member(call.context, bpy.types.Scene), context_member(call.context, bpy.types.ViewLayer)).bind(
         lambda scene, view_layer: captured(view_layer).bind(
             lambda value: spread(
                 value, tuple(layer for layer in used(scene) if layer != view_layer), captured, operator.eq, partial(applied, call.identity), "Used view layers match Freestyle settings"

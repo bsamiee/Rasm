@@ -10,6 +10,10 @@ import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 import pytest
+from rasm.editors.drawing.handlers import Signal
+from rasm.editors.resources.theme import Metrics
+from rasm.image_data.color.views import viewed
+
 from rasm.addons.lifecycle.identity import Identity
 from rasm.blender_host.bench.devices import configure_cycles_cpu
 from rasm.blender_host.bench.scenes import emission_plane
@@ -20,12 +24,9 @@ from rasm.compositing.effects.entries import Enabled
 from rasm.compositing.effects.inputs import entered
 from rasm.compositing.effects.registration import SceneEffects
 from rasm.compositing.operations.blending import blended
-from rasm.datablocks.errors import HostReason
-from rasm.datablocks.ids.references import Handle
-from rasm.editors.drawing.handlers import Signal
-from rasm.editors.resources.theme import Metrics
+from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.ids.references import IdReference
 from rasm.editors.screens.areas import AreaQuery
-from rasm.image_data.color.views import viewed
 from rasm.rasters.color.calibration import Calibration
 from rasm.rasters.color.charts import PublishedChart
 from rasm.rasters.color.colorimetry import Rgb
@@ -225,7 +226,7 @@ def test_auto_exposure_meters_exact_stops_and_follows_agreeing_viewport_readings
     tone_mod = installed("effects.formation.tone")
     auto_exposure = metering.AutoExposure
 
-    assert "exposure" in str(refused(call_op(identity, metering.meter_exposure.key), HostReason.REFUSED, cause=RuntimeError)[0].cause)
+    assert "exposure" in str(refused(call_op(identity, metering.meter_exposure.key), BlenderReason.REFUSED, cause=RuntimeError)[0].cause)
 
     exp_entry = place_effect(camera_scene, exposure_mod.exposure, values={exposure_mod.STOPS.key: 0.0})
     neutral_entry = place_effect(camera_scene, tone_mod.neutral)
@@ -247,7 +248,7 @@ def test_auto_exposure_meters_exact_stops_and_follows_agreeing_viewport_readings
     settings.use_follow = True
     settings.follow.band = 0.2
     settings.follow.speed = 0.5
-    handle = installed.symbol(Handle).of(camera_scene)
+    handle = installed.symbol(IdReference).of(camera_scene)
 
     def step(token: object) -> None:
         settled(auto_exposure.stepped(identity, handle, token))

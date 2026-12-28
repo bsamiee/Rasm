@@ -10,16 +10,16 @@ import bpy
 from expression import NOTHING, Option
 from expression.extra.result import catch
 
-from rasm.datablocks.errors import HostReason
-from rasm.datablocks.ids.blocks import retained
-from rasm.datablocks.ids.marks import Key
-from rasm.datablocks.operators import called
+from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.values import Scalar, Value
 from rasm.datablocks.rna.writes import written
 from rasm.nodes.graphs.topology import NodeGroup
 from rasm.nodes.interfaces.keys import InterfaceKeys, runtime_socket
 from rasm.nodes.trees.reconciliation import install_group
 from rasm.records.faults import completed, Fault, Outcome, typed
+from rasm.records.fields import Identifier
+from rasm.records.transactions import commit
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -31,7 +31,7 @@ def attach_modifier(
     group: NodeGroup | bpy.types.GeometryNodeTree,
     owner: bpy.types.Object,
     namespace: str,
-    inputs: Mapping[Key, Value | bpy.types.ID] = MappingProxyType({}),
+    inputs: Mapping[Identifier, Value | bpy.types.ID] = MappingProxyType({}),
     /,
     *,
     name: str | None = None,
@@ -48,7 +48,7 @@ def attach_modifier(
                 .map(lambda _: modifier)
             )
 
-        created = catch(owner.modifiers.new, exception=RuntimeError)(name or group.name, "NODES").map_error(partial(Fault.of, HostReason.REFUSED, owner))
+        created = catch(owner.modifiers.new, exception=RuntimeError)(name or group.name, "NODES").map_error(partial(Fault.of, BlenderReason.REFUSED, owner))
         return created.bind(partial(typed, bpy.types.NodesModifier, owner)).bind(bound)
 
     def use(tree: bpy.types.NodeTree, resources: ExitStack, /) -> Outcome[bpy.types.NodesModifier]:
@@ -59,13 +59,13 @@ def attach_modifier(
     match group:
         case bpy.types.GeometryNodeTree():
             with ExitStack() as resources:
-                return retained(use(group, resources), resources, scope)
+                return commit(use(group, resources), resources, scope)
         case _:
             return install_group(group, namespace, use=use, scope=scope)
 
 
 def execute_tool(
-    tree: bpy.types.GeometryNodeTree, namespace: str, inputs: Mapping[Key, Scalar | tuple[Scalar, ...] | bpy.types.ID], /, *, override: Option[bpy.types.ContextTempOverride] = NOTHING
+    tree: bpy.types.GeometryNodeTree, namespace: str, inputs: Mapping[Identifier, Scalar | tuple[Scalar, ...] | bpy.types.ID], /, *, override: Option[bpy.types.ContextTempOverride] = NOTHING
 ) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
     """Executes a native Geometry Nodes tool using its declared or native input identifiers."""
     identifier = tree.node_tool_idname
@@ -77,8 +77,8 @@ def execute_tool(
         .bind(
             lambda values: (
                 register()
-                .map_error(partial(Fault.of, HostReason.REFUSED, tree, member=identifier))
-                .bind(lambda _: called(identifier, {"inputs": {key: {"value": value.name if isinstance(value, bpy.types.ID) else value} for key, value in values}}, override=override))
+                .map_error(partial(Fault.of, BlenderReason.REFUSED, tree, member=identifier))
+                .bind(lambda _: call_operator(identifier, {"inputs": {key: {"value": value.name if isinstance(value, bpy.types.ID) else value} for key, value in values}}, override=override))
             )
         )
     )

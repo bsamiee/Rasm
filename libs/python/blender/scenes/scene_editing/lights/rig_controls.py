@@ -22,12 +22,12 @@ from rasm.addons.lifecycle.callbacks import DepsgraphHandler
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import Acquisitions
 from rasm.addons.settings.attachments import Attached
-from rasm.datablocks.evaluation.updates import updated
-from rasm.datablocks.ids.blocks import released
-from rasm.datablocks.ids.marks import Mark
-from rasm.datablocks.ids.references import Handle
-from rasm.datablocks.rna.enums import choices, enum_choices
-from rasm.datablocks.rna.paths import rooted
+from rasm.datablocks.evaluation.updates import when_updated
+from rasm.datablocks.ids.blocks import remove_ids
+from rasm.datablocks.ids.ownership import OwnershipTag
+from rasm.datablocks.ids.references import IdReference
+from rasm.datablocks.rna.enums import enum_items
+from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.writes import written
 from rasm.editors.layout.buttons import OperatorButton
 from rasm.editors.layout.controls import Property
@@ -73,26 +73,28 @@ from rasm.scene_editing.worlds.environment import reverted
 class RigPick(bpy.types.PropertyGroup):
     """Catalog rig name."""
 
-    name: Annotated[str, bpy.props.EnumProperty(name="Rig", description="Catalog rig", items=choices((name, name, (inspect.getdoc(type(rig)) or "").partition("\n")[0]) for name, rig in RIGS.items()))]
+    name: Annotated[
+        str, bpy.props.EnumProperty(name="Rig", description="Catalog rig", items=enum_items((name, name, (inspect.getdoc(type(rig)) or "").partition("\n")[0]) for name, rig in RIGS.items()))
+    ]
 
 
 class ReferencePick(bpy.types.PropertyGroup):
     """Reference recipe name from catalog."""
 
-    name: Annotated[str, bpy.props.EnumProperty(name="Reference", items=choices((name, name, label(family.name.lower())) for name, (family, _) in REFERENCES.items()))]
+    name: Annotated[str, bpy.props.EnumProperty(name="Reference", items=enum_items((name, name, label(family.name.lower())) for name, (family, _) in REFERENCES.items()))]
 
 
 class ReferenceDraw(bpy.types.PropertyGroup):
     """Reference seed and color distribution."""
 
-    distribution: Annotated[str, bpy.props.EnumProperty(name="Distribution", items=choices((name, name, "") for name in DISTRIBUTIONS))]
+    distribution: Annotated[str, bpy.props.EnumProperty(name="Distribution", items=enum_items((name, name, "") for name in DISTRIBUTIONS))]
     seed: Annotated[int, bpy.props.IntProperty(name="Seed", min=0, max=SEED_BOUND)]
 
 
 class GelPick(bpy.types.PropertyGroup):
     """Gel name for reference tint."""
 
-    name: Annotated[str, bpy.props.EnumProperty(name="Gel", items=enum_choices(Gel))]
+    name: Annotated[str, bpy.props.EnumProperty(name="Gel", items=enum_items(Gel))]
 
 
 class LightRig(msgspec.Struct, frozen=True, kw_only=True):
@@ -109,7 +111,7 @@ class LightRig(msgspec.Struct, frozen=True, kw_only=True):
                 touched = frozenset(block.original for update in updates if (block := update.id) is not None)
 
                 def placed(attached: Attached[RigSetup]) -> None:
-                    seq.iter(lambda rig: deferred(Handle.of(rig), identity))(rig for rig, _ in RIG_EMPTY.held(identity.manifest.id) if attached.struct(rig).reference in touched)
+                    seq.iter(lambda rig: deferred(IdReference.of(rig), identity))(rig for rig, _ in RIG_EMPTY.blocks(identity.manifest.id) if attached.struct(rig).reference in touched)
 
                 return RIG_SETTINGS.bound(identity).map(placed)
 
@@ -124,7 +126,7 @@ class LightRig(msgspec.Struct, frozen=True, kw_only=True):
                 RIG_COLLECTION,
                 RIG_WORLD,
                 REFERENCE_IMAGE,
-                DepsgraphHandler(handlers=bpy.app.handlers.depsgraph_update_post, body=partial(updated, (bpy.types.Image,), referenced)),
+                DepsgraphHandler(handlers=bpy.app.handlers.depsgraph_update_post, body=when_updated((bpy.types.Image,), referenced)),
                 self.section(),
                 self.references(),
             )
@@ -159,7 +161,7 @@ class LightRig(msgspec.Struct, frozen=True, kw_only=True):
 def restated[T: bpy.types.PropertyGroup](call: Call[T], change: Callable[[bpy.types.Object, RigSetup, RigState], Outcome[RigState]]) -> Outcome[Done]:
     """Writes the state a change derives from the resolved rig's setup and state."""
     return (
-        rooted(bpy.types.ViewLayer, call.context)
+        context_member(call.context, bpy.types.ViewLayer)
         .bind(lambda layer: active_rig(layer, call.identity))
         .bind(
             lambda rig: combined(RIG_SETTINGS.read(call.identity, rig), rig_state(call.identity, rig)).bind(
@@ -185,7 +187,7 @@ def referenced_image(recipe: Callable[[RigState], ReferenceImage], holder: bpy.t
         )
         .acquire(identity.manifest.id, of=Some(holder))
         .bind(lambda image: written(setup, ("reference",), image.to_optional()))
-        .bind(lambda _: REFERENCE_IMAGE.removed(identity.manifest.id))
+        .bind(lambda _: REFERENCE_IMAGE.purge(identity.manifest.id))
         .map(lambda _: msgspec.structs.replace(state, recipe=chosen_recipe))
     )
 
@@ -197,10 +199,10 @@ def referenced_image(recipe: Callable[[RigState], ReferenceImage], holder: bpy.t
 def rig_place(call: Call[Empty]) -> Outcome[Done]:
     """Places the rig about the active object, or about the target of the active rig empty."""
     return (
-        rooted(bpy.types.ViewLayer, call.context)
+        context_member(call.context, bpy.types.ViewLayer)
         .bind(active_object)
         .bind(lambda item: rig_target(call.identity, item))
-        .bind(lambda target: place_rig(target, RIG_EMPTY.found(call.identity.manifest.id, of=Some(target)), call.context, call.identity))
+        .bind(lambda target: place_rig(target, RIG_EMPTY.find(call.identity.manifest.id, source=Some(target)), call.context, call.identity))
         .map(lambda lights: Done(notes=(("INFO", f"Placed {len(lights)} lights"),)))
     )
 
@@ -222,23 +224,27 @@ def rig_remove(call: Call[Empty]) -> Outcome[Done]:
     """Removes the resolved rig's lights, empty, and collection."""
     return (
         combined(
-            rooted(bpy.types.ViewLayer, call.context)
+            context_member(call.context, bpy.types.ViewLayer)
             .bind(lambda layer: active_rig(layer, call.identity))
-            .filter_with(lambda rig: RIG_EMPTY.marked(call.identity.manifest.id, rig).is_some(), lambda rig: Fault.of(Reason.ABSENT, rig, member=RIG_EMPTY.key)),
-            rooted(bpy.types.Scene, call.context),
+            .filter_with(lambda rig: RIG_EMPTY.tag(call.identity.manifest.id, rig).is_some(), lambda rig: Fault.of(Reason.ABSENT, rig, member=RIG_EMPTY.key)),
+            context_member(call.context, bpy.types.Scene),
         )
         .bind(
             lambda rig, scene: (
                 reverted(RIG_WORLD, scene, call.identity)
                 .bind(
-                    lambda _: released((
-                        *RIG_LIGHTS.serving(call.identity.manifest.id, rig),
-                        *RIG_CARDS.serving(call.identity.manifest.id, rig),
+                    lambda _: remove_ids((
+                        *(item for item, _ in RIG_LIGHTS.blocks(call.identity.manifest.id, source=rig)),
+                        *(item for item, _ in RIG_CARDS.blocks(call.identity.manifest.id, source=rig)),
                         rig,
-                        *(held for target in Mark.read(call.identity.manifest.id, rig).bind(lambda mark: mark.of).to_list() for held in RIG_COLLECTION.serving(call.identity.manifest.id, target)),
+                        *(
+                            held
+                            for target in OwnershipTag.read(call.identity.manifest.id, rig).bind(lambda mark: mark.source).to_list()
+                            for held, _ in RIG_COLLECTION.blocks(call.identity.manifest.id, source=target)
+                        ),
                     ))
                 )
-                .bind(lambda count: accumulated(row.removed(call.identity.manifest.id) for row in (LIGHT_DATA, CARD_MESH, CARD_MATERIAL, REFERENCE_IMAGE)).map(lambda counts: count + sum(counts)))
+                .bind(lambda count: accumulated(row.purge(call.identity.manifest.id) for row in (LIGHT_DATA, CARD_MESH, CARD_MATERIAL, REFERENCE_IMAGE)).map(lambda counts: count + sum(counts)))
             )
         )
         .map(lambda count: Done(notes=(("INFO", f"Removed {count} rig data-blocks"),)))

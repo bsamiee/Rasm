@@ -9,12 +9,12 @@ from expression.collections import seq
 import msgspec
 
 from rasm.blend_files.assets.catalogs import CatalogPath
-from rasm.datablocks.errors import HostReason
-from rasm.datablocks.ids.blocks import retained
-from rasm.datablocks.ids.marks import Key
-from rasm.datablocks.rna.edits import edited
+from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.rna.values import Value
+from rasm.datablocks.rna.writes import edited
 from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.fields import Identifier
+from rasm.records.transactions import commit
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 class AssetMark(msgspec.Struct, frozen=True, kw_only=True):
     """Asset metadata under extension key, omitted text fields leaving existing host metadata in place."""
 
-    key: Key
+    key: Identifier
     catalog: CatalogPath
     description: str | None = None
     author: str | None = None
@@ -39,7 +39,7 @@ class AssetMark(msgspec.Struct, frozen=True, kw_only=True):
         msgspec.convert(self.catalog, CatalogPath)
 
     @staticmethod
-    def key_of(namespace: str, asset: bpy.types.AssetRepresentation) -> Option[Key]:
+    def key_of(namespace: str, asset: bpy.types.AssetRepresentation) -> Option[Identifier]:
         """Returns the mark key stored on an asset by this extension, `Nothing` if unmarked."""
         return option.of_optional(asset.metadata).bind(lambda data: option.of_optional(try_downcast(str, data.get(namespace))))
 
@@ -91,9 +91,9 @@ class AssetMark(msgspec.Struct, frozen=True, kw_only=True):
                 result = option.of_optional(block.asset_data).to_result_with(lambda: Fault.of(Reason.ABSENT, block, member="asset_data")).bind(applied)
                 if result.is_ok() and preview and block.preview is None:
                     block.asset_generate_preview()
-                return retained(result, changes, option.of_optional(rollback))
+                return commit(result, changes, option.of_optional(rollback))
             except (ReferenceError, RuntimeError, TypeError) as error:
-                return Error(Fault.of(HostReason.REFUSED, block, error))
+                return Error(Fault.of(BlenderReason.REFUSED, block, error))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

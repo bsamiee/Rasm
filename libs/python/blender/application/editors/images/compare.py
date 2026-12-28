@@ -11,9 +11,12 @@ import gpu
 from gpu_extras.batch import batch_for_shader
 import msgspec
 from rasm.editors.drawing.fonts import Align, FontStyle, Shadow
+from rasm.editors.drawing.handlers import Refresh
 from rasm.editors.drawing.programs import programs, QUAD, quad_batch, quad_info
 from rasm.editors.drawing.rectangles import Rect
-from rasm.editors.drawing.state import draw_batch
+from rasm.editors.images.views import framed, HANDLE, image_type, overlaid, RENDER_VIEWER
+from rasm.editors.resources.icons import Icon
+from rasm.editors.resources.textures import Texture
 from rasm.editors.resources.theme import display_color, hdr_active, Metrics
 
 from rasm.addons.commands.calls import Call
@@ -22,24 +25,22 @@ from rasm.addons.commands.results import Answer, Done
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import Acquisitions, Declaration
 from rasm.addons.settings.attachments import Attached, Attachment
-from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.conditions import Condition
-from rasm.datablocks.rna.enums import enum_choices
-from rasm.datablocks.rna.paths import RnaPath, root_in, rooted
+from rasm.datablocks.rna.enums import enum_items
+from rasm.datablocks.rna.paths import RnaPath
+from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import written
 from rasm.editors.drawing.canvas import Canvas
-from rasm.editors.drawing.handlers import Refresh
+from rasm.editors.drawing.state import draw_batch
 from rasm.editors.elements.gizmos.groups import GizmoGroup
 from rasm.editors.elements.gizmos.handles import point_handle
 from rasm.editors.elements.gizmos.targets import TargetHandler
-from rasm.editors.images.views import framed, HANDLE, image_type, overlaid, RENDER_VIEWER
 from rasm.editors.layout.controls import Property
 from rasm.editors.layout.members import Member
 from rasm.editors.layout.rows import Layout, native_row
-from rasm.editors.resources.icons import Icon
-from rasm.editors.resources.textures import Texture
 from rasm.records.faults import combined, Outcome
+from rasm.records.fields import Identifier
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -53,7 +54,7 @@ class Mode(Enum):
     SIDE_BY_SIDE = auto()
 
 
-MODES: Final = enum_choices(Mode)
+MODES: Final = enum_items(Mode)
 
 
 class Compare(bpy.types.PropertyGroup):
@@ -112,7 +113,7 @@ class _Wipe(msgspec.Struct, frozen=True):
 class CompareView(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Before frame over images of `kinds` under each screen's compare, with its split handle, header toggles, and commands."""
 
-    key: Key
+    key: Identifier
     icon: Icon
     read: Callable[[Identity, Metrics], Outcome[Option[Texture[tuple[str, str]]]]]
     kinds: tuple[str, ...] = ("RENDER_RESULT",)
@@ -147,7 +148,7 @@ class CompareView(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def screened[T: bpy.types.PropertyGroup](self, call: Call[T], path: RnaPath, value: Callable[[Compare], Value]) -> Outcome[Answer]:
         """Writes one change of the calling screen's compare."""
-        return rooted(bpy.types.Screen, call.context).bind(lambda screen: self.state.read(call.identity, screen)).bind(lambda held: written(held, path, value(held))).map(lambda _: Done())
+        return context_member(call.context, bpy.types.Screen).bind(lambda screen: self.state.read(call.identity, screen)).bind(lambda held: written(held, path, value(held))).map(lambda _: Done())
 
     def show_compare(self, call: Call[Showing]) -> Outcome[Answer]:
         """Show the before frame in a layout, hiding it while it shows in that layout."""
@@ -182,7 +183,7 @@ class CompareView(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @staticmethod
     def compared(attached: Attached[Compare], context: bpy.types.Context) -> Option[Compare]:
         """Returns the context screen's compare while it shows the before frame."""
-        return root_in(bpy.types.Screen, context).map(attached.struct).filter(lambda held: Mode[held.mode] is not Mode.OFF)
+        return context_member(context, bpy.types.Screen).to_option().map(attached.struct).filter(lambda held: Mode[held.mode] is not Mode.OFF)
 
     def _wiped(self, attached: Attached[Compare], context: bpy.types.Context) -> Option[_Wipe]:
         """Returns a shown wipe with the frame and visible frame middle from the frame origin."""

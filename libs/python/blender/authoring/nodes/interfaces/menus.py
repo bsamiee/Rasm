@@ -11,7 +11,6 @@ import bpy
 from expression import Option, option
 import msgspec
 
-from rasm.datablocks.rna.enums import titled
 from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import differing
@@ -20,6 +19,7 @@ from rasm.nodes.interfaces.sockets import socket_at
 from rasm.nodes.interfaces.zones import VariableItems, ZoneSection
 from rasm.nodes.trees.writes import written_member
 from rasm.records.faults import combined, Outcome, typed
+from rasm.records.names import label
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -33,12 +33,12 @@ class MenuItem(Item, frozen=True, kw_only=True):
 
     @classmethod
     def of(cls, choice: Choice, /) -> Self:
-        """Builds the item an enum member or union case class selects, a member named by its name in words, a case by its class name in `titled` words and described by its own docstring."""
+        """Builds the item an enum member or union case class selects, a member named by its name in words, a case by its class name in `label` words and described by its own docstring."""
         match choice:
             case Enum(name=name):
                 return cls(name=bpy.path.display_name(name.lower()))
             case _:
-                return cls(name=titled(choice), description=option.of_optional(choice.__doc__).map(inspect.cleandoc).default_value(""))
+                return cls(name=label(choice.__name__), description=option.of_optional(choice.__doc__).map(inspect.cleandoc).default_value(""))
 
     @override
     def members(self, definition: bpy.types.Struct, /) -> Mapping[RnaPath, Value]:

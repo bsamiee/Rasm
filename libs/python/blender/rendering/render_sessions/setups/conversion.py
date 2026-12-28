@@ -7,18 +7,17 @@ from typing import Annotated
 import bpy
 from expression import Ok, Some
 from expression.extra.result import catch
-from rasm.render_sessions.execution.sample_counts import samples
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.results import Answer, Done, Unchanged
-from rasm.datablocks.errors import HostReason
-from rasm.datablocks.rna.edits import assigned
-from rasm.datablocks.rna.enums import enum_choices
-from rasm.datablocks.rna.paths import rooted
-from rasm.datablocks.rna.writes import written
+from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.rna.enums import enum_items
+from rasm.datablocks.rna.structs import context_member
+from rasm.datablocks.rna.writes import assigned, written
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.records.faults import accumulated, Fault, Outcome
 from rasm.render_outputs.view_layers.selection import used
+from rasm.render_sessions.execution.sample_counts import samples
 from rasm.render_sessions.setups.copies import added, removed, shown
 from rasm.render_sessions.setups.members import Form, Members
 
@@ -28,7 +27,7 @@ from rasm.render_sessions.setups.members import Form, Members
 class Converting(bpy.types.PropertyGroup):
     """Target form of render set conversion."""
 
-    form: Annotated[str, bpy.props.EnumProperty(name="Render Sets", items=enum_choices(Form), default=Form.COPIES.name)]
+    form: Annotated[str, bpy.props.EnumProperty(name="Render Sets", items=enum_items(Form), default=Form.COPIES.name)]
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -67,7 +66,7 @@ def render_set_convert(members: Members, call: Call[Converting]) -> Outcome[Answ
                         lambda source: accumulated(transferred_scene(members, rollback, source, layer) for layer in used(source)).bind(lambda names: committed(names, source, ()))
                     )
 
-    return rooted(bpy.types.WindowManager, context).bind(switch)
+    return context_member(context, bpy.types.WindowManager).bind(switch)
 
 
 def transferred_layer(members: Members, rollback: ExitStack, source: bpy.types.Scene, scene: bpy.types.Scene, layer: bpy.types.ViewLayer, /) -> Outcome[str]:
@@ -87,7 +86,7 @@ def transferred_layer(members: Members, rollback: ExitStack, source: bpy.types.S
             .map(lambda _: target.name)
         )
 
-    return catch(source.view_layers.new, exception=RuntimeError)(name).map_error(partial(Fault.of, HostReason.REFUSED, source, member=name)).bind(filled)
+    return catch(source.view_layers.new, exception=RuntimeError)(name).map_error(partial(Fault.of, BlenderReason.REFUSED, source, member=name)).bind(filled)
 
 
 def transferred_scene(members: Members, rollback: ExitStack, source: bpy.types.Scene, selected: bpy.types.ViewLayer, /) -> Outcome[str]:

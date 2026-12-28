@@ -7,13 +7,13 @@ from functools import cache
 import bpy
 from expression import Ok, option
 from expression.collections import seq
-from rasm.nodes.expressions.terms import Expr
 
-from rasm.datablocks.ids.blocks import tracked
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.writes import written
+from rasm.nodes.expressions.terms import Expr
 from rasm.nodes.trees.editing import created, new_group
 from rasm.records.faults import accumulated, Outcome
+from rasm.records.transactions import remove_on_exit
 from rasm.render_outputs.view_layers.selection import layer_of
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -46,7 +46,7 @@ def render_layers[T](
             @cache
             def temporary() -> Outcome[bpy.types.CompositorNodeRLayers]:
                 return (
-                    tracked(scope, bpy.data.node_groups.remove, new_group(bpy.types.CompositorNodeTree, bpy.types.CompositorNodeRLayers.__name__))
+                    remove_on_exit(scope, bpy.data.node_groups.remove, new_group(bpy.types.CompositorNodeTree, bpy.types.CompositorNodeRLayers.__name__))
                     .bind(lambda tree: created(tree, bpy.types.CompositorNodeRLayers))
                     .bind(lambda node: written(node, ("scene",), scene).map(lambda _: node))
                 )

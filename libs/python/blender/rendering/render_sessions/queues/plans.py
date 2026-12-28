@@ -10,8 +10,8 @@ from expression import Error, Ok
 from expression.extra.result import catch
 import msgspec
 
-from rasm.datablocks.rna.enums import enum_choices
-from rasm.datablocks.rna.paths import rooted
+from rasm.datablocks.rna.enums import enum_items
+from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.render_jobs.queues.inventory import FixedCamera, Frames, JobCamera, MarkedCamera, Marker
@@ -33,7 +33,7 @@ class RenderScope(Enum):
 class Dispatch(bpy.types.PropertyGroup):
     """Dispatch dialog options."""
 
-    scope: Annotated[str, bpy.props.EnumProperty(name="Render", description="Scope queue renders", items=enum_choices(RenderScope))]
+    scope: Annotated[str, bpy.props.EnumProperty(name="Render", description="Scope queue renders", items=enum_items(RenderScope))]
 
 
 class JobScope(msgspec.Struct, frozen=True, kw_only=True):
@@ -96,11 +96,13 @@ def plan_scenes(context: bpy.types.Context, dispatch: Dispatch, moment: datetime
             case RenderScope.SCENE:
                 return Ok((JobScope(scene=scene.name, camera=marked(scene)),))
             case RenderScope.LAYER:
-                return rooted(bpy.types.ViewLayer, context).map(lambda layer: (JobScope(scene=scene.name, layer=layer.name, camera=marked(scene)),))
+                return context_member(context, bpy.types.ViewLayer).map(lambda layer: (JobScope(scene=scene.name, layer=layer.name, camera=marked(scene)),))
             case RenderScope.CAMERAS:
                 return Ok(tuple(JobScope(scene=scene.name, camera=FixedCamera(camera=camera.name)) for camera in context.selected_objects if isinstance(camera.data, bpy.types.Camera)))
 
-    return rooted(bpy.types.Scene, context).bind(reached).bind(lambda scopes: Ok(Plan(moment=moment, scopes=scopes)) if scopes else Error(Fault.of(Reason.ABSENT, context, member=dispatch.scope)))
+    return (
+        context_member(context, bpy.types.Scene).bind(reached).bind(lambda scopes: Ok(Plan(moment=moment, scopes=scopes)) if scopes else Error(Fault.of(Reason.ABSENT, context, member=dispatch.scope)))
+    )
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

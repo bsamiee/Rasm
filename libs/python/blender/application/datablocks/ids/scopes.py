@@ -7,14 +7,14 @@ import bpy
 from expression import Ok, option
 from expression.extra.result import catch
 
-from rasm.datablocks.rna.paths import rooted, Struct
+from rasm.datablocks.rna.structs import BpyStruct, context_member
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.structs import Case
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class Scoped[O: Struct = Struct](Protocol):
+class Scoped[O: BpyStruct = BpyStruct](Protocol):
     """Context-selected owners of one struct type."""
 
     @property
@@ -65,7 +65,7 @@ class Selection(Case, frozen=True, kw_only=True):
     @staticmethod
     def owners(context: bpy.types.Context) -> Outcome[tuple[bpy.types.Object, ...]]:
         """Returns selected objects in view layer order."""
-        return rooted(bpy.types.ViewLayer, context).map(lambda layer: tuple(layer.objects.selected))
+        return context_member(context, bpy.types.ViewLayer).map(lambda layer: tuple(layer.objects.selected))
 
 
 class Objects(Case, frozen=True, kw_only=True):

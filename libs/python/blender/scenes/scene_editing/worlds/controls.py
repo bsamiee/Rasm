@@ -4,7 +4,7 @@ import bpy
 from expression import Some
 from expression.collections import seq
 
-from rasm.datablocks.rna.paths import Struct
+from rasm.datablocks.rna.structs import BpyStruct
 from rasm.editors.layout.members import Member
 from rasm.editors.layout.sections import Section
 from rasm.nodes.interfaces.records import item_key
@@ -21,7 +21,7 @@ def backdrop_section(member: Member, /) -> Section:
     return Section(key=item_key("environment", field), title=Some("Reflection" if field == RaySlot.GLOSSY.name.lower() else label(field)), holder=Some(member), rows=(_draw_backdrop,))
 
 
-def _draw_backdrop(layout: bpy.types.UILayout, holder: Struct, _context: bpy.types.Context, /) -> None:
+def _draw_backdrop(layout: bpy.types.UILayout, holder: BpyStruct, _context: bpy.types.Context, /) -> None:
     if not isinstance(holder, Backdrop):
         return
     seq.iter(lambda member: layout.prop(holder, member))(("source", "strength", "tint", "use_temperature", *(("temperature",) if holder.use_temperature else ())))

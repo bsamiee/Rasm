@@ -15,16 +15,17 @@ from rasm.addons.commands.operators import Command
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.acquisitions import Tier
 from rasm.addons.registration.declarations import acquired_rows, Acquisitions, Declaration
-from rasm.datablocks.ids.marks import Key
-from rasm.datablocks.operators import dotted, Operation, Setting
-from rasm.datablocks.rna.edits import assigned
-from rasm.datablocks.rna.paths import rna, rna_definition, RnaPath, Struct
+from rasm.datablocks.operators import operator_idname, OperatorFunction, OperatorValue
+from rasm.datablocks.rna.paths import rna, RnaPath
+from rasm.datablocks.rna.structs import BpyStruct, rna_definition
 from rasm.datablocks.rna.values import Value
+from rasm.datablocks.rna.writes import assigned
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.fields import Identifier
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Pairs = tuple[tuple[str, Setting], ...]
+type Pairs = tuple[tuple[str, OperatorValue], ...]
 
 
 class PopupKind(Enum):
@@ -35,7 +36,7 @@ class PopupKind(Enum):
     PANEL = (bpy.types.Panel, bpy.ops.wm.call_panel, "popover")
     SHELF = (bpy.types.AssetShelf, bpy.ops.wm.call_asset_shelf_popover, "template_asset_shelf_popover")
 
-    def __init__(self, base: type[Struct], operator: Operation, button: str | None) -> None:
+    def __init__(self, base: type[BpyStruct], operator: OperatorFunction, button: str | None) -> None:
         """Pair the popup class with its operator and layout control."""
         self.base, self.operator = base, operator
         self.button: Option[bpy.types.Function] = option.of_optional(button).map(rna_definition(bpy.types.UILayout).functions.__getitem__)
@@ -44,15 +45,15 @@ class PopupKind(Enum):
 class PopupTarget(msgspec.Struct, frozen=True):
     """Registered menu, panel, or asset shelf by class or extension key, opened as its kind."""
 
-    target: type[bpy.types.Menu | bpy.types.Panel | bpy.types.AssetShelf] | Key
+    target: type[bpy.types.Menu | bpy.types.Panel | bpy.types.AssetShelf] | Identifier
     kind: PopupKind
 
 
 class Placement(msgspec.Struct, frozen=True):
     """Operator with property values in the host keymap-data form."""
 
-    operator: Command | Operation | PopupTarget
-    values: Mapping[str, Setting] = MappingProxyType({})
+    operator: Command | OperatorFunction | PopupTarget
+    values: Mapping[str, OperatorValue] = MappingProxyType({})
 
     @property
     def prerequisites(self) -> tuple[Declaration, ...]:
@@ -60,7 +61,7 @@ class Placement(msgspec.Struct, frozen=True):
         return acquired_rows((self.operator,))
 
     @classmethod
-    def context(cls, operator: Operation, path: RnaPath, /, **values: Setting) -> Self:
+    def context(cls, operator: OperatorFunction, path: RnaPath, /, **values: OperatorValue) -> Self:
         """Places a stock `wm.context_*` operator over a context path with its other property values."""
         return cls(operator, MappingProxyType({"data_path": rna(path), **values}))
 
@@ -68,7 +69,7 @@ class Placement(msgspec.Struct, frozen=True):
         """Resolves operator idname and property pairs for the target."""
         match self.operator:
             case PopupTarget(kind=kind) as opened:
-                return dotted(kind.operator), tuple({**self.values, "name": idname(identity, opened)}.items())
+                return operator_idname(kind.operator), tuple({**self.values, "name": idname(identity, opened)}.items())
             case operator:
                 return idname(identity, operator), tuple(self.values.items())
 
@@ -76,7 +77,7 @@ class Placement(msgspec.Struct, frozen=True):
 class Macro(Command, frozen=True, kw_only=True):
     """Native sequence with one undo step. Earlier edits remain when a later step cancels."""
 
-    key: Key = msgspec.field()
+    key: Identifier = msgspec.field()
     description: str = msgspec.field()
     steps: tuple[Placement, *tuple[Placement, ...]]
 
@@ -101,7 +102,7 @@ class Macro(Command, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def idname(identity: Identity, target: Command | Operation | PopupTarget, /) -> str:
+def idname(identity: Identity, target: Command | OperatorFunction | PopupTarget, /) -> str:
     """Resolves an extension key under its host name form, a class's RNA identifier, or a stock operator's `bpy.ops` path."""
     match target:
         case PopupTarget(target=str(key), kind=kind):
@@ -113,7 +114,7 @@ def idname(identity: Identity, target: Command | Operation | PopupTarget, /) -> 
         case Command() as command:
             return identity.name(bpy.types.Operator, command.key)
         case _:
-            return dotted(target)
+            return operator_idname(target)
 
 
 def filled(placed: tuple[str, Pairs], properties: object, /) -> Outcome[None]:
@@ -129,11 +130,11 @@ def filled(placed: tuple[str, Pairs], properties: object, /) -> Outcome[None]:
     )
 
 
-def _is_group(value: Setting, /) -> TypeIs[Mapping[str, Setting]]:
+def _is_group(value: OperatorValue, /) -> TypeIs[Mapping[str, OperatorValue]]:
     return isinstance(value, Mapping)
 
 
-def expanded(pairs: Iterable[tuple[str, Setting]], prefix: RnaPath = (), /) -> Iterator[tuple[RnaPath, Value]]:
+def expanded(pairs: Iterable[tuple[str, OperatorValue]], prefix: RnaPath = (), /) -> Iterator[tuple[RnaPath, Value]]:
     return chain.from_iterable(expanded(value.items(), path) if _is_group(value) else ((path, value),) for name, value in pairs for path in ((*prefix, name),))
 
 

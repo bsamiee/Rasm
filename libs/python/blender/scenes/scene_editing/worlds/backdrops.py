@@ -7,12 +7,12 @@ import bpy
 from expression import Option, Some
 from mathutils import Color
 
-from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.definitions import redeclared
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.enums import choices
+from rasm.datablocks.rna.enums import enum_items
 from rasm.nodes.expressions.terms import Expr
 from rasm.nodes.interfaces.records import item_key
+from rasm.records.fields import Identifier
 from rasm.scene_editing.lights.photometry import TEMPERATURE
 from rasm.scene_editing.worlds.atmosphere import Sky, SKY_FIELDS, SKY_TYPE
 
@@ -37,7 +37,7 @@ class RaySlot(Enum):
     CAMERA = "Is Camera Ray"
 
     @property
-    def source(self) -> Key:
+    def source(self) -> Identifier:
         """Key of the slot's source node."""
         return item_key(self.name.lower(), "source")
 
@@ -48,7 +48,7 @@ class RaySlot(Enum):
         return path * path.at("Is Reflection Ray") if self is RaySlot.GLOSSY else path
 
 
-MODES: Final = choices((*SKY_TYPE.enum_items, *((source.name, *source.value) for source in BackdropSource)))
+MODES: Final = enum_items((*SKY_TYPE.enum_items, *((source.name, *source.value) for source in BackdropSource)))
 
 
 class Backdrop(bpy.types.PropertyGroup):

@@ -6,11 +6,11 @@ from typing import Final, Self
 import bpy
 from expression import Error, Ok
 import msgspec
-from rasm.render_outputs.errors import OutputReason
 
-from rasm.datablocks.rna.edits import assigned, values_of
+from rasm.datablocks.rna.writes import assigned, values_of
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.records.faults import accumulated, Fault, Faults, Outcome
+from rasm.render_outputs.errors import OutputReason
 from rasm.render_outputs.formats.images import Settings
 
 # --- [VALUES] ---------------------------------------------------------------------------

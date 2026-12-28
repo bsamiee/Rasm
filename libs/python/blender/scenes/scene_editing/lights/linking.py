@@ -15,17 +15,17 @@ from rasm.addons.commands.placements import Placement
 from rasm.addons.commands.results import Answer, Done, Unchanged
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import Acquisitions
-from rasm.datablocks.ids.blocks import retained
-from rasm.datablocks.ids.ownership import Ownership, Saved
+from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.edits import edited
-from rasm.datablocks.rna.enums import choices
-from rasm.datablocks.rna.paths import root_in, rooted, struct_at
+from rasm.datablocks.rna.enums import enum_items
+from rasm.datablocks.rna.structs import context_member, struct_at
+from rasm.datablocks.rna.writes import edited
 from rasm.editors.layout.buttons import OperatorButton
 from rasm.editors.layout.members import Member
 from rasm.editors.layout.rows import realized, RowDraw
 from rasm.editors.layout.widgets import LightLinking
 from rasm.records.faults import completed, Outcome
+from rasm.records.transactions import commit
 from rasm.scene_editing.objects.collections import collection_entries, created, relinked
 from rasm.scene_editing.objects.selection import active_object
 
@@ -43,7 +43,7 @@ class Unlinking(bpy.types.PropertyGroup):
     """Linking set the selected objects leave."""
 
     collection: Annotated[
-        str, bpy.props.EnumProperty(name="Set", description="Light or shadow linking set", items=choices((link.prop.identifier, link.prop.name, link.prop.description) for link in LINKERS))
+        str, bpy.props.EnumProperty(name="Set", description="Light or shadow linking set", items=enum_items((link.prop.identifier, link.prop.name, link.prop.description) for link in LINKERS))
     ]
 
 
@@ -51,7 +51,7 @@ class LightLinks(msgspec.Struct, frozen=True, kw_only=True):
     """Receiver and blocker sets using native `LightLinking` rows, stock link operators, and one unlink operator."""
 
     sets: ClassVar[Mapping[Descriptor, Ownership[bpy.types.Collection]]] = MappingProxyType({
-        link: Ownership(kind=bpy.types.Collection, key=link.prop.identifier, saved=Saved.USED) for link in LINKERS
+        link: Ownership(kind=bpy.types.Collection, key=link.prop.identifier, persistence=Persistence.USED) for link in LINKERS
     })
 
     def acquisitions(self, _identity: Identity) -> Acquisitions:
@@ -62,7 +62,7 @@ class LightLinks(msgspec.Struct, frozen=True, kw_only=True):
         """Returns each set's native 5.4 linking collection widget inside a shared row with its stock link and unlink buttons."""
 
         def reach(context: bpy.types.Context) -> Option[bpy.types.ObjectLightLinking]:
-            return root_in(bpy.types.ViewLayer, context).bind(lambda layer: option.of_optional(layer.objects.active)).map(lambda item: item.light_linking)
+            return context_member(context, bpy.types.ViewLayer).to_option().bind(lambda layer: option.of_optional(layer.objects.active)).map(lambda item: item.light_linking)
 
         return realized(
             tuple(
@@ -101,7 +101,7 @@ def linked(
     wanted = dict(members) if isinstance(members, Mapping) else dict.fromkeys(members, state)
 
     def configured(collection: bpy.types.Collection) -> Outcome[bpy.types.Collection]:
-        replace_owned = replace and ownership.marked(identity.manifest.id, collection).filter(lambda mark: mark.of == origin).is_some()
+        replace_owned = replace and ownership.tag(identity.manifest.id, collection).filter(lambda mark: mark.source == origin).is_some()
         stale = tuple(item for item in collection_entries(collection) if item not in wanted) if replace_owned else ()
 
         def set_states(_: tuple[bpy.types.Object | bpy.types.Collection, ...]) -> Outcome[tuple[None, ...]]:
@@ -120,9 +120,9 @@ def linked(
         collection = (
             struct_at(slot, link.path, bpy.types.Collection)
             .map(Ok)
-            .default_with(lambda: ownership.made(identity.manifest.id, lambda: created(NOTHING, f"{owner.name} {link.prop.name}"), of=origin, scope=Some(rollback)))
+            .default_with(lambda: ownership.acquire(identity.manifest.id, lambda: created(NOTHING, f"{owner.name} {link.prop.name}"), source=origin, scope=Some(rollback)))
         )
-        return retained(collection.bind(configured), rollback, scope)
+        return commit(collection.bind(configured), rollback, scope)
 
 
 @Operator.of(Unlinking)
@@ -139,7 +139,7 @@ def light_linking_unlink(call: Call[Unlinking]) -> Outcome[Answer]:
             else Ok(Unchanged(reason="No object besides emitter is selected"))
         )
 
-    return rooted(bpy.types.ViewLayer, call.context).bind(lambda layer: active_object(layer).bind(lambda emitter: unlinked(layer, emitter)))
+    return context_member(call.context, bpy.types.ViewLayer).bind(lambda layer: active_object(layer).bind(lambda emitter: unlinked(layer, emitter)))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

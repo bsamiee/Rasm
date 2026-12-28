@@ -12,20 +12,18 @@ import numpy
 from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
+from rasm.image_data.sources.files import acquired
+from rasm.image_data.sources.tags import Tag
 
 from rasm.compositing.effects.entries import COLOR_RESULT
 from rasm.compositing.effects.inputs import captured, restored
 from rasm.compositing.effects.records import Prepared, Stage
 from rasm.compositing.operations.masks import relayed
-from rasm.datablocks.evaluation.depsgraph import SceneSample
-from rasm.datablocks.ids.marks import Key
-from rasm.datablocks.ids.ownership import Saved
+from rasm.datablocks.evaluation.depsgraph import SceneFrame
+from rasm.datablocks.ids.ownership import Persistence
 from rasm.datablocks.ids.references import IdName
-from rasm.datablocks.rna.edits import assigned
 from rasm.datablocks.rna.values import Value
-from rasm.datablocks.rna.writes import written
-from rasm.image_data.sources.files import acquired
-from rasm.image_data.sources.tags import Tag
+from rasm.datablocks.rna.writes import assigned, written
 from rasm.nodes.expressions.placement import group_input, place_group
 from rasm.nodes.expressions.terms import Expr
 from rasm.nodes.graphs.groups import build_group
@@ -39,6 +37,7 @@ from rasm.rasters.files.multilayer import Layer, Multilayer
 from rasm.rasters.geometry.frames import Raster, Rectangle
 from rasm.rasters.sampling.integration import Estimate, Precision
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.fields import Identifier
 from rasm.records.hashes import content_hash
 from rasm.render_sessions.staging.graph import Authored, Owner, Preparation, StagedScene
 
@@ -53,7 +52,7 @@ class PreparedStages:
     def __init__(self, staging: StagedScene, precision: Precision, rasters: Option[tuple[Raster, Raster]]) -> None:
         """Keep the input rasters and preparation state for this scene."""
         self.staging, self.precision, self.rasters = staging, precision, rasters
-        self.images: dict[SceneSample, list[bpy.types.Image]] = {}
+        self.images: dict[SceneFrame, list[bpy.types.Image]] = {}
 
     def image(self, path: Path, buffers: tuple[tuple[str, OpenImageIO.ImageBuf], ...]) -> Outcome[bpy.types.Image]:
         """Writes prepared pixels as one EXR part per view and loads them as one premultiplied data image, multiview across views."""
@@ -71,7 +70,7 @@ class PreparedStages:
             )
 
         def recorded(live: bpy.types.Image) -> bpy.types.Image:
-            self.images.setdefault(SceneSample.of(self.staging.scene), []).append(live)
+            self.images.setdefault(SceneFrame.of(self.staging.scene), []).append(live)
             return live
 
         def tagged(live: bpy.types.Image) -> Outcome[bpy.types.Image]:
@@ -86,7 +85,7 @@ class PreparedStages:
         key = content_hash(Stage, entry.name, tuple(node.name for node in nodes)).hex()
         prepared_path = path.with_stem(f"{path.stem}_{key}_prepared")
 
-        def views(evaluated: bpy.types.Scene, owners: tuple[Owner, ...], values: Mapping[Key, Value], file: Multilayer, geometry: Multilayer) -> Outcome[Authored]:
+        def views(evaluated: bpy.types.Scene, owners: tuple[Owner, ...], values: Mapping[Identifier, Value], file: Multilayer, geometry: Multilayer) -> Outcome[Authored]:
             by_view = {geometry.parts[layer.part].get_string_attribute("view"): layer for layer in geometry.layers if layer.name == "bounds"}
 
             def view(layer: Layer) -> Outcome[tuple[str, Option[Prepared], tuple[Raster, Raster]]]:
@@ -133,7 +132,7 @@ class PreparedStages:
         """Enters measured values into the entry, or builds and assigns its job-owned group over the prepared image, answering the group and inputs each frame assigns."""
         entry, (_, row, record, _) = target
 
-        def staged(name: str, prepared: Option[Prepared], rasters: tuple[Raster, Raster]) -> tuple[OpenImageIO.ImageBuf | None, tuple[Raster, Raster], Mapping[Key, Value]]:
+        def staged(name: str, prepared: Option[Prepared], rasters: tuple[Raster, Raster]) -> tuple[OpenImageIO.ImageBuf | None, tuple[Raster, Raster], Mapping[Identifier, Value]]:
             match prepared.to_optional():
                 case OpenImageIO.ImageBuf() as image:
                     return image, rasters, {}
@@ -167,7 +166,7 @@ class PreparedStages:
                     entry=Some(entry) if isinstance(owner, bpy.types.SceneCompositorEffect) else NOTHING,
                     staged=NOTHING if buffer is None else image.map(IdName.of),
                     rasters=Some(rasters),
-                ).map(lambda group: msgspec.structs.replace(group, key=f"{group.key}_{name}", name=f"{group.name} {name}", single=False, saved=Saved.NEVER))
+                ).map(lambda group: msgspec.structs.replace(group, key=f"{group.key}_{name}", name=f"{group.name} {name}", single=False, saved=Persistence.RUNTIME))
 
             def composed(render_groups: tuple[NodeGroup, ...]) -> Outcome[bpy.types.NodeTree]:
                 outputs = tuple(
@@ -176,7 +175,7 @@ class PreparedStages:
                 result = outputs[0][1] if len(outputs) == 1 else Expr(kind=bpy.types.CompositorNodeSwitchView, inputs=outputs, socket="Image", socket_type=bpy.types.NodeSocketColor)
                 return (
                     build_group(row.ownership(record).key, render_groups[0].interface, {COLOR_RESULT.key: result}, bpy.types.CompositorNodeTree, name=Some(row.title))
-                    .map(lambda group: msgspec.structs.replace(group, single=False, saved=Saved.NEVER))
+                    .map(lambda group: msgspec.structs.replace(group, single=False, saved=Persistence.RUNTIME))
                     .bind(lambda group: install_group(group, self.staging.identity.manifest.id, of=Some(self.staging.scene)))
                     .map(owned_tree)
                     .bind(lambda tree: row.stored(self.staging.identity, row.record).write(tree, record).map(lambda _: tree))
@@ -197,7 +196,7 @@ class PreparedStages:
 
     def freed(self, scene: bpy.types.Scene) -> Outcome[None]:
         """Releases decoded staged buffers while keeping their EXR sources available."""
-        seq.iter(lambda image: image.buffers_free())(self.images.get(SceneSample.of(scene), ()) if scene.session_uid == self.staging.scene.session_uid else ())
+        seq.iter(lambda image: image.buffers_free())(self.images.get(SceneFrame.of(scene), ()) if scene.session_uid == self.staging.scene.session_uid else ())
         return Ok(None)
 
 

@@ -22,10 +22,10 @@ from rasm.addons.registration.declarations import Acquisitions, Registrable
 from rasm.addons.registration.resources import Resource
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.settings.text import TextRecord
-from rasm.datablocks.evaluation.updates import updated
-from rasm.datablocks.ids.marks import Key
+from rasm.datablocks.evaluation.updates import when_updated
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.paths import parsed_path, RnaPath, rooted
+from rasm.datablocks.rna.paths import parsed_path, RnaPath
+from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.snapshots.recovery import Recovery
 from rasm.editors.elements.menus import Dropdown, Menu, PresetMenu
@@ -38,6 +38,7 @@ from rasm.editors.layout.rows import Layout, RowContent
 from rasm.editors.layout.sections import Section
 from rasm.editors.layout.tables import SettingsTable
 from rasm.records.faults import accumulated, combined, Outcome
+from rasm.records.fields import Identifier
 from rasm.records.trees import Changed
 from rasm.render_sessions.setups.conversion import Converting, render_set_convert
 from rasm.render_sessions.setups.copies import render_set_add, render_set_adopt, render_set_remove, render_set_restore
@@ -55,7 +56,7 @@ if TYPE_CHECKING:
 class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Render set storage, registered commands, menus and settings panels."""
 
-    key: ClassVar[Key] = KEY
+    key: ClassVar[Identifier] = KEY
     record: ClassVar[TextRecord[Sets]] = TextRecord(key="render_set", form=Sets)
     scenes: ClassVar[Attachment[SceneMembership]] = Attachment(key="render_set", form=SceneMembership, owner=bpy.types.Scene)
     layers: ClassVar[Attachment[Membership]] = Attachment(key="render_set", form=Membership, owner=bpy.types.ViewLayer)
@@ -207,7 +208,7 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
                 def edited(scene: bpy.types.Scene, _updates: tuple[bpy.types.DepsgraphUpdate, ...]) -> Outcome[None]:
                     context = bpy.context
 
-                    return rooted(bpy.types.WindowManager, context).map(
+                    return context_member(context, bpy.types.WindowManager).map(
                         lambda manager: seq.iter(deferred)(
                             owner
                             for owner in ((scene, context.view_layer) if members.sets.struct(manager).across and scene == context.scene else ())
@@ -223,7 +224,7 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
                     *self.syncs,
                     Layout(rows=rows),
                     PresetMenu(source=listing),
-                    DepsgraphHandler(handlers=bpy.app.handlers.depsgraph_update_post, body=partial(updated, (bpy.types.Scene,), edited)),
+                    DepsgraphHandler(handlers=bpy.app.handlers.depsgraph_update_post, body=when_updated((bpy.types.Scene,), edited)),
                     Menu(
                         key=self.key,
                         description="Create, sync, restore, and convert render sets",

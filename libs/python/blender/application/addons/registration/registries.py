@@ -13,9 +13,9 @@ import msgspec
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.acquisitions import scoped, Tier
-from rasm.datablocks.ids.marks import Key
-from rasm.datablocks.rna.paths import rna_definition
+from rasm.datablocks.rna.structs import rna_definition
 from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.fields import Identifier
 from rasm.records.traversal import reachable
 
 if TYPE_CHECKING:
@@ -61,12 +61,12 @@ class PresetPath(msgspec.Struct, frozen=True, kw_only=True):
 class CliCommand[A](msgspec.Struct, frozen=True, kw_only=True):
     """Native Blender command with a JSON record or a decoder over the complete argument list."""
 
-    key: Key
+    key: Identifier
     decoder: msgspec.json.Decoder[A] | Callable[[tuple[str, ...]], Outcome[tuple[A, tuple[str, ...]]]]
     run: Callable[[A, tuple[str, ...]], Outcome[int]]
 
     @classmethod
-    def native(cls, key: Key, run: Callable[[tuple[str, ...]], Outcome[int]], /) -> "CliCommand[tuple[str, ...]]":
+    def native(cls, key: Identifier, run: Callable[[tuple[str, ...]], Outcome[int]], /) -> "CliCommand[tuple[str, ...]]":
         """Passes the exact native arguments to a command without a record decoder."""
         return CliCommand(key=key, decoder=lambda args: Ok((args, ())), run=lambda args, _trailing: run(args))
 

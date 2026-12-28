@@ -10,6 +10,7 @@ from expression import NOTHING, Ok, Option, option, Some, try_downcast
 from expression.collections import Block
 import msgspec
 import PyOpenColorIO
+from rasm.editors.images.render_viewer import render_viewer, render_viewer_image
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.operators import Operator
@@ -23,13 +24,11 @@ from rasm.compositing.effects.entries import COLOR_INPUT, COLOR_RESULT, EXECUTIN
 from rasm.compositing.effects.inputs import grouped
 from rasm.compositing.effects.installation import VIEWER
 from rasm.compositing.effects.registration import SceneEffects
-from rasm.datablocks.ids.blocks import retained, tracked
-from rasm.datablocks.ids.marks import Mark
-from rasm.datablocks.ids.references import Handle
-from rasm.datablocks.rna.conditions import Condition, Job
-from rasm.datablocks.rna.paths import rna_definition, rooted, Struct
+from rasm.datablocks.ids.ownership import OwnershipTag
+from rasm.datablocks.ids.references import IdReference
+from rasm.datablocks.rna.conditions import Condition, JobRunning
+from rasm.datablocks.rna.structs import BpyStruct, context_member, rna_definition
 from rasm.datablocks.rna.writes import written
-from rasm.editors.images.render_viewer import render_viewer, render_viewer_image
 from rasm.editors.layout.buttons import operator_button
 from rasm.editors.layout.rows import RowDraw
 from rasm.editors.screens.areas import AreaQuery, areas
@@ -44,6 +43,7 @@ from rasm.rasters.color.viewing import captured_scene_source, converted_image
 from rasm.rasters.files.images import ImageFile
 from rasm.rasters.geometry.frames import Rectangle
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.transactions import commit, remove_on_exit
 from rasm.render_sessions.capture.results import INTERMEDIATES
 from rasm.render_sessions.staging.preview import captured_input
 
@@ -79,7 +79,7 @@ class PendingRead(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     consume: Callable[[Identity, bpy.types.Scene, bpy.types.SceneCompositorEffect, ImageFile], Outcome[Option[str]]]
 
 
-type PendingReads = tuple[dict[Handle[bpy.types.Scene], PendingRead], Callable[[Handle[bpy.types.Scene], PendingRead, ImageFile], None]]
+type PendingReads = tuple[dict[IdReference[bpy.types.Scene], PendingRead], Callable[[IdReference[bpy.types.Scene], PendingRead, ImageFile], None]]
 
 
 class ViewerRead(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
@@ -88,13 +88,13 @@ class ViewerRead(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True)
     @cached_property
     def _pending(self) -> Resource[PendingReads]:
         """Pending reads and their scoped delivery queue."""
-        return Resource(made=self._held, renewed=Some(lambda held: (dict[Handle[bpy.types.Scene], PendingRead](), held[1])))
+        return Resource(made=self._held, renewed=Some(lambda held: (dict[IdReference[bpy.types.Scene], PendingRead](), held[1])))
 
     @contextmanager
     def _held(self, identity: Identity) -> Generator[PendingReads]:
         """Keeps captured files deliverable while the declaration is acquired."""
         with identity.scheduler.deferred(partial(self._delivered, identity)) as deferred:
-            yield dict[Handle[bpy.types.Scene], PendingRead](), deferred
+            yield dict[IdReference[bpy.types.Scene], PendingRead](), deferred
 
     def entering(
         self,
@@ -110,7 +110,7 @@ class ViewerRead(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True)
 
         def queued(encoding: Option[PyOpenColorIO.Processor], file: ImageFile) -> None:
             held, deferred = self._pending[identity]
-            handle = Handle.of(scene)
+            handle = IdReference.of(scene)
             pending = held[handle] = PendingRead(name=entry.name, encoding=encoding, region=region, consume=consume)
             deferred(handle, pending, file)
 
@@ -127,7 +127,7 @@ class ViewerRead(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True)
             grouped(entry).bind(lambda tree: (keyed_nodes := OwnedNodes.of(tree, identity.manifest.id)).socket(INPUTS, COLOR_INPUT.key, output=True).map(lambda source: (keyed_nodes, source))),
         ).bind(lambda config, nodes: prepared(config, *nodes))
 
-    def _delivered(self, identity: Identity, handle: Handle[bpy.types.Scene], pending: PendingRead, file: ImageFile) -> Outcome[Option[str]]:
+    def _delivered(self, identity: Identity, handle: IdReference[bpy.types.Scene], pending: PendingRead, file: ImageFile) -> Outcome[Option[str]]:
         """Consumes captured pixels while the capture is the scene's pending read."""
         held, _ = self._pending[identity]
 
@@ -154,7 +154,7 @@ class ViewerRead(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True)
 
     def measuring(self, measure: Measure, /, *, icon: Option["rna_enums.IconItems"] = NOTHING, condition: Option[Condition] = NOTHING, native: bool = False) -> Operator[Named]:
         """Builds the command measuring the named entry's entering frame, available while no render runs and the condition holds."""
-        running = Job(kind="RENDER")
+        running = ~JobRunning(kind="RENDER")
         return Operator(
             form=Named,
             run=update_wrapper(partial(self.measured, measure, native=native), measure),
@@ -171,7 +171,7 @@ class ViewerRead(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True)
             return measure(identity, scene, entry, file).map(lambda wrote: Some(title) if wrote else NOTHING)
 
         return (
-            rooted(bpy.types.Scene, call.context)
+            context_member(call.context, bpy.types.Scene)
             .bind(
                 lambda scene: (
                     option
@@ -202,7 +202,7 @@ class Viewers(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return (
             option
             .of_optional(scene.compositor_effects.get(name))
-            .filter(lambda entry: option.of_optional(entry.node_group).bind(partial(Mark.read, identity.manifest.id)).filter(lambda mark: mark.key in keys).is_some())
+            .filter(lambda entry: option.of_optional(entry.node_group).bind(partial(OwnershipTag.read, identity.manifest.id)).filter(lambda mark: mark.key in keys).is_some())
             .to_result_with(partial(Fault.of, Reason.ABSENT, scene.compositor_effects, member=name))
         )
 
@@ -235,20 +235,20 @@ class Viewers(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return combined(
             EditorState.of(bpy.types.SpaceNodeEditor, {("node_tree_sub_type",): "SCENE", ("show_backdrop",): True}),
             EditorState.of(bpy.types.SpaceImageEditor, {("render_display_compositor",): "ACTIVE_VIEWER"}),
-            rooted(bpy.types.Scene, call.context).bind(lambda scene: self.entry(call.identity, scene, chosen.name)),
+            context_member(call.context, bpy.types.Scene).bind(lambda scene: self.entry(call.identity, scene, chosen.name)),
         ).bind(
             lambda node_state, viewer_state, entry: (
                 grouped(entry)
                 .map(lambda tree: OwnedNodes.of(tree, call.identity.manifest.id))
                 .bind(partial(viewed, entry))
-                .bind(lambda _: rooted(bpy.types.WindowManager, call.context).bind(partial(focus_editors, node_state, viewer_state)))
+                .bind(lambda _: context_member(call.context, bpy.types.WindowManager).bind(partial(focus_editors, node_state, viewer_state)))
             )
         )
 
     def clear_viewer(self, call: Call[Named]) -> Outcome[Answer]:
         """Remove effect Viewer to show stack result."""
         return (
-            rooted(bpy.types.Scene, call.context)
+            context_member(call.context, bpy.types.Scene)
             .bind(lambda scene: self.entry(call.identity, scene, call.properties.name))
             .bind(lambda entry: cleared_viewer(call.identity, entry).map(lambda removed: Done() if removed else Unchanged(reason=f"{entry.name} has no Viewer")))
         )
@@ -271,7 +271,7 @@ class Viewers(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Returns the row of Input, Result, and Clear buttons over the drawing entry."""
         return Ok(partial(self.shown, identity))
 
-    def shown(self, identity: Identity, layout: bpy.types.UILayout, holder: Struct, _context: bpy.types.Context) -> None:
+    def shown(self, identity: Identity, layout: bpy.types.UILayout, holder: BpyStruct, _context: bpy.types.Context) -> None:
         """Draws the buttons viewing the entry's input and result and clearing its Viewer."""
         match holder:
             case bpy.types.SceneCompositorEffect() as entry:
@@ -310,13 +310,15 @@ def connected_viewer(identity: Identity, entry: bpy.types.SceneCompositorEffect,
         placed = (
             Ok(viewer)
             if viewer is not None
-            else tracked(rollback, tree.nodes.remove, created(tree, bpy.types.CompositorNodeViewer)).bind(lambda node: Mark(key=VIEWER).write(identity.manifest.id, node).map(lambda _: node))
+            else remove_on_exit(rollback, tree.nodes.remove, created(tree, bpy.types.CompositorNodeViewer)).bind(
+                lambda node: OwnershipTag(key=VIEWER).write(identity.manifest.id, node).map(lambda _: node)
+            )
         )
-        return retained(
+        return commit(
             placed.bind(
                 lambda node: (
                     socket_at(node.inputs, "Image")
-                    .bind(lambda target: tracked(rollback, tree.links.remove, linked_sockets(tree, source, target, verify_limits=False)))
+                    .bind(lambda target: remove_on_exit(rollback, tree.links.remove, linked_sockets(tree, source, target, verify_limits=False)))
                     .bind(lambda link: accumulated(removed(tree, old) for old in stale if old != link))
                     .map(lambda _: node)
                 )

@@ -13,7 +13,7 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
 
-from rasm.datablocks.errors import HostReason
+from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.render_jobs.outputs import TextKey
@@ -43,7 +43,7 @@ def frame_file(render: bpy.types.RenderSettings, frame: int, *, preview: bool = 
     return (
         catch(render.frame_path, exception=RuntimeError)(frame=frame, preview=preview, view=view.map(lambda held: held.name).default_value(""))
         .map(Path)
-        .map_error(partial(Fault.of, HostReason.REFUSED, render))
+        .map_error(partial(Fault.of, BlenderReason.REFUSED, render))
     )
 
 

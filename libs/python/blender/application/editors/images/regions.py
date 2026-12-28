@@ -14,9 +14,10 @@ from mathutils import Matrix, Vector
 import msgspec
 import numpy
 from numpy.typing import NDArray
+from rasm.editors.drawing.handlers import Refresh
 from rasm.editors.drawing.programs import programs
 from rasm.editors.drawing.rectangles import Rect
-from rasm.editors.drawing.state import draw_batch
+from rasm.editors.images.views import framed, HANDLE, overlaid, RESULT
 from rasm.editors.resources.theme import display_color, Metrics
 
 from rasm.addons.commands.calls import Call
@@ -25,25 +26,24 @@ from rasm.addons.commands.results import Answer
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import Acquisitions
 from rasm.datablocks.evaluation.transforms import frame_delta
-from rasm.datablocks.ids.marks import Key
-from rasm.datablocks.rna.conditions import Condition, Setting
+from rasm.datablocks.rna.conditions import Condition, Equals
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.paths import rna_definition, root_in, rooted
+from rasm.datablocks.rna.structs import context_member, rna_definition
 from rasm.editors.drawing.canvas import Canvas
-from rasm.editors.drawing.handlers import Refresh
+from rasm.editors.drawing.state import draw_batch
 from rasm.editors.elements.gizmos.groups import Gizmo, GizmoGroup
 from rasm.editors.elements.gizmos.handles import point_handle
 from rasm.editors.elements.gizmos.targets import TargetHandler
-from rasm.editors.images.views import framed, HANDLE, overlaid, RESULT
 from rasm.rasters.geometry.frames import Quad, Rectangle
 from rasm.records.faults import combined, Fault, Outcome, Reason
+from rasm.records.fields import Identifier
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-WINDOW: Final = Setting(descriptor=Descriptor(root=bpy.types.Context, owner=("region",), prop=rna_definition(bpy.types.Region).properties["type"]), accepted=("WINDOW",))
+WINDOW: Final = Equals(descriptor=Descriptor(root=bpy.types.Context, owner=("region",), prop=rna_definition(bpy.types.Region).properties["type"]), accepted=("WINDOW",))
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -66,7 +66,7 @@ class QuadEdit(msgspec.Struct, frozen=True, kw_only=True):
 class FrameRegion(msgspec.Struct, frozen=True, kw_only=True):
     """Quad in frame fractions edited through native image editor handles."""
 
-    key: Key
+    key: Identifier
     read: Callable[[bpy.types.Context], Outcome[Option[QuadEdit]]]
     transform: frozenset[Literal["TRANSLATE", "ROTATE", "SCALE", "SCALE_UNIFORM"]] = frozenset({"TRANSLATE", "SCALE"})
     corners: bool = False
@@ -107,7 +107,7 @@ class FrameRegion(msgspec.Struct, frozen=True, kw_only=True):
 
     def held(self, context: bpy.types.Context) -> Outcome[Option[tuple[QuadEdit, Rect]]]:
         """Reads the quad with the frame of the region drawing it."""
-        frame = root_in(bpy.types.Region, context).map(framed).filter(lambda rect: rect.width > 0.0 and rect.height > 0.0)
+        frame = context_member(context, bpy.types.Region).to_option().map(framed).filter(lambda rect: rect.width > 0.0 and rect.height > 0.0)
         return self.read(context).map(lambda found: found.map2(lambda edit, rect: (edit, rect), frame))
 
     @staticmethod
@@ -177,7 +177,7 @@ def picking[P: Picked](cursor: "rna_enums.WindowCursorItems", form: type[P], tak
         return (
             (shown.default_value(RESULT) & WINDOW)
             .check(call.context)
-            .bind(lambda _: combined(rooted(bpy.types.SpaceImageEditor, call.context), rooted(bpy.types.Region, call.context)).outcome)
+            .bind(lambda _: combined(context_member(call.context, bpy.types.SpaceImageEditor), context_member(call.context, bpy.types.Region)).outcome)
             .bind(partial(regioned, call.properties))
             .bind(lambda box: taken(call, box))
         )

@@ -8,7 +8,7 @@ import bpy
 from expression import Error, NOTHING, Ok, option, Some
 from expression.extra.result import catch
 import msgspec
-from rasm.render_sessions.errors import SessionReason
+from rasm.blend_files.storage.paths import absolute_path, external_paths
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.dialogs import Popup
@@ -17,13 +17,12 @@ from rasm.addons.commands.placements import Placement
 from rasm.addons.commands.results import Answer, Done
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import Acquisitions
-from rasm.blend_files.storage.paths import absolute_path, external_paths
-from rasm.datablocks.errors import HostReason
+from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.evaluation.depsgraph import evaluated_depsgraph
-from rasm.datablocks.ids.references import embedded_tree
+from rasm.datablocks.ids.references import node_trees
 from rasm.datablocks.rna import conditions
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.paths import rna_definition, rooted
+from rasm.datablocks.rna.structs import context_member, rna_definition
 from rasm.editors.layout.buttons import OperatorButton
 from rasm.editors.layout.sections import Section
 from rasm.nodes.trees.traversal import nested
@@ -35,6 +34,7 @@ from rasm.render_outputs.formats.video import validate_hdr_video
 from rasm.render_outputs.framing.regions import capacity, Framing, RenderRegion
 from rasm.render_outputs.paths.templates import OutputPath, Pathed
 from rasm.render_outputs.view_layers.selection import used
+from rasm.render_sessions.errors import SessionReason
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -52,9 +52,9 @@ class Preflight(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         Pathed.unsaved
         & conditions.Count(
             collection=Descriptor(root=bpy.types.Scene, prop=bpy.types.Scene.bl_rna.properties["view_layers"]),
-            where=Some(conditions.Setting(descriptor=Descriptor(root=bpy.types.ViewLayer, prop=bpy.types.ViewLayer.bl_rna.properties["use"]))),
+            where=Some(conditions.Equals(descriptor=Descriptor(root=bpy.types.ViewLayer, prop=bpy.types.ViewLayer.bl_rna.properties["use"]))),
         )
-        & conditions.Job(kind="RENDER")
+        & ~conditions.JobRunning(kind="RENDER")
     )
 
     @cached_property
@@ -118,7 +118,7 @@ class Preflight(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             geometry = zip(("Objects", "Vertices", "Faces", "Triangles"), counts, strict=True)
             return Done(notes=(*(("INFO", f"{name} {count:,}") for name, count in geometry), ("INFO", f"Images {len(images):,} ({sum(images) / 2**20:,.1f} MiB)")))
 
-        return rooted(bpy.types.ViewLayer, call.context).bind(evaluated_depsgraph).map(counted)
+        return context_member(call.context, bpy.types.ViewLayer).bind(evaluated_depsgraph).map(counted)
 
     @staticmethod
     def open_library(call: Call[Empty]) -> Outcome[Answer]:
@@ -182,7 +182,7 @@ def templated(path: OutputPath, scene: bpy.types.Scene, frames: Frames, *, layer
     )
     return accumulated((
         *(path.literal(name, output, NOTHING, frames.start) for name in layers for output in Output),
-        *(Error(Fault.of(HostReason.REQUIRED, f"{{{field}}} in output template to name one file per {field}")) for field, missing in required if missing),
+        *(Error(Fault.of(BlenderReason.REQUIRED, f"{{{field}}} in output template to name one file per {field}")) for field, missing in required if missing),
     )).map(lambda _: None)
 
 
@@ -200,7 +200,7 @@ def file_audit() -> Outcome[None]:
         return Error(Fault.of(Reason.ABSENT, owner, member=key))
 
     paths = dict.fromkeys((entry.owner, entry.path) for entry in external_paths(caches=True))
-    nodes = tuple(node for tree in (*(tree for block in bpy.data.all_ids for tree in embedded_tree(block).to_list()), *bpy.data.node_groups) for node in tree.nodes)
+    nodes = tuple(node for tree in node_trees(bpy.data) for node in tree.nodes)
     return accumulated((
         *(absent(owner, str(path)) for owner, path in paths if not path.exists()),
         *(absent(item, str(index)) for item in bpy.data.objects for index, slot in enumerate(item.material_slots) if slot.material is None),

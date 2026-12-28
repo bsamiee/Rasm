@@ -8,16 +8,16 @@ from bl_ui.space_image import IMAGE_PT_image_properties
 from bl_ui.space_node import NODE_PT_active_node_generic
 import bpy
 from expression import option
+from rasm.editors.resources.icons import Icons
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.operators import Empty, Operator
 from rasm.addons.commands.results import Answer, Done
 from rasm.compositing.effects.inputs import entered, path_key
 from rasm.compositing.effects.records import Entry
-from rasm.datablocks.rna.paths import rooted
+from rasm.datablocks.rna.structs import context_member
 from rasm.editors.elements.panels import Beside, Panel
 from rasm.editors.layout.buttons import OperatorButton
-from rasm.editors.resources.icons import Icons
 from rasm.records.faults import combined, Outcome
 from rasm.render_sessions.calibration.charts import Calibrated, ChartCalibration
 from rasm.render_sessions.calibration.editing import ChartEditing
@@ -45,7 +45,7 @@ def apply_calibration(call: Call[Empty]) -> Outcome[Answer]:
         )
         return applied.map(lambda entry: Done(notes=(*calibration.conditioned(notes.fit), ("INFO", f"Calibrated {entry.name}"))))
 
-    return combined(calibration.fitting(call), rooted(bpy.types.Scene, call.context)).bind(calibrated)
+    return combined(calibration.fitting(call), context_member(call.context, bpy.types.Scene)).bind(calibrated)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

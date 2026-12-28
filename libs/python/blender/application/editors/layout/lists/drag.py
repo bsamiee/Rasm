@@ -6,11 +6,11 @@ from functools import partial
 
 import bpy
 from expression import Error, Nothing, Ok, Option, option, Some, try_downcast
-from rasm.addons.input.gestures import Travel
 from rasm.editors.resources.theme import Metrics
 
-from rasm.datablocks.errors import HostReason
-from rasm.datablocks.rna.paths import Struct
+from rasm.addons.input.gestures import Travel
+from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.rna.structs import BpyStruct
 from rasm.editors.layout.lists.filtering import filter_flags, item_name, Predicate
 from rasm.editors.layout.lists.selection import Index, read_index, region_index, write_index
 from rasm.editors.layout.members import At, ResolvedMember
@@ -45,7 +45,7 @@ class Drag:
                     edit = move.map(lambda reorder: reorder(context, self.current, target)).default_with(lambda: Ok(members.move(self.current, target)))
                     return edit.bind(lambda _: self.selected(target))
         except (ReferenceError, TypeError, IndexError, RuntimeError) as error:
-            return Error(Fault.of(HostReason.REFUSED, self.items[0], error, member=self.items[1]))
+            return Error(Fault.of(BlenderReason.REFUSED, self.items[0], error, member=self.items[1]))
 
     def selected(self, target: int) -> Outcome[None]:
         self.current = target
@@ -65,11 +65,11 @@ def active_key(name: str, /) -> str:
     return f"{name}_active"
 
 
-def drag_began[O: Struct](where: Option[Predicate[O]], name: str, collection: bpy.types.CollectionProperty, active_prop: Option[str], context: bpy.types.Context, _travel: Travel) -> Outcome[Drag]:
+def drag_began[O: BpyStruct](where: Option[Predicate[O]], name: str, collection: bpy.types.CollectionProperty, active_prop: Option[str], context: bpy.types.Context, _travel: Travel) -> Outcome[Drag]:
     """Captures the selected item and displayed row order for a drag."""
 
-    def pointer(member: str) -> Outcome[Struct]:
-        found: Option[Struct] = option.of_optional(try_downcast(bpy.types.bpy_struct, getattr(context, member, None)))
+    def pointer(member: str) -> Outcome[BpyStruct]:
+        found: Option[BpyStruct] = option.of_optional(try_downcast(bpy.types.bpy_struct, getattr(context, member, None)))
         return found.to_result_with(partial(Fault.of, Reason.ABSENT, "bpy.context", member=member))
 
     def resolve_selection(ui: bpy.types.UIList) -> Outcome[Index]:
@@ -79,7 +79,7 @@ def drag_began[O: Struct](where: Option[Predicate[O]], name: str, collection: bp
             case Nothing():
                 return region_index(context, name, ui.list_id).to_result_with(lambda: Fault.of(Reason.ABSENT, "bpy.context", member="region"))
 
-    def state(ui: bpy.types.UIList, data: Struct) -> Outcome[Drag]:
+    def state(ui: bpy.types.UIList, data: BpyStruct) -> Outcome[Drag]:
         items = collection.identifier
         members: bpy.types.bpy_prop_collection[O] = getattr(data, items)
         mask = accumulated(filter_flags(where, item_name(collection), context, ui, members))

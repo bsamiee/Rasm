@@ -32,12 +32,11 @@ from msgspec import Struct
 from msgspec.structs import replace
 import numpy
 import PyOpenColorIO
-
-from rasm.datablocks.rna.paths import rna_definition
-from rasm.datablocks.rna.units import length_scale
-from rasm.datablocks.rna.values import converted_value
 from rasm.image_data.color.views import working_space
 from rasm.image_data.sources.tags import Tag
+
+from rasm.datablocks.rna.structs import rna_definition
+from rasm.datablocks.rna.units import length_scale
 from rasm.materials.exchange.imports.operations import added_shaders, FRAME_AXES, HeightField, mixed_values, native_operation, normal_map, Opinion, packed_value, PortValue, shading_frame
 from rasm.materials.surfaces.closures import bsdf, conductor_bsdf
 from rasm.materials.surfaces.inputs import product, unit_factor
@@ -47,6 +46,7 @@ from rasm.nodes.controls.images import Loaded
 from rasm.nodes.expressions.terms import broadcast_term, Expr, math, mixed, Term, vector
 from rasm.rasters.color.identifiers import named_space
 from rasm.rasters.color.processors import space_processor, WorkingSpace
+from rasm.records.faults import converted_value
 from rasm.textures.errors import MaterialXError
 from rasm.textures.materialx.documents import data_library, resolved_filename, search_path
 from rasm.textures.materialx.graph import component_count, graph_values, selected_output, unwrap

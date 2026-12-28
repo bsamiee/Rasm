@@ -10,14 +10,14 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import pytest
+from rasm.image_data.pixels.arrays import pixels
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.blender_host.bench.scenes import emission_plane
 from rasm.blender_host.pixels import write_exr
 from rasm.datablocks.evaluation.geometry import attribute_values
-from rasm.datablocks.evaluation.meshes import meshed
+from rasm.datablocks.evaluation.meshes import evaluated_mesh
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.image_data.pixels.arrays import pixels
 from rasm.materials import overrides
 from rasm.materials.baking.cycles import bake_maps
 from rasm.materials.baking.passes import Bake, ShaderField
@@ -342,7 +342,7 @@ def test_deposited_mask_stays_on_receiver(identity: Identity, linked: Callable[[
     assert isinstance(tree, bpy.types.GeometryNodeTree)
 
     def samples() -> tuple[float, ...]:
-        with meshed(wall, bpy.context.evaluated_depsgraph_get(), preserve_all_data_layers=True) as held:
+        with evaluated_mesh(wall, bpy.context.evaluated_depsgraph_get(), preserve_all_data_layers=True) as held:
             return tuple(attribute_values(settled(held).attributes["exposure"]))
 
     assert samples() == pytest.approx((0.0, 0.5, 0.5, 0.0))
@@ -390,7 +390,7 @@ def test_runoff_divides_between_intakes(identity: Identity, linked: Callable[[bp
 
     def wet(x: float) -> tuple[float, float]:
         source.location.x = x
-        with meshed(wall, bpy.context.evaluated_depsgraph_get(), preserve_all_data_layers=True) as held:
+        with evaluated_mesh(wall, bpy.context.evaluated_depsgraph_get(), preserve_all_data_layers=True) as held:
             values = attribute_values(settled(held).attributes["film"])
             return float(values[1]), float(values[2])
 

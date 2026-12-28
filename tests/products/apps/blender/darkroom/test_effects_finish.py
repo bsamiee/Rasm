@@ -10,6 +10,7 @@ from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
 import pytest
+
 from rasm.addons.lifecycle.identity import Identity
 from rasm.blender_host.pixels import assert_pixels_close
 from rasm.blender_host.plugin import Installed
@@ -17,14 +18,14 @@ from rasm.blender_host.sampling import EffectPlacement, PreviewSampler
 from rasm.compositing.effects.inputs import entered
 from rasm.compositing.effects.records import Stage
 from rasm.compositing.effects.registration import SceneEffects
-from rasm.datablocks.ids.marks import Key
-from rasm.datablocks.rna.edits import assigned
 from rasm.datablocks.rna.values import Value
+from rasm.datablocks.rna.writes import assigned
 from rasm.rasters.files.formats import Storage
 from rasm.rasters.files.images import ImageFile
 from rasm.rasters.geometry.frames import Raster
 from rasm.rasters.sampling.integration import Precision
 from rasm.records.faults import Reason
+from rasm.records.fields import Identifier
 from rasm.render_outputs.files.receipts import Written
 from rasm.render_outputs.formats.images import OutputFormat
 from rasm.testing.outcomes import refused, settled
@@ -169,7 +170,7 @@ def test_damage_cpu_prepared_early_out_scratches_gate_and_replicate_estimate(
     installed: Installed,
     identity: Identity,
     place_effect: EffectPlacement,
-    build_stage: Callable[[NDArray[numpy.float32], Mapping[Key, Value], Precision | None], Stage],
+    build_stage: Callable[[NDArray[numpy.float32], Mapping[Identifier, Value], Precision | None], Stage],
     camera_scene: bpy.types.Scene,
 ) -> None:
     """`Damage` returns exact input with zero error when all 5 panels are off, caches baked mark planes by content hash, zeros collapsed apertures, obeys `white <= total` on vectorized `Scratches`, and darkens gate corners."""
@@ -221,7 +222,7 @@ def test_emulation_refuses_canvas_over_capacity_and_applies_jpeg_generations(
     installed: Installed,
     identity: Identity,
     place_effect: EffectPlacement,
-    build_stage: Callable[[NDArray[numpy.float32], Mapping[Key, Value], Precision | None], Stage],
+    build_stage: Callable[[NDArray[numpy.float32], Mapping[Identifier, Value], Precision | None], Stage],
     camera_scene: bpy.types.Scene,
 ) -> None:
     """Tape refuses oversized canvases. Higher JPEG quality lowers error, and compression preserves coverage."""
@@ -313,7 +314,7 @@ def test_diagnostics_contours_isolation_and_difference_satisfy_stop_sdf_and_reac
     identity: Identity,
     offered: SceneEffects,
     place_effect: EffectPlacement,
-    build_stage: Callable[[NDArray[numpy.float32], Mapping[Key, Value], Precision | None], Stage],
+    build_stage: Callable[[NDArray[numpy.float32], Mapping[Identifier, Value], Precision | None], Stage],
     camera_scene: bpy.types.Scene,
     sampler: PreviewSampler,
     tmp_path: Path,

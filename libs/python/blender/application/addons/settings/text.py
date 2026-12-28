@@ -11,11 +11,12 @@ from rasm.addons.lifecycle.callbacks import Timer, UnitHandler
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import Acquisitions
 from rasm.addons.settings.attachments import Attached, Attachment
-from rasm.datablocks.ids.marks import Key
-from rasm.datablocks.ids.ownership import Ownership, Saved
-from rasm.datablocks.rna.paths import rooted
+from rasm.datablocks.errors import bpy_call
+from rasm.datablocks.ids.ownership import Ownership, Persistence
+from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.records.faults import combined, Outcome
+from rasm.records.fields import Identifier
 from rasm.records.names import label
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -24,7 +25,7 @@ from rasm.records.names import label
 class TextRecord[G: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True):
     """Window manager form group saved as a snapshot in an owned fake-user text block."""
 
-    key: Key
+    key: Identifier
     form: type[G]
 
     @property
@@ -35,13 +36,13 @@ class TextRecord[G: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_onl
     @property
     def ownership(self) -> Ownership[bpy.types.Text]:
         """Identify the saved text data-block for this record."""
-        return Ownership(kind=bpy.types.Text, key=self.key, saved=Saved.ALWAYS)
+        return Ownership(kind=bpy.types.Text, key=self.key, persistence=Persistence.FAKE_USER)
 
     def loaded(self, identity: Identity, attached: Attached[G], manager: bpy.types.WindowManager) -> Outcome[None]:
         """Applies the snapshot of the owned text block, defaults kept when absent."""
         return (
             self.ownership
-            .found(identity.manifest.id)
+            .find(identity.manifest.id)
             .map(lambda text: Snapshot.parsed(text, text.as_string()).bind(lambda snapshot: snapshot.apply(attached.struct(manager)).outcome))
             .default_value(Ok(None))
         )
@@ -51,7 +52,7 @@ class TextRecord[G: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_onl
         title = f"{identity.manifest.name} {label(self.key)}"
 
         def written(snapshot: Snapshot) -> Outcome[None]:
-            return self.ownership.created(identity.manifest.id, bpy.data.texts.new, title).map(lambda text: text.from_string(snapshot.text))
+            return self.ownership.acquire(identity.manifest.id, lambda: bpy_call(title, bpy.data.texts.new, title)).map(lambda text: text.from_string(snapshot.text))
 
         return Snapshot.capture(attached.struct(manager)).bind(written)
 
@@ -60,7 +61,7 @@ class TextRecord[G: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_onl
         attachment = self.attachment
 
         def session(operation: Callable[[Attached[G], bpy.types.WindowManager], Outcome[None]], /) -> Outcome[None]:
-            return combined(attachment.bound(identity), rooted(bpy.types.WindowManager, bpy.context)).bind(operation)
+            return combined(attachment.bound(identity), context_member(bpy.context, bpy.types.WindowManager)).bind(operation)
 
         def started(attached: Attached[G], manager: bpy.types.WindowManager) -> Outcome[None]:
             return Ok(None) if attached.stored(manager) else self.loaded(identity, attached, manager)

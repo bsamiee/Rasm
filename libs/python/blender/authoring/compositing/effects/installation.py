@@ -21,17 +21,14 @@ from rasm.compositing.effects.graphs import effect_graph
 from rasm.compositing.effects.holds import Holds
 from rasm.compositing.effects.inputs import captured, CompositorOwner, DerivedInputs, entered, entry_values, grouped, restored
 from rasm.compositing.effects.records import CompositorRecord, EffectScale, Entry, Mix
-from rasm.datablocks.animation.curves import Animation, keyed, Keys
-from rasm.datablocks.ids.blocks import retained
-from rasm.datablocks.ids.marks import Key, Mark
-from rasm.datablocks.ids.ownership import Ownership, Saved
+from rasm.datablocks.animation.curves import animate, Animation, Keyframes
+from rasm.datablocks.ids.ownership import Ownership, OwnershipTag, Persistence
 from rasm.datablocks.ids.references import IdName
-from rasm.datablocks.rna.enums import titled
-from rasm.datablocks.rna.paths import Struct
+from rasm.datablocks.rna.structs import BpyStruct
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import written
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.datablocks.snapshots.storage import Stored
+from rasm.datablocks.snapshots.storage import RecordProperty
 from rasm.editors.layout.rows import RowContent
 from rasm.nodes.graphs.content import Edited, SocketMap
 from rasm.nodes.graphs.topology import End, INPUTS, Link, Node, NodeGroup, OUTPUTS
@@ -44,14 +41,16 @@ from rasm.nodes.trees.reconciliation import install_group, reconcile_tree
 from rasm.rasters.color.processors import called
 from rasm.rasters.geometry.frames import Raster
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, typed
-from rasm.records.fields import Name
+from rasm.records.fields import Identifier, Name
+from rasm.records.names import label
+from rasm.records.transactions import commit
 from rasm.render_outputs.framing.overscan import FrameSize
 from rasm.render_outputs.view_layers.passes import PassRequest, required
 from rasm.render_outputs.view_layers.selection import used
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-VIEWER: Final[Key] = "viewer"
+VIEWER: Final[Identifier] = "viewer"
 FROM_RECORD: Final = Interface()
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -81,10 +80,10 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
     scale: EffectScale = EffectScale.BROAD
     enables: frozenset[Enabled] = frozenset(Enabled)
     synonyms: tuple[str, ...] = ()
-    main: Key | tuple[object, ...] | None = None
+    main: Identifier | tuple[object, ...] | None = None
     usual: tuple[float, float] | None = None
     derives: tuple[DerivedInputs, ...] = ()
-    animates: Option[Callable[[Identity, bpy.types.Scene, bpy.types.SceneCompositorEffect], Outcome[tuple[Animation[Keys], ...]]]] = NOTHING
+    animates: Option[Callable[[Identity, bpy.types.Scene, bpy.types.SceneCompositorEffect], Outcome[tuple[Animation[Keyframes], ...]]]] = NOTHING
     check: Option[Callable[[Identity, bpy.types.Scene, Option[bpy.types.SceneCompositorEffect]], Outcome[None]]] = NOTHING
     source: Callable[[bpy.types.Scene], CompositorRecord] | FromFile | None = None
     holds: Holds = Holds()
@@ -104,14 +103,14 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
         return self._record
 
     @property
-    def kind(self) -> Key:
+    def kind(self) -> Identifier:
         """Record key naming ownerships and commands."""
         return item_key(self.record)
 
     @property
     def title(self) -> str:
-        """Record class name in `titled` words naming entries, groups, and commands."""
-        return titled(self.record)
+        """Record class name in `label` words naming entries, groups, and commands."""
+        return label(self.record.__name__)
 
     @property
     def description(self) -> str | None:
@@ -124,14 +123,14 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
         return (FRAMING, *self.derives)
 
     @property
-    def reads(self) -> tuple[tuple[type[Struct], bpy.types.Property], ...]:
+    def reads(self) -> tuple[tuple[type[BpyStruct], bpy.types.Property], ...]:
         """RNA members derived inputs read."""
         return tuple(read for derives in self.framed for read in derives.reads)
 
     @property
     def ownerships(self) -> tuple[Ownership[bpy.types.NodeTree], Ownership[bpy.types.NodeTree]]:
         """Shared group ownership, then the per-entry one."""
-        return Ownership(kind=bpy.types.NodeTree, key=self.kind, saved=Saved.USED), Ownership(kind=bpy.types.NodeTree, key=f"{self.kind}_entry", saved=Saved.USED, single=False)
+        return Ownership(kind=bpy.types.NodeTree, key=self.kind, persistence=Persistence.USED), Ownership(kind=bpy.types.NodeTree, key=f"{self.kind}_entry", persistence=Persistence.USED, single=False)
 
     def acquisitions(self, _identity: Identity, /) -> Acquisitions:
         """Registers ownership, rows, and editor classes before Blender grants data access."""
@@ -149,12 +148,12 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
         shared = FROM_RECORD if self.default is None else record_interface(self.default)
         return record_interface(record) if self.interface == shared else self.interface
 
-    def controls(self, record: CompositorRecord) -> Mapping[Key, Part]:
+    def controls(self, record: CompositorRecord) -> Mapping[Identifier, Part]:
         """Controls of a record that its group shows as sockets, by input key."""
         shown = frozenset(item.key for item in declared_inputs(self.interface_of(record)))
         return MappingProxyType({key: part for key, part in controls(record) if key in shown})
 
-    def values(self, record: CompositorRecord) -> dict[Key, Value]:
+    def values(self, record: CompositorRecord) -> dict[Identifier, Value]:
         """Input values the controls of a record state, as their sockets hold them."""
         return {key: socket.default_value for key, part in self.controls(record).items() for socket in part.socket.to_list() if socket.default_value is not None}
 
@@ -181,9 +180,9 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
         return shared if not record.blend.masks and not drawn_within(record.record) and self.structure_of(record).record == self.default else personal
 
     @staticmethod
-    def stored[T: CompositorRecord](identity: Identity, form: type[T]) -> Stored[Entry[T]]:
+    def stored[T: CompositorRecord](identity: Identity, form: type[T]) -> RecordProperty[Entry[T]]:
         """Entry record codec on the entry's group."""
-        return Stored.keyed(identity.manifest.id, "entry", msgspec.msgpack.Decoder(GenericAlias(Entry, (form,))))
+        return RecordProperty.of(identity.manifest.id, "entry", msgspec.msgpack.Decoder(GenericAlias(Entry, (form,))))
 
     # --- [ENTRIES]
 
@@ -219,7 +218,7 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
         return (
             option
             .of_optional(try_downcast(bpy.types.SceneCompositorEffect, scene.compositor_effects.get(name)))
-            .filter(lambda entry: option.of_optional(entry.node_group).bind(partial(Mark.read, identity.manifest.id)).filter(lambda mark: mark.key in keys).is_some())
+            .filter(lambda entry: option.of_optional(entry.node_group).bind(partial(OwnershipTag.read, identity.manifest.id)).filter(lambda mark: mark.key in keys).is_some())
             .to_result_with(partial(Fault.of, Reason.ABSENT, scene.compositor_effects, member=name))
         )
 
@@ -237,7 +236,7 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
     ) -> Outcome[bpy.types.SceneCompositorEffect]:
         """Installs an entry holding a record's values at the given stack position, new resources held by the caller's scope when provided."""
         with ExitStack() as rollback:
-            return retained(
+            return commit(
                 self
                 .made(rollback, identity, scene, record, preview=preview, rasters=rasters)
                 .bind(lambda built: added_entry(rollback, scene, built[0], name=Some(name.default_value(self.title)), at=at, enables=self.enables))
@@ -273,7 +272,7 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
         scene: bpy.types.Scene,
         entry: bpy.types.SceneCompositorEffect,
         record: Entry[CompositorRecord],
-        controlled: Mapping[Key, Value],
+        controlled: Mapping[Identifier, Value],
         *,
         preview: Option[PreviewFrame] = NOTHING,
         source: Option[bpy.types.Scene] = NOTHING,
@@ -302,7 +301,7 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
                 rollback.callback(lambda: identity.telemetry.faulted(restore(capture)))
                 return self.made(rollback, identity, scene, record, entry=Some(entry), source=source, preview=preview, rasters=rasters).bind(partial(install, capture))
 
-            return retained(values.bind(rewrite), rollback, scope)
+            return commit(values.bind(rewrite), rollback, scope)
 
     def revised(self, identity: Identity, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, change: Callable[[R], Outcome[CompositorRecord]], /) -> Outcome[bool]:
         """Transforms the entry's record as it stands, control values included, while preserving its blend."""
@@ -322,7 +321,7 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
         native = accumulated(part.of(identity, target, entry) for part in self.framed).bind(lambda parts: entered(identity, entry, {key: value for part in parts for key, value in part.items()}))
         if isinstance(entry, bpy.types.SceneCompositorEffect):
             return self.animates.map(
-                lambda keys: native.bind(lambda changed: keys(identity, scene, entry).bind(lambda found: keyed((scene, channel) for channel in found)).map(lambda wrote: any((changed, wrote))))
+                lambda keys: native.bind(lambda changed: keys(identity, scene, entry).bind(lambda found: animate((scene, channel) for channel in found)).map(lambda wrote: any((changed, wrote))))
             ).default_value(native)
         return native
 
@@ -400,7 +399,7 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
         tree = entry.bind(lambda held: option.of_optional(held.node_group))
 
         def refreshed(group: NodeGroup, live: bpy.types.NodeTree, keys: SocketMap) -> Outcome[tuple[bpy.types.NodeTree, bool]]:
-            keyed_nodes = {node: mark.key for node in live.nodes for mark in Mark.read(identity.manifest.id, node).to_list()}
+            keyed_nodes = {node: mark.key for node in live.nodes for mark in OwnershipTag.read(identity.manifest.id, node).to_list()}
             viewers = tuple(node for node, key in keyed_nodes.items() if key == VIEWER)
             semantic = {identifier: key for side in (keys.inputs, keys.outputs) for key, identifier in side.items()}
 
@@ -427,7 +426,7 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
 
         def installed(group: NodeGroup) -> Outcome[tuple[bpy.types.NodeTree, bool]]:
             own = group.ownership
-            live = own.reused(identity.manifest.id, of=origin).or_else(tree)
+            live = own.reuse(identity.manifest.id, source=origin).or_else(tree)
 
             def refresh(target_tree: bpy.types.NodeTree) -> Outcome[tuple[bpy.types.NodeTree, bool]]:
                 return refreshed(group, target_tree, InterfaceKeys.of(target_tree, identity.manifest.id).sockets)
@@ -435,13 +434,15 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
             def adopted(target: bpy.types.NodeTree) -> Outcome[tuple[bpy.types.NodeTree, bool]]:
                 def copied() -> Outcome[tuple[bpy.types.NodeTree, bool]]:
                     def filled(copy: bpy.types.NodeTree) -> Outcome[bpy.types.NodeTree]:
-                        return codec.removed(copy).bind(lambda _: refresh(copy)).map(lambda _: copy)
+                        return codec.remove(copy).bind(lambda _: refresh(copy)).map(lambda _: copy)
 
                     return (
-                        typed(bpy.types.NodeTree, target, target.copy()).bind(lambda copy: own.owned(identity.manifest.id, copy, of=origin, scope=scope, filled=filled)).map(lambda copy: (copy, True))
+                        typed(bpy.types.NodeTree, target, target.copy())
+                        .bind(lambda copy: own.adopt(identity.manifest.id, copy, source=origin, scope=scope, filled=filled))
+                        .map(lambda copy: (copy, True))
                     )
 
-                marked_origin = own.marked(identity.manifest.id, target).filter(lambda mark: mark.of == origin).is_some()
+                marked_origin = own.tag(identity.manifest.id, target).filter(lambda mark: mark.source == origin).is_some()
                 if marked_origin and tree != live:
                     return Ok((target, False))
                 can_refresh = marked_origin and preview.is_none() and rasters.is_none() and (own.single or target.users <= 1)
@@ -462,7 +463,7 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
         def write(previous: Option[Entry[CompositorRecord]]) -> Outcome[bool]:
             if previous == Some(record):
                 return Ok(False)
-            rollback.callback(lambda: identity.telemetry.faulted(previous.map(lambda held: codec.write(group, held)).default_with(lambda: codec.removed(group).map(lambda _: None))))
+            rollback.callback(lambda: identity.telemetry.faulted(previous.map(lambda held: codec.write(group, held)).default_with(lambda: codec.remove(group).map(lambda _: None))))
             return codec.write(group, record).map(lambda _: True)
 
         return codec.read(group).bind(write)

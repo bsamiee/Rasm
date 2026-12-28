@@ -7,14 +7,14 @@ from typing import Literal, Self
 import bpy
 from expression import identity, NOTHING, Ok, Option, Some
 import msgspec.structs
-from rasm.nodes.interfaces.ports import meaning, Socket, value_types
 
-from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.interfaces.menus import MenuItem, MenuItems
+from rasm.nodes.interfaces.ports import meaning, Socket, value_types
 from rasm.nodes.interfaces.records import item_key, Part, parts
 from rasm.nodes.interfaces.stock import resolve_stocks
 from rasm.records.faults import Outcome
+from rasm.records.fields import Identifier
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -34,7 +34,7 @@ class Interface(msgspec.Struct, frozen=True, kw_only=True):
         """Menu items selecting one of the interface's panels, each under the panel's title and description."""
         return MenuItems(items=tuple(panel.item for panel in self.panels))
 
-    def walked(self, parent: Option[Key] = NOTHING) -> Iterator[tuple[Key, DesiredItem, Option[Key], int]]:
+    def walked(self, parent: Option[Identifier] = NOTHING) -> Iterator[tuple[Identifier, DesiredItem, Option[Identifier], int]]:
         """Walks interface items in preorder, yielding key, item, parent key, and position after any panel toggle."""
         items: tuple[DesiredItem, ...] = (*((socket, "OUTPUT") for socket in self.outputs), *((socket, "INPUT") for socket in self.inputs), *self.panels)
         first = int(isinstance(self, InterfacePanel) and self.toggle.is_some())
@@ -46,7 +46,7 @@ class Interface(msgspec.Struct, frozen=True, kw_only=True):
                 case socket, _:
                     yield socket.key, item, parent, position
 
-    def addressed(self) -> Iterator[tuple[tuple[Side, Key], DesiredItem, Key | None]]:
+    def addressed(self) -> Iterator[tuple[tuple[Side, Identifier], DesiredItem, Identifier | None]]:
         """Walks interface items under the side and key that tell a panel, an input and an output of one key apart, each with its parent's key."""
         return ((("PANEL" if isinstance(item, InterfacePanel) else item[1], key), item, parent.to_optional()) for key, item, parent, _ in self.walked())
 
@@ -59,7 +59,7 @@ class Interface(msgspec.Struct, frozen=True, kw_only=True):
         stocks = tuple(dict.fromkeys(stock for socket in self.socket_items() for stock in socket.stock.to_list()))
         return resolve_stocks(stocks).map(lambda specs: self.mapped(lambda socket: socket.resolved(specs))) if stocks else Ok(self)
 
-    def defaulted(self, values: Mapping[Key, Value], /) -> Self:
+    def defaulted(self, values: Mapping[Identifier, Value], /) -> Self:
         """Returns the interface with the default of each socket at any depth `values` keys replaced."""
         return self.mapped(lambda held: msgspec.structs.replace(held, default_value=values[held.key]) if held.key in values else held)
 
@@ -72,7 +72,7 @@ class Interface(msgspec.Struct, frozen=True, kw_only=True):
 class InterfacePanel(Interface, frozen=True, kw_only=True):
     """Interface panel with optional toggle, titled by its key unless named."""
 
-    key: Key
+    key: Identifier
     name: str | None = None
     description: str = ""
     closed: bool = False
@@ -81,7 +81,7 @@ class InterfacePanel(Interface, frozen=True, kw_only=True):
     @classmethod
     def of(
         cls,
-        key: Key,
+        key: Identifier,
         source: Interface | msgspec.Struct | tuple[object, ...],
         /,
         *,

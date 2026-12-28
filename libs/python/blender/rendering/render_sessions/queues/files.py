@@ -16,9 +16,10 @@ import msgspec
 from rasm.blend_files.storage.sessions import saved
 
 from rasm.datablocks.ids.references import IdName
-from rasm.datablocks.operators import called
-from rasm.datablocks.rna.edits import assigned
-from rasm.datablocks.rna.paths import rna, rooted, struct_at
+from rasm.datablocks.operators import call_operator
+from rasm.datablocks.rna.paths import rna
+from rasm.datablocks.rna.structs import context_member, struct_at
+from rasm.datablocks.rna.writes import assigned
 from rasm.nodes.trees.traversal import nested
 from rasm.records.faults import accumulated, combined, Fault, Faults, Outcome, Reason
 from rasm.records.files import RecordFile
@@ -52,7 +53,7 @@ def prepared(dispatcher: Dispatcher, arguments: PrepareArguments, trailing: tupl
         return (
             option
             .of_optional(arguments.output_directory)
-            .map(lambda directory: rooted(bpy.types.Preferences, bpy.context).bind(lambda preferences: assigned(preferences.filepaths, {("render_output_directory",): directory})))
+            .map(lambda directory: context_member(bpy.context, bpy.types.Preferences).bind(lambda preferences: assigned(preferences.filepaths, {("render_output_directory",): directory})))
             .default_value(Ok(None))
         )
 
@@ -114,11 +115,11 @@ def snapshot_job(dispatcher: Dispatcher, capture: Path, source: Path, staging: P
                         else Ok(None)
                     )
                 )
-                .bind(lambda _: layer_of(scene, scope.layer) if scope.layer is not None else rooted(bpy.types.ViewLayer, bpy.context))
+                .bind(lambda _: layer_of(scene, scope.layer) if scope.layer is not None else context_member(bpy.context, bpy.types.ViewLayer))
                 .bind(located)
             )
 
-    return called(bpy.ops.wm.open_mainfile, {"filepath": str(capture)}).bind(lambda _: scene_of(scope.scene)).bind(opened)
+    return call_operator(bpy.ops.wm.open_mainfile, {"filepath": str(capture)}).bind(lambda _: scene_of(scope.scene)).bind(opened)
 
 
 def write_job(dispatcher: Dispatcher, scene: bpy.types.Scene, active: bpy.types.ViewLayer, staging: Path, part: int, scope: JobScope, path: OutputPath, pixels: tuple[int, int], /) -> Outcome[Job]:

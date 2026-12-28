@@ -18,7 +18,6 @@ from rasm.compositing.effects.records import CompositorRecord, Entry, Mix, Resul
 from rasm.compositing.operations.blending import blended
 from rasm.compositing.operations.coordinates import PixelGrid, uv_mapped
 from rasm.compositing.render_layers.nodes import output_ports, render_layer, render_layers
-from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.ids.ownership import Ownership
 from rasm.datablocks.ids.references import IdName
 from rasm.nodes.expressions.placement import group_input
@@ -31,6 +30,7 @@ from rasm.nodes.interfaces.records import bound, item_key
 from rasm.nodes.trees.traversal import nested
 from rasm.rasters.geometry.frames import Raster
 from rasm.records.faults import combined, Outcome
+from rasm.records.fields import Identifier
 from rasm.render_outputs.framing.overscan import FrameSize
 from rasm.render_outputs.view_layers.passes import PassRequest
 
@@ -72,7 +72,7 @@ def effect_graph(
     kept = (render,) if request.filter(lambda held: bool(held.for_engine(scene.render.engine))).is_some() else ()
     source = transforms.straight(entering) if straight else entering
 
-    def matrix(key: Key, inbound: str, outbound: str, term: Expr) -> Outcome[Expr]:
+    def matrix(key: Identifier, inbound: str, outbound: str, term: Expr) -> Outcome[Expr]:
         convert = partial(converted_color, key, config, inbound, outbound)
         return convert(term) if straight else pointwise_color(f"{key}_scope", term, convert)
 
@@ -99,7 +99,7 @@ def effect_graph(
             )
         )
 
-    def output(key: Key, expression: Expr, alpha: Expr, *, association: Key) -> Outcome[Expr]:
+    def output(key: Identifier, expression: Expr, alpha: Expr, *, association: Identifier) -> Outcome[Expr]:
         converted = space.map(lambda name: matrix(key, name, linear, expression)).default_value(Ok(expression))
         return converted.map(lambda term: associated_color(association, term, alpha["Alpha"])) if straight else converted
 

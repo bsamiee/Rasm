@@ -10,12 +10,12 @@ from typing import TYPE_CHECKING
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
-
-from rasm.addons.lifecycle.scheduler import Scheduler
 from rasm.blend_files.libraries.loading import blocks_loaded, inventory, LoadOptions
 from rasm.blend_files.storage.sessions import Pending
-from rasm.datablocks.operators import called
-from rasm.datablocks.rna.paths import rooted
+
+from rasm.addons.lifecycle.scheduler import Scheduler
+from rasm.datablocks.operators import call_operator
+from rasm.datablocks.rna.structs import context_member
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 
 if TYPE_CHECKING:
@@ -32,7 +32,7 @@ def loading(method: "rna_enums.AssetImportMethodItems", *, relative: bool) -> Lo
 
 def essential() -> Outcome["rna_enums.AssetImportMethodItems"]:
     """Returns Essentials import method for packing preference."""
-    return rooted(bpy.types.Preferences, bpy.context).map(lambda preferences: "APPEND_REUSE" if preferences.experimental.no_data_block_packing else "PACK")
+    return context_member(bpy.context, bpy.types.Preferences).map(lambda preferences: "APPEND_REUSE" if preferences.experimental.no_data_block_packing else "PACK")
 
 
 def import_options(asset: bpy.types.AssetRepresentation, /) -> Outcome[LoadOptions]:
@@ -91,7 +91,7 @@ def acquired[T: bpy.types.ID](
                 case _:
                     return Ok(NOTHING)
 
-        return called(bpy.ops.asset.assets_download, {}, override=Some(context.temp_override(selected_assets=[asset]))).map(lambda _: Pending(target=path, poll=poll, finished=finished))
+        return call_operator(bpy.ops.asset.assets_download, {}, override=Some(context.temp_override(selected_assets=[asset]))).map(lambda _: Pending(target=path, poll=poll, finished=finished))
 
     if asset.local_id is None and asset.is_online and asset.full_library_path and not path.is_file() and not bpy.app.background:
         match import_options(asset).bind(requested):

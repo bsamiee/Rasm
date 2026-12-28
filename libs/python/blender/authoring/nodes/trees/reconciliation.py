@@ -10,15 +10,16 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
 import msgspec
-from rasm.nodes.errors import NodeReason
 
-from rasm.datablocks.errors import attempt, HostReason
-from rasm.datablocks.ids.blocks import copied_block, released, retained, tracked
-from rasm.datablocks.ids.marks import identifier, Key, Mark
+from rasm.datablocks.errors import BlenderReason, bpy_call
+from rasm.datablocks.ids.blocks import copy_id, remove_ids
+from rasm.datablocks.ids.ownership import OwnershipTag, property_identifier
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.paths import id_data, RnaPath, Struct
+from rasm.datablocks.rna.paths import RnaPath
+from rasm.datablocks.rna.structs import BpyStruct, owning_id
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import sequenced, written
+from rasm.nodes.errors import NodeReason
 from rasm.nodes.graphs.topology import Graph, Link, NodeGroup, ZonePair
 from rasm.nodes.interfaces.collections import matched_items
 from rasm.nodes.interfaces.declarations import Interface
@@ -32,7 +33,10 @@ from rasm.nodes.trees.links import endpoints, preserve_links, reconcile_links, S
 from rasm.nodes.trees.ownership import owned, OwnedNodes
 from rasm.nodes.trees.traversal import predecessors
 from rasm.nodes.trees.writes import applied_changes, recalled, remembered, written_member
+from rasm.records import transactions
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.fields import Identifier
+from rasm.records.transactions import remove_on_exit
 from rasm.records.traversal import reachable
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -51,12 +55,12 @@ class _Reconciliation:
         self.excluded: dict[bpy.types.NodeTree, frozenset[str]] = {}
 
     @cached_property
-    def groups(self) -> dict[tuple[type[bpy.types.NodeTree], Mark], bpy.types.NodeTree]:
+    def groups(self) -> dict[tuple[type[bpy.types.NodeTree], OwnershipTag], bpy.types.NodeTree]:
         return {
             (type(tree), mark): tree
             for tree in sorted(bpy.data.node_groups, key=lambda tree: tree.session_uid, reverse=True)
             if tree.library is None and tree.override_library is None
-            for mark in Mark.read(self.namespace, tree).to_list()
+            for mark in OwnershipTag.read(self.namespace, tree).to_list()
         }
 
     def define(self, group: NodeGroup, tree: bpy.types.NodeTree, /) -> Outcome[bool]:
@@ -70,7 +74,7 @@ class _Reconciliation:
                 return Error(Fault.of(Reason.INVALID, tree, group.key, member="shared group definition"))
 
     def make(self, group: NodeGroup, /, *, of: Option[bpy.types.ID] = NOTHING, name: str | None = None) -> Outcome[tuple[bpy.types.NodeTree, bool]]:
-        canonical = self.groups.get((group.graph.kind, Mark(key=group.key, of=of))) if group.single else None
+        canonical = self.groups.get((group.graph.kind, OwnershipTag(key=group.key, source=of))) if group.single else None
         return (
             self.define(group, canonical).map(lambda changed: (canonical, changed))
             if canonical is not None
@@ -81,21 +85,21 @@ class _Reconciliation:
         slot = NOTHING if group.single else Some(tree.session_uid)
 
         def fill(live: bpy.types.NodeTree) -> Outcome[bpy.types.NodeTree]:
-            self.groups[type(live), Mark(key=group.key, of=of, slot=slot)] = live
+            self.groups[type(live), OwnershipTag(key=group.key, source=of, slot=slot)] = live
             return self.define(group, live).map(lambda _: live)
 
-        return group.ownership.owned(self.namespace, tree, of=of, slot=slot, scope=Some(self.resources)).bind(fill)
+        return group.ownership.adopt(self.namespace, tree, source=of, slot=slot, scope=Some(self.resources)).bind(fill)
 
     def place(self, group: NodeGroup, node: bpy.types.Node, /) -> Outcome[bool]:
         attached = group_tree(node).to_optional()
-        origin = Mark.read(self.namespace, attached).to_optional() if attached is not None else None
+        origin = OwnershipTag.read(self.namespace, attached).to_optional() if attached is not None else None
         compatible = origin is not None and origin.key == group.key and isinstance(attached, group.graph.kind)
 
         def attach(native: tuple[bpy.types.NodeTree, bool]) -> Outcome[bool]:
             tree, changed = native
             if tree == attached:
                 return Ok(changed)
-            for host in id_data(bpy.types.NodeTree, node).to_list():
+            for host in owning_id(node, bpy.types.NodeTree).to_list():
                 self._watch(host)
             self.rollback.callback(written, node, ("node_tree",), attached)
             self.detached.update(option.of_optional(attached).to_list())
@@ -107,18 +111,20 @@ class _Reconciliation:
             return (
                 self.define(group, attached)
                 if origin.slot.is_some() and attached.users == 1 + int(attached.use_fake_user)
-                else copied_block(attached).bind(lambda copy: self._new(group, copy, NOTHING)).bind(lambda copy: attach((copy, True)))
+                else copy_id(attached).bind(lambda copy: self._new(group, copy, NOTHING)).bind(lambda copy: attach((copy, True)))
             )
         return self.make(group, name=f".{group.name}").bind(attach)
 
     def finish(self) -> Outcome[None]:
         def discard(candidates: set[bpy.types.NodeTree]) -> Outcome[None]:
-            unused = {tree for tree in candidates if tree.users == 0 for mark in Mark.read(self.namespace, tree).to_list() if mark.slot.is_some() and self.groups.get((type(tree), mark)) == tree}
+            unused = {
+                tree for tree in candidates if tree.users == 0 for mark in OwnershipTag.read(self.namespace, tree).to_list() if mark.slot.is_some() and self.groups.get((type(tree), mark)) == tree
+            }
             children = {child for tree in unused for node in tree.nodes for child in group_tree(node).to_list()} - unused
-            return released(tuple(unused)).bind(lambda _: discard(children)) if unused else Ok(None)
+            return remove_ids(tuple(unused)).bind(lambda _: discard(children)) if unused else Ok(None)
 
         return (
-            accumulated(attempt(self.namespace, retire) for retire in self.retired)
+            accumulated(bpy_call(self.namespace, retire) for retire in self.retired)
             .bind(lambda _: discard(self.detached))
             .map_error(
                 lambda faults: (msgspec.structs.replace(faults[0], reason=NodeReason.RETIREMENT_FAILED), *(msgspec.structs.replace(fault, reason=NodeReason.RETIREMENT_FAILED) for fault in faults[1:]))
@@ -147,12 +153,12 @@ class _Reconciliation:
         def keyed() -> OwnedNodes:
             return OwnedNodes(interface=InterfaceKeys.of(tree, self.namespace), nodes=selected, namespace=self.namespace, contents=contents, excluded=self.excluded)
 
-        def add(key: Key, /) -> Outcome[bool]:
+        def add(key: Identifier, /) -> Outcome[bool]:
             def include(node: bpy.types.Node) -> Outcome[bool]:
                 selected[key] = node
-                return Mark(key=key).write(self.namespace, node).map(lambda _: True)
+                return OwnershipTag(key=key).write(self.namespace, node).map(lambda _: True)
 
-            return tracked(self.rollback, tree.nodes.remove, created(tree, graph.nodes[key].kind)).bind(include)
+            return remove_on_exit(self.rollback, tree.nodes.remove, created(tree, graph.nodes[key].kind)).bind(include)
 
         def changes() -> Iterator[Outcome[bool]]:
             yield _assign(tree, graph.paths, self.rollback)
@@ -206,14 +212,14 @@ class _Reconciliation:
         self.retired.extend(partial(tree.nodes.remove, node) for node in tree.nodes if node in gone)
         return True
 
-    def _links(self, links: tuple[Link, ...], keyed: OwnedNodes, original: Mapping[Key, bpy.types.Node], /) -> Outcome[tuple[frozenset[bpy.types.Node], bool]]:
+    def _links(self, links: tuple[Link, ...], keyed: OwnedNodes, original: Mapping[Identifier, bpy.types.Node], /) -> Outcome[tuple[frozenset[bpy.types.Node], bool]]:
         tree = keyed.interface.tree
         inventory = {node: key for entries in (original, keyed.nodes) for key, node in entries.items()}
         targets = frozenset(keyed.nodes.values())
-        slot = identifier(self.namespace, "node_links")
-        prior = recalled(tree, slot, tuple[tuple[Key, str, Key, str], ...])
+        slot = property_identifier(self.namespace, "node_links")
+        prior = recalled(tree, slot, tuple[tuple[Identifier, str, Identifier, str], ...])
 
-        def address(link: bpy.types.NodeLink) -> tuple[Key, str, Key, str]:
+        def address(link: bpy.types.NodeLink) -> tuple[Identifier, str, Identifier, str]:
             source, outlet, target, inlet = endpoints(link)
             return inventory[source], outlet.identifier, inventory[target], inlet.identifier
 
@@ -255,7 +261,7 @@ def _edited[T](namespace: str, run: Callable[["_Reconciliation"], Outcome[T]], s
         def commit(value: T) -> Outcome[T]:
             rollback.pop_all()
             links.pop_all()
-            return retained(Ok(value), resources, scope).bind(lambda published: edit.finish().map(lambda _: published))
+            return transactions.commit(Ok(value), resources, scope).bind(lambda published: edit.finish().map(lambda _: published))
 
         return run(edit).bind(commit)
 
@@ -295,12 +301,12 @@ def valued(sockets: bpy.types.NodeInputs | bpy.types.NodeOutputs, values: Mappin
         for address, value in values.items()
     )
     with ExitStack() as rollback:
-        return retained(
+        return transactions.commit(
             addressed.bind(lambda rows: applied_changes(written_member(rollback, partial(socket_at, sockets, address), ("default_value",), value) for address, value in rows)), rollback
         ).map(lambda _: None)
 
 
-def _assign(holder: Struct, wanted: Mapping[RnaPath, Value], rollback: ExitStack, /) -> Outcome[bool]:
+def _assign(holder: BpyStruct, wanted: Mapping[RnaPath, Value], rollback: ExitStack, /) -> Outcome[bool]:
     resolved = {path: Descriptor.located(holder, path) for path in wanted}
     order = sequenced((descriptor.owner, owner, descriptor, path) for path, result in resolved.items() for owner, descriptor in result.to_option().to_list())
     if not order:
@@ -330,7 +336,7 @@ def _pair(pair: ZonePair, keyed: OwnedNodes, rollback: ExitStack, /) -> Outcome[
             return Ok(False)
         if isinstance(prior, bpy.types.NodeInternal):
             rollback.callback(source.pair_with_output, prior)
-        refused = partial(Fault.of, HostReason.REFUSED, pair)
+        refused = partial(Fault.of, BlenderReason.REFUSED, pair)
         return catch(source.pair_with_output, exception=RuntimeError)(target).map_error(refused).filter_with(bool, lambda _: Fault.of(Reason.INVALID, pair, member="paired output"))
 
     return combined(keyed.node(pair.input_key), keyed.node(pair.output_key)).bind(connect)

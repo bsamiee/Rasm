@@ -17,16 +17,17 @@ from rasm.image_data.pixels.conversion import lighting
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.forms import reconciling
 from rasm.addons.settings.attachments import Attached, Attachment
-from rasm.datablocks.errors import HostReason
-from rasm.datablocks.ids.blocks import kept_block, released, retained
-from rasm.datablocks.ids.ownership import Ownership, Saved
-from rasm.datablocks.ids.references import Handle, IdName
+from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.ids.blocks import build_id, remove_ids
+from rasm.datablocks.ids.ownership import Ownership, Persistence
+from rasm.datablocks.ids.references import IdName, IdReference
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.edits import assigned
-from rasm.datablocks.rna.paths import RnaPath, rooted
+from rasm.datablocks.rna.paths import RnaPath
+from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
+from rasm.datablocks.rna.writes import assigned
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.datablocks.snapshots.storage import Stored
+from rasm.datablocks.snapshots.storage import RecordProperty
 from rasm.lighting.references.images import ReferenceImage
 from rasm.lighting.rigs.layouts import Matched
 from rasm.lighting.rigs.placement import Background, PlacedCard, PlacedLight, PlacedRig, Rig
@@ -36,6 +37,7 @@ from rasm.nodes.trees.editing import emptied, tree_of
 from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, typed
 from rasm.records.names import label
+from rasm.records.transactions import commit
 from rasm.scene_editing.lights.groups import light_group
 from rasm.scene_editing.lights.linking import linked, RECEIVERS
 from rasm.scene_editing.lights.photometry import emitted, ies_reconciled
@@ -51,15 +53,15 @@ from rasm.scene_editing.worlds.environment import reverted, swapped
 # --- [VALUES] ---------------------------------------------------------------------------
 
 LIGHT_TYPE: Final = Descriptor(root=bpy.types.Light, prop=bpy.types.Light.bl_rna.properties["type"])
-RIG_EMPTY: Final[Ownership[bpy.types.Object]] = Ownership(kind=bpy.types.Object, key="rig", saved=Saved.USED)
-RIG_LIGHTS: Final[Ownership[bpy.types.Object]] = Ownership(kind=bpy.types.Object, key="rig_light", saved=Saved.USED)
-LIGHT_DATA: Final[Ownership[bpy.types.Light]] = Ownership(kind=bpy.types.Light, key="rig", saved=Saved.USED, single=False)
-RIG_CARDS: Final[Ownership[bpy.types.Object]] = Ownership(kind=bpy.types.Object, key="rig_card", saved=Saved.USED)
-CARD_MESH: Final[Ownership[bpy.types.Mesh]] = Ownership(kind=bpy.types.Mesh, key="rig_card", saved=Saved.USED, single=False)
-CARD_MATERIAL: Final[Ownership[bpy.types.Material]] = Ownership(kind=bpy.types.Material, key="rig_card", saved=Saved.USED)
-RIG_COLLECTION: Final[Ownership[bpy.types.Collection]] = Ownership(kind=bpy.types.Collection, key="rig", saved=Saved.USED)
-RIG_WORLD: Final[Ownership[bpy.types.World]] = Ownership(kind=bpy.types.World, key="rig", saved=Saved.USED)
-REFERENCE_IMAGE: Final[Ownership[bpy.types.Image]] = Ownership(kind=bpy.types.Image, key="rig_reference", saved=Saved.USED)
+RIG_EMPTY: Final[Ownership[bpy.types.Object]] = Ownership(kind=bpy.types.Object, key="rig", persistence=Persistence.USED)
+RIG_LIGHTS: Final[Ownership[bpy.types.Object]] = Ownership(kind=bpy.types.Object, key="rig_light", persistence=Persistence.USED)
+LIGHT_DATA: Final[Ownership[bpy.types.Light]] = Ownership(kind=bpy.types.Light, key="rig", persistence=Persistence.USED, single=False)
+RIG_CARDS: Final[Ownership[bpy.types.Object]] = Ownership(kind=bpy.types.Object, key="rig_card", persistence=Persistence.USED)
+CARD_MESH: Final[Ownership[bpy.types.Mesh]] = Ownership(kind=bpy.types.Mesh, key="rig_card", persistence=Persistence.USED, single=False)
+CARD_MATERIAL: Final[Ownership[bpy.types.Material]] = Ownership(kind=bpy.types.Material, key="rig_card", persistence=Persistence.USED)
+RIG_COLLECTION: Final[Ownership[bpy.types.Collection]] = Ownership(kind=bpy.types.Collection, key="rig", persistence=Persistence.USED)
+RIG_WORLD: Final[Ownership[bpy.types.World]] = Ownership(kind=bpy.types.World, key="rig", persistence=Persistence.USED)
+REFERENCE_IMAGE: Final[Ownership[bpy.types.Image]] = Ownership(kind=bpy.types.Image, key="rig_reference", persistence=Persistence.USED)
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -80,8 +82,8 @@ def rig_target(identity: Identity, item: bpy.types.Object) -> Outcome[bpy.types.
     """Resolve the object a rig follows, using the selected object for a new rig."""
     return (
         RIG_EMPTY
-        .marked(identity.manifest.id, item)
-        .map(lambda mark: mark.of.map(partial(typed, bpy.types.Object, f"{item!r}.target")).default_with(lambda: Error(Fault.of(Reason.ABSENT, item, member="target"))))
+        .tag(identity.manifest.id, item)
+        .map(lambda mark: mark.source.map(partial(typed, bpy.types.Object, f"{item!r}.target")).default_with(lambda: Error(Fault.of(Reason.ABSENT, item, member="target"))))
         .default_value(Ok(item))
     )
 
@@ -89,13 +91,13 @@ def rig_target(identity: Identity, item: bpy.types.Object) -> Outcome[bpy.types.
 def active_rig(view_layer: bpy.types.ViewLayer, identity: Identity) -> Outcome[bpy.types.Object]:
     """Find the active rig or the one serving the current object."""
     return active_object(view_layer).map(
-        lambda item: RIG_EMPTY.marked(identity.manifest.id, item).map(lambda _: item).or_else_with(lambda: RIG_EMPTY.found(identity.manifest.id, of=Some(item))).default_value(item)
+        lambda item: RIG_EMPTY.tag(identity.manifest.id, item).map(lambda _: item).or_else_with(lambda: RIG_EMPTY.find(identity.manifest.id, source=Some(item))).default_value(item)
     )
 
 
-def rig_state(identity: Identity, holder: bpy.types.Object) -> Outcome[tuple[Stored[RigState], RigState]]:
+def rig_state(identity: Identity, holder: bpy.types.Object) -> Outcome[tuple[RecordProperty[RigState], RigState]]:
     """Read the rig's settings or initialize its defaults."""
-    store = Stored.keyed(identity.manifest.id, "rig_state", msgspec.msgpack.Decoder(RigState))
+    store = RecordProperty.of(identity.manifest.id, "rig_state", msgspec.msgpack.Decoder(RigState))
     return store.read(holder).map(lambda found: (store, found.default_with(RigState)))
 
 
@@ -119,7 +121,7 @@ def place_rig(target: bpy.types.Object, existing: Option[bpy.types.Object], cont
     """Place a new rig or update an existing one, undoing object and world changes on failure."""
     source, name = existing.default_value(target), f"{target.name} Rig"
 
-    def placing(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, attached: Attached[RigSetup], held: tuple[Stored[RigState], RigState], /) -> Outcome[tuple[bpy.types.Object, ...]]:
+    def placing(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, attached: Attached[RigSetup], held: tuple[RecordProperty[RigState], RigState], /) -> Outcome[tuple[bpy.types.Object, ...]]:
         store, state = held
         setup = attached.struct(source)
         members = (target, *descendants(target, layer))
@@ -136,13 +138,13 @@ def place_rig(target: bpy.types.Object, existing: Option[bpy.types.Object], cont
             )
 
             def installed(lights: tuple[tuple[PlacedLight, float], ...], home: bpy.types.Collection) -> Outcome[tuple[bpy.types.Object, ...]]:
-                rig = existing.map(Ok).default_with(lambda: RIG_EMPTY.made(identity.manifest.id, lambda: spawned(name, None, home), of=Some(target), filled=copied, scope=Some(rollback)))
+                rig = existing.map(Ok).default_with(lambda: RIG_EMPTY.acquire(identity.manifest.id, lambda: spawned(name, None, home), source=Some(target), filled=copied, scope=Some(rollback)))
                 return rig.bind(
                     lambda empty: rig_state.apply(empty).bind(lambda _: place_lights(empty, home, target, scene, lights, placed, identity, rollback, receivers=members if setup.linked else None))
                 )
 
             return accumulated(placement.power.map(lambda power: (placement, power)) for placement in placed.lights).bind(
-                lambda lights: RIG_COLLECTION.made(identity.manifest.id, lambda: created(Some(scene.collection), name), of=Some(target), scope=Some(rollback)).bind(partial(installed, lights))
+                lambda lights: RIG_COLLECTION.acquire(identity.manifest.id, lambda: created(Some(scene.collection), name), source=Some(target), scope=Some(rollback)).bind(partial(installed, lights))
             )
 
         def planned(frame: tuple[Matrix, float]) -> Outcome[tuple[bpy.types.Object, ...]]:
@@ -151,7 +153,9 @@ def place_rig(target: bpy.types.Object, existing: Option[bpy.types.Object], cont
         return rig_frame(scene, layer, context, target, members, setup).bind(planned)
 
     with ExitStack() as rollback:
-        return retained(combined(rooted(bpy.types.Scene, context), rooted(bpy.types.ViewLayer, context), RIG_SETTINGS.bound(identity), rig_state(identity, source)).bind(placing), rollback)
+        return commit(
+            combined(context_member(context, bpy.types.Scene), context_member(context, bpy.types.ViewLayer), RIG_SETTINGS.bound(identity), rig_state(identity, source)).bind(placing), rollback
+        )
 
 
 def place_lights(
@@ -168,10 +172,13 @@ def place_lights(
     receivers: tuple[bpy.types.Object, ...] | None,
 ) -> Outcome[tuple[bpy.types.Object, ...]]:
     aim = Snapshot.of(bpy.types.TrackToConstraint, {("target",): IdName.of(rig), ("track_axis",): "TRACK_NEGATIVE_Z", ("up_axis",): "UP_Y"})
-    parent, origin, scope, namespace = Some(Handle.of(rig)), Some(rig), Some(rollback), identity.manifest.id
+    parent, origin, scope, namespace = Some(IdReference.of(rig)), Some(rig), Some(rollback), identity.manifest.id
     aimed = Some({"Aim": StackEntry(kind="TRACK_TO", values=Some(aim))})
     stale = tuple(
-        block for row, count in ((RIG_LIGHTS, len(lights)), (RIG_CARDS, len(placed.cards))) for block, mark in row.held(namespace) if mark.of == origin and mark.slot.default_value(count) >= count
+        block
+        for row, count in ((RIG_LIGHTS, len(lights)), (RIG_CARDS, len(placed.cards)))
+        for block, mark in row.blocks(namespace)
+        if mark.source == origin and mark.slot.default_value(count) >= count
     )
 
     def light_links(item: bpy.types.Object) -> Outcome[None]:
@@ -209,7 +216,7 @@ def place_lights(
         output = Expr(kind=bpy.types.ShaderNodeOutputMaterial, inputs=(("Surface", surface),), members={"is_active_output": True})
 
         def made() -> Outcome[bpy.types.Material]:
-            return kept_block(catch(bpy.data.materials.new, exception=RuntimeError)(name).map_error(partial(Fault.of, HostReason.REFUSED, name)), emptied)
+            return build_id(catch(bpy.data.materials.new, exception=RuntimeError)(name).map_error(partial(Fault.of, BlenderReason.REFUSED, name)), emptied)
 
         def painted(material: bpy.types.Material) -> Outcome[bpy.types.Material]:
             return (
@@ -221,7 +228,7 @@ def place_lights(
             state = ObjectState(parent=parent, values=Some(Snapshot.of(bpy.types.Object, {("visible_camera",): False})), placement=Some(Matrix.Translation(placement.location)), constraints=aimed)
             return (
                 shaped(mesh, corners, ((0, 1, 2, 3),))
-                .bind(lambda _: CARD_MATERIAL.made(namespace, made, of=Some(item), filled=painted, scope=scope))
+                .bind(lambda _: CARD_MATERIAL.acquire(namespace, made, source=Some(item), filled=painted, scope=scope))
                 .bind(lambda material: msgspec.structs.replace(state, material_slots=Some((Snapshot.of(bpy.types.MaterialSlot, {("material",): IdName.of(material)}),))).apply(item))
                 .map(lambda _: item)
             )
@@ -245,8 +252,8 @@ def place_lights(
             .of_optional(placed.background)
             .map(shone)
             .default_with(lambda: reverted(RIG_WORLD, scene, identity).map(lambda _: None))
-            .bind(lambda _: released(stale))
-            .bind(lambda _: accumulated(row.removed(namespace) for row in (LIGHT_DATA, CARD_MESH, CARD_MATERIAL)))
+            .bind(lambda _: remove_ids(stale))
+            .bind(lambda _: accumulated(row.purge(namespace) for row in (LIGHT_DATA, CARD_MESH, CARD_MATERIAL)))
             .map(lambda _: items)
         )
 
@@ -254,7 +261,7 @@ def place_lights(
     return combined(lamps, accumulated(starmap(carded, enumerate(placed.cards)))).map(lambda lit, _: lit).bind(backed)
 
 
-def refresh_rig(rig: Handle[bpy.types.Object], identity: Identity) -> Outcome[Option[str]]:
+def refresh_rig(rig: IdReference[bpy.types.Object], identity: Identity) -> Outcome[Option[str]]:
     """Rebuild an existing rig in a view layer that contains its target."""
     context = bpy.context
 
@@ -269,7 +276,7 @@ def refresh_rig(rig: Handle[bpy.types.Object], identity: Identity) -> Outcome[Op
         with context.temp_override(scene=owner, view_layer=view):
             return place_rig(target, Some(empty), context, identity).map(lambda _: NOTHING)
 
-    return rig.resolve().bind(lambda empty: RIG_EMPTY.marked(identity.manifest.id, empty).map(lambda _: rig_target(identity, empty).bind(partial(placed, empty))).default_value(Ok(NOTHING)))
+    return rig.resolve().bind(lambda empty: RIG_EMPTY.tag(identity.manifest.id, empty).map(lambda _: rig_target(identity, empty).bind(partial(placed, empty))).default_value(Ok(NOTHING)))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

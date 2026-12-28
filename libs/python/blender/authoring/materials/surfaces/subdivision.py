@@ -6,11 +6,11 @@ import bpy
 from expression import NOTHING, Option
 import numpy
 
-from rasm.datablocks.errors import attempt
-from rasm.datablocks.ids.blocks import retained
-from rasm.datablocks.ids.marks import identifier
+from rasm.datablocks.errors import bpy_call
+from rasm.datablocks.ids.ownership import property_identifier
 from rasm.datablocks.snapshots.restoration import temporary
 from rasm.records.faults import Outcome
+from rasm.records.transactions import commit
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -27,7 +27,7 @@ def subdivided(
         Nothing, or the fault of a receiver that refuses the modifier.
     """
     with ExitStack() as rollback:
-        return retained(attempt(receiver, _spaced, rollback, receiver, material, spacing_m, meters_per_unit, identifier(namespace, "surface_displacement")), rollback, scope)
+        return commit(bpy_call(receiver, _spaced, rollback, receiver, material, spacing_m, meters_per_unit, property_identifier(namespace, "surface_displacement")), rollback, scope)
 
 
 def _spaced(scope: ExitStack, receiver: bpy.types.Object, material: bpy.types.Material, spacing_m: float | None, meters_per_unit: float, key: str, /) -> None:

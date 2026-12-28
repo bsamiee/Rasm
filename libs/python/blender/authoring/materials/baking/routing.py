@@ -8,22 +8,22 @@ from itertools import chain
 
 import bpy
 from expression import option, Some
+
+from rasm.datablocks.rna.structs import path_from_id, struct_at
+from rasm.datablocks.rna.writes import written
 from rasm.materials.baking.passes import Channel, Normals, ShaderField, Signal
 from rasm.nodes.expressions.terms import widest
-from rasm.nodes.interfaces.ports import Socket
-
-from rasm.datablocks.ids.blocks import tracked
-from rasm.datablocks.rna.paths import id_path, struct_at
-from rasm.datablocks.rna.writes import written
 from rasm.nodes.graphs.groups import build_group
 from rasm.nodes.graphs.topology import NodeGroup, RESULT
 from rasm.nodes.interfaces.declarations import Interface
 from rasm.nodes.interfaces.keys import InterfaceKeys
+from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.sockets import socket_index
 from rasm.nodes.trees.editing import created, group_set, new_group
 from rasm.nodes.trees.links import linked_sockets, links_of
 from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.records.faults import completed, Fault, Outcome, Reason
+from rasm.records.transactions import remove_on_exit
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -54,7 +54,7 @@ def field_tree(scope: ExitStack, field: ShaderField, /) -> Outcome[bpy.types.Sha
 
     interface = Interface(outputs=(Socket(key=RESULT, kind=widest(field.value)),))
     return build_group("bake_field", interface, {RESULT: field.value}, bpy.types.ShaderNodeTree).bind(
-        lambda group: tracked(scope, bpy.data.node_groups.remove, new_group(bpy.types.ShaderNodeTree, group.name)).bind(partial(installed, group))
+        lambda group: remove_on_exit(scope, bpy.data.node_groups.remove, new_group(bpy.types.ShaderNodeTree, group.name)).bind(partial(installed, group))
     )
 
 
@@ -70,7 +70,7 @@ def route_signal(
     """Route a field, channel or group output to Cycles while retaining material displacement."""
 
     def node[N: bpy.types.Node](kind: type[N], /) -> Outcome[N]:
-        return tracked(scope, tree.nodes.remove, created(tree, kind))
+        return remove_on_exit(scope, tree.nodes.remove, created(tree, kind))
 
     def wired[N: bpy.types.Node](added: N, signals: Iterable[tuple[str | int, bpy.types.NodeSocket]], /) -> Outcome[N]:
         return completed(linked_sockets(tree, source, added.inputs[key]) for key, source in signals).map(lambda _: added)
@@ -79,7 +79,7 @@ def route_signal(
         return (
             Some(socket)
             .filter(lambda live: material is not None and live.is_output and live.id_data == material.node_tree)
-            .bind(id_path)
+            .bind(path_from_id)
             .bind(lambda path: struct_at(tree, path, bpy.types.NodeSocket))
             .to_result_with(lambda: Fault.of(Reason.ABSENT, tree, member=socket))
         )

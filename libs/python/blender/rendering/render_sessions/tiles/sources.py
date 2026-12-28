@@ -12,7 +12,7 @@ import OpenImageIO
 import PyOpenColorIO
 
 from rasm.compositing.effects.records import EffectScale
-from rasm.datablocks.evaluation.depsgraph import SceneSample
+from rasm.datablocks.evaluation.depsgraph import SceneFrame
 from rasm.rasters.color.viewing import converted_image
 from rasm.rasters.files.images import ImageFile
 from rasm.rasters.geometry.frames import Raster, Rectangle
@@ -39,7 +39,7 @@ class Proxy(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     data: Raster
     camera: Raster
     slot: int | None
-    time: SceneSample
+    time: SceneFrame
 
     @cached_property
     def key(self) -> ContentHash:

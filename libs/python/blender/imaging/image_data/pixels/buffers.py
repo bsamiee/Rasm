@@ -11,7 +11,7 @@ import imbuf
 import numpy
 from numpy.typing import NDArray
 
-from rasm.datablocks.errors import HostReason
+from rasm.datablocks.errors import BlenderReason
 from rasm.records.faults import Fault, Outcome, Reason
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -38,7 +38,7 @@ def with_imbuf[T](source: Path | Buffer, use: Callable[[imbuf.types.ImBuf], Outc
             lifetime.callback(image.free)
             return use(image)
     except (BufferError, OSError, RuntimeError, TypeError, ValueError) as error:
-        return Error(Fault.of(HostReason.REFUSED, source, error))
+        return Error(Fault.of(BlenderReason.REFUSED, source, error))
 
 
 def load_imbuf(source: Path | Buffer, region: Region | None = None) -> Outcome[NDArray[numpy.float32]]:

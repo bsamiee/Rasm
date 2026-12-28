@@ -9,38 +9,38 @@ from expression import Ok, option, Some
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.compositing.operations.coordinates import PixelGrid
-from rasm.compositing.operations.filters import tiled
-from rasm.nodes.expressions.array_api import EXPRESSIONS
-from rasm.nodes.expressions.choices import equal, where
-from rasm.nodes.expressions.terms import Expr, math, mixed, Term, vector, xyz
-from rasm.nodes.interfaces.ports import Socket
-from rasm.rasters.geometry.arithmetic import gaussian
-from rasm.render_sessions.editors.fields import FilePath
+from rasm.image_data.pixels.conversion import normalized
+from rasm.image_data.sources.tags import Tag
 
 from rasm.compositing.color.transforms import space_item
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.inputs import path_key
 from rasm.compositing.effects.installation import CompositorEffect, precise
 from rasm.compositing.effects.records import CompositorRecord, EffectScale, Mix
+from rasm.compositing.operations.coordinates import PixelGrid
+from rasm.compositing.operations.filters import tiled
 from rasm.compositing.operations.masks import luminance
 from rasm.compositing.operations.motion import CLOCK, Clock, clocked, origin, SEED
-from rasm.datablocks.ids.ownership import Ownership, Saved
-from rasm.image_data.pixels.conversion import normalized
-from rasm.image_data.sources.tags import Tag
+from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.nodes.controls.images import Generated
+from rasm.nodes.expressions.array_api import EXPRESSIONS
+from rasm.nodes.expressions.choices import equal, where
+from rasm.nodes.expressions.terms import Expr, math, mixed, Term, vector, xyz
 from rasm.nodes.expressions.textures import MapRange, WhiteNoise
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
 from rasm.nodes.interfaces.menus import MenuItem
+from rasm.nodes.interfaces.ports import Socket
 from rasm.rasters.color.processors import GRAY
 from rasm.rasters.files.images import read_file
+from rasm.rasters.geometry.arithmetic import gaussian
 from rasm.rasters.sampling.noise import blue_noise_tile, correlated, normal_scores, stream
 from rasm.records.faults import combined, Outcome
 from rasm.records.hashes import content_hash, ContentHash
+from rasm.render_sessions.editors.fields import FilePath
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-TILES: Final = Ownership(kind=bpy.types.Image, key="grain_tile", saved=Saved.USED)
+TILES: Final = Ownership(kind=bpy.types.Image, key="grain_tile", persistence=Persistence.USED)
 PROCEDURAL: Final = MenuItem(name="Procedural", description="Blue-noise grain standardized into a seamless tile")
 SCAN: Final = MenuItem(name="Scan", description="Scanned grain image tiled over the frame")
 GRANULARITY: Final = Socket(key="granularity", kind=bpy.types.NodeSocketFloat, description="Deviation of the log grain factor", min_value=0.0)
@@ -113,7 +113,7 @@ class Grain(CompositorRecord, frozen=True, kw_only=True):
                 held = content_hash(Grain, path.encode())
                 return (
                     TILES
-                    .found(shell.identity.manifest.id, content=Some(held))
+                    .find(shell.identity.manifest.id, content=Some(held))
                     .map(lambda image: normalized(image, shell.config).map(lambda file: file.pixels))
                     .default_with(lambda: read_file(Path(bpy.path.abspath(path)), shell.config, colorspace=Some(PyOpenColorIO.ROLE_DATA)).map(lambda image: _scanned_scores(image.pixels)))
                     .map(lambda values: developed(values, held, f"Grain {Path(path).name}", shell.input(span), correlated(values)))

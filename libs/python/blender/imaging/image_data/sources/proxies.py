@@ -11,12 +11,12 @@ import msgspec
 import msgspec.structs
 import OpenImageIO
 import PyOpenColorIO
-
-from rasm.datablocks.errors import attempt
-from rasm.datablocks.ids.marks import identifier
-from rasm.datablocks.rna.writes import written
 from rasm.image_data.sources.files import tagged_file
 from rasm.image_data.sources.tags import ImageTag
+
+from rasm.datablocks.errors import bpy_call
+from rasm.datablocks.ids.ownership import property_identifier
+from rasm.datablocks.rna.writes import written
 from rasm.rasters.color.processors import space_processor
 from rasm.rasters.files.buffers import Depth, fitted
 from rasm.rasters.files.formats import Format, Storage
@@ -53,7 +53,7 @@ class Scaled(Case, frozen=True, kw_only=True):
 
 def proxied(image: bpy.types.Image, namespace: str, downscale: Scaled | LongestSide, config: PyOpenColorIO.Config) -> Outcome[Option[str]]:
     """Points image at a linear-light proxy beside its source file, Nothing when the source fits."""
-    key = identifier(namespace, "proxy")
+    key = property_identifier(namespace, "proxy")
     source = Path(option.of_optional(try_downcast(str, image.get(key))).default_with(lambda: bpy.path.abspath(image.filepath, library=image.library)))
 
     def proxy(row: Format, tag: ImageTag, file: ImageFile, size: tuple[int, int]) -> Outcome[str]:
@@ -71,7 +71,7 @@ def proxied(image: bpy.types.Image, namespace: str, downscale: Scaled | LongestS
             .bind(lambda held: fitted(held.pixels, size, exact=True).map(lambda values: msgspec.structs.replace(held, pixels=values)))
             .bind(lambda held: converted(held, file.colorspace))
             .bind(lambda held: held.written(target, Storage(depth=depth), {}, config, straight=straight))
-            .bind(lambda _: attempt(image, image.__setitem__, key, str(source)))
+            .bind(lambda _: bpy_call(image, image.__setitem__, key, str(source)))
             .bind(lambda _: written(image, ("filepath",), str(target)).map(lambda _: str(target)))
         )
 
@@ -84,11 +84,11 @@ def proxied(image: bpy.types.Image, namespace: str, downscale: Scaled | LongestS
 
 def restored(image: bpy.types.Image, namespace: str) -> Outcome[None]:
     """Points image back at its stored source path and removes the proxy property."""
-    key = identifier(namespace, "proxy")
+    key = property_identifier(namespace, "proxy")
     return (
         option
         .of_optional(try_downcast(str, image.get(key)))
-        .map(lambda source: written(image, ("filepath",), source).bind(lambda _: attempt(image, image.pop, key)).map(lambda _: None))
+        .map(lambda source: written(image, ("filepath",), source).bind(lambda _: bpy_call(image, image.pop, key)).map(lambda _: None))
         .default_value(Ok(None))
     )
 

@@ -13,12 +13,13 @@ import msgspec
 import numpy
 import PyOpenColorIO
 import pytest
+from rasm.image_data.sources.proxies import LongestSide, proxied, restored, Scaled
+
 from rasm.addons.lifecycle.identity import Identity
 from rasm.blender_host.bench.scenes import attach_exr_compositor_sink
 from rasm.blender_host.pixels import read_exr
 from rasm.blender_host.plugin import BlendFile, Registered
-from rasm.datablocks.errors import HostReason
-from rasm.image_data.sources.proxies import LongestSide, proxied, restored, Scaled
+from rasm.datablocks.errors import BlenderReason
 from rasm.rasters.files.buffers import Depth
 from rasm.rasters.files.formats import Storage
 from rasm.rasters.files.images import ImageFile
@@ -180,7 +181,7 @@ def test_output_path_composition_versioning_and_node_paths(registered: Registere
     assert not split.members[pathed.file_name]
     assert split.items == ("ACME/sh010/v002/ViewLayer/Depth/####", "ACME/sh010/v002/ViewLayer/Normal/####")
 
-    refused(OutputPath.of(outputs, scene, (render_output_dir.as_posix(), render_output_dir), NOTHING, day), HostReason.REQUIRED)
+    refused(OutputPath.of(outputs, scene, (render_output_dir.as_posix(), render_output_dir), NOTHING, day), BlenderReason.REQUIRED)
 
 
 @pytest.mark.parametrize(

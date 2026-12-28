@@ -13,10 +13,7 @@ import msgspec
 import numpy
 import OpenImageIO
 import PyOpenColorIO
-from rasm.compositing.operations.coordinates import dimensions, PixelGrid, uv_mapped
-from rasm.nodes.expressions.choices import switched
-from rasm.nodes.expressions.terms import Expr, mixed, vector
-from rasm.nodes.interfaces.ports import Socket
+from rasm.image_data.sources.tags import Tag
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.settings.attachments import Attachment
@@ -26,19 +23,22 @@ from rasm.compositing.effects.holds import Holds
 from rasm.compositing.effects.inputs import captured, chosen, CompositorOwner, DerivedInputs, valued
 from rasm.compositing.effects.installation import CompositorEffect, precise
 from rasm.compositing.effects.records import CompositorRecord, EffectScale, Mix
-from rasm.datablocks.ids.marks import Key
-from rasm.datablocks.ids.ownership import Ownership, Saved
-from rasm.datablocks.rna.enums import choices
+from rasm.compositing.operations.coordinates import dimensions, PixelGrid, uv_mapped
+from rasm.datablocks.ids.ownership import Ownership, Persistence
+from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.image_data.sources.tags import Tag
 from rasm.nodes.controls.images import Generated
+from rasm.nodes.expressions.choices import switched
+from rasm.nodes.expressions.terms import Expr, mixed, vector
 from rasm.nodes.interfaces.declarations import Interface
 from rasm.nodes.interfaces.menus import MenuItem, MenuItems
+from rasm.nodes.interfaces.ports import Socket
 from rasm.rasters.files.buffers import blue_noise_tpdf, Coding, Depth, IntegerDepth
 from rasm.rasters.files.formats import Format, Storage
 from rasm.rasters.files.images import ImageFile, read_file
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.fields import Identifier
 from rasm.records.hashes import content_hash
 from rasm.render_jobs.outputs import Output
 from rasm.render_outputs.files.receipts import Written
@@ -52,7 +52,7 @@ from ..formation.display import displayed_frame
 STEP: Final = Socket(key="step", kind=bpy.types.NodeSocketFloat, description="Output code step")
 STRAIGHT: Final = Socket(key="straight", kind=bpy.types.NodeSocketBool, description="Whether the writer rounds straight color")
 COPY_DEPTHS: Final[Mapping[str, IntegerDepth]] = MappingProxyType({f"BIT_{depth.bits}": depth for depth in get_args(IntegerDepth.__value__)})
-TILE: Final = Ownership(kind=bpy.types.Image, key="dither_tile", saved=Saved.USED)
+TILE: Final = Ownership(kind=bpy.types.Image, key="dither_tile", persistence=Persistence.USED)
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -115,7 +115,7 @@ class DiffusedCopy(bpy.types.PropertyGroup):
         bpy.props.EnumProperty(
             name="Copy Depth",
             description="Channel depth of diffused PNG copy",
-            items=choices((name, bpy.path.display_name(name.lower()), "") for name in COPY_DEPTHS),
+            items=enum_items((name, bpy.path.display_name(name.lower()), "") for name in COPY_DEPTHS),
             default=f"BIT_{Depth.UINT8.bits}",
         ),
     ]
@@ -124,7 +124,7 @@ class DiffusedCopy(bpy.types.PropertyGroup):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def coded(_identity: Identity, scene: bpy.types.Scene, _entry: CompositorOwner) -> Outcome[Mapping[Key, Value]]:
+def coded(_identity: Identity, scene: bpy.types.Scene, _entry: CompositorOwner) -> Outcome[Mapping[Identifier, Value]]:
     """Reads the output code step and whether the writer rounds straight color from the scene's output format."""
     settings = scene.render.image_settings
     return Ok({STEP.key: code_step(settings), STRAIGHT.key: rounds_straight(settings)})

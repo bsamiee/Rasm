@@ -8,7 +8,7 @@ import bpy
 import numpy
 from numpy.typing import NDArray
 
-from rasm.datablocks.errors import attempt
+from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.records.faults import Outcome
 
@@ -95,7 +95,7 @@ def shaped(mesh: bpy.types.Mesh, vertices: NDArray[numpy.float32], faces: Iterab
         if not len(polygons) and not explicit:
             mesh.update()
 
-    return attempt(mesh, applied)
+    return bpy_call(mesh, applied)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

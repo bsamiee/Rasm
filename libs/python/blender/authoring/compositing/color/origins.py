@@ -7,9 +7,9 @@ from itertools import takewhile
 import bpy
 from expression import NOTHING, Nothing, Option, option, Some
 import PyOpenColorIO
-
-from rasm.datablocks.rna.paths import id_data
 from rasm.image_data.color.views import bare_view
+
+from rasm.datablocks.rna.structs import owning_id
 from rasm.nodes.interfaces.sockets import interface_sockets, socket_at
 from rasm.nodes.trees.editing import active_output
 from rasm.nodes.trees.traversal import feeds
@@ -29,7 +29,7 @@ def entering_space(config: PyOpenColorIO.Config, entry: bpy.types.SceneComposito
     source: Option[ColorOrigin] = linear_space(config)
     first = option.of_optional(entry.node_group).map(lambda tree: next((socket.identifier for socket in interface_sockets(tree)), None)).to_optional()
     return (
-        id_data(bpy.types.Scene, entry)
+        owning_id(entry, bpy.types.Scene)
         .bind(lambda scene: flow(config, (prior for prior in takewhile(lambda prior: prior != entry, scene.compositor_effects) if prior.enable_for_preview), source))
         .default_value(NOTHING)
         if identifier == first

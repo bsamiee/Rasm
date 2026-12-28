@@ -11,13 +11,14 @@ from expression.collections import Block, seq
 from expression.extra.result import catch
 from idprop.types import IDPropertyGroup
 
-from rasm.datablocks.errors import attempt, HostReason
-from rasm.datablocks.ids.blocks import copied_block, kept_block, released, retained
+from rasm.datablocks.errors import BlenderReason, bpy_call
+from rasm.datablocks.ids.blocks import build_id, copy_id, remove_ids
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.edits import assigned, edited
-from rasm.datablocks.rna.paths import is_collection, Native, Struct
+from rasm.datablocks.rna.structs import BpyStruct, is_collection, RnaOwner
+from rasm.datablocks.rna.writes import assigned, edited
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, Reason
+from rasm.records.transactions import commit
 from rasm.records.traversal import reachable
 from rasm.scene_editing.objects.creation import spawned
 
@@ -58,7 +59,7 @@ def reordered(collection: bpy.types.Collection, order: Mapping[CollectionMember,
 
     def apply(rows: tuple[tuple[bpy.types.CollectionObject | bpy.types.CollectionChild, str, int], ...]) -> Outcome[None]:
         with ExitStack() as rollback:
-            return retained(completed(edited(rollback, entry, {name: index}) for entry, name, index in rows).map(lambda _: None), rollback)
+            return commit(completed(edited(rollback, entry, {name: index}) for entry, name, index in rows).map(lambda _: None), rollback)
 
     return accumulated(
         option.of_optional(entries.get(member)).to_result_with(lambda: Fault.of(Reason.ABSENT, collection, member=member.name)).map(lambda entry: (entry, name, index))
@@ -81,9 +82,9 @@ def relinked(collection: bpy.types.Collection, members: tuple[CollectionMember, 
             def change(item: CollectionMember, snapshot: Snapshot | None) -> Outcome[None]:
                 link, unlink = membership(collection, item)
                 action, undo = (link, unlink) if snapshot is None else (unlink, partial(restored, item, link, snapshot))
-                return attempt(collection, action).map(lambda _: rollback.callback(undo)).map(lambda _: None)
+                return bpy_call(collection, action).map(lambda _: rollback.callback(undo)).map(lambda _: None)
 
-            return retained(completed(map(change, changed, prior)).map(lambda _: changed), rollback, scope)
+            return commit(completed(map(change, changed, prior)).map(lambda _: changed), rollback, scope)
 
     return applied(repeat(None)) if linked else accumulated(Snapshot.capture(entries[item]) for item in changed).bind(applied)
 
@@ -124,12 +125,12 @@ def editable(collection: bpy.types.Collection) -> bool:
 
 def created(parent: Option[bpy.types.Collection], name: str) -> Outcome[bpy.types.Collection]:
     """Creates collection under parent named name, removing it on fault."""
-    return kept_block(catch(bpy.data.collections.new, exception=RuntimeError)(name).map_error(partial(Fault.of, HostReason.REFUSED, name)), lambda made: parented(made, parent))
+    return build_id(catch(bpy.data.collections.new, exception=RuntimeError)(name).map_error(partial(Fault.of, BlenderReason.REFUSED, name)), lambda made: parented(made, parent))
 
 
 def cloned(collection: bpy.types.Collection, parent: Option[bpy.types.Collection]) -> Outcome[bpy.types.Collection]:
     """Returns shallow copy linked into parent, removing it on fault."""
-    return kept_block(copied_block(collection), lambda made: parented(made, parent))
+    return build_id(copy_id(collection), lambda made: parented(made, parent))
 
 
 def duplicated(collection: bpy.types.Collection, parent: bpy.types.Collection, copies: frozenset[type[bpy.types.ID]]) -> Outcome[bpy.types.Collection]:
@@ -156,7 +157,7 @@ def copy_hierarchy(collection: bpy.types.Collection, parent: bpy.types.Collectio
             return source, copy
 
         def copied[T: bpy.types.ID](blocks: Iterable[T]) -> Outcome[dict[T, T]]:
-            return accumulated(copied_block(block).map(partial(recorded, block)) for block in blocks).map(dict[T, T])
+            return accumulated(copy_id(block).map(partial(recorded, block)) for block in blocks).map(dict[T, T])
 
         def finished(
             collections: dict[bpy.types.Collection, bpy.types.Collection], objects: dict[bpy.types.Object, bpy.types.Object], data: dict[bpy.types.ID, bpy.types.ID]
@@ -183,19 +184,19 @@ def copy_hierarchy(collection: bpy.types.Collection, parent: bpy.types.Collectio
                     case _:
                         return NOTHING
 
-            def custom(group: Struct | IDPropertyGroup) -> Outcome[None]:
+            def custom(group: BpyStruct | IDPropertyGroup) -> Outcome[None]:
                 groups = reachable((group,), lambda held: (item for value in held.values() for item in (value if isinstance(value, list) else (value,)) if isinstance(item, IDPropertyGroup)))
                 return accumulated(
-                    attempt(held, (held.id_properties_ensure() if isinstance(held, bpy.types.bpy_struct) else held).update, changes)
+                    bpy_call(held, (held.id_properties_ensure() if isinstance(held, bpy.types.bpy_struct) else held).update, changes)
                     for held in groups
                     if (changes := {name: replacement for name, value in held.items() for replacement in remapped(value).to_list()})
                 ).map(lambda _: None)
 
             @cache
-            def references(owner: Struct, /) -> tuple[tuple[bpy.types.PointerProperty | bpy.types.CollectionProperty, Native | None], ...]:
+            def references(owner: BpyStruct, /) -> tuple[tuple[bpy.types.PointerProperty | bpy.types.CollectionProperty, RnaOwner | None], ...]:
                 return tuple((prop, getattr(owner, prop.identifier)) for prop in owner.bl_rna.properties if isinstance(prop, bpy.types.PointerProperty | bpy.types.CollectionProperty))
 
-            def children(owner: Struct, /) -> Iterable[Struct]:
+            def children(owner: BpyStruct, /) -> Iterable[BpyStruct]:
                 return (
                     child
                     for _, value in references(owner)
@@ -203,7 +204,7 @@ def copy_hierarchy(collection: bpy.types.Collection, parent: bpy.types.Collectio
                     if child is not None and not isinstance(child, bpy.types.ID) and child.id_data in owned
                 )
 
-            def repaired(owner: Struct, /) -> Iterable[Outcome[None]]:
+            def repaired(owner: BpyStruct, /) -> Iterable[Outcome[None]]:
                 yield from (
                     Descriptor(root=type(owner), prop=prop).write(owner, mapping[value]).map(lambda _: None)
                     for prop, value in references(owner)
@@ -225,7 +226,7 @@ def copy_hierarchy(collection: bpy.types.Collection, parent: bpy.types.Collectio
                     return completed(snapshot.apply(entries[target]).outcome for (target, *_), snapshot in zip(edits, values, strict=True)).map(lambda _: None)
 
                 return accumulated(Snapshot.capture(entry) for _, entry, _, _ in edits).bind(
-                    lambda values: completed(attempt(made, operation) for operation in operations).bind(lambda _: restored(values))
+                    lambda values: completed(bpy_call(made, operation) for operation in operations).bind(lambda _: restored(values))
                 )
 
             def placed(_: tuple[None, ...]) -> Outcome[bpy.types.Collection]:
@@ -248,16 +249,14 @@ def copy_hierarchy(collection: bpy.types.Collection, parent: bpy.types.Collectio
             writes = chain.from_iterable(map(repaired, owners))
             return accumulated(writes).map(lambda _: seq.iter(positioned)(objects.items())).bind(lambda _: accumulated(map(rebuilt, tree))).bind(placed)
 
-        return retained(combined(copied(tree), copied(sources), copied(blocks)).bind(finished), rollback)
+        return commit(combined(copied(tree), copied(sources), copied(blocks)).bind(finished), rollback)
 
 
 def grouped(item: bpy.types.Object, scene: bpy.types.Scene, name: str) -> Outcome[bpy.types.Collection]:
     """Adds object to a new collection under editable scene holders or scene root, removing the new collection on fault."""
     linking = frozenset(item.users_collection)
     holders = tuple(held for held in (scene.collection, *scene.collection.children_recursive) if held in linking and editable(held)) or (scene.collection,)
-    return kept_block(
-        created(NOTHING, name), lambda made: relinked(made, (item,), linked=True).bind(lambda _: accumulated(relinked(held, (made,), linked=True) for held in holders)).map(lambda _: made)
-    )
+    return build_id(created(NOTHING, name), lambda made: relinked(made, (item,), linked=True).bind(lambda _: accumulated(relinked(held, (made,), linked=True) for held in holders)).map(lambda _: made))
 
 
 def ungrouped(collection: bpy.types.Collection) -> Outcome[int]:
@@ -271,7 +270,7 @@ def ungrouped(collection: bpy.types.Collection) -> Outcome[int]:
         *(root for user in users if isinstance(user, bpy.types.Scene) and collection in (root := user.collection).children.values()),
     )
     with ExitStack() as rollback:
-        return retained(completed(relinked(parent, members, linked=True, scope=Some(rollback)) for parent in parents).bind(lambda _: released((collection,))), rollback)
+        return commit(completed(relinked(parent, members, linked=True, scope=Some(rollback)) for parent in parents).bind(lambda _: remove_ids((collection,))), rollback)
 
 
 def deleted(collection: bpy.types.Collection) -> Outcome[int]:
@@ -281,7 +280,7 @@ def deleted(collection: bpy.types.Collection) -> Outcome[int]:
     shared = tuple(child for child in tree - {collection} if child.library is not None or child.use_fake_user or users.get(child, set()) - tree)
     included = tree - frozenset(reachable(shared, lambda child: child.children))
     items = tuple(dict.fromkeys(item for owner in included for item in owner.objects))
-    return released(tuple(included)).bind(lambda count: released(tuple(item for item in items if item.users == 0)).map(lambda orphans: count + orphans))
+    return remove_ids(tuple(included)).bind(lambda count: remove_ids(tuple(item for item in items if item.users == 0)).map(lambda orphans: count + orphans))
 
 
 def parented(collection: bpy.types.Collection, parent: Option[bpy.types.Collection]) -> Outcome[bpy.types.Collection]:

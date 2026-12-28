@@ -11,7 +11,6 @@ from expression.extra.result import catch
 from mathutils import Color
 import msgspec
 import numpy
-from rasm.nodes.expressions.terms import Expr, mixed
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.operators import Operator
@@ -20,12 +19,12 @@ from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import acquired_rows, Acquisitions
 from rasm.addons.registration.forms import reconciling
 from rasm.addons.settings.attachments import Attachment
-from rasm.datablocks.errors import HostReason
-from rasm.datablocks.ids.blocks import kept_block
-from rasm.datablocks.ids.ownership import Ownership, Saved
-from rasm.datablocks.ids.references import Handle, IdName
-from rasm.datablocks.rna.limits import quantized_floats
-from rasm.datablocks.rna.paths import rooted, subclass
+from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.ids.blocks import build_id
+from rasm.datablocks.ids.ownership import Ownership, Persistence
+from rasm.datablocks.ids.references import IdName, IdReference
+from rasm.datablocks.rna.limits import storable_floats
+from rasm.datablocks.rna.structs import bpy_type, context_member
 from rasm.datablocks.rna.writes import written
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.editors.elements.menus import Append
@@ -34,6 +33,7 @@ from rasm.editors.layout.members import Member
 from rasm.editors.layout.sections import Section
 from rasm.editors.layout.stores import Store
 from rasm.nodes.expressions.lowering import lower_expressions
+from rasm.nodes.expressions.terms import Expr, mixed
 from rasm.nodes.trees.editing import emptied, tree_of
 from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.records.faults import combined, Fault, Outcome, typed
@@ -66,17 +66,17 @@ class MeshLights(msgspec.Struct, frozen=True, kw_only=True):
     retention: Option[Callable[[Identity], Outcome[Retention]]] = NOTHING
 
     @staticmethod
-    def reshaped(light: Handle[bpy.types.Object], identity: Identity) -> Outcome[Option[str]]:
+    def reshaped(light: IdReference[bpy.types.Object], identity: Identity) -> Outcome[Option[str]]:
         """Refresh a mesh light from its stored settings after a deferred edit."""
         return light.resolve().bind(lambda item: MeshLights.attachment.read(identity, item).bind(lambda group: lit(group, item, identity))).map(lambda _: NOTHING)
 
     attachment: ClassVar[Attachment[MeshLight]] = Attachment(key="mesh_light", form=MeshLight, owner=bpy.types.Object, changed=Some(partial(reconciling, bpy.types.Object, reshaped)))
-    light: ClassVar[Ownership[bpy.types.Object]] = Ownership(kind=bpy.types.Object, key="mesh_light", saved=Saved.USED, single=False)
-    material: ClassVar[Ownership[bpy.types.Material]] = Ownership(kind=bpy.types.Material, key="mesh_light", saved=Saved.USED)
+    light: ClassVar[Ownership[bpy.types.Object]] = Ownership(kind=bpy.types.Object, key="mesh_light", persistence=Persistence.USED, single=False)
+    material: ClassVar[Ownership[bpy.types.Material]] = Ownership(kind=bpy.types.Material, key="mesh_light", persistence=Persistence.USED)
 
     def acquisitions(self, _identity: Identity) -> Outcome[Acquisitions]:
         """Returns attachment, ownerships, add operator, its Add Light menu entry, and section."""
-        return subclass(bpy.types.Menu, VIEW3D_MT_light_add.__name__).map(
+        return bpy_type(bpy.types.Menu, VIEW3D_MT_light_add.__name__).map(
             lambda menu: (self.attachment, self.light, self.material, Append(target=menu, rows=(OperatorButton(target=mesh_light_add),)), *acquired_rows((self.section(),)))
         )
 
@@ -108,10 +108,10 @@ def lit(record: MeshLight, item: bpy.types.Object, identity: Identity) -> Outcom
         else emission
     )
     visibility = Snapshot.of(bpy.types.Object, {("visible_camera",): record.camera, ("visible_shadow",): False, ("show_wire",): True, ("show_all_edges",): True})
-    vertices = quantized_floats(VERTEX, numpy.array((half, half / record.aspect, 0.0)) * ((-1, -1, 0), (-1, 1, 0), (1, 1, 0), (1, -1, 0)))
+    vertices = storable_floats(VERTEX, numpy.array((half, half / record.aspect, 0.0)) * ((-1, -1, 0), (-1, 1, 0), (1, 1, 0), (1, -1, 0)))
 
     def built() -> Outcome[bpy.types.Material]:
-        return kept_block(catch(bpy.data.materials.new, exception=RuntimeError)(item.name).map_error(partial(Fault.of, HostReason.REFUSED, f"{item.name} material")), emptied)
+        return build_id(catch(bpy.data.materials.new, exception=RuntimeError)(item.name).map_error(partial(Fault.of, BlenderReason.REFUSED, f"{item.name} material")), emptied)
 
     return (
         typed(bpy.types.Mesh, f"{item!r}.data", item.data)
@@ -121,10 +121,10 @@ def lit(record: MeshLight, item: bpy.types.Object, identity: Identity) -> Outcom
             ).bind(lambda lowered_graph, verts: shaped(mesh, verts, (range(len(verts)),)).map(lambda _: lowered_graph))
         )
         .bind(
-            lambda wanted: MeshLights.material.made(
+            lambda wanted: MeshLights.material.acquire(
                 identity.manifest.id,
                 built,
-                of=Some(item),
+                source=Some(item),
                 filled=lambda material: (
                     combined(
                         tree_of(material).bind(lambda tree: reconcile_tree(wanted, tree, identity.manifest.id)),
@@ -156,12 +156,12 @@ def mesh_light_add(call: Call[MeshLight]) -> Outcome[Done]:
 
     def made(scene: bpy.types.Scene, collection: bpy.types.Collection) -> Outcome[bpy.types.Object]:
         name = "Mesh Light"
-        return kept_block(
-            catch(bpy.data.meshes.new, exception=RuntimeError)(name).map_error(partial(Fault.of, HostReason.REFUSED, name)),
-            lambda mesh: MeshLights.light.made(identity.manifest.id, lambda: spawned(name, mesh, collection), filled=partial(configured, scene)),
+        return build_id(
+            catch(bpy.data.meshes.new, exception=RuntimeError)(name).map_error(partial(Fault.of, BlenderReason.REFUSED, name)),
+            lambda mesh: MeshLights.light.acquire(identity.manifest.id, lambda: spawned(name, mesh, collection), filled=partial(configured, scene)),
         )
 
-    return combined(rooted(bpy.types.Scene, call.context), rooted(bpy.types.Collection, call.context)).bind(made).map(lambda item: Done(notes=(("INFO", f"Added {item.name}"),)))
+    return combined(context_member(call.context, bpy.types.Scene), context_member(call.context, bpy.types.Collection)).bind(made).map(lambda item: Done(notes=(("INFO", f"Added {item.name}"),)))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

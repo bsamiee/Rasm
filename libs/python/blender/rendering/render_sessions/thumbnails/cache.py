@@ -12,7 +12,7 @@ import msgspec
 from rasm.editors.resources.textures import Textures
 
 from rasm.addons.registration.resources import Resource
-from rasm.datablocks.ids.references import Handle
+from rasm.datablocks.ids.references import IdReference
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.files import remove_file
 from rasm.records.hashes import ContentHash
@@ -46,7 +46,7 @@ class ThumbnailCache:
         self.textures: Textures[Option[float]] = Textures()
         self.cells: dict[Editor, tuple[Cell, ...]] = {}
         self.contents: dict[PreviewTarget, tuple[int, Hashable]] = {}
-        self.environments: dict[Handle[bpy.types.Image], Option[ContentHash]] = {}
+        self.environments: dict[IdReference[bpy.types.Image], Option[ContentHash]] = {}
 
     def reset(self) -> Self:
         """Drops what named blocks of the previous file, keeping every picture."""
@@ -55,7 +55,7 @@ class ThumbnailCache:
 
     def environment(self, image: bpy.types.Image) -> Outcome[Option[ContentHash]]:
         """Hashes a studio light image once per file."""
-        handle = Handle.of(image)
+        handle = IdReference.of(image)
         match self.environments.get(handle):
             case None:
                 return content_fingerprint(image).map(lambda key: self.environments.setdefault(handle, key))

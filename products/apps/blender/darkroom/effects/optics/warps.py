@@ -9,13 +9,6 @@ from typing import Annotated, Final, override
 import bpy
 from expression import Error, NOTHING, Ok, Option, Some
 import msgspec
-from rasm.compositing.operations.coordinates import Border, BORDERS, dimensions, extended, PIN_ROWS, pin_rows, pinned, shorter
-from rasm.compositing.operations.optics import camera_info, reaimed, seen, to_camera_space
-from rasm.nodes.expressions.array_api import EXPRESSIONS
-from rasm.nodes.expressions.choices import switched
-from rasm.nodes.expressions.terms import Expr, math, vector, xyz
-from rasm.nodes.geometry.matrices import composed, inverted, transformed
-from rasm.nodes.interfaces.ports import Socket
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.compositing.effects.camera_inputs import FRAME_SCALE
@@ -23,18 +16,25 @@ from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.inputs import captured, CompositorOwner, DerivedInputs, path_key, Step, value, valued
 from rasm.compositing.effects.installation import CompositorEffect, precise
 from rasm.compositing.effects.records import CompositorRecord, Mix
+from rasm.compositing.operations.coordinates import Border, BORDERS, dimensions, extended, PIN_ROWS, pin_rows, pinned, shorter
 from rasm.compositing.operations.motion import CLOCK, Clock, clock, LENGTH, OPENING, origin, RATE, SEED, shutter, ShutterPoses, timing, trailed
+from rasm.compositing.operations.optics import camera_info, reaimed, seen, to_camera_space
 from rasm.compositing.stacks.graph import AFFINE
-from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.values import Value
+from rasm.nodes.expressions.array_api import EXPRESSIONS
+from rasm.nodes.expressions.choices import switched
+from rasm.nodes.expressions.terms import Expr, math, vector, xyz
 from rasm.nodes.expressions.textures import evolving, Noise
+from rasm.nodes.geometry.matrices import composed, inverted, transformed
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
 from rasm.nodes.interfaces.menus import MenuItem
+from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.records import bound, item_key
 from rasm.rasters.geometry.frames import Homography, Quad
 from rasm.rasters.geometry.panoramas import Equirectangular, folded, from_polar, Panoramas, to_polar
 from rasm.rasters.sampling.noise import stream
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.fields import Identifier
 from rasm.scene_editing.cameras.settings import camera_type
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -207,14 +207,14 @@ class Projection(CompositorRecord, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def pin_quad(values: Mapping[Key, Value]) -> Outcome[Option[Quad]]:
+def pin_quad(values: Mapping[Identifier, Value]) -> Outcome[Option[Quad]]:
     """Corner pin quad of entry input values while the pin is on."""
     top_left, top_right, bottom_right, bottom_left = (value(values, tuple[float, float], CORNER_PIN, corner) for corner in CORNERS)
     corners = combined(top_left, top_right, bottom_right, bottom_left).outcome
     return combined(value(values, bool, CORNER_PIN), corners).map(lambda corner_pin, corners: Some(Quad(corners=corners)) if corner_pin else NOTHING)
 
 
-def pinned_rows(identity: Identity, _scene: bpy.types.Scene, entry: CompositorOwner) -> Outcome[Mapping[Key, Value]]:
+def pinned_rows(identity: Identity, _scene: bpy.types.Scene, entry: CompositorOwner) -> Outcome[Mapping[Identifier, Value]]:
     """Derives the corner pin homography rows, the identity while the pin is off or its corners form no strictly convex map."""
     return captured(identity, entry).map(valued).bind(pin_quad).bind(lambda quad: quad.map(Homography.of).default_value(Ok(NOTHING))).map(pin_rows)
 
@@ -222,7 +222,7 @@ def pinned_rows(identity: Identity, _scene: bpy.types.Scene, entry: CompositorOw
 def checked(identity: Identity, scene: bpy.types.Scene, entry: Option[bpy.types.SceneCompositorEffect]) -> Outcome[None]:
     """Refuses enabled corner pins whose corners turn both ways, and a tilted view through a camera other than perspective."""
 
-    def refused(values: Mapping[Key, Value]) -> Outcome[None]:
+    def refused(values: Mapping[Identifier, Value]) -> Outcome[None]:
         concave = pin_quad(values).bind(
             lambda quad: (
                 quad

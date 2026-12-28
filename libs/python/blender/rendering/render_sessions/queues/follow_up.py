@@ -16,13 +16,13 @@ from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import Acquisitions
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.settings.presets import Preset
-from rasm.datablocks.ids.marks import Key
-from rasm.datablocks.snapshots.records import SNAPSHOT_DECODER
+from rasm.datablocks.snapshots.records import Snapshot
 from rasm.editors.layout.sections import Section
 from rasm.editors.layout.stores import Store
 from rasm.nodes.trees.traversal import nested
 from rasm.rasters.analysis.temporal import TemporalFrame
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.fields import Identifier
 from rasm.render_jobs.outputs import NumberKey
 from rasm.render_jobs.queues.inventory import Frames, JobCamera, MarkedCamera
 from rasm.render_outputs.paths.templates import OutputPath, ScenePaths
@@ -44,7 +44,7 @@ class FollowUpSettings(bpy.types.PropertyGroup):
 class FollowUp[G: FollowUpSettings](msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Plans temporal deliveries and binds the reconstruction to the job scene's settings."""
 
-    key: Key
+    key: Identifier
     form: type[G]
     blended: Callable[[G, TemporalFrame, TemporalFrame | None, TemporalFrame | None], Outcome[NDArray[numpy.float32]]]
 
@@ -56,7 +56,7 @@ class FollowUp[G: FollowUpSettings](msgspec.Struct, frozen=True, kw_only=True, d
     @cached_property
     def section(self) -> Section:
         """Scene settings and presets."""
-        return Section(key=self.key, store=Some(Store(attachment=self.settings, presets=Some(Preset(key=self.key, decoder=SNAPSHOT_DECODER)))))
+        return Section(key=self.key, store=Some(Store(attachment=self.settings, presets=Some(Preset(key=self.key, decoder=msgspec.json.Decoder(Snapshot))))))
 
     def blended_frame(self, identity: Identity, scene: bpy.types.Scene, center: TemporalFrame, previous: TemporalFrame | None, following: TemporalFrame | None) -> Outcome[NDArray[numpy.float32]]:
         """Reconstructs the current layer and view from the available neighbors."""

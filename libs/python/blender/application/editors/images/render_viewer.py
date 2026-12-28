@@ -3,7 +3,7 @@
 import bpy
 from expression import NOTHING, Option, option, try_downcast
 
-from rasm.datablocks.rna.paths import root_in
+from rasm.datablocks.rna.structs import context_member
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -20,7 +20,7 @@ def render_viewer_image(scene: bpy.types.Scene, space: bpy.types.SpaceImageEdito
 
 def editor_image(context: bpy.types.Context, /) -> Option[bpy.types.Image]:
     """Returns the image Blender displays for this editor and its selected render stage."""
-    return root_in(bpy.types.SpaceImageEditor, context).bind(lambda space: option.of_optional(space.image))
+    return context_member(context, bpy.types.SpaceImageEditor).to_option().bind(lambda space: option.of_optional(space.image))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

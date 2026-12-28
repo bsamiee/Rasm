@@ -11,7 +11,6 @@ from expression.extra.result import catch
 import msgspec.structs
 import numpy
 
-from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.values import Value
@@ -19,6 +18,7 @@ from rasm.nodes.graphs.content import Edited
 from rasm.nodes.interfaces.menus import MenuItem, MenuItems
 from rasm.nodes.interfaces.sockets import base_socket, DefaultInput, StructureType
 from rasm.nodes.interfaces.stock import StockInput, StockSpec, template_kind
+from rasm.records.fields import Identifier
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -65,7 +65,7 @@ class Fixed(msgspec.Struct, frozen=True):
 class Socket(msgspec.Struct, frozen=True, kw_only=True):
     """Interface socket with a native type or stock input and optional overrides."""
 
-    key: Key
+    key: Identifier
     kind: type[bpy.types.NodeSocket] | StockInput
     name: str | None = None
     description: str = ""
@@ -88,7 +88,7 @@ class Socket(msgspec.Struct, frozen=True, kw_only=True):
     control: Edited | None = None
 
     @classmethod
-    def of(cls, key: Key, annotation: object, default: object = None, /) -> Option[Self]:
+    def of(cls, key: Identifier, annotation: object, default: object = None, /) -> Option[Self]:
         """Builds the socket of a value type, a union of one with types that connect to it, or a tuple of equal lanes, a socket class or `StockInput` in its metadata stating the class.
 
         Limits and meaning come from its `msgspec.Meta`, as do its unit in the Unified Code for
@@ -116,7 +116,7 @@ class Socket(msgspec.Struct, frozen=True, kw_only=True):
         return NOTHING if port is None or Fixed in entries else Some(msgspec.structs.replace(port, default_value=value, control=try_downcast(Edited, default)))
 
     @classmethod
-    def _typed(cls, key: Key, kind: object, metadata: tuple[object, ...], stated: type[bpy.types.NodeSocket] | StockInput | None, /, lanes: int = 0) -> Self | None:
+    def _typed(cls, key: Identifier, kind: object, metadata: tuple[object, ...], stated: type[bpy.types.NodeSocket] | StockInput | None, /, lanes: int = 0) -> Self | None:
         """Socket one value type gives under the metadata around it, None for a type no socket holds."""
         sides = get_args(kind) if get_origin(kind) is tuple and not lanes else ()
         if sides and sides.count(sides[0]) == len(sides):

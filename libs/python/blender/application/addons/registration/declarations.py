@@ -15,9 +15,9 @@ from rasm.addons.registration.acquisitions import Acquisition, each, Tier
 from rasm.addons.registration.classes import entered
 from rasm.addons.registration.imports import ownership_merge
 from rasm.addons.registration.registries import ManualMap, mapped
-from rasm.datablocks.errors import HostReason, rendered
-from rasm.datablocks.ids.ownership import MarkedIDs
-from rasm.datablocks.rna.paths import root_in
+from rasm.datablocks.errors import BlenderReason, report
+from rasm.datablocks.ids.ownership import OwnedIds
+from rasm.datablocks.rna.structs import context_member
 from rasm.records.faults import Fault, Outcome, Reason
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -34,7 +34,7 @@ _BANDS: dict[type, Tier] = {
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Declaration = Registrable | MarkedIDs | _Held
+type Declaration = Registrable | OwnedIds | _Held
 type Acquisitions = tuple[Declaration | type | tuple[Tier, Acquisition], ...]
 type RegistrationRow = Declaration | Gathering | type | tuple[Tier, Acquisition]
 type _Answer = Acquisitions | Outcome[Acquisitions] | AbstractContextManager[Acquisitions | Outcome[Acquisitions]]
@@ -94,7 +94,7 @@ class Registration:
         with ExitStack() as stack:
             match stack.enter_context(self.opened()):
                 case Error(faults):
-                    raise RuntimeError("\n".join(text for _, text in rendered(faults)))
+                    raise RuntimeError("\n".join(text for _, text in tuple(map(report, faults))))
                 case Ok():
                     self._held.push(stack.pop_all())
 
@@ -118,7 +118,7 @@ class Registration:
             yield result
 
     def _installed(self, stack: ExitStack, identity: Identity, /) -> Outcome[None]:
-        stack.callback(lambda: root_in(bpy.types.WindowManager, bpy.context).map(lambda manager: manager.keyconfigs.update(keep_properties=True)))
+        stack.callback(lambda: context_member(bpy.context, bpy.types.WindowManager).to_option().map(lambda manager: manager.keyconfigs.update(keep_properties=True)))
         scopes = {band: stack.enter_context(ExitStack()) for band in Tier}
         pending: dict[Tier, list[Acquisition]] = {band: [] for band in Tier}
         installed = dict.fromkeys(Tier, 0)
@@ -144,7 +144,7 @@ class Registration:
                 case type() as cls:
                     tier = next((_BANDS[base] for base in cls.__mro__ if base in _BANDS), None)
                     return option.of_optional(tier).to_result_with(lambda: Fault.of(Reason.ABSENT, cls, member="registrable host base")).bind(lambda found: queued(found, cls))
-                case _Held() | MarkedIDs() | Gathering() | Registrable():
+                case _Held() | OwnedIds() | Gathering() | Registrable():
                     return resolved(row)
                 case band, item:
                     return queued(band, item)
@@ -154,7 +154,7 @@ class Registration:
                 case _ if row in declared:
                     return Ok(None)
                 case _ if id(row) in building:
-                    return Error(Fault.of(HostReason.UNREGISTERED, type(row).__name__, member="cyclic declaration prerequisites"))
+                    return Error(Fault.of(BlenderReason.UNREGISTERED, type(row).__name__, member="cyclic declaration prerequisites"))
                 case _:
                     building.add(id(row))
                     try:
@@ -166,7 +166,7 @@ class Registration:
             match row:
                 case _Held() as event:
                     answer: _Answer = ((event.tier, event.held(identity)),)
-                case MarkedIDs() as ownership:
+                case OwnedIds() as ownership:
                     answer = ownership_merge(ownership, identity)
                 case Gathering() as gathering:
                     answer = gathering.gathered(identity, tuple(declared))
@@ -200,8 +200,8 @@ def acquired_rows(rows: Iterable[object]) -> tuple[Declaration, ...]:
     """Returns prerequisites of rows that register nothing, then the rows that register."""
     held = tuple(rows)
     return (
-        *(declaration for row in held if isinstance(row, Dependent) and not isinstance(row, Registrable | MarkedIDs) for declaration in row.prerequisites),
-        *(row for row in held if isinstance(row, Registrable | MarkedIDs)),
+        *(declaration for row in held if isinstance(row, Dependent) and not isinstance(row, Registrable | OwnedIds) for declaration in row.prerequisites),
+        *(row for row in held if isinstance(row, Registrable | OwnedIds)),
     )
 
 

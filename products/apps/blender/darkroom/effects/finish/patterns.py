@@ -11,28 +11,28 @@ from expression import Ok, Some
 import msgspec
 import numpy
 import PyOpenColorIO
-from rasm.compositing.operations.coordinates import dimensions, PixelGrid, shorter, uv_mapped
-from rasm.compositing.operations.filters import block_mean, blurred
-from rasm.nodes.expressions.choices import switched, where
-from rasm.nodes.expressions.terms import clamped, Expr, math, mixed, rgba, rotated, Scalar, vector, xyz
-from rasm.nodes.interfaces.ports import Socket
 
 from rasm.compositing.color.transforms import hsy, with_alpha
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.inputs import path_key
 from rasm.compositing.effects.installation import CompositorEffect, precise
 from rasm.compositing.effects.records import CompositorRecord, EffectScale, Mix
+from rasm.compositing.operations.coordinates import dimensions, PixelGrid, shorter, uv_mapped
+from rasm.compositing.operations.filters import block_mean, blurred
 from rasm.compositing.operations.motion import CLOCK, Clock, clocked, origin, SEED
-from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.nodes.controls.ramps import Ramp
+from rasm.nodes.expressions.choices import switched, where
+from rasm.nodes.expressions.terms import clamped, Expr, math, mixed, rgba, rotated, Scalar, vector, xyz
 from rasm.nodes.expressions.textures import MapRange, Noise, Voronoi, WhiteNoise
 from rasm.nodes.graphs.groups import grouped
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
 from rasm.nodes.interfaces.menus import MenuItem
+from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.stock import StockInput
 from rasm.rasters.sampling.noise import stream
 from rasm.records.faults import combined, Outcome
+from rasm.records.fields import Identifier
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -318,7 +318,7 @@ def toned(image: Scalar) -> Expr:
 
 
 @grouped(kind=bpy.types.CompositorNodeTree)
-def process_plates(image: Annotated[Expr, bpy.types.NodeSocketColor], black_generation: Expr, total_ink: Expr) -> Mapping[Key, Expr]:
+def process_plates(image: Annotated[Expr, bpy.types.NodeSocketColor], black_generation: Expr, total_ink: Expr) -> Mapping[Identifier, Expr]:
     """Separates display color into four independent ink coverages, retaining black under the ink limit."""
     red, green, blue = (clamped(image[channel]) for channel in ("Red", "Green", "Blue"))
     peak = math("MAXIMUM", math("MAXIMUM", red, green), blue)
@@ -331,7 +331,7 @@ def process_plates(image: Annotated[Expr, bpy.types.NodeSocketColor], black_gene
 @grouped(kind=bpy.types.CompositorNodeTree)
 def halftone_screen(
     coordinate: Annotated[Expr, bpy.types.NodeSocketVector], offset: Annotated[Expr, bpy.types.NodeSocketVector], angle: Expr, pitch: Expr, resolution: Expr, jitter: Expr, tone: Expr
-) -> Mapping[Key, Expr]:
+) -> Mapping[Identifier, Expr]:
     """Unit-square dot coverage of a rotated dot lattice, antialiased over pixel derivative width.
 
     Args:

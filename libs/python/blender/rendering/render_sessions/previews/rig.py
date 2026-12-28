@@ -14,10 +14,10 @@ from expression import Ok
 import msgspec
 
 from rasm.addons.lifecycle.identity import Identity
-from rasm.datablocks.ids.ownership import Ownership, Saved
-from rasm.datablocks.rna.edits import assigned
+from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.values import Value
+from rasm.datablocks.rna.writes import assigned
 from rasm.records.faults import Outcome
 from rasm.records.names import label
 from rasm.scene_editing.objects.creation import owned_object
@@ -93,7 +93,7 @@ class PreviewObject[D: bpy.types.Mesh | bpy.types.Camera | bpy.types.Light](msgs
     @property
     def objects(self) -> Ownership[bpy.types.Object]:
         """Ownership of the object, keyed as its data."""
-        return Ownership(kind=bpy.types.Object, key=self.data.key, saved=Saved.NEVER)
+        return Ownership(kind=bpy.types.Object, key=self.data.key, persistence=Persistence.RUNTIME)
 
     def placed(self, identity: Identity, scene: bpy.types.Scene) -> Outcome[tuple[bpy.types.Object, D]]:
         """Returns the owned object and data, the object linked into the scene once and placed at rest."""
@@ -105,17 +105,20 @@ class PreviewObject[D: bpy.types.Mesh | bpy.types.Camera | bpy.types.Light](msgs
 
 SURFACE_OBJECTS: Final[Mapping[PreviewMesh, PreviewObject[bpy.types.Mesh]]] = MappingProxyType({
     shape: PreviewObject(
-        data=Ownership(kind=bpy.types.Mesh, key=f"preview_{shape.name.lower()}", saved=Saved.NEVER), created=lambda data, name: data.meshes.new(name), seeded=shape.filled, rest=shape.rest
+        data=Ownership(kind=bpy.types.Mesh, key=f"preview_{shape.name.lower()}", persistence=Persistence.RUNTIME),
+        created=lambda data, name: data.meshes.new(name),
+        seeded=shape.filled,
+        rest=shape.rest,
     )
     for shape in PreviewMesh
 })
 
 CAMERA_OBJECT: Final[PreviewObject[bpy.types.Camera]] = PreviewObject(
-    data=Ownership(kind=bpy.types.Camera, key="preview_camera", saved=Saved.NEVER), created=lambda data, name: data.cameras.new(name), rest=FIXED_TRANSFORM
+    data=Ownership(kind=bpy.types.Camera, key="preview_camera", persistence=Persistence.RUNTIME), created=lambda data, name: data.cameras.new(name), rest=FIXED_TRANSFORM
 )
 
 SUN_OBJECT: Final[PreviewObject[bpy.types.Light]] = PreviewObject(
-    data=Ownership(kind=bpy.types.Light, key="preview_sun", saved=Saved.NEVER), created=lambda data, name: data.lights.new(name, type="SUN"), rest=FIXED_TRANSFORM
+    data=Ownership(kind=bpy.types.Light, key="preview_sun", persistence=Persistence.RUNTIME), created=lambda data, name: data.lights.new(name, type="SUN"), rest=FIXED_TRANSFORM
 )
 
 # --- [EXPORTS] --------------------------------------------------------------------------

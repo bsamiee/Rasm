@@ -9,8 +9,6 @@ import bpy
 from expression import NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
 import msgspec
-from rasm.scene_editing.worlds.atmosphere import angular_sky, Sky, SKY_DEFAULT
-from rasm.scene_editing.worlds.backdrops import active_slots, Backdrop, BackdropSource, Environment, RaySlot
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.operators import Empty, Operator
@@ -19,14 +17,14 @@ from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import Acquisitions
 from rasm.addons.registration.forms import reconciling
 from rasm.addons.settings.attachments import Attached, Attachment
-from rasm.datablocks.errors import HostReason
-from rasm.datablocks.ids.blocks import kept_block, retained
-from rasm.datablocks.ids.ownership import Ownership, Saved
-from rasm.datablocks.ids.references import Handle
-from rasm.datablocks.rna.edits import assigned
-from rasm.datablocks.rna.paths import RnaPath, rooted
+from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.ids.blocks import build_id
+from rasm.datablocks.ids.ownership import Ownership, Persistence
+from rasm.datablocks.ids.references import IdReference
+from rasm.datablocks.rna.paths import RnaPath
+from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
-from rasm.datablocks.rna.writes import written
+from rasm.datablocks.rna.writes import assigned, written
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.editors.layout.buttons import OperatorButton
 from rasm.editors.layout.controls import Property
@@ -39,6 +37,9 @@ from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.records.faults import accumulated, Fault, Outcome
 from rasm.records.history import Retention
 from rasm.records.names import label
+from rasm.records.transactions import commit
+from rasm.scene_editing.worlds.atmosphere import angular_sky, Sky, SKY_DEFAULT
+from rasm.scene_editing.worlds.backdrops import active_slots, Backdrop, BackdropSource, Environment, RaySlot
 from rasm.scene_editing.worlds.clouds import cloud_density, CLOUD_MATERIAL, CLOUD_MESH, CLOUD_OBJECT, cloud_place
 from rasm.scene_editing.worlds.controls import backdrop_section
 from rasm.scene_editing.worlds.shaders import world_graph
@@ -55,7 +56,7 @@ class WorldEnvironment(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     synchronize: Option[WorldUpdate] = NOTHING
 
     @staticmethod
-    def refreshed(world: Handle[bpy.types.World], identity: Identity, *, synchronize: Option[WorldUpdate] = NOTHING) -> Outcome[Option[str]]:
+    def refreshed(world: IdReference[bpy.types.World], identity: Identity, *, synchronize: Option[WorldUpdate] = NOTHING) -> Outcome[Option[str]]:
         """Reconciles world tree to its stored environment, naming no undo step."""
 
         def configured(held: bpy.types.World) -> Outcome[tuple[None, ...]]:
@@ -68,7 +69,7 @@ class WorldEnvironment(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return world.resolve().bind(configured).map(lambda _: NOTHING)
 
     attachment: ClassVar[Attachment[Environment]] = Attachment(key="environment", form=Environment, owner=bpy.types.NodeTree, changed=Some(partial(reconciling, bpy.types.World, refreshed)))
-    ownership: ClassVar[Ownership[bpy.types.World]] = Ownership(kind=bpy.types.World, key="environment", saved=Saved.USED)
+    ownership: ClassVar[Ownership[bpy.types.World]] = Ownership(kind=bpy.types.World, key="environment", persistence=Persistence.USED)
 
     @cached_property
     def binding(self) -> Attachment[Environment]:
@@ -144,7 +145,7 @@ def _configured_world(world: bpy.types.World, tree: bpy.types.ShaderNodeTree, id
     diameter = Some(primary.sky.sun_size).filter(lambda _: angular_sky(primary.source) and primary.sky.sun_disc)
 
     with ExitStack() as rollback:
-        return retained(
+        return commit(
             world_graph(environment)
             .bind(lambda graph: reconcile_tree(graph, tree, identity.manifest.id, scope=Some(rollback)))
             .bind(
@@ -166,7 +167,7 @@ def swapped(row: Ownership[bpy.types.World], values: Mapping[RnaPath, Value], sc
 
     def built() -> Outcome[bpy.types.World]:
         name = f"{scene.name} {label(row.key)}"
-        return kept_block(catch(bpy.data.worlds.new, exception=RuntimeError)(name).map_error(partial(Fault.of, HostReason.REFUSED, name)), emptied)
+        return build_id(catch(bpy.data.worlds.new, exception=RuntimeError)(name).map_error(partial(Fault.of, BlenderReason.REFUSED, name)), emptied)
 
     with ExitStack() as rollback:
 
@@ -193,13 +194,13 @@ def swapped(row: Ownership[bpy.types.World], values: Mapping[RnaPath, Value], sc
         def acquired(attached: Attached[Environment]) -> Outcome[bpy.types.World]:
             return (
                 predecessor
-                .filter(lambda world: row.marked(identity.manifest.id, world).is_some())
+                .filter(lambda world: row.tag(identity.manifest.id, world).is_some())
                 .map(Ok)
-                .default_with(lambda: row.made(identity.manifest.id, built, of=predecessor, scope=Some(rollback)))
+                .default_with(lambda: row.acquire(identity.manifest.id, built, source=predecessor, scope=Some(rollback)))
                 .bind(partial(displayed, attached))
             )
 
-        return retained(WorldEnvironment.attachment.bound(identity).bind(acquired), rollback, scope)
+        return commit(WorldEnvironment.attachment.bound(identity).bind(acquired), rollback, scope)
 
 
 def reverted(row: Ownership[bpy.types.World], scene: bpy.types.Scene, identity: Identity) -> Outcome[Option[int]]:
@@ -207,8 +208,8 @@ def reverted(row: Ownership[bpy.types.World], scene: bpy.types.Scene, identity: 
     return (
         option
         .of_optional(scene.world)
-        .bind(lambda world: row.marked(identity.manifest.id, world))
-        .map(lambda mark: written(scene, ("world",), mark.of.to_optional()).bind(lambda _: row.removed(identity.manifest.id)).map(Some))
+        .bind(lambda world: row.tag(identity.manifest.id, world))
+        .map(lambda mark: written(scene, ("world",), mark.source.to_optional()).bind(lambda _: row.purge(identity.manifest.id)).map(Some))
         .default_value(Ok(NOTHING))
     )
 
@@ -244,15 +245,15 @@ def _world_commands(synchronize: Option[WorldUpdate], /) -> tuple[Operator[Empty
 
         def placed(scene: bpy.types.Scene) -> Outcome[Done]:
             with ExitStack() as rollback:
-                return retained(swapped(WorldEnvironment.ownership, {}, scene, call.identity, Some(rollback)).bind(lambda _: refreshed(scene, call.identity)).map(lambda _: Done()), rollback)
+                return commit(swapped(WorldEnvironment.ownership, {}, scene, call.identity, Some(rollback)).bind(lambda _: refreshed(scene, call.identity)).map(lambda _: Done()), rollback)
 
-        return rooted(bpy.types.Scene, call.context).bind(placed)
+        return context_member(call.context, bpy.types.Scene).bind(placed)
 
     @Operator.of(Empty)
     def environment_restore(call: Call[Empty]) -> Outcome[Answer]:
         """Shows the world the owned environment replaced."""
         return (
-            rooted(bpy.types.Scene, call.context)
+            context_member(call.context, bpy.types.Scene)
             .bind(
                 lambda scene: reverted(WorldEnvironment.ownership, scene, call.identity).bind(
                     lambda changed: changed.map(lambda _: refreshed(scene, call.identity)).default_value(Ok(None)).map(lambda _: changed)

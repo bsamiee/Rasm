@@ -13,6 +13,8 @@ from expression import NOTHING, Ok, Option, Some
 from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
+from rasm.editors.drawing.handlers import DrawCallback, Overlay
+from rasm.editors.resources.icons import Icons
 
 from rasm.addons.commands.operators import Command, Operator, Pick
 from rasm.addons.commands.placements import idname, Placement
@@ -20,15 +22,13 @@ from rasm.addons.input.keymaps import Bindings, resolved, tool_keymap
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.acquisitions import each, Tier
 from rasm.addons.registration.declarations import acquired_rows, Acquisitions
-from rasm.datablocks.errors import HostReason
-from rasm.datablocks.ids.marks import Key
-from rasm.datablocks.operators import Operation
-from rasm.datablocks.rna.paths import rna_definition, Struct
-from rasm.editors.drawing.handlers import DrawCallback, Overlay
+from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.operators import OperatorFunction
+from rasm.datablocks.rna.structs import BpyStruct, rna_definition
 from rasm.editors.elements.gizmos.groups import GizmoGroup
 from rasm.editors.layout.rows import realized, RowContent, RowDraw
-from rasm.editors.resources.icons import Icons
 from rasm.records.faults import combined, Fault, Outcome, Reason
+from rasm.records.fields import Identifier
 from rasm.records.names import label
 
 if TYPE_CHECKING:
@@ -40,8 +40,8 @@ if TYPE_CHECKING:
 class Tool[S = None](msgspec.Struct, frozen=True, kw_only=True):
     """Toolbar tool labelled by its key, running an operator, with its icon, key bindings, widget group, cursor drawing, and header settings."""
 
-    key: Key
-    operator: Command | Operation
+    key: Identifier
+    operator: Command | OperatorFunction
     icon: str | Path
     bindings: Bindings = ()
     description: Option[str | Callable[[bpy.types.Context, ToolDef, bpy.types.KeyMap | None], str]] = NOTHING
@@ -161,7 +161,7 @@ class Tools[S = None](msgspec.Struct, frozen=True, kw_only=True):
                         catch(bpy.utils.register_tool, exception=Exception)(cls, after=after, separator=self.separator and first, group=self.group and first)
                         .map(lambda _: stack.callback(bpy.utils.unregister_tool, cls))
                         .map(lambda _: None)
-                        .map_error(partial(Fault.of, HostReason.UNREGISTERED, cls))
+                        .map_error(partial(Fault.of, BlenderReason.UNREGISTERED, cls))
                     )
 
                 return (
@@ -182,7 +182,7 @@ def draw_tool_settings(
 ) -> None:
     """Draws the header settings and the extra options popover button, or the extra settings inside that popover."""
 
-    def every(layout: bpy.types.UILayout, properties: Struct, _context: bpy.types.Context) -> None:
+    def every(layout: bpy.types.UILayout, properties: BpyStruct, _context: bpy.types.Context) -> None:
         visible = (prop.identifier for prop in properties.bl_rna.properties if not prop.is_hidden)
         seq.iter(lambda identifier: layout.prop(properties, identifier))(visible)
 

@@ -3,13 +3,13 @@
 from functools import partial
 
 import bpy
+from rasm.editors.resources.previews import PreviewKey
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.blender_host.plugin import Installed
 from rasm.blender_host.sampling import preview_sampler
-from rasm.datablocks.ids.references import Handle
-from rasm.datablocks.rna.edits import assigned
-from rasm.editors.resources.previews import PreviewKey
+from rasm.datablocks.ids.references import IdReference
+from rasm.datablocks.rna.writes import assigned
 from rasm.testing.bench import BenchmarkFixture, digest_bytes
 from rasm.testing.outcomes import settled
 
@@ -21,7 +21,7 @@ def test_cached_look_browser_opened(benchmark: BenchmarkFixture, installed: Inst
     catalog = installed("catalog").effect_chain
     tiles = catalog.tiles
     looks = catalog.stack_editor.looks
-    handle = installed.symbol(Handle).of(camera_scene)
+    handle = installed.symbol(IdReference).of(camera_scene)
     previews = installed(PreviewKey.__module__)
     native = previews.PREVIEWS[identity]
     size = bpy.app.render_preview_size

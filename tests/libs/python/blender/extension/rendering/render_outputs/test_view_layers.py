@@ -9,7 +9,7 @@ import pytest
 
 from rasm.blender_host.plugin import BlendFile, CallOp, Registered
 from rasm.compositing.render_layers.routing import RoutingRow
-from rasm.datablocks.rna.enums import flagged
+from rasm.datablocks.rna.enums import enum_flag
 from rasm.datablocks.rna.writes import written
 from rasm.nodes.trees.links import endpoints
 from rasm.records.faults import Reason
@@ -105,7 +105,7 @@ def test_pass_flags_routing_two_pass_reconciliation_and_cryptomatte_name_refusal
     scene.render.engine = "BLENDER_EEVEE"
     listing = routing.listing()
     settled(listing.applied(bpy.context, listing.preset.stock["eevee_material_rebuild"]))
-    assert Family.TRANSMISSION in flagged(Family, layer_routing.totals)
+    assert Family.TRANSMISSION in enum_flag(Family, layer_routing.totals)
     denoising = settled(PassRequest.denoising(layer.name, engine=scene.render.engine))
     settled(required(scene, bpy.context, (denoising,)))
     assert layer.eevee.denoising_store_passes

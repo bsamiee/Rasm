@@ -11,17 +11,17 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, Some
 from expression.collections import seq
 from expression.extra.result import catch
+from rasm.blend_files.storage.sessions import Pending
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.blend_files.assets.catalogs import CATALOG_FILENAME, CatalogEntry, format_catalogs, indexed_catalogs, read_catalogs
 from rasm.blend_files.assets.libraries import library_root
 from rasm.blend_files.assets.metadata import AssetMark
-from rasm.blend_files.storage.sessions import Pending
-from rasm.datablocks.ids.blocks import retained
-from rasm.datablocks.ids.references import Handle
+from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.files import atomic_write, make_folder, remove_file
+from rasm.records.transactions import commit
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -44,7 +44,7 @@ def published(
         case _:
             return Error(Fault.of(Reason.ABSENT, folder, member="local library root"))
     target = root / f"{stem}.blend"
-    handles = tuple((Handle.of(block), mark) for block, mark in entries)
+    handles = tuple((IdReference.of(block), mark) for block, mark in entries)
     previewed = False
 
     def ready(assets: tuple[tuple[bpy.types.ID, AssetMark], ...]) -> Outcome[Option[Path]]:
@@ -76,7 +76,7 @@ def written(
             return index
         uids, added = index.ok
         with ExitStack() as marks, ExitStack() as staging:
-            blocks = accumulated(mark.marked(namespace, block, str(uids[mark.catalog]), rollback=marks, preview=False) for block, mark in entries)
+            blocks = accumulated(mark.tag(namespace, block, str(uids[mark.catalog]), rollback=marks, preview=False) for block, mark in entries)
             if isinstance(blocks, Error):
                 return blocks
             with NamedTemporaryFile(dir=target.parent, prefix=f".{target.stem}-", suffix=target.suffix, delete=False) as temporary:
@@ -89,7 +89,7 @@ def written(
             if added and isinstance(result, Error):
                 undo = prior.map(lambda text: atomic_write(catalog, text.encode())).default_with(lambda: remove_file(catalog))
                 return Error((*result.error, *undo.swap().default_value(())))
-            return retained(result, marks) if kept else result
+            return commit(result, marks) if kept else result
 
     try:
         if not target.parent.resolve().is_relative_to(root.resolve()):

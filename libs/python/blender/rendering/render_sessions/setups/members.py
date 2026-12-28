@@ -12,25 +12,26 @@ import msgspec
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.settings.attachments import Attached
 from rasm.addons.settings.presets import Preset
-from rasm.datablocks.ids.marks import Key
-from rasm.datablocks.ids.ownership import Ownership, Saved
+from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.enums import enum_choices
-from rasm.datablocks.rna.paths import RnaPath, rooted
+from rasm.datablocks.rna.enums import enum_items
+from rasm.datablocks.rna.paths import RnaPath
+from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
-from rasm.datablocks.snapshots.assignments import Applied
-from rasm.datablocks.snapshots.records import Snapshot, SNAPSHOT_DECODER
+from rasm.datablocks.rna.writes import WriteReport
+from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.recovery import Recovery
 from rasm.datablocks.snapshots.restoration import BeforeAfter
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.fields import Identifier
 from rasm.records.names import label
 from rasm.records.trees import Changed
 from rasm.render_outputs.view_layers.selection import layer_of
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-KEY: Final[Key] = "render_sets"
-OWNERSHIP: Final = Ownership(kind=bpy.types.Scene, key="render_set", saved=Saved.ALWAYS, single=False)
+KEY: Final[Identifier] = "render_sets"
+OWNERSHIP: Final = Ownership(kind=bpy.types.Scene, key="render_set", persistence=Persistence.FAKE_USER, single=False)
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -47,7 +48,7 @@ class Form(Enum):
 class Sets(bpy.types.PropertyGroup):
     """File render set settings."""
 
-    form: Annotated[str, bpy.props.EnumProperty(name="Render Sets", description="Copied scenes or view layers of one scene", items=enum_choices(Form), default=Form.LAYERS.name)]
+    form: Annotated[str, bpy.props.EnumProperty(name="Render Sets", description="Copied scenes or view layers of one scene", items=enum_items(Form), default=Form.LAYERS.name)]
     across: Annotated[bool, bpy.props.BoolProperty(name="Edit Across", description="Copy category edits to unlocked members")]
 
 
@@ -66,7 +67,7 @@ class SceneMembership(Membership):
 class Category(msgspec.Struct, frozen=True, kw_only=True):
     """Settings of one category on a scene or its view layers, each a typed path or a path the host states as text."""
 
-    key: Key
+    key: Identifier
     settings: tuple[RnaPath | str, ...]
     root: type[bpy.types.Scene] | type[bpy.types.ViewLayer] = bpy.types.Scene
 
@@ -78,7 +79,7 @@ class Category(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def preset(self) -> Preset[Snapshot]:
         """Preset of the category's settings."""
-        return Preset(key=self.key, decoder=SNAPSHOT_DECODER)
+        return Preset(key=self.key, decoder=msgspec.json.Decoder(Snapshot))
 
 
 class Members(msgspec.Struct, frozen=True, kw_only=True):
@@ -95,23 +96,23 @@ class Members(msgspec.Struct, frozen=True, kw_only=True):
 
     def form(self, context: bpy.types.Context) -> Outcome[Form]:
         """Reads file render set form from window manager."""
-        return rooted(bpy.types.WindowManager, context).map(lambda manager: Form[self.sets.struct(manager).form])
+        return context_member(context, bpy.types.WindowManager).map(lambda manager: Form[self.sets.struct(manager).form])
 
     def source(self, context: bpy.types.Context) -> Outcome[bpy.types.Scene]:
         """Returns marked source of active scene, else active scene."""
 
         def sourced(scene: bpy.types.Scene) -> bpy.types.Scene:
-            match OWNERSHIP.marked(self.identity.manifest.id, scene).bind(lambda mark: mark.of).to_optional():
+            match OWNERSHIP.tag(self.identity.manifest.id, scene).bind(lambda mark: mark.source).to_optional():
                 case bpy.types.Scene() as source:
                     return source
                 case _:
                     return scene
 
-        return rooted(bpy.types.Scene, context).map(sourced)
+        return context_member(context, bpy.types.Scene).map(sourced)
 
     def copies(self, context: bpy.types.Context) -> Outcome[tuple[bpy.types.Scene, ...]]:
         """Returns source, then its member scenes in data order."""
-        return self.source(context).map(lambda source: (source, *OWNERSHIP.serving(self.identity.manifest.id, source)))
+        return self.source(context).map(lambda source: (source, *(copy for copy, _ in OWNERSHIP.blocks(self.identity.manifest.id, source=source))))
 
     def member_scenes(self, context: bpy.types.Context, *, form: Form | None = None) -> Outcome[tuple[bpy.types.Scene, ...]]:
         """Returns member scenes under copy form, else source scene."""
@@ -176,9 +177,9 @@ class Members(msgspec.Struct, frozen=True, kw_only=True):
         selection = Some(self.categories[category])
         return accumulated(Snapshot.capture(target, selection).map(lambda held: held.tree.updates_from(source.tree)) for target in targets)
 
-    def applied(self, source: Snapshot, targets: tuple[Owner, ...]) -> Outcome[Applied]:
+    def applied(self, source: Snapshot, targets: tuple[Owner, ...]) -> Outcome[WriteReport]:
         """Writes source settings to each target and retains prior values for restoration."""
-        return accumulated(self.recovery.recorded(target, ((target, source),), lambda ends: ends) for target in targets).map(lambda groups: Applied.join(tuple(chain.from_iterable(groups))))
+        return accumulated(self.recovery.recorded(target, ((target, source),), lambda ends: ends) for target in targets).map(lambda groups: WriteReport.join(tuple(chain.from_iterable(groups))))
 
 
 class MemberScope(msgspec.Struct, frozen=True, kw_only=True):

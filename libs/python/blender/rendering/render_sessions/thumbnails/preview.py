@@ -11,6 +11,9 @@ from expression import NOTHING, Ok, Option, option, Some
 import msgspec
 import PyOpenColorIO
 from rasm.editors.drawing.handlers import Overlay, Signal
+from rasm.image_data.color.views import viewed
+from rasm.image_data.sources.files import loaded
+from rasm.image_data.sources.tags import Tag
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.file_browser import Save
@@ -21,11 +24,10 @@ from rasm.addons.input.keymaps import Chord, Keymap
 from rasm.addons.lifecycle.callbacks import DepsgraphHandler, UnitHandler
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import Acquisitions
-from rasm.datablocks.evaluation.updates import updated
-from rasm.datablocks.ids.marks import Key
-from rasm.datablocks.rna.conditions import Condition, Present, Setting
+from rasm.datablocks.evaluation.updates import when_updated
+from rasm.datablocks.rna.conditions import Condition, Equals, Present
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.paths import rooted
+from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.writes import written
 from rasm.editors.elements.menus import Append
 from rasm.editors.layout.buttons import OperatorButton
@@ -34,13 +36,11 @@ from rasm.editors.layout.members import Member
 from rasm.editors.layout.rows import Layout, Row
 from rasm.editors.layout.sections import Section
 from rasm.editors.layout.stores import Store
-from rasm.image_data.color.views import viewed
-from rasm.image_data.sources.files import loaded
-from rasm.image_data.sources.tags import Tag
 from rasm.nodes.graphs.topology import Graph
 from rasm.rasters.files.formats import Format, Storage
 from rasm.rasters.files.images import ImageFile
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.fields import Identifier
 from rasm.records.files import remove_file
 from rasm.records.history import Retention
 from rasm.render_sessions.capture.results import INTERMEDIATES
@@ -74,7 +74,7 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     retention: Option[Callable[[Identity], Outcome[Retention]]] = NOTHING
     preview: PreviewScene = PreviewScene()
     signal: Signal = msgspec.field(default_factory=Signal)
-    key: ClassVar[Key] = NODE_PREVIEWS.key
+    key: ClassVar[Identifier] = NODE_PREVIEWS.key
     condition: ClassVar[Condition] = NODE_EDITOR
 
     # --- [COMMANDS]
@@ -133,7 +133,7 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def export_node_preview(self, call: Call[ThumbnailExport]) -> Outcome[Answer]:
         """Write the active node thumbnail to an image file in the scene display space."""
-        shown = combined(rooted(bpy.types.SpaceNodeEditor, call.context), rooted(bpy.types.Scene, call.context)).bind(
+        shown = combined(context_member(call.context, bpy.types.SpaceNodeEditor), context_member(call.context, bpy.types.Scene)).bind(
             lambda space_node_editor, scene: Editor.of(space_node_editor, scene).bind(
                 lambda editor: editor.bind(
                     lambda held: option.of_optional(space_node_editor.edit_tree).bind(lambda tree: option.of_optional(tree.nodes.active).map(lambda node: (held, tree, node)))
@@ -253,7 +253,7 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 target=NODE_MT_context_menu, rows=(OperatorButton(target=mark_node_previews), OperatorButton(target=self.export), OperatorButton(target=self.refresh)), condition=Some(self.condition)
             ),
             overlay,
-            DepsgraphHandler(handlers=bpy.app.handlers.depsgraph_update_post, body=partial(updated, (bpy.types.ID,), changed)),
+            DepsgraphHandler(handlers=bpy.app.handlers.depsgraph_update_post, body=when_updated((bpy.types.ID,), changed)),
             *(UnitHandler(handlers=handlers, body=edited) for handlers in (bpy.app.handlers.undo_post, bpy.app.handlers.redo_post)),
             UnitHandler(handlers=bpy.app.handlers.frame_change_post, body=lambda: reread(lambda settings: settings.frames)),
         )
@@ -262,7 +262,7 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-@Operator.of(Empty, condition=Some(NodePreview.condition & Setting(descriptor=Descriptor.of(bpy.types.SpaceNodeEditor, ("edit_tree", "is_editable"), bpy.types.BoolProperty))))
+@Operator.of(Empty, condition=Some(NodePreview.condition & Equals(descriptor=Descriptor.of(bpy.types.SpaceNodeEditor, ("edit_tree", "is_editable"), bpy.types.BoolProperty))))
 def mark_node_previews(call: Call[Empty]) -> Outcome[Answer]:
     """Toggle the node preview each selected node shows under the Marked scope."""
     match tuple(call.context.selected_nodes):

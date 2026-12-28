@@ -17,6 +17,7 @@ from typing import Final, overload, override
 
 from expression import effect, Error, Ok, Result
 import msgspec
+from typing_extensions import TypeForm
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -157,6 +158,15 @@ def typed[T](kind: type[T], subject: object, value: object, /) -> Outcome[T]:
     return Ok(value) if isinstance(value, kind) else Error(Fault.of(Reason.OUTSIDE, subject, type(value), member=kind))
 
 
+def converted_value[T](value: object, kind: TypeForm[T], subject: object) -> Outcome[T]:
+    """Returns value converted to a type msgspec reads, `OUTSIDE` fault holding the constraint it failed."""
+    try:
+        converted: T = msgspec.convert(value, kind)
+    except msgspec.ValidationError as error:
+        return Error(Fault.of(Reason.OUTSIDE, subject, error, member=kind))
+    return Ok(converted)
+
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Fault", "Faults", "Outcome", "Reason", "accumulated", "combined", "completed", "shown", "typed"]
+__all__ = ["Fault", "Faults", "Outcome", "Reason", "accumulated", "combined", "completed", "converted_value", "shown", "typed"]

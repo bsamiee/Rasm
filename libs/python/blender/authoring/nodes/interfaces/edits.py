@@ -8,20 +8,21 @@ from types import MappingProxyType
 import bpy
 from expression import Error, Ok, Some
 import msgspec
-from rasm.nodes.interfaces.ports import Socket
 
-from rasm.datablocks.errors import HostReason
-from rasm.datablocks.ids.blocks import retained, tracked
-from rasm.datablocks.ids.marks import Key
-from rasm.datablocks.rna.paths import rna_definition, RnaPath
+from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.rna.paths import RnaPath
+from rasm.datablocks.rna.structs import rna_definition
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import differing, written
 from rasm.nodes.graphs.content import Edited
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
 from rasm.nodes.interfaces.keys import Address, InterfaceItem, InterfaceKeys
+from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.sockets import interface_of
 from rasm.nodes.trees.writes import applied_changes, remembered, writable_members
 from rasm.records.faults import accumulated, completed, Fault, Outcome, typed
+from rasm.records.fields import Identifier
+from rasm.records.transactions import commit, remove_on_exit
 from rasm.records.traversal import grouped
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -31,7 +32,7 @@ class InterfaceRow(msgspec.Struct, frozen=True, kw_only=True):
     """Native members one declared panel, port or panel toggle takes, those needing the tree's links kept apart."""
 
     address: Address
-    parent: Key | None
+    parent: Identifier | None
     members: Mapping[RnaPath, Value]
     linked: Mapping[RnaPath, Value] = MappingProxyType({})
     control: Edited | None = None
@@ -49,7 +50,7 @@ class InterfaceRow(msgspec.Struct, frozen=True, kw_only=True):
                     yield cls.port(address, parent, socket)
 
     @classmethod
-    def port(cls, address: Address, parent: Key | None, socket: Socket, /) -> "InterfaceRow":
+    def port(cls, address: Address, parent: Identifier | None, socket: Socket, /) -> "InterfaceRow":
         """States a socket. A menu takes its default once links give it choices, a toggle its place once its panel holds no draft of it."""
         late = {("is_panel_toggle",), *((("default_value",),) if socket.base is bpy.types.NodeSocketMenu else ())}
         held = {("socket_type",): rna_definition(socket.base).identifier, ("name",): socket.title, ("description",): socket.description, **socket.members}
@@ -96,7 +97,7 @@ def edited_interface(keys: InterfaceKeys, desired: Interface, rollback: ExitStac
                 rollback.callback(interface.remove, added)
                 return added
 
-    def edit(panels: Mapping[Key | None, bpy.types.NodeTreeInterfacePanel], sockets: tuple[InterfaceItem, ...], /) -> Outcome[InterfaceEdit]:
+    def edit(panels: Mapping[Identifier | None, bpy.types.NodeTreeInterfacePanel], sockets: tuple[InterfaceItem, ...], /) -> Outcome[InterfaceEdit]:
         items: dict[Address, InterfaceItem] = {row.address: panels[row.address[1]] for row in rows if row.address[0] == "PANEL"} | dict(zip((row.address for row in ports), sockets, strict=True))
 
         def steps() -> Iterator[Outcome[bool]]:
@@ -116,10 +117,10 @@ def edited_interface(keys: InterfaceKeys, desired: Interface, rollback: ExitStac
         return applied_changes(steps()).map(lambda changed: InterfaceEdit(interface=interface, waiting=waiting, retiring=retiring, changed=changed))
 
     try:
-        panels: dict[Key | None, bpy.types.NodeTreeInterfacePanel] = {None: interface.root_panel, **{row.address[1]: panel(row) for row in rows if row.address[0] == "PANEL"}}
+        panels: dict[Identifier | None, bpy.types.NodeTreeInterfacePanel] = {None: interface.root_panel, **{row.address[1]: panel(row) for row in rows if row.address[0] == "PANEL"}}
         return completed(Ok(held[row.address]) if row.address in held else _entered(keys.tree, row, panels[row.parent], rollback) for row in ports).bind(partial(edit, panels))
     except (RuntimeError, TypeError, ValueError, ReferenceError) as error:
-        return Error(Fault.of(HostReason.REFUSED, interface, error))
+        return Error(Fault.of(BlenderReason.REFUSED, interface, error))
 
 
 def _entered(tree: bpy.types.NodeTree, row: InterfaceRow, parent: bpy.types.NodeTreeInterfacePanel, rollback: ExitStack, /) -> Outcome[InterfaceItem]:
@@ -130,9 +131,9 @@ def _entered(tree: bpy.types.NodeTree, row: InterfaceRow, parent: bpy.types.Node
         scope.callback(interface.remove, draft)
         finished = _written(draft, row.members).bind(lambda _: Ok(None) if row.control is None else row.control.drawn(draft.type_recast(), scope))
         return (
-            tracked(rollback, interface.remove, finished.bind(lambda _: typed(bpy.types.NodeTreeInterfaceSocket, tree, interface.copy(draft))))
+            remove_on_exit(rollback, interface.remove, finished.bind(lambda _: typed(bpy.types.NodeTreeInterfaceSocket, tree, interface.copy(draft))))
             if tree.users
-            else retained(finished.map(lambda _: draft), scope, Some(rollback))
+            else commit(finished.map(lambda _: draft), scope, Some(rollback))
         )
 
 

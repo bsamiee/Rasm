@@ -9,7 +9,6 @@ import bpy
 from expression import NOTHING, Option, Some
 import msgspec.structs
 
-from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.graphs.content import NodeSettings
@@ -18,6 +17,7 @@ from rasm.nodes.interfaces.menus import MenuItems
 from rasm.nodes.interfaces.sockets import base_socket, DATA_TYPES, StructureType
 from rasm.nodes.interfaces.stock import static_kind
 from rasm.nodes.interfaces.zones import ZONE_INPUTS
+from rasm.records.fields import Identifier
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -55,7 +55,7 @@ class Expr(Membered, frozen=True, kw_only=True, eq=False, dict=True):
     socket: str | int = "Value"
     socket_type: type[bpy.types.NodeSocket] = bpy.types.NodeSocketFloat
     structure_type: StructureType = "AUTO"
-    key: Option[Key] = NOTHING
+    key: Option[Identifier] = NOTHING
     kept: tuple["Expr", ...] = ()
     paired: Option["Expr"] = NOTHING
     region: Hashable | None = None
@@ -156,7 +156,7 @@ class Expr(Membered, frozen=True, kw_only=True, eq=False, dict=True):
                 shape, structure = output_shape(self.kind, socket), "AUTO"
         return msgspec.structs.replace(self, socket=socket, socket_type=socket_type or shape, structure_type=structure_type or structure, _origin=origin)
 
-    def keyed(self, key: Key) -> "Expr":
+    def keyed(self, key: Identifier) -> "Expr":
         """Returns the same node under a stable key."""
         return msgspec.structs.replace(self, key=Some(key))
 

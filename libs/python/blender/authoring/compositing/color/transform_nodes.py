@@ -12,7 +12,6 @@ import PyOpenColorIO
 
 from rasm.compositing.color.luts import curved, latticed
 from rasm.compositing.color.transforms import AXES, cdl, gamut_compression
-from rasm.datablocks.ids.marks import Key
 from rasm.nodes.controls.curves import CurvePoints, Points
 from rasm.nodes.expressions.choices import where
 from rasm.nodes.expressions.terms import clamped, Expr, math, positive, vector, xyz
@@ -21,11 +20,12 @@ from rasm.nodes.interfaces.records import item_key
 from rasm.rasters.color.lattices import Lattice, Rational
 from rasm.rasters.color.processors import optimized_group, processor
 from rasm.records.faults import Outcome
+from rasm.records.fields import Identifier
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def transform_nodes(key: Key, name: str, config: PyOpenColorIO.Config, transform: PyOpenColorIO.Transform, color: Expr, *, size: int = Lattice().size) -> Outcome[Expr]:
+def transform_nodes(key: Identifier, name: str, config: PyOpenColorIO.Config, transform: PyOpenColorIO.Transform, color: Expr, *, size: int = Lattice().size) -> Outcome[Expr]:
     """Applies a transform to straight RGB through its optimized operations in order.
 
     Matrices, ranges, logarithms, exponents, CDLs, ACES gamut compression, 1D curves and 3D tables

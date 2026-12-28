@@ -4,12 +4,12 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, option
 import numpy
 import PyOpenColorIO
-
-from rasm.datablocks.rna.paths import rooted
 from rasm.image_data.color.views import viewed, working_space
 from rasm.image_data.pixels.arrays import pixels, straight_alpha
 from rasm.image_data.sources.files import disk_path, tagged_file
 from rasm.image_data.sources.tags import ImageTag
+
+from rasm.datablocks.rna.structs import context_member
 from rasm.rasters.analysis.lighting import Lighting, LightingReading
 from rasm.rasters.color.processors import color_space, space_processor, WorkingSpace
 from rasm.rasters.color.viewing import DisplayView
@@ -72,7 +72,7 @@ def editor_view(context: bpy.types.Context, image: bpy.types.Image, config: PyOp
         default = scene_default if scene_default in views else config.getDefaultView(display)
         return DisplayView(display=display, view=next((view for view in views if view in {"Un-tone-mapped", "Standard"}), default), looks_override="")
 
-    return combined(rooted(bpy.types.Scene, context), rooted(bpy.types.SpaceImageEditor, context)).map(selected)
+    return combined(context_member(context, bpy.types.Scene), context_member(context, bpy.types.SpaceImageEditor)).map(selected)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

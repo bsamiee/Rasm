@@ -13,6 +13,9 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.editors.drawing.handlers import Signal
+from rasm.editors.resources.previews import PreviewKey
+from rasm.image_data.color.views import viewed
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.resources import Resource
@@ -25,11 +28,8 @@ from rasm.compositing.effects.records import EffectScale, Entry
 from rasm.compositing.stacks.layers import LayerStack
 from rasm.compositing.stacks.service import LayerStackService, stacked_by
 from rasm.compositing.stacks.staging import preview_stack
-from rasm.datablocks.ids.references import Handle
+from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.editors.drawing.handlers import Signal
-from rasm.editors.resources.previews import PreviewKey
-from rasm.image_data.color.views import viewed
 from rasm.nodes.graphs.topology import Graph
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.geometry.frames import Raster, Rectangle
@@ -98,9 +98,9 @@ class TileRenderer(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=Fals
         return Signal()
 
     @cached_property
-    def states(self) -> Resource[defaultdict[Handle[bpy.types.Scene], TileState]]:
+    def states(self) -> Resource[defaultdict[IdReference[bpy.types.Scene], TileState]]:
         """Scene requests, bounded LRU tile caches, and proxies for this effect collection."""
-        return Resource[defaultdict[Handle[bpy.types.Scene], TileState]](made=lambda _identity: nullcontext(defaultdict(TileState)), renewed=Some(lambda _held: defaultdict(TileState)))
+        return Resource[defaultdict[IdReference[bpy.types.Scene], TileState]](made=lambda _identity: nullcontext(defaultdict(TileState)), renewed=Some(lambda _held: defaultdict(TileState)))
 
     # --- [PLANNING]
 
@@ -174,7 +174,7 @@ class TileRenderer(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=Fals
         return combined(
             self.planned_tile(identity, scene, record, self.routed(identity, scene)),
             lighting.prepared(),
-            prepare_proxy(config, self.states[identity][Handle.of(scene)].proxy, side, scale=scale, crop=crop),
+            prepare_proxy(config, self.states[identity][IdReference.of(scene)].proxy, side, scale=scale, crop=crop),
         ).bind(lambda plan, prepared, proxy: self.render_plan(identity, plan, side, scene, proxy, lighting, prepared[0]).bind(lambda read: self.displayed(config, view, read)))
 
     def render_plan(self, identity: Identity, plan: TilePlan, side: int, scene: bpy.types.Scene, plane: Option[Proxy], lighting: PreviewLighting, world: Graph) -> Outcome[Readback]:
