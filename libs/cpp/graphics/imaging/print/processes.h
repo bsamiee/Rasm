@@ -318,6 +318,17 @@ template <typename State, typename Look, typename Step>
 
 static inline auto picture_place(const device Print_process& process, const float2 point) -> float2 { return (point - float2(process.place)) / float2(process.size) + 0.5F; }
 
+static inline auto sheet_window(const device Print_process& process, const uint2 extent) -> Sheet_window { return {float2(process.center), float2(extent) * process.texel_size}; }
+
+static inline auto printed_place(const device Print_process& process, const metal::texture2d<float, metal::access::read> places, const uint2 position, const uint2 extent) -> float2 {
+    const float2 pixel = sheet_window(process, extent).place(position, process.texel_size);
+    const auto moved = [&] {
+        const float4 place = places.read(position);
+        return (pixel + place.xy) * float2(metal::copysign(1.0F, place.w), 1.0F);
+    };
+    return metal::is_null_texture(places) ? pixel : moved();
+}
+
 template <typename Stock>
 static inline auto sheet_bands(const Stock& stock) -> Band_spectrum {
     return Band_spectrum::sampled(stock.reflectance) * Band_spectrum::reflecting(metal::exp10(-float3(stock.dye)));
@@ -328,7 +339,7 @@ static inline auto sheet_tooth(const device Print_process& process, const metal:
     const Paper_stock stock = process.stock;
     const float texel = process.texel_size;
     const auto measured = [&] {
-        const auto height = [&](const float2 at) { return heights.sample(smooth, Sheet_window{float2(process.center), float2(texture_extent(heights)) * texel}(at)).r; };
+        const auto height = [&](const float2 at) { return heights.sample(smooth, sheet_window(process, texture_extent(heights))(at)).r; };
         const float2 slope = 0.5F / texel * central_difference(height, point, texel);
         const float finer = stock.tooth.height * metal::min(texel / float2(stock.tooth.size).y, 1.0F);
         return Paper_relief{Dual<2>(height(point), slope, metal::float2x2(0.0F), finer * finer), Dual<2>(0.0F, float2(0.0F), metal::float2x2(0.0F), stock.tooth.height * stock.tooth.height)};

@@ -139,7 +139,7 @@ inline auto wrapped(const Source source, const int2 at) -> float4 {
     constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_zero, metal::filter::linear);
     const uint3 position = grid_index();
     const float texel = process.texel_size;
-    const float2 sheet = printed_place(places, position.xy, Sheet_window{float2(process.center), float2(texture_extent(output)) * texel}.place(position.xy, texel));
+    const float2 sheet = printed_place(process, places, position.xy, texture_extent(output));
     const auto edge = [&](const uint index, const uint lane, const float2 point) {
         const device Print_plate& plate = print_plates(process)[index];
         const float2 pictured = point - float2(process.place);
@@ -160,7 +160,7 @@ inline auto wrapped(const Source source, const int2 at) -> float4 {
     constant uint& group [[buffer(2)]]) {
     const uint2 position = grid_position();
     const float texel = process.texel_size;
-    const float2 sheet = printed_place(places, position, Sheet_window{float2(process.center), float2(texture_extent(output)) * texel}.place(position, texel));
+    const float2 sheet = printed_place(process, places, position, texture_extent(output));
     const float2 pitch = raster_pitch(settings);
     const float2 span = texel / pitch;
     const float resolved = screen_resolved(metal::min(span.x, span.y));

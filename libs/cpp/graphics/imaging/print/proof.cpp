@@ -30,7 +30,6 @@
 #include "halftones.h"
 #include "inks.h"
 #include "paper.h"
-#include "paper.hpp"
 #include "processes.h"
 
 namespace graphics::imaging {
@@ -606,10 +605,9 @@ auto light_sheet(Plan& plan, const Shop& shop, const Sheet_view& view, Resource 
     const float cast = level > 0.0F && light.ambient < 1.0F ? tall * level / std::max(light.toward.z, lowest * std::hypot(level, light.toward.z)) : 0.0F;
     const auto around = windowed(shop, view, cast, std::max(view.texel, cast / texels));
     const auto beyond = cast > 0.0F && !shown_whole(shop, view) ? formed(plan, shop, around, paths, false).bare : Resource::none;
-    const Sheet_lighting lighting{.light = light, .center = view.center, .texel_size = view.texel, .highest = tall, .around = around.center, .around_texel = around.texel};
     plan.output({.function = "imaging_sheet_light"},
         as_role(print_role_sheet, plan.picture(scheduling_format_any)),
-        {.resources = {surface[0], surface[1], surface[2], surface[3], beyond}, .records = {Record{lighting}}});
+        {.resources = {surface[0], surface[1], surface[2], surface[3], beyond}, .records = {seen(shop, view), seen(shop, around), Record{light}, Record{tall}}});
 }
 
 // --- [PRINT]

@@ -420,8 +420,7 @@ inline auto marks_edge(const Plate_marks marks, const float2 half_trim, const fl
     const uint group = position.z;
     const uint groups = print_groups(process);
     const float texel = process.texel_size;
-    const float2 center(process.center);
-    const float2 point = printed_place(places, position.xy, Sheet_window{center, float2(texture_extent(output)) * texel}.place(position.xy, texel));
+    const float2 point = printed_place(process, places, position.xy, texture_extent(output));
     const Paper_relief relief = sheet_tooth(process, tooth, point);
     const Dual<2> level = relief.seen * metal::rsqrt(metal::max(relief.whole.variance, FLT_MIN));
 

@@ -20,7 +20,6 @@
 #include "halftones.h"
 #include "inks.h"
 #include "paper.h"
-#include "paper.hpp"
 #include "processes.h"
 
 namespace {
@@ -532,7 +531,7 @@ template <typename Reached>
     const uint2 position = grid_position();
     const float texel = process.texel_size;
     const Paper_stock stock = process.stock;
-    const float2 pixel = Sheet_window{float2(process.center), float2(texture_extent(form)) * texel}.place(position, texel);
+    const float2 pixel = sheet_window(process, texture_extent(form)).place(position, texel);
     const Paper_rows rows{&given};
     const device Paper_sheet& sheet = rows.sheet->paper;
     const uint field = seeded(sheet.seed);
@@ -629,10 +628,9 @@ template <typename Reached>
     const Paper_rows rows{&given};
     const device Paper_sheet& sheet = rows.sheet->paper;
     const float texel = process.texel_size;
-    const float2 center(process.center);
     const uint groups = print_groups(process);
     const uint field = seeded(sheet.seed);
-    const float2 pixel = Sheet_window{center, float2(texture_extent(reflectance)) * texel}.place(position, texel);
+    const float2 pixel = sheet_window(process, texture_extent(reflectance)).place(position, texel);
 
     const float4 shape = form.read(position);
     const float4 origin = place.read(position);
@@ -644,11 +642,9 @@ template <typename Reached>
     const float kept = (1.0F - origin.z) * (front ? 1.0F : sheet.duplex);
 
     const float2 films_extent = float2(texture_extent(surroundings));
-    const auto films_at = [&](const float2 at, const uint group) {
-        return plate_films(surroundings, smooth, Sheet_window{float2(around.center), films_extent * around.texel_size}(at), group, groups);
-    };
+    const auto films_at = [&](const float2 at, const uint group) { return plate_films(surroundings, smooth, sheet_window(around, texture_extent(surroundings))(at), group, groups); };
     const auto strayed = [&](const uint group) {
-        const float2 at = Sheet_window{float2(around.center), films_extent * around.texel_size}(facing * point) * films_extent;
+        const float2 at = sheet_window(around, texture_extent(surroundings))(facing * point) * films_extent;
         return cubic_bspline_taps([&](const float2 tap, const float weight) { return plate_films(surroundings, smooth, tap / films_extent, group, groups) * weight; }, at - 0.5F, bool2(true));
     };
     const float3 washed = carried_away(rows, point, texel, branch(field, 5U));
@@ -687,7 +683,7 @@ template <typename Reached>
         return Pigment::from(sheet_bands(stock), grade.scattering * grade.weight) * metal::max(1.0F + grade.formation * grade.clouds(at, branch(field, 13U)).value + gathered, 0.0F);
     };
     const auto handed = [&] {
-        const auto at = [&](const metal::texture2d<float, metal::access::sample> plane) { return plane.sample(smooth, Sheet_window{center, float2(texture_extent(plane)) * texel}(point)); };
+        const auto at = [&](const metal::texture2d<float, metal::access::sample> plane) { return plane.sample(smooth, sheet_window(process, texture_extent(plane))(point)); };
         const float4 base = at(stock_face);
         const float4 within = at(stock_light);
         return shading::layer_of({base.rgb * (base.a * (1.0F - within.a)), within.rgb * within.a});
@@ -704,7 +700,7 @@ template <typename Reached>
             return held + metal::dot(films_at(turned * point, group).share, float4(1.0F));
         }));
     };
-    const auto printed_behind = [&] { return Band_spectrum::reflecting(back.sample(smooth, Sheet_window{turned * center, float2(texture_extent(back)) * texel}(turned * point)).rgb); };
+    const auto printed_behind = [&] { return Band_spectrum::reflecting(back.sample(smooth, Sheet_window{turned * float2(process.center), float2(texture_extent(back)) * texel}(turned * point)).rgb); };
     const Band_spectrum behind = !metal::is_null_texture(back) ? printed_behind() : Band_spectrum(sheet.duplex > 0.0F && front ? repeated() : 1.0F);
     const Band_spectrum twice = behind * behind;
     const Band_spectrum ground = (stacked ? Band_spectrum::reflecting(below.rgb) * Band_spectrum(below.a) : pile) * Band_spectrum(sheet.contact) * (front ? twice : Band_spectrum(1.0F));
@@ -756,15 +752,18 @@ template <typename Reached>
     metal::texture2d<float, metal::access::read> specular [[texture(3)]],
     metal::texture2d<float, metal::access::read> transmission [[texture(4)]],
     metal::texture2d<float, metal::access::sample> surroundings [[texture(5)]],
-    constant Sheet_lighting& lighting [[buffer(0)]]) {
+    const device Print_process& process [[buffer(0)]],
+    const device Print_process& around [[buffer(1)]],
+    constant Sheet_light& lamp [[buffer(2)]],
+    constant float& highest [[buffer(3)]]) {
     const uint2 position = grid_position();
     const int2 extent = int2(texture_extent(relief));
-    const float texel = lighting.texel_size;
-    const Sheet_light light = lighting.light;
+    const float texel = process.texel_size;
+    const Sheet_light light = lamp;
     const float4 color = unpremultiply(reflectance.read(position));
     const float4 shape = relief.read(position);
-    const float2 own = Sheet_window{float2(lighting.center), float2(extent) * texel}.place(position, texel);
-    const auto beyond = [&](const float2 at) { return surroundings.sample(smooth, Sheet_window{float2(lighting.around), float2(texture_extent(surroundings)) * lighting.around_texel}(at)); };
+    const float2 own = sheet_window(process, texture_extent(relief)).place(position, texel);
+    const auto beyond = [&](const float2 at) { return surroundings.sample(smooth, sheet_window(around, texture_extent(surroundings))(at)); };
     const bool surrounded = !metal::is_null_texture(surroundings);
     const float level = surrounded ? beyond(own).x : 0.0F;
     const auto rise = [&](const float2 step) {
@@ -773,6 +772,6 @@ template <typename Reached>
         const float4 there = seen ? clamped(relief, at) : beyond(own + step * texel);
         return there.w * (there.x - (seen ? shape.x : level));
     };
-    const float lit = light.reaching(rise, lighting.highest, texel);
+    const float lit = light.reaching(rise, highest, texel);
     output.write(premultiply(float4(light(color.rgb, shape.yz, specular.read(position), transmission.read(position), lit), color.a)), position);
 }
