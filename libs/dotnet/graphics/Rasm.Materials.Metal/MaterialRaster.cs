@@ -26,11 +26,15 @@ public sealed record MaterialPlane(IMTLTexture Texture, params Seq<TextureLane> 
     [Description("Lamp its colors are seen under, with the share of the lamp's own color that eyes take for white. Daylight where none is stated. Light the surface gives off keeps its color")]
     public Option<(LampSpectrum Spectrum, float Adaptation)> Lamp { get; init; }
 
-    internal unsafe material_plane Parameters(PinnedMemory pins)
-        => new() {
-            texture = (void*)(nint)Texture.Handle, lanes = Lanes.Map(Coded).ToArray(), lane_count = (uint)Lanes.Count,
+    internal unsafe material_plane Parameters(PinnedMemory pins) {
+        material_plane plane = new() {
+            texture = (void*)(nint)Texture.Handle, lane_count = (uint)Lanes.Count,
             light = (Viewing_lamp*)Lamp.Map(lamp => (nint)pins.Of<Viewing_lamp>(new[] { new Viewing_lamp { emitter = lamp.Spectrum.Parameters, adaptation = lamp.Adaptation } })).IfNone(0),
         };
+        Span<material_lane> lanes = plane.lanes;
+        Lanes.Take(lanes.Length).Map(Coded).ToArray().CopyTo(lanes);
+        return plane;
+    }
 
     private static material_lane Coded(TextureLane lane) {
         LevelRange range = lane.Range.IfNone(lane.Inverted ? new LevelRange(0f, 1f) : new LevelRange(0f, 0f));
