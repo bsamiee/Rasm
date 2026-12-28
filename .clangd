@@ -43,14 +43,14 @@ CompileFlags: { Add: -std=c++2d }
 
 ---
 If:
-    PathMatch: [.*\.metal, '.*/[Mm]etal/.*\.h', 'tests/support/cpp/msl/.*\.h', 'products/cli/mahak/plate\.cpp', 'tests/libs/cpp/graphics/(materials/)?limits/(functions/|stages/)?(functions|stages)\.cpp']
-    PathExclude: 'tests/libs/cpp/graphics/shading/(math|noise)\.metal'
+    PathMatch: [.*\.metal, '.*/[Mm]etal/.*\.h', 'libs/cpp/graphics/emulation/(dispatch\.hpp|(simd|SwiftUI)/.*\.h)', 'products/cli/mahak/plate\.cpp', 'tests/libs/cpp/graphics/materials/limits/(functions|stages)\.cpp']
+    PathExclude: 'tests/libs/cpp/graphics/shading/(math|fields/noise)\.metal'
 Diagnostics: { Suppress: '*' }
 ---
 If: { PathMatch: '.*\.(h|hpp)' }
 Diagnostics: { Suppress: [pp_macro_not_used] }
 ---
-If: { PathMatch: ['.*_(linux|windows)\.(c|cpp)', 'tests/.*/(package/consumer/.*|client)\.(c|mm)'] }
+If: { PathMatch: ['.*_(linux|windows)\.(c|cpp)', 'tests/.*/client\.(c|mm)'] }
 Diagnostics: { Suppress: '*' }
 Index: { Background: Skip }
 ---
