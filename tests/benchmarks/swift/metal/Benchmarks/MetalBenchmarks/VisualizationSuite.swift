@@ -126,7 +126,7 @@ private func samplePlotTracks(_ count: Int, resolution: Resolution, frame: Int) 
     }
 }
 
-private func interfaceEffects(_ resolution: Resolution) -> KeyValuePairs<String, any DrawnEffect> {
+private func interfaceEffects(_ resolution: Resolution) -> KeyValuePairs<String, any ComputeEffect> {
     let extent = CGSize(width: resolution.width, height: resolution.height)
     let center = CGPoint(x: extent.width / 2, y: extent.height / 2)
     let region = { (origin: CGFloat, share: CGFloat) in
@@ -136,11 +136,11 @@ private func interfaceEffects(_ resolution: Resolution) -> KeyValuePairs<String,
     let rim = LayerStyle.stroke(RegionLine(thickness: 1.5), color: .white)
     return [
         "joined": LayerBody(outline: joined, surface: nil, styles: [.fill(regions: [.blue, .red]), rim]), "carried": LayerBody(outline: joined, surface: nil, styles: [.fill(carrying: 64), rim]),
-        "pointerLight": InterfaceEffect.PointerLight(pointer: .init(position: center)), "scrim": Scrim(text: .white), "spotlight": InterfaceEffect.Spotlight(regions: [region(0.3, 0.4)]),
-        "voiceOrb": InterfaceEffect.VoiceOrb(activity: VoiceOrbActivity(state: .speaking, level: 0.6)),
+        "pointerLight": Limited<LayerBody>.pointerLight(at: .center), "scrim": Scrim(text: .white), "spotlight": Spotlight(outline: .region(region(0.3, 0.4))),
+        "voiceOrb": VoiceOrb(activity: VoiceActivity(state: .speaking, level: 0.6)),
         "pixelLoupe": PixelLoupe(lenses: [.init(center: .at(center), zoom: 8), .init(center: .at(.zero), zoom: 3, outline: .region(region(0.5, 0.4)))]), "liquidLevel": LiquidLevel(level: 0.55),
         "drawnLevel": LiquidLevel(level: 0.55, vessel: .path(Path(ellipseIn: CGRect(origin: .zero, size: extent))), depth: .round, tilt: .degrees(12)),
-        "holdFill": InterfaceEffect.HoldFill(progress: 0.6, press: center)
+        "holdFill": FrontMark.holdFill(0.6, from: .at(center))
     ]
 }
 
@@ -296,7 +296,7 @@ internal enum VisualizationSuite {
                 reading: { surfaces throws(RenderingError) in try stated.picture.mask(device: surfaces.device, width: surfaces.width, height: surfaces.height, frame: 0) }
             ) { _ in LayerBody(outline: .shape(marker, range: stated.range), surface: nil, styles: .ants()) }
         }
-        let scan = InterfaceEffect.ScanReveal(progress: 0.5, analysis: marker)
+        let scan = FrontMark.scanReveal(0.5, over: marker)
         registerEffect(
             "InterfaceEffect.encode", tags: ["variant": "scanReveal"],
             reading: { surfaces throws(RenderingError) in

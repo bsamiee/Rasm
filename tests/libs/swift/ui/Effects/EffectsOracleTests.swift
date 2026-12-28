@@ -196,11 +196,11 @@ struct EffectsOracleTests {
     @Test func aPixelReadsNoMoreRegionsOrPointsThanTheScreenHasTimeFor() {
         let regions = (0..<5000).map { index in SurfaceRegion(CGRect(x: 10 * index, y: 0, width: 8, height: 8), radius: 2) }
         let size = CGSize(width: 100, height: 100)
-        let spotlight = InterfaceEffect.Spotlight(regions: regions).draw(in: EffectFrame(size: size))
+        let spotlight = Spotlight(outline: .joined(regions, flow: 0)).draw(in: EffectFrame(size: size))
         let joined = LayerBody(outline: .joined(regions, flow: 10), surface: nil).draw(in: EffectFrame(size: size))
         let gradient = PointGradient(points: regions.map { _ in .init(position: .zero, color: .red) }).draw(in: EffectFrame(size: size))
         let counts = unsafe [
-            spotlight.record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: shader_spotlight.self).regions },
+            spotlight.record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: effect_spotlight.self).regions },
             joined.record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: effect_layer_body.self).regions },
             gradient.record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: shader_color_field.self).points }
         ]

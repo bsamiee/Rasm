@@ -72,7 +72,7 @@ internal import simd
             return SIMD4(light.x, light.y, light.z, context.reduceTransparency && light.w > 0 ? 1 : light.w)
         }
         var record = effect_level()
-        record.surface = vessel.capacity(depth).surface(holding: Double(level.unitShare), falling: SIMD2(sin(lean), cos(lean)))
+        record.surface = Capacity(of: vessel.silhouette, isRound: depth == .round).surface(holding: Double(level.unitShare), falling: SIMD2(sin(lean), cos(lean)))
         record.rim = isIncreased && line.w > 0 ? SIMD4(line.x, line.y, line.z, 1) : line
         record.width = Float(max(frame.points(rimWidth), (isIncreased ? 2 : 1) * pixel))
         (record.lengths, record.phase) = (SIMD2<Float>(lengths), turned(rates))
@@ -88,16 +88,6 @@ private struct VesselShape {
     let edge: LayerEdge
     let silhouette: Path
     var sides: [SIMD4<Float>] = []
-}
-
-private struct Capacity {
-    struct Cell {
-        let place: SIMD2<Double>
-        let amount: Double
-    }
-
-    let cells: [Cell]
-    let size: SIMD2<Double>
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -121,8 +111,7 @@ extension LiquidLevel.Vessel {
         case .outline(let outline):
             {
                 let edge = outline.edge(in: frame)
-                let drawn = edge.source == .regions ? edge.regions.map(\.silhouette) : [Path(CGRect(origin: .zero, size: frame.bounds.size))]
-                return VesselShape(edge: edge, silhouette: drawn.dropFirst().reduce(drawn.first ?? Path()) { held, path in held.union(path) })
+                return VesselShape(edge: edge, silhouette: edge.silhouette(over: frame.bounds.size))
             }()
         case .path(let path, let drawnSize):
             {
@@ -130,50 +119,6 @@ extension LiquidLevel.Vessel {
                 let fitted = drawnSize.map { drawn in path.applying(CGAffineTransform(scaleX: size.width / drawn.width, y: size.height / drawn.height)) } ?? path
                 return VesselShape(edge: LayerEdge(source: .regions), silhouette: fitted, sides: fitted.sides(within: frame.context.pixelLength / 4))
             }()
-        }
-    }
-}
-
-extension VesselShape {
-    private static let side = 64
-
-    fileprivate func capacity(_ depth: LiquidLevel.Depth) -> Capacity {
-        let extent = silhouette.boundingRect
-        let isDrawable = !extent.isEmpty && !extent.isInfinite
-        let size = SIMD2(Double(extent.width), Double(extent.height)) / Double(Self.side)
-        let rows = isDrawable ? filled(over: extent).chunks(ofCount: Self.side).map { row in depth == .round ? Self.turned(row) : Array(row) } : []
-        let cells = rows.enumerated().flatMap { down, row in
-            row.enumerated().lazy.filter { cell in cell.element > 0 }.map { across, amount in
-                Capacity.Cell(place: SIMD2(Double(extent.minX), Double(extent.minY)) + (SIMD2(Double(across), Double(down)) + 0.5) * size, amount: amount)
-            }
-        }
-        return Capacity(cells: cells, size: size)
-    }
-
-    private static func turned(_ row: some Collection<Double>) -> [Double] {
-        row.chunked { left, right in (left > 0) == (right > 0) }.flatMap { run in
-            let radius = run.reduce(0, +) / 2
-            let middle = 1 - (run.first ?? 0) + radius
-            let passed = { (edge: Int) in
-                let place = min(max(Double(edge) - middle, -radius), radius)
-                return place * (radius * radius - place * place).squareRoot() + radius * radius * asin(place / radius)
-            }
-            return radius > 0 ? (0..<run.count).map { cell in passed(cell + 1) - passed(cell) } : Array(run)
-        }
-    }
-
-    private func filled(over extent: CGRect) -> [Double] {
-        let side = Self.side
-        let scale = CGSize(width: CGFloat(side) / extent.width, height: CGFloat(side) / extent.height)
-        let context = unsafe CGContext(
-            data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGBitmapInfo(alpha: .none))
-        context?.concatenate(CGAffineTransform(a: scale.width, b: 0, c: 0, d: -scale.height, tx: -extent.minX * scale.width, ty: CGFloat(side) + extent.minY * scale.height))
-        context?.setFillColor(gray: 1, alpha: 1)
-        context?.addPath(silhouette.cgPath)
-        context?.fillPath(using: .evenOdd)
-        return withExtendedLifetime(context) {
-            let bytes = unsafe context?.data
-            return unsafe UnsafeRawBufferPointer(start: bytes, count: bytes == nil ? 0 : side * side).map { share in Double(share) / 255 }
         }
     }
 }
@@ -214,29 +159,6 @@ extension VectorSegment {
         switch self {
         case .line(let start, let end): SIMD4(lowHalf: start, highHalf: end)
         case .quadratic, .cubic: nil
-        }
-    }
-}
-
-extension effect_layer_region {
-    fileprivate var silhouette: Path {
-        let frame = CGRect(x: CGFloat(rectangle.x), y: CGFloat(rectangle.y), width: CGFloat(rectangle.z), height: CGFloat(rectangle.w))
-        let rounded = { (share: CGFloat) in
-            let corners = SIMD4<Double>(radii) * Double(share)
-            return Path(
-                roundedRect: frame.insetBy(dx: (1 - share) / 2 * frame.width, dy: (1 - share) / 2 * frame.height),
-                cornerRadii: RectangleCornerRadii(topLeading: corners.x, bottomLeading: corners.z, bottomTrailing: corners.w, topTrailing: corners.y), style: smoothness > 0.5 ? .continuous : .circular)
-        }
-        let whole = hole > 0 ? rounded(1).subtracting(rounded(CGFloat(hole))) : rounded(1)
-        return arc.y > 0 && arc.y < 1 ? whole.intersection(sector(of: frame)) : whole
-    }
-
-    private func sector(of frame: CGRect) -> Path {
-        let (middle, half) = (Double(arc.x) * 360 - 90, Double(arc.y) * 180)
-        return Path { path in
-            path.move(to: CGPoint(x: frame.midX, y: frame.midY))
-            path.addArc(center: CGPoint(x: frame.midX, y: frame.midY), radius: frame.width + frame.height, startAngle: .degrees(middle - half), endAngle: .degrees(middle + half), clockwise: false)
-            path.closeSubpath()
         }
     }
 }
