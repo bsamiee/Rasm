@@ -1179,12 +1179,14 @@ auto written(const Made& made, const shading_ornament_design& design, const shad
     });
     const double widest = std::ranges::fold_left(net.tips(), 1.0, [&](double most, std::size_t tip) { return std::max(most, double{net.end(tip).width}); });
     const auto angles = angles_of(made);
-    const double half_width = 0.5 * double{strap.width} * widest * (1.0 + double{strap.swell}) + double{design.give.y};
+    const double strayed = std::numbers::sqrt2 * double{shading_ornament_farthest_stray} * double{strap.stray};
+    const double half_step = 0.5 * (simd_length(net.lattice.along) + simd_length(net.lattice.up));
+    const bool closed = !net.pieces.empty() && made.contact[1] <= made.contact[0] && std::ranges::none_of(net.pieces, [](const Piece& piece) static { return piece.area < 0.0; });
+    const double largest = std::ranges::fold_left(net.pieces | std::views::transform(&Piece::area), 0.0, std::ranges::max);
+    const double farthest = net.lattice.repeats() ? strayed + (closed ? std::min(half_step, std::sqrt(largest / std::numbers::pi)) : half_step) : endless;
+    const double half_width = std::min(0.5 * double{strap.width} * widest * (1.0 + double{strap.swell}) + double{design.give.y}, farthest);
     const double finest = 0.5 * std::abs(net.lattice.area()) / std::max(total, seam);
-    const Buckets held = bucketed(net,
-        angles,
-        half_width * pointed(net, angles) + double{strap.gap} + double{strap.inner} + 4.0 * double{strap.wander} + std::min(finest, 1.0),
-        std::numbers::sqrt2 * double{shading_ornament_farthest_stray} * double{strap.stray});
+    const Buckets held = bucketed(net, angles, half_width * pointed(net, angles) + double{strap.gap} + double{strap.inner} + 4.0 * double{strap.wander} + std::min(finest, 1.0), strayed);
     const double area = std::abs(net.lattice.area()) * held.span.x * held.span.y;
     const auto bands = net.bands | std::views::transform(&Band::row) | std::ranges::to<std::vector>();
     const auto pieces = net.pieces | std::views::transform([](const Piece& piece) static {
@@ -1215,7 +1217,8 @@ auto written(const Made& made, const shading_ornament_design& design, const shad
         .freed = static_cast<float>(freed_length / area),
         .overlap = static_cast<float>(met.overlap / area),
         .crossings = static_cast<float>(met.crossings / area),
-        .kinds = packed(kinds.xy / std::max(kinds.z, std::numeric_limits<double>::min()))
+        .kinds = packed(kinds.xy / std::max(kinds.z, std::numeric_limits<double>::min())),
+        .farthest = static_cast<float>(farthest)
     }};
     std::vector<std::byte> bytes;
     const auto store = [&](const auto& list) { bytes.append_range(std::as_bytes(std::span{list})); };
