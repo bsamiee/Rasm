@@ -318,8 +318,8 @@ internal static class Overlays {
                     Some: strip => ComparisonStrip.Pointed(workspace, strip.Bands, state.Hovered).Map<PictureKind>(static shown => new PictureKind.Graded(shown)),
                     None: () => Some(workspace.Shown(session, stack)).Filter(kind => workspace.View.ViewportComparison.IsNone && !workspace.View.CornerHeld && !workspace.ShowsModel(session)
                         && kind is not PictureKind.Keyed { Against: CompareSide.Model }
-                        && (session.Tool != PanelInterface.Picture || workspace.View.Plain || (!workspace.View.Proof.Exists(static proof => proof is PicturePreview.Layer { Mode: LayerProof.Difference })
-                            && !workspace.View.Tool.Exists(static tool => tool is PictureTool.Part or PictureTool.Vary)))))
+                        && (session.Tool != PanelInterface.Picture || workspace.View.Plain
+                            || !workspace.View.Proof.Exists(static proof => proof is PicturePreview.Layer { Mode: LayerProof.Difference }))))
                 .Map<View>(kind => Magnified(workspace, frame, kind, center))
                 .IfNone(() => new View.Text(Wording.Write(state.Format.Culture, "Rail.LoupeSingle")) { Role = TypeRole.Body, Style = StyleRole.Caption }),
             Fail: error => GradeRefusal(workspace, error, state.Format.Culture)));

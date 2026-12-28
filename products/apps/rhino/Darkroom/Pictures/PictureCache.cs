@@ -32,8 +32,8 @@ internal sealed record PictureKey(Guid SourceId, long SourceRevision, PictureKin
     internal Option<KeptGeneration> Kept { get; init; }
     internal Option<ComparisonPage> Comparison { get; init; }
 
-    [Description("All of a picture at its own size. One of a document is kept, for as long as the loupe is over it")]
-    internal bool Native => Fine && Crop == UnitRect.Unit;
+    [Description("Pixels at their own size for the loupe. Those of one picture are kept, for as long as the loupe is over it")]
+    internal bool Native { get; init; }
 }
 
 internal sealed record CaptureKey(ViewportCapture Capture, DocumentStamp Scene, Option<ComparisonPage> Comparison, Option<StyleRevision> Appearance);
@@ -89,7 +89,7 @@ internal sealed class PictureCache : IDisposable {
 
     public IO<TextureLease> GetOrRender(PictureKey key, Func<IO<TextureLease>> render)
         => Used(key, () => render().Map(texture => {
-            Drop(_pictures, old => key.Native && old.Native && old != key);
+            Drop(_pictures, old => key.Native && old.Native && (old.SourceId, old.SourceRevision, old.Kind) != (key.SourceId, key.SourceRevision, key.Kind));
             return new Rendered(texture, None);
         }),
             static picture => IO.lift(() => picture.Texture.Retain().ToFin(Errors.Cancelled)));
