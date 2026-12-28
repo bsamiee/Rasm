@@ -23,11 +23,13 @@ constexpr constant uint region_side = uint(relief_side);
 
 static_assert(region_side * region_side == region_numbered);
 
+// --- [RESOURCES]
+
+constant Relief_domain* constant domain [[buffer(1)]];
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 namespace {
-
-constant Relief_domain* constant domain [[buffer(1)]];
 
 struct Member {
     float value;
