@@ -4,6 +4,7 @@ using System.Numerics;
 using Rasm.Editing.Properties;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Shading;
+using Rasm.Imaging.Volumes;
 using UnitsNet;
 
 namespace Rasm.Metal.Simulation;
@@ -172,6 +173,9 @@ public sealed record FluidSource(SimulationShape Shape) {
 
 [Description("Smoke, fire, wind or ink in water: what fills the box, what flows into it and what stands in the way")]
 public sealed record FluidScene {
+    [Description("Moist gas marked by the smoke concentration. The drops it forms give up heat and lift the plume")]
+    public Steam Vapor { get; init; } = Steam.Default;
+
     public AmbientFluid Medium { get; init; } = AmbientFluid.Air;
 
     [Description("Travel of the medium outside open sides, in meters a second. The velocity of a weather's wind at the height of a chimney gives the wind of that weather")]
@@ -245,6 +249,7 @@ public sealed record FluidScene {
                         tracked = Tracked.Fold(0u, static (kept, quantity) => kept | (1u << (int)quantity)), passing = BoundFields.Passing(fields.Shown),
                         sources = new() { first = pins.Of<simulation_fluid_source>(given), count = (uint)given.Length }, bodies = new() { first = pins.Of<simulation_body>(standing), count = (uint)standing.Length },
                         follows = fields.Stated(pins), levels = new() { first = pins.Of<shading_weather_level>(around), count = (uint)around.Length }, elevation = (float)Elevation.Meters, renewal = (float)Renewal.TotalSeconds,
+                        vapor = new() { temperature = (float)Vapor.Temperature.Kelvins, water = Vapor.Water, humidity = Vapor.Humidity, undiluted = Vapor.Undiluted },
                     },
                 }));
             });

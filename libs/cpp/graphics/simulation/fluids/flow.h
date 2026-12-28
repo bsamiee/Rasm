@@ -3,6 +3,7 @@
 #include "combustion.h"
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
+#include "graphics/effects/volumes/steam.h"
 #include "graphics/simulation/domain.h"
 #include "graphics/simulation/fields.h"
 #include "matter.h"
@@ -151,6 +152,7 @@ typedef struct SUBJECT(motion) simulation_fluid_scene {
                 "by 9.8 K for each kilometer it rises on Earth. No rows leave the air alike at every height");
     float elevation PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Height of the lowest point of the box over the first of those levels") USUAL(0.0F, 1000.0F);
     float renewal PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "Time between fresh origins of a parcel, staggered by half this time. 0 takes one second");
+    effect_steam vapor MEANING("Condensation of moist gas marked by the smoke. Its latent heat gives lift while drops remain. Zero temperature leaves the gas dry");
 } simulation_fluid_scene;
 
 #pragma clang assume_nonnull end

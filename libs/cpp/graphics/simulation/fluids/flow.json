@@ -130,6 +130,7 @@
         }
     },
     "simulation_fluid_scene": {
+        "kettle": { "source": "Estimated lift of the kettle source in air at half saturation, with its steam marked at one gram per cubic meter", "fluid": "air", "air": "air", "sources": [{ "base": "kettle" }], "vapor": { "temperature": 373.15, "water": 1.0, "humidity": 0.5, "undiluted": 0.001 } },
         "restless_fire": {
             "synonyms": ["flickering fire", "patchy fire"],
             "source": "A hearth whose bed burns in patches 6 cm wide that last a third of a second, an estimate",

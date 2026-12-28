@@ -1,7 +1,6 @@
 #include "graphics/effects/particles/sprites.h"
 #include "graphics/scheduling/ordering.h"
 #include "graphics/shading/camera.h"
-#include "graphics/shading/climate.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/noise.h"
@@ -16,48 +15,11 @@
 #include "graphics/shading/visibility.h"
 #include "lit_scene.h"
 #include "matter.hxx"
+#include "steam.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 namespace {
-
-struct Steam_mixing {
-    static constexpr constant float freezing = 273.15F;
-    static constexpr constant float pressure = 101325.0F;
-    static constexpr constant float lightness = 0.622F;
-
-    float3 gas MEANING("Degrees over freezing, share of water and heat in J/kg");
-    float3 air;
-
-    static auto vapor(const float over, const float water) -> float {
-        const float saturated = shading_climate_vapor_pressure(over + freezing);
-        const float room = pressure - saturated;
-        return room > 0.0F ? metal::min(water, (1.0F - water) * lightness * saturated / room) : water;
-    }
-
-    static auto heat(const float over, const float water) -> float {
-        const float clear = vapor(over, water);
-        return (1.0F - water) * 1006.0F * over + clear * (1860.0F * over + 2.501e6F) + (water - clear) * 4186.0F * over;
-    }
-
-    static auto of(const effect_steam steam, const float air) -> Steam_mixing {
-        const float held = steam.humidity * shading_climate_vapor_pressure(air);
-        const float damp = lightness * held / (pressure - (1.0F - lightness) * held);
-        const float2 over = float2(steam.temperature, air) - freezing;
-        return {float3(over.x, steam.water, heat(over.x, steam.water)), float3(over.y, damp, heat(over.y, damp))};
-    }
-
-    auto drops(const float share) const -> float {
-        constexpr uint halvings = 20U;
-        const float3 mixed = metal::mix(air, gas, share);
-        const Bisection<float> span{metal::min(air.x, gas.x), metal::max(air.x, gas.x)};
-        const float over = bisected<halvings>(span, [&](const float at) { return heat(at, mixed.y) < mixed.z; }).after;
-        const float clear = vapor(over, mixed.y);
-        const float white = mixed.y - clear;
-        const float lighter = metal::max(1.0F + (1.0F / lightness - 1.0F) * clear - white, 1e-3F);
-        return white * pressure / (287.05F * (over + freezing) * lighter);
-    }
-};
 
 struct Volume_lighting {
     Volumes volumes;
@@ -261,7 +223,7 @@ template <typename Through>
     };
     each(Steps<volume_steam_steps + 1U>(held.vapor.temperature > 0.0F ? volume_steam_steps + 1U : 0U), [&](const uint step) {
         const float root = float(step) / float(volume_steam_steps);
-        output[index].condensed[step] = mixing.drops(root * root);
+        output[index].condensed[step] = mixing.condensed(root * root).x;
     });
 }
 

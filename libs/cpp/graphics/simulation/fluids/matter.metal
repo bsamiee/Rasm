@@ -1,5 +1,6 @@
 #include "combustion.h"
 #include "flow.hxx"
+#include "graphics/effects/volumes/steam.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/reduction.h"
@@ -336,14 +337,29 @@ struct Standing {
     burning.write(open ? float4(swelling, fire.spent, 0.0F, 0.0F) : float4(0.0F), index);
 }
 
+[[kernel]] void simulation_condensation(metal::texture3d<float, metal::access::write> heat [[texture(0)]], constant simulation_fluid_frame& step [[buffer(0)]]) {
+    const uint3 index = grid_index();
+    const float root = float(index.x) / float(volume_steam_steps);
+    heat.write(float4(Steam_mixing::of(step.vapor, step.air.temperature).condensed(root * root).y), index);
+}
+
 [[kernel]] void simulation_matter_weigh(metal::texture3d<float, metal::access::write> loads [[texture(0)]],
     const metal::texture3d<float, metal::access::read> matter [[texture(1)]],
     const metal::texture3d<float, metal::access::read> burning [[texture(2)]],
+    const metal::texture3d<float> heat [[texture(3)]],
     constant simulation_fluid_frame& step [[buffer(0)]]) {
     const uint3 index = grid_index();
     const Gas gas = gas_of(step);
     const Grid fine = grid_over(step.domain, matter);
-    const auto held = [&](const uint3 at) { return float3(gas.surplus(Matter::of(matter.read(at))), burning.read(at).r, gas.surplus(resting(step, fine.center(int3(at))))); };
+    const auto held = [&](const uint3 at) {
+        const Matter own = Matter::of(matter.read(at));
+        const auto warmed = [&] {
+            const float place = Steam_mixing::place(own.smoke, step.vapor.undiluted);
+            const float rise = heat.sample(grid_linear, float3((place + 0.5F) / float(volume_steam_steps + 1U), 0.5F, 0.5F)).x;
+            return with<&Matter::excess>(own, own.excess + rise);
+        };
+        return float3(gas.surplus(metal::is_null_texture(heat) ? own : warmed()), burning.read(at).r, gas.surplus(resting(step, fine.center(int3(at)))));
+    };
     loads.write(float4(block_mean<simulation_most_refinement>(Blocks::between(matter, loads), index, held), 0.0F), index);
 }
 

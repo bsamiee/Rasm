@@ -9,6 +9,7 @@
 #include "graphics/shading/light/media.h"
 #include "graphics/shading/primitives.h"
 #include "lit_scene.h"
+#include "steam.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/light/transport.h"
 #include "graphics/shading/numerics/iteration.h"
@@ -35,7 +36,6 @@ CONSTANT uint32_t volume_most_crossed = effect_volume_most_filled + 8U;
 CONSTANT uint32_t volume_stored_grids = effect_volume_most_grids + 2U * effect_volume_most_filled;
 CONSTANT uint32_t volume_levels = 4U;
 CONSTANT uint32_t volume_level_cells = 8U;
-CONSTANT uint32_t volume_steam_steps = 32U;
 
 struct Volume_box {
     packed_float3 corner;
@@ -330,7 +330,7 @@ struct Volumes {
     auto given(const device Volume_matter& held, const float3 point) const -> float {
         const float level = held.stated.density.picture.slot != 0U ? metal::max(value(held.density, held.stated.density, point), 0.0F) : 1.0F;
         const auto condensed = [&] {
-            const float place = metal::sqrt(metal::saturate(level / held.stated.vapor.undiluted)) * float(volume_steam_steps);
+            const float place = Steam_mixing::place(level, held.stated.vapor.undiluted);
             const uint step = metal::min(uint(place), volume_steam_steps - 1U);
             return metal::mix(held.condensed[step], held.condensed[step + 1U], place - float(step));
         };

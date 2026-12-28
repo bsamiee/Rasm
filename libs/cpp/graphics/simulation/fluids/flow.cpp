@@ -237,7 +237,8 @@ auto supplied(const simulation_fluid_scene& scene) -> std::expected<void, schedu
         return inside(0U, 1U, offsetof(simulation_fluid_scene, tracked)) || inside(sources_list, scene.sources.count, sizeof(simulation_fluid_source))
                || inside(bodies_list, scene.bodies.count, sizeof(simulation_body));
     };
-    return every(within_limits(scene, scene.fluid, scene.air, scene.elevation, scene.renewal),
+    return every(within_limits(scene, scene.fluid, scene.air, scene.elevation, scene.renewal, scene.vapor),
+        within("scene.vapor.undiluted", scene.vapor.undiluted, scene.vapor.temperature > 0.0F ? least_normal : 0.0, greatest_finite),
         burns(scene) ? lit() : std::expected<void, scheduling_refusal>{},
         within("scene.sources", scene.sources.count, 0U, +simulation_most_sources),
         within("scene.bodies", scene.bodies.count, 0U, +simulation_most_bodies))
@@ -509,7 +510,10 @@ auto divided(Plan& plan, const Stage& stage, const Lowered& given, const simulat
     const auto& climb = frame.outside.climb;
     const bool layered = climb.x != 0.0F || climb.y != 0.0F || climb.z != 0.0F;
     const auto loads = made(layered ? scheduling_format_rgba16_float : scheduling_format_rg16_float, coarse);
-    run(plan, "simulation_matter_weigh", coarse, {loads}, alone({draft.matter, stage.burning}), count_of(fine) / count_of(coarse));
+    constexpr std::array curve{volume_steam_steps + 1U, 1U, 1U};
+    const auto heat = made(scheduling_format_r32_float, curve, frame.vapor.temperature > 0.0F);
+    std::ranges::for_each(std::views::repeat(heat, heat == Resource::none ? 0 : 1), [&](Resource output) { run(plan, "simulation_condensation", curve, {output}, alone({})); });
+    run(plan, "simulation_matter_weigh", coarse, {loads}, alone({draft.matter, stage.burning, heat}), count_of(fine) / count_of(coarse));
 
     // --- [FORCES]
 
@@ -644,7 +648,8 @@ auto planned(const simulation_fluid_step& step, scheduling_request request) -> s
                 .sealed = seals(step) ? 1U : 0U,
                 .parts = step.parts | 1U,
                 .turn = first_turn,
-                .elapsed = {static_cast<float>(std::fmod(time + interval, period)), static_cast<float>(std::fmod(time + interval + 0.5 * period, period))}
+                .elapsed = {static_cast<float>(std::fmod(time + interval, period)), static_cast<float>(std::fmod(time + interval + 0.5 * period, period))},
+                .vapor = scene.vapor
             };
         };
 

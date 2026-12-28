@@ -46,6 +46,7 @@
         <RecordType Include="$(RootNamespace).ParticleSource.Grid" Declaration="simulation_particle_grid_source" />
         <RecordType Include="$(RootNamespace).SimulationBody" Declaration="simulation_body" />
         <RecordType Include="$(RootNamespace).SimulationShape" Declaration="simulation_shape" />
+        <RecordType Include="Rasm.Imaging.Volumes.Steam" Declaration="effect_steam" />
         <RecordType Include="Rasm.Imaging.Patterns.Sprites" Declaration="effect_sprites" />
         <RecordType Include="Rasm.Imaging.Skies.WeatherWind" Declaration="shading_weather_wind" />
         <RecordEnumeration Include="$(RootNamespace).DomainSide" Declaration="simulation_side" />

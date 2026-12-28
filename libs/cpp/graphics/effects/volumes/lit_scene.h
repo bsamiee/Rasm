@@ -15,6 +15,7 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/visibility.h"
+#include "steam.h"
 #ifndef __METAL_VERSION__
 #include <stddef.h>
 
@@ -79,15 +80,6 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_volume_form : ui
     effect_volume_form_sprites
     MEANING("Light of the sprites that stand in the box, which falls on the matter around them, as embers light the smoke they fly in. effect_sprites_plan draws them, and nothing of the box shows")
 } effect_volume_form;
-
-typedef struct SUBJECT(light) effect_steam {
-    float temperature PARAMETER(
-        parameter_unit_kelvin, 0.0F, 2000.0F, "Temperature of moist gas where it leaves its source. Hotter gas stays clear for longer. 0 for a density that is drawn as it is given")
-        USUAL(300.0F, 530.0F);
-    float water PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its mass that is water vapor, 1 for pure steam") USUAL(0.03F, 1.0F);
-    float humidity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Water in the air around it over what that air can hold. Drops last longer in damp air") USUAL(0.3F, 1.0F);
-    float undiluted PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Density given where no air has mixed in yet, over which any density is the share of that gas");
-} effect_steam;
 
 typedef struct SUBJECT(light) effect_volume {
     field_picture density SUPPLIED(

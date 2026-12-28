@@ -16,6 +16,12 @@ public import SimulationLayout
 
         @safe public init(_ matter: effect_volume) { record = unsafe AuthoredRecord(matter) }
 
+        fileprivate var lift: Self {
+            var form = unsafe effect_volume.smoke
+            unsafe form.vapor = record.stated(as: effect_volume.self).vapor
+            return unsafe Self(form)
+        }
+
         public static let smoke = unsafe Self(.smoke)
         public static let ink = unsafe Self(.ink)
         public static let steam = unsafe Self(.kettle)
@@ -191,7 +197,7 @@ public import SimulationLayout
         }
         let steady = try design()
         let played = playback.at(frame.context.time)
-        let run = try textures.session.solver(Self.self, as: id, of: with { fluid in (fluid.look, fluid.lamps, fluid.view, fluid.tracked, fluid.playback) = (.smoke, [], .daylit, quantities, Playback()) }, in: graph).evolve(
+        let run = try textures.session.solver(Self.self, as: id, of: with { fluid in (fluid.look, fluid.lamps, fluid.view, fluid.tracked, fluid.playback) = (look.lift, [], .daylit, quantities, Playback()) }, in: graph).evolve(
             Self.self, for: space.sides, over: grid.extent, keeping: try steady.plan(on: Pass.Plan.Stream()).kept.map(Int.init(truncatingIfNeeded:)), clock: clock, to: played.time,
             into: &graph,
             make: { allocator throws(RenderingError) in
@@ -269,7 +275,7 @@ private struct FluidDesign: RecordOverRows {
                 follows: simulation_fields(
                     fields: nodes.fields.first, field_count: nodes.fields.count, controls: arena.list(controls).map { first in unsafe UnsafePointer(first) }, control_count: controls.count),
                 levels: shading_weather_level_rows(first: arena.list(fluid.levels).map { first in unsafe UnsafePointer(first) }, count: UInt32(fluid.levels.count), offset: 0),
-                elevation: fluid.elevation, renewal: fluid.renewal)
+                elevation: fluid.elevation, renewal: fluid.renewal, vapor: fluid.look.record.stated(as: effect_volume.self).vapor)
             return withExtendedLifetime(arena) {
                 withUnsafePointer(to: scene) { scene in
                     let step = unsafe simulation_fluid_step(
