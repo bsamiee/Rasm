@@ -19,12 +19,12 @@ namespace Rasm.Imaging.Cameras;
 public closed record Vignette : IEffect<Vignette> {
     public sealed record Natural : Vignette {
         [Description("Scale on the squared slope of a ray, with 1 for the calibrated lens")]
-        [Range(0d, double.PositiveInfinity)] [Usual(0d, 2d)] public float Reach { get; init; } = 1f;
+        [Range(0d, double.PositiveInfinity)][Usual(0d, 2d)] public float SlopeScale { get; init; } = 1f;
     }
 
     public sealed record Outline(
-        [property: Range(0f, 2f)] [property: Usual(0.2d, 1.4d)] float Width = 0.8f,
-        [property: Range(0f, 2f)] [property: Usual(0.2d, 1.4d)] float Height = 0.8f,
+        [property: Range(0f, 2f)][property: Usual(0.2d, 1.4d)] float Width = 0.8f,
+        [property: Range(0f, 2f)][property: Usual(0.2d, 1.4d)] float Height = 0.8f,
         [property: Description("Corner radius as a share of the shorter half-extent")][property: Range(0f, 1f)] float Roundness = 1f) : Vignette, IDomains<Outline> {
         public static Seq<DomainRule<Outline>> Domains { get; } = [
             DomainRule.Of(static (Outline state) => state.Roundness,
@@ -33,7 +33,7 @@ public closed record Vignette : IEffect<Vignette> {
 
         public bool Elliptical { get; init; }
         public UnitPoint Center { get; init; } = UnitPoint.Center;
-        [Unit(RatioUnit.DecimalFraction)] [Range(0d, double.PositiveInfinity)] [Usual(0d, 0.5d)] public ShortSideLength Feather { get; init; } = ShortSideLength.Create(0.2f * float.Sqrt(float.Tau) / 3f);
+        [Unit(RatioUnit.DecimalFraction)][Range(0d, double.PositiveInfinity)][Usual(0d, 0.5d)] public ShortSideLength Feather { get; init; } = ShortSideLength.Create(0.2f * float.Sqrt(float.Tau) / 3f);
         public Unicolour Pull { get; init; } = new(ColourSpace.RgbLinear, 0d);
 
         public Fin<DistanceField.Placed> Boundary(PixelExtent canvas) {
@@ -54,7 +54,7 @@ public closed record Vignette : IEffect<Vignette> {
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from pull in this switch {
             Natural natural => context.Camera.Traverse(_ => context.WholeView).As().Map(seen => seen.Bind(static camera => camera.Rectilinear)
-                .Map(lens => new VignettePull(new SignalLight(Vector4.UnitW, context.Signal.Encode), new PullField.Illumination(lens, natural.Reach), Highlights))),
+                .Map(lens => new VignettePull(new SignalLight(Vector4.UnitW, context.Signal.Encode), new PullField.Illumination(lens, natural.SlopeScale), Highlights))),
             Outline outline => outline.Boundary(context.Canvas).Map(boundary => Some(new VignettePull(
                 context.Encoded(outline.Pull), new PullField.Coverage(boundary, DistanceField.Band(outline.Feather, context.Canvas)), Highlights))),
         }
