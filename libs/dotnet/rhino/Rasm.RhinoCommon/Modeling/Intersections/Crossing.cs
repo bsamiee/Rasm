@@ -68,10 +68,10 @@ public sealed record CrossingShapes : Shapes<Curve> {
     public Fin<(Contact Contact, Option<double> Parameter, Point3d Point)> Nearest(Point3d to)
         => from valid in Fault.Unless(to.IsValid, RhinoReason.Invalid, to)
            let places = Contacts.Choose(contact => contact.Curve.Match(
-               Some: along => Conversions.Present(along.ClosestPoint(to, out double at), (Contact: contact, Parameter: Some(at), Point: along.PointAt(at))),
+               Some: along => along.ClosestPoint(to, out double at) ? Some((Contact: contact, Parameter: Some(at), Point: along.PointAt(at))) : None,
                None: () => Some((Contact: contact, Parameter: contact.Span.Map(static span => span.T0), Point: contact.Start))))
-           from nearest in toSeq(places.OrderBy(place => place.Point.DistanceToSquared(to))).Head.ToFin(Fault.Of(RhinoReason.Missing, to))
-           select nearest;
+           from present in Fault.Unless(!places.IsEmpty, RhinoReason.Missing, to)
+           select places.AsEnumerable().MinBy(place => place.Point.DistanceToSquared(to));
 }
 
 public sealed record Crossing(Option<Operand> Other = default) : IOperation<Operand, CrossingShapes> {

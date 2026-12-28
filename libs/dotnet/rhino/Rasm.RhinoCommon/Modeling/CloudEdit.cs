@@ -53,12 +53,13 @@ public closed record CloudEdit : GeometryEdit {
         Point3d[] points = cloud.GetPoints() ?? [];
         return Fault.Unless(count > 0 && count <= points.Length, RhinoReason.OutOfRange, (count, points.Length)).Bind(_ => {
             int[] near = new int[checked(points.Length * count)];
-            IEnumerable<int[]> found = RTree.PointCloudKNeighbors(cloud, points.TakeWhile(_ => !token.IsCancellationRequested), count);
-            using (found as IDisposable) found.ForEach((row, at) => row.CopyTo(near, at * count));
-            token.ThrowIfCancellationRequested();
             Vector3d[] normals = new Vector3d[points.Length];
-            ignore(Parallel.For(0, points.Length, new ParallelOptions { CancellationToken = token }, at =>
-                normals[at] = Normal(System.Array.ConvertAll(near[(at * count)..((at + 1) * count)], index => points[index]))));
+            IEnumerable<int[]> found = RTree.Point3dKNeighbors(points, points, count);
+            using (found as IDisposable)
+                ignore(Parallel.ForEach(found.Index(), new ParallelOptions { CancellationToken = token }, row => {
+                    row.Item.CopyTo(near, row.Index * count);
+                    normals[row.Index] = Normal(System.Array.ConvertAll(row.Item, index => points[index]));
+                }));
             Seq<int> flat = toSeq(normals.Index().Where(static row => row.Item.IsZero).Select(static row => row.Index)).Strict();
             return Fault.Unless(flat.IsEmpty, RhinoReason.Declined, flat).Map(_ => Oriented(points, normals, near, count, token));
         });

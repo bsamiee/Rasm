@@ -42,9 +42,10 @@ public sealed record Closest(params Seq<GeometryBase> To) {
         => (subject, other) switch {
             (Curve curve, _) => Beside(curve, [other], reach),
             (Point point, _) => IO.lift(() => Foot(other, point.Location, Within).Map(foot => foot.Map(on => new ClosestPair(new ClosestPoint(point.Location, None, [], None), on)))),
-            (PointCloud cloud, _) => IO.lift(() => Foot(other, cloud.PointAt(0), None).Map(_ => ParallelEnumerable.Range(0, cloud.Count)
-                .Select(index => Foot(other, cloud.PointAt(index), Within).ToOption().Flatten().Map(on => new ClosestPair(OnCloud(cloud, index), on)))
-                .Aggregate(Option<ClosestPair>.None, Nearest, Nearest, static nearest => nearest))),
+            (PointCloud cloud, not (Point or Curve)) => IO.lift(() => ParallelEnumerable.Range(0, cloud.Count)
+                .Select(index => Foot(other, cloud.PointAt(index), Within).MapFail(error => error.Indexed(index))
+                    .Map(foot => foot.Map(on => new ClosestPair(OnCloud(cloud, index), on))))
+                .Aggregate(Fin.Succ(Option<ClosestPair>.None), Combine, Combine, static nearest => nearest)),
             (_, Curve or Point or PointCloud) => Apart(conditions, other, subject, reach).Map(static pair => pair.Map(static held => held with { OnSubject = held.OnOther, OnOther = held.OnSubject })),
             (Mesh first, Mesh second) => IO.lift(() => Native.Available ? Measured(first, second) : Fault.Of(RhinoReason.Unavailable, nameof(Closest))),
             _ => (from first in Crossing.Meshed(conditions, subject)
@@ -55,6 +56,9 @@ public sealed record Closest(params Seq<GeometryBase> To) {
         };
 
     private static Option<ClosestPair> Nearest(Option<ClosestPair> held, Option<ClosestPair> next) => held.Exists(pair => next.ForAll(other => pair.Distance <= other.Distance)) ? held : next;
+
+    private static Fin<Option<ClosestPair>> Combine(Fin<Option<ClosestPair>> held, Fin<Option<ClosestPair>> next)
+        => held.Bind(first => next.Map(second => Nearest(first, second)));
 
     private static Fin<ClosestPair> Settled(double tolerance, GeometryBase subject, GeometryBase other, Point3d start) {
         const int Steps = 64;

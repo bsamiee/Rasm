@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Modeling.Analysis;
 using Rasm.Traversals;
+using SuperLinq;
 
 namespace Rasm.RhinoCommon.Modeling;
 
@@ -29,11 +30,8 @@ public abstract record Shapes : IDisposable {
            select inputs;
 
     internal static Seq<Option<int>> Matched<T>(Seq<T> held, Seq<T> wanted) {
-        static IEnumerable<((T Item, int Copy) Key, int Index)> Copies(Seq<T> items)
-            => items.Index().GroupBy(static row => row.Item).SelectMany(static same => same.Select(static (row, copy) => ((row.Item, copy), row.Index)));
-
-        FrozenDictionary<(T Item, int Copy), int> places = Copies(held).ToFrozenDictionary(static row => row.Key, static row => row.Index);
-        return toSeq(Copies(wanted).OrderBy(static row => row.Index).Select(row => Conversions.Present(places.TryGetValue(row.Key, out int index), index))).Strict();
+        Dictionary<(int Copy, T Item), int> places = held.IndexBy(identity).Index().ToDictionary(static row => row.Item, static row => row.Index);
+        return toSeq(wanted.IndexBy(identity).Select(key => Conversions.Present(places.TryGetValue(key, out int index), index))).Strict();
     }
 
     internal static IO<TState> Successive<TState, TStep>(TState initial, Seq<TStep> steps, Func<TState, TStep, IO<TState>> apply, Func<TState, IEnumerable<IDisposable>> replaced)

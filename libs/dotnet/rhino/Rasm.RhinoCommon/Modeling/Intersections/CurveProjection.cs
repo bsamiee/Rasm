@@ -74,8 +74,10 @@ public sealed record CurveProjection(Operand Onto) : IOperation<Seq<Curve>, Proj
 
     private IO<ProjectedCurves> Pulled(double tolerance, Seq<Curve> curves, Seq<(GeometryBase Shape, int Target)> guides)
         => from token in cancelToken
-           from boxes in IO.lift(() => guides.Map(static guide => guide.Shape.GetBoundingBox(accurate: false)).Strict())
-           from parts in IO.lift(() => Calls.Each(curves, (curve, _) => Nearest(tolerance, curve, guides.Map(static guide => guide.Shape).Strict(), boxes, token)))
+           let targets = guides.Map(static guide => (guide.Shape, Box: guide.Shape.GetBoundingBox(accurate: false))).Strict()
+           let coarse = targets.IsEmpty ? tolerance : double.Max(tolerance, targets.Average(static guide => guide.Box.Diagonal.Length))
+           let indices = toSeq(Range(0, targets.Count)).Strict()
+           from parts in IO.lift(() => Calls.Each(curves, (curve, _) => Nearest(tolerance, curve, targets, coarse, indices, token)))
            from pulled in Gathered(parts.Map((spans, source) => spans.Map(part => (source, guides[part.Guide].Target, (
                part.Span == curves[source].Domain ? IO.pure(curves[source]) : Scopes.Acquired(Calls.Of(() => curves[source].Trim(part.Span))))
                .Bind(piece => Pulled(tolerance, piece, guides[part.Guide].Shape)).Bracket()))).Flatten().Strict())
@@ -95,9 +97,9 @@ public sealed record CurveProjection(Operand Onto) : IOperation<Seq<Curve>, Proj
             _ => IO.fail<Seq<Curve>>(Fault.Of(RhinoReason.Mismatched, guide.ObjectType)),
         };
 
-    private static Fin<Seq<(Interval Span, int Guide)>> Nearest(double tolerance, Curve curve, Seq<GeometryBase> guides, Seq<BoundingBox> boxes, CancellationToken token) {
-        double coarse = double.Max(tolerance, boxes.Sum(static box => box.Diagonal.Length) / int.Max(boxes.Count, 1));
-        return Within(curve.Domain, toSeq(Range(0, guides.Count)).Strict()).Map(static parts => parts.Runs(static (prior, next) => prior.Guide == next.Guide)
+    private static Fin<Seq<(Interval Span, int Guide)>> Nearest(double tolerance, Curve curve, Seq<(GeometryBase Shape, BoundingBox Box)> guides,
+        double coarse, Seq<int> indices, CancellationToken token) {
+        return Within(curve.Domain, indices).Map(static parts => parts.Runs(static (prior, next) => prior.Guide == next.Guide)
             .Map(static run => (new Interval(run[0].Span.T0, run[^1].Span.T1), run[0].Guide)).Strict());
 
         Fin<Seq<(Interval Span, int Guide)>> Within(Interval span, Seq<int> held) {
@@ -121,14 +123,15 @@ public sealed record CurveProjection(Operand Onto) : IOperation<Seq<Curve>, Proj
 
         Fin<(Seq<int> Left, int First, bool Together)> Near(double at, Seq<int> held, double reach) {
             Point3d point = curve.PointAt(at);
-            double Apart(int guide) => boxes[guide].ClosestPoint(point).DistanceTo(point);
+            double Apart(int guide) => guides[guide].Box.MinimumDistanceTo(point);
 
             Fin<(int Guide, Point3d At, double Distance)> Foot(int guide)
-                => Closest.Foot(guides[guide], point, None).Bind(found => found.ToFin(Fault.Of(RhinoReason.Missing, (guides[guide].ObjectType, point))))
+                => Closest.Foot(guides[guide].Shape, point, None).Bind(found => found.ToFin(Fault.Of(RhinoReason.Missing, (guides[guide].Shape.ObjectType, point))))
                     .Map(foot => (guide, foot.Point, foot.Point.DistanceTo(point)));
 
             return from nearest in Foot(held.AsEnumerable().MinBy(Apart))
-                   from feet in Calls.Each(held.Filter(guide => Apart(guide) <= nearest.Distance + reach).Strict(), (guide, _) => Foot(guide))
+                   from feet in Calls.Each(held.Filter(guide => guide == nearest.Guide || Apart(guide) <= nearest.Distance + reach).Strict(),
+                       (guide, _) => guide == nearest.Guide ? Fin.Succ(nearest) : Foot(guide))
                    let best = feet.AsEnumerable().MinBy(static foot => foot.Distance)
                    let left = feet.Filter(foot => foot.Distance <= best.Distance + reach).Strict()
                    let joined = left.Filter(foot => foot.At.DistanceTo(best.At) <= tolerance).Strict()
@@ -145,7 +148,7 @@ public sealed record CurveProjection(Operand Onto) : IOperation<Seq<Curve>, Proj
             shapes => points.IsEmpty ? IO.pure(Seq<(Point3d Point, int Source)>())
                 : IO.lift(() => Along.ToSeq() is [var along] ? Thrown(conditions.Tolerances.Absolute, points, shapes, along) : Calls.Each(points, (point, source) =>
                     shapes.Traverse(shape => Closest.Foot(shape, point, None)).As()
-                        .Map(feet => toSeq(feet.Somes().Map(static foot => foot.Point).OrderBy(at => at.DistanceTo(point))).Head.Map(at => (Point: at, Source: source))))
+                        .Map(feet => Optional(feet.Somes().MinBy(foot => foot.Point.DistanceTo(point))).Map(foot => (foot.Point, Source: source))))
                     .Map(static rows => rows.Somes().Strict())));
 
     private static Fin<Seq<(Point3d Point, int Source)>> Thrown(double tolerance, Seq<Point3d> points, Seq<GeometryBase> shapes, Vector3d along) {
