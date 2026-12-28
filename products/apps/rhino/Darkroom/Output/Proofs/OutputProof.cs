@@ -82,7 +82,10 @@ internal closed record OutputProof(FilePath Path) {
 
         internal PlannedFile.Print Of(PlannedFile.Print print)
             => Render.Map(earlier => print with {
-                Source = earlier.Kept, Extent = Some(earlier.Extent), Channels = earlier.Channels, Receipt = None,
+                Source = earlier.Kept,
+                Extent = Some(earlier.Extent),
+                Channels = earlier.Channels,
+                Receipt = None,
                 Resolution = print.Resolution with {
                     PerInch = print.Resolution.PerInch * print.Extent.Map(current => (double)earlier.Extent.Width / current.Width).IfNone(1d),
                 },
