@@ -157,7 +157,7 @@ inline auto material_lathe_checks::opened(const Surface_location sheet, const fl
             const Dual<2> along = flake.half_length > 0.0F ? flake.run() * flake.half_length : guide.along;
             const Dual<2> across = flake.half_length > 0.0F ? flake.offset() : guide.across;
             const auto lean = rotation(flakes.slicing * (2.0F * draw.x - 1.0F));
-            const float span = wood.stem.branches.count > 0U ? metal::max(strands.length, wood.stem.branches.spacing) : strands.length;
+            const float span = wood.stem.branches.limbs.count > 0U ? metal::max(strands.length, wood.stem.branches.limbs.first[0].spacing) : strands.length;
             const auto section = metal::transpose(lean) * Dual_vector<2, 2>{{{across, at.along(float3(0.0F, 0.0F, 1.0F))}}};
             const Wood_cut cut{{{{along + span * draw.y, section[0], section[1]}}}, flake.element, flakes.distance * (0.5F + draw.z)};
             const Surface_state sliced = wood.grown(start, cut).state;

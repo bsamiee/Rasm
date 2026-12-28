@@ -109,9 +109,15 @@ typedef struct material_log_anatomy {
 // --- [GROWTH]
 
 typedef struct material_branch {
-    float height PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Place up the stem where it leaves the pith. Boards cut with no scatter count it along their length") USUAL(-1.5F, 1.5F);
-    float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Side of the stem it leaves on, 0 toward the face of a board cut with no scatter");
+    float height PARAMETER(
+        parameter_unit_meter, -1000.0F, 1000.0F, "Place up the stem where one limb leaves the pith, unread where whorls repeat. Boards cut with no scatter count it along their length")
+        USUAL(-1.5F, 1.5F);
+    float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Side of the stem that limb leaves on, 0 toward the face of a board cut with no scatter");
+    float spacing PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Height between whorls grown by chance, 0 for one limb at its place") USUAL(0.2F, 3.0F);
+    float stagger PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Departure of a whorl from its height over the spacing") USUAL(0.1F, 0.4F);
+    uint32_t count PARAMETER(parameter_unit_one, 0U, material_whorl_branches, "Branches in a whorl") USUAL(0U, 8U);
     float size PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Growth over that of the stem, near 1 for a fork") USUAL(0.03F, 0.3F);
+    float spread PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Halvings and doublings the sizes in a whorl reach");
     float rise PARAMETER(parameter_unit_radian, -1.4F, 1.4F, "Angle it climbs from level") USUAL(0.1F, 1.2F);
     float life PARAMETER(parameter_unit_meter, 0.0F, 5.0F, "Distance along it at which it died, its knot being loose beyond") USUAL(0.05F, 0.5F);
     float shed PARAMETER(parameter_unit_meter, 0.0F, 5.0F, "Distance along it at which the stem grew over its stump") USUAL(0.1F, 1.0F);
@@ -120,18 +126,10 @@ typedef struct material_branch {
 ROWS(material_branch);
 
 typedef struct material_branches {
-    material_branch_rows placed MEANING("Branches that stand where the maker put them, in every tree, beside those that grew by chance");
+    material_branch_rows limbs MEANING("Whorls that grew by chance and limbs that stand where the maker put them, in every tree");
     packed_float3 color COLOR("Color of branch wood soaked in resin");
     float stain PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a knot that resin soaks, half as much at its middle");
-    float spacing PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Height between whorls") USUAL(0.2F, 3.0F);
-    float stagger PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Departure of a whorl from its height over the spacing") USUAL(0.1F, 0.4F);
-    uint32_t count PARAMETER(parameter_unit_one, 0U, material_whorl_branches, "Branches in a whorl, 0 for a clear stem") USUAL(0U, 8U);
-    float size PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Growth of a branch over that of the stem, near 1 for a fork") USUAL(0.05F, 0.3F);
-    float spread PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Halvings and doublings their sizes reach");
-    float rise PARAMETER(parameter_unit_radian, -1.4F, 1.4F, "Angle a branch climbs from level") USUAL(0.1F, 1.2F);
     float lead PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Growth of the stem over that of the tip of a branch, which closes the rings of a knot into arcs") USUAL(0.03F, 0.2F);
-    float life PARAMETER(parameter_unit_meter, 0.0F, 5.0F, "Distance along a branch at which it died, its knot being loose beyond") USUAL(0.05F, 0.5F);
-    float shed PARAMETER(parameter_unit_meter, 0.0F, 5.0F, "Distance along a branch at which the stem grew over its stump") USUAL(0.1F, 1.0F);
     float collar PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Distance over which rings of stem and branch flow together, over the radius of the knot") USUAL(0.5F, 3.0F);
     float trail PARAMETER(parameter_unit_one, 0.0F, 10.0F, "How much farther along the stem than around it they do") USUAL(0.0F, 3.0F);
     float bark PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Bark a loose knot keeps") USUAL(0.0003F, 0.002F);
@@ -580,40 +578,43 @@ struct Grown_branch {
     }
 };
 
-static inline auto branched(const material_branches set, const Stem_point stem, const float eccentricity, const Wood_cut cut, const uint field) -> Stem_point {
-    const float2 climb = bearing(set.rise);
+[[gnu::always_inline]] static inline auto whorled(
+    const material_branches set, const material_branch limb, const Stem_point stem, const Stem_point below, const float eccentricity, const Wood_cut cut, const uint field) -> Stem_point {
+    const float2 climb = bearing(limb.rise);
     const float reached = metal::length(float2(stem.across.value, stem.through.value));
-    const float outmost = set.size * metal::exp2(set.spread) * set.life * 1.5F * (climb.x - set.lead) * (1.0F + Grown_branch::influence * set.collar);
+    const float outmost = limb.size * metal::exp2(limb.spread) * limb.life * 1.5F * (climb.x - set.lead) * (1.0F + Grown_branch::influence * set.collar);
     const float middle = stem.along.value - reached * climb.y / climb.x;
-    const float margin = metal::max(outmost * (1.0F + set.trail) / climb.x, 0.0F) + 0.5F * (set.stagger + set.stagger * set.stagger) * set.spacing;
-    const float spacing = metal::max(set.spacing, FLT_EPSILON);
-    const int first = int(metal::ceil((metal::min(stem.along.value, middle) - margin) / spacing - 0.5F));
-    const int last = int(metal::floor((metal::max(stem.along.value, middle) + margin) / spacing - 0.5F));
-    const bool whorled = float(set.count) * set.size * set.spacing * set.life > 0.0F;
-    const Stem_point grown = fold(Steps<64U>(whorled ? uint(metal::max(last - first + 1, 0)) : 0U), stem, [&](const uint next, const Stem_point below) {
+    const float departure = limb.stagger * limb.spacing;
+    const float margin = metal::max(outmost * (1.0F + set.trail) / climb.x, 0.0F) + 0.5F * departure * (1.0F + limb.stagger);
+    const int first = int(metal::ceil((metal::min(stem.along.value, middle) - margin) / limb.spacing - 0.5F));
+    const int last = int(metal::floor((metal::max(stem.along.value, middle) + margin) / limb.spacing - 0.5F));
+    return fold(Steps<64U>(limb.size * limb.life > 0.0F ? uint(metal::max(last - first + 1, 0)) : 0U), below, [&](const uint next, const Stem_point grown) {
         const int whorl = first + int(next);
         const float4 shared = unit_draws(int4(whorl, 0, 0, 0), field);
-        const float base = (float(whorl) + 0.5F + set.stagger * (shared.y - 0.5F)) * set.spacing;
-        return fold(Steps<material_whorl_branches>(set.count), below, [&](const uint limb, const Stem_point held) {
-            const uint4 key = hashed(int4(whorl, int(limb), 0, 1), field);
+        return fold(Steps<material_whorl_branches>(limb.count), grown, [&](const uint index, const Stem_point held) {
+            const uint4 key = hashed(int4(whorl, int(index), 0, 1), field);
             const metal::float2x4 draw = paired_draws(key);
-            const float life = set.life * (0.5F + draw[0].z);
+            const float life = limb.life * (0.5F + draw[0].z);
             const Grown_branch own{
-                base + set.stagger * set.stagger * (draw[1].x - 0.5F) * set.spacing,
-                bearing(math_tau * (shared.x + (float(limb) + 0.5F * draw[0].x) / float(set.count))),
+                (float(whorl) + 0.5F) * limb.spacing + departure * (shared.y - 0.5F + limb.stagger * (draw[1].x - 0.5F)),
+                bearing(math_tau * (shared.x + (float(index) + 0.5F * draw[0].x) / float(limb.count))),
                 climb,
-                set.size * metal::exp2(set.spread * triangular_quantile(draw[0].y)),
+                limb.size * metal::exp2(limb.spread * triangular_quantile(draw[0].y)),
                 life,
-                metal::max(set.shed * (0.5F + draw[0].w), life),
+                metal::max(limb.shed * (0.5F + draw[0].w), life),
                 metal::max(key.w, 1U)
             };
             return own.joined(set, stem, held, eccentricity, cut);
         });
     });
-    return fold(Steps<field_rows_limit>(set.placed.count), grown, [&](const uint index, const Stem_point held) {
-        const material_branch row = set.placed.first[index];
-        const Grown_branch own{row.height, bearing(row.direction + M_PI_2_F), bearing(row.rise), row.size, row.life, metal::max(row.shed, row.life), metal::max(branch(field, index + 1U), 1U)};
-        return own.joined(set, stem, held, eccentricity, cut);
+}
+
+[[gnu::always_inline]] static inline auto branched(const material_branches set, const Stem_point stem, const float eccentricity, const Wood_cut cut, const uint field) -> Stem_point {
+    return fold(Steps<field_rows_limit>(set.limbs.count), stem, [&](const uint index, const Stem_point held) {
+        const material_branch limb = set.limbs.first[index];
+        const uint own = branch(field, index);
+        const Grown_branch placed{limb.height, bearing(limb.direction + M_PI_2_F), bearing(limb.rise), limb.size, limb.life, metal::max(limb.shed, limb.life), metal::max(own, 1U)};
+        return limb.spacing > 0.0F ? whorled(set, limb, stem, held, eccentricity, cut, own) : placed.joined(set, stem, held, eccentricity, cut);
     });
 }
 
@@ -661,7 +662,7 @@ static inline auto sample_stem(const material_log tree, const Wood_cut cut, cons
         1.0F,
         swing
     };
-    return stem.branches.count + stem.branches.placed.count > 0U ? branched(stem.branches, waved, stem.eccentricity, cut, branch(field, 6U)) : waved;
+    return stem.branches.limbs.count > 0U ? branched(stem.branches, waved, stem.eccentricity, cut, branch(field, 6U)) : waved;
 }
 
 // --- [VESSELS]
