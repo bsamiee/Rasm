@@ -53,14 +53,16 @@ internal sealed class Bucket(S3Address address, Protocol protocol, TransferUtili
 
     // --- [CAPABILITIES]
 
-    internal bool Has(S3Conditions conditions) => address.Conditions.IfNone(address.Profile switch {
-        S3Profile.Standard => S3Conditions.PutAbsent | S3Conditions.PutMatching | S3Conditions.CopySource | S3Conditions.CopyAbsent | S3Conditions.CopyMatching
-            | S3Conditions.CompleteAbsent | S3Conditions.CompleteMatching | S3Conditions.ReadMatching | S3Conditions.DeleteMatching | S3Conditions.DeleteManyMatching
-            | S3Conditions.CopyPartSource,
-        S3Profile.CloudflareR2 => S3Conditions.PutAbsent | S3Conditions.PutMatching | S3Conditions.CopySource | S3Conditions.CopyAbsent | S3Conditions.CopyMatching
-            | S3Conditions.CompleteAbsent | S3Conditions.CompleteMatching | S3Conditions.ReadMatching,
+    private const S3Conditions Shared = S3Conditions.PutAbsent | S3Conditions.PutMatching | S3Conditions.CopySource | S3Conditions.CopyAbsent | S3Conditions.CopyMatching
+        | S3Conditions.CompleteAbsent | S3Conditions.CompleteMatching | S3Conditions.ReadMatching;
+
+    private readonly S3Conditions _conditions = address.Conditions.IfNone(address.Profile switch {
+        S3Profile.Standard => Shared | S3Conditions.DeleteMatching | S3Conditions.DeleteManyMatching | S3Conditions.CopyPartSource,
+        S3Profile.CloudflareR2 => Shared,
         S3Profile.Compatible => S3Conditions.None,
-    }).HasFlag(conditions);
+    });
+
+    internal bool Has(S3Conditions conditions) => _conditions.HasFlag(conditions);
 
     internal Fin<Unit> StageConditions => Requires(S3Conditions.PutAbsent | S3Conditions.PutMatching | S3Conditions.DeleteMatching | S3Conditions.ReadMatching);
 
@@ -331,11 +333,10 @@ internal sealed class Bucket(S3Address address, Protocol protocol, TransferUtili
 
     internal IO<Seq<Fin<bool>>> DeleteRound(Seq<(string Key, Option<Precondition> When)> items)
         => from observed in Bounded(items, item => (item.When.IsSome ? IO.pure(value: true) : Tested(item.Key, None).Map(static held => held.IsSome)).Try().runFin.As())
-           let candidates = items.Zip(observed).Filter(static pair => pair.Second.IfFail(static _ => false)).Map(static pair => pair.First).Strict()
-           let native = candidates.Filter(item => item.When.IsNone || Has(S3Conditions.DeleteManyMatching)).Strict()
-           from grouped in Deleted(native)
-           from individual in Bounded(candidates.Filter(item => item.When.IsSome && !Has(S3Conditions.DeleteManyMatching)).Strict(), item =>
-               Delete(item.Key, item.When).Try().runFin.As().Map(result => (item.Key, result)))
+           let candidates = items.Zip(observed).Choose(static pair => pair.Second.IfFail(static _ => false) ? Some(pair.First) : None)
+           let split = candidates.Partition(item => item.When.IsNone || Has(S3Conditions.DeleteManyMatching))
+           from grouped in Deleted(split.First)
+           from individual in Bounded(split.Second, item => Delete(item.Key, item.When).Try().runFin.As().Map(result => (item.Key, result)))
            let outcomes = grouped.AddOrUpdateRange(individual)
            select items.Zip(observed).Map(pair => pair.Second.Bind(found => found
                 ? outcomes.Find(pair.First.Key).ToFin(Fault.Of(StorageReason.Unreadable, pair.First.Key)).Bind(identity)
