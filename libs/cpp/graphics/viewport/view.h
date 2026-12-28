@@ -128,21 +128,21 @@ struct View {
             const shading_camera_depth coding = record.depth;
             const bool perspective = lens.kind != shading_camera_projection_orthographic;
             const float2 coded = perspective == (coding.reciprocal != 0U) ? float2(coding.scale, coding.offset) : float2(1.0F, 0.0F);
-            const float2 extent = extent_of(lens);
-            const float2 step = image_to_view_axis * float2(lens.size) / extent;
-            const float2 corner = float2(lens.center) - (0.5F * extent + float2(record.jitter)) * step;
+            const float2 dimensions = extent_of(lens);
+            const float2 step = image_to_view_axis * float2(lens.size) / dimensions;
+            const float2 corner = float2(lens.center) - (0.5F * dimensions + float2(record.jitter)) * step;
             const auto clipped = [&](const float4 world) {
                 const float3 seen = (world.xyz - world.w * placed[3].xyz) * axes;
                 const float2 weights = metal::select(float2(world.w, -seen.z), float2(-seen.z, world.w), perspective);
                 const float2 pixel = (seen.xy - corner * weights.x) / step;
-                return float4(image_to_view_axis * (2.0F * pixel / extent - weights.x), (weights.y - coded.y * weights.x) / coded.x, weights.x);
+                return float4(image_to_view_axis * (2.0F * pixel / dimensions - weights.x), (weights.y - coded.y * weights.x) / coded.x, weights.x);
             };
-            const metal::float4x4 projection(
+            const metal::float4x4 to_clip(
                 clipped(float4(1.0F, 0.0F, 0.0F, 0.0F)), clipped(float4(0.0F, 1.0F, 0.0F, 0.0F)), clipped(float4(0.0F, 0.0F, 1.0F, 0.0F)), clipped(float4(0.0F, 0.0F, 0.0F, 1.0F)));
-            const metal::float3x3 screen(axes[0] * step.x, axes[1] * step.y, axes[0] * corner.x + axes[1] * corner.y);
+            const metal::float3x3 rays(axes[0] * step.x, axes[1] * step.y, axes[0] * corner.x + axes[1] * corner.y);
             const float opposite = coding.offset + coding.scale;
             const float nearest = coding.reciprocal != 0U ? 1.0F / metal::max(coding.offset, opposite) : metal::min(coding.offset, opposite);
-            return {projection, screen, axes[0], -axes[2], placed[3].xyz, extent, nearest, float(perspective), coding};
+            return {to_clip, rays, axes[0], -axes[2], placed[3].xyz, dimensions, nearest, float(perspective), coding};
         });
     }
 
