@@ -113,6 +113,14 @@ auto run_share(const float rate, const float length) -> float { return -expm1(-r
 
 auto drawn(const float grade) -> float { return grade > 0.0F ? metal::powr(grade, process->ground.gathering) : 0.0F; }
 
+MEANING("How fast rain closes in on a face that stands this way, 1 for an upright one") auto closing_on(const float3 stance) -> float {
+    return metal::max(process->storm.slant.y * stance.z + metal::length(stance.xy), 0.0F);
+}
+
+MEANING("Depth that lands on it over that on open ground") auto landed(const float closing) -> float {
+    return process->storm.slant.y > 0.0F ? closing / process->storm.slant.y : float(closing > 0.0F);
+}
+
 auto continued() -> Relief_domain {
     const auto kept = [](const metal_wrap_mode_code wrap) { return wrap == metal_wrap_mode_code_black ? metal_wrap_mode_code_clamp : wrap; };
     return {domain->texel_size, kept(domain->across), kept(domain->down)};
@@ -281,8 +289,8 @@ struct Level {
 
     const float steepness = metal::length(stance.xy);
     const float2 falling = safe_normalize(stance.xy);
-    const float met = stands ? metal::max(storm.slant.y * stance.z + steepness, 0.0F) : 1.0F;
-    const float landing = stands && storm.slant.y > 0.0F ? met / storm.slant.y : float(met > 0.0F);
+    const float met = stands ? closing_on(stance) : 1.0F;
+    const float landing = stands ? landed(met) : 1.0F;
     const auto crossing = [&] { return safe_div(falling * (storm.slant.y * steepness - stance.z) + float2(falling.y, -falling.x) * storm.slant.x, float2(met)); };
     const auto blowing = [&] {
         const metal::float3x3 axes = surface_axes(located);
@@ -373,6 +381,8 @@ struct Level {
     const float limit = 0.5F * stable_share();
     const float struck = dose.x * travel;
     const float yielding = bed.yielding(control(imaging_erosion_role_hardness, float4(0.0F)).r);
+    const bool stands = metal::all(float3(storm.up) == 0.0F) && !metal::is_null_texture(given[imaging_erosion_role_facing]);
+    const float fallen = storm.rain * (stands ? landed(metal::max(closing_on(stance.xyz), float(stance.z < 0.0F))) : 1.0F);
     const float2 arriving = arrival.xy * float2(storm.rain, storm.fall);
     const float dusted = struck * arriving.y;
     const float3 brought = state.yzw + float3(exchange.gain.depths) + float3(dusted, arriving.x * travel, 0.0F);
@@ -385,7 +395,7 @@ struct Level {
     const float steady = 0.5F * limit * bed.repose * travel;
     const float blown = metal::clamp(dose.x * (metal::length(push) - airborne) * run_share(bed.settling, travel), -steady, metal::min(steady, brought.x));
     const float3 carried = brought - float3(blown, 0.0F, 0.0F);
-    const float channeled = exchange.runoff.z > 0.0F ? metal::powr(exchange.runoff.z / storm.rain, bed.gathering / (1.0F + bed.gathering)) : 0.0F;
+    const float channeled = exchange.runoff.z > 0.0F ? metal::powr(safe_div(exchange.runoff.z, fallen), bed.gathering / (1.0F + bed.gathering)) : 0.0F;
     const float missing = dose.x * (bed.capacity * exchange.runoff.z * channeled - carried.z);
     const float digging = limit * exchange.stands.y;
     const float laid = metal::max(limit * exchange.stands.z, storm.film * carried.y);
@@ -399,7 +409,7 @@ struct Level {
 
     // --- [LOAD]
 
-    const float wet = metal::saturate(safe_div(carried.y, storm.rain * travel));
+    const float wet = metal::saturate(safe_div(carried.y, fallen * travel));
     const float absorbed = run_share(bed.soaking * control(imaging_erosion_role_pores, float4(1.0F)).r, travel);
     const float lying = metal::max(carried.y * (1.0F - absorbed) - bed.drying * travel, 0.0F);
     const float left = metal::min(lying, arrival.z);

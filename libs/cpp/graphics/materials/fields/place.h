@@ -40,7 +40,7 @@ typedef enum __attribute__((enum_extensibility(closed))) material_setting_quanti
     MEANING("Meters of water a year the air takes from the wet face in x and from the one that looks the other way in y, and midsummer over that rate in z, as a share of it"),
     material_setting_quantity_rain MEANING("Meters of rain a year on the face in x, days a year that bring it in y, and the share of the loose dust one of them takes in z, half with each millimeter"),
     material_setting_quantity_storm MEANING("Rain of one such day on an upright face, on an object the mean of all around it: meters it moves to the right in x and down in y for each meter it comes "
-                                            "closer, meters of water the air takes meanwhile in z, and in w the depth it brings, on an object to open ground, whose rain each of its faces shares"),
+                                            "closer, meters of water the air takes meanwhile in z, and in w the depth it brings to open ground, an upright face taking that over y"),
     material_setting_quantity_frost MEANING("Days a year that freeze and thaw a face wet by the air or by rain in x, and all such days in y"),
     material_setting_quantity_air MEANING("Kelvin in x, relative humidity in y, and in z the share of the year the air alone keeps a face wet and free of frost"),
     material_setting_quantity_fallout
