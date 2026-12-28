@@ -38,6 +38,7 @@ public sealed class TexturePool : IDisposable {
     [Description("Longest side of a picture, which is as far as the kernels reach")]
     public const int MaximumExtent = (int)ShadingTypes.grid_longest_side;
     private const long IdleTurns = 1L << 4;
+    private const MTLTextureUsage Scratch = MTLTextureUsage.ShaderRead | MTLTextureUsage.RenderTarget;
 
     private readonly Lock _gate = new();
     private readonly List<Spare> _spares = [];
@@ -144,15 +145,11 @@ public sealed class TexturePool : IDisposable {
     [Description("Bytes a mapped texture of this shape takes")]
     public Fin<long> MappedBytes(TextureShape shape) => LinearLayout(shape).Map(static layout => layout.Length);
 
-    internal Fin<TextureLease> Leased(PixelExtent extent, int channels, TargetKind kind, MTLStorageMode storage = MTLStorageMode.Private) {
-        using MPSImageDescriptor layout = Describe(extent, channels, kind);
-        int layers = (channels + 3) / 4;
-        using MTLTextureDescriptor descriptor = new() {
-            TextureType = layers > 1 ? MTLTextureType.k2DArray : MTLTextureType.k2D, PixelFormat = layout.PixelFormat,
-            Width = layout.Width, Height = layout.Height, ArrayLength = (nuint)layers, Usage = layout.Usage, StorageMode = storage,
-        };
-        return Leased(descriptor);
-    }
+    internal Fin<TextureLease> Leased(PixelExtent extent, int channels, TargetKind kind, MTLStorageMode storage = MTLStorageMode.Private)
+        => Leased(new TextureShape(extent, Floats(channels), Scratch | kind switch { TargetKind.Written => MTLTextureUsage.ShaderWrite, TargetKind.Drawn => MTLTextureUsage.Unknown }),
+            storage, layers: (channels + 3) / 4);
+
+    internal static MTLPixelFormat Floats(int channels) => channels switch { 1 => MTLPixelFormat.R32Float, 2 => MTLPixelFormat.RG32Float, _ => MTLPixelFormat.RGBA32Float };
 
     internal Fin<TextureLease> Leased(Lut3D table) => Leased(table, static lattice => lattice.Data);
 
@@ -171,9 +168,10 @@ public sealed class TexturePool : IDisposable {
         => Leased(new TextureShape(extent, MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead), MTLStorageMode.Shared)
             .Bind(lease => Filled(lease, texture => Fin.Succ(write(texture))));
 
-    private Fin<TextureLease> Leased(TextureShape shape, MTLStorageMode storage, nuint stride = 0, Option<UInt128> digest = default) {
+    private Fin<TextureLease> Leased(TextureShape shape, MTLStorageMode storage, nuint stride = 0, Option<UInt128> digest = default, int layers = 1) {
         using MTLTextureDescriptor descriptor = new() {
-            TextureType = MTLTextureType.k2D, PixelFormat = shape.Format, Width = (nuint)shape.Extent.Width, Height = (nuint)shape.Extent.Height, StorageMode = storage, Usage = shape.Usage,
+            TextureType = layers > 1 ? MTLTextureType.k2DArray : MTLTextureType.k2D, PixelFormat = shape.Format,
+            Width = (nuint)shape.Extent.Width, Height = (nuint)shape.Extent.Height, ArrayLength = (nuint)layers, StorageMode = storage, Usage = shape.Usage,
         };
         return Leased(descriptor, stride, digest);
     }
@@ -304,7 +302,8 @@ public sealed class TexturePool : IDisposable {
         => Fault.Unless(extent.Width <= side && extent.Height <= side, MetalReason.Oversize, (extent.Width, extent.Height, side)).Map(_ => extent);
 
     internal static MPSTemporaryImage Temporary(MPSCommandBuffer buffer, PixelExtent extent, int readers, int channels, MPSImageFeatureChannelFormat format) {
-        using MPSImageDescriptor descriptor = Describe(extent, channels, TargetKind.Written, format);
+        using MPSImageDescriptor descriptor = MPSImageDescriptor.GetImageDescriptor(
+            format, (nuint)extent.Width, (nuint)extent.Height, (nuint)channels, 1, Scratch | MTLTextureUsage.ShaderWrite);
         MPSTemporaryImage image = MPSTemporaryImage.GetTemporaryImage(buffer, descriptor);
         image.ReadCount = (nuint)readers;
         return image;
@@ -336,15 +335,6 @@ public sealed class TexturePool : IDisposable {
         MTLPixelFormat.RGBA32Uint or MTLPixelFormat.RGBA32Sint or MTLPixelFormat.RGBA32Float => 16,
         _ => Fault.Of(ImagingReason.Unsupported, format),
     };
-
-    private static MPSImageDescriptor Describe(
-        PixelExtent extent, int channels, TargetKind kind, MPSImageFeatureChannelFormat format = MPSImageFeatureChannelFormat.Float32)
-        => MPSImageDescriptor.GetImageDescriptor(
-            format, (nuint)extent.Width, (nuint)extent.Height, (nuint)channels, 1,
-            MTLTextureUsage.ShaderRead | MTLTextureUsage.RenderTarget | kind switch {
-                TargetKind.Written => MTLTextureUsage.ShaderWrite,
-                TargetKind.Drawn => MTLTextureUsage.Unknown,
-            });
 
     // --- [UPLOADS]
 
