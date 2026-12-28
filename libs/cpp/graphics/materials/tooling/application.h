@@ -267,7 +267,13 @@ inline auto material_application::spacings() const -> metal::array<shading_patte
                     const Dual<2> across = plane_axis(at, frame[1]) - metal::dot(center, frame[1]);
                     const auto lined = [&]() __attribute__((always_inline)) { return Strand_guide{along, across + squared(along) * (0.5F * bow) + stray, false}; };
                     const Strand_guide guide = circling ? round_guide(at, center).steered(stray) : lined();
-                    const Dual<2> edge = circling ? half_size.y - guide.across : min(half_size.x - abs(along), half_size.y - abs(guide.across));
+                    const auto swept = [&] {
+                        const Dual<2> end = abs(along) - half_size.x;
+                        const Dual<2> side = abs(guide.across) - half_size.y;
+                        const float radius = metal::min(half_size.x, half_size.y);
+                        return fade > 0.0F ? radius - ::length(max(end + radius, 0.0F), max(side + radius, 0.0F)) : -max(end, side);
+                    };
+                    const Dual<2> edge = circling ? half_size.y - guide.across : swept();
                     const float2 after = cell - home;
                     const float row = (after.y * float(most.x) + after.x) * metal::sign(ordered);
                     const float2 worked_on = day_at(center);
@@ -342,11 +348,13 @@ inline auto material_application::spacings() const -> metal::array<shading_patte
                     return rough(local, float3(circling ? wave : size.x, wave, wave), brownian, branch(patch.key, field));
                 };
                 const auto frayed = [&] { return patch.edge + rough(local, 5.7F * fade, brownian, branch(patch.key, 1U)) * (fade / farthest_deviation); };
-                const Dual<2> inside = shape_coverage(fade > 0.0F && metal::abs(patch.edge.value) < border ? -frayed() : -patch.edge, fade);
+                const Dual<2> edge = fade > 0.0F && metal::abs(patch.edge.value) < border ? frayed() : patch.edge;
+                const Dual<2> inside = shape_coverage(-edge, fade);
                 const Lane run = run_at(patch);
                 const Dual<2> reaching = compliance > 0.0F ? run.load + (ground.height - ground.plane) * (1.0F / compliance) : run.load;
                 const bool thirsty = dry * streak > 0.0F && reaching.value < dry;
-                const Dual<2> held = thirsty ? max(run.load, dry) : run.load;
+                const Dual<2> lift = circling || fade <= 0.0F ? Dual<2>(1.0F) : smoothstep(-fade, metal::min(half_size.x, half_size.y), half_size.x - abs(patch.path.along));
+                const Dual<2> held = (thirsty ? max(run.load, dry) : run.load) * lift;
                 const Dual<2> touched = thirsty ? inside * patches(streaked(streak, 2U), reaching * (1.0F / dry)) : compliance > 0.0F ? inside * positive_share(reaching) : inside;
                 const Dual<2> visible = (1.0F - below.cover) * touched;
                 const Dual<2> amount = visible.without_unresolved_variance() * held;

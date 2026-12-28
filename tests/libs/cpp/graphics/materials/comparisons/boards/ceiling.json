@@ -1,38 +1,5 @@
 [
-    {
-        "name": "polyhaven-ceiling-interior",
-        "reference": "Ceiling Interior_Poly Haven",
-        "width": 2.0,
-        "formed": [
-            {
-                "stage": "material_plaster",
-                "base": "stucco_coarse",
-                "coats": {
-                    "undercoat": { "mix": { "matrix": { "body": { "color": [0.161, 0.13, 0.106] } } } },
-                    "finish": {
-                        "mix": {
-                            "matrix": { "body": { "color": [0.2, 0.158, 0.13], "roughness": 0.76 }, "relief": 0.002, "pitch": 0.043, "mottle": 0.02 },
-                            "aggregate": {
-                                "packing": {
-                                    "grading": {
-                                        "sieves": [
-                                            { "opening": 0.045, "passing": 1 },
-                                            { "opening": 0.012, "passing": 0 }
-                                        ]
-                                    }
-                                }
-                            }
-                        },
-                        "tool": { "pass": [0.084, 0.056], "bead": 0.0012, "stipple": [0.032, 0.024], "relief": 0.00069, "missed": 0 },
-                        "thickness": 0.005,
-                        "tear": 0.002,
-                        "struck": 0.74
-                    },
-                    "brown": { "mix": { "matrix": { "body": { "color": [0.187, 0.146, 0.122] } } } }
-                }
-            }
-        ]
-    },
+    {"name": "polyhaven-ceiling-interior", "reference": "Ceiling Interior_Poly Haven", "width": 2.0, "formed": [{"stage": "material_plaster", "base": "combed_ceiling"}]},
     {
         "name": "ambientcg-office-ceiling-005",
         "reference": "Office Ceiling 005_ambientCG#procedural",
