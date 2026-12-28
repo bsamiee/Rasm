@@ -213,8 +213,17 @@ public sealed record ParticleView(Camera Camera) {
 
         (nint Address, IDisposable Owner) Stated() {
             PinnedMemory pins = new();
+            try {
+                return (Drawing(pins), pins);
+            } catch {
+                pins.Dispose();
+                throw;
+            }
+        }
+
+        nint Drawing(PinnedMemory pins) {
             (field_node[] nodes, field_node[] rows) = (fields.Nodes(pins), fields.Nodes(looks, pins));
-            return ((nint)pins.Of<simulation_particle_drawing>(new[] {
+            return (nint)pins.Of<simulation_particle_drawing>(new[] {
                 new simulation_particle_drawing {
                     fields = pins.Of<field_node>(nodes), field_count = (nuint)nodes.Length, looks = pins.Of<field_node>(rows), look_count = (nuint)rows.Length, capacity = particles.Capacity, time = living.Time,
                     sight = new simulation_particle_sight {
@@ -225,7 +234,7 @@ public sealed record ParticleView(Camera Camera) {
                         dome = new shading_dome_light { above = Sky.Above, below = Sky.Below }, shutter = (float)Shutter.TotalSeconds, ahead = (float)Ahead.TotalSeconds, interval = (float)interval.TotalSeconds,
                     },
                 },
-            }), pins);
+            });
         }
 
         Seq<IMTLTexture> Pictures() {
