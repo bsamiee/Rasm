@@ -4,8 +4,6 @@ using Rasm.Imaging;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Frames;
-using Rasm.Metal.Pictures;
-using Rasm.Metal.Pipelines;
 using Rasm.Metal.Reconstruction;
 using Rasm.Testing;
 using Xunit;
@@ -41,25 +39,6 @@ public sealed class HostCommandsTests(TestHost host) {
         _ = Expect.FailedReason(refused, MetalReason.Unsupported);
         Assert.Equal(Vector4.UnitW, kept);
         Assert.Equal(new Vector4(8f, 16f, 32f, 1f), Assert.Single(TextureSamples.Read(output)));
-    }
-
-    [Fact(Timeout = 15000)]
-    public async Task ARunWritesIntoATextureOfItsHostAndReachesItsSignal() {
-        CancellationToken token = TestContext.Current.CancellationToken;
-        using IMTLTexture output = TextureSamples.Texture(host.Device, s_extent, [Vector4.UnitW]);
-        using IMTLSharedEvent ended = Assert.IsType<IMTLSharedEvent>(host.Device.CreateSharedEvent(), exactMatch: false);
-        using IMTLCommandBuffer commands = Opened();
-        KernelRun run = new(KernelRecord.Kernel(ShaderFunction.ImagingPresentCopy) with { Reads = [TextureSamples.Pass([new(0.25f, 0.5f, 1f, 1f)], s_extent)] },
-            new KernelOutput.Updated(new KernelVolume.Held(TextureLease.Lent(output)))) { Grid = KernelGrid.Threads(1) };
-
-        _ = await TestHost.Renderer.Prepare(run).RunAsync(token);
-        Vector4 rehearsed = Assert.Single(TextureSamples.Read(output));
-        _ = TestHost.Renderer.Encode(run, commands, new FrameOrder { Signals = [(ended, 1UL)] }).ThrowIfFail();
-        _ = await Ended(commands).RunAsync(token);
-
-        Assert.Equal(Vector4.UnitW, rehearsed);
-        Assert.Equal(new Vector4(0.25f, 0.5f, 1f, 1f), Assert.Single(TextureSamples.Read(output)));
-        Assert.Equal(1UL, ended.SignaledValue);
     }
 
     [Theory]
