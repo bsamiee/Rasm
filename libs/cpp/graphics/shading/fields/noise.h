@@ -1358,7 +1358,7 @@ template <typename Read>
 [[gnu::always_inline]] inline auto field_noise::placed(const Field_site at, const Read read) const -> Noise_place {
     const Field_site laid = place(read.placed(read.timed(at, clock), place.basis));
     const float4 rate(safe_div(float3(1.0F), float3(wavelength)), evolution);
-    const float4 whole(laid.period, period);
+    const float4 whole(laid.period(), period);
     const float4 laps = whole * rate;
     const float4 cells = lanes_of<4, float>([&](const int axis) { return laps[axis] > 0.0F ? metal::max(pattern_repeat_count(laps[axis], metal::floor(laps[axis])), 1.0F) : 0.0F; });
     const float4 fitted = metal::select(rate, safe_div(cells, whole), cells > 0.0F);

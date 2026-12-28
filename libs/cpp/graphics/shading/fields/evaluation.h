@@ -95,7 +95,7 @@ struct Field_textures {
 
     auto placed(const Field_site at, const field_basis basis) const -> Field_site {
         const float3 share(1.0F / metal::max(size, FLT_MIN), 1.0F);
-        return basis == field_basis_frame ? with<&Field_site::point, &Field_site::dx, &Field_site::dy, &Field_site::period>(at, at.point * share, at.dx * share, at.dy * share, at.period * share) : at;
+        return basis == field_basis_frame ? Field_site(at.location() * share, at.time, at.shutter) : at;
     }
 };
 

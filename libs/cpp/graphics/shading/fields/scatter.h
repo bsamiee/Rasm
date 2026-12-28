@@ -50,7 +50,8 @@ typedef struct metal_scatter_parameters {
     packed_float2 travel MEANING("Distance the field has moved");
     packed_float2 fall MEANING("Distance a constant acceleration carries an element over its life");
     float spacing PARAMETER(parameter_unit_drawing, 0.0F, __FLT_MAX__, "Distance between cells of the finest level");
-    float separation PARAMETER(parameter_unit_drawing, 0.0F, __FLT_MAX__, "Least distance between two elements of a level. At the spacing they stand still in the middle of their cells, counted from the origin");
+    float separation PARAMETER(
+        parameter_unit_drawing, 0.0F, __FLT_MAX__, "Least distance between two elements of a level. At the spacing they stand still in the middle of their cells, counted from the origin");
     float evenness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of chance taken out of which cells hold an element");
     float attraction PARAMETER(parameter_unit_drawing, -__FLT_MAX__, __FLT_MAX__, "Farthest an element moves toward the attractor, or away from it when negative");
     float alignment PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the stream's direction an element's heading takes");
@@ -970,7 +971,7 @@ template <typename Read>
 
     const Field_site laid = place(read.placed(read.timed(at, clock), place.basis));
     const float widest = elements.spacing * metal::exp2(float(metal::max(scatter_levels(elements), 1U) - 1U));
-    const float2 laps = float2(laid.period.xy) / widest;
+    const float2 laps = laid.period().xy / widest;
     const float2 cells = lanes_of<2, float>([&](const int axis) { return laps[axis] > 0.0F ? metal::max(pattern_repeat_count(laps[axis], metal::floor(laps[axis])), 1.0F) : 0.0F; });
     const float2 stretch = metal::select(float2(1.0F), cells / metal::max(laps, FLT_MIN), cells > 0.0F);
     const metal::float2x2 steps(laid.dx.xy * stretch, laid.dy.xy * stretch);
