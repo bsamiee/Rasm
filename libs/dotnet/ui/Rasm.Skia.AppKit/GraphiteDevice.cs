@@ -85,19 +85,19 @@ public sealed class GraphiteDevice : IDisposable {
         using IMTLCommandBuffer? pending = Queue.CommandBuffer();
         return Optional(pending).ToFin(Fault.Of(SkiaReason.Refused, nameof(IMTLCommandQueue.CommandBuffer))).Bind(fence =>
             Submitted(frames.FoldM(Seq<ResourceLease>(), (leases, frame) => Recorded(frame.Drawable.Texture, frame.Color, frame.Space, frame.Record)
-                .Map(added => leases + added).MapFail(error => Released(leases).Return(error))).As(), Released).Map(leases => {
+                .Map(added => leases + added).MapFail(error => Released(leases).RunSafe().Match(Succ: _ => error, Fail: failed => error + failed))).As(),
+                static leases => Released(leases).Run(), leases => {
                     frames.Iter(frame => fence.PresentDrawable(frame.Drawable));
                     fence.AddCompletedHandler(completed => {
                         bool failed = completed.Status is MTLCommandBufferStatus.Error;
                         AppKitPaneHost.Main.Post(() => Seq(
-                            IO.lift(CheckAsyncWorkCompletion), IO.lift(() => Released(leases)), IO.lift(() => frames.Iter(frame => frame.OnCompleted(failed)))).RunEvery().Run());
+                            IO.lift(CheckAsyncWorkCompletion), Released(leases), frames.Map(frame => IO.lift(() => frame.OnCompleted(failed))).RunEvery()).RunEvery().Run());
                     });
                     fence.Commit();
-                    return frames.Iter(static frame => frame.OnSubmitted());
-                }));
+                }).Map(_ => frames.Iter(static frame => frame.OnSubmitted())));
     }
 
-    private static Unit Released(Seq<ResourceLease> leases) => leases.Iter(static lease => lease.Dispose());
+    private static IO<Unit> Released(Seq<ResourceLease> leases) => leases.Map(static lease => IO.lift(lease.Dispose)).RunEvery();
 
     private bool Current => s_shared.Value.Exists(held => ReferenceEquals(held, this));
 
@@ -111,17 +111,21 @@ public sealed class GraphiteDevice : IDisposable {
         }).Run().MapFail(error => error.IsExpected ? error : Fault.Of(SkiaReason.Refused, color, inner: error));
 
     [Description("Sends what was recorded to the GPU. What a refused batch recorded is dropped, and what it holds is let go once the GPU has read it")]
-    private Fin<T> Submitted<T>(Fin<T> drawn, Func<T, Unit> release)
-        => Try.lift(() => {
+    private Fin<Unit> Submitted<T>(Fin<T> drawn, Func<T, Unit> release, Action<T>? present = null)
+        => Try.lift(Fin<Unit> () => {
             using SKGraphiteRecording? recording = Recorder.Snap();
             return drawn.Bind(_ => Optional(recording).ToFin(Fault.Of(SkiaReason.Refused, nameof(SKGraphiteRecorder.Snap))))
                 .Bind(Fin<Unit> (snapped) => _context.InsertRecording(snapped) switch {
                     SKGraphiteInsertStatus.Success => unit,
                     var status => Fault.Of(SkiaReason.Refused, status),
                 })
-                .Bind(_ => Fault.Unless(_context.Submit() && !_context.IsDeviceLost, SkiaReason.Refused, Device.Name)
-                    .MapFail(error => ignore(_context.Submit(new SKGraphiteSubmitInfo { Sync = true })).Return(error)));
-        }).Run().MapFail(error => drawn.Iter(held => release(held)).Return(error)).Bind(_ => drawn);
+                .Bind(_ => Try.lift(Fin<Unit> () => Fault.Unless(_context.Submit() && !_context.IsDeviceLost, SkiaReason.Refused, Device.Name)
+                    .Map(_ => drawn.Iter(held => present?.Invoke(held)))).Run().MapFail(Drained));
+        }).Run().MapFail(error => drawn.Iter(held => release(held)).Return(error));
+
+    private Error Drained(Error error)
+        => Try.lift(() => _context.Submit(new SKGraphiteSubmitInfo { Sync = true })).Run()
+            .Match(Succ: _ => error, Fail: failed => error + failed);
 
     public void CheckAsyncWorkCompletion() {
         lock (s_gate)
