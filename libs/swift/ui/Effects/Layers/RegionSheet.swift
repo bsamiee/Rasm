@@ -51,10 +51,10 @@ private struct RowList<Row: BitwiseCopyable & Sendable>: Sendable {
     }
 }
 
-private struct SheetRows: Sendable {
+internal struct SheetRows: Sendable {
     let pictures: [any MTLTexture]
-    private let pixel: Float
-    private let encoding: shading_color_encoding
+    let pixel: Float
+    let encoding: shading_color_encoding
     private let groups: [RegionGroup]
     private let openings: [Float]
     private let bodies: Data
@@ -112,7 +112,7 @@ private struct SheetRows: Sendable {
         return unsafe body
     }
 
-    @unsafe private func withLayers<Value>(_ body: ([effect_layer]) -> Value) -> Value {
+    @unsafe func withLayers<Value>(_ body: ([effect_layer]) -> Value) -> Value {
         unsafe regions.withPlaces { regions in
             unsafe styles.withPlaces { styles in
                 unsafe lines.withPlaces { lines in
