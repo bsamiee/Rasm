@@ -176,7 +176,7 @@ extension Workload {
         Self("dragged") { stage in
             var stream = imaging_codec_stream.datamosh
             (stream.drag.field, stream.damage.pictures, stream.group) = (stage.clipMotion, .zero, 48)
-            return Datamosh(stream: stream, drag: .texture(try await stage.expansion()))
+            return Datamosh(stream: stream, drag: .picture(.texture(try await stage.expansion())))
         }.shows(light: 0.7...1.3, detail: 0.2...2, changed: 0.3...1)
         Self(SavedPicture(), "quality-75").shows(light: 0.95...1.05, detail: 0.4...1.05)
     }
@@ -200,8 +200,9 @@ extension Workload {
                 }, course: .form(hand: .pi / 6)), "6-layers"
         ).shows(light: 0.4...2.03, detail: 0.2...8, changed: 0.95...1)
         Self(HatchedLines.engraving(spacing: 6).with { lines in lines.bend = 0.4 }, "bent-by-light").shows(light: 0.4...2.1, detail: 0.8...12, changed: 0.95...1)
-        Self(HatchedLines.engraving(spacing: 6).with { lines in (lines.bend, lines.relief, lines.map) = (0.4, hatch_relief_normal, blank) }, "bent-by-normals") { stage in
-            try await stage.picture(.rgba16) { place in SIMD4<Float16>(SIMD4(0.5 * (Stage.normal(place) + 1), 1)) }
+        Self("bent-by-normals") { stage in
+            let normals = try await stage.picture(.rgba16) { place in SIMD4<Float16>(SIMD4(0.5 * (Stage.normal(place) + 1), 1)) }
+            return HatchedLines.engraving(spacing: 6).with { lines in (lines.bend, lines.relief, lines.map) = (0.4, hatch_relief_normal, .texture(normals)) }
         }.shows(light: 0.4...2.1, detail: 0.8...12, changed: 0.95...1)
         Self(Painting(painting: ImagePainting(sheet: .coldPressed, media: [.watercolor], steps: [.washed])), "watercolor").shows(light: 0.5...2.03, detail: 0.02...1.5, changed: 0.95...1)
         Self(Stipple(least: 1, greatest: 4).with { stipple in (stipple.drawing.dots, stipple.drawing.rounds, stipple.drawing.seed) = (8_192, 4, 9) }, "8192-dots").shows(

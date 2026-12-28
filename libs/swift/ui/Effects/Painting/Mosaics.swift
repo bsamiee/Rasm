@@ -2,11 +2,12 @@ internal import Color
 internal import Containers
 internal import CoreGraphics
 internal import CoreText
+internal import Encoding
 internal import Foundation
 public import Imaging
 public import ImagingLayout
 internal import MemberwiseInit
-@unsafe @preconcurrency public import Metal
+@unsafe @preconcurrency internal import Metal
 @unsafe @preconcurrency internal import MetalKit
 public import Rendering
 internal import ShadingLayout
@@ -15,13 +16,13 @@ internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct Mosaic: RenderedEffect, Simulated {
+@DefaultedCodable @MemberwiseInit(.public) public struct Mosaic: RenderedEffect, Simulated {
     public var work: imaging_mosaic = .regulatum
     public var block: EffectLength? = nil
     public var joint: EffectLength? = nil
     public var bevel: EffectLength? = nil
     public var grout: EffectColor? = nil
-    public var laid: [imaging_mosaic_role: any MTLTexture] = [:]
+    public var laid: [imaging_mosaic_role: FieldPicture] = [:]
     public var guides: RowGuides = RowGuides()
 
     public var clock: SimulationClock { guides.clock }
@@ -30,11 +31,6 @@ internal import Synchronization
     private var joints: EffectColor { grout ?? .light(work.setting.grout, opacity: work.setting.covering) }
 
     public var authoredColors: [EffectColor] { [joints] }
-
-    public static func == (left: Self, right: Self) -> Bool {
-        identical(left.work, right.work) && (left.block, left.joint, left.bevel, left.grout, left.guides) == (right.block, right.joint, right.bevel, right.grout, right.guides)
-            && left.laid.mapValues { picture in ObjectIdentifier(picture) } == right.laid.mapValues { picture in ObjectIdentifier(picture) }
-    }
 
     private func placed(in grout: SIMD4<Float>, over frame: EffectFrame) -> imaging_mosaic {
         var placed = work
@@ -53,19 +49,30 @@ internal import Synchronization
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
-        let placed = placed(in: frame.context.straight(joints, in: frame.context.working(for: source)), over: frame).held
+        let working = frame.context.working(for: source)
+        let placed = placed(in: frame.context.straight(joints, in: working), over: frame).held
+        let held = try self.laid.map { role, picture throws(RenderingError) -> (imaging_mosaic_role, (any MTLTexture)?) in
+            let numbers = picture.holding(.data)
+            return switch role {
+            case .detail, .edges: (role, try graph.texture(laying: numbers, over: textures, in: frame))
+            case .drawing, .pieces: (role, try graph.texture(laying: numbers, sampling: .nearest, over: textures, in: frame))
+            case .glasses, .borders, .colors: (role, try graph.texture(of: picture, as: metal_pixel_encoding(space: working, alpha: .straight), over: textures, in: frame))
+            default: (role, try graph.texture(of: numbers, over: textures, in: frame))
+            }
+        }
+        let laid = Dictionary(uniqueKeysWithValues: held).compactMapValues(\.self)
         try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
             input, output, graph throws(RenderingError) in
-            try guides.passes(Self.self, for: (input.pixelFormat, placed.size, placed.proportion), of: input, into: output, by: textures, in: frame, into: &graph) { step, shown, stream in
+            try guides.passes(Self.self, for: (input.pixelFormat, placed.size, placed.proportion), of: input, into: output, by: textures, in: frame, into: &graph) { step, led, shown, stream in
                 var placed = placed
                 placed.course = guides.course(work.course, at: step)
-                return placed.plan(of: input, led: guides.pictures, reading: laid, into: shown, on: stream, step: stream.map { _ in step.index })
+                return placed.plan(of: input, led: led, reading: laid, into: shown, on: stream, step: stream.map { _ in step.index })
             }
         }
     }
 }
 
-@MemberwiseInit(.public) public struct GlyphMosaic: RenderedEffect, Simulated {
+@DefaultedCodable @MemberwiseInit(.public) public struct GlyphMosaic: RenderedEffect, Simulated {
     public enum Glyphs: Hashable, Sendable {
         case text([String], font: String? = nil)
         case shapes([Path])
@@ -152,11 +159,40 @@ internal import Synchronization
         let set = placed.held
         try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
             input, output, graph throws(RenderingError) in
-            try guides.passes(Self.self, for: (input.pixelFormat, set.size, set.aspect), of: input, into: output, by: textures, in: frame, into: &graph) { step, shown, stream in
+            try guides.passes(Self.self, for: (input.pixelFormat, set.size, set.aspect), of: input, into: output, by: textures, in: frame, into: &graph) { step, led, shown, stream in
                 var page = set
                 page.course = guides.course(set.course, at: step)
-                return page.plan(of: input, from: glyphs, led: guides.pictures, into: shown, on: stream, step: stream.map { _ in step.index })
+                return page.plan(of: input, from: glyphs, led: led, into: shown, on: stream, step: stream.map { _ in step.index })
             }
+        }
+    }
+}
+
+// --- [DOCUMENTS] -----------------------------------------------------------------------
+
+extension imaging_mosaic_role: @retroactive CodingKeyRepresentable {}
+
+extension GlyphMosaic.Glyphs: Codable {
+    private enum CodingKeys: CodingKey { case text, font, shapes }
+
+    public init(from decoder: any Decoder) throws(any Error) {
+        let stated = try decoder.container(keyedBy: CodingKeys.self)
+        let drawn = try stated.decodeIfPresent([String].self, forKey: .shapes)
+        let shapes = drawn?.compactMap { text in Path(text) }
+        switch shapes {
+        case let shapes? where shapes.count == drawn?.count: self = .shapes(shapes)
+        case .some: throw DecodingError.dataCorruptedError(forKey: .shapes, in: stated, debugDescription: "One of these shapes is no path. A path states the points of a step before its letter: 0 0 m 10 0 l h")
+        case nil: self = .text(try stated.decode([String].self, forKey: .text), font: try stated.decodeIfPresent(String.self, forKey: .font))
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        var stated = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .text(let text, let font):
+            try stated.encode(text, forKey: .text)
+            try stated.encodeIfPresent(font, forKey: .font)
+        case .shapes(let shapes): try stated.encode(shapes.map(\.description), forKey: .shapes)
         }
     }
 }

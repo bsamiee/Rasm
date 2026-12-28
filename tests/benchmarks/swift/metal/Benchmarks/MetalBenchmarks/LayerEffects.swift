@@ -9,7 +9,6 @@ internal import SwiftUI
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-let blank = Image(size: CGSize(width: 1, height: 1)) { _ in }
 private let middle = CGPoint(x: 960, y: 540)
 private let rim = LayerStyle.stroke(RegionLine(thickness: 1.5), color: .white)
 private let joined = LayerOutline.joined([0.1, 0.3].map { origin in SurfaceRegion(CGRect(x: 1_920 * origin, y: 1_080 * origin, width: 576, height: 324), radius: 12) }, flow: 64)

@@ -31,24 +31,18 @@ extension Workload {
             })
     }
 
-    init<Drawn: ComputeEffect>(_ regime: String, from start: Double = 0, effect: @escaping @Sendable (Stage) async throws(any Error) -> Drawn) {
-        self.init(drawing: regime, from: start) { stage in (try await effect(stage), nil) }
-    }
-
-    init<Drawn: ComputeEffect>(_ effect: Drawn, _ regime: String, from start: Double = 0, reading picture: @escaping @Sendable (Stage) async throws(any Error) -> (any MTLTexture)? = { _ in nil }) {
-        self.init(drawing: regime, from: start) { stage in (effect, try await picture(stage)) }
-    }
-
-    private init<Drawn: ComputeEffect>(drawing regime: String, from start: Double, _ make: @escaping @Sendable (Stage) async throws(any Error) -> (effect: Drawn, picture: (any MTLTexture)?)) {
+    init<Drawn: ComputeEffect>(_ regime: String, from start: Double = 0, effect make: @escaping @Sendable (Stage) async throws(any Error) -> Drawn) {
         self.init(String(describing: Drawn.self), regime) { stage in
-            let (effect, picture) = try await make(stage)
+            let effect = try await make(stage)
             let (session, frame) = (ComputeEffectSession(device: stage.device), EffectFrame(covering: stage.output))
             return { step, graph throws(RenderingError) in
-                let textures = EffectTextures(source: stage.photographs[step % 2], picture: picture, destination: stage.output, session: session)
+                let textures = EffectTextures(source: stage.photographs[step % 2], destination: stage.output, session: session)
                 try graph.encode(effect, textures, in: frame.at(start + Double(step) / 60))
             }
         }
     }
+
+    init(_ effect: some ComputeEffect, _ regime: String, from start: Double = 0) { self.init(regime, from: start) { _ in effect } }
 
     // --- [CLAIMS]
 
