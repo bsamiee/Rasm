@@ -3,14 +3,12 @@
 from collections.abc import Callable, Iterator, Mapping
 from functools import cache
 from itertools import starmap
-from math import tau
+from math import sqrt, tau
 from types import MappingProxyType
 from typing import Final
 
 import bpy
 from expression import Ok, option
-import numpy
-from numpy.typing import NDArray
 
 from rasm.datablocks.rna.structs import rna_definition
 from rasm.datablocks.rna.values import Value
@@ -269,7 +267,7 @@ def _filmed(native: Mapping[str, Input], /) -> dict[str, Input]:
 def conductor_colors(ior: Input, extinction: Input, /) -> tuple[Input, Input]:
     """Colors of a metal from its complex index of refraction in each band: seen head-on, and the tint OpenPBR multiplies them by at the angle whose cosine is a seventh."""
 
-    def projected[V: (NDArray[numpy.float64], Expr)](n: V, k: V, root: Callable[[V], V], /) -> tuple[V, V]:
+    def projected[V: (float, Expr)](n: V, k: V, root: Callable[[V], V], /) -> tuple[V, V]:
         cosine, sine2, n2, k2 = 1.0 / 7.0, 48.0 / 49.0, n * n, k * k
         facing = 1.0 - 4.0 * n / (n2 + 2.0 * n + 1.0 + k2)
         held = n2 - k2 - sine2
@@ -280,8 +278,8 @@ def conductor_colors(ior: Input, extinction: Input, /) -> tuple[Input, Input]:
         return facing, 0.5 * across * (1.0 + along) / (facing + (1.0 - facing) * (1.0 - cosine) ** 5)
 
     if isinstance(ior, tuple) and isinstance(extinction, tuple):
-        red, edge = (numpy.clip(color, 0.0, 1.0).tolist() for color in projected(numpy.array(ior[:3], numpy.float64), numpy.array(extinction[:3], numpy.float64), numpy.sqrt))
-        return (*red, 1.0), (*edge, 1.0)
+        bands = tuple(projected(float(n), float(k), sqrt) for n, k in zip(ior[:3], extinction[:3], strict=True))
+        return (*(min(max(face, 0.0), 1.0) for face, _ in bands), 1.0), (*(min(max(edge, 0.0), 1.0) for _, edge in bands), 1.0)
     facing, tint = projected(vector_math("MAXIMUM", ior, 0.0), vector_math("MAXIMUM", extinction, 0.0), lambda square: square**0.5)
     return combine_color(*(unit_factor(lane) for lane in lanes(facing))), combine_color(*(unit_factor(lane) for lane in lanes(tint)))
 

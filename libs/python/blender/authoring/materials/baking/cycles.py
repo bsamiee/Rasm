@@ -20,7 +20,7 @@ from rasm.datablocks.rna.structs import path_from_id, struct_at
 from rasm.datablocks.rna.writes import write
 from rasm.materials.baking.positions import evaluate_as_rendered, scene_of, slot_materials, unfold
 from rasm.materials.slots import replace_material
-from rasm.nodes.expressions.values import Expr, Input, socket_type_of
+from rasm.nodes.expressions.values import Input, socket_type_of
 from rasm.nodes.groups.definitions import NodeGroup
 from rasm.nodes.groups.graphs import RESULT
 from rasm.nodes.interfaces.panels import Interface
@@ -293,10 +293,10 @@ def _routed(
     match item.source:
         case str():
             return Ok(None)
-        case int() | float() | tuple() | Expr() as field:
-            shared, stated = field_tree(scope, {RESULT: field}), None
-        case held:
+        case Mapping() | None as held:
             shared, stated = None, held
+        case field:
+            shared, stated = field_tree(scope, {RESULT: field}), None
 
     def found(material: bpy.types.Material | None, tree: bpy.types.ShaderNodeTree, /) -> Outcome[Signal | bpy.types.ShaderNodeTree]:
         if stated is not None:

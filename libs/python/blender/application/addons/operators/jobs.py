@@ -48,10 +48,12 @@ class Job:
     def advance(self) -> None:
         """Takes one step. One that raises ends the job in its fault."""
         match bpy_call(self.title, self.steps.__next__):
-            case Ok(Ok() | Error() as answer):
-                self.answer = answer
-            case Ok(share):
-                self.share = share
+            case Ok(step):
+                match step:
+                    case Ok() | Error():
+                        self.answer = step
+                    case _:
+                        self.share = step
             case Error((fault, *_)):
                 self.answer = Error(Fault.of(Reason.FAILED, self.title, fault.cause))
 
