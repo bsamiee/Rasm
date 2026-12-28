@@ -24,7 +24,7 @@ case ${output} in
             linux*)
                 library=$("${compiler[0]}" -print-file-name=libc++.a)
                 support=$("${compiler[0]}" -print-file-name=libc++abi.a)
-                runtime=(-nostdlib++ "-Wl,--exclude-libs,ALL" "${library}" "${support}")
+                runtime=(-nostdlib++ -static-libgcc "-Wl,--exclude-libs,ALL" "${library}" "${support}")
                 ;;
         esac
         "${compiler[@]}" -fPIC -shared "${folder}/rows.cpp" -x c++-cpp-output "$@" -x none "${runtime[@]}" -o "${work}/output"
