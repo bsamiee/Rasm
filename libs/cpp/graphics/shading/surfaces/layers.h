@@ -508,18 +508,16 @@ struct Base_lobes {
         };
         const auto wall = [&] {
             const Inner_wall inner = substance.inner;
-            const auto seen = [&](const float share, const float added, const auto turned) {
-                return share > 0.0F ? gathered(substance.wall_facets(added),
-                                          turned(-view),
-                                          [&](const Microfacets lobe) {
-                                              const float3 color = outgoing.passed * safe_div(share, inner.whole());
-                                              return responding<4U>(color, float4(0.0F), Steady{}, [&, lobe](const Incidence at) {
-                                                  return share * substance.clear() * walled(lobe, turned(at.inside * frame), at.radius).value;
-                                              });
-                                          })
-                                    : float3(0.0F);
+            const auto seen = [&](const float share, const bool turns) {
+                const auto passing = [&](const float3 toward) { return turns ? inner.turned(toward) : toward; };
+                const auto response = [&](const Microfacets lobe) {
+                    return responding<4U>(outgoing.passed * safe_div(share, inner.whole()), float4(0.0F), Steady{}, [&, lobe](const Incidence at) {
+                        return share * substance.clear() * walled(lobe, passing(at.inside * frame), at.radius).value;
+                    });
+                };
+                return share > 0.0F ? gathered(substance.wall_facets(turns ? inner.variance : 0.0F), passing(-view), response) : float3(0.0F);
             };
-            return seen(inner.open(), 0.0F, [](const float3 toward) { return toward; }) + seen(inner.share * inner.passed, inner.variance, [&](const float3 toward) { return inner.turned(toward); });
+            return seen(inner.open(), false) + seen(inner.share * inner.passed, true);
         };
         const auto side = [&](const float outward, const float3 color, const float3 kept, const float glowing) {
             const auto response = responding<1U>(color * kept, metamerism, Steady{}, [&](const Incidence at) { return at.density * kept * respread(at.inside * frame); });
@@ -936,15 +934,6 @@ struct Response {
     template <typename Around>
     [[gnu::always_inline]] auto lit(const Around around) const -> Seen_light {
         return lobes.lit(around);
-    }
-
-    template <uint Taps = 16U, typename Radiance, typename Sequence>
-    auto gathered(const Radiance incoming, const Sequence sequence) const -> float3 {
-        const auto traced = [&](const uint tap, const float3 sum) {
-            const Sampled found = sample(sequence.triple(tap));
-            return found.density > 0.0F ? sum + found.throughput * incoming(found.direction, 1.0F / (float(Taps) * found.density)) : sum;
-        };
-        return fold(Steps<Taps>(), float3(0.0F), traced) / float(Taps);
     }
 
     template <uint Taps = 4U, typename Emitter, typename Sequence>
