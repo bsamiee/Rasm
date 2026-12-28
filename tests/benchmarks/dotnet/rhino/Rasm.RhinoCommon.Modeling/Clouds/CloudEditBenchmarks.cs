@@ -1,6 +1,5 @@
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
-using Rasm.RhinoCommon.Modeling.Clouds;
 
 namespace Rasm.RhinoCommon.Modeling.Benchmarks.Clouds;
 

@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling.Surfaces;
@@ -55,4 +56,63 @@ public sealed record PrimitiveBrep : ISingleOperation<GeometricPrimitive, Brep> 
             from faces in Calls.Many(() => Brep.CreatePlanarBreps(loops, tolerances.Absolute))
             from face in new Shapes<Brep>(faces).Only
             select face).Bracket();
+}
+
+public sealed record BrepConversion : ISingleOperation<GeometryBase, Brep> {
+    public bool SplitKinkyFaces { get; init; }
+
+    public bool TrimMeshTriangles { get; init; } = true;
+
+    public bool PackFaces { get; init; }
+
+    public Option<SubDToBrepOptions.ExtraordinaryVertexProcessOption> ExtraordinaryVertices { get; init; }
+
+    public IO<Brep> Run(Conditions conditions, GeometryBase subject) => Converted(subject);
+
+    internal static IO<Brep> Scoped(GeometryBase source) => source is Brep brep ? IO.pure(brep) : Scopes.Acquired(new BrepConversion().Converted(source));
+
+    private IO<Brep> Converted(GeometryBase subject)
+        => Calls.OnGeometry([subject], subject switch {
+            Brep brep => Calls.Of(brep.DuplicateBrep),
+            BrepFace face => Calls.Of(() => face.DuplicateFace(duplicateMeshes: false)),
+            Extrusion extrusion => Calls.Of(() => extrusion.ToBrep(SplitKinkyFaces)),
+            Surface surface => Calls.Of(surface.ToBrep),
+            Mesh mesh => Calls.Of(() => Brep.CreateFromMesh(mesh, TrimMeshTriangles)),
+            SubD subd => use(() => ExtraordinaryVertices.Map(process => new SubDToBrepOptions(PackFaces, process))
+                    .IfNone(() => PackFaces ? SubDToBrepOptions.DefaultPacked : SubDToBrepOptions.DefaultUnpacked))
+                .Bind(options => Calls.Of(() => subd.ToBrep(options)))
+                .Bracket(),
+            _ => Calls.Of(() => Brep.TryConvertBrep(subject)),
+        });
+}
+
+[SmartEnum]
+public sealed partial class BrepCombination : IOperation<Seq<Brep>, Shapes<Brep>> {
+    public static readonly BrepCombination Joined = new(static (tolerances, breps) =>
+        Shapes<Brep>.Mapped(() => (Brep.JoinBreps(breps, tolerances.Absolute, tolerances.Angle, out List<int[]> map), map), minimum: 1));
+    public static readonly BrepCombination Appended = new(static (_, breps) => Whole(breps,
+        Scopes.Transfer(static () => new Brep(), made => IO.lift(() => breps.Iter(made.Append)).Bind(_ => Calls.Of(() => made)))));
+    public static readonly BrepCombination Merged = new(static (tolerances, breps) => Whole(breps, Calls.Of(() => Brep.MergeBreps(breps, tolerances.Absolute))));
+    public static readonly BrepCombination Enclosed = new(static (tolerances, breps) =>
+        Calls.Many(() => Brep.CreateSolid(breps, tolerances.Absolute)).Map(static solids => new Shapes<Brep>(solids)));
+
+    [UseDelegateFromConstructor]
+    internal partial IO<Shapes<Brep>> Combined(Tolerances tolerances, Seq<Brep> breps);
+
+    public IO<Shapes<Brep>> Run(Conditions conditions, Seq<Brep> breps) => Attempt(conditions, breps).Bind(static made => made.Whole);
+
+    public IO<Shapes<Brep>> Attempt(Conditions conditions, Seq<Brep> breps)
+        => Operations.Abandonable(breps, held =>
+            from sorted in held.Map(static (brep, source) => (Source: source, Item: brep))
+                .Apart(conditions with { Progress = None }, static brep => IO.lift(() => Calls.Validated<Brep>(brep, nameof(BrepCombination))))
+            from made in sorted.Made.IsEmpty && !sorted.Refused.IsEmpty
+                ? IO.pure(new Shapes<Brep>())
+                : Combined(conditions.Tolerances, sorted.Made.Map(static row => row.Made).Strict())
+            select made with {
+                Sources = made.Sources.Map(owners => owners.Map(owner => sorted.Made[owner].Source).Strict()).Strict(),
+                Refused = sorted.Refused,
+            });
+
+    private static IO<Shapes<Brep>> Whole(Seq<Brep> breps, IO<Brep> combined)
+        => combined.Map(made => new Shapes<Brep>(made) { Sources = [toSeq(Range(0, breps.Count))] });
 }

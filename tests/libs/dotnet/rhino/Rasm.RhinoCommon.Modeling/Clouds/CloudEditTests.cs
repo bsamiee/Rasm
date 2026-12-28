@@ -1,7 +1,6 @@
 using System.Drawing;
 using CsCheck;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Modeling.Clouds;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.Clouds;

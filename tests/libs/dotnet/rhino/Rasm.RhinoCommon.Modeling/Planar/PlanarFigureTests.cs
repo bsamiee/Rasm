@@ -1,6 +1,5 @@
 using CsCheck;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Modeling.Planar;
 using Rhino;
 using Xunit;
 
