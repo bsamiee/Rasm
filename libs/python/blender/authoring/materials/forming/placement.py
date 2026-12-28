@@ -1,6 +1,6 @@
-"""Processes in a material as nodes an artist owns: placed, brought up to date, varied from object to object, moving a mesh and wetted by rain."""
+"""Processes in a material as nodes an artist owns: placed, brought up to date, varied from object to object, moving a mesh, wetted by rain and cracked along drawn curves."""
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from contextlib import ExitStack
 from functools import partial, reduce
 from itertools import chain, count
@@ -16,6 +16,7 @@ from rasm.datablocks.ids.ownership import OwnershipTag, property_identifier
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
+from rasm.materials.forming.aggregates import Fractures, trace_distances
 from rasm.materials.forming.fields import Place
 from rasm.materials.forming.processes import Process, Stock
 from rasm.materials.forming.recipes import PROCESSES
@@ -75,7 +76,7 @@ class Placed(msgspec.Struct, frozen=True, kw_only=True):
     """What a node was placed from: the key of its process or function, and the values that shape its group in place of filling a socket."""
 
     source: Identifier
-    shape: dict[str, object] = msgspec.field(default_factory=dict[str, object])
+    shape: Mapping[str, object]
 
     @classmethod
     def of(cls, item: Process | GroupFunction[...], /) -> "Placed":
@@ -462,17 +463,39 @@ def rain_on(receiver: bpy.types.Object, /, *, attribute: str = "water", meters_p
     Returns:
         The modifier, whose inputs are the weather.
     """
-    wetting = Water(attribute=attribute)
+    return _written(receiver, storm, {"attribute": attribute, "flow_meters_per_unit": meters_per_unit}, Water(attribute=attribute), meters_per_unit, scope)
+
+
+def crack_along(
+    receiver: bpy.types.Object, curves: Sequence[bpy.types.Object], /, *, attribute: str = "drawn_cracks", meters_per_unit: float = 1.0, scope: ExitStack | None = None
+) -> Outcome[bpy.types.NodesModifier]:
+    """Opens drawn curves as cracks in an object, those of up to three objects as three generations, the widest first.
+
+    The distances are a modifier and the cracks a Fractures process, both under one attribute. The
+    process grows none of its own until its Share is raised.
+
+    Returns:
+        The modifier, whose inputs name the curves.
+    """
+    if not 0 < len(curves) <= 3:
+        return Error(Fault.of(Reason.OUTSIDE, receiver, len(curves), member="one to three objects of curves"))
+    inputs = {"attribute": attribute, "meters_per_unit": meters_per_unit, **dict(zip(("primary", "secondary", "tertiary"), curves, strict=False))}
+    return _written(receiver, trace_distances, inputs, Fractures(attribute=attribute, share=0.0), meters_per_unit, scope)
+
+
+def _written(
+    receiver: bpy.types.Object, group: GroupFunction[...], inputs: Mapping[Identifier, Value | bpy.types.ID], reading: Process, meters_per_unit: float, scope: ExitStack | None, /
+) -> Outcome[bpy.types.NodesModifier]:
+    """Gives an object a modifier that writes an attribute, and its material the process that reads it where it has none yet."""
     material = receiver.active_material
     trees = () if material is None else tree_of(material).map(lambda tree: nested((tree,))).default_value(())
-    wetted = any(Placed.read(node) == Some(Placed.of(wetting)) for tree in trees for node in tree.nodes)
+    read = any(Placed.read(node) == Some(Placed.of(reading)) for tree in trees for node in tree.nodes)
     with ExitStack() as rollback:
-        wet = Ok(()) if wetted else place_processes(receiver, (wetting,), meters_per_unit=meters_per_unit, scope=rollback)
-        group = wet.bind(lambda _: storm.group.install(NAMESPACE, versioned=True, scope=rollback)).bind(partial(typed, bpy.types.GeometryNodeTree, receiver))
-        inputs: dict[Identifier, Value] = {"attribute": attribute, "flow_meters_per_unit": meters_per_unit}
-        return commit(group.bind(lambda tree: attach_modifier(tree, receiver, NAMESPACE, inputs, scope=rollback)), rollback, scope)
+        worn = Ok(()) if read else place_processes(receiver, (reading,), meters_per_unit=meters_per_unit, scope=rollback)
+        installed = worn.bind(lambda _: group.group.install(NAMESPACE, versioned=True, scope=rollback)).bind(partial(typed, bpy.types.GeometryNodeTree, receiver))
+        return commit(installed.bind(lambda tree: attach_modifier(tree, receiver, NAMESPACE, inputs, scope=rollback)), rollback, scope)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["SURFACE_CHAIN", "control_socket", "displace", "place_processes", "rain_on", "update_processes", "vary_by_object"]
+__all__ = ["SURFACE_CHAIN", "control_socket", "crack_along", "displace", "place_processes", "rain_on", "update_processes", "vary_by_object"]

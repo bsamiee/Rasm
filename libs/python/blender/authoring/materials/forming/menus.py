@@ -22,7 +22,7 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import struct_at
 from rasm.datablocks.rna.values import length_scale
-from rasm.materials.forming.placement import displace, place_processes, rain_on, SURFACE_CHAIN, update_processes, vary_by_object
+from rasm.materials.forming.placement import crack_along, displace, place_processes, rain_on, SURFACE_CHAIN, update_processes, vary_by_object
 from rasm.materials.forming.processes import Process, summary
 from rasm.materials.forming.recipes import PROCESSES, RECIPES
 from rasm.nodes.groups.definitions import GroupFunction
@@ -121,7 +121,7 @@ class ProcessMenu(msgspec.Struct, frozen=True, kw_only=True):
 
         materials = (("materials", Button(OperatorCall(start, {"recipe": key}), text=label(key))) for key in self.recipes)
         processes = ((trade, Button(OperatorCall(place, {"process": f"{trade}_{name}"}), text=label(name))) for trade, group in self.processes.items() for name in group)
-        mesh = (("mesh", Button(displace_formed_material)), ("mesh", Button(rain_on_object)))
+        mesh = (("mesh", Button(item)) for item in (displace_formed_material, rain_on_object, crack_along_curves))
         menu = Menu.grouped((*materials, *processes, *mesh), key=self.key, description="Form a material from the processes it went through", search=True)
         return (
             Append(target=NODE_MT_add, items=(Button(menu),), condition=_SHADER_EDITOR),
@@ -181,6 +181,13 @@ def displace_formed_material(call: Call[ReliefChoice]) -> Outcome[OperatorResult
 def rain_on_object(call: Call) -> Outcome[OperatorResult]:
     """Rains on the active object, water and salt running over its mesh, at one moment or as the animation plays."""
     return _shown(call.context, "active_object", bpy.types.Object).bind(lambda receiver: rain_on(receiver, meters_per_unit=_scaled(call.context))).map(lambda _: Finished())
+
+
+@Operator.of(condition=ACTIVE_OBJECT, icon="MOD_EDGESPLIT")
+def crack_along_curves(call: Call) -> Outcome[OperatorResult]:
+    """Opens the selected curves as cracks in the active object, the first object of curves by name the widest."""
+    drawn = tuple(item for item in call.context.selected_objects if isinstance(item.data, bpy.types.Curve | bpy.types.Curves))
+    return _shown(call.context, "active_object", bpy.types.Object).bind(lambda receiver: crack_along(receiver, drawn, meters_per_unit=_scaled(call.context))).map(lambda _: Finished())
 
 
 _EDITS: Final = (

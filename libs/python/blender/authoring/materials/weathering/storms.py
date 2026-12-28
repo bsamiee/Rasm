@@ -7,17 +7,20 @@ import msgspec
 
 from rasm.materials.forming.fields import Amount, Length, profile, ruggedness, Share
 from rasm.materials.forming.processes import Coating, number, Process, SurfaceState
-from rasm.materials.weathering.transport import Budget, Exposed, Flow, Pores, Seconds, Solute, transport, Wetting
+from rasm.materials.weathering.transport import Exposed, Flow, Packet, Pores, prefixed, Seconds, Solute, transport, Wetting
 from rasm.nodes.expressions.conditions import compare, switch
+from rasm.nodes.expressions.textures import WhiteNoise
 from rasm.nodes.expressions.values import clamp, combine_transform, combine_xyz, Expr, Input, math, mix, positive, vector_math
-from rasm.nodes.expressions.zones import simulation_zone
+from rasm.nodes.expressions.zones import repeat_zone, simulation_zone
 from rasm.nodes.geometry.fields import capture_attribute, INDEX, named_attribute, object_geometry, POSITION, raycast, sample_at_nearest, self_object_transform, transform_geometry
 from rasm.nodes.groups.definitions import node_group
 from rasm.nodes.interfaces.sockets import Fixed
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-_LEAKING: Final = "storm_source"
+_ARRIVING: Final = "arriving"
+_FACE: Final = "storm_face"
+_FALL: Final = "storm_fall"
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -59,14 +62,32 @@ class Water(Process, frozen=True, kw_only=True):
 
 
 class Source(msgspec.Struct, frozen=True, kw_only=True):
-    """Gutter, sill, pipe or roof whose water lands on this mesh beside the rain, all of it, first where it is nearest."""
+    """Gutter, sill, spout, wire or nail that lets water go beside the rain. What misses this mesh, or lands on a shelter, is gone.
 
-    origin: Annotated[Input, bpy.types.NodeSocketObject, msgspec.Meta(description="Mesh the water leaves, which also keeps the rain off")] = None
+    Every part of it lets go alike: its faces, the edges and curves no face joins, each by its length,
+    and its lone vertices.
+    """
+
+    origin: Annotated[Input, bpy.types.NodeSocketObject, msgspec.Meta(description="Mesh, edges, points or curve the water leaves. Its faces also keep the rain off")] = None
     mask: Annotated[Input, bpy.types.NodeSocketString, msgspec.Meta(description="Attribute of it that says where it leaks, empty for all of it")] = ""
     rate: Annotated[Amount, msgspec.Meta(description="Water all of it lets go", extra={"unit": "m3/s", "usual": (0.0, 0.0001)})] = 0.0
     concentration: Annotated[Amount, msgspec.Meta(description="Salt or metal that water carries", extra={"unit": "kg/m3"})] = 0.0
-    storm: Annotated[Input, bpy.types.NodeSocketString, msgspec.Meta(description="Name of a storm on it, whose run-off takes the place of Mask, Rate and Concentration")] = ""
-    spread: Annotated[Length, msgspec.Meta(description="Distance below it over which its water reaches this mesh", extra={"usual": (0.02, 2.0)})] = 0.3
+    storm: Annotated[Input, bpy.types.NodeSocketString, msgspec.Meta(description="Name of a storm on it, whose water comes over as and when it runs off, in place of Mask, Rate and Concentration")] = (
+        ""
+    )
+    velocity: Annotated[Input, bpy.types.NodeSocketVectorVelocity, msgspec.Meta(description="Way and speed it leaves with, in meters a second in the world. 0 lets it drip")] = (0.0, 0.0, 0.0)
+    spread: Annotated[
+        Length, msgspec.Meta(description="Distance to this mesh a drip still runs onto, and below its faces over which one does. 0 lets every drop fall clear", extra={"usual": (0.02, 2.0)})
+    ] = 0.3
+
+
+class Fall(msgspec.Struct, frozen=True, kw_only=True):
+    """Drops with the place each came to, the face there counted from 1, and the seconds it took. The face is 0 in the air and -1 where something else caught it."""
+
+    drops: Expr
+    place: Annotated[Expr, bpy.types.NodeSocketVector]
+    face: Annotated[Expr, bpy.types.NodeSocketInt]
+    time: Expr
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -92,7 +113,9 @@ def storm(
     shelter: Annotated[Input, bpy.types.NodeSocketObject, msgspec.Meta(description="Roof, sill or neighbor that keeps water off")] = None,
     reach: Annotated[Length, msgspec.Meta(description="Farthest shelter or source that counts")] = 10.0,
     attribute: Annotated[Input, bpy.types.NodeSocketString, msgspec.Meta(description="Name the Water process of a material reads the storm by")] = "water",
-    guides: Annotated[Input, bpy.types.NodeSocketObject, msgspec.Meta(description="Curves drawn on the mesh for water to follow")] = None,
+    guides: Annotated[
+        Input, bpy.types.NodeSocketObject, msgspec.Meta(description="Curves drawn down the mesh. Water that lands near the head of one runs into it, and water beside it follows it")
+    ] = None,
     hold: Annotated[Length, msgspec.Meta(description="Distance from a curve at which it takes hold of the water", extra={"usual": (0.005, 0.2)})] = 0.04,
     source: Source = Source(),
     flow: Flow = Flow(),
@@ -110,34 +133,38 @@ def storm(
         The mesh, with an `Exposed` record under the attribute on its points and a `Budget` on its faces.
     """
     area, scale, unmoved = Expr.of(bpy.types.GeometryNodeInputMeshFaceArea, socket="Area"), positive(flow.meters_per_unit), combine_transform()
-    toward, normal = vector_math("SUBTRACT", (0.0, 0.0, 1.0), wind), Expr.of(bpy.types.GeometryNodeInputNormal, socket="True Normal", socket_type=bpy.types.NodeSocketVector)
-    donor, sent, relayed = object_geometry(source.origin, unmoved), Budget.under(source.storm), compare("NOT_EQUAL", source.storm, "")
-    leaking = switch(relayed, named_attribute(source.mask, default=1.0), sent.released_water)
-
-    def total(mesh: Expr, field: Expr, /) -> Expr:
-        """Sum over a mesh of what each square meter holds."""
-        return Expr.of(bpy.types.GeometryNodeAttributeStatistic, mesh, None, field * area, socket="Sum", domain="FACE") * scale * scale
+    normal = Expr.of(bpy.types.GeometryNodeInputNormal, socket="True Normal", socket_type=bpy.types.NodeSocketVector)
+    toward = vector_math("SUBTRACT", (0.0, 0.0, 1.0), wind)
+    donor, roof, curves = (object_geometry(item, unmoved) for item in (source.origin, shelter, guides))
 
     world = transform_geometry(geometry, self_object_transform())
-    ways = Expr.of(bpy.types.GeometryNodeJoinGeometry, (world, object_geometry(shelter, unmoved), Expr.of(bpy.types.GeometryNodeStoreNamedAttribute, donor, None, _LEAKING, leaking, domain="CORNER")))
-    above = raycast(ways, POSITION + normal * (0.001 / scale), vector_math("SCALE", vector_math("NORMALIZE", toward), reach / scale), named_attribute(_LEAKING))
+    above = raycast(Expr.of(bpy.types.GeometryNodeJoinGeometry, (world, roof, donor)), POSITION + normal * (0.001 / scale), vector_math("SCALE", vector_math("NORMALIZE", toward), reach / scale))
     open_face = positive(vector_math("DOT_PRODUCT", normal, toward)) + (1.0 - abs(normal["Z"])) * gusts
-    near = 1.0 / (1.0 + (above.at("Hit Distance") * scale / source.spread) ** 4.0)
-    world, landing = capture_attribute(world, "FACE", {"Rain": open_face * ~above, "Source": open_face * above.at("Attribute") * near})
-    falling, poured = (Expr.of(bpy.types.GeometryNodeSampleIndex, world, field, INDEX, domain="FACE") for field in landing.values())
-    share, ran_off, salt = poured / total(world, landing["Source"]), total(donor, sent.released_water), total(donor, sent.released_salt)
-    led = msgspec.structs.replace(flow, gravity=_guided(flow.gravity, guides, hold / scale))
+    world, falling = capture_attribute(world, "FACE", {"Rain": open_face * ~above})
+    numbered = Expr.of(bpy.types.GeometryNodeStoreNamedAttribute, world, None, _FACE, Expr.of(bpy.types.FunctionNodeIntegerMath, INDEX, 1, operation="ADD"), domain="FACE")
+
+    relayed, sent = compare("NOT_EQUAL", source.storm, ""), Packet.under(prefixed(source.storm, "packet"))
+    spacing = 0.5 * math("SQRT", Expr.of(bpy.types.GeometryNodeAttributeStatistic, world, None, area, socket="Mean", domain="FACE"))
+    shed = Expr.of(bpy.types.GeometryNodeSeparateComponents, donor, socket="Point Cloud", socket_type=bpy.types.NodeSocketGeometry)
+    drops = switch(relayed, _let_go(donor, spacing, source.spread), Expr.of(bpy.types.GeometryNodeSeparateGeometry, shed, sent.water > 0.0))
+    leaking = named_attribute(source.mask, default=1.0)
+    given = leaking / Expr.of(bpy.types.GeometryNodeAttributeStatistic, drops, None, leaking, socket="Sum", domain="POINT")
+    fall, part = _taken_in(_fallen(drops, source, toward, reach, vector_math("LENGTH", flow.gravity), numbered, roof, scale), curves, hold / scale, numbered)
+    led = msgspec.structs.replace(flow, gravity=_guided(flow.gravity, curves, hold / scale))
 
     def weathered(earlier: Expr | None, begin: Input[float], passing: Expr, /) -> Expr:
-        """Lets the weather of one interval pass, wet while it rains and dry after."""
-        inflow = share * switch(relayed, source.rate, ran_off / passing)
+        """Lets the weather of one interval pass, wet while it rains and dry after, what falls late in it still landing before its end."""
+        water, lasting = switch(relayed, source.rate * passing * given, sent.water), switch(relayed, passing, sent.duration)
+        landed = math("MINIMUM", sent.start + fall.time, math("MAXIMUM", sent.start, begin + passing - lasting))
+        packet = Packet(water=water * part, salt=switch(relayed, water * source.concentration, sent.salt) * part, start=switch(relayed, begin, landed), duration=lasting, face=fall.face)
         return transport(
             geometry,
-            falling * (rain / duration),
-            inflow,
-            inflow * switch(relayed, source.concentration, salt / ran_off),
+            Expr.of(bpy.types.GeometryNodeSampleIndex, world, falling["Rain"], INDEX, domain="FACE") * (rain / duration),
+            arrivals=packet.published(fall.drops, _ARRIVING, "POINT"),
+            arriving=_ARRIVING,
             earlier=earlier,
             attribute=attribute,
+            begin=begin,
             time=passing,
             rain_time=positive(duration - begin),
             step=step,
@@ -155,16 +182,80 @@ def storm(
     return Exposed.under(attribute).published(switch(positive(pace) > 0.0, weathered(None, 0.0, number(moment)), played), attribute, "POINT")
 
 
-def _guided(gravity: Input, guides: Input, width: Expr, /) -> Expr:
+# --- [DROPS]
+
+
+def _let_go(donor: Expr, spacing: Expr, spread: Input[float], /) -> Expr:
+    """Places drops over the faces of a source, along its edges and curves and at its lone vertices, a spacing apart, those of a face to run on somewhere below it."""
+    points, area = bpy.types.NodeSocketGeometry, Expr.of(bpy.types.GeometryNodeInputMeshFaceArea, socket="Area")
+    density = math("MAXIMUM", 1.0 / (spacing * spacing), 64.0 / Expr.of(bpy.types.GeometryNodeAttributeStatistic, donor, None, area, socket="Sum", domain="FACE"))
+    over = Expr(kind=bpy.types.GeometryNodeDistributePointsOnFaces, inputs=(("Mesh", donor), ("Density", density)), socket="Points", socket_type=points)
+    below = Expr.of(bpy.types.GeometryNodeStoreNamedAttribute, over, None, _FALL, WhiteNoise().node(combine_xyz(INDEX + 0.5)) * spread, domain="POINT")
+    loose = Expr.of(bpy.types.GeometryNodeInputMeshEdgeNeighbors, socket="Face Count", socket_type=bpy.types.NodeSocketInt) < 1
+    lone = Expr.of(bpy.types.GeometryNodeInputMeshVertexNeighbors, socket="Vertex Count", socket_type=bpy.types.NodeSocketInt) < 1
+    lines = Expr.of(
+        bpy.types.GeometryNodeJoinGeometry, (Expr.of(bpy.types.GeometryNodeMeshToCurve, donor, loose), Expr.of(bpy.types.GeometryNodeSeparateComponents, donor, socket="Curve", socket_type=points))
+    )
+    along = Expr(kind=bpy.types.GeometryNodeCurveToPoints, members={"mode": "LENGTH"}, inputs=(("Curve", lines), ("Length", spacing)), socket="Points", socket_type=points)
+    return Expr.of(bpy.types.GeometryNodeJoinGeometry, (below, along, Expr.of(bpy.types.GeometryNodeMeshToPoints, donor, lone, None, 0.0, mode="VERTICES")))
+
+
+def _fallen(drops: Expr, source: Source, toward: Expr, reach: Input[float], pull: Expr, numbered: Expr, roof: Expr, scale: Expr, /) -> Fall:
+    """Lets drips run onto the nearest face in reach, and every other drop fly until something catches it."""
+    face, down, thrown = named_attribute(_FACE, bpy.types.NodeSocketInt), toward * -1.0, vector_math("LENGTH", source.velocity) > 0.0
+    ways, drop = Expr.of(bpy.types.GeometryNodeJoinGeometry, (numbered, roof)), named_attribute(_FALL)
+    below = vector_math("SCALE", down, drop / scale)
+    place = POSITION + below
+    nearest = Expr.of(bpy.types.GeometryNodeProximity, numbered, None, place, target_element="FACES")
+    clear = ~(raycast(ways, POSITION, below) | raycast(roof, place, nearest - place))
+    drips = (thrown < 0.5) * clear * (nearest.at("Distance", bpy.types.NodeSocketFloat) * scale < source.spread)
+    start = {"place": nearest, "face": switch(drips > 0.0, 0, Expr.of(bpy.types.GeometryNodeSampleNearestSurface, numbered, face, None, place)), "time": math("SQRT", 2.0 * drop / pull) * drips}
+    drops, held = capture_attribute(drops, "POINT", start)
+
+    rising = vector_math("DOT_PRODUCT", source.velocity, (0.0, 0.0, 1.0))
+    flight = (rising + math("SQRT", rising * rising + 2.0 * pull * reach)) / pull
+    segments = switch(thrown, 1, 16)
+
+    def flown(seconds: Expr, /) -> Expr:
+        return POSITION + (vector_math("SCALE", source.velocity, seconds) + vector_math("SCALE", down, 0.5 * pull * seconds * seconds)) / scale
+
+    def cast(step: Expr, held: Fall, /) -> Fall:
+        begin, end = flight * step / segments, flight * (step + 1.0) / segments
+        way = flown(end) - flown(begin)
+        hit = raycast(ways, flown(begin), way, face)
+        caught, number_ = hit & compare("EQUAL", held.face, 0), hit.at("Attribute", bpy.types.NodeSocketInt)
+        state = {
+            "place": switch(caught, held.place, hit.at("Hit Position", bpy.types.NodeSocketVector)),
+            "face": switch(caught, held.face, switch(compare("GREATER_THAN", number_, 0), -1, number_)),
+            "time": switch(caught, held.time, begin + (end - begin) * hit.at("Hit Distance", bpy.types.NodeSocketFloat) / vector_math("LENGTH", way)),
+        }
+        points, state = capture_attribute(held.drops, "POINT", state)
+        return Fall(drops=points, **state)
+
+    end = repeat_zone(segments, Fall(drops=drops, **held), cast)
+    return msgspec.structs.replace(end, drops=Expr.of(bpy.types.GeometryNodeSeparateGeometry, end.drops, compare("GREATER_THAN", end.face, 0)))
+
+
+def _taken_in(fall: Fall, curves: Expr, hold: Expr, numbered: Expr, /) -> tuple[Fall, Expr]:
+    """Divides each drop among the curves whose heads it landed in reach of, the nearer taking more, and returns the share each copy of it has."""
+    integer = bpy.types.NodeSocketInt
+    drops, state = capture_attribute(fall.drops, "POINT", {"place": fall.place, "face": fall.face, "time": fall.time, "drop": INDEX})
+    count = Expr.of(bpy.types.GeometryNodeAttributeDomainSize, curves, socket="Spline Count", socket_type=integer, component="CURVE")
+    copies = Expr.of(bpy.types.GeometryNodeDuplicateElements, drops, None, Expr.of(bpy.types.FunctionNodeIntegerMath, count, 1, operation="ADD"), domain="POINT")
+    copy = copies.at("Duplicate Index", integer)
+    head = Expr(kind=bpy.types.GeometryNodeSampleCurve, inputs=(("Curves", curves), ("Curve Index", copy - 1.0)), socket="Position", socket_type=bpy.types.NodeSocketVector)
+    guided = compare("GREATER_THAN", copy, 0)
+    pull = guided * clamp(1.0 - vector_math("DISTANCE", state["place"], head) / hold)
+    total = Expr.of(bpy.types.GeometryNodeAccumulateField, pull, state["drop"], socket="Total", domain="POINT")
+    face = Expr.of(bpy.types.GeometryNodeSampleNearestSurface, numbered, named_attribute(_FACE, integer), None, head)
+    part = switch(guided, 1.0 - (total > 0.0), pull / total)
+    return Fall(drops=copies, place=state["place"], face=switch(guided, state["face"], face), time=state["time"]), part
+
+
+def _guided(gravity: Input, curves: Expr, width: Expr, /) -> Expr:
     """Turns gravity along the nearest of drawn curves, within a width of it."""
     place = self_object_transform() @ POSITION
-    points = Expr(
-        kind=bpy.types.GeometryNodeCurveToPoints,
-        members={"mode": "LENGTH"},
-        inputs=(("Curve", object_geometry(guides, combine_transform())), ("Length", width * 0.5)),
-        socket="Points",
-        socket_type=bpy.types.NodeSocketGeometry,
-    )
+    points = Expr(kind=bpy.types.GeometryNodeCurveToPoints, members={"mode": "LENGTH"}, inputs=(("Curve", curves), ("Length", width * 0.5)), socket="Points", socket_type=bpy.types.NodeSocketGeometry)
     nearest = Expr.of(bpy.types.GeometryNodeProximity, points, None, place, target_element="POINTS")
     along = vector_math("NORMALIZE", sample_at_nearest(points, points.at("Tangent", bpy.types.NodeSocketVector), place))
     held = nearest.at("Is Valid", bpy.types.NodeSocketBool) * clamp(2.0 - nearest.at("Distance", bpy.types.NodeSocketFloat) * 2.0 / width)
