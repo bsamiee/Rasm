@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Globalization;
 using System.Linq.Expressions;
+using System.Reflection;
 using System.Text.RegularExpressions;
 using LanguageExt.ClassInstances;
 using Rasm.RhinoCommon.Documents.Attachments;
@@ -39,7 +40,7 @@ public sealed partial record FieldText {
     private const char Mark = '\uffff';
 
     private static readonly Regex s_escaped = new(
-        $"""[\x00-\x1f"\\%]|(?=import|exec|clr|{string.Join('|', typeof(TextFields).GetMethods(BindingFlags.Public | BindingFlags.Static).Select(static field => field.Name).Distinct())})[a-z]""",
+        $"""[\x00-\x1f"\\%]|(?=import|exec|clr|{string.Join('|', typeof(TextFields).GetMethods(BindingFlags.Public | BindingFlags.Static).Select(static field => field.Name).Distinct(StringComparer.Ordinal))})[a-z]""",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private static readonly string s_percent = $"%<{Quoted("%")}>%";
     private static readonly HashMap<ExpressionType, string> s_operators = HashMap(

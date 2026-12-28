@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using Rasm.RhinoCommon.Modeling.Drawings;
 using Rasm.RhinoCommon.Modeling.Solids;
 using Rasm.RhinoCommon.Units;
 using Rasm.Traversals;
@@ -99,7 +100,7 @@ public sealed record CurveProjection(Operand Onto) : IOperation<Seq<Curve>, Proj
         };
 
     private static Fin<Seq<(Interval Span, int Guide)>> Nearest(double tolerance, Curve curve, Seq<GeometryBase> guides, Seq<BoundingBox> boxes, CancellationToken token) {
-        double coarse = double.Max(tolerance, boxes.Fold(0d, static (sum, box) => sum + box.Diagonal.Length) / int.Max(boxes.Count, 1));
+        double coarse = double.Max(tolerance, boxes.Sum(static box => box.Diagonal.Length) / int.Max(boxes.Count, 1));
         return Within(curve.Domain, toSeq(Range(0, guides.Count)).Strict()).Map(static parts => parts.Runs(static (prior, next) => prior.Guide == next.Guide)
             .Map(static run => (new Interval(run[0].Span.T0, run[^1].Span.T1), run[0].Guide)).Strict());
 

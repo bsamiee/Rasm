@@ -128,7 +128,7 @@ public sealed record SelectionState(string Name) : NamedState(Table, Name) {
     public IO<SelectionSet> Read(RhinoDoc doc)
         => Stored(doc)
             .Map(static references => references.Fold(SelectionSet.Empty, static (held, row) => row.Object() switch {
-                GripObject grip => held with { Grips = held.Grips + GripReference.Of(grip).Map(static found => (found, ObjectSelection.Persistent)).ToSeq() },
+                GripObject grip => held with { Grips = held.Grips + GripReference.Of(grip).Map(static found => (Grip: found, State: ObjectSelection.Persistent)).ToSeq() },
                 _ when row.GeometryComponentIndex is var part && !part.IsUnset() => held with { SubObjects = held.SubObjects.Add((row.ObjectId, part, ObjectSelection.Persistent)) },
                 _ => held with { Objects = held.Objects.Add((row.ObjectId, ObjectSelection.Persistent)) },
             }))

@@ -33,7 +33,7 @@ public sealed record SurfaceEdges : IOperation<GeometryBase, EdgeLines> {
             Mesh mesh => MeshFacets.Of(conditions.Tolerances, mesh).Bind(facets => Drawn(conditions, Placed(conditions.Tolerances, up, facets.Normals.Length, facets.Edges),
                 static (first, _) => Calls.Of<Curve>(() => new LineCurve(first.Chord)))),
             var solid => BrepConversion.Scoped(solid).Bind(brep => IO.lift(() => Divided(conditions.Tolerances, brep))
-                .Bind(pieces => Drawn(conditions, Placed(conditions.Tolerances, up, brep.Faces.Count, pieces), (first, last) => Calls.Of(() => {
+                .Bind(pieces => Drawn(conditions, Placed(conditions.Tolerances, up, brep.Faces.Count, pieces), (EdgePiece first, EdgePiece last) => Calls.Of<Curve>(() => {
                     BrepEdge edge = brep.Edges[first.Edge];
                     Interval span = new(first.Span.T0, last.Span.T1);
                     return span == edge.Domain ? edge.DuplicateCurve() : edge.Trim(span);

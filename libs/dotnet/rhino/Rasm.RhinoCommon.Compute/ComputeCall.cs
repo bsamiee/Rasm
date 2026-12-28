@@ -48,7 +48,7 @@ internal sealed record Request(string Path, Func<int, bool, Fin<(byte[] Json, in
 
     internal Request Returning(Seq<string> members)
         => Answer.Map(static type => s_answered.GetOrAdd(type, Projected)).Filter(static names => !names.IsEmpty).Match(
-            Some: names => this with { Answer = None, Parameters = Parameters + names.Map(name => (name, string.Join(',', members))).Strict() },
+            Some: names => this with { Answer = None, Parameters = Parameters + names.Map(name => (Key: name, Value: string.Join(',', members))).Strict() },
             None: () => Refused(members));
 
     private static Seq<string> Projected(Type declared) {
@@ -131,7 +131,7 @@ public static class ComputeCall {
                 NewExpression { Constructor.DeclaringType: var home } => home,
                 MemberExpression { Member: PropertyInfo { DeclaringType: var home } } => home,
                 _ => null,
-            } is { Namespace: var space } && s_served.Contains(space) => Requested(held, prefix).Map(asked => asked.Returning([part.Name])),
+            } is { Namespace: var space } && s_served.Contains(space, StringComparer.Ordinal) => Requested(held, prefix).Map(asked => asked.Returning([part.Name])),
             MemberExpression { Member: PropertyInfo { GetMethod: { } read }, Expression: var self } => Sent(read, Optional(self).ToSeq(), node.Type, prefix),
             MethodCallExpression { Method: var method, Object: var self, Arguments: var given } => Sent(
                 method,

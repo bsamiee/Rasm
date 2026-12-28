@@ -123,14 +123,14 @@ public static unsafe class DocumentEvents {
 
         public IO<Owned<T>> Follow<T>(IO<T> body)
             => from state in atomIO((Life: Option<Owned<T>>.None, Closed: false))
-               from life in Scopes.Owned(
+               from life in Scopes.Owned<T>(
                        from scope in IO.env
                        from closing in Closing.In(doc).Within(_ => state.SwapIO(static held => (held.Life, true))
-                           .Bind(held => held.Life.Match(Some: static owned => owned.Release, None: () => IO.lift(() => scope.Source.Cancel()))))
+                           .Bind(held => held.Life.Match(Some: static owned => owned.Release, None: () => IO.lift(scope.Source.Cancel))))
                        from open in IO.lift(() => Fault.Unless(doc.IsLive, RhinoReason.Missing, doc.RuntimeSerialNumber)).OnMainThread
                        from value in body
                        select value)
-                   .Catch(error => error.Is(Errors.Cancelled) && state.Value.Closed, _ => IO.fail<Owned<T>>(Ended(doc))).As()
+                   | @catch(error => error.Is(Errors.Cancelled) && state.Value.Closed, _ => IO.fail<Owned<T>>(Ended(doc)))
                from kept in state.SwapIO(held => (Some(life), held.Closed)).Bind(held => held.Closed ? life.Release >> IO.fail<Unit>(Ended(doc)) : unitIO)
                select life;
 
@@ -138,12 +138,12 @@ public static unsafe class DocumentEvents {
             => (from caller in IO.env
                 from life in doc.Follow(unitIO)
                 let closed = fun(() => life.Scope.Token.IsCancellationRequested && !caller.Token.IsCancellationRequested)
-                from result in work.Bracket().Scoped(Some(life.Scope)).Catch(error => error.Is(Errors.Cancelled) && closed(), _ => IO.fail<T>(Ended(doc))).As()
+                from result in work.Bracket().Scoped(Some(life.Scope)) | @catch(error => error.Is(Errors.Cancelled) && closed(), _ => IO.fail<T>(Ended(doc)))
                 from current in IO.lift(() => closed() ? Fin.Fail<T>(Ended(doc)) : result)
                 select current).Bracket();
     }
 
-    private static Error Ended(RhinoDoc doc) => Fault.Of(RhinoReason.Unfinished, doc.RuntimeSerialNumber);
+    private static Fault<RhinoReason> Ended(RhinoDoc doc) => Fault.Of(RhinoReason.Unfinished, doc.RuntimeSerialNumber);
 
     public static HostEvent<Unit> ModelChanged(RhinoDoc doc)
         => DocumentMark.Touches(doc).Choose(static change => Conversions.Present(change.Rescan || !change.Objects.IsEmpty, unit)) + UnitsChanged.In(doc).Signal();
@@ -152,9 +152,9 @@ public static unsafe class DocumentEvents {
         => when(IO.lift(() => headless.HasFlag(HeadlessSources.Application) || !RhinoApp.IsRunningHeadless), Scopes.Attached(
             from scope in IO.env
             from follows in IO.lift(static () => Ref(HashMap<uint, Owned<Unit>>()))
-            let followed = fun((uint serial) => IO.lift(() => RhinoDoc.Live(serial)).Bind(live => live.Traverse(doc =>
+            let followed = fun((uint serial) => (IO.lift(() => RhinoDoc.Live(serial)).Bind(live => live.Traverse(doc =>
                 Scopes.Replace(follows, serial, doc.Follow(follow(doc)).Map(unit))).As().Map(unit))
-                .Catch(error => error.Only(RhinoReason.Unfinished, RhinoReason.Missing) && RhinoDoc.Live(serial).IsNone, static _ => unitIO).As().Scoped(scope).OnMainThread)
+                | @catch(error => error.Only(RhinoReason.Unfinished, RhinoReason.Missing) && RhinoDoc.Live(serial).IsNone, static _ => unitIO)).Scoped(scope).OnMainThread)
             from post in coalesce switch {
                 true => MainLoop.Mailbox<uint, IO<Unit>>(static changes => Calls.Each(toSeq(changes.Values)).Map(unit)),
                 false => IO.pure(fun(static (uint _, IO<Unit> work) => work)),

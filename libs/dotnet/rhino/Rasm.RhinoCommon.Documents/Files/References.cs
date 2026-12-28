@@ -105,8 +105,8 @@ public static class Worksessions {
             from attached in IO.lift(() => Calls.Each(present, (model, index) => Fault.Unless(doc.Worksession.Attach(model.To()), RhinoReason.Declined, model, index)))
                 .Ensuring(outcome => when(outcome.IsFail, added.Bind(rows => unless(rows.IsEmpty,
                     Calls.Accepted(() => doc.Worksession.Detach(rows.Map(static model => model.SerialNumber)))))).As())
-            from models in added
-            select models).OnMainThread;
+            from joined in added
+            select joined).OnMainThread;
 
     private static Seq<WorksessionModel> Models(RhinoDoc doc) => Conversions.Rows(doc.Worksession.GetModels(checkForUpdates: false));
 

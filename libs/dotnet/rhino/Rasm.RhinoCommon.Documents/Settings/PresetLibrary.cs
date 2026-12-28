@@ -376,11 +376,11 @@ public sealed class PresetLibrary<T>(string name, JsonTypeInfo<T> json, StateRea
         => Scopes.Started<LiveView<Seq<DocumentEntry<PresetRecord>>>>(publish => IO.lift(() => Address(place)).Bind(address => address.Use(now, store =>
             _files.Live(store).Using(snapshot =>
                 from changes in snapshot.Subscribe()
-                from started in Serialized(snapshot.Read.Bind(initial => Retained(place, Entries(place, initial.Value))))
+                from started in Serialized(snapshot.Read.Bind((LiveReading<Seq<DocumentEntry<PresetRecord>>> initial) => Retained(place, Entries(place, initial.Value))))
                 from ready in publish(snapshot)
                 from watched in changes.ReduceIO(unit, (_, next) => (next.State switch {
-                    LiveState.Live => Serialized(snapshot.Read.Bind(latest => Retained(place, Entries(place, latest.Value))))
-                        .Bind(kept => Differences(kept.Before, kept.After, None) is { IsEmpty: false } others ? Signalled(others) : unitIO) | @catch(Lasting, Failed),
+                    LiveState.Live => Serialized(snapshot.Read.Bind((LiveReading<Seq<DocumentEntry<PresetRecord>>> latest) => Retained(place, Entries(place, latest.Value))))
+                        .Bind(((Option<Seq<PresetEntry<T>>> Before, Seq<PresetEntry<T>> After) kept) => Differences(kept.Before, kept.After, None) is { IsEmpty: false } others ? Signalled(others) : unitIO) | @catch(Lasting, Failed),
                     LiveState.Reconnecting or LiveState.Failed or LiveState.Disposed => next.Cause.Match(Some: Failed, None: static () => unitIO),
                 }).Map(static _ => Reduced.Continue(unit)))
                 select unit))));

@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using Rasm.RhinoCommon.Modeling.Curves;
 using Rasm.RhinoCommon.Units;
 
 namespace Rasm.RhinoCommon.Modeling.Surfaces;
@@ -18,7 +19,7 @@ public closed record EdgeConnection : IOperation<(BoundaryCurve First, BoundaryC
         public bool InteriorShapes { get; init; } = true;
         public Option<Vector3d> PlanarSections { get; init; }
 
-        public IO<Curve> Section(BoundaryCurve first, double at, BoundaryCurve second, double otherAt)
+        public static IO<Curve> Section(BoundaryCurve first, double at, BoundaryCurve second, double otherAt)
             => Calls.OnGeometry(first.Held + second.Held,
                 from sides in IO.lift(() => Sides(first, second))
                 from within in IO.lift(() => (Conversions.Within(sides.First.Span, at), Conversions.Within(sides.Second.Span, otherAt)).Apply(static (_, _) => unit).As())

@@ -159,13 +159,13 @@ public static class PlacedRecord {
         While a file differs from what is loaded, its pieces go by the ids known so far
         """)]
     internal static IO<Unit> Load(Func<IEnumerable<InstanceDefinition>> blocks) {
-        return IO.lift(() => toSeq(blocks().DistinctBy(static block => block.Id).Where(Unread)).Strict()).OnMainThread.Bind(static unread => unread.IterM(static block => (
+        return IO.lift(() => toSeq(blocks().DistinctBy(static block => block.Id).Where(Unread)).Strict()).OnMainThread.Bind(static unread => unread.IterM(static (InstanceDefinition block) => (
                 IO.lift(() => FilePath.From(block.SourceArchive)).Bind(path => Archives.Use(path,
                     model => IO.lift(() => Matched(model, block, Conversions.Rows(model.Objects).Filter(static item => !item.Attributes.IsInstanceDefinitionObject).Strict())).OnMainThread,
                     Some((File3dm.TableTypeFilter.InstanceDefinition | File3dm.TableTypeFilter.ObjectTable, File3dm.ObjectTypeFilter.Any))))
                 | @catch(static error => !error.IsCancellation, static _ => IO.pure(Seq<(Guid Member, Guid Name)>())))
             .Bind(named => IO.lift(() => {
-                Seq<(Guid Member, Guid Name)> known = (toSeq(block.GetObjectIds()).Map(static id => (id, id)) + named).Strict();
+                Seq<(Guid Member, Guid Name)> known = (toSeq(block.GetObjectIds()).Map(static id => (Member: id, Name: id)) + named).Strict();
                 _ = Filed(block.Object(0)).Swap(rows => rows.AddOrUpdateRange(known));
             }).OnMainThread)));
 
@@ -178,7 +178,7 @@ public static class PlacedRecord {
             Func<File3dmObject, bool> modeled = static item => item.Attributes.Space is not ActiveSpace.PageSpace;
             return Seq<Func<File3dmObject, bool>>(static _ => true, modeled, item => modeled(item) && Inner(item).ForAll(static inner => !inner.IsLinkedType))
                 .Map(rule => stored.Filter(rule).Strict()).Find(rows => rows.Count == members.Count).IfNone([])
-                .Zip(members).Bind(pair => Seq((pair.Second.Id, pair.First.Id)) + (pair.Second is InstanceObject { InstanceDefinition: { IsLinkedType: false } inner }
+                .Zip(members).Bind(pair => Seq((Member: pair.Second.Id, Name: pair.First.Id)) + (pair.Second is InstanceObject { InstanceDefinition: { IsLinkedType: false } inner }
                     ? Matched(model, inner, Inner(pair.First).ToSeq().Bind(static found => toSeq(found.GetObjectIds())).Choose(id => Optional(model.Objects.FindId(id))).Strict())
                     : [])).Strict();
 

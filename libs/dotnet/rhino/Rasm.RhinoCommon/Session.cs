@@ -463,7 +463,7 @@ public static class Session {
 
         public IO<T> Scoped(Option<EnvIO> scope = default) => IO.liftVAsync(environment => work.RunAsync((scope || ResolvePrimary().Map(static bound => bound.Scope)).IfNone(environment)));
 
-        internal IO<T> Blocking
+        public IO<T> Blocking
             => IO.lift(environment => {
                 int prior = s_blockingDepth.Value;
                 s_blockingDepth.Value = prior + 1;

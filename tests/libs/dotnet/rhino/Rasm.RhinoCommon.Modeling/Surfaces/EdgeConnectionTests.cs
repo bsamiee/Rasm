@@ -27,7 +27,7 @@ public sealed class EdgeConnectionTests {
         BoundaryCurve shared = new(solid.Edges[0]);
         BoundaryCurve naked = new(sheet.Edges[0]);
         (BoundaryCurve first, BoundaryCurve second) = firstShared ? (shared, naked) : (naked, shared);
-        _ = await Expect.FailReasonAsync(new EdgeConnection.Blend().Section(first, first.Curve.Domain.Mid, second, second.Curve.Domain.Mid), RhinoReason.Mismatched);
+        _ = await Expect.FailReasonAsync(EdgeConnection.Blend.Section(first, first.Curve.Domain.Mid, second, second.Curve.Domain.Mid), RhinoReason.Mismatched);
     }
 
     [Theory]
@@ -43,7 +43,7 @@ public sealed class EdgeConnectionTests {
         BoundaryCurve first = new(sheet.Edges[0]) { Continuity = firstEdge ? Unknown : BlendContinuity.Position };
         BoundaryCurve second = new(sheet.Edges[2]) { Continuity = firstEdge ? BlendContinuity.Position : Unknown };
         Fault<RhinoReason> fault = await (sectionOnly
-            ? Expect.FailReasonAsync(new EdgeConnection.Blend().Section(first, first.Curve.Domain.Mid, second, second.Curve.Domain.Mid), RhinoReason.Unsupported)
+            ? Expect.FailReasonAsync(EdgeConnection.Blend.Section(first, first.Curve.Domain.Mid, second, second.Curve.Domain.Mid), RhinoReason.Unsupported)
             : Expect.FailReasonAsync(new EdgeConnection.Blend().Run(ModelGrid.Model, (first, second)), RhinoReason.Unsupported));
         Assert.Equal(Unknown, Assert.IsType<BlendContinuity>(fault.Subject));
     }

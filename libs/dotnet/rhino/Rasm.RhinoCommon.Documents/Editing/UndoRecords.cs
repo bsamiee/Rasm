@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Events;
@@ -25,7 +27,7 @@ public sealed record UndoState(
     private (Seq<uint> Undoable, Seq<uint> Redoable) Serials
         => (Undoable.Map(static entry => entry.SerialNumber).Strict(), Redoable.Map(static entry => entry.SerialNumber).Strict());
 
-    public bool Equals(UndoState? other)
+    public bool Equals([NotNullWhen(true)] UndoState? other)
         => other is not null && Serials == other.Serials && Open == other.Open && Replaying == other.Replaying && Enabled == other.Enabled && MemoryBytes == other.MemoryBytes;
 
     public override int GetHashCode() => HashCode.Combine(Serials, Open, Replaying, Enabled, MemoryBytes);
@@ -96,12 +98,9 @@ public static class UndoRecords {
                     .Ensuring(Changed(static state => state with { Running = None }).Bind(_ => Release))).As().Map(unit));
 
         private IO<Unit> Run(CustomEvent held, IO<Unit> replay) {
-            IO<Unit> marked = IO.liftVAsync(async environment => {
-                s_replaying.Value = doc.RuntimeSerialNumber;
-                return await replay.RunAsync(environment).ConfigureAwait(false);
-            }).Bracket().Scoped(Some(scope));
+            IO<Unit> marked = replay.Holding(s_replaying, doc.RuntimeSerialNumber).Bracket().Scoped(Some(scope));
             return (held.Delivery is Delivery.Posted ? marked.Blocking.OnMainThread : marked)
-                .Catch(error => error.Is(Errors.Cancelled) && scope.Token.IsCancellationRequested, static _ => unitIO).As();
+                | @catch(error => error.Is(Errors.Cancelled) && scope.Token.IsCancellationRequested, static _ => unitIO);
         }
 
         private IO<Standing> Changed(Func<Standing, Standing> change)

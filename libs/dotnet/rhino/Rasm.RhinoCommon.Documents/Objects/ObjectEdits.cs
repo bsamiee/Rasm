@@ -232,19 +232,19 @@ public static unsafe class ObjectEdits {
 
         IO<T> Copied(ObjectRevision owner, AsyncSemaphore turn)
             => IO.env.Bind(parent => use(IO.liftAsync(env => turn.EnterAsync(env.Token))).Bind(_ =>
-                IO.lift(() => Current(doc, owner).Bind(found => Conversions.Cast<T>(found.Geometry, owner.Id))).Bind(stage.Copy).OnMainThread.Scoped(Some(parent))).Bracket());
+                IO.lift<T>(() => Current(doc, owner).Bind((RhinoObject found) => Conversions.Cast<T>(found.Geometry, owner.Id))).Bind(stage.Copy).OnMainThread.Scoped(Some(parent))).Bracket());
 
         IO<T> Made(T copy)
             => IO.liftAsync(env => Task.Run(() => edit(copy).Bind(made => ReferenceEquals(copy, made)
                 ? stage.Commit(copy, copy)
-                : Scopes.Transfer(IO.pure(made), owned => stage.Commit(copy, owned)).Bind(owned => IO.lift(() => {
+                : Scopes.Transfer(IO.pure(made), owned => stage.Commit(copy, owned)).Bind((T owned) => IO.lift<T>(() => {
                     copy.Dispose();
                     return owned;
                 }))).RunAsync(env).AsTask(), env.Token));
 
         IO<(Guid Id, Fin<Unit> Outcome)> Placed(ObjectRevision owner, int index, Fin<T> staged)
             => (from made in IO.lift(staged)
-                from live in IO.lift(() => Current(doc, owner).Bind(found => Conversions.Cast<T>(found.Geometry, owner.Id)))
+                from live in IO.lift<T>(() => Current(doc, owner).Bind((RhinoObject found) => Conversions.Cast<T>(found.Geometry, owner.Id)))
                 from written in unless(stage.Unchanged(live, made), Replace(doc, owner.Id, made, mode, preserveGrips).Map(unit)).As()
                 from dropped in IO.lift(made.Dispose)
                 select written).Try().runFin.As().Map(outcome => (owner.Id, outcome.MapFail(error => Located(owner.Id, index, error))));

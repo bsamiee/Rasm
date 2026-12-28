@@ -118,12 +118,12 @@ public sealed record SectionShapes : Shapes {
                     _drawing.Profiled(conditions.Tolerances, Cuts.Map(static cut => cut.Station).Strict(), placed[row.Index], row.Index, cache).Map(made => (row.Index, Made: made))).Scoped(Some(parent))
                 from background in Cuts.MapM(cut => cut.Background.MapM(row => row.Lines.Revised(conditions, placed).Map(finish => (row.View, Finish: finish))))
                 let made = fresh.ToFrozenDictionary(static row => row.Index, static row => row.Made)
-                from updated in IO.lift(() =>
+                from updated in IO.lift<SectionShapes>(() =>
                     from owned in Claim().ToFin(Fault.Of(RhinoReason.Unavailable, nameof(Updated)))
-                    from drawn in Calls.Each(background, static (rows, _) => Calls.Each(rows, static (row, _) => row.Finish().Map(lines => (row.View, Lines: lines))))
-                    let cuts = Cuts.Map((cut, at) => {
+                    from drawn in Calls.Each(background, static (rows, _) => Calls.Each(rows, static ((SectionView View, Func<Fin<HiddenLineShapes>> Finish) row, int _) => row.Finish().Map((HiddenLineShapes lines) => (row.View, Lines: lines))))
+                    let cuts = Cuts.Map((SectionCut cut, int at) => {
                         FrozenDictionary<int, SectionProfile> standing = cut.Profiles.ToFrozenDictionary(static profile => profile.Subject);
-                        return new SectionCut(cut.Station, held.Map((old, index) => old.Match(
+                        return new SectionCut(cut.Station, held.Map((Option<int> old, int index) => old.Match<Option<SectionProfile>>(
                             Some: was => Optional(standing.GetValueOrDefault(was)).Map(profile => profile with { Subject = index }),
                             None: () => made[index][at])).Somes().Strict(), drawn[at]);
                     }).Strict()
@@ -187,10 +187,10 @@ public sealed record Section(FrameArray Planes) : IOperation<Seq<DrawingSubject>
              from pieces in placed.Pieces.MapM(piece => Prepared(piece, tolerances.Absolute, cache, token))
              let clips = ClipCuts ? placed.Subject.Clips.Distinct().Strict() : []
              from rows in stations.Map(static (station, at) => (station.Frame, Index: at)).MapM(row => {
-                 IO<(Seq<Curve> Curves, Seq<Point3d> Points)> cut = pieces.MapM(intersect =>
+                 IO<(Seq<Curve> Curves, Seq<Point3d> Points)> cut = pieces.MapM((Func<Plane, (bool Accepted, Curve[] Curves, Point3d[] Points)> intersect) =>
                      from raw in Scopes.Captured(() => intersect(row.Frame), static result => result.Curves ?? [])
                      from accepted in IO.lift(token.IsCancellationRequested ? Errors.Cancelled : Fault.Unless(raw.Accepted, RhinoReason.Declined, (index, row.Frame), row.Index))
-                     from curves in Calls.Many(() => raw.Curves, minimum: 0)
+                     from curves in Calls.Many<Curve>(() => raw.Curves, minimum: 0)
                      select (Curves: curves, Points: Conversions.Rows(raw.Points))).Map(static made => (made.Bind(static piece => piece.Curves).Strict(), made.Bind(static piece => piece.Points).Strict()));
                  return (clips.IsEmpty ? cut : Clipped(cut, clips, tolerances.Absolute)).Bind(visible => visible.Curves.IsEmpty && visible.Points.IsEmpty
                      ? IO.pure(Option<SectionProfile>.None)
@@ -240,9 +240,9 @@ public sealed record Section(FrameArray Planes) : IOperation<Seq<DrawingSubject>
                 && pattern.Scale is > 0d and < double.PositiveInfinity), RhinoReason.OutOfRange, hatch))
             from local in IO.env
             from caps in Scopes.Acquired(Calls.Many(() => Brep.CreatePlanarBreps(loops, tolerance))).Scoped(Some(Caps ? parent : local))
-            from hatches in hatch.ToSeq().Bind(pattern => caps.Bind(cap => toSeq(Range(0, cap.Faces.Count)).Map(face => (Pattern: pattern, Cap: cap, Face: face)))).MapM(row =>
+            from hatches in hatch.ToSeq().Bind(pattern => caps.Bind(cap => toSeq(Range(0, cap.Faces.Count)).Map(face => (Pattern: pattern, Cap: cap, Face: face)))).MapM(((SectionHatch Pattern, Brep Cap, int Face) row) =>
                 from active in token.Active
-                from made in Scopes.Acquired(Calls.Of(() => Hatch.CreateFromBrep(row.Cap, row.Face, row.Pattern.PatternIndex, 0d, row.Pattern.Scale, plane.Origin))).Scoped(Some(parent))
+                from made in Scopes.Acquired(Calls.Of<Hatch>(() => Hatch.CreateFromBrep(row.Cap, row.Face, row.Pattern.PatternIndex, 0d, row.Pattern.Scale, plane.Origin))).Scoped(Some(parent))
                 from rotated in IO.lift(() => {
                     Vector3d direction = double.Cos(row.Pattern.Rotation) * plane.XAxis + double.Sin(row.Pattern.Rotation) * plane.YAxis;
                     made.PatternRotation = double.Atan2(direction * made.Plane.YAxis, direction * made.Plane.XAxis);

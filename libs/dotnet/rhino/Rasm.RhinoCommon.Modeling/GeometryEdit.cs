@@ -845,7 +845,7 @@ public closed record GeometryEdit : ISingleOperation<GeometryBase, GeometryBase>
                 from edges in IO.lift(() => Named(stage.Staged, ComponentIndexType.SubdEdge, Parts))
                 from rims in IO.lift(() => edges.IsEmpty
                     ? SubDChain.Sorted(stage.Staged, toSeq(stage.Staged.Edges).Filter(static edge => edge.FaceCount is 1).Map(static edge => edge.Id).Strict())
-                        .Map(chains => chains.Filter(chain => SubDChain.Looped(chain) && Short(chain.Sum(static edge => edge.VertexFrom.ControlNetPoint.DistanceTo(edge.VertexTo.ControlNetPoint))))
+                        .Map(chains => chains.Filter(chain => SubDChain.Looped(chain) && Short(chain.Sum(static (SubDEdge edge) => edge.VertexFrom.ControlNetPoint.DistanceTo(edge.VertexTo.ControlNetPoint))))
                             .Map(static chain => chain.Map(static edge => edge.Id).Strict()).Strict())
                     : Fin.Succ<Seq<Seq<uint>>>([edges.Map(static edge => unchecked((uint)edge)).Strict()]))
                 from patched in rims.MapM(rim => stage.Patched(rim, Patch, EdgeTag))

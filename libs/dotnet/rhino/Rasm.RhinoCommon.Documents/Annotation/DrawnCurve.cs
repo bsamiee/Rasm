@@ -97,8 +97,8 @@ public sealed record DrawnCurve(Curve Curve, Option<LineRole> Role) {
                let closed = loops.Filter(static loop => loop.IsClosed).Strict()
                from hatches in closed.IsEmpty ? IO.pure(Seq<Hatch>()) : Scopes.Acquired(Calls.Many(() => Hatch.Create(
                    closed, index, style.HatchRotationRadians, style.HatchScale, tolerance), minimum: 0))
-               from transformed in hatches.MapM(hatch => Calls.Accepted(() => hatch.Transform(placement))
-                   >> IO.lift(() => hatch.ScalePattern(placement))
+               from transformed in hatches.MapM((Hatch hatch) => Calls.Accepted(() => hatch.Transform(placement))
+                   >> IO.lift(() => { hatch.ScalePattern(placement); })
                    >> IO.pure(new GeometryPair(hatch, Some(held))))
                select transformed).As()
            select areas.IfNone(Seq<GeometryPair>());

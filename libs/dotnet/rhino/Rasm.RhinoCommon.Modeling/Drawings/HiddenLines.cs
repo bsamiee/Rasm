@@ -304,10 +304,10 @@ public sealed record HiddenLines(ViewportInfo View) : IOperation<Seq<DrawingSubj
             }
             from viewed in IO.lift(() => parameters.SetViewport(camera))
             from planes in IO.lift(() => clips.Iter(parameters.AddClippingPlane))
-            from added in IO.lift(() => Calls.Each(subjects, (row, index) => {
+            from added in IO.lift(() => Calls.Each(subjects, (PlacedSubject row, int index) => {
                 bool occluding = OccludingSections || row.Subject.OccludingSections;
                 List<Plane> own = (global + row.Subject.Clips).Distinct().ToList();
-                return Calls.Each(row.Pieces, (piece, _) => Fault.Unless(clips.Count > global.Count
+                return Calls.Each(row.Pieces, ((GeometryBase Shape, Transform Xform) piece, int _) => Fault.Unless(clips.Count > global.Count
                     ? parameters.AddGeometryAndPlanes(piece.Shape, piece.Xform, index, occluding, own)
                     : parameters.AddGeometry(piece.Shape, piece.Xform, index, occluding), RhinoReason.Unsupported, piece.Shape.ObjectType, index));
             }))
@@ -356,10 +356,10 @@ public sealed record HiddenLines(ViewportInfo View) : IOperation<Seq<DrawingSubj
                 .OrderBy(static row => row.Line.Parent).ThenBy(static row => row.Span.T0)).Strict()
                 .Runs((prior, next) => (Rejoined || redrawn.IsSome || settled.Changed.Contains(next.Line.Parent))
                     && prior.Span.T1 == next.Span.T0 && prior.Line with { Curve = next.Line.Curve } == next.Line)
-            from lines in runs.MapM(run =>
+            from lines in runs.MapM((Seq<(HiddenLine Line, Interval Span)> run) =>
                 from active in token.Active
                 from copy in Scopes.Acquired(Cut(conditions.Tolerances, run))
-                from behind in IO.lift(toPlane.Map(copy.GetBoundingBox).Traverse(box =>
+                from behind in IO.lift(toPlane.Map(copy.GetBoundingBox).Traverse((BoundingBox box) =>
                     Fault.Unless(box.IsValid, RhinoReason.Invalid, box, run[0].Line.Subject).Map(_ => new Interval(-box.Max.Z, -box.Min.Z))).As())
                 from moved in unless(placement.IsIdentity, Calls.Accepted(() => copy.Transform(placement))).As()
                 select run[0].Line with { Curve = copy, Behind = behind }).Scoped(Some(outer))
@@ -379,7 +379,7 @@ public sealed record HiddenLines(ViewportInfo View) : IOperation<Seq<DrawingSubj
             ILookup<Curve, (HiddenLine Line, Interval Span)> changed = pairs.GroupBy(static pair => pair.Second, static pair => pair.First)
                 .SelectMany(over => Yielded(shown[over.Key], toSeq(over).Map(index => covered[index]))).ToLookup(static row => row.Line.Curve);
             return (lines.Bind(line => {
-                Seq<(HiddenLine Line, Interval Span)> laid = (toSeq(changed[line.Curve]) + Seq((line, line.Curve.Domain))).Strict();
+                Seq<(HiddenLine Line, Interval Span)> laid = (toSeq(changed[line.Curve]) + Seq((Line: line, Span: line.Curve.Domain))).Strict();
                 return laid.Count > 1 ? line.Curve.Laid(laid, [], tolerance, _ => laid) : laid;
             }).Strict(),
             changed.SelectMany(static won => won).Select(static row => row.Line.Parent).ToFrozenSet());

@@ -332,9 +332,9 @@ public abstract class Table<T> where T : ModelComponent, new() {
             : None;
 
         Seq<T> Refilled(Seq<T> held)
-            => held.Fold((Placed: Seq<T>(), Rest: toSeq(held.Filter(row => ranks.ContainsKey(row.Id)).OrderBy(row => ranks[row.Id])).Strict()), (state, row) => ranks.ContainsKey(row.Id)
-                ? (state.Placed.Add(state.Rest[0]), state.Rest.Tail)
-                : (state.Placed.Add(row), state.Rest)).Placed;
+            => held.Fold((Placed: Seq<T>(), Pending: toSeq(held.Filter(row => ranks.ContainsKey(row.Id)).OrderBy(row => ranks[row.Id])).Strict()), (state, row) => ranks.ContainsKey(row.Id)
+                ? (state.Placed.Add(state.Pending[0]), state.Pending.Tail)
+                : (state.Placed.Add(row), state.Pending)).Placed;
     }
 
     public IO<RowChanges> Apply(RhinoDoc doc, Seq<RowPlan<T, RowSpec<T>>> plan, bool failInUse = false)

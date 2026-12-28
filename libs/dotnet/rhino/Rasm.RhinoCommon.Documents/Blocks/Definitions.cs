@@ -287,7 +287,7 @@ public static class Definitions {
                : (from shapes in geometry.MapM(shape => Offset(shape, offset).Map(Some))
                   from paired in IO.lift(() => Paired(row, shapes, doc.ModelAbsoluteTolerance))
                   from marked in attributes.Zip(paired.Origins).MapM(static pair => pair.Second.Match(
-                      Some: origin => use(pair.First.Duplicate).Bind(copy => IO.lift(() => {
+                      Some: origin => use(pair.First.Duplicate).Bind((ObjectAttributes copy) => IO.lift<ObjectAttributes>(() => {
                           copy.ObjectId = origin.Id;
                           return copy;
                       })),
