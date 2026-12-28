@@ -125,7 +125,7 @@ typedef struct SUBJECT(age) material_bark_wound {
     float brow PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Length of the two folds of bark that hang from it, over its size, 0 for none") USUAL(0.0F, 4.0F);
     float droop PARAMETER(parameter_unit_radian, 0.0F, 1.5708F, "Angle between those folds and the stem below") USUAL(0.5F, 1.3F);
 #ifdef __METAL_VERSION__
-    auto healed(const struct Healed_bark held, const Dual_vector<3, 2>& at, const Pattern_period tile, const material_girth girth, const float thick, const uint field) const -> struct Healed_bark;
+    auto healed(const struct Healed_bark& held, const Dual_vector<3, 2>& at, const Pattern_period tile, const material_girth girth, const float thick, const uint field) const -> struct Healed_bark;
 #endif
 } material_bark_wound;
 
@@ -151,7 +151,7 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_bark {
     uint32_t clad PARAMETER(parameter_unit_one, 0U, 1U, "1 where it grows on the log before it, around whose wood and limbs it lies and with whose face it is cut, 0 for a stem unrolled");
     uint32_t seed SEED("Draw of the stem");
 #ifdef __METAL_VERSION__
-    auto grown(const Surface_state held, const material_girth trunk, const float2 down) const -> Surface_state;
+    auto grown(const Surface_state& held, const material_girth trunk, const float2 down) const -> Surface_state;
 #endif
     STAGE
 } material_bark;
@@ -172,6 +172,7 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_bark {
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
+#include "graphics/shading/textures.h"
 
 struct Split_bark {
     Dual<2> opening MEANING("Meters a furrow opens on average") = 0.0F;
@@ -248,7 +249,7 @@ inline auto material_girth::split(const material_fracture_network& furrows, cons
 // --- [HEALING]
 
 [[gnu::always_inline]] inline auto material_bark_wound::healed(
-    const Healed_bark held, const Dual_vector<3, 2>& at, const Pattern_period tile, const material_girth girth, const float thick, const uint field) const -> Healed_bark {
+    const Healed_bark& held, const Dual_vector<3, 2>& at, const Pattern_period tile, const material_girth girth, const float thick, const uint field) const -> Healed_bark {
     return by_reference([&]() __attribute__((always_inline)) -> Healed_bark {
         constexpr float jitter = 0.6F;
         constexpr float narrow = 0.35F;
@@ -257,7 +258,7 @@ inline auto material_girth::split(const material_fracture_network& furrows, cons
         const Lattice_repeat grid = Lattice_repeat::fitted(tile, float2(spacing));
         const float2 first = scattered ? metal::floor(float2(at[0].value, at[1].value) / grid.pitch) - 1.0F : float2(0.0F);
         const float apart = scattered ? metal::min(grid.pitch.x, grid.pitch.y) : 3.0F * metal::max(oval.x, oval.y);
-        return fold(Steps<9U>(metal::all(oval > 0.0F) ? scattered ? 9U : 1U : 0U), held, [&](const uint index, const Healed_bark before) __attribute__((always_inline)) {
+        return fold(Steps<9U>(metal::all(oval > 0.0F) ? scattered ? 9U : 1U : 0U), held, [&](const uint index, const Healed_bark& before) __attribute__((always_inline)) {
             const float2 cell = first + float2(index % 3U, index / 3U);
             const uint4 words = hashed(int4(int2(grid.wrapped(cell)), 0, 0), field);
             const float4 draw = unit_draws(words);
@@ -402,7 +403,7 @@ inline auto material_bark_rings::around(const Strata_point& stem, const uint fie
 
 // --- [SURFACE_SAMPLING]
 
-[[gnu::always_inline]] inline auto material_bark::grown(const Surface_state held, const material_girth trunk, const float2 down) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_bark::grown(const Surface_state& held, const material_girth trunk, const float2 down) const -> Surface_state {
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
         enum Stream : uint { folds = 1U, scales, scarred, ringed, uneven_change, lost };
 
@@ -430,7 +431,7 @@ inline auto material_bark_rings::around(const Strata_point& stem, const uint fie
         const auto strayed = [&] { return undulation(stem, 2.0F * float3(furrows.length, furrows.spacing, furrows.spacing), branch(seed, uneven_change)); };
         const Dual<2> stray = trunk.unevenness * furrows.spacing > 0.0F ? strayed() : Dual<2>();
         const Dual<2> since = trunk.built(thick, stray);
-        const Healed_bark scar = fold(Steps<field_rows_limit>(wounds.count), Healed_bark{place, {}}, [&](const uint index, const Healed_bark found) __attribute__((always_inline)) {
+        const Healed_bark scar = fold(Steps<field_rows_limit>(wounds.count), Healed_bark{place, {}}, [&](const uint index, const Healed_bark& found) __attribute__((always_inline)) {
             const material_bark_wound wound = wounds.first[index];
             return wound.healed(found, place, held.period.on(stem), trunk, thick.value, branch(branch(seed, scarred), index));
         });
@@ -500,7 +501,7 @@ inline auto material_bark_rings::around(const Strata_point& stem, const uint fie
                     surface, float4(seen.color(), 1.0F), seen.metamerism(), roughness, roughness);
             });
         };
-        const auto faced = [&](const uint step, const Faced before) __attribute__((always_inline)) -> Faced {
+        const auto faced = [&](const uint step, const Faced& before) __attribute__((always_inline)) -> Faced {
             const uint index = step == 0U ? change.under : change.over;
             const material_bark_face face = index < faces.count ? material_bark_face(faces.first[index]) : material_bark_face{};
             const uint field = branch(branch(seed, scales), index);
@@ -571,23 +572,36 @@ inline auto material_bark_rings::around(const Strata_point& stem, const uint fie
 
 [[gnu::always_inline]] inline auto material_bark::operator()(const Surface_state held) const -> Surface_state {
     const bool wrapped = clad != 0U;
-    const float width = held.site.footprint();
     const auto place = held.stock.coordinates();
-    const Dual<2> arc = turn(place[1], place[2]) * (math_tau * girth.radius);
-    const float distance = length(place[1], place[2]).value;
-    const float thick = metal::max(distance - held.edge.value, FLT_EPSILON);
-    const float whole = girth.built(thick, 0.0F).value * girth.laid + girth.inner;
-    const float worn = metal::clamp(whole - held.edge.value, 0.0F, whole);
+    const float around = math_tau * girth.radius;
+    const Dual<2> arc = turn(place[1], place[2]) * around;
+    const float width = metal::max(held.site.footprint(), footprint_width(metal::float2x2(place[0].slope, arc.slope)));
+    const Dual<2> distance = length(place[1], place[2]);
+    const Dual<2> thick = max(distance - held.edge, FLT_EPSILON);
+    const Dual<2> whole = girth.built(thick, 0.0F) * girth.laid + girth.inner;
+    const float worn = metal::clamp(whole.value - held.edge.value, 0.0F, whole.value);
     const auto unrolled = [&]() __attribute__((always_inline)) -> Surface_state {
-        const float around = math_tau * girth.radius;
         const Surface_location chart{float3(-place[0].value, -arc.value, 0.0F), float3(width, 0.0F, 0.0F), float3(0.0F, width, 0.0F), 1.0F, {{float3(0.0F), float3(0.0F, around, 0.0F)}}};
-        return held.with<&Surface_state::site, &Surface_state::stock, &Surface_state::period, &Surface_state::height, &Surface_state::coat, &Surface_state::surface, &Surface_state::surroundings>(
-            chart, chart, Pattern_period(float2(0.0F, around)), 0.0F, 0.0F, with<&shading_surface_properties::opacity>(held.surface, 1.0F), with<&Surface_surroundings::worn>(held.surroundings, worn));
+        return held.with<&Surface_state::site,
+            &Surface_state::stock,
+            &Surface_state::period,
+            &Surface_state::height,
+            &Surface_state::coat,
+            &Surface_state::pore_light,
+            &Surface_state::surface,
+            &Surface_state::surroundings>(chart,
+            chart,
+            Pattern_period(float2(0.0F, around)),
+            0.0F,
+            0.0F,
+            0.0F,
+            with<&shading_surface_properties::opacity>(held.surface, 1.0F),
+            with<&Surface_surroundings::worn>(held.surroundings, worn));
     };
-    const auto cut = [&](const Surface_state bark) __attribute__((always_inline)) -> Surface_state {
-        const Dual<2> relief(bark.height.value, (bark.height.slope.x * place[0].slope + bark.height.slope.y * arc.slope) * (-1.0F / width));
+    const auto cut = [&](const Surface_state& bark) __attribute__((always_inline)) -> Surface_state {
+        const Dual<2> relief = composed<2>(bark.height, Dual_vector<2, 2>{{{place[0], arc}}} * safe_div(-1.0F, width));
         const Dual<2> air = held.edge - relief - (whole + worn);
-        const float facing = metal::dot(held.stock.normal(), float3(0.0F, place[1].value, place[2].value)) / distance;
+        const float facing = safe_div(metal::dot(held.stock.normal(), float3(0.0F, place[1].value, place[2].value)), distance.value);
         const float round = metal::smoothstep(0.3F, 0.7F, facing);
         const Dual<2> share = shape_coverage(-held.edge);
         const float left = metal::mix(1.0F, metal::mix(shape_coverage(air).value, 1.0F, round), share.value);
@@ -607,10 +621,10 @@ inline auto material_bark_rings::around(const Strata_point& stem, const uint fie
     };
     const auto grew = [&]() __attribute__((always_inline)) {
         const Surface_state bark =
-            grown(wrapped ? unrolled() : held, wrapped ? with<&material_girth::radius, &material_girth::taper>(girth, thick, 0.0F) : girth, wrapped ? float2(1.0F, 0.0F) : bearing(heading));
+            grown(wrapped ? unrolled() : held, wrapped ? with<&material_girth::radius, &material_girth::taper>(girth, thick.value, 0.0F) : girth, wrapped ? float2(1.0F, 0.0F) : bearing(heading));
         return wrapped ? cut(bark) : bark;
     };
-    return wrapped && held.edge.value < -2.0F * width ? held : grew();
+    return wrapped && held.edge.value < -2.0F * held.site.footprint() ? held : grew();
 }
 
 #endif

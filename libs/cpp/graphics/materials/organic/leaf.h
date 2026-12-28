@@ -97,7 +97,7 @@ typedef struct SUBJECT(form) material_leaf_form {
 
     auto stalk_end() const -> float2;
 
-    auto laid(const Dual<2> along, const Dual<2> across) const -> struct Leaf_place;
+    auto laid(const Dual<2> along, const Dual<2> across, const float midrib) const -> struct Leaf_place;
 
     auto cut(const struct Leaf_place& blade, const struct Leaf_net& veins, const float pixel, const float spacing) const -> Dual<2>;
 #endif
@@ -229,10 +229,10 @@ typedef struct ROLE(substance, 0.25F) SUBJECT(form) material_leaf {
     }
 
     MEANING("Blade, stalk and hairs, that large and at a place along and across from the foot of the blade, by the node of a shoot the part names") auto grown(
-        const Surface_state held, const Dual_vector<2, 2> place, const float size) const -> Surface_state;
+        const Surface_state& held, const Dual_vector<2, 2>& place, const float size) const -> Surface_state;
 
     MEANING("With the drop that hangs from the lowest tip, the foot of the blade and the way to its tip given in the plane it was formed in") [[gnu::always_inline]] auto dripping(
-        const Surface_state laid, const float2 foot, const float2 way, const float size) const -> Surface_state {
+        const Surface_state& laid, const float2 foot, const float2 way, const float size) const -> Surface_state {
         return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
             const float2 gravity = (surface_axes(laid.stock) * float3(laid.surroundings.facing.xy, 0.0F)).xy;
             const float2 lowest = fold(Steps<material_leaf_lobes>(form.last_lobe() + 1.0F), float2(0.0F), [&](const uint lobe, const float2 held) {
@@ -291,14 +291,10 @@ struct Leaf_place {
     Dual<2> margin;
     Dual<2> reach;
     Dual<2> outward;
-    Dual<2> aside;
-    Dual<2> behind;
-    Dual<2> girth;
+    Stem_section<2> stalk;
     float breadth;
     float size;
     uint sector;
-
-    auto stalk(const float diameter) const -> Dual<2> { return max(abs(aside) - girth * (0.5F * diameter), behind); }
 };
 
 struct Vein_interval {
@@ -334,8 +330,6 @@ struct Leaf_veins {
     Dual<2> rise = 0.0F;
     Dual<2> nearest = INFINITY;
 
-    [[gnu::always_inline]] auto ending(const Dual<2>& beyond) const -> Leaf_veins { return {cover * shape_coverage(beyond), rise * shape_coverage(beyond), nearest}; }
-
     [[gnu::always_inline]] friend auto operator+(const Leaf_veins& large, const Leaf_veins& small) -> Leaf_veins {
         const Dual<2> open = 1.0F - large.cover;
         return {large.cover + small.cover * open, large.rise + small.rise * open, min(large.nearest, small.nearest)};
@@ -368,25 +362,25 @@ static inline auto arc_point(const float distance, const float turning) -> float
     return distance * safe_div(chord.y, half_turn, 1.0F) * chord;
 }
 
-static inline auto along_arc(const Dual<2>& along, const Dual<2>& across, const float turning) -> Dual_vector<2, 2> {
-    constexpr float straightest = 1.0e-4F;
-    const float bend = metal::copysign(metal::max(metal::abs(turning), straightest), turning);
+static inline auto along_arc(const Dual<2>& along, const Dual<2>& across, const float bend) -> Dual_vector<2, 2> {
     const Dual<2> ahead = 1.0F - across * bend;
     const Dual<2> aside = along * bend;
-    return {{{turn(ahead, aside) * (math_tau / bend), (2.0F * across - (squared(along) + squared(across)) * bend) / (length(ahead, aside) + 1.0F)}}};
+    return {{{bend == 0.0F ? along : turn(ahead, aside) * (math_tau / bend), (2.0F * across - (squared(along) + squared(across)) * bend) / (length(ahead, aside) + 1.0F)}}};
 }
 
-[[gnu::always_inline]] static inline auto vein(const Dual<2>& away, const Dual<2>& diameter, const float pixel, const Dual<2>& gap = INFINITY, const Dual<2>& span = INFINITY) -> Leaf_veins {
+[[gnu::always_inline]] static inline auto vein(const Stem_section<2>& stem, const float pixel, const Dual<2>& gap = INFINITY, const Dual<2>& span = INFINITY) -> Leaf_veins {
     return by_reference([&]() __attribute__((always_inline)) -> Leaf_veins {
-        const Dual<2> radius = 0.5F * diameter;
+        const Dual<2> radius = 0.5F * stem.diameter;
         const Dual<2> seen = frequency_clamp(pixel / span);
         const float steepness = safe_div(metal::sqrt(M_PI_2_F), radius.value * gap.value);
         const auto drawn = [&]() __attribute__((always_inline)) -> Leaf_veins {
             const Dual<2> mean = min(metal::sqrt(M_PI_F) * radius / gap, 1.0F);
-            const Dual<2> rise = (mix(mean, mound(away, radius, pixel), seen) + hidden(away, steepness, seen.value)) * diameter;
-            return {mix(min(diameter / gap, 1.0F), outline_coverage(away, diameter), seen), rise, max(abs(away) - radius, 0.0F)};
+            const Dual<2> rise = (mix(mean, mound(stem.beside, radius, pixel), seen) + hidden(stem.beside, steepness, seen.value)) * stem.diameter;
+            const Dual<2> cover = mix(min(stem.diameter / gap, 1.0F), outline_coverage(stem.beside, stem.diameter), seen);
+            const Dual<2> kept = shape_coverage(stem.beyond);
+            return {cover * kept, rise * kept, max(stem.edge(), 0.0F)};
         };
-        return diameter.value > 0.0F ? drawn() : Leaf_veins{};
+        return stem.diameter.value > 0.0F ? drawn() : Leaf_veins{};
     });
 }
 
@@ -394,18 +388,18 @@ static inline auto along_arc(const Dual<2>& along, const Dual<2>& across, const 
 
 inline auto material_leaf_form::stalk_end() const -> float2 { return arc_point(stalk, safe_div(stalk_bend, stalk)) * float2(-1.0F, 1.0F); }
 
-[[gnu::always_inline]] inline auto material_leaf_form::laid(const Dual<2> along, const Dual<2> across) const -> Leaf_place {
+[[gnu::always_inline]] inline auto material_leaf_form::laid(const Dual<2> along, const Dual<2> across, const float midrib) const -> Leaf_place {
     return by_reference([&]() __attribute__((always_inline)) -> Leaf_place {
         constexpr float finest = 1.0e-6F;
         const float last = last_lobe();
         const float nearest = metal::clamp(metal::rint(safe_div(metal::precise::atan2(across.value, along.value), spread) + 0.5F * last), 0.0F, last);
-        const auto grown = [&](const float index) {
+        const auto grown = [&](const float index) __attribute__((always_inline)) {
             const float2 way = lobe(index);
             const float size = metal::length(way);
             const float side = last > 0.0F ? metal::sign(2.0F * index - last) : 1.0F;
             return Blade_profile{widest, slimness}((along * way.x + across * way.y) * (1.0F / size), (across * way.x - along * way.y) * (1.0F / size), length * size, bow * size * side);
         };
-        const auto bounded = [&](const thread Blade_shape& shape) { return shape.margin(0.5F * width * shape.length / length); };
+        const auto bounded = [&](const Blade_shape& shape) { return shape.margin(0.5F * width * shape.length / length); };
         const auto beside_it = [&](const float index) { return index >= 0.0F && index <= last ? bounded(grown(index)) : Dual<2>(INFINITY); };
         const Blade_shape own = grown(nearest);
         const Dual<2> lobed = min(bounded(own), min(beside_it(nearest - 1.0F), beside_it(nearest + 1.0F)));
@@ -416,9 +410,8 @@ inline auto material_leaf_form::stalk_end() const -> float2 { return arc_point(s
         const Dual<2> reach = max(beside - margin, finest);
         const auto stem = along_arc(-along, across, safe_div(stalk_bend, stalk));
         const Dual<2> girth = 1.0F + smoothstep(0.7F, 1.0F, safe_div(stem[0], stalk)) * stalk_foot;
-        const Dual<2> behind = stalk > 0.0F ? max(stem[0] - stalk, -stem[0]) : Dual<2>(INFINITY);
         const float size = own.length / length;
-        return {own.along, beside, own.run, margin, reach, saturate(beside / reach), stem[1], behind, girth, 0.5F * width * size, size, uint(left + 1.0F)};
+        return {own.along, beside, own.run, margin, reach, saturate(beside / reach), Stem_section<2>::between(stem[0], stem[1], stalk, girth * midrib), 0.5F * width * size, size, uint(left + 1.0F)};
     });
 }
 
@@ -443,9 +436,9 @@ inline auto material_leaf_form::cut(const Leaf_place& blade, const Leaf_net& vei
         const uint stream = branch(seed, blade.sector);
         const float abreast = metal::max(blade.breadth / spacing, 1.0F);
         const auto leaving = [&]() __attribute__((always_inline)) -> Vein_run {
-            const float slope = 1.0F / metal::tan(angle);
-            const Dual<2> lean = blade.beside * curl + slope;
-            const Dual<2> climbed = blade.beside * (blade.beside * (0.5F * curl) + slope);
+            const Stem_bend axis{1.0F / metal::tan(angle), curl};
+            const Dual<2> lean = axis.lean(blade.beside);
+            const Dual<2> climbed = axis.offset(blade.beside);
             const Dual<2> order = (blade.along - climbed) / spacing + 0.5F * alternation * float(blade.sector & 1U);
             const Dual<2> upright = 1.0F / sqrt(squared(lean) + 1.0F);
             const Vein_interval between = Vein_interval::among(order, stream, disorder);
@@ -488,23 +481,23 @@ inline auto material_leaf_form::cut(const Leaf_place& blade, const Leaf_net& vei
         const Dual<2> beside = sides.between.nearest() * sides.gap;
         const auto arched = [&]() __attribute__((always_inline)) {
             const Dual<2> past = (blade.outward - 1.0F + looping * (1.0F - 2.4F * share * (1.0F - share))) * blade.reach;
-            return vein(beside, girth * shape_coverage(past), pixel, sides.gap, sides.gap) + vein(past, 0.5F * side * metal::sqrt(looping), pixel, blade.reach, sides.gap);
+            return vein({beside, girth, past}, pixel, sides.gap, sides.gap) + vein({past, 0.5F * side * metal::sqrt(looping)}, pixel, blade.reach, sides.gap);
         };
         const auto joined = [&]() __attribute__((always_inline)) {
             const Dual<2> strayed = undulation(at, float3(rung), branch(seed, 32U)) * (disorder / farthest_deviation);
             const Vein_interval rungs = Vein_interval::among(sides.followed / rung + strayed, branch(sides.between.name, 3U), disorder);
-            return vein(rungs.nearest() * rung, cross, pixel, rung, rung);
+            return vein({rungs.nearest() * rung, cross}, pixel, rung, rung);
         };
-        const Leaf_veins branches = looping > 0.0F && course == material_vein_course_side ? arched() : vein(beside, girth, pixel, sides.gap, sides.gap);
+        const Leaf_veins branches = looping > 0.0F && course == material_vein_course_side ? arched() : vein({beside, girth}, pixel, sides.gap, sides.gap);
         const Leaf_veins larger =
-            vein(blade.beside, sqrt(1.0F - blade.run) * (midrib * blade.size), pixel) + branches + (cross * rung > 0.0F ? with<&Leaf_veins::nearest>(joined(), INFINITY) : Leaf_veins{});
+            vein({blade.beside, sqrt(1.0F - blade.run) * (midrib * blade.size)}, pixel) + branches + (cross * rung > 0.0F ? with<&Leaf_veins::nearest>(joined(), INFINITY) : Leaf_veins{});
         const Leaf_net coarse{larger, share, resolved, resolved, sides.between.name, sides.between.name};
         const Place<2, 2, true> cell{{{{blade.along * (1.0F / mesh), blade.beside * (1.0F / mesh)}}}, metal::float2x2(1.0F), int2(0), branch(seed, 16U + blade.sector), 0U};
-        const auto meshed = [&](const uint generation, const thread Leaf_net& held) __attribute__((always_inline)) {
+        const auto meshed = [&](const uint generation, const Leaf_net& held) __attribute__((always_inline)) {
             const float kept = metal::powr(ratio, float(generation));
             const auto areole = Cells<>{{}, 1.0F, 0.0F}.nearest()(cell.scaled(1.0F / kept).branched(generation > 0U ? held.areole : 0U));
             const Dual<2> away = areole.face({net / mesh, 0.0F, 2.0F * net / mesh}) * (mesh * kept) + 0.5F * net * kept;
-            const Leaf_veins found = held.veins + with<&Leaf_veins::nearest>(vein(away, net * kept, pixel, 0.5F * mesh * kept, mesh * kept), INFINITY);
+            const Leaf_veins found = held.veins + with<&Leaf_veins::nearest>(vein({away, net * kept}, pixel, 0.5F * mesh * kept, mesh * kept), INFINITY);
             return with<&Leaf_net::veins, &Leaf_net::fine, &Leaf_net::areole>(held, found, frequency_clamp(pixel / (mesh * kept)), areole.identity());
         };
         return fold(Steps<material_leaf_meshes>(mesh * net * ratio > 0.0F ? meshes : 0U), coarse, meshed);
@@ -562,16 +555,16 @@ static inline auto veil(const float3 color, const float share) -> Pigment { retu
 
 // --- [BLADE]
 
-[[gnu::always_inline]] inline auto material_leaf::grown(const Surface_state held, const Dual_vector<2, 2> place, const float size) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_leaf::grown(const Surface_state& held, const Dual_vector<2, 2>& place, const float size) const -> Surface_state {
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
         const material_leaf_form shape = form.unfolded(youth);
         const Surface_location at = Surface_location::of({{{place[0], place[1], Dual<2>()}}});
         const float pixel = at.footprint();
-        const Leaf_place whole = shape.laid(place[0], place[1]);
+        const Leaf_place whole = shape.laid(place[0], place[1], veins.midrib);
         const bool within = whole.margin.value < shape.tooth + pixel;
         const Leaf_net net = within ? veins.sampled(at, whole) : Leaf_net{};
         const Leaf_place blade = with<&Leaf_place::margin>(whole, shape.cut(whole, net, pixel, veins.spacing));
-        const Leaf_veins stem = vein(blade.aside, blade.girth * veins.midrib, pixel).ending(blade.behind);
+        const Leaf_veins stem = vein(blade.stalk, pixel);
         const float gone = metal::isfinite(held.age) ? metal::max(skeleton, 1.0F - 1.25F * metal::exp(-safe_div(held.age, rotting))) : skeleton;
         const float rotten = metal::mix(gone, float(unit_draws(net.areole, veins.seed, 6U).x < gone), net.fine);
         const float standing = shape_coverage(blade.margin).value * (1.0F - rotten * (1.0F - net.veins.cover.value));
@@ -579,11 +572,12 @@ static inline auto veil(const float3 color, const float share) -> Pigment { retu
         const float stalk = safe_div(stem.cover.value, occupied);
         const float woody = metal::max(net.veins.cover.value, stalk);
 
-        const Leaf_turn turned = fold(Steps<field_rows_limit>(within ? changes.count : 0U), Leaf_turn{living.turned(young, youth)}, [&](const uint index, const thread Leaf_turn& before) {
-            const material_leaf_change own = changes.first[index];
-            const float come = own.origin == material_leaf_origin_blade ? 1.0F - unturned : 1.0F;
-            return own.over(at, blade, net, come * answered(own.nodes, float(held.part) - 1.0F, answered(own.course, held.age, own.share)), thickness, branch(veins.seed, index), before);
-        });
+        const Leaf_turn turned =
+            fold(Steps<field_rows_limit>(within ? changes.count : 0U), Leaf_turn{living.turned(young, youth)}, [&](const uint index, const Leaf_turn& before) __attribute__((always_inline)) {
+                const material_leaf_change own = changes.first[index];
+                const float come = own.origin == material_leaf_origin_blade ? 1.0F - unturned : 1.0F;
+                return own.over(at, blade, net, come * answered(own.nodes, float(held.part) - 1.0F, answered(own.course, held.age, own.share)), thickness, branch(veins.seed, index), before);
+            });
         const float veined = metal::max(1.0F + (upper.relief + lower.relief) * net.veins.rise.value / thickness, 0.0F);
         const float amount = metal::mix(veined, metal::max(stem.rise.value / thickness, 1.0F), stalk);
         const Pigment tissue = turned.tissue.turned(wood, woody).pigment(mass) * amount;
@@ -607,7 +601,7 @@ static inline auto veil(const float3 color, const float share) -> Pigment { retu
         const auto kind = turned.threads.a > 0.25F ? material_leaf_constituent_growth : woody > 0.5F ? material_leaf_constituent_vein : material_leaf_constituent_blade;
         const Dual<2> rise = (stalk > 0.5F ? 0.5F * stem.rise : cupped) + turned.rise;
         const Surface_state tissued = held.with<&Surface_state::surface, &Surface_state::edge, &Surface_state::constituent, &Surface_state::constituent_edge>(
-            formed, min(blade.margin, blade.stalk(veins.midrib)), uint(kind), -min(net.veins.nearest, FLT_MAX));
+            formed, min(blade.margin, blade.stalk.edge()), uint(kind), -min(net.veins.nearest, FLT_MAX));
         const auto kept =
             with<&material_strands::density, &material_strands::seed>(hairs.strands, hairs.strands.density * metal::mix(1.0F - shedding, 1.0F, youth), branch(hairs.strands.seed, veins.seed));
         const Surface_state bared = pierced(tissued, turned.eaten).raised(rise * size);
@@ -641,13 +635,12 @@ static inline auto veil(const float3 color, const float share) -> Pigment { retu
     const auto place = metal::transpose(axes) * (in_plane(held.stock) - float2(tip));
     const float pixel = held.stock.footprint();
     const auto stem = along_arc(place[0], place[1], bend);
-    const Dual<2> diameter = width + thickening * max(stem[0], 0.0F);
-    const Dual<2> beyond = max(-stem[0], stem[0] - length);
-    const Leaf_veins twig = vein(stem[1], diameter, pixel).ending(beyond);
+    const Stem_section<2> shoot = Stem_section<2>::between(stem[0], stem[1], length, width + thickening * max(stem[0], 0.0F));
+    const Leaf_veins twig = vein(shoot, pixel);
     const auto rind =
         shading::lit_through(dielectric_surface(float3(1.0F), leaf.upper.roughness), shading::Stacked_light{}.under(leaf.wood.pigment(leaf.mass) * metal::max(twig.rise.value / leaf.thickness, 1.0F)));
     const auto bark = with<&shading_surface_properties::opacity, &shading_surface_properties::thickness>(rind, twig.cover.value, twig.rise.value);
-    const Surface_state bare = held.with<&Surface_state::surface, &Surface_state::edge>(bark, max(abs(stem[1]) - 0.5F * diameter, beyond)).raised(0.5F * twig.rise);
+    const Surface_state bare = held.with<&Surface_state::surface, &Surface_state::edge>(bark, shoot.edge()).raised(0.5F * twig.rise);
 
     const uint nodes = Steps<material_shoot_nodes>(length / internode).count;
     const float2 end = leaf.form.stalk_end();
