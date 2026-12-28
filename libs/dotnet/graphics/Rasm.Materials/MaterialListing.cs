@@ -23,7 +23,7 @@ namespace Rasm.Materials;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record MaterialChannel(
-    material_property Property, string Name, string Title, string Exchange, Seq<string> Inputs, bool Color, bool Derived, Seq<material_property> Sources,
+    MaterialProperty Property, string Name, string Title, string Exchange, Seq<string> Inputs, bool Color, bool Derived, Seq<MaterialProperty> Sources,
     material_transform Transform, int Lanes, parameter_unit Unit, string Code, float Least, float Most, string Meaning, Seq<float> Unformed) {
     internal bool Covers(MaterialChannel other) => other.Property != Property && Property <= other.Property && (int)other.Property + other.Lanes <= (int)Property + Lanes;
 }
@@ -388,7 +388,7 @@ public sealed record MaterialListing {
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Skip,
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
         TypeInfoResolver = JsonTypeInfoResolver.Combine(LanguageExtJson.Instance, new DefaultJsonTypeInfoResolver()),
-        Converters = { new JsonStringEnumConverter() },
+        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower) },
     };
 
     private FrozenDictionary<string, MaterialRecord> _records = FrozenDictionary<string, MaterialRecord>.Empty;

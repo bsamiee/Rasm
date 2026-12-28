@@ -24,19 +24,19 @@ namespace MaterialStudio.Editing;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record WallMeasure(material_property Property, string Name, Scale Scale, string Help) {
+internal sealed record WallMeasure(MaterialProperty Property, string Name, Scale Scale, string Help) {
     private static readonly Scale s_share = Scale.Of(RatioUnit.Percent, 1d).Above(0d);
 
     internal static Seq<WallMeasure> All { get; } = [
-        new(material_property.visibility, "Open sky", Scale.Percent, "How much of the sky each place sees. Sheltered places are low."),
-        new(material_property.rain, "Driving rain", s_share, "Rain that reaches the wall, against what the same face takes in the open."),
-        new(material_property.flow, "Water running down", Scale.Length, "Length of wall above whose rain passes here.") { Lane = 1 },
-        new(material_property.splash, "Splash from the ground", s_share, "Rain thrown back up from the ground or a ledge."),
-        new(material_property.contact_height, "Height above the ground", Scale.Length, "Height over the line where the wall meets what it stands on."),
-        new(material_property.facing, "Facing up or down", Scale.Free.Within(-1d, 1d), "1 on a sill that looks at the sky, 0 on a wall, -1 on a soffit.") { Lane = 2 },
-        new(material_property.edge_distance, "Outside edges", Scale.Length.Below(0d), "Distance to the nearest arris, counted down from 0 at the edge."),
-        new(material_property.corner_distance, "Inside corners", Scale.Length.Above(0d), "Distance to the nearest inside corner."),
-        new(material_property.contact, "Gap to the next piece", Scale.Length.Above(0d), "Way through the air to the nearest other piece."),
+        new(MaterialProperty.Visibility, "Open sky", Scale.Percent, "How much of the sky each place sees. Sheltered places are low."),
+        new(MaterialProperty.Rain, "Driving rain", s_share, "Rain that reaches the wall, against what the same face takes in the open."),
+        new(MaterialProperty.Flow, "Water running down", Scale.Length, "Length of wall above whose rain passes here.") { Lane = 1 },
+        new(MaterialProperty.Splash, "Splash from the ground", s_share, "Rain thrown back up from the ground or a ledge."),
+        new(MaterialProperty.ContactHeight, "Height above the ground", Scale.Length, "Height over the line where the wall meets what it stands on."),
+        new(MaterialProperty.Facing, "Facing up or down", Scale.Free.Within(-1d, 1d), "1 on a sill that looks at the sky, 0 on a wall, -1 on a soffit.") { Lane = 2 },
+        new(MaterialProperty.EdgeDistance, "Outside edges", Scale.Length.Below(0d), "Distance to the nearest arris, counted down from 0 at the edge."),
+        new(MaterialProperty.CornerDistance, "Inside corners", Scale.Length.Above(0d), "Distance to the nearest inside corner."),
+        new(MaterialProperty.Contact, "Gap to the next piece", Scale.Length.Above(0d), "Way through the air to the nearest other piece."),
     ];
 
     public int Lane { get; init; }
@@ -53,7 +53,7 @@ internal sealed record BuildingReading(Seq<MeasuredObject> Walls, HashMap<WallMe
         => new(walls, toHashMap(WallMeasure.All.Choose(measure =>
             MeasuredSurface.Spread(walls.Map(static wall => wall.Surface), measure.Property, measure.Lane).ToOption().Map(spread => (measure, spread)))));
 
-    internal Option<EmpiricalDistribution> Behind(material_property property, int lane)
+    internal Option<EmpiricalDistribution> Behind(MaterialProperty property, int lane)
         => WallMeasure.All.Find(measure => measure.Property == property && measure.Lane == lane).Bind(measure => Spreads.Find(measure));
 
     internal bool Covers(Seq<ReachedSurface> reached)

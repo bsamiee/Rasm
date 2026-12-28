@@ -165,14 +165,14 @@ public sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double Rel
            select measured with { Slots = [.. slots, lying with { OverDisplacement = true }] };
 
     private MaterialBake Measured(MaterialMaps maps) {
-        Vector4 radius = Peak(material_property.subsurface_radius);
+        Vector4 radius = Peak(MaterialProperty.SubsurfaceRadius);
         return this with {
-            Relief = 2d * Peak(material_property.coat_height).X,
-            Emission = double.Max(Peak(material_property.emission).W, 1d),
+            Relief = 2d * Peak(MaterialProperty.CoatHeight).X,
+            Emission = double.Max(Peak(MaterialProperty.Emission).W, 1d),
             ScatteringRadius = double.Max(radius.X, double.Max(radius.Y, radius.Z)),
         };
 
-        Vector4 Peak(material_property property) => maps.Range(property) switch { var range => Vector4.Max(Vector4.Abs(range.Least), Vector4.Abs(range.Most)) };
+        Vector4 Peak(MaterialProperty property) => maps.Range(property) switch { var range => Vector4.Max(Vector4.Abs(range.Least), Vector4.Abs(range.Most)) };
     }
 
     private IO<MaterialSlot> Slotted(TextureType role, Func<Fin<PixelFrame>> sampled)
@@ -221,7 +221,7 @@ public sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double Rel
             : IO.pure(Option<PixelFrame>.None);
 
     [Description("The properties of a repeat as this machine or another last formed them, at the width they were formed for. Those asked for alone are read, or all where none is named. What Rhino has no slot for is missing")]
-    public IO<MaterialMaps> Maps(params Seq<material_property> properties)
+    public IO<MaterialMaps> Maps(params Seq<MaterialProperty> properties)
         => MaterialSampling.Restored(Lit(toSeq(Slots).Filter(static slot => !slot.OverDisplacement)), Picture, (Emission, Relief, ScatteringRadius), properties)
             .Map(maps => maps with { Placement = new MapPlacement.Tile(Conversions.Present(Width > 0d, Width).Map(Meters)) });
 

@@ -27,14 +27,14 @@ public sealed class MaterialProgramTests : IDisposable {
         using MaterialProgram program = await _library.Compile(Halved()).RunAsync(token);
 
         MaterialMaps maps = await program.Bake(new MaterialDomain.Tile(PixelExtent.Validated(32, 16).ThrowIfFail()) { Width = UnitsNet.Length.FromMillimeters(32), Edges = (WrapMode.Clamp, WrapMode.Clamp) }, [
-            material_property.conductor, material_property.specular_roughness, material_property.specular_ior, material_property.thin_film_thickness, material_property.thin_film_ior,
+            MaterialProperty.Conductor, MaterialProperty.SpecularRoughness, MaterialProperty.SpecularIor, MaterialProperty.ThinFilmThickness, MaterialProperty.ThinFilmIor,
         ]).RunAsync(token);
 
         metal_surface_properties left = Surface(maps, new(5, 2));
         Expect.Close([0.375f, 0.375f, 1.75f, 0.5f, 1.375f], [left.conductor[3], left.roughness, left.ior, left.film_thickness, left.film_ior], 1e-5f);
         Assert.Equal(0.625f, Surface(maps, new(27, 13)).roughness, 1e-5f);
 
-        ImmutableArray<Vector4> sampled = await program.Sample(material_property.conductor, new[] { Vector3.Zero, Vector3.One }, UnitsNet.Length.FromMillimeters(1)).RunAsync(token);
+        ImmutableArray<Vector4> sampled = await program.Sample(MaterialProperty.Conductor, new[] { Vector3.Zero, Vector3.One }, UnitsNet.Length.FromMillimeters(1)).RunAsync(token);
         Assert.Equal(2, sampled.Length);
         Assert.All(sampled, static value => Expect.Close(new Vector4(0.5f, 0.25f, 0.125f, 0.375f), value, 1e-5));
     }

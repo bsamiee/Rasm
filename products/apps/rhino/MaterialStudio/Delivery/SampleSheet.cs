@@ -96,14 +96,14 @@ internal sealed record JointSection(UnitsNet.Length Width, Seq<(double Across, d
         return toSeq(joints.Filter(static joint => joint.Width > 0d).OrderByDescending(static joint => double.Abs(joint.Line.End.Real - joint.Line.Start.Real) - double.Abs(joint.Line.End.Imaginary - joint.Line.Start.Imaginary))).Head
             .Traverse(joint => from source in formed
                                from extent in IO.lift(PixelExtent.Validated(texels, texels))
-                               from maps in MaterialBake.InBackground(source.Read(extent, [material_property.coat_height]))
+                               from maps in MaterialBake.InBackground(source.Read(extent, [MaterialProperty.CoatHeight]))
                                select Of(joint, maps, maps.Pitch.Map(pitch => pitch * maps.Extent.Width).IfNone(finish.Formed).Meters.ToDouble(), finish.Scale)).As()
             .Map(static read => read.Filter(static section => section.Points.Count > Steps));
     }
 
     private static JointSection Of(LayoutJoint joint, MaterialMaps maps, double formed, double scale) {
         return new JointSection(UnitsNet.Length.FromMeters(Quantities.Exact(joint.Width * scale)), toSeq(Range(0, Steps + 1)).Map(step => (2d * step / Steps - 1d) * Reach * joint.Width)
-            .Choose(off => maps.Sample(Texel((joint.Line.At(0.5d) + off * joint.Line.Normal(0.5d)) / formed), material_property.coat_height).Map(height => (off * scale, height.X * scale))).Strict());
+            .Choose(off => maps.Sample(Texel((joint.Line.At(0.5d) + off * joint.Line.Normal(0.5d)) / formed), MaterialProperty.CoatHeight).Map(height => (off * scale, height.X * scale))).Strict());
 
         System.Drawing.Point Texel(Complex share) => new(Wrapped(share.Real, maps.Extent.Width), Wrapped(1d - share.Imaginary, maps.Extent.Height));
 
@@ -269,8 +269,8 @@ internal static class SampleSheet {
     }
 
     private static IO<PixelFrame> Laid(MaterialBake bake, UnitsNet.Length width, PixelExtent extent)
-        => from maps in bake.Maps(material_property.@base)
-           from colors in MaterialBake.InBackground(IO.lift(() => maps.Evaluate(new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.LinearSrgb), material_property.@base, [], static (_, color) => color with { W = 1f })))
+        => from maps in bake.Maps(MaterialProperty.Base)
+           from colors in MaterialBake.InBackground(IO.lift(() => maps.Evaluate(new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.LinearSrgb), MaterialProperty.Base, [], static (_, color) => color with { W = 1f })))
            from blank in IO.lift(() => PixelFrame.Row(new Vector4[extent.Width * extent.Height], colors.Content, extent.Width))
            let step = width.Meters.ToDouble() / bake.Width * colors.Extent.Width / extent.Width
            from laid in MaterialBake.InBackground(IO.lift(() => blank.Sampled(colors.Content, Repeated(colors, extent, step))))

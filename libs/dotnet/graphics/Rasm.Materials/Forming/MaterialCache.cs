@@ -26,7 +26,7 @@ public sealed record MaterialCache(string Folder) {
 
     [Description("Tile of a design, all stored properties where none is named. One with walls, strokes or surroundings of its own is refused, as only its caller has a number for them")]
     public IO<MaterialMaps> Maps(
-        MaterialLibrary library, MaterialDesign design, MaterialDomain.Tile tile, Seq<material_property> properties = default, float memory = 0f, WorkPace? pace = null, Option<IProgress<double>> progress = default)
+        MaterialLibrary library, MaterialDesign design, MaterialDomain.Tile tile, Seq<MaterialProperty> properties = default, float memory = 0f, WorkPace? pace = null, Option<IProgress<double>> progress = default)
         => from bare in IO.lift(Fault.Unless(tile.Instance is { Walls.IsEmpty: true, Strokes.IsEmpty: true } && tile.Surroundings == new MaterialSurroundings(), MaterialReason.Invalid, nameof(MaterialDomain.Surroundings)))
            from identity in design.Identity
            let asked = properties.IsEmpty ? MaterialMeasure.Stored : properties.Distinct().Strict()
@@ -49,7 +49,7 @@ public sealed record MaterialCache(string Folder) {
                                                               select formed)
            select maps;
 
-    private static UInt128 Key(UInt128 design, MaterialLibrary library, MaterialDomain.Tile tile, Seq<material_property> properties)
+    private static UInt128 Key(UInt128 design, MaterialLibrary library, MaterialDomain.Tile tile, Seq<MaterialProperty> properties)
         => ContentKeys.Of(nameof(MaterialDomain.Tile), hash => hash.Integer(design).Integer(library.Digest).Integer(tile.Extent.Width).Integer(tile.Extent.Height)
             .Rows(Seq(tile.Width, tile.Overlap, tile.Feather), static (rows, length) => rows.Optional(length, static (held, stated) => held.Number(stated.Meters.ToDouble())))
             .Optional(tile.Stretch, static (held, share) => held.Single(share)).Text(tile.Edges.Across.Key).Text(tile.Edges.Down.Key)
