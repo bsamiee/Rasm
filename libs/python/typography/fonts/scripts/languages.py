@@ -171,7 +171,7 @@ PERSIAN = Language(
     zero=0x06F0,
     localized=frozendict({0x0643: 0x06A9, 0x064A: 0x06CC, 0x0664: 0x06F4, 0x0665: 0x06F5, 0x0666: 0x06F6}),
     composites=(
-        Composite(code=0x06F7, base=0x06F8, turned=True, redrawn=True),
+        Composite(code=0x06F7, base=0x06F8, turned=True),
         Composite(code=0x066B, base=0x0631, reference=0x06F1, height=0.6),
         Composite(code=0x066B, base=0x002F, local=True),
         Composite(code=0x066C, base=0x060C, turned=True, reference=0x06F1, aligned="raised"),
@@ -236,7 +236,6 @@ class Coverage(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         }),
         "Subtending sign drawn at one width over any digit count": frozenset(range(0x0600, 0x0603 + 1)),
         "Soft hyphen, hosts hide it and draw their own hyphen at a break": frozenset({0x00AD}),
-        "Latin small capital N the originals hang a hamza sign on": frozenset({0x0274}),
         "Greek question mark, canonically U+003B and absent from normalized text": frozenset({0x037E}),
         "Control character no host draws": frozenset({0x0000, 0x000D}),
         "Private Use art, re-encoded in ornament sets alone": frozenset(range(0xE000, 0xF8FF + 1)),

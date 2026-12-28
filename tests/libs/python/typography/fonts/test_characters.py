@@ -120,3 +120,13 @@ def test_a_language_keeps_its_letters_and_the_forms_the_original_draws_for_it(st
     font = settled(Build.of(stepped(face, data, Step.CHARACTERS))).font
     assert {0x0679, 0xFB66} <= font.encoded.keys()
     assert [font.shaped("\u06f4", language=language).width for language in ("ur", "fa")] == [420.0, 400.0]
+
+
+def test_a_drawn_seven_stays_unless_a_language_redraws_it(stepped: Callable[[Face, bytes, Step], Source]) -> None:
+    """A Persian seven 400 units tall stays as its designer drew it, and is the eight turned, 600 units tall, where the language asks for that or the original has none."""
+    eight = {"uni06F8": (400, ((100, 0, 300, 600),))}
+    data, lacking = (draw_ttf(eight | seven) for seven in ({"uni06F7": (400, ((50, 0, 350, 400),))}, {}))
+    turning = copy.replace(PERSIAN, composites=tuple(copy.replace(sign, redrawn=True) for sign in PERSIAN.composites if sign.code == 0x06F7))
+    redrawing = copy.replace(NASKH, coverage=copy.replace(NASKH.coverage, languages=(turning,)))
+    heights = [box.height for face, held in ((NASKH, data), (redrawing, data), (NASKH, lacking)) if (box := stepped(face, held, Step.CHARACTERS).bounds("uni06F7"))]
+    assert heights == [400.0, 600.0, 600.0]
