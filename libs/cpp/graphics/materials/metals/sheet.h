@@ -360,9 +360,7 @@ inline auto material_stamping::spacings() const -> metal::array<Pattern_steps, 1
         };
         const Dual<2> pressed = slump > 0.0F && draw.x < failing ? sunken() : formed;
 
-        const auto trodden = [&] {
-            return (gauge - saturate(undulating({laid.place[0], laid.place[1], false}, traffic, 1.0F, branch(rows.seed, 1U)) * (0.5F * noise_reach) + 0.5F) * worn) * visible;
-        };
+        const auto trodden = [&] { return (gauge - saturate(undulating({laid.place[0], laid.place[1], false}, traffic, 1.0F, branch(rows.seed, 1U)) * (0.5F * noise_reach) + 0.5F) * worn) * visible; };
         const Dual<2> crest = worn * traffic > 0.0F ? trodden() : Dual<2>(INFINITY);
         const float rubbed = metal::saturate(safe_div(pressed.value - crest.value, worn));
         const bool inside = nearest.outside.value < 0.0F;

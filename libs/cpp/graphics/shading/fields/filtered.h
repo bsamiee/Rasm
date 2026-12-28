@@ -112,8 +112,8 @@ struct Place {
 
     [[gnu::always_inline]] auto closed(const metal::float2x2 sides) const -> Place<Rank, N, Filtered, true> {
         const Lattice_tiling tiling = lattice_tiling(sides);
-        const auto laid = Dual_vector<lanes, N>::made(
-            [&](const int axis) __attribute__((always_inline)) -> Dual<N> { return axis < 2 ? at[0] * tiling.laid[0][axis] + at[1] * tiling.laid[1][axis] : at[axis]; });
+        const auto laid =
+            Dual_vector<lanes, N>::made([&](const int axis) __attribute__((always_inline)) -> Dual<N> { return axis < 2 ? at[0] * tiling.laid[0][axis] + at[1] * tiling.laid[1][axis] : at[axis]; });
         return {laid, pixel, lanes_of<lanes, int>([&](const int axis) { return axis < 2 ? tiling.period[axis] : period[axis]; }), stream, phase, tiling.slant};
     }
 

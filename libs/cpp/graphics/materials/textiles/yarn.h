@@ -566,17 +566,15 @@ static inline auto dye_length(const material_dyeing dyeing) -> float {
     return sides * fold(Steps<field_rows_limit>(dyeing.stretches.count), 0.0F, [&](const uint index, const float sum) { return sum + dyeing.stretches.first[index].length; });
 }
 
-MEANING("Pattern the dyes draw on yarns laid side by side, x along them or y where they run down")
-
-static inline auto dye_steps(const material_dyeing dyeing, const float pitch, const bool down = false, const float angle = 0.0F) -> Pattern_steps {
+MEANING("Pattern the dyes draw on yarns laid side by side, x along them or y where they run down") static inline auto dye_steps(
+    const material_dyeing dyeing, const float pitch, const bool down = false, const float angle = 0.0F) -> Pattern_steps {
     const float2 along(dye_length(dyeing), 0.0F);
     const float2 beside(-dyeing.step, pitch * float(metal::max(dyeing.bundle, 1U)));
     return {down ? along.yx : along, down ? beside.yx : beside, angle};
 }
 
-MEANING("Color of a yarn where its middle passes a place on the tile, with the lattice its dye_steps repeat on")
-
-static inline auto dyed_along(const material_dyeing dyeing, const float3 own, const Repeating_lattice laid, const float2 place, const float span, const uint yarn, const uint seed) -> float3 {
+MEANING("Color of a yarn where its middle passes a place on the tile, with the lattice its dye_steps repeat on") static inline auto dyed_along(
+    const material_dyeing dyeing, const float3 own, const Repeating_lattice laid, const float2 place, const float span, const uint yarn, const uint seed) -> float3 {
     const auto stretched = [&] {
         const float2 turns = laid.inverse * place;
         const float bundle = metal::floor(turns.y);

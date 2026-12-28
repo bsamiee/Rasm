@@ -48,16 +48,14 @@ static_assert(sizeof(Pattern_reach) == 16U && sizeof(Pattern_fit) == 40U && size
 
 // --- [COUNTS]
 
-MEANING("Whole number whose share of a length lies nearest the length over times")
-
-static inline float pattern_repeat_count(const float times, const float whole) {
+MEANING("Whole number whose share of a length lies nearest the length over times") static inline float pattern_repeat_count(const float times, const float whole) {
     const float count = (times - whole) * (2.0F * whole + 1.0F) > whole ? whole + 1.0F : whole;
     return count < 16777216.0F ? count : 16777216.0F;
 }
 
-MEANING("Largest change that still closes a pattern for an author who allows a stretch. At 1 every pattern closes")
-
-static inline float pattern_most_change(const float stretch) { return stretch < 1.0F ? stretch + 1.0F / 16384.0F : 1.0e30F; }
+MEANING("Largest change that still closes a pattern for an author who allows a stretch. At 1 every pattern closes") static inline float pattern_most_change(const float stretch) {
+    return stretch < 1.0F ? stretch + 1.0F / 16384.0F : 1.0e30F;
+}
 
 // --- [FITTING]
 
@@ -163,9 +161,8 @@ static inline Pattern_fit pattern_one_side(const Pattern_turned lines, const flo
         pattern_closer(pattern_one_row(lines, width, height, 1.0F), pattern_one_row(lines, width, height, 2.0F)));
 }
 
-MEANING("Nearest pattern that comes round on the sides of a tile, or on one of them, within the change its author allows. A side of 0 stays open")
-
-static inline Pattern_fit pattern_fitted(const Pattern_turned lines, const float width, const float height, const float stretch) {
+MEANING("Nearest pattern that comes round on the sides of a tile, or on one of them, within the change its author allows. A side of 0 stays open") static inline Pattern_fit pattern_fitted(
+    const Pattern_turned lines, const float width, const float height, const float stretch) {
     const float most = pattern_most_change(stretch);
     const bool repeats = lines.along.x * lines.along.x + lines.along.y * lines.along.y > 0.0F;
     const Pattern_fit open = {{0.0F, 0.0F, 1.0F, 0.0F}, {0.0F, 0.0F, 0.0F, 1.0F}, 0.0F, 0U};
@@ -207,20 +204,17 @@ struct Lattice_repeat {
     auto key(const float2 index, const uint field, const uint stream) const -> uint4 { return pcg(uint4(as_type<uint2>(int2(wrapped(index))), field, stream)); }
 };
 
-MEANING("Steps between copies of one thing on a tile: the pitch stated as the tile takes it, or the tile itself where none is, 0 on a side that never repeats")
+MEANING("Steps between copies of one thing on a tile: the pitch stated as the tile takes it, or the tile itself where none is, 0 on a side that never repeats") static inline auto copy_steps(
+    const Pattern_period period, const float2 pitch) -> float2 {
+    return metal::select(period.length, Lattice_repeat::fitted(period, pitch).pitch, pitch > 0.0F);
+}
 
-static inline auto copy_steps(const Pattern_period period, const float2 pitch) -> float2 { return metal::select(period.length, Lattice_repeat::fitted(period, pitch).pitch, pitch > 0.0F); }
-
-MEANING("Steps of upright rows and columns, or of either alone where the other distance is 0")
-
-static inline auto grid_steps(const float2 pitch, const float angle = 0.0F) -> Pattern_steps {
+MEANING("Steps of upright rows and columns, or of either alone where the other distance is 0") static inline auto grid_steps(const float2 pitch, const float angle = 0.0F) -> Pattern_steps {
     const bool crossed = pitch.x > 0.0F;
     return {crossed ? float2(pitch.x, 0.0F) : float2(0.0F, pitch.y), crossed ? float2(0.0F, pitch.y) : float2(0.0F), angle};
 }
 
-MEANING("Number of a repeat of so many that stands for the one given, itself where nothing repeats")
-
-static inline auto wrapped_index(const int index, const int count) -> int {
+MEANING("Number of a repeat of so many that stands for the one given, itself where nothing repeats") static inline auto wrapped_index(const int index, const int count) -> int {
     const int left = count > 0 ? index % count : index;
     return left < 0 && count > 0 ? left + count : left;
 }
@@ -276,13 +270,13 @@ static inline auto shared_step(const uint2 steps) -> uint {
     return fold(Steps<40U>(), steps, [](const uint, const uint2 pair) { return uint2(pair.y, pair.x % pair.y); }, [](const uint2 pair) { return pair.y > 0U; }).x;
 }
 
-MEANING("Rows of its first step that differ before the tile comes round, 0 where they never do")
+MEANING("Rows of its first step that differ before the tile comes round, 0 where they never do") inline auto Repeating_lattice::rows() const -> int {
+    return int(shared_step(uint2(metal::abs(int2(steps[0].y, steps[1].y)))));
+}
 
-inline auto Repeating_lattice::rows() const -> int { return int(shared_step(uint2(metal::abs(int2(steps[0].y, steps[1].y))))); }
-
-MEANING("Times its first step is taken before the tile comes round, for lines one step apart the lines that differ")
-
-inline auto Repeating_lattice::columns() const -> int { return int(shared_step(uint2(metal::abs(int2(steps[0].x, steps[1].x))))); }
+MEANING("Times its first step is taken before the tile comes round, for lines one step apart the lines that differ") inline auto Repeating_lattice::columns() const -> int {
+    return int(shared_step(uint2(metal::abs(int2(steps[0].x, steps[1].x)))));
+}
 
 static inline auto tile_axes(const metal::float2x2 sides) -> metal::float2x2 {
     const auto beside = [](const float2 side) { return float2(-side.y, side.x); };
@@ -341,9 +335,8 @@ MEANING("Whole cells that lie nearest the two sides of a tile, each counted in c
     return metal::any(sides[0] != 0.0F) || metal::any(sides[1] != 0.0F) ? fitted() : open;
 }
 
-MEANING("Lattice of two steps as the tile takes it. A second step of 0 makes lines one step apart that never end")
-
-static inline auto repeating(const metal::float2x2 cell, const Pattern_period period, const float angle = 0.0F) -> Repeating_lattice {
+MEANING("Lattice of two steps as the tile takes it. A second step of 0 makes lines one step apart that never end") static inline auto repeating(
+    const metal::float2x2 cell, const Pattern_period period, const float angle = 0.0F) -> Repeating_lattice {
     const float2 turn = bearing(angle);
     const Pattern_steps steps{cell[0], cell[1], angle};
     const Pattern_fit fit = pattern_fitted(pattern_turned(steps, turn.x, turn.y), period.length.x, period.length.y, period.stretch);

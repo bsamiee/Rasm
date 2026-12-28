@@ -230,7 +230,7 @@ PRESET effect_layer_line effect_layer_line_brackets = {.wave = {EVEN}, PAINTED(0
 PRESET effect_layer_line effect_layer_line_snap = {.wave = {.drift = 1.0F, SWUNG, .trough = 0.65F}, PAINTED(0.65F), .corner = {0.16F, 4.0F}};
 PRESET effect_layer_line effect_layer_line_neon = {
     .wave = {AROUND(1.0F), .drift = -1.0F, .offset = 0.5F, .pulse = {0.17F, 0.1F, 0.17F}}, .width = {1.0F, 1.0F}, .opacity = {0.85F, 1.0F}, .light = {1.0F, 2.0F}, HALO, .tube = 1.0F
-};
+    };
 PRESET effect_layer_line effect_layer_line_shimmer = {.wave = {AROUND(3.0F), .drift = 1.0F, SWUNG, .bend = 0.45F, .grain = 3.0F}, PAINTED(1.0F)};
 
 #undef PAINTED
