@@ -214,14 +214,14 @@ public closed partial record Part {
                     || Some(Dragging(DragCursor(frame), current, current, key, press, aim, frame))).Bind(tracking => tracking.Began(press)),
                 None: () => Value.Default.Filter(_ => press.Clicks >= 2)
                     .Bind(rest => Pressed(current, Ground.IfNone(DragCursor(frame)), (start, _) => start with { Value = rest }).Began(press))
+                    || (from target in frame.At(press.From)
+                        from place in Grips.Placed.Filter(_ => Marquee.IsNone || press.Clicks >= 2)
+                        from placed in place(current, target, Nearest(Grips.Read(current), target, frame), press.Modifiers)
+                        from reply in Dragging(Ground.IfNone(DragCursor(frame)), current, placed.Value, placed.Key, press, aim, frame).Began(press)
+                        select reply)
                     || (from marquee in Marquee
                         where Chosen.Exists(static bound => bound.Settable)
                         from reply in Enclosing(current, marquee, aim, frame).Began(press)
-                        select reply)
-                    || (from target in frame.At(press.From)
-                        from place in Grips.Placed
-                        from placed in place(current, target, Nearest(Grips.Read(current), target, frame), press.Modifiers)
-                        from reply in Dragging(Ground.IfNone(DragCursor(frame)), current, placed.Value, placed.Key, press, aim, frame).Began(press)
                         select reply));
 
         private Tracking<DragState> Enclosing(T current, Marquee marquee, HitTarget aim, PlotFrame frame) {
