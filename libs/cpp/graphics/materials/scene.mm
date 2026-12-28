@@ -1932,14 +1932,15 @@ auto trace(Drawing& drawing, Schedule& schedule, const material_path_view& first
     const auto& library = *drawing.shapes->library;
     const auto& lens = first.view.camera.lens;
     const auto pieces = [](std::size_t length, std::size_t piece) static { return (length + piece - 1U) / piece; };
-    const auto capacity = std::min<std::uint64_t>(library.room(), library.device().maxBufferLength) / sizeof(material_path);
+    const auto available = std::max<std::uint64_t>(library.room(), drawing.paths.length);
+    const auto capacity = std::min<std::uint64_t>(available, library.device().maxBufferLength) / sizeof(material_path);
     const auto full = static_cast<std::size_t>(std::min<std::uint64_t>(capacity, material_stored_paths)) / lens.width;
     const auto surfaces = std::size_t{first.bounces} + 2U;
     const auto steps = drawing.shapes->scatters() ? 2U * surfaces + first.scatterings : surfaces;
     const auto rounds = pieces(steps, material_path_steps);
     const auto height = std::size_t{lens.height};
-    const auto rows = rounds == 1U ? height : std::min(height, full >= traced_side ? full / traced_side * traced_side : full);
-    const auto strips = pieces(height, std::max(rows, 1UZ));
+    const auto rows = rounds == 1U ? height : std::min(height, full >= traced_side ? full / traced_side * traced_side : std::max(full, 1UZ));
+    const auto strips = pieces(height, rows);
     const auto length = sizeof(material_path) * (rounds > 1U ? lens.width * rows : 1U);
     const auto traced = [&](std::uint32_t sample, std::size_t index) {
         const auto row = index / rounds * rows;
@@ -1963,9 +1964,8 @@ auto trace(Drawing& drawing, Schedule& schedule, const material_path_view& first
         const auto keep = [&](id<MTLBuffer> made) { drawing.paths = made; };
         return drawing.paths.length >= length ? std::expected<void, Failure>{} : buffer(library.queue->memory(), length).transform(keep);
     };
-    return rows == 0U ? failure(Cause::out_of_memory, "a row of paths does not fit in device memory") : stored().and_then([&] {
-        return gathered(samples, progress, [&](std::uint32_t sample) { return each(std::views::indices(strips * rounds), [&](std::size_t index) { return traced(sample, index); }); });
-    });
+    return stored().and_then(
+        [&] { return gathered(samples, progress, [&](std::uint32_t sample) { return each(std::views::indices(strips * rounds), [&](std::size_t index) { return traced(sample, index); }); }); });
 }
 
 // --- [FORMING_PIXELS]
