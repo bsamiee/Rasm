@@ -381,7 +381,7 @@ class EffectSequence[O: bpy.types.Scene | bpy.types.Strip](msgspec.Struct, froze
         def brought(origin: PlacedEffect, entry: Entry) -> Outcome[PlacedEffect]:
             with ExitStack() as rollback:
                 leads = {key: key for key in origin.effect.controls(entry)}
-                made = self.place(msgspec.structs.replace(entry, record=entry.record.duplicated()), scope=rollback).bind(lambda held: held.copy_keyframes(origin, leads).map(lambda _: held))
+                made = self.place(entry.duplicated(), scope=rollback).bind(lambda held: held.copy_keyframes(origin, leads).map(lambda _: held))
                 return commit(made, rollback, scope)
 
         def copied(held: PlacedEffect) -> Outcome[PlacedEffect]:

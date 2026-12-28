@@ -191,6 +191,10 @@ class Entry[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=True,
         """Controls of the effect."""
         return self._record
 
+    def duplicated(self) -> Self:
+        """Returns the effect as a copy beside it takes it."""
+        return msgspec.structs.replace(self, _record=self._record.duplicated())
+
     def mixed(self, share: float, /) -> Self:
         """Returns the effect at a share of its opacity."""
         blend = Blend() if self.blend is None else self.blend

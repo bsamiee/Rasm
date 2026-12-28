@@ -313,7 +313,7 @@ class LayerStack[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=
 
     def duplicated(self) -> Self:
         """Returns the stack a copy of its own takes, every key kept and each effect as a copy beside it takes it. A nested stack stays the one it names."""
-        layers = (msgspec.structs.replace(layer, _effects=tuple(msgspec.structs.replace(entry, record=entry.record.duplicated()) for entry in layer.effects)) for layer in self.layers)
+        layers = (msgspec.structs.replace(layer, _effects=tuple(entry.duplicated() for entry in layer.effects)) for layer in self.layers)
         return msgspec.structs.replace(self, _layers=tuple(layers))
 
     def copied(self, place: StackPlace, /, *, source: "LayerStack | None" = None, onto: StackPlace | None = None) -> Outcome[tuple[Self, Mapping[StackPlace, StackPlace]]]:
@@ -343,7 +343,7 @@ def duplicated[T: StackLayer | Entry | BlendMask](item: T, /) -> T:
         case StackLayer():
             return msgspec.structs.replace(item, key="", _effects=tuple(map(duplicated, item.effects)))
         case Entry():
-            return msgspec.structs.replace(item, key="", record=item.record.duplicated())
+            return msgspec.structs.replace(item.duplicated(), key="")
         case _:
             return msgspec.structs.replace(item, key="")
 
