@@ -46,7 +46,7 @@ public sealed record SheetSurface(
     public static implicit operator SheetSurface(Picture flat) => new(flat, None);
 
     [Description("Light the face mirrors straight on, then its roughness")] public Option<Picture> Specular { get; init; }
-    [Description("Light it passes from behind, then the share of metal in its face")] public Option<Picture> Transmission { get; init; }
+    [Description("Light it passes from behind as far as it hangs free, then the share of metal in its face")] public Option<Picture> Transmission { get; init; }
     [Description("Light its fluorescent inks give off, which the color holds too, then the mean wavelength in micrometers that excites them. A renderer with lamps of its own takes it off the color and adds it by their light at that wavelength")]
     public Option<Picture> Emission { get; init; }
 }
