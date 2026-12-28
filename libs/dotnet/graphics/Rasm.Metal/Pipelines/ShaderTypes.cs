@@ -31,7 +31,7 @@ internal enum ShaderFunction {
     ImagingCorrelation, ImagingCubicUpsample, ImagingDefectsFound, ImagingDensity, ImagingDepthVeil, ImagingDigest, ImagingEdgeMatte, ImagingEdgeResponse,
     ImagingExtremum, ImagingExtremumRuns, ImagingFilmClouds, ImagingFilmDevelopment, ImagingFilmDyes, ImagingFilmExposure, ImagingFilmFinish, ImagingFilmGrain,
     ImagingFilmHalation, ImagingFilmInhibition, ImagingFilmPrinting, ImagingFilmProjection, ImagingFilmReduction, ImagingFilmSpread, ImagingFilmTransmission,
-    ImagingFlickerRemoved, ImagingFlowAgreement, ImagingFlowCut, ImagingFlowMatch, ImagingForegroundEstimate, ImagingForegroundMatted, ImagingFringesRemoved,
+    ImagingFlickerRemoved, ImagingFlowAgreement, ImagingFlowCut, ImagingFlowMatch, ImagingFringesRemoved,
     ImagingGamutFit, ImagingGlitch, ImagingJpegGeneration, ImagingLineResponse, ImagingMotionChoices, ImagingMotionExtremes, ImagingNoiseDeviations,
     ImagingNoiseFiltered, ImagingNoiseHalved, ImagingNoiseMeasurement, ImagingNoiseMerged, ImagingNoiseRestored, ImagingNoiseStabilized, ImagingOutlineClaim,
     ImagingOverlaid, ImagingPatches, ImagingPeakKey, ImagingReferencePicture, ImagingRepairDifferences, ImagingRepaired, ImagingResidualRestored,
@@ -278,8 +278,6 @@ public static partial class ShaderTypes {
     internal static partial Fringe_removal Parameters(this ImageFilter.FringeRemoval source, Light_weights light);
 
     internal static partial Flicker_removal Parameters(this ImageFilter.FlickerRemoval source);
-
-    internal static partial Foreground_estimate Parameters(this ImageFilter.Foreground source, uint refined);
 
     internal static metal_distribution_parameters Parameters(this Distribution source, Func<Picture, metal_table_texture> bind)
         => source switch {

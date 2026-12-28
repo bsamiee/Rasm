@@ -140,7 +140,9 @@ public closed record ImageFilter {
     public sealed record Repair(Picture Holes, HoleFilling Filling) : ImageFilter;
     public sealed record FringeRemoval(float Radius, float Contrast, float Amount, float Hue, float HueWidth, Gamut Working) : ImageFilter;
     public sealed record FlickerRemoval(Picture Levels, Picture Steady, float Amount, float Limit) : ImageFilter;
-    public sealed record Foreground(Picture Matte, float Smoothness = 0.005f, float EdgeWeight = 0.1f, int Sweeps = 3) : ImageFilter;
+    public sealed record Foreground(Picture Matte, float Smoothness = 0.005f, float EdgeWeight = 0.1f, int Sweeps = 3) : ImageFilter {
+        public ForegroundPart Part { get; init; } = ForegroundPart.Cutout;
+    }
     public sealed record KuwaharaSectors(
         VaryingNumber Radius, double Uniformity, float Sharpness, float Eccentricity, float Impasto, Option<KuwaharaFinish> Finish = default) : ImageFilter {
         [Description("Taps across the longest sector, one where nothing blurs")]
@@ -270,6 +272,13 @@ public closed record DefectBounds {
 
     [Description("Defects of one frame, against its neighbors moved onto it")]
     public sealed record Frames(Picture Previous, Picture Next) : DefectBounds;
+}
+
+[SmartEnum]
+public sealed partial class ForegroundPart {
+    [Description("The subject under its matte, over nothing")] public static readonly ForegroundPart Cutout = new();
+    [Description("Colors of the subject everywhere, without what lay behind it")] public static readonly ForegroundPart Subject = new();
+    [Description("Colors of what lay behind the subject")] public static readonly ForegroundPart Backdrop = new();
 }
 
 [SmartEnum]

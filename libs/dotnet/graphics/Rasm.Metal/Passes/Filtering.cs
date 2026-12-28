@@ -137,7 +137,13 @@ internal static class Filtering {
             ImageFilter.Repair repair => Pass(target => target.Read(repair.Holes).Bind(holes => Restoration.Filled(target, repair.Filling, holes))),
             ImageFilter.FringeRemoval fringes => Pass(target => Restoration.Defringed(target, fringes)),
             ImageFilter.FlickerRemoval flicker => Pass(target => Restoration.Steadied(target, flicker)),
-            ImageFilter.Foreground foreground => Pass(target => Restoration.Parted(target, foreground)),
+            ImageFilter.Foreground foreground => Pass(target => target.Read(foreground.Matte).Bind(matte =>
+                target.Scope.Record(nameof(Planners.imaging_foreground_plan), _ => new imaging_foreground {
+                    smoothness = foreground.Smoothness, edge_weight = foreground.EdgeWeight, sweeps = (uint)foreground.Sweeps,
+                }, target.Extent, ((uint)foreground.Part.Map(
+                    cutout: imaging_foreground_role.cutout, subject: imaging_foreground_role.subject, backdrop: imaging_foreground_role.backdrop), target.Destination), [
+                    ((uint)imaging_foreground_role.picture, Some(target.Source)), ((uint)imaging_foreground_role.matte, Some(matte)),
+                ]))),
             ImageFilter.KuwaharaSectors sectors => Pass(target => Sectors(target, sectors)),
             ImageFilter.EdgeResponse response => Pass(target => Respond(target, response.Operator)),
             ImageFilter.Canny canny => Pass(target => target.Scope.Record(nameof(Planners.imaging_edge_trace_plan), _ => new imaging_edge_trace {
