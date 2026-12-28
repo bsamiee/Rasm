@@ -7,6 +7,7 @@ using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Shading;
 using Rasm.Materials.Interchange;
 using Rasm.Materials.Maps;
 using Rasm.Testing;
@@ -135,12 +136,12 @@ public sealed class MaterialFormatTests(Fixtures fixtures) {
 
     [Theory]
     [InlineData("Wall_BaseMap", "color.0", "color.1", "color.2")]
-    [InlineData("Wall_MaskMap", "base_metalness", "visibility", "wear", "-resolved_roughness")]
+    [InlineData("Wall_MaskMap", "base_metalness", "visibility", "wear", "-joined_roughness")]
     [InlineData("Wall_AlbedoTransparency", "color.0", "color.1", "color.2", "geometry_opacity")]
-    [InlineData("T_Wall_ORM", "visibility", "resolved_roughness", "base_metalness")]
-    [InlineData("wall_arm_2k", "visibility", "resolved_roughness", "base_metalness")]
+    [InlineData("T_Wall_ORM", "visibility", "joined_roughness", "base_metalness")]
+    [InlineData("wall_arm_2k", "visibility", "joined_roughness", "base_metalness")]
     [InlineData("Wall_NormalDX", "geometry_normal.0", "-geometry_normal.1", "geometry_normal.2")]
-    [InlineData("Wall_Glossiness", "-resolved_roughness")]
+    [InlineData("Wall_Glossiness", "-joined_roughness")]
     public async Task ATextureIsKnownByTheNameItsExporterGives(string name, params string[] lanes) {
         string folder = await FolderAsync((name, new PixelContent.Values(), static (_, _) => new(0.5f)));
         TextureMatch match = Assert.Single(await TextureSet.Match([.. Directory.EnumerateFiles(folder)]).RunAsync(TestContext.Current.CancellationToken));
@@ -155,7 +156,7 @@ public sealed class MaterialFormatTests(Fixtures fixtures) {
         Seq<TextureMatch> matches = await TextureSet.Match([.. Directory.EnumerateFiles(folder).Order(StringComparer.Ordinal)]).RunAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(Seq("rusty_metal", "rusty_metal"), matches.Map(static match => match.Material));
-        Assert.Equal(Some(Seq(material_property.resolved_roughness)), matches[1].File.Map(static file => file.Channels.Map(static lane => lane.Channel.Property)));
+        Assert.Equal(Some(Seq(material_property.joined_roughness)), matches[1].File.Map(static file => file.Channels.Map(static lane => lane.Channel.Property)));
     }
 
     [Theory]
@@ -176,6 +177,22 @@ public sealed class MaterialFormatTests(Fixtures fixtures) {
             Assert.All(new[] { material_property.color, material_property.specular_roughness, material_property.slope }, property =>
                 Expect.Close(expected.Values(property), actual.Values(property), 1e-2f));
         });
+    }
+
+    [Fact]
+    public async Task AReaderWithOneHighlightTakesTheHazeIntoItsRoughness() {
+        MaterialMaps maps = MaterialMaps.Of(MaterialValues.Empty.With(material_property.specular_roughness, [0.1f]).With(material_property.haze, [1f, 1f, 1f, 0.5f])
+            .With(material_property.haze_roughness, [0.6f])).ThrowIfFail();
+        MaterialFormat[] single = [new TextureSet(), new MaterialX { Profile = TextureProfile.Unreal }];
+
+        foreach (MaterialFormat format in single) {
+            metal_surface_properties joined = Sampled((await ReturnedAsync(format, maps, $"steel{format.Extensions[0]}")).Maps, 0).surface;
+            Expect.Close([0.5046f, 0f], [joined.roughness, joined.haze[3]], 5e-3f);
+            Assert.Equal(Some(Fidelity.Approximated), format.Fidelity(maps).ThrowIfFail().Find(static row => row.Property is material_property.haze).Map(static row => row.Rule.Fidelity));
+        }
+
+        metal_surface_properties apart = Sampled((await ReturnedAsync(new MaterialX(), maps, "steel.mtlx")).Maps, 0).surface;
+        Expect.Close([0.1f, 0.5f, 0.6f], [apart.roughness, apart.haze[3], apart.haze_roughness], 5e-3f);
     }
 
     // --- [MATERIALX]

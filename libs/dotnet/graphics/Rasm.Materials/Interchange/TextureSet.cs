@@ -48,6 +48,7 @@ public sealed record TextureSet : MaterialFormat {
             },
             (material_property.coat_height, _) when Raises(maps) => new(Interchange.Fidelity.Kept) { As = held },
             (_, true) => new(Interchange.Fidelity.Dropped) { Reason = "No file of this set holds it" },
+            _ when Profile.Joins && TextureProfile.Haze.Contains(property) => TextureProfile.OneHighlight(held),
             _ when colored && maps.Mixed => new(Interchange.Fidelity.Approximated) { As = held, Reason = "One color stands for the metal and for the body beside it in a texel" },
             (material_property.emission, _) when !Profile.States(property, 3) => new(Interchange.Fidelity.Approximated) { As = held, Reason = "The picture says how the light spreads, and not how bright it is" },
             _ when colored || files.Exists(static file => file.Channels.Exists(static lane => lane.Channel.Derived)) || whole => new(Interchange.Fidelity.Kept) { As = held },
@@ -75,7 +76,8 @@ public sealed record TextureSet : MaterialFormat {
         LaneRange light = maps.Range(material_property.emission);
         Option<float> white = Some(light.Most.W).Filter(_ => maps.States(material_property.emission) && !Profile.States(material_property.emission, 3) && Profile.States(material_property.emission, 0));
         Seq<TextureFile> needed = Profile.Files.Filter(file => file.Channels.Exists(lane => lane.Channel.Property.Sources.Exists(source => Profile.OmitUniform ? maps.Varies(source) : maps.States(source)))).Strict();
-        Map<string, string> fields = white.Fold(MaterialExr.Fields(maps, MaterialExr.Constants(maps)), static (held, level) => held.AddOrUpdate(s_luminance, level.ToString("R", CultureInfo.InvariantCulture)));
+        Seq<(MaterialChannel Channel, int Lane, float Value)> stated = MaterialExr.Constants(maps).Filter(row => !(Profile.Joins && TextureProfile.Haze.Contains(row.Channel.Property))).Strict();
+        Map<string, string> fields = white.Fold(MaterialExr.Fields(maps, stated), static (held, level) => held.AddOrUpdate(s_luminance, level.ToString("R", CultureInfo.InvariantCulture)));
         return (needed.IsEmpty ? Profile.Files.Take(1) : needed).Map(file => {
             PackedTexture texture = new(file, maps,
                 (file.Channels.Bind(static lane => lane.Channel.Property.Sources) + (raised ? Seq(material_property.coat_height) : Seq<material_property>())).Distinct().Strict(), Folded,

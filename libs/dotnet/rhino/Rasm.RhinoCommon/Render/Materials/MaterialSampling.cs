@@ -68,7 +68,9 @@ public static class MaterialSampling {
         new(TextureType.PBR_Alpha, material_property.geometry_opacity, "alpha", "cutout", "opacity"),
         new(TextureType.Opacity, material_property.transmission, "pbropacity") { Kept = 0b1000u, Reason = "Rhino colors what shines through by the base color", Read = static (_, sample) => new Vector3(1f - sample.W) },
         new(TextureType.PBR_OpacityIor, material_property.specular_ior, "ior", "opacityior", "refractionior") { Floating = true },
-        new(TextureType.PBR_OpacityRoughness, material_property.resolved_roughness, "opacityroughness", "transmissionroughness"),
+        new(TextureType.PBR_OpacityRoughness, material_property.joined_roughness, "opacityroughness", "transmissionroughness") {
+            Folded = [material_property.haze, material_property.haze_roughness], Reason = OneHighlight,
+        },
         Normal(TextureType.Bump, material_property.geometry_normal, "bump", "normal", "normalgl", "nor", "norgl", "norm", "nrm", "nrmgl", "normalopengl"),
         new(TextureType.PBR_Displacement, material_property.coat_height, "displacement", "disp", "height", "heightmap"),
     ];

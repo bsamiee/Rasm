@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -85,20 +86,11 @@ public sealed record TextureFile(string Suffix, Seq<TextureLane> Channels) {
 }
 
 public sealed record TextureProfile(string Name, Seq<TextureFile> Files) {
-    private static readonly FrozenDictionary<material_property, material_property> s_seen = new (material_property Held, material_property Seen)[] {
-        (material_property.specular_roughness, material_property.resolved_roughness), (material_property.coat_roughness, material_property.coat_resolved_roughness),
-        (material_property.haze_roughness, material_property.haze_resolved_roughness), (material_property.slope, material_property.geometry_normal),
-        (material_property.coat_slope, material_property.geometry_coat_normal),
-    }.ToFrozenDictionary(static row => row.Held, static row => row.Seen);
+    internal static FrozenSet<material_property> Haze { get; } = FrozenSet.ToFrozenSet([material_property.haze, material_property.haze_roughness, material_property.haze_anisotropy]);
 
     public bool OmitUniform { get; init; }
 
-    public static TextureProfile OpenPbr { get; } = new("OpenPBR", material_texel.Stored.Map(static channel => channel.Property).Filter(FidelityTable.OpenPbr.States)
-        .Filter(static property => property is not (material_property.slope_variance or material_property.slope_covariance or material_property.coat_slope_variance
-            or material_property.coat_slope_covariance or material_property.coat_thickness))
-        .Bind(static property => s_seen.TryGetValue(property, out material_property seen)
-            ? TextureFile.Of(seen).Map(file => seen.Channel.Inputs.IsEmpty ? file with { Suffix = property.Channel.Exchange } : file)
-            : TextureFile.Of(property)).Strict()) { OmitUniform = true };
+    public static TextureProfile OpenPbr { get; } = Of("OpenPBR", FidelityTable.OpenPbr) with { OmitUniform = true };
 
     public static FrozenDictionary<string, TextureProfile> Listed { get; } = TextureListing.Current.Profiles.Select(static row => new TextureProfile(row.Key, row.Value)).Append(OpenPbr)
         .ToFrozenDictionary(static profile => profile.Name, StringComparer.OrdinalIgnoreCase);
@@ -108,9 +100,34 @@ public sealed record TextureProfile(string Name, Seq<TextureFile> Files) {
     public static TextureProfile Unity => Listed["unity"];
     public static TextureProfile Separate => Listed["separate"];
 
+    [Description("One file for each property a reader keeps. Where it keeps no haze, its one highlight takes the haze into its roughness and its direction")]
+    public static TextureProfile Of(string name, FidelityTable reader) {
+        bool apart = reader.Rules.Find(material_property.haze).IfNone([reader.Otherwise]).Exists(static rule => rule.Fidelity is Fidelity.Kept);
+        return new(name, reader.Stated.Filter(property => property is not (material_property.slope_variance or material_property.slope_covariance or material_property.coat_slope_variance
+                or material_property.coat_slope_covariance or material_property.coat_thickness) && (apart || !Haze.Contains(property)))
+            .Bind(property => Seen(property) switch {
+                var seen when seen != property && seen.Channel.Inputs.IsEmpty => TextureFile.Of(seen).Map(file => file with { Suffix = property.Channel.Exchange }),
+                var seen => TextureFile.Of(seen),
+            }).Strict());
+
+        material_property Seen(material_property property) => property switch {
+            material_property.specular_roughness => apart ? material_property.resolved_roughness : material_property.joined_roughness,
+            material_property.anisotropy when !apart => material_property.joined_direction,
+            material_property.coat_roughness => material_property.coat_resolved_roughness,
+            material_property.haze_roughness => material_property.haze_resolved_roughness,
+            material_property.slope => material_property.geometry_normal,
+            material_property.coat_slope => material_property.geometry_coat_normal,
+            _ => property,
+        };
+    }
+
     public Seq<material_property> Properties => Files.Bind(static file => file.Channels.Map(static lane => lane.Channel.Property)).Distinct().Strict();
 
     internal bool States(material_property property, int index) => Files.Exists(file => file.Channels.Exists(lane => lane.Address == (int)property + index));
+
+    internal bool Joins => Files.Exists(static file => file.Channels.Exists(static lane => lane.Channel.Property is material_property.joined_roughness or material_property.joined_direction));
+
+    internal static FidelityRule OneHighlight(Option<string> held) => new(Fidelity.Approximated) { As = held, Reason = "One wider highlight stands for the sharp core and the haze around it" };
 
     internal Fin<TextureProfile> Validated
         => from unique in Fault.Unless(Files.Map(static file => file.Suffix).ToFrozenSet(StringComparer.OrdinalIgnoreCase).Count == Files.Count, ImagingReason.Repeated, Name)
@@ -120,8 +137,9 @@ public sealed record TextureProfile(string Name, Seq<TextureFile> Files) {
 
 // --- [LISTING]
 
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Skip)]
 internal sealed record TextureKind(Seq<string> Names, Seq<TextureLane> Channels) {
-    public Option<string> Letter { get; init; }
+    public Seq<string> FinalLetters { get; init; }
     public bool Color { get; init; }
     public Seq<TextureLane> Assumed { get; init; }
 }
@@ -131,7 +149,7 @@ internal sealed record TextureListing(
     ImmutableDictionary<string, Seq<TextureFile>> Profiles, ImmutableDictionary<string, TextureKind> FileNames, ImmutableDictionary<char, TextureLane> PackedLetters) {
     internal static JsonSerializerOptions Json { get; } = new(JsonSerializerOptions.Strict) {
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower, IgnoreReadOnlyProperties = true,
-        Converters = { new OptionConverterFactory(), new SeqConverterFactory() },
+        Converters = { new SeqConverterFactory() },
     };
 
     internal static TextureListing Current { get; } = JsonSerializer.Deserialize<TextureListing>(MaterialListing.Source.Span, Json) ?? throw new JsonException(nameof(TextureListing));

@@ -136,7 +136,7 @@ internal sealed record TexturePicture(TextureMatch Match, PixelFrame Values) {
 
 internal sealed partial record TextureName(Seq<(string Text, int Start, bool Alone)> Words, string Text) {
     private static readonly FrozenDictionary<string, (TextureFile File, Seq<TextureLane> Assumed)> s_named = TextureListing.Current.FileNames.Values
-        .SelectMany(static kind => (kind.Names + kind.Letter.ToSeq()).Map(name => (File: new TextureFile(name, kind.Channels) { Color = kind.Color }, kind.Assumed)))
+        .SelectMany(static kind => (kind.Names + kind.FinalLetters).Map(name => (File: new TextureFile(name, kind.Channels) { Color = kind.Color }, kind.Assumed)))
         .Concat(TextureProfile.OpenPbr.Files.Map(static file => (File: file, Assumed: Seq<TextureLane>())))
         .DistinctBy(static row => Bare(row.File), StringComparer.Ordinal).ToFrozenDictionary(static row => Bare(row.File), StringComparer.Ordinal);
 
@@ -184,7 +184,7 @@ internal sealed partial record TextureName(Seq<(string Text, int Start, bool Alo
 
     private static Option<TextureFile> Packed(string term)
         => toSeq(term).Filter(_ => term.Length is 3 or 4).Traverse(static letter => Optional(TextureListing.Current.PackedLetters.GetValueOrDefault(letter))).As()
-            .Filter(static lanes => lanes.Exists(static lane => lane.Channel.Property is material_property.resolved_roughness) && lanes.Map(static lane => lane.Address).Distinct().Count == lanes.Count)
+            .Filter(static lanes => lanes.Exists(static lane => lane.Stored.Property is material_property.specular_roughness) && lanes.Map(static lane => lane.Address).Distinct().Count == lanes.Count)
             .Map(lanes => new TextureFile(term, lanes.Strict()));
 
     private static IEnumerable<string> Suffixes(bool down)
