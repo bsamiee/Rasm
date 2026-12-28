@@ -284,7 +284,7 @@ class DrawnEffect(StagedEffect, frozen=True, kw_only=True):
 
         def missing(gap: int) -> Outcome[Option[Prepared]]:
             """Leaves a preview as it is. A final render without the effect would pass for finished."""
-            first = None if path is None or library.is_error() else self._last_state(stage, path)
+            first = None if path is None or library.is_error() else self._last_state(stage, path, before)
             start = "the first frame of the effect" if first is None else f"frame {first + scene.frame_step}, the first after a stored state"
             unable = library.swap().map(lambda faults: (f"a Mac to draw frame {gap}, for which no stored frame fits", faults[0].message))
             member, cause = unable.default_value((f"frame {before} drawn in the same render", f"Frame {number} goes on from it, so start at {start}"))
@@ -359,19 +359,20 @@ class DrawnEffect(StagedEffect, frozen=True, kw_only=True):
                 return Ok(held)
 
     def _leading(self, stage: Stage, path: Path, number: int, /) -> Outcome[_Stored | None]:
-        """Finds a stored frame the next one can go on from: a state lies beside it, it was drawn with the settings of now, and no frame before it is gone or was drawn again since."""
+        """Finds a stored frame the next one can go on from: a state lies beside it, it was drawn with the settings and the frame step of now, and no frame before it is gone or was drawn again since."""
 
         def fitting(stored: _Stored | None, settings: ContentHash) -> Outcome[_Stored | None]:
             if stored is None or not stored.state.path.is_file() or stored.source.settings != settings:
                 return Ok(None)
-            same = numpy.allclose(stored.source.numbers, self._numbers(stage), rtol=1e-5, atol=1e-5) or _is_animated(stage)
+            stepped = stored.source.after is None or stored.source.after[0] == number - stage.scene.frame_step
+            same = stepped and (numpy.allclose(stored.source.numbers, self._numbers(stage), rtol=1e-5, atol=1e-5) or _is_animated(stage))
             return stored.gap(None).map(lambda gap: stored if same and gap is None else None)
 
         return combined(_Stored.find(path.with_stem(f"{number:04}")), self._settings(stage, number)).bind(fitting)
 
-    def _last_state(self, stage: Stage, path: Path, /) -> int | None:
-        """Finds the last frame before this one whose state the next can go on from."""
-        frames = sorted({number for number, _ in _states(str(path.parent)).default_value(()) if number < stage.scene.frame_current}, reverse=True)
+    def _last_state(self, stage: Stage, path: Path, before: int, /) -> int | None:
+        """Finds the last frame earlier than `before`, whose own state was of no use, that the next can go on from."""
+        frames = sorted({number for number, _ in _states(str(path.parent)).default_value(()) if number < before}, reverse=True)
         return next((number for number in frames if self._leading(stage, path, number).default_value(None) is not None), None)
 
     # --- [SOURCES]
