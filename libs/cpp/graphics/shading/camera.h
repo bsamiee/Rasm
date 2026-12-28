@@ -108,11 +108,6 @@ struct Window {
     float2 size;
 };
 
-struct Ray {
-    float3 origin;
-    float3 direction;
-};
-
 struct Projected {
     float2 point;
     float depth;

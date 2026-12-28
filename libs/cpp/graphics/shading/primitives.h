@@ -126,9 +126,14 @@ static_assert(sizeof(metal_step_window) == 8U && alignof(metal_step_window) == 4
 }
 #endif
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 #ifdef __METAL_VERSION__
+
+struct Ray {
+    float3 origin;
+    float3 direction;
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [RECORDS]
 
@@ -255,7 +260,44 @@ static inline auto sample_position(const uint2 position) -> float2 { return floa
 
 static inline auto pixel_offset(const uint2 position, const float2 extent) -> float2 { return shading::sample_position(position) - extent / 2.0F; }
 
-static inline auto device_point(const uint2 position, const float2 extent) -> float2 { return pixel_offset(position, extent) * (float2(2.0F, -2.0F) / extent); }
+// --- [PLANES_AND_BASES]
+
+namespace shading {
+
+static inline auto plane_uv(const float3 origin, const float3 across, const float3 up, const float3 point) -> float2 {
+    return float2(metal::dot(point - origin, across), metal::dot(point - origin, up));
+}
+
+static inline auto plane_hit(const float3 origin, const float3 across, const float3 up, const Ray ray) -> float {
+    const float3 normal = safe_normalize(metal::cross(safe_normalize(across), safe_normalize(up)));
+    const float denominator = metal::dot(normal, ray.direction);
+    return metal::abs(denominator) > FLT_EPSILON * metal::length(ray.direction) ? metal::dot(normal, origin - ray.origin) / denominator : INFINITY;
+}
+
+static inline auto lifted(const float3 point, const float3 normal, const float bias) -> float3 {
+    const float3 reach = metal::abs(point);
+    return point + normal * metal::max(bias, 8.0F * FLT_EPSILON * metal::max3(reach.x, reach.y, reach.z));
+}
+
+static inline auto orthogonal_tangent(const float3 normal) -> float3 {
+    const float side = metal::copysign(1.0F, normal.z);
+    const float scale = -normal.x / (side + normal.z);
+    return float3(1.0F + side * normal.x * scale, side * normal.y * scale, -side * normal.x);
+}
+
+static inline auto basis(const float3 direction, const float3 preferred = float3(0.0F)) -> metal::float3x3 {
+    const float3 normal = safe_normalize(direction);
+    const float3 axis = metal::any(normal != 0.0F) ? normal : float3(0.0F, 0.0F, 1.0F);
+    const float3 projected = safe_normalize(metal::cross(metal::cross(axis, safe_normalize(preferred)), axis), FLT_EPSILON * FLT_EPSILON);
+    const float3 tangent = metal::any(projected != 0.0F) ? projected : orthogonal_tangent(axis);
+    return metal::float3x3(tangent, metal::cross(axis, tangent), axis);
+}
+
+static inline auto cap_direction(const float2 bearing, const float offset) -> float3 { return float3(bearing * metal::sqrt(metal::max(0.0F, offset * (2.0F - offset))), 1.0F - offset); }
+
+static inline auto cone_sample(const metal::float3x3 frame, const float cosine, const float azimuth) -> float3 { return frame * cap_direction(bearing(math_tau * azimuth), 1.0F - cosine); }
+
+}
 
 // --- [RESOURCES]
 
