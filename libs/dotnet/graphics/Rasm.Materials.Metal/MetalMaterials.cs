@@ -64,13 +64,13 @@ public sealed unsafe class MetalMaterials : MaterialLibrary {
     [Description("The one a design belongs to, else the default, which forms designs of any other library")]
     public static IO<MetalMaterials> For(MaterialDesign design) => design.Library.ToOption().Bind(static library => Optional(library as MetalMaterials)).Match(Some: IO.pure, None: static () => Default);
 
-    public static IO<MetalMaterials> Open(Option<IMTLDevice> device, Option<string> archives = default, Seq<string> shaderLibraries = default)
+    public static IO<MetalMaterials> Open(Option<IMTLDevice> device, PipelineFiles? pipelines = null, Seq<string> shaderLibraries = default)
         => Located((from shaders in use(static () => NativeCall.Shaders(typeof(MetalMaterials).Assembly))
                     from pins in use(static () => new PinnedMemory())
-                    from library in Compiled(device, archives, shaderLibraries, shaders, pins)
+                    from library in Compiled(device, pipelines ?? new(), shaderLibraries, shaders, pins)
                     select library).Bracket());
 
-    private static IO<MetalMaterials> Compiled(Option<IMTLDevice> device, Option<string> archives, Seq<string> libraries, UnmanagedMemoryStream shaders, PinnedMemory pins) {
+    private static IO<MetalMaterials> Compiled(Option<IMTLDevice> device, PipelineFiles pipelines, Seq<string> libraries, UnmanagedMemoryStream shaders, PinnedMemory pins) {
         XxHash128 digest = new XxHash128().Integer(libraries.Count + 1);
         material_shaders embedded = Source(shaders.PositionPointer, checked((int)shaders.Length), MaterialListing.Source);
         return libraries.FoldM((Paths: Seq<string>(), Listing: MaterialListing.Current, Sources: Seq(embedded)), (held, file) =>
@@ -85,16 +85,18 @@ public sealed unsafe class MetalMaterials : MaterialLibrary {
                 Sources: held.Sources.Add(Source(pins.Of<byte>(code), code.Length, listing))))
             .Bind(loaded => (
                 from renderer in device.Match(Some: held => use(MetalRenderer.For(held)).Map(Some), None: static () => IO.pure(Option<MetalRenderer>.None))
-                let key = (Shaders: digest.GetCurrentHashAsUInt128(), Archives: archives)
+                let key = (Shaders: digest.GetCurrentHashAsUInt128(), Pipelines: pipelines)
                 from native in Apart(_ => renderer.Match(Some: held => held.Opened(key, queue => Compiler(loaded.Sources, queue, held.Textures.NativeRoom)), None: () => Compiler(loaded.Sources, null, default)))
                 select new MetalMaterials(native, renderer, key.Shaders, loaded.Paths, loaded.Listing)).BracketFail());
 
         Fin<NativeResource> Compiler(Seq<material_shaders> sources, IMTL4CommandQueue? queue, (nint Function, nint Context) room) {
             scheduling_opening opening = new() {
-                archives = (sbyte*)archives.Map(path => (nint)pins.Text(path)).IfNone(0),
+                archives = Text(pipelines.Folder), shipped = Text(pipelines.Shipped), script = Text(pipelines.Script),
                 memory = new scheduling_memory { room = (delegate* unmanaged[Cdecl]<void*, ulong, ulong>)room.Function, context = (void*)room.Context },
             };
             return Opened(Interface, queue is null ? null : (void*)(nint)queue.Handle, pins.Of<material_shaders>(sources.ToArray()), sources.Count, &opening);
+
+            sbyte* Text(Option<string> path) => (sbyte*)path.Map(stated => (nint)pins.Text(stated)).IfNone(0);
         }
 
         material_shaders Source(byte* code, int size, ReadOnlyMemory<byte> listing) {
