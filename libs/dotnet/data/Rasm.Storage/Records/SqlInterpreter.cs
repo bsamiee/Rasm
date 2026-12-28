@@ -42,6 +42,8 @@ public abstract class SqlInterpreter(IO<Instant> now, SqlDialect dialect, IAsync
 
     // --- [SESSIONS]
 
+    protected virtual IO<Instant> At(DataConnection db) => Now;
+
     protected abstract IO<T> Opened<T>(SqlAccess access, Option<IsolationLevel> isolation, Func<DataConnection, IO<T>> body);
 
     protected abstract StoreInterpreter Joined(IO<Instant> now, DataConnection db, Scope scope);
@@ -58,7 +60,7 @@ public abstract class SqlInterpreter(IO<Instant> now, SqlDialect dialect, IAsync
         };
 
     public Fin<Execution<T>> Session<T>(SqlAccess access, Func<DataConnection, Instant, IO<T>> body, Option<IsolationLevel> isolation = default, Option<Scope> scope = default)
-        => Session(access, db => Now.Bind(at => body(db, at)), isolation, scope);
+        => Session(access, db => At(db).Bind(at => body(db, at)), isolation, scope);
 
     public Fin<Execution<T>> Session<T>(SqlAccess access, Func<DataConnection, IO<T>> body, Option<IsolationLevel> isolation = default, Option<Scope> scope = default) {
         Option<Scope> current = AmbientScope || scope;
@@ -90,7 +92,7 @@ public abstract class SqlInterpreter(IO<Instant> now, SqlDialect dialect, IAsync
             });
 
         IO<TResult> Open(SqlAccess access, IsolationLevel isolation)
-            => Opened(access, Some(isolation), db => Now.Bind(at => work(Joined(IO.pure(at), db, scope)))).MapFail(Faulted);
+            => Opened(access, Some(isolation), db => At(db).Bind(at => work(Joined(IO.pure(at), db, scope)))).MapFail(Faulted);
     }
 
     protected internal override Fin<Execution<TResult>> RunSavepoint<TResult>(Func<StoreInterpreter, IO<TResult>> work)

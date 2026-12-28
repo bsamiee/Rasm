@@ -100,8 +100,8 @@ public sealed record RenderQueue(StoreAddress Address, FolderPath Folder, IO<Ins
 
     public HostEvent<Unit> Changed(NodaTime.Duration interval)
         => new HostEvent<Unit>(Name, deliver => Scopes.Attached(
-            from watched in Scopes.Forked(Address.Use(Now, store => store.Run(ChangeNotice.Watch(Name)).Bind(notices =>
-                notices.ReduceIO(unit, (_, _) => IO.lift(() => deliver(unit)).Map(static _ => Reduced.Continue(unit))))))
+            from watched in Scopes.Forked(Address.Use(store => store.Run(ChangeNotice.Watch(Name)).Bind(notices =>
+                notices.ReduceIO(unit, (_, _) => IO.lift(() => deliver(unit)).Map(static _ => Reduced.Continue(unit)))), Now))
             from seen in IO.lift(static () => Atom((Files: Seq<(string Name, DateTime Written, long Length)>(), Open: true)))
             from polled in Scopes.Forked((IO.yieldFor(interval.ToTimeSpan()) >> Moved(seen).Bind(moving => when(moving, IO.lift(() => deliver(unit))).As())).Repeat())
             select unit)).PerTurn().Signal();
@@ -156,5 +156,5 @@ public sealed record RenderQueue(StoreAddress Address, FolderPath Folder, IO<Ins
 
     // --- [STORE]
 
-    internal IO<T> Use<T>(Func<Store, IO<T>> body) => IO.liftAsync(env => Task.Run(() => Address.Use(Now, body, s_policy).RunAsync(env).AsTask(), env.Token));
+    internal IO<T> Use<T>(Func<Store, IO<T>> body) => IO.liftAsync(env => Task.Run(() => Address.Use(body, Now, s_policy).RunAsync(env).AsTask(), env.Token));
 }

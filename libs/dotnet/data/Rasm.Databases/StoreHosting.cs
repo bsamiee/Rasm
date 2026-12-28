@@ -292,7 +292,8 @@ public static class StoreHosting {
 
             _ = services
                 .AddKeyedSingleton(registration, (provider, _) => {
-                    IO<Instant> now = IO.lift(provider.GetRequiredService<TimeProvider>().GetCurrentInstant);
+                    Option<IO<Instant>> now = Some(provider.GetRequiredService<TimeProvider>()).Filter(static clock => clock != TimeProvider.System)
+                        .Map(static clock => IO.lift(clock.GetCurrentInstant));
                     StoreAddress configured = hosted?.Hosted(provider) ?? address;
                     IO<(Store Store, Option<CacheTiers> Tiers)> open = exposeHybrid && configured is TieredCacheAddress tiered
                         ? CacheTiers.Open(tiered).MapFail(ValkeyConnection.Faulted)

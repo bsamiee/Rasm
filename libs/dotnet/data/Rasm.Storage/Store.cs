@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using NodaTime;
 using Rasm.Traversals;
@@ -8,11 +9,15 @@ namespace Rasm.Storage;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public abstract record StoreAddress {
-    public IO<Store> Open(IO<Instant> now, Option<ExecutionPolicy> policy = default) => Connect(now).Map(interpreter => new Store(interpreter, policy, None));
+    [Description("Left out, the clock is the one that every machine on the store shares")]
+    public IO<Store> Open(Option<IO<Instant>> now = default, Option<ExecutionPolicy> policy = default)
+        => now.Match(Some: Connect, None: Connect).Map(interpreter => new Store(interpreter, policy, None));
 
-    public IO<T> Use<T>(IO<Instant> now, Func<Store, IO<T>> body, Option<ExecutionPolicy> policy = default) => Open(now, policy).Using(body);
+    public IO<T> Use<T>(Func<Store, IO<T>> body, Option<IO<Instant>> now = default, Option<ExecutionPolicy> policy = default) => Open(now, policy).Using(body);
 
     protected internal abstract IO<StoreInterpreter> Connect(IO<Instant> now);
+
+    protected internal virtual IO<StoreInterpreter> Connect() => Connect(IO.lift(SystemClock.Instance.GetCurrentInstant));
 }
 
 public sealed class Store : IAsyncDisposable {

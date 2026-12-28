@@ -57,7 +57,7 @@ public sealed class ObjectBlobTests(RustFs server) : BlobTests {
 public sealed class ObjectStageTests(RustFs server) : StageTests {
     protected override async ValueTask<(StoreAddress Address, Func<string, byte[], Task> Write)> WorkspaceAsync() {
         S3Address address = await server.BucketAsync();
-        return (address, (key, bytes) => address.Use(Now, store => store.Run(Blob.Write(new BlobTarget.Named(key), new BlobSource.Bytes(bytes))))
+        return (address, (key, bytes) => address.Use(store => store.Run(Blob.Write(new BlobTarget.Named(key), new BlobSource.Bytes(bytes))), Now)
             .RunAsync(TestContext.Current.CancellationToken).AsTask());
     }
 

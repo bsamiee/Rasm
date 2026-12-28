@@ -82,7 +82,12 @@ public sealed record PostgresAddress(PostgresConnections Connections) : StoreAdd
 
     StoreAddress IHostedStoreAddress.Hosted(IServiceProvider provider) => this with { Loggers = Optional(provider.GetService<ILoggerFactory>()) };
 
-    protected override IO<StoreInterpreter> Connect(IO<Instant> now) => PostgresSources.Open(this, now).Map(StoreInterpreter (sources) => new PostgresInterpreter(now, sources, None));
+    protected override IO<StoreInterpreter> Connect(IO<Instant> now) => Connected(now, serverClock: false);
+
+    protected override IO<StoreInterpreter> Connect() => Connected(IO.lift(SystemClock.Instance.GetCurrentInstant), serverClock: true);
+
+    private IO<StoreInterpreter> Connected(IO<Instant> now, bool serverClock)
+        => PostgresSources.Open(this, now).Map(StoreInterpreter (sources) => new PostgresInterpreter(now, sources, None) { ServerClock = serverClock });
 
     internal NpgsqlDataSource DataSource(string connection, SqlAccess access) {
         string name = $"{DatabaseSchema} {access}";

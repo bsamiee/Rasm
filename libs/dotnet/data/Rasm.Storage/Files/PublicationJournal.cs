@@ -41,7 +41,7 @@ public sealed class PublicationRun {
             from noted in FilePublication.Read(file, PublicationJournal.Codec)
             from journal in noted.Match(Some: IO.pure, None: () => first)
             from inside in IO.lift(Fault.Unless(journal.Paths.ForAll(path => folder.RelativeKey(path).IsSucc), StorageReason.Corrupt, file))
-            from result in address.Use(now, store => Opened(new PublicationRun(store, file, folder, mode, journal)))
+            from result in address.Use(store => Opened(new PublicationRun(store, file, folder, mode, journal)), now)
             select result);
 
         IO<T> Opened(PublicationRun run) => run.Settled.Bind(_ => body(run));

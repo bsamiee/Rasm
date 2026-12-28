@@ -224,8 +224,8 @@ internal static class DeliveryJournals {
     internal static IO<FilePath> Of(Guid key) => Folder.Bind(folder => IO.lift(NamePart.From(key.ToString("N")).Map(name => folder[name, s_json])));
 
     internal static IO<Seq<FileReceipt>> Standing(FolderPath folder, Seq<FileReceipt> receipts)
-        => receipts.IsEmpty ? IO.pure(receipts) : new FolderAddress(folder, Owner: FolderOwner.Caller).Use(IO.lift(static () => DarkroomPlugIn.Now),
-            store => FileReceipt.Standing(store, receipts));
+        => receipts.IsEmpty ? IO.pure(receipts) : new FolderAddress(folder, Owner: FolderOwner.Caller).Use(
+            store => FileReceipt.Standing(store, receipts), IO.lift(static () => DarkroomPlugIn.Now));
 
     internal static IO<Seq<FolderPath>> Folders
         => from files in Files

@@ -50,6 +50,8 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
 
     internal PostgresSources Sources { get; } = sources;
 
+    internal bool ServerClock { get; init; }
+
     protected override StoreCapabilities Capabilities
         => base.Capabilities | StoreCapabilities.Maintain | StoreCapabilities.Events | StoreCapabilities.Search
             | StoreCapabilities.Watch | StoreCapabilities.ReadyWatch | StoreCapabilities.Follow | StoreCapabilities.Publish;
@@ -57,6 +59,8 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
     protected override MappingSchema Mapping => Sources.Mapping;
 
     // --- [SESSIONS]
+
+    protected override IO<Instant> At(DataConnection db) => ServerClock ? Scalar<Instant>(db, "SELECT clock_timestamp()") : Now;
 
     protected override StoreInterpreter Joined(IO<Instant> now, DataConnection db, Scope scope) => new PostgresInterpreter(now, Sources, Some((db, scope)));
 

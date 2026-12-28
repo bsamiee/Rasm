@@ -56,9 +56,9 @@ public sealed class UserTextTests(Fixtures fixtures) {
             from attributes in use(static () => new ObjectAttributes())
             from seeded in Calls.Accepted(() => attributes.SetUserString("Hardware.Count", "17"))
             let id = doc.Objects.AddPoint(Point3d.Origin, attributes)
-            from written in new UserTextAddress(Assert.IsType<PointObject>(doc.Objects.FindId(id))).Use(s_now, static store =>
+            from written in new UserTextAddress(Assert.IsType<PointObject>(doc.Objects.FindId(id))).Use(static store =>
                 store.Run(KeyValue.Set("Doors", "Count", 23, RhinoJson.Info<int>()))
-                    >> store.Run(Document.Put("Rooms", "West", new EncodedBytes(CodecKind.Json, "37"u8.ToArray()), schemaVersion: 3)))
+                    >> store.Run(Document.Put("Rooms", "West", new EncodedBytes(CodecKind.Json, "37"u8.ToArray()), schemaVersion: 3)), s_now)
             from saved in RhinoHost.Write(doc, path)
             select id));
 
@@ -73,9 +73,9 @@ public sealed class UserTextTests(Fixtures fixtures) {
     [InlineData(false)]
     public async Task UnsupportedConditionsFailBeforeTheFirstTextIsAttached(bool delete) {
         using Point point = new(Point3d.Origin);
-        IO<Unit> edit = new UserTextAddress(point).Use(s_now, store => delete
+        IO<Unit> edit = new UserTextAddress(point).Use(store => delete
             ? store.Run(Document.Delete("Doors", "West", new Precondition.Exists())).Map(unit)
-            : store.Run(new DocumentSet<int>("Doors", RhinoJson.Info<int>()).Put("West", 37, new Precondition.Absent())).Map(unit));
+            : store.Run(new DocumentSet<int>("Doors", RhinoJson.Info<int>()).Put("West", 37, new Precondition.Absent())).Map(unit), s_now);
 
         _ = await Expect.FailReasonAsync(edit, StorageReason.Unsupported);
         Assert.Equal(0, point.UserStringCount);
@@ -103,8 +103,8 @@ public sealed class UserTextTests(Fixtures fixtures) {
         file.Strings.SetString(section, "DoorsExtra.A2", "20");
         file.Strings.SetString("Hardware", "Doors.A11", "21");
 
-        Seq<string> keys = await RhinoHost.RunAsync(new UserTextAddress(file, section).Use(s_now,
-            static store => store.Run(KeyValue.Scan("doors", new Page(Prefix: "A", After: "a1", Limit: 1)))));
+        Seq<string> keys = await RhinoHost.RunAsync(new UserTextAddress(file, section).Use(
+            static store => store.Run(KeyValue.Scan("doors", new Page(Prefix: "A", After: "a1", Limit: 1))), s_now));
 
         Assert.Equal("a2", Assert.Single(keys));
     }
