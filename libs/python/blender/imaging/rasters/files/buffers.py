@@ -118,15 +118,15 @@ class Depth(IntEnum):
 # --- [THREADS]
 
 
-def by_rows(work: Callable[["slice[int, int, None]"], object], rows: int, width: int, /) -> None:
-    """Runs `work` over bands of rows, `width` samples read for each row, on as many threads as OpenImageIO uses."""
+def by_rows[T](work: Callable[["slice[int, int, None]"], T], rows: int, width: int, /) -> tuple[T, ...]:
+    """Runs `work` over bands of rows, `width` samples read for each row, on as many threads as OpenImageIO uses, and returns its results in the order of the rows."""
     held = max(1, 2**19 // max(width, 1))
     match tuple(numpy.s_[start : min(start + held, rows)] for start in range(0, rows, held)):
         case (whole,):
-            work(whole)
+            return (work(whole),)
         case bands:
             with ThreadPoolExecutor(OpenImageIO.get_int_attribute("threads") or None) as pool:
-                seq.iter(lambda ran: ran.result())(tuple(pool.submit(copy_context().run, work, band) for band in bands))
+                return tuple(ran.result() for ran in tuple(pool.submit(copy_context().run, work, band) for band in bands))
 
 
 # --- [DITHER]
