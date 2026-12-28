@@ -39,6 +39,7 @@ typedef struct ROLE(wear, 0.3F) material_cockling {
 #include "graphics/materials/structure/relief.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/boolean_model.h"
+#include "graphics/shading/fields/gaussian_field.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/numerics/dual.h"
@@ -53,10 +54,11 @@ inline auto material_paper_aging::operator()(const Surface_state held) const -> 
     constexpr float smallest = 0.2F;
     constexpr float halo = 0.3F;
     constexpr float ragged = 0.35F;
+    constexpr float scalloped = 0.5F;
     constexpr float farthest = 0x1p10F;
     const Surface_location at = held.stock;
     const float inside = metal::clamp(-held.edge.value, 0.0F, farthest);
-    const Dual<2> drift = ruggedness(at, float3(8.0F * reach), brownian, branch(seed, 0U));
+    const Dual<2> drift = ruggedness(at, float3(8.0F * reach), metal::exp2(-brownian), branch(seed, 0U));
     const float browned = yellowing + rim * metal::exp(-inside / reach * metal::exp(ragged * drift.value));
 
     const auto spotted = [&] {
@@ -70,9 +72,9 @@ inline auto material_paper_aging::operator()(const Surface_state held) const -> 
         return foxing * strewn<2>(Strewing{.size = size, .least = smallest, .spacing = spacing, .stray = ragged}, at, branch(seed, 2U), 0.0F, marked, thinned);
     };
     const auto dried = [&] {
-        const Dual<2> level = ruggedness(at, float3(patch), brownian, branch(seed, 3U)) - normal_quantile(1.0F - metal::clamp(stain, FLT_EPSILON, 1.0F - FLT_EPSILON));
-        const Dual<2> bank = level * safe_div(1.0F, metal::length(metric_relief(at, level).slope), patch);
-        return washed * coverage(-bank).value + tide * mound(bank, 0.5F * line, at.footprint()).value;
+        const Dual<2> front = ruggedness(at, float3(patch), scalloped, branch(seed, 3U));
+        const Dual<2> bank = (front + normal_quantile(metal::clamp(stain, FLT_EPSILON, 1.0F - FLT_EPSILON))) * (0.25F * patch);
+        return washed * patches(front, stain).value + tide * mound(bank, 0.5F * line, at.footprint()).value;
     };
     const float dose = browned + (foxing * spacing > 0.0F ? spotted() : 0.0F) + (stain > 0.0F ? dried() : 0.0F);
     const auto aged = [&] {
