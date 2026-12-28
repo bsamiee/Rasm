@@ -7,5 +7,6 @@
         "weathered": { "fullness": 2.0, "splay": 0.005, "shed": 1.5708, "feather": 2.0 },
         "struck": { "fullness": 2.0, "splay": -0.005, "shed": 1.5708, "feather": 2.0 },
         "beaded": { "recess": 0.005, "hollow": -0.004, "fullness": 2.0, "feather": 4.0 }
-    }
+    },
+    "material_joint_filler": { "flush": { "share": 1.0, "section": "flush" }, "concave": { "share": 1.0, "section": "concave" }, "raked": { "share": 1.0, "section": "raked" }, "beaded": { "share": 1.0, "section": "beaded" } }
 }
