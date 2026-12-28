@@ -7,7 +7,7 @@ from itertools import batched, chain, groupby
 import math
 from pathlib import Path
 import re
-from typing import Final, override
+from typing import Annotated, Final, override
 
 from cyclopts.types import PositiveFloat
 from expression import Error, Ok
@@ -18,7 +18,7 @@ from numpy.typing import NDArray
 
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.sources import Anchor, Evidence, Lookup, Provenance, Route, Subject
-from rasm.mahak.views.frames import Card, Frame, requested, Side
+from rasm.mahak.views.frames import Frame, requested, Side
 from rasm.mahak.views.lights import Light
 from rasm.mahak.views.shots import Channel, Conditions, Scale, taken_in, View
 from rasm.rasters.analysis.registration import magnified
@@ -29,7 +29,7 @@ from rasm.rasters.files.formats import Format
 from rasm.rasters.files.images import write_codes
 from rasm.rasters.files.photos import develop, distinct, SUFFIXES
 from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, Reason
-from rasm.records.fields import Finite, Name, Positive
+from rasm.records.fields import Finite, Name, Positive, Unit
 from rasm.records.hashes import content_hash, file_hash
 from rasm.records.iterables import grouped
 from rasm.records.names import counted
@@ -45,6 +45,14 @@ UNITS: Final[Mapping[str, float]] = {"": 1.0, "m": 1.0, "cm": 0.01, "mm": 0.001,
 type Codes = NDArray[numpy.uint8]
 
 # --- [MANIFESTS]
+
+
+class Card(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, forbid_unknown_fields=True):
+    """A patch of known reflectance in a picture, by its left, top, width and height in pixels, in a `file` of its own where it was taken apart in the same light."""
+
+    bounds: tuple[int, int, Annotated[int, msgspec.Meta(ge=1)], Annotated[int, msgspec.Meta(ge=1)]]
+    reflectance: Unit = 0.18
+    file: str = ""
 
 
 class Ruler(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=True):

@@ -1,9 +1,10 @@
 """A comparison: the pictures of both sides beside each other at one scale, crop and exposure, and the trials made of them."""
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 import copy
+from enum import auto, StrEnum
 from functools import cached_property, reduce
-from itertools import chain
+from itertools import chain, combinations, islice
 import math
 from pathlib import Path
 
@@ -11,14 +12,13 @@ from expression import Error, Ok
 import msgspec
 import numpy
 
-from rasm.mahak.comparisons.pairs import Pair, Role, trials
 from rasm.mahak.rubric.attributes import CONTESTS, FEWEST, TRIALS
 from rasm.mahak.rubric.media import Medium
-from rasm.mahak.subjects.captures import visited
+from rasm.mahak.subjects.captures import Codes, visited
 from rasm.mahak.subjects.sources import Anchor, Evidence, Provenance
-from rasm.mahak.views.frames import Frame, Side
+from rasm.mahak.views.frames import differences, Frame, Side
 from rasm.mahak.views.lights import Light
-from rasm.mahak.views.matching import Coverage, crops, cut_alike, matched, Matching, tracks, watched
+from rasm.mahak.views.matching import Coverage, crops, cut_alike, matched, Matching, shared, tracks, watched
 from rasm.mahak.views.shots import CROP, View, WHOLE
 from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, srgb_eotf
 from rasm.records.faults import completed, Fault, Outcome, Reason
@@ -27,6 +27,38 @@ from rasm.records.hashes import content_hash
 from rasm.records.iterables import grouped
 
 # --- [TYPES] ----------------------------------------------------------------------------
+
+# --- [TRIALS]
+
+
+class Position(StrEnum):
+    """An anonymous side of a pair."""
+
+    LEFT = auto()
+    RIGHT = auto()
+
+
+class Role(StrEnum):
+    """The purpose a pair is shown for."""
+
+    TEST = auto()
+    SWAPPED = auto()
+    REFERENCE = auto()
+    DEGRADED = auto()
+
+
+class Pair(msgspec.Struct, frozen=True, kw_only=True):
+    """The private attribution of an anonymous trial, `file` the name a judge knows it by: the pictures at both positions, the position of the made one and the trial it swaps."""
+
+    file: str
+    role: Role
+    left: str
+    right: str
+    made: Position | None
+    twin: str = ""
+
+
+# --- [COMPARISONS]
 
 
 class Comparison(msgspec.Struct, frozen=True, kw_only=True, dict=True):
@@ -224,6 +256,65 @@ class Comparison(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [TRIALS]
+
+
+def trials(matched: Iterable[tuple[Frame, Frame]], real: Iterable[Frame], draw: numpy.random.Generator, /, *, most: int, repeats: bool = True) -> tuple[Pair, ...]:
+    """Mixes test pairs, their swaps and controls, without exposing their roles.
+
+    The controls are pairs of `real` pictures that show the same meters at the same size in one view and light, and one reference picture beside its own spoiled copy, on either side
+    in turn, so a judge that answers by the side is sure to miss one of them.
+
+    Args:
+        matched: Pictures of both sides beside each other, and crops of them.
+        real: Pictures of a real reference to show beside each other, none beside a made one.
+        draw: Random stream of the study.
+        most: Test pairs to show at most.
+        repeats: Whether a sample is shown again once every other one was, and controls beside them. An anchor takes neither.
+
+    Returns:
+        Pairs in the order a judge sees them. Test pairs show as many different samples as both sides hold before one comes back, each first in a crop at native size where it has one.
+    """
+    visible = tuple(pair for pair in matched if pair[0].channel is None and pair[0].content != pair[1].content)
+    distinct = tuple({pair[0].identity: pair for pair in {pair[1].identity: pair for pair in visible}.values()}.values())
+    shuffled = sorted((distinct[at] for at in draw.permutation(len(distinct))), key=lambda pair: not pair[0].crop or min(frame.resolution for frame in pair) < CROP)
+    samples = tuple(tuple(frame.specimen for frame in side) for side in zip(*shuffled, strict=True))
+    ranks = tuple(max(side[:at].count(side[at]) for side in samples) for at in range(len(shuffled)))
+    chosen = tuple(pair for rank, pair in sorted(zip(ranks, shuffled, strict=True), key=lambda row: row[0]) if repeats or not rank)[:most]
+
+    tests = tuple((Role.TEST, own.file, other.file, bool(draw.integers(2)), at) for at, (own, other) in enumerate(chosen))
+    swaps = tuple((Role.SWAPPED, own, other, not turned, at) for _, own, other, turned, at in tests)
+    originals = tuple(frame for frame in real if frame.channel is None)
+    mixed = combinations([originals[at] for at in draw.permutation(len(originals))], 2)
+    alike = ((first, second) for first, second in mixed if first.names == second.names and not differences(first, second) and shared(first, second) == (first, second))
+    controls = (
+        *((Role.REFERENCE, first.file, second.file, bool(draw.integers(2)), -1) for first, second in islice(alike, 2)),
+        *((Role.DEGRADED, other.file, other.file, turned, -1) for _, other in chosen[:1] if repeats for turned in (False, True)),
+    )
+    rows = (*tests, *swaps, *controls)
+    order = tuple(rows[at] for at in draw.permutation(len(rows)))
+    names = {at: f"pair-{nth:02}.png" for nth, (role, _, _, _, at) in enumerate(order, 1) if role is Role.TEST}
+    return tuple(
+        Pair(
+            file=f"pair-{nth:02}.png",
+            role=role,
+            left=other if turned else own,
+            right=own if turned else other,
+            made=None if role is Role.REFERENCE else Position.RIGHT if turned else Position.LEFT,
+            twin=names[at] if role is Role.SWAPPED else "",
+        )
+        for nth, (role, own, other, turned, at) in enumerate(order, 1)
+    )
+
+
+def degraded(codes: Codes, /) -> Codes:
+    """Quantizes coarsely and samples every sixth pixel, a loss any judge who looks can see."""
+    block = codes[::6, ::6] // 32 * 32 + 16
+    return numpy.asarray(numpy.repeat(numpy.repeat(block, 6, 0), 6, 1)[: codes.shape[0], : codes.shape[1]], dtype=numpy.uint8)
+
+
+# --- [ASSEMBLY]
 
 
 def named(*values: object) -> str:

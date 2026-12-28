@@ -11,8 +11,7 @@ from typing import Final, get_args, Self
 import msgspec
 import numpy
 
-from rasm.mahak.comparisons.comparison import Comparison
-from rasm.mahak.comparisons.pairs import degraded, Position, Role
+from rasm.mahak.comparisons.comparison import Comparison, degraded, Position, Role
 from rasm.mahak.judging.responses import Assessment, Defect, Diagnosis, Difference, Judgment, Preference, Rating, Recognition
 from rasm.mahak.rubric.attributes import Attribute, Discrimination, tables
 from rasm.mahak.rubric.media import Medium

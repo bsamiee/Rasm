@@ -11,8 +11,7 @@ from typing import Final
 
 import msgspec
 
-from rasm.mahak.comparisons.comparison import Comparison
-from rasm.mahak.comparisons.pairs import Role
+from rasm.mahak.comparisons.comparison import Comparison, Role
 from rasm.mahak.grades.calibration import Calibration, margin, Scores, Share
 from rasm.mahak.grades.findings import fallen, findings
 from rasm.mahak.grades.record import Grade, scales

@@ -5,7 +5,7 @@ from typing import Annotated
 
 import msgspec
 
-from rasm.mahak.comparisons.pairs import Position
+from rasm.mahak.comparisons.comparison import Position
 from rasm.mahak.rubric.attributes import Attribute, Discrimination, scaled, Severity
 from rasm.mahak.views.frames import Frame
 from rasm.records.iterables import grouped
