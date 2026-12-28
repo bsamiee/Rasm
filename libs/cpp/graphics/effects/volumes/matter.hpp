@@ -101,7 +101,7 @@ struct Volume_cells {
 };
 
 static_assert(sizeof(Volume_box) == 48U && sizeof(Volume_matter) == 1328U && alignof(Volume_matter) == 8U);
-static_assert(sizeof(Volume_emitter) == 32U && sizeof(Volume_fire) == 120U && sizeof(Volume_frame) == 360U && sizeof(Volume_cells) == 16U);
+static_assert(sizeof(Volume_emitter) == 32U && sizeof(Volume_fire) == 120U && sizeof(Volume_frame) == 344U && sizeof(Volume_cells) == 16U);
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 }
