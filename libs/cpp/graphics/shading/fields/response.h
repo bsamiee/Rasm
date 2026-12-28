@@ -12,7 +12,7 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct field_knot {
-    float at MEANING("Value of the field, in its unit");
+    float at MEANING("Place on the field, by the measure of the response");
     packed_float4 value MEANING("Value of the control there, in its unit");
 } field_knot;
 
@@ -25,10 +25,16 @@ typedef enum field_blend : uint32_t {
     field_blend_pigment MEANING("Colors between two knots as their pigments mix")
 } field_blend;
 
+typedef enum field_measure : uint32_t {
+    field_measure_value MEANING("A knot stands at a value of the field, in its unit"),
+    field_measure_area MEANING("A knot stands at the share of the surface where the field lies below it"),
+    field_measure_piece MEANING("A knot stands at the share of the pieces whose value lies below it")
+} field_measure;
+
 typedef struct SLOT(response) field_response {
     field_knot_rows knots MEANING("Points of the answer by rising field value, none passing the field through and one a constant. Two at one value make a step");
     field_blend blend;
-    uint32_t reserved;
+    field_measure measure;
 #ifdef __METAL_VERSION__
     auto operator()(float level, float variance = 0.0F) const -> float4;
     auto operator()(Dual<2> field) const -> Dual<2>;
