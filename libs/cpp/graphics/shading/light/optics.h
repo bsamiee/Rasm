@@ -195,22 +195,6 @@ template <typename Tap, typename Place>
     return taps > 0.0F ? spread() : float4(tap(place(glass.reference())));
 }
 
-template <typename Sampler>
-static inline auto optical_frost(const Sampler sample, const float2 position, const float radius) -> float4 {
-    constexpr int deviations = 2;
-    constexpr int side = 2 * deviations + 1;
-    const auto gathered = [&](const uint index, const metal::float2x4 sum) {
-        const float2 step = float2(int2(int(index) % side, int(index) / side) - deviations);
-        const float weight = metal::exp(-0.5F * metal::length_squared(step));
-        return sum + weight * weighed(float4(sample(position + step * (radius / float(deviations)))));
-    };
-    const auto spread = [&] {
-        const metal::float2x4 sum = fold(Steps<uint(side * side)>(), metal::float2x4(0.0F), gathered);
-        return sum[0] / sum[1];
-    };
-    return radius > 0.0F ? spread() : float4(sample(position));
-}
-
 // --- [HIGHLIGHTS]
 
 static inline auto highlight_band(const float distance, const float width) -> float { return 1.0F - metal::smoothstep(0.0F, metal::max(width, FLT_MIN), metal::abs(distance)); }
