@@ -67,13 +67,14 @@ struct Stage {
     }
 
     auto perform(Route route, std::span<const graphics_operation> operations) const -> scheduling_status {
+        const auto prepared = route == Route::run ? scheduling_status_done : graphics_session_prepare(session.get(), operations.data(), operations.size(), nullptr, nullptr);
         switch (route) {
         case Route::run:
             return graphics_session_run(session.get(), operations.data(), operations.size(), nullptr, nullptr);
         case Route::metal_4:
-            return recorded(operations);
+            return prepared == scheduling_status_done ? recorded(operations) : prepared;
         case Route::metal_3:
-            return recorded_before(operations);
+            return prepared == scheduling_status_done ? recorded_before(operations) : prepared;
         }
     }
 };
