@@ -4,9 +4,11 @@ using System.Drawing;
 using System.Numerics;
 using System.Numerics.Tensors;
 using Rasm.Editing.Properties;
+using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Files;
 using Rasm.Imaging.Film;
 using Rasm.Imaging.Media;
 using Rasm.Imaging.Painting;
@@ -49,8 +51,17 @@ public closed record PointSpread {
     public Fin<Picture> Convolved(Picture light, PixelExtent frame, WrapMode border) => Drawn(frame).Map(Picture (spread) => new Picture.Convolved(light, spread, border));
 }
 
-[Description("Blur of a picture: where the light of one pixel landed, no more than 255 pixels a side as PointSpread draws it, or the way the picture moved at an even pace, in pixels right and down")]
-public readonly union Blur(Picture, Vector2);
+[Description("Way a picture moved while it was exposed, in pixels, and the turn about its middle beside it, clockwise in radians")]
+public sealed record ShakenBlur(Vector2 Way, float Turn = 0f);
+
+[Description("Blur of a lens sharp in the middle and soft in the corners, by its deviation there in pixels. It grows with the square of the distance from the middle")]
+public sealed record CornerBlur(float Deviation);
+
+[Description("Blurs of the areas of a picture, side by side as the areas lie in it. Between their middles one passes into the next")]
+public sealed record BlurSheet(Picture Spreads, int Columns, int Rows);
+
+[Description("Blur of a picture: where the light of one pixel landed, no more than 255 pixels a side as PointSpread draws it, or how a blur alike or unlike all over came about")]
+public readonly union Blur(Picture, ShakenBlur, CornerBlur, BlurSheet);
 
 public closed record ImageFilter {
     public sealed record Gaussian(double SigmaX, double SigmaY, WrapMode Border) : ImageFilter {
@@ -206,6 +217,7 @@ public closed record ImageFilter {
         [Description("Noise known beforehand, as Measurement.Noise finds it. Measured in the picture where nothing is known")] public Option<NoiseProfile> Profile { get; init; }
         [Description("Share of the picture smooth enough to show noise alone")] public float SmoothShare { get; init; } = 0.25f;
         [Description("Light at which a channel stops recording")] public float Clipping { get; init; } = float.PositiveInfinity;
+        [Description("Times both strengths at each place, in red. 0 leaves a place as it is")] public Option<Picture> Strength { get; init; }
     }
     [Description("Marks dust, scratches and dirt as the holes of a repair: dark ones in red, bright ones in green and either in alpha")]
     public sealed record Defects([property: Description("Stops a defect stands beyond its bounds before it counts")] float Threshold, Gamut Working) : ImageFilter {
@@ -218,6 +230,7 @@ public closed record ImageFilter {
         [Description("Share in which dark defects are marked")] public float Dark { get; init; } = 1f;
         [Description("Share in which bright defects are marked")] public float Bright { get; init; } = 1f;
         [Description("Pixels by which each mark is widened")] public float Growth { get; init; } = 2f;
+        [Description("Share of each place kept out of the search, in red. No mark grows into it")] public Option<Picture> Kept { get; init; }
     }
     [Description("Fills holes: from other pictures, from patches of the picture itself, or from the light around each where neither reaches. Holes hold the share of each pixel to replace, in alpha")]
     public sealed record Repair(Picture Holes) : ImageFilter {
@@ -228,6 +241,8 @@ public closed record ImageFilter {
         [Description("Nearest keeps grain whole. The others place a donor between pixels and soften its grain")] public Sampling Sampling { get; init; } = Sampling.Nearest;
         [Description("Pixels across the widest hole, which decides how coarse a search starts and how far the light around a hole counts. All of the picture decides without it")] public Option<float> Widest { get; init; }
         [Description("Place of this picture in the whole one, so a part of it is filled as the whole is")] public Point Origin { get; init; }
+        [Description("Strength of the grain laid where only the light around fills a hole, 1 as strong as that of the picture")] public float Grain { get; init; }
+        [Description("Noise of the picture that grain is drawn by. Measured in all of it when unset")] public Option<NoiseProfile> Noise { get; init; }
         public RepairResult Result { get; init; } = RepairResult.Picture;
 
         internal bool Measures => Result != RepairResult.Picture;
@@ -235,12 +250,15 @@ public closed record ImageFilter {
     [Description("Undoes a blur")]
     public sealed record Deblurred(Blur Blur) : ImageFilter {
         public const int MostTaps = 255;
+        [Description("Pixels of the widest deviation a blur of the corners is undone for")] public const int MostDeviation = 21;
         [Description("Power of the noise against that of the picture. Detail the blur passed more weakly than this stays blurred")] public float Noise { get; init; } = 0.003f;
         [Description("Times the noise counts more in the finest detail")] public float Smoothness { get; init; } = 10f;
         [Description("Times the range of light around it by which a pixel may pass that range. 0 leaves no ringing and keeps points of light dim")] public float Overshoot { get; init; } = 0.5f;
         [Description("Light at which a channel stopped recording")] public float Clipping { get; init; } = float.PositiveInfinity;
         [Description("Rounds in which clipped light is found from what it spread over its surroundings")] public int Rounds { get; init; } = 4;
         public WrapMode Border { get; init; } = WrapMode.Clamp;
+        [Description("Share of the lost detail that comes back at each place, in red. All of it when unset")] public Option<Picture> Strength { get; init; }
+        [Description("Size of the whole picture and the first pixel of this part in it, for a blur that differs by place")] public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
     }
     public sealed record FringeRemoval(float Radius, float Contrast, float Amount, float Hue, float HueWidth, Gamut Working) : ImageFilter;
     public sealed record FlickerRemoval(Picture Levels, Picture Steady, float Amount, float Limit) : ImageFilter;
@@ -352,6 +370,13 @@ public sealed record NoiseProfile(
     [property: Description("Variance without light, from the electronics")][property: Range(0f, float.MaxValue)] float Read) {
     [Description("Power left at each size of grain, the finest first. Coarser grain than these stays. Measured in the picture when empty")]
     public Seq<NoisePower> Sizes { get; init; }
+
+    [Description("Sizes of grain looked for where nobody states them")]
+    internal const int Usual = 5;
+
+    [Description("Noise of a picture of any size, found in squares spread over it. None where it shows no smooth place")]
+    internal static IO<Option<NoiseProfile>> Found(PixelReader picture, IRenderer renderer, int sizes = Usual, float clipping = float.PositiveInfinity)
+        => picture.Sampled(side: 1 << 10, most: 4).Bind(squares => renderer.Measured(Picture.Of(squares).Read(new Measurement.Noise(sizes) { Clipping = clipping }).ToOption()));
 
     [Description("Noise alike at so many sizes, in place of one still to be measured")]
     internal static NoiseProfile Even(int sizes) => new(1f, 0f) { Sizes = toSeq(Enumerable.Repeat(new NoisePower(1f, 1f), sizes)).Strict() };
