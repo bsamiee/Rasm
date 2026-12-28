@@ -3,12 +3,12 @@
 #include "constituents.h"
 #include "fractures.h"
 #include "graphics/materials/stage.h"
+#include "graphics/shading/color/pigment.h"
 #include "graphics/shading/primitives.h"
 #include "layering.h"
 #include "roughness.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/color/pigment.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/boolean_model.h"
 #include "graphics/shading/fields/coverage.h"
@@ -123,6 +123,7 @@ typedef struct ROLE(finish, 0.5F) material_backing {
 
 typedef struct ROLE(substance, 0.2F) material_solid {
     material_constituent matrix;
+    metal_colorant_rows pigments MEANING("Pigments stirred into it, each by its share of the volume");
     material_zoning zoning;
     material_inclusions inclusions MEANING("What hangs in it: bubbles, stones, matter it swallowed")[material_solid_inclusions];
     material_clefts clefts MEANING("Cracks seen through it")[material_solid_clefts];
@@ -362,7 +363,8 @@ inline auto material_solid::formed(const Surface_state held, const Dual<2> relie
     const Dual<2> back = faces[1](held.stock, branch(faces[1].seed, uint(material_solid_figures) + 1U));
     const float streak = cords(held.stock, branch(faces[1].seed, uint(material_solid_figures) + 2U)).value;
     const float whole = metal::max(thickness + relief.value + front.value + back.value + streak, 0.0F);
-    const material_constituent medium = zoning.active(whole) ? zoning.dispersed(held, matrix, whole) : matrix.solved();
+    const material_constituent stirred = matrix.pigmented(pigments);
+    const material_constituent medium = zoning.active(whole) ? zoning.dispersed(held, stirred, whole) : stirred.solved();
     const auto through = [&] {
         const float3 passed = metal::exp(-whole * medium.extinction());
         const auto sheet = shading::Sheet::clear(float3(normal_reflectance(medium.ior)), passed);
