@@ -248,7 +248,7 @@ public sealed class EtoPaneHost : OverlayHost {
         bool visible = Docked.Loaded && Docked.Visible;
         return new Stage(SKRect.Create(bounds.Size), Scale) {
             Panel = Some(docked).Filter(frame => visible && !frame.IsEmpty)
-                .Bind(frame => regions.IsEmpty ? Some((UnitPoint.Center, SKRect.Create(frame.Size))) : Layout.Stage.Edged(bounds, frame)),
+                .Bind(frame => regions.IsEmpty ? Some((UnitPoint.Center, SKRect.Create(frame.Size))) : Rasm.Skia.Layout.Stage.Edged(bounds, frame)),
             PanelFloats = OperatingSystem.IsWindows() && root.Exists(Apart),
             Regions = regions.Map(held => new StageRegion(held.Covered.Key, Local(held.Frame)) {
                 Occupied = held.Covered.Occupied.Map(area => Within(held, area)).Strict(),
