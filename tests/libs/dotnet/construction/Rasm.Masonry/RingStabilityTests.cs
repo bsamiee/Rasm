@@ -2,7 +2,7 @@ using System.Numerics;
 using Rasm.Masonry.Arches;
 using Xunit;
 
-namespace Rasm.Masonry.Tests.Stability;
+namespace Rasm.Masonry.Tests;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
