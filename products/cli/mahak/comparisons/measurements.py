@@ -1,6 +1,6 @@
 """Numbers beside the judges, or before anybody judges: how far the textures of a made thing stand from those of the real one, and which way."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 import copy
 import math
 from pathlib import Path
@@ -17,26 +17,25 @@ from rasm.mahak.views.frames import Frame
 from rasm.mahak.views.lights import Light
 from rasm.mahak.views.matching import crops, cut_alike
 from rasm.mahak.views.shots import Channel
-from rasm.rasters.analysis import texture
 from rasm.rasters.analysis.texture import Measure, relative_differences, Texture
 from rasm.rasters.color.colorimetry import srgb_eotf
 from rasm.records.faults import completed, Fault, Outcome, Reason
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-READINGS: Final[Mapping[Measure, tuple[Callable[[Texture], float], str, str]]] = {
-    Measure.PALETTE: (lambda held: held.chroma_spread, "another palette", "another palette"),
-    Measure.TONE_RANGE: (lambda held: held.tone_range, "light and dark too far apart", "light and dark too close"),
-    Measure.CONTRAST: (lambda held: float(held.contrast[0].mean()), "too busy", "too even"),
-    Measure.EDGES: (lambda held: held.sharpness, "edges too sharp", "edges too soft"),
-    Measure.DIRECTION: (lambda held: float(numpy.abs(held.direction).mean()), "runs one way too much", "runs one way too little"),
-    Measure.REPETITION: (lambda held: float(held.repetition[1:4].max()), "repeats too much", "repeats too little"),
-    Measure.GLOSS_LEVEL: (lambda held: _told(held.gloss, lambda gloss: gloss.quantiles.mean()), "too matte", "too shiny"),
-    Measure.GLOSS_VARIATION: (lambda held: _told(held.gloss, lambda gloss: gloss.contrast.mean()), "gloss too uneven", "gloss too even"),
-    Measure.GLOSS_FOLLOWS_COLOR: (lambda held: _told(held.gloss, lambda gloss: numpy.abs(gloss.correlation).mean()), "gloss follows color", "gloss ignores color"),
-    Measure.RELIEF_SCALE: (lambda held: _told(held.relief, lambda relief: relief.contrast[:3].sum() / relief.contrast.sum()), "relief too fine", "relief too coarse"),
-    Measure.RELIEF_SHAPE: (lambda held: _told(held.relief, lambda relief: relief.skewness.mean()), "relief stands out too much", "relief sinks in too much"),
-    Measure.RELIEF_FOLLOWS_COLOR: (lambda held: _told(held.relief, lambda relief: numpy.abs(relief.correlation).mean()), "relief follows color", "relief ignores color"),
+READINGS: Final[Mapping[Measure, tuple[str, str]]] = {
+    Measure.PALETTE: ("another palette", "another palette"),
+    Measure.TONE_RANGE: ("light and dark too far apart", "light and dark too close"),
+    Measure.CONTRAST: ("too busy", "too even"),
+    Measure.EDGES: ("edges too sharp", "edges too soft"),
+    Measure.DIRECTION: ("runs one way too much", "runs one way too little"),
+    Measure.REPETITION: ("repeats too much", "repeats too little"),
+    Measure.GLOSS_LEVEL: ("too matte", "too shiny"),
+    Measure.GLOSS_VARIATION: ("gloss too uneven", "gloss too even"),
+    Measure.GLOSS_FOLLOWS_COLOR: ("gloss follows color", "gloss ignores color"),
+    Measure.RELIEF_SCALE: ("relief too fine", "relief too coarse"),
+    Measure.RELIEF_SHAPE: ("relief stands out too much", "relief sinks in too much"),
+    Measure.RELIEF_FOLLOWS_COLOR: ("relief follows color", "relief ignores color"),
 }
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -130,13 +129,17 @@ def measured(comparison: Comparison, /) -> Comparison:
 
     def compared(textures: tuple[Texture, ...], /) -> Comparison:
         made, real = textures[::2], textures[1::2]
-        kept = {"fine detail": (own.sharpness for own in made), "tone range": (own.tone_range for own in made), "hue spread": (own.chroma_spread for own in made)}
+        kept = {"fine detail": Measure.EDGES, "tone range": Measure.TONE_RANGE, "hue spread": Measure.PALETTE}
         apart = {measure: value for measure, value in relative_differences(made, real).items() if math.isfinite(value)}
+
+        def middle(side: tuple[Texture, ...], measure: Measure, /) -> float:
+            return float(numpy.median(tuple(patch.value(measure) for patch in side)))
+
         return copy.replace(
             comparison,
             measures={str(measure): value for measure, value in apart.items()},
-            readings={str(measure): reading for measure in apart if (reading := read(measure, made, real))},
-            statistics={name: value for name, values in kept.items() if math.isfinite(value := float(numpy.median(tuple(values))))},
+            readings={str(measure): READINGS[measure][middle(made, measure) <= middle(real, measure)] for measure in apart},
+            statistics={name: value for name, measure in kept.items() if math.isfinite(value := middle(made, measure))},
         )
 
     try:
@@ -144,15 +147,3 @@ def measured(comparison: Comparison, /) -> Comparison:
     except (OSError, ValueError) as error:
         found = Error(Fault.of(Reason.UNREADABLE, "a crop to measure", error))
     return found.default_with(lambda faults: copy.replace(comparison, omitted=(*comparison.omitted, *(f"measures: {fault.message}" for fault in faults))))
-
-
-def read(measure: Measure, made: tuple[Texture, ...], real: tuple[Texture, ...], /) -> str:
-    """Says in a word which way the crops of a made thing lie from those of the real one, or nothing where neither holds what tells it."""
-    told, more, less = READINGS[measure]
-    own, other = (float(numpy.median(tuple(map(told, held)))) for held in (made, real))
-    return more if own > other else less if own <= other else ""
-
-
-def _told(channel: texture.Channel | None, statistic: Callable[[texture.Channel], float], /) -> float:
-    """One number of a map, nothing measured where a crop has none."""
-    return math.nan if channel is None else statistic(channel)

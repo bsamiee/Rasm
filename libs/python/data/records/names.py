@@ -38,6 +38,11 @@ def _kind(character: str, /) -> str:
             return "m" if character in "\N{ZERO WIDTH NON-JOINER}\N{ZERO WIDTH JOINER}" else " "
 
 
+def counted(name: str, /) -> tuple[tuple[bool, int, str], ...]:
+    """Returns a key that sorts names as a person counts them, `take 9` before `take 10`."""
+    return tuple((part.isdecimal(), int(part) if part.isdecimal() else 0, part) for part in words(name))
+
+
 def label(name: str, /) -> str:
     """Formats a name as title-cased words and preserves acronyms."""
     return " ".join(word if word.isupper() else word.capitalize() for word in words(name))
@@ -45,4 +50,4 @@ def label(name: str, /) -> str:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["label", "words"]
+__all__ = ["counted", "label", "words"]

@@ -2,11 +2,8 @@
 
 from collections.abc import Callable, Iterable
 import copy
-from functools import partial
-from itertools import chain, starmap
-import math
+from itertools import chain
 from pathlib import Path
-from typing import Final
 
 from expression import Ok
 import msgspec
@@ -15,17 +12,12 @@ from numpy.typing import NDArray
 
 from rasm.mahak.subjects.captures import Capture, Captures, clip_of, Evidence
 from rasm.mahak.views.frames import Card, Frame, Side
-from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, srgb_eotf, srgb_oetf
-from rasm.rasters.files.buffers import reduced
-from rasm.rasters.files.clips import Clip
-from rasm.rasters.files.images import display_size, read_display, write_codes
+from rasm.rasters.color.colorimetry import srgb_eotf
+from rasm.rasters.files.clips import Clip, Part, read_parts
+from rasm.rasters.files.images import display_size, write_codes
 from rasm.records.faults import combined, completed, Outcome
 from rasm.records.hashes import content_hash, file_hash
 from rasm.records.iterables import grouped
-
-# --- [VALUES] ---------------------------------------------------------------------------
-
-LIGHT: Final = srgb_eotf(numpy.arange(256) / 255.0)
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -93,7 +85,7 @@ def measured(path: Path, card: Card, /) -> Outcome[tuple[float, float, float] | 
 
     def white(codes: Codes, /) -> tuple[float, float, float] | None:
         levels = codes.reshape(-1, 3).mean(0)
-        red, green, blue = (float(light) / max(card.reflectance, 1e-3) for light in LIGHT[codes].reshape(-1, 3).mean(0))
+        red, green, blue = (float(light) / max(card.reflectance, 1e-3) for light in srgb_eotf(codes / 255.0).reshape(-1, 3).mean(0))
         return (red, green, blue) if levels.min() > 2.0 and levels.max() < 253.0 else None
 
     left, top, width, height = card.bounds
@@ -104,49 +96,18 @@ def measured(path: Path, card: Card, /) -> Outcome[tuple[float, float, float] | 
 # --- [CODES]
 
 
-def visited[T](frames: Iterable[tuple[Frame, Path]], use: Callable[[int, Codes], Outcome[T]], /) -> Outcome[tuple[T, ...]]:
-    """Hands over the part each frame shows of its source at the size and in the light it shows it, with its number, holding one picture at a time and decoding each clip once.
-
-    Returns:
-        What came of every frame in their order, or the first fault.
-    """
-
-    def cut(frame: Frame, codes: Codes, corner: tuple[int, int], /) -> Outcome[Codes]:
-        left, top, width, height = frame.native
-        held = reduced(codes, (left - corner[0], top - corner[1], width, height), (frame.columns, frame.rows))
-        levels = numpy.rint(255.0 * srgb_oetf(numpy.clip(frame.gain * LIGHT, 0.0, 1.0))).astype(numpy.uint8)
-        return held if frame.gain == 1.0 else held.map(lambda shown: levels[shown])
-
-    def still(source: Path, at: int, frame: Frame, /) -> Outcome[tuple[int, T]]:
-        left, top, width, height = frame.native
-        x, y = math.floor(left), math.floor(top)
-        read = read_display(source, window=(x, y, math.ceil(left + width - 1e-6) - x, math.ceil(top + height - 1e-6) - y))
-        return read.bind(lambda codes: cut(frame, codes, (x, y))).bind(partial(use, at)).map(lambda made: (at, made))
-
-    def seen(source: Path, group: tuple[tuple[int, Frame], ...], /) -> Outcome[tuple[tuple[int, T], ...]]:
-        if source.suffix.lower() not in Clip.suffixes:
-            return completed(still(source, at, frame) for at, frame in group)
-        numbered = grouped((frame.index or 0, (at, frame)) for at, frame in group)
-        each: Callable[[int, Codes], Outcome[tuple[tuple[int, T], ...]]] = lambda number, codes: completed(
-            cut(frame, codes, (0, 0)).bind(partial(use, at)).map(lambda made, at=at: (at, made)) for at, frame in numbered[number]
-        )
-        return clip_of(source).bind(lambda clip: clip.frames(sorted(numbered), each)).map(lambda rows: tuple(chain.from_iterable(rows)))
-
-    sources = grouped((source, (at, frame)) for at, (frame, source) in enumerate(frames))
-    return completed(starmap(seen, sources.items())).map(lambda groups: tuple(made for _, made in sorted(chain.from_iterable(groups), key=lambda row: row[0])))
-
-
 def displayed(frame: Frame, source: Path, /) -> Outcome[Codes]:
-    """Reads the part of its source a frame shows, at the size it shows it."""
+    """Reads the part of its source a frame shows, at the size and in the light it shows it."""
     return visited(((frame, source),), lambda _, codes: Ok(codes)).map(lambda held: held[0])
 
 
 def shown(requests: Iterable[Request], /) -> Outcome[None]:
-    """Writes the part each frame shows at its size."""
+    """Writes the part each frame shows, as it shows it."""
     asked = tuple(requests)
     return visited(((request.frame, request.source) for request in asked), lambda at, codes: write_codes(asked[at].target, codes)).map(lambda _: None)
 
 
-def luminance(frames: Iterable[tuple[Frame, Path]], /) -> Outcome[tuple[float, ...]]:
-    """Mean light of the part of its source each frame shows, as the display gives it."""
-    return visited(frames, lambda _, codes: Ok(float(LIGHT[codes].mean((0, 1)) @ BT709_RGB_TO_XYZ[1])))
+def visited[T](frames: Iterable[tuple[Frame, Path]], use: Callable[[int, Codes], Outcome[T]], /) -> Outcome[tuple[T, ...]]:
+    """Hands over what each frame shows of its source, with its number, one picture in memory at a time."""
+    parts = (Part(path=source, picture=frame.index or 0, region=frame.native, size=(frame.columns, frame.rows), gain=frame.gain) for frame, source in frames)
+    return read_parts(parts, use, clip=clip_of)

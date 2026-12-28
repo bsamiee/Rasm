@@ -1,5 +1,6 @@
 """A comparison before anything is drawn: what stands beside a subject, what both hold and what is left to draw of them."""
 
+from collections import ChainMap
 from collections.abc import Iterable, Iterator, Mapping
 import copy
 from functools import partial
@@ -17,8 +18,8 @@ from rasm.mahak.rendering.shaders import Shaders
 from rasm.mahak.rendering.surfaces import surfaced
 from rasm.mahak.rendering.workers import drawing_code
 from rasm.mahak.rubric.media import Medium
-from rasm.mahak.subjects.captures import Captures, Evidence, Route
-from rasm.mahak.subjects.catalog import Catalog, Subject
+from rasm.mahak.subjects.captures import Captures, Evidence
+from rasm.mahak.subjects.catalog import Catalog, owned, Subject
 from rasm.mahak.subjects.surfaces import Design, Maps
 from rasm.mahak.views.frames import Side
 from rasm.mahak.views.lights import Light
@@ -51,19 +52,10 @@ class Prepared(msgspec.Struct, frozen=True, kw_only=True):
 
     @property
     def lacking(self) -> tuple[str, ...]:
-        """What a complete grade will still need of both sides. A design states all of itself, and Mahak what draws a map set."""
-
-        def unsaid(item: Subject | None, /) -> tuple[str, ...]:
-            match item:
-                case Subject(source=Captures(provenance=origin)):
-                    return origin.lacking
-                case Subject(source=Maps(provenance=origin)):
-                    return copy.replace(origin, renderer=Route.CPU, output_transform=Route.CPU).lacking
-                case _:
-                    return ()
-
-        sides = ((side, unsaid(item)) for side, item in ((Side.CANDIDATE, self.candidate), (Side.REFERENCE, self.reference)))
-        return (*(f"{side} states no {', '.join(names)}" for side, names in sides if names), *self.comparison.lacking)
+        """What a complete grade will still need of both sides. A design states all of itself."""
+        sides = ((Side.CANDIDATE, self.candidate), (Side.REFERENCE, self.reference))
+        unsaid = ((side, item.source.provenance.lacking) for side, item in sides if item is not None and not isinstance(item.source, Design))
+        return (*(f"{side} states no {', '.join(names)}" for side, names in unsaid if names), *self.comparison.lacking)
 
     @property
     def whole(self) -> bool:
@@ -81,8 +73,7 @@ class Prepared(msgspec.Struct, frozen=True, kw_only=True):
             case None:
                 return self.comparison.assembled({**self.captured, **sides}).bind(Comparison.exposed).map(measured).bind(Comparison.written)
             case kept:
-                files = {frame.source: str(path) for evidence in sides.values() for frame, path in evidence.frames}
-                return copy.replace(kept, rasters={**kept.rasters, **files}).written()
+                return copy.replace(kept, rasters={**kept.rasters, **ChainMap(*(evidence.rasters for evidence in sides.values()))}).written()
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -90,6 +81,16 @@ class Prepared(msgspec.Struct, frozen=True, kw_only=True):
 
 def opposed(catalog: Catalog, subject: Subject, word: str | None, /) -> Outcome[tuple[Subject, Subject | None, Medium]]:
     """Finds what a subject stands beside, by a `word` for all or its own, and the medium of both, which one of them can state for the other."""
+    near = copy.replace(catalog, medium=subject.medium, width=subject.width or catalog.width)
+
+    def found() -> Outcome[Subject | None]:
+        match word, subject.reference:
+            case str(), _:
+                return near.subject(word)
+            case None, "":
+                return Ok(None)
+            case None, own:
+                return copy.replace(near, folder=subject.folder).subject(own).map_error(partial(owned, subject.name))
 
     def beside(reference: Subject | None, /) -> Outcome[tuple[Subject, Subject | None, Medium]]:
         match subject.medium, None if reference is None else reference.medium:
@@ -103,7 +104,7 @@ def opposed(catalog: Catalog, subject: Subject, word: str | None, /) -> Outcome[
             case medium, other:
                 return Error(Fault.of(Reason.INVALID, subject.name, f"It is a {medium} and its reference a {other}"))
 
-    return catalog.opposite(subject, word).bind(beside)
+    return found().bind(beside)
 
 
 def prepared(
@@ -142,17 +143,14 @@ def prepared(
     items = {side: item for side, item in ((Side.CANDIDATE, candidate), (Side.REFERENCE, reference)) if item is not None}
     crossed = next((own for own in (thickness, *(item.thickness for item in items.values())) if own is not None), None)
 
-    def formed(item: Subject, pieces: Mapping[str, Design | Maps], library: Shaders | None, /) -> Outcome[Mapping[str, Drawing]]:
-        return keyed((name, surfaced(copy.replace(item, source=piece), library)) for name, piece in pieces.items())
-
     def read(side: Side, item: Subject, /) -> Outcome[Evidence | Mapping[str, Drawing]]:
         match item.source:
             case Captures() as captures:
                 return acquired(side, captures)
             case Design() as design:
-                return combined(design.pieces, source).bind(partial(formed, item))
-            case Maps() as maps:
-                return formed(item, {"": maps}, None)
+                return combined(design.pieces, source).bind(lambda pieces, library: keyed((name, surfaced(copy.replace(item, source=piece), library)) for name, piece in pieces.items()))
+            case Maps():
+                return surfaced(item, None).map(lambda drawing: {"": drawing})
 
     def synonyms(library: Shaders | None, /) -> Iterator[str]:
         """Words people have for the finished materials either side is made of."""
@@ -179,7 +177,14 @@ def prepared(
                 opposite=tuple(frame for evidence in captured.values() for frame, _ in evidence.frames),
                 piece=(at, len(surfaces[side])),
             )
-            return tuple(map(partial(_foreseen, drawing, name), shown))
+
+            def foreseen(window: Window, /) -> Window:
+                """Names its pictures by what they will be drawn from, the same before they exist and on every machine that draws them, by the piece they show where there are several and by how their width is known."""
+                known = named(drawing.name, drawing_code(), window)
+                frames = (copy.replace(frame, source=f"{known}-{frame.match}", specimen=name or frame.specimen, scale=drawing.scale) for frame in window.frames)
+                return copy.replace(window, frames=tuple(frames))
+
+            return tuple(map(foreseen, shown))
 
         drawings = {(side, name): (drawing, windows(side, at, name, drawing)) for side, own in surfaces.items() for at, (name, drawing) in enumerate(own.items())}
         foreseen = grouped(
@@ -205,17 +210,11 @@ def prepared(
     return completed(starmap(read, items.items())).bind(held)
 
 
-def _foreseen(drawing: Drawing, piece: str, window: Window, /) -> Window:
-    """Names the pictures of a window by what they will be drawn from, the same before they exist and on every machine that draws them, by the piece they show where there are several and by how their width is known."""
-    name = named(drawing.name, drawing_code(), window)
-    return copy.replace(window, frames=tuple(copy.replace(frame, source=f"{name}-{frame.match}", specimen=piece or frame.specimen, scale=drawing.scale) for frame in window.frames))
-
-
 def _kept(comparison: Comparison, captured: Mapping[Side, Evidence], /) -> Comparison | None:
     """The account a study holds of a comparison where that shows all that is planned, under the names and the files of today."""
     match Comparison.account(comparison.folder).found():
         case Ok(Some(kept)) if {frame.file for frame in comparison.frames if not frame.crop} <= kept.pictures.keys():
-            files = {frame.source: str(path) for evidence in captured.values() for frame, path in evidence.frames}
-            return copy.replace(kept, subject=comparison.subject, word=comparison.word, home=comparison.home, rasters={**kept.rasters, **files})
+            rasters = {**kept.rasters, **ChainMap(*(evidence.rasters for evidence in captured.values()))}
+            return copy.replace(kept, subject=comparison.subject, word=comparison.word, home=comparison.home, rasters=rasters)
         case _:
             return None

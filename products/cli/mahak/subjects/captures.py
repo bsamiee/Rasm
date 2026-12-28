@@ -1,7 +1,7 @@
 """Pictures of one thing with their origin, the conditions of each and what a person, a camera, a scanner or a ruler in the picture says of its width."""
 
 from collections import Counter
-from collections.abc import Iterator, Mapping
+from collections.abc import Mapping
 import copy
 from functools import cache
 from itertools import batched, chain, groupby
@@ -30,7 +30,6 @@ from rasm.records.structs import FieldEnum
 # --- [VALUES] ---------------------------------------------------------------------------
 
 INCH: Final = 0.0254
-SCREEN: Final = 96.0 / INCH
 STILLS: Final = frozenset(suffix for row in Format.readable() for suffix in row.suffixes) - Clip.suffixes - SUFFIXES
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -39,12 +38,12 @@ STILLS: Final = frozenset(suffix for row in Format.readable() for suffix in row.
 
 
 class Route(FieldEnum):
-    """How a thing reached its pictures, each way open to different losses, with what of its origin the ledger needs stated. The file itself is all the revision a render or a downloaded map set has."""
+    """How a thing reached its pictures, each way open to different losses, with what of its origin the ledger needs stated. Its file is all the revision a render or a downloaded map set has, and Mahak renders the maps."""
 
     PICTURE = "picture", ()
     PHOTOGRAPH = "photograph", ("producer", "output_transform")
     SCAN = "scan", ("producer", "output_transform")
-    MAPS = "maps", ("producer", "renderer", "output_transform")
+    MAPS = "maps", ("producer",)
     RENDER = "render", ("renderer", "output_transform")
     CPU = "cpu", ("producer", "revision", "renderer", "output_transform")
     GPU = "gpu", ("producer", "revision", "renderer", "output_transform")
@@ -78,18 +77,14 @@ class Provenance(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, 
 
     def filled(self, *found: "Provenance") -> "Provenance":
         """Fills what it leaves out from what the files themselves say, as far as every one of them says it."""
-
-        def told(texts: tuple[str, ...], /) -> str:
-            return ", ".join(dict.fromkeys(texts)) if all(texts) else ""
-
         routes, first = {origin.route for origin in found}, next(iter(found), Provenance())
+        told = {name: tuple(getattr(origin, name) for origin in found) for name in ("producer", "renderer", "output_transform") if not getattr(self, name)}
+        settings = {name: text for name, text in first.settings.items() if all(origin.settings.get(name) == text for origin in found)}
         return copy.replace(
             self,
             route=first.route if self.route is Route.PICTURE and len(routes) == 1 else self.route,
-            producer=self.producer or told(tuple(origin.producer for origin in found)),
-            renderer=self.renderer or told(tuple(origin.renderer for origin in found)),
-            output_transform=self.output_transform or told(tuple(origin.output_transform for origin in found)),
-            settings={**{name: text for name, text in first.settings.items() if all(origin.settings.get(name) == text for origin in found)}, **self.settings},
+            settings={**settings, **self.settings},
+            **{name: ", ".join(dict.fromkeys(texts)) for name, texts in told.items() if all(texts)},
         )
 
 
@@ -165,27 +160,14 @@ class Captures(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, fo
 
     @property
     def description(self) -> str:
-        """The pictures it holds, the meters they span with what each width rests on, unless somebody states it, and the views they show."""
-
-        def known(capture: Capture, /) -> str:
-            match capture:
-                case Capture(width=None):
-                    return (
-                        ""
-                        if self.medium is not None and not self.medium.scaled
-                        else " ".join(("of unknown width", *(f"({resolution} if a scanner wrote it)" for resolution in (settings.get("resolution"),) if resolution)))
-                    )
-                case Capture(ruler=Ruler()):
-                    return "measured by a known length"
-                case Capture(scale=Scale.ESTIMATED, distance=float()):
-                    return "estimated from the focus distance"
-                case Capture(scale=scale):
-                    return "" if scale is Scale.STATED else scale
-
+        """The pictures it holds, the meters they span with how far a width nobody states can be trusted, and the views they show."""
         settings, first, count, moving = self.provenance.settings, Path(self.captures[0].file), len(self.captures), len({capture.file for capture in self.captures if capture.index is not None})
+        unknown = " ".join(("of unknown width", *(f"({settings[name]} if a scanner wrote it)" for name in ("resolution",) if name in settings)))
+        scaled = self.medium is None or self.medium.scaled
+        known = {Scale.STATED: "", Scale.ESTIMATED: "estimated from the focus distance", Scale.ASSUMED: "assumed"}
         kind = "clip" if self.provenance.route is Route.PICTURE and first.suffix.lower() in Clip.suffixes else self.provenance.route
         widths = sorted(capture.width for capture in self.captures if capture.width is not None)
-        grounds = Counter(filter(None, map(known, self.captures)))
+        grounds = Counter(filter(None, (known[capture.scale] if capture.width is not None else unknown if scaled else "" for capture in self.captures)))
         return ", ".join((
             f"clip of {moving} pictures from {first.name}" if moving else f"{kind} {first.name}{f' and {count - 1} more' if count > 1 else ''}",
             *(f"{' to '.join(dict.fromkeys(f'{width:.3g}' for width in (widths[0], widths[-1])))} m across" for _ in widths[:1]),
@@ -212,6 +194,11 @@ class Evidence(msgspec.Struct, frozen=True, kw_only=True):
     faults: tuple[str, ...] = ()
     omitted: tuple[str, ...] = ()
     motion: Mapping[str, float] = {}
+
+    @property
+    def rasters(self) -> Mapping[str, str]:
+        """The file behind each source."""
+        return {frame.source: str(path) for frame, path in self.frames}
 
     @classmethod
     def joined(cls, parts: "tuple[Evidence, ...]", /) -> "Evidence":
@@ -294,28 +281,15 @@ def described(capture: Capture, cache: Path, route: Route = Route.PICTURE, /) ->
         return Reading(capture=settled(clip.size[0]), origin=Provenance(route=Route.PHOTOGRAPH if camera else Route.PICTURE, producer=camera, output_transform=tags))
 
     def still(photo: Photograph, /) -> Reading:
-        columns, camera, density = photo.size[0], photo.camera.name, photo.density or 0.0
-        scanned = columns / density if density > SCREEN and photo.exposure_time is None else None
+        camera, scanned = photo.camera.name, photo.scanned
         told = Route.PICTURE if not camera else Route.PHOTOGRAPH if photo.exposure_time is not None else Route.PICTURE if scanned is None else Route.SCAN
         origin = told if route is Route.PICTURE else route
-        held = settled(columns, scanned if origin is Route.SCAN else None, photo.width if told is Route.PHOTOGRAPH else None)
-        amounts = (
-            ("focal length", "{:g} mm", None if photo.focal_length is None else 1000.0 * photo.focal_length),
-            ("shutter", "{:g} s", photo.exposure_time),
-            ("aperture", "f/{:g}", photo.f_number),
-            ("sensitivity", "ISO {:g}", photo.sensitivity),
-            ("resolution", f"{density * INCH:.0f} dpi spans {{:.3g}} m", scanned),
-        )
-        said = {"lens": photo.lens, "taken": photo.taken, **{name: form.format(amount) for name, form, amount in amounts if amount is not None}}
+        held = settled(photo.size[0], scanned if origin is Route.SCAN else None, photo.width if told is Route.PHOTOGRAPH else None)
+        settings = {**photo.settings, **({} if scanned is None else {"resolution": f"{INCH * (photo.density or 0.0):.0f} dpi spans {scanned:.3g} m"})}
+        tags = photo.profile or "untagged, shown as sRGB"
         return Reading(
             capture=copy.replace(held, distance=held.distance or photo.focus),
-            origin=Provenance(
-                route=origin,
-                producer=camera or photo.software,
-                renderer=photo.software,
-                output_transform=photo.profile or "untagged, shown as sRGB",
-                settings={name: text for name, text in said.items() if text},
-            ),
+            origin=Provenance(route=origin, producer=camera or photo.software, renderer=photo.software, output_transform=tags, settings=settings),
             bracket=photo.bias if photo.bracketed else None,
         )
 
@@ -335,10 +309,10 @@ def described(capture: Capture, cache: Path, route: Route = Route.PICTURE, /) ->
             return Photograph.read(file).map(still)
 
 
-def metered(readings: tuple[Reading, ...], /) -> Iterator[tuple[Reading, ...]]:
-    """Gathers the exposures a camera took of one thing in a row, the metered one first. Every other picture stands alone."""
-    for (bracketed, _), group in groupby(readings, key=lambda reading: (reading.bracket is not None, copy.replace(reading.capture, file=""))):
-        alike = tuple(group)
-        for row in batched(alike, len({reading.bracket for reading in alike}) if bracketed else 1, strict=False):
-            middle = sorted(row, key=lambda reading: reading.bracket or 0.0)[len(row) // 2]
-            yield middle, *(reading for reading in row if reading is not middle)
+def metered(readings: tuple[Reading, ...], /) -> tuple[tuple[Reading, ...], tuple[Reading, ...]]:
+    """Parts the metered picture of each row of exposures a camera took of one thing, and every other picture, from the exposures beside it."""
+    rows = groupby(readings, key=lambda reading: (reading.bracket is not None, copy.replace(reading.capture, file="")))
+    alike = tuple((bracketed, tuple(group)) for (bracketed, _), group in rows)
+    taken = tuple(row for bracketed, group in alike for row in batched(group, len({reading.bracket for reading in group}) if bracketed else 1, strict=False))
+    middle = tuple(sorted(row, key=lambda reading: reading.bracket or 0.0)[len(row) // 2] for row in taken)
+    return middle, tuple(reading for row, first in zip(taken, middle, strict=True) for reading in row if reading is not first)

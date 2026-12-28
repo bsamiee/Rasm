@@ -128,7 +128,6 @@ class _Stated(msgspec.Struct, frozen=True):
 class Maps(msgspec.Struct, frozen=True, kw_only=True):
     """A surface a folder of maps holds, with its relief in meters where stated and the word of what it stands beside."""
 
-    folder: Path
     textures: TextureSet
     relief: float | None = None
     provenance: Provenance
@@ -153,7 +152,6 @@ class Maps(msgspec.Struct, frozen=True, kw_only=True):
             origin = named if stated.provenance is None else copy.replace(stated.provenance, route=Route.MAPS if stated.provenance.route.recorded else stated.provenance.route)
             differs = {} if math.isclose(share, 1.0, rel_tol=0.01) else {"width": f"{across:g} m stated, {wide:g} m by its supplier"}
             return cls(
-                folder=folder,
                 textures=copy.replace(textures, size=None if across is None else (across, across * rows / columns if high is None else high * share)),
                 relief=None if stated.height_scale_m is None else stated.height_scale_m * share,
                 provenance=copy.replace(origin, settings={**origin.settings, **differs}),

@@ -4,6 +4,7 @@ from collections.abc import Iterator, Mapping
 import copy
 from functools import cached_property, reduce
 from itertools import chain
+import math
 from pathlib import Path
 
 from expression import Error, Ok
@@ -11,14 +12,15 @@ import msgspec
 import numpy
 
 from rasm.mahak.comparisons.pairs import Pair, Role, trials
-from rasm.mahak.comparisons.pictures import luminance
+from rasm.mahak.comparisons.pictures import visited
 from rasm.mahak.rubric.attributes import CONTESTS, FEWEST, TRIALS
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.captures import Anchor, Evidence, Provenance
 from rasm.mahak.views.frames import Frame, Side
 from rasm.mahak.views.lights import Light
-from rasm.mahak.views.matching import Coverage, crops, cut_alike, details, matched, Matching, tracks, watched
-from rasm.mahak.views.shots import View, WHOLE
+from rasm.mahak.views.matching import Coverage, crops, cut_alike, matched, Matching, tracks, watched
+from rasm.mahak.views.shots import CROP, View, WHOLE
+from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, srgb_eotf
 from rasm.records.faults import completed, Fault, Outcome, Reason
 from rasm.records.files import RecordFile
 from rasm.records.hashes import content_hash
@@ -64,11 +66,6 @@ class Comparison(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     rasters: Mapping[str, str] = {}
 
     # --- [IDENTITY]
-
-    @property
-    def commit(self) -> str:
-        """Revision that made the candidate."""
-        return self.origins[Side.CANDIDATE].revision
 
     @property
     def route(self) -> str:
@@ -168,8 +165,7 @@ class Comparison(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         doubled = len(frames) - len({frame.file for frame in frames})
         if doubled:
             return Error(Fault.of(Reason.INVALID, self.subject, f"{doubled} pictures share the view, light, place, setting and moment of another"))
-        rasters = {frame.source: str(path) for frame, path in whole.frames}
-        beside = matched(frames, copy.replace(self, rasters=rasters).called)
+        beside = matched(frames, copy.replace(self, rasters=whole.rasters).called)
         singles = () if Side.REFERENCE in sides else tuple((frame,) for track in tracks(frames) for frame in watched(track))
         held = copy.replace(
             self,
@@ -180,7 +176,7 @@ class Comparison(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             faults=whole.faults,
             motion=whole.motion,
             omitted=whole.omitted,
-            rasters=rasters,
+            rasters=whole.rasters,
         )
         stated = copy.replace(held, subject="", word="", study="", home="", digest="", rasters={})
         return Ok(copy.replace(held, digest=self.digest or named(stated)).tried())
@@ -203,13 +199,16 @@ class Comparison(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """
         unlit = tuple(pair for pair in self.matching.pairs if self.medium.lit and not pair[0].crop and pair[0].channel is None and None in {pair[0].white, pair[1].white})
 
+        linear = srgb_eotf(numpy.arange(256) / 255.0)
+
         def shown(levels: tuple[tuple[float, ...], ...], /) -> "Comparison":
             tracks = grouped((own.uncut, light) for (own, _), light in zip(unlit, zip(*levels, strict=True), strict=True))
             gains = {track: sum(real for _, real in held) / max(sum(made for made, _ in held), 1e-6) for track, held in tracks.items()}
             pairs = tuple((copy.replace(own, gain=gains.get(own.uncut, 1.0)), other) for own, other in self.matching.pairs)
             return copy.replace(self, matching=copy.replace(self.matching, pairs=pairs))
 
-        return completed(luminance((frame, self.source(frame)) for frame in side) for side in zip(*unlit, strict=True)).map(shown) if unlit else Ok(self)
+        sides = (((frame, self.source(frame)) for frame in side) for side in zip(*unlit, strict=True))
+        return completed(visited(side, lambda _, codes: Ok(float(linear[codes].mean((0, 1)) @ BT709_RGB_TO_XYZ[1]))) for side in sides).map(shown) if unlit else Ok(self)
 
     # --- [ACCOUNT]
 
@@ -234,12 +233,15 @@ def named(*values: object) -> str:
 
 
 def _detailed[P: tuple[Frame, ...]](views: tuple[P, ...], seed: int, /) -> Iterator[P]:
-    """Yields each view with the crops a judge needs of it: none of a still shown whole at its own size, and none where they were drawn beside it."""
+    """Yields each view with the crops a judge needs of a still it sees reduced, unless they were drawn beside it: some at its own pixels, and in one more than ten times as wide two halfway between them and the whole."""
     drawn = {view[0].uncut for view in views if view[0].crop}
     for view in views:
-        first = view[0]
         yield view
-        yield from cut_alike(view, details(first.columns, first.rows, TRIALS, seed)) if first.plain and first.uncut not in drawn and max(first.columns, first.rows) > WHOLE else ()
+        columns, rows = view[0].columns, view[0].rows
+        least = min(columns, rows)
+        if view[0].plain and view[0].uncut not in drawn and max(columns, rows) > WHOLE and least >= CROP:
+            halfway = crops(columns, rows, 2, seed, size=math.isqrt(least * CROP)) if least > 10 * CROP else ()
+            yield from cut_alike(view, chain(halfway, crops(columns, rows, min(TRIALS, columns // CROP * (rows // CROP)), seed)))
 
 
 def _halves(comparison: Comparison, /) -> Iterator[Frame]:

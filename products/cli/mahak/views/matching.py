@@ -3,7 +3,6 @@
 from collections.abc import Iterable, Iterator, Mapping
 import copy
 from functools import reduce
-from itertools import chain
 import math
 from typing import Final, Self
 
@@ -54,12 +53,12 @@ class Coverage(msgspec.Struct, frozen=True, kw_only=True):
             return "/".join(frame.names) or ("the clip" if frame.moving else called.get(frame.source, "a picture"))
 
         seen = tuple(
-            (own, tuple((frame.side, said, condition.holds) for frame, beside in ((own, other), (other, own)) for condition in CONDITIONS for said in condition.doubts(frame, medium, beside)))
+            (own, tuple((frame, said, condition.holds) for frame, beside in ((own, other), (other, own)) for condition in CONDITIONS for said in condition.doubts(frame, medium, beside)))
             for own, other in matching.pairs
             if not own.crop
         )
         settled = frozenset(attribute for own, doubts in seen for attribute in own.attributes if all(attribute not in holds for *_, holds in doubts))
-        left = grouped(((said, frozenset(holds) - settled), (side, titled(own))) for own, doubts in seen for side, said, holds in doubts if not settled.issuperset(own.attributes.intersection(holds)))
+        left = grouped(((said, frozenset(holds) - settled), frame) for own, doubts in seen for frame, said, holds in doubts if not settled.issuperset(own.attributes.intersection(holds)))
         unmet = tuple(frame for frame in matching.alone if frame.side is Side.REFERENCE)
         lone = grouped((frame.width is None and medium.scaled, titled(frame)) for frame in unmet)
         shown = frozenset(attribute for frame in (*(own for own, _ in seen), *(own for own, _, _ in matching.apart), *unmet) for attribute in frame.attributes)
@@ -68,7 +67,7 @@ class Coverage(msgspec.Struct, frozen=True, kw_only=True):
             lacking=(
                 *(f"both sides differ in {listed(causes)}, in {names}" for names, causes in dict.fromkeys((titled(own), causes) for own, _, causes in matching.apart)),
                 *(f"{Side.CANDIDATE} shows nothing beside {counted(names)} of the {Side.REFERENCE}{', which states no width to draw it by' if unscaled else ''}" for unscaled, names in lone.items()),
-                *(f"{listed(sorted(side for side, _ in held))}: {said}, in {counted(name for _, name in held)}, which leaves {worded(kept)} open" for (said, kept), held in left.items()),
+                *(f"{listed(sorted(frame.side for frame in held))}: {said}, in {counted(map(titled, held))}, which leaves {worded(kept)} open" for (said, kept), held in left.items()),
                 *asked(medium, frozenset(Attribute) - shown, thickness=thickness),
             ),
             scope=scoped(own for own, _ in seen),
@@ -173,9 +172,10 @@ def shared(first: Frame, second: Frame, /) -> tuple[Frame, Frame]:
         corner = (x // 1.0, y // 1.0) if exact else (x, y)
         return frame if (width, height) == (frame.columns, frame.rows) == (columns, rows) else frame.cut((*corner, width, height), (columns, rows))
 
-    held = cut(own, pitches[0]), cut(other, pitches[1])
+    first, second = cut(own, pitches[0]), cut(other, pitches[1])
     top = min(rows - 1, max(math.ceil(rows * frame.beyond / frame.rows) for frame in (own, other)))
-    return (held[0].cut((0, top, columns, rows - top), (columns, rows - top)), held[1].cut((0, top, columns, rows - top), (columns, rows - top))) if top else held
+    seen = (0, top, columns, rows - top), (columns, rows - top)
+    return (first.cut(*seen), second.cut(*seen)) if top else (first, second)
 
 
 def crops(width: int, height: int, count: int, seed: int, /, *, size: int = CROP) -> Iterator[tuple[int, int, int]]:
@@ -192,12 +192,6 @@ def crops(width: int, height: int, count: int, seed: int, /, *, size: int = CROP
 def cut_alike[P: tuple[Frame, ...]](view: P, squares: Iterable[tuple[int, int, int]], /) -> Iterator[P]:
     """Cuts every picture of a view at the same squares, numbered from 1 and shown no larger than a judge sees at full size."""
     return (type(view)(frame.cut((x, y, size, size), (min(size, CROP), min(size, CROP)), crop=nth) for frame in view) for nth, (x, y, size) in enumerate(squares, 1))
-
-
-def details(columns: int, rows: int, count: int, seed: int, /) -> tuple[tuple[int, int, int], ...]:
-    """Squares of a picture a judge sees reduced: some at its own pixels, and in one more than ten times as wide two halfway between them and the whole."""
-    halfway = crops(columns, rows, 2, seed, size=math.isqrt(min(columns, rows) * CROP)) if min(columns, rows) > 10 * CROP else ()
-    return tuple(chain(halfway, crops(columns, rows, min(count, columns // CROP * (rows // CROP)), seed) if min(columns, rows) >= CROP else ()))
 
 
 # --- [COVERAGE]
