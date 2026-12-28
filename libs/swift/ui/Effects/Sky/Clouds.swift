@@ -8,7 +8,7 @@ public import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal struct HeldRecord<Record: BitwiseCopyable>: Sendable {
+struct HeldRecord<Record: BitwiseCopyable>: Sendable {
     private var bytes: Data
 
     init(_ record: Record) { bytes = withUnsafeBytes(of: record) { bytes in unsafe Data(bytes) } }
@@ -19,7 +19,7 @@ internal struct HeldRecord<Record: BitwiseCopyable>: Sendable {
     }
 }
 
-internal struct SkyTextures: Sendable {
+struct SkyTextures: Sendable {
     struct Followed: Sendable {
         let record: LoweredRecord
         let first: UInt32
@@ -93,15 +93,13 @@ internal struct SkyTextures: Sendable {
     }
 }
 
-// --- [DOCUMENTS] -----------------------------------------------------------------------
+// --- [DOCUMENTS]
 
 extension HeldRecord: Codable where Record: ListedRecord {
     init(from decoder: any Decoder) throws(any Error) { self.init(try AuthoredRecord(from: decoder).stated(as: Record.self)) }
 
     func encode(to encoder: any Encoder) throws(any Error) { try AuthoredRecord(record).encode(to: encoder) }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [DECKS]
 
@@ -142,21 +140,21 @@ extension Clouds.Deck: @unsafe FieldFollower {
 // --- [DRAWINGS]
 
 extension Clouds {
-    internal var refusals: [RenderingError.Refusal] { unsafe held.record.refusals + decks.flatMap(\.refusals) }
+    var refusals: [RenderingError.Refusal] { unsafe held.record.refusals + decks.flatMap(\.refusals) }
 
-    internal var drivers: EffectDriver {
+    var drivers: EffectDriver {
         let settles = unsafe held.record.half_life > 0
         return EffectDriver(decks.map(\.drivers) + [textures.drivers, settles ? .clock : []])
     }
 
-    internal func bound(at time: Double, among textures: inout SkyTextures) throws(RenderingError) -> [SkyTextures.Followed?] {
+    func bound(at time: Double, among textures: inout SkyTextures) throws(RenderingError) -> [SkyTextures.Followed?] {
         var held = textures
         let rows = try decks.map { deck throws(RenderingError) in try unsafe held.followed(deck.form, deck.members, at: time) }
         textures = held
         return rows
     }
 
-    @unsafe internal func withDrawing<Answer>(_ rows: [SkyTextures.Followed?], at time: Double, after interval: Double, _ read: (UnsafePointer<effect_cloud_drawing>) -> Answer) -> Answer {
+    @unsafe func withDrawing<Answer>(_ rows: [SkyTextures.Followed?], at time: Double, after interval: Double, _ read: (UnsafePointer<effect_cloud_drawing>) -> Answer) -> Answer {
         let arena = RecordArena()
         let records = unsafe decks.map { deck in unsafe deck.record(in: arena) }
         let follows = unsafe zip(decks, rows).map { deck, row in

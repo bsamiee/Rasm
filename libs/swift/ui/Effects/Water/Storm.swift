@@ -17,8 +17,6 @@ public import ShadingLayout
     public var shelter: Shelter? = nil
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension Storm {
     public init(_ storm: shading_weather_storm, shelter: Shelter? = nil) {
         let spells = withUnsafeBytes(of: storm.spells) { rows in unsafe Array(rows.bindMemory(to: shading_weather_spell.self).prefix(Int(storm.count))) }
@@ -35,9 +33,9 @@ extension Storm {
         self.init([climate.storm(season: season, north: north, seed: seed)], shelter: shelter)
     }
 
-    internal var drivers: EffectDriver { shelter?.depth.drivers ?? [] }
+    var drivers: EffectDriver { shelter?.depth.drivers ?? [] }
 
-    internal func record(raining share: Double = 1) -> shading_weather_storm {
+    func record(raining share: Double = 1) -> shading_weather_storm {
         let falling = spells.map { spell in
             var falling = spell
             falling.fall.rate *= Float(share)
@@ -49,7 +47,7 @@ extension Storm {
         return storm
     }
 
-    internal func sheltered(by textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> (depth: (any MTLTexture)?, view: shading_camera_view) {
+    func sheltered(by textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> (depth: (any MTLTexture)?, view: shading_camera_view) {
         let depth = try graph.texture(of: shelter?.depth.holding(.data), over: textures, in: frame)
         switch (shelter, depth) {
         case (let shelter?, let depth?): return (depth, try shelter.camera.placed(width: depth.width, height: depth.height))

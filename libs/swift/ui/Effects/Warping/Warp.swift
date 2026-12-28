@@ -59,7 +59,7 @@ public struct Warp: DrawnEffect {
         case numbers
     }
 
-    internal struct Laid: UnkeptEffect, WarpStep {
+    struct Laid: UnkeptEffect, WarpStep {
         let map: WarpMap
         let share: Varying
 
@@ -170,7 +170,7 @@ public struct Warp: DrawnEffect {
         try drawn(in: frame, holding: Dictionary(uniqueKeysWithValues: held).compactMapValues(\.self)).encode(textures, in: frame, into: &graph)
     }
 
-    internal func draft(over textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
+    func draft(over textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
         let source = try textures.content()
         func warped() throws(RenderingError) -> any MTLTexture {
             let draft = try graph.effectTexture(like: source, format: source.pixelFormat.working, label: "Warp.Draft", usage: [.shaderRead, .shaderWrite, .renderTarget])
@@ -191,7 +191,7 @@ public struct Warp: DrawnEffect {
     }
 }
 
-// --- [DOCUMENTS] -----------------------------------------------------------------------
+// --- [DOCUMENTS]
 
 extension Warp: Codable {
     private enum CodingKeys: CodingKey { case steps, share, edges, fringe, exposure, sides, sampling, taps, content }
@@ -227,8 +227,6 @@ extension Warp: Codable {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension WarpStep {
     public var share: Varying { 1 }
     public var border: Warp.Border { .open }
@@ -247,10 +245,12 @@ extension WarpStep {
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) { try Warp { self }.encode(textures, in: frame, into: &graph) }
 }
 
-extension CGSize {
-    internal var extent: SIMD2<Float> { SIMD2(Float(width), Float(height)) }
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-    internal init(_ extent: SIMD2<Float>) { self.init(width: CGFloat(extent.x), height: CGFloat(extent.y)) }
+extension CGSize {
+    var extent: SIMD2<Float> { SIMD2(Float(width), Float(height)) }
+
+    init(_ extent: SIMD2<Float>) { self.init(width: CGFloat(extent.x), height: CGFloat(extent.y)) }
 }
 
-extension UnitPoint { internal var vector: SIMD2<Float> { SIMD2(Float(x), Float(y)) } }
+extension UnitPoint { var vector: SIMD2<Float> { SIMD2(Float(x), Float(y)) } }

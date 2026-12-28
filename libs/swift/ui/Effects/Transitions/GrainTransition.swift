@@ -46,7 +46,7 @@ public import SimulationLayout
     }
 }
 
-// --- [PRESETS] -------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension RenderedTransition where Self == GrainTransition {
     public static var coarseSand: Self {

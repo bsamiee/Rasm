@@ -127,7 +127,7 @@ extension Warp {
 
         public var drivers: EffectDriver { cyclesPerSecond != 0 ? .clock : [] }
 
-        internal func record(at time: Double) -> imaging_warp_waves {
+        func record(at time: Double) -> imaging_warp_waves {
             imaging_warp_waves(
                 map: .init(), center: center.vector, wavelength: SIMD2(wavelength.lowerBound, wavelength.upperBound), amplitude: SIMD2(amplitude.lowerBound, amplitude.upperBound), amount: amount,
                 direction: Float(direction.radians), spread: Float(spread.radians), phase: Float(phase - time * cyclesPerSecond), decay: decay, turn: Float(turn.radians), radius: radius,
@@ -267,21 +267,21 @@ extension Warp {
             case picture(_ picture: FieldPicture)
             case grid(_ texels: [SIMD4<Float>], columns: Int)
 
-            internal var isWhole: Bool {
+            var isWhole: Bool {
                 switch self {
                 case .picture: true
                 case .grid(let texels, let columns): columns > 0 && !texels.isEmpty && texels.count.isMultiple(of: columns)
                 }
             }
 
-            internal var drivers: EffectDriver {
+            var drivers: EffectDriver {
                 switch self {
                 case .picture(let picture): picture.drivers
                 case .grid: []
                 }
             }
 
-            internal func rows(in frame: EffectFrame) throws(RenderingError) -> (texels: [SIMD4<Float>], columns: Int)? {
+            func rows(in frame: EffectFrame) throws(RenderingError) -> (texels: [SIMD4<Float>], columns: Int)? {
                 switch self {
                 case .picture(let picture): try picture.holding(.data).rows(in: frame)
                 case .grid(let texels, let columns): isWhole ? (texels: texels, columns: columns) : nil
@@ -322,7 +322,7 @@ extension Warp {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension shading_motion_field {
-    internal func laid(_ texels: [SIMD4<Float>], columns: Int, over extent: SIMD2<Float>, _ taken: (_ way: SIMD2<Float>, _ trust: Float) -> SIMD2<Float>) -> [SIMD4<Float>] {
+    func laid(_ texels: [SIMD4<Float>], columns: Int, over extent: SIMD2<Float>, _ taken: (_ way: SIMD2<Float>, _ trust: Float) -> SIMD2<Float>) -> [SIMD4<Float>] {
         let size = SIMD2(Float(columns), Float(texels.count / columns))
         let covered = size * shading_picture_fitted_scale(fit, extent, size)
         return texels.indices.map { index in

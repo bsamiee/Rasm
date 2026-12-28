@@ -9,7 +9,7 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal enum ParticleOrigin {
+enum ParticleOrigin {
     case shape(simulation_particle_shape_source)
     case grid(simulation_particle_grid_source)
     case child(simulation_particle_child_source)
@@ -48,9 +48,9 @@ internal enum ParticleOrigin {
         (self.colors, self.covers, self.fadeStart, record) = (colors, covers, fadeStart, AuthoredRecord(look, members))
     }
 
-    internal var drivers: EffectDriver { record.drivers }
+    var drivers: EffectDriver { record.drivers }
 
-    internal func drawn(in context: EffectContext, as space: PixelColorSpace) -> AuthoredRecord {
+    func drawn(in context: EffectContext, as space: PixelColorSpace) -> AuthoredRecord {
         colors.map { ramps in
             let strength = record.stated(as: simulation_particle_look.self).opacity
             let stated: [[EffectColor]] = ramps.isEmpty ? [[]] : ramps
@@ -86,7 +86,7 @@ internal enum ParticleOrigin {
 // --- [ROWS]
 
 extension SimulationRow where Row == simulation_particle_origin {
-    internal var origin: ParticleOrigin {
+    var origin: ParticleOrigin {
         switch simulation_particle_origin(rawValue: type) {
         case .grid: .grid(record.stated())
         case .child: .child(record.stated())
@@ -94,21 +94,21 @@ extension SimulationRow where Row == simulation_particle_origin {
         }
     }
 
-    internal func laid(over bounds: SIMD2<Float>) -> Self { laid(over: SIMD3(bounds, 2e-3), from: SIMD3(-bounds / 2, -1e-3)) }
+    func laid(over bounds: SIMD2<Float>) -> Self { laid(over: SIMD3(bounds, 2e-3), from: SIMD3(-bounds / 2, -1e-3)) }
 
-    internal func cells(over bounds: SIMD2<Float>) -> Double {
+    func cells(over bounds: SIMD2<Float>) -> Double {
         let grid = laid(over: bounds).record.stated(as: simulation_particle_grid_source.self)
         func cells(across half: Float) -> Double { max(1, Double(2 * half / grid.width).rounded()) }
         return cells(across: grid.shape.extent.x) * cells(across: grid.shape.extent.y)
     }
 
-    internal func begun(after lead: Double, in context: EffectContext) -> Self {
+    func begun(after lead: Double, in context: EffectContext) -> Self {
         origin.emission.map { emission in setting { record in record.setting(\simulation_particle_shape_source.emission, to: emission.begun(after: lead, in: context)) } } ?? self
     }
 }
 
 extension SimulationRow where Row == simulation_particle_force {
-    internal func pulling(toward place: SIMD2<Float>, by presence: Float) -> Self {
+    func pulling(toward place: SIMD2<Float>, by presence: Float) -> Self {
         let stated = type == simulation_particle_attraction.number ? record.stated(as: simulation_particle_attraction.self) : nil
         return stated.map { stated in
             var pull = stated
@@ -145,7 +145,7 @@ extension simulation_particle_end: RowRecord { public static var kind: simulatio
 
 extension simulation_particle_reading: FieldRecord {}
 
-extension FieldTypes { internal static let particles = unsafe Self(count: 1) { unsafe simulation_particle_reading_type() } }
+extension FieldTypes { static let particles = unsafe Self(count: 1) { unsafe simulation_particle_reading_type() } }
 
 extension Field {
     public static let lived = Self.particle(.lived)
@@ -164,22 +164,22 @@ extension simulation_particle_emission {
 
     private var isPulsed: Bool { on > 0 && off > 0 }
 
-    internal var isUnderway: Bool { start == 0 && length == .infinity && burst == 0 && most == 0 }
+    var isUnderway: Bool { start == 0 && length == .infinity && burst == 0 && most == 0 }
 
-    internal var end: Double? {
+    var end: Double? {
         let given = Double(start) + Double(length)
         let counted = most > 0 && rate > 0 && !isPulsed ? Double(start) + Double(max(0, Int(most) - Int(burst))) / Double(rate) : .infinity
         let end = rate > 0 || isPulsed ? min(given, counted) : Double(start)
         return end.isFinite ? end : nil
     }
 
-    internal func births(within span: Double) -> Double {
+    func births(within span: Double) -> Double {
         let pulses = isPulsed ? (span / Double(on + off)).rounded(.up) + 1 : 1
         let given = Double(burst) * pulses + Double(rate) * min(span, Double(length), isPulsed ? Double(on) * pulses : .infinity)
         return most > 0 ? min(given, Double(most)) : given
     }
 
-    internal func begun(after lead: Double, in context: EffectContext) -> Self {
+    func begun(after lead: Double, in context: EffectContext) -> Self {
         var again = self
         switch (context.loop, context.overlap) {
         case (_, _) where isUnderway: ()
@@ -222,5 +222,5 @@ extension simulation_particle_birth {
         return range.upperBound > 0 ? ((least * range.upperBound).squareRoot(), log2(range.upperBound / least) / 4) : (0, 0)
     }
 
-    internal var longest: Double { life.isFinite ? Double(life) * exp2(2 * Double(life_spread)) : 0 }
+    var longest: Double { life.isFinite ? Double(life) * exp2(2 * Double(life_spread)) : 0 }
 }

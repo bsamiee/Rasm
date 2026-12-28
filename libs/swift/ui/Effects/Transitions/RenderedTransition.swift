@@ -28,8 +28,6 @@ public struct TransitionPair: Sendable {
     public let pixels: (source: shading_color_pixel, destination: shading_color_pixel, output: shading_color_pixel)
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension RenderedTransition {
     public func refusals(in _: TransitionStage) -> [RenderingError.Refusal] { [] }
 
@@ -46,6 +44,8 @@ extension RenderedTransition {
         try stage.frame.budget.prefersTransitionCrossfade ? PictureTransition<FlatGeometry>.crossfade.encode(pair, into: &graph) : encode(pair, into: &graph)
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension shading_color_pixel {
     fileprivate static func stated(_ encoding: Self?, in format: MTLPixelFormat) -> Self {
@@ -76,7 +76,7 @@ extension EffectFrame {
 extension PictureTransition: RenderedTransition {
     public func encode(_ pair: TransitionPair, into graph: inout PassGraph) throws(RenderingError) { try encode(pair, stating: nil, into: &graph) }
 
-    internal func encode(_ pair: TransitionPair, stating moments: (any MTLTexture)?, into graph: inout PassGraph) throws(RenderingError) {
+    func encode(_ pair: TransitionPair, stating moments: (any MTLTexture)?, into graph: inout PassGraph) throws(RenderingError) {
         let (stage, maps, output) = (pair.stage, pair.maps, pair.output)
         var record = held(in: stage)
         try RenderingError.require(!stage.changes || record.scene.flow.carried == 0 || maps.motion != nil || motion != nil, .requiredInput)

@@ -22,7 +22,7 @@ public nonisolated protocol PairedTransition: Transition, RenderedTransition, Eq
 }
 
 public struct TransitionStage: Sendable {
-    internal enum Share: Sendable {
+    enum Share: Sendable {
         case whole
         case leaving
         case arriving
@@ -44,10 +44,10 @@ public struct TransitionStage: Sendable {
         return SIMD4(lowHalf: SIMD2<Float>(origin), highHalf: SIMD2<Float>(size))
     }
 
-    internal var changes: Bool { progress > 0 && progress < 1 }
-    internal var extent: SIMD2<Double> { SIMD2(Double(max(1, frame.bounds.width)), Double(max(1, frame.bounds.height))) }
+    var changes: Bool { progress > 0 && progress < 1 }
+    var extent: SIMD2<Double> { SIMD2(Double(max(1, frame.bounds.width)), Double(max(1, frame.bounds.height))) }
 
-    internal var frameNumber: UInt32 { frame.context.period(1 / (frame.context.frameTiming?.nominalInterval ?? 1.0 / 60)) }
+    var frameNumber: UInt32 { frame.context.period(1 / (frame.context.frameTiming?.nominalInterval ?? 1.0 / 60)) }
 }
 
 @MemberwiseInit(.public) public struct TransitionFrame<Base: PairedTransition>: InlineSurfaceEffect, ComputeEffect, UnkeptEffect {
@@ -78,10 +78,6 @@ public struct TransitionStage: Sendable {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension PictureTransition: PairedTransition, Transition where Geometry: LayerGeometry { public func picture(in _: TransitionStage) -> Self { self } }
-
 extension PairedTransition {
     public var drivers: EffectDriver { [] }
     public var authoredColors: [EffectColor] { [] }
@@ -95,21 +91,25 @@ extension PairedTransition {
 
     public func encode(_ pair: TransitionPair, into graph: inout PassGraph) throws(RenderingError) { try picture(in: pair.stage).encode(pair, into: &graph) }
 
-    internal func layer(in stage: TransitionStage, to destination: Image? = nil, separation: CGFloat = 0, share: TransitionStage.Share = .whole) -> InlinePass {
+    func layer(in stage: TransitionStage, to destination: Image? = nil, separation: CGFloat = 0, share: TransitionStage.Share = .whole) -> InlinePass {
         stage.frame.budget.prefersTransitionCrossfade
             ? PictureTransition<FlatGeometry>.crossfade.drawn(in: stage, to: destination, separation: separation, share: share)
             : picture(in: stage).drawn(in: stage, to: destination, separation: separation, share: share)
     }
 }
 
-internal func transitionProgress(_ value: CGFloat) -> Float { value.isFinite ? Float(min(max(value, 0), 1)) : 0 }
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension ClosedRange<Float> { internal var ends: SIMD2<Float> { SIMD2(lowerBound, upperBound) } }
+extension PictureTransition: PairedTransition, Transition where Geometry: LayerGeometry { public func picture(in _: TransitionStage) -> Self { self } }
+
+func transitionProgress(_ value: CGFloat) -> Float { value.isFinite ? Float(min(max(value, 0), 1)) : 0 }
+
+extension ClosedRange<Float> { var ends: SIMD2<Float> { SIMD2(lowerBound, upperBound) } }
 
 // --- [DRAWING]
 
 extension PictureTransition {
-    internal func posed(in stage: TransitionStage) -> (record: effect_transition, field: Image?) {
+    func posed(in stage: TransitionStage) -> (record: effect_transition, field: Image?) {
         let guided: Result<Image?, RenderingError> = Result { () throws(RenderingError) in try stage.changes ? guide?.field?.image(in: stage.frame) : nil }
         var record = held(in: stage)
         switch guided {
@@ -147,12 +147,12 @@ extension PictureTransition where Geometry: LayerGeometry {
 }
 
 extension TransitionFieldGrid {
-    internal static func arguments(_ grid: Self?) -> [Shader.Argument] {
+    static func arguments(_ grid: Self?) -> [Shader.Argument] {
         [.floatArray((grid?.samples ?? []).flatMap { value in [value.x, value.y, value.z, value.w] }), .float2(Float(grid?.columns ?? 0), Float(grid?.rows ?? 0))]
     }
 }
 
-extension effect_transition_scene { internal var data: Shader.Argument { .data(RecordRows([self]).bytes) } }
+extension effect_transition_scene { var data: Shader.Argument { .data(RecordRows([self]).bytes) } }
 
 extension Image {
     fileprivate func packed(above destination: Image?, in size: CGSize) -> Image {

@@ -25,7 +25,7 @@ public protocol PictureGeometry: Sendable {
 
 public protocol LayerGeometry: PictureGeometry { static var view: String { get } }
 
-internal protocol SheetGeometry: PictureGeometry { static var member: WritableKeyPath<effect_transition, Self> & Sendable { get } }
+protocol SheetGeometry: PictureGeometry { static var member: WritableKeyPath<effect_transition, Self> & Sendable { get } }
 
 public struct FlatGeometry: LayerGeometry {
     public static let code = effect_transition_geometry.flat
@@ -46,7 +46,7 @@ public struct FlatGeometry: LayerGeometry {
 public struct TransitionFieldGrid: Equatable, Sendable {
     public let columns: Int
     public let rows: Int
-    internal let samples: [SIMD4<Float>]
+    let samples: [SIMD4<Float>]
 
     public init?(columns: Int, rows: Int, vectors: [SIMD2<Float>]) {
         self.init(columns: columns, rows: rows, samples: vectors.map { vector in SIMD4(vector.x, vector.y, 0, 1) })
@@ -124,7 +124,7 @@ public struct PictureTransition<Geometry: PictureGeometry>: Sendable {
         return Array(parts.joined())
     }
 
-    internal func held(in stage: TransitionStage) -> effect_transition {
+    func held(in stage: TransitionStage) -> effect_transition {
         var record = stated(in: stage)
         record.scene = record.scene.held
         return record
@@ -147,19 +147,6 @@ public struct PictureTransition<Geometry: PictureGeometry>: Sendable {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-private let premultiplied: [PartialKeyPath<effect_transition> & Sendable] = [
-    \.scene.frame.surround, \.scene.fronts.0.emission, \.scene.fronts.1.emission, \.scene.fronts.2.emission, \.scene.fronts.3.emission
-]
-
-extension EffectColor {
-    fileprivate func light(at place: PartialKeyPath<effect_transition> & Sendable, in context: EffectContext) -> SIMD4<Float> {
-        let light = sRGB(in: context)
-        return premultiplied.contains { weighted in weighted == place } ? SIMD4(light.x * light.w, light.y * light.w, light.z * light.w, light.w) : light
-    }
-}
-
 extension PictureTransition: Equatable {
     public static func == (lhs: Self, rhs: Self) -> Bool {
         identical(lhs.scene, rhs.scene) && lhs.geometry.bytes == rhs.geometry.bytes
@@ -169,14 +156,14 @@ extension PictureTransition: Equatable {
 }
 
 extension TransitionGuide {
-    internal var field: Field? {
+    var field: Field? {
         switch self {
         case .field(let field, _): field
         case .sampled, .light: nil
         }
     }
 
-    internal var grid: TransitionFieldGrid? {
+    var grid: TransitionFieldGrid? {
         switch self {
         case .sampled(let grid, _): grid
         case .field, .light: nil
@@ -198,9 +185,9 @@ extension TransitionGuide {
 }
 
 extension TransitionFieldGrid {
-    internal var field: shading_motion_field { shading_motion_field(across: SIMD2(Float(columns), 0), down: SIMD2(0, Float(rows)), span: 1, moment: 0, confident: 0, fit: .stretched) }
+    var field: shading_motion_field { shading_motion_field(across: SIMD2(Float(columns), 0), down: SIMD2(0, Float(rows)), span: 1, moment: 0, confident: 0, fit: .stretched) }
 
-    internal func texture(on device: any MTLDevice) throws(RenderingError) -> any MTLTexture {
+    func texture(on device: any MTLDevice) throws(RenderingError) -> any MTLTexture {
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba32Float, width: columns, height: rows, mipmapped: false)
         descriptor.usage = .shaderRead
         descriptor.storageMode = .shared
@@ -225,51 +212,64 @@ extension SheetGeometry where Self: ListedRecord & BitwiseCopyable {
     public func place(in transition: inout effect_transition) { transition[keyPath: Self.member] = held }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+private let premultiplied: [PartialKeyPath<effect_transition> & Sendable] = [
+    \.scene.frame.surround, \.scene.fronts.0.emission, \.scene.fronts.1.emission, \.scene.fronts.2.emission, \.scene.fronts.3.emission
+]
+
+extension EffectColor {
+    fileprivate func light(at place: PartialKeyPath<effect_transition> & Sendable, in context: EffectContext) -> SIMD4<Float> {
+        let light = sRGB(in: context)
+        return premultiplied.contains { weighted in weighted == place } ? SIMD4(light.x * light.w, light.y * light.w, light.z * light.w, light.w) : light
+    }
+}
+
 extension effect_transition_prisms: SheetGeometry, LayerGeometry {
     public static let code = effect_transition_geometry.prisms
     public static let view = "effect_transition_prisms_view"
-    internal static var member: WritableKeyPath<effect_transition, Self> & Sendable { \.prisms }
+    static var member: WritableKeyPath<effect_transition, Self> & Sendable { \.prisms }
 }
 
 extension effect_transition_panels: SheetGeometry, LayerGeometry {
     public static let code = effect_transition_geometry.panels
     public static let view = "effect_transition_panels_view"
-    internal static var member: WritableKeyPath<effect_transition, Self> & Sendable { \.panels }
+    static var member: WritableKeyPath<effect_transition, Self> & Sendable { \.panels }
 }
 
 extension effect_transition_page: SheetGeometry, LayerGeometry {
     public static let code = effect_transition_geometry.page
     public static let view = "effect_transition_page_view"
-    internal static var member: WritableKeyPath<effect_transition, Self> & Sendable { \.page }
+    static var member: WritableKeyPath<effect_transition, Self> & Sendable { \.page }
 }
 
 extension effect_transition_curtain: SheetGeometry, LayerGeometry {
     public static let code = effect_transition_geometry.curtain
     public static let view = "effect_transition_curtain_view"
-    internal static var member: WritableKeyPath<effect_transition, Self> & Sendable { \.curtain }
+    static var member: WritableKeyPath<effect_transition, Self> & Sendable { \.curtain }
 }
 
 extension effect_transition_melt: SheetGeometry, LayerGeometry {
     public static let code = effect_transition_geometry.melt
     public static let view = "effect_transition_melt_view"
-    internal static var member: WritableKeyPath<effect_transition, Self> & Sendable { \.melt }
+    static var member: WritableKeyPath<effect_transition, Self> & Sendable { \.melt }
 }
 
 extension effect_transition_genie: SheetGeometry, LayerGeometry {
     public static let code = effect_transition_geometry.genie
     public static let view = "effect_transition_genie_view"
-    internal static var member: WritableKeyPath<effect_transition, Self> & Sendable { \.genie }
+    static var member: WritableKeyPath<effect_transition, Self> & Sendable { \.genie }
 }
 
 extension effect_transition_container: SheetGeometry, LayerGeometry {
     public static let code = effect_transition_geometry.container
     public static let view = "effect_transition_container_view"
-    internal static var member: WritableKeyPath<effect_transition, Self> & Sendable { \.container }
+    static var member: WritableKeyPath<effect_transition, Self> & Sendable { \.container }
 }
 
 extension effect_transition_shatter: SheetGeometry {
     public static let code = effect_transition_geometry.shatter
-    internal static var member: WritableKeyPath<effect_transition, Self> & Sendable { \.shatter }
+    static var member: WritableKeyPath<effect_transition, Self> & Sendable { \.shatter }
 }
 
 // --- [PRESETS]

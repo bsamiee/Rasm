@@ -14,7 +14,7 @@ public protocol FieldSource: Codable, Hashable, Sendable {
     func field(_ reading: Reading, of textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> Field
 }
 
-internal struct FieldReading: PictureSource {
+struct FieldReading: PictureSource {
     let source: any FieldSource
     let reading: any Codable & Hashable & Sendable
     let cells: Int
@@ -44,7 +44,7 @@ internal struct FieldReading: PictureSource {
     }
 }
 
-// --- [DOCUMENTS] -----------------------------------------------------------------------
+// --- [DOCUMENTS]
 
 extension FieldReading: Codable {
     private enum CodingKeys: CodingKey { case by, reading, cells }
@@ -67,16 +67,16 @@ extension FieldReading: Codable {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension FieldSource {
     public func reading(_ reading: Reading, unit: parameter_unit = parameter_unit_one, cells: Int = 128) -> Field {
         .picture(.made(FieldReading(self, reading, cells: cells), holds: .data), unit: unit)
     }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 extension AuthoredRecord.Member {
-    internal var drivers: EffectDriver {
+    var drivers: EffectDriver {
         switch content {
         case .picture(let picture): picture.drivers
         case .field, .following, .rows: read?.drivers ?? []
@@ -84,12 +84,12 @@ extension AuthoredRecord.Member {
     }
 }
 
-extension AuthoredRecord { internal var drivers: EffectDriver { EffectDriver(members.map(\.drivers)) } }
+extension AuthoredRecord { var drivers: EffectDriver { EffectDriver(members.map(\.drivers)) } }
 
 extension Field { public var drivers: EffectDriver { record.drivers.union(isMoving ? .clock : []) } }
 
 extension PassGraph {
-    internal mutating func write(
+    mutating func write(
         _ targets: [FieldTarget], over box: FieldBox, extent: SIMD2<Float>? = nil, at step: SimulationStep? = nil, showing content: FieldPicture? = nil, of textures: EffectTextures,
         in frame: EffectFrame
     ) throws(RenderingError) {
@@ -101,7 +101,7 @@ extension PassGraph {
         try EffectLibrary.encode(passes, into: &self, label: "Effects.Field")
     }
 
-    internal mutating func standing(for made: any PictureSource, in textures: EffectTextures, of frame: EffectFrame) throws(RenderingError) -> any MTLTexture {
+    mutating func standing(for made: any PictureSource, in textures: EffectTextures, of frame: EffectFrame) throws(RenderingError) -> any MTLTexture {
         switch made {
         case let reading as FieldReading:
             let whole = EffectFrame(size: frame.bounds.size, context: frame.context, budget: frame.budget)

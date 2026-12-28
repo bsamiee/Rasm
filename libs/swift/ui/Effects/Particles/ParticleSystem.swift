@@ -15,7 +15,7 @@ public import SwiftUI
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @DefaultedCodable @MemberwiseInit(.public) public struct ParticleSystem: SurfaceEffect, FiniteSurfaceEffect, ComputeEffect, Simulated {
-    internal static let mostParticles = 1 << 21
+    static let mostParticles = 1 << 21
     private static let mostPictures = 64
     private static let margin: Float = 0.25
 
@@ -112,7 +112,7 @@ private struct ParticleDesign: Sendable {
     }
 }
 
-// --- [SYSTEM] --------------------------------------------------------------------------
+// --- [SYSTEM]
 
 extension ParticleSystem {
     private func broods(over bounds: SIMD2<Float> = .one, in context: EffectContext = .idle) -> [(count: Double, reach: Double)] {
@@ -137,7 +137,7 @@ extension ParticleSystem {
     private var hasGrid: Bool { sources.contains { source in source.origin.isGrid } }
     private var run: Double { lead ?? (hasGrid ? 0 : longest) }
 
-    internal func most(over bounds: SIMD2<Float> = .one, in context: EffectContext = .idle) -> Int {
+    func most(over bounds: SIMD2<Float> = .one, in context: EffectContext = .idle) -> Int {
         let born = broods(over: bounds, in: context).reduce(Double(sources.count)) { sum, brood in sum + brood.count }
         return Int(min(max(1, born.rounded(.up)), Double(Self.mostParticles)))
     }
@@ -157,7 +157,7 @@ extension ParticleSystem {
         return windows.count == emissions.count && !hasGrid ? windows : nil
     }
 
-    internal func animationWindows(in frame: EffectFrame) -> [Range<Double>]? { animation == nil || !frame.budget.prefersTransitionCrossfade ? animation : [] }
+    func animationWindows(in frame: EffectFrame) -> [Range<Double>]? { animation == nil || !frame.budget.prefersTransitionCrossfade ? animation : [] }
 
     public func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass] {
         let time = context.looped(context.time)
@@ -221,7 +221,7 @@ extension ParticleSystem {
         try graph.encode(Pass.Plan(unsafe effect_sprites_plan, painting, reading: reading, writing: [.picture: .texture(picture)], library: .bundle(EffectLibrary.bundle)))
     }
 
-    internal func drawn(after seconds: Double, across side: Float, over light: any MTLTexture, in context: EffectContext, into graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
+    func drawn(after seconds: Double, across side: Float, over light: any MTLTexture, in context: EffectContext, into graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
         let bounds = side * SIMD2(Float(light.width), Float(light.height)) / Float(min(light.width, light.height))
         let design = try design(of: rows(over: bounds, after: 0, in: context, as: .extendedLinearSRGB), over: bounds, after: seconds, from: seconds, in: context)
         let state = try ParticleState(of: design.capacity) { bytes, label throws(RenderingError) in try graph.buffer(of: UInt8.self, count: bytes, label: label) }
@@ -315,8 +315,10 @@ extension ParticleSystem {
     }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 extension shading_camera_view {
-    internal static func flat(over picture: any MTLTexture, spanning box: SIMD3<Float>? = nil) -> Self {
+    static func flat(over picture: any MTLTexture, spanning box: SIMD3<Float>? = nil) -> Self {
         let extent = SIMD2(Float(picture.width), Float(picture.height))
         let middle = (box ?? .zero) / 2
         var view = Self()
@@ -327,7 +329,7 @@ extension shading_camera_view {
     }
 }
 
-// --- [PRESETS] -------------------------------------------------------------------------
+// --- [PRESETS]
 
 extension [[EffectColor]] {
     fileprivate static let ember: Self = [[.stated(Color(red: 1, green: 0.91, blue: 0.67)), .stated(Color(red: 1, green: 0.43, blue: 0.12)), .stated(Color(red: 0.85, green: 0.15, blue: 0.04))]]

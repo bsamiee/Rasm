@@ -44,8 +44,8 @@ public struct SimulationRow<Row>: Equatable, Sendable {
         public var region: CGRect
     }
 
-    internal let type: UInt32
-    internal private(set) var record: AuthoredRecord
+    let type: UInt32
+    private(set) var record: AuthoredRecord
     public private(set) var place: Place?
 
     public init<Record: RowRecord & BitwiseCopyable>(_ record: Record, _ members: FieldMember<Record>...) where Record.Row == Row { self.init(record, members) }
@@ -54,24 +54,24 @@ public struct SimulationRow<Row>: Equatable, Sendable {
         self.init(record, members, in: Place(outline: outline, region: region.standardized))
     }
 
-    internal init<Record: RowRecord & BitwiseCopyable>(_ record: Record, _ members: [FieldMember<Record>], in place: Place? = nil) where Record.Row == Row {
+    init<Record: RowRecord & BitwiseCopyable>(_ record: Record, _ members: [FieldMember<Record>], in place: Place? = nil) where Record.Row == Row {
         (type, self.record, self.place) = (Record.number, AuthoredRecord(record, members), place)
     }
 
-    internal var entry: (type: UInt32, record: AuthoredRecord) { (type, record) }
+    var entry: (type: UInt32, record: AuthoredRecord) { (type, record) }
 
-    internal func setting(_ change: (AuthoredRecord) -> AuthoredRecord) -> Self {
+    func setting(_ change: (AuthoredRecord) -> AuthoredRecord) -> Self {
         var row = self
         row.record = change(record)
         return row
     }
 
-    internal func laid(over size: SIMD3<Float>, from corner: SIMD3<Float> = .zero) -> Self { place.map { place in setting { record in place.shaping(record, over: size, from: corner) } } ?? self }
+    func laid(over size: SIMD3<Float>, from corner: SIMD3<Float> = .zero) -> Self { place.map { place in setting { record in place.shaping(record, over: size, from: corner) } } ?? self }
 }
 
 // --- [PLANS]
 
-internal struct PlanRole: RawRepresentable, Hashable, Sendable {
+struct PlanRole: RawRepresentable, Hashable, Sendable {
     let rawValue: UInt32
 
     init(rawValue: UInt32) { self.rawValue = rawValue }
@@ -79,13 +79,13 @@ internal struct PlanRole: RawRepresentable, Hashable, Sendable {
     init(_ role: some RawRepresentable<UInt32>) { rawValue = role.rawValue }
 }
 
-internal protocol RecordOverRows: Sendable {
+protocol RecordOverRows: Sendable {
     associatedtype Record
 
     @safe func stating<Value>(_ read: (UnsafePointer<Record>, FieldNodes) -> Value) -> Value
 }
 
-// --- [DOCUMENTS] -----------------------------------------------------------------------
+// --- [DOCUMENTS]
 
 extension SimulationRow: Codable {
     public init(from decoder: any Decoder) throws(any Error) {
@@ -107,8 +107,6 @@ extension SimulationRow: Codable {
 
     private static func number<Record: RowRecord>(of _: Record.Type) -> UInt32? { Record.Row.self == Row.self ? Record.number : nil }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension RowRecord where Row == Self { public static var number: UInt32 { 0 } }
 
@@ -135,7 +133,7 @@ extension SimulationRow.Place {
 }
 
 extension RecordOverRows {
-    @safe internal func plan<Role: RawRepresentable<UInt32>>(
+    @safe func plan<Role: RawRepresentable<UInt32>>(
         _ planner: @escaping @Sendable (UnsafePointer<Record>, UnsafePointer<scheduling_request>, UnsafeMutableRawPointer?, Int, UnsafeMutablePointer<scheduling_refusal>?) -> Int,
         showing read: (UnsafePointer<Record>, UnsafeMutablePointer<field_picture_slot>?, Int) -> Int, from pictures: Role, on device: (any MTLDevice)?, reading held: [Role: Pass.Plan.Resource?] = [:],
         writing results: [Role: Pass.Plan.Resource] = [:], making made: Set<Role> = [], stream: Pass.Plan.Stream? = nil, step: Int? = nil
@@ -163,10 +161,10 @@ extension RecordOverRows {
     }
 }
 
-// --- [FRAMES]
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension PassGraph {
-    internal mutating func lay(
+    mutating func lay(
         _ fields: [Field], cells: SIMD2<Int>, over size: SIMD2<Float>, from corner: SIMD2<Float> = .zero, at step: SimulationStep, showing content: FieldPicture?, of textures: EffectTextures,
         in frame: EffectFrame
     ) throws(RenderingError) -> [Field: Field] {
@@ -178,10 +176,10 @@ extension PassGraph {
     }
 }
 
-extension [AuthoredRecord] { internal func framed(over extent: SIMD2<Float>) -> [Field] { Array(flatMap { record in record.reads.flatMap { field in field.framed(over: extent) } }.uniqued()) } }
+extension [AuthoredRecord] { func framed(over extent: SIMD2<Float>) -> [Field] { Array(flatMap { record in record.reads.flatMap { field in field.framed(over: extent) } }.uniqued()) } }
 
 extension AuthoredRecord {
-    internal func stated<Record: BitwiseCopyable>(as _: Record.Type = Record.self) -> Record { unsafe bytes.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: Record.self) } }
+    func stated<Record: BitwiseCopyable>(as _: Record.Type = Record.self) -> Record { unsafe bytes.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: Record.self) } }
 }
 
 extension Field {

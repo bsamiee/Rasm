@@ -22,7 +22,7 @@ public import SimulationLayout
         fileprivate var wrap: shading_texture_wrap { self == .periodic ? .periodic : .clamp }
     }
 
-    internal struct Grid: Sendable {
+    struct Grid: Sendable {
         let size: SIMD3<Float>
         let cells: SIMD3<Int>
         fileprivate let space: SimulationSpace
@@ -35,9 +35,9 @@ public import SimulationLayout
     public var down: Sides = .closed
     public var inward: Sides = .closed
 
-    internal var sides: [Sides] { [across, down, inward] }
+    var sides: [Sides] { [across, down, inward] }
 
-    internal func grid(in frame: EffectFrame) throws(RenderingError) -> Grid {
+    func grid(in frame: EffectFrame) throws(RenderingError) -> Grid {
         let bounds = SIMD2(Float(frame.bounds.width), Float(frame.bounds.height))
         let cell = metersAcross / Float(max(cells, 1))
         let size = SIMD3(bounds / bounds.min() * metersAcross, depth > 0 ? depth : cell)
@@ -48,20 +48,18 @@ public import SimulationLayout
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension SimulationSpace.Grid {
-    internal func with(cells: SIMD3<Int>) -> Self { Self(size: size, cells: cells, space: space) }
+    func with(cells: SIMD3<Int>) -> Self { Self(size: size, cells: cells, space: space) }
 
-    internal var extent: [Int] { [cells.x, cells.y, cells.z] }
-    internal var counts: (UInt32, UInt32, UInt32) { (UInt32(cells.x), UInt32(cells.y), UInt32(cells.z)) }
+    var extent: [Int] { [cells.x, cells.y, cells.z] }
+    var counts: (UInt32, UInt32, UInt32) { (UInt32(cells.x), UInt32(cells.y), UInt32(cells.z)) }
 
-    internal var domain: simulation_domain {
+    var domain: simulation_domain {
         simulation_domain(
             origin: .init(), size: packed_float3(size), lower: (space.across.lower, space.down.lower, space.inward.lower), upper: (space.across.upper, space.down.upper, space.inward.upper))
     }
 
-    internal func volumes<Role: Hashable>(
+    func volumes<Role: Hashable>(
         _ fields: [(role: Role, field: Field?, format: MTLPixelFormat)], at step: SimulationStep? = nil, showing content: FieldPicture? = nil, of textures: EffectTextures, in frame: EffectFrame,
         into graph: inout PassGraph
     ) throws(RenderingError) -> [Role: Pass.Plan.Resource?] {
@@ -73,13 +71,13 @@ extension SimulationSpace.Grid {
         return Dictionary(uniqueKeysWithValues: targets.map { role, target in (role, .texture(target.texture)) })
     }
 
-    internal func field(_ texture: any MTLTexture, lanes: Range<Int>, unit: parameter_unit, scale: Float = 1, offset: Float = 0, weight: Int? = nil, isStaggered: Bool = false) -> Field {
+    func field(_ texture: any MTLTexture, lanes: Range<Int>, unit: parameter_unit, scale: Float = 1, offset: Float = 0, weight: Int? = nil, isStaggered: Bool = false) -> Field {
         .picture(
             .texture(texture), extent: SIMD3(1, 1, size.z), across: space.across.wrap, down: space.down.wrap, through: space.inward.wrap, unit: unit, scale: scale, offset: offset, lanes: lanes,
             weight: weight, isStaggered: isStaggered)
     }
 
-    internal func field(
+    func field(
         of pair: (before: any MTLTexture, after: any MTLTexture), share: Double, lanes: Range<Int>, unit: parameter_unit, scale: Float = 1, offset: Float = 0, weight: Int? = nil,
         isStaggered: Bool = false
     ) -> Field {
@@ -88,8 +86,10 @@ extension SimulationSpace.Grid {
     }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 extension MTLTextureDescriptor {
-    internal static func volume(_ format: MTLPixelFormat, of cells: SIMD3<Int>, storage: MTLStorageMode = .private) -> MTLTextureDescriptor {
+    static func volume(_ format: MTLPixelFormat, of cells: SIMD3<Int>, storage: MTLStorageMode = .private) -> MTLTextureDescriptor {
         let descriptor = MTLTextureDescriptor()
         (descriptor.textureType, descriptor.pixelFormat) = (.type3D, format)
         (descriptor.width, descriptor.height, descriptor.depth) = (cells.x, cells.y, cells.z)
@@ -99,7 +99,7 @@ extension MTLTextureDescriptor {
 }
 
 extension EffectTextures {
-    internal func content(for fields: [Field?], in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> FieldPicture? {
+    func content(for fields: [Field?], in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> FieldPicture? {
         switch (source, fields.contains { field in field?.readsContent == true }) {
         case (let source?, true): .texture(try graph.lightened(source, in: frame.context), holds: .color)
         case (nil, _), (_, false): nil
@@ -108,15 +108,15 @@ extension EffectTextures {
 }
 
 extension Field {
-    internal static func laid(_ picture: any MTLTexture, over size: SIMD2<Float>, from corner: SIMD2<Float> = .zero, scale: Float = 1, lanes: Range<Int> = 0..<4) -> Self {
+    static func laid(_ picture: any MTLTexture, over size: SIMD2<Float>, from corner: SIMD2<Float> = .zero, scale: Float = 1, lanes: Range<Int> = 0..<4) -> Self {
         .picture(.texture(picture), at: field_placement(basis: .site, origin: packed_float3(SIMD3(corner, 0)), turn: .init()), extent: SIMD3(size, 0), scale: scale, lanes: lanes)
     }
 
-    internal func covering(_ light: (any MTLTexture)?) -> Self {
+    func covering(_ light: (any MTLTexture)?) -> Self {
         light.map { light in combined(.sum, with: .picture(.texture(light), sampling: .nearest).combined(.product, with: inverted, lanes: (.each, .w))) } ?? self
     }
 
-    internal func beside(_ second: Self?) -> Self {
+    func beside(_ second: Self?) -> Self {
         let first = combined(.product, with: .value(SIMD4(1, 0, 0, 0)), lanes: (.x, .each))
         return second.map { second in first.combined(.sum, with: second.combined(.product, with: .value(SIMD4(0, 1, 0, 0)), lanes: (.x, .each))) } ?? first
     }

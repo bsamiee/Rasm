@@ -49,7 +49,7 @@ public import ShadingLayout
         public var lamp: Int = 0
         public var bias: Float = 0.01
 
-        internal func record(over depth: Pass.Plan.Resource) throws(RenderingError) -> effect_volume_shade {
+        func record(over depth: Pass.Plan.Resource) throws(RenderingError) -> effect_volume_shade {
             let size = depth.texture.map { depth in SIMD2(depth.width, depth.height) } ?? .one
             return effect_volume_shade(view: try camera.placed(width: size.x, height: size.y), lamp: UInt32(clamping: lamp), bias: bias)
         }

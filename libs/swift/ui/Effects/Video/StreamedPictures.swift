@@ -12,14 +12,14 @@ internal import Synchronization
     case picture(_ picture: FieldPicture, field: shading_motion_field? = nil)
     case field(_ field: Field)
 
-    internal var drivers: EffectDriver {
+    var drivers: EffectDriver {
         switch self {
         case .picture(let picture, _): picture.drivers
         case .field(let field): field.drivers
         }
     }
 
-    internal func reading(over picture: any MTLTexture) -> shading_motion_field? {
+    func reading(over picture: any MTLTexture) -> shading_motion_field? {
         switch self {
         case .picture(_, let field): return field
         case .field:
@@ -43,7 +43,7 @@ public struct EffectChanges<Changed: Sendable>: Codable, Sendable {
     private static var refusal: RenderingError { .refused(.init(.unfit, at: String(describing: Changed.self), stating: "What code changes from moment to moment has no written form")) }
 }
 
-internal final class TimedStream: Sendable {
+final class TimedStream: Sendable {
     let stream = Pass.Plan.Stream()
     private let shown = Mutex<Double?>(nil)
 
@@ -61,10 +61,10 @@ internal final class TimedStream: Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension shading_motion_field { internal func stated(over seconds: Float) -> Self { span == 0 ? shading_motion_field_displacement(seconds) : self } }
+extension shading_motion_field { func stated(over seconds: Float) -> Self { span == 0 ? shading_motion_field_displacement(seconds) : self } }
 
 extension PassGraph {
-    internal mutating func texture(of motion: PictureMotion?, over textures: EffectTextures, in frame: EffectFrame) throws(RenderingError) -> (any MTLTexture)? {
+    mutating func texture(of motion: PictureMotion?, over textures: EffectTextures, in frame: EffectFrame) throws(RenderingError) -> (any MTLTexture)? {
         switch motion {
         case .picture(let picture, _)?: try texture(laying: picture.holding(.data), atAnySize: true, over: textures, in: frame)
         case .field(let field)?: try picture(of: field, over: textures, format: .rgba16Float, in: frame)
@@ -73,15 +73,15 @@ extension PassGraph {
     }
 }
 
-extension SimulationStep { internal static let first = Self(index: 0, time: 0, seconds: 0) }
+extension SimulationStep { static let first = Self(index: 0, time: 0, seconds: 0) }
 
 extension EffectTextures {
-    internal func working(_ transfer: shading_color_transfer, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> (picture: any MTLTexture, encoding: shading_color_pixel) {
+    func working(_ transfer: shading_color_transfer, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> (picture: any MTLTexture, encoding: shading_color_pixel) {
         let input = try frame.context.destination.stored(in: content().pixelFormat).displayEncoding
         return try working(in: shading_color_encoding(primaries: input.primaries, transfer: transfer), of: frame, into: &graph)
     }
 
-    internal func working(in wanted: shading_color_encoding, of frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> (picture: any MTLTexture, encoding: shading_color_pixel) {
+    func working(in wanted: shading_color_encoding, of frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> (picture: any MTLTexture, encoding: shading_color_pixel) {
         let source = try content()
         try destination.requireExtent(of: [source])
         let isWorking = frame.context.destination.stored(in: source.pixelFormat).displayEncoding == wanted
@@ -92,11 +92,11 @@ extension EffectTextures {
         return (picture, encoding)
     }
 
-    internal func present(_ picture: any MTLTexture, as encoding: shading_color_pixel, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+    func present(_ picture: any MTLTexture, as encoding: shading_color_pixel, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         try graph.encode(ImagePresentation.copy(picture, into: destination, color: .init(from: encoding, to: shading_color_pixel(space: frame.context.destination))))
     }
 
-    internal func streamed<each Key: Hashable & Sendable, Read>(
+    func streamed<each Key: Hashable & Sendable, Read>(
         _ owner: Any.Type, for key: (repeat each Key), like picture: any MTLTexture, by clock: SimulationClock, showing role: imaging_codec_role? = nil,
         reading read: (EffectFrame, inout PassGraph) throws(RenderingError) -> Read, decidedBy past: (@Sendable (SimulationStep) -> Pass.Plan.Past?)? = nil, in frame: EffectFrame,
         into graph: inout PassGraph, _ plan: (SimulationStep, any MTLTexture, Pass.Plan.Stream, Read?, (any PictureSource) throws(RenderingError) -> any MTLTexture) throws(RenderingError) -> Pass.Plan

@@ -229,8 +229,6 @@ public struct TextTransition: InlineSurfaceEffect, TextRenderer, UnkeptEffect {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension TextTransition.Change {
     fileprivate var picture: PictureTransition<FlatGeometry>? {
         switch self {
@@ -239,6 +237,8 @@ extension TextTransition.Change {
         }
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension effect_text_transition {
     fileprivate func shown(at rank: Int) -> Float {

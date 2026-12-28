@@ -19,20 +19,20 @@ public struct Evolved<State: Sendable>: Sendable {
 
 private struct SolverLane: Hashable, Sendable { let index: Int }
 
-internal struct SolverSeat: Hashable, Sendable {
+struct SolverSeat: Hashable, Sendable {
     let slot: ComputeEffectSession.Slot
     let place: ComputeEffectSession.Identity
     let reader: ComputeEffectSession.Slot?
 }
 
-internal struct SolverReader: Sendable {
+struct SolverReader: Sendable {
     let slot: ComputeEffectSession.Slot
     let time: Double
     let takes: Bool
     var isExact = true
 }
 
-internal final class SolverRun: Sendable {
+final class SolverRun: Sendable {
     let identity: ComputeEffectSession.Identity
     let extent: [Int]
     let memory: [any MTLAllocation]
@@ -47,7 +47,7 @@ internal final class SolverRun: Sendable {
     }
 }
 
-internal final class StepNote<Value: Sendable>: Sendable {
+final class StepNote<Value: Sendable>: Sendable {
     private let held = Mutex<(index: Int, value: Value)?>(nil)
 
     func keep(_ value: Value, at index: Int) { held.withLock { held in held = (index, value) } }
@@ -55,12 +55,14 @@ internal final class StepNote<Value: Sendable>: Sendable {
     func value(at index: Int) -> Value? { held.withLock { held in held.flatMap { held in held.index == index ? held.value : nil } } }
 }
 
-// --- [STEPS] ---------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [STEPS]
 
 extension ComputeEffectSession {
     private static let mostKept = 64
 
-    internal func solver<each Setting: Hashable & Sendable>(
+    func solver<each Setting: Hashable & Sendable>(
         _ owner: Any.Type, as id: Int, of settings: (repeat each Setting), in graph: borrowing PassGraph
     ) throws(RenderingError) -> ComputeEffectSession {
         let (own, stated, isOpen) = (shared.instance(id), Identity(repeat each settings), graph.isPrepared(storage))
@@ -250,12 +252,12 @@ extension Pass.Plan.Stream {
     }
 }
 
-// --- [LOOPS] ---------------------------------------------------------------------------
+// --- [LOOPS]
 
 extension [(field: Field, share: Float)] { fileprivate var mixed: Field { dropFirst().reduce(self[0].field) { shown, next in shown.combined(.over, with: next.field, share: next.share) } } }
 
 extension EffectFrame {
-    internal var inClip: Self { context.overlap == nil ? self : with { frame in (frame.context.time, frame.context.overlap) = (context.looped(context.time), nil) } }
+    var inClip: Self { context.overlap == nil ? self : with { frame in (frame.context.time, frame.context.overlap) = (context.looped(context.time), nil) } }
 
     fileprivate func parts(of effect: Any, reading textures: EffectTextures) -> [(textures: EffectTextures, frame: Self, share: Float)] {
         let clock = (effect as? any Simulated).flatMap { simulated in simulated.drivers.contains(.clock) ? simulated.clock : nil }
@@ -280,13 +282,13 @@ extension EffectFrame {
 }
 
 extension FieldSource {
-    internal func looped(_ reading: Reading, of textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> Field {
+    func looped(_ reading: Reading, of textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> Field {
         try frame.parts(of: self, reading: textures).map { part throws(RenderingError) in (field: try field(reading, of: part.textures, in: part.frame, into: &graph), share: part.share) }.mixed
     }
 }
 
 extension PassGraph {
-    internal mutating func looped(_ effect: some ComputeEffect, _ textures: EffectTextures, in frame: EffectFrame) throws(RenderingError) {
+    mutating func looped(_ effect: some ComputeEffect, _ textures: EffectTextures, in frame: EffectFrame) throws(RenderingError) {
         let parts = frame.parts(of: effect, reading: textures)
         switch parts.count {
         case 1: try draw(effect, parts[0].textures, in: parts[0].frame)

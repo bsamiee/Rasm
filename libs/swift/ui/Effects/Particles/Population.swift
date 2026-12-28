@@ -45,14 +45,6 @@ public import SwiftUI
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension packed_float3x2 { internal static let identity = Self(rows: (SIMD2(1, 0), SIMD2(0, 1), .zero)) }
-
-extension effect_population_sprite {
-    public static let disc = Self(program: .init(), style: .init(), lens: .init(), wind: .init(), radius: 1, softness: 0, thinness: 0.04, additivity: 0, crowding: 0, colors: 0, whole: 0)
-}
-
 extension Population {
     public func receding(to depth: Double, varying variation: Double = 0.85, focused share: Double = 1) -> Self {
         let far = max(1, depth)
@@ -81,7 +73,15 @@ extension Population {
     }
 }
 
-// --- [PRESETS] -------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension packed_float3x2 { static let identity = Self(rows: (SIMD2(1, 0), SIMD2(0, 1), .zero)) }
+
+extension effect_population_sprite {
+    public static let disc = Self(program: .init(), style: .init(), lens: .init(), wind: .init(), radius: 1, softness: 0, thinness: 0.04, additivity: 0, crowding: 0, colors: 0, whole: 0)
+}
+
+// --- [PRESETS]
 
 extension SurfaceEffect where Self == Population {
     public static var bokeh: Self {

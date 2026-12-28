@@ -226,7 +226,7 @@ extension Warp {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension WarpMap {
-    internal init(unit matrix: simd_float3x3, in frame: EffectFrame) {
+    init(unit matrix: simd_float3x3, in frame: EffectFrame) {
         let extent = frame.bounds.size.extent
         let layer = simd_float3x3(diagonal: SIMD3(extent, 1)) * matrix * simd_float3x3(diagonal: SIMD3(1 / extent, 1))
         self.init(imaging_warp_homography(map: .init(), matrix: packed_float4x4(layer)))

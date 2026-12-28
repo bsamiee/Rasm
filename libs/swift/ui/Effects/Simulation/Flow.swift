@@ -9,7 +9,7 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal struct Swirl: Codable, FieldDesign {
+struct Swirl: Codable, FieldDesign {
     let center: SIMD2<Float>
     let turning: Float
     let drawing: Float

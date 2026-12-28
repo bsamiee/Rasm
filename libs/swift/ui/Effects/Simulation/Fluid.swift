@@ -227,6 +227,21 @@ private struct FluidDesign: RecordOverRows {
     }
 }
 
+extension Fluid {
+    public func varying(_ member: KeyPath<simulation_air, some FieldNumber>, following: Following) -> Self { with { fluid in fluid.airMembers.append(.varying(member, following: following)) } }
+
+    public func displacement(over seconds: Double) -> Field { reading(.velocity, unit: parameter_unit_meter_per_second).combined(.product, with: .value(Float(seconds) / space.metersAcross)) }
+
+    public func pushed(by velocity: Field, within cover: Following? = nil, perSecond rate: Double = 60) -> Self {
+        var push = simulation_fluid_source.plain
+        push.push = Float(rate)
+        let moved = Following(velocity.combined(.product, with: .value(space.metersAcross)), lane: .each)
+        let held: [FieldMember<simulation_fluid_source>] = cover.map { cover in [.varying(\.push, following: cover.scaled(from: 0, to: rate))] } ?? []
+        let whole = SimulationRow<simulation_fluid_source>.Place(outline: .box, region: CGRect(x: 0, y: 0, width: 1, height: 1))
+        return with { fluid in fluid.sources.append(SimulationRow(push, [.varying(\.velocity, following: moved)] + held, in: whole)) }
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension simulation_fluid_source: ShapedRecord { public static var kind: Self { plain } }
@@ -242,21 +257,6 @@ extension effect_volume_view {
         (view.up, view.sky.above, view.sky.below) = (packed_float3(SIMD3(0, -1, 0)), packed_float3(.one), packed_float3(.one))
         return view
     }()
-}
-
-extension Fluid {
-    public func varying(_ member: KeyPath<simulation_air, some FieldNumber>, following: Following) -> Self { with { fluid in fluid.airMembers.append(.varying(member, following: following)) } }
-
-    public func displacement(over seconds: Double) -> Field { reading(.velocity, unit: parameter_unit_meter_per_second).combined(.product, with: .value(Float(seconds) / space.metersAcross)) }
-
-    public func pushed(by velocity: Field, within cover: Following? = nil, perSecond rate: Double = 60) -> Self {
-        var push = simulation_fluid_source.plain
-        push.push = Float(rate)
-        let moved = Following(velocity.combined(.product, with: .value(space.metersAcross)), lane: .each)
-        let held: [FieldMember<simulation_fluid_source>] = cover.map { cover in [.varying(\.push, following: cover.scaled(from: 0, to: rate))] } ?? []
-        let whole = SimulationRow<simulation_fluid_source>.Place(outline: .box, region: CGRect(x: 0, y: 0, width: 1, height: 1))
-        return with { fluid in fluid.sources.append(SimulationRow(push, [.varying(\.velocity, following: moved)] + held, in: whole)) }
-    }
 }
 
 extension simulation_domain {

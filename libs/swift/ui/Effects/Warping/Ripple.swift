@@ -35,7 +35,7 @@ internal import simd
 
     public var drivers: EffectDriver { waves.isEmpty ? [] : .clock }
 
-    internal func animationWindows(in frame: EffectFrame) -> [Range<Double>]? { waves.compactMap { wave in wave.lifetime(in: frame.bounds.size) } }
+    func animationWindows(in frame: EffectFrame) -> [Range<Double>]? { waves.compactMap { wave in wave.lifetime(in: frame.bounds.size) } }
 
     private func records(in frame: EffectFrame) -> [imaging_warp_ripple] {
         waves.lazy.filter { wave in wave.lifetime(in: frame.bounds.size)?.contains(frame.context.time) == true }.suffix(Int(imaging_warp_most_rows)).map { wave in
@@ -62,12 +62,10 @@ internal import simd
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) { try encode(draws(in: frame), textures, in: frame, into: &graph) }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension Ripple.Wave {
     private var decay: Float { 1 / max(.leastNormalMagnitude, Float(style.trail)) }
 
-    internal func lifetime(in size: CGSize) -> Range<Double>? {
+    func lifetime(in size: CGSize) -> Range<Double>? {
         let far = Double(hypot(max(origin.x, size.width - origin.x), max(origin.y, size.height - origin.y)))
         let levels = log(Double(abs(style.amplitude))) - log(max(Double(Float.ulpOfOne), Double(style.threshold)))
         let passed = (levels + far * Double(decay)) / (style.damping + max(0, Double(style.speed)) * Double(decay))
@@ -75,7 +73,7 @@ extension Ripple.Wave {
         return startTime.isFinite && far.isFinite && end.isFinite && end > startTime ? startTime..<end : nil
     }
 
-    internal func record(at time: Double, over extent: SIMD2<Float>) -> imaging_warp_ripple {
+    func record(at time: Double, over extent: SIMD2<Float>) -> imaging_warp_ripple {
         let side = extent.min()
         let elapsed = time - startTime
         let attenuation = Float(exp(-elapsed * style.damping))

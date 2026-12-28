@@ -50,15 +50,15 @@ internal import simd
     public var motion: shading_motion_field = shading_motion_field()
     public var clock: SimulationClock = SimulationClock(stepsPerSecond: 24)
 
-    internal var drivers: EffectDriver { pictures.values.drivers.union(pictures[.motion] == nil ? [] : .clock) }
+    var drivers: EffectDriver { pictures.values.drivers.union(pictures[.motion] == nil ? [] : .clock) }
 
-    internal func course(_ course: imaging_course, at step: SimulationStep) -> imaging_course {
+    func course(_ course: imaging_course, at step: SimulationStep) -> imaging_course {
         var course = course
         (course.interval, course.motion) = (Float(step.seconds), motion)
         return course
     }
 
-    internal func passes<each Key: Hashable & Sendable>(
+    func passes<each Key: Hashable & Sendable>(
         _ owner: Any.Type, for key: (repeat each Key), of input: any MTLTexture, into output: any MTLTexture, by textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph,
         _ plan: (_ step: SimulationStep, _ led: [imaging_guide: any MTLTexture], _ picture: any MTLTexture, Pass.Plan.Stream?) throws(RenderingError) -> Pass.Plan
     ) throws(RenderingError) -> [Pass] {
@@ -142,13 +142,13 @@ internal import simd
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension HatchedLines {
     public static func engraving(spacing: Float, ink: EffectColor = .black, paper: EffectColor = .white) -> Self {
         Self(layers: [imaging_hatch_layer.engraved, .engraved_crossing].map { layer in layer.spaced(spacing) }, ink: ink, paper: paper, course: .form(following: 0))
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension imaging_guide: @retroactive CodingKeyRepresentable {}
 
@@ -163,11 +163,11 @@ extension imaging_hatch_layer {
 extension EffectFrame { fileprivate func pixels(_ length: EffectLength) -> Float { Float(points(length) / Double(context.pixelLength)) } }
 
 extension EffectContext {
-    internal func working(for picture: any MTLTexture) -> PixelColorSpace { destination.stored(in: picture.pixelFormat).linear }
+    func working(for picture: any MTLTexture) -> PixelColorSpace { destination.stored(in: picture.pixelFormat).linear }
 
-    internal func straight(_ color: EffectColor, in space: PixelColorSpace) -> SIMD4<Float> { Self.convertLinearDisplayP3(color.displayP3(in: self), to: space) }
+    func straight(_ color: EffectColor, in space: PixelColorSpace) -> SIMD4<Float> { Self.convertLinearDisplayP3(color.displayP3(in: self), to: space) }
 
-    internal func light(_ color: EffectColor, in space: PixelColorSpace) -> SIMD4<Float> {
+    func light(_ color: EffectColor, in space: PixelColorSpace) -> SIMD4<Float> {
         let light = straight(color, in: space)
         return light * SIMD4(light.w, light.w, light.w, 1)
     }

@@ -19,14 +19,14 @@ public struct WarpMap: Sendable {
         case light(texel: CGFloat)
         case field(_ height: Following, texel: CGFloat)
 
-        internal var isWhole: Bool {
+        var isWhole: Bool {
             switch self {
             case .grid(let texels, let columns): columns > 0 && !texels.isEmpty && texels.count.isMultiple(of: columns)
             case .picture, .light, .field: true
             }
         }
 
-        internal var drivers: EffectDriver {
+        var drivers: EffectDriver {
             switch self {
             case .picture(let picture): picture.drivers
             case .field(let followed, _): Varying(1, follows: followed).drivers
@@ -38,16 +38,14 @@ public struct WarpMap: Sendable {
     private let record: String
     private let layout: RecordLayout
     private let authored: @Sendable (_ share: Varying, Warp.Border, _ followed: [AuthoredRecord.Member], _ held: (any MTLTexture)?) -> AuthoredRecord
-    internal let rows: Int
-    internal let picture: FieldPicture?
-    internal let needsTexture: Bool
-    internal let measures: PictureWindows.Reach?
-    internal let refusals: [RenderingError.Refusal]
+    let rows: Int
+    let picture: FieldPicture?
+    let needsTexture: Bool
+    let measures: PictureWindows.Reach?
+    let refusals: [RenderingError.Refusal]
     private var followed: [AuthoredRecord.Member] = []
-    internal private(set) var refusal: RenderingError?
+    private(set) var refusal: RenderingError?
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension WarpMap {
     private init<Record: BitwiseCopyable & Sendable>(
@@ -82,7 +80,7 @@ extension WarpMap {
         self.init(.motion, motion, members: members, picture: picture, at: \.plane, needsTexture: true, measures: picture.source == .content ? PictureWindows.Reach.whole : nil)
     }
 
-    internal init(moving moves: (any MTLTexture)?, farthest: SIMD2<Float>, measures: PictureWindows.Reach, refusals: [RenderingError.Refusal], in frame: EffectFrame) {
+    init(moving moves: (any MTLTexture)?, farthest: SIMD2<Float>, measures: PictureWindows.Reach, refusals: [RenderingError.Refusal], in frame: EffectFrame) {
         let share = Float(frame.context.pixelLength) / frame.bounds.size.extent.min()
         let record = imaging_warp_picture(.offsets, gain: .moving(by: SIMD2(repeating: share)), farthest: farthest * share, sampling: .nearest)
         self.init(.picture, record, picture: moves.map { moves in .texture(moves) }, at: \.plane, needsTexture: true, measures: measures, refusals: refusals) { head, _ in
@@ -118,19 +116,19 @@ extension WarpMap {
         }
     }
 
-    internal func layout(of record: String) -> RecordLayout? { self.record == record ? layout : nil }
+    func layout(of record: String) -> RecordLayout? { self.record == record ? layout : nil }
 
-    internal func step(share: Varying, border: Warp.Border, holding held: [FieldPicture: any MTLTexture]) -> AuthoredRecord {
+    func step(share: Varying, border: Warp.Border, holding held: [FieldPicture: any MTLTexture]) -> AuthoredRecord {
         .step([authored(share, border, followed, picture.flatMap { picture in held[picture] })])
     }
 
-    internal func refused(by error: RenderingError) -> Self {
+    func refused(by error: RenderingError) -> Self {
         var map = self
         map.refusal = error
         return map
     }
 
-    internal func driven(by member: AuthoredRecord.Member, of record: String) -> Self {
+    func driven(by member: AuthoredRecord.Member, of record: String) -> Self {
         let isNamed = self.record == record
         var map = self
         map.followed += isNamed ? [member] : []
@@ -139,15 +137,17 @@ extension WarpMap {
     }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 extension AuthoredRecord {
-    internal static func step(_ parts: [Self]) -> Self {
+    static func step(_ parts: [Self]) -> Self {
         let stride = parts.reduce(MemoryLayout<parameter_step>.stride) { bytes, part in bytes + RecordArena.aligned(part.bytes.count) }
         return parts.reduce(Self(parameter_step(stride: UInt32(stride), reserved: (0, 0, 0)))) { chain, part in chain.followed(by: part) }
     }
 }
 
 extension packed_float4x4 {
-    internal init(_ matrix: simd_float3x3) {
+    init(_ matrix: simd_float3x3) {
         let (x, y, z) = matrix.columns
         self.init(rows: (SIMD4(x.x, x.y, 0, x.z), SIMD4(y.x, y.y, 0, y.z), SIMD4(0, 0, 1, 0), SIMD4(z.x, z.y, 0, z.z)))
     }

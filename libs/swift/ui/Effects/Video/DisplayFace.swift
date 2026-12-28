@@ -25,5 +25,3 @@ internal import SwiftUI
         return EffectDraw(effect_display(view: shown), payload: RecordRows([fitted]), reach: size, spread: .zero)
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------

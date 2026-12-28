@@ -9,7 +9,7 @@ internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MainActor @Observable internal final class FieldGrids: Equatable {
+@MainActor @Observable final class FieldGrids: Equatable {
     struct Grid: Sendable {
         static let blank = Self(texels: Data(count: MemoryLayout<SIMD4<Float>>.stride), width: 1, height: 1)
 
@@ -156,8 +156,6 @@ internal import Synchronization
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension FieldGrids.Grid {
     fileprivate init(_ texture: any MTLTexture) {
         let row = texture.width * MemoryLayout<SIMD4<Float>>.stride
@@ -168,6 +166,8 @@ extension FieldGrids.Grid {
         self.init(texels: texels, width: texture.width, height: texture.height)
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension FieldReading {
     fileprivate func target(in frame: EffectFrame, reusing held: (any MTLTexture)?, on device: any MTLDevice) throws(RenderingError) -> any MTLTexture {

@@ -6,9 +6,9 @@ internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal final class StrokePlanes: Sendable {
-    internal struct Layout: Equatable, Sendable {
-        internal struct Stage: Equatable, Sendable {
+final class StrokePlanes: Sendable {
+    struct Layout: Equatable, Sendable {
+        struct Stage: Equatable, Sendable {
             let earlier: Int?
             let target: Int
             let strokes: Range<Int>
@@ -43,7 +43,7 @@ internal final class StrokePlanes: Sendable {
     private let planes: [(offsets: any MTLTexture, frozen: any MTLTexture)]
     private let layouts = Mutex<(recorded: Layout, submitted: Layout)>((Layout(), Layout()))
 
-    internal init(_ size: SIMD2<Int>, from allocator: ComputeEffectSession.Allocator) throws(RenderingError) {
+    init(_ size: SIMD2<Int>, from allocator: ComputeEffectSession.Allocator) throws(RenderingError) {
         planes = try (0..<2).map { _ throws(RenderingError) in
             (
                 try allocator.texture(width: size.x, height: size.y, pixelFormat: .rg32Float, label: "Warp.Strokes.Offsets"),
@@ -52,7 +52,7 @@ internal final class StrokePlanes: Sendable {
         }
     }
 
-    internal func laid(_ strokes: [imaging_warp_stroke], over picture: SIMD2<Int>, into graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
+    func laid(_ strokes: [imaging_warp_stroke], over picture: SIMD2<Int>, into graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
         let isRecorded = graph.isPrepared(self)
         let (layout, stages) = layouts.withLock { layouts in isRecorded ? layouts.recorded : layouts.submitted }.laying(strokes)
         try graph.encode(

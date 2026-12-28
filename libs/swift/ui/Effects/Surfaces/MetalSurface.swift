@@ -195,11 +195,11 @@ private struct MetalSurfaceHost<State: Equatable & Sendable>: NSViewRepresentabl
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 @MemberwiseInit(.package) package struct SurfaceFrame: Sendable {
     package let leads: @MainActor (Bool) -> Void
     package let present: @MainActor () -> Void
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension EnvironmentValues { @Entry package var surfaceFrame: SurfaceFrame? }

@@ -22,7 +22,7 @@ public struct SimulationStep: Hashable, Sendable {
     public var mostLag: Double = 2
     public var loopOverlap: Double = 1
 
-    internal var isValid: Bool { stepsPerSecond.isFinite && stepsPerSecond > 0 && (1...(1 << 20)).contains(mostSteps) && mostLag >= 0 && loopOverlap >= 0 }
+    var isValid: Bool { stepsPerSecond.isFinite && stepsPerSecond > 0 && (1...(1 << 20)).contains(mostSteps) && mostLag >= 0 && loopOverlap >= 0 }
 
     // --- [TICKS]
 
@@ -41,7 +41,7 @@ public struct SimulationStep: Hashable, Sendable {
 
     fileprivate func step(_ index: Int, at tick: Double) -> SimulationStep { SimulationStep(index: index, time: time(of: tick), seconds: index > 0 ? 1 / stepsPerSecond : 0) }
 
-    internal func step(reaching time: Double) -> SimulationStep { step(Int(tick(reaching: time)), at: tick(reaching: time)) }
+    func step(reaching time: Double) -> SimulationStep { step(Int(tick(reaching: time)), at: tick(reaching: time)) }
 
     fileprivate func first(for target: Double, after held: Double, remembering past: @escaping (SimulationStep) -> Pass.Plan.Past?) -> Double {
         let asked: (UInt64) -> Pass.Plan.Past? = { tick in past(step(Int(tick), at: Double(tick))) }
@@ -58,7 +58,7 @@ public struct SimulationStep: Hashable, Sendable {
     }
 }
 
-internal struct StageTime: Sendable {
+struct StageTime: Sendable {
     var shift = 0.0
     var turn: Int? = nil
     var place = ComputeEffectSession.Identity.root
@@ -83,9 +83,9 @@ internal struct StageTime: Sendable {
     }
 }
 
-// --- [COURSE] --------------------------------------------------------------------------
+// --- [COURSE]
 
-internal struct SolverCourse: Sendable {
+struct SolverCourse: Sendable {
     struct State: Sendable {
         let step: SimulationStep
         var start: Double
