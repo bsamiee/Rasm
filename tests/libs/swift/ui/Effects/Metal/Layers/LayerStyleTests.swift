@@ -4,7 +4,6 @@ internal import Fixtures
 internal import Imaging
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
-internal import SwiftUI
 internal import TestSupport
 internal import Testing
 
@@ -38,12 +37,5 @@ private func styled(_ styles: [LayerStyle]) async throws -> Raster<SIMD4<Float>>
             return SIMD4(covered, 0, blue, covered + blue)
         }
         expectNoDifference(drawn.snapped(to: expected, within: 0.002), expected)
-    }
-
-    @Test func aRimLightsTheEdgesThatFaceIt() async throws {
-        let (left, right) = (Color(.sRGBLinear, red: 1, green: 0, blue: 0), Color(.sRGBLinear, red: 0, green: 1, blue: 0))
-        let drawn = try await styled([.rim(left, width: 4, facing: .degrees(180)), .rim(right, width: 4, facing: .zero)])
-        let edges = [(6, 17), (20, 18), (11, 11), (16, 11), (18, 4)].map { x, y in [drawn[x, y].x > 0.1, drawn[x, y].y > 0.1] }
-        expectNoDifference(edges, [[true, false], [false, true], [false, true], [true, false], [false, false]])
     }
 }

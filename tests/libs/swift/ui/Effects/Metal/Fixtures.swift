@@ -25,12 +25,12 @@ extension ComputeEffect {
 
 extension RenderedTransition {
     func drawn<Value>(
-        from source: any MTLTexture, to destination: (any MTLTexture)? = nil, at progress: Double, as texels: Texels<Value>, reading maps: TransitionMaps = TransitionMaps(),
+        from source: any MTLTexture, to destination: (any MTLTexture)? = nil, at progress: Double, as texels: Texels<Value>,
         pixels: (source: metal_pixel_encoding?, destination: metal_pixel_encoding?, output: metal_pixel_encoding?) = (nil, nil, nil), budget: EffectBudget = .full
     ) async throws -> Raster<Value> {
         let output = try source.device.output(texels, source.width, source.height)
         _ = try await FrameRing(device: source.device, depth: .double).submit { graph throws(RenderingError) in
-            try encode(from: source, progress: progress, into: output, graph: &graph, to: destination, reading: maps, pixels: pixels, in: EffectFrame(covering: output, budget: budget))
+            try encode(from: source, progress: progress, into: output, graph: &graph, to: destination, pixels: pixels, in: EffectFrame(covering: output, budget: budget))
         }.completion()
         return try output.raster(texels)
     }
