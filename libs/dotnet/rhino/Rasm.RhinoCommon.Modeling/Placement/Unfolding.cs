@@ -35,7 +35,7 @@ public sealed record UnfoldedMesh(Mesh Source, Mesh Flat, Seq<Plane> Frames, Seq
 
     public IO<Shapes<Curve>> Curves(Conditions conditions, Seq<Curve> sheet)
         => Operations.Detached(Seq(Source), held =>
-            (from tolerances in IO.lift(Tolerances.Validated(conditions.Tolerances.Absolute / Unit, conditions.Tolerances.Relative, conditions.Tolerances.Angle))
+            (from tolerances in IO.lift(conditions.Tolerances.Scaled(1d / Unit))
              from stack in Stacked(conditions, held[0])
              from cut in Scopes.Acquired(new Projection(Seq(stack.Mesh)) { Along = Vector3d.ZAxis }.Run(tolerances, sheet))
              from lines in IO.lift(() => Calls.Each(cut.Values, (curve, index) =>

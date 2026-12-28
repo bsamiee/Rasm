@@ -82,7 +82,7 @@ public static class AcceptedValue {
                 }),
                 (getter, doc) => IO.lift(() => {
                     Space space = Viewports.SpaceIn((Optional(getter.View()) || Optional(doc.Views.ActiveView)).Map(static view => view.ActiveViewport));
-                    return space.Read(doc).Bind(units => domain.Entered(@default, scale.Notation.Based(getter.Number(), units.Length), RhinoQuantities.Of(doc, space)));
+                    return space.Read(doc).Bind(held => domain.Entered(@default, scale.Notation.Based(getter.Number(), held.Unit), RhinoQuantities.Of(doc, space)));
                 }).Bind(then)),
             (Domain<string> rule, Func<string, IO<T>> text, Option<string> seed) => Accepted(
                 rule, GetResult.String, seed, static getter => getter.AcceptString(enable: true), static (getter, value) => getter.SetDefaultString(value),

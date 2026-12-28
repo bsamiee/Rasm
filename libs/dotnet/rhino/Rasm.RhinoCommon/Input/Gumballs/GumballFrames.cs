@@ -1,7 +1,6 @@
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
-using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Widgets.Interaction;
 using Rhino;
@@ -168,7 +167,7 @@ public static class GumballFrames {
             select (subject with { RuntimeSerial = Conversions.Present(found.RuntimeSerialNumber) }, found));
 
     internal static ActiveSpace SpaceOf(RhinoDoc doc, Option<RhinoViewport> viewport, Seq<RhinoObject> objects)
-        => viewport.Match(Some: static port => Viewports.SpaceIn(Some(port)) == Space.Page ? ActiveSpace.PageSpace : ActiveSpace.ModelSpace,
+        => viewport.Match(Some: static port => Viewports.SpaceIn(Some(port)).Key,
             None: () => objects.Head.Map(static held => held.Attributes.Space).IfNone(() => doc.ActiveSpace));
 
     internal static Fin<Unit> InSpace(Option<RhinoViewport> viewport, ActiveSpace space, Seq<RhinoObject> objects)

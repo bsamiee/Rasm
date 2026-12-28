@@ -290,7 +290,7 @@ public static class Viewports {
         => With(doc, target, row => IO.lift(() => {
             RhinoViewport viewport = row.Viewport;
             ObjectEnumeratorSettings settings = new() {
-                SpaceFilter = SpaceIn(Some(viewport)) == Space.Page ? ActiveSpace.PageSpace : ActiveSpace.ModelSpace,
+                SpaceFilter = SpaceIn(Some(viewport)).Key,
                 ViewportFilter = viewport, LockedObjects = true, ReferenceObjects = true, ObjectTypeFilter = types,
             };
             return Conversions.Rows(doc.Objects.GetObjectList(settings))

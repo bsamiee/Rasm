@@ -33,7 +33,6 @@ public static class Transformed {
         => from known in Fault.Unless(!LengthUnit.IsUnset(in source) && !LengthUnit.IsUnset(in target), RhinoReason.Invalid, (source, target))
            from compatible in Fault.Unless(LengthUnit.IsNone(in source) == LengthUnit.IsNone(in target), RhinoReason.Mismatched, (source, target))
            let factor = LengthUnit.Scale(in source, in target)
-           let tolerance = conditions.Tolerances
-           from scaled in Tolerances.Validated(tolerance.Absolute * factor, tolerance.Relative, tolerance.Angle)
+           from scaled in conditions.Tolerances.Scaled(factor)
            select (new Transformed<T>(new Transform(factor)), conditions with { Tolerances = scaled });
 }
