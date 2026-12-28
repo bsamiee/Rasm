@@ -1,6 +1,5 @@
 """Color chart placement, sampling, and Image Editor overlays."""
 
-from contextlib import nullcontext
 from enum import StrEnum
 from functools import partial
 from typing import Annotated, ClassVar, Final, Self
@@ -15,7 +14,7 @@ import PyOpenColorIO
 from rasm.image_data.pixels.conversion import editor_view
 
 from rasm.addons.addon import Addon
-from rasm.addons.lifecycle.resources import Resource
+from rasm.addons.lifecycle.resources import bounded_cache, Resource
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.settings.attachments import Attached, Attachment
 from rasm.datablocks.ids.ownership import Ownership, Persistence
@@ -40,9 +39,7 @@ from rasm.review.history import RenderHistory
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-PATCHES: Final = Resource[LRUCache[tuple[int, int, int, float, str, DisplayView, ChartPlacement], tuple[Geometry, Geometry]]](
-    made=lambda _addon: nullcontext(LRUCache(64)), renewed=lambda held: LRUCache(held.maxsize)
-)
+PATCHES: Final[Resource[LRUCache[tuple[int, int, int, float, str, DisplayView, ChartPlacement], tuple[Geometry, Geometry]]]] = bounded_cache(64)
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

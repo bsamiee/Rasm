@@ -138,4 +138,4 @@ def _registrable(kind: type, /) -> TypeIs[_RegistrableClass]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["registered"]
+__all__ = ["Interface", "registered"]
