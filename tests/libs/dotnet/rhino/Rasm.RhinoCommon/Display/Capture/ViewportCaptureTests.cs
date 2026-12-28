@@ -63,10 +63,9 @@ public sealed class ViewportCaptureTests(Fixtures fixtures) {
     public async Task WorkWaitingOnTheMainLoopRunsBetweenTwoTilesAndItsEditEndsTheCapture() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         await Expect.FailReasonAsync(RhinoHost.Native(
-            from staged in Staged(doc, new Size(460, 320))
-            from tiles in new ViewportCapture(staged.Target) { Cameras = [staged.Camera], Mode = DisplayModeDescription.ShadedId, Tiles = new PictureTiles(new Size(230, 320)) { Border = 0 } }
-                .Read(doc, _ => MainLoop.Post(IO.lift(() => ignore(doc.Objects.AddPoint(Point3d.Origin)))))
-            select tiles), RhinoReason.Mismatched);
+            Staged(doc, new Size(460, 320))
+                .Bind(staged => new ViewportCapture(staged.Target) { Cameras = [staged.Camera], Mode = DisplayModeDescription.ShadedId, Tiles = new PictureTiles(new Size(230, 320)) { Border = 0 } }
+                .Read(doc, _ => MainLoop.Post(IO.lift(() => ignore(doc.Objects.AddPoint(Point3d.Origin))))))), RhinoReason.Mismatched);
     }
 
     [Fact]

@@ -102,10 +102,9 @@ public sealed class UndoRecordsTests {
         await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             from retained in Commits.Commit(doc, "Keep", IO.lift(() => doc.Objects.AddPoint(Point3d.Origin)), new Redraw.Silent())
             from dropped in Commits.Commit(doc, "Discard",
-                from registered in UndoRecords.Register(doc, "Cast", unitIO, unitIO,
+                UndoRecords.Register(doc, "Cast", unitIO, unitIO,
                     payload: Some<IDisposable>(new Payload(() => ignore(released.Swap(static count => count + 1)))))
-                from point in IO.lift(() => doc.Objects.AddPoint(new Point3d(1, 0, 0)))
-                select point, new Redraw.Silent())
+                    .Bind(_ => IO.lift(() => doc.Objects.AddPoint(new Point3d(1, 0, 0)))), new Redraw.Silent())
             from reverted in UndoRecords.Move(doc, -1)
             let before = released.Value
             let redo = doc.GetRedoRecords().Length

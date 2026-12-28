@@ -35,9 +35,8 @@ public sealed class DocumentPreferenceTests(Fixtures fixtures) {
     [Fact]
     public async Task ACorruptOverrideCannotBeSilentlyReplacedWithTheFallback() {
         Fault<RhinoReason> failure = await Expect.FailReasonAsync(RhinoHost.Headless(static doc =>
-            from seeded in IO.lift(() => doc.Strings.SetString(Section, s_exposure.Identifier, "{"))
-            from value in Stored(doc, s_exposure).Read
-            select value), RhinoReason.Unreadable);
+            IO.lift(() => doc.Strings.SetString(Section, s_exposure.Identifier, "{"))
+                .Bind(_ => Stored(doc, s_exposure).Read)), RhinoReason.Unreadable);
         Assert.Equal(s_exposure.Identifier, failure.Subject);
     }
 }

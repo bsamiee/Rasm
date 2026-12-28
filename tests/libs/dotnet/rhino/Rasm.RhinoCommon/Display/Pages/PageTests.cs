@@ -25,9 +25,8 @@ namespace Rasm.RhinoCommon.Display.Tests.Pages;
 [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
 public sealed class PageTests(Fixtures fixtures) {
     private static IO<RhinoPageView> Page(RhinoDoc doc, double width, double height, bool active = true)
-        => from adjusted in Calls.Accepted(() => doc.AdjustLengthUnits(modelUnits: false, LengthUnit.Millimeters, scale: false))
-           from page in use(IO.lift(() => doc.Views.AddPageView(nameof(PageTests), width, height, setActive: active)), static held => held.Close())
-           select page;
+        => Calls.Accepted(() => doc.AdjustLengthUnits(modelUnits: false, LengthUnit.Millimeters, scale: false))
+            .Bind(_ => use(IO.lift(() => doc.Views.AddPageView(nameof(PageTests), width, height, setActive: active)), static held => held.Close()));
 
     private static DetailViewObject Detail(RhinoDoc doc, Guid id) => Assert.IsType<DetailViewObject>(doc.Objects.FindId(id));
 
@@ -147,9 +146,8 @@ public sealed class PageTests(Fixtures fixtures) {
             from narrow in use(static () => new Rectangle3d(Plane.WorldXY, new Interval(20, 120), new Interval(20, 100)).ToNurbsCurve())
             from watched in DocumentEvents.ObjectUndeleted.In(doc).Subscribe(_ => returned.Swap(static count => count + 1))
             from refused in Commits.Commit(doc, "Sheet", Commits.Commit(doc, "Refused",
-                from written in Details.Write(doc, detail, new DetailState(Scale: fifth), narrow)
-                from failed in IO.fail<Unit>(refusal)
-                select failed).Try().Run().As())
+                Details.Write(doc, detail, new DetailState(Scale: fifth), narrow)
+                    .Bind(_ => IO.fail<Unit>(refusal))).Try().Run().As())
             from rows in Details.Read(new DetailSource.Page(page))
             let row = Assert.Single(rows)
             select (refused, row.State, row.Boundary.GetBoundingBox(accurate: true).Diagonal.X)).Bracket().OnMainThread);

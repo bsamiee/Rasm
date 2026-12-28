@@ -32,7 +32,7 @@ public sealed class RenderCheckTests(Fixtures fixtures) {
         string missing = Path.Join(folder.FullName, "missing.3dm");
 
         Seq<RenderFinding> findings = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-            from linked in IO.lift(() => {
+            IO.lift(() => {
                 Save(root);
                 using LineCurve line = new(Point3d.Origin, new Point3d(1, 0, 0));
                 using FileReference path = FileReference.CreateFromFullPath(root);
@@ -45,8 +45,7 @@ public sealed class RenderCheckTests(Fixtures fixtures) {
                 Save(root, missing, first);
                 File.Delete(missing);
             })
-            from found in new RenderPlan(doc, []).Check(Some(Seq(RenderCheck.LinksReadable)))
-            select found));
+                .Bind(_ => new RenderPlan(doc, []).Check(Some(Seq(RenderCheck.LinksReadable))))));
 
         Seq<object?> subjects = findings.Map(static finding => {
             Assert.True(finding.Refuses);
