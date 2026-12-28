@@ -14,7 +14,9 @@ internal closed record Coat {
     internal sealed record Glazed(string Name, double Depth = 0.1d, double Haze = 0.2d) : Coat;
 }
 
-internal sealed record Course(string Name, double Height);
+internal sealed record Course(string Name, double Height) {
+    public UnitsNet.Length Joint { get; init; } = UnitsNet.Length.FromMillimeters(10);
+}
 
 internal sealed record Wall(Seq<Course> Courses) {
     public Option<HashMap<string, double>> Shares { get; init; }
@@ -61,6 +63,25 @@ public sealed class StateJsonTests {
             JsonNode.Parse("""{ "Coat": { "$type": "Glazed", "Name": "Lapis", "Depth": "deep", "Haze": "thick" } }"""), s_wall);
 
         Assert.Equal((new Coat.Glazed("Lapis"), 2), (read.Coat, refused.Count));
+    }
+
+    [Fact]
+    public void AListLosesTheItemThatCannotBeMadeAndTheBadPartOfAnotherAlone() {
+        (Seq<Course> read, Seq<(Key, Error)> refused, _) = s_options.Restored<Seq<Course>>(JsonNode.Parse("""
+            [{ "Name": "Stretcher", "Height": 65 }, { "Name": "Header", "Height": "tall" }, { "Name": "Soldier", "Height": 215, "Joint": "thick" }]
+            """)).ThrowIfFail();
+
+        Assert.Equal((Seq(new Course("Stretcher", 65d), new Course("Soldier", 215d)), 2), (read, refused.Count));
+    }
+
+    [Fact]
+    public void ALengthInAUnitNobodyReadsKeepsItsStartInPlaceOfTheBaseUnit() {
+        JsonObject file = Assert.IsType<JsonObject>(s_options.Stored(new Course("Header", 71d)));
+        Assert.IsType<JsonObject>(file[nameof(Course.Joint)])["Unit"] = "cubit";
+
+        (Course read, Seq<(Key, Error)> refused, _) = s_options.Restored(file, new Course("Stretcher", 65d));
+
+        Assert.Equal((new Course("Header", 71d), 1), (read, refused.Count));
     }
 
     [Fact]
