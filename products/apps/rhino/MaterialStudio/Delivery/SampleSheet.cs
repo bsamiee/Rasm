@@ -65,7 +65,7 @@ internal sealed record AgedDesign(MaterialDesign Design, Seq<(string Place, doub
 
     internal static AgedDesign Of(MaterialDesign design)
         => new(design, design.Steps.Bind(static step => toSeq(step.Stage.Parameters)
-            .Filter(static parameter => parameter.Unit is parameter_unit.year && parameter.Path.Split('.')[^1] is nameof(material_growth.age) or nameof(material_fading.years))
+            .Filter(static parameter => parameter.Unit is parameter_unit.year && parameter.Path.Split('.')[^1] is nameof(material_growing_years.age) or nameof(material_fading.years))
             .Choose(parameter => step.Lanes(parameter).Map(lanes => ($"{step.Place}.{parameter.Path}", lanes[0])))).Strict());
 
     internal Fin<MaterialDesign> After(double years)

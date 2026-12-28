@@ -451,7 +451,7 @@ let layouts: [Target] = [
         cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
     .target(
         name: "SimulationLayout", dependencies: ["EffectsLayout", "SchedulingLayout", "ShadingLayout"], path: "libs/cpp/graphics/simulation",
-        exclude: ["cells.metal", "fluids", "growth/reaction.metal", "growth/reaction.mm", "library.mm", "particles", "potentials", "water/ocean.metal", "water/ocean.mm", "waves.metal", "waves.mm", "world.mm"], sources: ["growth/reaction.cpp", "water/ocean.cpp", "waves.cpp"],
+        exclude: ["cells.metal", "fluids", "growth/reaction.metal", "growth/reaction.mm", "library.mm", "particles/neighbors.metal", "particles/system.metal", "particles/system.mm", "potentials", "water/ocean.metal", "water/ocean.mm", "waves.metal", "waves.mm", "world.mm"], sources: ["followed_rows.cpp", "growth/reaction.cpp", "particles/look.cpp", "particles/neighbors.cpp", "particles/solver.cpp", "water/ocean.cpp", "waves.cpp"],
         publicHeadersPath: ".", cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
     .target(
         name: "VectorLayout", dependencies: ["SchedulingLayout", "ShadingLayout"], path: "libs/cpp/graphics/vector",
