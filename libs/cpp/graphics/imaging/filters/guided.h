@@ -6,6 +6,7 @@
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/random/sequences.h"
 #include "graphics/shading/textures.h"
 #endif
 
@@ -56,9 +57,8 @@ template <typename Tap>
 static inline auto nearby(const float4 center, const Nearby_guided record, const Tap tap) -> float4 {
     constexpr uint taps = 8U;
     const float level = level_of(center, record.luminance);
-    const auto disc = disc_taps(Steps<taps>(), [&](const float share) { return record.radius * metal::sqrt(share); });
-    const metal::float3x4 sum = disc(moments(center, level), [&](const float2 offset, const metal::float3x4 held) {
-        const float4 color = tap(offset);
+    const metal::float3x4 sum = fold(Steps<taps>(), moments(center, level), [&](const uint index, const metal::float3x4 held) {
+        const float4 color = tap(record.radius * fibonacci_point(index, taps).disc());
         return held + moments(color, level_of(color, record.luminance));
     });
     return color_at(line(sum * (1.0F / float(taps + 1U)), record.tolerance), level);

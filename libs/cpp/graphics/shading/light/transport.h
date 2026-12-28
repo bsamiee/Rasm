@@ -5,6 +5,7 @@
 #ifdef __METAL_VERSION__
 #include "graphics/shading/camera.h"
 #include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/sequences.h"
 #include "media.h"
 #endif
 
@@ -417,12 +418,10 @@ static inline auto unfinished(const float cutoff) {
     return [=](const auto held) { return metal::any(held.light.transmission > cutoff); };
 }
 
-static inline auto spread_draw(const float draw, const uint index) -> float { return metal::fract(draw + float(index) * (math_golden_angle / math_tau)); }
-
 template <typename Media, typename Source, typename... Record>
 static inline auto transported(const Ray_path path, const metal_march_parameters march, const float2 draws, const Media media, const Source source, const Record... record) {
     const auto advance = [&](const uint index, const auto held, const float first, const float place, const float width) {
-        const auto passed = held.through(media(place, width), first, place, width, spread_draw(draws.y, index), source);
+        const auto passed = held.through(media(place, width), first, place, width, golden_sequence(index, draws.y), source);
         return (record(index, passed.light), ..., passed);
     };
     return marched(path, Steps<metal_march_most_samples>(march.samples), march.growth, draws.x, Traversal<decltype(media(0.0F, 0.0F))::lanes>{}, advance, unfinished(march.cutoff)).light;
@@ -443,8 +442,8 @@ static inline auto traced(const Field field, const Ray view, const Ray_path path
         const auto here = field.strode(view.origin + view.direction * place, place, channel_mean(at.held.depth));
         const auto lit = [&](const auto, const auto segment) { return source(here, segment); };
         const float owed = length * step_edge(float(index + 1U) / float(steps.count), march.growth) - at.travelled;
-        const float width = metal::min(metal::max(here.stride * metal::mix(least_stride, 1.0F, spread_draw(draws.x, index)), owed), length - at.travelled);
-        return Traveller{at.held.through(here.medium, place, place, width, spread_draw(draws.y, index), lit), at.travelled + width};
+        const float width = metal::min(metal::max(here.stride * metal::mix(least_stride, 1.0F, golden_sequence(index, draws.x)), owed), length - at.travelled);
+        return Traveller{at.held.through(here.medium, place, place, width, golden_sequence(index, draws.y), lit), at.travelled + width};
     };
     const auto continuing = [&, open = unfinished(march.cutoff)](const Traveller at) { return at.travelled < length && open(at.held); };
     return fold(length > 0.0F ? steps : Steps<Most>(0U), Traveller{}, advance, continuing).held.light;

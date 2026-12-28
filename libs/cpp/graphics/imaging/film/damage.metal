@@ -9,6 +9,7 @@
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
+#include "graphics/shading/random/sequences.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -49,7 +50,7 @@
     const float radius = 0.5F * metal::abs(lifted) * gate.defocus / pixel;
     const uint taps = radius > 0.0F ? most : 1U;
     const float4 seen = fold(Steps<most>(taps), float4(0.0F), [&](const uint tap, const float4 sum) {
-        return sum + picture.sample(linear, place + radius * metal::sqrt((float(tap) + 0.5F) / float(taps)) * bearing(math_golden_angle * float(tap)));
+        return sum + picture.sample(linear, place + radius * fibonacci_point(tap, taps).disc());
     }) / float(taps);
     const float edge = shape_sample(rounded_box(middle * gate.opening, gate.corner), center).distance;
     output.write(float4(seen.rgb * shape_coverage(edge, metal::max(gate.edge, pixel)), seen.a), at);

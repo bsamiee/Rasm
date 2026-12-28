@@ -6,6 +6,7 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/spaces.h"
+#include "graphics/shading/random/sequences.h"
 #include "graphics/shading/textures.h"
 #endif
 
@@ -125,9 +126,9 @@ template <typename Tap>
 [[gnu::always_inline]] static inline auto viewed(const float4 color, const Nearby_tone record, const Tap tap) -> float4 {
     const Local_tone tone = record.tone;
     const float level = level_of(color, tone);
-    const auto disc = disc_taps(Steps<16U>(), [&](const float share) { return record.radius * metal::sqrt(share); });
-    const float2 sum = disc(float2(0.0F, 1.0F), [&](const float2 offset, const float2 held) {
-        const float4 seen = tap(offset);
+    constexpr uint taps = 16U;
+    const float2 sum = fold(Steps<taps>(), float2(0.0F, 1.0F), [&](const uint index, const float2 held) {
+        const float4 seen = tap(record.radius * fibonacci_point(index, taps).disc());
         return held + metal::saturate(seen.a) * float2(pulled(level_of(seen, tone) - level, tone.edge), 1.0F);
     });
     const float base = sum.x / sum.y;

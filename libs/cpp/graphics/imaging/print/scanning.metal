@@ -8,6 +8,7 @@
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
+#include "graphics/shading/random/sequences.h"
 #include "graphics/shading/textures.h"
 #include "paper.h"
 #include "scanning.h"
@@ -51,9 +52,7 @@ static inline auto tap_level(const float radius, const uint taps) -> float { ret
         return scan.split > 0.0F && slips ? parted() : center;
     };
     const auto defocused = [&] {
-        const float4 sum = fold(Steps<blur_taps>(), float4(0.0F), [&](const uint tap, const float4 held) {
-            return held + exposed(blur * metal::sqrt((float(tap) + 0.5F) / float(blur_taps)) * bearing(math_golden_angle * float(tap)));
-        });
+        const float4 sum = fold(Steps<blur_taps>(), float4(0.0F), [&](const uint tap, const float4 held) { return held + exposed(blur * fibonacci_point(tap, blur_taps).disc()); });
         return sum / float(blur_taps);
     };
     const float4 paper = blur > 0.5F * texel ? defocused() : exposed(float2(0.0F));
@@ -105,8 +104,7 @@ static inline auto tap_level(const float radius, const uint taps) -> float { ret
     const auto spread = [&](const float sigma, const auto taps) {
         const auto gathered = [&] {
             return fold(taps, 0.0F, [&](const uint tap, const float held) {
-                const float radius = sigma * metal::sqrt(-2.0F * metal::log(1.0F - (float(tap) + 0.5F) / float(taps.count)));
-                return held + darkness(radius * bearing(math_golden_angle * float(tap)), tap_level(M_SQRT2_F * sigma / texel, taps.count));
+                return held + darkness(sigma * fibonacci_point(tap, taps.count).gaussian(), tap_level(M_SQRT2_F * sigma / texel, taps.count));
             }) / float(taps.count);
         };
         return sigma > 0.5F * texel ? gathered() : darkness(float2(0.0F), 0.0F);

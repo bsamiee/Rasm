@@ -9,6 +9,7 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/spectra.h"
+#include "graphics/shading/random/sequences.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -182,7 +183,7 @@ template <typename Read>
     const uint whole = cells.x * cells.y;
     const uint count = (whole + parts - 1U) / parts;
     const auto tap = [&](const uint index, const float2 shift) __attribute__((always_inline)) {
-        const uint cell = parts == 1U ? index % whole : uint(metal::fract((float(index * parts + part) + 0.5F) * (math_golden_angle / math_tau)) * float(whole)) % whole;
+        const uint cell = parts == 1U ? index % whole : uint(golden_sequence(index * parts + part) * float(whole)) % whole;
         return read(place((float2(cell % cells.x, cell / cells.x) + 0.5F) / float2(cells) - 0.5F) + shift, place.delay);
     };
     const auto spectral = [&] {
