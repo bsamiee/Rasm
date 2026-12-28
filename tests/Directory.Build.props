@@ -20,7 +20,7 @@
     </PropertyGroup>
 
     <PropertyGroup Label="Runtime Assets" Condition="'$(OutputType)' == 'Exe'">
-        <RuntimeIdentifiers>$(MacOSRuntimeIdentifier);$(WindowsRuntimeIdentifiers);linux-arm64;linux-x64</RuntimeIdentifiers>
+        <RuntimeIdentifiers>$(MacOSRuntimeIdentifier);$(WindowsRuntimeIdentifiers);$(LinuxRuntimeIdentifiers)</RuntimeIdentifiers>
         <RuntimeIdentifier>$(NETCoreSdkPortableRuntimeIdentifier)</RuntimeIdentifier>
     </PropertyGroup>
 
