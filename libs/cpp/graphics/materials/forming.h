@@ -336,10 +336,10 @@ template <material_loss Loss, typename Stage, auto... Part>
     constant material_region& region [[buffer(2)]],
     device Surface_state* state [[buffer(4)]],
     const device Surface_state* second [[buffer(5)]],
-    constant material_history& history [[buffer(material_history_slot), function_constant(material_has_losses)]]) {
+    constant material_history& history [[buffer(material_history_slot)]]) {
     const uint index = Bake_pixel{region}.index;
     const Stage_controls<Stage> controls{record, material_is_varied ? &following : nullptr, index};
-    const bool remembers = material_has_losses && history.inactive == 0U;
+    const bool remembers = Loss != material_loss_none || (material_has_losses && history.inactive == 0U);
     const auto past = [&] { return Stage_history{history, index}; };
     const auto run = [&] {
         const Surface_location stock = state[index].stock;
