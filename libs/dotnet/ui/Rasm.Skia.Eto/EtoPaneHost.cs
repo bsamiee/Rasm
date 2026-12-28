@@ -470,7 +470,7 @@ public sealed class EtoPaneHost : OverlayHost {
         => request switch {
             HostRequest.Drag drag => Dragged(Seating(drag.Pane), drag),
             HostRequest.Copy copy => EtoTransfer.Copy(copy.Transfer),
-            HostRequest.Paste paste => EtoTransfer.Read(Clipboard.Instance).Map(paste.Answer).IfNone(unitIO).RunSafe(),
+            HostRequest.Paste paste => EtoTransfer.Copied.Map(paste.Answer).IfNone(unitIO).RunSafe(),
             HostRequest.Browse browse => fun(() => Main.Post(() => {
                 if (!Disposed) _ = Observed(Try.lift(() => Seating(browse.Pane).Surface.Browse(browse.Rules, browse.Current)).Run()
                     .Bind(path => path.Map(browse.Answer).IfNone(unitIO).RunSafe()), nameof(HostRequest.Browse));

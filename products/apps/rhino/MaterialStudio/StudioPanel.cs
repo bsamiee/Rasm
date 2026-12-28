@@ -136,9 +136,13 @@ internal static class StudioPanel {
 
     // --- [TOOLS]
 
-    internal static IO<Unit> Open(RhinoDoc doc, Key tool)
+    internal static IO<Unit> Open(RhinoDoc doc, Key tool, Option<string> sought = default)
         => from docked in Definition.Host.Visible(doc, isSelectedTab: false)
-           from opened in Arranged(doc, layout => layout with { Tool = tool, Panel = docked ? PanelState.Docked : PanelState.Undocked })
+           from opened in Arranged(doc, layout => layout with {
+               Tool = tool,
+               Panel = docked ? PanelState.Docked : PanelState.Undocked,
+               Queries = sought.Fold(layout.Queries, (queries, words) => queries.AddOrUpdate((layout with { Tool = tool }).Query, words)),
+           })
            select opened;
 
     internal static IO<Unit> Close(RhinoDoc doc)

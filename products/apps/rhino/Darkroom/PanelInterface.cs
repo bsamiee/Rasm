@@ -26,6 +26,7 @@ using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Figures;
 using Rasm.Skia.Input;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Motion;
@@ -156,8 +157,10 @@ internal static class PanelInterface {
         Commands = [Find, .. Overlays.Commands, .. Overlays.Steps],
         Hide = Some<Shortcut>(new Shortcut.Pressed('/') { Modifiers = KeyModifiers.None }),
         Cancel = static (workspace, session, unhide) => workspace.Cancelled(session, unhide, change => Workspace.Write(workspace.Document, change)),
-        Dropped = Some<Func<Workspace, Seq<FileSystemInfo>, Fin<IO<Unit>>>>(static (workspace, files) =>
-            files.Traverse(static file => FilePath.From(file.FullName)).As().Bind(workspace.Taking)),
+        Dropped = Some<Func<Workspace, DataTransfer, Fin<IO<Unit>>>>(static (workspace, transfer) => transfer switch {
+            Seq<FileSystemInfo> files => files.Traverse(static file => FilePath.From(file.FullName)).As().Bind(workspace.Taking),
+            _ => Fault.Of(SkiaReason.Unfit, transfer),
+        }),
         Theme = static host => host with {
             Rules = host.Rules.Combine(StyleSheet.Hueless).Combine(s_dock),
             Metrics = host.Metrics with { Control = 30f, Stated = [(Gap.Row, 0f), (Gap.Inner, 3f), (Gap.Group, 10f), (Gap.Float, 8f), (Gap.Inset, 6f)] },
