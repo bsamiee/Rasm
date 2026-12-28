@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using Rasm.Editing;
 using Rasm.RhinoCommon.Documents.Attachments;
@@ -20,6 +21,19 @@ namespace Rasm.RhinoCommon.Documents.Objects;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+[Description("""
+    One object of those a custom object is made of. Its key names it for as long as the custom object lives, and the first part holds the whole.
+    An edit builds and writes a part only where the numbers that shape it differ, so the others keep their ID, attributes, material and data
+    """)]
+public sealed record ObjectPart(Key Key, Seq<double> Measures, IO<GeometryBase> Geometry) {
+    [Description("Name and data of its own, over the attributes it takes from the custom object")]
+    public Option<Func<ObjectAttributes, Fin<Unit>>> Dress { get; init; }
+
+    internal bool Matches(ObjectPart other, double tolerance)
+        => Key == other.Key && Measures.Count == other.Measures.Count
+            && Measures.Zip(other.Measures).ForAll(pair => double.Abs(pair.First - pair.Second) <= tolerance);
+}
+
 public sealed class CustomObjectDefinition<T>(
     DictionaryCodec<T> codec, Func<Conditions, T, IO<GeometryBase>> build, Func<T, Transform, Fin<T>> transformed) where T : notnull {
     private sealed record CachedState(uint SerialNumber, uint UserDictSerial, uint StoredSerial, int GeometryStamp, T Value);
@@ -30,11 +44,17 @@ public sealed class CustomObjectDefinition<T>(
 
     private sealed record CopyTransform(uint Serial, Guid Id, FrozenDictionary<Guid, Guid> Owners);
 
-    private sealed record CopyTurn(Option<CopyTransform> Transform, Set<uint> Objects);
+    private sealed record CopyTurn(Option<CopyTransform> Transform, Set<uint> Copies, Set<uint> Deleted) {
+        public bool IsIdle => Copies.IsEmpty && Deleted.IsEmpty;
+    }
+
+    private sealed record Lineage(Guid Family, Transform Movement, Option<Guid[]> Copies);
+
+    private const double Unmoved = 1e-6;
 
     private const string GeometryStamp = nameof(GeometryStamp);
     private const string PartCount = nameof(PartCount);
-    private const string PartIndex = nameof(PartIndex);
+    private const string PartKey = nameof(PartKey);
     private const string Family = nameof(Family);
     private const string Duplication = nameof(Duplication);
     private const string Movement = nameof(Movement);
@@ -52,7 +72,7 @@ public sealed class CustomObjectDefinition<T>(
 
     public Option<Func<Conditions, T, Fin<T>>> Accept { get; init; }
 
-    public Option<Func<Conditions, T, IO<Seq<GeometryBase>>>> Parts { get; init; }
+    public Option<Func<Conditions, T, Fin<Seq<ObjectPart>>>> Parts { get; init; }
 
     public Option<Func<T, SpaceMorph, Fin<T>>> Morphed { get; init; }
 
@@ -97,8 +117,8 @@ public sealed class CustomObjectDefinition<T>(
     }
 
     public IO<Seq<(RhinoObject Owner, T State)>> FindAll(RhinoDoc doc)
-        => ObjectTarget.All.Every(ObjectType.AnyObject).In(doc)
-            .Map(found => found.Filter(owner => !owner.IsInstanceDefinitionGeometry && HasState(owner))
+        => ObjectTarget.All.InSpace(ActiveSpace.None).In(doc)
+            .Map(found => found.Filter(HasState)
                 .Choose(owner => State(owner).ToOption().Map(state => (Owner: owner, State: state))).Strict())
             .OnMainThread;
 
@@ -118,20 +138,26 @@ public sealed class CustomObjectDefinition<T>(
         HostEvent<ObjectTableChange> lifecycle = Seq(DocumentEvents.ObjectAdded, DocumentEvents.ObjectDeleted,
             DocumentEvents.ObjectUndeleted, DocumentEvents.ObjectPurged)
             .Fold(HostEvent.Empty<ObjectTableChange>(), (events, change) => events + change.In(doc));
-        HostEvent<Seq<Guid>> changed = lifecycle.Choose(args => Some(Affected(args.TheObject).Add(args.ObjectId)))
+        HostEvent<Seq<Guid>> changed = lifecycle.Choose(args => Some(args.TheObject is null ? Seq(args.ObjectId) : Affected(args.TheObject)))
             + DocumentEvents.ObjectReplacing.In(doc).Choose(args => Some(Affected(args.OldRhinoObject) + Affected(args.NewRhinoObject)))
-            + DocumentEvents.ObjectReplaced.In(doc).Choose(static args => Some(Seq(args.Deleted.Id, args.Added.Id)))
+            + DocumentEvents.ObjectReplaced.In(doc).Choose(args => Some(args.Added.Find().Match(Some: Affected, None: () => Seq(args.Deleted.Id, args.Added.Id))))
             + DocumentEvents.UserDataTransformed.In(doc).Choose(args => Some(args.Revision.Find().Match(Some: Affected, None: () => Seq(args.Revision.Id))))
             + DocumentEvents.AttributesChanged.In(doc).Choose(args => Some(Affected(args.RhinoObject)
                 + Conversions.Rows(args.OldAttributes?.GetGroupList()).Bind(GroupRoots)))
             + DocumentEvents.GroupsChanged.In(doc).Choose(args => Some(GroupRoots(args.GroupIndex)
                 + Seq(args.OldState?.Name, args.NewState?.Name).Choose(GroupOwner))) + CopiedGroups(doc);
-        return changed.Choose(ids => Some((HashMap<Guid, T> state) => IO.lift(() => ids.Filter(static id => id != Guid.Empty).Distinct().Fold(state, Refresh))));
+        Atom<(long Turn, HashMap<Guid, long> Last)> marks = Atom((Turn: 0L, Last: HashMap<Guid, long>()));
+        return changed.Choose(ids => {
+            Seq<Guid> touched = ids.Filter(static id => id != Guid.Empty).Distinct().Strict();
+            long turn = marks.Swap(held => (held.Turn + 1L, touched.Fold(held.Last, (last, id) => last.AddOrUpdate(id, held.Turn + 1L)))).Turn;
+            return Conversions.Present(!touched.IsEmpty, (HashMap<Guid, T> state) =>
+                IO.lift(() => touched.Filter(id => marks.Value.Last.Find(id) == Some(turn)).Fold(state, Refresh)));
+        });
 
         Seq<Guid> Affected(RhinoObject? owner)
-            => Optional(owner).Map(held => Groups(doc, held).Bind(group => GroupRoots(group.Index)).Add(held.Id)).IfNone([]);
+            => Optional(owner).Filter(held => Stored(held.Geometry).IsSome).Map(held => Groups(doc, held).Bind(group => GroupRoots(group.Index)).Add(held.Id)).IfNone([]);
 
-        Seq<Guid> GroupRoots(int index) => GroupMembers(doc, index).Filter(HasState).Map(static root => root.Id);
+        Seq<Guid> GroupRoots(int index) => Roots(doc, index).Map(static root => root.Id);
 
         HashMap<Guid, T> Refresh(HashMap<Guid, T> state, Guid id)
             => CurrentOwner(doc, id).Filter(HasState).Bind(owner => State(owner).ToOption()).Match(
@@ -146,13 +172,25 @@ public sealed class CustomObjectDefinition<T>(
         => Stored(owner.Geometry).Bind(stored => Multipart(owner, stored))
             .Map(static assembly => assembly.Members.Map(static member => member.Id)).IfNone(() => Seq(owner.Id));
 
-    public Option<RhinoObject> OwnerOf(RhinoObject member)
-        => Stored(member.Geometry).Bind(stored => Count(stored) > 0 ? Some(member)
+    public Option<RhinoObject> OwnerOf(RhinoObject member) => OwnersOf(Seq(member)).Head;
+
+    [Description("Owner of each object given, once each, in the order they are met")]
+    public Seq<RhinoObject> OwnersOf(Seq<RhinoObject> members) {
+        Func<(RhinoDoc Doc, int Group), Seq<(RhinoObject Root, FrozenSet<Guid> Parts)>> held = memoUnsafe(((RhinoDoc Doc, int Group) at) => Roots(at.Doc, at.Group)
+            .Choose(root => Stored(root.Geometry).Bind(stored => Multipart(root, stored))
+                .Map(assembly => (Root: root, Parts: assembly.Members.Map(static part => part.Id).ToFrozenSet()))).Strict());
+        return toSeq(members.Choose(member => Stored(member.Geometry).Bind(stored => Count(stored) > 0 ? Some(member)
             : member.Document is { } doc
-                ? UniqueRoot(toSeq(Groups(doc, member).Bind(group => GroupMembers(doc, group.Index)).DistinctBy(static candidate => candidate.Id))
-                    .Filter(candidate => Stored(candidate.Geometry).Bind(root => Multipart(candidate, root))
-                        .Exists(assembly => assembly.Members.Exists(held => held.Id == member.Id))))
-                : None);
+                ? UniqueRoot(toSeq(Groups(doc, member).Bind(group => held((doc, group.Index))).Filter(row => row.Parts.Contains(member.Id))
+                    .Map(static row => row.Root).DistinctBy(static root => root.Id)))
+                : None)).DistinctBy(static owner => owner.Id)).Strict();
+    }
+
+    private Seq<RhinoObject> Roots(RhinoDoc doc, int group)
+        => Optional(doc.Groups.FindIndex(group)).Bind(held => GroupOwner(held.Name)).Bind(id => CurrentOwner(doc, id))
+            .Filter(root => HasState(root) && Conversions.Rows(root.GetGroupList()).Exists(index => index == group)).Match(
+                Some: static root => Seq(root),
+                None: () => GroupMembers(doc, group).Filter(HasState).Strict());
 
     private Option<Guid> GroupOwner(string? name) {
         string prefix = $"{Codec.Name} ";
@@ -168,7 +206,7 @@ public sealed class CustomObjectDefinition<T>(
 
     private StateSource<TRow> Sourced<TRow>(RhinoDoc doc, Option<Guid> first, Func<Guid, T, TRow> shown, Func<TRow, T> kept) where TRow : notnull {
         IO<Seq<(Key Identity, RhinoObject Owner, T State)>> selected = new ObjectTarget.Selected(GripTargets.Owners, IncludeSubObjects: true).In(doc)
-            .Map(found => toSeq(found.Choose(OwnerOf).DistinctBy(static owner => owner.Id))
+            .Map(found => OwnersOf(found)
                 .Choose(owner => State(owner).ToOption().Map(state => (Identity: (Key)new Key.Named(owner.Id.ToString("N")), Owner: owner, State: state))).Strict())
             .Map(owners => first.Match(
                 Some: id => {
@@ -205,7 +243,10 @@ public sealed class CustomObjectDefinition<T>(
 
     private static int Count(ArchivableDictionary stored) => stored.TryGetInteger(PartCount, out int value) ? value : 1;
 
-    private static int Ordinal(ArchivableDictionary stored) => stored.TryGetInteger(PartIndex, out int value) ? value : 0;
+    private static string KeyOf(ArchivableDictionary stored) => stored.TryGetString(PartKey, out string key) ? key : "";
+
+    private static Option<Guid[]> Copies(ArchivableDictionary stored)
+        => stored.TryGetValue(Duplication, out object trace) && trace is Guid[] birth ? Some(birth) : None;
 
     private static Guid FamilyOf(ArchivableDictionary stored) => stored.TryGetGuid(Family, out Guid family) ? family : Guid.Empty;
 
@@ -258,24 +299,23 @@ public sealed class CustomObjectDefinition<T>(
         Transform movement = Track(stored);
         Guid family = FamilyOf(stored);
         Option<(Guid Root, Guid Turn)> origin = Copied(root).Map(static copy => (copy.Root, copy.Turn));
-        Seq<(RhinoObject Member, int Ordinal)> parts = toSeq(members.Choose(member => Stored(member.Geometry).Filter(part =>
-                (member.Id == root.Id ? Count(part) == count && Ordinal(part) is 0 : Count(part) is 0)
+        Seq<(RhinoObject Member, string Key)> parts = members.Choose(member => Stored(member.Geometry).Filter(part =>
+                (member.Id == root.Id ? Count(part) == count : Count(part) is 0)
                 && FamilyOf(part) == family && Track(part) == movement && Current(member.Geometry, part)
                 && Copied(member).Map(static copy => (copy.Root, copy.Turn)) == origin)
-                .Map(part => (Member: member, Ordinal: Ordinal(part))))
-            .OrderBy(static row => row.Ordinal)).Strict();
-        return Conversions.Present(count > 1 && members.Count == count && parts.Count == count && parts[0].Member.Id == root.Id
-            && parts.AsEnumerable().Index().All(static pair => pair.Item.Ordinal == pair.Index), parts.Map(static part => part.Member).Strict());
+                .Map(part => (Member: member, Key: KeyOf(part)))).Strict();
+        return Conversions.Present(count > 1 && members.Count == count && parts.Count == count && parts.Exists(part => part.Member.Id == root.Id)
+            && parts.Map(static part => part.Key).Distinct().Count == count,
+            root.Cons(parts.Map(static part => part.Member).Filter(member => member.Id != root.Id)).Strict());
     }
 
     private Fin<T> Decoded(ArchivableDictionary stored) => Codec.FromDictionary(stored).Bind(record => record.Present.ToFin(Codec.Refusal(stored)));
 
-    private Fin<Unit> Write(GeometryBase geometry, ArchivableDictionary encoded, int parts, int index, Transform movement, Guid family,
-        Option<RhinoObject> owner = default, ArchivableDictionary? prior = null) {
-        owner.Iter(Invalidate);
-        return Fault.Unless(encoded.Set(GeometryStamp, Stamp(geometry)) && encoded.Set(PartCount, parts) && encoded.Set(PartIndex, index)
-            && encoded.Set(Movement, movement) && encoded.Set(Family, family)
-            && (prior is null || !prior.TryGetValue(Duplication, out object trace) || (trace is Guid[] ids && encoded.Set(Duplication, ids)))
+    private Fin<Unit> Write(GeometryBase geometry, ArchivableDictionary encoded, int parts, string key, Lineage lineage, RhinoObject owner) {
+        Invalidate(owner);
+        return Fault.Unless(encoded.Set(GeometryStamp, Stamp(geometry)) && encoded.Set(PartCount, parts) && encoded.Set(PartKey, key)
+            && encoded.Set(Movement, lineage.Movement) && encoded.Set(Family, lineage.Family)
+            && lineage.Copies.ForAll(birth => encoded.Set(Duplication, birth))
             && geometry.UserDictionary.Set(Codec.Name, encoded), RhinoReason.Unwritable, Codec.Name);
     }
 
@@ -283,26 +323,31 @@ public sealed class CustomObjectDefinition<T>(
 
     public IO<Guid> Add(RhinoDoc doc, T state, Option<ObjectAttributes> attributes = default, Option<HistoryRecord> history = default)
         => Commits.Commit(doc, Description.Singular,
-            (from made in Scopes.Acquired(ConstructParts(doc, state))
+            (from made in Scopes.Captured(Constructed(doc, state), static rows => rows.Map(static row => row.Made))
              from owner in Place(doc, made[0], attributes, history)
              from parts in Grouped(doc, owner, made.Tail)
              select owner).Bracket(), new Redraw.Silent());
 
-    private IO<Guid> Place(RhinoDoc doc, RhinoObject made, Option<ObjectAttributes> attributes, Option<HistoryRecord> history = default) {
+    private IO<Guid> Place(RhinoDoc doc, (ObjectPart Part, RhinoObject Made) row, Option<ObjectAttributes> attributes, Option<HistoryRecord> history = default) {
         HistoryRecord? record = history.ValueUnsafe();
-        return from styled in IO.lift(() => attributes.Iter(held => made.Attributes = held))
-               from added in made switch {
+        return from styled in row.Part.Dress.Match(
+                   Some: dress => (from held in Scopes.Acquired(Calls.Of(attributes.IfNone(row.Made.Attributes).Duplicate))
+                                   from dressed in IO.lift(() => dress(held))
+                                   from taken in IO.lift(() => ignore(row.Made.Attributes = held))
+                                   select taken).Bracket(),
+                   None: () => IO.lift(() => attributes.Iter(held => row.Made.Attributes = held)))
+               from added in row.Made switch {
                    CustomCurveObject curve => IO.lift(() => doc.Objects.AddRhinoObject(curve, record)),
                    CustomMeshObject mesh => IO.lift(() => doc.Objects.AddRhinoObject(mesh, record)),
                    CustomBrepObject brep => IO.lift(() => doc.Objects.AddRhinoObject(brep, record)),
                    CustomPointObject point => IO.lift(() => doc.Objects.AddRhinoObject(point, record)),
-                   _ => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, made.ObjectType)),
+                   _ => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, row.Made.ObjectType)),
                }
-               from id in IO.lift(() => Conversions.Present(made.Id).Filter(id => doc.Objects.FindId(id) is not null).ToFin(Fault.Of(RhinoReason.Declined, Codec.Name)))
+               from id in IO.lift(() => Conversions.Present(row.Made.Id).Filter(id => doc.Objects.FindId(id) is not null).ToFin(Fault.Of(RhinoReason.Declined, Codec.Name)))
                select id;
     }
 
-    private IO<Unit> Grouped(RhinoDoc doc, Guid owner, Seq<RhinoObject> parts, Option<Group> prior = default)
+    private IO<Unit> Grouped(RhinoDoc doc, Guid owner, Seq<(ObjectPart Part, RhinoObject Made)> parts, Option<Group> prior = default)
         => parts.IsEmpty ? unitIO :
             from attributes in Scopes.Acquired(Calls.Of(() => doc.Objects.FindId(owner)?.Attributes.Duplicate()))
             from independent in IO.lift(() => {
@@ -340,16 +385,43 @@ public sealed class CustomObjectDefinition<T>(
             : from stored in IO.lift(() => Stored(owner.Geometry).ToFin(Fault.Of(RhinoReason.Missing, owner.Id)))
               let assembly = Multipart(owner, stored)
               from intact in IO.lift(() => Fault.Unless(Count(stored) is 1 || assembly.IsSome, RhinoReason.Mismatched, owner.Id))
-              from made in Scopes.Acquired(ConstructParts(doc, next))
-              select Some(Written(doc, owner, made, assembly.Map(static held => held.Members).IfNone(() => Seq(owner)), assembly.Map(static held => held.Group))));
+              from ready in Readied(doc, next)
+              from encoded in IO.lift(() => Codec.ToDictionary(ready.State))
+              from before in Parts.IsNone ? IO.pure(Seq<ObjectPart>())
+                  : +(Listed(ready.Conditions, prior) | @catch(static error => error.IsExpected && !error.IsCancellation, static _ => IO.pure(Seq<ObjectPart>())))
+              from after in Listed(ready.Conditions, ready.State)
+              let lineage = new Lineage(FamilyOf(stored), Track(stored), Copies(stored))
+              let slack = Unmoved * ready.Conditions.Tolerances.Absolute
+              let known = toHashMap(before.Map(static part => (part.Key, part)))
+              let kept = fun((ObjectPart part) => known.Find(part.Key).Exists(old => old.Matches(part, slack)))
+              let others = assembly.ToSeq().Bind(held => held.Members.Filter(member => member.Id != owner.Id))
+                  .Choose(member => Stored(member.Geometry).Map(part => (Key: KeyOf(part), Member: member))).Strict()
+              let standing = toHashMap(others)
+              from root in Scopes.Acquired(Made(after[0], Some(owner), encoded, after.Count, lineage,
+                  still: string.Equals(KeyOf(stored), after[0].Key.Identifier, StringComparison.Ordinal) && kept(after[0])))
+              let rest = after.Tail.Map(part => (Part: part, Standing: standing.Find(part.Key.Identifier)))
+                  .Filter(row => row.Standing.IsNone || !kept(row.Part)).Strict()
+              from made in Scopes.Acquired(Scopes.Transfer(rest.Map(row => Made(row.Part, row.Standing, new ArchivableDictionary(), 0, lineage))))
+              let named = toHashSet(after.Tail.Map(static part => part.Key.Identifier))
+              select Some(Written(doc, owner, (after[0], root), rest.Zip(made, static (row, held) => (row.Part, row.Standing, Made: held)).Strict(),
+                  others.Filter(row => !named.Contains(row.Key)).Map(static row => row.Member).Strict(), assembly.Map(static held => held.Group))));
 
-    private IO<Unit> Written(RhinoDoc doc, RhinoObject owner, Seq<RhinoObject> made, Seq<RhinoObject> previous, Option<Group> assembly)
+    private IO<Unit> Written(RhinoDoc doc, RhinoObject owner, (ObjectPart Part, RhinoObject Made) root,
+        Seq<(ObjectPart Part, Option<RhinoObject> Standing, RhinoObject Made)> rest, Seq<RhinoObject> retired, Option<Group> assembly)
         => from current in IO.lift(() => Fault.Unless(doc.Objects.FindId(owner.Id)?.RuntimeSerialNumber == owner.RuntimeSerialNumber, RhinoReason.Taken, owner.Id))
-           let id = owner.Id
-           from retired in previous.Skip(made.Count).IterM(part => Calls.Accepted(() => doc.Objects.Delete(part.Id, quiet: true)))
-           from replaced in previous.Zip(made).IterM(pair => ReplaceWithGrips(doc, pair.First.Id, pair.Second, GripSet.Of(pair.First)))
-           from grouped in Grouped(doc, id, made.Skip(previous.Count), assembly)
+           from deleted in retired.IterM(part => Calls.Accepted(() => doc.Objects.Delete(part.Id, quiet: true)))
+           from held in Renewed(doc, owner, root.Part, root.Made)
+           from replaced in rest.Choose(static row => row.Standing.Map(standing => (Standing: standing, row.Part, row.Made)))
+               .IterM(row => Renewed(doc, row.Standing, row.Part, row.Made))
+           from grouped in Grouped(doc, owner.Id, rest.Filter(static row => row.Standing.IsNone).Map(static row => (row.Part, row.Made)).Strict(), assembly)
            select grouped;
+
+    private static IO<Unit> Renewed(RhinoDoc doc, RhinoObject standing, ObjectPart part, RhinoObject made)
+        => ReplaceWithGrips(doc, standing.Id, made, GripSet.Of(standing)) >> part.Dress.Map(dress =>
+            (from held in Scopes.Acquired(Calls.Of(() => doc.Objects.FindId(standing.Id)?.Attributes.Duplicate()))
+             from dressed in IO.lift(() => dress(held))
+             from written in Calls.Accepted(() => doc.Objects.ModifyAttributes(standing.Id, held, quiet: true))
+             select written).Bracket()).IfNone(unitIO);
 
     private static IO<Unit> ReplaceWithGrips(RhinoDoc doc, Guid id, RhinoObject made, GripSet priorGrips)
         => use(() => new ObjRef(doc, id)).Bind(target => Calls.Accepted(() => doc.Objects.Replace(target, made))).Bracket()
@@ -365,22 +437,40 @@ public sealed class CustomObjectDefinition<T>(
         => IO.lift(() => Accept.Match(Some: accept => accept(conditions, state), None: () => state));
 
     public IO<RhinoObject> Construct(RhinoDoc doc, T state, Option<Fidelity> fidelity = default)
-        => ConstructParts(doc, state, fidelity).Bind(built => IO.lift(() => Fault.Unless(built.Count is 1, RhinoReason.Mismatched, built.Count)
-            .Map(_ => built[0]).MapFail(error => Calls.Disposed(built).Return(error))));
+        => Constructed(doc, state, fidelity).Bind(built => IO.lift(() => Fault.Unless(built.Count is 1, RhinoReason.Mismatched, built.Count)
+            .Map(_ => built[0].Made).MapFail(error => Calls.Disposed(built.Map(static row => row.Made)).Return(error))));
 
-    private IO<Seq<RhinoObject>> ConstructParts(RhinoDoc doc, T state, Option<Fidelity> fidelity = default)
-        => (from tolerances in Tolerances.Read(doc, Space.Model)
-            let conditions = fidelity.Fold(new Conditions(tolerances), static (current, held) => current with { Fidelity = held })
-            from accepted in Accepted(conditions, state)
-            from encoded in IO.lift(() => Codec.ToDictionary(accepted))
-            from shapes in Scopes.Acquired(Parts.Match(Some: parts => parts(conditions, accepted), None: () => build(conditions, accepted).Map(static shape => Seq(shape))))
-            from present in IO.lift(Fault.Unless(!shapes.IsEmpty, RhinoReason.Missing, Codec.Name))
-            let identity = Guid.NewGuid()
-            from built in Scopes.Transfer(shapes.Map((geometry, index) => Scopes.Transfer(IO.lift(() => Shell(geometry)), owner =>
-                IO.lift(() => Write(owner.Geometry, index is 0 ? encoded : new ArchivableDictionary(), index is 0 ? shapes.Count : 0,
-                    index, Transform.Identity, identity, Some(owner)))
-                    .Map(_ => owner))))
-            select built).Bracket();
+    private IO<Seq<(ObjectPart Part, RhinoObject Made)>> Constructed(RhinoDoc doc, T state, Option<Fidelity> fidelity = default)
+        => from ready in Readied(doc, state, fidelity)
+           from encoded in IO.lift(() => Codec.ToDictionary(ready.State))
+           from listed in Listed(ready.Conditions, ready.State)
+           let lineage = new Lineage(Guid.NewGuid(), Transform.Identity, None)
+           from made in Scopes.Transfer(listed.Map((part, index) =>
+               Made(part, None, index is 0 ? encoded : new ArchivableDictionary(), index is 0 ? listed.Count : 0, lineage)))
+           select listed.Zip(made, static (part, held) => (Part: part, Made: held)).Strict();
+
+    private IO<(Conditions Conditions, T State)> Readied(RhinoDoc doc, T state, Option<Fidelity> fidelity = default)
+        => from tolerances in Tolerances.Read(doc, Space.Model)
+           let conditions = fidelity.Fold(new Conditions(tolerances), static (current, held) => current with { Fidelity = held })
+           from accepted in Accepted(conditions, state)
+           select (conditions, accepted);
+
+    private IO<Seq<ObjectPart>> Listed(Conditions conditions, T state)
+        => Parts.Match(
+            Some: parts => IO.lift(() => from listed in parts(conditions, state)
+                                         from named in Fault.Unless(!listed.IsEmpty && listed.Map(static part => part.Key).Distinct().Count == listed.Count,
+                                             RhinoReason.Mismatched, Codec.Name)
+                                         select listed.Strict()),
+            None: () => IO.pure(Seq(new ObjectPart(new Key.Ordinal(0u), [], build(conditions, state)))));
+
+    private IO<RhinoObject> Made(ObjectPart part, Option<RhinoObject> standing, ArchivableDictionary encoded, int parts, Lineage lineage, bool still = false)
+        => Scopes.Acquired(standing.Filter(_ => still).Match(
+                Some: static held => Calls.Copied(held.Geometry, static copy => copy.UserData.Purge()),
+                None: () => part.Geometry))
+            .Bind(geometry => Scopes.Transfer(IO.lift(() => Shell(geometry)), made =>
+                from carried in standing.Map(held => AttachedData.Copy(held.Geometry, made.Geometry)).IfNone(unitIO)
+                from stored in IO.lift(() => Write(made.Geometry, encoded, parts, part.Key.Identifier, lineage, made))
+                select made)).Bracket();
 
     // --- [COPIES]
 
@@ -394,12 +484,16 @@ public sealed class CustomObjectDefinition<T>(
             from after in HostEvent.Of<RhinoAfterTransformObjectsEventArgs>(static handler => RhinoDoc.AfterTransformObjects += handler,
                 static handler => RhinoDoc.AfterTransformObjects -= handler).Subscribe(args =>
                     CopyEnded(pending, document, args.TransformEventId))
-            from ended in HostEvent.Of<CommandEventArgs>(static handler => Command.EndCommand += handler, static handler => Command.EndCommand -= handler)
+            let finished = HostEvent.Of<CommandEventArgs>(static handler => Command.EndCommand += handler, static handler => Command.EndCommand -= handler)
                 .Choose(args => Conversions.Present(args.DocumentRuntimeSerialNumber == document, unit))
-                .Subscribe(_ => pending.Value.Transform.Iter(transform => CopyEnded(pending, document, transform.Serial)))
+            from ended in finished.Subscribe(_ => pending.Value.Transform.Iter(transform => CopyEnded(pending, document, transform.Serial)))
+            from settled in finished.Choose(_ => Conversions.Present(!doc.UndoRecordingIsActive, unit)).Within(_ => Settled(pending, document))
             from restored in DocumentEvents.ObjectUndeleted.In(doc).Subscribe(args =>
                 Optional(args.TheObject).Filter(member => Copied(member).IsSome).Iter(member => QueueCopy(doc, member.RuntimeSerialNumber)))
             select unit);
+
+    [Description("Groups what an edit copied and puts back parts it deleted alone. An edit that copies runs it last, inside its own undo step. Otherwise it waits for the command to end")]
+    public IO<Unit> Settled(RhinoDoc doc) => Settled(Pending(doc), doc.RuntimeSerialNumber);
 
     private Option<Copy> Copied(RhinoObject member)
         => Stored(member.Geometry).Bind<Copy>(stored => stored.TryGetValue(Duplication, out object trace) && trace is Guid[] { Length: 3 or 6 } birth
@@ -415,10 +509,10 @@ public sealed class CustomObjectDefinition<T>(
             : OwnerOf(source).Map(static root => root.Id) || UniqueRoot(Groups(doc, source)
                 .Bind(group => GroupOwner(group.Name).ToSeq()).Distinct()
                 .Choose(id => CurrentOwner(doc, id).Filter(root => Stored(root.Geometry)
-                    .Exists(held => Count(held) > Ordinal(stored) && FamilyOf(held) == FamilyOf(stored))))).Map(static root => root.Id);
+                    .Exists(held => Count(held) > 0 && FamilyOf(held) == FamilyOf(stored))))).Map(static root => root.Id);
 
     private Ref<CopyTurn> Pending(RhinoDoc doc)
-        => doc.RuntimeData.GetValue(_copies, static _ => Ref(new CopyTurn(None, [])));
+        => doc.RuntimeData.GetValue(_copies, static _ => Ref(new CopyTurn(None, [], [])));
 
     private HostEvent<Seq<Guid>> CopiedGroups(RhinoDoc doc)
         => HostEvent.Of(_copiedGroups).Choose(change => Conversions.Present(change.Document == doc.RuntimeSerialNumber, change.Roots));
@@ -437,38 +531,57 @@ public sealed class CustomObjectDefinition<T>(
 
     private Unit CopyEnded(Ref<CopyTurn> pending, uint document, uint serial) {
         return ignore(Session.Run(pending.Exchange(turn => Ended(turn) ? turn with { Transform = None } : turn).Bind(prior =>
-            when(Ended(prior) && !prior.Objects.IsEmpty, FlushCopies(pending, document)).As())));
+            when(Ended(prior) && !prior.IsIdle, MainLoop.Post(Settled(pending, document))).As())));
 
         bool Ended(CopyTurn turn) => turn.Transform.Exists(transform => transform.Serial == serial);
     }
 
-    private Unit QueueCopy(RhinoDoc doc, uint member) {
+    private Unit QueueCopy(RhinoDoc doc, uint member) => Queue(doc, turn => turn with { Copies = turn.Copies.TryAdd(member) });
+
+    private Unit Queue(RhinoDoc doc, Func<CopyTurn, CopyTurn> joined) {
         Ref<CopyTurn> pending = Pending(doc);
         uint document = doc.RuntimeSerialNumber;
-        return ignore(Session.Run(pending.Exchange(turn => turn with { Objects = turn.Objects.Add(member) }).Bind(previous =>
-            when(previous.Transform.IsNone && previous.Objects.IsEmpty, FlushCopies(pending, document)).As())));
+        return ignore(Session.Run(pending.Exchange(joined).Bind(previous =>
+            when(previous.Transform.IsNone && previous.IsIdle, MainLoop.Post(Settled(pending, document))).As())));
     }
 
-    private IO<Unit> FlushCopies(Ref<CopyTurn> pending, uint document)
-        => MainLoop.Post(pending.Exchange(static turn => turn.Transform.IsNone ? turn with { Objects = [] } : turn).Bind(turn =>
-            when(turn.Transform.IsNone && !turn.Objects.IsEmpty, ReconcileCopies(document, turn.Objects)).As()));
+    private IO<Unit> Settled(Ref<CopyTurn> pending, uint document)
+        => pending.Exchange(static turn => turn.Transform.IsNone ? turn with { Copies = [], Deleted = [] } : turn).Bind(turn =>
+            when(turn.Transform.IsNone && !turn.IsIdle, IO.lift(() => RhinoDoc.Live(document))
+                .Bind(open => open.Traverse(doc => ReconcileCopies(doc, turn.Copies) >> PutBack(doc, turn.Deleted)).As()).Map(unit).OnMainThread).As());
 
-    private IO<Unit> ReconcileCopies(uint document, Set<uint> changed)
-        => IO.lift(() => RhinoDoc.Live(document))
-            .Bind(open => open.Traverse(doc => ReconcileCopies(doc, changed)).As()).Map(unit).OnMainThread;
+    private IO<Unit> PutBack(RhinoDoc doc, Set<uint> deleted) {
+        return deleted.IsEmpty ? unitIO : EditTransaction.Joined(doc,
+            from returned in toSeq(toSeq(deleted).Choose(Gone).OrderByDescending(static row => Count(row.Stored)))
+                .MapM(row => IO.lift(() => Missed(row.Part, row.Stored)).Bind(missed => when(missed,
+                    Calls.Accepted(() => doc.Objects.Undelete(row.Part.RuntimeSerialNumber))).As().Map(_ => missed)))
+            from told in when(returned.Exists(identity),
+                IO.lift(() => RhinoApp.WriteLine($"Parts of the {Description.Singular} were put back, as it is one object"))).As()
+            select unit);
+
+        Option<(RhinoObject Part, ArchivableDictionary Stored)> Gone(uint serial)
+            => Optional(RhinoObject.FromRuntimeSerialNumber(serial)).Filter(static part => part.IsDeleted)
+                .Bind(part => Stored(part.Geometry).Map(stored => (part, stored)));
+
+        bool Missed(RhinoObject part, ArchivableDictionary stored) {
+            Seq<ArchivableDictionary> live = toSeq(Groups(doc, part).Bind(group => GroupMembers(doc, group.Index)).DistinctBy(static member => member.Id))
+                .Choose(member => Stored(member.Geometry)).Filter(held => FamilyOf(held) == FamilyOf(stored)).Strict();
+            return live.ForAll(held => !string.Equals(KeyOf(held), KeyOf(stored), StringComparison.Ordinal))
+                && (Count(stored) > 0 ? !live.IsEmpty : live.Exists(root => Count(root) > live.Count));
+        }
+    }
 
     private IO<Unit> ReconcileCopies(RhinoDoc doc, Set<uint> changed)
-        => from found in new ObjectTarget.Serials(toSeq(changed)).In(doc)
-           let active = found.Filter(static member => !member.IsDeleted && !member.IsInstanceDefinitionGeometry).Strict()
-           let copies = active.Choose(Copied).Strict()
-           from repaired in copies.IsEmpty ? unitIO : Repair(doc, active, changed,
-               copies.Filter(static copy => copy.Turn != Guid.Empty).Map(static copy => (copy.Root, copy.Turn)).ToFrozenSet())
-           select repaired;
+        => changed.IsEmpty ? unitIO : from found in new ObjectTarget.Serials(toSeq(changed)).In(doc)
+                                      let active = found.Filter(static member => !member.IsDeleted && !member.IsInstanceDefinitionGeometry).Strict()
+                                      let copies = active.Choose(Copied).Strict()
+                                      from repaired in copies.IsEmpty ? unitIO : Repair(doc, active, changed,
+                                          copies.Filter(static copy => copy.Turn != Guid.Empty).Map(static copy => (copy.Root, copy.Turn)).ToFrozenSet())
+                                      select repaired;
 
     private IO<Unit> Repair(RhinoDoc doc, Seq<RhinoObject> changedObjects, Set<uint> changed, FrozenSet<(Guid Root, Guid Turn)> copies)
-        => from current in copies.Count is 0 ? IO.pure(changedObjects) : ObjectTarget.All.Every(ObjectType.AnyObject).In(doc)
-           let members = current.Filter(static member => !member.IsDeleted && !member.IsInstanceDefinitionGeometry)
-               .Choose(member => Copied(member).Filter(copy => changed.Contains(member.RuntimeSerialNumber) || copies.Contains((copy.Root, copy.Turn)))
+        => from current in copies.Count is 0 ? IO.pure(changedObjects) : ObjectTarget.All.InSpace(ActiveSpace.None).In(doc)
+           let members = current.Choose(member => Copied(member).Filter(copy => changed.Contains(member.RuntimeSerialNumber) || copies.Contains((copy.Root, copy.Turn)))
                    .Map(copy => (Member: member, Copy: copy))).Strict()
            from isolated in EditTransaction.Joined(doc, members.IterM(row => DetachCopy(doc, row.Member, row.Copy))
                >> toSeq(members.Filter(static row => row.Copy.Turn != Guid.Empty)
@@ -511,7 +624,7 @@ public sealed class CustomObjectDefinition<T>(
                     .Bind(move => Decoded(stored).Bind(state => move(state, morph))).Bind(Codec.ToDictionary));
             Transform prior = Track(stored);
             Transform movement = change.Match(Left: transform => transform * prior, Right: _ => prior);
-            ignore(next.Bind(encoded => Write(owner.Geometry, encoded, Count(stored), Ordinal(stored), movement, FamilyOf(stored), Some(owner), stored)).IfFail(error => {
+            ignore(next.Bind(encoded => Write(owner.Geometry, encoded, Count(stored), KeyOf(stored), new Lineage(FamilyOf(stored), movement, Copies(stored)), owner)).IfFail(error => {
                 ArchivableDictionary detached = stored.Clone();
                 ignore(Fault.Unless(detached.Set(TransformRefusal, error.Message) && owner.Geometry.UserDictionary.Set(Codec.Name, detached),
                     RhinoReason.Unwritable, owner.Id).IfFail(static failure => Session.Failed(failure)));
@@ -569,7 +682,9 @@ public sealed class CustomObjectDefinition<T>(
     internal void DeletedFromDocument(RhinoObject owner, RhinoDoc doc, Action deleted) {
         Invalidate(owner);
         Deleted.Iter(onDeleted => ignore(Session.Run(onDeleted(owner, doc))));
+        bool parted = doc is { UndoActive: false, RedoActive: false, IsClosing: false } && Stored(owner.Geometry).Exists(static stored => Count(stored) is not 1);
         deleted();
+        _ = parted ? Queue(doc, turn => turn with { Deleted = turn.Deleted.TryAdd(owner.RuntimeSerialNumber) }) : unit;
     }
 
     internal void SelectionUpdated(RhinoObject owner, Action updated) {

@@ -109,6 +109,41 @@ public sealed class DocumentTests(Fixtures fixtures) {
     }
 
     [Fact]
+    public async Task ChangingOneArchOfSevenRewritesItsStonesAloneAndKeepsWhatEachWasGiven() {
+        Arch row = (Springings.Semicircle with { Ring = Some(new ArchRing(1.5, 2d) { Count = 13, Joint = 0.01, Rings = 3, Rough = true }) })
+            .Rowed(new Arcade(7) { Piers = [4d, 5d, 4d, 6d, 4d, 5d] }).ThrowIfFail();
+        await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+            from id in ArchObjects.Definition.Add(doc, row)
+            let parts = ArchObjects.Definition.ObjectIds(Assert.IsType<ArchBrepObject>(doc.Objects.FindId(id)))
+            from painted in parts.IterM(part => (
+                from attributes in Scopes.Acquired(Calls.Of(() => doc.Objects.FindId(part)?.Attributes.Duplicate()))
+                from marked in Calls.Accepted(() => attributes.SetUserString("Paint", part.ToString()))
+                from written in Calls.Accepted(() => doc.Objects.ModifyAttributes(part, attributes, quiet: true))
+                select written).Bracket())
+            let before = Stones(doc, id)
+            from edited in ArchObjects.Definition.Edit(doc, Assert.IsType<ArchBrepObject>(doc.Objects.FindId(id)),
+                static arch => arch.Varied(3, static bay => bay with { Shape = ArchShape.First(ArchType.Segmental) }))
+            let after = Stones(doc, id)
+            from kept in IO.lift(() => {
+                Assert.Equal(before.Count, parts.Count);
+                Assert.All(before.Filter(static stone => stone.Bay != 4 && !stone.Owns), stone => Assert.Contains(stone, after));
+                Seq<(Guid Id, uint Serial, int Bay, bool Owns, string Paint)> altered = after.Filter(static stone => stone.Bay == 4).Strict();
+                Assert.NotEmpty(altered);
+                Assert.All(altered, stone => Assert.DoesNotContain(stone.Serial, before.Map(static prior => prior.Serial)));
+                Assert.All(altered.Filter(stone => parts.Exists(stone.Id.Equals)), static stone => Assert.Equal(stone.Id.ToString(), stone.Paint));
+                Assert.Equal(before.Filter(static stone => stone.Bay != 4).Map(static stone => stone.Id).Order(), after.Filter(static stone => stone.Bay != 4).Map(static stone => stone.Id).Order());
+            })
+            select kept));
+
+        static Seq<(Guid Id, uint Serial, int Bay, bool Owns, string Paint)> Stones(RhinoDoc doc, Guid id)
+            => ArchObjects.Definition.ObjectIds(Assert.IsType<ArchBrepObject>(doc.Objects.FindId(id))).Map(part => {
+                RhinoObject stone = Assert.IsType<ArchBrepObject>(doc.Objects.FindId(part));
+                Assert.True(stone.Attributes.UserDictionary.TryGetDictionary("Stone", out ArchivableDictionary data));
+                return (part, stone.RuntimeSerialNumber, data.GetInteger("Bay", 0), part == id, stone.Attributes.GetUserString("Paint") ?? "");
+            }).Strict();
+    }
+
+    [Fact]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     public async Task PullingASpringingOfCoincidentCopiesMovesOnlyTheObjectTouched() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);

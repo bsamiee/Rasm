@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using Arches.Commands;
+using Arches.Modeling;
 using Arches.Viewport.Drawing;
 using Arches.Walls;
 using BitFaster.Caching;
@@ -10,7 +11,6 @@ using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
-using Rasm.Geometry.Statics;
 using Rasm.Masonry.Arches;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
@@ -346,12 +346,7 @@ internal static class ArchMenu {
             Ink = Some<WidgetPaint>(GuideDrawing.Ink), Fill = WidgetStyleSheet.Tint(GuideDrawing.Ground, 0.91d),
             FontSize = Some<Scalar>(11d), Inset = new Vector2d(4d, 2d), Reveal = WidgetReveal.Always,
         };
-        Seq<Option<Point3d>> positions = arch.Stood.Bind(bay => bay.Section.ToSeq().Bind(section => {
-            Seq<Complex>[] faces = [.. section.FacesTo(bay.Floor)];
-            return ArchEditing.StoneOrder(section, toSeq(faces))
-                .Map(index => Load.Region(faces[index], 1d).Map(load => bay.At(load.At)).ToOption());
-        }));
-        return new Widget(positions.Map((position, index) => position.Map(point => new WidgetPart(
-            new Primitive.Label((index + 1).ToString(CultureInfo.CurrentCulture), point)) { Style = label, Role = WidgetRole.Measure })).Somes().ToSeq().Strict());
+        return new Widget(arch.Stood.Bind(ArchStone.Shown).Map((stone, index) => new WidgetPart(
+            new Primitive.Label((index + 1).ToString(CultureInfo.CurrentCulture), stone.Bay.At(stone.Unit.Middle))) { Style = label, Role = WidgetRole.Measure }).Strict());
     }
 }

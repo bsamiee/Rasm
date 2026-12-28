@@ -1,7 +1,5 @@
 using Arches.Modeling;
 using Arches.Placement;
-using Rasm.Geometry.Statics;
-using Rasm.Masonry.Arches;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling;
@@ -57,24 +55,22 @@ internal static class ArchPreview {
         WidgetStyle faint = ink with { Opacity = Some<Scalar>(0.22d), Width = Some<Scalar>(0.85d) };
         return Shaded(arch, s_section, settled: true)
             + Contour(arch, ink with { Opacity = Some<Scalar>(0.62d) })
-            + new Widget(arch.Stood.Choose(bay => bay.Section.Map(section => {
+            + new Widget(arch.Stood.Filter(static bay => bay.Ring.IsSome).Map(bay => {
                 double depth = bay.Ring.Map(static ring => ring.Depth).IfNone(0d);
-                Seq<Primitive> joints = section.Beds.Map(section.Across)
-                    .Map<Primitive>(joint => new Primitive.Path(bay.At(joint.Intrados), bay.At(joint.Extrados)));
+                Seq<Primitive> joints = Joints(bay);
                 return Linework(faint, double.Abs(depth) > Rhino.RhinoMath.ZeroTolerance
                     ? joints.Add(Outline(bay.Contour.Map(bay.AtDepth(depth)))) : joints);
-            })));
+            }));
     }
 
     internal static Widget Contour(Arch arch, WidgetStyle style)
         => new(arch.Stood.Map(bay => Linework(style, Outline(bay.Contour, bay.Ring.IsSome))));
 
     internal static Widget Seams(Arch arch, WidgetStyle style)
-        => new(arch.Stood.Choose(bay => bay.Section.Map(section => Linework(style, Beds(section)
-            .Map<Primitive>(ends => new Primitive.Path(bay.At(ends.Intrados), bay.At(ends.Extrados)))))));
+        => new(arch.Stood.Filter(static bay => bay.Ring.IsSome).Map(bay => Linework(style, Joints(bay))));
 
-    private static Seq<Joint> Beds(RingSection section)
-        => toSeq(Range(0, section.Ring.Count)).Map(section.StoneEnds).Bind(static pair => Seq(pair.Start, pair.End)).Distinct();
+    private static Seq<Primitive> Joints(Arch bay)
+        => ArchStone.Shown(bay).Bind(static stone => stone.Beds).Distinct().Map<Primitive>(joint => new Primitive.Path(bay.At(joint.Intrados), bay.At(joint.Extrados))).Strict();
 
     private static Primitive.Path Outline(Seq<Point3d> points, bool closed = true)
         => new(points.Map(static at => (ScalarPoint)at).Strict()) { Closed = closed };
@@ -109,7 +105,7 @@ internal static class ArchPreview {
 
     internal static Widget Preview(Arch arch, WidgetStyle contour, WidgetStyle seams, WidgetStyle rear, WireframePreview? relief = null, bool settled = false)
         => Optional(relief).Filter(_ => arch.Ring.IsSome).Map(style => Shaded(arch, style, settled)).IfNone(Widget.Empty)
-            + new Widget(arch.Stood.Bind(bay => bay.Section.ToSeq().Bind(section => OutlineStones(bay, section, seams, rear))
+            + new Widget(arch.Stood.Bind(bay => OutlineStones(ArchStone.Shown(bay), seams, rear)
                 .Add(Linework(contour, Outline(bay.Contour, bay.Ring.IsSome)))).Strict());
 
     private static Widget Shaded(Arch arch, WireframePreview style, bool settled)
@@ -132,24 +128,20 @@ internal static class ArchPreview {
 
     private static IO<Seq<GeometryBase>> DraftMesh(Arch bay)
         => Scopes.Transfer(static () => new Mesh(), mesh => IO.lift(() => {
-            bay.Section.Iter(section => {
-                Func<Point3d, Point3d> back = bay.AtDepth(bay.Ring.Map(static ring => ring.Depth).IfNone(0d));
-                section.FacesTo(bay.Floor).Iter(face => Append(mesh, bay.At(face), bay.Inward, back));
-            });
+            ArchStone.Shown(bay).Iter(stone => Append(mesh, stone.Outline, bay.Inward));
             mesh.Unweld(Rhino.RhinoMath.DefaultAngleTolerance, modifyNormals: true);
             mesh.Normals.ComputeNormals();
             return Seq<GeometryBase>(mesh);
         }));
 
-    private static void Append(Mesh mesh, Seq<Point3d> perimeter, Vector3d inward, Func<Point3d, Point3d> back) {
-        Point3d origin = perimeter[0];
-        double winding = perimeter.Zip(perimeter.Tail).Sum(pair => inward * Vector3d.CrossProduct(pair.First - origin, pair.Second - origin));
-        Seq<Point3d> ordered = winding > 0d ? perimeter.Rev() : perimeter;
-        Polyline closed = [.. ordered];
+    private static void Append(Mesh mesh, (Seq<Point3d> Front, Seq<Point3d> Back) stone, Vector3d inward) {
+        Point3d origin = stone.Front[0];
+        bool turned = stone.Front.Zip(stone.Front.Tail).Sum(pair => inward * Vector3d.CrossProduct(pair.First - origin, pair.Second - origin)) > 0d;
+        (Seq<Point3d> front, Seq<Point3d> back) = turned ? (stone.Front.Rev(), stone.Back.Rev()) : stone;
+        Polyline closed = [.. front];
         int first = mesh.Vertices.Count;
         int count = closed.Count - 1;
-        Seq<Point3d> front = ordered.Take(count).Strict();
-        mesh.Vertices.AddVertices(front + front.Map(back));
+        mesh.Vertices.AddVertices(front.Take(count) + back.Take(count));
         Seq<MeshFace> caps = toSeq(closed.TriangulateClosedPolyline()).Bind(face => Seq(
             new MeshFace(first + face.A, first + face.B, first + face.C),
             new MeshFace(first + count + face.C, first + count + face.B, first + count + face.A)));
@@ -160,18 +152,10 @@ internal static class ArchPreview {
         }));
     }
 
-    private static Seq<WidgetPart> OutlineStones(Arch bay, RingSection section, WidgetStyle seams, WidgetStyle rear) {
-        Seq<Seq<Point3d>> faces = section.FacesTo(bay.Floor).Map(bay.At).Strict();
-        double depth = bay.Ring.Map(static ring => ring.Depth).IfNone(0d);
-        return (double.Abs(depth) > Rhino.RhinoMath.ZeroTolerance ? Seq(Back()) : [])
-            .Add(Linework(seams, faces.Map(static face => (Primitive)Outline(face))));
-
-        WidgetPart Back() {
-            Func<Point3d, Point3d> moved = bay.AtDepth(depth);
-            Seq<Point3d> junctions = Seq(bay.Span.Start, bay.Span.End)
-                + Beds(section).Bind(ends => Seq(bay.At(ends.Intrados), bay.At(ends.Extrados)));
-            return Linework(rear, faces.Map(face => (Primitive)Outline(face.Map(moved)))
-                + junctions.Distinct().Map<Primitive>(point => new Primitive.Path(point, moved(point))));
-        }
-    }
+    private static Seq<WidgetPart> OutlineStones(Seq<ArchStone> stones, WidgetStyle seams, WidgetStyle rear)
+        => stones.IsEmpty ? [] : [
+            Linework(rear, stones.Map(static stone => (Primitive)Outline(stone.Outline.Back))
+                + stones.Bind(static stone => stone.Corners).Distinct().Map<Primitive>(static edge => new Primitive.Path(edge.Front, edge.Back))),
+            Linework(seams, stones.Map(static stone => (Primitive)Outline(stone.Outline.Front))),
+        ];
 }

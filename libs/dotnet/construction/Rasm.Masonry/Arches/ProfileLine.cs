@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using MathNet.Numerics;
@@ -211,6 +212,20 @@ public closed class ProfileLine {
                     && double.Abs(double.Ieee754Remainder(station - from, step)) > ArchProfile.Tolerance))
             .Distinct().OrderBy(station => direction * station)).Strict();
     }
+
+    internal static Seq<double> Broken(double from, double to, Seq<double> breaks) {
+        double direction = double.CopySign(1d, to - from);
+        return from.Cons(toSeq(breaks.Filter(at => direction * (at - from) > ArchProfile.Tolerance && direction * (to - at) > ArchProfile.Tolerance)
+            .OrderBy(at => direction * at))).Add(to).Strict();
+    }
+
+    [Description("The line between two stations as straight and circular sides that follow it to the tolerance")]
+    public Seq<ArcVertex> Traced(double from, double to, double tolerance)
+        => ArcPolygon.Traced(At, Broken(from, to, Stations.Add(1d) + Stations.Map(static station => 2d - station)), tolerance);
+
+    [Description("Clear opening under the line, down to a floor")]
+    public ArcPolygon Opening(double tolerance, double floor = 0d)
+        => new((floor < 0d ? Seq(ArchProfile.Foot, -ArchProfile.Foot).Map(foot => new ArcVertex(foot + new Complex(0d, floor))) : []) + Traced(2d, 0d, tolerance));
 
     public Seq<Complex> Sampled(double from = 0d, double to = 2d)
         => (from, to) is (0d, 2d)

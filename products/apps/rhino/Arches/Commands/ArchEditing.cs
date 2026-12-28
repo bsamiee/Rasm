@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Numerics;
 using Arches.Modeling;
 using Arches.Placement;
 using Arches.Viewport;
@@ -11,7 +10,6 @@ using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
-using Rasm.Geometry.Statics;
 using Rasm.Masonry.Arches;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
@@ -28,7 +26,6 @@ using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.Traversals;
 using Rhino;
-using Rhino.Collections;
 using Rhino.Commands;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -51,7 +48,7 @@ internal static class ArchEditing {
     };
 
     private static readonly Prompt<Seq<ObjRef>, Seq<Guid>> s_arches = Prompt.Of("Select arches", s_pickArches,
-        static picks => IO.pure(picks.Choose(static pick => Optional(pick.Object()).Bind(ArchState.OwnerOf).Map(static owner => owner.Id)).Distinct().Strict()));
+        static picks => IO.lift(() => ArchState.OwnersOf(picks.Choose(static pick => Optional(pick.Object()))).Map(static owner => owner.Id).Strict()));
 
     private static Prompt<StageStep<TState, (Seq<Guid> Ids, TState Settings)>> Arches<TState>(CommandRun run, TState settings) where TState : notnull
         => (s_arches with { Request = s_pickArches with { HoldsPreselectedObjects = run.Mode is RunMode.Scripted } })
@@ -217,31 +214,14 @@ internal static class ArchEditing {
                .Traverse(piece => Conversions.Required(doc.Objects.FindId(piece), subject: piece).Bind(member =>
                    Fault.Unless(member.IsNormal && !member.IsReference && Optional(doc.Layers.FindIndex(member.Attributes.LayerIndex))
                        .Exists(static layer => layer.IsVisible && !layer.IsLocked), RhinoReason.Unwritable, piece).Map(_ => member))).As()).OnMainThread
-           from bays in IO.lift(arch.Bays.Bind(arches => arches.Traverse(bay =>
-               bay.Section.ToFin(Fault.Of(ArchReason.Line, id)).Map(section =>
-                   (Bay: bay, Section: section, Faces: section.FacesTo(bay.Floor).Strict()))).As()))
-           let offsets = bays.Scan(0, static (start, bay) => start + bay.Faces.Count)
-           let layout = bays.Zip(offsets).Map((pair, bay) => StoneOrder(pair.First.Section, pair.First.Faces).Map(member =>
-               (Index: pair.Second + member, Bay: bay, Member: member, Layout: pair.First))).Flatten().Strict()
-           from stones in Scopes.Acquired(ArchGeometry.Stones(tolerances, arch))
-           from order in IO.lift(() => Fault.Unless(stones.Values.Count == layout.Count, RhinoReason.Mismatched, id))
+           from rows in IO.lift(() => ArchGeometry.Laid(tolerances, arch))
+           from solids in Scopes.Acquired(Scopes.Transfer(rows.Map(row => ArchGeometry.Solid(tolerances, row.Stone))))
            from source in Scopes.Acquired(Calls.Of(() => owner.Attributes.Duplicate()).OnMainThread)
            let profile = source.Name is { Length: > 0 } name ? name : arch.Shape.Type.Title
-           let numbered = layout.Map(piece => (Geometry: stones.Values[piece.Index], piece.Bay, piece.Member, piece.Layout)).Strict()
-           from attributes in Scopes.Acquired(Scopes.Transfer(numbered.Map((piece, ordinal) =>
-               IO.lift(() => piece.Geometry.GetVolume() is > 0d and < double.PositiveInfinity and var volume
-                   ? StoneData(piece.Layout.Bay.Length, piece.Layout.Section, piece.Layout.Faces[piece.Member], piece.Bay, piece.Member, volume)
-                       .Map(data => (Data: data, Volume: volume))
-                   : Fault.Of(RhinoReason.Unreadable, id, ordinal))
-                   .Bind(held => Numbered(source, ordinal + 1, measured(held.Volume), held.Data)))))
-           select (members, $"{profile} stones", numbered.Zip(attributes, static (piece, data) => new GeometryPair(piece.Geometry, data)).Strict());
-
-    internal static Seq<int> StoneOrder(RingSection section, Seq<Seq<Complex>> faces) {
-        int stones = section.Stones.Count;
-        Seq<int> jambs = toSeq(Enumerable.Range(stones, faces.Count - stones)).Strict();
-        return (jambs.Filter(index => faces[index][0].Real < 0d) + toSeq(Enumerable.Range(0, stones))
-            + jambs.Filter(index => faces[index][0].Real >= 0d).Rev()).Strict();
-    }
+           from attributes in Scopes.Acquired(Scopes.Transfer(rows.Zip(solids).Map((pair, ordinal) =>
+               IO.lift(() => pair.Second.GetVolume() is > 0d and < double.PositiveInfinity and var held ? Fin.Succ(held) : Fault.Of(RhinoReason.Unreadable, id, ordinal))
+                   .Bind(volume => Numbered(source, ordinal + 1, measured(volume), next => pair.First.Stone.Describe(next, pair.First.Row, volume))))))
+           select (members, $"{profile} stones", solids.Zip(attributes, static (solid, data) => new GeometryPair(solid, data)).Strict());
 
     private static IO<Seq<Guid>> Loosened(RhinoDoc doc, Seq<RhinoObject> source, string name, Seq<GeometryPair> pieces)
         => from placed in ObjectEdits.Add(doc, pieces)
@@ -251,34 +231,12 @@ internal static class ArchEditing {
            from removed in source.IterM(original => Calls.Accepted(() => doc.Objects.Delete(original, quiet: true, ignoreModes: false)))
            select placed;
 
-    private static Fin<ArchivableDictionary> StoneData(double span, RingSection section, Seq<Complex> face, int bay, int member, double volume) {
-        bool voussoir = member < section.Stones.Count;
-        string role = (voussoir, section.Ring.Keystone && section.Middle.Exists(member.Equals), face[0].Real < 0d) switch {
-            (true, true, _) => "Keystone",
-            (true, false, _) => "Voussoir",
-            (false, _, true) => "Left jamb",
-            _ => "Right jamb",
-        };
-        ArchivableDictionary data = new();
-        return Fault.Unless(data.Set("Bay", bay + 1) && data.Set("CourseIndex", member + 1) && data.Set("Role", role)
-            && data.Set(nameof(VolumeMassProperties.Volume), volume) && (!voussoir || RingData(data, span, section, member)),
-            RhinoReason.Unwritable, (bay, member)).Map(_ => data);
-    }
-
-    private static bool RingData(ArchivableDictionary data, double span, RingSection section, int index) {
-        (Joint start, Joint end) = section.StoneEnds(index);
-        (double inside, double outside) = section.EdgeLengths(index);
-        return data.Set("IntradosLength", inside * span) && data.Set("ExtradosLength", outside * span)
-            && data.Set("StartBedAngle", (start.Extrados - start.Intrados).Phase)
-            && data.Set("EndBedAngle", (end.Extrados - end.Intrados).Phase);
-    }
-
-    private static IO<ObjectAttributes> Numbered(ObjectAttributes source, int number, string volume, ArchivableDictionary data)
+    private static IO<ObjectAttributes> Numbered(ObjectAttributes source, int number, string volume, Func<ObjectAttributes, Fin<Unit>> described)
         => Scopes.Transfer(source.Duplicate, attributes =>
             from groups in IO.lift(attributes.RemoveFromAllGroups)
             from identity in IO.lift(() => attributes.ObjectId = Guid.Empty)
             from named in IO.lift(() => attributes.Name = number.ToString(CultureInfo.InvariantCulture))
-            from measured in Calls.Accepted(() => attributes.SetUserString(nameof(VolumeMassProperties.Volume), volume)
-                && attributes.UserDictionary.Set("Stone", data))
+            from measured in Calls.Accepted(() => attributes.SetUserString(nameof(VolumeMassProperties.Volume), volume))
+            from placed in IO.lift(() => described(attributes))
             select attributes);
 }

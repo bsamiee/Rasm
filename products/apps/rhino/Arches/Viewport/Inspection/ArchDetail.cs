@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Numerics;
+using Arches.Modeling;
 using Arches.Viewport.Controls;
 using Arches.Viewport.Drawing;
 using MathNet.Numerics;
@@ -7,6 +8,7 @@ using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.Geometry.Curves;
 using Rasm.Geometry.Statics;
+using Rasm.Masonry;
 using Rasm.Masonry.Arches;
 using Rasm.Masonry.Stability;
 using Rasm.RhinoCommon.Documents.Units;
@@ -264,9 +266,10 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Detai
                 new DetailMark.Path(outline.Map(project), GuideDrawing.Faded(GuideDrawing.Ink, 0.6d), 0.8d) { Dash = DashPattern.Of(3d, 3d) });
             Seq<DetailMark> faces = bays.Bind(bay => {
                 Point2d Front(Complex point) => At(bay.At(point));
-                return bay.Section.ToSeq().Bind(section => section.FacesTo(bay.Floor).Map(DetailMark (face, at) => bay == subject && selected == Some(at)
-                        ? new DetailMark.Path(face.Map(Front), GuideDrawing.Active, 1.5d) { Fill = GuideDrawing.Faded(GuideDrawing.Active, 0.18d) }
-                        : new DetailMark.Path(face.Map(Front), GuideDrawing.Ink, 0.9d) { Fill = GuideDrawing.Faded(GuideDrawing.Ink, 0.07d) }))
+                Option<UnitAddress> lit = from at in selected.Filter(_ => bay == subject) from section in bay.Section select section.AddressOf(at);
+                return ArchStone.Shown(bay).Map(DetailMark (stone) => lit == Some(stone.Unit.Address)
+                        ? new DetailMark.Path(stone.Face.Map(Front), GuideDrawing.Active, 1.5d) { Fill = GuideDrawing.Faded(GuideDrawing.Active, 0.18d) }
+                        : new DetailMark.Path(stone.Face.Map(Front), GuideDrawing.Ink, 0.9d) { Fill = GuideDrawing.Faded(GuideDrawing.Ink, 0.07d) })
                     .Add(new DetailMark.Path(bay.Shape.Profile.Line.Sampled().Map(Front), rising && bay == subject ? GuideDrawing.Active : GuideDrawing.Ink, 1.35d));
             });
             bool row = bays.Count > 1;
@@ -312,7 +315,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Detai
         bool joint = section.Ring.Count > 1 && ArchParts.Field(widget).Match(key => key.Within(widget.Of(ArchParameters.Joint).Key),
             () => widget.Active(ArchParameters.Joint));
         int stone = Selected(widget, arch, section, cursor, joint);
-        (Seq<Complex> inner, Seq<Complex> outer) = section.StoneOutline(stone);
+        (Seq<Complex> inner, Seq<Complex> outer) = section.StoneOutlines[stone];
         Complex tip = outer.MaxBy(static point => point.Imaginary);
         bool ring = widget.Inspecting && !widget.Held && ArchParts.HoveredStone(ArchParts.Target(widget)).IsSome;
         Point2d Projected(Complex point) => Client(arch.At(point));
@@ -362,11 +365,11 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Detai
 
             Option<DetailPlacement> Sheet(DetailProjection projection, double radius) {
                 Point2d Face(Complex point) => projection.Project(arch.At(point));
-                Option<Primitive.Inset.Model> image = State.Owner != Guid.Empty && State.Arch == State.Placed
-                    ? Some(projection.Model(radius) with { Objects = [State.Owner] }) : None;
+                Option<Primitive.Inset.Model> image = !State.Parts.IsEmpty && State.Arch == State.Placed
+                    ? Some(projection.Model(radius) with { Objects = State.Parts }) : None;
                 ColorBinding ink = GuideDrawing.Faded(GuideDrawing.Ink, image.IsSome ? 0.32d : 0.59d);
                 Option<ColorBinding> fill = image.IsNone ? Some(GuideDrawing.Faded(GuideDrawing.Ink, 0.34d)) : None;
-                Seq<DetailMark> context = section.FacesTo(arch.Floor).Map(face => face.Map(Face).Strict())
+                Seq<DetailMark> context = ArchStone.Shown(arch).Map(stone => stone.Face.Map(Face).Strict())
                     .Filter(points => points.Min(static point => point.X) <= radius && points.Max(static point => point.X) >= -radius
                         && points.Min(static point => point.Y) <= radius && points.Max(static point => point.Y) >= -radius)
                     .Map<DetailMark>(points => new DetailMark.Path(points, ink, 0.9d) { Closed = true, Fill = fill });
@@ -387,7 +390,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Detai
 
     private static Seq<DetailMark> Keyed(DocumentUnits units, Arch arch, RingSection section, int k, Func<Complex, Point2d> face, Complex first, Complex tip, double radius) {
         (double from, double to) = section.Stones[k];
-        Seq<Point2d> top = section.StoneOutline(k).Outer.Map(face).Strict();
+        Seq<Point2d> top = section.StoneOutlines[k].Outer.Map(face).Strict();
         (Point2d a, Point2d b) = (face(first), face(tip));
         double added = (tip.Imaginary - first.Imaginary) * arch.Length;
         double height = (tip.Imaginary - arch.Shape.Profile.Rise) * arch.Length;
@@ -412,7 +415,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Detai
     }
 
     private static Seq<DetailMark> Opened(double length, RingSection section, int k, Func<Complex, Point2d> face, Complex first, Complex second, double radius) {
-        (Complex prior, Complex following) = (section.StoneEnds(k - 1).End.Extrados, section.StoneOutline(k).Outer[0]);
+        (Complex prior, Complex following) = (section.StoneEnds(k - 1).End.Extrados, section.StoneOutlines[k].Outer[0]);
         (Point2d previous, Point2d next, Point2d a, Point2d b) = (face(prior), face(following), face(first), face(second));
         (double inside, double outside) = (Complex.Abs(first - second), Complex.Abs(prior - following));
         Point2d middle = previous + (next - previous) / 2d;
@@ -447,7 +450,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Detai
 
     private static Seq<DetailMark> Blocked(WidgetState<ArchState> widget, Arch arch, RingSection section, int k, Func<Complex, Point2d> face, Option<bool> ring) {
         double middle = (section.Beds[k] + section.Beds[k + 1]) / 2d;
-        (Seq<Complex> inner, Seq<Complex> outer) = section.StoneOutline(k);
+        (Seq<Complex> inner, Seq<Complex> outer) = section.StoneOutlines[k];
         (Seq<Point2d> within, Seq<Point2d> without) = (inner.Map(face).Strict(), outer.Map(face).Strict());
         Complex tip = outer.MaxBy(static point => point.Imaginary);
         (double inside, double outside) = section.EdgeLengths(k);
