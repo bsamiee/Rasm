@@ -16,6 +16,7 @@
 #include "graphics/effects/storm.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
+#include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/weather.h"
 
@@ -110,7 +111,7 @@ auto population_of(const effect_precipitation_scene& scene, const shading_camera
     const auto pitch = start / static_cast<float>(look.sheets);
     const packed_float4 stands = camera.view_to_world.rows[3];
     const std::array eye{double{stands.x}, double{stands.y}, double{stands.z}};
-    const auto wind = shading_weather_wind_at(falling.spell.wind, stands.y + (drops.speed * drops.speed / gravity));
+    const auto wind = shading_weather_wind_at(falling.spell.wind, stands.y + (drops.speed * drops.speed / standard_gravity));
     const auto fallen = std::max(drops.speed - wind.y, slowest);
     const packed_float2 slant{wind.x / fallen, wind.z / fallen};
 
@@ -199,7 +200,7 @@ auto frame_of(const effect_precipitation_scene& scene, std::span<const shading_w
         .shutter = look.shutter,
         .aperture = look.aperture,
         .inverse_focus = 1.0F / look.focus,
-        .carried = look.pace * shading_weather_mean_pace(form, shading_weather_drops_of(fall, form)).speed / gravity,
+        .carried = look.pace * shading_weather_mean_pace(form, shading_weather_drops_of(fall, form)).speed / standard_gravity,
         .mist = mean([](const shading_weather_precipitation& each) static { return each.mist; }),
         .veil = look.count * look.width * look.width * mean([](const shading_weather_precipitation& each) static { return shading_weather_extinction(each) - each.mist; }),
         .frozen = fall.frozen,

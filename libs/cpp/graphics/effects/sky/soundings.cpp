@@ -20,12 +20,11 @@ namespace {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr auto gravity = 9.80665F;
 constexpr auto dry_air_heat = 1004.0F;
 constexpr auto dry_air_constant = 287.05F;
 constexpr auto vapor_constant = 461.5F;
 constexpr auto condensation_heat = 2.501e6F;
-constexpr auto dry_cooling = gravity / dry_air_heat;
+constexpr auto dry_cooling = standard_gravity / dry_air_heat;
 constexpr auto rise_for_spread = 125.0F;
 constexpr auto step = 50.0F;
 constexpr auto ceiling_height = 20000.0F;
@@ -126,7 +125,7 @@ auto moist_cooling(float temperature, float height) -> float {
     const auto vapor = saturation_pressure(temperature);
     const auto mixed = molar_ratio * vapor / (pressure_at(height) - vapor);
     const auto released = condensation_heat * mixed / (dry_air_constant * temperature);
-    return gravity * (1.0F + released) / (dry_air_heat + condensation_heat * released * molar_ratio / temperature);
+    return standard_gravity * (1.0F + released) / (dry_air_heat + condensation_heat * released * molar_ratio / temperature);
 }
 
 auto risen(const Sounding& air, float base) -> Ascent {
@@ -136,7 +135,7 @@ auto risen(const Sounding& air, float base) -> Ascent {
         const auto warmer = held.temperature - outside;
         const bool pushed = held.energy == 0.0F && warmer > -crossed_deficit && height < base + crossed_depth;
         return held.rising && (warmer > 0.0F || pushed)
-                   ? Ascent{.temperature = held.temperature - moist_cooling(held.temperature, height + air.elevation()) * step, .top = warmer > 0.0F ? height + step : held.top, .energy = held.energy + std::max(gravity * warmer / outside, 0.0F) * step, .rising = true}
+                   ? Ascent{.temperature = held.temperature - moist_cooling(held.temperature, height + air.elevation()) * step, .top = warmer > 0.0F ? height + step : held.top, .energy = held.energy + std::max(standard_gravity * warmer / outside, 0.0F) * step, .rising = true}
                    : Ascent{.temperature = held.temperature, .top = held.top, .energy = held.energy, .rising = false};
     });
 }

@@ -16,6 +16,7 @@
 #include "graphics/scheduling/ordering.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
+#include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/weather.h"
 
@@ -56,7 +57,7 @@ auto pane_of(const packed_float3& facing, const shading_weather_wind& wind, cons
     const auto speed = std::hypot(along.x, along.y);
     const auto slant = shading_weather_slant(wind, rain, 2.0F).slant;
     return {
-        .pull = {0.0F, gravity * level},
+        .pull = {0.0F, standard_gravity * level},
         .blown = {sheltered_drag * speed * along.x, sheltered_drag * speed * along.y},
         .received = std::max(facing.y - (slant.x * facing.x) - (slant.y * facing.z), 0.0F)
     };
