@@ -61,6 +61,13 @@ public closed record DistanceField {
 
     public sealed record Capsule(Vector2 Start, Vector2 End, float From, float To) : DistanceField;
 
+    [Description("A figure from a picture of distances to its outline in red, below 0 inside, as a scanned mark or a glyph drawn by VectorReading.Distance. One shape holds one such picture")]
+    public sealed record Traced(Picture Distances, [property: Description("Half the width and height it is laid at")] Vector2 Half) : DistanceField {
+        [Description("Length one stored number stands for, 0 where the picture counts its own pixels")] public float Unit { get; init; }
+        [Description("Number its outline lies at")] public float Level { get; init; }
+        [Description("Width of its lines, 0 for a filled figure")] public float Stroke { get; init; }
+    }
+
     // --- [OPERATORS]
 
     public sealed record Placed(DistanceField Field, Vector2 Center, Angle Rotation) : DistanceField;
@@ -80,8 +87,10 @@ public closed record DistanceField {
 
     [Description("This shape at a place of a whole picture: its distance in short sides, below 0 inside, what its figures carry, its width and the share of a pixel it covers")]
     public Fin<RecordField<field_shape>> Drawn(FieldPlacement placement, PixelExtent extent)
-        => DistanceProgram.Of(this, Matrix3x2.CreateScale(1f, -1f)).Map(program => Field.Of(new field_shape { place = placement.Laid(extent), depth = (uint)program.Depth })
-            .Listing(static (ref field_shape held) => ref held.figures, [.. program.Steps.Map(static step => new field_figure { shape = step })]));
+        => from program in DistanceProgram.Of(this, Matrix3x2.CreateScale(1f, -1f))
+           let drawn = Field.Of(new field_shape { place = placement.Laid(extent), depth = (uint)program.Depth })
+               .Listing(static (ref field_shape held) => ref held.figures, [.. program.Steps.Map(static step => new field_figure { shape = step })])
+           select program.Distances.Fold(drawn, static (shape, distances) => shape.Showing(static (ref field_shape held) => ref held.picture, Some(distances)));
 
     // --- [FRAMES]
 

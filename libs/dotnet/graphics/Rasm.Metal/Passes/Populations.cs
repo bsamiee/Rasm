@@ -28,7 +28,7 @@ public static class Populations {
     [Description("The elements over nothing. What is behind them is laid under the picture this makes")]
     internal static Fin<Work> Encode(ProceduralField.PopulationLayer layer, PixelExtent extent)
         => from visits in Visits(layer, 1d / layer.Window.Map(static held => held.Extent).IfNone(extent).ShortSide)
-           from outline in layer.Outline.Traverse(static held => DistanceProgram.Of(held.Field, Matrix3x2.CreateScale(s_down))).As()
+           from outline in layer.Outline.Traverse(static held => KernelRecord.Plain(held.Field, Matrix3x2.CreateScale(s_down))).As()
            let elements = Followed(
                new FieldGraph { Time = (float)layer.Points.Elements.Time }, layer.Points.Elements, FieldControl.Place(static (ref metal_population_parameters held) => ref held.elements))
            let followed = layer.Points.Clusters.Fold(elements, static (graph, clusters) =>
