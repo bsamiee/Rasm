@@ -35,12 +35,12 @@ internal sealed record LaidLine(LayoutZone Zone, Seq<LaidUnit> Units, double Ope
     // --- [READING]
 
     internal static Seq<LaidLine> Of(MasonryOpening opening, double joint)
-        => toSeq(opening.Units.GroupBy(static unit => (unit.Work, unit.Address.Layer, Side: Is(unit, UnitKind.Jamb) ? unit.Address.Place : 0)))
+        => toSeq(opening.Units.Filter(static unit => !Is(unit, UnitKind.Mortar)).GroupBy(static unit => (unit.Work, unit.Address.Layer, Side: Is(unit, UnitKind.Jamb) ? unit.Address.Place : 0)))
             .Choose(alike => (alike.Key.Side is 0 ? Ringing(toSeq(alike).Strict(), joint) : Standing(toSeq(alike).Strict(), alike.Key.Side, joint)).ToOption().Map(line => line with {
                 Zone = line.Zone with { Name = LayoutEntry.Of(string.Create(CultureInfo.InvariantCulture, $"arch {alike.Key.Work:x8} {alike.Key.Layer} {alike.Key.Side}")) },
             })).Strict();
 
-    private static bool Is(MasonryUnit unit, UnitKind kind) => string.Equals(unit.Kind.Name, kind.Name, StringComparison.Ordinal);
+    internal static bool Is(MasonryUnit unit, UnitKind kind) => string.Equals(unit.Kind.Name, kind.Name, StringComparison.Ordinal);
 
     private static Fin<LaidLine> Ringing(Seq<MasonryUnit> units, double joint) {
         Seq<(int Course, Seq<MasonryUnit> Stones)> courses = toSeq(units.Filter(static unit => unit.IntradosSides > 0).GroupBy(static unit => unit.Address.Course).OrderBy(static row => row.Key))
@@ -286,7 +286,7 @@ internal static class WallArches {
         Seq<(Guid Id, LaidStone Stone)> Stood(RhinoObject wall, Seq<Placed<MasonryOpening>> openings)
             => openings.Filter(static opening => !opening.Value.Units.IsEmpty).Bind(opening => {
                 Func<double, Seq<LaidLine>> lines = memoUnsafe((double joint) => LaidLine.Of(opening.Value, joint));
-                return opening.Value.Units.Choose(unit => {
+                return opening.Value.Units.Filter(static unit => !LaidLine.Is(unit, UnitKind.Mortar)).Choose(unit => {
                     Point3d at = opening.ToModel * new Point3d(unit.Face.Bounds.Center.X, unit.Face.Bounds.Center.Y, (unit.Depth.IfNone(opening.Value.Depth) - unit.Kind.Projection) / 2d);
                     return toSeq(loose[unit.Address].Where(row => row.Box.Contains(at)).OrderBy(row => row.Box.Center.DistanceToSquared(at))).Head
                         .Map(row => (row.Id, Stone: new LaidStone(wall, opening, unit, openings, lines)));
