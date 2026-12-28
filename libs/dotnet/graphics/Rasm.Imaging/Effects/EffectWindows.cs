@@ -151,10 +151,10 @@ public sealed record WindowedPicture(PixelExtent Extent, IRenderer Renderer, Eff
             => held.ValueIO.Bind(known => known.Find(named).Match(Some: IO.pure, None: () => Made(graph, sweep).Bind(frames => held.SwapIO(kept => kept.AddOrUpdate(named, frames)).Map(_ => frames))));
 
         IO<Seq<PixelFrame>> Made(EffectGraph graph, EffectSweep sweep)
-            => from planned in Planned(graph.Before, sweeps, Some(sweep))
+            => from planned in Planned(graph.Before, graph.Start.Sweeps, Some(sweep))
                let windows = planned.Windows
                from streams in IO.lift(windows.Streams(windows.Parts, toSeq(Enumerable.Repeat(s_numbers, sweep.Count)).Strict(), (cell, window) =>
-                   Drawn(graph.Before, window, windows.Within(cell, window), sweeps, before =>
+                   Drawn(graph.Before, window, windows.Within(cell, window), graph.Start.Sweeps, before =>
                        from found in before.Standing(graph.Context.Number)
                        from pictures in sweep.Made(found.Input, found.Context)
                        select pictures.Map(static picture => (picture, Option<ColorEncoding>.None)))))
