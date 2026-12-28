@@ -50,11 +50,12 @@ inline auto placed_average(const metal::texture2d<float, metal::access::read> im
     const imaging_sensor sensor = capture.sensor;
     const imaging_sensor_scale scale = sensor_scale(capture);
     const uint2 sensel = position + uint2(capture.origin.x, capture.origin.y);
-    const float seconds = capture.exposure.seconds;
+    const float seconds = capture.exposure.shutter.seconds;
 
     const auto lit = [&] {
         const float4 stored = placed_average(scene, position, extent);
-        const float3 change = float3(capture.flicker.depth) * (sensor_flicker_share(capture.flicker, capture.flicker.start + float(sensel.y) * sensor.line, seconds) - 1.0F);
+        const float opened = capture.flicker.start + imaging_shutter_delay(capture.exposure.shutter, (float2(sensel) + 0.5F) / float2(extent));
+        const float3 change = float3(capture.flicker.depth) * (sensor_flicker_share(capture.flicker, opened, seconds) - 1.0F);
         const float3 steady = metal::is_null_texture(lamp) ? stored.rgb * (1.0F + change) : stored.rgb + change * placed_average(lamp, position, extent).rgb;
         const float3 smeared = metal::is_null_texture(columns) ? steady : steady + sensor.smear * columns.read(uint2(position.x * columns.get_width() / extent.x, 0U)).rgb;
         const float3 rgb = gamut_conversion(capture.working, rec709_gamut) * smeared;

@@ -45,7 +45,7 @@ auto quiet(imaging_sensor_filter filter, NSUInteger rows) -> imaging_sensor_capt
         .sensor = sensor,
         .flicker = {},
         .development = imaging_sensor_development_camera,
-        .exposure = {.seconds = 0.01F, .sensitivity = 0.001F, .transmission = 1.0F},
+        .exposure = {.shutter = {.seconds = 0.01F, .opening = 0.0F, .closing = 0.0F, .phase = 0.0F, .readout = {}}, .sensitivity = 0.001F, .transmission = 1.0F},
         .height = 1.0e-6F * pitch * static_cast<float>(rows),
         .bias = 0.0F,
         .temperature = 293.0F,
@@ -102,9 +102,8 @@ TEST_CASE("Rows read in turn band under a flashing lamp, and not where the shutt
     with_image(1, rows, [&](const Image& image) {
         auto capture = quiet(imaging_sensor_filter_none, rows);
         capture.sensor.response[1] = {0.2F, 0.7F, 0.1F, 0.0F};
-        capture.sensor.line = static_cast<float>(line);
-        capture.exposure.seconds = seconds;
-        capture.flicker = {.depth = {.x = 1.0F, .y = 1.0F, .z = 1.0F}, .frequency = static_cast<float>(cycles), .duty = 0.0F, .start = 0.0F};
+        capture.exposure.shutter = {.seconds = seconds, .opening = 0.0F, .closing = 0.0F, .phase = 0.5F, .readout = {0.0F, static_cast<float>(line * rows)}};
+        capture.flicker = {.depth = {.x = 1.0F, .y = 1.0F, .z = 1.0F}, .frequency = static_cast<float>(cycles), .duty = 0.0F, .start = static_cast<float>(line * (rows - 1U) / 2.0)};
         const auto scene = image.solid({0.18F, 0.18F, 0.18F, 1.0F}, 1U, rows);
         const auto lit = image.pass("imaging_sensor_expose", {scene}, {image.uniform(capture)});
         capture.flicker.depth = {};
