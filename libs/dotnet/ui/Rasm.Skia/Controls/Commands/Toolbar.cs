@@ -167,7 +167,7 @@ public sealed record Toolbar<TState>(Seq<Row<TState>> Rows, Snapshot<TState> Sta
 
     internal static Seq<Command<Unit>> Listed(Seq<Command<TState>> commands, Snapshot<TState> state)
         => commands.Filter(command => CommandState.Targets(state).ForAll(command.Shown))
-            .Bind(command => CommandState.ChoicesFor(command, state).Map(CommandsIn).IfNone([command]))
+            .Bind(command => CommandState.ChoicesFor(command, state).Map(static rows => toSeq(rows.Bind(static row => row.Preorder()).OfType<Command<TState>>())).IfNone([command]))
             .Map(command => (Command<Unit>)new Command<Unit>.Run(_ => CommandState.Resolve(command, state) switch {
                 CommandState<TState>.Executable { Run: var run } => run,
                 CommandState<TState>.Refused { Reason: var reason } => reason,
@@ -180,13 +180,6 @@ public sealed record Toolbar<TState>(Seq<Row<TState>> Rows, Snapshot<TState> Sta
                 Appearance = new RowAppearance { Icon = Some(command.Icon), Keys = command.Keys },
                 Emphasis = command.Emphasis,
             });
-
-    private static Seq<Command<TState>> CommandsIn(Seq<Row<TState>> rows)
-        => rows.Bind(static row => row switch {
-            Command<TState> offered => Seq(offered),
-            Group<TState> group => CommandsIn(group.Children),
-            Field<TState> or Display<TState> => [],
-        });
 }
 
 internal readonly record struct CommandEntry<TState>(Key Key, Row<TState> Row, Option<Key> Scope, Option<string> Section) where TState : notnull {

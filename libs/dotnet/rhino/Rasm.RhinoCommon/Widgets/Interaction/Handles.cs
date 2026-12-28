@@ -307,7 +307,7 @@ public static class Handles {
     public static CommandDefinition Editing<TState>(string name, string prompt, Seq<Handle<TState>> handles, Func<CommandRun, IO<StateSource<TState>>> source,
         Func<CommandRun, StateSource<TState>, Seq<Command<TState>>> commands) where TState : notnull
         => new(name, run => source(run).Bind(held => run.Edit(
-                prompt, held, state => handles.Filter(handle => handle.Offered(state)).Map(static handle => handle.Value).Strict(), commands(run, held))),
+                prompt, held, state => handles.Filter(handle => handle.Offered(state)).Map(static handle => handle.Value).Strict(), [.. commands(run, held)])),
             CommandProperties.Of(Option<TState>.None, handles.Map(static handle => handle.Value)));
 
     // --- [MOTIONS]

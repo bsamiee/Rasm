@@ -114,6 +114,14 @@ public sealed record Group<TState>(params Seq<Row<TState>> Rows) : Row<TState> w
             Args = outer => scope.Read(outer).Map(Args).IfNone([]),
         }, scope);
 
+    internal override Group<TState> Beneath<TRow>(Func<TRow, Option<TRow>> change)
+        => this with {
+            Rows = Rows.Rewritten(change),
+            On = On.Bind(on => on.Rewritten(change)),
+            Actions = Actions.Rewritten(change),
+            Content = ReferenceEquals(Content, s_empty) ? Content : (snapshot, query) => Content(snapshot, query).Rewritten(change),
+        };
+
     // --- [SHAPES]
 
     private static Seq<Group<TState>> Groups(Seq<StateMember> members) {
@@ -166,4 +174,17 @@ public static class Group {
     public static Seq<Group<TState>> Derived<TState>() where TState : notnull => Group<TState>.s_shaped.Value;
 
     public static Seq<Group<TState>> Opened<TState>() where TState : notnull => Group<TState>.s_opened.Value;
+
+    extension<TSlot>(TSlot row) where TSlot : Row {
+        public Option<TSlot> Rewritten<TRow>(Func<TRow, Option<TRow>> change) where TRow : Row
+            => row.Beneath(change) switch {
+                TSlot kept and TRow found => change(found).Map(next => next is TSlot fitting ? fitting : kept),
+                TSlot kept => kept,
+                _ => row,
+            };
+    }
+
+    extension<TSlot>(Seq<TSlot> rows) where TSlot : Row {
+        public Seq<TSlot> Rewritten<TRow>(Func<TRow, Option<TRow>> change) where TRow : Row => rows.Choose(row => row.Rewritten(change)).Strict();
+    }
 }

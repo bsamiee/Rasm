@@ -70,7 +70,9 @@ internal sealed class SessionPanes<TState>(
             + (toasts.IsEmpty ? Seq<PaneContent>() : Seq(new PaneContent(Slots.Notices, declared.NoticesAt, Tier.Card,
                 new Notices(toasts.Map(toast => (toast.Key, Toast: toast.Toast.In(messages, mount.Theme.Host.Format.Culture), toast.Lifetime)), dismissToast))))
             + question.ToSeq()
-            + search.Map(open => new PaneContent(Slots.Search, new Place.Modal(), Tier.Menu, new Menu<TState>(Closing(open.Rows), Closing(snapshot, open.Rows)) {
+            + search.Map(open => new PaneContent(Slots.Search, new Place.Modal(), Tier.Menu, new Menu<TState>(
+                open.Rows.Rewritten((Command<TState>.Run run) => run with { Effect = held => run.Effect(held).Map(effect => effect.Bind(_ => unsearched)) }),
+                Closing(snapshot, open.Rows)) {
                 Messages = messages,
                 Query = Some(new Bound<string>(Slots.Search, nameof(Interface<>.Search), Some(open.Query), editSearch) { Settable = true }),
                 Preview = item => Recording(layout, open.Rows, item),
@@ -176,7 +178,7 @@ internal sealed class SessionPanes<TState>(
         };
 
     private Option<View> Recording(SessionLayout layout, Seq<Row<TState>> rows, Key key)
-        => from row in Interface<TState>.Within(rows).Find(row => row is Command<TState> && row.Key == key)
+        => from row in rows.Bind(static row => row.Preorder()).Find(row => row is Command<TState> && row.Key == key)
            let chord = layout.Keys.Find(key) | row.Keys
            select (View)new ShortcutField(Bounded(key, chord, (next, recorded) => next with { Keys = next.Keys.AddOrUpdate(key, recorded) }) with {
                Name = row.Name.IfNone(key.Identifier),
@@ -184,7 +186,7 @@ internal sealed class SessionPanes<TState>(
            });
 
     private Snapshot<TState> Closing(Snapshot<TState> snapshot, Seq<Row<TState>> rows) {
-        HashSet<Key> kept = toHashSet(Interface<TState>.Within(rows).Choose(static row => row switch {
+        HashSet<Key> kept = toHashSet(rows.Bind(static row => row.Preorder()).Choose(static row => row switch {
             Field<TState, bool> or Command<TState> or Display<TState> or Group<TState> => Option<Key>.None,
             Field<TState> field => Some(field.Property.Key),
         }));
@@ -192,11 +194,4 @@ internal sealed class SessionPanes<TState>(
             Edited = (property, edit) => snapshot.Edited(property, edit).Bind(_ => when(edit.Phase == EditPhase.Commit && !kept.Contains(property.Key), unsearched).As()),
         };
     }
-
-    private Seq<TRow> Closing<TRow>(Seq<TRow> rows) where TRow : Row<TState>
-        => rows.Map(row => (TRow)((Row<TState>)row switch {
-            Command<TState>.Run operation => operation with { Effect = state => operation.Effect(state).Map(run => run.Bind(_ => unsearched)) },
-            Group<TState> group => group with { Rows = Closing(group.Rows), Actions = Closing(group.Actions) },
-            Field<TState> or Command<TState> or Display<TState> => (Row<TState>)row,
-        }));
 }

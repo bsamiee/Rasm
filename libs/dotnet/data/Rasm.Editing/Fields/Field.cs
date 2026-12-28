@@ -21,6 +21,15 @@ public abstract record Field<TState> : Row<TState> where TState : notnull {
 
     public abstract override Field<TOuter> Under<TOuter>(StateScope<TOuter, TState> scope);
 
+    internal abstract override Field<TState> Beneath<TRow>(Func<TRow, Option<TRow>> change);
+
+    private protected TField Changed<TField, TRow>(TField field, Func<TRow, Option<TRow>> change) where TField : Field<TState> where TRow : Row
+        => field with {
+            Folded = Folded.Bind(group => group.Rewritten(change)),
+            Actions = Actions.Rewritten(change),
+            Action = Action.Bind(held => held.Command.Rewritten(change).Map(command => (command, held.Active))),
+        };
+
     private protected TField Nested<TOuter, TField>(TField field, StateScope<TOuter, TState> scope)
         where TOuter : notnull where TField : Field<TOuter>
         => Lifted(field with {
@@ -52,6 +61,9 @@ public sealed record Field<TState, T>(Property<TState, T> Member) : Field<TState
             Face = Faced(Face, scope),
             Presets = Presets.Map(preset => (scope.Worded(preset.Name), preset.Value)),
         }, scope);
+
+    internal override Field<TState, T> Beneath<TRow>(Func<TRow, Option<TRow>> change)
+        => Changed(this, change) with { Face = (state, value) => Face(state, value).Rewritten(change) };
 }
 
 public sealed record Items<TState, T>(Property<TState, Seq<T>> Member) : Field<TState> where TState : notnull where T : notnull {
@@ -109,4 +121,11 @@ public sealed record Items<TState, T>(Property<TState, Seq<T>> Member) : Field<T
             Removable = Removable,
         }, scope);
     }
+
+    internal override Items<TState, T> Beneath<TRow>(Func<TRow, Option<TRow>> change)
+        => Changed(this, change) with {
+            Face = (state, item) => Face(state, item).Rewritten(change),
+            Selected = Selected.Bind(field => field.Rewritten(change)),
+            Added = Added.Bind(command => command.Rewritten(change)),
+        };
 }

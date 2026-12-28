@@ -190,8 +190,18 @@ public static class PromptOptions {
             => Property is Property<TState, TValue> { Write.IsSome: true } typed ? Lowered(typed, State, Changed, Targets) : None;
     }
 
-    private sealed record Commanding<TState, T>(TState State, Func<Commit<TState>, IO<T>> Changed, Option<Func<IO<T>>> AfterOperation)
+    private sealed record Listing<TState, T>(TState State, Func<Commit<TState>, IO<T>> Changed, Option<Func<IO<T>>> AfterOperation, Seq<TState> Targets)
         : CommandReader<TState, Option<Func<GetBaseClass, RhinoDoc, IO<PromptOption<T>>>>> where TState : notnull {
+        internal Seq<Func<GetBaseClass, RhinoDoc, IO<PromptOption<T>>>> Rows(Row<TState> row)
+            => (row switch {
+                Command<TState> command => command.Read(this),
+                Field<TState> field when field.Shown(State) => Property(field.Property with { Name = field.Name.IfNone(field.Property.Name) }),
+                Field<TState> or Group<TState> or Display<TState> => None,
+            }).ToSeq() + (row.Shown(State) ? row.Children.Bind(Rows) : []);
+
+        internal Option<Func<GetBaseClass, RhinoDoc, IO<PromptOption<T>>>> Property(Property<TState> property)
+            => property.Open(new Lowering<TState, T>(property, State, Changed, Targets));
+
         public override Option<Func<GetBaseClass, RhinoDoc, IO<PromptOption<T>>>> Read(Command<TState>.Change change)
             => Some(Labeled(change, (getter, name) => Plain(getter, name, None, hidden: !change.Shown(State), () => Changed(new Commit<TState>(name.English, change.Apply)))));
 
@@ -224,12 +234,11 @@ public static class PromptOptions {
         => new() { Rows = Words(choices.Map(static choice => choice.Name)).Zip(choices, static (word, choice) => Choose(word, choice.Chosen).Rows).Bind(identity).Strict() };
 
     public static PromptOptions<T> Of<TState, T>(Seq<Property<TState>> properties, TState state, Func<Commit<TState>, IO<T>> changed,
-        Seq<Command<TState>> commands = default, Option<Func<IO<T>>> afterOperation = default, Seq<TState> targets = default)
-        where TState : notnull
-        => new() {
-            Rows = (properties.Choose(property => property.Open(new Lowering<TState, T>(property, state, changed, targets)))
-                + commands.Choose(command => command.Read(new Commanding<TState, T>(state, changed, afterOperation)))).Strict(),
-        };
+        Seq<Row<TState>> rows = default, Option<Func<IO<T>>> afterOperation = default, Seq<TState> targets = default)
+        where TState : notnull {
+        Listing<TState, T> listing = new(state, changed, afterOperation, targets);
+        return new() { Rows = (properties.Choose(listing.Property) + rows.Bind(listing.Rows)).Strict() };
+    }
 
     internal static PromptOptions<T> Choices<TValue, T>(string prompt, Seq<TValue> items, Option<TValue> current, Func<TValue, IO<T>> chosen) where TValue : notnull
         => items.Traverse(static item => ScriptWord.OptionName(NameOf(item)).Map(name => (Item: item, Name: name))).As().Match(

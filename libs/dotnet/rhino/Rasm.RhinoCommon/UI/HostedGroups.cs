@@ -1,6 +1,5 @@
 using Rasm.Editing;
 using Rasm.Editing.Fields;
-using Rasm.Editing.Properties;
 using Rasm.Eto;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Settings;
@@ -83,26 +82,7 @@ public static class HostedGroups {
            };
 
     private static Option<Commit<TState>> Reset<TState>(Seq<Group<TState>> groups) where TState : notnull
-        => Some(Fields(groups.Map(static Row<TState> (group) => group)).Choose(static member => member.Read(Defaults<TState>.Instance)).Strict())
+        => Some(groups.Bind(static group => group.Preorder()).Choose(static row => row is Field<TState> field ? field.Property.Reset : None).Strict())
             .Filter(static steps => !steps.IsEmpty)
             .Map(static steps => new Commit<TState>(nameof(Mounted.Reset), state => steps.FoldM(state, static (held, step) => step(held)).As()));
-
-    private static Seq<Field<TState>> Fields<TState>(Seq<Row<TState>> rows) where TState : notnull
-        => rows.Bind(static row => row switch {
-            Field<TState> field => field.Cons(Fields(field.Folded.Map(static Row<TState> (group) => group).ToSeq())),
-            Group<TState> group => Fields(group.Rows + group.On.Map(static Row<TState> (field) => field).ToSeq()),
-            Command<TState> or Display<TState> => [],
-        });
-
-    private sealed record Defaults<TState> : FieldReader<TState, Option<Func<TState, Fin<TState>>>> where TState : notnull {
-        internal static Defaults<TState> Instance { get; } = new();
-
-        public override Option<Func<TState, Fin<TState>>> Read<T>(Field<TState, T> field) => Defaulted(field.Member);
-
-        public override Option<Func<TState, Fin<TState>>> Read<T>(Items<TState, T> items) => Defaulted(items.Member);
-
-        private static Option<Func<TState, Fin<TState>>> Defaulted<T>(Property<TState, T> member) where T : notnull
-            => member.Default.Filter(_ => member.Write.IsSome).Map<Func<TState, Fin<TState>>>(read => state =>
-                read(state).Match(Some: rest => member.Written(state, rest), None: () => state));
-    }
 }

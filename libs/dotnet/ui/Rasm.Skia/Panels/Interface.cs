@@ -11,7 +11,6 @@ using Rasm.Skia.Media;
 using Rasm.Skia.Mounting;
 using Rasm.Skia.Styling;
 using SkiaSharp;
-using SuperLinq;
 using UnitsNet;
 
 namespace Rasm.Skia.Panels;
@@ -59,9 +58,6 @@ public sealed record Interface<TState>(params Seq<Tool<TState>> Tools) where TSt
         Seq<Tool<TState>> shown = Shown(snapshot);
         return pane.Tools.IsEmpty || (shown.Find(tool => tool.Key == chosen) || shown.Head).Exists(tool => pane.Tools.Exists(tool.Key.Equals));
     }
-
-    internal static Seq<Row<TState>> Within(Seq<Row<TState>> rows)
-        => rows.Bind(static row => toSeq(SuperEnumerable.TraverseDepthFirst(row, static child => child.Children)));
 }
 
 public sealed record LivePicturePolicy {

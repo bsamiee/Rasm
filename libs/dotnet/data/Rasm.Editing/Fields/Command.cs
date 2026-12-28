@@ -44,6 +44,9 @@ public abstract record Command<TState> : Row<TState> where TState : notnull {
                 Emphasis = Emphasis,
             }, scope);
 
+        internal override Choose<T> Beneath<TRow>(Func<TRow, Option<TRow>> change)
+            => this with { Face = (state, item) => Face(state, item).Rewritten(change) };
+
         public Change Choice(T value, Item<T> face, Key owner, uint position)
             => new(state => Offered(state).Exists(candidate => EqualityComparer<T>.Default.Equals(candidate, value))
                 ? Apply(state, value) : Fault.Of(EditingReason.Missing, value)) {
@@ -59,6 +62,8 @@ public abstract record Command<TState> : Row<TState> where TState : notnull {
     public abstract TResult Read<TResult>(CommandReader<TState, TResult> reader);
 
     public abstract override Command<TOuter> Under<TOuter>(StateScope<TOuter, TState> scope);
+
+    internal override Command<TState> Beneath<TRow>(Func<TRow, Option<TRow>> change) => this;
 }
 
 public abstract record CommandReader<TState, TResult> where TState : notnull {

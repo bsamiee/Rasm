@@ -45,6 +45,14 @@ public sealed record Item<T>(string Name) where T : notnull {
             Body = Body.Map(group => group.Under(scope)),
             Actions = Actions.Map(action => action.Under(scope)),
         };
+
+    internal Item<T> Rewritten<TRow>(Func<TRow, Option<TRow>> change) where TRow : Row
+        => this with {
+            On = On.Bind(on => on.Rewritten(change)),
+            Value = Value.Bind(value => value.Rewritten(change)),
+            Body = Body.Rewritten(change),
+            Actions = Actions.Rewritten(change),
+        };
 }
 
 [Description("What a list reads of every item it holds. It makes the item itself once that comes into view, so thousands stay quick")]

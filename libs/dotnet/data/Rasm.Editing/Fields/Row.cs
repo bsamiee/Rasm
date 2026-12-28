@@ -2,6 +2,7 @@ using System.Linq.Expressions;
 using System.Numerics;
 using System.Reflection;
 using Rasm.Editing.Properties;
+using SuperLinq;
 
 namespace Rasm.Editing.Fields;
 
@@ -25,6 +26,8 @@ public abstract record Row {
     private protected abstract Assembly Home { get; }
 
     private protected virtual Option<(string Name, Option<string> Help, Key Key)> Origin => None;
+
+    internal abstract Row Beneath<TRow>(Func<TRow, Option<TRow>> change) where TRow : Row;
 
     // --- [FIELDS]
 
@@ -71,7 +74,11 @@ public closed record Row<TState> : Row where TState : notnull {
 
     private protected sealed override Assembly Home => typeof(TState).Assembly;
 
+    public Seq<Row<TState>> Preorder() => toSeq(SuperEnumerable.TraverseDepthFirst(this, static row => row.Children));
+
     public abstract Row<TOuter> Under<TOuter>(StateScope<TOuter, TState> scope) where TOuter : notnull;
+
+    internal abstract override Row<TState> Beneath<TRow>(Func<TRow, Option<TRow>> change);
 
     private protected TRow Lifted<TOuter, TRow>(TRow lifted, StateScope<TOuter, TState> scope) where TOuter : notnull where TRow : Row<TOuter>
         => lifted with {
@@ -94,6 +101,8 @@ public abstract record Display<TState> : Row<TState> where TState : notnull {
     private protected Display() { }
 
     public abstract override Display<TOuter> Under<TOuter>(StateScope<TOuter, TState> scope);
+
+    internal sealed override Display<TState> Beneath<TRow>(Func<TRow, Option<TRow>> change) => this;
 }
 
 public sealed record Display<TState, TContent>(Func<TState, Option<Spot>, Option<TContent>> Content) : Display<TState> where TState : notnull where TContent : notnull {
