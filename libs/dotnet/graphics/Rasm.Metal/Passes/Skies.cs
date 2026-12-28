@@ -111,6 +111,9 @@ internal static class Atmospheres {
     [Description("Turn from the axes of a sky, y up, to those of the world")]
     internal static Vector3 Level(Vector3 direction) => Vector3.TransformNormal(direction, Matrix4x4.Transpose(s_upright));
 
+    [Description("A matrix that takes places of the world, as one that takes those of a world with y up")]
+    internal static Matrix4x4 Level(Matrix4x4 taken) => Matrix4x4.Transpose(s_upright) * taken;
+
     private static float Most(MPSImage image) => image.PixelFormat is MTLPixelFormat.RGBA16Float ? (float)Half.MaxValue : float.MaxValue;
 
     private static KernelRows Cataloged(Seq<SkyStar> stars)
