@@ -1,12 +1,10 @@
 #include "shallow_water.h"
 
 #include <Metal/Metal.h>
-#include <objc/objc.h>
 
 #include <array>
 #include <cstdint>
 #include <memory>
-#include <ranges>
 
 #include "foam.hxx"
 #include "graphics/scheduling/errors.hxx"
@@ -27,6 +25,7 @@ struct Shallows {
 
     static constexpr std::uint32_t velocity = simulation_shallow_role_velocity;
     static constexpr std::uint32_t openness = simulation_shallow_role_openness;
+    static constexpr bool keeps_raised = true;
 
     static auto kept(const simulation_shallow_scene&) -> Kept { return {}; }
 
@@ -51,16 +50,6 @@ struct Shallows {
             {.role = simulation_shallow_role_state, .unit = parameter_unit_meter, .first = 3U},
             {.role = openness, .first = 3U},
         }};
-    }
-
-    template <typename Scene>
-    static auto joined(const Scene& held, const Scene& next) -> Scene {
-        const id<MTLTexture> _Nullable before = next.stated.raised == nil ? held.stated.raised : nil;
-        auto both = next;
-        both.stated.raised = before != nil ? before : next.stated.raised;
-        both.needs.named.append_range(held.needs.named | std::views::filter([before](const Named& row) { return before != nil && row.allocation == before; }));
-        both.needs.passing = next.needs.passing || (before != nil && held.needs.passing);
-        return both;
     }
 };
 

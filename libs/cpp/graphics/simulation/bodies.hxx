@@ -129,9 +129,14 @@ public:
         Needs needs{};
 
         auto joined(const Scene& next) const -> Scene
-            requires requires(const Scene& scene) { Problem::joined(scene, scene); }
+            requires requires { Problem::keeps_raised; }
         {
-            return Problem::joined(*this, next);
+            const id<MTLTexture> _Nullable before = next.stated.raised == nil ? stated.raised : nil;
+            auto both = next;
+            both.stated.raised = before != nil ? before : next.stated.raised;
+            both.needs.named.append_range(needs.named | std::views::filter([before](const Named& row) { return before != nil && row.allocation == before; }));
+            both.needs.passing = next.needs.passing || (before != nil && needs.passing);
+            return both;
         }
     };
 
