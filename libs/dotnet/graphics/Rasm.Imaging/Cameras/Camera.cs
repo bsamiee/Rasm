@@ -58,7 +58,8 @@ public sealed partial record LensFocus {
                 ImagingReason.Range, this)
             .Map(_ => this);
 
-    private Lens_focus Optics => new() {
+    [Description("As a shader reads it")]
+    public Lens_focus Parameters() => new() {
         focal_length = (float)FocalLength.Meters, f_number = FNumber, sensor_height = (float)SensorHeight.Meters, distance = (float)Distance.Meters,
         tilt = new Vector2((float)TiltAcross.Radians, (float)TiltUp.Radians), curvature = (float)Curvature.InverseMeters,
     };
@@ -66,7 +67,7 @@ public sealed partial record LensFocus {
     [Description("Lens that blurs what is far away by this share of the picture's height")]
     public static Fin<LensFocus> Blurring(LensProjection view, UnitsNet.Length distance, double blur) {
         LensFocus open = new LensFocus { FocalLength = UnitsNet.Length.FromMeters(double.Min(0.05d, (double)distance.Meters / 8d)), Distance = distance, FNumber = 1f }.On(view);
-        return (open with { FNumber = CameraTypes.lens_f_number(open.Optics, (float)blur) }).Focusing;
+        return (open with { FNumber = CameraTypes.lens_f_number(open.Parameters(), (float)blur) }).Focusing;
     }
 
     [Description("The same focus over the sensor a view looks through")]
@@ -82,7 +83,7 @@ public sealed partial record LensFocus {
 
     [Description("Lens a share of the way through a pull, its distance even with the turn of the ring and its opening even in stops")]
     public LensFocus Pulled(LensFocus to, double share) {
-        Lens_focus pulled = CameraTypes.lens_pulled(Optics, to.Optics, (float)share);
+        Lens_focus pulled = CameraTypes.lens_pulled(Parameters(), to.Parameters(), (float)share);
         return new() {
             FocalLength = UnitsNet.Length.FromMeters(pulled.focal_length), FNumber = pulled.f_number, SensorHeight = UnitsNet.Length.FromMeters(pulled.sensor_height),
             Distance = UnitsNet.Length.FromMeters(pulled.distance), TiltAcross = Angle.FromRadians(pulled.tilt.X), TiltUp = Angle.FromRadians(pulled.tilt.Y),
