@@ -106,7 +106,7 @@ typedef struct SUBJECT(form) material_leaf_form {
 typedef struct SUBJECT(pattern) material_venation {
     material_vein_course course MEANING("Way the veins leave the foot");
     float midrib PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Diameter of a main vein at the foot") USUAL(0.0005F, 0.004F);
-    float spacing PARAMETER(parameter_unit_meter, 0.0005F, 1.0F, "Distance between side veins, between parallel ones where the blade is widest, or least between forked ones") USUAL(0.001F, 0.02F);
+    float spacing PARAMETER(parameter_unit_meter, 0.0001F, 1.0F, "Distance between side veins, between parallel ones where the blade is widest, or least between forked ones") USUAL(0.00025F, 0.02F);
     float side PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Diameter of a side vein where it leaves") USUAL(0.0002F, 0.001F);
     float angle PARAMETER(parameter_unit_radian, 0.1F, 1.5F, "Angle a side vein leaves its main vein at") USUAL(0.6F, 1.2F);
     float curl PARAMETER(parameter_unit_per_meter, 0.0F, 200.0F, "Turn of a side vein toward the tip for each meter it runs out");
@@ -231,6 +231,14 @@ typedef struct ROLE(substance, 0.25F) SUBJECT(form) material_leaf {
 
     MEANING("Blade, stalk and hairs, that large and at a place along and across from the foot of the blade, by the node of a shoot the part names") auto grown(
         const Surface_state& held, const Dual_vector<2, 2>& place, const float size) const -> Surface_state;
+
+    MEANING("Light returned by a leaf and what lies beneath it, and the light that gets through both") [[gnu::always_inline]] static auto backed(
+        const shading_surface_properties& blade, const shading_surface_properties& support) -> shading_surface_properties {
+        const float hiding = support.opacity;
+        const graphics::shading::Sheet behind = graphics::shading::sheet_light(support) * float3(hiding) + graphics::shading::Sheet{float3(0.0F), float3(1.0F - hiding)};
+        const auto light = laid_over(graphics::shading::sheet_light(blade), behind);
+        return with<&shading_surface_properties::opacity, &shading_surface_properties::thin_wall>(graphics::shading::lit_through(blade, light), 1.0F, float(metal::any(light.transmitted > 0.0F)));
+    }
 
     MEANING("With the drop that hangs from the lowest tip, the foot of the blade and the way to its tip given in the plane it was formed in") [[gnu::always_inline]] auto dripping(
         const Surface_state& laid, const float2 foot, const float2 way, const float size) const -> Surface_state {
@@ -661,9 +669,7 @@ static inline auto veil(const float3 color, const float share) -> Pigment { retu
             const float2 way = -bearing(distance * bend - (side > 0U ? angle : -angle) * (1.0F + 0.5F * stray.z));
             const auto blade = metal::transpose(rotation(way)) * ((place - foot) * (1.0F / size)) + end;
             const Surface_state top = own.grown(held.with<&Surface_state::height, &Surface_state::coat, &Surface_state::part>(Dual<2>(), Dual<2>(), node + 1U), blade, size);
-            const float hiding = under.surface.opacity;
-            const graphics::shading::Sheet behind = graphics::shading::sheet_light(under.surface) * float3(hiding) + graphics::shading::Sheet{float3(0.0F), float3(1.0F - hiding)};
-            const auto through = with<&shading_surface_properties::opacity>(graphics::shading::lit_through(top.surface, laid_over(graphics::shading::sheet_light(top.surface), behind)), 1.0F);
+            const auto through = material_leaf::backed(top.surface, under.surface);
             const Dual<2> area = with<&Dual<2>::value>(shape_coverage(top.edge), top.surface.opacity);
             const Surface_state laid = Heaped{.name = name}.over(under, top.with<&Surface_state::surface>(through), material_heap{.draping = 1.0F}, {.edge = top.edge}, area, 0.0F, leaf.thickness);
             const Dual<2> nearest = laid.surface.opacity > 0.0F ? laid.edge : min(laid.edge, top.edge);

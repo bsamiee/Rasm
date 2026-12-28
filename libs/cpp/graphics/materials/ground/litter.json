@@ -30,7 +30,30 @@
         },
         "birch": { "base": "maple", "leaf": { "base": "birch", "form": { "length": 0.07, "width": 0.05 } }, "heap": { "share": 1.4, "least": 0.43, "seed": 4 }, "curl": 0.7, "lift": 0.25, "source": "studies/evidence/masonry/ground.md [07]: silver birch, blade 30 to 70 by 25 to 50 mm" },
         "magnolia_skeleton": { "base": "oak", "leaf": "magnolia_skeleton", "heap": { "share": 0.25, "least": 0.7, "seed": 5 }, "curl": 0.5, "source": "Assumed: a few leaves whose veins alone are left, as gathered under a magnolia" },
-        "ryegrass": { "leaf": "grass_blade", "heap": { "share": 7.0, "least": 0.45, "depth": 0.012, "draping": 0.3, "blades": 16, "disorder": 3.1416, "seed": 6 }, "curl": 0.0, "lift": 0.85, "turned": 0.35, "porosity": 0.2, "variety": 0.8, "source": "studies/evidence/masonry/ground.md [07]: perennial ryegrass" },
+        "ryegrass": {
+            "leaf": { "base": "grass_blade", "youth": 0.72 },
+            "heap": { "share": 3.42, "least": 0.65, "depth": 0.0012, "draping": 0.36, "blades": 10, "disorder": 3.1416, "clustering": { "reach": [0.14, 0.14, 0.0], "contrast": 0.32 }, "seed": 6 },
+            "lift": 0.075,
+            "turned": 0.35,
+            "porosity": 0.2,
+            "variety": 0.8,
+            "source": "Why Grasslands? European Grassland Federation proceedings 2024, PDF p. 638, reports 4400 tillers per square meter under regular cutting. With ten projected blades per fan by assumption, lengths of 65 to 100 percent of 45 mm, widths up to 4 mm and the taper of grass_blade, the summed area is 3.42 square meters per square meter. Lift, clustering and the mix of growth stages are choices."
+        },
+        "haircap": {
+            "base": "ryegrass",
+            "leaf": {
+                "form": { "length": 0.012, "width": 0.00145, "widest": 0.3, "slimness": 0.6, "bow": 0.0014, "cup": 0.00009 },
+                "veins": { "midrib": 0.00017, "side": 0.0, "spacing": 0.00028 },
+                "living": { "base": "summer_green", "browning": 0.21 },
+                "young": { "base": "thin_green", "chlorophyll": 0.000083, "browning": 0.09 },
+                "thickness": 0.000085,
+                "youth": 0.94
+            },
+            "heap": { "share": 4.0, "least": 0.5, "blades": 11, "depth": 0.0009, "draping": 0.7, "clustering": { "reach": [0.05, 0.05, 0.0], "contrast": 0.7 }, "seed": 17 },
+            "lift": 0.11,
+            "turned": 0.12,
+            "source": "Polytrichum blades 6 to 12 mm long, studies/evidence/masonry/ground.md [07]. The blade width, number of leaves on a crown and the green of the growing tips are estimates."
+        },
         "meadow_grass": {
             "base": "ryegrass",
             "leaf": { "form": { "length": 0.15, "bow": 0.03 } },
@@ -145,7 +168,21 @@
             "source": "studies/evidence/masonry/ground.md [03]: wheels throw stones above 20 mm. Crushed stones of 22 mm are 0.41 as thick as broad and 0.72 as broad as long"
         },
         "moss_leaf": { "length": 0.012, "width": 0.1, "widest": 0.3, "slimness": 0.6, "bow": 0.2, "thickness": 0.0001, "fullness": 2.0, "tilt": 0.7, "source": "studies/evidence/masonry/ground.md [07]: leaves of Polytrichum of 6 to 12 mm. Their breadth is a choice" },
-        "lichen_branch": { "length": 0.011, "width": 0.09, "widest": 0.3, "slimness": 0.25, "bow": 0.9, "thickness": 0.0009, "fullness": 2.0, "tilt": 0.8, "source": "Assumed: a tip of reindeer lichen, by eye" }
+        "lichen_branch": {
+            "length": 0.011,
+            "outline": {
+                "parts": [
+                    { "near": [0.0, -0.5], "far": [0.025, 0.04], "breadth": 0.105, "taper": 0.76, "load": 1.0 },
+                    { "near": [0.025, 0.04], "far": [-0.15, 0.4], "breadth": 0.078, "taper": 0.51, "load": 0.87 },
+                    { "near": [0.025, 0.04], "far": [0.17, 0.48], "breadth": 0.08, "taper": 0.44, "load": 0.94 },
+                    { "near": [0.093, 0.25], "far": [0.025, 0.46], "breadth": 0.051, "taper": 0.6, "load": 0.78 }
+                ]
+            },
+            "thickness": 0.0009,
+            "fullness": 2.0,
+            "tilt": 0.24,
+            "source": "Assumed branching and taper of a terminal spray of Cladonia."
+        }
     },
     "material_debris": {
         "scots_pine_needle": {
@@ -376,6 +413,7 @@
         },
         "stray_gravel": { "debris": [{ "name": "stone", "base": "stray_stone" }], "synonyms": ["loose stones", "thrown gravel"], "source": "studies/evidence/masonry/ground.md [03]: wheels throw stones above 20 mm. How many is a choice" },
         "moss_shoots": { "debris": [{ "name": "shoot", "base": "moss_shoot" }], "source": "studies/evidence/masonry/ground.md [07]: leaves of Polytrichum of 6 to 12 mm" },
+        "haircap": { "leaves": [{ "name": "frond", "base": "haircap" }], "source": "Polytrichum commune, studies/evidence/masonry/ground.md [07]. The density of its crowns is a choice." },
         "reindeer_lichen": { "debris": [{ "name": "branch", "base": "reindeer_lichen" }], "source": "Assumed: cushions of Cladonia, by eye" },
         "poplar_leaves": { "leaves": [{ "name": "poplar", "base": "poplar" }], "age": 0.05, "moisture": 0.0, "source": "studies/evidence/masonry/ground.md [07]: white poplar. How few lie there is designed" },
         "ivy_wall": { "leaves": [{ "name": "ivy", "base": "ivy_cover" }], "moisture": 0.0, "synonyms": ["climbing ivy", "green wall"], "source": "studies/evidence/masonry/ground.md [07]: English ivy on walls" },
