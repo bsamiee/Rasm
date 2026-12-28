@@ -118,8 +118,6 @@ internal sealed unsafe class WidgetPeer<TState>(
     private ulong _fieldHold;
     private bool _closing;
 
-    private EditSamples Edits => _edits ??= new EditSamples(source.Together, Sampled);
-
     private IO<Definition> Current => IO.lift(() => _mount.Value.Shown.ToFin(Fault.Of(RhinoReason.Missing, typeof(TState))));
 
     private IO<DisplayList> Shown => Current.Map(static held => held.List);
@@ -134,7 +132,7 @@ internal sealed unsafe class WidgetPeer<TState>(
             Presentation = IO.lift(() => Presentation(_requested)),
             Refreshed = IO.lift(static () => new object()).Bind(request => serialize(RefreshWith(() => request)).Map(_ => Presentation(request))),
             Defined = Current.Map(static held => held.Authored),
-            Edits = Edits,
+            Edits = LazyInitializer.EnsureInitialized(ref _edits, () => new EditSamples(source.Together, Sampled)),
             Pressed = (doc, _, _) => Native.Call<Unit>(typeof(TState), (session, _) => WidgetNative.rhino_display_list_drag(session, _mount.Value.Handle, doc.RuntimeSerialNumber))
                 | @catch(static error => error.Only(RhinoReason.Declined), static _ => unitIO),
         };
