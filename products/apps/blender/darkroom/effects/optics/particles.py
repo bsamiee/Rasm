@@ -27,8 +27,7 @@ from rasm.nodes.geometry.evaluation import evaluate_fields
 from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.interfaces.sockets import PanelToggle
 from rasm.rasters.arithmetic import ARRAYS
-from rasm.rasters.camera.apertures import Aperture
-from rasm.rasters.camera.lenses import fringed
+from rasm.rasters.camera.lenses import Aperture, fringed
 from rasm.rasters.color.processors import WorkingSpace
 from rasm.rasters.files.buffers import located, pixels
 from rasm.rasters.frames import Raster, Rectangle

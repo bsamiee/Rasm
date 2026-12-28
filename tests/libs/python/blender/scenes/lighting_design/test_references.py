@@ -10,9 +10,8 @@ import numpy
 import pytest
 
 from rasm.lighting_design.errors import LightingReason
-from rasm.lighting_design.references.distributions import ReferenceDistribution
 from rasm.lighting_design.references.photographs import lighting_of
-from rasm.lighting_design.references.presets import DISTRIBUTIONS, read_setup, REFERENCES, write_setup
+from rasm.lighting_design.references.presets import DISTRIBUTIONS, read_setup, ReferenceDistribution, REFERENCES, write_setup
 from rasm.lighting_design.references.setups import Blinds, Dapples, Gel, Highlight, ReferenceLighting, Rim
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled

@@ -17,8 +17,7 @@ from rasm.datablocks.rna.structs import BpyStruct
 from rasm.datablocks.rna.writes import write
 from rasm.image_data.color.management import display_view
 from rasm.nodes.trees.keys import KeyedTree
-from rasm.rasters.color.identifiers import named_space
-from rasm.rasters.color.processors import hdr, pq
+from rasm.rasters.color.processors import hdr, named_space, pq
 from rasm.rasters.color.viewing import DisplayView
 from rasm.records.faults import accumulated, Outcome
 from rasm.records.fields import Identifier

@@ -31,8 +31,7 @@ from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.hashes import content_hash, ContentHash
 from rasm.render.capture.slots import shown_render, shown_slot
-from rasm.review.slice_view import SliceView
-from rasm.review.slices import SlicePicture
+from rasm.review.slices import SlicePicture, SliceView
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

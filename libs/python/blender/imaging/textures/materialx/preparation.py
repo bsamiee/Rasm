@@ -16,8 +16,7 @@ from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
 
-from rasm.rasters.color.identifiers import named_space
-from rasm.rasters.color.processors import space_processor
+from rasm.rasters.color.processors import named_space, space_processor
 from rasm.rasters.files.buffers import applied, rgba, unassociated
 from rasm.rasters.files.images import display_pixels, headers, opened, read_pixels
 from rasm.rasters.files.multilayer import Multilayer

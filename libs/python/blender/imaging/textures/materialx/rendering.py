@@ -21,8 +21,7 @@ import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 
-from rasm.rasters.color.identifiers import named_space
-from rasm.rasters.color.processors import REC709_SCENE, space_processor
+from rasm.rasters.color.processors import named_space, REC709_SCENE, space_processor
 from rasm.rasters.files.buffers import applied
 from rasm.rasters.files.formats import Storage
 from rasm.rasters.files.multilayer import Multilayer, Pass, PassRole

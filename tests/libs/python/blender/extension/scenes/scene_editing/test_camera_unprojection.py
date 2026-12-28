@@ -7,7 +7,7 @@ from bpy_extras.object_utils import world_to_camera_view
 import pytest
 
 from rasm.records.faults import Reason
-from rasm.review.projection import CameraProjection
+from rasm.review.viewport import CameraProjection
 from rasm.testing.outcomes import refused, settled
 
 # --- [TESTS] ----------------------------------------------------------------------------

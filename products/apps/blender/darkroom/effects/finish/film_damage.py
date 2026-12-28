@@ -21,8 +21,7 @@ from rasm.rasters.arithmetic import smoothstep
 from rasm.rasters.files.buffers import located, pixels
 from rasm.rasters.frames import Raster, Rectangle, resampled
 from rasm.rasters.sampling.integration import Estimate, footprints, Population, Precision
-from rasm.rasters.sampling.noise import Seed, stream
-from rasm.rasters.sampling.stripes import Stripes
+from rasm.rasters.sampling.noise import Seed, stream, Stripes
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.fields import AtLeastOne, NonNegative, Positive, Unit
 from rasm.records.hashes import content_hash

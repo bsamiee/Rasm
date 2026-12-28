@@ -43,8 +43,7 @@ from rasm.materials.texture_maps.sampling import ADDRESS_MODES, IMAGE_INTERPOLAT
 from rasm.materials.weathering.attributes import geometry_attribute
 from rasm.nodes.expressions.values import combine_color, combine_xyz, Expr, Input, math, mix, vector_math, vector_rotate
 from rasm.nodes.settings.images import FileImage
-from rasm.rasters.color.identifiers import named_space
-from rasm.rasters.color.processors import REC709_SCENE, space_processor
+from rasm.rasters.color.processors import named_space, REC709_SCENE, space_processor
 from rasm.records.faults import Fault, Faults
 from rasm.records.hashes import content_hash
 from rasm.textures.errors import MaterialXError, TextureReason

@@ -34,7 +34,7 @@ from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.writes import write
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.render.previews.queue import PreviewQueue
-from rasm.review.scopes.overlay import ScopeKind, ScopeOverlay, ScopeSample
+from rasm.review.scopes import ScopeKind, ScopeOverlay, ScopeSample
 
 from .frames import Frame, IMAGE_AREA, READ, shown_frame
 from .loupe import LoupeState, LoupeZoom
