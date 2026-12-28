@@ -509,7 +509,7 @@ auto photographed(const Film_photograph& photograph, const scheduling_request& r
 
 }
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [INTERFACE]
 
 extern "C" auto imaging_film_plan(const Film_photograph* photograph, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
     return stated([&] { return accepted(*photograph, *request, camera_frame(*photograph, *request)).transform([&] { return photographed(*photograph, *request); }); }, storage, size, refusal);

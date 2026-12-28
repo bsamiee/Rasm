@@ -2075,9 +2075,7 @@ auto material_lighting::edit(const material_light_rig& rig) -> std::expected<voi
     });
 }
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
-
-// --- [LIGHTING]
+// --- [LIGHTING_INTERFACE]
 
 auto material_lighting_create(
     material_library* library, const material_light_rig* _Nullable rig, material_lighting* _Nullable* _Nonnull lighting, const material_error* _Nullable* _Nullable error) noexcept -> material_status {

@@ -88,7 +88,7 @@ auto brushed(const Warp_brushing& brushing, const scheduling_request& request) -
 
 }
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [INTERFACE]
 
 extern "C" auto imaging_warp_strokes_plan(const Warp_brushing* brushing, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
     return stated([&] { return accepted(*brushing).transform([&] { return brushed(*brushing, *request); }); }, storage, size, refusal);

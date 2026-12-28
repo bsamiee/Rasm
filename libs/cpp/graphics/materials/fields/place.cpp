@@ -82,7 +82,7 @@ auto brought(const material_standing& stood, material_setting_quantity quantity,
 
 }
 
-// --- [EXPORTS] -------------------------------------------------------------------------
+// --- [INTERFACE]
 
 auto material_setting_made(const void* const setting, void* _Nullable const bytes) noexcept -> field_made {
     const auto held = stated(setting);

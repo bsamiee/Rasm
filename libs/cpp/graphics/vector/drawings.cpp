@@ -823,7 +823,7 @@ struct Prepared_drawing {
 
 }
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 std::size_t vector_drawing_write(const vector_drawing* const drawing,
     const void* _Nullable const previous,
