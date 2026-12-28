@@ -12,11 +12,11 @@ namespace Rasm.RhinoCommon.Capture;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record PageText(Seq<FieldRun> Header, Seq<FieldRun> Footer);
+public sealed record PageText(string Header = "", string Footer = "");
 
 public closed record PageMark {
     public sealed record Text(
-        Seq<FieldRun> Runs, (UnitsNet.Length X, UnitsNet.Length Y) Anchor, UnitsNet.Length Height, Rhino.DocObjects.Font Font, Color Fill,
+        string Content, (UnitsNet.Length X, UnitsNet.Length Y) Anchor, UnitsNet.Length Height, Rhino.DocObjects.Font Font, Color Fill,
         TextHorizontalAlignment Horizontal, TextVerticalAlignment Vertical) : PageMark {
         public Option<(Color Color, UnitsNet.Length Width)> Outline { get; init; }
         public double Rotation { get; init; }
@@ -34,7 +34,7 @@ public closed record PageMark {
     internal IO<Unit> Draw(PdfPage page)
         => this switch {
             Text text =>
-                from words in page.Format(text.Runs)
+                from words in page.Format(text.Content)
                 let at = page.Placed(text.Anchor)
                 let edge = text.Outline.IfNone((Color.Empty, UnitsNet.Length.Zero))
                 from drawn in IO.lift(() => page.Pdf.DrawText(page.Number, words, at.X, at.Y, (float)text.Height.DtpPoints.ToDouble(), text.Font, text.Fill, edge.Color,
@@ -72,14 +72,14 @@ public closed record PdfSource {
                 from size in IO.lift(CaptureRequest.Pixels(extent.Width.Inches.ToDouble(), extent.Height.Inches.ToDouble(), density, MidpointRounding.ToEven))
                 from added in IO.lift(() => {
                     pdf.LayersAsOptionalContentGroups = output.Layers;
-                    return new PdfPage(pdf, pdf.AddPage(size.Width, size.Height, density), density, size.Height, runs => FieldFormulas.Format(doc, FieldFormulas.Text(runs)));
+                    return new PdfPage(pdf, pdf.AddPage(size.Width, size.Height, density), density, size.Height, text => FieldText.Format(doc, text));
                 })
                 from drawn in added.Draw(marks)
                 select drawn,
         };
 }
 
-internal sealed record PdfPage(FilePdf Pdf, int Number, double Dpi, int Height, Func<Seq<FieldRun>, IO<string>> Format) {
+internal sealed record PdfPage(FilePdf Pdf, int Number, double Dpi, int Height, Func<string, IO<string>> Format) {
     internal PointF Placed((UnitsNet.Length X, UnitsNet.Length Y) point) => new(Dots(point.X), Height - Dots(point.Y));
 
     internal float Dots(UnitsNet.Length length) => (float)(length.Inches.ToDouble() * Dpi);

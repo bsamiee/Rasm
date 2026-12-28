@@ -1,4 +1,5 @@
-using Rasm.Skia.Editing;
+using Rasm.Editing;
+using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
@@ -62,7 +63,7 @@ internal sealed record PaintContext(SKMatrix Device) {
 
     private static Option<ColorValue> Data(LayoutNode layout, RoleStyle style) {
         return layout.View.Style.Series.Bind(series => series.Color
-            || series.Value.Bind(at => style.Cascaded.Scale.Bind(ramp => ramp.Valued(at)))
+            || series.Value.Bind(at => style.Cascaded.Scale.Bind(ramp => ramp.At(at)).Map(static color => (ColorValue)new ColorValue.Fixed(color)))
             || style.Cascaded.Palette.Bind(palette => At(palette, series.Ordinal))
             || At(layout.Cascade.Theme.Categories, series.Ordinal).Map(static color => (ColorValue)new ColorValue.Fixed(color)));
 
@@ -73,12 +74,13 @@ internal sealed record PaintContext(SKMatrix Device) {
 
 internal sealed record PaintPass(PaintCache Cache, ResourceLease Resources, Painting Painting, PaintAssets Assets) {
     internal Option<(Option<SKImage> Image, SKRect Frame, SKMatrix Device)> Backdrop { get; init; }
+    internal Func<BackdropShape, Option<(SKImage Picture, SKRect Frame)>> Finished { get; init; } = static _ => None;
     internal Option<SKMatrix> RecordingDevice { get; init; }
 
     internal HashSet<Seq<Key>> Moving { get; } = Enclosing(Painting.Shifts.Keys.ToSeq());
 
     private HashSet<Seq<Key>> Changing { get; } = Enclosing(Painting.Shifts.Keys.ToSeq() + Painting.Tones.Keys.ToSeq() + Painting.Scrollers.Keys.ToSeq()
-        + Painting.Overlays.Keys.ToSeq() + Painting.InFlight.ToSeq() + Painting.Backed.ToSeq());
+        + Painting.Overlays.Keys.ToSeq() + Painting.InFlight.ToSeq() + Painting.Backed.Keys.ToSeq());
 
     internal SKMatrix DeviceOf(SKCanvas canvas)
         => RecordingDevice.Fold(canvas.TotalMatrix, static (local, device) => device.PreConcat(local));
@@ -88,7 +90,7 @@ internal sealed record PaintPass(PaintCache Cache, ResourceLease Resources, Pain
     internal Option<(ArtKey Key, LoadedArtwork Media)> Art(LayoutNode layout, Icon.Art icon) => Assets.Art.Find((layout, icon));
 
     internal Option<SKPicture> ArtFrame(LayoutNode layout, Icon.Art icon)
-        => Art(layout, icon).Bind(entry => Cache.ArtFrame(Resources, Painting.Shaping, entry.Key, entry.Media, Time(layout)));
+        => Art(layout, icon).Bind(entry => Cache.ArtFrame(Resources, Painting.Fonts, entry.Key, entry.Media, Time(layout)));
 
     internal Option<SKPoint> PointerAt(LayoutNode layout) => Painting.Pointer.Filter(held => held.Path == layout.Path).Map(static held => held.At);
 

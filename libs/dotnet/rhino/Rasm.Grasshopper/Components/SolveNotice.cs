@@ -15,9 +15,9 @@ public sealed record SolveRemedy(string Name, string Info, Func<IDocumentObject,
                     RhinoReason.Unavailable, (owner.InstanceId, solution)))
                 from document in IO.lift(() => Conversions.Required(owner.Document, subject: owner.InstanceId))
                 from edits in IO.lift(() => Edits(owner)).Flatten()
-                from applied in DocumentEdit.Apply(document, (Name, owner.Nomen.Name), () => Fault.Unless(ReferenceEquals(owner.Document, document)
+                from edited in document.Edit((Name, owner.Nomen.Name), IO.lift(() => Fault.Unless(ReferenceEquals(owner.Document, document)
                     && owner.State is { Phase: Grasshopper2.Doc.Phase.Completed, CurrentId: var id } && id == solution,
-                    RhinoReason.Unavailable, (owner.InstanceId, solution)).Map(_ => edits))
+                    RhinoReason.Unavailable, (owner.InstanceId, solution)).Map(_ => edits)))
                 select unit).OnMainThread)),
             Name,
             Info);

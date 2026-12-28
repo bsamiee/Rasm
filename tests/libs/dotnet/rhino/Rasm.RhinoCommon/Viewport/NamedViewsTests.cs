@@ -24,7 +24,7 @@ public sealed class NamedViewsTests(Fixtures fixtures) {
            from stored in RhinoHost.View(doc, "Wide", DefinedViewportProjection.Perspective, s_wide)
                .Bind(wide => NamedStates.Apply(doc, [new NamedViewState(name, new ViewportTarget.Serial(wide.RuntimeSerialNumber))])).Bracket()
            from tall in RhinoHost.View(doc, "Tall", DefinedViewportProjection.Perspective, s_tall)
-           select (tall, new NamedViewRestore(name, new ViewportSet.One(new ViewportTarget.Serial(tall.RuntimeSerialNumber)), new RestorePacing.Immediate(MatchAspect: true)));
+           select (tall, new NamedViewRestore(name, new ViewportTarget.Serial(tall.RuntimeSerialNumber), new RestorePacing.Immediate(MatchAspect: true)));
 
     [Fact]
     public async Task RestoringAWideViewFitsItsFrustumInsideTheTallPort() {

@@ -16,11 +16,13 @@ public sealed class ProjectionTests {
         Assert.NotNull(brep);
         using Mesh mesh = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(0, 10), new Interval(0, 8), 1, 1);
         Projection[] targets = [
-            new Projection.OnMeshes([mesh], -Vector3d.ZAxis),
-            new Projection.OnBreps([brep], -Vector3d.ZAxis),
-            new Projection.PulledToFace(Assert.Single(brep.Faces)),
-            new Projection.PulledToMesh(mesh),
-            new Projection.OnPlane(Plane.WorldXY),
+            new(Seq(mesh)) { Along = -Vector3d.ZAxis },
+            new(Seq(brep)) { Along = -Vector3d.ZAxis },
+            new(Assert.Single(brep.Faces)) { Along = -Vector3d.ZAxis },
+            new(Assert.Single(brep.Faces)),
+            new(Seq(mesh)),
+            new(Seq(brep)),
+            new(Plane.WorldXY),
         ];
         await Assert.AllAsync(targets, static async target => Assert.Empty(await RhinoHost.RunAsync(target.Points(ModelGrid.Model, []))));
     }
@@ -37,7 +39,7 @@ public sealed class ProjectionTests {
         using Mesh mesh = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(0, 10), new Interval(0, 8), 1, 1);
         using LineCurve line = new(new Point3d(2, 3, 1), new Point3d(6, 7, 1));
         Vector3d direction = new(0d, 0d, z);
-        Projection target = ontoMesh ? new Projection.OnMeshes([mesh], direction) : new Projection.OnBreps([brep], direction);
+        Projection target = new(ontoMesh ? Seq(mesh) : (ProjectionTarget)Seq(brep)) { Along = direction };
         _ = await Expect.FailReasonAsync(target.Points(ModelGrid.Model, []), RhinoReason.Invalid);
         _ = await Expect.FailReasonAsync(Scopes.Acquired(target.Run(ModelGrid.Model, [line])).Map(unit).Bracket(), RhinoReason.Invalid);
     }
@@ -46,7 +48,7 @@ public sealed class ProjectionTests {
     public async Task AParallelProjectionReportsBothThePlaneAndTheDirection() {
         Plane plane = new(new Point3d(5d, 2d, 9d), Vector3d.ZAxis);
         Vector3d direction = new(2d, -1d, 0d);
-        Projection target = new Projection.OnPlane(plane) { Along = Some(direction) };
+        Projection target = new(plane) { Along = direction };
         Fault<RhinoReason> fault = await Expect.FailReasonAsync(target.Points(ModelGrid.Model, [new Point3d(1d, 2d, 3d)]), RhinoReason.Invalid);
         Assert.Equal((plane, Some(direction)), Assert.IsType<(Plane, Option<Vector3d>)>(fault.Subject));
     }
@@ -56,7 +58,7 @@ public sealed class ProjectionTests {
     [InlineData(Rhino.RhinoMath.UnsetValue)]
     [InlineData(0.75d * double.MaxValue)]
     public async Task APlaneProjectionCannotReturnAnInvalidPoint(double height) {
-        Projection target = new Projection.OnPlane(Plane.WorldXY) { Along = Some(new Vector3d(2d, 0d, -1d)) };
+        Projection target = new(Plane.WorldXY) { Along = new Vector3d(2d, 0d, -1d) };
         Seq<Point3d> points = [new(1d, 2d, 3d), new(0d, 1d, height)];
         Fault<RhinoReason> fault = await Expect.FailReasonAsync(target.Points(ModelGrid.Model, points), RhinoReason.Invalid);
         Assert.Equal(Some(1), fault.Index);
@@ -68,7 +70,7 @@ public sealed class ProjectionTests {
             Seq<Point3d> points = [new(origin.X, origin.Y, height + step), new(origin.X + step, origin.Y - step, height - 2 * step)];
             Plane plane = new(new Point3d(0, 0, height), Vector3d.ZAxis);
             Seq<(Point3d Point, int Source)> projected = await RhinoHost.RunAsync(
-                new Projection.OnPlane(plane) { Along = Some(new Vector3d(3, -2, -1)) }.Points(ModelGrid.Model, points));
+                new Projection(plane) { Along = new Vector3d(3, -2, -1) }.Points(ModelGrid.Model, points));
             Assert.Collection(projected,
                 first => {
                     Assert.Equal(0, first.Source);
@@ -88,7 +90,7 @@ public sealed class ProjectionTests {
         using Brep brep = surface.ToBrep();
         Assert.NotNull(brep);
         using Mesh mesh = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(0, 10), new Interval(0, 8), 1, 1);
-        Projection target = ontoMesh ? new Projection.OnMeshes([mesh], -Vector3d.ZAxis) : new Projection.OnBreps([brep], -Vector3d.ZAxis);
+        Projection target = new(ontoMesh ? Seq(mesh) : (ProjectionTarget)Seq(brep)) { Along = -Vector3d.ZAxis };
         Seq<(Point3d Point, int Source)> hits = await RhinoHost.RunAsync(target.Points(ModelGrid.Model, [new Point3d(2, 3, 9), new Point3d(20, 14, 9), new Point3d(6, 7, 18)]));
         Assert.Collection(hits.OrderBy(static hit => hit.Source),
             static first => {
@@ -102,33 +104,15 @@ public sealed class ProjectionTests {
     }
 
     [Fact]
-    public async Task RayReflectsOffAMeshFaceOntoASurfaceAtTheNearestHit() {
-        using Mesh floor = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(-50, 50), new Interval(-50, 50), 1, 1);
-        using Mesh lower = Mesh.CreateFromPlane(new Plane(new Point3d(0, 0, -1), Vector3d.ZAxis), new Interval(-50, 50), new Interval(-50, 50), 1, 1);
-        using Mesh upper = Mesh.CreateFromPlane(new Plane(new Point3d(0, 0, 5.25), Vector3d.ZAxis), new Interval(-4, 4), new Interval(-4, 4), 1, 1);
-        using PlaneSurface ceiling = new(new Plane(new Point3d(0, 0, 5), Vector3d.ZAxis), new Interval(-50, 50), new Interval(-50, 50));
-        Ray3d falling = new(new Point3d(0, 0, 4), new Vector3d(1, 0, -1));
-        Ray3d miss = new(new Point3d(64, 0, 4), Vector3d.ZAxis);
-        Ray3d rising = new(new Point3d(0, 0, 4), new Vector3d(-1, 0, 1));
-        RayCast cast = new(IterableNE.create(falling, miss, rising)) { Reflections = 2 };
-        Seq<Seq<RayHit>> paths = await RhinoHost.RunAsync(cast.Run(ModelGrid.Model, [lower, ceiling, floor, upper, floor]));
-        Assert.Equal(3, paths.Count);
-        Assert.Empty(paths[1]);
-        Assert.Collection(paths[0],
-            static first => {
-                Assert.Equal(2, first.Target);
-                ComponentIndex face = Assert.Single(first.Component.ToSeq());
-                Assert.Equal((ComponentIndexType.MeshFace, 0), (face.ComponentIndexType, face.Index));
-                RhinoHost.PointsClose(new Point3d(4, 0, 0), first.Point, ModelGrid.Model.Absolute);
-                Assert.Equal(Math.Sqrt(32d), first.Distance, ModelGrid.Model.Absolute);
-            },
-            static second => {
-                Assert.Equal(1, second.Target);
-                RhinoHost.PointsClose(new Point3d(9, 0, 5), second.Point, ModelGrid.Model.Absolute);
-                Assert.Equal(Math.Sqrt(32d) + Math.Sqrt(50d), second.Distance, ModelGrid.Model.Absolute);
-            });
-        Assert.Collection(paths[2],
-            static first => RhinoHost.PointsClose(new Point3d(-1, 0, 5), first.Point, ModelGrid.Model.Absolute),
-            static second => RhinoHost.PointsClose(new Point3d(-6, 0, 0), second.Point, ModelGrid.Model.Absolute));
+    public async Task APointFartherThanTheToleranceIsPulledToTheNearestOfTwoFaces() {
+        using PlaneSurface low = new(Plane.WorldXY, new Interval(0, 10), new Interval(0, 8));
+        using PlaneSurface high = new(new Plane(new Point3d(0, 0, 12), Vector3d.ZAxis), new Interval(0, 10), new Interval(0, 8));
+        using Brep floor = low.ToBrep();
+        using Brep ceiling = high.ToBrep();
+        Seq<(Point3d Point, int Source)> pulled = await RhinoHost.RunAsync(
+            new Projection(Seq(ceiling, floor)).Points(ModelGrid.Model, [new Point3d(2, 3, 5), new Point3d(14, 3, 11)]));
+        Assert.Collection(pulled,
+            static first => RhinoHost.PointsClose(new Point3d(2, 3, 0), first.Point, ModelGrid.Model.Absolute),
+            static second => RhinoHost.PointsClose(new Point3d(10, 3, 12), second.Point, ModelGrid.Model.Absolute));
     }
 }

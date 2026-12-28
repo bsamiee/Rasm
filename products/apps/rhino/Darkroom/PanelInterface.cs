@@ -8,28 +8,31 @@ using Darkroom.Output.Proofs;
 using Darkroom.Pictures;
 using Darkroom.Queue;
 using Darkroom.Styles;
-using Rasm.RhinoCommon.Documents.Host;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Values;
+using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.Render.Content;
+using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Notices;
 using Rasm.RhinoCommon.UI.Views;
-using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Widgets.Hosts;
+using Rasm.Skia;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Values;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Mounting;
+using Rasm.Skia.Panels;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
-using Rasm.Skia;
 using Rasm.Storage.Files;
 using Rhino;
 using SkiaSharp;
@@ -41,7 +44,7 @@ namespace Darkroom;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal static class PanelInterface {
-    private static readonly PlugInReference.Named s_materials = new("MaterialStudio");
+    private const string Materials = "MaterialStudio";
     private static readonly StyleRole s_search = new();
     private static readonly StyleRole s_render = new(StyleRole.Button);
     private static readonly StyleSheet s_dock = Rules(Inked(Fraction.MaxValue));
@@ -59,12 +62,11 @@ internal static class PanelInterface {
     internal static Fin<Guid> IdOf(Key key) => key is Key.Named { Name: var name } && Guid.TryParseExact(name, "D", out Guid id) ? id : Fault.Of(FinishingReason.Missing, key);
 
     private static IO<Unit> OpenMaterials(RhinoDoc document, CultureInfo culture)
-        => IO.lift(static () => InstalledPlugIns.Identity(s_materials).ToOption()).OnMainThread.Bind(plugIn => plugIn.Match(
-            Some: id => InstalledPlugIns.Load(id, new())
-                .Bind(_ => CommandInvocation.Execute(document, s_materials.Name))
-                .Bind(static result => IO.lift(result.ToFin(s_materials))),
+        => IO.lift(static () => InstalledPlugIns.Identity(Materials).ToOption()).OnMainThread.Bind(plugIn => plugIn.Match(
+            Some: id => InstalledPlugIns.Load(id)
+                .Bind(_ => new Macro(Materials, []).Completed(document)),
             None: () => Contents.ShowMaterials(document)
-                >> Notify(document, Wording.Write(culture, "Picture.InstallMaterials", ("package", s_materials.Name)))));
+                >> Notify(document, Wording.Write(culture, "Picture.InstallMaterials", ("package", Materials)))));
 
     internal static IO<Unit> InspectMaterials(RhinoDoc document, Seq<Guid> ids, CultureInfo culture)
         => IO.lift(() => ids.Filter(id => document.RenderMaterials.Find(id) is not null).Strict()).OnMainThread.Bind(found => found switch {
@@ -73,31 +75,27 @@ internal static class PanelInterface {
         });
 
     private static IO<Unit> Notify(RhinoDoc document, string message)
-        => new Notice.Toast(document, new ViewportSet.One(new ViewportTarget.Active()), message).Show().Map(unit);
+        => new Notice.Toast(document, new ViewportTarget.Active(), message).Show().Map(unit);
 
     internal static Arrangement.Sheets Sheets { get; } = new(
         new SKMatrix(0.86f, -0.60f, 0f, 0.19f, 0.36f, 0f, 0.02f, -0.06f, 1f),
-        new Metric.Points(470f),
+        new StyleLength(470f),
         Factor.Unit,
-        new Limits(Some<Metric>(new Metric.Points(36f)), Some<Metric>(new Metric.Points(94f)))) {
+        new Limits(Some(new StyleLength(36f)), Some(new StyleLength(94f)))) {
         Callout = Side.Far,
     };
 
     internal static Arrangement.Gallery Gallery { get; } = new() {
-        Tile = new Sizing.Share(Fraction.Half), Spacing = new Metric.Points(4f),
-        RowHeight = Some<Func<int, Metric>>(static span => new Metric.Points(span is 1 ? 55f : 92f)),
+        Tile = new Sizing.Share(Fraction.Half), Spacing = new StyleLength(4f),
+        RowHeight = Some<Func<int, StyleLength>>(static span => new StyleLength(span is 1 ? 55f : 92f)),
     };
 
-    internal static Rasm.Skia.Interfaces.Operation<Workspace> Find { get; } = Row.Run<Workspace>(Wording.Write(LocalText.Culture, "Picture.Search"),
-        static workspace => FinishingPanel.Interface.Show(workspace.Document, expand: true).Bind(static shown => shown.Session.Show(static session => {
-            SessionLayout look = session.Layout with { Tool = Picture };
-            return session with {
-                Layout = look with { Queries = look.Queries.TryAdd(look.Query, "") },
-                Hidden = false,
-                Focused = look.Query,
-            };
-        }))) with {
-        Keys = Some<Shortcut>(new Shortcut.Pressed('k') { Modifiers = KeyModifiers.Primary | KeyModifiers.Option }),
+    internal static Rasm.Editing.Fields.Operation<Workspace> Find { get; } = Row.Run<Workspace>(Wording.Write(LocalText.Culture, "Picture.Search"),
+        static workspace => FinishingPanel.Interface.Show(workspace.Document, expand: true).Bind(static shown => shown.Arrange(static layout => {
+            SessionLayout look = layout with { Tool = Picture };
+            return look with { Queries = look.Queries.TryAdd(look.Query, "") };
+        }) >> shown.Session.Show(static session => session with { Hidden = false, Focused = (session.Layout with { Tool = Picture }).Query })))
+        .Styled(keys: Some<Shortcut>(new Shortcut.Pressed('k') { Modifiers = KeyModifiers.Primary | KeyModifiers.Option })) with {
         Shown = static workspace => !workspace.RenderingPreview && workspace.View.Naming.IsNone,
     };
 
@@ -125,8 +123,8 @@ internal static class PanelInterface {
         Messages = Wording.Catalog,
         Commands = [
             Find,
-            Row.Of(static (Workspace workspace) => workspace.View.Plain) with { Keys = Some<Shortcut>(new Shortcut.Held('\\') { Modifiers = KeyModifiers.None }) },
-            Row.Of(static (Workspace workspace) => workspace.View.Loupe) with { Keys = Some<Shortcut>(new Shortcut.Held('z') { Modifiers = KeyModifiers.Option }) },
+            Row.Of(static (Workspace workspace) => workspace.View.Plain).Styled(keys: Some<Shortcut>(new Shortcut.Held('\\') { Modifiers = KeyModifiers.None })),
+            Row.Of(static (Workspace workspace) => workspace.View.Loupe).Styled(keys: Some<Shortcut>(new Shortcut.Held('z') { Modifiers = KeyModifiers.Option })),
         ],
         Hide = Some<Shortcut>(new Shortcut.Pressed('/') { Modifiers = KeyModifiers.None }),
         Cancel = static (workspace, session, unhide) => workspace.Cancelled(session, unhide, change => Workspace.Write(workspace.Document, change)),
@@ -141,20 +139,13 @@ internal static class PanelInterface {
                     .AddOrUpdate(TypeRole.Heading, TypeRole.Heading.Default with { Weight = (int)SKFontStyleWeight.Medium })
                     .AddOrUpdate(TypeRole.Figure, TypeRole.Figure.Default with { Step = 11, Weight = (int)SKFontStyleWeight.ExtraLight }),
             },
-            Rounding = host.Rounding with { Share = 0.1f, Most = new Metric.Points(3f) },
+            Rounding = host.Rounding with { Share = 0.1f, Most = new StyleLength(3f) },
             Timing = host.Timing with {
                 Tone = new TimingCurve.Eased(NodaTime.Duration.FromMilliseconds(160), Move.Easing),
                 Move = Move,
             },
             Tiers = host.Tiers.Map((tier, style) => tier == Tier.Strip || tier == Tier.Tag || tier == Tier.Card
-                ? style with {
-                    Backdrop = Overlays.Glass,
-                    Surface = Some(new Unicolour(ColourSpace.Rgb, 24d / byte.MaxValue)),
-                    LightSurface = Some(new Unicolour(ColourSpace.Rgb, 252d / byte.MaxValue)),
-                    LightOpacity = Fraction.Create(0.62f),
-                    Most = Fraction.Create(0.8f),
-                    Least = Fraction.Create(0.42f),
-                }
+                ? style.Translucent(Overlays.Glass, new Unicolour(ColourSpace.Rgb, 24d / byte.MaxValue), new Unicolour(ColourSpace.Rgb, 252d / byte.MaxValue))
                 : tier == Tier.Panel ? style with { AccentFloor = host.ColorScheme.Dark ? 8.5d : 4.6d } : style),
         },
     };
@@ -178,7 +169,7 @@ internal static class PanelInterface {
         PhysicalAxis axis = across ? PhysicalAxis.Horizontal : PhysicalAxis.Vertical;
         (PhysicalAxis Axis, float Height) layout = (axis, size.Height);
         Seq<View> header = tabs.Map(static view => view with {
-            BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Fixed(new Metric.Controls(1f))),
+            BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Fixed(new StyleLength { Controls = 1f })),
         }).ToSeq();
         View rail = new View.Flex(PhysicalAxis.Vertical, [
             .. header,
@@ -194,7 +185,7 @@ internal static class PanelInterface {
             _ when !look => RenderPanel(workspace, form.State, new View.Flex(PhysicalAxis.Vertical,
                 workspace.Picture.Frame.IsSome ? form : EmptyPicture(workspace, form.State, look: false),
                 Form.Button(Row.Run<Workspace>(Wording.Write(culture, "Picture.Materials"), workspace => OpenMaterials(workspace.Document, culture)), form.State),
-                new SceneLightPanel(workspace, form).Drawn()) { Gap = Gap.Group }),
+                new Form<Workspace>(form.State, SceneLightRows.Lights) { Layout = form.Layout, Relaid = form.Relaid, Pictures = form.Pictures }) { Gap = Gap.Group }),
             _ when finding && workspace.View.Naming.IsNone => new View.Scroll(PhysicalAxis.Vertical, form).Grown(),
             _ when workspace.Picture.Frame.IsNone => RenderPanel(workspace, form.State, EmptyPicture(workspace, form.State, look: true)),
             _ when layers => new EffectLayers(workspace, form).Grown(),
@@ -210,7 +201,7 @@ internal static class PanelInterface {
     private static View.Flex SearchEntry(CultureInfo culture, TextField search, Snapshot<Workspace> state) {
         string prompt = Wording.Write(culture, "Picture.Search");
         string dismiss = Wording.Write(culture, "Picture.CloseSearch");
-        Sizing.Fixed close = new(new Metric.Controls(0.75f));
+        Sizing.Fixed close = new(new StyleLength { Controls = 0.75f });
         return new View.Flex(PhysicalAxis.Horizontal, [
             search with {
                 Spoken = search.Spoken with { Shortcut = Find.Keys },
@@ -219,7 +210,7 @@ internal static class PanelInterface {
                     .Map(workspace => EffectGallery.Submit(workspace, search.Value, text, culture)).IfNone(unitIO)),
                 BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Content),
             },
-            .. search.Value.Value.Map<View>(_ => new View.Layers {
+            .. search.Value.Value.Filter(static text => text.Length is 0).Map<View>(_ => new View.Layers {
                 Style = StyleRole.Dismiss,
                 BoxSizing = new BoxSizing(close, close),
                 Spoken = Accessible.Derived with { Role = AccessRole.Button, Label = dismiss },
@@ -232,7 +223,7 @@ internal static class PanelInterface {
         ]) {
             Style = s_search,
             Align = UnitPoint.Center,
-            BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Fixed(new Metric.Controls(1f))),
+            BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Fixed(new StyleLength { Controls = 1f })),
         };
     }
 
@@ -244,32 +235,32 @@ internal static class PanelInterface {
                 Spoken = Accessible.Derived with { Role = AccessRole.Heading },
             },
             new View.Text(Wording.Write(culture, look ? "Picture.EmptyHint" : "Picture.RenderHint")) { Role = TypeRole.Note },
-            .. look ? Seq(Form.Button(Find with { Name = Wording.Write(culture, "Picture.Browse"), Icon = Overlays.IconFor("Looks") }, state))
+            .. look ? Seq(Form.Button(Find.Styled(icon: Overlays.IconFor("Looks")) with { Name = Wording.Write(culture, "Picture.Browse") }, state))
                 : [],
         ]) { Gap = Gap.Inset };
     }
 
     private static View RenderPanel(Workspace workspace, Snapshot<Workspace> state, View content) {
         CultureInfo culture = state.Format.Culture;
-        Option<Rasm.Skia.Interfaces.Operation<Workspace>> next = Conversions.Present(workspace.Run.InProgress || workspace.CanRender, RenderRows.Primary(workspace, culture));
+        Option<Rasm.Editing.Fields.Operation<Workspace>> next = Conversions.Present(workspace.Run.InProgress || workspace.CanRender, RenderRows.Primary(workspace, culture));
         return new View.Flex(PhysicalAxis.Vertical, [
             new View.Scroll(PhysicalAxis.Vertical, content).Grown(),
             .. next.Map(operation => {
                 View action = Form.Button(operation, state);
                 return Seq(Rule(PhysicalAxis.Horizontal), action with {
                     Style = action.Style with { Role = s_render },
-                    BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Fixed(new Metric.Controls(1f))),
+                    BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Fixed(new StyleLength { Controls = 1f })),
                 });
             }).IfNone([]),
         ]) { Gap = Gap.Group }.Grown();
     }
 
-    internal static Sizing.Fixed Fixed(float points) => new(new Metric.Points(points));
+    internal static Sizing.Fixed Fixed(float points) => new(new StyleLength(points));
 
     internal static View Rule(PhysicalAxis axis) => new View.Layers {
         Spoken = Accessible.Derived with { Role = AccessRole.Separator },
-        BoxSizing = new BoxSizing(axis.Map(horizontal: Sizing.Fill, vertical: new Sizing.Fixed(new Metric.Stems(1f))),
-            axis.Map(horizontal: new Sizing.Fixed(new Metric.Stems(1f)), vertical: Sizing.Fill)),
+        BoxSizing = new BoxSizing(axis.Map(horizontal: Sizing.Fill, vertical: new Sizing.Fixed(new StyleLength { Stems = 1f })),
+            axis.Map(horizontal: new Sizing.Fixed(new StyleLength { Stems = 1f }), vertical: Sizing.Fill)),
         Style = new(StyleRole.Divider) { Rules = new([(StyleRole.Divider, new ViewStyle { Fills = Seq<Paint>(new Paint.Solid(Inked(Fraction.Create(0.15f)))) })]) },
     };
 
@@ -278,7 +269,7 @@ internal static class PanelInterface {
     internal static ColorValue.Ink Inked(Fraction opacity) => new(Ink.Strong) { Alpha = opacity };
 
     private static StyleSheet Rules(ColorValue accent) {
-        Metric.Points none = new(0f);
+        StyleLength none = new();
         ViewStyle clear = ViewStyle.Unpainted with { Lengths = [(LengthProperty.Inset, none), (LengthProperty.Gap, none), (LengthProperty.Extent, none)] };
         ColorValue ink = new ColorValue.Ink(Ink.Strong);
         ViewStyle chosen = new() {
@@ -295,7 +286,7 @@ internal static class PanelInterface {
             Shape = new Shape.Rounded(),
             Fills = Seq<Paint>(),
             Strokes = Seq(new Stroke(accent)),
-            Lengths = [(LengthProperty.Stroke, new Metric.Stems(1f)), (LengthProperty.Radius, new Metric.Points(4f))],
+            Lengths = [(LengthProperty.Stroke, new StyleLength { Stems = 1f }), (LengthProperty.Radius, new StyleLength(4f))],
             States = [(StyleState.WithoutColor, renderEdge)],
         };
         ColorValue warning = new ColorValue.Hue(HueRole.Failed);
@@ -303,15 +294,15 @@ internal static class PanelInterface {
             Text = Inked(Fraction.Create(0.92f)),
             Strokes = Seq(new Stroke(Inked(Fraction.Create(0.31f)))),
             Lengths = [
-                (LengthProperty.Radius, new Metric.Points(5f)), (LengthProperty.Stroke, new Metric.Points(1f)),
-                (LengthProperty.Extent, new Metric.Points(27f)), (LengthProperty.Icon, new Metric.Points(14f)),
-                (LengthProperty.Gap, new Metric.Points(5f)), (LengthProperty.Inset, new Metric.Points(6f)),
+                (LengthProperty.Radius, new StyleLength(5f)), (LengthProperty.Stroke, new StyleLength(1f)),
+                (LengthProperty.Extent, new StyleLength(27f)), (LengthProperty.Icon, new StyleLength(14f)),
+                (LengthProperty.Gap, new StyleLength(5f)), (LengthProperty.Inset, new StyleLength(6f)),
             ],
             States = [(StyleState.Hovered, ViewStyle.Unpainted with { Text = warning, Strokes = Seq(new Stroke(warning)) })],
         };
         return new([
             (StyleRole.Panel, new ViewStyle {
-                Lengths = [(LengthProperty.Inset, new Metric.Points(16f)), (LengthProperty.Icon, new Metric.Points(16f))],
+                Lengths = [(LengthProperty.Inset, new StyleLength(16f)), (LengthProperty.Icon, new StyleLength(16f))],
                 Within = [
                     (StyleRole.TabList, clear with { Lengths = [(LengthProperty.Gap, Gap.Inner)] }),
                     (StyleRole.Tab, clear with {
@@ -321,7 +312,7 @@ internal static class PanelInterface {
                     }),
                     (StyleRole.ListRow, clear with { States = [(StyleState.Chosen, clear), (StyleState.Hovered, clear)] }),
                     (StyleRole.Button, clear with {
-                        Lengths = [(LengthProperty.Inset, new Metric.Points(3f)), (LengthProperty.Icon, new Metric.Points(16f))],
+                        Lengths = [(LengthProperty.Inset, new StyleLength(3f)), (LengthProperty.Icon, new StyleLength(16f))],
                         States = [(StyleState.Hovered, focus), (StyleState.Chosen, chosen), (StyleState.Focused, focused), (StyleState.Destructive, remove)],
                     }),
                     (s_render, clear with {
@@ -329,7 +320,7 @@ internal static class PanelInterface {
                         Face = new() { Weight = SKFontStyleWeight.Medium },
                         Shape = new Shape.Rounded(),
                         Strokes = Seq(new Stroke(Inked(Fraction.Create(0.31f)))),
-                        Lengths = [(LengthProperty.Radius, new Metric.Points(4f)), (LengthProperty.Stroke, new Metric.Points(1f))],
+                        Lengths = [(LengthProperty.Radius, new StyleLength(4f)), (LengthProperty.Stroke, new StyleLength(1f))],
                         States = [
                             (StyleState.Hovered, renderEdge), (StyleState.Focused, focused), (StyleState.MoreContrast, renderEdge),
                             (StyleState.Pressed, renderEdge with { Fills = Seq<Paint>(new Paint.Solid(Inked(Fraction.Create(0.145f)))) }),
@@ -338,7 +329,7 @@ internal static class PanelInterface {
                     (s_search, new ViewStyle {
                         Shape = new Shape.Capsule(),
                         Fills = Seq<Paint>(new Paint.Solid(Inked(Fraction.Create(0.052f)))),
-                        Lengths = [(LengthProperty.Inset, new Metric.Points(5f))],
+                        Lengths = [(LengthProperty.Inset, new StyleLength(5f))],
                         States = [(StyleState.HoverWithin, focus), (StyleState.FocusWithin, focused with { Shape = new Shape.Capsule(), Fills = focus.Fills })],
                         Within = [(StyleRole.Field, clear with { States = [(StyleState.FocusWithin, clear)] })],
                     }),
@@ -368,6 +359,6 @@ public sealed class FinishingPanel(RhinoDoc document) : DefinedPanel<FinishingPa
                WorkspaceView closed = (workspace with { View = view }).ShutWall().View;
                return change is null ? closed : change(closed);
            })
-           from opened in shown.Session.Show(state => state with { Layout = state.Layout with { Tool = page } })
+           from opened in shown.Arrange(layout => layout with { Tool = page })
            select unit;
 }

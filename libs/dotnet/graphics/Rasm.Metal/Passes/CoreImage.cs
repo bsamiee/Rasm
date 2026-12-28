@@ -7,10 +7,10 @@ using Foundation;
 using Metal;
 using MetalPerformanceShaders;
 using Rasm.Imaging;
-using Rasm.Imaging.Filtering;
+using Rasm.Imaging.Color;
+using Rasm.Imaging.Filters;
+using Rasm.Imaging.Painting;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Print;
-using Rasm.Imaging.Warping;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Frames;
 using Rasm.Metal.Pipelines;
@@ -37,6 +37,7 @@ public static class GlyphFonts {
 
 internal static class CoreImageRendering {
     private const int ClusterPasses = 20;
+    private const long ClusterVisits = 1L << 30;
 
     private static readonly Option<int> s_clusters = Clusters();
 
@@ -67,7 +68,7 @@ internal static class CoreImageRendering {
                     WorkUnits = dispatch.WorkUnits + colors * dispatch.Block.Width * dispatch.Block.Height,
                 }, destination, [input, entries]),
                 None: () => Textured(entries.Texture)
-                    .Bind(entriesImage => Filter(scope, input, destination, colors * extent.Width * extent.Height,
+                    .Bind(entriesImage => Filter(scope, input, destination, (UInt128)colors,
                         image => new CIPalettize { InputImage = image, PaletteImage = entriesImage, Perceptual = false })))
             select written).Bracket();
 
@@ -78,7 +79,7 @@ internal static class CoreImageRendering {
            from seeds in scope.Scratch(strip)
            from means in scope.Scratch(strip)
            from filled in scope.Dispatch(new Color_samples { region = region, stored = stored.Flag }, taken, [input])
-           let samples = long.Min(long.Max(count * (long)Palette_limit.cluster_samples, CommandStream.WatchdogBudget / ((long)ClusterPasses * count)),
+           let samples = long.Min(long.Max(count * (long)Palette_limit.cluster_samples, ClusterVisits / ((long)ClusterPasses * count)),
                count <= (int)Palette_limit.clusters ? (long)Palette_limit.cluster_turns * (long)Palette_limit.cluster_threads : long.MaxValue)
            from extent in IO.lift(() => (long)covered.Width * covered.Height <= samples ? covered : Sampled(covered, (int)samples))
            from colors in extent == covered ? IO.pure<MPSImage>(taken)
@@ -91,7 +92,7 @@ internal static class CoreImageRendering {
                    WorkUnits = (long)ClusterPasses * extent.Width * extent.Height * count,
                }, means, [colors, seeds])
                : s_clusters.Exists(most => count <= most)
-                   ? Textured(seeds.Texture).Bind(centers => Filter(scope, colors, means, (long)ClusterPasses * extent.Width * extent.Height * count, image => new CIKMeans {
+                   ? Textured(seeds.Texture).Bind(centers => Filter(scope, colors, means, (UInt128)count, image => new CIKMeans {
                        InputImage = image, InputExtent = new CGRect(0, 0, extent.Width, extent.Height), InputCount = count,
                        InputPasses = ClusterPasses, Perceptual = false, Means = centers,
                    }))
@@ -133,7 +134,7 @@ internal static class CoreImageRendering {
         return Fitted(field.Font, ink.Map(static held => held.Item), side).Using(
             font => from tiles in ink.MapM(held => Tile(held.Item, font, new Point(held.Index % field.Columns, rows - 1 - held.Index / field.Columns), side))
                     from atlas in tiles.FoldM(CIImage.ClearImage, static (atlas, tile) => use(() => tile.CreateByCompositingOverImage(atlas)))
-                    from written in Render(scope, atlas, destination, nameof(CIAttributedTextImageGenerator), (long)destination.Width * (long)destination.Height, flipped: true)
+                    from written in Render(scope, atlas, destination, nameof(CIAttributedTextImageGenerator), default, flipped: true)
                     select written,
             static font => IO.lift(font.Dispose));
     }
@@ -186,19 +187,19 @@ internal static class CoreImageRendering {
                     return filter;
                 })).Bracket();
 
-    private static IO<Unit> Filter(CommandScope scope, MPSImage source, MPSImage destination, long units, Func<CIImage, CIFilter> create)
+    private static IO<Unit> Filter(CommandScope scope, MPSImage source, MPSImage destination, UInt128 settings, Func<CIImage, CIFilter> create)
         => from image in Textured(source.Texture)
            from filter in use(() => create(image))
            from output in Output(filter, filter.Name)
-           from rendered in Render(scope, output, destination, filter.Name, units, flipped: false)
+           from rendered in Render(scope, output, destination, filter.Name, settings, flipped: false)
            select rendered;
 
     private static IO<CIImage> Output(CIFilter filter, object subject) => use(IO.lift(() => Optional(filter.OutputImage).ToFin(Fault.Of(MetalReason.Refused, subject))));
 
-    private static IO<Unit> Render(CommandScope scope, CIImage image, MPSImage destination, string operation, long units, bool flipped)
+    private static IO<Unit> Render(CommandScope scope, CIImage image, MPSImage destination, string operation, UInt128 settings, bool flipped)
         => from extent in destination.Colored
            from context in IO.lift(scope.Renderer.Context.Value)
-           from counted in IO.lift(() => scope.Stream.Settled().Spent(operation, units))
+           from counted in IO.lift(() => scope.Stream.Settled().Spent(new WorkKey(operation, settings), (double)extent.Width * extent.Height))
            let root = scope.Stream.RootCommandBuffer
            from target in use(() => new CIRenderDestination(destination.Texture, root) {
                AlphaMode = CIRenderDestinationAlphaMode.Premultiplied, ColorSpace = null, Clamped = false, Dithered = false, Flipped = flipped,

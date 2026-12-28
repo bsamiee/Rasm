@@ -4,7 +4,7 @@
 #include <expected>
 #include <span>
 
-namespace rhino::widgets::drawing {
+namespace rhino::widgets {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

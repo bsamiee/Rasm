@@ -18,10 +18,10 @@
 
 #include "bench/results.hpp"
 #include "bench/runner.hpp"
+#include "rhino/boundary.hpp"
+#include "rhino/errors.h"
+#include "rhino/pixels.h"
 #include "rhino/render/windows.h"
-#include "rhino/values/boundary.hpp"
-#include "rhino/values/errors.h"
-#include "rhino/values/pixels.h"
 #include "rhino_host/runtime.hpp"
 
 namespace bench {

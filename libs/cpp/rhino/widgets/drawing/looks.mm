@@ -15,14 +15,14 @@
 
 #include "model.hpp"
 #include "projections.hpp"
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/geometry.h"
-#include "rhino/values/identities.h"
-#include "rhino/values/pixels.h"
-#include "rhino/values/pixels.hpp"
+#include "rhino/arguments.hpp"
+#include "rhino/geometry.h"
+#include "rhino/identities.h"
+#include "rhino/pixels.h"
+#include "rhino/pixels.hpp"
 #include "rhino/widgets/lists.h"
 
-namespace rhino::widgets::drawing {
+namespace rhino::widgets {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -69,7 +69,7 @@ auto paint_of(const Reader& reader, const rhino_paint& paint) noexcept -> ON_Col
 
 auto style_fields(const Reader& reader, const rhino_style& row, rhino_style_state state, std::optional<double> entry) {
     return [&reader, states = std::span{row.states}, state, entry](auto member) {
-        using drawing::lerp;
+        using widgets::lerp;
         using std::lerp;
         const values::Overloaded resolve{
             [&reader](const rhino_scalar& value) { return evaluate(reader, value); }, [&reader](const rhino_paint& paint) { return paint_of(reader, paint); }, [](double value) static { return value; }
@@ -207,7 +207,7 @@ auto show(const Reader& reader, const View& view, Clock::time_point now) -> void
 
 namespace {
 
-auto resolve_look(const Reader& reader, const rhino_style& row, rhino_style_state state, std::optional<double> entry = std::nullopt) -> Look {
+auto resolve_look(const Reader& reader, const rhino_style& row, rhino_style_state state, std::optional<double> entry = std::nullopt) -> Resolved_style {
     const auto field = style_fields(reader, row, state, entry);
     const auto corner = [&field](std::size_t at) { return field([at](const rhino_state_style& styled) { return static_cast<double>(std::span{styled.corners}[at]); }); };
     const auto dash_of = [&](rhino_style_state from) {
@@ -235,9 +235,9 @@ auto resolve_look(const Reader& reader, const rhino_style& row, rhino_style_stat
 
 }
 
-auto look_with(const Reader& reader, std::uint32_t style, rhino_style_state state, Clock::time_point now) -> Look {
+auto look_with(const Reader& reader, std::uint32_t style, rhino_style_state state, Clock::time_point now) -> Resolved_style {
     const rhino_style& row = style_of(reader, style);
-    Look look = resolve_look(reader, row, state, entry_of(reader, row, state, now));
+    Resolved_style look = resolve_look(reader, row, state, entry_of(reader, row, state, now));
     const double inactive = inactive_of(reader, row, now);
     const auto previewed = advanced(reader, row, state, latest_of(reader), now);
     const auto tinted = [&tint = reader.list().marked[reader.part()].tint](const ON_Color& color) { return tint && visible(color) ? with_opacity(*tint, 1.0 - color.FractionAlpha()) : color; };
@@ -257,19 +257,19 @@ auto readout_state_of(const Reader& reader) -> rhino_style_state {
     return fault ? rhino_style_state_faulted : focused ? rhino_style_state_focused : state;
 }
 
-auto readout_look_of(const Reader& reader, Clock::time_point now) -> Look {
-    const Look look = look_with(reader, reader.row().readout_style, readout_state_of(reader), now);
+auto readout_look_of(const Reader& reader, Clock::time_point now) -> Resolved_style {
+    const Resolved_style look = look_with(reader, reader.row().readout_style, readout_state_of(reader), now);
     return reader.row().style == reader.row().readout_style ? look : fade(look, revealed_of(reader, look.row));
 }
 
-auto fade(Look look, double opacity) -> Look {
+auto fade(Resolved_style look, double opacity) -> Resolved_style {
     look.opacity *= opacity;
     return look;
 }
 
-auto look_of(const Reader& reader, Clock::time_point now) -> Look { return look_with(reader, reader.row().style, reader.placement().state, now); }
+auto resolved_style_of(const Reader& reader, Clock::time_point now) -> Resolved_style { return look_with(reader, reader.row().style, reader.placement().state, now); }
 
-auto style_look_of(const List_snapshot& list, Evaluation& evaluation, std::uint32_t style, rhino_style_state state) -> Look {
+auto style_look_of(const List_snapshot& list, Evaluation& evaluation, std::uint32_t style, rhino_style_state state) -> Resolved_style {
     const Reader reader{list, evaluation, 0U};
     return resolve_look(reader, style_of(reader, style), state);
 }

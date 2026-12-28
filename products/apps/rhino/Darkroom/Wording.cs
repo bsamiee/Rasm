@@ -3,19 +3,23 @@ using Darkroom.Grading;
 using Darkroom.Looks;
 using Darkroom.Output.Formats;
 using Darkroom.Queue.Planning;
+using Humanizer;
 using Humanizer.Configuration;
 using Humanizer.Localisation;
-using Humanizer;
-using NodaTime.Text;
 using NodaTime;
-using Rasm.Imaging.Effects;
-using Rasm.Imaging.Pixels;
+using NodaTime.Text;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
 using Rasm.Imaging;
+using Rasm.Imaging.Effects;
+using Rasm.Imaging.Masks;
+using Rasm.Imaging.Measurements;
+using Rasm.Imaging.Pixels;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.UI;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia;
 using Rhino;
 
@@ -27,17 +31,7 @@ internal static class Wording {
     private sealed record SettingWords(Effect Prior, QuantityFormat Format) : EffectReader<Option<string>> {
         public override Option<string> Read<T>(Effect<T> effect)
             => Prior is Effect<T> old
-                ? Property.Derived<T>()
-                    .Choose(property => property.Open(new ChangedSetting<T>(property, old.State, effect.State, Format)))
-                    .Head
-                : None;
-    }
-
-    private sealed record ChangedSetting<T>(Property<T> Property, T Prior, T Next, QuantityFormat Format)
-        : IShapeReader<Option<string>> where T : class, IEffect<T> {
-        public Option<string> Read<TValue>() where TValue : notnull
-            => Property is Property<T, TValue> { Write.IsSome: true } setting && setting.Read(Prior) != setting.Read(Next)
-                ? Some(setting.Said(Next, Format))
+                ? Property.Derived(effect.State).Find(setting => !setting.Differences(old.State, effect.State).IsEmpty).Map(setting => setting.Said(effect.State, Format))
                 : None;
     }
 
@@ -63,6 +57,7 @@ internal static class Wording {
         => edit switch {
             LookEdit.Saved { Look: var look } => Write(culture, "Undo.Look.Kept", ("name", look.Name)),
             LookEdit.Updated { Look: var id } => Write(culture, "Undo.Look.Updated", ("name", Name(looks, id, culture))),
+            LookEdit.Arranged { Look: var id } => Write(culture, "Undo.Look.Arranged", ("name", Name(looks, id, culture))),
             LookEdit.Renamed { Name: var name } => Write(culture, "Undo.Look.Renamed", ("name", name)),
             LookEdit.Moved { Look: var id, Place: var place } => Write(culture, "Undo.Look.Moved", ("name", Name(looks, id, culture)), ("place", Place(place, culture))),
             LookEdit.Deleted { Look: var id } => Write(culture, "Undo.Look.Deleted", ("name", Name(looks, id, culture))),
@@ -103,8 +98,8 @@ internal static class Wording {
                     EffectStage stage when stage == EffectStage.SceneLight => "Refusal.Stage.Light",
                     _ => "Refusal.Stage.Border",
                 })),
-            Fault<FinishingReason> { Reason: var reason } when reason == Some(FinishingReason.Duplicate) => Seq(Write(culture, "Refusal.Look.Duplicate")),
-            Fault<FinishingReason> { Reason: var reason } when reason == Some(FinishingReason.Included) => Seq(Write(culture, "Refusal.Look.Included")),
+            Fault<RhinoReason> { Reason: var reason, Subject: string } when reason == Some(RhinoReason.Taken) => Seq(Write(culture, "Refusal.Look.Duplicate")),
+            Fault<RhinoReason> { Reason: var reason } when reason == Some(RhinoReason.Unwritable) => Seq(Write(culture, "Refusal.Look.Included")),
             Fault<FinishingReason> { Reason: var reason } when reason == Some(FinishingReason.NoStudioFolder) => Seq(Write(culture, "Refusal.Look.NoStudio")),
             Fault<FinishingReason> { Reason: var reason, Subject: Guid look } when reason == Some(FinishingReason.MissingLook) =>
                 Seq(Write(culture, "Refusal.Look.Missing", ("look", look.ToString("D", culture)))),
@@ -118,7 +113,7 @@ internal static class Wording {
             ? new DifferenceGain.Scaled(170f / byte.MaxValue, 4f, 60f, Quantile: 0.96f)
             : new DifferenceGain.Fixed(4f);
 
-    public static string FilmCaption(Effect effect, Option<MeasuredValue.Reach> reach, bool hovered, CultureInfo culture)
+    public static string FilmCaption(Effect effect, Option<DifferenceReach> reach, bool hovered, CultureInfo culture)
         => (effect.On, reach, FilmGain(hovered)) switch {
             (false, _, _) => Write(culture, "Picture.FilmOff"),
             (_, _, _) when effect.Mix is 0f => Write(culture, "Picture.FilmMild"),
@@ -137,6 +132,15 @@ internal static class Wording {
     public static string FormatSpan(NodaTime.Duration span, CultureInfo culture)
         => span < NodaTime.Duration.FromMinutes(1) ? Write(culture, "Span.UnderMinute")
             : span.ToTimeSpan().Humanize(precision: 2, culture: culture, maxUnit: TimeUnit.Hour, minUnit: TimeUnit.Minute);
+
+    public static string PrintSize(System.Drawing.Size pixels, Option<PrintResolution> print, CultureInfo culture)
+        => (from resolution in print
+            from paper in resolution.Paper(pixels)
+            let scale = RhinoMath.UnitScale(UnitSystem.Inches, resolution.Unit)
+            select Write(culture, "Frame.PrintTag", ("w", pixels.Width), ("h", pixels.Height),
+                ("printW", (paper.Width.Inches.ToDouble() * scale).ToString("0.0##", culture)), ("printH", (paper.Height.Inches.ToDouble() * scale).ToString("0.0##", culture)),
+                ("unit", Rhino.UI.Localization.UnitSystemName(resolution.Unit, capitalize: false, singular: true, abbreviate: true)), ("dpi", resolution.PerInch)))
+            .IfNone(() => Write(culture, "Frame.Pixels", ("w", pixels.Width), ("h", pixels.Height)));
 
     public static string FormatBytes(long bytes, CultureInfo culture) => bytes.Bytes().Humanize(culture);
 

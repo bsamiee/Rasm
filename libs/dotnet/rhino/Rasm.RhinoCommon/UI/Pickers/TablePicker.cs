@@ -1,11 +1,11 @@
 using System.Collections.Generic;
 using System.Linq.Expressions;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.RhinoCommon.UI.StockDialogs;
 using Rasm.Skia;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Interfaces;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
@@ -25,7 +25,11 @@ public sealed record TablePicker<T>(Bound<Picked<ComponentRef<T>>> Value) : View
         => ManifestTable.GetModelComponentTypeFromGenericType<T>() switch {
             ModelComponentType.Layer =>
                 from chosen in new LayerDialog(LocalText.Of(Value.Name), doc) {
-                    Initial = Value.Value.Bind(static picked => picked.Value is ComponentRef<Layer> address ? Some(address) : None).ToSeq(),
+                    Initial = Value.Value.Map(static picked => picked.Value switch {
+                        Guid id => new ComponentRef<Layer>(id),
+                        int index => new ComponentRef<Layer>(index),
+                        string path => new ComponentRef<Layer>(path),
+                    }).ToSeq(),
                 }.Ask(Some(doc))
                 from address in IO.lift(() => chosen.Layers.Head.ToFin(Errors.Cancelled))
                 from layer in address.Find(doc.Layers)
@@ -33,13 +37,13 @@ public sealed record TablePicker<T>(Bound<Picked<ComponentRef<T>>> Value) : View
             ModelComponentType.LinePattern =>
                 from chosen in new LinetypeDialog(LocalText.Of(Value.Name), doc) {
                     Initial = Value.Value.Bind(static picked => picked.Value switch {
-                        ComponentRef<Linetype>.ByIndex { Index: var index } => LinetypeRef.FromHost(index),
-                        ComponentRef<Linetype> address => Some<LinetypeRef>(address),
-                        _ => None,
+                        Guid id => Some<LinetypeRef>(new ComponentRef<Linetype>(id)),
+                        int index => LinetypeRef.FromHost(index),
+                        string name => LinetypeRef.FromName(name),
                     }),
                 }.Ask(Some(doc))
                 from index in chosen.Resolve(doc)
-                from row in Linetypes.Table.Find(doc, new ComponentRef<Linetype>.ByIndex(index))
+                from row in Linetypes.Table.Find(doc, index)
                 select Picked(row, row.Name),
             _ =>
                 from rows in IO.lift(() => toSeq(doc.Manifest.OfType<T>()
@@ -48,16 +52,16 @@ public sealed record TablePicker<T>(Bound<Picked<ComponentRef<T>>> Value) : View
                     .Select(static row => new Picked<T>(row, row.Name))).Strict())
                 from chosen in new ValueDialog<Picked<T>>(LocalText.Of(Value.Name), new ValueKind<Picked<T>>.Choice(rows)) {
                     Initial = Value.Value.Bind(picked => rows.Find(row => picked.Value switch {
-                        ComponentRef<T>.ById id => row.Value.Id == id.Id,
-                        ComponentRef<T>.ByIndex index => row.Value.Index == index.Index,
-                        ComponentRef<T>.ByName name => ComponentRef.Names<T>().Equals(row.Name, name.Name),
+                        Guid id => row.Value.Id == id,
+                        int index => row.Value.Index == index,
+                        string name => ComponentRef.Names<T>().Equals(row.Name, name),
                     })),
                 }.Ask(Some(doc))
                 select Picked(chosen.Value, chosen.Name),
         };
 
     private static Picked<ComponentRef<T>> Picked(ModelComponent row, string name)
-        => new(row.Index < 0 ? new ComponentRef<T>.ByIndex(row.Index) : new ComponentRef<T>.ById(row.Id), name);
+        => new(row.Index < 0 ? new ComponentRef<T>(row.Index) : new ComponentRef<T>(row.Id), name);
 }
 
 public sealed record NamedColorPicker(Bound<Unicolour> Value) : View.Component {
@@ -85,5 +89,5 @@ public sealed record ColorPairPicker(Bound<ColorPair> Value, TimeProvider Clock)
 
 public static class TablePicker {
     public static Field<TState, Picked<ComponentRef<T>>> Of<TState, T>(Expression<Func<TState, Picked<ComponentRef<T>>>> member) where TState : notnull where T : ModelComponent
-        => Row.Of(member) with { Control = new FieldForm<Picked<ComponentRef<T>>>.Drawn(static bound => new TablePicker<T>(bound)) };
+        => Row.Of(member).Drawn(static bound => new TablePicker<T>(bound));
 }

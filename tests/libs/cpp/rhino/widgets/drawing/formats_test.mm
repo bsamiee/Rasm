@@ -17,8 +17,8 @@
 #include <string_view>
 #include <utility>
 
-#include "rhino/values/identities.h"
-#include "rhino/values/text.hpp"
+#include "rhino/identities.h"
+#include "rhino/text.hpp"
 #include "rhino/widgets/drawing/evaluations.hpp"
 #include "rhino/widgets/drawing/formats.hpp"
 #include "rhino/widgets/drawing/lettering.hpp"
@@ -27,7 +27,7 @@
 #include "rhino_host/headless_document.hpp"
 #include "testing/string_makers.hpp"
 
-namespace rhino::widgets::drawing {
+namespace rhino::widgets {
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -57,10 +57,10 @@ auto rows_of(rhino_format_kind kind, int digits, Format_text written = {}) -> Ro
         const auto count = static_cast<std::uint32_t>(units->size());
         const rhino_range range{.first = first, .count = count};
         first += count;
-        rows.strings.try_emplace(key_of(range), characters);
+        rows.strings.try_emplace(range_key(range), characters);
         return range;
     };
-    rows.strings.try_emplace(key_of({}), ON_wString{});
+    rows.strings.try_emplace(range_key({}), ON_wString{});
     rows.pieces.reserve(written.pieces.size());
     std::ranges::for_each(written.pieces, [&](const Piece& piece) { rows.pieces.push_back({.radix = piece.radix, .separator = text(piece.separator), .padding = 2, .reserved = 0U}); });
     rows.texts.reserve(written.items.size());

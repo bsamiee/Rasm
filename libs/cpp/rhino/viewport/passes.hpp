@@ -12,8 +12,8 @@
 #include <vector>
 
 #include "frames.h"
-#include "rhino/values/callbacks.hpp"
-#include "rhino/values/errors.hpp"
+#include "rhino/callbacks.hpp"
+#include "rhino/errors.hpp"
 
 namespace rhino::viewport {
 

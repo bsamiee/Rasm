@@ -132,7 +132,7 @@ public sealed class PlansTests {
             from nested in use(() => new InstanceReferenceGeometry(childId, Transform.Identity))
             let index = doc.InstanceDefinitions.Add(parent.Name, "", Point3d.Origin, [nested])
             let parentId = doc.InstanceDefinitions[index].Id
-            from changed in Commits.Commit(doc, "Replace nested member", Plans.Reconcile(doc, [revised], purge ? Prune.Purge : Prune.Delete), new Redraw.Silent())
+            from changed in Commits.Record(doc, "Replace nested member", Plans.Reconcile(doc, [revised], purge ? Prune.Purge : Prune.Delete), new Redraw.Silent())
             let kept = doc.InstanceDefinitions.Find(childId, ignoreDeletedInstanceDefinitions: true) is not null
             from undone in IO.lift(() => Assert.True(doc.Undo()))
             let restored = Assert.IsType<InstanceReferenceGeometry>(

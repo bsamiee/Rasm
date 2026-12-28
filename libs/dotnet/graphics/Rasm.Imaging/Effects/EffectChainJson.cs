@@ -5,9 +5,9 @@ using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using NodaTime.Serialization.SystemTextJson;
-using Rasm.Imaging.Media;
+using Rasm.Imaging.Color;
+using Rasm.Imaging.Masks;
 using Rasm.Imaging.Pixels;
-using Rasm.Skia.Editing.Values;
 using Thinktecture.Text.Json.Serialization;
 using UnitsNet.Serialization.SystemTextJson;
 using UnitsNet.Serialization.SystemTextJson.Value;
@@ -17,50 +17,41 @@ namespace Rasm.Imaging.Effects;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-file sealed record EffectEntry(Guid Id, Guid Kind, JsonNode State) {
-    public static EffectEntry Plain { get; } = new(Guid.Empty, Guid.Empty, new JsonObject());
+file sealed record EffectEntry(Guid Id, string Kind, JsonNode State) {
+    public static EffectEntry Plain { get; } = new(Guid.Empty, "", new JsonObject());
 
     public bool On { get; init; } = true;
     public float Mix { get; init; } = 1f;
     public Option<float> Exposure { get; init; }
     public BlendingMode Blend { get; init; } = BlendingMode.Normal;
     public Coverage Where { get; init; } = Coverage.Whole;
-    public Option<Coverage> Modulation { get; init; }
+    public Coverage Modulation { get; init; } = Coverage.Whole;
     public Seq<Motion> Motions { get; init; }
 
     public static EffectEntry Of(Effect effect, JsonSerializerOptions options)
-        => new(effect.Id, effect.Kind.Id, effect.Kind.Encoded(effect, options)) {
+        => new(effect.Id, effect.Kind.Key, effect.Kind.Encoded(effect, options)) {
             On = effect.On,
             Mix = effect.Mix,
             Exposure = effect.Kind.Exposure.Map(_ => effect.Exposure),
             Blend = effect.Blend,
             Where = effect.Where,
-            Modulation = effect.Modulation.Layers.IsEmpty && !effect.Where.Layers.Exists(LegacyModulation)
-                ? None : Some(effect.Modulation),
+            Modulation = effect.Modulation,
             Motions = effect.Motions,
         };
 
     public Fin<Effect> Read(EffectCatalog catalog, JsonSerializerOptions options)
         => from kind in catalog.Find(Kind).ToFin(Fault.Of(ImagingReason.Missing, Kind))
            from effect in kind.Decoded(Id, State, options)
-           let legacy = Modulation.IsSome ? [] : toSeq(Where.Layers.Rev().TakeWhile(LegacyModulation)).Rev().Strict()
            from supported in (effect with {
                On = On,
                Mix = Mix,
                Exposure = Exposure.IfNone(effect.Exposure),
                Blend = Blend,
                Motions = Motions,
-               Where = legacy.IsEmpty ? Where : new Coverage(Where.Layers.Take(Where.Layers.Count - legacy.Count)),
-               Modulation = Modulation.IfNone(() => new Coverage(legacy)),
+               Where = Where,
+               Modulation = Modulation,
            }).Supported
            select supported;
-
-    private static bool LegacyModulation(CoverageLayer layer)
-        => layer.Operation == MaskOperation.Multiply && layer.Response.Knots is
-               [{ X: var start, Y: var first }, { X: var middle, Y: var mid }, { X: var end, Y: var last }]
-            && start == Fraction.MinValue && middle == Fraction.Half && end == Fraction.MaxValue
-            && (first == Fraction.MaxValue || last == Fraction.MaxValue)
-            && mid == Fraction.Clamped(float.Lerp((float)first, (float)last, (float)middle));
 }
 
 file sealed class ChainConverter(EffectCatalog catalog) : JsonConverter<EffectChain> {

@@ -50,7 +50,7 @@ public closed record ClipParticipation {
     }
 
     private static IO<HashSet<int>> ResolveLayerIndices(RhinoDoc doc, HashSet<Guid> layerIds)
-        => toSeq(layerIds).MapM(id => Layers.Table.Find(doc, new ComponentRef<Layer>.ById(id)))
+        => toSeq(layerIds).MapM(id => Layers.Table.Find(doc, id))
             .Map(static layers => toHashSet(layers.Map(static layer => layer.Index)))
             .OnMainThread;
 }
@@ -63,30 +63,28 @@ public static unsafe class ClippingPlanes {
 
     public static IO<Guid> Add(
         RhinoDoc doc, Plane plane, Seq<Step<ClippingPlaneSurface>> steps, Option<ObjectAttributes> attributes = default,
-        Option<HistoryRecord> history = default, Option<RowOrigin> origin = default)
+        Option<HistoryRecord> history = default, bool reference = false)
         => (from surface in use(() => new ClippingPlaneSurface(plane))
             from staged in Scopes.Retained(surface, EditStage.InPlace<ClippingPlaneSurface>().Apply(surface, steps))
-            from added in ObjectEdits.Add(doc, [new GeometryPair(staged, attributes)], history, origin)
+            from added in ObjectEdits.Add(doc, [new GeometryPair(staged, attributes)], history, reference)
             select added[0]).Bracket().OnMainThread;
 
     public static IO<Guid> Add(
         RhinoDoc doc, Plane plane, (Interval U, Interval V) extents, Seq<Guid> viewports, Seq<Step<ClippingPlaneSurface>> steps = default,
-        Option<ObjectAttributes> attributes = default, Option<HistoryRecord> history = default, Option<RowOrigin> origin = default)
+        Option<ObjectAttributes> attributes = default, Option<HistoryRecord> history = default, bool reference = false)
         => (from valid in IO.lift(() => Fault.Unless(
                 plane.IsValid && extents.U.IsValid && extents.V.IsValid && extents.U.Length > 0d && extents.V.Length > 0d,
                 RhinoReason.Invalid, (plane, extents)))
             let shifted = new Plane(plane.PointAt(extents.U.Min, extents.V.Min), plane.XAxis, plane.YAxis)
-            let reference = origin.Exists(static held => held == RowOrigin.Reference)
             let record = history.ValueUnsafe()
-            from created in Commits.Commit(doc, nameof(Add),
+            from created in Commits.Write(doc,
                 GeometryPair.WithAttributes(doc.CreateDefaultAttributes, attributes, style =>
                     IO.lift(() => Conversions.Present(
                             doc.Objects.AddClippingPlane(shifted, extents.U.Length, extents.V.Length, viewports.Distinct(), style, record, reference))
                         .ToFin(Fault.Of(RhinoReason.Declined, nameof(ClippingPlaneSurface))))
                         .Bind(id => steps.IsEmpty
                             ? IO.pure(id)
-                            : ObjectEdits.Edit(doc, new ObjectTarget.Ids([id]), _ => steps, Some(ObjectModes.Ignored)).Map(_ => id))),
-                new Redraw.Silent()).Map(static committed => committed.Value)
+                            : ObjectEdits.Edit(doc, new ObjectTarget.Ids([id]), _ => steps, Some(ObjectModes.Ignored)).Map(_ => id))))
             select created).OnMainThread;
 
     public static IO<Seq<Guid>> Detach(RhinoDoc doc, Seq<Guid> viewports)

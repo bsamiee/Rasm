@@ -8,14 +8,11 @@ namespace Rasm.RhinoCommon.PlugIns.Licenses;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public closed record Entitlement {
-    public sealed record Entitled(Option<string> Signature) : Entitlement;
-
-    public sealed record Denied(Option<string> Reason) : Entitlement;
-
-    public sealed record TransientFailure(Option<string> Reason) : Entitlement;
-
-    public sealed record NotApplicable : Entitlement;
+public enum EntitlementState {
+    Entitled,
+    Denied,
+    TransientFailure,
+    NotApplicable,
 }
 
 public sealed record Authorization(Seq<string> Scope) {
@@ -67,12 +64,12 @@ public static class Accounts {
 
     // --- [ENTITLEMENT]
 
-    public static IO<Entitlement> CheckEntitlement
+    public static IO<(EntitlementState State, Option<string> Detail)> CheckEntitlement
         => IO.lift(CloudHostUtils.CheckEntitlement)
-            >> IO.lift(static Entitlement () => CloudHostUtils.AppliesToThisInstance switch {
-                false => new Entitlement.NotApplicable(),
-                true when CloudHostUtils.IsStartupDenied(out string reason) => new Entitlement.Denied(Conversions.Present(reason)),
-                true when CloudHostUtils.IsEntitled => new Entitlement.Entitled(Conversions.Present(CloudHostUtils.Signature)),
-                true => new Entitlement.TransientFailure(Conversions.Present(CloudHostUtils.DenyReason)),
+            >> IO.lift(static (EntitlementState State, Option<string> Detail) () => CloudHostUtils.AppliesToThisInstance switch {
+                false => (EntitlementState.NotApplicable, None),
+                true when CloudHostUtils.IsStartupDenied(out string reason) => (EntitlementState.Denied, Conversions.Present(reason)),
+                true when CloudHostUtils.IsEntitled => (EntitlementState.Entitled, Conversions.Present(CloudHostUtils.Signature)),
+                true => (EntitlementState.TransientFailure, Conversions.Present(CloudHostUtils.DenyReason)),
             });
 }

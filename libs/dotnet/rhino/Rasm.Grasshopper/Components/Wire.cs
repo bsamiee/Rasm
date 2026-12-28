@@ -32,6 +32,8 @@ public abstract record Wire {
     public bool CanInitialize { get; internal init; } = true;
     public bool CanWrite { get; internal init; } = true;
 
+    internal abstract string Explained(string? info);
+
     // --- [CODING]
 
     public abstract Fin<object> Decoded(object value, Option<Solving> context = default);
@@ -104,6 +106,8 @@ public sealed record Wire<T> : Wire where T : notnull {
     private Func<Option<Solving>, T, Fin<object>> Encode { get; init; } = static (_, value) => value;
 
     public override Type Item => typeof(T);
+
+    internal override string Explained(string? info) => Carrier.Match(Some: carrier => carrier.Explained(info), None: () => TypeDefinition.Explained<T>(info));
 
     // --- [CODING]
 

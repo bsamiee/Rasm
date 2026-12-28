@@ -87,7 +87,22 @@ public closed record Morph {
 
     public sealed record MeshCage(Mesh Base, Mesh Target) : Morph;
 
-    public sealed record Lattice(Box Reference, BezierVolume Volume) : Morph {
+    public sealed record Lattice : Morph {
+        public Box Reference { get; }
+
+        public ControlNet Net { get; }
+
+        private Lattice(Box reference, ControlNet net) => (Reference, Net) = (reference, net);
+
+        [MethodShape]
+        public static Fin<Lattice> Validated(Box reference, ControlNet net)
+            => Fault.Unless(net.Axes.Count is 3, RhinoReason.Mismatched, (nameof(ControlNet.Axes), net.Axes.Count)).Map(_ => new Lattice(reference, net));
+
+        internal bool IsPolynomial => !Net.IsRational && Net.Axes.ForAll(static axis => axis.IsBezier);
+
+        internal Point3d At(Point3d unit)
+            => Net.At(new(Net.Axes[0].Domain.At(unit.X), Net.Axes[1].Domain.At(unit.Y), Net.Axes[2].Domain.At(unit.Z))).ToPoint3d();
+
         internal Transform WorldToUnit
             => Transform.Scale(Plane.WorldXY, Inverse(Reference.X), Inverse(Reference.Y), Inverse(Reference.Z))
                 * Transform.Translation(-Reference.X.T0, -Reference.Y.T0, -Reference.Z.T0)
@@ -96,10 +111,10 @@ public closed record Morph {
         internal unsafe rhino_morph_definition Definition(nint points, Transform worldToUnit) {
             rhino_morph_definition definition = new() {
                 kind = rhino_morph_kind.lattice,
-                source = new() { lattice = new() { world_to_unit = worldToUnit, points = (Point3d*)points, count = (uint)Volume.Controls.Count } },
+                source = new() { lattice = new() { world_to_unit = worldToUnit, points = (Point3d*)points, count = (uint)Net.Controls.Count } },
             };
             (definition.source.lattice.cv_count[0], definition.source.lattice.cv_count[1], definition.source.lattice.cv_count[2]) =
-                (Volume.UDegree + 1, Volume.VDegree + 1, Volume.WDegree + 1);
+                (Net.Axes[0].Count, Net.Axes[1].Count, Net.Axes[2].Count);
             return definition;
         }
 
@@ -253,10 +268,10 @@ public closed record Morph {
                 (held.SpaceMorphTolerance, held.PreserveStructure, held.QuickPreview) = (settings.tolerance, settings.preserve_structure, settings.quick_preview))).Map(static Built (held) => held),
             Lattice lattice => from valid in IO.lift(Fault.Unless(lattice.Reference.IsValid, RhinoReason.Declined, lattice.Reference))
                                let local = lattice.WorldToUnit
-                               from built in native
-                                   ? Acquired(() => Native.Pinned<Point3d, Fin<NativeMorph>>(lattice.Volume.Controls.Map(static control => control.ToPoint3d()).ToArray(),
+                               from built in native && lattice.IsPolynomial
+                                   ? Acquired(() => Native.Pinned<Point3d, Fin<NativeMorph>>(lattice.Net.Controls.Map(static control => new Point3d(control[0], control[1], control[2])).ToArray(),
                                        points => NativeMorph.Create(lattice, lattice.Definition((nint)points, local))))
-                                   : IO.pure(PointsMap(point => lattice.Volume.At((local * point).ToVector3D()).ToPoint3d()))
+                                   : IO.pure(PointsMap(point => lattice.At(local * point)))
                                select built,
             Along along => from source in IO.lift(new FrameArray.Along(along.Base, along.Sampling).Stations(conditions.Tolerances))
                            from target in IO.lift(new FrameArray.Along(along.Target, new Spacing.Lengths(source.Map(static station => station.Normalized))).Stations(conditions.Tolerances))

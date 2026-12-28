@@ -6,6 +6,11 @@ using Darkroom.Queue.Frames;
 using Darkroom.Queue.Planning;
 using Darkroom.Queue.Runs;
 using NodaTime;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
 using Rasm.Imaging.Effects;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -22,11 +27,8 @@ using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Forms;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Editing.Values;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Controls.Images;
+using Rasm.Skia.Panels;
 using Rasm.Skia.Styling;
 using Rhino;
 using Rhino.Render;
@@ -48,8 +50,8 @@ internal static class ViewRows {
 
     public static Command<Workspace> AddView { get; } = Row.Run<Workspace>(Wording.Write(LocalText.Culture, "AddView.Open"), static workspace => Added(workspace));
 
-    internal static Items<Workspace, QueuedRender> Entries { get; } = Row.Each(static (Workspace workspace) => workspace.Queue.Entries) with {
-        Arrangement = new Arrangement.List { ExpandSelection = true },
+    internal static Items<Workspace, QueuedRender> Entries { get; } = Row.Each(static (Workspace workspace) => workspace.Queue.Entries)
+        .Styled(arrangement: new Arrangement.List { ExpandSelection = true }) with {
         Selected = s_chosen,
         Identity = Some<Func<QueuedRender, Key>>(static entry => PanelInterface.KeyOf(entry.Id)),
         Added = AddView,
@@ -60,10 +62,9 @@ internal static class ViewRows {
     };
 
     internal static Item<QueuedRender> Proof(Workspace workspace, QueuedRender entry)
-        => new(entry.Label) {
-            Picture = Picture(workspace, entry),
+        => new Item<QueuedRender>(entry.Label) {
             Progress = (workspace.Run.Missing(entry.Id) || workspace.Run.Skipped(entry.Id)).Map<Progress>(static reason => new Progress.Failed(Error.New(reason))),
-        };
+        }.Styled(picture: Picture(workspace, entry));
 
     internal static Item<QueuedRender> Entry(Workspace workspace, QueuedRender entry)
         => Proof(workspace, entry) with {
@@ -92,7 +93,8 @@ internal static class ViewRows {
                 Row.Run<QueuedRender>(Wording.Write(LocalText.Culture, "Views.Quality"), held => RenderQuality.Of(workspace.Document)
                     .Bind(quality => Asked(workspace, held, "Views.Quality", static item => item.Quality, quality))),
                 Row.Run<QueuedRender>(Wording.Write(LocalText.Culture, "Views.Environment"), held => EnvironmentFor(workspace, held)),
-                Row.Run<QueuedRender>(Wording.Write(LocalText.Culture, "Views.Sun"), held => SunSite.MomentOf(workspace.Document)
+                Row.Run<QueuedRender>(Wording.Write(LocalText.Culture, "Views.Sun"), held => RenderSettingsSource
+                    .Read(workspace.Document, static settings => settings.Sun, static sun => Fin.Succ(SunSite.Moment(sun)))
                     .Bind(moment => Asked(workspace, held, "Views.Sun", static item => item.Sun, moment))),
                 Row.Run<QueuedRender>(Wording.Write(LocalText.Culture, "Views.Overscan"), held => Asked(workspace, held, Row.Of(static (QueuedRender item) => item.Overscan),
                     static _ => Wording.Write(LocalText.Culture, "Views.Overscan"))),
@@ -137,8 +139,7 @@ internal static class ViewRows {
         }) {
             Face = (entry, value) => new Item<RenderSize>(papers.Find(paper => paper.Size == value).Map(static paper => paper.Label)
                 .IfNone(() => SizeOf(value, camera(entry)))),
-            Control = ControlForm.Menu,
-        };
+        }.Styled(control: ControlKind.Menu);
     }
 
     private static Field<Size, int> Dimension(string name, Func<Size, int> read, Func<Size, int, Size> write)
@@ -323,18 +324,15 @@ internal static class ViewRows {
     internal static IO<Unit> Land(RhinoDoc doc, CameraView camera, Option<Guid> viewport = default)
         => (from shown in FinishingPanel.Interface.Show(doc)
             from mount in shown.Session.Mounted
-            from port in Viewports.With(doc, viewport.Map<ViewportTarget>(static id => new ViewportTarget.Id(id)).IfNone(static () => new ViewportTarget.Active()),
-                static row => IO.pure((row.Target, Redraw: new Redraw.View(row.View))))
-            let target = port.Target
-            let viewports = new ViewportSet.One(target)
+            from target in Viewports.With(doc, viewport.Map<ViewportTarget>(static id => new ViewportTarget.Id(id)).IfNone(static () => new ViewportTarget.Active()),
+                static row => IO.pure(row.Target))
             let timing = PanelInterface.Move
             from here in new CameraSource.Port(target).Read(doc)
             from destination in IO.lift(camera.In(here.Unit).Sized(here.Pixels))
             from moved in destination.SameProjection(here) ? unitIO : mount.Theme.Motion == MotionLevel.Full
-                ? new CameraMove(viewports, destination, timing.Length,
-                    share => timing.Easing.At(Fraction.Clamped((float)share)).Map(static at => at.Progress).IfNone(share),
-                    port.Redraw) { Clock = DarkroomPlugIn.Clock }.Drive(doc).Bind(static motion => motion.Completed)
-                : destination.Write(doc, viewports, port.Redraw).Map(unit)
+                ? new CameraMove(target, start => CameraTrack.Between(start, destination, timing.Length, timing.Easing)) { Clock = DarkroomPlugIn.Clock }
+                    .Drive(doc).Bind(static motion => motion.Completed)
+                : destination.Write(doc, target).Map(unit)
             select unit).Bracket().OnMainThread;
 
     internal static IO<Unit> Select(Workspace workspace, QueuedRender entry)

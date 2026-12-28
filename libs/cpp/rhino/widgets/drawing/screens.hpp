@@ -6,12 +6,12 @@
 #include <span>
 
 #include "model.hpp"
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/enumerations.hpp"
+#include "rhino/arguments.hpp"
+#include "rhino/enumerations.hpp"
 #include "rhino/viewport/displays.hpp"
 #include "rhino/widgets/lists.h"
 
-namespace rhino::widgets::drawing {
+namespace rhino::widgets {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -57,19 +57,19 @@ auto shifted(ON_2dPoint at, double angle, ON_2dVector shift) -> ON_2dPoint;
 
 // --- [DRAWING]
 
-auto blit(const Rows& rows, const rhino_image& image, CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Look& look) -> void;
+auto blit(const Rows& rows, const rhino_image& image, CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Resolved_style& look) -> void;
 
 auto measure(std::span<const Word> words, const Rows& rows, const rhino_style& row, double size, double dpi, bool railed = false) -> Run;
 
-auto write(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor, const Look& look) -> void;
+auto write(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor, const Resolved_style& look) -> void;
 
 auto plate_of(const Run& run, const rhino_style& row, double dpi) -> ON_BoundingBox;
 
 auto anchor_of(const Run& run, ON_2dPoint at, double angle, const rhino_style& row, double dpi) -> Anchor;
 
-auto draw_panel(CRhinoDisplayPipeline& pipeline, const ON_4fRect& box, const Look& look, std::optional<const Rows&> rows) -> void;
+auto draw_panel(CRhinoDisplayPipeline& pipeline, const ON_4fRect& box, const Resolved_style& look, std::optional<const Rows&> rows) -> void;
 
-auto label(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor, const Look& look, bool focused, std::optional<const Rows&> rows) -> void;
+auto label(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor, const Resolved_style& look, bool focused, std::optional<const Rows&> rows) -> void;
 
 auto screen_box_of(const Reader& reader, const ON_Xform& device) -> ON_BoundingBox;
 

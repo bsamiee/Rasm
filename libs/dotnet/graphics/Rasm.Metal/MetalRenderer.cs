@@ -7,22 +7,20 @@ using System.Drawing;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
-using CommunityToolkit.HighPerformance;
-using CommunityToolkit.HighPerformance.Helpers;
 using CoreImage;
 using Foundation;
 using Metal;
 using MetalPerformanceShaders;
 using Rasm.Imaging;
+using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Effects;
+using Rasm.Imaging.Film;
 using Rasm.Imaging.Media;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Reconstruction;
 using Rasm.Imaging.Relief;
 using Rasm.Imaging.Shading;
-using Rasm.Imaging.Tone;
 using Rasm.Metal.Commands;
-using Rasm.Metal.Denoising;
 using Rasm.Metal.Frames;
 using Rasm.Metal.Passes;
 using Rasm.Metal.Pictures;
@@ -36,7 +34,7 @@ namespace Rasm.Metal;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed class MetalRenderer : IDisposable {
+public sealed class MetalRenderer : IRenderer, IDisposable {
     private sealed class DeviceResources(Seq<IDisposable> owned) {
         private readonly ConcurrentDictionary<(Type Kind, object Key), IDisposable> _opened = new();
         private int _renderers = 1;
@@ -75,11 +73,11 @@ public sealed class MetalRenderer : IDisposable {
     internal PipelineCache Pipelines { get; }
     public TexturePool Textures { get; }
     public GpuSupport Support { get; }
+    public PixelExtent Largest { get; } = PixelExtent.Validated(TexturePool.MaximumExtent, TexturePool.MaximumExtent).ThrowIfFail();
     internal MpsKernelCache MpsKernels { get; }
     internal GraphCache Graphs { get; }
     internal ScalerCache Scalers { get; }
     internal HeldResource<CIContext> Context { get; }
-    internal OidnDevice Oidn { get; }
     internal Fin<IDenoiser> Denoiser => _denoiser.Value;
 
     private MetalRenderer(IMTLDevice device, IMTLCommandQueue queue) {
@@ -92,15 +90,14 @@ public sealed class MetalRenderer : IDisposable {
         Graphs = new GraphCache(device);
         Scalers = new ScalerCache(device);
         Context = new HeldResource<CIContext>(() => CoreImageRendering.Context(queue));
-        Oidn = new OidnDevice(queue);
         Support = GpuSupport.Of(device, denoising: false);
         _denoiser = new HeldResource<IDenoiser>(static () => Fault.Of(MetalReason.NoDenoiser, nameof(Denoise)));
-        _shared = new DeviceResources(Seq<IDisposable>(Oidn, Scalers, Graphs, MpsKernels, Pipelines, Textures, Context, Queue));
+        _shared = new DeviceResources(Seq<IDisposable>(Scalers, Graphs, MpsKernels, Pipelines, Textures, Context, Queue));
     }
 
     private MetalRenderer(MetalRenderer first, Func<MetalRenderer, Fin<IDenoiser>> denoiser) {
         (Device, Queue, Paced, Pipelines, Textures) = (first.Device, first.Queue, first.Paced, first.Pipelines, first.Textures);
-        (MpsKernels, Graphs, Scalers, Context, Oidn) = (first.MpsKernels, first.Graphs, first.Scalers, first.Context, first.Oidn);
+        (MpsKernels, Graphs, Scalers, Context) = (first.MpsKernels, first.Graphs, first.Scalers, first.Context);
         Support = first.Support with { Denoising = true };
         _denoiser = new HeldResource<IDenoiser>(() => denoiser(this));
         (_shared, _disposed) = (first._shared, first._disposed);
@@ -141,7 +138,10 @@ public sealed class MetalRenderer : IDisposable {
 
     // --- [FRAMES]
 
-    public IO<MPSCommandBuffer> Encode(PixelPass pass, FrameTextures frame, Option<IProgress<double>> progress = default, Seq<PixelPass.Measured> readings = default)
+    [Description("Whether this renderer can draw the picture, found before anything is recorded")]
+    public Fin<Unit> Accepts(Picture picture) => PictureGraph.Lowered(picture, [], Contents, Support).Map(static _ => unit);
+
+    public IO<MPSCommandBuffer> Encode(Picture pass, FrameTextures frame, Option<IProgress<double>> progress = default, Seq<Picture.Measured> readings = default)
         => (from buffer in use(Opened(frame.Pace))
             from _ in Encoded(buffer, Some(frame), pass, progress, None, readings.Distinct().Strict())
             select (MPSCommandBuffer)buffer).BracketFail();
@@ -149,14 +149,14 @@ public sealed class MetalRenderer : IDisposable {
     public static IO<Unit> Completed(IMTLCommandBuffer command)
         => IO.liftAsync(environment => CommandStream.SubmitAsync(command, environment.Token)).Bind(static outcome => IO.lift(outcome));
 
-    public static Fin<HashMap<PixelPass.Measured, MeasuredValue>> Measured(MPSCommandBuffer encoded)
+    public static Fin<HashMap<Picture.Measured, MeasuredValue>> Measured(MPSCommandBuffer encoded)
         => encoded switch {
             CommandStream stream => stream.Measured(),
             _ => Fault.Of(MetalReason.Missing, encoded.GetType()),
         };
 
     private IO<CommandStream> Opened(Option<GpuPace> pace = default)
-        => IO.lift(() => Retained().Bind(_ => Try.lift(() => Started(pace.IfNone(GpuPace.Default))).Run().MapFail(error => {
+        => IO.lift(() => Retained().Bind(_ => Try.lift(() => Started(pace.IfNone(GpuPace.Shared))).Run().MapFail(error => {
             ignore(ReleaseStream());
             return error;
         })));
@@ -175,14 +175,14 @@ public sealed class MetalRenderer : IDisposable {
     }
 
     private IO<IMTLTexture> Encoded(
-        CommandStream buffer, Option<FrameTextures> frame, PixelPass pass, Option<IProgress<double>> progress, Option<FramePixels> supplied, Seq<PixelPass.Measured> readings)
-        => from graph in IO.lift(() => PictureGraph.Lowered(pass, readings, Contents, supplied))
+        CommandStream buffer, Option<FrameTextures> frame, Picture pass, Option<IProgress<double>> progress, Option<FramePixels> supplied, Seq<Picture.Measured> readings)
+        => from graph in IO.lift(() => PictureGraph.Lowered(pass, readings, Contents, Support, supplied))
            let identified = frame.IsSome ? graph.Identified() : []
            let bound = identified.Choose(entry =>
                from textures in frame
                from input in Optional(entry.Node.Work as Work.Supplied)
                from plane in textures.Bound(input)
-               select (entry.Node.Digest, plane.Texture, plane.Stamp, entry.Required)).Strict()
+               select (entry.Node.Digest, plane.Texture, Stamp: plane.Digest, entry.Required)).Strict()
            from valid in bound.Filter(static entry => entry.Required).Find(entry => !entry.Texture.Supports(Device, MTLTextureUsage.ShaderRead)).Match(
                Some: static entry => IO.fail<Unit>(Fault.Of(ImagingReason.Unsupported,
                    (entry.Texture.Label, entry.Texture.TextureType, entry.Texture.StorageMode, entry.Texture.Usage))),
@@ -193,7 +193,7 @@ public sealed class MetalRenderer : IDisposable {
            from contents in missing.IsEmpty ? IO.pure(known) : Digested(missing).Map(digests => known + digests)
            from observed in IO.lift(() => buffer.Resources.Observe(contents))
            let nodes = graph.Compiled(contents, buffer.Resources.Found)
-           let operation = JsonNamingPolicy.SnakeCaseLower.ConvertName(frame.IsSome ? nameof(PixelPass.Frame) : nameof(ReadBack))
+           let operation = JsonNamingPolicy.SnakeCaseLower.ConvertName(frame.IsSome ? nameof(Picture.Frame) : nameof(ReadBack))
            from scope in IO.lift(() => {
                buffer.Label = operation;
                CommandScope opened = new(this, buffer, frame, graph, operation, nodes.Count, StartSpan(operation), progress);
@@ -227,7 +227,7 @@ public sealed class MetalRenderer : IDisposable {
     private static Fin<UInt128> Contents(ImageSource source)
         => source switch {
             ImageSource.Frame held => TexturePool.Bounded(held.Data.Extent).Map(_ => TexturePool.Digest(held.Data)),
-            ImageSource.File file => TexturePool.Digest(file, new FileInfo(file.Path)),
+            ImageSource.File file => TextureCache.Digest(file, new FileInfo(file.Path)),
         };
 
     private unsafe IO<HashMap<UInt128, UInt128>> Digested(Seq<(Seq<UInt128> Keys, IMTLTexture Texture)> bound)
@@ -239,7 +239,7 @@ public sealed class MetalRenderer : IDisposable {
 
                 IMTLComputePipelineState state = pipeline.Value.State;
                 pass.SetComputePipelineState(state);
-                MTLSize threadgroup = KernelDispatch.Group(state);
+                MTLSize threadgroup = KernelDispatch.Group(state, new MTLSize(1, 2, 1));
                 bound.AsIterable().Iter((entry, at) => {
                     pass.SetTexture(entry.Texture, 0);
                     pass.SetBuffer(sums, (nuint)(at * Unsafe.SizeOf<UInt128>()), 0);
@@ -254,54 +254,22 @@ public sealed class MetalRenderer : IDisposable {
 
     // --- [READ_BACKS]
 
-    public static IO<PixelFrame> Rendered(PixelPass pass, FramePixels frame)
-        => Default.Bind(renderer => renderer.ReadBack(pass, frame))
-            .Bind(read => IO.lift(Fault.Unless(read.Extent == frame.Extent, MetalReason.Mismatch, (read.Extent, frame.Extent)).Map(_ => read)));
+    public IO<PixelFrame> Rendered(Picture picture, FramePixels frame)
+        => ReadBack(picture, frame).Bind(read => IO.lift(Fault.Unless(read.Extent == frame.Extent, MetalReason.Mismatch, (read.Extent, frame.Extent)).Map(_ => read)));
 
-    public static IO<MeasuredValue> Measure(PixelPass pass, Measurement measurement)
-        => Default.Bind(renderer => renderer.Measured(new PixelPass.Measured(pass, measurement)));
-
-    private IO<MeasuredValue> Measured(PixelPass.Measured reading)
-        => Read(reading, None, [reading], static (_, _) => IO.pure(unit),
+    public IO<MeasuredValue> Measured(Picture picture, Measurement measurement) {
+        Picture.Measured reading = new(picture, measurement);
+        return Read(reading, None, [reading], static (_, _) => IO.pure(unit),
             (buffer, _) => IO.lift(() => buffer.Measured().Map(values => values[reading])));
+    }
 
-    public static IO<ColorTransform> Bake(LutSpace space, int size, Func<PixelPass, PixelPass> chain, Gamut working, ColorEncoding target)
-        => from nodes in IO.lift(Nodes(size))
-           from extent in IO.lift(TexturePool.Folded(nodes))
-           from renderer in Default
-           let linear = new ColorEncoding(working, new Transfer.Linear())
-           let cube = Computed(extent, nodes, index => {
-               (int blue, int plane) = int.DivRem(index, size * size);
-               (int green, int red) = int.DivRem(plane, size);
-               return new Vector4(red, green, blue, size - 1) / (size - 1);
-           })
-           let lattice = new PixelPass.Point(cube, ColorTransform.Of([space.Back, space.Encoding.To(linear)]))
-           from read in renderer.ReadBack(new PixelPass.Point(chain(lattice), linear.To(target)))
-           from table in IO.lift(Lut3D.From(size, Samples(read, nodes), Vector3.Zero, Vector3.One))
-           from shaper in space.Into.Steps.IsEmpty ? IO.pure(Seq<ColorTransform>()) : renderer.Shaper(space).Map(static curve => Seq(curve))
-           select ColorTransform.Of(shaper.Add(new ColorTransform.Cube(table, LutInterpolation.Tetrahedral)));
-
-    private static Fin<int> Nodes(int size)
-        => size < 2 ? Fault.Of(ImagingReason.Range, size)
-        : (Int128)size * size * size is var count && count <= (long)TexturePool.MaximumExtent * TexturePool.MaximumExtent ? (int)count
-        : Fault.Of(MetalReason.Oversize, (size, count));
-
-    private IO<ColorTransform> Shaper(LutSpace space)
-        => from bounds in ReadBack(new PixelPass.Point(Ramp(Statistics.Bounds, Vector4.UnitW, Vector4.One), space.Back))
-           from extent in IO.lift(TexturePool.Folded(ushort.MaxValue + 1))
-           let low = bounds.View.Span[0, 0]
-           let high = bounds.View.Span[0, 1]
-           from curve in ReadBack(new PixelPass.Point(Ramp(extent, low, high), space.Into))
-           from table in IO.lift(Lut1D.From(Samples(curve, extent.Width * extent.Height), low.AsVector3(), high.AsVector3()))
-           select (ColorTransform)new ColorTransform.ChannelCurve(table);
-
-    public IO<PixelFrame> ReadBack(PixelPass pass, Option<FramePixels> supplied = default)
+    public IO<PixelFrame> ReadBack(Picture pass, Option<FramePixels> supplied = default)
         => Read(pass, supplied, [], static (stream, root) => stream.Copied(root),
             (_, copy) => IO.lift(() => CommandStream.Framed(copy.Shared, copy.Extent, pass.Content)));
 
-    private IO<T> Read<T, TState>(PixelPass pass, Option<FramePixels> supplied, Seq<PixelPass.Measured> readings,
+    private IO<T> Read<T, TState>(Picture pass, Option<FramePixels> supplied, Seq<Picture.Measured> readings,
         Func<CommandStream, IMTLTexture, IO<TState>> prepare, Func<CommandStream, TState, IO<T>> collect)
-        => (from buffer in use(Opened(supplied.Map(static pixels => pixels.Pace)))
+        => (from buffer in use(Opened())
             from root in Encoded(buffer, None, pass, None, supplied, readings)
             from pending in prepare(buffer, root)
             from done in Completed(buffer)
@@ -324,28 +292,6 @@ public sealed class MetalRenderer : IDisposable {
                 from copied in Completed(stream).Uninterrupted
                 select target,
                 static target => IO.lift(target.Dispose)), _ => IO.lift(ReleaseStream));
-
-    private static PixelPass Ramp(PixelExtent extent, Vector4 low, Vector4 high) {
-        int count = extent.Width * extent.Height;
-        return Computed(extent, count, index => Vector4.Lerp(low, high, (float)index / (count - 1)));
-    }
-
-    private static unsafe PixelPass Computed(PixelExtent extent, int count, Func<int, Vector4> sample)
-        => PixelPass.Of(new PixelFrame(default, extent, extent, new PixelContent.Values(), block => {
-            block[(4 * count)..].Clear();
-            fixed (float* start = block)
-                ParallelHelper.For(0, count, new Placed((Vector4*)start, sample));
-        }));
-
-    private readonly unsafe struct Placed(Vector4* destination, Func<int, Vector4> sample) : IAction {
-        public void Invoke(int i) => destination[i] = sample(i);
-    }
-
-    private static ReadOnlyMemory<float> Samples(PixelFrame frame, int count) {
-        float[] samples = GC.AllocateUninitializedArray<float>(3 * count);
-        frame.Block[..(4 * count)].AsSpan2D(count, 4)[.., ..3].CopyTo(samples.AsSpan().AsSpan2D(count, 3));
-        return samples;
-    }
 
     // --- [PASSES]
 
@@ -378,8 +324,8 @@ public sealed class MetalRenderer : IDisposable {
         => from metric in IO.lift(() => Fault.Unless(float.IsNormal(texelSizeInMeters.X) && texelSizeInMeters.X > 0f
                && float.IsNormal(texelSizeInMeters.Y) && texelSizeInMeters.Y > 0f, ImagingReason.Unsupported, texelSizeInMeters))
            let wrap = edges.IfNone((WrapMode.Clamp, WrapMode.Clamp))
-           let parameters = new Height_normals { texel_size = texelSizeInMeters, across = wrap.Across.Code, down = wrap.Down.Code }
-           from drawn in HeightNormals(Parameters.Of(parameters).Called(parameters, taps: 4L), [heights], destination)
+           let domain = new Relief_domain { texel_size = texelSizeInMeters, across = wrap.Across.Code, down = wrap.Down.Code }
+           from drawn in HeightNormals(Parameters.NoArguments.Called("height_normals", 5L) with { Companion = Parameters.Of(domain).Bytes }, [heights], destination)
            select drawn;
 
     public IO<Unit> HeightNormals(
@@ -388,8 +334,7 @@ public sealed class MetalRenderer : IDisposable {
                (heights.PixelFormat is MTLPixelFormat.R16Float or MTLPixelFormat.R32Float || ReliefRgba(heights))
                && projection.Positions.PixelFormat is MTLPixelFormat.RGBA32Float && projection.Charts.PixelFormat is MTLPixelFormat.R32Uint
                && ReliefRgba(projection.Normals) && ReliefRgba(projection.Tangents), ImagingReason.Unsupported, projection))
-           let name = KernelPrograms.Named(default(Height_normals))
-           from drawn in HeightNormals(Parameters.NoArguments.Called($"{name}_projected") with { WorkUnits = 12L },
+           from drawn in HeightNormals(Parameters.NoArguments.Called("height_normals_projected", 12L),
                [heights, projection.Positions, projection.Charts, projection.Normals, projection.Tangents], destination)
            select drawn;
 
@@ -411,11 +356,12 @@ public sealed class MetalRenderer : IDisposable {
 
     internal static IO<Unit> Threads<T>(CommandStream stream, string kernel, MTLSize threads, long units, T values, nuint slot,
         Seq<(IMTLBuffer Buffer, uint Slot)> buffers, Option<IMTLTexture> image = default) where T : unmanaged {
-        KernelDispatch dispatch = Parameters.NoArguments.Called(kernel, units);
+        KernelDispatch dispatch = Parameters.NoArguments.Called(kernel);
+        WorkKey work = new(kernel, (UInt128)units);
         return (from pipeline in use(stream.Pipelines.Kernel(dispatch))
-                from pieces in IO.lift(dispatch.Pieces(stream, pipeline.Value, new MTLRegion(default, threads)))
+                from pieces in IO.lift(dispatch.Pieces(stream, pipeline.Value, work, new MTLRegion(default, threads)))
                 from issued in pieces.IterM(piece => CommandStream.Encoded(() => {
-                    ignore(stream.Settled().Spent(kernel, piece.WorkUnits));
+                    ignore(stream.Settled().Spent(work, KernelDispatch.Threads(piece.Grid)));
                     return stream.RootCommandBuffer.ComputeCommandEncoder;
                 }, pass => {
                     pass.SetComputePipelineState(pipeline.Value.State);

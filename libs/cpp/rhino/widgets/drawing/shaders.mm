@@ -29,12 +29,12 @@
 #include "evaluations.hpp"
 #include "model.hpp"
 #include "projections.hpp"
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/boundary.hpp"
-#include "rhino/values/errors.h"
+#include "rhino/arguments.hpp"
+#include "rhino/boundary.hpp"
+#include "rhino/errors.h"
 #include "rhino/viewport/frames.h"
 
-namespace rhino::widgets::drawing {
+namespace rhino::widgets {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -211,7 +211,7 @@ namespace {
 
 auto library_of(id<MTLDevice> device) -> id<MTLLibrary> {
     static constexpr auto archive = std::to_array<std::uint8_t>({
-#embed "rasm-rhino-widgets.metallib"
+#embed "rasm-rhino-objects.metallib"
     });
     const dispatch_data_t data = dispatch_data_create(archive.data(), archive.size(), nullptr, ^{});
     NSError* error = nil;

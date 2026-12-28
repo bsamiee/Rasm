@@ -1,4 +1,4 @@
-using Rasm.Geometry.Fields;
+using Rasm.Geometry;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.Meshes;
 using Rasm.RhinoCommon.Modeling.Placement;
@@ -14,7 +14,7 @@ public sealed class ImplicitMeshTests {
         Point3d center = new(3, -2, 5);
         const double Radius = 4d;
         const int Resolution = 32;
-        ScalarField field = ScalarField.Ball.Validated(center.ToVector3D(), Radius).ThrowIfFail();
+        ScalarField field = ScalarField.Sphere.Validated(center.ToVector3D(), Radius).ThrowIfFail();
         using Mesh mesh = await RhinoHost.RunAsync(new ImplicitMesh(Resolution) { RootSteps = 5 }.Single(ModelGrid.Model, field));
         Assert.True(mesh.IsValidWithLog(out string log), log);
         Assert.True(mesh.IsClosed);
@@ -31,7 +31,7 @@ public sealed class ImplicitMeshTests {
     [InlineData(double.PositiveInfinity)]
     [InlineData(double.NegativeInfinity)]
     public async Task AnyNonFiniteSampleInvalidatesTheIsosurface(double nonFinite) {
-        ScalarField field = new ScalarField.Measured(point => point.X > 5d ? nonFinite : Math.Sqrt(point.X * point.X + point.Y * point.Y + point.Z * point.Z) - 4d, None);
+        ScalarField field = new ScalarField.Function(point => point.X > 5d ? nonFinite : Math.Sqrt(point.X * point.X + point.Y * point.Y + point.Z * point.Z) - 4d, None);
         Assert.Equal(RhinoReason.Invalid, (await RhinoHost.RunSafeAsync(new ImplicitMesh(16) { Within = new BoundingBox(-6, -6, -6, 6, 6, 6) }
             .Run(ModelGrid.Model, field))).RequireFailure().Single<Fault<RhinoReason>>().Reason);
     }

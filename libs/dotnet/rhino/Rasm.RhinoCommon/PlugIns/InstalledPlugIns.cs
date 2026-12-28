@@ -12,31 +12,7 @@ namespace Rasm.RhinoCommon.PlugIns;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public closed record PlugInReference {
-    public sealed record Located(FilePath Path) : PlugInReference;
-
-    public sealed record Filed(string FileName) : PlugInReference;
-
-    public sealed record Named(string Name) : PlugInReference;
-
-    public sealed record Declared(Assembly Assembly) : PlugInReference;
-
-    public sealed record Keyed(Guid Id) : PlugInReference;
-
-    public static implicit operator PlugInReference(Guid id) => new Keyed(id);
-}
-
-public sealed record PlugInFilter {
-    public PlugInType Kinds { get; init; } = PlugInType.Any;
-    public bool Loaded { get; init; } = true;
-    public bool Unloaded { get; init; } = true;
-    public bool Localized { get; init; }
-}
-
-public sealed record LoadOptions {
-    public bool Quiet { get; init; } = true;
-    public bool Forced { get; init; }
-}
+public readonly union PlugInReference(Guid, Assembly, FilePath, NamePart, string);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -44,18 +20,18 @@ public static class InstalledPlugIns {
 
     // --- [READS]
 
-    public static IO<Seq<PlugInInfo>> Find(PlugInFilter filter)
-        => Calls.Many(() => PlugIn.GetInstalledPlugIns(filter.Localized).Keys.Select(PlugIn.GetPlugInInfo), minimum: 0)
-            .Map(rows => rows.Filter(info => (filter.Kinds & info.PlugInType) is not PlugInType.None && (info.IsLoaded ? filter.Loaded : filter.Unloaded)).Strict())
+    public static IO<Seq<PlugInInfo>> Find(PlugInType kinds = PlugInType.Any, Option<bool> loaded = default, bool localized = false)
+        => Calls.Many(() => PlugIn.GetInstalledPlugIns(localized).Keys.Select(PlugIn.GetPlugInInfo), minimum: 0)
+            .Map(rows => rows.Filter(info => (kinds & info.PlugInType) is not PlugInType.None && loaded.ForAll(wanted => wanted == info.IsLoaded)).Strict())
             .OnMainThread;
 
     public static Fin<Guid> Identity(PlugInReference plugIn)
         => (plugIn switch {
-            PlugInReference.Located { Path: var path } => PlugIn.IdFromPath(path.To()),
-            PlugInReference.Filed { FileName: var name } => PlugIn.IdFromFileName(name),
-            PlugInReference.Named { Name: var name } => PlugIn.IdFromName(name),
-            PlugInReference.Declared { Assembly: var assembly } => Conversions.Identified(assembly),
-            PlugInReference.Keyed { Id: var id } => id,
+            Guid id => id,
+            Assembly assembly => Conversions.Identified(assembly),
+            FilePath path => PlugIn.IdFromPath(path.To()),
+            NamePart file => PlugIn.IdFromFileName(file.To()),
+            string name => PlugIn.IdFromName(name),
         }).Bind(id => Conversions.Present(id).ToFin(Fault.Of(RhinoReason.Missing, plugIn)));
 
     public static IO<Guid> Resolve(PlugInReference plugIn) => IO.lift(() => Identity(plugIn)).OnMainThread;
@@ -89,26 +65,25 @@ public static class InstalledPlugIns {
     // --- [LOADS]
 
     internal static IO<Unit> Load(Seq<PlugInReference> dependencies)
-        => toSeq(dependencies.Distinct()).IterM(static reference => Load(reference, new LoadOptions()).Map(unit));
+        => toSeq(dependencies.Distinct()).IterM(static reference => Load(reference).Map(unit));
 
-    public static IO<Guid> Load(PlugInReference plugIn, LoadOptions options)
+    public static IO<Guid> Load(PlugInReference plugIn, bool quiet = true, bool forced = false)
         => IO.lift(() => plugIn switch {
-            PlugInReference.Located { Path: var path } => Load(path, options),
-            PlugInReference.Filed or PlugInReference.Named or PlugInReference.Declared or PlugInReference.Keyed =>
-                Identity(plugIn).Bind(Info).Bind(info => Load(info, options)),
+            FilePath path => Installed(path, quiet, forced),
+            Guid or Assembly or NamePart or string => Identity(plugIn).Bind(Info).Bind(info => Loaded(info, quiet, forced)),
         }).OnMainThread;
 
     private static Fin<PlugInInfo> Info(Guid id) => Conversions.Present(id).Bind(static valid => Optional(PlugIn.GetPlugInInfo(valid))).ToFin(Fault.Of(RhinoReason.Missing, id));
 
-    private static Fin<Guid> Load(PlugInInfo info, LoadOptions options)
-        => info.IsLoaded || PlugIn.LoadPlugIn(info.Id, options.Quiet, options.Forced)
+    private static Fin<Guid> Loaded(PlugInInfo info, bool quiet, bool forced)
+        => info.IsLoaded || PlugIn.LoadPlugIn(info.Id, quiet, forced)
             ? info.Id
             : Fault.Of(RhinoReason.Declined, info.Id);
 
-    private static Fin<Guid> Load(FilePath path, LoadOptions options) {
+    private static Fin<Guid> Installed(FilePath path, bool quiet, bool forced) {
         string file = path.To();
         return Info(PlugIn.IdFromPath(file)).ToOption().Match(
-            Some: known => Load(known, options),
+            Some: known => Loaded(known, quiet, forced),
             None: () => Conversions.Known(PlugIn.LoadPlugIn(file, out Guid loaded)).Bind(Fin<Guid> (result) => result switch {
                 LoadPlugInResult.Success or LoadPlugInResult.SuccessAlreadyLoaded => (Conversions.Present(loaded) || Conversions.Present(PlugIn.IdFromPath(file)))
                     .ToFin(Fault.Of(RhinoReason.Missing, path)),

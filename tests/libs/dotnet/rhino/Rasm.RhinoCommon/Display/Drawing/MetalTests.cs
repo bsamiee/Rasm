@@ -29,7 +29,7 @@ public sealed class MetalTests(Fixtures fixtures) {
             from near in use(static () => Colored(new Interval(0, 4), 2, Color.Red))
             from far in use(static () => Colored(new Interval(-4, 4), 0, Color.Blue))
             from zoomed in Calls.Accepted(() => view.MainViewport.ZoomBoundingBox(bounds))
-            from included in HostEvent.Of<CalculateBoundingBoxEventArgs>(h => DisplayPipeline.CalculateBoundingBox += h, h => DisplayPipeline.CalculateBoundingBox -= h, mainThread: true)
+            from included in HostEvent.Of<CalculateBoundingBoxEventArgs>(h => DisplayPipeline.CalculateBoundingBox += h, h => DisplayPipeline.CalculateBoundingBox -= h)
                 .Choose(args => Conversions.Present(args.RhinoDoc?.RuntimeSerialNumber == doc.RuntimeSerialNumber, args))
                 .Subscribe(args => args.IncludeBoundingBox(bounds))
             from first in Capture(view, near, far, initial, 1)
@@ -47,17 +47,18 @@ public sealed class MetalTests(Fixtures fixtures) {
         IO<Unit> Capture(RhinoView view, Mesh near, Mesh far, Size pixels, int nearY) {
             Rectangle region = new(70, 25, 120, 110);
             DepthSource.Drawn source = new(new ViewportTarget.Serial(view.RuntimeSerialNumber), Some(pixels), Some(region));
-            Action<DisplayPipeline> draw = DrawState.Around([new DrawState.Testing(Enabled: false), new DrawState.Writing(Enabled: false)],
-                DrawState.Around([new DrawState.Testing(Enabled: true), new DrawState.Writing(Enabled: true)], pipeline => {
+            Func<DisplayPipeline, Fin<Unit>> draw = new DrawState { DepthTesting = false, DepthWriting = false }.Around(
+                new DrawState { DepthTesting = true, DepthWriting = true }.Around(pipeline => {
                     pipeline.DrawMeshFalseColors(near);
                     pipeline.DrawMeshFalseColors(far);
+                    return unit;
                 }));
             return (
                 from samples in atomIO(Seq<(Point2d Pixel, bool Front)>())
-                from drawing in HostEvent.Of<DrawEventArgs>(h => DisplayPipeline.PostDrawObjects += h, h => DisplayPipeline.PostDrawObjects -= h, mainThread: true)
+                from drawing in HostEvent.Of<DrawEventArgs>(h => DisplayPipeline.PostDrawObjects += h, h => DisplayPipeline.PostDrawObjects -= h)
                     .Choose(args => Conversions.Present(args.RhinoDoc?.RuntimeSerialNumber == doc.RuntimeSerialNumber && args.Display.FrameSize == pixels, args))
                     .Subscribe(args => {
-                        draw(args.Display);
+                        _ = draw(args.Display).ThrowIfFail();
                         using RhinoViewport port = args.Viewport;
                         samples.Swap(_ => Seq((port.WorldToClient(new Point3d(0.25, nearY, 0)), true),
                             (port.WorldToClient(new Point3d(-2, 1, 0)), false), (port.WorldToClient(new Point3d(0.25, -nearY, 0)), false)));

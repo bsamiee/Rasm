@@ -68,9 +68,9 @@ Grips edit an object through its control points, and cages deform objects a cont
 | [INDEX] | [CAPABILITY]                | [SYMBOL]                  | [HEADER]       | [RHINOCOMMON]               |
 | :-----: | :-------------------------- | :------------------------ | :------------- | :-------------------------- |
 |  [01]   | Status of every grip        | `SetGripStatus`           | `Grips`        | `GripStatus`, while drawing |
-|  [02]   | Delete of selected grips    | `DeleteGrips`             | `Grips`        | Absent                      |
+|  [02]   | Delete of selected grips    | `DeleteGrips`             | `Grips`        | `ObjectTable.DeleteGrips`   |
 |  [03]   | Selection across a replace  | `CRhinoCopyGripsHelper`   | `Grips`        | Absent                      |
-|  [04]   | Grips moved to a new owner  | `RhinoUpdateGripOwner`    | `Grips`        | Absent                      |
+|  [04]   | Grips moved to a new owner  | `RhinoUpdateGripOwner`    | `Grips`        | `ObjectTable.GripUpdate`    |
 |  [05]   | Cage grip by index          | `NurbsCageGrip`           | `Grips`        | Absent                      |
 |  [06]   | Grip directions             | `SetGripDirections`       | `PointObject`  | `GetGripDirections`, no set |
 |  [07]   | Drag constraints of a grip  | `AddDragConstraints`      | `PointObject`  | Absent                      |

@@ -17,11 +17,11 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/session/library.h"
-#include "rhino/values/errors.h"
-#include "rhino/values/geometry.hpp"
-#include "rhino/values/identities.h"
-#include "rhino/values/pixels.h"
+#include "rhino/errors.h"
+#include "rhino/geometry.hpp"
+#include "rhino/identities.h"
+#include "rhino/pixels.h"
+#include "rhino/session.h"
 #include "rhino/viewport/displays.hpp"
 #include "rhino/viewport/drawings.h"
 #include "rhino/widgets/drawing/model.hpp"
@@ -545,8 +545,8 @@ TEST_CASE("A bounds read resolves a list once after each value edit and reuses t
     test::set_pool(spec, rhino_display_pool_parts, parts);
     constexpr unsigned first_pool = 1U;
     constexpr auto list_pool = first_pool + rhino::viewport::Displays::pool_count;
-    const auto editor = std::make_shared<rhino::widgets::drawing::Scene>(std::make_shared<rhino::viewport::Displays>(first_pool), list_pool, list_pool + 1U);
-    constexpr rhino::widgets::drawing::Clock::time_point now{};
+    const auto editor = std::make_shared<rhino::widgets::Scene>(std::make_shared<rhino::viewport::Displays>(first_pool), list_pool, list_pool + 1U);
+    constexpr rhino::widgets::Clock::time_point now{};
     const auto handle = add_list(*editor, spec, test::display_callbacks, now, std::nullopt);
     REQUIRE(handle.has_value());
     const auto held = editor->lists.find(*handle);

@@ -47,7 +47,7 @@ internal static class ColorPixels {
     private static Fin<T> Converted<T>(PixelFrame frame, Func<ReadOnlySpan<Vector4>, T> consume, Option<ColorEncoding> straight) {
         using MemoryOwner<Vector4> canvas = MemoryOwner<Vector4>.Allocate(checked(frame.Extent.Width * frame.Extent.Height));
         return straight.Match(
-            Some: encoding => frame.CopyStraightTo(canvas.Memory, encoding),
+            Some: encoding => frame.CopyTo(canvas.Memory, AlphaConvention.Straight, encoding),
             None: () => {
                 frame.CopyTo(canvas.Memory, AlphaConvention.Associated);
                 return unit;

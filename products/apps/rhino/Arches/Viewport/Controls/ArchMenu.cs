@@ -3,12 +3,16 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using Arches.Commands;
 using Arches.Modeling;
-using Arches.Modeling.Masonry;
-using Arches.Modeling.Profiles;
 using Arches.Viewport.Drawing;
+using Arches.Walls;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Values;
 using Rasm.Geometry.Statics;
+using Rasm.Masonry.Arches;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -23,10 +27,7 @@ using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Details;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Values;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Styling;
@@ -177,13 +178,13 @@ internal static class ArchMenu {
         }).Strict();
 
         StripArtwork Sketch(Seq<Complex> outline) {
-            double span = 2d * double.Max(-Strokes.Foot.Real, outline.Map(static point => double.Abs(point.Real)).Max(0d));
+            double span = 2d * double.Max(-ArchProfile.Foot.Real, outline.Map(static point => double.Abs(point.Real)).Max(0d));
             double low = double.Min(0d, outline.Map(static point => point.Imaginary).Min(0d));
             double high = double.Max(0d, outline.Map(static point => point.Imaginary).Max(0d));
             return new(PhysicalAxis.Horizontal, illustration, Vector2d.Zero, 0d, (at, frame) => {
                 double scale = double.Min(frame.X / span, frame.Y / double.Max(high - low, RhinoMath.ZeroTolerance));
                 ScalarPoint On(Complex point) => new(at.X + point.Real * scale, at.Y + (point.Imaginary - (low + high) / 2d) * scale, 0d);
-                return [new Primitive.Path(On(Strokes.Foot), On(-Strokes.Foot)), new Primitive.Path(outline.Map(On).Strict())];
+                return [new Primitive.Path(On(ArchProfile.Foot), On(-ArchProfile.Foot)), new Primitive.Path(outline.Map(On).Strict())];
             }) { Style = new WidgetStyle { Width = Some<Scalar>(1.05d) } };
         }
 
@@ -287,9 +288,8 @@ internal static class ArchMenu {
 
     private static IO<Unit> TransformSelection(WidgetState<ArchState> state, Seq<GumballSubject> subjects, Guid viewport, string name, bool copy) {
         RhinoDoc document = state.Document;
-        Rhino.Geometry.Plane datum = state.Value.Arch.Span.Frame;
         ViewportTarget.Id target = new(viewport);
-        GumballPlacement placement = new() { Basis = new GumballBasis.Fixed(datum), Pivot = new GumballPivot.Fixed(datum.Origin), Viewport = target };
+        GumballPlacement placement = new() { Basis = Some<GumballBasis>(state.Value.Arch.Span.Frame), Viewport = target };
         return from frame in GumballFrames.Resolve(document, subjects, placement)
                from moved in Viewports.With(document, target, row => Prompt.Of(name, GumballRequest.For(frame) with {
                    Whole = true,
@@ -301,7 +301,7 @@ internal static class ArchMenu {
                    let ids = new ObjectTarget.Serials(accepted.Subjects.Choose(static subject => subject.RuntimeSerial))
                    from commit in Commits.Commit(document, name, ObjectEdits.Transform(document, ids, transform,
                        deleteOriginal: !copy && !moved.Edits.HasFlag(GumballEdits.Copy)), new Redraw.AllViews())
-                   select commit.Value).As()
+                   select commit).As()
                select unit;
     }
 
@@ -311,7 +311,7 @@ internal static class ArchMenu {
         bool keyed = current.Stone.Keystone;
         StateEdit Run(IO<Unit> command) => new((on, at) => close.Ran(on, at) >> MainLoop.Post(command));
         IO<Unit> Menu(CommandDefinition command, params Seq<MacroStep> steps)
-            => (Macro.Of(command, steps) with { FromMenu = true }).Run(state.Document);
+            => Macro.Of(command, steps).Run(state.Document, fromMenu: true);
         Fin<ArchState> Stones(ArchState held) => ArchParameters.Ring.Written(held, stone ? 0d : held.Stone.Crown * held.Metres);
         Fin<ArchState> Key(ArchState held) => ArchParameters.Keystone.Written(held, !keyed);
         Fin<ArchState> Pin(ArchState held) => held with { Thrust = !current.Thrust };
@@ -349,15 +349,14 @@ internal static class ArchMenu {
                 Run(WallOpening.For(state.Document, current.Owner, restore: cut)), _ => GuideDrawing.Plan(current.Arch)),
             Action(new Key.Named(ArchEditing.Stones.EnglishName), keep ? "Copy stones" : "Split stones",
                 keep ? "Make numbered stone solids and keep the arches that cut the wall" : "Make each stone a solid, numbered from the left foot", split,
-                Run(keep ? (Macro.Of(ArchEditing.Stones, MacroStep.Of(ArchEditing.KeepOriginal, value: true), new MacroStep.Enter()) with {
-                    FromMenu = true, Scripted = true,
-                }).Run(state.Document) : Menu(ArchEditing.Stones)),
+                Run(keep ? (Macro.Of(ArchEditing.Stones, MacroStep.Of(ArchEditing.KeepOriginal, value: true), ScriptWord.Enter) with { Scripted = true })
+                    .Run(state.Document, fromMenu: true) : Menu(ArchEditing.Stones)),
                 _ => Monoid.combine(state.Targets.Map(static held => s_numbers.GetValue(held.Arch, Numbered)))),
             current.Arch.Row.Rail.IsSome
                 ? Action(new Key.Named(ArchEditing.Straight), "Straighten row", "Lay the bays on a straight baseline", None,
                     state.Press("Straighten row", held => held.Arch.Rowed(held.Arch.Row with { Rail = None }).Map(held.With)), static _ => Widget.Empty)
                 : Action(new Key.Named(ArchEditing.AlongCurve), "Along curve", "Set a guide curve for the bays", None,
-                    Run(Menu(ArchEditing.Edit, new MacroStep.Literal(new ScriptValue.Named(ArchEditing.AlongCurve)))), static _ => Widget.Empty),
+                    Run(Menu(ArchEditing.Edit, ScriptWord.Create(ArchEditing.AlongCurve))), static _ => Widget.Empty),
             Action(new Key.Named(ArchEditing.Edit.EnglishName), "Edit values", "Enter dimensions or set a curve for the bays", None,
                 Run(Menu(ArchEditing.Edit)), static _ => Widget.Empty),
         ];
@@ -377,7 +376,7 @@ internal static class ArchMenu {
             FontSize = Some<Scalar>(11d), Inset = new Vector2d(4d, 2d), Reveal = WidgetReveal.Always,
         };
         Seq<Option<Point3d>> positions = arch.Stood.Bind(bay => bay.Section.ToSeq().Bind(section => {
-            Seq<Complex>[] faces = [.. ArchGeometry.Faces(bay, section)];
+            Seq<Complex>[] faces = [.. section.FacesTo(bay.Floor)];
             return ArchEditing.StoneOrder(section, toSeq(faces))
                 .Map(index => Load.Region(faces[index], 1d).Map(load => bay.At(load.At)).ToOption());
         }));

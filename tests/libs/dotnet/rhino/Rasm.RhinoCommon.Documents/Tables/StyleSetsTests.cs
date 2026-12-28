@@ -14,8 +14,8 @@ public sealed class StyleSetsTests {
         StyleSpec spec = new() {
             Linetypes = [new RowSpec<Linetype>("Centerline", [Step.Of<Linetype>(static line => line.SetSegments([2d, -1d]))])],
             DimensionStyles = [
-                new DimensionStyleSpec("East", []) { Source = Some<ComponentRef<DimensionStyle>>(new ComponentRef<DimensionStyle>.ByName("West")) },
-                new DimensionStyleSpec("West", []) { Source = Some<ComponentRef<DimensionStyle>>(new ComponentRef<DimensionStyle>.ByName("East")) },
+                new DimensionStyleSpec("East", []) { Source = Some<ComponentRef<DimensionStyle>>("West") },
+                new DimensionStyleSpec("West", []) { Source = Some<ComponentRef<DimensionStyle>>("East") },
             ],
         };
 
@@ -32,20 +32,20 @@ public sealed class StyleSetsTests {
     public async Task StaleSectionStyleIsRemovedBeforeItsHatchAndBoundaryLinetype() {
         (Seq<ComponentIdentity> removed, Guid hatchId, Guid lineId, Guid sectionId, bool remains, (bool Valid, string Log) audit) =
             await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
-                from hatch in HatchPatterns.Table.Put(doc, Some<ComponentRef<HatchPattern>>(new ComponentRef<HatchPattern>.ByName("Obsolete fill")), [
+                from hatch in HatchPatterns.Table.Put(doc, "Obsolete fill", [
                     Step.Set<HatchPattern, HatchPatternFillType>(static row => row.FillType, static (row, fill) => row.FillType = fill, HatchPatternFillType.Solid),
                 ])
-                from line in Linetypes.Table.Put(doc, Some<ComponentRef<Linetype>>(new ComponentRef<Linetype>.ByName("Obsolete boundary")), [
+                from line in Linetypes.Table.Put(doc, "Obsolete boundary", [
                     Step.Write<Linetype>(static row => Calls.Accepted(() => row.SetSegments([3d, -1d]))),
                 ])
-                from section in SectionStyles.Table.Put(doc, Some<ComponentRef<SectionStyle>>(new ComponentRef<SectionStyle>.ByName("Obsolete section")), [
-                    SectionStyles.SetHatch(doc, new ComponentRef<HatchPattern>.ById(hatch.Id)),
-                    SectionStyles.SetBoundary(doc, new ComponentRef<Linetype>.ById(line.Id)),
+                from section in SectionStyles.Table.Put(doc, "Obsolete section", [
+                    SectionStyles.SetHatch(doc, hatch.Id),
+                    SectionStyles.SetBoundary(doc, new ComponentRef<Linetype>(line.Id)),
                 ])
                 let hatchId = hatch.Id
                 let lineId = line.Id
                 let sectionId = section.Id
-                from pruned in Commits.Commit(doc, "Prune dependent styles", StyleSets.Reconcile(doc, new StyleSpec { Prune = Prune.Delete }), Some<Redraw>(new Redraw.Silent()))
+                from pruned in Commits.Record(doc, "Prune dependent styles", StyleSets.Reconcile(doc, new StyleSpec { Prune = Prune.Delete }), Some<Redraw>(new Redraw.Silent()))
                 select (
                     pruned.Value.Removed, hatchId, lineId, sectionId,
                     doc.HatchPatterns.Any(row => row.Id == hatchId && !row.IsDeleted)

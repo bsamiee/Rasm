@@ -1,7 +1,8 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Rasm.Imaging;
-using Rasm.Imaging.Effects;
+using Rasm.Imaging.Analysis;
+using Rasm.Imaging.Depth;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
@@ -12,7 +13,7 @@ namespace Rasm.Metal.Passes;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Reprojections {
-    private static PixelPass Flat { get; } = PixelPass.Table([Vector4.One]).ThrowIfFail();
+    private static Picture Flat { get; } = Picture.Table([Vector4.One]).ThrowIfFail();
 
     private static Seq<(int Index, uint Value)> DepthPicture { get; } = [((int)InternalMetalTypes.reprojection_constant_depth_picture, 1u)];
 
@@ -36,7 +37,7 @@ internal static class Reprojections {
                     })])).ToArray(),
                 }, [light.Picture, light.Depth, light.Normal.IfNone(light.Depth), light.Albedo.IfNone(light.Depth)]),
             Reprojection.Blur blur =>
-                from valid in Fault.Unless(blur.Shutter.IsValid && blur.Taps is > 0 and <= (int)CameraTypes.metal_motion_most_taps
+                from valid in Fault.Unless(blur.Shutter.IsValid && blur.Interval > NodaTime.Duration.Zero && Vector2.AllWhereAllBitsSet(Vector2.IsFinite(blur.Readout)) && blur.Taps is > 0 and <= (int)CameraTypes.metal_motion_most_taps
                     && blur.Tile is > 0 and <= (int)CameraTypes.metal_motion_most_tile && blur.Discontinuity is > 0f and < float.PositiveInfinity, ImagingReason.Range, blur)
                 let depth = blur.Depth.IfNone(Flat)
                 let record = new Camera_blur {
@@ -44,8 +45,8 @@ internal static class Reprojections {
                     discontinuity = blur.Discontinuity,
                     motion = Tiled(blur.Radius, blur.Tile) with {
                         shutter = new metal_shutter {
-                            exposure = (float)blur.Shutter.Exposure.TotalSeconds, interval = (float)blur.Shutter.Interval.TotalSeconds,
-                            opening = blur.Shutter.Opening, closing = blur.Shutter.Closing, phase = blur.Shutter.Phase, readout = blur.Shutter.Readout,
+                            exposure = (float)blur.Shutter.Exposure.TotalSeconds, interval = (float)blur.Interval.TotalSeconds,
+                            opening = blur.Shutter.Opening, closing = blur.Shutter.Closing, phase = blur.Shutter.Phase, readout = blur.Readout,
                         },
                         taps = (uint)blur.Taps,
                     },
@@ -73,19 +74,19 @@ internal static class Reprojections {
                 from shot in PixelExtent.Validated(1, 1)
                 from lanes in PixelExtent.Validated((int)InternalMetalTypes.reprojection_tile_lanes, 1)
                 let record = Matching(settings)
-                let cut = new PixelPass.Kernel(new PixelKernel<Imaging_flow>(record) with { Entry = "imaging_flow_cut", Taps = 1L << 15, Group = lanes }, [forward, backward, flow.Picture], shot)
+                let cut = new Picture.Kernel(new PixelKernel<Imaging_flow>(record) with { Entry = "imaging_flow_cut", Taps = 1L << 15, Group = lanes }, [forward, backward, flow.Picture], shot)
                 select (Work)Kernel(new PixelKernel<Imaging_flow>(record) with { Entry = "imaging_flow_agreement", Taps = 2L }, [forward, backward, cut]),
             Reprojection.Between between =>
                 from valid in Fault.Unless(between.Moment is >= 0f and <= 1f && between.Tile is > 0 and <= (int)CameraTypes.metal_motion_most_tile, ImagingReason.Range, between)
-                let forward = (PixelPass)new PixelPass.Generated(extent, new Reprojection.Flow(between.Picture, between.Next, between.Settings))
-                let backward = (PixelPass)new PixelPass.Generated(extent, new Reprojection.Flow(between.Next, between.Picture, between.Settings))
+                let forward = (Picture)new Picture.Generated(extent, new Reprojection.Flow(between.Picture, between.Next, between.Settings))
+                let backward = (Picture)new Picture.Generated(extent, new Reprojection.Flow(between.Next, between.Picture, between.Settings))
                 let motion = Tiled(between.Settings.Reach, between.Tile)
                 from tiles in Tiles((int)motion.tile)
                 from lanes in PixelExtent.Validated((int)InternalMetalTypes.reprojection_tile_lanes, 1)
                 let fastest = new PixelKernel(typeof(KernelPrograms).Assembly, "imaging_fastest_motion", (long)motion.tile * motion.tile, BitConverter.GetBytes(motion.tile)) { Group = lanes }
                 select (Work)new Work.Kernel(
                     Kernel(new Imaging_frame_between { moment = between.Moment, tile = motion.tile }, 2L * (TileReads(motion) + 6L)) with { Companion = Parameters.Of(Matching(between.Settings)).Bytes },
-                    [between.Picture, between.Next, forward, backward, new PixelPass.Kernel(fastest, [forward], tiles), new PixelPass.Kernel(fastest, [backward], tiles)]),
+                    [between.Picture, between.Next, forward, backward, new Picture.Kernel(fastest, [forward], tiles), new Picture.Kernel(fastest, [backward], tiles)]),
         };
 
         Imaging_flow Matching(FlowSettings settings)
@@ -107,24 +108,24 @@ internal static class Reprojections {
 
         Fin<PixelExtent> Tiles(int side) => PixelExtent.Validated((extent.Width - 1) / side + 1, (extent.Height - 1) / side + 1);
 
-        Fin<PixelPass> Fastest(Camera_blur blur, PixelPass velocity, PixelPass depth) {
+        Fin<Picture> Fastest(Camera_blur blur, Picture velocity, Picture depth) {
             int tile = (int)blur.motion.tile;
             return from tiles in Tiles(tile)
                    from lanes in PixelExtent.Validated((int)InternalMetalTypes.reprojection_tile_lanes, 1)
-                   select (PixelPass)new PixelPass.Kernel(
+                   select (Picture)new Picture.Kernel(
                        new PixelKernel<Camera_blur>(blur) with { Entry = "camera_motion_maximum", Constants = DepthPicture, Taps = 4L + (long)tile * tile, Group = lanes }, [velocity, depth], tiles);
         }
 
-        Fin<Seq<(PixelPass Picture, PixelExtent Extent)>> Levels(PixelPass source, FlowSettings settings) {
+        Fin<Seq<(Picture Picture, PixelExtent Extent)>> Levels(Picture source, FlowSettings settings) {
             int reductions = int.Clamp((int)double.Ceiling(double.Log2(double.Max(settings.Reach.Pixels(extent), 1d))), 1, int.Max(1, BitOperations.Log2((uint)extent.ShortSide) - 2));
             return toSeq(Range(0, reductions)).FoldM(Seq((Picture: source, Extent: extent)),
                 static (held, _) => Resampling.Halved(held[^1].Picture, held[^1].Extent).Map(next => held.Add(next))).As();
         }
 
-        PixelPass Descended(FlowSettings settings, Seq<((PixelPass Picture, PixelExtent Extent) First, (PixelPass Picture, PixelExtent Extent) Second)> pairs) {
+        Picture Descended(FlowSettings settings, Seq<((Picture Picture, PixelExtent Extent) First, (Picture Picture, PixelExtent Extent) Second)> pairs) {
             PixelKernel<Imaging_flow> matched = new PixelKernel<Imaging_flow>(Matching(settings)) with { Entry = "imaging_flow_match", Taps = 166L + 25L * settings.Steps };
             return pairs.Fold(Clear, (coarse, pair) => toSeq(Range(0, pair.First.Extent == extent ? 1 : 2)).Fold(coarse, (held, _) =>
-                new PixelPass.Kernel(matched, [pair.First.Picture, pair.Second.Picture, held], pair.First.Extent)));
+                new Picture.Kernel(matched, [pair.First.Picture, pair.Second.Picture, held], pair.First.Extent)));
         }
     }
 }

@@ -21,7 +21,7 @@ public sealed class ClippingPlanesTests(Fixtures fixtures) {
             let second = extra.MainViewport.Id
             from id in ClippingPlanes.Add(doc, Plane.WorldXY, [ClippingPlanes.Viewports([first, second]), ClippingPlanes.SetDepth(Some(3d))])
             from hidden in Calls.Accepted(() => doc.Objects.Hide(id, ignoreLayerMode: true))
-            from committed in Commits.Commit(doc, nameof(ClippingPlanes.Detach), ClippingPlanes.Detach(doc, [first, first]), new Redraw.Silent())
+            from committed in Commits.Record(doc, nameof(ClippingPlanes.Detach), ClippingPlanes.Detach(doc, [first, first]), new Redraw.Silent())
             let live = Assert.IsType<ClippingPlaneObject>(doc.Objects.FindId(id))
             from observed in IO.lift(() => {
                 Assert.Equal(id, Assert.Single(committed.Value));

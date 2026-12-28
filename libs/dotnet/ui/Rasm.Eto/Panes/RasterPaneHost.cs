@@ -2,23 +2,23 @@ using System.Numerics;
 using System.Runtime.Versioning;
 using Eto.Drawing;
 using Eto.Forms;
-using Rasm.Traversals;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Values;
 using Rasm.Eto.Accessibility;
-using Rasm.Skia;
-using Rasm.Skia.Accessibility;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Values;
 using Rasm.Eto.Input;
 using Rasm.Eto.Rendering;
 using Rasm.Eto.Styling;
+using Rasm.Skia;
+using Rasm.Skia.Accessibility;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Rendering;
-using Rasm.Skia.Typography;
+using Rasm.Traversals;
+using Rasm.Typography;
 using SkiaSharp;
 
 namespace Rasm.Eto.Panes;
@@ -99,7 +99,7 @@ public sealed class RasterPaneHost : IPaneHost {
 
     public Drawable Docked { get; }
 
-    public Shaping Shaping { get; } = new();
+    public FontCollection Fonts { get; } = new();
 
     public RasterPaneHost(TimeProvider clock) {
         _clock = clock;
@@ -178,7 +178,7 @@ public sealed class RasterPaneHost : IPaneHost {
 
     public IO<Stage> Stage => IO.lift(() => PaneHost.OnUi(Measured));
 
-    public IO<HostAppearance> Appearance => EtoAppearance.Read(Docked, Shaping);
+    public IO<HostAppearance> Appearance => EtoAppearance.Read(Docked, Fonts);
 
     public IO<Unit> Cover(Window main, HashMap<Key, (Window Owner, RectangleF Frame)> regions)
         => IO.lift(() => PaneHost.OnUi(() => {
@@ -220,7 +220,7 @@ public sealed class RasterPaneHost : IPaneHost {
             CurrentScale) {
             Panel = Some(docked).Filter(frame => Docked.Loaded && Docked.Visible && !frame.IsEmpty)
                 .Bind(frame => _covered.Match(
-                    Some: held => PaneHost.Edged(held.Bounds, frame),
+                    Some: held => Skia.Layout.Stage.Edged(held.Bounds, frame),
                     None: () => Some((UnitPoint.Center, SKRect.Create(frame.Size))))),
             Regions = _covered.ToSeq().Bind(held => toSeq(held.Regions.AsIterable()).Map(region =>
                 new StageRegion(region.Key, PaneHost.RegionUnion([region.Value.Frame], held.Bounds.Location)) {
@@ -628,7 +628,7 @@ public sealed class RasterPaneHost : IPaneHost {
             if (_disposed || !_changes.Ledger.Owns(ticket)) return;
             _panes.Find(ticket.Pane).Iter(held => ignore(Invalidated(held, [SKRect.Create(held.Seat.Frame.Size)])));
         }));
-        PaneHost.Prefetch(_painter, painting, scale, invalidate, ReportFailure, _prefetching.Token);
+        _painter.Prefetch(painting, scale, invalidate, error => ignore(PaneHost.Recorded(nameof(Painter.Prefetch), error, Some(ReportFailure))), _prefetching.Token);
     }
 
     // --- [TRANSFER]
@@ -1024,7 +1024,7 @@ public sealed class RasterPaneHost : IPaneHost {
                     IO.lift(_scope.Dispose),
                     IO.lift(_backing.Dispose),
                     IO.lift(_painter.Dispose),
-                    IO.lift(Shaping.Dispose),
+                    IO.lift(Fonts.Dispose),
                     IO.lift(() => ignore(Docked.Content = null)),
                     IO.lift(_layout.Dispose),
                     IO.lift(Docked.Dispose))).RunSafe(), nameof(Dispose), Some(ReportFailure));

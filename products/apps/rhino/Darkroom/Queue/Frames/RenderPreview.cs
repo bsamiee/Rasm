@@ -3,6 +3,7 @@ using Darkroom.Grading;
 using Darkroom.Looks;
 using Darkroom.Queue.Planning;
 using Darkroom.Queue.Runs;
+using Rasm.Editing;
 using Rasm.Imaging.Effects;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
@@ -10,7 +11,6 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.UI;
-using Rasm.Skia.Editing;
 using Rasm.Traversals;
 using Rhino;
 
@@ -31,13 +31,13 @@ internal static class RenderPreview {
                || held.Entry.Filter(id => id == entry.Id).Map(_ => held.Moment)).IfNone(0), 0, int.Max(0, entry.Frames - 1))
            from job in entry.JobFor(doc)
            from selected in entry.PreviewMoment(doc, moment, job.Camera)
-           from accepted in Accept(doc, job.ForMoment(selected.Moment, selected.Previous), settings)
+           from accepted in Accept(doc, job.At(selected.Moment, selected.Previous), settings)
            from added in unless(queue.Entries.Exists(held => held.Id == entry.Id), RenderQueue.Of(doc).Write(new Commit<RenderQueue>(
                Wording.Write(LocalText.Culture, "Undo.View.Added", ("view", entry.Label)), current => current.Added(entry)))).As()
            from started in Preview(
-               from stamp in DocumentEvents.Stamp(doc)
-               from saved in job.Take(doc, selected.Moment, selected.Previous, take =>
-                   KeptFrames.Capture(take, entry.Id, settings.KeptSide, grade, Some(stamp)))
+               from stamp in DocumentStamp.Of(doc)
+               from saved in job.At(selected.Moment, selected.Previous).Render(doc, view =>
+                   KeptFrames.Capture(view, entry.Id, selected.Moment.Number.IfNone(SequenceNumber.MinValue), settings.KeptSide, grade, Some(stamp)))
                from shown in ShowPrint(doc, saved, Some(grade))
                select unit)
            select unit;
@@ -63,12 +63,12 @@ internal static class RenderPreview {
                }
                from job in tile.JobFor(doc).Map(planned => planned with { Camera = Some(cropped), Closes = true })
                from selected in tile.PreviewMoment(doc, source.Moment.To(), None)
-               let moment = new RenderMoment(Some(source.Moment), prior.Time) { Settings = selected.Moment.Settings }
-               from accepted in Accept(doc, job.ForMoment(moment), settings)
-               from stamp in DocumentEvents.Stamp(doc)
-               from merged in job.Take(doc, moment, None, take =>
+               let moment = new JobFrame(Some(source.Moment), prior.Time) { Settings = selected.Moment.Settings }
+               from accepted in Accept(doc, job.At(moment), settings)
+               from stamp in DocumentStamp.Of(doc)
+               from merged in job.At(moment).Render(doc, view =>
                    GradeEffect.Definition.Run(Some(doc), EffectChain.Empty)
-                       .Bind(run => use(GradedFrame.Open(run with { Working = prior.Working }, take)))
+                       .Bind(run => use(GradedFrame.Open(run with { Working = prior.Working }, view)))
                        .Bind(rendered => KeptFrames.Patch(source, prior, rendered, region, settings.KeptSide, Some(stamp))))
                from shown in ShowPrint(doc, merged, replaced: Some(source))
                let share = (double)region.Width * region.Height / ((double)prior.Extent.Width * prior.Extent.Height)
@@ -78,7 +78,7 @@ internal static class RenderPreview {
            select unit;
 
     private static IO<Unit> Accept(RhinoDoc doc, RenderJob job, QueueSettings settings)
-        => RenderFindings.Of(new RenderPlan(doc, [job], []), Some(RenderCheck.Standard(settings.DiskReserve)))
+        => RenderFindings.Of(new RenderPlan(doc, [job], []) { Reserve = settings.DiskReserve })
             .Bind(static findings => IO.lift(findings.Accepted));
 
     private static IO<Unit> ShowPrint(RhinoDoc doc, KeptGeneration kept, Option<EffectChain> grade = default, Option<KeptGeneration> replaced = default)

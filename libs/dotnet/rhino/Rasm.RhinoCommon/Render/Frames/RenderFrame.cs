@@ -2,6 +2,7 @@ using System.Drawing;
 using System.Runtime.Versioning;
 using CommunityToolkit.HighPerformance;
 using Rasm.Imaging.Pixels;
+using Rasm.RhinoCommon.Capture;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Files;
@@ -13,7 +14,6 @@ using Rhino;
 using Rhino.DocObjects;
 using Rhino.Render;
 using Rhino.Render.PostEffects;
-using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Render.Frames;
 
@@ -62,16 +62,6 @@ public closed record FrameSave(FileExtension Extension) {
     public Seq<NamePart> Parts { get; init; }
 
     public StagedFile Staged(IRenderedFrame frame) => new(Parts, Extension, path => frame.Write(this, path));
-}
-
-public sealed record FramePrint(IRenderedFrame Frame, RhinoDoc Document, CameraView Camera) {
-    public Option<NodaTime.Duration> Time { get; init; }
-    public Option<CameraView> PreviousCamera { get; init; }
-    public Option<Rectangle> Window { get; init; }
-
-    public static FramePrint Of(TakeFrame take) => new(take.Session.Frame, take.Document, take.Camera) {
-        Time = take.Moment.Time, PreviousCamera = take.PreviousCamera, Window = Some(take.Session.DataWindow),
-    };
 }
 
 public sealed class RenderFrame : IRenderedFrame {
@@ -217,18 +207,17 @@ public sealed class RenderFrame : IRenderedFrame {
 
     public unsafe IO<Unit> Write(FrameSave save, FilePath path)
         => save switch {
-            FrameSave.Image { Renderer: var renderer, Alpha: var alpha } => Filed(path, renderer, (window, text, result) =>
-                HostNative.rhino_render_window_save(window.SessionId, text, Conversions.Unset(renderer), alpha, result)),
-            FrameSave.Frame => Filed(path, None, (window, text, result) => HostNative.rhino_render_frame_write(window.SessionId, text, result)),
+            FrameSave.Image { Renderer: var renderer, Alpha: var alpha } => Filed(path, new() { renderer = Conversions.Unset(renderer), saves_alpha = alpha }),
+            FrameSave.Frame => Filed(path, new() { frame_buffer = true }),
             FrameSave.Encoded encoded => encoded.Written(this, path),
         };
 
-    private unsafe IO<Unit> Filed(FilePath path, Option<Guid> renderer, FileWrite write)
-        => Use(window => Native.Value<rhino_render_file_result>(path, result => Native.Sent(path, text => write(window, text, result)), window)
+    private unsafe IO<Unit> Filed(FilePath path, rhino_render_file file)
+        => Use(window => Native.Value<rhino_render_file_result>(path, result => Native.Sent(path, text => Saved(window, file with { filename = text }, result)), window)
             .Bind(Conversions.Known)
             .Bind(written => written switch {
                 rhino_render_file_result.success => Fin.Succ(unit),
-                rhino_render_file_result.wrong_renderer => Fault.Of(RhinoReason.Mismatched, (path, renderer, written)),
+                rhino_render_file_result.wrong_renderer => Fault.Of(RhinoReason.Mismatched, (path, file.renderer, written)),
                 rhino_render_file_result.open_read_fail or rhino_render_file_result.read_fail or rhino_render_file_result.read_exception =>
                     Fault.Of(RhinoReason.Unreadable, (path, written)),
                 rhino_render_file_result.open_write_fail or rhino_render_file_result.write_fail or rhino_render_file_result.write_exception =>
@@ -236,7 +225,8 @@ public sealed class RenderFrame : IRenderedFrame {
             }))
             .OnMainThread;
 
-    private delegate rhino_status FileWrite(RenderWindow window, rhino_text name, rhino_render_file_result* result);
+    private static unsafe rhino_status Saved(RenderWindow window, rhino_render_file file, rhino_render_file_result* result)
+        => HostNative.rhino_render_window_save(window.SessionId, &file, result);
 
     // --- [INTEROP]
 
@@ -291,19 +281,9 @@ public sealed class RenderFrame : IRenderedFrame {
     private static IO<Unit> Destroy(Guid session) => unitIO.Bind(_ => Native.Available ? IO.lift(() => HostNative.rhino_render_window_destroy(session)) : IO.fail<Unit>(Native.Unavailable));
 
     private static unsafe rhino_status Created(RhinoDoc doc, ViewInfo view, Size pixels, Guid* session) {
-        rhino_render_view held = Viewed(view);
+        rhino_render_view held = Captures.Viewed(view);
         return HostNative.rhino_render_window_create(doc.RuntimeSerialNumber, &held, pixels.Width, pixels.Height, session);
     }
-
-    internal static unsafe rhino_render_view Viewed(ViewInfo view)
-        => new() {
-            viewport = (void*)Interop.NativeNonConstPointer(view.Viewport),
-            blur = (rhino_focal_blur)view.FocalBlurMode,
-            blur_distance = view.FocalBlurDistance,
-            blur_aperture = view.FocalBlurAperture,
-            blur_jitter = view.FocalBlurJitter,
-            blur_samples = view.FocalBlurSampleCount,
-        };
 
     private static unsafe rhino_status Ran(RenderWindow window, EffectRun run, rhino_pixels* pixels) {
         rhino_effect_run spec = new() {

@@ -132,12 +132,12 @@ public sealed record OutputName(Seq<NamePart> Scope, OutputVersioning Version, S
         FrozenSet<string> leads = names.Filter(static row => row.Name.Version is OutputVersioning.Next)
             .Map(row => rules.Lead(row.Stem, row.Name.Scope)).ToFrozenSet(StringComparer.OrdinalIgnoreCase);
         return from entries in leads.Count > 0 || mode is FileWriteMode.CreateNew
-                   ? FilePublication.OffUi(FilePublication.Answered(
+                   ? NativeFiles.OffUi(NativeFiles.Answered(
                        folder,
                        IO.lift(() => toSeq(Directory.EnumerateFileSystemEntries(folder)).Map(static entry => Path.GetFileName(entry)).Strict())
-                           | @catch(FilePublication.Missing, static _ => IO.pure(Seq<string>()))))
+                           | @catch(NativeFiles.Missing, static _ => IO.pure(Seq<string>()))))
                    : IO.pure(Seq<string>())
-               from limit in FilePublication.OffUi(FilePublication.MaxNameBytes(folder))
+               from limit in NativeFiles.OffUi(IO.lift(() => NativeFiles.MaxNameBytes(folder)))
                let versions = rules.Versions(leads, entries)
                from placed in IO.lift(names.Traverse(row => row.Name.Resolved(versions, rules.Lead(row.Stem, row.Name.Scope))
                    .Bind(version => rules.Placed(folder, row.Stem, row.Name, version))).As())

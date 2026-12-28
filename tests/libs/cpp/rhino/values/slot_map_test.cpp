@@ -18,9 +18,9 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/values/errors.hpp"
-#include "rhino/values/identities.h"
-#include "rhino/values/slot_map.hpp"
+#include "rhino/errors.hpp"
+#include "rhino/identities.h"
+#include "rhino/slot_map.hpp"
 #include "slot_map_fuzzer.hpp"
 #include "testing/corpus.hpp"
 #include "testing/string_makers.hpp"

@@ -3,15 +3,18 @@ using System.Numerics;
 using MetalFX;
 using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
+using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Effects;
-using Rasm.Imaging.Filtering;
-using Rasm.Imaging.Grade;
+using Rasm.Imaging.Color.Grading;
+using Rasm.Imaging.Color.Views;
+using Rasm.Imaging.Film;
+using Rasm.Imaging.Filters;
 using Rasm.Imaging.Media;
+using Rasm.Imaging.Painting;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Print;
-using Rasm.Imaging.Procedural;
-using Rasm.Imaging.Tone;
+using Rasm.Imaging.Reconstruction;
+using Rasm.Imaging.Video;
 using Rasm.Imaging.Warping;
 using Riok.Mapperly.Abstractions;
 using TinyEXR;
@@ -177,7 +180,7 @@ public static partial class ShaderTypes {
             (Projection.Fitted shape, var header) => Windowed(
                 header with { kind = metal_projection_code.fitted, alpha = shape.Alpha }, shape.Distorted.Window, shape.Distorted.Distortion),
             (Projection.Orthographic shape, var header) => Windowed(header with { kind = metal_projection_code.orthographic }, shape.Window, None),
-            (Projection.Equirectangular, var header) => header with { kind = metal_projection_code.equirectangular },
+            (Projection.Equirectangular, var header) => header with { kind = metal_projection_code.equirectangular, size = new Vector2(float.Tau, float.Pi) },
             (Projection.Cylindrical shape, var header) => Windowed(header with { kind = metal_projection_code.cylindrical }, shape.Window, None),
             (Projection.Equidistant shape, var header) => header with { kind = metal_projection_code.equidistant, sweep = (float)shape.Sweep.Radians },
             (Projection.Equisolid shape, var header) => header with {
@@ -193,7 +196,7 @@ public static partial class ShaderTypes {
             },
         };
 
-    internal static metal_varying_parameters Parameters(this VaryingNumber number, Func<PixelPass, metal_table_texture> bind)
+    internal static metal_varying_parameters Parameters(this VaryingNumber number, Func<Picture, metal_table_texture> bind)
         => new() { coverage = number.Coverage.Map(bind).IfNone(default(metal_table_texture)), value = number.Value, least = number.Least };
 
     public static metal_camera_parameters Parameters(this Camera camera) => new() { view_to_world = camera.ViewToWorld, lens = camera.Lens.Parameters() };
@@ -220,9 +223,6 @@ public static partial class ShaderTypes {
 
     [MapEnum(EnumMappingStrategy.ByName)]
     internal static partial MTLFXSpatialScalerColorProcessingMode Code(this UpscaleColorMode value);
-
-    [MapEnum(EnumMappingStrategy.ByName, IgnoreCase = true)]
-    internal static partial metal_denoise_quality Code(this DenoiseQuality value);
 
     public static partial metal_seed_parameters Parameters(this HashSeed source);
 
@@ -288,7 +288,7 @@ public static partial class ShaderTypes {
 
     internal static partial Mosaic_finish Finish(this Tiling.MosaicSites source);
 
-    internal static metal_distribution_parameters Parameters(this Distribution source, Func<PixelPass, metal_table_texture> bind)
+    internal static metal_distribution_parameters Parameters(this Distribution source, Func<Picture, metal_table_texture> bind)
         => source switch {
             Distribution.Fixed => new metal_distribution_parameters { law = metal_distribution_code.@fixed },
             Distribution.Uniform => new metal_distribution_parameters { law = metal_distribution_code.uniform },
@@ -299,7 +299,7 @@ public static partial class ShaderTypes {
             Distribution.Poisson { Mean: var mean } => new metal_distribution_parameters { law = metal_distribution_code.poisson, location = mean },
             Distribution.MarshallPalmer(var rainfall, var unit) => new metal_distribution_parameters { law = metal_distribution_code.marshall_palmer, location = rainfall, spread = unit },
             Distribution.Tabulated { Shares: var rows } => new metal_distribution_parameters {
-                law = metal_distribution_code.tabulated, table = bind(PixelPass.Table([.. rows.Map(static row => new Vector4(row, 0f, 0f))]).ThrowIfFail()),
+                law = metal_distribution_code.tabulated, table = bind(Picture.Table([.. rows.Map(static row => new Vector4(row, 0f, 0f))]).ThrowIfFail()),
             },
         } with { least = source.Least, most = source.Most.IfNone(float.PositiveInfinity) };
 
@@ -308,7 +308,7 @@ public static partial class ShaderTypes {
     [MapProperty(nameof(ClusterShape.KnotCount), nameof(metal_cluster_parameters.knot_count), Use = nameof(UnsignedCount))]
     private static partial metal_cluster_parameters Parameters(this ClusterShape source);
 
-    internal static metal_scatter_parameters Parameters(this PointScatter source, Func<PixelPass, metal_table_texture> bind) {
+    internal static metal_scatter_parameters Parameters(this PointScatter source, Func<Picture, metal_table_texture> bind) {
         Scatter places = source.Places;
         return new() {
             density = source.Density.Parameters(bind), size = source.Size.Parameters(bind), gain = source.Gain.Parameters(bind), attractor = source.Attractor.Parameters(bind),
@@ -324,7 +324,7 @@ public static partial class ShaderTypes {
         };
     }
 
-    internal static metal_population_parameters Parameters(this PointPopulation source, Func<PixelPass, metal_table_texture> bind)
+    internal static metal_population_parameters Parameters(this PointPopulation source, Func<Picture, metal_table_texture> bind)
         => source.Clusters.Fold(new metal_population_parameters { elements = source.Elements.Parameters(bind) },
             (held, clusters) => held with { clusters = clusters.Places.Parameters(bind), cluster = clusters.Shape.Parameters() });
 
@@ -350,17 +350,14 @@ public static partial class ShaderTypes {
 
     internal static partial Reference_scene Parameters(this ReferenceLighting source);
 
-    internal static partial Pose_shake_parameters Parameters(this PoseShake source);
+    internal static partial Pose_shake_parameters Parameters(this Shake source, metal_seed_parameters seed);
 
-    internal static partial Twirl_parameters Parameters(this Displacement.Twirl source);
+    internal static partial Twirl_parameters Parameters(this Twirl source);
 
-    internal static partial Bulge_parameters Parameters(this Displacement.Bulge source);
+    internal static partial Bulge_parameters Parameters(this Bulge source);
 
-    internal static partial Brush_stroke Parameters(this Displacement.Brush source);
-
-    internal static partial Edge_curl Parameters(this Displacement.EdgeCurl source);
-
-    internal static partial Kaleidoscope_parameters Parameters(this Displacement.Kaleidoscope source);
+    [MapProperty(nameof(Kaleidoscope.Mirrors), nameof(Kaleidoscope_parameters.count))]
+    internal static partial Kaleidoscope_parameters Parameters(this Kaleidoscope source);
 
     internal static partial Lines_parameters Parameters(this ImageFilter.Lines source, metal_varying_parameters width);
 

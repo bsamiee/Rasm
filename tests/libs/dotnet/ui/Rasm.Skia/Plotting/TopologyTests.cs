@@ -1,11 +1,11 @@
 using System.Numerics;
 using CsCheck;
 using MathNet.Numerics.LinearAlgebra;
-using Rasm.Testing;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Values;
+using Rasm.Editing;
+using Rasm.Editing.Values;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Plotting;
+using Rasm.Testing;
 using SkiaSharp;
 using Xunit;
 

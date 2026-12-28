@@ -2,9 +2,11 @@ using System.Buffers;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text;
-using Rasm.Skia.Interfaces;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Quantities;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Typography;
+using Rasm.Typography;
 
 namespace Rasm.Skia.Input;
 
@@ -244,6 +246,10 @@ public static class KeyInput {
             KeyModifiers expected = required & AllModifiers;
             return canonical.HasFlag(expected) && (canonical & ~(expected | (allowed & AllModifiers))) is KeyModifiers.None;
         }
+
+        internal Gear Gear
+            => modifiers.HasFlag(KeyModifiers.Option) ? Gear.Fine
+                : modifiers.HasFlag(KeyModifiers.Shift) ? Gear.Coarse : Gear.Normal;
 
         internal bool Includes(KeyModifiers flags) => flags is not KeyModifiers.None && modifiers.HasFlag(flags);
     }

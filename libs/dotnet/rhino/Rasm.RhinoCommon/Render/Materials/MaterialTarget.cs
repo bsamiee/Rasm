@@ -124,7 +124,7 @@ public closed record MaterialTarget {
                        owner.Attributes.MaterialSource is ObjectMaterialSource.MaterialFromObject && owner.GetRenderMaterial(ComponentIndex.Unset)?.Id == Material,
                        SurfaceTarget.Whole(owner.Id)).ToSeq() + SurfaceTarget.Overriding(owner, Material).Map(part => new SurfaceTarget(owner.Id, part))).Strict()
                let layers = Conversions.Rows(doc.Layers).Filter(layer => !layer.IsDeleted && layer.RenderMaterial?.Id == Material)
-                   .Map<ComponentRef<Layer>>(static layer => new ComponentRef<Layer>.ById(layer.Id)).Strict()
+                   .Map(static layer => new ComponentRef<Layer>(layer.Id)).Strict()
                select Conversions.Present<MaterialTarget>(!surfaces.IsEmpty, new Surfaces(surfaces)).ToSeq()
                    + Conversions.Present<MaterialTarget>(!layers.IsEmpty, new ByLayer(layers)).ToSeq()
                    + Conversions.Present<MaterialTarget>(grounded, new Ground()).ToSeq();
@@ -181,7 +181,7 @@ public closed record MaterialTarget {
         => this switch {
             Surfaces { Rows.IsEmpty: true } or ByLayer { Rows.IsEmpty: true } => IO.fail<Unit>(Fault.Of(RhinoReason.Missing, nameof(SurfaceTarget))),
             Surfaces surfaces => surfaces.Rows.Distinct().Strict().MapM(row => use(() => row.Reference(doc))).Bind(rows => surfaces.Applied(rows, material)).Bracket(),
-            ByLayer { Rows: var layers } => layers.IterM(row => Layers.Table.Put(doc, Some(row), [
+            ByLayer { Rows: var layers } => layers.IterM(row => Layers.Table.Put(doc, row, [
                 Step.Set<Layer, RenderMaterial>(static layer => layer.RenderMaterial, static (layer, value) => layer.RenderMaterial = value, material)]).Map(unit)),
             Ground => RenderSettingsSource.Edit(doc, RenderSettingsSource.Part(static settings => settings.GroundPlane,
                 Step.Set<GroundPlane, Guid>(static ground => ground.MaterialInstanceId, static (ground, id) => ground.MaterialInstanceId = id, material.Id))),

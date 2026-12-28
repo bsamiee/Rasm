@@ -12,8 +12,8 @@ using BitMiracle.LibTiff.Classic;
 using CommunityToolkit.HighPerformance;
 using CommunityToolkit.HighPerformance.Buffers;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Masks;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Quantization;
 using SixLabors.ImageSharp.Metadata.Profiles.Exif;
 
 namespace Rasm.Imaging.Files;
@@ -67,21 +67,17 @@ internal static class Documents {
         => Opened(stream, path, static (_, headers) => IO.pure(headers.ToSeq().Bind(static directory =>
             directory.Layers.Filter(static layer => layer.Section is not 3).Map(static layer => layer.Name)).Strict()));
 
-    internal static IO<ImageFile.Document> Read(string path)
-        => ImageFile.Opened(path, (stream, family) => family is ImageFamily.Tiff
-            ? Opened(stream, path, (tiff, headers) =>
-                from directory in IO.lift(headers.ToFin(Fault.Of(ImagingReason.Missing, SourceField.Tag)))
-                from pixels in TiffFiles.Pixels(tiff, path)
-                from merged in IO.lift(pixels.ToFin(Fault.Of(ImagingReason.Unsupported, TiffTag.ICCPROFILE)))
-                from layers in IO.lift(Fin<Seq<DocumentLayer>> (environment) => directory.Decoded(merged, environment.Token))
-                select new ImageFile.Document(directory.Depth, layers, merged))
-            : IO.fail<ImageFile.Document>(Fault.Of(ImagingReason.Unsupported, path)));
+    internal static IO<ImageFile.Document> Read(Stream stream, string path)
+        => Opened(stream, path, (tiff, headers) =>
+            from directory in IO.lift(headers.ToFin(Fault.Of(ImagingReason.Missing, SourceField.Tag)))
+            from pixels in TiffFiles.Pixels(tiff, path)
+            from merged in IO.lift(pixels.ToFin(Fault.Of(ImagingReason.Unsupported, TiffTag.ICCPROFILE)))
+            from layers in IO.lift(Fin<Seq<DocumentLayer>> (environment) => directory.Decoded(merged, environment.Token))
+            select new ImageFile.Document(directory.Depth, layers, merged));
 
-    internal static IO<Seq<DocumentLayerSource>> Sources(string path)
-        => ImageFile.Opened(path, (stream, family) => family is ImageFamily.Tiff
-            ? Opened(stream, path, (tiff, headers) =>
-                headers.Traverse(directory => IO.lift(directory.Sources(tiff))).As().Map(static sources => sources.IfNone([])))
-            : IO.pure(Seq<DocumentLayerSource>()));
+    internal static IO<Seq<DocumentLayerSource>> Sources(Stream stream, string path)
+        => Opened(stream, path, static (tiff, headers) =>
+            headers.Traverse(directory => IO.lift(directory.Sources(tiff))).As().Map(static sources => sources.IfNone([])));
 
     private static IO<T> Opened<T>(Stream stream, string path, Func<Tiff, Option<LayerDirectory>, IO<T>> read)
         => (from tiff in TiffFiles.Opened(stream, path, "r")
@@ -332,28 +328,29 @@ internal static class Documents {
 
     private static Fin<PixelFrame> ReadPixels(Rectangle bounds, PixelContent content, Seq<(short Id, int Component)> lanes,
         Map<short, LayerData> channels, OutputDepth depth, PixelExtent canvas, CancellationToken token)
-        => PixelExtent.Validated(int.Max(1, bounds.Width), int.Max(1, bounds.Height)).Bind(size => {
-            Vector4[] pixels = new Vector4[size.Width * size.Height];
-            Span<Vector4> opaque = bounds.Width > 0 && bounds.Height > 0 && content is PixelContent.Colors && !channels.ContainsKey(-1) ? pixels : [];
-            opaque.Fill(Vector4.UnitW);
-            return lanes.Filter(_ => bounds is { Width: > 0, Height: > 0 })
-                .Choose(lane => channels.Find(lane.Id).Map(plane => (Plane: plane, lane.Component)))
-                .TraverseM(lane => lane.Plane.FromStart().CopyTo(depth, lane.Component, size, pixels, token)).As()
-                .Map(_ => new PixelFrame(bounds.Location, size, canvas, content, pixels));
-        });
+        => PixelExtent.Validated(int.Max(1, bounds.Width), int.Max(1, bounds.Height)).Bind(size =>
+            Fault.Unless((long)size.Width * size.Height <= PixelExtent.MaximumPixels, ImagingReason.Oversize, (size.Width, size.Height)).Map(_ => size)).Bind(size => {
+                Vector4[] pixels = new Vector4[size.Width * size.Height];
+                Span<Vector4> opaque = bounds.Width > 0 && bounds.Height > 0 && content is PixelContent.Colors && !channels.ContainsKey(-1) ? pixels : [];
+                opaque.Fill(Vector4.UnitW);
+                return lanes.Filter(_ => bounds is { Width: > 0, Height: > 0 })
+                    .Choose(lane => channels.Find(lane.Id).Map(plane => (Plane: plane, lane.Component)))
+                    .TraverseM(lane => lane.Plane.FromStart().CopyTo(depth, lane.Component, size, pixels, token)).As()
+                    .Map(_ => new PixelFrame(bounds.Location, size, canvas, content, pixels));
+            });
 
     // --- [COMPOSITING]
 
-    public static IO<ImageFile.Document> From(OutputDepth depth, Seq<DocumentLayer> layers, Func<PixelPass, PixelExtent, IO<PixelFrame>> render)
+    public static IO<ImageFile.Document> From(OutputDepth depth, Seq<DocumentLayer> layers, Func<Picture, PixelExtent, IO<PixelFrame>> render)
         => from supported in IO.lift(Fault.Unless(Keys.ContainsKey(depth), ImagingReason.Unsupported, depth))
            let ordered = Walk(layers).Strict()
            let records = ordered.Sum(static layer => layer is DocumentLayer.Folder ? 2 : 1)
            from counted in IO.lift(Fault.Unless(records <= MaximumRecords, ImagingReason.Oversize, records))
-           from canvas in IO.lift(ImageFile.Canvas(toSeq(ordered.OfType<DocumentLayer.Raster>()).Bind(static raster =>
-               raster.Frame.Cons(raster.Mask.Map(static mask => mask.As(new PixelContent.Values())).ToSeq()))))
-           let extent = canvas.Frame.Extent
-           let content = new PixelContent.Colors(AlphaConvention.Associated, canvas.Encoding)
-           let clear = PixelPass.Of(new PixelFrame(Point.Empty, extent, extent, content, new Vector4[extent.Width * extent.Height]))
+           from canvas in IO.lift(PixelStream.Canvas(toSeq(ordered.OfType<DocumentLayer.Raster>()).Bind(static raster =>
+               raster.Frame.Cons(raster.Mask.Map(static mask => mask.As(new PixelContent.Values())).ToSeq())).Map(static PixelStream (frame) => frame)))
+           let extent = canvas.Extent
+           from empty in IO.lift(() => new PixelFrame(Point.Empty, extent, extent, new PixelContent.Colors(AlphaConvention.Associated, canvas.Encoding), static block => block.Clear()))
+           let clear = Picture.Of(empty)
            from composite in render(Flatten(layers, clear, clear), extent)
            from matched in IO.lift(Fault.Unless(composite.Size == extent && composite.Extent == extent && composite.Origin == Point.Empty,
                ImagingReason.Mismatch, (composite.Window, composite.Extent, extent)))
@@ -362,10 +359,10 @@ internal static class Documents {
     private static Seq<DocumentLayer> Walk(Seq<DocumentLayer> layers)
         => layers.Bind(static layer => layer is DocumentLayer.Folder folder ? layer.Cons(Walk(folder.Children)) : Seq(layer));
 
-    private static PixelPass Flatten(Seq<DocumentLayer> layers, PixelPass backdrop, PixelPass clear)
+    private static Picture Flatten(Seq<DocumentLayer> layers, Picture backdrop, Picture clear)
         => layers.Filter(static layer => layer.Visible && layer.Opacity is not 0f).Fold(backdrop, (under, layer) => layer switch {
-            DocumentLayer.Raster raster => raster.Mode.Composite(under, PixelPass.Of(raster.Frame), raster.Opacity, raster.Mask.Map(static plane =>
-                new Mask(MaskOperation.Multiply, new MaskKey.Alpha(), Some(PixelPass.Of(plane.As(new PixelContent.Values()))), Inverted: false)).ToSeq(), space: BlendingSpace.Stored),
+            DocumentLayer.Raster raster => raster.Mode.Composite(under, Picture.Of(raster.Frame), raster.Opacity, raster.Mask.Map(static plane =>
+                new Mask(MaskOperation.Multiply, new MaskKey.Alpha(), Some(Picture.Of(plane.As(new PixelContent.Values()))), Inverted: false)).ToSeq(), space: BlendingSpace.Stored),
             DocumentLayer.Folder folder => folder.Mode.Match(
                 Some: mode => mode.Composite(under, Flatten(folder.Children, clear, clear), folder.Opacity, [], space: BlendingSpace.Stored),
                 None: () => BlendingMode.Normal.Mixed(under, Flatten(folder.Children, under, clear), folder.Opacity, []).IfNone(under)),
@@ -376,7 +373,7 @@ internal static class Documents {
     public static IO<Unit> Written(ImageFile.Document file, FileMetadata metadata, Stream stream)
         => from block in IO.lift(Fin<byte[]> (environment) => SourceData(file, environment.Token))
            from fields in IO.lift(TiffFiles.RgbFields(file.Merged.Content.Encoding, metadata))
-           from written in TiffFiles.Strips(stream, file.Merged, file.Depth, 4, Compression.ADOBE_DEFLATE, metadata, fields.Add((SourceField.Tag, [block.Length, block])))
+           from written in TiffFiles.Strips(stream, Seq<PixelStream>(file.Merged), file.Depth, 4, metadata, fields.Add((SourceField.Tag, [block.Length, block])))
            select written;
 
     private static Fin<byte[]> SourceData(ImageFile.Document file, CancellationToken token) {

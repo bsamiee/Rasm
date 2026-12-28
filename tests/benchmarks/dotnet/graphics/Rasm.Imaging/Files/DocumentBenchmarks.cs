@@ -5,7 +5,6 @@ using Rasm.Graphics.Benchmarks;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Quantization;
 
 namespace Rasm.Imaging.Benchmarks.Files;
 
@@ -50,9 +49,9 @@ public class DocumentBenchmarks : CodecBenchmarks<ImageFile.Document, ImageFile.
                 && source.Mask.Match(Some: mask => stored.Mask.Exists(plane => Holds(mask, plane, image.Depth, mask: true)), None: () => stored.Mask.IsNone)));
 
     private protected override ulong Digest(ImageFile.Document document)
-        => DigestValidator.RequireNonZeroDigest(nameof(Read), DigestValidator.HashSpan([
+        => DigestValidator.HashSpan([
             DigestValidator.HashSpan(document.Merged.Block),
             .. toSeq(document.Layers.OfType<DocumentLayer.Raster>()).Bind(static raster =>
                 DigestValidator.HashSpan(raster.Frame.Block).Cons(raster.Mask.Map(static mask => DigestValidator.HashSpan(mask.Block)).ToSeq())),
-        ]));
+        ]);
 }

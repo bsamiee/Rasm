@@ -7,20 +7,28 @@
             <BuildType Solution="Release|*" Project="Interface" />
         </ProjectType>
     </Configurations>
+    <Folder Name="/libs/dotnet/construction/">
+        <Project Path="libs/dotnet/construction/Rasm.Masonry/Rasm.Masonry.csproj" />
+    </Folder>
     <Folder Name="/libs/dotnet/data/">
         <Project Path="libs/dotnet/data/Rasm.Databases/Rasm.Databases.csproj" />
+        <Project Path="libs/dotnet/data/Rasm.Editing/Rasm.Editing.csproj" />
         <Project Path="libs/dotnet/data/Rasm.S3/Rasm.S3.csproj" />
         <Project Path="libs/dotnet/data/Rasm.Sqlite/Rasm.Sqlite.csproj" />
         <Project Path="libs/dotnet/data/Rasm.Storage/Rasm.Storage.csproj" />
         <Project Path="libs/dotnet/data/Rasm.Traversals/Rasm.Traversals.csproj" />
     </Folder>
     <Folder Name="/libs/dotnet/geometry/">
+        <Project Path="libs/dotnet/geometry/Rasm.Geometry.Meshes/Rasm.Geometry.Meshes.csproj" />
+        <Project Path="libs/dotnet/geometry/Rasm.Geometry.Statics/Rasm.Geometry.Statics.csproj" />
         <Project Path="libs/dotnet/geometry/Rasm.Geometry/Rasm.Geometry.csproj" />
     </Folder>
     <Folder Name="/libs/dotnet/graphics/">
         <Project Path="libs/dotnet/graphics/Rasm.Drafting/Rasm.Drafting.csproj" />
         <Project Path="libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
-        <Project Path="libs/dotnet/graphics/Rasm.Metal.Materials/Rasm.Metal.Materials.csproj" />
+        <Project Path="libs/dotnet/graphics/Rasm.Materials.Metal/Rasm.Materials.Metal.csproj" />
+        <Project Path="libs/dotnet/graphics/Rasm.Materials/Rasm.Materials.csproj" />
+        <Project Path="libs/dotnet/graphics/Rasm.Metal.Denoising/Rasm.Metal.Denoising.csproj" />
         <Project Path="libs/dotnet/graphics/Rasm.Metal.Simulation/Rasm.Metal.Simulation.csproj" />
         <Project Path="libs/dotnet/graphics/Rasm.Metal/Rasm.Metal.csproj" />
     </Folder>
@@ -38,8 +46,12 @@
     <Folder Name="/libs/dotnet/system/">
         <Project Path="libs/dotnet/system/Rasm.Processes/Rasm.Processes.csproj" />
     </Folder>
+    <Folder Name="/libs/dotnet/typography/">
+        <Project Path="libs/dotnet/typography/Rasm.Typography/Rasm.Typography.csproj" />
+    </Folder>
     <Folder Name="/libs/dotnet/ui/">
         <Project Path="libs/dotnet/ui/Rasm.Eto/Rasm.Eto.csproj" />
+        <Project Path="libs/dotnet/ui/Rasm.Skia.NodeGraphs/Rasm.Skia.NodeGraphs.csproj" />
         <Project Path="libs/dotnet/ui/Rasm.Skia/Rasm.Skia.csproj" />
     </Folder>
     <Folder Name="/products/apps/rhino/">
@@ -58,6 +70,7 @@
         <Project Path="products/developer/roslyn/taraz/Taraz.Rhino/Taraz.Rhino.csproj" />
     </Folder>
     <Folder Name="/tests/benchmarks/dotnet/geometry/">
+        <Project Path="tests/benchmarks/dotnet/geometry/Rasm.Geometry.Statics/Rasm.Geometry.Statics.Benchmarks.csproj" />
         <Project Path="tests/benchmarks/dotnet/geometry/Rasm.Geometry/Rasm.Geometry.Benchmarks.csproj" />
     </Folder>
     <Folder Name="/tests/benchmarks/dotnet/graphics/">
@@ -80,19 +93,26 @@
     <Folder Name="/tests/e2e/rhino/">
         <Project Path="tests/e2e/rhino/Darkroom/Darkroom.Installed.Tests.csproj" />
     </Folder>
+    <Folder Name="/tests/libs/dotnet/construction/">
+        <Project Path="tests/libs/dotnet/construction/Rasm.Masonry/Rasm.Masonry.Tests.csproj" />
+    </Folder>
     <Folder Name="/tests/libs/dotnet/data/">
         <Project Path="tests/libs/dotnet/data/Rasm.Databases/Rasm.Databases.Tests.csproj" />
+        <Project Path="tests/libs/dotnet/data/Rasm.Editing/Rasm.Editing.Tests.csproj" />
         <Project Path="tests/libs/dotnet/data/Rasm.S3/Rasm.S3.Tests.csproj" />
         <Project Path="tests/libs/dotnet/data/Rasm.Sqlite/Rasm.Sqlite.Tests.csproj" />
         <Project Path="tests/libs/dotnet/data/Rasm.Storage/Rasm.Storage.Tests.csproj" />
     </Folder>
     <Folder Name="/tests/libs/dotnet/geometry/">
+        <Project Path="tests/libs/dotnet/geometry/Rasm.Geometry.Statics/Rasm.Geometry.Statics.Tests.csproj" />
         <Project Path="tests/libs/dotnet/geometry/Rasm.Geometry/Rasm.Geometry.Tests.csproj" />
     </Folder>
     <Folder Name="/tests/libs/dotnet/graphics/">
         <Project Path="tests/libs/dotnet/graphics/Rasm.Drafting/Rasm.Drafting.Tests.csproj" />
         <Project Path="tests/libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.Tests.csproj" />
-        <Project Path="tests/libs/dotnet/graphics/Rasm.Metal.Materials/Rasm.Metal.Materials.Tests.csproj" />
+        <Project Path="tests/libs/dotnet/graphics/Rasm.Materials.Metal/Rasm.Materials.Metal.Tests.csproj" />
+        <Project Path="tests/libs/dotnet/graphics/Rasm.Materials/Rasm.Materials.Tests.csproj" />
+        <Project Path="tests/libs/dotnet/graphics/Rasm.Metal.Denoising/Rasm.Metal.Denoising.Tests.csproj" />
         <Project Path="tests/libs/dotnet/graphics/Rasm.Metal/Rasm.Metal.Tests.csproj" />
     </Folder>
     <Folder Name="/tests/libs/dotnet/observability/">
@@ -110,8 +130,12 @@
     <Folder Name="/tests/libs/dotnet/system/">
         <Project Path="tests/libs/dotnet/system/Rasm.Processes/Rasm.Processes.Tests.csproj" />
     </Folder>
+    <Folder Name="/tests/libs/dotnet/typography/">
+        <Project Path="tests/libs/dotnet/typography/Rasm.Typography/Rasm.Typography.Tests.csproj" />
+    </Folder>
     <Folder Name="/tests/libs/dotnet/ui/">
         <Project Path="tests/libs/dotnet/ui/Rasm.Eto/Rasm.Eto.Tests.csproj" />
+        <Project Path="tests/libs/dotnet/ui/Rasm.Skia.NodeGraphs/Rasm.Skia.NodeGraphs.Tests.csproj" />
         <Project Path="tests/libs/dotnet/ui/Rasm.Skia/Rasm.Skia.Tests.csproj" />
     </Folder>
     <Folder Name="/tests/products/ai/derang/fixtures/">
@@ -120,6 +144,7 @@
     <Folder Name="/tests/products/apps/rhino/">
         <Project Path="tests/products/apps/rhino/Arches/Arches.Tests.csproj" Type="Rhino Tests" />
         <Project Path="tests/products/apps/rhino/Darkroom/Darkroom.Tests.csproj" Type="Rhino Tests" />
+        <Project Path="tests/products/apps/rhino/MaterialStudio/MaterialStudio.Tests.csproj" Type="Rhino Tests" />
     </Folder>
     <Folder Name="/tests/products/developer/rhino/">
         <Project Path="tests/products/developer/rhino/Rasm.Rhino.Rui/Rasm.Rhino.Rui.Tests.csproj" />
@@ -129,9 +154,9 @@
     </Folder>
     <Folder Name="/tests/support/dotnet/">
         <Project Path="tests/support/dotnet/Rasm.Benchmarking/Rasm.Benchmarking.csproj" />
-        <Project Path="tests/support/dotnet/Rasm.Testing.Containers.Tests/Rasm.Testing.Containers.Tests.csproj" />
         <Project Path="tests/support/dotnet/Rasm.Testing.Containers/Rasm.Testing.Containers.csproj" />
         <Project Path="tests/support/dotnet/Rasm.Testing.Tests/Rasm.Testing.Tests.csproj" />
         <Project Path="tests/support/dotnet/Rasm.Testing/Rasm.Testing.csproj" />
+        <Project Path="tests/support/dotnet/RhinoHost.Tests/RhinoHost.Tests.csproj" Type="Rhino Tests" />
     </Folder>
 </Solution>

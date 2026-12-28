@@ -123,7 +123,7 @@ public sealed class ComponentTests {
             select (solved, Definition.Output<int>(graph.Component).NonNullItems.ToArray())).Bracket());
         Assert.Equal([-5, -11], values);
         Assert.Contains(nameof(Frame), Assert.Single(report.Messages, static row => row.Message.Level is MessageLevel.Error).Message.Text, StringComparison.Ordinal);
-        _ = Expect.FailedReason(report.Valid, RhinoReason.Unfinished);
+        _ = Expect.FailedReason(report.Valid(), RhinoReason.Unfinished);
     }
 
     [Fact]
@@ -132,9 +132,8 @@ public sealed class ComponentTests {
         (int pinned, int unpinned, int reattached) = await RhinoHost.RunAsync((
             from graph in Definition.With<CutLength>(Garden.TreeFromList([23]))
             let pin = Definition.Create<Allowance, IParameter>()
-            from added in DocumentEdit.Apply(graph.Document, ("Place", nameof(Allowance)), new DocumentEdit.Place(new ObjectSource.Instance(pin), PointF.Empty))
-            from attached in DocumentEdit.Apply(graph.Document, ("Attach", nameof(Allowance)),
-                new DocumentEdit.Change(new ObjectQuery.Ids(graph.Component.InstanceId), new ObjectChange.Pinned(pin.InstanceId)))
+            from added in graph.Document.Edit(("Place", nameof(Allowance)), DocumentEdit.Place(pin, PointF.Empty))
+            from attached in graph.Document.Edit(("Attach", nameof(Allowance)), DocumentEdit.Pin(Assert.IsType<IPin>(pin, exactMatch: false), graph.Component))
             from solved in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
             let cut = Assert.Single(Definition.Output<int>(graph.Component).AllItems)
             from undone in IO.lift(graph.Document.Undo.Undo).OnMainThread
@@ -152,15 +151,15 @@ public sealed class ComponentTests {
         => RhinoHost.RunAsync((
             from graph in Definition.With<Subtraction>(Garden.TreeFromList([3d]), Garden.TreeFromList([41d]))
             let other = Definition.Create<Subtraction, Component>()
-            from placed in DocumentEdit.Apply(graph.Document, ("Measure", "Offcuts"),
-                new DocumentEdit.Place(new ObjectSource.Instance(other), new PointF(0, 200)),
-                new DocumentEdit.Change(new ObjectQuery.Ids(graph.Component.InstanceId), new ObjectChange.Named("Header")),
-                new DocumentEdit.Change(new ObjectQuery.Ids(other.InstanceId), new ObjectChange.Named("Sill")),
-                new DocumentEdit.Assign(other.Parameters.Input(0), Garden.TreeFromList([5d])),
-                new DocumentEdit.Assign(other.Parameters.Input(1), Garden.TreeFromList([73d])))
+            from placed in graph.Document.Edit(("Measure", "Offcuts"),
+                DocumentEdit.Place(other, new PointF(0, 200)),
+                DocumentEdit.Rename(graph.Component, "Header"),
+                DocumentEdit.Rename(other, "Sill"),
+                DocumentEdit.SetData(other.Parameters.Input(0), Garden.TreeFromList([5d])),
+                DocumentEdit.SetData(other.Parameters.Input(1), Garden.TreeFromList([73d])))
             from solved in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
             from observed in IO.lift(() => {
-                Fault<RhinoReason> error = Expect.FailedReason(solved.Valid, RhinoReason.Unfinished);
+                Fault<RhinoReason> error = Expect.FailedReason(solved.Valid(), RhinoReason.Unfinished);
                 Assert.Equal((graph.Component.State.CurrentId, SolutionPhase.Completed), error.Subject);
                 Assert.Equal(new[] { graph.Component.InstanceId, other.InstanceId }.Order(), solved.Messages
                     .Where(static row => row.Message.Level is MessageLevel.Error).Select(static row => row.Object.InstanceId).Order());

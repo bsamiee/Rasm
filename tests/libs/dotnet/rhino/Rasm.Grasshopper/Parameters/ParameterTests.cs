@@ -102,12 +102,12 @@ public sealed class ParameterTests(Fixtures fixtures) {
         => RhinoHost.RunAsync((
             from graph in Definition.With<Subtraction>(Garden.TreeFromList([100d]), Garden.TreeFromList([3d]))
             let parameter = Definition.Create<Doubled, IParameter<double>>()
-            from placed in DocumentEdit.Apply(graph.Document, ("Connect", "Stock"),
-                new DocumentEdit.Place(new ObjectSource.Instance(parameter), new PointF(-200, 0)),
-                new DocumentEdit.Assign(parameter, Garden.TreeFromArrays<double>([[5, 7], [11]])),
-                new DocumentEdit.Wire(new WireEdit.Connect(parameter, graph.Component.Parameters.Input(0))))
-            from flattened in DocumentEdit.Apply(graph.Document, ("Flatten", "Stock"),
-                new DocumentEdit.Change(new ObjectQuery.Ids(parameter.InstanceId), new ObjectChange.Modified(static modifiers => modifiers.WithFlatten())))
+            from placed in graph.Document.Edit(("Connect", "Stock"),
+                DocumentEdit.Place(parameter, new PointF(-200, 0)),
+                DocumentEdit.SetData(parameter, Garden.TreeFromArrays<double>([[5, 7], [11]])),
+                DocumentEdit.Connect(parameter, graph.Component.Parameters.Input(0)))
+            from flattened in graph.Document.Edit(("Flatten", "Stock"),
+                DocumentEdit.SetModifiers(parameter, static modifiers => modifiers.WithFlatten()))
             from solved in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
             from undone in IO.lift(() => {
                 Tree<double> single = Definition.Output<double>(graph.Component);

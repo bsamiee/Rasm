@@ -10,8 +10,6 @@ namespace Rasm.RhinoCommon.Render.Content;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum EngineScope { Own, Every }
-
 public sealed record ContentScope(RenderContentKind Kinds) {
     public HashSet<Guid> Types { get; init; }
 

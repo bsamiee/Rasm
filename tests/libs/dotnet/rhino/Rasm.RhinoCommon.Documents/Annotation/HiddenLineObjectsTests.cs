@@ -9,19 +9,18 @@ namespace Rasm.RhinoCommon.Documents.Tests.Annotation;
 
 public sealed class HiddenLineObjectsTests {
     [Fact]
-    public async Task CombinedSilhouettesUseTheCutWeightBeforeTangentAndOmitDuplicates() {
-        HiddenLine tangent = new(HiddenLineDrawingSegment.Visibility.Visible, SilhouetteType.Tangent | SilhouetteType.Crease,
-            None, ComponentIndex.Unset, None, SceneSilhouette: false, []);
-        HiddenLine cut = tangent with { Kind = tangent.Kind | SilhouetteType.SectionCut };
-        HiddenLine duplicate = cut with { Visibility = HiddenLineDrawingSegment.Visibility.Duplicate };
+    public async Task ACurveWithoutARoleIsNotDrawnAndAStrokeReplacesItsRolesWeight() {
+        StrokeStyle outline = LineGroup.Group050.Stroke(LineRole.Outline);
         double[] weights = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             from first in use(static () => new LineCurve(Point3d.Origin, new Point3d(2, 0, 0)))
             from second in use(static () => new LineCurve(Point3d.Origin, new Point3d(0, 3, 0)))
             from attributes in use(doc.CreateDefaultAttributes)
-            from ids in HiddenLineObjects.Draw(doc, [(first, tangent), (second, duplicate), (second, cut)],
-                LineGroup.Group050, Transform.Translation(5, 7, 11), attributes)
+            from ids in HiddenLineObjects.Draw(doc, [
+                new DrawnCurve(first, LineRole.Tangent), new DrawnCurve(second, None), new DrawnCurve(second, LineRole.Cut),
+                new DrawnCurve(first, LineRole.Tangent) { Stroke = outline },
+            ], LineGroup.Group050, Transform.Translation(5, 7, 11), attributes)
             select ids.Map(id => Assert.IsType<CurveObject>(doc.Objects.FindId(id)).Attributes.PlotWeight).ToArray()));
 
-        Assert.Equal([0.25d, 1d], weights);
+        Assert.Equal([0.25d, 1d, 0.5d], weights);
     }
 }

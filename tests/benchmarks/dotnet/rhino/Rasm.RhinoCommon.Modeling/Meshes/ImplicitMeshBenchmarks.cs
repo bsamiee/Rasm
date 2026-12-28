@@ -1,6 +1,6 @@
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
-using Rasm.Geometry.Fields;
+using Rasm.Geometry;
 using Rasm.RhinoCommon.Modeling.Meshes;
 
 namespace Rasm.RhinoCommon.Modeling.Benchmarks.Meshes;
@@ -23,7 +23,7 @@ public class ImplicitMeshBenchmarks {
 
     [GlobalSetup]
     public void Prepare() {
-        ScalarField field = new ScalarField.Level(static point =>
+        ScalarField field = new ScalarField.Implicit(static point =>
             DScalar3<double>.Sin(point.X) * DScalar3<double>.Cos(point.Y)
             + DScalar3<double>.Sin(point.Y) * DScalar3<double>.Cos(point.Z)
             + DScalar3<double>.Sin(point.Z) * DScalar3<double>.Cos(point.X));

@@ -4,9 +4,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#include "rhino/session/interface.h"
-#include "rhino/session/interface_digest.h"
-#include "rhino/values/errors.h"
+#include "rhino/errors.h"
+#include "rhino/interface_digest.h"
+#include "rhino/session.h"
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

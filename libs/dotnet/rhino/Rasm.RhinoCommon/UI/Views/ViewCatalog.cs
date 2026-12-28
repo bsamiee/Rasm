@@ -5,13 +5,10 @@ using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.Traversals;
 using Rhino;
-using Rhino.Render;
 using Rhino.UI;
-using Rhino.UI.Controls;
 
 namespace Rasm.RhinoCommon.UI.Views;
 
@@ -45,7 +42,6 @@ public sealed record ViewCatalog(Seq<HostView> Rows) {
 
     private IO<Unit> Registered
         => from panels in IO.lift(() => Conversions.Unique(Listed<HostView.Panel>(), static panel => panel.Identity.GUID))
-           let sections = Listed<HostView.ContentSection>()
            from fallback in iff(panels.Exists(static panel => panel.Presentation.Icon.IsNone),
                IO.lift(static () => Session.Assembly.Map(IconResource.PlugIn)), IO.pure(Option<IconResource>.None)).As()
            from registered in RegisterAll(panels, (panel, plugIn) => (panel.Presentation.Icon | fallback).Match(
@@ -55,9 +51,6 @@ public sealed record ViewCatalog(Seq<HostView> Rows) {
                        .Bind(drawn => Register(panel, () => Panels.RegisterPanel(plugIn, panel.Identity, panel.Presentation.Text, drawn, panel.Kind))),
                },
                None: () => Register(panel, () => Panels.RegisterPanel(plugIn, panel.Identity, panel.Presentation.Text, icon: null, panelType: panel.Kind))))
-           from embedded in when(!sections.IsEmpty,
-               HostEvent.Of<AddCustomUISectionsEventArgs>(static h => AddCustomUISections.OnAddCustomUISections += h, static h => AddCustomUISections.OnAddCustomUISections -= h)
-                   .Within(args => IO.lift(() => sections.Iter(section => args.ExpandableContentUI.AddSection(new DefinedContentSection(section)))))).As()
            let byId = toHashMap(panels.Map(static panel => (panel.Identity.GUID, panel)))
            from notifications in Optional(Application.Instance).Filter(_ => !byId.IsEmpty).Traverse(app =>
                HostEvent.Of<NotificationEventArgs>(h => app.NotificationActivated += h, h => app.NotificationActivated -= h)
@@ -70,7 +63,7 @@ public sealed record ViewCatalog(Seq<HostView> Rows) {
             .Bind(listed => listed.Filter(page => page.Kind == dialog).ChooseM(page => Page(page, new RowScope(page.Identity, document, new CommitMode.Immediate()))))
             .Bind(built => IO.lift(() => built.Iter(pages.Add)));
 
-    internal static IO<Option<OptionsDialogPage>> Page(HostView.Page page, RowScope scope)
+    public static IO<Option<OptionsDialogPage>> Page(HostView.Page page, RowScope scope)
         => page.Presentation.Platforms.IsCurrent
             ? Condition.Applies(page.Visible, scope).Bind(shown => shown ? BuiltPage(page, scope) : IO.pure(Option<OptionsDialogPage>.None))
             : IO.pure(Option<OptionsDialogPage>.None);
@@ -84,23 +77,6 @@ public sealed record ViewCatalog(Seq<HostView> Rows) {
 
     internal static IO<Unit> ObjectPages(ObjectPropertiesPageCollection collection)
         => Loaded<HostView.PropertiesPage>().Bind(listed => IO.lift(() => listed.Iter(page => collection.Add(new DefinedPropertiesPage(page)))));
-
-    internal static IO<Unit> Sections(Seq<HostView.Section> sections, ICollection<ICollapsibleSection> into)
-        => IO.lift(() => sections.Filter(static section => section.Presentation.Platforms.IsCurrent).Iter(section => into.Add(new DefinedSection(section, held =>
-            SectionModels.Read(held, Provider.RhinoSettings, static settings =>
-                    IO.lift(() => Conversions.Required(Optional(settings.ActiveView()).Map(static view => view.Document))))
-                .Bind(document => HostedView.Opened(section, new RowScope(section.Identity, Some(document), new CommitMode.Immediate())))))));
-
-    internal static IO<Unit> RenderTabs(RenderTabs tabs)
-        => Loaded<HostView.Tab>().Bind(listed => RegisterAll(listed, (tab, plugIn) =>
-            from engine in tab.Scope.EngineId
-            from icon in tab.Presentation.Icon.Traverse(static art => Icons.DrawingIcon(art, IconSlot.RenderTab)).As()
-            from registered in Register(tab, () => tabs.RegisterTab(plugIn, tab.Identity, engine, tab.Title.Local, icon.ValueUnsafe()))
-            select registered));
-
-    internal static IO<Unit> RenderPanes(RenderPanels panes)
-        => Loaded<HostView.Pane>().Bind(listed => RegisterAll(listed, (pane, plugIn) => pane.Scope.EngineId.Bind(engine => Register(pane, () => panes.RegisterPanel(
-            plugIn, RenderPanelType.RenderWindow, pane.Identity, engine, pane.Title.Local, pane.Scope.AlwaysShow, pane.InitialShow, pane.Position)))));
 
     private static IO<Unit> RegisterAll<T>(Seq<T> views, Func<T, Rhino.PlugIns.PlugIn, IO<Unit>> register) where T : HostView
         => when(!views.IsEmpty, IO.lift(static () => Session.PlugIn)

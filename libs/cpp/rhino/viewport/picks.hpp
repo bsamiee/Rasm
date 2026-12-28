@@ -6,9 +6,9 @@
 #include <stop_token>
 
 #include "picks.h"
-#include "rhino/values/errors.hpp"
-#include "rhino/values/identities.h"
-#include "rhino/values/slot_map.hpp"
+#include "rhino/errors.hpp"
+#include "rhino/identities.h"
+#include "rhino/slot_map.hpp"
 
 class CRhinoPickContext;
 class CRhinoViewport;

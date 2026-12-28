@@ -12,7 +12,7 @@ namespace Rasm.RhinoCommon.Modeling.Booleans;
 public sealed record RegionShapes(params Seq<Curve> Values) : Shapes<Curve>(Values) {
     public Seq<(Seq<int> Boundary, Seq<int> Points)> Regions { get; init; }
     public Seq<Seq<(int Curve, Interval Domain, bool Reversed)>> Segments { get; init; }
-    public Option<PlanarSubject> Planar { get; init; }
+    public Option<PlanarFigure> Planar { get; init; }
     internal Option<CurveBooleanRegions> Projections { get; init; }
 
     protected override IEnumerable<IDisposable> Owned => base.Owned.Concat(Projections.ToSeq());
@@ -28,19 +28,31 @@ public sealed record RegionShapes(params Seq<Curve> Values) : Shapes<Curve>(Valu
 
 public closed record RegionBoolean : IOperation<Operands<Curve>, RegionShapes> {
     public sealed record Combined(SetOperation Operation) : RegionBoolean {
-        internal IO<RegionShapes> Combine(double tolerance, Operands<Curve> curves)
-            => Operation.Combined(
-                union: Shapes<Curve>.Mapped(curves.All.Count, () => (Curve.CreateBooleanUnion(curves.All, tolerance, out int[] key), key)),
-                intersection: curves.PerFirst(first => Scopes.Transfer(curves.Others.Map(second =>
-                        Calls.Many(() => Curve.CreateBooleanIntersection(first, second, tolerance), minimum: 0)))
-                    .Map(static parts => parts.Filter(static rows => !rows.IsEmpty).Strict())
-                    .Using(
-                        parts => parts.Count > 1 ? Calls.Many(() => Curve.CreateBooleanUnion(parts.Flatten(), tolerance)) : IO.pure(parts.Flatten().Strict()),
-                        static (parts, outcome) => when(parts.Count > 1 || outcome.IsFail, IO.lift(() => Calls.Disposed(parts.Flatten()))).As())),
-                difference: curves.PerFirst(first => curves.Others.IsEmpty
-                    ? Calls.Copied(first).Map(static copy => Seq(copy))
-                    : Calls.Many(() => Curve.CreateBooleanDifference(first, curves.Others, tolerance), minimum: 0)))
-                .Map(result => new RegionShapes(result.Values) { Sources = result.Sources, Findings = curves.Findings(Operation, result) });
+        internal IO<RegionShapes> Combine(double tolerance, Operands<Curve> curves) {
+            IO<Shapes<Curve>> union = Shapes<Curve>.Mapped(curves.All.Count, () => (Curve.CreateBooleanUnion(curves.All, tolerance, out int[] key), key));
+            IO<Shapes<Curve>> intersection = PerFirst(first => Scopes.Transfer(curves.Others.Map(second =>
+                    Calls.Many(() => Curve.CreateBooleanIntersection(first, second, tolerance), minimum: 0)))
+                .Map(static parts => parts.Filter(static rows => !rows.IsEmpty).Strict())
+                .Using(
+                    parts => parts.Count > 1 ? Calls.Many(() => Curve.CreateBooleanUnion(parts.Flatten(), tolerance)) : IO.pure(parts.Flatten().Strict()),
+                    static (parts, outcome) => when(parts.Count > 1 || outcome.IsFail, IO.lift(() => Calls.Disposed(parts.Flatten()))).As()));
+            IO<Shapes<Curve>> difference = PerFirst(first => curves.Others.IsEmpty
+                ? Calls.Copied(first).Map(static copy => Seq(copy))
+                : Calls.Many(() => Curve.CreateBooleanDifference(first, curves.Others, tolerance), minimum: 0));
+            return Operation.Map(
+                    union: union,
+                    intersection: intersection,
+                    difference: difference,
+                    split: (from outside in Scopes.Acquired(difference)
+                            from inside in Scopes.Acquired(intersection)
+                            select new Shapes<Curve>(outside.Values + inside.Values) { Sources = outside.Sources + inside.Sources }).BracketFail())
+                .Map(result => new RegionShapes(result.Values) {
+                    Sources = result.Sources, Findings = result.Unused(Operation == SetOperation.Union ? curves.All.Count : curves.First.Count),
+                });
+
+            IO<Shapes<Curve>> PerFirst(Func<Curve, IO<Seq<Curve>>> step)
+                => Scopes.Transfer(curves.First.Map(step)).Map(static groups => Shapes<Curve>.Sourced(groups, static pieces => new Shapes<Curve>(pieces)));
+        }
     }
 
     public sealed record Bounded(Plane Plane) : RegionBoolean {
@@ -67,7 +79,7 @@ public closed record RegionBoolean : IOperation<Operands<Curve>, RegionShapes> {
                             .Bind(_ => PlanarRegion.Validated(boundaries[0], boundaries.Tail))))
                     select new RegionShapes(shapes.Flatten().Strict()) {
                         Projections = Some(found),
-                        Planar = Some(new PlanarSubject(Plane) { Regions = outlines }),
+                        Planar = Some(new PlanarFigure(Plane) { Regions = outlines }),
                         Regions = shapes.Zip(shapes.Scan(0, static (start, boundaries) => start + boundaries.Count))
                             .Map((row, region) => (Boundary: toSeq(Range(row.Second, row.First.Count)).Strict(), Points: toSeq(owners[region]).Strict())).Strict(),
                         Segments = segments,

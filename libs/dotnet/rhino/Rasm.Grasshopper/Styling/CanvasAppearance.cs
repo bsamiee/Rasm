@@ -9,13 +9,15 @@ using Grasshopper2.Eto.Drawing;
 using Grasshopper2.Extensions;
 using Grasshopper2.UI.Canvas;
 using Grasshopper2.UI.Flex;
+using Grasshopper2.UI.Icon;
 using Grasshopper2.UI.Skinning;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Eto.Styling;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Typography;
+using Rasm.Skia.Styling;
+using Rasm.Typography;
 using SkiaSharp;
 
 namespace Rasm.Grasshopper.Styling;
@@ -45,14 +47,15 @@ public sealed record ShadeState(bool Selected = false, bool Hidden = false, bool
         (false, false, false) => (ShadeKind.Normal, ShadeKind.NormalSelected),
     };
 
-    public ShadeKind BaseKind => Kinds.Normal;
-    public ShadeKind SelectedKind => Kinds.Selected;
-    public ShadeKind Kind => Selected ? SelectedKind : BaseKind;
-    public IconTreatment Treatment => IconTreatment.For(Kind);
+    internal ShadeKind SelectedKind => Kinds.Selected;
+    public ShadeKind Kind => Selected ? SelectedKind : Kinds.Normal;
+
+    public IconContext Drawn(IconContext icon)
+        => Kind is ShadeKind.Disabled or ShadeKind.DisabledSelected ? icon.Treated(static drawing => drawing.WithDisabledFilter()) : icon;
 
     public Shade Resolve(Skin skin, float hoverBlend = 0.5f) {
         Shade selected = skin.Shades[SelectedKind];
-        Shade normal = skin.Shades[BaseKind];
+        Shade normal = skin.Shades[Kinds.Normal];
         Shade hover = Hovered && !Selected && !Tentative ? normal.Interpolate(selected, float.Clamp(hoverBlend, 0f, 1f)) : normal;
         return Selected || Tentative ? selected : Focused ? hover.WithEdge(selected.Edge) : hover;
     }
@@ -128,18 +131,15 @@ public static class CanvasAppearance {
             : [];
     });
 
-    public static Shaping Typography() => new(s_fonts.Value);
-
-    public static HostAppearance Of(HostAppearance platform, Skin skin) => Of(platform, skin, skin.Shades[ShadeKind.Normal]);
+    public static FontCollection Typography() => new(s_fonts.Value);
 
     public static HostAppearance Of(HostAppearance platform, Skin skin, Shade shade)
         => Build(platform, skin, shade, skin.Shades[ShadeKind.NormalSelected].Apex);
 
+    public static HostAppearance Of(HostAppearance platform, Skin skin) => Of(platform, skin, ShadeState.Normal);
+
     public static HostAppearance Of(HostAppearance platform, Skin skin, ShadeState state)
         => Build(platform, skin, state.Resolve(skin), skin.Shades[state.SelectedKind].Apex);
-
-    public static HostAppearance Of(HostAppearance platform, Skin skin, IDocumentObject owner, Canvas? canvas = null, bool hovered = false)
-        => Of(platform, skin, ShadeState.Of(owner, canvas, hovered));
 
     public static HostEvent<Unit> Watch(Canvas canvas) => s_observed.GetValue(canvas, static current => new Observation(current)).Changed;
 
@@ -191,7 +191,7 @@ public static class CanvasAppearance {
         Color surface = overlay.Fold(baseSurface, static (below, top) => below.Composite(top));
         Color ink = overlay.Fold(baseSurface.Composite(shade.Text), static (below, top) => below.Composite(top));
         return platform with {
-            Palette = platform.Palette with {
+            ColorScheme = platform.ColorScheme with {
                 Ground = EtoAppearance.Tone(surface),
                 Ink = EtoAppearance.Tone(ink),
                 Accent = EtoAppearance.Tone(skin.Canvas.Foreground.Composite(accent)),
@@ -209,15 +209,13 @@ public static class CanvasAppearance {
         GridSkin grid = paper.GridSkin;
         bool thin = grid.HorizontalFrequency is not 0 || grid.VerticalFrequency is not 0;
         bool thick = grid.HorizontalFrequency >= 0 || grid.VerticalFrequency >= 0;
-        (float darkest, float lightest) = Seq(paper.Background, paper.Foreground)
+        return new(LuminanceRange.Covering(Seq(paper.Background, paper.Foreground)
             .Bind(layer => Seq(
                 Some(layer),
                 Conversions.Present(thin, layer.Composite(grid.ThinColour)),
                 Conversions.Present(thick, layer.Composite(grid.ThickColour)),
                 Conversions.Present(thin && thick, layer.Composite(grid.ThinColour).Composite(grid.ThickColour)),
                 Conversions.Present(thin && thick, layer.Composite(grid.ThickColour).Composite(grid.ThinColour))).Choose(identity))
-            .Map(static color => (float)EtoAppearance.Tone(color).RelativeLuminance)
-            .Fold((Darkest: 1f, Lightest: 0f), static (range, luma) => (float.Min(range.Darkest, luma), float.Max(range.Lightest, luma)));
-        return new(darkest, lightest);
+            .Map(static color => EtoAppearance.Tone(color).RelativeLuminance)).IfNone(LuminanceRange.Full));
     }
 }

@@ -10,7 +10,6 @@ using Rasm.Grasshopper.Widgets;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
@@ -52,18 +51,11 @@ public sealed record AnimationTimeline {
 
 public sealed record AnimationFrame {
     public AnimationTimeline Timeline { get; }
-    public Guid Animation => Timeline.Id;
     public int Index { get; }
-    public int FrameCount => Timeline.FrameCount;
-    public int ImageCount => Timeline.ImageCount;
-    public double FrameRate => Timeline.FrameRate;
-    public double Progress => Index / (FrameCount - 1d);
-    public NodaTime.Duration Time => NodaTime.Duration.FromSeconds(Index / FrameRate);
-    public NodaTime.Duration PlaybackDuration => Timeline.PlaybackDuration;
+    public double Progress => Index / (Timeline.FrameCount - 1d);
+    public NodaTime.Duration Time => NodaTime.Duration.FromSeconds(Index / Timeline.FrameRate);
 
     internal AnimationFrame(AnimationTimeline timeline, int index) => (Timeline, Index) = (timeline, index);
-
-    public Fin<CameraView> Camera(CameraTrack track) => track.At(Progress);
 }
 
 public sealed record AnimationKey(Guid ObjectId, int Index, IObjectState State);
@@ -168,7 +160,7 @@ public sealed class AnimationEvaluation {
                 : Option<int>.None)
             from next in index.Match(
                 Some: target => Sample(target, (frame, graph, report) => Latest(requests, frame,
-                        IO.lift(report.Valid).Map(unit) >> IO.lift(() => present(frame, graph, report)).Flatten()))
+                        IO.lift(report.Valid()).Map(unit) >> IO.lift(() => present(frame, graph, report)).Flatten()))
                     .Map(static _ => Next.Loop<Unit, Unit>(unit)),
                 None: () => IO.pure(ready ? Next.Loop<Unit, Unit>(state) : Next.Done<Unit, Unit>(state)))
             select next).As();
@@ -217,7 +209,7 @@ public sealed class AnimationEvaluation {
                from initial in IO.lift(Timeline.At(start))
                from began in IO.lift(clock.GetTimestamp)
                from played in Monad.recur(0L, issued =>
-                   Seek(Image(issued), (frame, graph, report) => IO.lift(report.Valid).Map(static _ => unit) >> present(frame, graph, report))
+                   Seek(Image(issued), (frame, graph, report) => IO.lift(report.Valid()).Map(static _ => unit) >> present(frame, graph, report))
                    .Bind(_ => Timeline.Cyclic || issued < last
                        ? NextFrame(clock, began, rate, issued + 1L)
                            .Map(elapsed => Next.Loop<long, Unit>(Timeline.Cyclic ? elapsed : long.Min(last, elapsed)))
@@ -262,76 +254,59 @@ public static class Animations {
 
     internal static void RestoreNative(Animation running) => _ = s_native.Remove(running);
 
-    public static IO<AnimationReport> Capture(Document document, Animation animation, IProgress<AnimationProgressEventArgs>? progress = null,
-        bool resume = false)
-        => (from caller in cancelToken
-            from live in IO.lift(() => Fault.Unless(!caller.IsCancellationRequested, RhinoReason.Declined, document.Identity))
-            from setup in IO.lift(() => {
-                Animation authored = GrasshopperIO.IO.Duplicate(animation);
-                _ = authored.CaptureCanvas && authored.EnsureCanvasRegion(document);
-                Option<RhinoView> view = authored.CaptureViewport
-                    ? Optional(RhinoDoc.ActiveDoc?.Views.Find(authored.ViewportName, compareCase: false))
-                    : None;
-                return from ready in Fault.Unless(document.State is not (DocumentState.Closed or DocumentState.Closing), RhinoReason.Unavailable, document.Identity)
-                       from free in Fault.Unless(!document.Animations.IsRunning, RhinoReason.Taken, document.Identity)
-                       from output in Fault.Unless(authored.CaptureViewport || authored.CaptureCanvas, RhinoReason.Invalid, authored.Id)
-                       from tracks in Fault.Unless(authored.ResolveTracks(document).Length > 0, RhinoReason.Missing, authored.Id)
-                       from canvas in Fault.Unless(!authored.CaptureCanvas || ReferenceEquals(Editor.Instance?.Canvas?.Document, document),
-                           RhinoReason.Unavailable, document.Identity)
-                       from target in Fault.Unless(!authored.CaptureViewport || view.IsSome, RhinoReason.Missing, authored.ViewportName)
-                       from verified in Fault.Unless(!resume || AnimationManifest.Read(authored.ResolvedFolder)?.Matches(authored) is true,
-                           RhinoReason.Mismatched, authored.ResolvedFolder)
-                       select (Authored: authored,
-                           Model: view.Bind(static found => Conversions.Serial(found.Document)),
-                           View: view.Map(static found => found.RuntimeSerialNumber));
-            }).OnMainThread
-            let server = document.Animations
-            let authored = setup.Authored
-            let cancel = new Action(() => ignore(ReferenceEquals(server.Running, authored) && fun(server.Cancel)().Return(anything: true)))
-            from docWatch in HostEvent.Of<DocumentStateEventArgs>(handler => document.StateChanged += handler, handler => document.StateChanged -= handler)
-                .Choose(args => Conversions.Present(args.NewState is DocumentState.Closing or DocumentState.Closed
-                    || (authored.CaptureCanvas && args.NewState is not DocumentState.Active), unit))
-                .Subscribe(_ => cancel())
-            from progressWatch in Optional(progress).Traverse(sink =>
-                HostEvent.Of<AnimationProgressEventArgs>(handler => server.Progress += handler, handler => server.Progress -= handler)
-                    .Choose(args => Conversions.Present(ReferenceEquals(args.Animation, authored), args))
-                    .Subscribe(sink.Report)).As()
-            from modelWatch in setup.Model.Traverse(model =>
-                HostEvent.Of<DocumentEventArgs>(static handler => RhinoDoc.ActiveDocumentChanged += handler, static handler => RhinoDoc.ActiveDocumentChanged -= handler)
-                    .Choose(args => Conversions.Present(args.Document?.RuntimeSerialNumber != model, unit))
-                    .Subscribe(_ => cancel())).As()
-            from viewWatch in setup.View.Traverse(viewSerial =>
-                HostEvent.Of<ViewEventArgs>(static handler => RhinoView.Destroy += handler, static handler => RhinoView.Destroy -= handler)
-                    .Choose(args => Conversions.Present(args.View.RuntimeSerialNumber == viewSerial, unit))
-                    .Subscribe(_ => cancel())).As()
-            from cancelReg in Scopes.Acquired(IO.lift(() => caller.UnsafeRegister(static stop => ((Action)stop!)(), cancel)))
-            from started in IO.lift(() => server.Run(authored, resume)).OnMainThread
-            from report in IO.liftAsync(() => started).Uninterrupted.Ensuring(IO.lift(() => RestoreNative(authored)).OnMainThread)
-            select report).Bracket();
+    extension(Document document) {
+        public IO<AnimationReport> Capture(Animation animation, IProgress<AnimationProgressEventArgs>? progress = null,
+            bool resume = false)
+            => (from caller in cancelToken
+                from live in IO.lift(() => Fault.Unless(!caller.IsCancellationRequested, RhinoReason.Declined, document.Identity))
+                from setup in IO.lift(() => {
+                    Animation authored = GrasshopperIO.IO.Duplicate(animation);
+                    _ = authored.CaptureCanvas && authored.EnsureCanvasRegion(document);
+                    Option<RhinoView> view = authored.CaptureViewport
+                        ? Optional(RhinoDoc.ActiveDoc?.Views.Find(authored.ViewportName, compareCase: false))
+                        : None;
+                    return from ready in Fault.Unless(document.State is not (DocumentState.Closed or DocumentState.Closing), RhinoReason.Unavailable, document.Identity)
+                           from free in Fault.Unless(!document.Animations.IsRunning, RhinoReason.Taken, document.Identity)
+                           from output in Fault.Unless(authored.CaptureViewport || authored.CaptureCanvas, RhinoReason.Invalid, authored.Id)
+                           from tracks in Fault.Unless(authored.ResolveTracks(document).Length > 0, RhinoReason.Missing, authored.Id)
+                           from canvas in Fault.Unless(!authored.CaptureCanvas || ReferenceEquals(Editor.Instance?.Canvas?.Document, document),
+                               RhinoReason.Unavailable, document.Identity)
+                           from target in Fault.Unless(!authored.CaptureViewport || view.IsSome, RhinoReason.Missing, authored.ViewportName)
+                           from verified in Fault.Unless(!resume || AnimationManifest.Read(authored.ResolvedFolder)?.Matches(authored) is true,
+                               RhinoReason.Mismatched, authored.ResolvedFolder)
+                           select (Authored: authored,
+                               Model: view.Bind(static found => Conversions.Serial(found.Document)),
+                               View: view.Map(static found => found.RuntimeSerialNumber));
+                }).OnMainThread
+                let server = document.Animations
+                let authored = setup.Authored
+                let cancel = new Action(() => ignore(ReferenceEquals(server.Running, authored) && fun(server.Cancel)().Return(anything: true)))
+                from docWatch in HostEvent.Of<DocumentStateEventArgs>(handler => document.StateChanged += handler, handler => document.StateChanged -= handler)
+                    .Choose(args => Conversions.Present(args.NewState is DocumentState.Closing or DocumentState.Closed
+                        || (authored.CaptureCanvas && args.NewState is not DocumentState.Active), unit))
+                    .Subscribe(_ => cancel())
+                from progressWatch in Optional(progress).Traverse(sink =>
+                    HostEvent.Of<AnimationProgressEventArgs>(handler => server.Progress += handler, handler => server.Progress -= handler)
+                        .Choose(args => Conversions.Present(ReferenceEquals(args.Animation, authored), args))
+                        .Subscribe(sink.Report)).As()
+                from modelWatch in setup.Model.Traverse(model =>
+                    HostEvent.Of<DocumentEventArgs>(static handler => RhinoDoc.ActiveDocumentChanged += handler, static handler => RhinoDoc.ActiveDocumentChanged -= handler)
+                        .Choose(args => Conversions.Present(args.Document?.RuntimeSerialNumber != model, unit))
+                        .Subscribe(_ => cancel())).As()
+                from viewWatch in setup.View.Traverse(viewSerial =>
+                    HostEvent.Of<ViewEventArgs>(static handler => RhinoView.Destroy += handler, static handler => RhinoView.Destroy -= handler)
+                        .Choose(args => Conversions.Present(args.View.RuntimeSerialNumber == viewSerial, unit))
+                        .Subscribe(_ => cancel())).As()
+                from cancelReg in Scopes.Acquired(IO.lift(() => caller.UnsafeRegister(static stop => ((Action)stop!)(), cancel)))
+                from started in IO.lift(() => server.Run(authored, resume)).OnMainThread
+                from report in IO.liftAsync(() => started).Uninterrupted.Ensuring(IO.lift(() => RestoreNative(authored)).OnMainThread)
+                select report).Bracket();
 
-    public static IO<Unit> Evaluate(Document document, Animation animation, Func<AnimationFrame, Document, SolutionReport, IO<Unit>> consume,
-        System.Range? frames = null, RhinoDoc? model = null, Seq<AnimationKey> keys = default)
-        => IO.lift(() => {
-            Animation authored = GrasshopperIO.IO.Duplicate(animation);
-            (int start, int length) = (frames ?? System.Range.All).GetOffsetAndLength(authored.ImageCount);
-            return (authored, start, length);
-        }).OnMainThread.Bind(range => range.length is 0 ? unitIO : WithSnapshot(document, range.authored,
-            evaluation => evaluation.Evaluate(Enumerable.Range(range.start, range.length), consume), model, keys));
-
-    public static IO<T> WithEvaluation<T>(Document document, Animation animation, Func<AnimationEvaluation, IO<T>> use,
-        RhinoDoc? model = null, Seq<AnimationKey> keys = default)
-        => IO.lift(() => GrasshopperIO.IO.Duplicate(animation)).OnMainThread
-            .Bind(authored => WithSnapshot(document, authored, use, model, keys));
-
-    public static IO<T> WithLiveEvaluation<T>(Document document, Animation animation, Func<AnimationEvaluation, IO<T>> use,
-        RhinoDoc? model = null, Seq<AnimationKey> keys = default)
-        => DocumentEdit.Exclusive(document, IO.lift(() => GrasshopperIO.IO.Duplicate(animation)).OnMainThread
-            .Bind(authored => OpenEvaluation(document, authored, SolutionMode.Regular, use, model, keys)));
-
-    private static IO<T> WithSnapshot<T>(Document document, Animation authored, Func<AnimationEvaluation, IO<T>> use, RhinoDoc? model, Seq<AnimationKey> keys)
-        => DocumentSolutions.Snapshot(document)
-            .Bind(graph => OpenEvaluation(graph, authored, SolutionMode.Headless, use, model, keys))
-            .Bracket();
+        public IO<T> Animate<T>(Animation animation, Func<AnimationEvaluation, IO<T>> use, RhinoDoc? model = null, Seq<AnimationKey> keys = default, bool live = false)
+            => IO.lift(() => GrasshopperIO.IO.Duplicate(animation)).OnMainThread.Bind(authored => live
+                ? document.Exclusively(OpenEvaluation(document, authored, SolutionMode.Regular, use, model, keys))
+                : DocumentSolutions.Snapshot(document).Bind(graph => OpenEvaluation(graph, authored, SolutionMode.Headless, use, model, keys)).Bracket());
+    }
 
     private static IO<T> OpenEvaluation<T>(Document graph, Animation authored, SolutionMode mode, Func<AnimationEvaluation, IO<T>> use, RhinoDoc? model, Seq<AnimationKey> keys)
         => (from needsSolve in IO.lift(() => authored.Bindings.Any(binding => binding.Enabled

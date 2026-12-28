@@ -2,9 +2,9 @@
 
 #include <stdint.h>
 
-#include "rhino/values/buffers.h"
-#include "rhino/values/errors.h"
-#include "rhino/values/identities.h"
+#include "rhino/buffers.h"
+#include "rhino/errors.h"
+#include "rhino/identities.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -56,7 +56,8 @@ typedef struct rhino_document_write {
     bool autosave;
     bool selected;
     bool batch;
-    uint8_t reserved[5];
+    bool canceled;
+    uint8_t reserved[4];
 } rhino_document_write;
 
 typedef struct rhino_file_write {

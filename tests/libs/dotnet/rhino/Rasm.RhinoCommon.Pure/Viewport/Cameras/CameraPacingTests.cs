@@ -1,7 +1,6 @@
 using CsCheck;
+using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Viewport.Cameras;
-using Rasm.Skia.Editing.Values;
-using Rasm.Skia.Styling;
 using Rhino.Geometry;
 using Xunit;
 
@@ -34,7 +33,7 @@ public sealed class CameraPacingTests {
         CameraView departing = new(new CameraPose(Plane.WorldXY, new Point3d(0, 0, -10), new CameraLens.Perspective(Math.PI / 4)),
             new FrustumWindow(-1, 1, -1, 1, 1, 50), new(4, 4), default);
         CameraView arriving = departing with { Pose = departing.Pose with { Target = new Point3d(0, 0, -20) } };
-        CameraTrack held = CameraTrack.Through([new CameraKeyframe(departing) { Departure = None }, new CameraKeyframe(arriving)], frames: 2).ThrowIfFail();
+        CameraTrack held = CameraTrack.Through([new CameraKeyframe(departing) { Departure = None }, new CameraKeyframe(arriving)], NodaTime.Duration.FromSeconds(1)).ThrowIfFail();
 
         Gen.Double[0d, 1d].Where(static share => share < 1d).Sample(share => Assert.Equal(departing, held.At(share).ThrowIfFail()));
         Assert.Equal(arriving, held.At(1d).ThrowIfFail());

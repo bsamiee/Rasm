@@ -9,15 +9,15 @@ using Darkroom.Queue.Frames;
 using Darkroom.Queue.Planning;
 using Darkroom.Queue.Runs;
 using NodaTime;
+using Rasm.Editing;
 using Rasm.Imaging.Effects;
-using Rasm.Imaging.Quantization;
+using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Frames;
-using Rasm.Skia.Editing;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
 using Rhino;
@@ -49,9 +49,9 @@ public sealed class NightTests(Fixtures fixtures) {
             from findings in QueueChecks.Find(planned, job, queue.Target, settings)
             select (planned, alone.Kept, twice.Kept, wider.Kept, findings)).OnMainThread);
 
-        Assert.True(Assert.Single(night.Batch.Takes).Output.IsNone);
+        Assert.True(Assert.Single(night.Batch.Jobs).Output.IsNone);
         Assert.Empty(night.Checked.Outputs);
-        long bytesPerPixel = GradedFrame.KeptPixelBytes;
+        long bytesPerPixel = GradedFrame.BytesPerPixel;
         Assert.Equal((1024 * 768 + 256 * 192) * bytesPerPixel, single);
         Assert.Equal(2 * single, pair);
         Assert.Equal((1024 * 768 + 512 * 384) * bytesPerPixel, larger);
@@ -141,7 +141,7 @@ public sealed class NightTests(Fixtures fixtures) {
 
         (QueueJob job, QueuePlan plan, bool containsSphere) = await RhinoHost.RunAsync((
             from sphere in IO.lift(() => doc.Objects.AddSphere(new Sphere(Point3d.Origin, 5)))
-            from saved in LookStorage.Edit(doc, new LookEdit.Saved(look), "Save Evening")
+            from saved in LookLibrary.Edit(doc, new LookEdit.Saved(look), "Save Evening")
             from work in QueueJob.Of(doc, queue)
             from packed in work.Packed(doc, output, stem)
             from loaded in QueueJob.Read(packed.File)
@@ -154,7 +154,7 @@ public sealed class NightTests(Fixtures fixtures) {
         Assert.True(containsSphere);
         Assert.True(job.DeliverOnComplete);
         Assert.Equal(Seq(first.Id, second.Id), plan.Entries.Map(static row => row.Entry.Id));
-        Assert.Collection(plan.Batch.Takes,
+        Assert.Collection(plan.Batch.Jobs,
             take => Assert.Equal(Seq(NamePart.Create("Roof"), NamePart.Create("Evening")), Assert.Single(take.Output.ToSeq()).Scope),
             take => Assert.Equal(NamePart.Create("Court"), Assert.Single(take.Output.ToSeq()).Scope[0]));
     }
@@ -181,19 +181,19 @@ public sealed class NightTests(Fixtures fixtures) {
             select (completed, toSeq(index.Kept.Keys))).OnMainThread);
 
         Assert.Collection(events.Where(static change => change is not BatchEvent.Progressed),
-            change => Assert.Equal(0, Assert.IsType<BatchEvent.Rendering>(change).Take),
-            change => Assert.Equal(0, Assert.IsType<BatchEvent.Deferred>(change).Take),
-            change => Assert.Equal(1, Assert.IsType<BatchEvent.Rendering>(change).Take),
-            change => Assert.Equal(1, Assert.IsType<BatchEvent.Saved>(change).Take),
-            change => Assert.Equal(0, Assert.IsType<BatchEvent.Rendering>(change).Take),
+            change => Assert.Equal(0, Assert.IsType<BatchEvent.Rendering>(change).Job),
+            change => Assert.Equal(0, Assert.IsType<BatchEvent.Deferred>(change).Job),
+            change => Assert.Equal(1, Assert.IsType<BatchEvent.Rendering>(change).Job),
+            change => Assert.Equal(1, Assert.IsType<BatchEvent.Saved>(change).Job),
+            change => Assert.Equal(0, Assert.IsType<BatchEvent.Rendering>(change).Job),
             change => {
                 BatchEvent.Skipped skipped = Assert.IsType<BatchEvent.Skipped>(change);
-                Assert.Equal(0, skipped.Take);
+                Assert.Equal(0, skipped.Job);
                 Expect.FailedReason(Fin.Fail<Unit>(skipped.Reason), RhinoReason.OutOfRange);
             });
-        Assert.True(done.Takes[0].SkippedAt.IsSome);
-        Assert.True(done.Takes[0].PriorFailure.IsSome);
-        Assert.True(done.Takes[1].FinishedAt.IsSome);
+        Assert.True(done.Jobs[0].SkippedAt.IsSome);
+        Assert.True(done.Jobs[0].PriorFailure.IsSome);
+        Assert.True(done.Jobs[1].FinishedAt.IsSome);
         Assert.Equal(1L, done.Completed);
         Assert.Equal(Seq(ready.Id), kept);
     }
@@ -259,7 +259,7 @@ public sealed class NightTests(Fixtures fixtures) {
             from job in QueueJob.Of(reopened, held)
             from fresh in QueuePlan.Inspect(reopened, job, settings)
             from finished in fresh.Batch.Run(reopened, change => change switch {
-                BatchEvent.Rendering { Moment.Number: var number } => IO.lift(() => rendered.Enqueue(Assert.Single(number.ToSeq()).To())),
+                BatchEvent.Rendering { Frame.Number: var number } => IO.lift(() => rendered.Enqueue(Assert.Single(number.ToSeq()).To())),
                 BatchEvent.Saved or BatchEvent.Deferred or BatchEvent.Skipped or BatchEvent.Progressed => IO.pure(unit),
             }, Some(saved.Batch))
             select finished)).OnMainThread);

@@ -4,16 +4,15 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Editing.Values;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
 using Rasm.Skia.Input;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
-using Rasm.Skia.Mounting;
 using Rasm.Skia.Rendering;
-using Rasm.Skia.Typography;
+using Rasm.Skia.Text;
 using SkiaSharp;
 
 namespace Rasm.Skia.Plotting;
@@ -74,7 +73,10 @@ public closed partial record Figure : IInterpolated<Figure> {
             => (AxisRange.Validated(bounds.Left, bounds.Right), AxisRange.Validated(bounds.Top, bounds.Bottom))
                 .Apply(static (across, up) => new Region { First = across, Second = up }).As().ToOption();
 
-        internal override Reach Reached(PhysicalAxis along) => along.Map(horizontal: First, vertical: Second).Map(static range => Reach.Of(range.From, range.To)).IfNone(Reach.Empty);
+        public static Region Across(PhysicalAxis along, AxisRange span, Option<AxisRange> cross = default)
+            => along.Map(horizontal: new Region { First = span, Second = cross }, vertical: new Region { First = cross, Second = span });
+
+        public override Reach Reached(PhysicalAxis along) => along.Map(horizontal: First, vertical: Second).Map(static range => Reach.Of(range.From, range.To)).IfNone(Reach.Empty);
 
         internal override void Edges(SKPathBuilder path, PlotFrame frame, Pen pen) => Interior(path, frame, pen);
 
@@ -108,7 +110,7 @@ public closed partial record Figure : IInterpolated<Figure> {
 
         internal override void Interior(SKPathBuilder path, PlotFrame frame, Pen pen) => Dots(frame).Iter(held => held.Size.Iter(size => path.AddCircle(held.At.X, held.At.Y, size * pen.Icon / 2f)));
 
-        internal override Reach Reached(PhysicalAxis along) => Reach.Of([.. At.Map(along.Of)]);
+        public override Reach Reached(PhysicalAxis along) => Reach.Of([.. At.Map(along.Of)]);
 
         internal override bool Hits(PlotFrame frame, SKPoint local, float reach)
             => StampsHit(frame, local, reach, halfStroke: 0f, icon: 1f);
@@ -152,7 +154,7 @@ public closed partial record Figure : IInterpolated<Figure> {
 
         internal override void Edges(SKPathBuilder path, PlotFrame frame, Pen pen) => Interior(path, frame, pen);
 
-        internal override Reach Reached(PhysicalAxis along)
+        public override Reach Reached(PhysicalAxis along)
             => along.Switch(this, horizontal: static bars => bars.Values.Spanned(bars.Domain, 0.5d), vertical: static bars => bars.Floor.Reach.Joined(bars.Values.Reach));
 
         internal override void Interior(SKPathBuilder path, PlotFrame frame, Pen pen) {
@@ -233,7 +235,7 @@ public closed partial record Figure : IInterpolated<Figure> {
 
         public override Seq<DataPoint> Data => [new(0, new Vector2(At, Summary.Median))];
 
-        internal override Reach Reached(PhysicalAxis along)
+        public override Reach Reached(PhysicalAxis along)
             => along.Switch(this, horizontal: static box => Reach.Of(box.At - (float)box.Width / 2f, box.At + (float)box.Width / 2f),
                 vertical: static box => Reach.Of(box.Summary.Minimum, box.Summary.Maximum));
 
@@ -300,7 +302,7 @@ public closed partial record Figure : IInterpolated<Figure> {
             }).Head || from;
         }
 
-        internal override string Spoken(PlotPlane plane, DataPoint datum, QuantityFormat format)
+        public override string Spoken(PlotPlane plane, DataPoint datum, QuantityFormat format)
             => format.Culture.TextInfo.Listed(Seq(plane.Spoken(datum.Value, format))
                 + Cell(datum.Index).Map(value => format.Write(Intensity.Bind(static axis => axis.Notation).IfNone(s_scalar), value)).ToSeq());
 
@@ -327,7 +329,7 @@ public closed partial record Figure : IInterpolated<Figure> {
     public sealed record Label(Figure Along, Seq<Span> Spans) : Figure {
         public float Offset { get; init; }
 
-        internal override Reach Reached(PhysicalAxis along) => Along.Reached(along);
+        public override Reach Reached(PhysicalAxis along) => Along.Reached(along);
     }
 
     private sealed class PointIndex(Seq<SKPoint> points) {
@@ -378,13 +380,13 @@ public closed partial record Figure : IInterpolated<Figure> {
         Path or Curve or Bars or Points or Box or Region or Grid or Label => None,
     });
 
-    internal static bool Placeable(Vector2 at) => float.IsFinite(at.X) && float.IsFinite(at.Y);
+    public static bool Placeable(Vector2 at) => Vector2.AllWhereAllBitsSet(Vector2.IsFinite(at));
 
     // --- [SUMMARIES]
 
-    internal virtual Reach Reached(PhysicalAxis along) => Reach.Empty;
+    public virtual Reach Reached(PhysicalAxis along) => Reach.Empty;
 
-    internal virtual string Spoken(PlotPlane plane, DataPoint datum, QuantityFormat format) => plane.Spoken(datum.Value, format);
+    public virtual string Spoken(PlotPlane plane, DataPoint datum, QuantityFormat format) => plane.Spoken(datum.Value, format);
 
     public virtual Seq<TabularDatum> Tabular(PlotPlane plane, QuantityFormat format)
         => Data.Map(datum => new TabularDatum(datum.Index, datum.Value, None, Spoken(plane, datum, format))).Strict();

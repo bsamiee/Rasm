@@ -1,19 +1,19 @@
 using System.Numerics;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Fields;
+using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Controls.Timelines;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Editing.Values;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
-using Rasm.Skia.Typography;
 using SkiaSharp;
 using SuperLinq;
 
@@ -97,7 +97,7 @@ public sealed record SeriesViewer<T>(Part.Navigate Navigation, Seq<Series<T>> Se
         PlotPlane rest = Navigation.Plane.Default.IfNone(view);
         Part.Navigate navigation = Navigation with { Plane = Navigation.Plane with { Value = Some(view), Default = Some(rest) } };
         Option<ColorAxis> filter = Color.Map(axis => axis with { Filter = Window || axis.Filter });
-        Option<(Axis Axis, AxisRange Range)> colorWindow = filter.Bind(static color => color.Window);
+        Option<(Axis Axis, AxisRange Range)> colorWindow = filter.Bind(static color => color.Window.Map(range => (color.Axis, range)));
         Option<ColorAxis> mapped = filter.Map(axis => axis.Filter.Bind(static bound => bound.Value).Bind(axis.Axis.WithDomain)
             .Map(windowed => axis with { Axis = windowed }).IfNone(axis));
         Selection toggled = Shown.Bind(static shown => shown.Value).IfNone(() => new Selection.Many(Series.Filter(static layer => layer.Visible).Map(static layer => layer.Key)));
@@ -136,13 +136,12 @@ public sealed record SeriesViewer<T>(Part.Navigate Navigation, Seq<Series<T>> Se
             Pointed = Pointed,
             Probe = Tip.Map(tip => Tipped(tip, layers)),
         }.Grown();
-        Seq<Series> swatches = Series.Choose(static layer => layer.Legend.Map(figure => new Series(layer.Key, layer.Name, figure) { Color = layer.Color })).Strict();
+        Seq<LegendEntry> swatches = Series.Choose(static layer => layer.Legend.Map(figure => new LegendEntry(layer.Key, layer.Name) { Figure = figure, Color = layer.Color })).Strict();
         Seq<View> legend = filter.Map<View>(static color => new Legend.Ramp(color)).ToSeq() + (swatches.IsEmpty ? [] : Seq<View>(new Legend.Swatches(swatches) {
-            Toggled = Shown.Filter(static shown => shown.Settable).Map(static shown => shown.Edited),
-            Shown = Some(toggled),
+            Shown = Shown.Map(shown => shown with { Value = toggled }),
         }));
         Seq<View> status = layers.Choose(static layer => layer.Source.Entities switch {
-            Content<Seq<T>>.Pending pending => Some<View>(new ProgressIndicator(pending.Work.IfNone(new Progress.Waiting())) { Form = ControlForm.Gauge }),
+            Content<Seq<T>>.Pending pending => Some<View>(new ProgressIndicator(pending.Work.IfNone(new Progress.Waiting())) { Kind = ControlKind.Gauge }),
             Content<Seq<T>>.Failed failed => Some(failed.Drawn(static _ => Empty)),
             Content<Seq<T>>.Ready or Content<Seq<T>>.Empty => None,
         }) + (layers.ForAll(static layer => layer.Source.Entities is Content<Seq<T>>.Empty)
@@ -177,7 +176,7 @@ public sealed record SeriesViewer<T>(Part.Navigate Navigation, Seq<Series<T>> Se
                    select probe).ToSeq().Bind(probe => rest.Dimensions.Map<View>(dimension =>
                        SequenceProjection.Line(dimension.Along, dimension.Along.Of(probe.Data), StyleRole.Crosshair)))
                 + SequenceProjection.Needle(Playhead, Primary(rest).Along)) with {
-                Style = new(StyleRole.Well) { Rules = ColorAxis.Sheet(mapped) },
+                Style = new(StyleRole.Well) { Rules = mapped.Map(static color => color.Rules).IfNone(StyleSheet.Empty) },
                 Spoken = Accessible.Derived with {
                     Role = AccessRole.Image,
                     Label = context.Format.Culture.TextInfo.Listed(AxisRange.Ends.Map(end =>
@@ -295,16 +294,19 @@ public sealed record SeriesViewer<T>(Part.Navigate Navigation, Seq<Series<T>> Se
         }).Strict();
 
         Option<HashSet<StyleState>> States(Key key, Option<double> value) {
-            bool shown = (Isolated.IsEmpty || Isolated.Contains(key)) && ColorAxis.Shows(filter, value);
+            bool shown = (Isolated.IsEmpty || Isolated.Contains(key)) && filter.ForAll(window => value.ForAll(held => window.Axis.Contains(window.Range, (float)held)));
             HashSet<StyleState> states = shown ? [] : [StyleState.Muted];
             return shown || Ghosted ? Some(selected.Contains(key) ? states.TryAdd(StyleState.Chosen) : states) : None;
         }
+
+        DataSeries Data(Option<double> value)
+            => new DataSeries(ordinal) { Color = series.Color, Value = value } switch { var data => mapped.Map(color => color.Placed(data)).IfNone(data) };
 
         Mark Marked(Figure figure, HashSet<StyleState> states, Option<double> value = default)
             => new(figure) {
                 Inspect = false,
                 Style = new(StyleRole.Series) {
-                    Series = ColorAxis.Series(mapped, ordinal, series.Color, value), States = states,
+                    Series = Data(value), States = states,
                     Rules = figure is Figure.Points ? s_points : StyleSheet.Empty,
                 },
             };
@@ -317,7 +319,7 @@ public sealed record SeriesViewer<T>(Part.Navigate Navigation, Seq<Series<T>> Se
                 Style = face.Style with {
                     Role = face.Style.Role | Some(StyleRole.Series),
                     States = face.Style.States + row.States,
-                    Series = ColorAxis.Series(mapped, ordinal, series.Color, row.Value),
+                    Series = Data(row.Value),
                 },
             });
         }).Strict();

@@ -11,13 +11,13 @@ namespace Rasm.RhinoCommon.Modeling.SubDs;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public closed record SubDLoft : IOperation<Seq<Curve>, Shapes<SubD>> {
+public closed record SubDLoft : ISingleOperation<Seq<Curve>, SubD> {
     public sealed record Sections([property: Range(1, int.MaxValue)] int Divisions) : SubDLoft {
         public bool Creases { get; init; }
     }
 
     public sealed record OnRail(Rail Rail) : SubDLoft {
-        public ProfilePlacing Placing { get; init; } = new ProfilePlacing.AsDrawn();
+        public ProfilePlacing Placing { get; init; }
     }
 
     public sealed record OnRails(Curve First, Curve Second) : SubDLoft;
@@ -26,11 +26,11 @@ public closed record SubDLoft : IOperation<Seq<Curve>, Shapes<SubD>> {
 
     public bool Corners { get; init; }
 
-    public IO<Shapes<SubD>> FromChains(Conditions conditions, Seq<SubDChain> sections)
+    public IO<SubD> FromChains(Conditions conditions, Seq<SubDChain> sections)
         => sections.MapM(static chain => Scopes.Acquired(chain.Curve(forLoft: true)))
             .Bind(curves => Run(conditions, [.. curves])).Bracket();
 
-    public IO<Shapes<SubD>> Run(Conditions conditions, Seq<Curve> sections)
+    public IO<SubD> Run(Conditions conditions, Seq<Curve> sections)
         => Calls.OnGeometry([.. sections, .. this switch {
                 Sections => Seq<GeometryBase>(),
                 OnRail sweep => sweep.Rail.Guides,
@@ -40,7 +40,7 @@ public closed record SubDLoft : IOperation<Seq<Curve>, Shapes<SubD>> {
                 Sections loft => IO.lift(Fault.Unless(loft.Divisions > 0, RhinoReason.OutOfRange, loft.Divisions))
                     .Bind(_ => Lowered(sections))
                     .Bind(profiles => Calls.Of(() => SubD.CreateFromLoft(profiles, Closed, Corners, loft.Creases, loft.Divisions))),
-                OnRail { Placing: ProfilePlacing.At or ProfilePlacing.OnBoth } or OnRail { Rail.Alignment: Alignment.Surface } =>
+                OnRail { Placing: Seq<double> or Seq<(double First, double Second)> } or OnRail { Rail.Alignment: Alignment.Surface } =>
                     IO.fail<SubD>(Fault.Of(RhinoReason.Unsupported, this)),
                 OnRail { Rail: var rail, Placing: var placing } =>
                     from frame in IO.lift(() => rail.ForSweep)
@@ -54,7 +54,7 @@ public closed record SubDLoft : IOperation<Seq<Curve>, Shapes<SubD>> {
                     from profiles in Lowered(sections)
                     from made in Calls.Of(() => SubD.CreateFromSweep(first, second, profiles, Closed, Corners))
                     select made,
-            }).Map(static made => new Shapes<SubD>(made)).Bracket());
+            }).Bracket());
 
     private static IO<Seq<NurbsCurve>> Lowered(Seq<Curve> curves)
         => curves.IsEmpty

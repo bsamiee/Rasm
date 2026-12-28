@@ -1,19 +1,19 @@
 using System.Globalization;
 using System.Numerics;
 using CsCheck;
-using Rasm.Testing;
+using Rasm.Editing;
+using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Mounting;
+using Rasm.Skia.Panels;
 using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Tests.Rendering;
+using Rasm.Testing;
 using SkiaSharp;
 using Xunit;
 using static Rasm.Skia.Tests.Rendering.RasterFixture;
@@ -164,7 +164,7 @@ public sealed class LayoutTests(RasterFixture ui) {
     [Fact]
     public void ScrollingReplacesDistantRowsWithTheVisibleWindowAndItsNeighbours() {
         Seq<Key> keys = toSeq(Range(0, 100)).Map(static index => (Key)new Key.Ordinal((uint)index)).Strict();
-        View.List list = new(PhysicalAxis.Vertical, keys, static key => Cell(key, 80f, 20f)) { Extent = new Metric.Points(20f) };
+        View.List list = new(PhysicalAxis.Vertical, keys, static key => Cell(key, 80f, 20f)) { Extent = new StyleLength(20f) };
         Mount start = Mounted(new View.Scroll(PhysicalAxis.Vertical, list), new SKSize(200f, 100f));
         InputEvent.Scroll wheel = new(EditPhase.Step, new SKPoint(40f, 40f), new Vector2(0f, -600f)) { Precise = true };
         Mount moved = start.Receive(RasterFixture.Pane, wheel, NodaTime.Duration.FromMilliseconds(10)).Next;
@@ -181,7 +181,7 @@ public sealed class LayoutTests(RasterFixture ui) {
     [Fact]
     public void ARightToLeftRowRealizesTheItemsDrawnUnderItsViewport() {
         Seq<Key> keys = toSeq(Range(0, 100)).Map(static index => (Key)new Key.Ordinal((uint)index)).Strict();
-        View.List list = new(PhysicalAxis.Horizontal, keys, static key => Cell(key, 20f, 20f)) { Extent = new Metric.Points(20f) };
+        View.List list = new(PhysicalAxis.Horizontal, keys, static key => Cell(key, 20f, 20f)) { Extent = new StyleLength(20f) };
         Mount panel = Mounted(new View.Scroll(PhysicalAxis.Horizontal, list), new SKSize(100f, 60f), CultureInfo.GetCultureInfo("fa-IR"));
         Seq<AccessibilityNode> cells = panel.Spoken[RasterFixture.Pane].Flattened.Filter(static node => node.Role == AccessRole.Group);
 
@@ -192,7 +192,7 @@ public sealed class LayoutTests(RasterFixture ui) {
     [Fact]
     public void AZeroPitchRetainsAllOverlappingRows() {
         Seq<Key> items = [new Key.Ordinal(0), new Key.Ordinal(1), new Key.Ordinal(2)];
-        View.List list = new(PhysicalAxis.Vertical, items, static key => Cell(key, 100f, 0f)) { Extent = new Metric.Points(0f) };
+        View.List list = new(PhysicalAxis.Vertical, items, static key => Cell(key, 100f, 0f)) { Extent = new StyleLength(0f) };
         Mount panel = Mounted(list, new SKSize(200f, 100f));
 
         Assert.Equal<Key>(items.Map(static key => key.Under(RasterFixture.Pane)), panel.Spoken[RasterFixture.Pane].Flattened.Map(static node => node.Key));
@@ -253,7 +253,7 @@ public sealed class LayoutTests(RasterFixture ui) {
             });
         });
 
-    private static Limits Within(float least, float most) => new(Some<Metric>(new Metric.Points(least)), Some<Metric>(new Metric.Points(most)));
+    private static Limits Within(float least, float most) => new(Some(new StyleLength(least)), Some(new StyleLength(most)));
 
     [Fact]
     public void AnInvertedMaximumCannotShrinkATrackBelowItsMinimum()

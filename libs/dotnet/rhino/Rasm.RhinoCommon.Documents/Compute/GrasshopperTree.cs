@@ -1,7 +1,10 @@
-using Rasm.RhinoCommon.Documents.Host;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Rasm.RhinoCommon.Documents.Files;
+using Rasm.RhinoCommon.Documents.Host;
+using Rhino.FileIO;
+using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Documents.Compute;
 
@@ -67,13 +70,34 @@ public sealed record GrasshopperPath : IComparable<GrasshopperPath> {
 }
 
 public sealed record GrasshopperItem(string Type, string Data) {
-    public static Fin<GrasshopperItem> Encode<T>(T value, GrasshopperCodec<T> codec) where T : notnull
-        => codec.Encode(value).Map(data => new GrasshopperItem(codec.Kind(value), data));
+    public static Fin<GrasshopperItem> Of(object value, Option<int> rhinoVersion = default)
+        => value switch {
+            GrasshopperItem item => item,
+            RhinoArchive archive => new GrasshopperItem(typeof(CommonObject).ToString(), archive.ToJson()),
+            CommonObject geometry => RhinoArchive.FromObject(geometry, rhinoVersion.Map(static version => new SerializationOptions { RhinoVersion = version }))
+                .Map(archive => new GrasshopperItem(geometry.GetType().ToString(), archive.ToJson())),
+            _ => Valid(value).Bind(_ => ComputeJson.Serialize(value)).Map(data => new GrasshopperItem(value.GetType().ToString(), data)),
+        };
 
-    public Fin<T> Decode<T>(GrasshopperCodec<T> codec) where T : notnull => codec.Decode(Data);
+    public Fin<T> Read<T>() where T : notnull
+        => (typeof(T) == typeof(string) && Data is not ['"', .., '"'] ? Conversions.Cast<T>(Data) : ComputeJson.Deserialize<T>(Data))
+            .Bind(static value => Valid(value).Map(_ => value));
+
+    private static Fin<Unit> Valid(object value)
+        => Fault.Unless(value switch {
+            double number => double.IsFinite(number),
+            Point3d point => point.IsValid,
+            Vector3d vector => vector.IsValid,
+            Line line => line.IsValid,
+            Plane plane => plane.IsValid,
+            Circle circle => circle.IsValid,
+            Arc arc => arc.IsValid,
+            Rectangle3d rectangle => rectangle.IsValid,
+            Box box => box.IsValid,
+            Interval interval => interval.IsValid,
+            _ => true,
+        }, value is double ? RhinoReason.OutOfRange : RhinoReason.Invalid, value);
 }
-
-public sealed record GrasshopperCodec<T>(Func<T, string> Kind, Func<T, Fin<string>> Encode, Func<string, Fin<T>> Decode) where T : notnull;
 
 public sealed record GrasshopperTree<T>(Map<GrasshopperPath, Seq<Option<T>>> Branches) where T : notnull {
     public Seq<GrasshopperPath> Paths => toSeq(Branches.Keys);
@@ -131,15 +155,16 @@ internal sealed class GrasshopperPathJson : JsonConverter<GrasshopperPath> {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class GrasshopperTree {
-    public static GrasshopperTree<T> Empty<T>() where T : notnull => new([]);
-
-    public static GrasshopperTree<T> OfItem<T>(T value) where T : notnull => OfList(Seq(Some(value)));
-
-    public static GrasshopperTree<T> OfValues<T>(Seq<T> items) where T : notnull => OfList(items.Map(static value => Some(value)));
+    public static GrasshopperTree<T> Of<T>(params Seq<T> values) where T : notnull => OfList(values.Map(static value => Some(value)));
 
     public static GrasshopperTree<T> OfList<T>(Seq<Option<T>> items) where T : notnull => new(Map((GrasshopperPath.Root, items.Strict())));
 
     public static Fin<GrasshopperTree<T>> OfBranches<T>(Seq<(GrasshopperPath Path, Seq<Option<T>> Items)> branches) where T : notnull
         => Conversions.Unique(branches.Strict(), static row => row.Path)
             .Map(static rows => new GrasshopperTree<T>(toMap(rows.Map(static row => (row.Path, row.Items.Strict())))));
+
+    extension(GrasshopperTree<GrasshopperItem> tree) {
+        public Fin<GrasshopperTree<T>> Read<T>() where T : notnull
+            => tree.Traverse((path, index, item) => item.Read<T>().MapFail(error => Fault.Of(RhinoReason.Mismatched, (path, index, item.Type, typeof(T).ToString()), inner: error)));
+    }
 }

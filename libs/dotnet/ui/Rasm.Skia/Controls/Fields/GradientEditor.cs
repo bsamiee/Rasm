@@ -1,9 +1,12 @@
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Editing.Values;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Controls.Images;
+using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Parts;
@@ -15,7 +18,7 @@ namespace Rasm.Skia.Controls.Fields;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record RampBar(Bound<ColorRamp> Value) : View.Component {
+public sealed record GradientEditor(Bound<ColorRamp> Value) : View.Component {
     public Option<Bound<Selection>> Chosen { get; init; }
     public Seq<(string Name, ColorRamp Value)> Presets { get; init; }
     public Option<Factor> Fine { get; init; }
@@ -39,12 +42,10 @@ public sealed record RampBar(Bound<ColorRamp> Value) : View.Component {
             Snaps = Snaps,
             Face = (key, _) => Stopped(ramp, key, ticks, format, context),
         }.Drawn(PlotPlane.Track.Unit(PhysicalAxis.Horizontal), Painted(ramp))).IfNone(Bound.Blank).Grown();
-        return Reading.Marked(new Flex(PhysicalAxis.Horizontal, Seq(bar) + (offered.IsEmpty ? [] : Seq<View>(new ChoiceField<ColorRamp>(new Chosen<ColorRamp>.One(Value)) {
-            Form = ControlForm.Menu,
+        return Readout.Marked(new Flex(PhysicalAxis.Horizontal, Seq(bar) + (offered.IsEmpty ? [] : Seq<View>(new ChoiceField<ColorRamp>(new Chosen<ColorRamp>.One(Value)) {
+            Kind = ControlKind.Menu,
             Offered = offered.Map(static preset => preset.Value),
-            Face = ramp => new Item<ColorRamp>(names.Find(ramp).IfNone(() => Item.Named(unit, ramp).Name)) {
-                Picture = new ItemPicture.Drawn(Painted(ramp)),
-            },
+            Face = ramp => new Item<ColorRamp>(names.Find(ramp).IfNone(() => Item.Named(unit, ramp).Name)).Styled(picture: new ItemPicture.Drawn(Painted(ramp))),
         }))) {
             Gap = Gap.Row,
             Style = StyleRole.Field,
@@ -72,18 +73,17 @@ public sealed record RampBar(Bound<ColorRamp> Value) : View.Component {
         View Opened() {
             Configuration gamut = Gamut.IfNone(context.Theme.Theme.ColorScheme.Gamut);
             Bound<Unicolour> stopColor = Value.Focused(
-                held => held.Stops.At(key).Map(stop => (stop.Color.Literal || context.Enclosing.Bind(scope => scope.Enclosing.Color(stop.Color))
-                    .Map(color => color.ToUnicolour(gamut))).IfNone(() => new Unicolour(gamut, ColourSpace.Rgb, 0d))),
-                (held, color) => held.WithStops(held.Stops.Map((stop, index) => Grips.Keyed(index) == key ? stop with { Color = new ColorValue.Fixed(color) } : stop))) with {
+                held => held.Stops.At(key).Map(static stop => stop.Color),
+                (held, color) => held.WithStops(held.Stops.Map((stop, index) => Grips.Keyed(index) == key ? stop with { Color = color } : stop))) with {
                 Key = key.Under(Value.Key),
             };
-            ColorBar editor = new(stopColor) { Alpha = Alpha, Gamut = Gamut, Space = Space, Fine = Fine, Snaps = Snaps };
-            return stopColor.Value.Map<View>(color => editor.Picker(ColorBar.In(color, gamut), [], format.Culture)).IfNone(Bound.Blank);
+            ColorPicker editor = new(stopColor) { Alpha = Alpha, Gamut = Gamut, Space = Space, Fine = Fine, Snaps = Snaps };
+            return stopColor.Value.Map<View>(color => editor.Picker(ColorPicker.In(color, gamut), [], format.Culture)).IfNone(Bound.Blank);
         }
     }
 
     private static (double Low, double High) Limits(ColorRamp ramp, int index)
         => (index is 0 ? 0d : (float)ramp.Stops[index - 1].At, index + 1 < ramp.Stops.Count ? (float)ramp.Stops[index + 1].At : 1d);
 
-    private static View Painted(ColorRamp ramp) => ColorBar.Patched(new Paint.Gradient(ramp, new GradientShape.Linear(0f)));
+    private static View Painted(ColorRamp ramp) => ColorPicker.Patched(new Paint.Gradient(ramp, new GradientShape.Linear(0f)));
 }

@@ -1,6 +1,8 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Drawing;
 using System.Runtime.CompilerServices;
+using Rasm.Editing;
+using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Widgets.Details;
@@ -8,12 +10,10 @@ using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.RhinoCommon.Widgets.Pictures;
 using Rasm.Skia;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Input;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Mounting;
+using Rasm.Skia.Panels;
 using Rasm.Skia.Rendering;
 using Rasm.Skia.Styling;
 using Rasm.Traversals;
@@ -140,7 +140,7 @@ internal sealed class Paintings {
 
         IO<Raster> Drawn()
             => from valid in IO.lift(Fault.Unless(width > 0f && float.IsFinite(width), RhinoReason.OutOfRange, width))
-               from opened in IO.lift(Mount.Over(StageAt(width), theme, theme.Host.Shaping)
+               from opened in IO.lift(Mount.Over(StageAt(width), theme, theme.Host.Fonts)
                    .Show([new PaneContent(s_pane, new Place.Panel(), Tier.Body, painting.View) { Width = Sizing.Fill }], NodaTime.Duration.Zero))
                let height = opened.Next.Preferred(s_pane, new SKSize(width, 0f)).Map(static size => size.Height).Filter(static high => high > 0f).IfNone(width)
                let mounted = opened.Next.Measured(StageAt(height), theme, NodaTime.Duration.Zero)
@@ -177,11 +177,11 @@ internal sealed class Paintings {
     }
 
     private static SKImage Copied(DisplayImage.Pixels pixels)
-        => pixels.Storage.Bind(storage => {
+        => pixels.Stride.Bind(stride => {
             unsafe {
                 fixed (byte* bytes = pixels.Data.Span)
                     return Optional(SKImage.FromPixelCopy(new SKImageInfo(pixels.Size.Width, pixels.Size.Height, pixels.Format.Layout, SKAlphaType.Unpremul),
-                        (nint)bytes, storage.Stride)).ToFin(Fault.Of(RhinoReason.Unavailable, pixels.Size));
+                        (nint)bytes, stride)).ToFin(Fault.Of(RhinoReason.Unavailable, pixels.Size));
             }
         }).ThrowIfFail();
 
@@ -214,7 +214,7 @@ internal sealed class Paintings {
 
     private static void Outlined(SKCanvas canvas, DisplayImage.Path image, float dpi) {
         using SKPathBuilder builder = new();
-        image.Outline.Figures.Iter(figure => {
+        image.Figures.Iter(figure => {
             builder.MoveTo(figure.Start.X, figure.Start.Y);
             figure.Segments.Iter(segment => {
                 Action trace = segment switch {
@@ -235,8 +235,8 @@ internal sealed class Paintings {
     private static Unit Filled(SKCanvas canvas, SKPath path, PathFill fill) {
         using SKImage? image = fill is PathFill.Texture { Image: var pixels } ? Copied(pixels) : null;
         using SKShader? shader = fill switch {
-            PathFill.Solid { Color: var color } => SKShader.CreateColor(Pigment(color)),
-            PathFill.Gradient { Value: var gradient } => GradientOf(gradient),
+            Color color => SKShader.CreateColor(Pigment(color)),
+            ColorGradient gradient => GradientOf(gradient),
             PathFill.Texture { Image.BottomUp: var reverse, Placement: var placed } => image?.ToShader(SKShaderTileMode.Decal, SKShaderTileMode.Decal,
                 new SKSamplingOptions(SKFilterMode.Linear), Placed(placed, reverse ? image.Height : 0)),
         };

@@ -1,5 +1,5 @@
-using Eto.Forms;
 using System.Runtime.CompilerServices;
+using Eto.Forms;
 using Grasshopper2.Animation;
 using Grasshopper2.Bake;
 using Grasshopper2.Components;
@@ -13,6 +13,7 @@ using Grasshopper2.UI;
 using Grasshopper2.UI.InputPanel;
 using Grasshopper2.UI.Toolbar;
 using Grasshopper2.Undo;
+using Rasm.Editing;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Parameters;
 using Rasm.Grasshopper.Solutions;
@@ -21,7 +22,6 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Traversals;
-using Rasm.Skia.Editing;
 using Rhino;
 
 namespace Rasm.Grasshopper.Components;
@@ -33,6 +33,7 @@ internal sealed class ComponentHost {
     internal PortSet Ports { get; }
 
     private readonly ComponentDefinition _definition;
+    private readonly Option<KeptIterations> _kept;
     private readonly Lazy<HashMap<string, WidgetInstances>> _widgets;
     private readonly Atom<HashMap<GrasshopperIO.Name, int>> _selections;
     private readonly ConditionalWeakTable<Solution, ComponentRun> _runs = [];
@@ -43,10 +44,11 @@ internal sealed class ComponentHost {
 
     internal ComponentHost(Component owner, ComponentDefinition definition, PortSet ports, bool created) {
         (Owner, _definition, Ports) = (owner, definition, ports);
+        _kept = definition.Keeps(ports) ? Some(new KeptIterations(owner)) : None;
         _selections = Atom(owner.Parameters is null ? HashMap<GrasshopperIO.Name, int>() : Selections);
         _widgets = new(() => toHashMap(ports.Inputs
             .Choose(static port => port.Placement is Placement.Viewport { Widget: var widget } ? Some((Port: port, Widget: widget)) : None)
-            .Map((row, display) => (row.Port.Key.ToString(), row.Widget.Shown(owner, row.Port, display, _pose)))
+            .Map(row => (row.Port.Key.ToString(), row.Widget.Shown(owner, row.Port, _pose)))
             + (ports.HasPreview ? Seq<(string, WidgetInstances)>((GrasshopperIO.Name.Empty.ToString(), new SolvedPreview(owner))) : [])));
         _ = created && owner.Parameters is not null ? Initialized() : unit;
         _ = owner is ModularComponent { ModularInputs: not null } modular ? ParameterLayout.Remembered(modular) : unit;
@@ -54,6 +56,7 @@ internal sealed class ComponentHost {
             from cleared in Scopes.Released(_pose.SwapIO(static _ => None).Map(unit))
             from chosen in Choosing
             from shown in WidgetsAttached
+            from refining in _kept.Filter(_ => Ports.Refines).Traverse(static kept => kept.Refining).As()
             select unit);
     }
 
@@ -126,10 +129,8 @@ internal sealed class ComponentHost {
         DropDown<int> choice = new(input.Nomen, chosen => ignore(Session.Run(Optional(input.Document)
             .Filter(_ => Editable(typed))
             .Match(
-                Some: document => DocumentEdit.Apply(document, (nameof(Choose), input.Nomen.Name),
-                    new DocumentEdit.Assign(input, typed.PersistentData.WithPear(typed.PersistentData.FirstSite(Access.Item), Garden.Pear(chosen), preserve: true)) {
-                        Expected = Some<ITree>(typed.PersistentData),
-                    }).Map(unit),
+                Some: document => document.Edit((nameof(Choose), input.Nomen.Name), DocumentEdit.SetData(input,
+                    typed.PersistentData.WithPear(typed.PersistentData.FirstSite(Access.Item), Garden.Pear(chosen), preserve: true), Some<ITree>(typed.PersistentData))).Map(unit),
                 None: static () => unitIO))));
         _ = toSeq(typed.Presets.AllPresets).Iter(preset => choice.AddOption(preset.Value,
             new Nomen(Conversions.Present(preset.Info).IfNone(preset.Name), input.Nomen.Info)));
@@ -149,7 +150,9 @@ internal sealed class ComponentHost {
         try {
             SolutionData computed = compute(solution, stack);
             _ = _definition.Phases.Accepting.Iter(accept => ignore(run.Step(() => accept(solution, computed))));
-            return run.Publish(computed, label);
+            SolutionData published = run.Publish(computed, label);
+            _ = _kept.Filter(_ => run.Ready).Iter(kept => kept.Accepted(run.Kept));
+            return published;
         } finally {
             _ = _runs.Remove(solution);
         }
@@ -179,11 +182,20 @@ internal sealed class ComponentHost {
 
     internal Unit Ran(IDataAccess[] iterations, Action<IDataAccess[], CancellationToken> process, CancellationToken token)
         => toSeq(iterations).Head.Bind(first => Live(first.Solution)).Filter(static run => run.Ready).Iter(run => {
-            _ = run.Prepare(iterations.Length);
+            _ = run.Prepare(iterations.Length, _kept.Map(kept => kept.Started(iterations.Length, SharedInputs(run, iterations[0]))));
             Unit Process() => Ports.IsWhole ? Whole(run, iterations) : fun(process)(iterations, token);
             _ = Owner.Threading is ThreadingState.UiSingleThreaded && (Ports.IsWhole || iterations.Length is 1)
                 ? Application.Instance.Invoke(Process) : Process();
         });
+
+    private IterationInputs SharedInputs(ComponentRun run, IDataAccess access)
+        => new([
+            run.Units, run.Document.Map(static model => model.RuntimeSerialNumber), run.Frame, Ports.Timed ? run.Animation : None,
+            .. Ports.Inputs.Filter(static port => port.Placement is Placement.Panel or Placement.Pinned)
+                .Map<object?>(port => port.Setting(Owner).IfFail(static error => error)),
+            .. toSeq(Enumerable.Range(0, access.CountIn)).Filter(index => access.AccessIn(index) is Access.Tree)
+                .Map<object?>(index => access.GetITree(index, out ITree tree) ? tree : null),
+        ]);
 
     private Unit Whole(ComponentRun run, IDataAccess[] iterations) {
         using EnvIO environment = EnvIO.New(token: iterations[0].Solution.Token);
@@ -273,7 +285,7 @@ internal sealed class ComponentHost {
                       + HostEvent.Of<ObjectEventArgs>(handler => Owner.ActivityChanged += handler, handler => Owner.ActivityChanged -= handler)
                       + HostEvent.Of<ObjectEventArgs>(handler => Owner.Expired += handler, handler => Owner.Expired -= handler)
                   from watching in (owner.Signal() + WidgetPreview.Changed(display) + HostEvent.Of(_widgetRules).Signal() + HostEvent.Of(_pose).Signal()
-                          + DocumentHistory.Changed(document.Undo).Choose(_ => Conversions.Present(_widgetRules.Value.Exists(held =>
+                          + document.Undo.Changed.Choose(_ => Conversions.Present(_widgetRules.Value.Exists(held =>
                               held.Preview.Overrides != WidgetPreview.ColoursOf(Owner)), unit))
                           + HostEvent.Of<ParameterEventArgs>(handler => Owner.Parameters.ParameterDisplayChanged += handler,
                               handler => Owner.Parameters.ParameterDisplayChanged -= handler).Signal()

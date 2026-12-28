@@ -22,7 +22,7 @@ public sealed record LayerDialog(LocalizeStringPair Title, RhinoDoc Document) : 
         => Several
             ? Initial.MapM(layer => Layers.Table.Find(Document, layer).Map(static found => found.Index)).Bind(indices =>
                 StockDialog.Answered(() => Dialogs.ShowSelectMultipleLayersDialog(indices, Title.Local, OffersNewLayer, out int[] selected)
-                    ? Some((toSeq(selected).Map<ComponentRef<Layer>>(static index => new ComponentRef<Layer>.ByIndex(index)).Strict(), false))
+                    ? Some((toSeq(selected).Map(static index => new ComponentRef<Layer>(index)).Strict(), false))
                     : None))
             : Initial.Head.Match(
                     Some: layer => Layers.Table.Find(Document, layer).Map(static found => found.Index),
@@ -31,7 +31,7 @@ public sealed record LayerDialog(LocalizeStringPair Title, RhinoDoc Document) : 
                     int index = start;
                     bool current = SetsCurrent.IfNone(noneValue: false);
                     return Dialogs.ShowSelectLayerDialog(ref index, Title.Local, OffersNewLayer, SetsCurrent.IsSome, ref current)
-                        ? Some((Seq<ComponentRef<Layer>>(new ComponentRef<Layer>.ByIndex(index)), current))
+                        ? Some((Seq<ComponentRef<Layer>>(index), current))
                         : None;
                 }));
 }
@@ -55,7 +55,7 @@ public sealed record LinetypeDialog(LocalizeStringPair Title, RhinoDoc Document)
     private IO<LinetypeRef> Listed(string message, int start)
         => StockDialog.Answered(() => Conversions.Present(Dialogs.ShowLineTypes(
             Title.Local, message, Document, Conversions.Unset(Optional(Document.Linetypes.FindIndex(start)).Map(static row => row.Id)))))
-            .Map(static LinetypeRef (id) => new ComponentRef<Linetype>.ById(id));
+            .Map(static LinetypeRef (id) => new ComponentRef<Linetype>(id));
 
     private IO<LinetypeRef> Selected(int start)
         => StockDialog.Answered(() => {

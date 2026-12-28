@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
-using Rasm.Imaging.Materials;
+using Rasm.Materials;
+using Rasm.Materials.Maps;
 using Rhino;
 
 namespace Rasm.RhinoCommon.Render.Materials;
@@ -22,23 +23,28 @@ public sealed record MaterialLoss(MaterialChannel Property, bool Reduced) {
         (material_property.fuzz, (material_property.fuzz, 3)), (material_property.fuzz_roughness, (material_property.fuzz, 3)),
         (material_property.film_thickness, (material_property.film_weight, 0)), (material_property.film_ior, (material_property.film_weight, 0)),
         (material_property.emission, (material_property.emission, 3)),
+        (material_property.glint_roughness, (material_property.glint_density, 0)), (material_property.coat_slope_covariance, (material_property.coat, 3)),
     }.ToFrozenDictionary(static row => row.Of, static row => row.By);
 
-    private static readonly Seq<MaterialChannel> s_optical = material_texel.Stored
-        .Filter(static channel => (int)channel.Property * sizeof(float) < Unsafe.SizeOf<metal_surface_properties>()).Strict();
+    private static readonly FrozenSet<material_property> s_facets = [
+        material_property.glint_density, material_property.glint_roughness, material_property.spread_slope,
+        material_property.slope_covariance, material_property.coat_slope_covariance,
+    ];
+
+    private static readonly Seq<MaterialChannel> s_seen = material_texel.Stored
+        .Filter(static channel => (int)channel.Property * sizeof(float) < Unsafe.SizeOf<metal_surface_properties>() || s_facets.Contains(channel.Property)).Strict();
 
     public static IO<Seq<MaterialLoss>> Of(MaterialFinish finish, Option<RhinoDoc> document = default)
-        => from design in document.Match(Some: doc => DesignMaterial.Resolve(finish.Design, doc), None: () => IO.pure(finish.Design))
-           from library in IO.lift(design.Library)
-           from maps in MaterialBake.InBackground(library.Baked(design, Some(finish.Formed), Texels, s_optical.Map(static channel => channel.Property)))
+        => from source in finish.Maps(document)
+           from maps in MaterialBake.InBackground(source.Read(Texels, s_seen.Map(static channel => channel.Property)))
            select Of(maps);
 
     public static Seq<MaterialLoss> Of(MaterialMaps maps) {
-        return s_optical.Filter(channel => s_weights.TryGetValue(channel.Property, out (material_property Property, int Lane) weight) is false
+        return s_seen.Filter(channel => s_weights.TryGetValue(channel.Property, out (material_property Property, int Lane) weight) is false
                 || Extremes(weight.Property).High[weight.Lane] > 0f)
             .Bind(channel => {
                 (Vector4 low, Vector4 high) = Extremes(channel.Property);
-                (uint kept, uint reduced) = MaterialTexture.Carried(channel.Property);
+                (uint kept, uint reduced) = MaterialSampling.Carried(channel.Property);
                 uint used = Enumerable.Range(0, channel.Lanes).Where(lane => low[lane] != channel.Unformed[lane] || high[lane] != channel.Unformed[lane])
                     .Aggregate(0u, static (lanes, lane) => lanes | (1u << lane));
                 return ((used & ~kept & ~reduced) is not 0u, (used & ~kept & reduced) is not 0u) switch {

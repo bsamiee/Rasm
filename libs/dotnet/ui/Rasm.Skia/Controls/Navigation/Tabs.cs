@@ -1,12 +1,12 @@
 using System.Globalization;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Values;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Plotting;
@@ -16,25 +16,24 @@ namespace Rasm.Skia.Controls.Navigation;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record Tabs(Seq<Key> Keys, Func<Key, Item<Key>> Face, Bound<Key> Chosen) : View.Component {
-    public Func<Key, bool> Enabled { get; init; } = static _ => true;
+public sealed record Tabs(Seq<Destination> Destinations, Bound<Key> Chosen) : View.Component {
     public Option<Func<Option<Key>, IO<Unit>>> Hovered { get; init; }
     public Option<Func<Key, IO<Unit>>> Activated { get; init; }
-    public Option<Func<Key, View>> Content { get; init; }
     public Option<Bound<Seq<Key>>> Order { get; init; }
     public bool Ordered { get; init; } = true;
     public bool Removable { get; init; } = true;
     public PhysicalAxis Axis { get; init; } = PhysicalAxis.Horizontal;
 
     public override View Drawn(Context context) {
-        Seq<Key> keys = Keys.Distinct().Strict();
-        HashMap<Key, Item<Key>> faces = Keyed.Index(keys.Map(key => (key, Face(key).In(context.Format.Culture))));
-        Seq<Key> enabled = keys.Filter(Enabled).Strict();
+        Seq<Destination> shown = toSeq(Destinations.DistinctBy(static destination => destination.Key))
+            .Map(destination => destination with { Face = destination.Face.In(context.Format.Culture) }).Strict();
+        HashMap<Key, Destination> byKey = Keyed.Index(shown.Map(static destination => (destination.Key, destination)));
+        Seq<Key> enabled = shown.Filter(static destination => destination.Enabled).Map(static destination => destination.Key).Strict();
         HashSet<Key> selectable = toHashSet(enabled);
-        Option<Key> active = Chosen.Value.Filter(faces.ContainsKey);
+        Option<Key> active = Chosen.Value.Filter(byKey.ContainsKey);
         Key panel = new Key.Named(nameof(StyleRole.Panel)).Under(Chosen.Key);
         Part.Choose choice = new(enabled, Keyed.Chosen(Chosen, static key => Some(key), static (_, key) => Some(key))) {
-            Pinned = toHashSet(enabled.Filter(key => faces[key].Pinned)),
+            Pinned = toHashSet(enabled.Filter(key => byKey[key].Face.Pinned)),
             Hovered = Hovered,
             Activated = Activated,
             Order = Order.Map(order => order.Focused(items => Some(items.Filter(selectable.Contains)),
@@ -42,18 +41,18 @@ public sealed record Tabs(Seq<Key> Keys, Func<Key, Item<Key>> Face, Bound<Key> C
             Ordered = Ordered,
             Removable = Removable,
         };
-        View tabs = (faces.Values.Any(static face => face.Icon.IsSome)
+        View tabs = (shown.Exists(static destination => destination.Face.Icon.IsSome)
             ? new Fitted(Tablist(face => Faced(face), items => new Flex(Axis, items) { Gap = Gap.Row }), Tablist(face => Faced(face, compact: true), Overflowed))
             : Tablist(face => Faced(face), Overflowed)).Stretched(Axis);
-        return (from content in Content
-                from key in active
-                select new Flex(Axis.Cross, tabs, new Layers(content(key).Grown()) {
+        return (from key in active
+                from content in byKey[key].Content
+                select new Flex(Axis.Cross, tabs, new Layers(content().Grown()) {
                     Key = panel,
                     Spoken = Accessible.Derived with { Role = AccessRole.Group, LabelledBy = Some(key) },
                 }.Grown()) { Gap = Gap.Row }.Grown()).IfNone(tabs);
 
         View Tablist(Func<Item<Key>, View> draw, Func<Seq<View>, View> container)
-            => choice.Drawn(member => container(keys.Map((key, index) => member(Tab(key, index, faces[key], draw), key)))) with {
+            => choice.Drawn(member => container(shown.Map((destination, index) => member(Tab(destination, index, draw), destination.Key)))) with {
                 Style = StyleRole.TabList,
                 Spoken = Accessible.Derived with {
                     Role = AccessRole.TabList,
@@ -63,21 +62,22 @@ public sealed record Tabs(Seq<Key> Keys, Func<Key, Item<Key>> Face, Bound<Key> C
             };
 
         View Overflowed(Seq<View> items)
-            => new Overflowing(Axis, items, hidden => Overflow(hidden, choice with { Keys = hidden.Filter(selectable.Contains) }, key => Faced(faces[key]), context.Format.Culture)) {
-                Kept = toHashSet((active || keys.Head).ToSeq()),
+            => new Overflowing(Axis, items, hidden => Overflow(hidden, choice with { Keys = hidden.Filter(selectable.Contains) }, key => Faced(byKey[key].Face), context.Format.Culture)) {
+                Kept = toHashSet((active || shown.Head.Map(static destination => destination.Key)).ToSeq()),
             };
 
-        Flex Tab(Key key, int index, Item<Key> face, Func<Item<Key>, View> draw) {
+        Flex Tab(Destination destination, int index, Func<Item<Key>, View> draw) {
+            (Key key, Item<Key> face) = destination;
             bool selected = active == Some(key);
-            return new(PhysicalAxis.Horizontal, draw(face).Cons(Order.Filter(order => Removable && order.Settable && selectable.Contains(key) && !face.Pinned)
-                .Map(order => Form.Dismiss(new Key.Named(nameof(Removable)).Under(key), Reading.Words.Write(context.Format.Culture, "Item.Close", ("item", face.Name)),
-                    order.Edited(new Edit<Seq<Key>>(EditPhase.Commit, held => held.Filter(item => item != key)) { Value = keys }))).ToSeq())) {
+            return new(PhysicalAxis.Horizontal, draw(face).Cons(destination.Actions + Order.Filter(order => Removable && order.Settable && selectable.Contains(key) && !face.Pinned)
+                .Map(order => Form.Dismiss(new Key.Named(nameof(Removable)).Under(key), Readout.Words.Write(context.Format.Culture, "Item.Close", ("item", face.Name)),
+                    order.Edited(new Edit<Seq<Key>>(EditPhase.Commit, held => held.Filter(item => item != key)) { Value = shown.Map(static held => held.Key).Strict() }))).ToSeq())) {
                 Style = StyleRole.Tab,
                 Spoken = Accessible.Derived with {
                     Role = AccessRole.Tab,
                     Label = face.Name,
-                    Collection = new AccessSet { PositionInSet = index + 1, SetSize = keys.Count, Selected = selected },
-                    Relations = Content.IsSome && selected ? Some(new AccessRelations { Controls = Some(panel) }) : None,
+                    Collection = new AccessSet { PositionInSet = index + 1, SetSize = shown.Count, Selected = selected },
+                    Relations = destination.Content.IsSome && selected ? Some(new AccessRelations { Controls = Some(panel) }) : None,
                 },
             };
         }
@@ -87,7 +87,7 @@ public sealed record Tabs(Seq<Key> Keys, Func<Key, Item<Key>> Face, Bound<Key> C
         => new(PhysicalAxis.Horizontal, face.Icon.Map<View>(static icon => new Glyph(icon)).ToSeq()
             + (compact ? [] : face.Section.Map<View>(static section => new Text(section) { Role = TypeRole.Note }).ToSeq())
             + (compact && face.Icon.IsSome ? [] : Seq<View>(new Text(face.Name) { Role = TypeRole.Label, MaxLines = 1 }))
-            + face.Progress.Map<View>(static progress => new ProgressIndicator(progress) { Form = ControlForm.Gauge }).ToSeq()
+            + face.Progress.Map<View>(static progress => new ProgressIndicator(progress) { Kind = ControlKind.Gauge }).ToSeq()
             + (compact ? [] : face.Note.Map<View>(static note => new Text(note) { Role = TypeRole.Note, MaxLines = 1 }).ToSeq())) { Align = UnitPoint.Center };
 
     internal static View Overflow(Seq<Key> hidden, Part.Choose choose, Func<Key, View> row, CultureInfo culture)
@@ -107,10 +107,10 @@ public sealed record Tabs(Seq<Key> Keys, Func<Key, Item<Key>> Face, Bound<Key> C
             Style = StyleRole.Button,
             Spoken = Accessible.Derived with {
                 Role = AccessRole.PopUpButton,
-                Label = Reading.Words.Write(culture, "More"),
+                Label = Readout.Words.Write(culture, "More"),
             },
-        }, new Lazy<View>(menu)) { Key = Editing.Key.Slot.Overflow };
+        }, new Lazy<View>(menu)) { Key = Slots.Overflow };
 
     internal static View Overflow(Func<View> menu)
-        => new Adaptive(context => Overflow(menu, context.Format.Culture) with { Key = None }) { Key = Editing.Key.Slot.Overflow };
+        => new Adaptive(context => Overflow(menu, context.Format.Culture) with { Key = None }) { Key = Slots.Overflow };
 }

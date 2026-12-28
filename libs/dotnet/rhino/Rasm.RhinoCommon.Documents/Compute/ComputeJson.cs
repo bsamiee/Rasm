@@ -1,7 +1,8 @@
-using Rasm.RhinoCommon.Documents.Files;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Rasm.RhinoCommon.Documents.Files;
+using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Documents.Compute;
 
@@ -73,6 +74,17 @@ file sealed class RhinoArchiveJson : JsonConverter<RhinoArchive> {
     public override void Write(Utf8JsonWriter writer, RhinoArchive value, JsonSerializerOptions options) => writer.WriteRawValue(value.ToJson());
 }
 
+file sealed class CommonObjectJson : JsonConverter<CommonObject> {
+    public override bool CanConvert(Type typeToConvert) => typeToConvert.IsAssignableTo(typeof(CommonObject));
+
+    public override CommonObject Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        => RhinoArchive.FromJson(JsonElement.ParseValue(ref reader).GetRawText()).Bind(static archive => archive.ToObject<CommonObject>())
+            .IfFail(static error => throw new JsonException(error.Message, error.ToException()));
+
+    public override void Write(Utf8JsonWriter writer, CommonObject value, JsonSerializerOptions options)
+        => writer.WriteRawValue(RhinoArchive.FromObject(value).IfFail(static error => throw new JsonException(error.Message, error.ToException())).ToJson());
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class ComputeJson {
@@ -126,6 +138,7 @@ public static class ComputeJson {
                 static (node, _) => new MeshFace(Node.Whole(node, nameof(MeshFace.A)), Node.Whole(node, nameof(MeshFace.B)), Node.Whole(node, nameof(MeshFace.C)), Node.Whole(node, nameof(MeshFace.D))),
                 static value => [(nameof(value.A), value.A), (nameof(value.B), value.B), (nameof(value.C), value.C), (nameof(value.D), value.D)]),
             new RhinoArchiveJson(),
+            new CommonObjectJson(),
         },
     };
 

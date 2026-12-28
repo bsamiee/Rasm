@@ -6,6 +6,10 @@ using Darkroom.Queue;
 using Darkroom.Queue.Planning;
 using Darkroom.Queue.Runs;
 using Darkroom.Styles;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Values;
 using Rasm.Imaging.Effects;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render;
@@ -14,13 +18,10 @@ using Rasm.Skia;
 using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Values;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Mounting;
+using Rasm.Skia.Panels;
 using Rasm.Skia.Styling;
 using Rasm.Traversals;
 using SkiaSharp;
@@ -48,7 +49,7 @@ internal sealed record StripLayout(float Width, float Scale, float Height, float
             var picture => Some(new StripLayout(picture.Width, session.Stage.Scale, 64f, 58f, 168f, 36f, 70f, 14f)),
         };
 
-    public Metric Margin(SolvedTheme theme) => new Metric.Points(float.Max(0f, Bottom - theme.Points(Gap.Float)));
+    public StyleLength Margin(SolvedTheme theme) => new(float.Max(0f, Bottom - theme.Points(Gap.Float)));
 
     public Option<SKSizeI> Rendered(Workspace workspace)
         => workspace.Picture.Frame.Map(static graded => graded.Extent).Map(pixels => {
@@ -72,15 +73,15 @@ internal sealed record StripLayout(float Width, float Scale, float Height, float
         return collection with {
             Arrangement = new Arrangement.Frames {
                 Height = PanelInterface.Fixed(Height),
-                Rest = PanelInterface.Fixed(Rest) with { Limits = new Limits(new Metric.Points(gallery ? Rest : 1f), None) },
-                Chosen = new Metric.Points(float.Clamp(workspace - hover - (count > 1 ? Rest + Spacing : 0f), Rest, Chosen)),
+                Rest = PanelInterface.Fixed(Rest) with { Limits = new Limits(new StyleLength(gallery ? Rest : 1f), None) },
+                Chosen = new StyleLength(float.Clamp(workspace - hover - (count > 1 ? Rest + Spacing : 0f), Rest, Chosen)),
                 Widths = gallery ? FramePolicy.Preserved : FramePolicy.Adaptive,
-                Hovered = new Metric.Points(!gallery && selected ? 0f : hover),
-                Magnified = new Metric.Points(63f),
-                Neighbours = [new Metric.Points(35f), new Metric.Points(20f)],
-                Spacing = new Metric.Points(Spacing),
-                DenseGap = new Metric.Points(1f),
-                CaptionMin = new Metric.Points(Rest),
+                Hovered = new StyleLength(!gallery && selected ? 0f : hover),
+                Magnified = new StyleLength(63f),
+                Neighbours = [new StyleLength(35f), new StyleLength(20f)],
+                Spacing = new StyleLength(Spacing),
+                DenseGap = new StyleLength(1f),
+                CaptionMin = new StyleLength(Rest),
                 CaptionAlignment = UnitPoint.BottomLeading,
             },
             BoxSizing = new BoxSizing(PanelInterface.Fixed(float.Max(1f, workspace)), Sizing.Content),
@@ -107,49 +108,49 @@ internal static class Filmstrip {
     private static readonly StyleSheet s_film = new([
             (s_surface, ViewStyle.Unpainted with {
                 Lengths = [
-                    (LengthProperty.Radius, new Metric.Points(4f)), (LengthProperty.Inset, new Metric.Points(StripLayout.Inset)),
-                    (LengthProperty.Gap, new Metric.Points(StripLayout.Inset)),
+                    (LengthProperty.Radius, new StyleLength(4f)), (LengthProperty.Inset, new StyleLength(StripLayout.Inset)),
+                    (LengthProperty.Gap, new StyleLength(StripLayout.Inset)),
                 ],
                 Transition = new TimingCurve.Eased(NodaTime.Duration.FromMilliseconds(420), Easing.Validated(0.32d, 0.72d, 0.2d, 1d).ThrowIfFail()),
             }),
-            (s_end, new ViewStyle { Lengths = [(LengthProperty.Gap, new Metric.Points(StripLayout.EndGap))] }),
+            (s_end, new ViewStyle { Lengths = [(LengthProperty.Gap, new StyleLength(StripLayout.EndGap))] }),
             (StyleRole.Button, ViewStyle.Unpainted with {
-                Lengths = [(LengthProperty.Inset, new Metric.Points(0f)), (LengthProperty.Extent, new Metric.Points(16f))],
+                Lengths = [(LengthProperty.Inset, new StyleLength(0f)), (LengthProperty.Extent, new StyleLength(16f))],
                 Text = Overlays.StripInk,
                 Transition = PanelInterface.Move,
                 States = [(StyleState.Chosen, s_lit), (StyleState.Primary, s_lit), (StyleState.Hovered, s_lit)],
             }),
             (StyleRole.Card, ViewStyle.Unpainted with {
                 Transition = PanelInterface.Move,
-                Clip = Clipping.Content,
-                Lengths = [(LengthProperty.Radius, new Metric.Points(2f))],
+                Clips = true,
+                Lengths = [(LengthProperty.Radius, new StyleLength(2f))],
                 States = [
                     (StyleState.Muted, new ViewStyle { Opacity = Fraction.Create(0.28f) }),
                     (StyleState.Refused, new ViewStyle {
                         Strokes = Seq(new Stroke(new ColorValue.Fixed(new Unicolour("#FF6242")))),
-                        Lengths = [(LengthProperty.Stroke, new Metric.Points(1.5f))],
+                        Lengths = [(LengthProperty.Stroke, new StyleLength(1.5f))],
                     }),
                 ],
             }),
             (s_selection, ViewStyle.Unpainted with {
                 Strokes = Seq(new Stroke(Overlays.White with { Alpha = Fraction.Create(0.88f) })),
-                Lengths = [(LengthProperty.Stroke, new Metric.Points(1f)), (LengthProperty.Radius, new Metric.Points(2f))],
+                Lengths = [(LengthProperty.Stroke, new StyleLength(1f)), (LengthProperty.Radius, new StyleLength(2f))],
             }),
             (StyleRole.OverlayCaption, ViewStyle.Unpainted with {
                 Text = Overlays.White,
-                Lengths = [(LengthProperty.Inset, new Metric.Points(5f))],
+                Lengths = [(LengthProperty.Inset, new StyleLength(5f))],
                 Fills = Seq<Paint>(new Paint.Gradient(new ColorRamp.Smooth([
-                    new Stop(Overlays.Black with { Alpha = Fraction.MinValue }, Fraction.Create(0.4f)),
-                    new Stop(Overlays.Black with { Alpha = Fraction.Create(0.62f) }, Fraction.MaxValue),
+                    new RampStop(Overlays.Black.Color.WithAlpha(0d), Fraction.Create(0.4f)),
+                    new RampStop(Overlays.Black.Color.WithAlpha(0.62d), Fraction.MaxValue),
                 ]), new GradientShape.Linear(90f))),
             }),
     ]);
 
-    public static Pane<Workspace> Pane { get; } = new("Strip", new Place.Floating(UnitPoint.Bottom) { Region = Region.Active },
-        new Group<Workspace> {
-            Content = static (snapshot, session, theme, _) => snapshot.Targets.Head.Bind(workspace => workspace.Strip(session).Bind(content => StripLayout.Of(session)
-                .Map(layout => Seq<Row<Workspace>>(Row.Show<Workspace>(Label(content), _ => Film(workspace, content, layout, snapshot, session, theme)))))).IfNone([]),
-        }) {
+    public static Pane<Workspace> Pane { get; } = new("Strip", new Place.Floating(UnitPoint.Bottom) { Region = Region.Active }) {
+        Groups = [],
+        Composed = Some<Func<Snapshot<Workspace>, SessionView, SolvedTheme, Seq<Group<Workspace>>>>(static (snapshot, session, theme) =>
+            snapshot.Targets.Head.Bind(workspace => workspace.Strip(session).Bind(content => StripLayout.Of(session).Map(layout =>
+                new Group<Workspace>(Row.Show<Workspace>(Label(content), _ => Film(workspace, content, layout, snapshot, session, theme)))))).ToSeq()),
         Style = StyleRole.Flex,
         Tier = Tier.Strip,
         Shown = static (workspace, session) => workspace.Strip(session).IsSome,
@@ -199,7 +200,7 @@ internal static class Filmstrip {
         View.Flex End(Seq<Command<Workspace>> actions, bool labels)
             => new(PhysicalAxis.Vertical, actions.Map(action => {
                 bool label = labels || action.Icon.IsNone;
-                View button = Form.Button(action with { Help = action.Help || action.Name, Name = label ? action.Name : None, Icon = action.Icon }, snapshot);
+                View button = Form.Button(action.Styled(icon: action.Icon) with { Help = action.Help || action.Name, Name = label ? action.Name : None }, snapshot);
                 return button with {
                     Key = action.Key,
                     Spoken = button.Spoken with { Label = action.Name },
@@ -217,8 +218,7 @@ internal static class Filmstrip {
                     ViewsStrip = row.Mode is StripContent.Views && !views,
                     Preview = None,
                 },
-            }) with {
-                Icon = Overlays.IconFor(row.Icon),
+            }).Styled(icon: Overlays.IconFor(row.Icon)) with {
                 Emphasis = (row.Mode is StripContent.Views) == views ? Emphasis.Primary : Emphasis.Standard,
             });
 
@@ -233,28 +233,21 @@ internal static class Filmstrip {
 
     private static Command<Workspace> Lay(StripSource source)
         => Row.Run<Workspace>(Wording.Write(LocalText.Culture, source is StripSource.Strengths ? "Strip.Steps" : "Strip.RenderLooks"),
-            workspace => Workspace.Write(workspace.Document, view => {
-                Workspace live = workspace with { View = view };
-                TestStrip strip = new(source);
-                return (live.Walled ? live.ShutWall() : live).Tooled(Some<PictureTool>(new PictureTool.Strip(
-                    source is StripSource.Looks ? strip.AtLook(live, SelectedLook(live)) : strip))).View;
-            })) with {
-            Icon = Overlays.IconFor("Strip"),
+            workspace => TestStrip.Open(workspace, source, source is StripSource.Looks ? SelectedLook(workspace) : None)).Styled(icon: Overlays.IconFor("Strip")) with {
             Help = Wording.Write(LocalText.Culture, source is StripSource.Strengths ? "Strip.CompareSteps" : "Strip.Compare"),
         };
 
     private static Command<Workspace> Styles
-        => Row.Run<Workspace>(Wording.Write(LocalText.Culture, "Strip.Styles"), static workspace => ViewportComparison.Open(workspace)) with {
-            Icon = Overlays.IconFor("Picture"),
+        => Row.Run<Workspace>(Wording.Write(LocalText.Culture, "Strip.Styles"), static workspace => ViewportComparison.Open(workspace))
+            .Styled(icon: Overlays.IconFor("Picture")) with {
             Help = Wording.Write(LocalText.Culture, "Views.CompareStyles"),
         };
 
     private static Command<Workspace> Every { get; } = Row.Change(Wording.Write(LocalText.Culture, "Strip.Every"), static (Workspace workspace) =>
-        workspace.Walled ? workspace.ShutWall() : workspace with { View = workspace.View with { Preview = None, Wall = new WallState.Every(workspace.View.Wall.Seen) } }) with {
-        Icon = Overlays.IconFor("Wall"),
-    };
+        workspace.Walled ? workspace.ShutWall() : workspace with { View = workspace.View with { Preview = None, Wall = new WallState.Every(workspace.View.Wall.Seen) } })
+        .Styled(icon: Overlays.IconFor("Wall"));
 
-    private static Command<Workspace> Add { get; } = ViewRows.AddView with { Icon = Overlays.IconFor("Add") };
+    private static Command<Workspace> Add { get; } = ViewRows.AddView.Styled(icon: Overlays.IconFor("Add"));
 
     // --- [COLLECTIONS]
 
@@ -277,22 +270,18 @@ internal static class Filmstrip {
             Some<Func<Option<Looks.Look.Stack>, Edit<string>, IO<Unit>>>((item, edit) => item.Filter(look => look.Place.Writable && edit.Phase == EditPhase.Commit)
                 .Map(look => IO.lift(edit.From(Some(look.Name))).Bind(name => EffectGallery.Updated(workspace, new LookEdit.Renamed(look.Id, name), culture))).IfNone(unitIO)));
 
-        Item<Option<Looks.Look.Stack>> Face(Option<Looks.Look.Stack> item) => new(item.Map(look => look.DisplayName(culture))
+        Item<Option<Looks.Look.Stack>> Face(Option<Looks.Look.Stack> item) => new Item<Option<Looks.Look.Stack>>(item.Map(look => look.DisplayName(culture))
             .IfNone(() => Wording.Write(culture, workspace.Stack == EffectChain.Empty ? "Light.AsRendered" : "Strip.Edits"))) {
-            Picture = workspace.Picture.Frame.Map<ItemPicture>(frame => Frame(RenderPicture.Thumbnail(workspace,
-                item.Map(look => LookLibrary.ForFrame(look, workspace.Stack, frame)).IfNone(workspace.Stack), pixels: layout.Rendered(workspace)),
-                active == item.Map(static look => look.Id))),
             Note = item.Bind(look => look.Description(culture)),
             Actions = item.Map(Actions).IfNone([]),
-        };
+        }.Styled(picture: workspace.Picture.Frame.Map<ItemPicture>(frame => Frame(RenderPicture.Thumbnail(workspace,
+            item.Map(look => LookLibrary.ForFrame(look, workspace.Stack, frame)).IfNone(workspace.Stack), pixels: layout.Rendered(workspace)),
+            active == item.Map(static look => look.Id))));
 
         Seq<Command<Option<Looks.Look.Stack>>> Actions(Looks.Look.Stack held) => [
                     Row.Run<Option<Looks.Look.Stack>>(Wording.Write(culture, "Strip.Apply"), _ => ChooseLook(workspace, held)),
-                    Row.Run<Option<Looks.Look.Stack>>(Wording.Write(culture, "Strip.CompareSteps"), _ => Workspace.Write(workspace.Document,
-                        view => (workspace with { View = view }).ShutWall().Tooled(Some<PictureTool>(
-                            new PictureTool.Strip(new TestStrip(new StripSource.LookSettings(held.Id))))).View)),
-                    Row.Run<Option<Looks.Look.Stack>>(Wording.Write(culture, "Strip.Compare"), _ => Workspace.Write(workspace.Document, view =>
-                        (workspace with { View = view }).ShutWall().Tooled(Some<PictureTool>(new PictureTool.Strip(new TestStrip(new StripSource.Looks()).AtLook(workspace, Some(held.Id))))).View)),
+                    Row.Run<Option<Looks.Look.Stack>>(Wording.Write(culture, "Strip.CompareSteps"), _ => TestStrip.Open(workspace, new StripSource.LookSettings(held.Id))),
+                    Row.Run<Option<Looks.Look.Stack>>(Wording.Write(culture, "Strip.Compare"), _ => TestStrip.Open(workspace, new StripSource.Looks(), Some(held.Id))),
                     Row.Run<Option<Looks.Look.Stack>>(Wording.Write(culture, "Strip.All"), _ => EffectGallery.ApplyLook(workspace, held, culture) >> Workspace.Write(workspace.Document, view =>
                         view with { Preview = None, Wall = new WallState.Every(view.Wall.Seen) })),
                     Row.Run<Option<Looks.Look.Stack>>(Wording.Write(culture, "Strip.Copy"), _ =>
@@ -301,7 +290,7 @@ internal static class Filmstrip {
                         from snapshot in DocumentGrade.Read(workspace.Document)
                         from drafted in Workspace.Write(workspace.Document, view => view with {
                             Preview = None, Naming = Some(LookDraft.Of(Wording.Write(culture, "Look.Copy", ("look", held.DisplayName(culture))),
-                                LookPlace.Document, snapshot.Stack)),
+                                LookPlace.Document, snapshot.Stack) with { Controls = held.Controls }),
                         })
                         select unit),
                     Row.Run<Option<Looks.Look.Stack>>(Wording.Write(culture, "Look.Export"), _ => GradeCommands.Export(workspace.Document, held)),
@@ -362,11 +351,9 @@ internal static class Filmstrip {
             };
             int cells = spans.Find(entry.Id).Filter(_ => total > 0f && entry.Frames > 1)
                 .Map(width => int.Min(entry.Frames, int.CreateSaturating(float.Ceiling(aspect * width / total)))).IfNone(1);
-            return cells <= 1 ? face : face with {
-                Picture = Some<ItemPicture>(new ItemPicture.Drawn(new View.Flex(PhysicalAxis.Horizontal, toSeq(Range(0, cells))
-                    .Map(index => workspace.View with { Entry = Some(entry.Id), Moment = int.CreateChecked((long)index * (entry.Frames - 1) / (cells - 1)) })
-                    .Map(view => new LivePicture(ViewRows.Picture(workspace with { View = view }, entry)).Grown())) { Gap = Gap.Row })),
-            };
+            return cells <= 1 ? face : face.Styled(picture: Some<ItemPicture>(new ItemPicture.Drawn(new View.Flex(PhysicalAxis.Horizontal, toSeq(Range(0, cells))
+                .Map(index => workspace.View with { Entry = Some(entry.Id), Moment = int.CreateChecked((long)index * (entry.Frames - 1) / (cells - 1)) })
+                .Map(view => new LivePicture(ViewRows.Picture(workspace with { View = view }, entry)).Grown())) { Gap = Gap.Row })));
         }
 
         Option<AnimationSeries> finished = workspace.Chosen.Filter(entry => workspace.Run.TakeOf(entry.Id)
@@ -395,12 +382,10 @@ internal static class Filmstrip {
                 Wording.Write(LocalText.Culture, "Strip.Current", ("effect", effect), ("value", band.Label))).IfNone(band.Label)) {
                 Actions = [
                     Row.Run<TestBand>(Wording.Write(LocalText.Culture, "Strip.Use", ("value", band.Label)), held => held.Pick(workspace)),
-                    Row.Run<TestBand>(Wording.Write(LocalText.Culture, "Strip.CompareSteps"), _ => Workspace.Write(workspace.Document, view =>
-                        view with { Preview = None, Tool = Some<PictureTool>(new PictureTool.Strip(new TestStrip(source))) })),
+                    Row.Run<TestBand>(Wording.Write(LocalText.Culture, "Strip.CompareSteps"), _ => TestStrip.Open(workspace, source)),
                 ],
-                Picture = band.Chain.Map<ItemPicture>(stack => Frame(RenderPicture.Thumbnail(workspace, stack, crop, layout.Rendered(workspace),
-                    effect.Map(static held => held.Kind.Scale).IfNone(EffectScale.Broad)), band.Current)),
-            },
+            }.Styled(picture: band.Chain.Map<ItemPicture>(stack => Frame(RenderPicture.Thumbnail(workspace, stack, crop, layout.Rendered(workspace),
+                effect.Map(static held => held.Kind.Scale).IfNone(EffectScale.Broad)), band.Current))),
             band => IO.lift(band.Pick(workspace)).Bind(static run => run).Ensuring(Preview(workspace, None)),
             band => Preview(workspace, band.Filter(static held => !held.Current).Bind(static held => held.Chain).Map<PicturePreview>(static stack => new PicturePreview.Chain(stack))));
     }

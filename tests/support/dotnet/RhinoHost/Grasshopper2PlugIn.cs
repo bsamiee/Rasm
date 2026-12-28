@@ -17,7 +17,7 @@ public sealed class Grasshopper2PlugIn : ICollectionFixture<Grasshopper2PlugIn>,
 
     private static Task<Unit> StartAsync()
         => RhinoHost.RunAsync(GrasshopperHost.Loaded.Ensuring(
-            RhinoFaults.Current.Checked("while loading Grasshopper 2", static line => TestContext.Current.TestOutputHelper?.WriteLine(line)))
+            RhinoFaults.Checked("while loading Grasshopper 2", static line => TestContext.Current.TestOutputHelper?.WriteLine(line)))
             .MapFail(static error => {
                 TestContext.Current.TestOutputHelper?.WriteLine(error.ToException().ToString());
                 return error;

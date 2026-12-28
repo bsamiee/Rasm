@@ -111,12 +111,11 @@ public sealed record LightRig(KeyName Name, RigTarget Target, RigBasis Basis, do
             select (target, basis)).OnMainThread;
 
     private IO<RowChanges> Reconciled(RhinoDoc doc, (RigTarget.Fixed Target, Plane Basis) located)
-        => Commits.Commit(doc, nameof(Reconcile),
+        => Commits.Write(doc,
             from result in Objects.Lights.Reconcile(doc, Name, Placed(located.Target, located.Basis, LengthUnit.Scale(doc.ModelUnits, in LengthUnit.Meters)))
             from grouped in when(result.Members.Count > 1 && (!result.Changes.Created.IsEmpty || !result.Changes.Removed.IsEmpty || !SameGroup(doc, result.Members)),
                 SyncGroup(doc, result.Members)).As()
-            select result.Changes,
-            new Redraw.Silent()).Map(static committed => committed.Value).OnMainThread;
+            select result.Changes);
 
     private static bool SameGroup(RhinoDoc doc, Seq<Guid> members) {
         Seq<HashSet<int>> groups = members.Choose(id => Conversions.Present(doc.Lights.Find(id, ignoreDeleted: true))

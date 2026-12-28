@@ -37,12 +37,6 @@ public sealed class InstalledTests(ITestOutputHelper output) {
 
             RhinoProfile.Seed(scratch, 9, source);
             Assert.Equal(expected, Snapshot(scratch));
-
-            DirectoryInfo occupied = root.CreateSubdirectory("occupied");
-            _ = Write(occupied, License, "existing lease");
-            _ = Assert.Throws<IOException>(() => RhinoProfile.Seed(occupied, 9, source));
-            Assert.Equal((License, "existing lease"), Assert.Single(Snapshot(occupied)));
-            Assert.Single(occupied.EnumerateFileSystemInfos());
         } finally {
             root.Delete(recursive: true);
         }

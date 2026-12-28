@@ -1,0 +1,39 @@
+using System.ComponentModel;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
+using Rasm.Imaging.Color;
+using Rasm.Imaging.Effects;
+using Rasm.Imaging.Files;
+using Rasm.Imaging.Pixels;
+
+namespace Rasm.Imaging.Video;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public sealed record CodecDamage(
+    int Quality,
+    [property: Description("Color layout the codec stores, chroma subsampling among them")] JpegColor ColorType,
+    [property: Description("Times the picture passes through the codec, 0 resizing it to its coded size alone")] int Generations = 1) : IEffect<CodecDamage>,
+    IDomains<CodecDamage> {
+    public static Seq<DomainRule<CodecDamage>> Domains { get; } = [
+        DomainRule.Of(static (CodecDamage state) => state.Quality, static _ => JpegCodec.Qualities with { Usual = Some((5d, 95d)) }),
+        DomainRule.Of(static (CodecDamage state) => state.Generations, static _ => Scale.Count.Above(0d)),
+    ];
+
+    public static CodecDamage Default { get; } = new(75, JpegColor.Ratio420);
+
+    public static CodecDamage Jpeg { get; } = Default with { Quality = 60, Coded = ScanLines.Create(360) };
+
+    [Description("Line count the picture is coded at, its width kept to aspect")]
+    public Option<ScanLines> Coded { get; init; }
+
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
+        => VideoStandard.Transmitted(input, context, light =>
+                (Coded.Traverse(lines => PixelExtent.Validated(
+                        int.CreateSaturating(double.Max(1d, double.Round(context.Extent.Width * (double)lines / context.Extent.Height, MidpointRounding.ToEven))), lines)).As(),
+                    JpegCodec.Validated(Quality, ColorType),
+                    Fault.Unless(Generations >= 0, ImagingReason.Range, Generations))
+                .Apply(Picture (size, codec, _) => new Picture.Quantized(light, new QuantizationScheme.Jpeg(codec, Generations, size, VideoStandard.Encoding(context)) { Shown = Some(context.Extent) }))
+                .As())
+            .Map(static coded => Some<EffectResult>(coded));
+}

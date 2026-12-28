@@ -1,13 +1,12 @@
 using Metal;
-using Rasm.Imaging.Pixels;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.RhinoCommon.Widgets.Pictures;
 using Rasm.Skia;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Values;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -303,7 +302,7 @@ public closed record Primitive {
         public sealed record Pixels(ScalarPoint Center, Scalar Zoom, Scalar Radius, DisplayImage.Pixels Picture, UnitPoint Sample) : Inset(Center, Zoom, Radius);
 
         public sealed record Texture(ScalarPoint Center, Scalar Zoom, Scalar Radius, IMTLTexture Surface, UnitPoint Sample) : Inset(Center, Zoom, Radius) {
-            public AlphaConvention Alpha { get; init; } = AlphaConvention.Straight;
+            public SKAlphaType Alpha { get; init; } = SKAlphaType.Unpremul;
         }
 
         public Option<ScalarPoint> Anchor { get; init; }

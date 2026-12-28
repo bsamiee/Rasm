@@ -1,8 +1,9 @@
+using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Editing;
 using Rasm.Skia.Input;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
+using Rasm.Skia.Panels;
 using Rasm.Skia.Styling;
 using SkiaSharp;
 
@@ -23,6 +24,10 @@ internal sealed record OpenedView(LayoutNode Owner, View.Opening Opening) {
     internal bool Live(HitMap map) => map.Frame(Pane).IsSome || map.Tree(Anchor).Exists(tree => !map.Inert(tree.Pane));
 }
 
+internal sealed record Completion(Seq<Key> Anchor, View.Opening Opening, string Text, Option<View> Matches) {
+    internal bool Holds(Seq<Key> path) => path.Head == Some<Key>(new Key.Path(Anchor));
+}
+
 internal sealed record Openings {
     internal static Openings Idle { get; } = new();
 
@@ -31,6 +36,7 @@ internal sealed record Openings {
     internal HashMap<Seq<Key>, Option<SKPoint>> Open { get; init; }
     internal HashSet<Seq<Key>> Hovered { get; init; }
     internal HashMap<Seq<Key>, Focus> Returns { get; init; }
+    internal Option<Completion> Completing { get; init; }
 
     // --- [VIEWS]
 
@@ -53,11 +59,12 @@ internal sealed record Openings {
         => from held in Layers(layout.Map)
            from owner in layout.Map.Staged(held.Anchor).ToSeq()
            where owner.IntersectsWith(layout.Stage.Detached(layout.Map.Region(held.Anchor)).IfNone(layout.Stage.Bounds))
+           let matches = Completing.Filter(completion => completion.Anchor == held.Anchor).Bind(static completion => completion.Matches)
            let previous = layout.Content(held.Pane).Filter(_ => held.Opening.Trigger is Trigger.Typed && layout.Map.Frame(held.Pane).IsSome)
            select previous.IfNone(() => new PaneContent(held.Pane, Open.Find(held.Anchor).Flatten().Match(
                Some: static _ => (Place)new Place.Pointer(),
                None: () => new Place.Beside(Some(held.Pane))),
-               held.Opening.Tier, held.Opening.Opened.Value) {
+               held.Opening.Tier, matches.IfNone(() => held.Opening.Opened.Value)) {
                Entrance = Some<Entrance>(new Entrance.Grow(new Key.Path(held.Anchor))),
            });
 
@@ -102,12 +109,31 @@ internal sealed record Openings {
         => anchors.Filter(path => !Open.ContainsKey(path))
             .Fold(this, static (held, path) => held with { Open = held.Open.TryAdd(path, None), Hovered = held.Hovered.TryAdd(path) });
 
+    internal Openings Typing(HitMap map, Option<TextSession> session, Openings before, Option<TextSession> was) {
+        Option<Completion> next = session.Bind(typed => Completed(map, typed));
+        bool retyped = session.Exists(typed => typed.Retyped(was));
+        return Kept(next.Match(
+            Some: completion => (completion.Matches.IsSome, retyped) switch {
+                (false, _) => Open.Remove(completion.Anchor),
+                (true, true) => Open.TryAdd(completion.Anchor, None),
+                (true, false) => Open,
+            },
+            None: () => before.Completing.Filter(ended => before.Open.ContainsKey(ended.Anchor)).Map(ended => Open.Remove(ended.Anchor)).IfNone(Open)))
+            with { Completing = next };
+    }
+
+    internal Option<OpenedView> Listing(HitMap map)
+        => Completing.Bind(completion => Layers(map).Find(view => view.Anchor == completion.Anchor));
+
+    private Option<Completion> Completed(HitMap map, TextSession session)
+        => from field in Optional(session.Field as Key.Path)
+           from view in map.Triggers.Find(held => held.Opening.Matching.IsSome && field.Segments.StartsWith(new Key.Path(held.Anchor).Segments))
+           from match in view.Opening.Matching
+           select Completing.Filter(held => ReferenceEquals(held.Opening, view.Opening) && string.Equals(held.Text, session.Selection.Text, StringComparison.Ordinal))
+               .IfNone(() => new Completion(view.Anchor, view.Opening, session.Selection.Text, match(session.Selection.Text)));
+
     internal Openings Kept(HashMap<Seq<Key>, Option<SKPoint>> open)
         => this with { Open = open, Hovered = Hovered.Filter(open.ContainsKey) };
-
-    internal Openings Typed(HitMap map, Seq<Key> focus)
-        => map.Triggers.Filter(held => held.Opening.Trigger is Trigger.Typed && focus.StartsWith(held.Anchor))
-            .Fold(this, static (held, view) => held with { Open = held.Open.TryAdd(view.Anchor, None), Hovered = held.Hovered.Remove(view.Anchor) });
 
     // --- [TIMING]
 

@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.Numerics;
+using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Pixels;
 using UnitsNet;
 using Wacton.Unicolour;

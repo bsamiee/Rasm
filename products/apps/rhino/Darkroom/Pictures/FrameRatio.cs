@@ -2,8 +2,8 @@ using System.Drawing;
 using System.Globalization;
 using System.Numerics;
 using Rasm.Drafting.Sheets;
+using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Render;
-using Rasm.Skia.Editing.Values;
 using Rhino;
 
 namespace Darkroom.Pictures;
@@ -28,7 +28,7 @@ internal closed record FrameRatio {
             }
         }
 
-        public RenderSize.Fixed RenderSize => new(Pixels) { Print = Some((Dpi, PrintUnit)) };
+        public RenderSize.Fixed RenderSize => new(Pixels) { Print = Some(new PrintResolution(Dpi, PrintUnit)) };
 
         internal Option<Factor> SheetAspect {
             get {

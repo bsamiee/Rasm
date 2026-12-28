@@ -1,12 +1,12 @@
 using System.Runtime.CompilerServices;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.Viewport;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
 using Rhino;
 using Rhino.Input;
 using Rhino.Input.Custom;
@@ -111,8 +111,8 @@ internal static class PromptInput {
     extension(Domain<string> domain) {
         internal Fin<string> Entered(string value, [CallerMemberName] string subject = "")
             => domain switch {
-                Domain<string>.Text text => new OptionGrammar.QuotedText(text.Rules).Matches(subject, new ScriptValue.Quoted(value)).Map(_ => value),
-                Domain<string>.File file => new OptionGrammar.FilePath(file.Rules).Matches(subject, new ScriptValue.Quoted(value)).Map(_ => value),
+                Domain<string>.Text text => new OptionGrammar.QuotedText(text.Rules).Matches(subject, value).Map(_ => value),
+                Domain<string>.File file => new OptionGrammar.FilePath(file.Rules).Matches(subject, value).Map(_ => value),
                 Domain<string>.Any or Domain<string>.Measured or Domain<string>.Offered => domain.Admitted(value),
             };
     }

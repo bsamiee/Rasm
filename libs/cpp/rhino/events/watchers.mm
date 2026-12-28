@@ -21,16 +21,16 @@
 #include <vector>
 
 #include "events.h"
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/boundary.hpp"
-#include "rhino/values/callbacks.hpp"
-#include "rhino/values/enumerations.hpp"
-#include "rhino/values/errors.hpp"
-#include "rhino/values/events.h"
-#include "rhino/values/identities.h"
-#include "rhino/values/registrations.hpp"
-#include "rhino/values/text.hpp"
-#include "rhino/values/threads.hpp"
+#include "rhino/arguments.hpp"
+#include "rhino/boundary.hpp"
+#include "rhino/callbacks.hpp"
+#include "rhino/enumerations.hpp"
+#include "rhino/errors.hpp"
+#include "rhino/events.h"
+#include "rhino/identities.h"
+#include "rhino/registrations.hpp"
+#include "rhino/text.hpp"
+#include "rhino/threads.hpp"
 
 namespace rhino::events {
 

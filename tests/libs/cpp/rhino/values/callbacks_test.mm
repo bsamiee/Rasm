@@ -16,7 +16,7 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/values/callbacks.hpp"
+#include "rhino/callbacks.hpp"
 
 namespace rhino::values {
 

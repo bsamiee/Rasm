@@ -131,13 +131,18 @@ public static class Session {
     // --- [ACCESS]
 
     private static Option<HostSession> ResolvePrimary() {
-        lock (s_gate) return s_ambient.Value is { } bound && IsExecuting(bound.Registration) ? Some(bound) : LiveLocked(s_ambient.Value);
+        lock (s_gate) return s_ambient.Value is { } bound && IsExecuting(bound.Registration) ? Some(bound) : LiveLocked(Optional(s_ambient.Value));
     }
 
-    private static Option<HostSession> LiveLocked(HostSession? ambient)
-        => ambient is not null
-            ? Conversions.Present(ambient.Registration.IsLive, ambient)
-            : Optional(s_registrations.Where(static slot => slot.IsLive).MinBy(static slot => slot.Priority)?.LiveSession);
+    private static Option<HostSession> LiveLocked(Option<HostSession> ambient)
+        => ambient.Match(
+            Some: static session => Conversions.Present(session.Registration.IsLive, session),
+            None: static () => Optional(s_registrations.Where(static slot => slot.IsLive).MinBy(static slot => slot.Priority)?.LiveSession));
+
+    internal static IO<Option<HostSession>> Owner
+        => IO.lift(static () => {
+            lock (s_gate) return Optional(s_ambient.Value) || LiveLocked(None);
+        });
 
     public static Fin<HostSession> Current => ResolvePrimary().ToFin(Fault.Of(RhinoReason.Unavailable, typeof(Session)));
 
@@ -151,7 +156,7 @@ public static class Session {
 
     public static Fin<ILogger> Logger => Current.Map(static bound => bound.Logger);
 
-    internal static Fin<PersistentSettings> Settings => Current.Bind(static bound => bound.Settings);
+    public static Fin<PersistentSettings> Settings => Current.Bind(static bound => bound.Settings);
 
     internal static Fin<NativeSession> Native => Current.Bind(static bound => bound.Native);
 
@@ -162,16 +167,18 @@ public static class Session {
             .ToFin(Fault.Of(RhinoReason.Unavailable, assembly));
     }
 
-    public static IO<T> With<T>(HostSession session, IO<T> work)
-        => IO.liftVAsync(async environment => {
-            HostSession? prior = s_ambient.Value;
-            s_ambient.Value = session;
-            try {
-                return await work.RunAsync(environment).ConfigureAwait(false);
-            } finally {
-                s_ambient.Value = prior;
-            }
-        });
+    public static IO<T> With<T>(Option<HostSession> owner, IO<T> work)
+        => owner.Match(
+            Some: session => IO.liftVAsync(async environment => {
+                HostSession? prior = s_ambient.Value;
+                s_ambient.Value = session;
+                try {
+                    return await work.RunAsync(environment).ConfigureAwait(false);
+                } finally {
+                    s_ambient.Value = prior;
+                }
+            }),
+            None: () => work);
 
     public static IO<HostSession> Open(Either<Skin, PlugIn> host, Assembly assembly, ILogger log)
         => OpenCore(
@@ -274,12 +281,9 @@ public static class Session {
     // --- [EXECUTION]
 
     public static Fin<T> Run<T>(IO<T> work, [CallerArgumentExpression(nameof(work))] string operation = "", Option<TraceLink> link = default)
-        => RunCore(work, operation, link, requested: null);
+        => RunIn(None, work, operation, link);
 
-    internal static Fin<T> RunIn<T>(HostSession session, IO<T> work, string operation, Option<TraceLink> link)
-        => RunCore(work, operation, link, session);
-
-    private static Fin<T> RunCore<T>(IO<T> work, string operation, Option<TraceLink> link, HostSession? requested) {
+    internal static Fin<T> RunIn<T>(Option<HostSession> requested, IO<T> work, string operation, Option<TraceLink> link = default) {
         return Joined(IO.lift(() => Reserve(operation, requested)).Bind(held => held.Map(Tracked).IfNone(work)));
 
         IO<T> Tracked(HostSession owner)
@@ -288,23 +292,20 @@ public static class Session {
                 .Bind(static outcome => IO.lift(outcome));
     }
 
-    private static Fin<Option<HostSession>> Reserve(string operation, HostSession? requested = null) {
+    private static Fin<Option<HostSession>> Reserve(string operation, Option<HostSession> requested = default) {
         lock (s_gate) {
-            HostSession? ambient = requested ?? s_ambient.Value;
+            Option<HostSession> ambient = requested || Optional(s_ambient.Value);
             return LiveLocked(ambient).Match(
                 Some: bound => bound.Registration.BeginStart().ToFin(Fault.Of(RhinoReason.Unavailable, operation)).Map(Some),
-                None: () => ambient is not null || s_registrations.Exists(static slot => slot.IsClosingOrOpening)
+                None: () => ambient.IsSome || s_registrations.Exists(static slot => slot.IsClosingOrOpening)
                     ? Fault.Of(RhinoReason.Unavailable, operation) : Option<HostSession>.None);
         }
     }
 
     public static Task<Fin<T>> StartAsync<T>(IO<T> work, [CallerArgumentExpression(nameof(work))] string operation = "", Option<TraceLink> link = default)
-        => StartCoreAsync(work, operation, link, requested: null);
+        => StartInAsync(None, work, operation, link);
 
-    internal static Task<Fin<T>> StartInAsync<T>(HostSession session, IO<T> work, string operation, Option<TraceLink> link)
-        => StartCoreAsync(work, operation, link, session);
-
-    private static Task<Fin<T>> StartCoreAsync<T>(IO<T> work, string operation, Option<TraceLink> link, HostSession? requested)
+    internal static Task<Fin<T>> StartInAsync<T>(Option<HostSession> requested, IO<T> work, string operation, Option<TraceLink> link = default)
         => Reserve(operation, requested).Match(
             Succ: held => held.Match(
                 Some: bound => StartedAsync(bound, work, operation, link).Task,

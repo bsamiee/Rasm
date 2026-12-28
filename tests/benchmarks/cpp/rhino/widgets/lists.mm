@@ -18,10 +18,10 @@
 
 #include "bench/results.hpp"
 #include "bench/runner.hpp"
-#include "rhino/session/library.h"
-#include "rhino/values/errors.h"
-#include "rhino/values/geometry.h"
-#include "rhino/values/identities.h"
+#include "rhino/errors.h"
+#include "rhino/geometry.h"
+#include "rhino/identities.h"
+#include "rhino/session.h"
 #include "scene.hpp"
 
 namespace bench::widgets {

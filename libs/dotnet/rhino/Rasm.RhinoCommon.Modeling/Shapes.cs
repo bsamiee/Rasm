@@ -15,7 +15,7 @@ public abstract record Shapes : IDisposable {
     public abstract Seq<GeometryBase> Geometry { get; }
 
     public Seq<Finding> Findings { get; init; }
-    public virtual Seq<(int Source, Error Error)> Refusals => [];
+    public virtual Seq<(int Source, Error Error)> Refusals { get; init; }
 
     protected virtual IEnumerable<IDisposable> Owned => Geometry.AsEnumerable();
 
@@ -52,14 +52,15 @@ public record Shapes<T>(params Seq<T> Values) : Shapes where T : GeometryBase {
     public override Seq<GeometryBase> Geometry => [.. Values];
 
     public IO<T> Only => IO.lift(() => Claim().Match<Fin<T>>(
-        Some: owned => Values switch {
-            [T only] => Calls.Disposed(owned.Filter(piece => !ReferenceEquals(piece, only))).Return(only),
+        Some: owned => (Refusals, Values) switch {
+            ([_, ..], _) => Calls.Disposed(owned).Return(Refusals.Joined),
+            (_, [T only]) => Calls.Disposed(owned.Filter(piece => !ReferenceEquals(piece, only))).Return(only),
             _ => Calls.Disposed(owned).Return(Fault.Of(RhinoReason.Mismatched, Values.Count)),
         },
         None: static () => Fault.Of(RhinoReason.Unavailable, nameof(Only))));
 
     internal Seq<Finding> Unused(int inputs)
-        => !HasSources ? [] : toSeq(Enumerable.Range(0, inputs).Except(Sources.Flatten())).Strict() switch {
+        => !HasSources ? [] : toSeq(Enumerable.Range(0, inputs).Except(Sources.Flatten()).Except(Refusals.Map(static row => row.Source))).Strict() switch {
             [] => [],
             var unused => [new Finding.Unused(unused)],
         };
@@ -78,9 +79,6 @@ public record Shapes<T>(params Seq<T> Values) : Shapes where T : GeometryBase {
             from report in IO.lift(answer.Report)
             from made in IO.lift(Calls.Validated<T>(answer.Value, nameof(Reported)))
             select (made, report)).BracketFail();
-
-    internal static IO<Shapes<T>> Framed(Plane frame, Func<IO<T>> make)
-        => IO.lift(Fault.Unless(frame.IsValid, RhinoReason.Invalid, frame)).Bind(_ => make()).Map(static piece => new Shapes<T>(piece));
 
     internal static IO<T> Computed(Func<CancellationToken, T?> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
         => (from token in cancelToken
@@ -152,7 +150,7 @@ public closed record Finding {
 
     public sealed record Unused(Seq<int> Inputs) : Finding;
 
-    public sealed record ToleranceRaised : Finding;
+    public sealed record ToleranceRaised(Seq<int> Inputs) : Finding;
 
     public sealed record Code(Enum Value) : Finding;
 

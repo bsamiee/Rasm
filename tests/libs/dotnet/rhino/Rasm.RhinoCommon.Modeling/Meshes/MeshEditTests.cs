@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using CsCheck;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Modeling.Meshes;
 using Rhino.Geometry.MeshRefinements;
 using Xunit;
@@ -23,7 +24,7 @@ public sealed class MeshEditTests {
     public async Task ARejectedSplitCannotLeaveAnEarlierCutOnTheEdge() {
         using Mesh sheet = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(0, 4), new Interval(0, 3), 1, 1);
         Fault<RhinoReason> fault = await Expect.FailReasonAsync(
-            new MeshEdit.SplitEdge(0, [0.25d, 1.1d]).Stepped(ModelGrid.Model).Run(sheet), RhinoReason.OutOfRange);
+            new MeshEdit.SplitEdge(0, Seq(0.25d, 1.1d)).Stepped(ModelGrid.Model).Run(sheet), RhinoReason.OutOfRange);
         Assert.Equal(Some(1), fault.Index);
         Assert.Equal(4, sheet.Vertices.Count);
         Assert.Single(sheet.Faces);
@@ -63,6 +64,48 @@ public sealed class MeshEditTests {
         Assert.Equal(4, closed.Faces.Count);
         Assert.Equal(4d, Math.Abs(closed.Volume()), 32d * ModelGrid.Model.Absolute);
         Assert.Equal(3, open.Faces.Count);
+    }
+
+    // --- [SCANS]
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShortHolesCloseWithTheirNeighborsFacingWhileTheRimOfTheScanStaysOpen(bool reversed) {
+        using Mesh scan = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(0, 6), new Interval(0, 6), 6, 6);
+        Conversions.Present(reversed, scan).Iter(static mesh => mesh.Flip(vertexNormals: true, faceNormals: true, faceOrientation: true));
+        Assert.Equal(1, scan.Faces.DeleteFaces([14]));
+        using Mesh closed = await RhinoHost.RunAsync(new MeshEdit.FillHoles { Longest = Some(5d) }.Single(ModelGrid.Model, scan));
+        Assert.Equal(24d, Assert.Single(await RhinoHost.RunAsync(MeshBoundary.Of(closed))).Length, ModelGrid.Model.Absolute);
+        Assert.Equal(37, closed.Faces.Count);
+        Assert.True(closed.FaceNormals.ComputeFaceNormals());
+        Assert.All(closed.FaceNormals, normal => Assert.Equal(reversed ? -1f : 1f, normal.Z));
+    }
+
+    [Fact]
+    public async Task LooseShellsGoByTheirSizeAcross() {
+        using Mesh scan = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(0, 6), new Interval(0, 6), 1, 1);
+        using Mesh speck = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(20, 21), new Interval(0, 1), 3, 3);
+        scan.Append(speck);
+        using Mesh kept = await RhinoHost.RunAsync(new MeshEdit.CullShells(2d).Single(ModelGrid.Model, scan));
+        Assert.Equal(6d, kept.GetBoundingBox(accurate: true).Max.X);
+        Assert.Single(kept.Faces);
+        _ = await Expect.FailReasonAsync(new MeshEdit.CullShells(2d) { Faces = 2 }.Run(ModelGrid.Model, scan), RhinoReason.Missing);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReliefMovesUnweldedCornersTogether(bool precise) {
+        using Mesh box = Mesh.CreateFromBox(new BoundingBox(-2, -2, -2, 2, 2, 2), 1, 1, 1);
+        box.Unweld(0.5d, modifyNormals: true);
+        box.Vertices.UseDoublePrecisionVertices = precise;
+        MeshField heights = MeshField.Validated(box, MeshVertexSpace.TopologyVertex, toSeq(Enumerable.Repeat(double.Sqrt(3d), 8))).ThrowIfFail();
+        using Mesh raised = await RhinoHost.RunAsync(new MeshEdit.Displace(heights).Single(ModelGrid.Model, box));
+        Assert.True(raised.IsClosed);
+        Assert.Equal(precise, raised.Vertices.UseDoublePrecisionVertices);
+        Assert.Equal(216d, Math.Abs(raised.Volume()), 216d * ModelGrid.Model.Absolute);
+        Assert.Equal(64d, Math.Abs(box.Volume()), 64d * ModelGrid.Model.Absolute);
     }
 
     // --- [REFINEMENT]

@@ -1,8 +1,9 @@
 using System.Runtime.InteropServices;
 using Metal;
-using Rasm.Imaging.Effects.Atmosphere;
+using Rasm.Imaging;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Procedural;
+using Rasm.Imaging.Skies;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
@@ -23,8 +24,8 @@ internal static class Atmospheres {
             radiance: static air => (Table(air, AirTableKind.Depths), Table(air, AirTableKind.Scattering))
                 .Apply(Work (depths, scattered) => new Work.Kernel(Parameters.Of(air).Called("clear_sky_scattering", air.samples), [depths, scattered])).As());
 
-    private static Fin<PixelPass> Table(shader_sky_air air, AirTableKind kind)
-        => PixelExtent.Validated(kind.Width, kind.Height).Map(PixelPass (size) => new PixelPass.Generated(size, new ProceduralField.AirTable(kind == AirTableKind.Radiance ? air : new() { medium = air.medium }, kind)));
+    private static Fin<Picture> Table(shader_sky_air air, AirTableKind kind)
+        => PixelExtent.Validated(kind.Width, kind.Height).Map(Picture (size) => new Picture.Generated(size, new ProceduralField.AirTable(kind == AirTableKind.Radiance ? air : new() { medium = air.medium }, kind)));
 
     // --- [PICTURES]
 

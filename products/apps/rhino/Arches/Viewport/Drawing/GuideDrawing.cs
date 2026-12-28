@@ -1,8 +1,7 @@
 using System.Numerics;
-using Arches.Modeling.Masonry;
-using Arches.Modeling.Placement;
-using Arches.Modeling.Profiles;
+using Arches.Placement;
 using Rasm.Geometry.Curves;
+using Rasm.Masonry.Arches;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Widgets;
@@ -22,13 +21,15 @@ internal static class GuideDrawing {
     public static ColorBinding Caught { get; } = Visible(new ColorBinding.Pair(Rgb(156, 31, 108), Rgb(255, 161, 211)), 4.5d);
     public static ColorBinding Fault { get; } = WidgetStyleSheet.Refused;
 
+    internal static DashPattern Broken { get; } = DashPattern.Of(5d, 4d);
+
     private static readonly WidgetStyle s_ink = new() {
         Stroke = Some<WidgetPaint>(Ink), Ink = Some<WidgetPaint>(Ink), HaloWidth = 0d, Depth = WidgetDepth.XRay,
-        OccludedOpacity = 0.28d, OccludedDash = Mark.Drawn, Reveal = WidgetReveal.Always,
+        OccludedOpacity = 0.28d, OccludedDash = Broken, Reveal = WidgetReveal.Always,
     };
 
     private static readonly WidgetStyle s_struck = s_ink with { Width = Some<Scalar>(1.55d) };
-    private static readonly WidgetStyle s_enclosing = s_ink with { Width = Some<Scalar>(1d), Dash = Mark.Drawn, Opacity = Some<Scalar>(0.64d) };
+    private static readonly WidgetStyle s_enclosing = s_ink with { Width = Some<Scalar>(1d), Dash = Broken, Opacity = Some<Scalar>(0.64d) };
 
     private static readonly Seq<ColorBinding> s_compass = [
         Active,
@@ -65,24 +66,27 @@ internal static class GuideDrawing {
 
     private static WidgetPart Crossed(ScalarPoint center, WidgetStyle style) => WidgetPart.Crosshair(center, 5d) with { Style = style with { Width = Some<Scalar>(1.6d) } };
 
+    internal static bool OnAxis(Complex center) => double.Abs(center.Real) <= ArchProfile.Tolerance;
+
+    internal static Complex Reflect(Complex at, double side) => new(side * at.Real, at.Imaginary);
+
     // --- [SETTING_OUT]
 
     public static Widget SettingOutOf(Arch arch) {
-        (Seq<(CircularArc Arc, bool Enclosing, Seq<Complex> FrontEnds, Seq<Complex> BackEnds)> arcs,
-            Option<(Complex From, Complex To)> crown, bool traced) = SettingOut.Compass(arch);
-        Func<Complex, ColorBinding> paint = CompassPaints(arcs.Filter(static row => !row.Enclosing).Map(static row => row.Arc));
-        Widget marks = Monoid.combine(SettingOut.Marks(arch).Bind(mark =>
+        (Seq<CompassStroke> strokes, Option<(Complex From, Complex To)> crown, bool traced) = arch.Shape.Compass();
+        Func<Complex, ColorBinding> paint = CompassPaints(strokes.Filter(static stroke => !stroke.Enclosing).Map(static stroke => stroke.Arc));
+        Widget marks = Monoid.combine(arch.Shape.Marks(arch.Section).Bind(mark =>
             (mark.Whole ? Seq(1d) : Seq(1d, -1d)).Map(side => Sided(arch, mark, side))));
         Widget struck = traced
             ? TracedProfile(arch, s_struck)
-            : Monoid.combine(arcs.Map(row => Arced(arch, row.Arc, row.Enclosing ? Ink : paint(row.Arc.Center), row.Enclosing, row.FrontEnds, row.BackEnds)));
+            : Monoid.combine(strokes.Map(stroke => Arced(arch, stroke, stroke.Enclosing ? Ink : paint(stroke.Arc.Center))));
         Widget bridge = crown.Map(segment =>
             (Widget)Trace(new Primitive.Path(arch.At(segment.From), arch.At(segment.To)), s_struck)).IfNone(Widget.Empty);
         return marks + struck + bridge;
     }
 
     public static Widget SettingOutBeside(Arch arch)
-        => arch.Shape.Type.Focus.IsSome
+        => arch.Shape.Type.HasSkewback
             ? Widget.Empty
             : TracedProfile(arch, s_struck with { Width = Some<Scalar>(2d), Opacity = Some<Scalar>(0.7d) });
 
@@ -90,12 +94,16 @@ internal static class GuideDrawing {
 
     private static Widget Sided(Arch arch, Mark mark, double side) {
         WidgetStyle style = s_ink with {
-            Dash = mark.Dash,
-            Width = Some<Scalar>(mark.Width),
-            Opacity = Some<Scalar>(mark.Opacity.IfNone(0.62d) * (side > 0d ? 1d : 0.5d)),
-            HaloWidth = mark.Opacity.Map(static _ => 0d),
+            Dash = mark.Line switch {
+                MarkLine.Struck => None,
+                MarkLine.Guide => Broken,
+                MarkLine.Extension => DashPattern.Of(2d, 4d),
+                MarkLine.Chain => DashPattern.Of(0.1d, 4.5d),
+            },
+            Width = Some<Scalar>(mark.Line is MarkLine.Chain ? 2.4d : 1.1d),
+            Opacity = Some<Scalar>((mark.Minor ? 0.34d : 0.62d) * (side > 0d ? 1d : 0.5d)),
         };
-        ScalarPoint At(Complex at) => arch.At(SettingOut.Reflect(at, side));
+        ScalarPoint At(Complex at) => arch.At(Reflect(at, side));
         return mark switch {
             Mark.Trace { Through: var points, Length: var length } => Trace(new Primitive.Path(points.Map(At).Strict()), style)
                 + Caption(At(points[points.Count / 2]), length),
@@ -115,13 +123,13 @@ internal static class GuideDrawing {
     }
 
     private static Widget Measured(Arch arch, Mark.Measure mark, WidgetStyle style, double side, Complex direction, double length) {
-        WidgetPart start = WidgetPart.Anchored(arch.At(SettingOut.Reflect(mark.From, side)));
+        WidgetPart start = WidgetPart.Anchored(arch.At(Reflect(mark.From, side)));
         Complex normal = Complex.ImaginaryOne * direction;
-        double across = mark.Away < 0d ? normal.Imaginary : normal.Real;
-        Complex tick = SettingOut.Reflect(double.CopySign(1d, across) * normal, side);
-        Complex shift = mark.Away * tick;
+        double across = mark.Side < 0 ? normal.Imaginary : normal.Real;
+        Complex tick = Reflect(double.CopySign(1d, across) * normal, side);
+        Complex shift = 18d * mark.Side * tick;
         Scalar unit = new Scalar.PointAt(start);
-        ScalarPoint At(Complex at, double end = 0d) => ((ScalarPoint)arch.At(SettingOut.Reflect(at, side)))
+        ScalarPoint At(Complex at, double end = 0d) => ((ScalarPoint)arch.At(Reflect(at, side)))
             .Offset(arch.Facing, (shift.Real + tick.Real * end) * unit, (shift.Imaginary + tick.Imaginary * end) * unit);
         WidgetPart spine = Traces(style, [new Primitive.Path(At(mark.From), At(mark.To)),
             .. Seq(mark.From, mark.To).Map<Primitive>(end => new Primitive.Path(At(end, -4d), At(end, 4d)))]);
@@ -132,7 +140,7 @@ internal static class GuideDrawing {
     }
 
     private static Widget Opened(Arch arch, Mark.Angle mark, WidgetStyle style, double side) {
-        Rhino.Geometry.Plane plane = arch.Facing with { Origin = arch.At(SettingOut.Reflect(mark.At, side)) };
+        Rhino.Geometry.Plane plane = arch.Facing with { Origin = arch.At(Reflect(mark.At, side)) };
         WidgetPart vertex = WidgetPart.Anchored(plane.Origin);
         Scalar radius = (30d * new Scalar.PointAt(vertex)).Min(0.16d * arch.Length);
         double from = side > 0d ? mark.From : double.Pi - mark.From;
@@ -145,44 +153,45 @@ internal static class GuideDrawing {
                 ScalarPoint.Polar(plane, 1.75d * radius, (from + to) / 2d), LabelPlace.Beside) : Widget.Empty);
     }
 
-    private static Widget Arced(Arch arch, CircularArc arc, ColorBinding paint, bool enclosing, Seq<Complex> front, Seq<Complex> back) {
+    private static Widget Arced(Arch arch, CompassStroke stroke, ColorBinding paint) {
+        CircularArc arc = stroke.Arc;
         PlanarCircle circle = arc.Circle;
-        WidgetStyle style = (enclosing ? s_enclosing : s_struck) with { Stroke = Some<WidgetPaint>(paint) };
+        WidgetStyle style = (stroke.Enclosing ? s_enclosing : s_struck) with { Stroke = Some<WidgetPaint>(paint) };
         double start = double.Asin(double.Clamp((-arch.Stilt / arch.Length - circle.Center.Imaginary) / circle.Radius, -1d, 1d));
-        return Monoid.combine(Seq((Side: 1d, Ends: front), (Side: -1d, Ends: back)).Map(row => {
-            Complex pole = SettingOut.Reflect(circle.Center, row.Side);
+        return Monoid.combine(Seq((Side: 1d, Ends: stroke.FrontEnds), (Side: -1d, Ends: stroke.BackEnds)).Map(row => {
+            Complex pole = Reflect(circle.Center, row.Side);
             Rhino.Geometry.Plane plane = arch.Facing with { Origin = arch.At(pole) };
-            double from = SettingOut.Reflect(arc.Start - circle.Center, row.Side).Phase;
+            double from = Reflect(arc.Start - circle.Center, row.Side).Phase;
             double to = from + row.Side * arc.Sweep;
             WidgetStyle half = row.Side > 0d ? style : style with { Opacity = Some(0.5d * style.Opacity.IfNone(1d)) };
             Widget curve = Trace(new Primitive.Sector(plane, circle.Radius * arch.Length, double.Min(from, to), double.Max(from, to)), half);
-            Widget continuation = circle.Radius <= 8d && (row.Side > 0d || !SettingOut.Axis(pole))
+            Widget continuation = circle.Radius <= 8d && (row.Side > 0d || !OnAxis(pole))
                 ? Trace(new Primitive.Sector(plane, circle.Radius * arch.Length, start, double.Pi - start),
-                    half with { Width = Some<Scalar>(1d), Dash = Mark.Drawn, Opacity = Some(0.32d * half.Opacity.IfNone(1d)) })
+                    half with { Width = Some<Scalar>(1d), Dash = Broken, Opacity = Some(0.32d * half.Opacity.IfNone(1d)) })
                 : Widget.Empty;
-            return continuation + curve + (SettingOut.Near(circle.Radius) ? Radii(arch, circle, half, paint, row.Side, row.Ends) : Widget.Empty);
+            return continuation + curve + (stroke.CenterInReach ? Radii(arch, circle, half, paint, row.Side, row.Ends) : Widget.Empty);
         }));
     }
 
     private static Widget Radii(Arch arch, PlanarCircle circle, WidgetStyle style, ColorBinding paint, double side, Seq<Complex> ends) {
-        ScalarPoint At(Complex at) => arch.At(SettingOut.Reflect(at, side));
+        ScalarPoint At(Complex at) => arch.At(Reflect(at, side));
         ScalarPoint center = At(circle.Center);
         return Traces(style with { Width = Some<Scalar>(1d), Dash = DashPattern.Of(2d, 3d), Opacity = Some(0.64d * style.Opacity.IfNone(1d)) },
                    ends.Map<Primitive>(end => new Primitive.Path(center, At(end))))
              + (side > 0d && ends is [var first, ..] ? Label(Readout.Of($"R {Readout.Length(circle.Radius * arch.Length)}"),
                  center.Toward(At(first), 0.5d), LabelPlace.Beside, Some<WidgetPaint>(Visible(paint, 4.5d))) : Widget.Empty)
-             + (side > 0d || !SettingOut.Axis(circle.Center) ? Crossed(center, style) : Widget.Empty);
+             + (side > 0d || !OnAxis(circle.Center) ? Crossed(center, style) : Widget.Empty);
     }
 
     // --- [STONEWORK]
 
     public static Widget Beds(Arch arch, RingSection section)
         => Traces(s_ink with { Width = Some<Scalar>(1.3d) },
-            SettingOut.Beds(section).Map<Primitive>(bed => new Primitive.Path(arch.At(bed.Inner), arch.At(bed.Outer))));
+            section.Beds.Tail.Init.Map<Primitive>(along => new Primitive.Path(arch.At(section.Inner(along)), arch.At(section.Outer(along)))));
 
     public static Widget Joints(Arch arch)
         => arch.Section.Map(section => {
-            Seq<(Complex At, Complex Foot)> guides = SettingOut.JointCenters(arch, section);
+            Seq<(Complex At, Complex Foot)> guides = section.JointCenters;
             return Beds(arch, section).Styled(new WidgetStyle { Opacity = Some<Scalar>(0.8d) })
                 + Traces(s_ink with { Width = Some<Scalar>(1d), Opacity = Some<Scalar>(0.3d), HaloWidth = 0d },
                     guides.Map<Primitive>(guide => new Primitive.Path(arch.At(guide.Foot), arch.At(guide.At))))
@@ -190,9 +199,9 @@ internal static class GuideDrawing {
         }).IfNone(Widget.Empty);
 
     public static Widget Plan(Arch arch)
-        => SettingOut.Footprint(arch).Map(plan => {
+        => arch.Footprint().Map(plan => {
             WidgetStyle edge = s_ink with { Width = Some<Scalar>(1.2d), Opacity = Some<Scalar>(0.8d) };
-            WidgetStyle jamb = edge with { Opacity = Some<Scalar>(0.7d), Dash = Mark.Drawn };
+            WidgetStyle jamb = edge with { Opacity = Some<Scalar>(0.7d), Dash = Broken };
             return new WidgetPart(new Primitive.Path(plan.Front.From, plan.Front.To, plan.Back.To, plan.Back.From) { Closed = true }) {
                 Role = WidgetRole.Sweep,
                 Style = new WidgetStyle { Width = Some<Scalar>(0d), Fill = WidgetStyleSheet.Tint(WidgetStyleSheet.Ink, 0.08d), Reveal = WidgetReveal.Always },

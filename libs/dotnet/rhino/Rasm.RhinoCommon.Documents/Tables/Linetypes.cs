@@ -31,8 +31,8 @@ public sealed class Linetypes : CurrentTable<Linetype> {
 
     public override IO<Linetype> Find(RhinoDoc doc, ComponentRef<Linetype> address)
         => address switch {
-            ComponentRef<Linetype>.ByIndex { Index: < 0 and var index } => IO.lift(() => Conversions.Required(doc.Linetypes.FindIndex(index), subject: address)).OnMainThread,
-            ComponentRef<Linetype>.ByIndex or ComponentRef<Linetype>.ById or ComponentRef<Linetype>.ByName => base.Find(doc, address),
+            int index when index < 0 => IO.lift(() => Conversions.Required(doc.Linetypes.FindIndex(index), subject: index)).OnMainThread,
+            Guid or int or string => base.Find(doc, address),
         };
 
     protected override Linetype Fresh() => new();
@@ -47,13 +47,15 @@ public sealed class Linetypes : CurrentTable<Linetype> {
 
     protected override bool Write(RhinoDoc doc, Linetype row, int index) => doc.Linetypes.Modify(row, index, quiet: true);
 
+    protected override Option<Func<RhinoDoc, int, bool>> Restore => Some<Func<RhinoDoc, int, bool>>(static (doc, index) => doc.Linetypes.Undelete(index));
+
     protected override int CurrentIndex(RhinoDoc doc) => doc.Linetypes.CurrentLinetypeIndex;
 
     protected override bool Activate(RhinoDoc doc, int index) => doc.Linetypes.SetCurrentLinetypeIndex(index, quiet: true);
 
     protected override Option<Func<RhinoDoc, int>> Unused => Some<Func<RhinoDoc, int>>(static doc => doc.Linetypes.PurgeUnused());
 
-    protected override Func<Linetype, bool> InUse(RhinoDoc doc) {
+    protected internal override Func<Linetype, bool> InUse(RhinoDoc doc) {
         Func<Linetype, bool> styled = SectionStyles.Uses<Linetype>(doc, static style => style.BoundaryLinetypeIndex);
         return row => row.InUse || row.Index == doc.Linetypes.CurrentLinetypeIndex || styled(row);
     }
@@ -172,8 +174,7 @@ public sealed class Linetypes : CurrentTable<Linetype> {
     // --- [TABLES]
 
     public static IO<int> LoadDefaults(RhinoDoc doc, bool ignoreDeleted = false)
-        => Commits.Commit(doc, nameof(LoadDefaults), IO.lift(() => doc.Linetypes.LoadDefaultLinetypes(ignoreDeleted)), new Redraw.Silent())
-            .Map(static committed => committed.Value).OnMainThread;
+        => Commits.Write(doc, IO.lift(() => doc.Linetypes.LoadDefaultLinetypes(ignoreDeleted)));
 
     public static IO<LinetypeRef> ForObject(RhinoDoc doc, RhinoObject target)
         => IO.lift(() => Conversions.Required(LinetypeRef.FromHost(doc.Linetypes.LinetypeIndexForObject(target)), subject: target.Id)).OnMainThread;
@@ -190,18 +191,17 @@ public sealed class Linetypes : CurrentTable<Linetype> {
         }).OnMainThread;
 
     public static IO<Unit> WriteTable(RhinoDoc doc, LinetypeTableState state)
-        => Commits.Commit(doc, nameof(WriteTable),
+        => Commits.Write(doc,
             from source in IO.lift(Conversions.Known(state.CurrentLinetypeSource))
             from scale in IO.lift(Fault.Unless(state.LinetypeScale is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, state.LinetypeScale))
             from current in state.Current switch {
                 BuiltInLinetype pattern when pattern == BuiltInLinetype.ByLayer => IO.lift(Fault.Unless(source is ObjectLinetypeSource.LinetypeFromLayer, RhinoReason.Declined, state)),
                 BuiltInLinetype pattern when pattern == BuiltInLinetype.ByParent => IO.lift(Fault.Unless(source is ObjectLinetypeSource.LinetypeFromParent, RhinoReason.Declined, state)),
                 Linetype custom => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, custom.Name)),
-                BuiltInLinetype or ComponentRef<Linetype> => state.Current.Resolve(doc).Bind(index => Table.MakeCurrent(doc, new ComponentRef<Linetype>.ByIndex(index))),
+                BuiltInLinetype or ComponentRef<Linetype> => state.Current.Resolve(doc).Bind(index => Table.MakeCurrent(doc, index)),
             }
             from written in IO.lift(() => { (doc.Linetypes.CurrentLinetypeSource, doc.Linetypes.LinetypeScale) = (source, state.LinetypeScale); })
-            select written,
-            new Redraw.Silent()).Map(static _ => unit).OnMainThread;
+            select written);
 
     // --- [PREVIEW]
 

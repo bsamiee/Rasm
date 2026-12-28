@@ -17,16 +17,20 @@ public sealed record FolderAddress(FolderPath Root, Durability Durability = Dura
     internal const string Lock = ".lock";
     internal const string Complete = ".published";
 
-    private static readonly FrozenSet<string> s_hidden = FrozenSet.Create(StringComparer.OrdinalIgnoreCase, Meta, Manifest, Lock, FilePublication.Temporary.To());
+    private static readonly FrozenSet<string> s_hidden = FrozenSet.Create(StringComparer.OrdinalIgnoreCase, Meta, Manifest, Lock, FileStage.Temporary.To());
     private static readonly FrozenDictionary<string, (CodecKind Kind, int Order)> s_formats
         = CodecKind.Items.Index().ToFrozenDictionary(static row => $"{FileExtension.Mark}{row.Item.Key}",
             static row => (Kind: row.Item, Order: row.Index), StringComparer.OrdinalIgnoreCase);
+
+    public IO<Instant> Clock
+        => NativeFiles.Answered(Root, NativeFiles.OffUi(IO.lift(() => Directory.CreateDirectory(Root))).Bind(_ => FileStage.Reserved(Root)
+            .Using(static folder => IO.lift(() => Directory.GetLastWriteTimeUtc(folder).ToInstant()), FileStage.Removed)));
 
     public static Operation<long> ScanUnordered(Option<string> prefix, Func<BlobMeta, IO<bool>> continueAfter, Option<int> limit = default)
         => Operation.For<FolderInterpreter, long>(Replay.Once, (store, _) => store.ScanBlobsUnordered(prefix, continueAfter, limit));
 
     protected internal override IO<StoreInterpreter> Connect(IO<Instant> now)
-        => FilePublication.OffUi(FilePublication.Answered(Root, IO.lift(() => Directory.CreateDirectory(Root))))
+        => NativeFiles.OffUi(NativeFiles.Answered(Root, IO.lift(() => Directory.CreateDirectory(Root))))
             .Map(StoreInterpreter (_) => new FolderInterpreter(now, this, AtomHashMap<FilePath, StageLock>(), None));
 
     internal static bool Concealed(string relative) => toSeq(relative.Split('/')).Exists(static segment => Hidden(segment));
@@ -47,7 +51,7 @@ public sealed record FolderAddress(FolderPath Root, Durability Durability = Dura
 
     internal Fin<FolderPath> ResolvedFolder(string key) => Parts(key).Bind(Root.Subfolder);
 
-    internal string Staging => Path.Join(Root.To(), FilePublication.Temporary.To());
+    internal string Staging => Path.Join(Root.To(), FileStage.Temporary.To());
 
     internal Fin<T> Staged<T>(string key) where T : DomainType<T, string>
         => Parts(key).Bind(parts => T.From(Path.Join([Staging, .. parts.Map(static part => part.To())])));

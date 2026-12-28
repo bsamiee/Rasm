@@ -9,9 +9,9 @@
 
 #include "rhino/document/history.h"
 #include "rhino/document/snapshots.h"
-#include "rhino/session/library.h"
-#include "rhino/values/errors.h"
-#include "rhino/values/identities.h"
+#include "rhino/errors.h"
+#include "rhino/identities.h"
+#include "rhino/session.h"
 #include "rhino/widgets/lists.h"
 #include "rhino_host/headless_document.hpp"
 #include "rhino_host/library_session.hpp"

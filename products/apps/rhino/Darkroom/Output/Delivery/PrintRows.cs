@@ -1,13 +1,14 @@
 using Darkroom.Output.Formats;
 using Darkroom.Output.Proofs;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
 using Rasm.Imaging.Effects;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.UI;
 using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Forms;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Controls.Images;
 using Rasm.Storage.Files;
 
 namespace Darkroom.Output.Delivery;
@@ -49,12 +50,8 @@ internal static class PrintRows {
             .Map(error => (Path: file.Destination, Error: error));
         Option<Error> error = failure.Map(static held => held.Error);
         Seq<LayerKey> layers = preview.Map(stack => target.IncludedLayers(stack, Some(file.Channels.IfNone([])))).IfNone([]);
-        bool beside = workspace.View.OutputProof.Exists(proof => proof is OutputProof.Beside held && held.Files.Exists(id => id == file.Identity));
+        bool beside = workspace.View.OutputProof.Exists(proof => proof is OutputProof.Beside held && held.Prints.Exists(version => version == new OutputProof.ComparedPrint(file.Identity)));
         return new Item<Seq<PlannedFile.Print>>(file.DisplayName) {
-            Picture = from stack in preview
-                      from cover in target.Cover(stack, layers)
-                      select (ItemPicture)new ItemPicture.Drawn(ProofImages.Displayed(
-                          ProofImages.Print(workspace.Document, file, stack, cover), file.DisplayName, ProofImages.Mapping(target, cover))),
             Note = Some(string.Join(" · ", [
                 .. status.Reading.ToSeq(), FileRows.SizeText(status.Size),
                 .. Count("Files.FrameCount", series.Count).ToSeq(),
@@ -67,7 +64,10 @@ internal static class PrintRows {
             Progress = status.Indicator(error),
             Actions = status.Actions<Seq<PlannedFile.Print>>(workspace, plan, error, Some(file)).Add(Row.Run<Seq<PlannedFile.Print>>(
                 Wording.Write(LocalText.Culture, beside ? "Files.Proof.TakeOut" : "Files.Proof.Compare"), _ => OutputProof.Beside.Toggle(workspace, plan, file))),
-        };
+        }.Styled(picture: from stack in preview
+                  from cover in target.Cover(stack, layers)
+                  select (ItemPicture)new ItemPicture.Drawn(ProofImages.Displayed(
+                      ProofImages.Print(workspace.Document, file, stack, cover), file.DisplayName, ProofImages.Mapping(target, cover))));
     }
 
     private static Option<string> Count(string key, int count)

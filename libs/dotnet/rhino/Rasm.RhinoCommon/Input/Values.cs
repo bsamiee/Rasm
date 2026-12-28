@@ -1,4 +1,6 @@
-using Rasm.Storage.Files;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
@@ -7,11 +9,9 @@ using Rasm.RhinoCommon.UI.Notices;
 using Rasm.RhinoCommon.UI.StockDialogs;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.Viewport;
-using Rasm.Traversals;
 using Rasm.Skia.Controls.Fields;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Interfaces;
+using Rasm.Storage.Files;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
 using Rhino.Input;
@@ -48,7 +48,6 @@ public sealed record ValueRequest<T>(Domain<T> Allowed) : Request<Entered<T>> wh
 
     internal override IO<TOut> Ask<TOut>(RhinoDoc doc, Asked<TOut> asked, Func<Entered<T>, IO<TOut>> answered)
         => (Allowed, this, answered) switch {
-            (Domain<Unit>.Any, _, _) => asked.Run(doc, static () => new GetOption(), static (getter, _) => IO.lift(getter.Get), static _ => []),
             (Domain<T>.Measured { Scale: { Notation: Notation.Spatial { Power: 1 } } scale }, _, _) when asked.Bare
                 => ActiveSpace(doc).Bind(space => DocumentUnits.Read(doc, space).Bind(units =>
                    asked.Closed(doc, IO.lift(() => (RhinoGet.GetDistance(asked.Shown,

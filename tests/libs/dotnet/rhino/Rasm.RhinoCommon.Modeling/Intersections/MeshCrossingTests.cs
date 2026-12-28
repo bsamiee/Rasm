@@ -47,9 +47,8 @@ public sealed class MeshCrossingTests {
         Assert.NotNull(first);
         Assert.NotNull(crossing);
         MeshClashes contact = new(0.1d) { MaximumEvents = 8 };
-        MeshClash hit = Assert.Single(await RhinoHost.RunAsync(contact.Run(new Operands<Mesh>([first, crossing, first]))));
-        Assert.NotSame(hit.MeshA, hit.MeshB);
-        Assert.Contains(first, new[] { hit.MeshA, hit.MeshB });
-        Assert.Contains(crossing, new[] { hit.MeshA, hit.MeshB });
+        (int a, int b, Point3d point, double _) = Assert.Single(await RhinoHost.RunAsync(contact.Run(new Operands<Mesh>([first, crossing, first]))));
+        Assert.Equal([0, 1], new[] { a, b }.Order());
+        Assert.True(point.IsValid);
     }
 }

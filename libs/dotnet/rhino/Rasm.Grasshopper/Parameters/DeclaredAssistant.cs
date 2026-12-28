@@ -1,7 +1,9 @@
 using System.Collections.Generic;
+using System.Diagnostics;
 using Grasshopper2;
 using Grasshopper2.Data;
 using Grasshopper2.Display;
+using Grasshopper2.Doc;
 using Grasshopper2.Parameters;
 using Grasshopper2.Parsing;
 using Grasshopper2.Types;
@@ -10,19 +12,25 @@ using Grasshopper2.Types.Shapes;
 using Grasshopper2.UI;
 using Grasshopper2.UI.Icon;
 using GrasshopperIO;
+using Rasm.Grasshopper.Solutions;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
-using Rhino.DocObjects;
-using Rhino.FileIO;
 
 namespace Rasm.Grasshopper.Parameters;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition, Option<TextForm<T>> syntax, Seq<string> constructors,
+internal interface IModelParts {
+    public Option<Seq<ModelPart>> PartsOf(IPear pear);
+}
+
+internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition, Option<TextForm<T>> syntax, Seq<string> constructors, Seq<Conversion> accepted,
     Func<Nomen, Access, AbstractParameter> create)
-    : TypeAssistant<T>(Naming.Format<T>(casing: Prose.GrammarCasing.Lower)), ITypeAssistant where T : notnull {
+    : TypeAssistant<T>(Naming.Format<T>(casing: Prose.GrammarCasing.Lower)), ITypeAssistant, IModelParts where T : notnull {
+    private readonly Seq<Conversion> _accepted = accepted;
+    private readonly Func<Type, Option<IGathering<T>>> _gathering = memoUnsafe<Type, Option<IGathering<T>>>(item =>
+        accepted.Choose(static conversion => Optional(conversion as IGathering<T>)).Find(gathering => gathering.Takes(item)));
 
     // --- [IDENTITY]
 
@@ -33,6 +41,45 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition, Option<
     public override IIcon Icon => definition.Icon.IfNone(() => base.Icon);
 
     public override IEnumerable<string> Constructors => constructors;
+
+    // --- [CONVERSIONS]
+
+    internal bool Gathers { get; } = accepted.Exists(static conversion => conversion is IGathering<T>);
+
+    internal Seq<string> Accepts
+        => _accepted.Map(static conversion => string.Concat(
+            Naming.Format(conversion.Source, conversion is IGathering<T> ? Prose.GrammarNumber.Plural : Prose.GrammarNumber.Singular, casing: Prose.GrammarCasing.Upper),
+            ": ", conversion.Explanation)).Strict();
+
+    internal SolutionData Collected(Solution solution, ITree[] sources) {
+        long started = Stopwatch.GetTimestamp();
+        ConversionRecord record = new();
+        Tree<T> tree = Taken(Garden.MergeITrees(sources), record, solution.Token);
+        SolutionData result = SolutionData.FromData(solution.Id, Stopwatch.GetElapsedTime(started), tree);
+        result.AddMessages(Messages.FromConversionRecord(record));
+        return result;
+    }
+
+    internal Tree<T> Taken(ITree tree, ConversionRecord record, CancellationToken token)
+        => tree switch {
+            Tree<T> held => held,
+            { PathCount: 0 } => Garden.TreeEmpty<T>(),
+            _ => Garden.TreeFromTwigs(tree.Paths, tree.AllTwigs.Select(twig => Taken(twig, record, token)).ToArray()),
+        };
+
+    private Twig<T> Taken(ITwig twig, ConversionRecord record, CancellationToken token)
+        => twig.ItemCount is 0 ? Garden.TwigNulls<T>(twig.LeafCount) : _gathering(twig.Constraint).Match(
+            Some: gathering => Garden.TwigFromPears<T>([gathering.Gathered(twig, record, token)]),
+            None: () => twig.Constraint.IsSealed || !twig.NonNullPears.Any(pear => _gathering(pear.Type).IsSome) ? twig.TryConvert<T>(token, record) : Mixed(twig, record, token));
+
+    private Twig<T> Mixed(ITwig twig, ConversionRecord record, CancellationToken token)
+        => Garden.TwigFromPears(twig.Pears.Select((pear, index) => (Pear: pear, Index: index, Gathering: Optional(pear).Bind(held => _gathering(held.Type))))
+            .GroupBy(static row => (row.Gathering, Index: row.Gathering.IsSome ? -1 : row.Index), static row => row.Pear)
+            .Select(group => (Branch: Garden.ITwigFromPears(group), group.Key.Gathering))
+            .Select(set => set.Gathering.Match(
+                Some: gathering => gathering.Gathered(set.Branch, record, token),
+                None: () => set.Branch.TryConvert<T>(token, record)[0]))
+            .ToArray());
 
     // --- [VALUES]
 
@@ -55,7 +102,7 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition, Option<
 
     public override bool Test(T instance, out string invalidReason)
         => (invalidReason = string.Join(System.Environment.NewLine, definition.Invalid(instance).ToSeq()
-            + definition.Parts(instance).Choose(static part => part.IsValidWithLog(out string log) ? None : Some(log)))).Length is 0;
+            + definition.Shapes(Garden.Pear(instance)).Choose(static part => part.IsValidWithLog(out string log) ? None : Some(log)))).Length is 0;
 
     // --- [TEXT]
 
@@ -96,14 +143,16 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition, Option<
     public override void Draw(Pear<T> pear, DisplayBag bag)
         => definition.Geometry.Bind(static role => role.Draw).Match(
             Some: draw => draw(pear, bag),
-            None: () => definition.Parts(pear.Item).Iter(part => Assistant(part)
-                .Filter(static assistant => assistant.ZupportsDraw).Iter(assistant => assistant.Draw(Garden.IPear(part, pear.Meta), bag))));
+            None: () => PartsOf(pear).Match(
+                Some: static parts => parts.Bind(static part => TypeDefinition.Placed(part, Rhino.Geometry.Transform.Identity)),
+                None: () => definition.Shapes(pear).Map(static shape => (Shape: shape, HasMaterial: false)))
+                .Iter(row => ignore(row.HasMaterial && row.Shape is Brep or Surface or SubD or Mesh
+                    ? fun(() => bag.AddCurves(Wires(row.Shape).Map(curve => Garden.Pear(curve, pear.Meta))))()
+                    : Assistant(row.Shape).Filter(static assistant => assistant.ZupportsDraw).Iter(assistant => assistant.Draw(Garden.IPear(row.Shape, pear.Meta), bag)))));
 
-    public override IEnumerable<GeometryBase> ToGeometry(Pear<T> pear) => definition.Parts(pear.Item);
+    public Option<Seq<ModelPart>> PartsOf(IPear pear) => definition.HasParts && pear is Pear<T> held ? Some(definition.Parts(held)) : None;
 
-    public override ObjectAttributes ModifyBakeAttributes(Pear<T> pear, RhinoDoc document, ObjectAttributes initial) => Attributed(pear, initial);
-
-    public override ObjectAttributes ModifyBakeAttributes(Pear<T> pear, File3dm file, ObjectAttributes initial) => Attributed(pear, initial);
+    public override IEnumerable<GeometryBase> ToGeometry(Pear<T> pear) => definition.Shapes(pear);
 
     public override object? Transform(T instance, Transform matrix)
         => matrix.IsValid ? definition.Geometry.Map(object (role) => role.Transformed(instance, matrix)).IfNone(() => base.Transform(instance, matrix)) : null;
@@ -114,10 +163,10 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition, Option<
             None: () => base.Deform(instance, morph));
 
     public override BoundingBox BoundingBox(T instance)
-        => definition.Parts(instance).Map(static part => part.GetBoundingBox(accurate: true)).Fold(Rhino.Geometry.BoundingBox.Empty, Rhino.Geometry.BoundingBox.Union);
+        => definition.Shapes(Garden.Pear(instance)).Map(static part => part.GetBoundingBox(accurate: true)).Fold(Rhino.Geometry.BoundingBox.Empty, Rhino.Geometry.BoundingBox.Union);
 
     public override BoundingBox TransformBox(T instance, Transform transformation)
-        => definition.Parts(instance).Map(part => part.GetBoundingBox(transformation)).Fold(Rhino.Geometry.BoundingBox.Empty, Rhino.Geometry.BoundingBox.Union);
+        => definition.Shapes(Garden.Pear(instance)).Map(part => part.GetBoundingBox(transformation)).Fold(Rhino.Geometry.BoundingBox.Empty, Rhino.Geometry.BoundingBox.Union);
 
     public override bool ClosestPoint(T instance, Point3d locus, out Point3d site)
         => Answered(
@@ -179,21 +228,31 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition, Option<
 
     // --- [PARTS]
 
-    private ObjectAttributes Attributed(Pear<T> pear, ObjectAttributes initial) => definition.Geometry.Map(role => role.Attributes(pear, initial)).IfNone(initial);
+    private static Seq<Curve> Wires(GeometryBase shape)
+        => shape switch {
+            Brep brep => toSeq(brep.DuplicateEdgeCurves()),
+            SubD subD => toSeq(subD.DuplicateEdgeCurves()),
+            Mesh mesh => toSeq(Enumerable.Range(0, mesh.TopologyEdges.Count)).Map(Curve (edge) => new LineCurve(mesh.TopologyEdges.EdgeLine(edge))).Strict(),
+            Surface surface => Optional(surface.ToBrep()).Map(static converted => {
+                using Brep brep = converted;
+                return toSeq(brep.DuplicateEdgeCurves()).Strict();
+            }).IfNone([]),
+            _ => [],
+        };
 
     private Option<ITypeAssistant> Assistant(GeometryBase part)
         => Optional(TypeAssistantServer.FindByValue(part)).Filter(assistant => !ReferenceEquals(assistant, this));
 
     private Option<Point3d> Reached(T instance, Point3d locus, Func<ITypeAssistant, GeometryBase, Point3d, Option<Point3d>> find, Func<double, double, bool> better)
-        => definition.Parts(instance)
+        => definition.Shapes(Garden.Pear(instance))
             .Choose(part => Assistant(part).Bind(assistant => find(assistant, part, locus)).Filter(static site => site.IsValid)
                 .Map(point => (Point: point, Distance: point.DistanceToSquared(locus))).Filter(static row => double.IsFinite(row.Distance)))
             .Fold(Option<(Point3d Point, double Distance)>.None, (best, hit) => best.Filter(held => !better(hit.Distance, held.Distance)) || Some(hit))
             .Map(static hit => hit.Point);
 
     private bool Centroid(Metric metric, T instance, out double size, out Point3d centroid) {
-        bool measured = Answered(Some(metric).Filter(definition.Measures).Map(_ => definition.Parts(instance))
-            .Filter(parts => metric != Metric.Volume || definition.Geometry.IsSome || parts.ForAll(static part => part is Brep { IsSolid: true }))
+        bool measured = Answered(Some(metric).Filter(definition.Measures).Map(_ => definition.Shapes(Garden.Pear(instance)))
+            .Filter(shapes => metric != Metric.Volume || definition.Geometry.IsSome || shapes.ForAll(static shape => shape is Brep { IsSolid: true }))
             .Bind(metric.Measured), (0d, Point3d.Origin), out (double Size, Point3d Centroid) held);
         (size, centroid) = held;
         return measured;

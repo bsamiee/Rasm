@@ -1,12 +1,11 @@
 using System.Numerics;
 using CsCheck;
 using NodaTime;
-using Rasm.Testing;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
@@ -16,6 +15,7 @@ using Rasm.Skia.Plotting;
 using Rasm.Skia.Rendering;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Tests.Rendering;
+using Rasm.Testing;
 using SkiaSharp;
 using Wacton.Unicolour.Datasets;
 using Xunit;
@@ -317,9 +317,9 @@ public sealed class PlottingTests(RasterFixture ui) {
         Chart chart = new(new Series("Reading", new Figure.Path([Vector2.Zero, Vector2.One]))) {
             Plane = fitted,
             Guides = Some(Seq<Guide>()),
-            Navigation = new Bound<PlotPlane>(new Key.Ordinal(1), "Viewport", Some<PlotPlane>(plane), RasterFixture.Observe(navigation)) { Settable = true },
+            Navigation = new Bound<PlotPlane>(new Key.Ordinal(1), "Viewport", Some<PlotPlane>(plane), DrawnViews.Observe(navigation)) { Settable = true },
             Interaction = new Part.Drag<UnitPoint>(
-                new Bound<UnitPoint>(new Key.Ordinal(2), "Point", Some(UnitPoint.Center), RasterFixture.Observe(positions)) { Settable = true },
+                new Bound<UnitPoint>(new Key.Ordinal(2), "Point", Some(UnitPoint.Center), DrawnViews.Observe(positions)) { Settable = true },
                 Grips.Point),
         };
 
@@ -395,7 +395,7 @@ public sealed class PlottingTests(RasterFixture ui) {
 
     private Task<SKImage> RenderedAsync(Figure figure, PlotPlane plane, SKSizeI size, float scale) {
         StyleSheet strokes = new(HashMap((StyleRole.Series, ViewStyle.Unpainted with {
-            Lengths = [(LengthProperty.Stroke, new Metric.Points(4f))],
+            Lengths = [(LengthProperty.Stroke, new StyleLength(4f))],
             Strokes = Seq(new Stroke(new ColorValue.Fixed(Css.Red))),
         })));
         View plot = new View.Plotted(plane, new Pinned(Vector2.Zero, new View.Mark(figure) { Style = StyleRole.Series })) {

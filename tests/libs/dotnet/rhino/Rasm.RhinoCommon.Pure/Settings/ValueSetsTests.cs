@@ -3,10 +3,10 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using CsCheck;
 using NodaTime;
+using Rasm.Editing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Settings;
 using Rasm.Testing;
-using Rasm.Skia.Editing;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Pure.Tests.Settings;

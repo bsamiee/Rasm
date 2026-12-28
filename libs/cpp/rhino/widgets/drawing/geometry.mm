@@ -20,11 +20,11 @@
 
 #include "model.hpp"
 #include "projections.hpp"
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/errors.hpp"
+#include "rhino/arguments.hpp"
+#include "rhino/errors.hpp"
 #include "rhino/widgets/lists.h"
 
-namespace rhino::widgets::drawing {
+namespace rhino::widgets {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -33,7 +33,7 @@ namespace rhino::widgets::drawing {
 namespace {
 
 template <typename... Class>
-auto adopt(const ON_Geometry& source, std::type_identity<std::variant<std::shared_ptr<const Class>...>>) -> std::expected<Geometry, values::Rhino_error> {
+auto geometry_of(const ON_Geometry& source, std::type_identity<std::variant<std::shared_ptr<const Class>...>>) -> std::expected<Geometry, values::Rhino_error> {
     const values::Overloaded duplicate{
         [](const ON_Curve& curve) static { return curve.DuplicateCurve(); },
         [](const ON_Surface& surface) static { return surface.DuplicateSurface(); },
@@ -55,13 +55,13 @@ auto adopt(const ON_Geometry& source, std::type_identity<std::variant<std::share
     return adopt_as(std::type_identity<Class>{}...);
 }
 
-auto adopt(const ON_Geometry& source) -> std::expected<Geometry, values::Rhino_error> {
+auto geometry_of(const ON_Geometry& source) -> std::expected<Geometry, values::Rhino_error> {
     const auto beam = values::borrowed(ON_Extrusion::Cast(&source));
     const auto converted = [&](const ON_Extrusion& extrusion) -> std::expected<Geometry, values::Rhino_error> {
         std::unique_ptr<const ON_Brep> form{extrusion.BrepForm()};
         return values::require(form != nullptr, values::Rhino_error::declined).transform([&] { return Geometry{std::shared_ptr<const ON_Brep>{std::move(form)}}; });
     };
-    return beam ? converted(*beam) : adopt(source, std::type_identity<Geometry::variant>{});
+    return beam ? converted(*beam) : geometry_of(source, std::type_identity<Geometry::variant>{});
 }
 
 }
@@ -71,7 +71,7 @@ auto geometries_of(const rhino_display_list& list, std::span<const Geometry> pri
         return values::traverse(indices_of(pointers), [&](std::uint32_t index) {
             const auto pointer = values::borrowed(static_cast<const ON_Geometry*>(pointers[index]));
             const auto inherited = [&] { return index < prior.size() ? std::expected<Geometry, values::Rhino_error>{prior[index]} : std::unexpected{values::Rhino_error::out_of_range}; };
-            return (pointer ? adopt(*pointer) : inherited()).transform_error(refused_in(rhino_display_pool_geometries, index));
+            return (pointer ? geometry_of(*pointer) : inherited()).transform_error(refused_in(rhino_display_pool_geometries, index));
         });
     });
 }

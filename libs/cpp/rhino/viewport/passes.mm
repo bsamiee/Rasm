@@ -21,10 +21,10 @@
 #include <vector>
 
 #include "frames.h"
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/boundary.hpp"
-#include "rhino/values/errors.h"
-#include "rhino/values/errors.hpp"
+#include "rhino/arguments.hpp"
+#include "rhino/boundary.hpp"
+#include "rhino/errors.h"
+#include "rhino/errors.hpp"
 
 namespace rhino::viewport {
 

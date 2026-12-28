@@ -2,6 +2,13 @@ using System.Globalization;
 using Darkroom.Cameras;
 using Darkroom.Looks;
 using Darkroom.Pictures;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
+using Rasm.Imaging.Analysis;
+using Rasm.Imaging.Color.Grading;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -13,13 +20,9 @@ using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Editing.Values;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
+using Rasm.Skia.Panels;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
 using Rhino;
@@ -33,10 +36,10 @@ internal static class GradePanel {
     internal static Property<Workspace, float> Contrast { get; } =
         LightPoint.Base<ContrastGrade, float>(Effect.Setting(static (ContrastGrade state) => state.Amount));
 
-    private static readonly Limits s_graph = new(new Metric.Controls(2f), new Metric.Controls(3f));
+    private static readonly Limits s_graph = new(new StyleLength { Controls = 2f }, new StyleLength { Controls = 3f });
 
     private static IO<Unit> Saved(Workspace workspace, LookDraft draft)
-        => EffectGallery.Updated(workspace, new LookEdit.Saved(new Looks.Look.Stack(draft.Id, draft.Name.Trim(), draft.Place, draft.Stack) { Basis = draft.Basis }), LocalText.Culture)
+        => EffectGallery.Updated(workspace, new LookEdit.Saved(new Looks.Look.Stack(draft.Id, draft.Name.Trim(), draft.Place, draft.Stack) { Basis = draft.Basis, Controls = draft.Controls }), LocalText.Culture)
             >> Workspace.Write(workspace.Document, view => view with { Naming = view.Naming.Filter(active => active.Id != draft.Id) });
 
     internal static View Of(Workspace workspace, Form<Workspace> form, PhysicalAxis axis) {
@@ -58,10 +61,9 @@ internal static class GradePanel {
                 (false, _) => Error.New(Wording.Write(culture, empty)),
                 (true, true) => Error.New(Wording.Write(culture, "Picture.ReturnToCamera")),
                 (true, false) => state with { View = Overlays.OpenTool(state, tool) },
-            }) with {
+            }).Styled(icon: Overlays.IconFor(icon)) with {
                 Name = None,
                 Help = label,
-                Icon = Overlays.IconFor(icon),
             }, form.State);
             return workspace.View.Held<TTool>().IsSome ? button.WithState(StyleState.Chosen) : button;
         }
@@ -134,7 +136,7 @@ internal static class GradePanel {
                 space,
                 .. Some(workspace).Filter(_ => !listed.IsEmpty)
                     .Map(_ => Tool("Layers", Wording.Write(culture, "Picture.Layers"), "Layers.NoPicture", new PictureTool.Layers())).ToSeq(),
-                Form.Button(PanelInterface.Find with { Name = None, Help = add, Icon = Overlays.IconFor("Add") }, form.State),
+                Form.Button(PanelInterface.Find.Styled(icon: Overlays.IconFor("Add")) with { Name = None, Help = add }, form.State),
             ]),
             .. listed.IsEmpty ? [] : Seq(Form.Button(EffectRows.Films(form.State, new Arrangement.List(), Some(Detail)),
                 form.State).Stretched(PhysicalAxis.Horizontal)),
@@ -205,14 +207,13 @@ internal static class GradePanel {
                 Row.Run<Workspace>(Wording.Write(culture, "Look.Update"), state =>
                     EffectGallery.Updated(state, new LookEdit.Updated(look.Id, state.Stack), culture)), form.State)).ToSeq(),
             Form.Button(Row.Change<Workspace>(Wording.Write(culture, "Picture.Save"), static state =>
-                state with { View = state.View with { Naming = state.View.Naming || Some(LookDraft.Suggested(state)) } }) with {
-                Icon = Overlays.IconFor("Save"),
+                state with { View = state.View with { Naming = state.View.Naming || Some(LookDraft.Suggested(state)) } }).Styled(icon: Overlays.IconFor("Save")) with {
                 Help = Wording.Write(culture, "Picture.SaveLook"),
             }, form.State)]) {
             Align = UnitPoint.Leading, Gap = Gap.Float, BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Content),
         };
         View narrow = Column([identity, tone, effects], Sizing.Fill);
-        Sizing columnWidth = Sizing.Fill with { Limits = new(new Metric.Controls(7f), None) };
+        Sizing columnWidth = Sizing.Fill with { Limits = new(new StyleLength { Controls = 7f }, None) };
         View sideBySide = new View.Flex(PhysicalAxis.Horizontal, Column([tone], columnWidth), Column([effects], columnWidth)) { Gap = Gap.Group }.Grown();
         View wide = new View.Flex(PhysicalAxis.Vertical, identity, sideBySide) { Gap = Gap.Group }.Grown();
         View content = axis == PhysicalAxis.Vertical ? narrow : new View.Fitted(wide, narrow).Grown();
@@ -225,7 +226,7 @@ internal static class GradePanel {
                 Settable = workspace.Picture.Frame.IsSome,
             };
             Toggle button = new(shown) {
-                Form = ControlForm.Momentary, Icon = Overlays.IconFor("Original"),
+                Kind = ControlKind.Momentary, Icon = Overlays.IconFor("Original"),
                 Behavior = Behavior.None with { Help = new View.Text(workspace.Picture.Frame.IsSome ? name : Wording.Write(culture, "Layers.NoPicture")) },
             };
             return new View.Fitted(button with { Content = [new View.Text(name)] }, button) { Along = PhysicalAxis.Horizontal };
@@ -237,29 +238,16 @@ internal static class GradePanel {
             };
 
         View History(string label, Option<Icon> icon, Func<RhinoDoc, IO<Unit>> run)
-            => Form.Button(Row.Run<Workspace>(label, state => run(state.Document)) with { Icon = icon, Name = None, Help = label }, form.State);
+            => Form.Button(Row.Run<Workspace>(label, state => run(state.Document)).Styled(icon: icon) with { Name = None, Help = label }, form.State);
 
         Field<Workspace, T> Tone<T>(Property<Workspace, T> property, Func<Domain<T>, Scale>? scale = null, bool pictured = false) where T : notnull
             => GradeTrack.WithSamples(scale is null ? property : property with { Domain = state => new Domain<T>.Measured(scale(property.Domain(state))) },
-                pictured && workspace.Picture.Frame.IsSome) with {
-                Arrangement = new Arrangement.List(),
-                Control = new FieldForm<T>.Drawn(bound => GradeTrack.Of(bound, proof: pictured && workspace.Picture.Frame.IsSome)),
-            };
+                pictured && workspace.Picture.Frame.IsSome)
+                .Styled(arrangement: new Arrangement.List()).Drawn(bound => GradeTrack.Of(bound, proof: pictured && workspace.Picture.Frame.IsSome));
     }
 
-    private static Form<Workspace> LookFields(Workspace workspace, Form<Workspace> form, Looks.Look.Stack active) {
-        LookControls controls = workspace.Looks.Controls(active);
-        Seq<Row<Workspace>> settings = controls.Settings.Map<Row<Workspace>>(setting => Row.Of(
-            setting.Under<Workspace>(static state => Some(state.Stack), static (state, grade) => state with { Stack = grade })));
-        Seq<Row<Workspace>> resets = controls.Edits(workspace.Stack).ToOption().Map(change => change.Steps.Map<Row<Workspace>>(step =>
-            Row.Change<Workspace>(step.Name, state => step.Reset(state.Stack).Map(grade => state with { Stack = grade })))).IfNone([]);
-        return new Form<Workspace>(form.State, [
-            new Group<Workspace>(settings) { Name = active.DisplayName(form.State.Format.Culture) },
-            .. resets.IsEmpty ? [] : Seq(new Group<Workspace>(resets) {
-                Name = Wording.Write(form.State.Format.Culture, "Picture.History"), Folded = true,
-            }),
-        ]) { Layout = form.Layout, Relaid = form.Relaid, Pictures = form.Pictures };
-    }
+    private static Form<Workspace> LookFields(Workspace workspace, Form<Workspace> form, Looks.Look.Stack active)
+        => new(form.State, LookRows.Of(workspace, active, form.State.Format.Culture)) { Layout = form.Layout, Relaid = form.Relaid, Pictures = form.Pictures };
 
     private static Scale Measured<T>(Domain<T> domain, Scale fallback) where T : notnull
         => domain is Domain<T>.Measured measured ? measured.Scale : fallback;
@@ -311,7 +299,7 @@ internal static class GradePanel {
                 .. workspace.Picture.Frame.Map<View>(frame => new View.Text(Wording.Write(LocalText.Culture, "Picture.Dimensions",
                     ("width", frame.Extent.Width), ("height", frame.Extent.Height))) { Role = TypeRole.Note }).ToSeq(),
             ]) { Gap = Gap.Inner }.Stretched(PhysicalAxis.Horizontal),
-            new CameraPlan(workspace) {
+            new KeyPlan(workspace) {
                 Hover = hover,
                 Behavior = Behavior.None with {
                     Part = new Part.Press(_ => Workspace.Write(workspace.Document, static view => view with { Wall = new WallState.Every(view.Wall.Seen) })),

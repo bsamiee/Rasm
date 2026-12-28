@@ -1,8 +1,10 @@
+using Rasm.Editing;
+using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Widgets.Hosts;
 using Rasm.RhinoCommon.Widgets.Pictures;
-using Rasm.Skia.Editing;
 using Rhino;
 using Rhino.Display;
 using Rhino.Runtime;
@@ -32,6 +34,7 @@ public sealed record ShownWidget(IO<BoundingBox> Bounds, WidgetNeeds Unserved) {
     internal Ref<HashMap<uint, CameraSample>> Pictures { get; init; } = Ref(HashMap<uint, CameraSample>());
     private Func<rhino_handle> LiveHandle { get; init; } = static () => default;
     internal rhino_handle Handle => LiveHandle();
+    public ConduitContent Content => new(Bounds, Draw) { List = LiveHandle };
     public IO<HashMap<Key, Point3d>> Targets { get; init; } = IO.pure(HashMap<Key, Point3d>());
     internal Func<DisplayPipeline, IO<Unit>> Painted { get; init; } = static _ => unitIO;
     internal Func<RhinoDoc, RhinoViewport, System.Drawing.Point, IO<Unit>> Pressed { get; init; } = static (_, _, _) => unitIO;
@@ -66,6 +69,8 @@ public sealed record ShownWidget(IO<BoundingBox> Bounds, WidgetNeeds Unserved) {
             .Bind(drawn => drawn.IsSome ? unitIO : Painted(pipeline));
 
     // --- [SESSIONS]
+
+    public static HostEvent<bool> Holding(RhinoDoc doc) => Holds.In(doc);
 
     public static unsafe IO<Unit> Focus(RhinoDoc doc)
         => Native.Call<Unit>(doc.RuntimeSerialNumber, (session, _) => HostNative.rhino_host_focus(session, doc.RuntimeSerialNumber));

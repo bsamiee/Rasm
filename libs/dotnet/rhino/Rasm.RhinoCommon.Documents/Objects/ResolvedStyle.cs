@@ -28,59 +28,58 @@ public static unsafe class ResolvedStyles {
     public static IO<ResolvedStyle> Of(
         RhinoDoc doc, RhinoObject obj, ObjectAttributes parentAttributes, Layer parentLayer, Option<Guid> viewport = default, Option<ClippingPlaneObject> clipper = default,
         uint controlLimits = uint.MaxValue)
-        => Scopes.Acquired(IO.lift(() => {
-            using ObjectAttributes? duplicate = obj.Attributes.Duplicate();
-            return Conversions.Required(duplicate, subject: obj.Id).Bind(effective => {
-                if (Native.Available)
-                    return Native.Value<byte>(obj.Id, _ => DocumentNative.rhino_attributes_apply_parental_control(
-                        (void*)Native.NonConstPointer(effective), (void*)Native.ConstPointer(parentAttributes), (void*)Native.ConstPointer(parentLayer), controlLimits),
-                        effective, parentAttributes, parentLayer).Bind(_ => Snapshot(doc, obj, effective, viewport, clipper));
+        => Scopes.Acquired(
+            use(Calls.Of(obj.Attributes.Duplicate)).Bind(effective => Inherit(effective, parentAttributes, parentLayer, viewport, controlLimits)
+                >> IO.lift(() => Snapshot(doc, obj, effective, viewport, clipper))).Bracket(),
+            static style => IO.lift(() => style.SectionStyle.Iter(static section => section.Dispose()))).OnMainThread;
 
-                if (effective.ColorSource is ObjectColorSource.ColorFromParent) {
-                    effective.ColorSource = parentAttributes.ColorSource is ObjectColorSource.ColorFromLayer ? ObjectColorSource.ColorFromObject : parentAttributes.ColorSource;
-                    effective.ObjectColor = parentAttributes.ColorSource is ObjectColorSource.ColorFromLayer ? parentLayer.Color : parentAttributes.ObjectColor;
-                }
+    // --- [INHERITANCE]
 
-                if (effective.PlotColorSource is ObjectPlotColorSource.PlotColorFromParent) {
-                    effective.PlotColorSource = parentAttributes.PlotColorSource is ObjectPlotColorSource.PlotColorFromLayer
-                        ? ObjectPlotColorSource.PlotColorFromObject
-                        : parentAttributes.PlotColorSource;
-                    effective.PlotColor = parentAttributes.PlotColorSource is ObjectPlotColorSource.PlotColorFromLayer
-                        ? parentLayer.PlotColor
-                        : parentAttributes.PlotColor;
-                }
+    internal static IO<Unit> Inherit(ObjectAttributes held, ObjectAttributes parent, Layer layer, Option<Guid> viewport = default, uint controlLimits = uint.MaxValue)
+        => (from parentSection in Scopes.Acquired(IO.lift(() => Optional(parent.GetCustomSectionStyle())))
+            from layerSection in Scopes.Acquired(IO.lift(() => Optional(layer.GetCustomSectionStyle())))
+            from inherited in IO.lift(() => Inherited(held, parent, layer, Conversions.Unset(viewport), controlLimits, parentSection, layerSection))
+            select inherited).Bracket();
 
-                if (effective.PlotWeightSource is ObjectPlotWeightSource.PlotWeightFromParent) {
-                    effective.PlotWeightSource = parentAttributes.PlotWeightSource is ObjectPlotWeightSource.PlotWeightFromLayer
-                        ? ObjectPlotWeightSource.PlotWeightFromObject
-                        : parentAttributes.PlotWeightSource;
-                    effective.PlotWeight = parentAttributes.PlotWeightSource is ObjectPlotWeightSource.PlotWeightFromLayer
-                        ? parentLayer.PlotWeight
-                        : parentAttributes.PlotWeight;
-                }
+    private static Unit Inherited(ObjectAttributes held, ObjectAttributes parent, Layer layer, Guid viewport, uint limits, Option<SectionStyle> parentSection, Option<SectionStyle> layerSection) {
+        bool Follows(uint bit, bool byParent) => byParent && (limits & bit) is not 0u;
 
-                if (effective.LinetypeSource is ObjectLinetypeSource.LinetypeFromParent) {
-                    effective.LinetypeSource = parentAttributes.LinetypeSource is ObjectLinetypeSource.LinetypeFromLayer ? ObjectLinetypeSource.LinetypeFromObject : parentAttributes.LinetypeSource;
-                    effective.LinetypeIndex = parentAttributes.LinetypeSource is ObjectLinetypeSource.LinetypeFromLayer ? parentLayer.LinetypeIndex : parentAttributes.LinetypeIndex;
-                }
-
-                if (effective.MaterialSource is ObjectMaterialSource.MaterialFromParent) {
-                    effective.MaterialSource = parentAttributes.MaterialSource is ObjectMaterialSource.MaterialFromLayer ? ObjectMaterialSource.MaterialFromObject : parentAttributes.MaterialSource;
-                    effective.MaterialIndex = parentAttributes.MaterialSource is ObjectMaterialSource.MaterialFromLayer ? parentLayer.RenderMaterialIndex : parentAttributes.MaterialIndex;
-                }
-
-                if (effective.SectionAttributesSource is ObjectSectionAttributesSource.FromParent) {
-                    effective.SectionAttributesSource = parentAttributes.SectionAttributesSource is ObjectSectionAttributesSource.FromLayer
-                        ? ObjectSectionAttributesSource.FromObject
-                        : parentAttributes.SectionAttributesSource;
-                    effective.SectionStyleIndex = parentAttributes.SectionAttributesSource is ObjectSectionAttributesSource.FromLayer
-                        ? parentLayer.SectionStyleIndex
-                        : parentAttributes.SectionStyleIndex;
-                }
-
-                return Snapshot(doc, obj, effective, viewport, clipper);
-            });
-        }), static style => IO.lift(() => style.SectionStyle.Iter(static section => section.Dispose()))).OnMainThread;
+        held.Visible = held.Visible && (parent.Visible || !Follows(0x01u, byParent: true));
+        held.DisplayOrder = Follows(0x40u, byParent: true) ? parent.DisplayOrder : held.DisplayOrder;
+        (held.ColorSource, held.ObjectColor) = (Follows(0x02u, held.ColorSource is ObjectColorSource.ColorFromParent), parent.ColorSource) switch {
+            (false, _) => (held.ColorSource, held.ObjectColor),
+            (true, ObjectColorSource.ColorFromLayer) => (ObjectColorSource.ColorFromObject, layer.PerViewportColor(viewport)),
+            (true, var source) => (source, parent.ObjectColor),
+        };
+        (held.MaterialSource, held.MaterialIndex) = (Follows(0x04u, held.MaterialSource is ObjectMaterialSource.MaterialFromParent), parent.MaterialSource) switch {
+            (false, _) => (held.MaterialSource, held.MaterialIndex),
+            (true, ObjectMaterialSource.MaterialFromLayer) => (ObjectMaterialSource.MaterialFromObject, layer.RenderMaterialIndex),
+            (true, var source) => (source, parent.MaterialIndex),
+        };
+        (held.PlotColorSource, held.PlotColor) = (Follows(0x08u, held.PlotColorSource is ObjectPlotColorSource.PlotColorFromParent), parent.PlotColorSource) switch {
+            (false, _) => (held.PlotColorSource, held.PlotColor),
+            (true, ObjectPlotColorSource.PlotColorFromLayer) => (ObjectPlotColorSource.PlotColorFromObject, layer.PerViewportPlotColor(viewport)),
+            (true, var source) => (source, parent.PlotColor),
+        };
+        (held.PlotWeightSource, held.PlotWeight) = (Follows(0x10u, held.PlotWeightSource is ObjectPlotWeightSource.PlotWeightFromParent), parent.PlotWeightSource) switch {
+            (false, _) => (held.PlotWeightSource, held.PlotWeight),
+            (true, ObjectPlotWeightSource.PlotWeightFromLayer) => (ObjectPlotWeightSource.PlotWeightFromObject, layer.PerViewportPlotWeight(viewport)),
+            (true, var source) => (source, parent.PlotWeight),
+        };
+        (held.LinetypeSource, held.LinetypeIndex) = (Follows(0x20u, held.LinetypeSource is ObjectLinetypeSource.LinetypeFromParent), parent.LinetypeSource) switch {
+            (false, _) => (held.LinetypeSource, held.LinetypeIndex),
+            (true, ObjectLinetypeSource.LinetypeFromLayer) => (ObjectLinetypeSource.LinetypeFromObject, layer.LinetypeIndex),
+            (true, var source) => (source, parent.LinetypeIndex),
+        };
+        Option<SectionStyle> custom;
+        (custom, held.SectionAttributesSource, held.SectionStyleIndex)
+            = (Follows(0x100u, held.SectionAttributesSource is ObjectSectionAttributesSource.FromParent), parent.SectionAttributesSource) switch {
+                (false, _) => (None, held.SectionAttributesSource, held.SectionStyleIndex),
+                (true, ObjectSectionAttributesSource.FromLayer) => (layerSection, ObjectSectionAttributesSource.FromObject, layer.SectionStyleIndex),
+                (true, var source) => (parentSection, source, parent.SectionStyleIndex),
+            };
+        return custom.Iter(style => held.SetCustomSectionStyle(style));
+    }
 
     public static Color DrawColor(File3dm archive, ObjectAttributes attributes, Option<Guid> viewport = default)
         => viewport.Match(Some: id => attributes.DrawColor(archive, id), None: () => attributes.DrawColor(archive));

@@ -1,7 +1,10 @@
 using System.Runtime.CompilerServices;
 using Darkroom.Queue.Planning;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Notices;
 using Rasm.RhinoCommon.Viewport;
@@ -9,8 +12,6 @@ using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Skia;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Timelines;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
@@ -21,10 +22,10 @@ namespace Darkroom.Cameras;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record CameraPlayback(Guid Entry, CameraTrack Track) {
+internal sealed record CameraPlayback(Guid Entry, CameraSequence Motion) {
     internal Atom<int> Presented { get; } = Atom(-1);
 
-    internal Option<CameraView> Camera => Presented.Value is >= 0 and var frame ? Track.Frame(frame).ToOption() : None;
+    internal Option<CameraView> Camera => Presented.Value is >= 0 and var frame ? Motion.Frame(frame).ToOption() : None;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -42,7 +43,7 @@ internal static class CameraNavigation {
         => IO.lift(() => ignore(Session.StartAsync(
             (work | @catch(static error => error.Is(Errors.Cancelled) || error.HasException<OperationCanceledException>(), static _ => unitIO)
                   | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled), error => new Notice.Toast(doc,
-                      new ViewportSet.One(new ViewportTarget.Active()), error.Message).Show().Map(unit))).Bracket(), Wording.Write(LocalText.Culture, message))));
+                      new ViewportTarget.Active(), error.Message).Show().Map(unit))).Bracket(), Wording.Write(LocalText.Culture, message))));
 
     internal static Seq<View> Controls(Workspace workspace, QueuedRender entry, AnimationSeries series, Option<CameraPlayback> preview)
         => Frame(workspace, entry, series, preview).Cons(preview.Match(
@@ -68,12 +69,12 @@ internal static class CameraNavigation {
             : Bound.OnCommit(key, name, at, frame => Seek(workspace.Document, entry, frame - 1)))
             .Within(1d, int.Max(2, frames));
         View head = series.Sequence.Kind is AnimationKind.Keyframes keys
-            ? new View.Flex(PhysicalAxis.Vertical, PanelLayout.Line(caption, new Bar<int>(bound) {
+            ? new View.Flex(PhysicalAxis.Vertical, PanelLayout.Line(caption, new Slider<int>(bound) {
                 Presentation = Some<Func<(View Track, View Entry), View>>(static field => field.Entry),
             }), KeyTimeline(workspace, entry, keys, frames, bound, playing)) {
                 Gap = Gap.Inner,
             }.Stretched(PhysicalAxis.Horizontal)
-            : PanelLayout.Line(caption, new Bar<int>(bound) { Filled = false, Ends = true }.Stretched(PhysicalAxis.Horizontal));
+            : PanelLayout.Line(caption, new Slider<int>(bound) { Filled = false, Ends = true }.Stretched(PhysicalAxis.Horizontal));
         return new View.Flex(PhysicalAxis.Vertical,
             head,
             new View.Flex(PhysicalAxis.Horizontal,
@@ -118,11 +119,11 @@ internal static class CameraNavigation {
                 return PanelLayout.Button(name, Conversions.Present(!playing, Seek(workspace.Document, entry, cue.Cue.Occurrence)), Some(name)) with {
                     Key = Identity(cue),
                     Views = [],
-                    BoxSizing = new BoxSizing(new Sizing.Fixed(new Metric.Points(8f)), new Sizing.Fixed(new Metric.Points(12f))),
+                    BoxSizing = new BoxSizing(new Sizing.Fixed(new StyleLength(8f)), new Sizing.Fixed(new StyleLength(12f))),
                     Style = StyleRole.Flex,
                 };
             }),
-            TrackHeight = Some<Metric>(new Metric.Points(18f)),
+            TrackHeight = Some(new StyleLength(18f)),
             BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Content),
         };
     }
@@ -139,7 +140,7 @@ internal static class CameraNavigation {
 
     private static IO<Unit> Presented(RhinoDoc doc, QueuedRender entry, int frame, bool showViewport, bool record = true)
         => from shown in when(showViewport, entry.Camera(doc, frame).Bind(camera =>
-               CameraPlayer.Show(doc, new ViewportTarget.Active(), camera, record))).As()
+               camera.Write(doc, new ViewportTarget.Active(), record: record).Map(unit))).As()
            from selected in Workspace.Write(doc, view => view with {
                Entry = Some(entry.Id),
                Moment = frame,
@@ -150,7 +151,7 @@ internal static class CameraNavigation {
            })
            select unit;
 
-    private static Seq<(CameraCue Cue, int Frame)> Schedule(Option<AnimationSeries> series)
+    internal static Seq<(CameraCue Cue, int Frame)> Schedule(Option<AnimationSeries> series)
         => series.Bind(static value => value.Sequence.Kind is AnimationKind.Keyframes keys ? keys.Schedule(value.Count).ToOption() : None).IfNone([]);
 
     internal static IO<Unit> Retimed(RhinoDoc doc, QueuedRender before, AnimationSeries after)
@@ -212,17 +213,24 @@ internal static class CameraNavigation {
         StateSource<WorkspaceView> view = Workspace.ViewOf(doc);
         return (from allowed in IO.lift(Fault.Unless(workspace.CanRender, RhinoReason.Declined, entry.Id))
                 from camera in entry.Camera(doc)
-                from track in entry.Track(doc, series, camera)
-                let lease = new CameraPlayback(entry.Id, track.Map(entry.OutputCamera))
-                let start = workspace.View.CameraFrame.Filter(frame => frame.Entry == entry.Id && frame.Frame < lease.Track.Count - 1)
-                    .Map(static held => held.Frame).IfNone(0)
+                from motion in entry.Motion(doc, series, camera)
+                let lease = new CameraPlayback(entry.Id, motion.Map(entry.OutputCamera))
+                let start = workspace.View.CameraFrame.Filter(frame => frame.Entry == entry.Id && frame.Frame < lease.Motion.Count - 1)
+                    .Map(held => lease.Motion.Track.Length * lease.Motion.Share(held.Frame))
                 from acquired in Scopes.Acquired(view.Write(new Commit<WorkspaceView>("", state =>
                     Fault.Unless(state.Entry == Some(lease.Entry), RhinoReason.Mismatched, lease.Entry)
                         .Map(_ => state with { CameraPlayback = Some(lease), ShowViewport = true }))).Map(_ => lease),
                     held => Workspace.Write(doc, state => state.CameraPlayback == Some(held) ? state with { CameraPlayback = None } : state))
-                from ended in CameraPlayer.Preview(doc, new ViewportTarget.Active(), lease.Track,
-                    new CameraPlaybackOptions(series.Rate) { Clock = DarkroomPlugIn.Clock, StartFrame = start, Loop = workspace.View.CameraLoop },
-                    index => acquired.Presented.SwapIO(_ => index).Map(unit))
+                from playing in new CameraMove(new ViewportTarget.Active(), _ => lease.Motion.Track) {
+                    Clock = DarkroomPlugIn.Clock,
+                    FrameRate = series.Rate,
+                    Start = start,
+                    Loop = workspace.View.CameraLoop,
+                    Rejoin = new CameraRejoin(PanelInterface.Move.Length) { Easing = PanelInterface.Move.Easing },
+                    Returns = true,
+                    Shown = time => acquired.Presented.SwapIO(_ => lease.Motion.Index(time / lease.Motion.Track.Length)).Map(unit),
+                }.Drive(doc)
+                from ended in playing.Completed
                 select ended).Bracket();
     }
 }

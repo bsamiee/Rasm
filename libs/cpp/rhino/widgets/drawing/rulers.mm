@@ -24,12 +24,12 @@
 #include "passes.hpp"
 #include "primitive_builds.hpp"
 #include "projections.hpp"
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/enumerations.hpp"
+#include "rhino/arguments.hpp"
+#include "rhino/enumerations.hpp"
 #include "rhino/widgets/lists.h"
 #include "screens.hpp"
 
-namespace rhino::widgets::drawing {
+namespace rhino::widgets {
 
 namespace {
 
@@ -643,7 +643,7 @@ auto rule(const Reader& reader, const rhino_ruler& ruler, const View& view, cons
 auto marks_of(const Reader& reader [[clang::lifetimebound]], std::uint32_t primitive, const View& view, const CRhinoDisplayPipeline& pipeline) -> const Marks& {
     const auto ruler = as<rhino_ruler>(reader.rows().primitives[primitive]);
     const Clock::time_point now = reader.evaluation().frame.transform(&Frame::at).value_or(reader.evaluation().at);
-    const Look look = look_with(reader, ruler->label_style, reader.placement().state, now);
+    const Resolved_style look = look_with(reader, ruler->label_style, reader.placement().state, now);
     const View placed = view_in(view, pipeline.ModelTransform());
     const ON_Xform inverse = pipeline.ModelTransform().Inverse();
     const auto stages = passes_of(pipeline.DepthMode() == DM_ALWAYS_IN_FRONT, style_of(reader, reader.row().style));

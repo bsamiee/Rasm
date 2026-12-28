@@ -6,15 +6,16 @@ using Darkroom.Queue.Frames;
 using Darkroom.Queue.Planning;
 using Darkroom.Queue.Runs;
 using NodaTime;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Imaging.Effects;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.UI;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Mounting;
+using Rasm.Skia.Panels;
 using Rasm.Storage.Digests;
 using Rasm.Storage.Files;
 using Rasm.Storage.Serialization;
@@ -278,9 +279,9 @@ internal sealed record DeliveryReading(Option<(int Done, int Total)> Active, Opt
             KeptGeneration frame, Seq<PlannedFile.Print> prints)
             => (from found in Scopes.Acquired(KeptFrames.Find(doc, frame, KeptSize.Print))
                 from graded in IO.lift(found.ToFin(Fault.Of(FinishingReason.Missing, frame)))
-                from print in IO.lift(graded.Print)
+                from print in IO.lift(graded.Rendered)
                 from saved in prints.FoldM(state, (progress, file) => Write(progress, file.Destination, IO.lift(plan.Grade(file).Bind(grade =>
-                    file.Output.Source(print with { Time = print.Time || file.LegacyTime }, grade, file.PrintDensity, file.PrintUnit)))))
+                    file.Output.Source(print with { Time = print.Time || file.LegacyTime }, grade, file.Resolution)))))
                 select saved).Bracket()
                | @catch(Recoverable, error => Failed(state, prints.Map(static file => file.Destination), error));
 

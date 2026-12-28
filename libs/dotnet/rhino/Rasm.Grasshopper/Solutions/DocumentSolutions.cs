@@ -1,13 +1,16 @@
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using Grasshopper2.Components;
 using Grasshopper2.Components.Standard;
 using Grasshopper2.Data;
 using Grasshopper2.Doc;
 using Grasshopper2.Extensions;
 using Grasshopper2.Parameters;
 using Grasshopper2.Parameters.Special;
+using Grasshopper2.Parameters.Standard;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Files;
+using Rasm.Grasshopper.Parameters;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -19,18 +22,21 @@ namespace Rasm.Grasshopper.Solutions;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record SolutionReport(SolutionId Id, SolutionPhase Phase, NodaTime.Duration Age, Seq<(IDocumentObject Object, Message Message)> Messages) {
-    public Fin<SolutionReport> Valid {
-        get {
-            Seq<Error> errors = Messages.Filter(static row => row.Message.Level is MessageLevel.Error)
-                .Map(static row => (Error)Fault.Of(RhinoReason.Unfinished,
-                    (Conversions.Present(row.Object.DisplayName).IfNone(row.Object.Nomen.Name), row.Message.Text),
-                    inner: Conversions.Present(row.Message.Info).Map(static info => Error.New(info))))
-                .Strict();
-            return Phase is SolutionPhase.Completed && errors.IsEmpty
-                ? this
-                : Fault.Of(RhinoReason.Unfinished, (Id, Phase), inner: errors.IsEmpty ? None : Some(Error.Many(errors)));
-        }
+    public Fin<SolutionReport> Valid() {
+        Seq<Error> errors = Messages.Filter(static row => row.Message.Level is MessageLevel.Error)
+            .Map(static row => (Error)Fault.Of(RhinoReason.Unfinished,
+                (Conversions.Present(row.Object.DisplayName).IfNone(row.Object.Nomen.Name), row.Message.Text),
+                inner: Conversions.Present(row.Message.Info).Map(static info => Error.New(info))))
+            .Strict();
+        return Phase is SolutionPhase.Completed && errors.IsEmpty
+            ? this
+            : Fault.Of(RhinoReason.Unfinished, (Id, Phase), inner: errors.IsEmpty ? None : Some(Error.Many(errors)));
     }
+}
+
+public sealed record SolvedComponent(Component Component, SolutionReport Report) {
+    public Fin<Tree<T>> Output<T>(int index = 0) where T : notnull
+        => Conversions.Within(index, Component.Parameters.OutputCount).Bind(_ => Component.Parameters.Output(index).Solved<T>());
 }
 
 public sealed class DocumentEvaluation {
@@ -51,7 +57,7 @@ public sealed class DocumentEvaluation {
     public Seq<string> Outputs => _outputs.Map(static output => output.Name).Strict();
 
     public IO<(Map<string, ITree> Outputs, SolutionReport Report)> Evaluate(Map<string, ITree> values, RhinoDoc? model = null)
-        => DocumentEdit.Exclusive(_host,
+        => _host.Exclusively(
             from assigned in IO.lift(() => values.ToSeq().Map(static row => row.Key).Find(name => !_inputs.ContainsKey(name))
                 .Match(Some: static Fin<Unit> (name) => Fault.Of(RhinoReason.Missing, name), None: static () => unit)
                 .Map(_ => toSeq(_inputs)
@@ -69,11 +75,11 @@ public sealed class DocumentEvaluation {
         SolutionId revision = report.Id;
         ServerState inner = _inner.Solution.State;
         return from ready in Fault.Unless(_host.Solution.State.RelevantId == revision, RhinoReason.Taken, revision)
-               from outer in report.Valid
+               from outer in report.Valid()
                from solved in Conversions.Present(inner is { MostRecentlyCompleted.Phase: SolutionPhase.Completed, CurrentlyRunning: null }, inner.MostRecentlyCompleted)
                    .ToFin(Fault.Of(RhinoReason.Unfinished, (revision, inner.RelevantId, inner.Phase)))
                let inside = DocumentSolutions.Report(solved)
-               from accepted in (outer with { Messages = (outer.Messages + inside.Messages).Strict() }).Valid
+               from accepted in (outer with { Messages = (outer.Messages + inside.Messages).Strict() }).Valid()
                from rows in _outputs.Traverse(output => output.Parameter.State switch {
                    { Phase: Grasshopper2.Doc.Phase.Completed, CurrentId: var id, Data: var data } when id <= revision && data.Tree() is { } tree
                        => Fin.Succ((output.Name, tree)),
@@ -145,9 +151,34 @@ public static class DocumentSolutions {
 
     // --- [SOLVING]
 
-    public static RhinoDoc? Model(Solution solution) => s_context.GetValueOrDefault(solution.Token).Model;
+    extension(Solution solution) {
+        public RhinoDoc? Model => s_context.GetValueOrDefault(solution.Token).Model;
 
-    public static AnimationFrame? Frame(Solution solution) => s_context.GetValueOrDefault(solution.Token).Frame;
+        public AnimationFrame? Frame => s_context.GetValueOrDefault(solution.Token).Frame;
+    }
+
+    extension(Document document) {
+        public IO<SolutionReport> Solve(SolutionMode mode = SolutionMode.Regular)
+            => Solve(document, mode, model: null, frame: null);
+
+        public IO<SolutionReport> Solve(RhinoDoc model, SolutionMode mode = SolutionMode.Regular)
+            => Solve(document, mode, model, frame: null, refresh: true);
+    }
+
+    public static IO<SolvedComponent> Solve<TMarker>(Seq<ITree> inputs, RhinoDoc? model = null) where TMarker : IDefined<ObjectDefinition>
+        => from document in Scopes.Acquired(IO.lift(static () => Document.NewInertDocument()).OnMainThread, DocumentOpening.Close)
+           from component in IO.lift(static () => Hosting.Create<TMarker, Component>()).OnMainThread
+           from placed in IO.lift(() =>
+               from added in Fault.Unless(document.Objects.Add(component), RhinoReason.Declined, typeof(TMarker))
+               from fitted in Fault.Unless(inputs.Count <= component.Parameters.InputCount, RhinoReason.OutOfRange, (typeof(TMarker), inputs.Count))
+               from plugged in toSeq(inputs.Index()).Filter(static row => row.Item.PathCount > 0).Traverse(row => {
+                   GenericParameter source = new() { PersistentDataWeak = row.Item };
+                   return Fault.Unless(document.Objects.Add(source) && Connections.Connect(source, component.Parameters.Input(row.Index)),
+                       RhinoReason.Declined, (typeof(TMarker), row.Index));
+               }).As()
+               select unit).OnMainThread
+           from report in Solve(document, SolutionMode.Headless, model, frame: null)
+           select new SolvedComponent(component, report);
 
     internal static bool TryContext(Solution solution, out (RhinoDoc? Model, AnimationFrame? Frame) context)
         => s_context.TryGetValue(solution.Token, out context);
@@ -171,12 +202,6 @@ public static class DocumentSolutions {
 
     private static IEnumerable<Message> NativeMessages(Messages messages)
         => Enumerable.Range(0, messages.Count).Select(index => messages[index]);
-
-    public static IO<SolutionReport> Solve(Document document, SolutionMode mode = SolutionMode.Regular)
-        => Solve(document, mode, model: null, frame: null);
-
-    public static IO<SolutionReport> Solve(Document document, RhinoDoc model, SolutionMode mode = SolutionMode.Regular)
-        => Solve(document, mode, model, frame: null, refresh: true);
 
     internal static IO<SolutionReport> Solve(Document document, SolutionMode mode, RhinoDoc? model, AnimationFrame? frame, bool refresh = false)
         => (from valid in IO.lift(() => Conversions.Known(mode))
@@ -217,40 +242,37 @@ public static class DocumentSolutions {
                 { Phase: SolutionPhase.Cancelled } when errors.IsEmpty => solved.Document.Solution.State.RelevantId == solved.Id ? Errors.Cancelled : stopped,
                 _ when captured.IsNone && solved.Document.Solution.State.RelevantId > solved.Id => Combined(Fault.Of(RhinoReason.Taken, solved.Id)),
                 { Phase: SolutionPhase.Completed } when errors.IsEmpty => captured.IfNone(() => Report(solved)),
-                _ => captured.IfNone(() => Report(solved)).Valid.Match<Fin<SolutionReport>>(Succ: _ => Error.Many(errors), Fail: error => Combined(error)),
+                _ => captured.IfNone(() => Report(solved)).Valid().Match<Fin<SolutionReport>>(Succ: _ => Error.Many(errors), Fail: error => Combined(error)),
             },
             None: () => Combined(stopped));
     }
 
     // --- [EVALUATION]
 
-    public static IO<(Map<string, ITree> Outputs, SolutionReport Report)> Evaluate(Document document, Map<string, ITree> inputs, RhinoDoc? model = null)
-        => WithEvaluation(document, evaluation => evaluation.Evaluate(inputs, model));
+    extension(Document document) {
+        public IO<(Map<string, ITree> Outputs, SolutionReport Report)> Evaluate(Map<string, ITree> inputs, RhinoDoc? model = null)
+            => document.WithEvaluation(evaluation => evaluation.Evaluate(inputs, model));
 
-    public static IO<Unit> EvaluateMany(Document document, IEnumerable<Map<string, ITree>> inputs,
-        Func<int, Map<string, ITree>, SolutionReport, IO<Unit>> consume, RhinoDoc? model = null)
-        => WithEvaluation(document, evaluation => inputs.Index().IterM(row => evaluation.Evaluate(row.Item, model)
-            .Bind(frame => consume(row.Index, frame.Outputs, frame.Report))).Bracket());
+        public IO<T> WithEvaluation<T>(Func<DocumentEvaluation, IO<T>> evaluate) {
+            static Fin<Seq<(string Name, IParameter Parameter)>> Ports(IDocumentObject?[] members, Func<int, IParameter> parameter)
+                => Conversions.Unique(toSeq(members.Index())
+                    .Choose(slot => Optional(slot.Item).Map(member => (Name: member.UserName, Parameter: parameter(slot.Index))))
+                    .Strict(), static port => port.Name, StringComparer.Ordinal);
 
-    public static IO<T> WithEvaluation<T>(Document document, Func<DocumentEvaluation, IO<T>> evaluate) {
-        static Fin<Seq<(string Name, IParameter Parameter)>> Ports(IDocumentObject?[] members, Func<int, IParameter> parameter)
-            => Conversions.Unique(toSeq(members.Index())
-                .Choose(slot => Optional(slot.Item).Map(member => (Name: member.UserName, Parameter: parameter(slot.Index))))
-                .Strict(), static port => port.Name, StringComparer.Ordinal);
-
-        return (from inner in Snapshot(document)
-                from host in Scopes.Acquired(IO.lift(static () => Document.NewInertDocument()).OnMainThread, GrasshopperSource.Close)
-                from cluster in IO.lift(() => new Cluster { InnerDocument = inner, RelayMessages = false })
-                    .Bind(placed => DocumentEdit.Added(host, placed)).OnMainThread
-                from evaluation in IO.lift(() => {
-                    cluster.EnsureMaps(out Listen[] listens, out Shout[] shouts);
-                    return (Ports(listens, cluster.Parameters.Input), Ports(shouts, cluster.Parameters.Output))
-                        .Apply((inlets, outlets) => new DocumentEvaluation(host, inner, inlets.ToFrozenDictionary(static row => row.Name,
-                            static row => (row.Parameter, Fallback: row.Parameter.PersistentDataWeak ?? Garden.ITreeEmpty()), StringComparer.Ordinal), outlets)).As();
-                }).OnMainThread
-                from result in evaluate(evaluation)
-                select result)
-            .Bracket();
+            return (from inner in Snapshot(document)
+                    from host in Scopes.Acquired(IO.lift(static () => Document.NewInertDocument()).OnMainThread, DocumentOpening.Close)
+                    from cluster in IO.lift(() => new Cluster { InnerDocument = inner, RelayMessages = false })
+                        .Bind(placed => DocumentEdit.Added(host, placed)).OnMainThread
+                    from evaluation in IO.lift(() => {
+                        cluster.EnsureMaps(out Listen[] listens, out Shout[] shouts);
+                        return (Ports(listens, cluster.Parameters.Input), Ports(shouts, cluster.Parameters.Output))
+                            .Apply((inlets, outlets) => new DocumentEvaluation(host, inner, inlets.ToFrozenDictionary(static row => row.Name,
+                                static row => (row.Parameter, Fallback: row.Parameter.PersistentDataWeak ?? Garden.ITreeEmpty()), StringComparer.Ordinal), outlets)).As();
+                    }).OnMainThread
+                    from result in evaluate(evaluation)
+                    select result)
+                .Bracket();
+        }
     }
 
     internal static IO<Document> Snapshot(Document document)
@@ -261,24 +283,26 @@ public static class DocumentSolutions {
             copy.Display.Enabled = false;
             return copy;
         }).OnMainThread,
-            GrasshopperSource.Close);
+            DocumentOpening.Close);
 
     // --- [EVENTS]
 
-    public static HostEvent<SolutionId> Started(Document document)
-        => HostEvent.Of<SolutionEventArgs>(handler => document.Solution.SolutionStarted += handler, handler => document.Solution.SolutionStarted -= handler)
-            .Choose(static args => Some(args.Solution.Id));
+    extension(Document document) {
+        public HostEvent<SolutionId> Started()
+            => HostEvent.Of<SolutionEventArgs>(handler => document.Solution.SolutionStarted += handler, handler => document.Solution.SolutionStarted -= handler)
+                .Choose(static args => Some(args.Solution.Id));
 
-    public static HostEvent<SolutionReport> Finished(Document document)
-        => Stopped(document).Choose(static args => Some(Report(args.Solution)));
+        public HostEvent<SolutionReport> Finished()
+            => Stopped(document).Choose(static args => Some(Report(args.Solution)));
 
-    public static HostEvent<SolutionReport> Completed(Document document)
-        => HostEvent.Of<SolutionEventArgs>(handler => document.Solution.SolutionCompleted += handler, handler => document.Solution.SolutionCompleted -= handler)
-            .Choose(static args => Some(Report(args.Solution)));
+        public HostEvent<SolutionReport> Completed()
+            => HostEvent.Of<SolutionEventArgs>(handler => document.Solution.SolutionCompleted += handler, handler => document.Solution.SolutionCompleted -= handler)
+                .Choose(static args => Some(Report(args.Solution)));
 
-    public static HostEvent<(SolutionId Id, Error Error)> Faulted(Document document)
-        => HostEvent.Of<SolutionExceptionEventArgs>(handler => document.Solution.SolutionFaulted += handler, handler => document.Solution.SolutionFaulted -= handler)
-            .Choose(static args => Some((args.Solution.Id, Error.New(args.Exception))));
+        public HostEvent<(SolutionId Id, Error Error)> Faulted()
+            => HostEvent.Of<SolutionExceptionEventArgs>(handler => document.Solution.SolutionFaulted += handler, handler => document.Solution.SolutionFaulted -= handler)
+                .Choose(static args => Some((args.Solution.Id, Error.New(args.Exception))));
+    }
 
     internal static HostEvent<SolutionEventArgs> Stopped(Document document)
         => HostEvent.Of<SolutionEventArgs>(handler => document.Solution.SolutionStopped += handler, handler => document.Solution.SolutionStopped -= handler);

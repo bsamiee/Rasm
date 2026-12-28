@@ -17,6 +17,18 @@ public sealed class ShellTests {
     }
 
     [Fact]
+    public async Task OffsettingAFaceToBothSidesGivesASeparateSheetOnEachSide() {
+        using PlaneSurface surface = new(Plane.WorldXY, new Interval(0, 13), new Interval(0, 7));
+        using Brep sheet = surface.ToBrep();
+        Assert.NotNull(sheet);
+        using ShellShapes sides = await RhinoHost.RunAsync(new Shell.Thicken(0, 3d) { BothSides = true, Solid = false }.Run(ModelGrid.Model, sheet));
+        Assert.Collection(sides.Values.OrderBy(static side => side.GetBoundingBox(accurate: true).Center.Z),
+            static below => RhinoHost.PointsClose(new Point3d(6.5, 3.5, -3), below.GetBoundingBox(accurate: true).Center, ModelGrid.Model.Absolute),
+            static above => RhinoHost.PointsClose(new Point3d(6.5, 3.5, 3), above.GetBoundingBox(accurate: true).Center, ModelGrid.Model.Absolute));
+        Assert.All(sides.Values, static side => Assert.Equal(91d, side.GetArea(), 40d * ModelGrid.Model.Absolute));
+    }
+
+    [Fact]
     public Task SignedSolidOffsetOfAPlaneEnclosesTheSlabBetweenTheTwoPlanes()
         => Gen.Int[1, 5].Select(Gen.Bool).SampleAsync(static async (thickness, upwards) => {
             double distance = upwards ? thickness : -thickness;

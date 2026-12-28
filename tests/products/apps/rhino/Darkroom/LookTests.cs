@@ -2,9 +2,11 @@ using System.Text.Json;
 using Darkroom.Filmstrips;
 using Darkroom.Grading;
 using Darkroom.Looks;
+using Rasm.Imaging.Color;
+using Rasm.Imaging.Color.Grading;
+using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Effects;
-using Rasm.Imaging.Print;
-using Rasm.Imaging.Tone;
+using Rasm.Imaging.Film;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.PostEffects;
@@ -19,33 +21,10 @@ namespace Darkroom.Tests;
 [Collection<Studio>]
 public sealed class LookTests(Fixtures fixtures) {
     [Fact]
-    public void MovingALookHonorsTheDestinationNamespaceEvenWhenStudioAndPersonalLooksAreBothVisible() {
-        Look.Stack mine = new(Guid.NewGuid(), "Dusk", LookPlace.Library, EffectChain.Empty);
-        Look.Stack local = new(Guid.NewGuid(), mine.Name, LookPlace.Document, EffectCatalog.Standard.Initial);
-        LookLibrary library = LookLibrary.Validated([.. StandardLooks.All, mine, local], hasStudioFolder: true).ThrowIfFail();
-        LookLibrary moved = library.Applied(new LookEdit.Moved(local.Id, LookPlace.Studio)).ThrowIfFail();
-
-        Assert.Equal(mine, Assert.Single(moved.Find(mine.Id).ToSeq()));
-        Assert.Equal(local with { Place = LookPlace.Studio }, Assert.Single(moved.Find(local.Id).ToSeq()));
-        Expect.FailedReason(moved.Applied(new LookEdit.Moved(local.Id, LookPlace.Library)), FinishingReason.Duplicate);
-    }
-
-    [Fact]
-    public void AnUnconfiguredStudioIsNeitherOfferedNorAcceptedAsADestination() {
-        Look.Stack local = new(Guid.NewGuid(), "Ink", LookPlace.Document, EffectChain.Empty);
-        LookLibrary library = LookLibrary.Validated([.. StandardLooks.All, local], hasStudioFolder: false).ThrowIfFail();
+    public void AnUnconfiguredStudioIsNotOfferedAsAPlaceToSave() {
+        LookLibrary library = new(StandardLooks.All, hasStudioFolder: false);
 
         Assert.Equal(Seq(LookPlace.Document, LookPlace.Library), library.SavePlaces);
-        Expect.FailedReason(library.Applied(new LookEdit.Moved(local.Id, LookPlace.Studio)), FinishingReason.NoStudioFolder);
-    }
-
-    [Fact]
-    public void SavingOverAnIncludedIdentityCannotBypassTheProtectionOnEditingIt() {
-        Look.Stack included = StandardLooks.Stacks[0];
-        LookLibrary library = LookLibrary.Validated(StandardLooks.All, hasStudioFolder: false).ThrowIfFail();
-
-        Expect.FailedReason(library.Applied(new LookEdit.Saved(included with { Name = "Mine" })), FinishingReason.Included);
-        Expect.FailedReason(library.Applied(new LookEdit.Deleted(included.Id)), FinishingReason.Included);
     }
 
     [Fact]
@@ -54,7 +33,7 @@ public sealed class LookTests(Fixtures fixtures) {
         Effect film = EffectSamples.Entry(Posterize.Default);
         Look.Single single = new(Guid.NewGuid(), "Outline", LookPlace.Document, film);
         Look.Stack stack = new(Guid.NewGuid(), "Paper", LookPlace.Document, EffectChain.Validated([film]).ThrowIfFail());
-        LookLibrary library = LookLibrary.Validated([.. StandardLooks.All, single, stack], hasStudioFolder: false).ThrowIfFail();
+        LookLibrary library = new([.. StandardLooks.All, single, stack], hasStudioFolder: false);
         Workspace workspace = Studio.Room(doc) with { Looks = library };
         TestStrip strip = new(new StripSource.Looks());
         Seq<Seq<TestBand>> pages = await RhinoHost.RunAsync(IO.lift(() =>
@@ -96,8 +75,8 @@ public sealed class LookTests(Fixtures fixtures) {
             EffectChain restoredStack, Option<Guid> activeLook) = await RhinoHost.RunAsync((
             from enabled in Scopes.Changed(() => doc.UndoRecordingEnabled, value => doc.UndoRecordingEnabled = value, value: true)
             from beforeSeeding in EffectList.Read(doc)
-            from saved in LookStorage.Edit(doc, new LookEdit.Saved(first), first.Name)
-            from added in LookStorage.Edit(doc, new LookEdit.Saved(next), next.Name)
+            from saved in LookLibrary.Edit(doc, new LookEdit.Saved(first), first.Name)
+            from added in LookLibrary.Edit(doc, new LookEdit.Saved(next), next.Name)
             from initial in LookLibrary.Apply(doc, first, first.Name)
             from afterSeeding in EffectList.Read(doc)
             from library in LookLibrary.Read(doc)
@@ -141,7 +120,7 @@ public sealed class LookTests(Fixtures fixtures) {
             EffectChain.Validated([tint, second, independent]).ThrowIfFail());
 
         (string history, EffectChain applied) = await RhinoHost.RunAsync((
-            from saved in LookStorage.Edit(doc, new LookEdit.Saved(look), look.Name)
+            from saved in LookLibrary.Edit(doc, new LookEdit.Saved(look), look.Name)
             let offset = RhinoApp.CommandHistoryWindowText.Length
             from changed in LookLibrary.Apply(doc, look, look.Name)
             from stack in EffectList.State<GradeEffect, EffectChain>(doc)

@@ -2,13 +2,11 @@ using System.Numerics;
 using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
 using CommunityToolkit.HighPerformance.Buffers;
-using Rasm.Skia.Editing.Values;
+using Rasm.Editing.Values;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Plotting;
-using Rasm.Skia.Typography;
 using SkiaSharp;
-using Wacton.Unicolour;
 
 namespace Rasm.Skia.Rendering;
 
@@ -81,14 +79,13 @@ internal static class Marks {
                 .Iter(picture => canvas.DrawPicture(picture)),
             Figure.Field field => pass.Cache.Fields.GetOrAdd(pass.Resources, (layout, geometry, lead, context.Tones, pass.Cache.Boundary.PreservesExtendedRange), () => {
                 Option<ColorRamp> scale = layout.Style.Cascaded.Scale;
-                Option<SKColorF> Resolve(ColorValue value) => context.Color(value, layout);
                 if (geometry.Frame.Plane.Separable)
-                    return scale.Match(Some: ramp => Ramp(ramp, value => context.Pigment(value, layout), pass.Cache.Boundary), None: () => lead.Bind(color => Optional(SKShader.CreateLinearGradient(
+                    return scale.Match(Some: ramp => Ramp(ramp, pass.Cache.Boundary), None: () => lead.Bind(color => Optional(SKShader.CreateLinearGradient(
                             SKPoint.Empty, new SKPoint(1f, 0f), [color.WithAlpha(0f), color], SkiaColors.Srgb, SKShaderTileMode.Clamp))))
                         .Bind(ramp => ramp.Using(colors => Gridded(colors, field, geometry.Frame, geometry.Interior(pass))));
 
                 Seq<Option<SKColorF>> stops = Stops(scale.Match<Func<Fraction, Option<SKColorF>>>(
-                    Some: ramp => fraction => ramp.At(fraction).Bind(Resolve),
+                    Some: ramp => Resolved(layout, ramp),
                     None: () => fraction => lead.Map(color => color.WithAlpha(color.Alpha * (float)fraction))));
                 return Levelled(pass, stops, pass.Cache.Levels.GetOrAdd(pass.Resources, geometry, () => Levels(field, geometry.Frame)));
             }).Iter(picture => canvas.DrawPicture(picture)),
@@ -131,7 +128,7 @@ internal static class Marks {
         => context.Plot.Iter(frame => {
             MarkKey geometry = MarkKey.Of(label.Along, frame, context.Pen(layout.Style)).Geometry();
             Outline.Traced along = geometry.Contour(pass);
-            pass.Cache.Labels.GetOrAdd(pass.Resources, (layout.Typeset, geometry, Samples.Canonical(label.Offset)), () => GlyphGeometry.Along(layout.Typeset, along.Path, label.Offset))
+            pass.Cache.Labels.GetOrAdd(pass.Resources, (layout.Typeset, geometry, Samples.Canonical(label.Offset)), () => layout.Typeset.Along(along.Path, label.Offset))
                 .Iter(blob => canvas.DrawText(blob, 0f, 0f, pass.Cache.Solid(pass.Resources, color, None)));
         });
 
@@ -238,7 +235,7 @@ internal static class Marks {
             recording => levels.Iter(level => stops[level.Step].Iter(color => level.Cells.Draw(recording, pass.Cache.Solid(pass.Resources, color, None))))));
 
     internal static Option<SKPaint> Valued(FillContext fill, ColorRamp scale, SKImage source, SKRect crop, SKSamplingOptions sampling)
-        => Ramp(scale, fill.Pigment, fill.Pass.Cache.Boundary).Bind(ramp =>
+        => Ramp(scale, fill.Pass.Cache.Boundary).Bind(ramp =>
             ramp.Using(colors => Looked(source, colors, sampling, ImageFit.Mapping(crop, fill.Frame), raw: source.IsAlphaOnly)));
 
     private static Option<SKPaint> Looked(SKImage? image, SKShader colors, SKSamplingOptions sampling, SKMatrix mapping, bool raw) {
@@ -260,7 +257,7 @@ internal static class Marks {
         return Optional(effect.ToShader(uniforms, children)).Map(static held => held.Using(static owned => new SKPaint { IsAntialias = true, Shader = owned }));
     }
 
-    private static Func<Fraction, Option<SKColorF>> Resolved(LayoutNode layout, ColorRamp scale) => fraction => scale.At(fraction).Bind(stop => layout.Style.Color(stop));
+    private static Func<Fraction, Option<SKColorF>> Resolved(LayoutNode layout, ColorRamp scale) => fraction => scale.At(fraction).Map(color => color.Mapped(layout.Cascade.Theme.Theme.Palette.Gamut));
 
     private static Seq<(int Step, Outline.Traced Cells)> Levels(Figure.Field field, PlotFrame frame) {
         float[] fractions = field.Fractions();
@@ -279,8 +276,8 @@ internal static class Marks {
 
     private static Seq<Option<SKColorF>> Stops(Func<Fraction, Option<SKColorF>> at) => Fraction.Partition(Steps).Map(at).Strict();
 
-    private static Option<SKShader> Ramp(ColorRamp scale, Func<ColorValue, Option<Unicolour>> resolve, ColorBoundary boundary)
-        => scale.Dense(color => Some(resolve(color).IfNone(static () => ((SKColorF)SKColors.Transparent).ToUnicolour())), boundary).Bind(stops => stops.Count switch {
+    private static Option<SKShader> Ramp(ColorRamp scale, ColorBoundary boundary)
+        => scale.Dense(boundary).Bind(stops => stops.Count switch {
             0 => None,
             1 => Optional(SKShader.CreateColor(stops[0].Color, boundary.Destination)),
             _ => Optional(SKShader.CreateLinearGradient(SKPoint.Empty, new SKPoint(1f, 0f), [.. stops.Map(static stop => stop.Color)],

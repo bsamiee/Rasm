@@ -22,7 +22,7 @@
 #include "rhino/widgets/lists.h"
 #include "shaders.hpp"
 
-namespace rhino::widgets::drawing {
+namespace rhino::widgets {
 
 namespace {
 
@@ -80,7 +80,7 @@ auto coord_of(const Trace& trace, const Piece::Node& node, double distance) -> p
     return packed(coord.value_or(ON_3dPoint::Origin));
 }
 
-auto uniforms_of(const Trace& trace, const Look& look, const ON_2dVector& half, float total, std::span<const Dash_gap> gaps) -> Stroke_uniforms {
+auto uniforms_of(const Trace& trace, const Resolved_style& look, const ON_2dVector& half, float total, std::span<const Dash_gap> gaps) -> Stroke_uniforms {
     const rhino_style& style = look.row;
     const bool tapered = magic_enum::enum_flags_test(style.flags, rhino_style_flags_taper);
     const float width = pixel_length(look, look.width);
@@ -123,7 +123,7 @@ auto draw_windows(id<MTLRenderCommandEncoder> encoder, std::span<const Stroke_po
 
 }
 
-auto draw_stroke(Scene& state, const Trace& trace, const Look& look, Occlusion occlusion, const View& view, CRhinoDisplayPipeline& pipeline) -> bool {
+auto draw_stroke(Scene& state, const Trace& trace, const Resolved_style& look, Occlusion occlusion, const View& view, CRhinoDisplayPipeline& pipeline) -> bool {
     const auto stroke = [&](const Render_pass& pass, const ON_Xform& clip, const ON_2dVector& half) {
         auto& [pieces, points, stops, dashes] = pass.stroke();
         ON_Xform bias;

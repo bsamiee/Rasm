@@ -15,13 +15,13 @@
 #include <variant>
 
 #include "documents.hpp"
+#include "rhino/arguments.hpp"
+#include "rhino/boundary.hpp"
+#include "rhino/callbacks.hpp"
+#include "rhino/errors.hpp"
 #include "rhino/events/watchers.hpp"
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/boundary.hpp"
-#include "rhino/values/callbacks.hpp"
-#include "rhino/values/errors.hpp"
-#include "rhino/values/identities.h"
-#include "rhino/values/threads.hpp"
+#include "rhino/identities.h"
+#include "rhino/threads.hpp"
 
 namespace rhino::document {
 

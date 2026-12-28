@@ -1,5 +1,5 @@
 using Rasm.Imaging;
-using Rasm.Imaging.Effects;
+using Rasm.Imaging.Filters;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;

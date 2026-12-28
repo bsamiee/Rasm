@@ -57,7 +57,7 @@ internal sealed record QueueJob(Option<FilePath> Model, uint Document, Seq<Queue
     public Option<QueueProgress> Continuation { get; init; }
     public bool OwnedSnapshot { get; init; }
     public Option<QueueTarget> Target { get; init; }
-    public Option<TakeFailure> Failure { get; init; }
+    public Option<JobFailure> Failure { get; init; }
     public HashMap<Guid, EncodedBytes> Grades { get; init; }
     public Option<WorkerId> Parent { get; init; }
     public Option<WorkerId> Author { get; init; }
@@ -145,7 +145,7 @@ internal sealed record QueueJob(Option<FilePath> Model, uint Document, Seq<Queue
         => from author in WorkerId.Current
            from folder in Snapshots
            let copy = folder[NamePart.Create(Guid.CreateVersion7().ToString("N")), s_model]
-           from written in FilePublication.WritePath(copy, path => doc.Write(new DocumentFile(path, ModelFormat.Default)).Map(unit), FileWriteMode.CreateNew, suffix: Some(s_model))
+           from written in doc.Write([new DocumentFile(copy, ModelFormat.Default)], FileWriteMode.CreateNew)
            select this with { Model = Some(copy), Origin = Origin || Model, OwnedSnapshot = true, Author = Some(author) };
 
     public IO<Unit> ReleaseSnapshot
@@ -182,7 +182,7 @@ internal sealed record QueueJob(Option<FilePath> Model, uint Document, Seq<Queue
            let packed = this with { Model = Some(paths.Model), Origin = Origin || Model, Output = delivery, Author = Some(author) }
            from staged in new FolderAddress(paths.Job.Folder).Use(IO.lift(static () => DarkroomPlugIn.Now), store =>
                StagedSet.PublishFiles(store, paths.Job.Folder, Guid.CreateVersion7(), nameof(QueueJob), [
-                   (paths.Model, path => doc.Write(new DocumentFile(path, ModelFormat.Default)).Map(unit)),
+                   (paths.Model, path => doc.Write([new DocumentFile(path, ModelFormat.Default)]).Map(unit)),
                    (paths.Schema, static path => FilePublication.Write(path, DictionaryCodec.Info<QueueJob>().GetJsonSchemaAsNode(),
                        StoreCodec.Json<JsonNode>(DictionaryCodec.Options))),
                    (paths.Job, path => FilePublication.Write(path, packed, Codec)),
@@ -190,7 +190,7 @@ internal sealed record QueueJob(Option<FilePath> Model, uint Document, Seq<Queue
            select (packed, paths.Job);
 
     public IO<Unit> Deliver(RhinoDoc doc, QueueProgress progress) {
-        Seq<(QueuedRender First, TakeProgress Second)> finished = Entries.Zip(progress.Batch.Takes)
+        Seq<(QueuedRender First, JobProgress Second)> finished = Entries.Zip(progress.Batch.Jobs)
             .Filter(static row => !row.Second.Frames.IsEmpty).Strict();
         HashMap<Guid, HashSet<SequenceNumber>> included = toHashMap(finished.Map(static row =>
             (row.First.Id, toHashSet(row.Second.CompletedPositions))));

@@ -17,7 +17,7 @@ public sealed class UndoRecordsTests {
                 Atom<int> value = Atom(0);
                 (int afterUndo, int afterRedo, uint[] kept, uint[] serials) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
                     from records in toSeq(Enumerable.Range(1, sample.count)).MapM(next =>
-                        Commits.Commit(doc, "Revise", UndoRecords.Write(doc, "Revision", value.ValueIO, changed => writeIO(value, changed).Map(unit), next), new Redraw.Silent()))
+                        Commits.Record(doc, "Revise", UndoRecords.Write(doc, "Revision", value.ValueIO, changed => writeIO(value, changed).Map(unit), next), new Redraw.Silent()))
                     let serials = doc.GetUndoRecords().Select(static record => record.SerialNumber).Reverse().ToArray()
                     from undone in UndoRecords.Undo(doc, serials[sample.cut])
                     let prior = value.Value
@@ -33,7 +33,7 @@ public sealed class UndoRecordsTests {
     [Fact]
     public async Task AnUnknownUndoBoundaryDoesNotConsumeAnyHistory() {
         (Fin<Unit> result, Guid placed, Guid kept, bool canUndo) = await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
-            from placed in Commits.Commit(doc, "Point", IO.lift(() => doc.Objects.AddPoint(Point3d.Origin)), new Redraw.Silent())
+            from placed in Commits.Record(doc, "Point", IO.lift(() => doc.Objects.AddPoint(Point3d.Origin)), new Redraw.Silent())
             from attempt in UndoRecords.Undo(doc, uint.MaxValue).Try().Run().As()
             let kept = Assert.IsType<PointObject>(doc.Objects.FindId(placed.Value)).Id
             select (attempt, placed.Value, kept, doc.Undo())));
@@ -46,8 +46,8 @@ public sealed class UndoRecordsTests {
     [Fact]
     public Task PurgingRedoDropsOnlyRevertedEditsAndPreservesTheLastUndo()
         => RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
-            from retained in Commits.Commit(doc, "Keep", IO.lift(() => doc.Objects.AddPoint(Point3d.Origin)), new Redraw.Silent())
-            from dropped in Commits.Commit(doc, "Discard", IO.lift(() => doc.Objects.AddPoint(new Point3d(1, 0, 0))), new Redraw.Silent())
+            from retained in Commits.Record(doc, "Keep", IO.lift(() => doc.Objects.AddPoint(Point3d.Origin)), new Redraw.Silent())
+            from dropped in Commits.Record(doc, "Discard", IO.lift(() => doc.Objects.AddPoint(new Point3d(1, 0, 0))), new Redraw.Silent())
             from reverted in UndoRecords.Undo(doc)
             let redo = doc.GetRedoRecords()
             from cleared in UndoRecords.Purge(doc, new UndoPurge.Redo())

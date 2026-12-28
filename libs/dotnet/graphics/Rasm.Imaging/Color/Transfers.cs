@@ -204,12 +204,8 @@ public closed partial record Transfer : IConvertible<string> {
     internal ColorTransform Transform(bool decode, Gamut working)
         => this switch {
             Linear => ColorTransform.Of([]),
-            Gamma gamma => new ColorTransform.Exponent((gamma.Offset > 0f, decode) switch {
-                (true, true) => ExponentStyle.MonCurveFwd,
-                (true, false) => ExponentStyle.MonCurveRev,
-                (false, true) => ExponentStyle.BasicFwd,
-                (false, false) => ExponentStyle.BasicRev,
-            }, new(gamma.Exponent), new(gamma.Offset)),
+            Gamma gamma => new ColorTransform.Exponent(
+                gamma.Offset > 0f ? ExponentStyle.MonCurve : ExponentStyle.Basic, new(gamma.Exponent), new(gamma.Offset), Inverted: !decode),
             Log { Lower.IsNone: true } log => new ColorTransform.Log(log.Curve, Inverted: decode),
             Hlg => new ColorTransform.Transfer(this, Inverted: decode) { Working = working },
             Log or Pq or AcesCc => new ColorTransform.Transfer(this, Inverted: decode),

@@ -1,10 +1,13 @@
 using Arches.Modeling;
-using Arches.Modeling.Masonry;
-using Arches.Modeling.Placement;
-using Arches.Modeling.Profiles;
+using Arches.Placement;
 using Arches.Viewport;
 using Arches.Viewport.Controls;
 using Arches.Viewport.Drawing;
+using Arches.Walls;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
+using Rasm.Masonry.Arches;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -16,9 +19,6 @@ using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Interaction;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Commands;
@@ -81,7 +81,7 @@ internal static class ArchPlacement {
         Dimension(ArchParameters.Stilt, s_length, masonry: false),
         Dimension(ArchParameters.Tilt, s_angle, masonry: false),
         Dimension(ArchParameters.Ring, s_length),
-        Dimension(ArchParameters.Foot, s_length, static shape => shape.Type.Focus.IsNone),
+        Dimension(ArchParameters.Foot, s_length, static shape => !shape.Type.HasSkewback),
         Dimension(ArchParameters.Depth, s_length),
         Dimension(ArchParameters.Keystone, new Domain<bool>.Any()),
         Dimension(ArchParameters.Count, s_count),
@@ -90,8 +90,8 @@ internal static class ArchPlacement {
         Dimension(ArchParameters.KeyWidth, new Domain<double>.Measured(Scale.Free)),
         Dimension(ArchParts.Left.Member, s_angle),
         Dimension(ArchParts.Right.Member, s_angle),
-        Dimension(ArchParameters.Slope, ArchParameters.Skewback, static shape => shape.Type.Focus.IsSome),
-        Dimension(ArchParameters.Corner, ArchParameters.Corners, static shape => shape.Type.Focus.IsNone && shape.Profile.Pointed),
+        Dimension(ArchParameters.Slope, ArchParameters.Skewback, static shape => shape.Type.HasSkewback),
+        Dimension(ArchParameters.Corner, ArchParameters.Corners, static shape => !shape.Type.HasSkewback && shape.Profile.Pointed),
         Dimension(ArchParameters.Pier, s_length, masonry: false),
         Dimension(ArchParameters.Bays, s_count, masonry: false),
     ];
@@ -110,16 +110,16 @@ internal static class ArchPlacement {
 
     internal static Seq<Key> DimensionOrder { get; } = s_dimensions.Map(static option => option.Value.Key).Strict();
 
-    private static readonly Property<PlacementSession, ArchRing> s_ring = Property.Of(static (PlacementSession placing) => placing.Ring);
-    private static readonly Key s_deepest = Property.Of(static (ArchRing ring) => ring.Deepest).Key;
+    private static readonly Property<PlacementSession, ArchRing> s_ring = Property.Of(static (PlacementSession placing) => placing.Ring.Share);
     private static readonly HashSet<Key> s_derivedDimensions = HashSet(
         Property.Of(static (ArchRing ring) => ring.Foot).Key, Property.Of(static (ArchRing ring) => ring.KeyProjection).Key);
 
     private static readonly Seq<Property<PlacementSession>> s_remembered =
         Seq<Property<PlacementSession>>(Type, s_crown, s_lobes, s_plane, s_stones,
-            Property.Of(static (PlacementSession placing) => placing.Row.Bays), Property.Of(static (PlacementSession placing) => placing.StiltRatio))
-        + toSeq(Property.Derived<ArchRing>().Filter(static property => !s_derivedDimensions.Contains(property.Key)).OrderBy(static property => property.Key == s_deepest)
-            .Select(static property => property.Under(s_ring.Read, s_ring.Written) with { Key = property.Key.Under(s_ring.Key) }));
+            Property.Of(static (PlacementSession placing) => placing.Row.Bays), Property.Of(static (PlacementSession placing) => placing.StiltRatio),
+            Property.Of(static (PlacementSession placing) => placing.Ring.Deepest))
+        + Property.Derived<ArchRing>().Filter(static property => !s_derivedDimensions.Contains(property.Key))
+            .Map(static property => property.Under(s_ring.Read, s_ring.Written) with { Key = property.Key.Under(s_ring.Key) });
 
     // --- [PROMPTS]
 
@@ -141,31 +141,24 @@ internal static class ArchPlacement {
         bool review = run.Mode is RunMode.Interactive && (stage.Stones || stage.CuttingWall.IsSome);
         QuantityFormat format = RhinoQuantities.Of(run.Document);
         return (review, refusals.ForAll(static refusal => refusal.Adjustment.IsSome)) switch {
-            (_, false) => Retrying(Error.New(string.Join(System.Environment.NewLine, refusals.Map(refusal => refusal.Written(format))))),
+            (_, false) => IO.fail<StageStep<PlacementSession, PlacedArch>>(Error.New(string.Join(System.Environment.NewLine, refusals.Map(refusal => refusal.Written(format))))),
             (false, true) => Finished(run.Document, stage, final.Arch, refusals),
-            (true, true) => (from valid in IO.lift(() => final.Arch.Accepted(run.Document.ModelAbsoluteTolerance))
-                             let shown = final.With(valid)
-                             let opening = stage.CuttingWall.IsSome
-                             let uncut = opening && stage.Stones ? (stage with { Opening = false }).Proportioned(state.Arch).State.Arch : valid
-                             let draft = new PlacementSite.Review(ground, shown, StateSource.Held(shown), refusals) {
-                                 FreeDepth = uncut.Ring.Map(ring => (ring.Depth, uncut.OutwardDepth)),
-                             }
-                             select (StageStep<PlacementSession, PlacedArch>)new StageStep<PlacementSession, PlacedArch>.Next(stage with { Site = draft }))
-                | @catch(Refusible, Retrying),
+            (true, true) => from valid in IO.lift(() => final.Arch.Accepted(run.Document.ModelAbsoluteTolerance))
+                            let shown = final.With(valid)
+                            let opening = stage.CuttingWall.IsSome
+                            let uncut = opening && stage.Stones ? (stage with { Opening = false }).Proportioned(state.Arch).State.Arch : valid
+                            let draft = new PlacementSite.Review(ground, shown, StateSource.Held(shown), refusals) {
+                                FreeDepth = uncut.Ring.Map(ring => (ring.Depth, uncut.OutwardDepth)),
+                            }
+                            select (StageStep<PlacementSession, PlacedArch>)new StageStep<PlacementSession, PlacedArch>.Next(stage with { Site = draft }),
         };
     }
-
-    private static bool Refusible(Error error) => error.IsExpected && !error.IsCancellation && !error.EndsCommand;
-
-    private static IO<StageStep<PlacementSession, PlacedArch>> Retrying(Error error)
-        => IO.pure<StageStep<PlacementSession, PlacedArch>>(new StageStep<PlacementSession, PlacedArch>.Retry(error));
 
     private static IO<StageStep<PlacementSession, PlacedArch>> Finished(RhinoDoc doc, PlacementSession stage, Arch candidate, Seq<PlacementRefusal> notes)
         => stage.CuttingWall.Match(
             Some: wall => WallAt(doc, wall).Bind(found => WallOpening.Check(doc, found, candidate)),
             None: () => IO.lift(() => (candidate with { Wall = None }).Accepted(doc.ModelAbsoluteTolerance)))
-            .Map(arch => (StageStep<PlacementSession, PlacedArch>)new StageStep<PlacementSession, PlacedArch>.Done(new PlacedArch(stage, arch, notes)))
-            | @catch(Refusible, Retrying);
+            .Map(arch => (StageStep<PlacementSession, PlacedArch>)new StageStep<PlacementSession, PlacedArch>.Done(new PlacedArch(stage, arch, notes)));
 
     private static IO<ArchState> Current(PlacementSite.Review review)
         => review.Source.Read.Bind(static snapshot => IO.lift(snapshot.Head.ToFin(Fault.Of(RhinoReason.Missing, nameof(PlacementSite.Review)))));
@@ -206,7 +199,7 @@ internal static class ArchPlacement {
             .DistinctBy(static property => property.Key)).Strict();
         IO<StageStep<PlacementSession, PlacedArch>> Reopened() => Current(review).Map(state => Revised(stage, review with { Refusals = [] }, state));
         IO<StageStep<PlacementSession, PlacedArch>> Edited(Commit<ArchState> change) => review.Source.Write(change).Bind(_ => Reopened());
-        Seq<Rasm.Skia.Interfaces.Command<ArchState>> rows = opening ? [] : ArchEditing.RowOptions(doc, review.Source, review.Source.Apply);
+        Seq<Rasm.Editing.Fields.Command<ArchState>> rows = opening ? [] : ArchEditing.RowOptions(doc, review.Source, review.Source.Write);
         return Prompt.Of("Review the arch or press Enter to place it", new WidgetRequest<ArchState>(
             opening ? ArchWidget.Opening : ArchWidget.Review, review.Source),
             state => Finished(doc, stage, state.Arch, state.Arch == review.Snapshot.Arch ? review.Refusals : [])) with {
@@ -276,9 +269,7 @@ internal static class ArchPlacement {
     public static FrozenDictionary<ArchFamily, CommandDefinition> Definitions { get; } = ArchFamily.Items.ToFrozenDictionary(static family => family, static family => {
         string name = family.Key + nameof(Arch);
         PlacementSession first = PlacementSession.First(family);
-        return new CommandDefinition(name, new CommandInput.Document(run => Placed(run, family, first)) {
-            Properties = CommandProperties.Of(Some(first), s_options.Map(static option => option.Value)),
-        }) {
+        return new CommandDefinition(name, run => Placed(run, family, first), CommandProperties.Of(Some(first), s_options.Map(static option => option.Value))) {
             Presentation = new(name) { Caption = family.Title, Help = $"{family.Title} Arch: {family.Forms}", Icon = ArchesPlugIn.Icon(first.Type.Key) },
             History = Some(WallOpening.History),
         };
@@ -300,7 +291,7 @@ internal static class ArchPlacement {
            }.Ask(run.Document)
            from added in run.Commit($"{family.Title} arch", EditTransaction.Run(transaction =>
                from wall in placed.Wall.Traverse(revision => WallAt(run.Document, revision)).As()
-               from id in ArchObjects.Definition.Add(run.Document, placed.Arch, transaction)
+               from id in ArchObjects.Definition.Add(run.Document, placed.Arch)
                from opened in wall.Map(found => WallOpening.Open(run, found.Id, [id], transaction)).IfNone(unitIO)
                from selected in ArchEditing.Selected(run.Document, [id])
                select unit))

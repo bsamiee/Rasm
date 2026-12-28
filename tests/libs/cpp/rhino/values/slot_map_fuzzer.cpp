@@ -27,8 +27,8 @@
 #include <type_traits>
 #include <utility>
 
-#include "rhino/values/errors.hpp"
-#include "rhino/values/slot_map.hpp"
+#include "rhino/errors.hpp"
+#include "rhino/slot_map.hpp"
 
 namespace rhino::values {
 

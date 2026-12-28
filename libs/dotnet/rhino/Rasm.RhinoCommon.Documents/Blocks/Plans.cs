@@ -5,7 +5,6 @@ using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
-using Rhino.DocObjects.Tables;
 
 namespace Rasm.RhinoCommon.Documents.Blocks;
 
@@ -57,13 +56,8 @@ public closed record PlannedMember {
             })
             select matched).Bracket();
 
-    private static bool TransformsClose(Transform left, Transform right, double tolerance) {
-        double epsilon = Math.Max(tolerance, RhinoMath.ZeroTolerance);
-        return Math.Abs(left.M00 - right.M00) <= epsilon && Math.Abs(left.M01 - right.M01) <= epsilon && Math.Abs(left.M02 - right.M02) <= epsilon && Math.Abs(left.M03 - right.M03) <= epsilon
-            && Math.Abs(left.M10 - right.M10) <= epsilon && Math.Abs(left.M11 - right.M11) <= epsilon && Math.Abs(left.M12 - right.M12) <= epsilon && Math.Abs(left.M13 - right.M13) <= epsilon
-            && Math.Abs(left.M20 - right.M20) <= epsilon && Math.Abs(left.M21 - right.M21) <= epsilon && Math.Abs(left.M22 - right.M22) <= epsilon && Math.Abs(left.M23 - right.M23) <= epsilon
-            && Math.Abs(left.M30 - right.M30) <= epsilon && Math.Abs(left.M31 - right.M31) <= epsilon && Math.Abs(left.M32 - right.M32) <= epsilon && Math.Abs(left.M33 - right.M33) <= epsilon;
-    }
+    private static bool TransformsClose(Transform left, Transform right, double tolerance)
+        => left.ToDoubleArray(rowDominant: true).Zip(right.ToDoubleArray(rowDominant: true)).All(pair => Math.Abs(pair.First - pair.Second) <= Math.Max(tolerance, RhinoMath.ZeroTolerance));
 }
 
 public closed record PlannedDefinition(DefinitionMetadata Metadata) {
@@ -77,6 +71,10 @@ public closed record PlannedDefinition(DefinitionMetadata Metadata) {
         public bool SkipNested { get; init; }
 
         public PathStyle Paths { get; init; } = PathStyle.Absolute;
+
+        internal bool Loads(InstanceDefinition row)
+            => row.UpdateType == Update && string.Equals(row.SourceArchive, Path.To(), StringComparison.Ordinal)
+                && (Update is not InstanceDefinitionUpdateType.Linked || row.LayerStyle == Layers);
     }
 
     internal Seq<string> Nested
@@ -100,9 +98,8 @@ public static class Plans {
         => Planned(doc, definitions, prune).Map(static edits => edits.Map(static edit => edit.Step).Strict()).Bracket().OnMainThread;
 
     public static IO<RowChanges> Reconcile(RhinoDoc doc, Seq<PlannedDefinition> definitions, Option<Prune> prune = default)
-        => Commits.Commit(doc, nameof(Reconcile),
-            Planned(doc, definitions, prune).Bind(static edits => edits.MapM(static edit => edit.Write).Map(RowChanges.All)).Bracket(),
-            new Redraw.Silent()).Map(static committed => committed.Value).OnMainThread;
+        => Commits.Write(doc,
+            Planned(doc, definitions, prune).Bind(static edits => edits.MapM(static edit => edit.Write).Map(RowChanges.All)).Bracket());
 
     private static IO<Seq<(RowPlan<InstanceDefinition, PlannedDefinition> Step, IO<RowChanges> Write)>> Planned(RhinoDoc doc, Seq<PlannedDefinition> planned, Option<Prune> prune)
         => (from rows in Definitions.Live(doc)
@@ -143,97 +140,57 @@ public static class Plans {
 
     private static IO<RowChanges> Changed(RhinoDoc doc, InstanceDefinition live, PlannedDefinition spec, bool stored)
         => from row in stored ? IO.pure(live) : Put(doc, Some(live), spec)
-           let metadata = spec.Metadata
-           from named in unless(DefinitionMetadata.Of(row) == metadata, Calls.Accepted(() => doc.InstanceDefinitions.Modify(
-               row, metadata.Name, Conversions.Unset(metadata.Description), Conversions.Unset(metadata.Url), Conversions.Unset(metadata.UrlDescription), quiet: true))).As()
+           from described in unless(DefinitionMetadata.Of(row) == spec.Metadata, Definitions.Described(doc, row, spec.Metadata)).As()
            select new RowChanges { Changed = [ComponentIdentity.Of(row)] };
 
     private static IO<InstanceDefinition> Put(RhinoDoc doc, Option<InstanceDefinition> live, PlannedDefinition planned) {
-        InstanceDefinitionTable table = doc.InstanceDefinitions;
-        DefinitionMetadata metadata = planned.Metadata;
         Option<InstanceDefinition> linked = live.Filter(static row => row.IsLinkedType);
         return planned switch {
             PlannedDefinition.Embedded embedded =>
-                (from members in embedded.Members.Map((member, index) => member.In(doc, index)).MapM(static owned => owned)
-                 from freed in linked.Traverse(row => Calls.Accepted(() => table.DestroySourceArchive(row, quiet: true))).As()
-                 from index in IO.lift(() => Conversions.Present(table.Add(
-                     metadata.Name, Conversions.Unset(metadata.Description), Conversions.Unset(metadata.Url), Conversions.Unset(metadata.UrlDescription),
-                     embedded.BasePoint, members.Map(static member => member.Geometry), members.Map(static member => member.Attributes), live.IsSome))
-                     .ToFin(Fault.Of(RhinoReason.Declined, metadata.Name)))
-                 from row in IO.lift(Conversions.Required(table[index], subject: metadata.Name))
+                (from members in embedded.Members.Map((member, index) => member.In(doc, index)).MapM(identity)
+                 from freed in linked.Traverse(row => Links.Own(doc, row)).As()
+                 from row in Definitions.Defined(doc, embedded.Metadata, embedded.BasePoint,
+                     members.Map(static member => member.Geometry), members.Map(static member => member.Attributes), live)
                  select row).Bracket(),
             PlannedDefinition.FromFile source => linked.Filter(row => row.SkipNestedLinkedDefinitions == source.SkipNested).Match(
                 Some: row => {
-                    bool metadataChanged = row.UpdateType != source.Update
-                        || !string.Equals(row.SourceArchive, source.Path.To(), StringComparison.Ordinal)
-                        || (source.Update is InstanceDefinitionUpdateType.Linked && row.LayerStyle != source.Layers)
-                        || PathStyle.Of(row) != source.Paths;
-                    bool contentChanged = row.UpdateType != source.Update
-                        || !string.Equals(row.SourceArchive, source.Path.To(), StringComparison.Ordinal)
-                        || (source.Update is InstanceDefinitionUpdateType.Linked && row.LayerStyle != source.Layers)
-                        || row.ArchiveFileStatus.Outdated;
-                    return from relinked in when(metadataChanged, Links.Relink(doc, row, source.Path, source.Update, source.Layers, source.Paths)).As()
-                           from reloaded in when(contentChanged, Calls.Accepted(() => table.RefreshLinkedBlock(row))).As()
+                    bool loaded = source.Loads(row);
+                    return from relinked in unless(loaded && PathStyle.Of(row) == source.Paths,
+                               Links.Relink(doc, row, source.Path, source.Update, source.Layers, source.Paths)).As()
+                           from reloaded in unless(loaded && !row.ArchiveFileStatus.Outdated, Calls.Accepted(() => doc.InstanceDefinitions.RefreshLinkedBlock(row))).As()
                            select row;
                 },
                 None: () =>
-                    from index in IO.lift(() => Conversions.Required(Conversions.Present(table.CreateFromFile(
-                        source.Path.To(), metadata.Name, Conversions.Unset(metadata.Description), Conversions.Unset(metadata.Url), Conversions.Unset(metadata.UrlDescription),
-                        source.Update, source.Layers, live.IsSome ? InstanceDefinitionNameConflictResolution.Redefine : InstanceDefinitionNameConflictResolution.KeepCurrent, source.SkipNested)),
-                        subject: source.Path))
-                    from made in IO.lift(Conversions.Required(table[index], subject: source.Path))
-                    from named in IO.lift(Fault.Unless(Names.Equals(made.Name, metadata.Name), RhinoReason.Taken, (source.Path, made.Name)))
-                    from relative in when(made.IsLinkedType && PathStyle.Of(made) != source.Paths, Links.Relink(doc, made, source.Path, source.Update, source.Layers, source.Paths)).As()
+                    from made in Links.Load(doc, source, live, live.IsSome ? InstanceDefinitionNameConflictResolution.Redefine : InstanceDefinitionNameConflictResolution.KeepCurrent)
+                    from named in IO.lift(Fault.Unless(Names.Equals(made.Name, source.Metadata.Name), RhinoReason.Taken, (source.Path, made.Name)))
                     select made),
         };
     }
 
-    private static IO<RowChanges> Removed(RhinoDoc doc, RowPlan<InstanceDefinition, PlannedDefinition>.Remove remove)
-        => IO.lift(() => {
-            ComponentIdentity identity = ComponentIdentity.Of(remove.Row);
-            return Fault.Unless(remove.Prune.Switch(
-                (Table: doc.InstanceDefinitions, remove.Row.Index),
-                delete: static state => state.Table.Delete(state.Index, deleteReferences: false, quiet: true),
-                purge: static state => state.Table.Purge(state.Index)), RhinoReason.Declined, identity)
-                .Map(_ => new RowChanges { Removed = [identity] });
-        });
+    private static IO<RowChanges> Removed(RhinoDoc doc, RowPlan<InstanceDefinition, PlannedDefinition>.Remove remove) {
+        ComponentIdentity identity = ComponentIdentity.Of(remove.Row);
+        return Definitions.Removed(doc, remove.Row.Index, remove.Prune).Map(_ => new RowChanges { Removed = [identity] });
+    }
 
     // --- [COMPARISON]
 
     private static IO<bool> Stored(RhinoDoc doc, InstanceDefinition live, PlannedDefinition planned)
         => planned switch {
-            PlannedDefinition.Embedded embedded => MatchesMembers(doc, live, embedded),
-            PlannedDefinition.FromFile source => IO.lift(() =>
-                live.UpdateType == source.Update
-                && string.Equals(live.SourceArchive, source.Path.To(), StringComparison.Ordinal)
-                && (source.Update is not InstanceDefinitionUpdateType.Linked || live.LayerStyle == source.Layers)
+            PlannedDefinition.Embedded embedded => live.IsLinkedType ? IO.pure(value: false) : Holds(doc, embedded, Conversions.Rows(live.GetObjects())),
+            PlannedDefinition.FromFile source => IO.lift(() => source.Loads(live)
                 && live.SkipNestedLinkedDefinitions == source.SkipNested
                 && (!live.IsLinkedType || PathStyle.Of(live) == source.Paths)
                 && !live.ArchiveFileStatus.Outdated),
         };
 
-    private static IO<bool> MatchesMembers(RhinoDoc doc, InstanceDefinition live, PlannedDefinition.Embedded embedded) {
-        if (live.IsLinkedType || live.ObjectCount != embedded.Members.Count)
-            return IO.pure(value: false);
-
-        Seq<RhinoObject> stored = Conversions.Rows(live.GetObjects());
-        if (stored.Count != embedded.Members.Count)
-            return IO.pure(value: false);
-
-        double tolerance = doc.ModelAbsoluteTolerance;
-        return embedded.Members.FoldM(
-            (Matched: true, Remaining: toSeq(Range(0, stored.Count)).Strict()),
-            (state, wanted) => !state.Matched
-                ? IO.pure(state)
-                : FindMatch(doc, embedded.BasePoint, wanted, stored, state.Remaining, tolerance).Map(found => found.Match(
-                    Some: matched => (Matched: true, Remaining: state.Remaining.Filter(index => index != matched).Strict()),
-                    None: static () => (Matched: false, Remaining: Seq<int>()))))
-            .Map(static state => state.Matched);
-    }
-
-    private static IO<Option<int>> FindMatch(
-        RhinoDoc doc, Point3d basePoint, PlannedMember wanted, Seq<RhinoObject> stored, Seq<int> remaining, double tolerance)
-        => remaining.FoldM(Option<int>.None, (found, index) => found.IsSome
-            ? IO.pure(found)
-            : wanted.Matches(doc, basePoint, stored[index], tolerance).Map(matched => matched ? Some(index) : None));
+    private static IO<bool> Holds(RhinoDoc doc, PlannedDefinition.Embedded embedded, Seq<RhinoObject> stored)
+        => stored.Count != embedded.Members.Count
+            ? IO.pure(value: false)
+            : embedded.Members.FoldM(Some(stored), (remaining, wanted) => remaining.Match(
+                    Some: rows => rows.FoldM(Option<RhinoObject>.None, (found, row) => found.IsSome
+                            ? IO.pure(found)
+                            : wanted.Matches(doc, embedded.BasePoint, row, doc.ModelAbsoluteTolerance).Map(matched => Conversions.Present(matched, row)))
+                        .Map(found => found.Map(taken => rows.Filter(row => !ReferenceEquals(row, taken)).Strict())),
+                    None: static () => IO.pure(Option<Seq<RhinoObject>>.None)))
+                .Map(static remaining => remaining.IsSome);
 }

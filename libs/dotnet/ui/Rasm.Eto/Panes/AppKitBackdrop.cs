@@ -41,7 +41,7 @@ internal sealed class AppKitBackdrop : IDisposable {
             from shape in shapes.Head.Filter(held => shapes.Count is 1 && !AppKitAppearance.ReduceTransparency && held.Frame == SKRect.Create(size))
             from radius in shape.Corners.Uniform.Filter(uniform => uniform is 0f || shape.Curve == CornerCurve.Continuous)
             from backdrop in shape.Backdrop switch {
-                Backdrop.Glass { Filters.IsEmpty: true, Refraction.IsNone: true } glass when glass.Style == GlassStyle.Regular || glass.Style == GlassStyle.Clear => Configured(
+                Backdrop.Glass { Filters.IsEmpty: true, Sheet.IsNone: true } glass when glass.Style == GlassStyle.Regular || glass.Style == GlassStyle.Clear => Configured(
                     static () => new NSGlassEffectView(), view => {
                         view.Style = glass.Style == GlassStyle.Regular ? NSGlassEffectViewStyle.Regular : NSGlassEffectViewStyle.Clear;
                         view.CornerRadius = radius;

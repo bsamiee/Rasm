@@ -41,7 +41,7 @@ public sealed record DocumentHold(IO<Unit> Revert, IO<Unit> Release) : Monoid<Do
                         hold.Revert,
                         when(transient.PreserveModified && !wasModified, IO.lift(() => { live.Modified = false; }).OnMainThread).As())).Map(unit)))),
             HoldMode.Committed committed => Commits.Commit(doc, committed.Label,
-                Scoped(doc, acquire, body, static (_, _, outcome, hold) => outcome.IsFail ? hold.Revert : unitIO)).Map(static result => result.Value),
+                Scoped(doc, acquire, body, static (_, _, outcome, hold) => outcome.IsFail ? hold.Revert : unitIO)),
         };
 
     internal static IO<T> Scoped<T>(

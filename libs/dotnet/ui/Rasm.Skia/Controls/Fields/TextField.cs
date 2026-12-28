@@ -1,18 +1,17 @@
 using System.Globalization;
-using System.Text;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Forms;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Editing.Values;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
-using Rasm.Skia.Typography;
+using Rasm.Skia.Text;
+using Rasm.Typography;
 
 namespace Rasm.Skia.Controls.Fields;
 
@@ -21,7 +20,7 @@ namespace Rasm.Skia.Controls.Fields;
 public sealed record TextField(Bound<string> Value) : View.Component {
     private static readonly StyleSheet s_masked = new(HashMap((StyleRole.Field, new ViewStyle { Face = new() { Replacement = '•' } })));
 
-    public ControlForm Form { get; init; } = ControlForm.Entry;
+    public ControlKind Kind { get; init; } = ControlKind.Text;
     public Option<Icon> Icon { get; init; }
     public bool Clears { get; init; }
     public Option<Bound<TextSelection>> Selection { get; init; }
@@ -35,15 +34,15 @@ public sealed record TextField(Bound<string> Value) : View.Component {
             Domain<string>.Text { Rules: var held } => held,
             Domain<string>.Any or Domain<string>.Measured or Domain<string>.Offered or Domain<string>.File => new TextRules(),
         };
-        ControlForm form = Form != ControlForm.Entry ? Form : stated switch {
-            { Secret: true } => ControlForm.Secret,
-            { Language.IsSome: true } => ControlForm.Code,
-            { Lines: > 1 } => ControlForm.Paragraph,
-            _ => ControlForm.Entry,
+        ControlKind kind = Kind != ControlKind.Text ? Kind : stated switch {
+            { Secret: true } => ControlKind.Secret,
+            { Language.IsSome: true } => ControlKind.Code,
+            { Lines: > 1 } => ControlKind.Paragraph,
+            _ => ControlKind.Text,
         };
-        bool secret = Masked(Value.Domain, Some(form));
-        bool search = form == ControlForm.Search;
-        bool multiLine = form == ControlForm.Paragraph || form == ControlForm.Code;
+        bool secret = Masked(Value.Domain, Some(kind));
+        bool search = kind == ControlKind.Search;
+        bool multiLine = kind == ControlKind.Paragraph || kind == ControlKind.Code;
         TextRules rules = stated with { Secret = secret, Lines = multiLine ? int.Max(2, stated.Lines) : 1 };
         Part.Enter editor = new(Value, rules) {
             Selection = Selection,
@@ -68,12 +67,12 @@ public sealed record TextField(Bound<string> Value) : View.Component {
         Key suggestKey = new Key.Named(nameof(TextRules.Suggestions)).Under(Value.Key);
         View textNode = new Text(Value.Value.Map(static text => new Span(text)).ToSeq()) {
             Key = Value.Key,
-            Role = form == ControlForm.Code ? TypeRole.Code : TypeRole.Body,
+            Role = kind == ControlKind.Code ? TypeRole.Code : TypeRole.Body,
             MaxLines = rules.Lines,
             Placeholder = Value.Mixed ? rules.Placeholder | Some("—") : rules.Placeholder,
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
             Behavior = Behavior.None with { Part = part },
-            Spoken = Reading.Described(Value, Accessible.Derived with {
+            Spoken = Readout.Described(Value, Accessible.Derived with {
                 Role = AccessRole.TextBox,
                 Help = Value.Help || rules.Placeholder,
                 Value = secret ? None : Value.Value.Map(static held => (AccessValue)new AccessValue.Text(held)),
@@ -109,7 +108,7 @@ public sealed record TextField(Bound<string> Value) : View.Component {
             + Seq(textNode)
             + suggestionPicker.ToSeq()
             + ((Clears || search) && Value.Value.Exists(static held => held.Length > 0) && Value.Settable
-                ? Seq(Reading.Dismissed(Value, format, Commit("")))
+                ? Seq(Readout.Dismissed(Value, format, Commit("")))
                 : [])) {
             Align = UnitPoint.Center,
             Style = new(StyleRole.Field) {
@@ -131,12 +130,8 @@ public sealed record TextField(Bound<string> Value) : View.Component {
             Spoken = Accessible.Derived with { Role = AccessRole.TextBox, Label = text.Name, Value = text.Value.Map<AccessValue>(static held => new AccessValue.Text(held)) },
         };
 
-    internal static bool Masked<T>(Domain<T> domain, Option<ControlForm> form) where T : notnull
-        => domain is Domain<T>.Text { Rules.Secret: true } || form.Exists(static held => held == ControlForm.Secret);
-
-    internal static string DecimalDigits(string text)
-        => Ascii.IsValid(text) ? text : string.Concat(text.EnumerateRunes().Select(static rune =>
-            Rune.GetUnicodeCategory(rune) is UnicodeCategory.DecimalDigitNumber ? ((char)('0' + (int)Rune.GetNumericValue(rune))).ToString() : rune.ToString()));
+    internal static bool Masked<T>(Domain<T> domain, Option<ControlKind> kind) where T : notnull
+        => domain is Domain<T>.Text { Rules.Secret: true } || kind.Exists(static held => held == ControlKind.Secret);
 
     internal static TextField Projected<T>(Bound<T> bound, Func<T, string> displayed, Func<Option<T>, string, Fin<T>> parsed) where T : notnull {
         return new(bound.Focused(value => Some(displayed(value)), (value, text) => Edited(Some(value), text), restored: bound.Restored)) {

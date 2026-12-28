@@ -9,12 +9,12 @@
 #include <vector>
 
 #include "guides.h"
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/boundary.hpp"
-#include "rhino/values/errors.hpp"
-#include "rhino/values/identities.hpp"
-#include "rhino/values/text.hpp"
-#include "rhino/values/threads.hpp"
+#include "rhino/arguments.hpp"
+#include "rhino/boundary.hpp"
+#include "rhino/errors.hpp"
+#include "rhino/identities.hpp"
+#include "rhino/text.hpp"
+#include "rhino/threads.hpp"
 
 namespace rhino::input {
 

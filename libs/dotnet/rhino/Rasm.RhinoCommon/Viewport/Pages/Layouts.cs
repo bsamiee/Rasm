@@ -90,11 +90,16 @@ public static class Layouts {
                         .Bind(strays => Calls.Each(strays.Map(static stray => Calls.Accepted(stray.Close))).Map(unit)))),
         }).OnMainThread;
 
-    public static IO<Option<Sheet>> SheetOf(RhinoDoc doc, RhinoPageView page, Seq<SheetSize> sizes)
+    public static IO<(UnitsNet.Length Width, UnitsNet.Length Height)> Extent(RhinoPageView page)
         => IO.lift(() => {
-            LengthUnit units = doc.PageUnits;
-            return Sheet.Match(sizes, Quantities.From(page.PageWidth, units), Quantities.From(page.PageHeight, units), Quantities.From(doc.PageAbsoluteTolerance, units));
+            LengthUnit units = page.Document.PageUnits;
+            return (Width: Quantities.From(page.PageWidth, units), Height: Quantities.From(page.PageHeight, units));
         }).OnMainThread;
+
+    public static IO<Option<Sheet>> SheetOf(RhinoDoc doc, RhinoPageView page, Seq<SheetSize> sizes)
+        => (from extent in Extent(page)
+            from sheet in IO.lift(() => Sheet.Match(sizes, extent.Width, extent.Height, Quantities.From(doc.PageAbsoluteTolerance, doc.PageUnits)))
+            select sheet).OnMainThread;
 
     public static IO<Option<string>> Zone(RhinoDoc doc, RhinoObject placed, Seq<SheetSize> sizes)
         => IO.lift(() => placed.Attributes.Space is ActiveSpace.PageSpace && doc.Views.Find(placed.Attributes.ViewportId) is RhinoPageView page ? Some(page) : None)
@@ -147,10 +152,10 @@ public static class Layouts {
             from members in IO.lift(() => (Conversions.Unique(layout.Members, identity),
                     layout.Members.Traverse(name => Optional(pages[name].FirstOrDefault()).ToFin(Fault.Of(RhinoReason.Missing, name))).As())
                 .Apply(static (_, found) => found).As())
-            from row in PageViewGroups.Table.Put(doc, Some<ComponentRef<PageViewGroup>>(new ComponentRef<PageViewGroup>.ByName(layout.Name)),
+            from row in PageViewGroups.Table.Put(doc, layout.Name,
                 layout.Description.Map(static text => Step.Set<PageViewGroup, string>(static held => held.Description,
                     static (held, value) => held.Description = value, text)).ToSeq())
-            from assigned in PageViewGroups.Assign(doc, new ComponentRef<PageViewGroup>.ById(row.Id), members)
+            from assigned in PageViewGroups.Assign(doc, row.Id, members)
             select row).OnMainThread;
 
     // --- [FRAMES]

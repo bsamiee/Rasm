@@ -39,18 +39,21 @@ public sealed class HatchPatterns : CurrentTable<HatchPattern> {
 
     protected override Option<Func<RhinoDoc, int>> Unused => Some<Func<RhinoDoc, int>>(static doc => doc.HatchPatterns.PurgeUnused());
 
-    protected override Func<HatchPattern, bool> InUse(RhinoDoc doc) {
+    protected internal override Func<HatchPattern, bool> InUse(RhinoDoc doc) {
         Func<HatchPattern, bool> styled = SectionStyles.Uses<HatchPattern>(doc, static style => style.HatchIndex);
         return row => row.InUse || row.Index == doc.HatchPatterns.CurrentHatchPatternIndex || styled(row);
     }
 
-    public static IO<Unit> Rename(RhinoDoc doc, ComponentRef<HatchPattern> address, string name)
-        => Commits.Commit(doc, nameof(Rename),
+    public static IO<Unit> Rename(RhinoDoc doc, ComponentRef<HatchPattern> pattern, string name)
+        => Commits.Write(doc,
             from valid in IO.lift(() => Fault.Unless(ModelComponent.IsValidComponentName(name), RhinoReason.Unqualified, name))
-            from row in Table.Find(doc, address)
-            from renamed in Calls.Accepted(() => doc.HatchPatterns.Rename(row, name))
-            select renamed,
-            new Redraw.Silent()).Map(static _ => unit).OnMainThread;
+            from row in Table.Find(doc, pattern)
+            let prior = row.Name
+            let address = new ComponentRef<HatchPattern>(row.Id)
+            from renamed in EditTransaction.Recorded(
+                Calls.Accepted(() => doc.HatchPatterns.Rename(row, name)),
+                _ => Table.Find(doc, address).Bind(live => Calls.Accepted(() => doc.HatchPatterns.Rename(live, prior))))
+            select renamed);
 
     public static IO<Unit> Export(string path, Seq<HatchPattern> patterns)
         => from validPath in IO.lift(() => Fault.Unless(!string.IsNullOrWhiteSpace(path), RhinoReason.Unqualified, path))
@@ -80,7 +83,7 @@ public sealed class HatchPatterns : CurrentTable<HatchPattern> {
                 None: () =>
                     (from defaults in Scopes.Acquired(Calls.Many(HatchPattern.GetDefaultHatchPatterns))
                      from held in IO.lift(defaults.Find(row => Table.Names.Equals(row.Name, name)).ToFin(Fault.Of(RhinoReason.Missing, name)))
-                     from added in Table.Put(doc, Some<ComponentRef<HatchPattern>>(new ComponentRef<HatchPattern>.ByName(held.Name)), Table.Copied(held).Edits)
+                     from added in Table.Put(doc, held.Name, Table.Copied(held).Edits)
                      select added.Index).Bracket()))
             .OnMainThread;
 

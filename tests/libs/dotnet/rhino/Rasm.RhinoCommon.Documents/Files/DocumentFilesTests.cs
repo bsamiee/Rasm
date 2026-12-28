@@ -23,7 +23,7 @@ public sealed class DocumentFilesTests(Fixtures fixtures) {
             from original in IO.lift(() => doc.Objects.AddPoint(Point3d.Origin))
             from chosen in IO.lift(() => doc.Objects.AddPoint(new Point3d(2, 3, 5)))
             from selected in Calls.Accepted(() => doc.Objects.Select(original))
-            from exported in doc.Write(new DocumentFile(path, ModelFormat.Default, new ObjectTarget.Ids([chosen])))
+            from exported in doc.Write([new DocumentFile(path, ModelFormat.Default, new ObjectTarget.Ids([chosen]))])
             select (chosen, original, Assert.Single(doc.Objects.GetSelectedObjects(includeLights: false, includeGrips: false)).Id)));
 
         using File3dm saved = Assert.IsType<File3dm>(File3dm.Read(path));
@@ -40,7 +40,7 @@ public sealed class DocumentFilesTests(Fixtures fixtures) {
             from before in IO.lift(() => doc.Objects.AddPoint(Point3d.Origin))
             from other in IO.lift(() => doc.Objects.AddPoint(new Point3d(1, 2, 3)))
             from selected in Calls.Accepted(() => doc.Objects.Select(before))
-            from attempt in doc.Write(new DocumentFile(path, format, new ObjectTarget.Ids([other]))).Try().Run().As()
+            from attempt in doc.Write([new DocumentFile(path, format, new ObjectTarget.Ids([other]))]).Try().Run().As()
             select (before, Assert.Single(doc.Objects.GetSelectedObjects(includeLights: false, includeGrips: false)).Id, attempt)));
 
         Fault<RhinoReason> failure = Expect.FailedReason(result, RhinoReason.Missing);
@@ -59,7 +59,7 @@ public sealed class DocumentFilesTests(Fixtures fixtures) {
             from chosen in IO.lift(() => doc.Objects.AddPoint(position))
             from other in IO.lift(() => doc.Objects.AddPoint(Point3d.Origin))
             let origin = doc.Path
-            from written in doc.Write(new DocumentFile(path, ModelFormat.Default, new ObjectTarget.Ids([chosen])))
+            from written in doc.Write([new DocumentFile(path, ModelFormat.Default, new ObjectTarget.Ids([chosen]))])
             select (chosen, origin, written, doc.Path)));
 
         Assert.Equal(before, after);
@@ -72,6 +72,59 @@ public sealed class DocumentFilesTests(Fixtures fixtures) {
         File3dmObject copy = Assert.Single(saved.Objects);
         Assert.Equal(kept, copy.Id);
         Assert.Equal(position, Assert.IsType<Point>(copy.Geometry).Location);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ASelectionWithHiddenAndLockedObjectsArrivesInEveryFormatOrChangesNothing(bool refused) {
+        DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
+        FilePath At(string name) => FilePath.From(Path.Join(folder.FullName, name)).ThrowIfFail();
+        FilePath[] targets = [At("parts.obj"), At("parts.3dm"), At("kept.3dm")];
+        foreach (FilePath target in targets)
+            await File.WriteAllTextAsync(target, "earlier", TestContext.Current.CancellationToken);
+        using FileWriteOptions host = new();
+        ModelFormat last = ModelFormat.Default with {
+            Backups = Conversions.Present(refused, new Backups(Some(FolderPath.From(Path.Join(folder.FullName, "absent")).ThrowIfFail()))),
+        };
+        (Guid[] chosen, Guid selected, ObjectMode[] modes, Guid[] after, ObjectMode[] kept, Fin<Seq<DocumentSave>> result) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+            from hidden in IO.lift(() => Quad(doc, 0))
+            from locked in IO.lift(() => Quad(doc, 5))
+            from other in IO.lift(() => doc.Objects.AddPoint(Point3d.Origin))
+            from states in Calls.Accepted(() => doc.Objects.Hide(hidden, ignoreLayerMode: true) && doc.Objects.Lock(locked, ignoreLayerMode: true) && doc.Objects.Select(other))
+            let ids = new[] { hidden, locked }
+            let objects = Some<ObjectTarget>(new ObjectTarget.Ids(toSeq(ids)))
+            from before in IO.lift(() => Modes(doc, ids))
+            from attempt in doc.Write([
+                new DocumentFile(targets[0], new FileObjWriteOptions(host), objects),
+                new DocumentFile(targets[1], ModelFormat.Default, objects),
+                new DocumentFile(targets[2], last),
+            ]).Try().Run().As()
+            select (ids, other, before,
+                doc.Objects.GetSelectedObjects(includeLights: false, includeGrips: false).Select(static found => found.Id).ToArray(), Modes(doc, ids), attempt)));
+
+        Assert.Equal((refused, selected), (result.IsFail, Assert.Single(after)));
+        Assert.Equal([ObjectMode.Hidden, ObjectMode.Locked], modes);
+        Assert.Equal(modes, kept);
+        if (refused) {
+            Assert.All(targets, static target => Assert.Equal("earlier", File.ReadAllText(target)));
+            Assert.Equal(targets.Length, folder.EnumerateFileSystemInfos().Count());
+        } else {
+            Assert.Equal(8, File.ReadLines(targets[0]).Count(static line => line.StartsWith("v ", StringComparison.Ordinal)));
+            Assert.True(File.Exists(targets[0].With(FileExtension.Create(".mtl"))));
+            using File3dm model = Assert.IsType<File3dm>(File3dm.Read(targets[1]));
+            Assert.Equal(chosen.Order(), model.Objects.Select(static item => item.Id).Order());
+            Assert.All(model.Objects, static item => Assert.Equal(ObjectMode.Normal, item.Attributes.Mode));
+        }
+
+        static ObjectMode[] Modes(RhinoDoc doc, Guid[] ids) => [.. ids.Select(id => Assert.IsType<RhinoObject>(doc.Objects.FindId(id), exactMatch: false).Attributes.Mode)];
+
+        static Guid Quad(RhinoDoc doc, double at) {
+            using Mesh mesh = new();
+            mesh.Vertices.AddVertices([new Point3d(at, 0, 0), new Point3d(at + 1, 0, 0), new Point3d(at + 1, 1, 0), new Point3d(at, 1, 0)]);
+            mesh.Faces.AddFace(0, 1, 2, 3);
+            return doc.Objects.AddMesh(mesh);
+        }
     }
 
     // --- [CONVERSIONS]
@@ -130,7 +183,7 @@ public sealed class DocumentFilesTests(Fixtures fixtures) {
         Assert.True(model.Write(path, new File3dmWriteOptions()));
         RhinoDoc active = await fixtures.TakeAsync(RhinoHost.Document);
         (Fin<Seq<Guid>> result, int activeCount, int headlessCount) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-            from result in doc.Read(path, mode: mode, scaleGeometry: scaleGeometry).Try().Run().As()
+            from result in doc.Read(new FileImport(path) { Mode = mode, ScaleGeometry = scaleGeometry }).Try().Run().As()
             select (result, active.Objects.Count, doc.Objects.Count)));
 
         Expect.FailedReason(result, RhinoReason.Unsupported);

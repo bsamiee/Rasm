@@ -1,15 +1,18 @@
 using System.Collections.Concurrent;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Values;
+using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
+using Rasm.Skia.Panels;
 using Rasm.Skia.Rendering;
 using Rasm.Skia.Styling;
-using Rasm.Skia.Typography;
+using Rasm.Typography;
 using SkiaSharp;
 
 namespace Rasm.Skia.Mounting;
@@ -22,7 +25,7 @@ internal sealed record LaidPane(PaneFrame Frame, PaneContent Content, PaneTree T
 
 internal sealed record PaneFade(Seq<Seq<Key>> Kept, Morph<Fraction> Opacity);
 
-internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shaping) {
+internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, FontCollection Fonts) {
     internal object Identity { get; init; } = new();
     internal HashMap<Seq<Key>, Fin<ImageSource>> Pictures { get; init; }
     internal Seq<PaneContent> Contents { get; init; }
@@ -139,7 +142,7 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
             || Tweens.Pane(frame.Pane, new Tween(frame.Frame, Fraction.MaxValue), now).Bounds().IntersectsWith(stageBounds));
     }
 
-    private Option<(SKRect At, Option<Key> Region)> Located(Key key)
+    internal Option<(SKRect At, Option<Key> Region)> Located(Key key)
         => Stage.Targets.Find(key).Map(static point => (At: SKRect.Create(point, SKSize.Empty), Region: Option<Key>.None)) | Resolved(key).Bind(Staged);
 
     private Option<(SKRect At, Option<Key> Region)> Staged(Seq<Key> path) => Map.Staged(path).Map(at => (At: at, Region: Map.Region(path)));
@@ -160,11 +163,14 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
     }
 
     private Seq<PaneContent> Wanted(Pointers pointers)
-        => (Contents.Filter(content => content.Place is not Place.Pointer pointer
-                || (!Stage.Moving && pointers.Capture.IsNone && (pointer.Anchor.IsSome || pointers.Pointer.IsSome)))
-            + pointers.Help.Map(help => new PaneContent(Key.Slot.Help, new Place.Beside(Some(Key.Slot.Help)), Tier.Tag,
+        => (Contents.Filter(content => content.Place switch {
+            Place.Pointer pointer => !Stage.Moving && pointers.Capture.IsNone && (pointer.Anchor.IsSome || pointers.Pointer.IsSome),
+            Place.Beside { Source: var source } => source.ForAll(key => Located(key).IsSome),
+            Place.Panel or Place.Floating or Place.Modal => true,
+        })
+            + pointers.Help.Map(help => new PaneContent(Slots.Help, new Place.Beside(Some(Slots.Help)), Tier.Tag,
                 new View.Layers(help.Content) { Style = StyleRole.Tooltip })).ToSeq()
-            + pointers.Rejected(Map).Map(refusal => new PaneContent(Key.Slot.Refusal, new Place.Beside(Some(Key.Slot.Refusal)), Tier.Tag,
+            + pointers.Rejected(Map).Map(refusal => new PaneContent(Slots.Refusal, new Place.Beside(Some(Slots.Refusal)), Tier.Tag,
                 new View.Layers(new View.Text(refusal.Reason.Message) { Role = TypeRole.Note }) {
                     Style = new ElementStyle(StyleRole.Tag) { States = [StyleState.Refused] },
                 })).ToSeq()
@@ -175,7 +181,7 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
             });
 
     private static PaneContent Scrim(Key pane)
-        => new(Key.Slot.Scrim.Under(pane), new Place.Floating(UnitPoint.Center) { Region = Region.Stage, Overlaps = true }, Tier.Body,
+        => new(Slots.Scrim.Under(pane), new Place.Floating(UnitPoint.Center) { Region = Region.Stage, Overlaps = true }, Tier.Body,
             new View.Layers { Style = StyleRole.Scrim, BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Fill) }) {
             Width = Sizing.Fill,
             Height = Sizing.Fill,
@@ -203,20 +209,41 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
             Height = content.Height,
             Source = source.Map(static held => held.At),
             Region = source.Bind(static held => held.Region),
+            Kept = Panes.Filter(held => held.Pane == content.Pane || held.Frame.Region.Exists(region => region.Under(content.Pane) == held.Pane))
+                .Choose(static held => held.Frame.At.Map(at => (held.Frame.Region, At: at))),
         };
         PaneAsk opened = opening.Match(
             Some: view => ask with { Side = view.Opening.Side, Flips = view.Opening.Flips, Gap = view.Opening.Gap },
-            None: () => ask);
+            None: () => content.Place is Place.Beside beside ? Standing(ask, beside) : ask);
         return pointers.Grip.Filter(grip => grip.Owner.Head == Some(content.Pane)).Match(
-            Some: grip => opened with { Moved = grip.At, Width = grip.Width.Map(static width => (Sizing)new Sizing.Fixed(new Metric.Points(width))).IfNone(opened.Width) },
+            Some: grip => opened with { Moved = grip.At, Width = grip.Width.Map(static width => (Sizing)new Sizing.Fixed(new StyleLength(width))).IfNone(opened.Width) },
             None: () => opened);
+    }
+
+    private PaneAsk Standing(PaneAsk ask, Place.Beside place) {
+        PaneAsk stated = ask with { Side = place.Side.IfNone(UnitPoint.Bottom), Flips = place.Flips, Gap = place.Gap };
+        return place.Side.IsSome ? stated : (
+            from source in ask.Source
+            from pane in place.Source.Bind(Resolved).Bind(static path => path.Head).Filter(held => held != ask.Pane)
+            from host in Map.PresentedFrame(pane).Map(static held => held.Frame)
+            let bounds = Stage.Detached(ask.Region).IfNone(Stage.Bounds)
+            let across = host.Width > host.Height
+            select stated with {
+                Side = (across, host.MidX <= bounds.MidX, host.MidY <= bounds.MidY) switch {
+                    (true, _, true) => UnitPoint.Bottom,
+                    (true, _, false) => UnitPoint.Top,
+                    (false, true, _) => UnitPoint.Trailing,
+                    (false, false, _) => UnitPoint.Leading,
+                },
+                Source = across ? new SKRect(source.Left, host.Top, source.Right, host.Bottom) : new SKRect(host.Left, source.Top, host.Right, source.Bottom),
+            }).IfNone(stated);
     }
 
     private Option<(SKRect At, Option<Key> Region)> Source(Option<OpenedView> opening, PaneContent content, Pointers pointers)
         => opening.Bind(Option<(SKRect At, Option<Key> Region)> (view) =>
                 Openings.Open.Find(view.Anchor).Flatten().Map(point => (At: SKRect.Create(point, SKSize.Empty), Region: Map.Region(view.Anchor))) | Staged(view.Anchor))
-            | pointers.Help.Filter(_ => content.Pane == Key.Slot.Help).Bind(help => Staged(help.Node))
-            | pointers.Rejected(Map).Filter(_ => content.Pane == Key.Slot.Refusal).Bind(refusal => Staged(refusal.Node))
+            | pointers.Help.Filter(_ => content.Pane == Slots.Help).Bind(help => Staged(help.Node))
+            | pointers.Rejected(Map).Filter(_ => content.Pane == Slots.Refusal).Bind(refusal => Staged(refusal.Node))
             | content.Place switch {
                 Place.Beside { Source: var source } => source.Bind(Located),
                 Place.Pointer pointer => pointer.Anchor.Map(static spot => (At: SKRect.Create((SKPoint)spot.Point, SKSize.Empty), Region: Some(spot.Region)))
@@ -254,7 +281,7 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
                 live.Filter(state => state.Path.Head == Some(content.Pane))
                     .Fold(HashMap<Seq<Key>, HashSet<StyleState>>(), static (held, state) =>
                         held.AddOrUpdate(state.Path, tones => tones.TryAdd(state.Tone), () => HashSet(state.Tone))),
-                Shaping,
+                Fonts,
                 Theme.Host.Format,
                 content.Tier,
                 width) { Hovered = hovered.Filter(path => path.Head == Some(content.Pane)) },
@@ -265,13 +292,11 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
                     + (tree.Pass.Hovered == pass.Hovered ? [] : Seq(tree.Pass.Hovered, pass.Hovered).Somes())).Bind(static path => path.Inits)),
             });
 
-    private Option<(float Darkest, float Lightest)> Beneath(PaneFrame frame) {
+    private Option<LuminanceRange> Beneath(PaneFrame frame) {
         Option<SKRect> window = Stage.Detached(frame.Region);
-        Seq<(float Darkest, float Lightest)> under = Stage.Regions
+        return LuminanceRange.Covering(Stage.Regions
             .Filter(region => region.Window == window && region.Frame.IntersectsWith(frame.Frame))
-            .Choose(region => region.Beneath.Bind(field => field.Over(frame.Frame))).Strict();
-        return under.Head.Map(first => under.Tail.Fold(first, static (held, next) =>
-            (float.Min(held.Darkest, next.Darkest), float.Max(held.Lightest, next.Lightest))));
+            .Choose(region => region.Beneath.Bind(field => field.Over(frame.Frame))).Strict());
     }
 
     private static (PaneFrame Frame, PaneContent Content) Keyed(PaneFrame frame, PaneContent content)
@@ -300,7 +325,7 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
                 new Tween(pane.Frame.Frame, Fraction.MaxValue),
                 (Map.Frame(pane.Frame.Pane).IsSome || Closing.ContainsKey(pane.Frame.Pane),
                     Thrown(pane.Content), resizing || grip.Exists(held => held.Owner.Head == Some(pane.Frame.Pane)), pane.Laid.Tree.Layout.Style.Motion == MotionLevel.Full) switch {
-                        (_, _, true, _) or (true, _, false, false) => new TimingCurve.Instant(),
+                        (_, _, true, _) or (true, _, false, false) => TimingCurve.Instant,
                         (true, true, false, true) => Tweens.Timed(pane.Laid.Tree.Layout).Throw,
                         (true, false, false, true) => Tweens.Timed(pane.Laid.Tree.Layout).Move,
                         (false, _, false, _) => Curve(pane.Content, pane.Frame, pane.Laid.Tree.Layout),
@@ -343,7 +368,7 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
             from at in entry.Tree.Frame(entry.Node.Path)
             let curve = entry.Node.Style.Transition.IfNone(() => Tweens.Timed(entry.Node).Move)
             where curve.Animates
-            let flight = new Key.Path(entry.Node.Path).Under(Key.Slot.Flight)
+            let flight = new Key.Path(entry.Node.Path).Under(Slots.Flight)
             select (flight, entry.Node.Path, gone.Node.Path, gone.Tree.Flown(flight, gone.Node), gone.At, NodePlace.Absolute(at, entry.Frame.Frame.Location), curve)).Strict();
     }
 
@@ -377,7 +402,7 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
 
     private static TimingCurve Curve(PaneContent content, PaneFrame frame, LayoutNode root)
         => (root.Style.Motion == MotionLevel.Full, Arrival(content, frame)) switch {
-            (_, Entrance.Cut) => new TimingCurve.Instant(),
+            (_, Entrance.Cut) => TimingCurve.Instant,
             (false, Entrance) or (true, Entrance.Fade) => Tweens.Timed(root).Fade,
             (true, Entrance.Slide or Entrance.Grow) => Tweens.Timed(root).Move,
         };
@@ -410,7 +435,7 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
     internal (StageLayout Next, Dispatch Dispatch) Listing(StageLayout prior, Func<StageLayout, HashSet<LiveState>> live, Option<Seq<Key>> hovered, NodaTime.Duration now) {
         HashSet<LiveState> states = live(this);
         return Relaid(Panes.Filter(pane => !prior.Trees.Find(pane.Pane).Exists(tree => ReferenceEquals(tree, pane.Tree))
-            && !Layouts.Listed(Pass(Some(pane.Tree), pane.Content, pane.Frame.Frame.Width, states, hovered), pane.Tree.Layout))
+            && !Lattice.Covers(Pass(Some(pane.Tree), pane.Content, pane.Frame.Frame.Width, states, hovered), pane.Tree.Layout))
             .Map(static pane => pane.Pane), live, hovered, now);
     }
 
@@ -561,9 +586,9 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
 
     internal Painting Painted(Key pane, View view, NodaTime.Duration now) {
         SKSize offered = Stage.Bounds.Size;
-        LayoutPass pass = new([], [], Shaping, Theme.Host.Format, Tier.Tag, offered.Width) { Height = offered.Height };
+        LayoutPass pass = new([], [], Fonts, Theme.Host.Format, Tier.Tag, offered.Width) { Height = offered.Height };
         Cascade root = Cascade.Root(Theme, Trees.Find(pane).Map(static tree => tree.Colors).IfNone(() => Theme.Over(Tier.Tag, None)), Tier.Tag);
-        return new(Layouts.Arrange(pass, root, pane, view, Layouts.Preferred(pass, Layouts.Built(pass, root, Seq(pane), view, None, Some(offered)), offered)), Shaping, now);
+        return new(Layouts.Arrange(pass, root, pane, view, Layouts.Preferred(pass, Layouts.Built(pass, root, Seq(pane), view, None, Some(offered)), offered)), Fonts, now);
     }
 
     internal Seq<MountedPane> Mounted(HashSet<LiveState> active, Option<Focus> focus, Pointers pointers, Option<TextSession> entering, NodaTime.Duration now)
@@ -579,7 +604,7 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
         Seq<PlacedNode> held = kept.Choose(shown.At).Strict();
         return new MountedPane(frame.Pane, frame.Plane, SKRect.Create(tween.Frame.Location, frame.Frame.Size), tween.Frame,
             (float)tween.Alpha * (held.IsEmpty ? rest : 1f),
-            new Painting(shown.Layout, Shaping, now) {
+            new Painting(shown.Layout, Fonts, now) {
                 PlacementIndex = shown.Places,
                 Shifts = shown.Shifts,
                 Scrollers = shown.Scrollers,
@@ -592,7 +617,7 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
                     .Bind(held => shown.FocusRing(held.Node)
                         .Map(ring => (ring, Tweens.Fades.Find(new LiveState(held.Node, StyleState.Focused)).Map(fade => (float)fade.At(now)).IfNone(1f)))),
                 Pointer = from at in pointers.At(shown.Pane) from path in pointers.Hover.Head select (path, at),
-                Backed = toHashSet(shown.Index.Values.ToSeq().Filter(static layout => layout.Style.Backdrop.IsSome).Map(static layout => layout.Path)),
+                Backed = shown.Backed,
                 Entering = entering.Filter(session => session.Pane == shown.Pane),
             }) {
             Region = frame.Region,

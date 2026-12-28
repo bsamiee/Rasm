@@ -1,12 +1,11 @@
+using Rasm.Editing;
+using Rasm.Editing.Quantities;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Widgets.Interaction;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
 using Rhino;
 
 namespace Arches.Commands;
@@ -19,19 +18,16 @@ internal sealed record ArchIncrements(bool Enabled = true, bool PartsOfSpan = fa
 
     internal static HostEvent<Unit> Changed { get; } = HostEvent.Of(s_current).Signal();
 
-    internal static CommandDefinition Definition { get; } = new(nameof(ArchIncrements), new CommandInput.Document(static run =>
+    internal static CommandDefinition Definition { get; } = new(nameof(ArchIncrements), static run =>
         from store in Store
         from current in store.Read
-        from next in (Prompt.Of("Arch increments", new ValueRequest<Unit>(new Domain<Unit>.Any()), _ => IO.pure(current)) with {
-            Options = PromptOptions.Choose([
-                ("Units", static _ => IO.pure(new ArchIncrements())),
-                ("Span", static _ => IO.pure(new ArchIncrements(PartsOfSpan: true))),
-                ("Off", _ => IO.pure(current with { Enabled = false })),
-                ("Toggle", _ => IO.pure(current with { Enabled = !current.Enabled })),
-                ("ChangeUnits", _ => IO.pure(new ArchIncrements(PartsOfSpan: !current.PartsOfSpan))),
-            ]),
-            Accepts = new() { Nothing = new NothingEntry<ArchIncrements>(None, IO.pure(current with { Enabled = !current.Enabled })) },
-        }).Ask(run.Document)
+        from next in Prompt.Choose("Arch increments", IO.pure(current with { Enabled = !current.Enabled }), PromptOptions.Choose([
+            ("Units", static _ => IO.pure(new ArchIncrements())),
+            ("Span", static _ => IO.pure(new ArchIncrements(PartsOfSpan: true))),
+            ("Off", _ => IO.pure(current with { Enabled = false })),
+            ("Toggle", _ => IO.pure(current with { Enabled = !current.Enabled })),
+            ("ChangeUnits", _ => IO.pure(new ArchIncrements(PartsOfSpan: !current.PartsOfSpan))),
+        ])).Ask(run.Document)
         from saved in store.Write(next)
         from changed in Applied(next)
         from told in CommandRun.Tell((next.Enabled, next.PartsOfSpan) switch {
@@ -39,7 +35,7 @@ internal sealed record ArchIncrements(bool Enabled = true, bool PartsOfSpan = fa
             (true, false) => "Arch increments in document units",
             (false, _) => "Arch increments off",
         })
-        select unit)) {
+        select unit) {
         Presentation = new(nameof(ArchIncrements)) {
             Caption = "Increments", Help = "Step by the arch's own increments when Grid Snap is off", Icon = ArchesPlugIn.Icon("Grid"),
         },
@@ -50,13 +46,13 @@ internal sealed record ArchIncrements(bool Enabled = true, bool PartsOfSpan = fa
     internal static IO<Unit> Load => Store.Bind(static store => store.Read.Bind(Applied));
 
     internal static CommandItem<Macro>.Run Item => Definition.Item with {
-        Action = Macro.Of(Definition, new MacroStep.Enter()),
+        Action = Macro.Of(Definition, ScriptWord.Enter),
         Marked = new Condition<Option<RhinoDoc>>(static _ => IO.lift(static () => Current.Enabled)) {
             Menus = true,
             Changed = static _ => Changed,
         },
         Alternate = new CommandItem<Macro>.Run(Definition.Presentation with { Caption = "Change increment units" },
-            Macro.Of(Definition, new MacroStep.Literal(new ScriptValue.Named("ChangeUnits")))),
+            Macro.Of(Definition, ScriptWord.Create("ChangeUnits"))),
     };
 
     private static IO<Preference<ArchIncrements>> Store => IO.lift(static () => Preference.Current(new Key.Named(nameof(ArchIncrements)), new ArchIncrements()));

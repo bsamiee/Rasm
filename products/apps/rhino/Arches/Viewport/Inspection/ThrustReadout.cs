@@ -1,16 +1,17 @@
+using System.Globalization;
 using System.Numerics;
-using Arches.Modeling.Masonry;
+using Rasm.Editing.Quantities;
 using Rasm.Geometry.Statics;
+using Rasm.Masonry.Stability;
 using Rasm.RhinoCommon.Widgets.Drawing;
-using Rasm.Skia.Editing.Quantities;
 
 namespace Arches.Viewport.Inspection;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class ThrustReadout {
-    internal static string Status(Standing standing, Arch arch)
-        => Standing.HasOutOfPlaneGravity(arch) && standing.Stands ? "Compression in projection" : standing.Limiting switch {
+    internal static string Status(RingStability standing, Arch arch)
+        => ThrustSolutions.HasOutOfPlaneGravity(arch) && standing.Stands ? "Compression in projection" : standing.Limiting switch {
             BedPressure.Central => "Compression in the middle third",
             BedPressure.Eccentric => "Compression outside the middle third",
             BedPressure.Edge => "Resultant near a bed edge",
@@ -19,7 +20,7 @@ internal static class ThrustReadout {
             BedPressure.Departure => "Trial crosses outside a bed",
         };
 
-    private static string Push(Standing standing, QuantityFormat format) {
+    private static string Push(RingStability standing, QuantityFormat format) {
         string criterion = standing.LeastWithin.Map(band => band == ThrustBand.MiddleThird ? "middle third"
             : band == ThrustBand.Ring ? "full bed" : $"central {Percent((double)band, format)}").IfNone("trial");
         return $"Least span thrust {Percent(standing.Push, format)} ({criterion})";
@@ -38,9 +39,12 @@ internal static class ThrustReadout {
         };
     }
 
-    internal static Readout Caption(Standing.Bed bed, Standing standing, Arch arch, int bay, bool row, QuantityFormat format) {
+    internal static string Name(BedThrust bed, CultureInfo culture) => bed.Ordinal is 0 ? "Left bearing"
+        : bed.Ordinal == bed.Last ? "Right bearing" : string.Create(culture, $"Joint {bed.Ordinal}");
+
+    internal static Readout Caption(BedThrust bed, RingStability standing, Arch arch, int bay, bool row, QuantityFormat format) {
         JointThrust joint = bed.Governing;
-        string name = bed.Name(format.Culture);
+        string name = Name(bed, format.Culture);
         string address = row ? string.Create(format.Culture, $"Bay {bay + 1} · {name}") : name;
         Readout magnitude = Readout.Of(Complex.Abs(bed.Result.Force) / standing.Weight, Scale.Percent.Notation);
         Readout contact = Contact(joint.Normal, joint.EdgeClearance * arch.Length, joint.Eccentricity);
@@ -52,15 +56,15 @@ internal static class ThrustReadout {
         return Readout.Of($"{address}  {magnitude} of weight\n{basis}");
     }
 
-    internal static Readout Summary(Standing standing, QuantityFormat format, Arch bay, bool row, Option<Standing> previous = default) {
+    internal static Readout Summary(RingStability standing, QuantityFormat format, Arch bay, bool row, Option<RingStability> previous = default) {
         string factor = standing.SafetyFactor is double.PositiveInfinity ? "∞" : standing.SafetyFactor.ToString("0.00", format.Culture);
         string friction = standing.Line.RequiredFriction.ToString("0.00", format.Culture);
         string scope = $"{(standing.Mortared ? "Weightless mortar" : "Dry beds")} · Fixed bearings";
-        string limitations = Standing.HasOutOfPlaneGravity(bay) ? "Sliding and out-of-plane stability unchecked" : "Sliding unchecked";
-        string loading = standing.Fill.Match(
+        string limitations = ThrustSolutions.HasOutOfPlaneGravity(bay) ? "Sliding and out-of-plane stability unchecked" : "Sliding unchecked";
+        string loading = standing.Wall.Match(
             Some: static fill => fill switch {
-                WallFill.Uniform => "Uniform wall fill",
-                WallFill.Profile => "Sampled wall fill",
+                WallLoad.Uniform => "Uniform wall fill",
+                WallLoad.Profile => "Sampled wall fill",
             },
             None: static () => "Ring self-weight");
         string status = Status(standing, bay);
@@ -70,7 +74,7 @@ internal static class ThrustReadout {
         string range = standing.PushRange.Map(bounds => bounds.Greatest.Match(
             Some: high => $"{Percent(bounds.Least, format)}–{Percent(high, format)}",
             None: () => $"{Percent(bounds.Least, format)} and up")).IfNone("");
-        string basis = (standing.Fill.IsSome ? "ring and fill weight" : "ring weight") + (row ? " per bay" : "");
+        string basis = (standing.Wall.IsSome ? "ring and fill weight" : "ring weight") + (row ? " per bay" : "");
         return standing.Stands
             ? $"{status} · Geometric factor {factor}\n{chosen}\nFull-bed range {range} of {basis}\n{scope} · {loading}\nRequired μ {friction} · {limitations}"
             : $"No compression line fits the ring\nGeometric factor {factor} · {status}\n{scope} · {loading}\n{limitations}";

@@ -3,8 +3,8 @@ using Metal;
 using MetalFX;
 using MetalPerformanceShaders;
 using Rasm.Imaging;
-using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Reconstruction;
 using Rasm.Metal.Frames;
 using Rasm.Testing;
 using Xunit;
@@ -36,7 +36,7 @@ public sealed class ScalerTests(TestHost host) {
         using IMTLTexture output = TextureSamples.Texture(device, s_high, PixelSamples.Create(s_high.Width, s_high.Height, static _ => Vector4.Zero));
         CancellationToken token = TestContext.Current.CancellationToken;
         MetalRenderer renderer = await MetalRenderer.For(device).RunAsync(token);
-        PixelPass spatial = new PixelPass.Upscaled(new PixelPass.Frame(), s_high, new UpscaleMethod.Spatial(UpscaleColorMode.Linear));
+        Picture spatial = new Picture.Upscaled(new Picture.Frame(), s_high, new UpscaleMethod.Spatial(UpscaleColorMode.Linear));
 
         using MPSCommandBuffer command = await renderer.Encode(spatial, new FrameTextures(input, output, [])).RunAsync(token);
         _ = await MetalRenderer.Completed(command).RunAsync(token);
@@ -51,24 +51,24 @@ public sealed class ScalerTests(TestHost host) {
         Expect.Close([leftTop, rightTop, leftBottom, rightBottom], interiors, 0.03f);
     }
 
-    private static PixelPass Plane(PixelExtent extent, Vector4 value) => TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, _ => value), extent).Opaque;
+    private static Picture Plane(PixelExtent extent, Vector4 value) => TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, _ => value), extent).Opaque;
 
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task ResettingAUsedTemporalHistoryProducesTheSamePixelsAsAFreshHistory(bool denoised) {
         Assert.True(denoised ? MTLFXTemporalDenoisedScalerDescriptor.SupportsDevice(host.Device) : MTLFXTemporalScalerDescriptor.SupportsDevice(host.Device));
-        PixelPass depth = Plane(s_low, new(0.5f, 0.5f, 0.5f, 1f));
-        PixelPass motion = Plane(s_low, new(0f, 0f, 0f, 1f));
-        PixelPass prior = Plane(s_low, new(0.75f, 0.5f, 0.25f, 1f));
-        PixelPass current = TextureSamples.Pass(PixelSamples.Create(s_low.Width, s_low.Height, sample =>
+        Picture depth = Plane(s_low, new(0.5f, 0.5f, 0.5f, 1f));
+        Picture motion = Plane(s_low, new(0f, 0f, 0f, 1f));
+        Picture prior = Plane(s_low, new(0.75f, 0.5f, 0.25f, 1f));
+        Picture current = TextureSamples.Pass(PixelSamples.Create(s_low.Width, s_low.Height, sample =>
             sample.X < s_low.Width / 2 ? new(0.5f, 0.25f, 0.625f, 1f) : new(0.625f, 0.375f, 0.5f, 1f)), s_low).Opaque;
-        PixelPass exposure = Plane(PixelExtent.Validated(1, 1).ThrowIfFail(), Vector4.One);
+        Picture exposure = Plane(PixelExtent.Validated(1, 1).ThrowIfFail(), Vector4.One);
         TemporalDenoiseGuides guides = new(current, motion, Plane(s_low, new(0f, 0f, 1f, 1f)), depth, Matrix4x4.Identity, Matrix4x4.Identity);
         TemporalInputs inputs = new(new TemporalHistory(), depth, motion, Vector2.Zero, Vector2.One, DepthReversed: false, Reset: true) { Exposure = Some(exposure) };
         CancellationToken token = TestContext.Current.CancellationToken;
-        IO<PixelFrame> Render(PixelPass color, TemporalInputs history)
-            => MetalRenderer.Rendered(new PixelPass.Upscaled(color, s_high, denoised
+        IO<PixelFrame> Render(Picture color, TemporalInputs history)
+            => TestHost.Renderer.Rendered(new Picture.Upscaled(color, s_high, denoised
                 ? new UpscaleMethod.TemporalDenoised(history, guides)
                 : new UpscaleMethod.Temporal(history)), s_high);
         _ = await Render(prior, inputs).RunAsync(token);
@@ -84,13 +84,13 @@ public sealed class ScalerTests(TestHost host) {
     [InlineData(true)]
     [InlineData(false)]
     public async Task ATransposedTemporalGuideIsRefusedEvenWhenItsPixelCountMatches(bool wrongDepth) {
-        PixelPass depth = Plane(wrongDepth ? s_low.Transposed : s_low, new(0.5f, 0.5f, 0.5f, 1f));
-        PixelPass motion = Plane(wrongDepth ? s_low : s_low.Transposed, new(0f, 0f, 0f, 1f));
-        PixelPass color = Plane(s_low, new(0.5f, 0.25f, 0.75f, 1f));
+        Picture depth = Plane(wrongDepth ? s_low.Transposed : s_low, new(0.5f, 0.5f, 0.5f, 1f));
+        Picture motion = Plane(wrongDepth ? s_low : s_low.Transposed, new(0f, 0f, 0f, 1f));
+        Picture color = Plane(s_low, new(0.5f, 0.25f, 0.75f, 1f));
         TemporalInputs inputs = new(new TemporalHistory(), depth, motion, Vector2.Zero, Vector2.One, DepthReversed: false, Reset: true);
-        PixelPass temporal = new PixelPass.Upscaled(color, s_high, new UpscaleMethod.Temporal(inputs));
+        Picture temporal = new Picture.Upscaled(color, s_high, new UpscaleMethod.Temporal(inputs));
 
-        await Expect.FailReasonAsync(MetalRenderer.Rendered(temporal, s_high), MetalReason.Mismatch);
+        await Expect.FailReasonAsync(TestHost.Renderer.Rendered(temporal, s_high), MetalReason.Mismatch);
     }
 
     [Fact]
@@ -102,12 +102,12 @@ public sealed class ScalerTests(TestHost host) {
         PixelExtent wider = PixelExtent.Validated(s_low.Width * (most + 1), s_low.Height * most).ThrowIfFail();
         PixelExtent narrower = PixelExtent.Validated((int)float.Ceiling(s_low.Width * least) - 1, (int)float.Ceiling(s_low.Height * least) - 1).ThrowIfFail();
         Vector4 teal = new(0.25f, 0.75f, 0.5f, 1f);
-        PixelPass depth = Plane(s_low, new(0.5f, 0.5f, 0.5f, 1f));
-        PixelPass motion = Plane(s_low, new(0f, 0f, 0f, 1f));
+        Picture depth = Plane(s_low, new(0.5f, 0.5f, 0.5f, 1f));
+        Picture motion = Plane(s_low, new(0f, 0f, 0f, 1f));
         TemporalInputs inputs = new(new TemporalHistory(), depth, motion, Vector2.Zero, Vector2.One, DepthReversed: false, Reset: true) {
             Exposure = Some(Plane(PixelExtent.Validated(1, 1).ThrowIfFail(), Vector4.One)),
         };
-        IO<PixelFrame> Rendered(PixelExtent output) => MetalRenderer.Rendered(new PixelPass.Upscaled(Plane(s_low, teal), output, new UpscaleMethod.Temporal(inputs)), output);
+        IO<PixelFrame> Rendered(PixelExtent output) => TestHost.Renderer.Rendered(new Picture.Upscaled(Plane(s_low, teal), output, new UpscaleMethod.Temporal(inputs)), output);
 
         PixelFrame accepted = await Rendered(widest).RunAsync(TestContext.Current.CancellationToken);
 

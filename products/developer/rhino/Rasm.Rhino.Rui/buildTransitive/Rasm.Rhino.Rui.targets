@@ -3,7 +3,7 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Rhino Toolbars">
-        <_HasRhinoToolbars Condition="('$(TargetExt)' == '.rhp' or '$(RhinoOutputKind)' == 'PlugIn') and '$(IntermediateOutputPath)' != ''">true</_HasRhinoToolbars>
+        <_HasRhinoToolbars Condition="('$(TargetExt)' == '.rhp' or '$(RhinoOutputKind)' == 'PlugIn' or ('$(PlugInId)' != '' and '$(RhinoOutputKind)' == '')) and '$(IntermediateOutputPath)' != ''">true</_HasRhinoToolbars>
     </PropertyGroup>
 
     <PropertyGroup Label="Rhino Toolbars" Condition="'$(_HasRhinoToolbars)' == 'true'">

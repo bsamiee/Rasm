@@ -1,9 +1,10 @@
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Values;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Parts;
@@ -16,15 +17,15 @@ namespace Rasm.Skia.Controls.Fields;
 public sealed record Toggle(Bound<bool> Value) : View.Component {
     private static readonly View s_spacer = new Layers { Style = new(StyleRole.Handle) { Opacity = Fraction.MinValue } };
 
-    public ControlForm Form { get; init; } = ControlForm.Lever;
+    public ControlKind Kind { get; init; } = ControlKind.ToggleSwitch;
     public Option<Icon> Icon { get; init; }
     public Seq<View> Content { get; init; }
 
     public override View Drawn(Context context) {
-        bool momentary = Form == ControlForm.Momentary;
+        bool momentary = Kind == ControlKind.Momentary;
         Check check = Check.Of(Value.Value);
         HashSet<StyleState> states = toHashSet(check.State.ToSeq()).Union(Value.Marks).Union(Value.Settable ? [] : [StyleState.Disabled]);
-        (Seq<View> Face, StyleRole Role, AccessRole Spoken) shown = (momentary ? ControlForm.Button : Form).SwitchPartially(
+        (Seq<View> Face, StyleRole Role, AccessRole Spoken) shown = (momentary ? ControlKind.Button : Kind).SwitchPartially(
             (Toggle: this, Check: check, States: states),
             @default: static (held, _) => (held.Toggle.Content.Add(new Layers(
                 new Flex(PhysicalAxis.Horizontal, s_spacer, s_spacer),
@@ -43,15 +44,15 @@ public sealed record Toggle(Bound<bool> Value) : View.Component {
             Align = UnitPoint.Center,
             Style = new(shown.Role) { States = states },
             Behavior = Behavior.None with {
-                Part = Flipped(Value, Form),
+                Part = Flipped(Value, Kind),
                 Help = CommandAppearance.HelpTip(Value.Refused.Map(static error => error.Message)),
             },
-            Spoken = Reading.Described(Value, Accessible.Derived with { Role = momentary ? AccessRole.Button : shown.Spoken }),
+            Spoken = Readout.Described(Value, Accessible.Derived with { Role = momentary ? AccessRole.Button : shown.Spoken }),
         };
     }
 
-    internal static Option<Part> Flipped(Bound<bool> value, ControlForm form)
-        => (value.Settable, form == ControlForm.Momentary) switch {
+    internal static Option<Part> Flipped(Bound<bool> value, ControlKind kind)
+        => (value.Settable, kind == ControlKind.Momentary) switch {
             (false, _) => None,
             (true, true) => Some<Part>(new Part.Press(static _ => unitIO) {
                 Held = Some<Func<bool, IO<Unit>>>(down => value.Write(EditPhase.Commit, down)),

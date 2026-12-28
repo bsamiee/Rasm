@@ -1,5 +1,8 @@
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
+using Rasm.Editing;
+using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Units;
@@ -9,11 +12,8 @@ using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.Skia;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Styling;
-using Rasm.Skia.Typography;
+using Rasm.Typography;
 using Rhino.Display;
 using Rhino.DocObjects;
 using SkiaSharp;
@@ -25,7 +25,7 @@ namespace Rasm.RhinoCommon.Widgets.Details;
 
 public sealed record DetailScale(double PointsPerUnit) {
     public Option<Graduation> Division { get; init; }
-    public Option<Metric> MinimumSpacing { get; init; }
+    public Option<StyleLength> MinimumSpacing { get; init; }
 
     internal Fin<(Graduation Division, double Length)> Graduated(Func<Fin<DocumentUnits>> units, double radius, SolvedTheme theme)
         => Division.Match(Some: Fin.Succ, None: () => units().Map(held => Graduation.Linear(held,
@@ -56,7 +56,8 @@ public sealed record Detail(Point3d Source, double Radius, Readout Title, params
     public DetailSiting Siting { get; init; } = s_siting;
     public ColorBinding Paper { get; init; } = WidgetStyleSheet.Ground;
     public TextFace Face { get; init; } = TextFace.Empty;
-    public Metric CaptionGap { get; init; } = Gap.Float;
+    public TextPaint TextPaint { get; init; } = TextPaint.Empty;
+    public StyleLength CaptionGap { get; init; } = Gap.Float;
     public DetailCaption CaptionPlacement { get; init; } = DetailCaption.Above;
     public Seq<DetailCaption> CaptionPlacements { get; init; }
     public WidgetStyle Style { get; init; } = WidgetStyle.Empty;
@@ -188,12 +189,12 @@ public sealed record Detail(Point3d Source, double Radius, Readout Title, params
            select new Func<ColorBinding, Fin<Unicolour>>(binding => RhinoTheme.Resolved(binding, read, ground, 0d));
 
     private Fin<DisplayImage.Pixels> Pictures(Arrangement layout, DetailFootprint footprint, Func<ColorBinding, Fin<Unicolour>> paint)
-        => new DetailSheet(Radius, footprint.Outline, layout.Theme, Face, paint, layout.Format, layout.Scope)
+        => new DetailSheet(Radius, footprint.Outline, layout.Theme, Face, TextPaint, paint, layout.Format, layout.Scope)
             .Drawn(Paper, Marks.Bind(mark => mark.Drafted(Radius, layout.Screen.Dpi, Dimensions)), Model.IsNone)
             .Bind(drawing => {
                 (View Drawing, SolvedTheme Theme, float Side, float Dpi) key = (drawing, layout.Theme, (float)(2d * Radius), (float)layout.Screen.Dpi);
                 return s_pictures.TryGet(key, out DisplayImage.Pixels? cached) ? cached
-                    : ModelStyles.Picture(layout.Theme, layout.Theme.Host.Shaping, drawing, new SKSize(key.Side, key.Side), Some(key.Dpi)).RunSafe()
+                    : ModelStyles.Picture(layout.Theme, layout.Theme.Host.Fonts, drawing, new SKSize(key.Side, key.Side), Some(key.Dpi)).RunSafe()
                         .Map(pixels => {
                             s_pictures.AddOrUpdate(key, pixels);
                             return pixels;
@@ -302,7 +303,7 @@ public sealed record Detail(Point3d Source, double Radius, Readout Title, params
         WidgetPart Label(Readout text, Box2d ink, double x, double y)
             => new(new Primitive.Label(text, new Point3d(x - ink.X.Mid, y - ink.Y.Mid, 0d)) { Priority = int.MaxValue }) { Role = WidgetRole.Measure, Style = letters };
 
-        Box2d Measured(Readout readout) => readout.Place(theme.Host.Shaping, Some(theme), appearance, layout.Format, Point2d.Origin, LabelPlace.On[0])
+        Box2d Measured(Readout readout) => readout.Place(theme.Host.Fonts, Some(theme), appearance, layout.Format, Point2d.Origin, LabelPlace.On[0])
             .Map(placed => new Box2d(new Interval(placed.Raster.Left / dpi, placed.Raster.Right / dpi),
                 new Interval(-placed.Raster.Bottom / dpi, -placed.Raster.Top / dpi))).IfNone(default(Box2d));
     }

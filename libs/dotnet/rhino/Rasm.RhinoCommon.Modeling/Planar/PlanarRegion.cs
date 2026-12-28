@@ -21,7 +21,7 @@ public sealed record PlanarRegion {
             .As();
 }
 
-public sealed record PlanarSubject(Plane Plane) {
+public sealed record PlanarFigure(Plane Plane) {
     public Seq<Point3d> Points { get; init; }
 
     public Seq<Curve> Curves { get; init; }
@@ -33,7 +33,7 @@ public sealed record PlanarSubject(Plane Plane) {
            from curves in Calls.Each(Curves.Map((curve, index) => Vertices(tolerances, curve, index)
                .Map(static vertices => GeometryFactory.Default.CreateLineString([.. vertices]))))
            from regions in Polygons(tolerances)
-           from present in IO.lift(Fault.Unless(!(points.IsEmpty && curves.IsEmpty && regions.IsEmpty), RhinoReason.Missing, nameof(PlanarSubject)))
+           from present in IO.lift(Fault.Unless(!(points.IsEmpty && curves.IsEmpty && regions.IsEmpty), RhinoReason.Missing, nameof(PlanarFigure)))
            select GeometryFactory.Default.CreateGeometryCollection([.. points.Map(static at => GeometryFactory.Default.CreatePoint(at)), .. curves, .. regions]);
 
     internal IO<Seq<Coordinate>> Sites(Tolerances tolerances)

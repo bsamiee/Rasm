@@ -1,8 +1,8 @@
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.Storage.Digests;
 using Rhino.FileIO;
 using Rhino.Runtime;
 using System.Diagnostics.CodeAnalysis;
+using System.IO.Hashing;
 using System.Text.Json;
 
 namespace Rasm.RhinoCommon.Documents.Files;
@@ -16,9 +16,7 @@ public sealed class RhinoArchive : IEquatable<RhinoArchive> {
 
     public uint OpenNurbs { get; }
 
-    public ContentDigest Digest { get; }
-
-    private RhinoArchive(int version, uint openNurbs, byte[] data) => (Version, OpenNurbs, _data, Digest) = (version, openNurbs, data, ContentDigest.Compute(DigestKind.Sha256, data));
+    private RhinoArchive(int version, uint openNurbs, byte[] data) => (Version, OpenNurbs, _data) = (version, openNurbs, data);
 
     public ReadOnlyMemory<byte> Data => _data;
 
@@ -40,11 +38,11 @@ public sealed class RhinoArchive : IEquatable<RhinoArchive> {
             .Bind(static value => Calls.Checked<T>(value, typeof(T)));
 
     public bool Equals([NotNullWhen(true)] RhinoArchive? other)
-        => other is not null && Version == other.Version && OpenNurbs == other.OpenNurbs && Digest == other.Digest && _data.AsSpan().SequenceEqual(other._data);
+        => other is not null && Version == other.Version && OpenNurbs == other.OpenNurbs && _data.AsSpan().SequenceEqual(other._data);
 
     public override bool Equals([NotNullWhen(true)] object? obj) => obj is RhinoArchive other && Equals(other);
 
-    public override int GetHashCode() => HashCode.Combine(Version, OpenNurbs, Digest);
+    public override int GetHashCode() => HashCode.Combine(Version, OpenNurbs, XxHash3.HashToUInt64(_data));
 
     internal static Fin<string> Serialized(CommonObject value, Option<SerializationOptions> options)
         => Try.lift(() => value.ToJSON(options.IfNone(static () => new SerializationOptions()))).Run()

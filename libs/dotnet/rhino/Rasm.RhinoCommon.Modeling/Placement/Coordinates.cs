@@ -1,6 +1,6 @@
+using System.Runtime.Intrinsics;
 using Rasm.Geometry;
-using Rasm.Geometry.Curves;
-using Rasm.Geometry.Fields;
+using Rasm.Geometry.Splines;
 using Rasm.RhinoCommon.Documents;
 
 namespace Rasm.RhinoCommon.Modeling.Placement;
@@ -10,10 +10,14 @@ namespace Rasm.RhinoCommon.Modeling.Placement;
 public static class Coordinates {
     extension(Point3d point) {
         public Vector3D<double> ToVector3D() => new(point.X, point.Y, point.Z);
+
+        public System.Numerics.Complex ToComplex(Plane frame) => (point - frame.Origin).ToComplex(frame);
     }
 
     extension(Vector3d vector) {
         public Vector3D<double> ToVector3D() => new(vector.X, vector.Y, vector.Z);
+
+        public System.Numerics.Complex ToComplex(Plane frame) => new(vector * frame.XAxis, vector * frame.YAxis);
     }
 
     extension(Vector3D<double> point) {
@@ -30,6 +34,14 @@ public static class Coordinates {
 
     extension(ParameterSpan span) {
         public Interval ToInterval() => new(span.Start, span.End);
+    }
+
+    extension(Vector256<double> control) {
+        public Point4d ToPoint4d() => new(control[0], control[1], control[2], control[3]);
+    }
+
+    extension(KnotVector axis) {
+        public Seq<double> HostKnots => axis.Knots.Skip(1).Take(axis.Knots.Count - 2).Strict();
     }
 
     extension(Transform xform) {

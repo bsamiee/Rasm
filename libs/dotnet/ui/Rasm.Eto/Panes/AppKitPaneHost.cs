@@ -5,20 +5,19 @@ using CoreGraphics;
 using Eto;
 using Eto.Forms;
 using Foundation;
-using Rasm.Traversals;
-using Rasm.Skia;
-using Rasm.Skia.Accessibility;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Values;
+using Rasm.Editing;
+using Rasm.Editing.Values;
 using Rasm.Eto.Input;
 using Rasm.Eto.Rendering;
 using Rasm.Eto.Styling;
+using Rasm.Skia;
+using Rasm.Skia.Accessibility;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Rendering;
-using Rasm.Skia.Typography;
+using Rasm.Traversals;
+using Rasm.Typography;
 using SkiaSharp;
 using UniformTypeIdentifiers;
 
@@ -112,7 +111,7 @@ public sealed class AppKitPaneHost : IPaneHost {
 
     public Control Docked { get; }
 
-    public Shaping Shaping { get; } = new();
+    public FontCollection Fonts { get; } = new();
 
     internal AppKitTransfer Transfer { get; } = new();
 
@@ -200,7 +199,7 @@ public sealed class AppKitPaneHost : IPaneHost {
 
     public IO<Stage> Stage => IO.lift(() => PaneHost.OnMain(Measured));
 
-    public IO<HostAppearance> Appearance => IO.lift(() => PaneHost.OnMain(() => Staging)).Bind(seat => AppKitAppearance.Read(seat, Shaping));
+    public IO<HostAppearance> Appearance => IO.lift(() => PaneHost.OnMain(() => Staging)).Bind(seat => AppKitAppearance.Read(seat, Fonts));
 
     public IO<Unit> Cover(Option<NSWindow> origin, HashMap<Key, NSView> views)
         => IO.lift(() => PaneHost.OnMain(() => {
@@ -335,7 +334,7 @@ public sealed class AppKitPaneHost : IPaneHost {
         }
 
         _ = Restyled(static (_, _) => true);
-        Unit result = PaneHost.Observed(AppKitAppearance.Read(Staging, Shaping).Bind(read => IO.lift(() => ignore(Sent(new HostSignal.Appeared(read))))).RunSafe(),
+        Unit result = PaneHost.Observed(AppKitAppearance.Read(Staging, Fonts).Bind(read => IO.lift(() => ignore(Sent(new HostSignal.Appeared(read))))).RunSafe(),
             nameof(Appeared), Some(ReportFailure));
         _ = SyncPacing();
         return result;
@@ -364,7 +363,7 @@ public sealed class AppKitPaneHost : IPaneHost {
                 (_, false, false) when ReferenceEquals(_docked, staging) => Some((UnitPoint.Center, area)),
                 (var window, false, false) => Across(_docked, _docked.Bounds, staging).Bind(placed => {
                     SKRect frame = Flat(placed);
-                    return PaneHost.Edged(area, frame) || Some((Edge: UnitPoint.Center, Frame: frame)).Filter(_ => !Equals(window, staging.Window));
+                    return Skia.Layout.Stage.Edged(area, frame) || Some((Edge: UnitPoint.Center, Frame: frame)).Filter(_ => !Equals(window, staging.Window));
                 }),
             },
             Regions = _overlays.Bind(held => toSeq(held.Views.AsIterable())
@@ -793,7 +792,7 @@ public sealed class AppKitPaneHost : IPaneHost {
                 _ = entry.View.InvalidateBacking(releaseSurfaces: false);
                 _ = SyncPacing();
             }));
-            PaneHost.Prefetch(active, painting, scale, invalidate, ReportFailure, _prefetching.Token);
+            active.Prefetch(painting, scale, invalidate, error => ignore(PaneHost.Recorded(nameof(Painter.Prefetch), error, Some(ReportFailure))), _prefetching.Token);
         });
     }
 
@@ -902,7 +901,7 @@ public sealed class AppKitPaneHost : IPaneHost {
                 + windows.Map(Retired)
                 + overlays.Bind(static held => Seq(IO.lift(held.Watched.Dispose), IO.lift(held.View.RemoveFromSuperview), IO.lift(held.View.Dispose)))
                 + painters.Map(static painter => IO.lift(painter.Dispose))
-                + Seq(IO.lift(Transfer.Dispose), IO.lift(Shaping.Dispose), IO.lift(Docked.Dispose), IO.lift(_docked.Dispose)))
+                + Seq(IO.lift(Transfer.Dispose), IO.lift(Fonts.Dispose), IO.lift(Docked.Dispose), IO.lift(_docked.Dispose)))
                 .RunSafe(), nameof(Dispose), Some(ReportFailure));
         }));
 }

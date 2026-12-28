@@ -3,21 +3,11 @@ using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
-using Rhino.ApplicationSettings;
 using Rhino.DocObjects;
 
 namespace Rasm.RhinoCommon.Documents.Events;
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-public enum AliasChange {
-    Added = (int)rhino_alias_event.added,
-    Deleted = (int)rhino_alias_event.deleted,
-    Undeleted = (int)rhino_alias_event.undeleted,
-    Modified = (int)rhino_alias_event.modified,
-    Sorted = (int)rhino_alias_event.sorted,
-    Current = (int)rhino_alias_event.current,
-}
 
 public sealed record RaisedEvent(
     rhino_event_kind Kind, uint DocumentSerial, uint ObjectSerial, Guid Id, Seq<Guid> Ids, Seq<uint> Numbers,
@@ -55,46 +45,31 @@ public sealed record EventFamily<TEvent>(string Label, Func<TEvent, Option<uint>
         HostEvent<TEvent> independent = Monoid.combine(hosted.Map(static row => row.Source));
         HostEvent<TEvent> managed = independent + Monoid.combine(watched.Choose(static row => row.Fallback));
 
-        IO<Unit> Subscribe(HostEvent<TEvent> source, HeadlessSources headless, Action<TCase> deliver)
+        IO<Unit> Subscribe(HostEvent<TEvent> source, HeadlessSources headless, Option<uint> document, Action<TCase> deliver)
             => source.Choose(raised => Optional(raised as TCase).Filter(held =>
                 (headless.HasFlag(HeadlessSources.Application) || !RhinoApp.IsRunningHeadless)
-                && (headless.HasFlag(HeadlessSources.Documents)
-                    || !Document(held).Bind(static serial => Optional(RhinoDoc.FromRuntimeSerialNumber(serial))).Exists(static doc => doc.IsHeadless))))
+                && document.Match(
+                    Some: wanted => Document(held) == Some(wanted),
+                    None: () => headless.HasFlag(HeadlessSources.Documents)
+                        || !Document(held).Bind(static serial => Optional(RhinoDoc.FromRuntimeSerialNumber(serial))).Exists(static doc => doc.IsHeadless))))
                 .Subscribe(deliver);
 
-        return new(Label, (headless, deliver) => IO.lift(static () => Native.Available).Bind(available => available switch {
+        return new(Label, (headless, document, deliver) => IO.lift(static () => Native.Available).Bind(available => available switch {
             false when !covered => IO.fail<Unit>(Native.Unavailable),
-            false => Subscribe(managed, headless, deliver),
-            true when watched.IsEmpty => Subscribe(independent, headless, deliver),
+            false => Subscribe(managed, headless, document, deliver),
+            true when watched.IsEmpty => Subscribe(independent, headless, document, deliver),
             true => Scopes.Attached(EventWatches.Register(
-                Label, new rhino_watch { kinds = kinds, subject = Conversions.Unset(Subject), headless = (rhino_headless_flags)headless, delivery = Inline ? rhino_event_delivery.main_thread : rhino_event_delivery.posted },
+                Label, new rhino_watch {
+                    kinds = kinds, subject = Conversions.Unset(Subject), document = Conversions.Unset(document), headless = (rhino_headless_flags)headless,
+                    delivery = Inline ? rhino_event_delivery.main_thread : rhino_event_delivery.posted,
+                },
                 raised => {
                     RaisedEvent copy = EventWatches.Read(raised);
                     return toSeq(readers[copy.Kind]).Choose(read => read(copy).Bind(static found => Optional(found as TCase)))
                         .Iter(deliver).Return(rhino_status.done);
-                }) >> Subscribe(independent, headless, deliver)),
+                }) >> Subscribe(independent, headless, document, deliver)),
         }), Document);
     }
-}
-
-public closed record ApplicationEvent {
-    public sealed record LazyTimer : ApplicationEvent;
-
-    public sealed record ModelessDocumentChanged(uint PreviousSerial, Option<RhinoDoc> Previous) : ApplicationEvent;
-
-    public sealed record TargetDocumentChanged(uint PreviousSerial, Option<RhinoDoc> Previous) : ApplicationEvent;
-
-    public sealed record AliasesChanged(AliasChange Change, int Index, Option<CommandAlias> Previous) : ApplicationEvent;
-
-    public static EventFamily<ApplicationEvent> Events { get; } = new(nameof(ApplicationEvent), static _ => Option<uint>.None,
-        EventRow.Of<ApplicationEvent, LazyTimer>(rhino_event_kind.lazy_timer, static _ => Some(new LazyTimer())),
-        EventRow.Of<ApplicationEvent, ModelessDocumentChanged>(rhino_event_kind.modeless_user_interface_doc_changed,
-            static raised => Some(new ModelessDocumentChanged(raised.DocumentSerial, raised.Document))),
-        EventRow.Of<ApplicationEvent, TargetDocumentChanged>(rhino_event_kind.target_doc_changed,
-            static raised => Some(new TargetDocumentChanged(raised.DocumentSerial, raised.Document))),
-        EventRow.Of<ApplicationEvent, AliasesChanged>(rhino_event_kind.alias_table, static raised => Some(new AliasesChanged(
-            (AliasChange)raised.Value, raised.Index,
-            Conversions.Present(raised.Previous is not 0, raised.Texts).Map(texts => new CommandAlias(texts.First, texts.Second, raised.Flag))))));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

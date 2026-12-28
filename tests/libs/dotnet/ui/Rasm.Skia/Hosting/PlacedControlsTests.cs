@@ -1,6 +1,6 @@
-using Rasm.Testing;
-using Rasm.Skia.Editing;
+using Rasm.Editing;
 using Rasm.Skia.Hosting;
+using Rasm.Testing;
 using SkiaSharp;
 using Xunit;
 

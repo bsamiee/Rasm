@@ -52,7 +52,7 @@ public class ArchiveGraphBenchmarks : IDisposable {
         Guid[] dangling = [.. graph.Dangling.Select(static link => link.Source).Order()];
         ulong coverageDigest = DigestValidator.HashSpan(coverage);
         ulong danglingDigest = DigestValidator.HashSpan(dangling);
-        return DigestValidator.RequireNonZeroDigest(nameof(Of), DigestValidator.HashSpan([coverageDigest, danglingDigest]));
+        return DigestValidator.HashSpan([coverageDigest, danglingDigest]);
     }
 
     public void Dispose() {

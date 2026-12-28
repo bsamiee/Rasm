@@ -3,6 +3,11 @@ using System.Globalization;
 using System.Linq.Expressions;
 using System.Numerics;
 using NodaTime;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
 using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
@@ -12,15 +17,11 @@ using Rasm.Skia.Controls.Navigation;
 using Rasm.Skia.Controls.Sequences;
 using Rasm.Skia.Controls.SourceCode;
 using Rasm.Skia.Controls.Timelines;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Editing.Values;
-using Rasm.Skia.Graph;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Mounting;
+using Rasm.Skia.Panels;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
@@ -35,7 +36,7 @@ namespace Rasm.Skia.Controls;
 
 public sealed record Specimen(
     bool Switch, double Amount, (double Low, double High) Span, UnitPoint At, UnitLine Line, UnitRect Region, Gear Gear,
-    Option<double> Optional, HashSet<Gear> Gears, Unicolour Color, ColorRamp Ramp, ToneCurve Curve, string Text,
+    Option<double> Optional, HashSet<Gear> Gears, Unicolour Color, ColorRamp Ramp, ResponseCurve Curve, string Text,
     FileInfo File, LocalDate Date, Shortcut Chord, Seq<string> Items) {
     private static readonly Key s_root = new Key.Named(nameof(Specimen));
 
@@ -53,7 +54,7 @@ public sealed record Specimen(
             Gears: [Gear.Fine, Gear.Coarse],
             Color: Colourmaps.Viridis.Map(Fraction.Half),
             Ramp: new ColorRamp.Mapped(Colourmaps.Viridis),
-            Curve: ToneCurve.Identity,
+            Curve: ResponseCurve.Identity,
             Text: nameof(Specimen),
             File: new FileInfo(typeof(Specimen).Assembly.Location switch {
                 { Length: > 0 } location => location,
@@ -70,7 +71,7 @@ public sealed record Specimen(
         static Key Named(string item) => new Key.Named(item);
         static View Caption(string item) => new View.Text(item);
         static Bound<T> Held<T>(string name, T value) where T : notnull => Bound.ReadOnly(Scoped(name), name, value);
-        static IO<Unit> Refused(Key key) => IO.fail<Unit>(Fault.Of(SkiaReason.Derived, key));
+        static IO<Unit> Refused(Key key) => IO.fail<Unit>(Fault.Of(EditingReason.ReadOnly, key));
 
         Seq<Group<Specimen>> groups = Group.Derived<Specimen>();
         Seq<Row<Specimen>> rows = groups.Bind(static group => group.Rows).Strict();
@@ -86,19 +87,16 @@ public sealed record Specimen(
         HashMap<string, (float Position, Item<string> Face)> samples = toHashMap(items.Zip(TrackPartition.Equal(items.Count).Spans,
             static (name, span) => {
                 float position = float.Lerp(span.Start, span.End, (float)Fraction.Half);
-                return (name, (position, new Item<string>(name) {
-                    Note = name,
-                    Picture = new ItemPicture.Drawn(ColorBar.Patch(Colourmaps.Viridis.Map(position))),
-                }));
+                return (name, (position, new Item<string>(name) { Note = name }.Styled(picture: new ItemPicture.Drawn(ColorPicker.Patch(Colourmaps.Viridis.Map(position))))));
             }));
         Item<string> Face(string name) => samples[name].Face;
-        static Item<Key> Tab(Key key) => new(key.Identifier);
+        Seq<Destination> crumbs = items.Map(static item => new Destination(Named(item), new Item<Key>(item))).Strict();
+        Seq<Destination> pages = items.Map(static item => new Destination(Named(item), new Item<Key>(item), () => Caption(item))).Strict();
 
         CollectionView<string> collection = new(tokens with { Value = tokens.Value.Map(_ => items) }, Face, Named) { Chosen = chosen, Numbered = true };
-        Strip<Specimen> strip = new(rows, state) { Axis = PhysicalAxis.Horizontal };
-        Group<Specimen> sentence = new(Row.Of<Specimen, string>(static held => held.Text), Row.Of<Specimen, double>(static held => held.Amount)) {
-            Arrangement = new Arrangement.Sentence { Separator = state.Format.Culture.TextInfo.ListSeparator + " " },
-        };
+        Toolbar<Specimen> strip = new(rows, state) { Axis = PhysicalAxis.Horizontal };
+        Group<Specimen> sentence = new Group<Specimen>(Row.Of<Specimen, string>(static held => held.Text), Row.Of<Specimen, double>(static held => held.Amount))
+            .Styled(arrangement: new Arrangement.Sentence { Separator = state.Format.Culture.TextInfo.ListSeparator + " " });
         CodeView code = new(lines);
         Waits waits = new();
 
@@ -112,32 +110,32 @@ public sealed record Specimen(
                 Show(new Form<Specimen>(state, sentence) { Layout = new SessionLayout(Scoped(nameof(Arrangement.Sentence))) }, nameof(Arrangement.Sentence)),
             ]),
             .. Section(nameof(Fields), [
-                new Tokens<string>(tokens),
+                new TokenField<string>(tokens),
                 new PickerField<string>(Held(nameof(PickerField<>), items.Head), _ => IO.pure(items.Head)) { EmptyText = nameof(PickerField<>) },
                 new SegmentTrack(items.Map(static (item, index) => new TrackSegment(Named(item), item, index + 1f))) { Label = nameof(SegmentTrack) },
             ], [
-                .. Editors(static held => held.Switch, static (bound, form) => new Toggle(bound) { Form = form, Content = [Caption(Item.Of(form).Name)] },
-                    ControlForm.Check, ControlForm.Momentary, ControlForm.Button),
-                .. Editors(static held => held.Amount, static (bound, form) =>
-                    form == ControlForm.Dial ? new Dial<double>(bound) : new Bar<double>(bound) { Form = form },
-                    ControlForm.Dial, ControlForm.Scrub, ControlForm.Stepper, ControlForm.Meter),
-                .. Editors(static held => held.Color, (bound, form) => new ColorBar(bound) { Form = form, Swatches = swatches }, ControlForm.Wheel, ControlForm.Swatches),
-                .. Editors(static held => held.Gear, static (bound, form) => new ChoiceField<Gear>(new Chosen<Gear>.One(bound)) { Form = form },
-                    ControlForm.Menu, ControlForm.Radio, ControlForm.Ring),
-                .. Editors(static held => held.Text, static (bound, form) => new TextField(bound) { Form = form, Clears = form == ControlForm.Search },
-                    ControlForm.Paragraph, ControlForm.Search, ControlForm.Secret, ControlForm.Code),
-                .. Editors(static held => held.Reading, (bound, form) => new Reading<double>(bound) {
-                    Form = form,
+                .. Editors(static held => held.Switch, static (bound, kind) => new Toggle(bound) { Kind = kind, Content = [Caption(Item.Of(kind).Name)] },
+                    ControlKind.Check, ControlKind.Momentary, ControlKind.Button),
+                .. Editors(static held => held.Amount, static (bound, kind) =>
+                    kind == ControlKind.Dial ? new Dial<double>(bound) : new Slider<double>(bound) { Kind = kind },
+                    ControlKind.Dial, ControlKind.Scrub, ControlKind.Stepper, ControlKind.Meter),
+                .. Editors(static held => held.Color, (bound, kind) => new ColorPicker(bound) { Kind = kind, Swatches = swatches }, ControlKind.Wheel, ControlKind.Swatches),
+                .. Editors(static held => held.Gear, static (bound, kind) => new ChoiceField<Gear>(new Chosen<Gear>.One(bound)) { Kind = kind },
+                    ControlKind.Menu, ControlKind.Radio, ControlKind.Radial),
+                .. Editors(static held => held.Text, static (bound, kind) => new TextField(bound) { Kind = kind, Clears = kind == ControlKind.Search },
+                    ControlKind.Paragraph, ControlKind.Search, ControlKind.Secret, ControlKind.Code),
+                .. Editors(static held => held.Reading, (bound, kind) => new Readout<double>(bound) {
+                    Kind = kind,
                     Prior = state.Targets.Head.Map(static held => held.Span.Low),
                     Polarity = Polarity.Positive,
                     Trend = state.Targets.Head.Map(static held => Seq(held.Span.Low, held.Span.High, held.Amount, held.Reading)),
-                }, ControlForm.Meter, ControlForm.Gauge, ControlForm.Stat, ControlForm.Spark),
+                }, ControlKind.Meter, ControlKind.Gauge, ControlKind.Stat, ControlKind.Spark),
                 Show(new View.Flex(PhysicalAxis.Horizontal, Seq<Content<string>>(new Content<string>.Pending(), new Content<string>.Ready(nameof(Specimen)),
                     new Content<string>.Empty(nameof(Specimen)), new Content<string>.Failed(Fault.Of(SkiaReason.Refused, nameof(Specimen))))
                     .Map(static content => content.Drawn(Caption))) { Wraps = true }, title: nameof(Content<>)),
                 Show(new View.Flex(PhysicalAxis.Horizontal, Seq<Progress>(new Progress.Waiting(), new Progress.Running(None),
                     new Progress.Running(Some((Done: 1L, Total: 2L))), new Progress.Done(), new Progress.Failed(Fault.Of(SkiaReason.Refused, nameof(Specimen))))
-                    .Bind(static progress => Seq(ControlForm.Meter, ControlForm.Gauge).Map(form => (View)new ProgressIndicator(progress) { Form = form }))) {
+                    .Bind(static progress => Seq(ControlKind.Meter, ControlKind.Gauge).Map(kind => (View)new ProgressIndicator(progress) { Kind = kind }))) {
                     Wraps = true,
                 }, title: nameof(ProgressIndicator)),
             ]),
@@ -145,21 +143,21 @@ public sealed record Specimen(
                 Show(strip with { Labels = LabelPresentation.Synchronized }, Item.Of(LabelPresentation.Synchronized).Name),
             ]),
             .. Section(nameof(Collections), [
-                new Disclosure(nameof(Disclosure), Held(nameof(Disclosure), value: true), Caption(nameof(Disclosure))),
-                new Accordion(items.Map(static item => new AccordionSection(Named(item), item, Caption(item))), Held(nameof(Accordion), toHashSet(keys.Head.ToSeq()))) { Exclusive = true },
+                new Disclosure(nameof(Disclosure), Held(nameof(Disclosure), value: true), static () => Caption(nameof(Disclosure))),
+                new Accordion(pages, Held(nameof(Accordion), toHashSet(keys.Head.ToSeq()))) { Exclusive = true },
                 new Table<string>(ready, Named, [new Column<string>(Scoped(nameof(Table<>)), nameof(Table<>)) { Text = Some<Func<string, string>>(identity) }]) {
                     Chosen = chosen,
                     Numbered = true,
                 },
-                new Tabs(keys, Tab, opened),
-                new Steps(items.Map(static item => new Step(Named(item), item, Caption(item))), opened, Refused(s_root)),
-                new Breadcrumbs(keys, Tab, Refused),
+                new Tabs(crumbs, opened),
+                new Steps(pages, opened, Refused(s_root)),
+                new Breadcrumbs(crumbs, Refused),
                 new Split(PhysicalAxis.Horizontal, items.Map(Caption), Held(nameof(Split), items.Map(static _ => Factor.Unit))),
                 new Log(toSeq(items.Zip(Enum.GetValues<EventLevel>().Repeat(), static (item, level) => new LogEntry(Named(item), NodaConstants.UnixEpoch, level, item)))) { Chosen = chosen },
                 new Board<string>(items, Face, Named, Gap.Margin) { Chosen = chosen },
             ], [
                 .. Seq(collection.Arrangement, new Arrangement.Outline(), new Arrangement.Gallery(), new Arrangement.Icons(),
-                    new Arrangement.Sheets(SKMatrix.Identity, new Metric.Controls(1f), Factor.Unit, Limits.Open) { Callout = Side.Far },
+                    new Arrangement.Sheets(SKMatrix.Identity, new StyleLength { Controls = 1f }, Factor.Unit, Limits.Open) { Callout = Side.Far },
                     new Arrangement.Line(), new Arrangement.Table(), new Arrangement.Tabs())
                     .Map(arrangement => Show(collection with { Arrangement = arrangement }, arrangement.GetType().Name)),
                 .. Seq(collection.Composition, new FrameComposition.Slices(), new FrameComposition.Wipe(Held(nameof(FrameComposition.Wipe), Fraction.Half)),
@@ -179,18 +177,15 @@ public sealed record Specimen(
                 new Diff(code, code with { Lines = lines.Rev() }, [(System.Range.All, System.Range.All)]),
                 new DocumentView(string.Join('\n', lines.Map(static item => $"- {item}"))),
             ]),
-            .. Section(nameof(Graph), [
-                new NodeGraph(items.Map(static item => new GraphNode(Named(item), item)), Vector2.One, navigation) { Chosen = chosen },
-            ]),
         ];
 
         static Seq<Exhibit> Section(string section, Seq<View> controls, Seq<Exhibit> variants = default)
             => (controls.Map(static control => Show(control)) + variants)
                 .Map(exhibit => exhibit with { Key = exhibit.Key.Under(Scoped(section)), Item = exhibit.Item with { Section = StateShape.Worded(section) } });
 
-        Seq<Exhibit> Editors<T>(Expression<Func<Specimen, T>> field, Func<Bound<T>, ControlForm, View> draw, params Seq<ControlForm> forms) where T : notnull {
+        Seq<Exhibit> Editors<T>(Expression<Func<Specimen, T>> field, Func<Bound<T>, ControlKind, View> draw, params Seq<ControlKind> kinds) where T : notnull {
             Bound<T> value = Bind(field);
-            return forms.Map(form => Show(draw(value, form), Item.Of(form).Name));
+            return kinds.Map(kind => Show(draw(value, kind), Item.Of(kind).Name));
         }
 
         static Exhibit Show(View content, Option<string> variant = default, Option<string> title = default, Seq<string> terms = default) {

@@ -1,9 +1,10 @@
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Widgets.Drawing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
 using Rasm.Skia.Styling;
 
 namespace Rasm.RhinoCommon.Widgets.Interaction;
@@ -105,6 +106,8 @@ public closed record Motion {
 
     internal bool MovesPlane => By is Bound<Plane> && this is Translate or Rotate or Scale;
 
+    internal bool TurnsAboutOrigin => By is Bound<Plane> && this is Rotate { Origin.IsSome: true };
+
     // --- [TRACKS]
 
     private Option<RailMapping> Map(ComponentRow row, int index)
@@ -138,7 +141,10 @@ public closed record Motion {
     private Fin<Plane> Posed(ScalarScope scope)
         => By.Rows.Bind(rows => BoundComponents.With(Plane.WorldXY, rows.Map((_, index) => scope.Component(By, index))));
 
-    internal Fin<Plane> Framed(ScalarScope scope) => MovesPlane && this is not Scale ? Posed(scope) : Stated(scope);
+    internal Fin<Plane> Framed(ScalarScope scope)
+        => MovesPlane && this is not Scale
+            ? Posed(scope).Map(pose => Origin.Filter(_ => TurnsAboutOrigin).Map(pivot => pose with { Origin = pivot.Value(scope) }).IfNone(pose))
+            : Stated(scope);
 
     private Vector3d Spread(Seq<double> amounts) {
         double neutral = this is Scale ? 1d : 0d;
@@ -162,7 +168,7 @@ public closed record Motion {
         };
 
     internal Fin<Transform> Placed(ScalarScope scope)
-        => MovesPlane ? Posed(scope).Map(pose => Transform.PlaneToPlane(Stated(scope), pose))
+        => MovesPlane ? Posed(scope).Map(pose => Transform.PlaneToPlane(Frame, pose))
             : Held(scope).Bind(held => Composed(scope, Stated(scope), Spread(held.Map(static row => row.Amount))));
 
     internal static Fin<Transform> Placement(ScalarScope scope, Seq<Motion> motions)
@@ -219,7 +225,7 @@ public closed record Motion {
     internal Fin<Seq<double>> Moved(ScalarScope scope, Point3d start, Point3d end, bool snapped, Seq<double> near, Option<Point3d> basis = default)
         => MovesPlane
             ? from pose in Posed(scope)
-              let frame = this is Scale ? Stated(scope) : pose
+              from frame in Framed(scope)
               from amounts in Solved(scope, frame, [], start, end, snapped, [], None)
               from change in Composed(scope, frame, Spread(amounts))
               from moved in Carried(pose, change)
@@ -275,7 +281,7 @@ public closed record Motion {
 
     internal static Fin<rhino_transition> Timed(TimingCurve timing, bool lessMotion, bool fades = true)
         => (timing, lessMotion, fades) switch {
-            (TimingCurve.Instant, _, _) or (_, true, false) => new rhino_transition(),
+            ( { Animates: false }, _, _) or (_, true, false) => new rhino_transition(),
             (TimingCurve.Spring or TimingCurve.Decay, true, true) => Timed(s_reduced, lessMotion: false),
             (TimingCurve.Eased { Length: var length, Easing: var easing }, _, _) => new rhino_transition {
                 seconds = length.TotalSeconds,

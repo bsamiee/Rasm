@@ -2,10 +2,11 @@ using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
 using Rasm.Editing.Values;
+using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Procedural;
+using Rasm.Imaging.Film;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Shading;
-using Rasm.Imaging.Tone;
 using UnitsNet;
 
 namespace Rasm.Imaging.Pixels;
@@ -62,25 +63,25 @@ public sealed record HotPixelResponse(
     [property: Description("Share of the defect radius that fades")] Fraction Softness);
 
 public closed record PositionalOperation {
-    public sealed record Difference(PixelPass Reference, DifferenceGain Gain, float Midpoint = 0.5f, Option<DifferenceAlpha> Alpha = default) : PositionalOperation;
+    public sealed record Difference(Picture Reference, DifferenceGain Gain, float Midpoint = 0.5f, Option<DifferenceAlpha> Alpha = default) : PositionalOperation;
     public sealed record Contours(
-        PixelPass Light, Gamut Working, SignalLight Above, SignalLight Below, SignalLight Burn, float Step, float Saturation, float Dim,
+        Picture Light, Gamut Working, SignalLight Above, SignalLight Below, SignalLight Burn, float Step, float Saturation, float Dim,
         float LineWidth, float ZeroWidth, float LineOpacity, float HatchPitch, float BurnOpacity, Option<float> BurnStops = default) : PositionalOperation {
         public float ReferenceLight { get; init; } = Metering.MiddleGray;
         public HatchGeometry Hatch { get; init; } = HatchGeometry.Default;
     }
     public sealed record Isolation(
-        PixelPass Mask, Gamut Working, SignalLight Outline, float Saturation, float Dim,
+        Picture Mask, Gamut Working, SignalLight Outline, float Saturation, float Dim,
         float LineWidth, float OutlineOpacity, Option<IsolationHatch> Hatch = default) : PositionalOperation {
         public Fraction Boundary { get; init; } = Fraction.Half;
     }
     public sealed record Pull(SignalLight Color, PullField Field, float Highlights) : PositionalOperation;
-    public sealed record Matte(PixelPass Table) : PositionalOperation {
-        public static Fin<PixelPass> Of(PixelPass ids, Map<ushort, Vector3> colors)
-            => PixelExtent.Validated(1 << 8, colors.Max.Map(static last => last.Key >> 8).IfNone(0) + 1).Map(PixelPass (size) => {
+    public sealed record Matte(Picture Table) : PositionalOperation {
+        public static Fin<Picture> Of(Picture ids, Map<ushort, Vector3> colors)
+            => PixelExtent.Validated(1 << 8, colors.Max.Map(static last => last.Key >> 8).IfNone(0) + 1).Map(Picture (size) => {
                 Vector4[] entries = new Vector4[size.Width * size.Height];
                 foreach ((ushort id, Vector3 color) in colors) entries[id] = new Vector4(color, 1f);
-                return new PixelPass.Positional(ids, new Matte(PixelPass.Of(new PixelFrame(default, size, size, new PixelContent.Values(), entries))));
+                return new Picture.Positional(ids, new Matte(Picture.Of(new PixelFrame(default, size, size, new PixelContent.Values(), entries))));
             });
     }
     public sealed record ChromaKey(SignalLight Screen, Gamut Working) : PositionalOperation {
@@ -99,19 +100,19 @@ public closed record PositionalOperation {
         public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
     }
     public sealed record PictureGrain(FilmStock Stock, UnitsNet.Length Pixel, Vector3 Amount, float Chroma, HashSeed Seed) : PositionalOperation {
-        public Option<PixelPass> Scan { get; init; }
+        public Option<Picture> Scan { get; init; }
         public Point Origin { get; init; }
     }
-    public sealed record PictureDamage(FilmStock Stock, FilmWear Wear, FilmFrame Frame, PixelExtent Extent) : PositionalOperation {
+    public sealed record PictureDamage(FilmStock Stock, FilmWear Wear, FilmFrame Frame, PixelExtent Extent, HashSeed Seed) : PositionalOperation {
         public Point Origin { get; init; }
     }
     public sealed record BrightPass(float Threshold, float Knee) : PositionalOperation;
-    public sealed record FlickerGain(PixelPass Stops) : PositionalOperation;
-    public sealed record Channels(PixelPass Source, ChannelSource Red, ChannelSource Green, ChannelSource Blue, ChannelSource Alpha) : PositionalOperation;
+    public sealed record FlickerGain(Picture Stops) : PositionalOperation;
+    public sealed record Channels(Picture Source, ChannelSource Red, ChannelSource Green, ChannelSource Blue, ChannelSource Alpha) : PositionalOperation;
     public sealed record Opaque : PositionalOperation;
     public sealed record Unpremultiply : PositionalOperation;
     public sealed record Premultiply : PositionalOperation;
-    public sealed record EdgeSource(Filtering.EdgeSource Source) : PositionalOperation;
+    public sealed record EdgeSource(Filters.EdgeSource Source) : PositionalOperation;
     public sealed record BokehDepth(LensFocus Focus, Projection Lens, double Cap, VaryingNumber Scale) : PositionalOperation {
         [Description("Camera-space normal of the plane that is sharp, through the focus distance on the optical axis")]
         public Option<Vector3> FocusNormal { get; init; }

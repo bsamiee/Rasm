@@ -1,12 +1,12 @@
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using Eto.Forms;
+using Rasm.Editing;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI.Views;
-using Rasm.Skia.Editing;
 using Rhino;
 using Rhino.UI;
 using Xunit;

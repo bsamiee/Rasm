@@ -5,8 +5,8 @@ using System.Runtime.InteropServices;
 using CommunityToolkit.HighPerformance.Buffers;
 using CommunityToolkit.HighPerformance.Helpers;
 using MathNet.Numerics.Statistics;
+using Rasm.Editing.Values;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Mounting;
 using SuperLinq;
 
 namespace Rasm.Skia.Plotting;
@@ -73,7 +73,7 @@ public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
 
     public Reach Reach => _reach.Value.Reach;
 
-    internal int FiniteCount => _reach.Value.FiniteCount;
+    public int FiniteCount => _reach.Value.FiniteCount;
 
     public Option<AxisRange> Extent => Reach.Range;
 
@@ -134,7 +134,7 @@ public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
 
     internal Option<float> At(int index) => index switch { >= 0 when index < Items.Length => Items[index], _ => None };
 
-    internal double Slot(AxisRange domain) => ((double)domain.To - domain.From) / int.Max(1, Items.Length - 1);
+    public double Slot(AxisRange domain) => ((double)domain.To - domain.From) / int.Max(1, Items.Length - 1);
 
     internal float Across(AxisRange domain, int index) => Canonical((float)(domain.From + index * Slot(domain)));
 
@@ -339,8 +339,8 @@ public sealed record Reach {
 
     public static Reach Empty { get; } = new(float.PositiveInfinity, float.NegativeInfinity, float.PositiveInfinity);
 
-    internal float Low { get; }
-    internal float High { get; }
+    public float Low { get; }
+    public float High { get; }
 
     private Reach(float low, float high, float least) => (Low, High, _least) = (Samples.Canonical(low), Samples.Canonical(high), Samples.Canonical(least));
 
@@ -388,7 +388,7 @@ public sealed record Reach {
         return fractions;
     }
 
-    internal Seq<float> Cuts(float share)
+    public Seq<float> Cuts(float share)
         => (from range in Range
             let far = float.Abs(float.MaxMagnitude(range.Low, range.High))
             from nice in Axis.Nice(double.Max((double)share * range.Span, far - float.BitDecrement(far)))

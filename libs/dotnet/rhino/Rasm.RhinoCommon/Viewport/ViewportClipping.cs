@@ -46,16 +46,9 @@ public static class ViewportClipping {
             let target = new ObjectTarget.Ids(toSeq(byPlane.Select(static edits => edits.Key)))
             from found in target.In(doc)
             from planes in IO.lift(Calls.Each(found, static (obj, _) => Conversions.Cast<ClippingPlaneObject>(obj, obj.Id)))
-            let changes = planes.Map(plane => {
-                HashSet<Guid> prior = toHashSet(plane.ClippingPlaneGeometry.ViewportIds());
-                return (Plane: plane, Prior: prior, Wanted: byPlane[plane.Id].Aggregate(prior, static (ids, edit) =>
-                    edit.Enable ? ids.Add(edit.Viewport) : ids.Remove(edit.Viewport)));
-            }).Strict()
-            from changed in changes.IsEmpty ? IO.pure(Seq<Guid>()) : Commits.Commit(doc, nameof(Edit),
-                EditTransaction.Run(transaction => changes.MapM(change =>
-                    transaction.Apply(Assigned(change.Plane, change.Wanted).Map(_ => change.Plane.Id),
-                        id => ObjectTarget.Resolve<ClippingPlaneObject, ClippingPlaneSurface>(doc, id)
-                            .Bind(row => Assigned(row.Object, change.Prior))))), new Redraw.Silent()).Map(static written => written.Value)
+            from changed in planes.IsEmpty ? IO.pure(Seq<Guid>()) : Commits.Write(doc, planes.MapM(plane =>
+                Assigned(plane, byPlane[plane.Id].Aggregate(toHashSet(plane.ClippingPlaneGeometry.ViewportIds()), static (ids, edit) =>
+                    edit.Enable ? ids.Add(edit.Viewport) : ids.Remove(edit.Viewport))).Map(_ => plane.Id)))
             select changed).OnMainThread;
 
     private static IO<Unit> Assigned(ClippingPlaneObject plane, HashSet<Guid> viewports)

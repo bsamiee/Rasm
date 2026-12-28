@@ -1,7 +1,7 @@
 using Eto.Forms;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Input;
 using Rhino;
 
 namespace Rasm.RhinoCommon.Input;
