@@ -594,9 +594,9 @@ auto attract(const Reader& reader, const Reader& base, Drag& drag, std::uint32_t
     const auto rest = rest_of(reader.list(), component);
     const auto reached = [&](std::uint32_t primitive) {
         const ON_Xform placed = gauge * reader.at(rows.owners[primitive]).placement().frame.sized;
-        return magic_enum::enum_flags_test(as<rhino_ruler>(rows.primitives[primitive])->flags, rhino_ruler_flags_snaps)
-               && std::ranges::any_of(reader.cache(primitive).marks.lines,
-                   [&](const ON_Line& line) { return ON_Line{ON_2dPoint{placed * line.from}, ON_2dPoint{placed * line.to}}.MinimumDistanceTo(at) <= pickbox_radius; });
+        return as<rhino_ruler>(rows.primitives[primitive])->component.count != 0U && std::ranges::any_of(reader.cache(primitive).marks.lines, [&](const ON_Line& line) {
+            return ON_Line{ON_2dPoint{placed * line.from}, ON_2dPoint{placed * line.to}}.MinimumDistanceTo(at) <= pickbox_radius;
+        });
     };
     drag.candidates.assign_range(rulers_of(rows, reader.part(), component) | std::views::filter(reached));
     const auto nearest = [&] -> std::optional<Magnet> {

@@ -304,7 +304,7 @@ inline auto selected(const List_snapshot& list [[clang::lifetimebound]], Evaluat
 
 // --- [REDEFINITION]
 
-auto notify_redefinition(List& list, Clock::time_point now, bool observed = false) -> void;
+auto notify_redefinition(List& list, Clock::time_point now) -> void;
 
 // --- [READERS]
 

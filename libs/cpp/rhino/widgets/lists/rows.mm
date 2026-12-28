@@ -171,7 +171,7 @@ auto check(const Rows& rows, const rhino_format& format) -> std::expected<void, 
         values::enumerator_of(format.kind),
         from_unsigned<&ON_DimStyle::AngleFormatFromUnsigned>(format.angle),
         values::require(format.dimension >= 0 && std::cmp_less_equal(format.dimension, coordinates), values::Rhino_error::invalid),
-        values::require(std::isnormal(format.factor), values::Rhino_error::invalid));
+        values::require(format.kind != rhino_format_kind_number || std::isnormal(format.factor), values::Rhino_error::invalid));
 }
 
 auto check(const Rows& rows, const rhino_graduation& graduation) -> std::expected<void, values::Rhino_error> {
@@ -329,9 +329,9 @@ auto check(const Rows& rows, const rhino_path& path) -> std::expected<void, valu
 auto check(const Rows& rows, const rhino_ruler& ruler) -> std::expected<void, values::Rhino_error> {
     return values::all(magic_enum::enum_flags_test(ruler.flags, rhino_ruler_flags_faces_plane) ? values::all(values::plane_of(ruler.plane)) : values::all(),
         either(rows.components.size(), ruler.component, 1U),
-        values::require(!magic_enum::enum_flags_test(ruler.flags, rhino_ruler_flags_grid)
-                            || (magic_enum::enum_flags_test(ruler.flags, rhino_ruler_flags_faces_plane) && ON_Interval{ruler.across.t0, ruler.across.t1}.IsIncreasing()
-                                && finite_positive(ruler.minor_width) && finite_positive(ruler.major_reach) && finite_positive(ruler.minor_reach)),
+        values::require(!(ruler.across.t0 < ruler.across.t1)
+                            || (magic_enum::enum_flags_test(ruler.flags, rhino_ruler_flags_faces_plane) && finite_positive(ruler.minor_width) && finite_positive(ruler.major_reach)
+                                && finite_positive(ruler.minor_reach)),
             values::Rhino_error::invalid),
         within(rows.graduations.size(), ruler.graduations),
         within(rows.rails.size(), ruler.rail),

@@ -714,12 +714,11 @@ auto declutter(const Scene& state, List& drawing, Evaluation& evaluation, CRhino
         const auto nested = evaluation.read_level != 0U ? std::span{neighbors} : std::span<const std::shared_ptr<List>>{};
         const auto scratch = nested | std::views::transform(reading) | std::ranges::to<std::vector>();
         const auto shown = [&](const List& list) {
-            const auto presence = list.rows->presence;
             const auto output = [&] {
-                return magic_enum::enum_flags_test(presence, rhino_presence_flags_output)
+                return std::ranges::any_of(list.rows->parts, outputs)
                        && std::ranges::any_of(hosts_of(state, list.handle) | std::views::values, [&](const auto& host) { return host->outputs(pipeline); });
             };
-            return !magic_enum::enum_flags_test(presence, rhino_presence_flags_hidden) && (evaluation.complete ? output() : hosted(state, list.handle, *port, &Host::shows));
+            return !magic_enum::enum_flags_test(list.rows->presence, rhino_presence_flags_hidden) && (evaluation.complete ? output() : hosted(state, list.handle, *port, &Host::shows));
         };
         std::vector<Label_slot> board;
         std::vector<Cover> covers;
@@ -741,7 +740,7 @@ auto draw_labels(const List_snapshot& list, Evaluation& evaluation, CRhinoDispla
     const auto together = [](const Candidate& left, const Candidate& right) static { return left.part == right.part && left.primitive == right.primitive; };
     const auto selected = [&, parts = parts_of(list, selection)](std::span<const Candidate> alike) {
         const Reader reader{list, evaluation, alike.front().part};
-        return contains(parts, reader.part()) && (!evaluation.complete || outputs(reader.rows(), reader.row())) && is_selected(reader, selection);
+        return contains(parts, reader.part()) && (!evaluation.complete || outputs(reader.row())) && is_selected(reader, selection);
     };
     const auto drawn = [&](Claim claim) {
         return std::ranges::equal_range(std::span<const Candidate>{evaluation.candidates}, claim, {}, &Candidate::claim) | std::views::chunk_by(together) | std::views::filter(selected);

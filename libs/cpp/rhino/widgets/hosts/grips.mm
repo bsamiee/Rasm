@@ -777,9 +777,7 @@ private:
                 return deleted.empty() ? raise(*list, event, sample)
                                        : list->registration.ask(rhino_display_event{
                                              .values = nullptr,
-                                             .text = {},
                                              .replacement = &supplied,
-                                             .value_count = {},
                                              .xform = {},
                                              .point = {},
                                              .object = pending->source,
@@ -789,7 +787,6 @@ private:
                                              .held = std::numeric_limits<std::uint32_t>::max(),
                                              .parts = deleted.data(),
                                              .part_count = deleted.size(),
-                                             .scrubbed = nullptr,
                                              .grip_replacement = &pending->result
                                          });
             };

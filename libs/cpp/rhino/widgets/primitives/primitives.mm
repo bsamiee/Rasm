@@ -662,7 +662,7 @@ auto draw_cache(const Draw_pass& target, const Reader& reader, std::uint32_t pri
     };
     const Layer base{.spread = 0.0F, .stroke = painted(style.stroke, style.opacity).or_else(first_stop), .accent = painted(style.ink, style.opacity)};
     const auto ruler = as<rhino_ruler>(row);
-    const bool grid = ruler && magic_enum::enum_flags_test(ruler->flags, rhino_ruler_flags_grid);
+    const bool grid = ruler && ruler->across.t0 < ruler->across.t1;
     const bool placed = reader.source() == Source::current && reader.evaluation().labels_placed();
     const auto marks = ruler ? std::optional<const Marks&>{placed ? built.marks : marks_of(reader, primitive, view, pipeline)} : std::nullopt;
     const auto ticks = marks && !marks->lines.empty() ? engine : std::nullopt;
@@ -785,7 +785,7 @@ auto draw_geometry(const Draw_pass& target, const Reader& reader, const rhino_ge
     const bool submitted = (patterned ? target.live : std::nullopt)
                                .transform([&](const List& list) {
                                    return attached(list) && draw_translucent(pipeline, [&] {
-                                       return list.registration.ask(&rhino_display_callbacks::paint, reader.list().defined, reader.part(), primitive, values::argb_of(fill), &pipeline).has_value();
+                                       return list.registration.ask(&rhino_display_callbacks::paint, reader.list().defined, primitive, values::argb_of(fill), &pipeline).has_value();
                                    });
                                })
                                .value_or(false);
@@ -1083,8 +1083,8 @@ auto ask_picture(const Reader& reader, std::uint32_t primitive, const List& live
         .pipeline = &pipeline,
         .area = std::bit_cast<rhino_bounding_box>(area),
         .definition = reader.list().defined,
-        .part = reader.part(),
-        .primitive = primitive
+        .primitive = primitive,
+        .reserved = 0U
     };
     rhino_picture_frame frame{};
     return live.registration.ask(&rhino_display_callbacks::picture, &request, &frame) && frame.texture != nullptr ? std::optional{frame} : std::nullopt;

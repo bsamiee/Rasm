@@ -14,6 +14,7 @@
 #include <expected>
 #include <flat_map>
 #include <flat_set>
+#include <functional>
 #include <memory>
 #include <numeric>
 #include <optional>
@@ -303,9 +304,7 @@ inline auto menu_backdrop(const rhino_part& part) noexcept -> bool {
     return part.input.kind == rhino_input_kind_passive && part.click.count != 0U && magic_enum::enum_flags_test(part.flags, rhino_part_flags_menu);
 }
 
-inline auto outputs(const Rows& rows, const rhino_part& part) noexcept -> bool {
-    return magic_enum::enum_flags_test(rows.presence, rhino_presence_flags_output) && magic_enum::enum_flags_test(part.flags, rhino_part_flags_output);
-}
+inline constexpr auto outputs = [](const rhino_part& part) static noexcept { return magic_enum::enum_flags_test(part.flags, rhino_part_flags_output); };
 
 template <typename Shape>
 constexpr auto as(const Primitive& primitive [[clang::lifetimebound]]) -> std::optional<const Shape&> {

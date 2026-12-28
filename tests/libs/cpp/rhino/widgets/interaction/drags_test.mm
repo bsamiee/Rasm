@@ -95,7 +95,6 @@ TEST_CASE("A magnet snaps to the nearest offered value and recomputes its anchor
     motion.kind = rhino_motion_kind_translate;
     rhino_ruler ruler{};
     ruler.component.count = 1U;
-    ruler.flags = rhino_ruler_flags_snaps;
     rows->rulers = {0U, 1U};
     rows->primitives.assign(rows->rulers.size(), Primitive{.shape = ruler});
     rows->owners.resize(rows->primitives.size());

@@ -59,7 +59,7 @@ auto crowd(const List& list, Evaluation& evaluation, const View& view, Clock::ti
         const Part_frame& frame = reader.placement().frame;
         const auto presents = [&](std::uint32_t member) {
             const auto& authored = rows.parts[member];
-            return !list.marked[member].hidden && belongs_to(authored, view.id) && (!evaluation.complete || outputs(rows, authored));
+            return !list.marked[member].hidden && belongs_to(authored, view.id) && (!evaluation.complete || outputs(authored));
         };
         const bool drawn = part == row.group && frame.ahead && belongs_to(row, view.id) && evaluate(reader, row.shown) > 0.0 && std::ranges::any_of(facts.members, presents);
         const auto placed = [&] {
@@ -116,7 +116,7 @@ auto evaluate_parts(const List& list, Evaluation& evaluation, const View& view, 
     evaluation.refreshes += 1U;
     evaluation.bounds.reset();
     crowd(list, evaluation, view, now);
-    const auto admits = [&](std::uint32_t part) { return !evaluation.complete || outputs(rows, rows.parts[part]); };
+    const auto admits = [&](std::uint32_t part) { return !evaluation.complete || outputs(rows.parts[part]); };
     std::ranges::for_each(due.presences, [&](std::uint32_t part) { show(reader_at(part), view, now); });
     std::ranges::for_each(due.primitives | std::views::filter([&](std::uint32_t primitive) { return admits(rows.owners[primitive]); }),
         [&](std::uint32_t primitive) { build(reader_at(rows.owners[primitive]), primitive); });
@@ -321,7 +321,7 @@ auto take(const List_snapshot& list, Evaluation& evaluation, const View& view) -
     const auto inside = [&](const ON_2dPoint& at) { return across.Includes(at.x) && down.Includes(at.y); };
     std::ranges::for_each(rows.anchors, [&](std::uint32_t part) {
         Placement& placed = evaluation.placements[part];
-        placed.fits = (!evaluation.complete || outputs(rows, rows.parts[part])) && placed.frame.ahead && belongs_to(rows.parts[part], view.id)
+        placed.fits = (!evaluation.complete || outputs(rows.parts[part])) && placed.frame.ahead && belongs_to(rows.parts[part], view.id)
                       && screen_point(view.device, placed.frame.origin).transform(inside).value_or(false);
     });
     const auto fits = [&](std::uint32_t part) { return evaluation.placements[part].fits; };

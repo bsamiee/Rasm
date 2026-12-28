@@ -388,7 +388,7 @@ auto draw(List& list, Scene& state, CRhinoDisplayPipeline& pipeline, const Selec
         const bool transient = selection.parts || selection.preview || pipeline.InQuickDrawSurface() || pipeline.IsCloned() || (output && !pipeline.RequiresCompleteDraw());
         const auto scratch = transient ? std::optional{list.reading(now)} : std::nullopt;
         const bool hidden = magic_enum::enum_flags_test(list.rows->presence, rhino_presence_flags_hidden);
-        const bool withheld = output && !magic_enum::enum_flags_test(list.rows->presence, rhino_presence_flags_output);
+        const bool withheld = output && std::ranges::none_of(list.rows->parts, outputs);
         const auto prepared = hidden || withheld ? std::nullopt : prepare_frame(list, pipeline, now);
         return prepared
             .transform([&](Evaluation& evaluation) {
