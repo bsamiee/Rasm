@@ -28,7 +28,7 @@ from rasm.addons.screens.areas import EditorArea, view_rect
 from rasm.addons.theme import Metrics
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.image_data.color.management import display_view, working_space
+from rasm.image_data.color import display_view, working_space
 from rasm.nodes.groups.graphs import Graph
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.files.buffers import Depth

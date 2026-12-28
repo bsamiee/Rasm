@@ -39,7 +39,7 @@ from rasm.datablocks.rna.enums import enum_items, EnumItem, IconedItem, items_or
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.image_data.color.management import display_view, image_editor_view
+from rasm.image_data.color import display_view, image_editor_view
 from rasm.rasters.analysis.comparison import Comparison, Metric, Severity, Threshold
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.files.images import ImageFile

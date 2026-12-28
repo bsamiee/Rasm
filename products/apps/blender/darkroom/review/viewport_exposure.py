@@ -40,7 +40,7 @@ from rasm.datablocks.rna.conditions import Equals
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.writes import write
-from rasm.image_data.color.management import display_view, working_space
+from rasm.image_data.color import display_view, working_space
 from rasm.rasters.analysis.metering import Meter, neutral_levels
 from rasm.rasters.color.lattices import Lattice, Logarithmic
 from rasm.rasters.color.processors import luma, processor

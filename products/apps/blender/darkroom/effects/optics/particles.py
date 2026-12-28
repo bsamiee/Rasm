@@ -19,7 +19,7 @@ from rasm.compositing.effects.records import EffectScale, Mix, Prepared, Stage, 
 from rasm.compositing.operations.emission import Coloring, Incandescence, OptionalEmission, Spectrum, spectrum, SpectrumKind
 from rasm.compositing.operations.motion import Clock, origin, rate, Shutter
 from rasm.compositing.operations.procedural import drawn, Perlin, TextureBasis, Voronoi
-from rasm.image_data.color.management import working_space
+from rasm.image_data.color import working_space
 from rasm.nodes.expressions.textures import Noise
 from rasm.nodes.expressions.values import Input
 from rasm.nodes.geometry.attributes import named_attribute, POSITION

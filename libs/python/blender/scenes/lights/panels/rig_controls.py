@@ -33,7 +33,7 @@ from rasm.datablocks.ids.scopes import active_object
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.writes import write
-from rasm.image_data.color.management import working_space
+from rasm.image_data.color import working_space
 from rasm.image_data.generated import GeneratedImage
 from rasm.image_data.images import read_image
 from rasm.image_data.settings import ImageSettings

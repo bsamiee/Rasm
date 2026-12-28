@@ -29,7 +29,7 @@ from rasm.compositing.stacks.layers import LayerStack
 from rasm.compositing.stacks.store import LayerStackService, stacked_by
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.image_data.color.management import display_view
+from rasm.image_data.color import display_view
 from rasm.nodes.groups.graphs import Graph
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.frames import Raster, Rectangle

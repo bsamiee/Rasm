@@ -33,7 +33,7 @@ from rasm.datablocks.rna.conditions import JobRunning
 from rasm.datablocks.rna.structs import BpyStruct, context_member, PropertyCollection
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
-from rasm.image_data.color.management import display_view
+from rasm.image_data.color import display_view
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.files.buffers import Coding, Depth
 from rasm.rasters.files.formats import Storage

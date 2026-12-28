@@ -46,7 +46,7 @@ from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.enums import IconedItem
 from rasm.datablocks.rna.structs import BpyStruct, context_member, owning_id
 from rasm.datablocks.rna.writes import write
-from rasm.image_data.color.management import display_view
+from rasm.image_data.color import display_view
 from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.trees.keys import KeyedTree
 from rasm.rasters.color import processors

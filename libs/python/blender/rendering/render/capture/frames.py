@@ -16,7 +16,7 @@ from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.evaluation.depsgraph import SceneFrame
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.snapshots.storage import RecordProperty
-from rasm.image_data.color.management import display_view
+from rasm.image_data.color import display_view
 from rasm.rasters.camera.lenses import Optics
 from rasm.rasters.color.processors import color_space
 from rasm.rasters.color.viewing import captured_scene_source, DisplayView

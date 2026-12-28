@@ -17,7 +17,7 @@ from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import CompositorRecord, Mix
 from rasm.compositing.panels.viewers import READ
-from rasm.image_data.color.management import ColorspaceName
+from rasm.image_data.color import ColorspaceName
 from rasm.nodes.expressions.values import combine_color, Expr, Input, math
 from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.interfaces.sockets import Fixed

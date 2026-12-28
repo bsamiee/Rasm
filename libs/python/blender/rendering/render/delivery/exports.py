@@ -23,7 +23,7 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
-from rasm.image_data.color.management import display_view
+from rasm.image_data.color import display_view
 from rasm.image_data.images import read_image
 from rasm.rasters.camera.lenses import Optics
 from rasm.rasters.color.processors import basis, color_space, converted

@@ -25,7 +25,7 @@ from rasm.compositing.panels.viewers import READ
 from rasm.datablocks.rna.paths import beneath
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.image_data.color.management import display_view, display_view_properties
+from rasm.image_data.color import display_view, display_view_properties
 from rasm.nodes.expressions.values import Expr, Input
 from rasm.nodes.interfaces.sockets import Fixed
 from rasm.rasters.analysis.metering import pq_peak

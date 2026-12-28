@@ -21,7 +21,7 @@ from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.screens.image_editor import image_editors
 from rasm.datablocks.ids.references import IdReference
-from rasm.image_data.color.management import working_space
+from rasm.image_data.color import working_space
 from rasm.rasters.analysis.metering import Samples
 from rasm.rasters.analysis.scopes import Clipping, stop_contours, StopHistogram
 from rasm.rasters.color.processors import basis

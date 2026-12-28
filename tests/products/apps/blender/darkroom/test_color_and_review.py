@@ -25,7 +25,7 @@ from rasm.compositing.operations.blending import blended
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.operators import call_operator
-from rasm.image_data.color.management import display_view, working_space
+from rasm.image_data.color import display_view, working_space
 from rasm.rasters.color.calibration import Calibration
 from rasm.rasters.color.charts import PublishedChart
 from rasm.rasters.color.colorimetry import Rgb

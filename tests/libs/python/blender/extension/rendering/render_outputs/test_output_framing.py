@@ -19,7 +19,7 @@ from rasm.blender_host.plugin import BlendFile
 from rasm.blender_host.scenes import add_file_output
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.rna.writes import write
-from rasm.image_data.proxies import use_original, use_proxy
+from rasm.image_data.images import use_original, use_proxy
 from rasm.rasters.files.buffers import Depth
 from rasm.rasters.files.formats import Storage
 from rasm.rasters.files.images import ImageFile

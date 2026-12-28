@@ -15,7 +15,7 @@ from rasm.addons.registration.declarations import Declarations
 from rasm.datablocks.rna.conditions import Condition
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.datablocks.rna.writes import write
-from rasm.image_data.color.management import display_view
+from rasm.image_data.color import display_view
 from rasm.nodes.trees.keys import KeyedTree
 from rasm.rasters.color.processors import hdr, named_space, pq
 from rasm.rasters.color.viewing import DisplayView

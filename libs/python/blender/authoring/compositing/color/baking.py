@@ -32,7 +32,7 @@ from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.image_data.color.management import display_view, working_space
+from rasm.image_data.color import display_view, working_space
 from rasm.rasters.color.lattices import Lattice, LATTICE_SIZES, Shaper
 from rasm.rasters.color.processors import color_space, converted
 from rasm.rasters.color.viewing import DisplayView

@@ -32,7 +32,7 @@ from rasm.compositing.stacks.store import LayerStackService
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.image_data.color.management import display_view, working_space
+from rasm.image_data.color import display_view, working_space
 from rasm.nodes.interfaces.controls import item_key
 from rasm.rasters.color.lattices import Lattice, Logarithmic
 from rasm.rasters.color.processors import called

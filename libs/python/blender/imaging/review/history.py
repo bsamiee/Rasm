@@ -27,7 +27,7 @@ from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.image_data.color.management import display_view
+from rasm.image_data.color import display_view
 from rasm.image_data.images import load_image, read_image
 from rasm.image_data.settings import ImageSettings
 from rasm.rasters.color.viewing import converted_image, DisplayView

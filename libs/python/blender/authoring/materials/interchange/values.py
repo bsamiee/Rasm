@@ -31,7 +31,7 @@ import PyOpenColorIO
 
 from rasm.datablocks.rna.structs import rna_definition
 from rasm.datablocks.rna.values import Value
-from rasm.image_data.color.management import working_space
+from rasm.image_data.color import working_space
 from rasm.image_data.images import image_colorspace
 from rasm.image_data.settings import ImageSettings
 from rasm.materials.interchange.nodes import COMPOSITES, CONTENTS, fractal, Operation, OPERATIONS, Port

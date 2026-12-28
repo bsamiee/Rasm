@@ -26,7 +26,7 @@ from rasm.datablocks.rna.conditions import Condition
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.snapshots.storage import RecordProperty
-from rasm.image_data.color.management import image_editor_view
+from rasm.image_data.color import image_editor_view
 from rasm.rasters.camera.panoramas import PanoramaView
 from rasm.rasters.color.calibration import Colors, converted_colors
 from rasm.rasters.color.charts import ChartPlacement, PublishedChart

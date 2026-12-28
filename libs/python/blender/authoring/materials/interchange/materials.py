@@ -21,7 +21,7 @@ import PyOpenColorIO
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.blocks import build_id
 from rasm.datablocks.rna.values import length_scale
-from rasm.image_data.color.management import working_space
+from rasm.image_data.color import working_space
 from rasm.image_data.images import image_colorspace, read_image
 from rasm.image_data.pixels import read_pixels
 from rasm.materials.baking.cycles import bake_maps

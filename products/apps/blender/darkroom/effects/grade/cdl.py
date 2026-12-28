@@ -24,7 +24,7 @@ from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import CompositorRecord, Mix
 from rasm.datablocks.rna.enums import enum_items, EnumItem
 from rasm.datablocks.rna.structs import context_member
-from rasm.image_data.color.management import ColorspaceName
+from rasm.image_data.color import ColorspaceName
 from rasm.nodes.expressions.values import Expr, Input
 from rasm.nodes.interfaces.sockets import Fixed
 from rasm.rasters.color.processors import bracketed, processor

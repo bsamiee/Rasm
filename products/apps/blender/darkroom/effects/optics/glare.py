@@ -31,7 +31,7 @@ from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.conditions import Equals
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import context_member, rna_definition
-from rasm.image_data.color.management import working_space
+from rasm.image_data.color import working_space
 from rasm.image_data.generated import GeneratedImage
 from rasm.image_data.settings import ImageSettings
 from rasm.nodes.expressions.conditions import switch, where

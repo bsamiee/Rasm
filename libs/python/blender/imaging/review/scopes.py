@@ -27,7 +27,7 @@ from rasm.addons.screens.areas import AreaQuery, AreaRef, EditorArea
 from rasm.addons.screens.image_editor import image_editors, image_shown
 from rasm.addons.theme import Color
 from rasm.datablocks.rna.conditions import Condition
-from rasm.image_data.color.management import display_view
+from rasm.image_data.color import display_view
 from rasm.rasters.analysis.scopes import Chromaticity, density_trace, StopHistogram, Vectorscope
 from rasm.rasters.color.colorimetry import diagram_extent, spectral_locus
 from rasm.rasters.color.processors import WorkingSpace

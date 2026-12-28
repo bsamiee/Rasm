@@ -21,7 +21,7 @@ from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.image_data.color.management import NO_LOOK
+from rasm.image_data.color import NO_LOOK
 from rasm.records.faults import combined, Fault, Outcome, Reason
 
 if TYPE_CHECKING:

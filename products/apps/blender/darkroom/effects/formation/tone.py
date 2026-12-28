@@ -23,7 +23,7 @@ from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import CompositorRecord, Mix, Prepared, Stage, StagedEffect
 from rasm.compositing.panels.viewers import READ
-from rasm.image_data.color.management import ColorspaceName
+from rasm.image_data.color import ColorspaceName
 from rasm.nodes.expressions.conditions import menu_switch
 from rasm.nodes.expressions.values import Expr, Input
 from rasm.nodes.interfaces.controls import item_key

@@ -10,7 +10,7 @@ import msgspec
 from rasm.addons.lifecycle.resources import Resource
 from rasm.compositing.effects.inputs import read_value
 from rasm.datablocks.rna.values import Value
-from rasm.image_data.color.management import working_space
+from rasm.image_data.color import working_space
 from rasm.nodes.trees.keys import runtime_properties
 from rasm.nodes.trees.links import interface_sockets
 

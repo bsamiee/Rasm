@@ -8,7 +8,7 @@ from rasm.addons.addon import Addon
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished
 from rasm.addons.registration.declarations import Declarations
-from rasm.image_data.color.configuration import UserConfig
+from rasm.image_data.color import UserConfig
 from rasm.records.faults import Outcome
 
 # --- [TYPES] ----------------------------------------------------------------------------

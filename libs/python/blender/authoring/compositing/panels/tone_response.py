@@ -35,7 +35,7 @@ from rasm.compositing.color.luts import Sampling
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.conditions import Condition
 from rasm.datablocks.rna.structs import context_member
-from rasm.image_data.color.management import working_space
+from rasm.image_data.color import working_space
 from rasm.rasters.color.processors import GRAY, staged
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.files.buffers import applied

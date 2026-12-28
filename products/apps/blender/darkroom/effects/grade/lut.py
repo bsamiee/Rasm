@@ -20,7 +20,7 @@ from rasm.compositing.effects.installation import CompositorEffect, FromFile
 from rasm.compositing.effects.records import CompositorRecord, Mix
 from rasm.compositing.panels.fields import FilePath
 from rasm.datablocks.rna.structs import context_member
-from rasm.image_data.color.management import ColorspaceName
+from rasm.image_data.color import ColorspaceName
 from rasm.nodes.expressions.values import Expr
 from rasm.nodes.interfaces.sockets import Fixed
 from rasm.rasters.files.luts import LutFormat

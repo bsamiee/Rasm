@@ -36,7 +36,7 @@ from rasm.datablocks.rna.conditions import Condition, Equals, Present
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.writes import write
-from rasm.image_data.color.management import display_view
+from rasm.image_data.color import display_view
 from rasm.image_data.images import load_image
 from rasm.nodes.groups.graphs import Graph
 from rasm.rasters.files.formats import Format, Storage

@@ -36,8 +36,7 @@ from rasm.datablocks.rna.conditions import JobRunning
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items, EnumItem, IconedItem
 from rasm.datablocks.rna.structs import BpyStruct, context_member, owning_id
-from rasm.image_data.color.configuration import ConfigView, UserConfig
-from rasm.image_data.color.management import display_view, NO_LOOK, working_space
+from rasm.image_data.color import ConfigView, display_view, NO_LOOK, UserConfig, working_space
 from rasm.image_data.registration import ConfigCommands
 from rasm.nodes.interfaces.controls import item_key
 from rasm.rasters.color.film import Film
