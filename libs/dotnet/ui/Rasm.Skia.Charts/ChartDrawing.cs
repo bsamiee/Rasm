@@ -144,7 +144,7 @@ internal sealed class ChartDrawing {
             None: () => Members(static (view, _) => view));
 
         View Members(Func<View, Key, View> member)
-            => new View.Plotted(_plane, Covering(_layers.Map(layer => layer.Series.Placement.IsNone ? Layered(layer, layer.Marks, member)
+            => new View.Plotted(_plane, Covering(_layers.Filter(layer => Draws(layer.Shown, layer.Series.Key)).Map(layer => layer.Series.Placement.IsNone ? Layered(layer, layer.Marks, member)
                 : new View.Adaptive(room => Layered(layer, layer.Series.In(Framed(layer.Plane, new SKSize(room.Width, room.Height))).IfFail(layer.Marks), member)).Grown()))).Grown();
     }
 
@@ -183,8 +183,10 @@ internal sealed class ChartDrawing {
         bool shown = layer.Shown && _chart.Isolates(key, layer.Series.Key) && _chart.Colors(value);
         HashSet<StyleState> states = shown ? [] : [StyleState.Muted];
         return Some(_chosen.Contains(key) ? states.TryAdd(StyleState.Chosen) : states)
-            .Filter(_ => (shown || _chart.WhenHidden.DrawsMuted) && !_chart.Hidden.Contains(key) && !_chart.Hidden.Contains(layer.Series.Key));
+            .Filter(_ => Draws(shown, key));
     }
+
+    private bool Draws(bool shown, Key key) => (shown || _chart.WhenHidden.DrawsMuted) && !_chart.Hidden.Contains(key);
 
     private DataSeries Data(Layer layer, Option<double> value) {
         DataSeries data = new(layer.Ordinal) { Color = layer.Series.Color, Value = value };
