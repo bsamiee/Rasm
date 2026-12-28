@@ -57,16 +57,16 @@
             {
                 "stage": "material_rock",
                 "base": "sandstone_weathered",
-                "slabs": { "turn": 0.21 },
+                "slabs": { "turn": 0.49 },
                 "splitting": { "walls": { "amplitude": 0 } },
-                "recession": 0.00031,
-                "veils": { "size": 0.0078, "stretch": 1.55, "contrast": 0.87, "hurst": 0.4 },
-                "mottle": { "size": 0.2255, "stretch": 1.56, "contrast": 0.87, "hurst": 0.56 },
+                "recession": 0.00073,
+                "veils": { "size": 0.0078, "stretch": 1.55, "contrast": 1.39, "hurst": 0.4 },
+                "mottle": { "size": 0.052, "stretch": 1.56, "contrast": 1.32, "hurst": 0.56 },
                 "minerals": { "quartz": { "body": { "color": [0.742, 0.392, 0.192] } }, "feldspar": { "body": { "color": [0.781, 0.46, 0.292] } } }
             },
-            { "stage": "material_dressing", "base": "split", "depth": 0, "breaking": { "amplitude": 0.0023, "wavelength": 0.48, "hurst": 0.72, "finest": 0.0031 }, "splitting": 0, "bruising": 0.07 },
-            { "stage": "material_rind", "base": "spalled", "thickness": 0.0034 },
-            { "stage": "material_fractures", "base": "weathering", "network": { "spacing": 0.257, "length": 0.236, "finest": 0.115, "division": 0.51, "aperture": 0.0036, "rounding": 0.092, "walls": { "amplitude": 0.019, "wavelength": 0.21, "hurst": 0.61 } } }
+            { "stage": "material_dressing", "base": "split", "depth": 0, "breaking": { "amplitude": 0.0036, "wavelength": 0.147, "hurst": 0.49, "finest": 0.00093 }, "splitting": 0, "bruising": 0.16 },
+            { "stage": "material_rind", "base": "spalled", "thickness": 0.002 },
+            { "stage": "material_fractures", "base": "weathering", "network": { "spacing": 0.257, "length": 0.236, "aperture": 0.002, "walls": { "amplitude": 0.0057, "wavelength": 0.18, "hurst": 0.72 }, "depth": 0.005, "share": 0.81, "bend": 0.23, "segment": 0.057 } }
         ]
     },
     {
@@ -124,13 +124,14 @@
                 "base": "ironstone",
                 "minerals": { "siderite": { "body": { "color": [0.045, 0.024, 0.018] } }, "goethite": { "body": { "color": [0.036, 0.0192, 0.0144] } }, "hematite": { "body": { "color": [0.0315, 0.0168, 0.0126] } }, "quartz": { "body": { "color": [0.099, 0.0528, 0.0396] } } },
                 "slabs": { "turn": 0.13 },
-                "splitting": { "walls": { "amplitude": 0.003, "wavelength": 0.28, "hurst": 0.57 }, "riser": 0.085, "raggedness": 0.81 },
-                "recession": 0.002,
-                "veils": { "size": 0.0078000000000000005, "stretch": 1.55, "contrast": 0.87, "hurst": 0.4 },
-                "mottle": { "size": 0.15400000000000003, "stretch": 1.56, "contrast": 0.87, "hurst": 0.56 }
+                "splitting": { "walls": { "amplitude": 0.0026, "wavelength": 0.21, "hurst": 0.54 }, "riser": 0.83, "raggedness": 0.09 },
+                "recession": 0.00079,
+                "veils": { "size": 0.0078, "stretch": 1.55, "contrast": 1.44, "hurst": 0.4 },
+                "mottle": { "size": 0.154, "stretch": 1.56, "contrast": 1.21, "hurst": 0.56 },
+                "layering": { "attitude": { "lean": 1.39 }, "laminae": { "thickness": 0.0028, "variation": 0.77, "pinching": 1.22, "extent": 6 } }
             },
             { "stage": "material_rind", "base": "spalled" },
-            { "stage": "material_growth", "base": "lichen", "cover": { "matter": { "fresh": { "color": [0.182, 0.172, 0.157] }, "aged": { "color": [0.092, 0.086, 0.063] } }, "fronts": { "sites": { "spacing": 0.017, "speed": 0.00067 } }, "thickness": 0.00044 }, "years": { "age": 20 } }
+            { "stage": "material_growth", "base": "lichen", "cover": { "matter": { "fresh": { "color": [0.226, 0.225, 0.174] }, "aged": { "color": [0.118, 0.125, 0.091] } }, "fronts": { "sites": { "spacing": 0.024, "speed": 0.00138 } }, "thickness": 0.00076 }, "years": { "age": 20 } }
         ]
     },
     {
