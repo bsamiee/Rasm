@@ -8,7 +8,7 @@ import bpy
 import msgspec
 
 from rasm.materials.patterns.fields import bodies, cracked, gathered, packed, patches, profile, ruggedness
-from rasm.materials.patterns.processes import Layer, Length, number, Process, Share, Substance, SurfaceState
+from rasm.materials.patterns.processes import Amount, Layer, Length, number, Process, Share, Substance, SurfaceState
 from rasm.materials.surfaces.inputs import Color, Ior
 from rasm.nodes.expressions.terms import Component, Expr, math, mixed, positive, Scalar, Term, vector, xyz
 from rasm.nodes.interfaces.ports import Fixed
@@ -39,16 +39,7 @@ class Matrix(Process, frozen=True, kw_only=True):
         """Replaces the substance and keeps the place, the pieces and the relief."""
         seed = held.object + self.seed
         tone = math("EXPONENT", ruggedness(held.stock, self.patch, self.marbling, seed=seed + 1.0) * self.mottle)
-        body = msgspec.structs.replace(
-            held,
-            body=Substance.of(self.color, self.roughness, ior=self.ior).toned(tone),
-            layers=SurfaceState().layers,
-            pores=number(self.porosity),
-            hardness=number(self.hardness),
-            scattering=number(0.0),
-            refractive_index=xyz(),
-            extinction=xyz(),
-        )
+        body = held.replaced(Substance.of(self.color, self.roughness, ior=self.ior).toned(tone), hardness=self.hardness, pores=self.porosity)
         return body.raised(ruggedness(held.stock, self.pitch, self.persistence, seed=seed + 2.0) * self.relief, self.pitch, deviation=self.relief)
 
 
@@ -63,17 +54,17 @@ class Spots(Process, frozen=True, kw_only=True):
     relief: Annotated[Scalar, msgspec.Meta(ge=-2.0, le=2.0, description="Rise of a spot over its radius, a pit below 0", extra={"usual": (-0.8, 0.6)})] = 0.15
     raggedness: Annotated[Share, msgspec.Meta(description="Departure of the outline over the radius", extra={"usual": (0.0, 0.3)})] = 0.2
     grading: Annotated[Share, msgspec.Meta(description="Share of the size over which a spot fades out")] = 0.12
+    gathering: Annotated[Amount, msgspec.Meta(description="How far spots crowd in some places and leave others clear, 0 for an even spread", extra={"usual": (0.0, 2.0)})] = 0.0
+    cluster: Annotated[Length, msgspec.Meta(description="Distance between crowded places", extra={"usual": (0.01, 1.0)})] = 0.12
     roughness: Annotated[Share, msgspec.Meta(description="Roughness of a spot")] = 0.8
     halvings: Annotated[int, Fixed] = 3
 
     def formed(self, held: SurfaceState, /) -> SurfaceState:
         """Lays spots as one skin, or sinks them as pits that show what lies below."""
-        strewn = bodies(held.stock, self.size, self.share, raggedness=self.raggedness, halvings=self.halvings, seed=held.object + self.seed)
+        strewn = bodies(held.stock, self.size, self.share, raggedness=self.raggedness, halvings=self.halvings, gathering=self.gathering, cluster=self.cluster, seed=held.object + self.seed)
         cover, rise, shade = gathered(strewn, math("MULTIPLY", self.size, self.grading))
         skin = Layer(substance=Substance.of(mixed(shade, self.dark, self.pale), self.roughness), thickness=cover * self.opacity * 0.0002, hiding=number(0.00003))
-        lift = rise * self.relief
-        pitch = math("MULTIPLY", self.size, 0.5)
-        return held.carved(positive(lift * -1.0), pitch).coated(skin).raised(positive(lift), pitch, deviation=math("MULTIPLY", self.size, 0.03))
+        return held.pressed(rise * self.relief, math("MULTIPLY", self.size, 0.5), deviation=math("MULTIPLY", self.size, 0.03)).coated(skin)
 
 
 class Aggregate(Process, frozen=True, kw_only=True):
@@ -118,15 +109,9 @@ class Aggregate(Process, frozen=True, kw_only=True):
         figure = math("EXPONENT", ruggedness(section, grain, 0.6, seed=seed + 5.0) * self.variety)
         paste = held.carved(depth)
         socket = paste.raised(dome * math("MULTIPLY", self.size, -0.25), self.size)
-        rock = msgspec.structs.replace(
-            paste.raised(dome * wash, self.size, deviation=math("MULTIPLY", self.recess, 0.2)),
-            body=Substance.of(mixed(shade, self.dark, self.pale), self.roughness).toned(figure),
-            layers=SurfaceState().layers,
-            hardness=number(self.hardness),
-            pores=held.pores * 0.1,
-            plane=held.plane - self.cut,
-        )
-        return paste.joined(socket, bared * fallen).joined(rock, bared * (1.0 - fallen))
+        stone = Substance.of(mixed(shade, self.dark, self.pale), self.roughness).toned(figure)
+        rock = paste.raised(dome * wash, self.size, deviation=math("MULTIPLY", self.recess, 0.2)).replaced(stone, hardness=self.hardness, pores=held.pores * 0.1)
+        return paste.joined(socket, bared * fallen).joined(msgspec.structs.replace(rock, plane=held.plane - self.cut), bared * (1.0 - fallen))
 
 
 class Fractures(Process, frozen=True, kw_only=True):

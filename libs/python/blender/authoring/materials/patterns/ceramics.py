@@ -4,13 +4,12 @@ from functools import reduce
 from math import tau
 from typing import Annotated
 
-import bpy
 import msgspec
 
-from rasm.materials.patterns.fields import bodies, deviate, gathered, patches, profile, ruggedness, strands
+from rasm.materials.patterns.fields import allotted, bodies, deviate, gathered, patches, profile, ruggedness, strands
 from rasm.materials.patterns.processes import Amount, Layer, Length, number, Offset, Process, Share, Substance, SurfaceState, Temperature
 from rasm.materials.surfaces.inputs import Color, Ior
-from rasm.nodes.expressions.terms import clamped, Expr, math, mixed, positive, rgba, Scalar, vector, xyz
+from rasm.nodes.expressions.terms import clamped, Expr, math, mixed, positive, Scalar, vector, xyz
 from rasm.nodes.expressions.textures import WhiteNoise
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -132,17 +131,9 @@ class Firing(Process, frozen=True, kw_only=True):
             """Uniform rank of a piece, drawn toward those around it."""
             return 1.0 / (1.0 + math("EXPONENT", (place * self.likeness + deviate(own) * apart) * -1.702))
 
-        weights = tuple(number(lot.weight) for lot in self.lots)
-        target = ranked(draws["Red"]) * reduce(lambda total, weight: total + weight, weights)
-
-        def picked(state: tuple[Expr, Expr, Expr, Expr], entry: tuple[int, Lot, Expr], /) -> tuple[Expr, Expr, Expr, Expr]:
-            (below, index, heat, tint), (order, lot, weight) = state, entry
-            chosen = target > below
-            toned = mixed(0.0, lot.tint, lot.tint, socket_type=bpy.types.NodeSocketColor) * math("EXPONENT", deviate(draws["Blue"]) * lot.stray)
-            return below + weight, mixed(chosen, index, float(order)), mixed(chosen, heat, lot.heat), mixed(chosen, tint, toned)
-
-        start = number(0.0), number(0.0), number(0.0), rgba(1.0, 1.0, 1.0)
-        _, lot, warmer, tint = reduce(picked, zip(range(len(self.lots)), self.lots, weights, strict=True), start)
+        read = allotted(ranked(draws["Red"]), (lot.weight for lot in self.lots))
+        lot, warmer = read(map(float, range(len(self.lots)))), read(lot.heat for lot in self.lots)
+        tint = read(lot.tint for lot in self.lots) * math("EXPONENT", deviate(draws["Blue"]) * read(lot.stray for lot in self.lots))
 
         axis = held.within / held.half_extent
         length = axis["X"] * (flicker["Red"] - 0.5) * self.ends

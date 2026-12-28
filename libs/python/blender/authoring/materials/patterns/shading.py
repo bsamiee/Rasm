@@ -11,7 +11,6 @@ from rasm.materials.patterns.processes import Amount, Direction, Formed, Layer, 
 from rasm.materials.surfaces.anisotropy import Orientation
 from rasm.materials.surfaces.closures import ThinFilm
 from rasm.materials.surfaces.fields import Coat, SurfaceFields
-from rasm.materials.surfaces.normals import shading_vector
 from rasm.nodes.expressions.terms import clamped, Expr, math, mixed, positive, rgba, Scalar, Term, vector, xyz
 from rasm.nodes.expressions.textures import AmbientOcclusion, Bevel, Raycast, WhiteNoise
 from rasm.nodes.graphs.groups import grouped
@@ -87,10 +86,10 @@ def shade_surface(surface: Formed = None, /, *, arris: Length = 0.0, texture: Le
     """
     held = SurfaceState.entered(surface)
     dry = reduce(lambda lower, layer: layer.substance.over(lower, layer.opacity), held.layers, held.body)
-    uncovered = reduce(lambda share, layer: share * (1.0 - layer.opacity), held.layers, number(1.0))
-    filled = held.pores * held.moisture
+    filled, uncovered = held.pores * held.moisture, held.bare
     color = soaked(dry.color, filled, dry.ior)
     coat, coated, wet = filmed(held, liquid_roughness, texture)
+    strokes = vector("NORMALIZE", held.along * held.lay["X"] + held.upward * held.lay["Y"])
     reach = math("MAXIMUM", held.free_path["X"], math("MAXIMUM", held.free_path["Y"], held.free_path["Z"]))
     fields = SurfaceFields(
         base_color=color,
@@ -103,8 +102,8 @@ def shade_surface(surface: Formed = None, /, *, arris: Length = 0.0, texture: Le
         height_m=held.height,
         geometry_m=held.carried,
         slope_variance=held.slope_variance,
-        orientation=Orientation.from_tangent(shading_vector(held.lay, vector_type="VECTOR", to="WORLD"), held.anisotropy * uncovered),
-        film=ThinFilm(held.film_thickness, held.film_ior, uncovered * (held.film_thickness > 0.0)),
+        orientation=Orientation.from_tangent(strokes, held.anisotropy * uncovered),
+        film=ThinFilm(held.film_thickness * 1000000.0, held.film_ior, uncovered * (held.film_thickness > 0.0)),
         conductor=(held.refractive_index, held.extinction, (held.refractive_index["X"] > 0.0) * dry.metalness * uncovered * (1.0 - coated)),
         coat=coat,
         parameters={"Subsurface Weight": held.scattering * uncovered, "Subsurface Color": color, "Subsurface Radius Scale": held.free_path / reach},

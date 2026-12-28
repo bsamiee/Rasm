@@ -1,418 +1,185 @@
-"""Formed liners and finished sections of concrete stock in rest meters."""
+"""Concrete poured in lifts against a form, with the boards, seams and ties the form leaves in it."""
 
-from functools import partial, reduce
-from math import pi, sqrt, tau
-from typing import Annotated, Literal
+from typing import Annotated
 
-import bpy
 import msgspec
 
-from rasm.materials.patterns.fields import metric_noise, profile, transition_above
-from rasm.materials.surfaces.fields import SurfaceFields
-from rasm.materials.surfaces.inputs import Color, Factor, unit_factor
-from rasm.nodes.expressions.terms import Expr, math, mixed, rotated, Scalar, Term, vector, xyz
-from rasm.nodes.expressions.textures import Noise, Voronoi, WhiteNoise
-from rasm.nodes.graphs.groups import grouped
+from rasm.materials.patterns.fields import Courses, deviate, patches, profile, ruggedness
+from rasm.materials.patterns.processes import Layer, Length, number, Offset, Place, Process, Share, Substance, SurfaceState
+from rasm.materials.surfaces.inputs import Color, Ior
+from rasm.nodes.expressions.terms import clamped, math, mixed, positive, Scalar, vector, xyz
+from rasm.nodes.expressions.textures import WhiteNoise
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type _Length = Annotated[Scalar, bpy.types.NodeSocketFloatUnsigned]
+type Toning = Annotated[Scalar, msgspec.Meta(ge=-2.0, le=2.0)]
 
 
-class Formwork(msgspec.Struct, frozen=True, kw_only=True):
-    """Boards the face was cast against."""
+class Paste(Process, frozen=True, kw_only=True):
+    """Hardens cement paste, clouded in two shades, with weak pale fines where it bled."""
 
-    form_contact: Factor = 1.0
-    board_width_m: _Length = 0.61
-    board_length_m: _Length = 1.22
-    form_gap_m: _Length = 0.0018
-    form_seam_m: Scalar = 0.00040
-    board_step_m: _Length = 0.00030
+    color: Color = (0.40, 0.385, 0.36, 1.0)
+    shade: Annotated[Color, msgspec.Meta(description="Color of the darker clouds")] = (0.27, 0.25, 0.225, 1.0)
+    roughness: Annotated[Share, msgspec.Meta(description="Roughness of the skin", extra={"usual": (0.5, 0.95)})] = 0.86
+    ior: Ior = 1.52
+    shaded: Annotated[Share, msgspec.Meta(description="Share of the face the darker clouds take")] = 0.33
+    cloud: Annotated[Length, msgspec.Meta(description="Size of the largest cloud", extra={"usual": (0.1, 1.5)})] = 0.7
+    stretch: Annotated[Scalar, msgspec.Meta(ge=0.05, le=20.0, description="Height of a cloud over its width", extra={"usual": (0.3, 3.0)})] = 1.8
+    contrast: Annotated[Share, msgspec.Meta(description="Sharpness of the border between shades", extra={"usual": (0.0, 0.7)})] = 0.35
+    flour: Annotated[Share, msgspec.Meta(description="Standard deviation of tone between grains of cement and filler", extra={"usual": (0.0, 0.1)})] = 0.04
+    grain: Annotated[Length, msgspec.Meta(description="Distance between those grains", extra={"usual": (0.0002, 0.001)})] = 0.0006
+    relief: Annotated[Length, msgspec.Meta(description="Standard deviation of the skin over them", extra={"usual": (0.0, 0.0002)})] = 0.00002
+    laitance: Annotated[Share, msgspec.Meta(description="Share of the face under weak pale fines that bled up")] = 0.2
+    fines: Annotated[Color, msgspec.Meta(description="Color of those fines")] = (0.56, 0.545, 0.51, 1.0)
+    crust: Annotated[Length, msgspec.Meta(description="Thickness of the fines, which wear off first", extra={"usual": (0.0, 0.0005)})] = 0.00012
+    porosity: Annotated[Share, msgspec.Meta(description="Open share, which water darkens", extra={"usual": (0.05, 0.3)})] = 0.16
+    hardness: Annotated[Share, msgspec.Meta(description="Resistance to wear, Mohs over 10")] = 0.45
 
-
-class Liner(msgspec.Struct, frozen=True, kw_only=True):
-    """Wood fiber and saw marks a liner leaves."""
-
-    fiber_pitch_m: _Length = 0.0024
-    wood_transfer_m: _Length = 0.0
-    saw_pitch_m: _Length = 0.006
-    saw_transfer_m: Scalar = 0.0
-    contact: Factor = 0.0
-    relief_m: Scalar = 0.0
-
-
-class Construction(msgspec.Struct, frozen=True, kw_only=True):
-    """Field that marks joints and other cast features."""
-
-    m: Scalar = 0.0
-    construction: Factor = 0.0
-    color: Color = (0.23, 0.218, 0.20, 1.0)
-    roughness: Factor = 0.86
-
-
-class Placement(msgspec.Struct, frozen=True, kw_only=True):
-    """Lifts, laitance and trapped air of the pour."""
-
-    lift_height_m: _Length = 0.49
-    lift_band_m: _Length = 0.027
-    lift_relief_m: Scalar = -0.00018
-    laitance_strength: Factor = 0.56
-    pore_pitch_m: _Length = 0.0068
-    pore_radius_m: _Length = 0.0024
-    pore_occupancy: Factor = 0.61
-    pore_depth_ratio: Factor = 0.59
+    def formed(self, held: SurfaceState, /) -> SurfaceState:
+        """Clouds the paste, and lays the fines on it as a skin of their own."""
+        seed, stretched = held.object + self.seed, held.stock / xyz(1.0, self.stretch, 1.0)
+        shaded = patches(ruggedness(stretched, self.cloud, 0.55, seed=seed + 1.0, octaves=6.0), self.shaded, mixed(self.contrast, 3.0, 0.3))
+        flour = ruggedness(held.stock, self.grain, 0.5, seed=seed + 2.0, octaves=2.0)
+        bled = patches(ruggedness(stretched, math("MULTIPLY", self.cloud, 0.45), 0.6, seed=seed + 3.0), self.laitance, 0.9)
+        paste = Substance.of(mixed(shaded, self.color, self.shade), self.roughness, ior=self.ior).toned(math("EXPONENT", flour * self.flour))
+        skin = Layer(substance=Substance.of(self.fines, 0.95), thickness=bled * self.crust, hiding=number(0.00015))
+        body = held.replaced(paste, hardness=self.hardness, pores=self.porosity)
+        return body.raised(flour * self.relief, self.grain, deviation=self.relief).coated(skin)
 
 
-class Cement(msgspec.Struct, frozen=True, kw_only=True):
-    """Paste between the stones."""
+class Lifts(Process, frozen=True, kw_only=True):
+    """Pours a wall in lifts, each a batch of its own, darker where water rose to its top and marked by a line where the next one met it."""
 
-    paste_color: Color = (0.235, 0.220, 0.196, 1.0)
-    laitance_color: Color = (0.41, 0.381, 0.326, 1.0)
-    paste_roughness: Factor = 0.65
-    powder_roughness: Factor = 0.86
-    paste_roll_m: _Length = 0.094
-    sand_pitch_m: _Length = 0.00105
-    sand_relief_m: _Length = 0.000095
+    height: Annotated[Length, msgspec.Meta(description="Height of a lift", extra={"usual": (0.3, 2.0)})] = 0.8
+    variation: Annotated[Share, msgspec.Meta(description="Difference in height between lifts")] = 0.3
+    slump: Annotated[Length, msgspec.Meta(description="Departure of the line from level", extra={"usual": (0.0, 0.2)})] = 0.05
+    reach: Annotated[Length, msgspec.Meta(description="Distance between its rises", extra={"usual": (0.2, 2.0)})] = 0.7
+    tone: Annotated[Share, msgspec.Meta(description="Standard deviation of tone between batches", extra={"usual": (0.0, 0.15)})] = 0.025
+    bleed: Annotated[Toning, msgspec.Meta(description="Change of tone at the top of a lift, darker below 0", extra={"usual": (-0.3, 0.2)})] = -0.06
+    depth: Annotated[Length, msgspec.Meta(description="Distance below the top it reaches", extra={"usual": (0.02, 0.3)})] = 0.05
+    line: Annotated[Offset, msgspec.Meta(description="Depth of the line between two lifts, a lip below 0", extra={"usual": (-0.002, 0.003)})] = 0.0004
+    width: Annotated[Length, msgspec.Meta(description="Width of that line", extra={"usual": (0.001, 0.02)})] = 0.004
 
-
-class Finishing(msgspec.Struct, frozen=True, kw_only=True):
-    """Removal of the cast skin."""
-
-    removal_m: _Length = 0.0
-    wash_m: _Length = 0.0
-    paste_cover_m: _Length = 0.0013
-    polish: Factor = 0.0
-    fracture: Factor = 0.0
-    matrix_loss_m: _Length = 0.00053
-
-
-class Aggregate(msgspec.Struct, frozen=True, kw_only=True):
-    """Stones in the paste."""
-
-    pitch_m: _Length = 0.009
-    fine_pitch_ratio: Factor = 0.31
-    loading: Annotated[Factor, msgspec.Meta(description="Nominal aggregate volume loading before clearances and size grading.")] = 0.66
-    angularity: Factor = 0.66
-    bond: Factor = 0.91
+    def formed(self, held: SurfaceState, /) -> SurfaceState:
+        """Finds the lift each place was poured in, and how far below its top."""
+        seed = held.object + self.seed
+        height = held.site["Y"] + ruggedness(xyz(held.site["X"]), self.reach, 0.5, seed=seed) * self.slump
+        lifts = Courses(pitch=number(self.height), departure=math("MULTIPLY", math("MULTIPLY", self.height, self.variation), 0.45), seed=seed)
+        lift = lifts.at(height)
+        above, below = lifts.edge(lift + 1.0) - height, height - lifts.edge(lift)
+        batch = deviate(WhiteNoise().node(xyz(lift, seed, 3.0), socket="Value")) * self.tone
+        risen = math("EXPONENT", above / self.depth * -1.0) * self.bleed * (1.0 + ruggedness(held.site, 0.15, 0.6, seed=seed + 1.0) * 0.5)
+        seam = positive(1.0 - math("MINIMUM", above, below) * 2.0 / self.width)
+        broken = clamped(0.6 + ruggedness(held.site, 0.2, 0.6, seed=seed + 2.0) * 0.5)
+        return held.toned(math("EXPONENT", batch + risen)).pressed(seam * seam * broken * self.line * -1.0, self.width)
 
 
-class Mineral(msgspec.Struct, frozen=True, kw_only=True):
-    """Colors and texture of the stones."""
+class WoodGrain(Process, frozen=True, kw_only=True):
+    """Stands the grain of a sawn board in each piece, or prints it in reverse, as concrete takes it from its form."""
 
-    aggregate_dark: Color = (0.060, 0.071, 0.069, 1.0)
-    aggregate_light: Color = (0.62, 0.522, 0.385, 1.0)
-    aggregate_roughness: Factor = 0.73
-    aggregate_texture_m: _Length = 0.00006
+    relief: Annotated[Offset, msgspec.Meta(description="Height late wood stands proud of early wood, a print in reverse below 0", extra={"usual": (-0.001, 0.001)})] = -0.0004
+    ring: Annotated[Length, msgspec.Meta(description="Width of a year", extra={"usual": (0.001, 0.012)})] = 0.005
+    crown: Annotated[Length, msgspec.Meta(description="Distance from the face to the heart of the log, less for wider arches", extra={"usual": (0.0, 0.3)})] = 0.05
+    taper: Annotated[Share, msgspec.Meta(description="Lean of the years from the length of a board", extra={"usual": (0.0, 0.08)})] = 0.02
+    waver: Annotated[Length, msgspec.Meta(description="Departure of the grain from its line", extra={"usual": (0.0, 0.02)})] = 0.004
+    fiber: Annotated[Length, msgspec.Meta(description="Breadth of a fiber", extra={"usual": (0.0002, 0.002)})] = 0.0007
+    fibers: Annotated[Share, msgspec.Meta(description="Relief of the fibers over that of the years")] = 0.35
+    knots: Annotated[Share, msgspec.Meta(description="Share of places along a board that hold a knot")] = 0.3
+    knot: Annotated[Length, msgspec.Meta(description="Diameter of the largest knot", extra={"usual": (0.005, 0.06)})] = 0.028
+    spacing: Annotated[Length, msgspec.Meta(description="Distance between those places", extra={"usual": (0.2, 1.5)})] = 0.5
+    tone: Annotated[Toning, msgspec.Meta(description="Change of tone on late wood, or on the paste it touched", extra={"usual": (-0.8, 0.3)})] = -0.08
 
+    def formed(self, held: SurfaceState, /) -> SurfaceState:
+        """Cuts each piece from a log of its own, whose years part around its knots."""
+        seed, own = held.object + self.seed, held.draw(self.seed, 1.0)
+        breadth = math("MINIMUM", held.half_extent["Y"], 0.2)
+        point = held.within + xyz((own["Red"] - 0.5) * 40.0)
+        heart = point["Y"] - (own["Green"] - 0.5) * breadth * 2.4 + ruggedness(xyz(point["X"], own["Blue"] * 9.0), 0.6, 0.45, seed=seed, octaves=3.0) * self.waver
+        deep = math("MULTIPLY", self.crown, 0.3) + own["Blue"] * self.crown + abs(held.within["X"] + own["Green"] * 2.0 - 1.0) * self.taper
 
-class Capture(msgspec.Struct, frozen=True, kw_only=True):
-    """Measured fields that replace the procedural ones."""
+        cell = math("FLOOR", point["X"] / self.spacing)
+        marks = WhiteNoise(noise_dimensions="4D").node(xyz(cell, own["Green"] * 64.0), seed)
+        size = mixed(WhiteNoise().node(xyz(cell, seed, 7.0), socket="Value"), 0.35, 1.0) * self.knot * 0.5
+        aside = WhiteNoise().node(xyz(cell, seed, 11.0), socket="Value")
+        away = xyz((math("FRACT", point["X"] / self.spacing) - 0.5) * self.spacing, point["Y"] - (aside - 0.5) * breadth * 1.6)
+        distance = vector("LENGTH", away / xyz(1.25, 1.0, 1.0)) + ruggedness(point, self.knot, 0.5, seed=seed + 1.0, octaves=2.0) * size * 0.08
+        present = marks < self.knots
+        parted = math("EXPONENT", (distance / (size * 2.4)) ** 2.0 * -1.0) * present * size * 2.2
 
-    paste_capture: Factor = 0.0
-    paste_relief_m: Scalar = 0.0
-    pore_aperture: Factor = 0.0
-    pore_relief_m: Scalar = 0.0
-    aggregate_capture: Factor = 0.0
-    aggregate_area: Factor = 0.0
-    aggregate_color: Color = (0.23, 0.218, 0.20, 1.0)
-    aggregate_relief_m: Scalar = 0.0
-    geometry_m: Scalar = 0.0
-
-
-class Relief(msgspec.Struct, frozen=True, kw_only=True):
-    """Scale of the scene, the mesh and the sample."""
-
-    meters_per_unit: _Length = 1.0
-    geometry_step_m: _Length = 0.0005
-    footprint_m: _Length = 0.00023
-    coarse_bump: Factor = 0.0
-
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-@grouped(kind=bpy.types.ShaderNodeTree)
-def concrete(
-    position_m: Annotated[Expr, bpy.types.NodeSocketVector, msgspec.Meta(description="Rest meters with X along the liner, Z in the pour direction and Y into the stock.")],
-    /,
-    *,
-    seed: Scalar = 0.0,
-    formwork: Formwork = Formwork(),
-    liner: Liner = Liner(),
-    construction: Construction = Construction(),
-    placement: Placement = Placement(),
-    cement: Cement = Cement(),
-    finishing: Finishing = Finishing(),
-    aggregate: Aggregate = Aggregate(),
-    mineral: Mineral = Mineral(),
-    capture: Capture = Capture(),
-    relief: Relief = Relief(),
-) -> dict[str, Term]:
-    """Finish a common concrete stock by cutting, washing or fracturing it.
-
-    Removal moves the finishing plane inwards. Wash clears binder below that
-    plane and retains stones intersecting its floor. Supply the actual stock
-    position of a fractured mesh and use Fracture to indicate fresh breakage.
-    Construction covers authored inserts and sets their signed metric profile.
-    Supply a registered, signed cast impression through Liner Relief M.
-
-    Paste Capture reads registered color, roughness and relief, with cavity
-    depth supplied separately by Pore Relief M and masked by Pore Aperture.
-    Aggregate Capture reads registered area, color, roughness and relief. Use
-    one metric chart, with relief relative to the binder plane at the selected
-    finish. Capture Geometry M supplies the coarse band of the same relief.
-
-    Returns:
-        Native layered closures, signed geometry and residual, and visible phases.
-    """
-    face = xyz(position_m["X"], position_m["Z"])
-    broken, form, insert = (unit_factor(value) for value in (finishing.fracture, formwork.form_contact, construction.construction))
-    polished, cast_capture, stone_capture = (unit_factor(value) for value in (finishing.polish, capture.paste_capture, capture.aggregate_capture))
-    seat = form * (1.0 - broken)
-    mottle = metric_noise(face, cement.paste_roll_m, seed=seed, detail=1.6)
-    release = profile(mottle, (0.32, 0.73))
-    bleed = metric_noise(position_m, math("MULTIPLY", cement.paste_roll_m, 0.29), seed=math("ADD", seed, 2.0), detail=1.2)
-    phase = position_m["Z"] / placement.lift_height_m
-    index = math("FLOOR", phase + 0.5)
-    lift_mark = WhiteNoise().node(xyz(index, seed))
-    rise = (phase - index - 0.56 * (lift_mark - 0.5)) * placement.lift_height_m + (mottle - 0.5) * placement.lift_band_m
-    lift = profile(rise, (math("MULTIPLY", placement.lift_band_m, -1.0), 0.0)) * (1.0 - profile(rise, (0.0, math("MULTIPLY", placement.lift_band_m, 0.32)))) * profile(bleed, (0.24, 0.78))
-    seam, step, contact, fiber, saw = _facing(face, xyz(formwork.board_length_m, formwork.board_width_m), formwork.form_gap_m, liner.fiber_pitch_m, liner.saw_pitch_m, relief.footprint_m, seed)
-    fin = seam * seat * mixed(bleed, 0.24, 1.0)
-    form_height = fin * formwork.form_seam_m + (1.0 - seam) * seat * step * formwork.board_step_m + lift * seat * placement.lift_relief_m
-    imprint = (fiber * liner.wood_transfer_m + saw * liner.saw_transfer_m + liner.relief_m) * seat * (1.0 - seam) * profile(contact, (0.18, 0.69))
-
-    cut = math("MAXIMUM", finishing.removal_m, 0.0)
-    erosion = metric_noise(position_m, math("MULTIPLY", cement.sand_pitch_m, 4.9), seed=math("ADD", seed, 8.0), detail=1.4)
-    wash = math("MAXIMUM", finishing.wash_m, 0.0) * (mixed(bleed, 0.68, 0.98) + (erosion - 0.5) * 0.25) + math("MULTIPLY", broken, finishing.matrix_loss_m) * mixed(erosion, 0.37, 1.0)
-    depth = cut + wash
-    section = position_m + xyz(y=depth)
-    open_stock = math("MAXIMUM", 1.0 - form, math("MAXIMUM", broken, transition_above(section["Y"], finishing.paste_cover_m)))
-    skin = (1.0 - open_stock) * (1.0 - (cut > 0.0))
-    laitance = lift * seat * skin * placement.laitance_strength
-
-    formed, bulk, radius = _air(
-        face,
-        section,
-        depth,
-        mixed(math("MAXIMUM", release, lift), 0.10, 0.99),
-        placement.pore_pitch_m,
-        placement.pore_radius_m,
-        placement.pore_occupancy,
-        placement.pore_depth_ratio,
-        math("ADD", seed, 3.0),
-    )
-    native_loss = math("MAXIMUM", formed * seat, bulk * open_stock)
-    native_mouth = transition_above(native_loss, math("MULTIPLY", relief.footprint_m, 0.48))
-    donor_loss = math("MAXIMUM", math("MULTIPLY", capture.pore_relief_m, -1.0), 0.0)
-    resolved_pore = profile(radius, (math("MULTIPLY", relief.geometry_step_m, 1.25), math("MULTIPLY", relief.geometry_step_m, 2.7)))
-    pore_mesh = native_loss * resolved_pore
-
-    sections = tuple(
-        _aggregate(
-            section,
-            math("MULTIPLY", aggregate.pitch_m, spacing),
-            math("MULTIPLY", aggregate.loading, loading),
-            wash,
-            aggregate.angularity,
-            aggregate.bond,
-            relief.footprint_m,
-            relief.geometry_step_m,
-            math("ADD", seed, stream),
-        )
-        for spacing, loading, stream in ((1.0, 0.65, 5.0), (aggregate.fine_pitch_ratio, 0.42, 6.0))
-    )
-    coarse, fine = sections
-    potential_gravel = coarse * open_stock
-    potential_fines = fine * math("MAXIMUM", open_stock, transition_above(section["Y"], math("MULTIPLY", finishing.paste_cover_m, 0.56)))
-    gravel, fines = (candidate * (1.0 - grade.at("dislodged")) for candidate, grade in zip((potential_gravel, potential_fines), sections, strict=True))
-    fine_first = fine.at("crown") > coarse.at("crown")
-    front = gravel * (1.0 - fines * fine_first)
-    behind = fines * (1.0 - gravel * (1.0 - fine_first))
-    native_stone = front + behind
-    stone = mixed(stone_capture, native_stone, capture.aggregate_area)
-    missing = tuple(candidate * grade.at("dislodged") * (1.0 - stone_capture) for candidate, grade in zip((potential_gravel, potential_fines), sections, strict=True))
-    pullout = math("MAXIMUM", *missing)
-    sockets = math("MAXIMUM", *(area * grade.at("socket") for area, grade in zip(missing, sections, strict=True)))
-    shoulders = math("MAXIMUM", coarse.at("collar"), fine.at("collar")) * open_stock * (1.0 - cast_capture)
-    cavity = math("MAXIMUM", pullout, mixed(cast_capture, native_mouth, capture.pore_aperture))
-    loss = math("MAXIMUM", sockets, mixed(cast_capture, native_loss, donor_loss))
-    floor = cavity * profile(loss, (math("MULTIPLY", relief.footprint_m, 0.38), math("MULTIPLY", placement.pore_radius_m, 0.39)))
-    crown, stone_mesh, rind, pigment, crystal = (mixed(front / native_stone, fine.at(field), coarse.at(field)) for field in ("crown", "mesh", "rind", "pigment", "crystal"))
-    rock_color = mixed(unit_factor(pigment**1.24 + crystal * mixed(pigment, 0.07, 0.42)), mineral.aggregate_dark, mineral.aggregate_light)
-    rind = rind * profile(crown, (0.0, math("MULTIPLY", aggregate.pitch_m, 0.075)))
-    rock_color = mixed(rind * 0.32, rock_color, mixed(0.3, rock_color, cement.paste_color))
-    rock_height = mixed(stone_capture, crown + crystal * mineral.aggregate_texture_m * (1.0 - polished), capture.aggregate_relief_m)
-
-    grit = Voronoi(scale=1.0).node(section / cement.sand_pitch_m + xyz(seed, z=math("ADD", seed, 9.0)), socket="Distance")
-    grit_mark = WhiteNoise().node(vector("FLOOR", grit.at("Position", bpy.types.NodeSocketVector)), socket="Color", socket_type=bpy.types.NodeSocketColor)
-    grain_width = math("DIVIDE", relief.footprint_m, cement.sand_pitch_m)
-    sand_resolved = 1.0 - profile(grain_width, (0.32, 1.23))
-    sand = mixed(sand_resolved, 0.19, profile(mixed(grit_mark["Red"], 0.20, 0.48) - grit, (-grain_width * 0.5, grain_width * 0.5)))
-    sand = sand * mixed(open_stock, release * 0.23, 1.0) * aggregate.loading
-    cloud = placement.laitance_strength * mixed(bleed, release * 0.14, release * 0.59)
-    facing = (contact - 0.5 + step * 0.42) * seat * skin * liner.contact
-    mortar = mixed(unit_factor(cloud + laitance + facing), cement.paste_color, cement.laitance_color)
-    mortar = mixed(sand, mortar, mixed(mixed(sand_resolved, 0.4, grit_mark["Blue"] ** 1.5), mineral.aggregate_dark, mineral.aggregate_light))
-    paste_width = mixed(
-        polished, mixed(unit_factor(sand + laitance + open_stock * bleed * 0.35 + abs(facing)), cement.paste_roughness, cement.powder_roughness), math("MULTIPLY", cement.paste_roughness, 0.34)
-    )
-    paste_width = mixed(cast_capture, paste_width, cement.paste_roughness)
-
-    formed_plane = mixed(depth > 0.0, form_height, math("MINIMUM", form_height, -depth))
-    pasting = form_height + imprint * (1.0 - polished)
-    pasting = mixed(depth > 0.0, pasting, math("MINIMUM", pasting, -depth))
-    sand_height = sand * cement.sand_relief_m * (1.0 - polished)
-    paste_detail = (1.0 - cast_capture) * sand_height * sand_resolved + capture.paste_relief_m + pasting - formed_plane
-    slope_variance = (math("DIVIDE", cement.sand_relief_m, cement.sand_pitch_m) * (1.0 - polished) * (1.0 - cast_capture)) ** 2.0 * sand * (1.0 - sand_resolved**2.0)
-    binder_color = mixed(cast_capture, mortar, cement.paste_color)
-    pore_color = mixed(cast_capture, mixed(floor * 0.31, mortar, mixed(0.58, mineral.aggregate_dark, cement.paste_color)), cement.paste_color)
-    rock_width = mixed(polished, mixed(rind * 0.28, mineral.aggregate_roughness, cement.powder_roughness), math("MULTIPLY", mineral.aggregate_roughness, 0.27))
-    binder_plane = formed_plane + shoulders
-    paste = SurfaceFields(base_color=binder_color, roughness=paste_width, diffuse_roughness=mixed(polished, 0.41, 0.11), height_m=binder_plane, residual_m=paste_detail, slope_variance=slope_variance)
-    pore = SurfaceFields(base_color=pore_color, roughness=mixed(cast_capture, cement.powder_roughness, cement.paste_roughness), height_m=binder_plane, residual_m=paste_detail - loss)
-    rock = SurfaceFields(
-        base_color=mixed(stone_capture, rock_color, capture.aggregate_color),
-        roughness=mixed(stone_capture, rock_width, mineral.aggregate_roughness),
-        diffuse_roughness=mixed(polished, 0.24, 0.07),
-        height_m=formed_plane,
-        residual_m=rock_height,
-    )
-    repair = SurfaceFields(base_color=construction.color, roughness=construction.roughness, height_m=construction.m)
-    socket_mesh = sockets * profile(sockets, (relief.geometry_step_m, math("MULTIPLY", relief.geometry_step_m, 2.5)))
-    binder_mesh = shoulders + mixed(cast_capture, -math("MAXIMUM", pore_mesh, socket_mesh), capture.geometry_m)
-    geometry = mixed(insert, formed_plane + mixed(stone, binder_mesh, mixed(stone_capture, stone_mesh, capture.geometry_m)), construction.m)
-    fields = paste.outputs(relief.meters_per_unit, coarse_bump=relief.coarse_bump, geometry_m=geometry, layers=((cavity, pore), (stone, rock), (insert, repair)))
-    matrix = (1.0 - stone) * (1.0 - insert)
-    binder = matrix * (1.0 - cavity)
-    return fields | {
-        "skin": skin * binder,
-        "binder": binder,
-        "form_joint": seam * seat * skin * (1.0 - insert),
-        "construction": insert,
-        "laitance": laitance * binder,
-        "pores": cavity * matrix,
-        "pore_floor": floor * matrix,
-        "pullout": pullout * matrix,
-        "aggregate": stone * (1.0 - insert),
-        "sand": sand * binder * (1.0 - cast_capture),
-        "capillary_access": binder * mixed(open_stock, mixed(release, 0.12, 0.38), 1.0),
-    }
+        years = (math("SQRT", heart * heart + deep * deep) + parted) / self.ring
+        uneven = years + ruggedness(xyz(math("FLOOR", years) * 0.37, seed), 1.0, seed=seed + 2.0, octaves=1.0) * 0.12
+        late = math("FRACT", uneven)
+        season = late**3.0 * (1.0 - profile(late, (0.92, 1.0)))
+        inside = 1.0 - profile(distance, (size * 0.85, size))
+        tight = 0.75 + math("SINE", distance / size * 22.0) * 0.25
+        wood = mixed(inside * present, season, tight)
+        thread = ruggedness(point / xyz(60.0, 1.0, 1.0), self.fiber, 0.5, seed=seed + 3.0, octaves=2.0) * self.fibers * 0.4
+        printed = held.toned(math("EXPONENT", wood * self.tone))
+        return printed.raised((wood - 0.3 + thread) * self.relief, math("MULTIPLY", self.ring, 0.4), deviation=math("MULTIPLY", math("ABSOLUTE", self.relief), 0.3))
 
 
-def _facing(face: Expr, size: Expr, gap: Scalar, fiber_pitch: Scalar, saw_pitch: Scalar, footprint: Scalar, seed: Scalar, /) -> tuple[Expr, Expr, Expr, Expr, Expr]:
-    across = face["Y"] / size["Y"]
-    row = math("FLOOR", across)
-    along = face["X"] / size["X"] + WhiteNoise().node(xyz(row, seed))
-    u, v = math("FRACT", along), math("FRACT", across)
-    board = xyz(math("FLOOR", along), row, seed)
-    marks = WhiteNoise().node(board, socket="Color", socket_type=bpy.types.NodeSocketColor)
-    edge = math("MINIMUM", math("MINIMUM", u, 1.0 - u) * size["X"], math("MINIMUM", v, 1.0 - v) * size["Y"])
-    seam = transition_above(math("MULTIPLY_ADD", gap, 0.5, math("MULTIPLY", footprint, 0.5)) - edge, footprint) * math("GREATER_THAN", gap, 0.0)
-    stock = xyz(u * 3.1, v * 2.7, marks["Blue"] * 17.0)
-    contact = Noise(scale=1.0, detail=1.0).node(stock)
-    knot = xyz((u - mixed(marks["Green"], 0.06, 0.94)) * 7.0, (v - marks["Blue"]) * 4.1)
-    twist = math("EXPONENT", -vector("DOT_PRODUCT", knot, knot)) * knot["Y"] * (marks["Red"] < 0.34)
-    across_grain = (v + 0.14 * twist + (contact - 0.5) * 0.037 + u * (marks["Green"] - 0.5) * 0.17) * size["Y"]
-    fiber = Noise(scale=1.0, detail=1.3).node(xyz(stock["X"], across_grain / fiber_pitch, stock["Z"])) - 0.5
-    scoring = Noise(scale=4.1, detail=1.2).node(stock * (0.87, 1.9, 1.0))
-    saw = (u * size["X"] + (v * (marks["Green"] - 0.30) + 0.12 * v**2.0) * size["Y"]) / saw_pitch + contact * 1.6 + scoring * 0.64
-    kerf = profile(abs(math("FRACT", saw) - 0.5), (0.20, 0.0)) * profile(contact, (0.52, 0.82)) * profile(scoring, (0.44, 0.71))
-    visibility = 1.0 - profile(math("DIVIDE", footprint, saw_pitch), (0.17, 0.47))
-    return seam, marks["Red"] - 0.5, contact, fiber, kerf * visibility
+class Formwork(Process, frozen=True, kw_only=True):
+    """Strikes the form its panels made, laid by Units with no depth: fins where paste ran into the seams, dark leaks beside them, and oil."""
+
+    fin: Annotated[Length, msgspec.Meta(description="Height of a fin", extra={"usual": (0.0, 0.004)})] = 0.0009
+    fin_share: Annotated[Share, msgspec.Meta(description="Share of a seam that kept its fin")] = 0.55
+    breaks: Annotated[Length, msgspec.Meta(description="Distance between places a fin broke off", extra={"usual": (0.02, 0.5)})] = 0.12
+    batch: Annotated[Share, msgspec.Meta(description="Standard deviation of tone between panels", extra={"usual": (0.0, 0.15)})] = 0.04
+    leak: Annotated[Toning, msgspec.Meta(description="Change of tone where water left through a seam", extra={"usual": (-0.5, 0.2)})] = -0.16
+    leakage: Annotated[Length, msgspec.Meta(description="Distance from the seam it left", extra={"usual": (0.003, 0.05)})] = 0.012
+    release: Annotated[Share, msgspec.Meta(description="Share of the face where form oil gathered")] = 0.18
+    stain: Annotated[Toning, msgspec.Meta(description="Change of tone under that oil", extra={"usual": (-0.5, 0.3)})] = -0.1
+    spread: Annotated[Length, msgspec.Meta(description="Size of an oiled place", extra={"usual": (0.02, 0.4)})] = 0.1
+
+    def formed(self, held: SurfaceState, /) -> SurfaceState:
+        """Tones each panel as one and each seam along its length, then raises what the seams let through."""
+        seed = held.object + self.seed
+        soft = math("MAXIMUM", held.step, held.gap * 0.35)
+        seam = profile(held.edge_distance, (soft * -0.5, soft * 0.5))
+        rough = ruggedness(held.site, math("MULTIPLY", self.breaks, 0.2), 0.6, seed=seed + 1.0)
+        whole = patches(ruggedness(held.site, self.breaks, 0.55, seed=seed), self.fin_share, 0.4)
+        leaked = math("EXPONENT", math("MINIMUM", held.edge_distance, 0.0) / self.leakage) * clamped(0.7 + ruggedness(held.site, 0.3, 0.5, seed=seed + 2.0) * 0.4)
+        oiled = patches(ruggedness(held.stock / xyz(1.0, 2.5, 1.0), self.spread, 0.6, seed=seed + 3.0), self.release, 1.2)
+        panel = deviate(held.draw(self.seed, 1.0)["Red"]) * self.batch
+        struck = held.toned(math("EXPONENT", panel + leaked * self.leak + oiled * self.stain))
+        return struck.raised(seam * whole * positive(1.0 + rough * 0.35) * self.fin, 0.001, deviation=0.0001)
 
 
-def _air(face: Expr, section: Expr, clearance: Expr, cluster: Expr, pitch: Scalar, size: Scalar, rate: Scalar, ratio: Scalar, seed: Scalar, /) -> tuple[Expr, Expr, Expr]:
-    points = face / pitch + xyz(seed, math("MULTIPLY", seed, sqrt(2.0)))
-    local, space, address, marks = _sites(points, seed, 0.94, "2D")
-    radius = math("MINIMUM", math("MULTIPLY", size, mixed(marks["Green"] ** 2.05, 0.07, 1.0)), space * pitch * 0.91)
-    orientation = marks["Blue"] * tau
-    turn = math("SINE", orientation)
-    across = math("COSINE", orientation)
-    shape = WhiteNoise().node(vector("ADD", address, (11.0, 5.0, 7.0)), socket="Color", socket_type=bpy.types.NodeSocketColor)
-    x = (local["X"] * across + local["Y"] * turn) * pitch
-    z = (local["Y"] * across - local["X"] * turn) * pitch
-    compressed = z * mixed(shape["Red"], 1.0, 2.3)
-    lip = (Noise(scale=2.3, detail=1.0).node(xyz(x, z) / radius) - 0.5) * radius * 0.29
-    main = radius - vector("LENGTH", xyz(x, compressed))
-    lobe = radius * mixed(shape["Blue"] ** 2.0, 0.06, 0.49) - vector("LENGTH", xyz(x - radius * 0.45, z - radius * 0.32))
-    margin = math("MINIMUM", math("MAXIMUM", main, lobe) + lip, space * pitch * 0.97 - vector("LENGTH", local) * pitch)
-    formed = profile(margin / radius, (0.0, 1.0)) * radius * ratio * mixed(shape["Green"], 0.56, 1.53)
-    formed = math("MAXIMUM", formed - clearance, 0.0) * (marks["Red"] < rate * cluster)
-    bulk_pitch = math("MULTIPLY", pitch, 1.55)
-    bulk_at = section / bulk_pitch + xyz(seed, math("ADD", seed, 17.0), seed)
-    offset, capacity, _, bulk = _sites(bulk_at, math("ADD", seed, 1.0), 0.84)
-    sphere = math("MINIMUM", math("DIVIDE", size, bulk_pitch) * mixed(bulk["Green"] ** 2.0, 0.12, 0.88), capacity * 0.93)
-    chord = math("SQRT", math("MAXIMUM", sphere**2.0 - offset["X"] ** 2.0 - offset["Z"] ** 2.0, 0.0))
-    opening = (abs(offset["Y"]) < chord) * (bulk["Red"] < rate)
-    interior = (chord - offset["Y"]) * bulk_pitch * opening
-    return formed, interior, mixed(interior > formed, radius, sphere * bulk_pitch)
+class Ties(Process, frozen=True, kw_only=True):
+    """Leaves the cones of the ties that held a form, open or plugged with mortar."""
 
+    along: Annotated[Length, msgspec.Meta(description="Distance between ties along the wall", extra={"usual": (0.3, 1.5)})] = 0.6
+    up: Annotated[Length, msgspec.Meta(description="Distance between them up it", extra={"usual": (0.3, 1.5)})] = 0.6
+    origin: Annotated[Place, msgspec.Meta(description="Place of the first tie")] = (0.3, 0.3, 0.0)
+    radius: Annotated[Length, msgspec.Meta(description="Radius of a cone at the face", extra={"usual": (0.008, 0.03)})] = 0.014
+    taper: Annotated[Share, msgspec.Meta(description="Radius of its floor over that at the face")] = 0.8
+    depth: Annotated[Length, msgspec.Meta(description="Depth of a cone", extra={"usual": (0.005, 0.04)})] = 0.018
+    stray: Annotated[Length, msgspec.Meta(description="Distance a tie misses its place", extra={"usual": (0.0, 0.01)})] = 0.001
+    halo: Annotated[Length, msgspec.Meta(description="Distance around a tie that water stained", extra={"usual": (0.0, 0.04)})] = 0.012
+    tone: Annotated[Toning, msgspec.Meta(description="Change of tone there", extra={"usual": (-0.6, 0.2)})] = -0.15
+    plugged: Annotated[Share, msgspec.Meta(description="Share of the cones filled with mortar")] = 0.0
+    plug: Annotated[Color, msgspec.Meta(description="Color of that mortar")] = (0.38, 0.37, 0.35, 1.0)
+    recess: Annotated[Length, msgspec.Meta(description="Depth of a plug behind the face", extra={"usual": (0.0, 0.01)})] = 0.004
 
-def _sites(at: Expr, seed: Scalar, jitter: float, dimensions: Literal["2D", "3D"] = "3D", /) -> tuple[Expr, Expr, Expr, Expr]:
-    cells = Voronoi(voronoi_dimensions=dimensions, scale=1.0, randomness=jitter)
-    center = cells.node(at, socket="Position", socket_type=bpy.types.NodeSocketVector)
-    address = vector("FLOOR", center)
-    marks = WhiteNoise(noise_dimensions="4D").node(address, seed, socket="Color", socket_type=bpy.types.NodeSocketColor)
-    limit = msgspec.structs.replace(cells, feature="N_SPHERE_RADIUS").node(at, socket="Radius")
-    return at - center, limit, address, marks
-
-
-@grouped(kind=bpy.types.ShaderNodeTree)
-def _aggregate(
-    section: Annotated[Expr, bpy.types.NodeSocketVector], pitch: Scalar, loading: Scalar, clearance: Scalar, angularity: Scalar, bond: Scalar, footprint: Scalar, step: Scalar, seed: Scalar, /
-) -> dict[str, Term]:
-    lattice = (0.417, 0.569, 0.743)
-    at = rotated(section / pitch, lattice) + vector("SCALE", (sqrt(2.0), sqrt(3.0), sqrt(5.0)), seed)
-    offset, capacity, address, marks = _sites(at, seed, 0.38)
-    mineral = WhiteNoise(noise_dimensions="4D").node(address, math("ADD", seed, 1.0), socket="Color", socket_type=bpy.types.NodeSocketColor)
-    turning = WhiteNoise(noise_dimensions="4D").node(address, math("ADD", seed, 2.0), socket="Color", socket_type=bpy.types.NodeSocketColor)
-    spin = xyz((turning["Red"] - 0.5) * pi, turning["Green"] * tau, (turning["Blue"] - 0.5) * pi)
-    axis = xyz(1.0, mixed(marks["Blue"], 0.49, 1.0), mixed(marks["Green"], 0.70, 1.0))
-    radius = math("MINIMUM", capacity * 0.95, (math("DIVIDE", loading, 4.0 * pi / 3.0 * 0.70)) ** (1.0 / 3.0) * mixed(marks["Red"], 0.57, 1.28))
-    p, ray = (rotated(value, spin) / axis for value in (offset, rotated((0.0, 1.0, 0.0), lattice)))
-    inverse = 1.0 / vector("DOT_PRODUCT", ray, ray)
-    middle = -vector("DOT_PRODUCT", p, ray) * inverse
-    closest = p + ray * middle
-    crossing = radius**2.0 - vector("DOT_PRODUCT", closest, closest)
-    half_chord = math("SQRT", math("MAXIMUM", crossing * inverse, 0.0))
-    crushed = turning["Blue"] < angularity
-    facets = ((vector("NORMALIZE", (1.0, 0.59, -0.27)), marks["Green"]), (vector("NORMALIZE", (-0.42, 1.0, 0.63)), marks["Blue"]), (vector("NORMALIZE", (-0.48, -0.39, -1.0)), turning["Red"]))
-    planes = tuple((radius * mixed(crushed, 1.24, mixed(mark, 0.39, 0.81)) - vector("DOT_PRODUCT", p, normal), vector("DOT_PRODUCT", ray, normal)) for normal, mark in facets)
-    margin = reduce(partial(math, "MINIMUM"), (plane for plane, _ in planes), radius - vector("LENGTH", p)) * pitch * axis["Y"]
-    filter_width = math("MINIMUM", math("MAXIMUM", footprint, math("MULTIPLY", pitch, 0.003)), (capacity - radius) * pitch * axis["Y"] * 2.0)
-    relative_footprint = math("DIVIDE", footprint, pitch)
-    resolved = 1.0 - profile(relative_footprint, (0.44, 1.35))
-    section_area = profile(margin, (-filter_width * 0.5, filter_width * 0.5)) * (radius > 0.0)
-    area = mixed(resolved, math("MINIMUM", loading, 4.0 * pi / 3.0 * 0.70 * 0.39**3), section_area) * math("GREATER_THAN", pitch, 0.0)
-
-    def clipped(end: Expr, side: float, extreme: Literal["MINIMUM", "MAXIMUM"], /) -> Expr:
-        return reduce(lambda held, plane: math(extreme, held, mixed(plane[1] * side > 0.001, side, plane[0] / plane[1])), planes, end)
-
-    enter, leave = clipped(middle - half_chord, -1.0, "MAXIMUM"), clipped(middle + half_chord, 1.0, "MINIMUM")
-    crown = math("MINIMUM", clearance, math("MAXIMUM", -enter * pitch, 0.0))
-    mesh = crown * profile(radius * pitch, (math("MULTIPLY", step, 1.35), math("MULTIPLY", step, 2.7))) * profile(margin, (0.0, step))
-    exposed = p - ray * crown / pitch
-    local = exposed / radius
-    crystal = Noise(scale=2.5, detail=1.7, distortion=0.32).node(local * (1.7, 0.84, 1.0) + xyz(z=mineral["Red"] * 19.0))
-    fleck = (profile(crystal, (0.53, 0.72)) - 0.12) * (1.0 - profile(relative_footprint, (0.13, 0.47)))
-    rind = profile(vector("LENGTH", local), (0.73, 1.0))
-    embedded = math("MAXIMUM", leave * pitch, 0.0)
-    dislodged = profile(crown / (embedded + math("MULTIPLY", pitch, 0.08)), (0.48, 1.83)) * (mineral["Blue"] > bond)
-    collar = crown * (1.0 - area) * profile(margin, (math("MULTIPLY", pitch, -0.11), 0.0)) * resolved * (crossing > 0.0) * 0.24
-    return {
-        "area": area,
-        "crown": crown * resolved,
-        "mesh": mesh * resolved,
-        "rind": rind,
-        "pigment": mixed(resolved, 0.5, mineral["Red"]),
-        "crystal": fleck,
-        "dislodged": dislodged * resolved,
-        "socket": embedded * resolved,
-        "collar": collar,
-    }
+    def formed(self, held: SurfaceState, /) -> SurfaceState:
+        """Sinks a cone at each place of the grid, and stands mortar in the share of them that was filled."""
+        seed, pitch = held.object + self.seed, xyz(self.along, self.up, 1.0)
+        point = vector("SUBTRACT", held.site, self.origin)
+        cell = vector("FLOOR", point / pitch + (0.5, 0.5, 0.0))
+        marks = xyz(cell["X"], cell["Y"], seed)
+        off = xyz(*(WhiteNoise(noise_dimensions="4D").node(marks, stream) - 0.5 for stream in (1.0, 2.0))) * self.stray * 2.0
+        away = point - cell * pitch - off
+        inward = self.radius - vector("LENGTH", xyz(away["X"], away["Y"]))
+        wall = positive(math("MULTIPLY", self.radius, math("SUBTRACT", 1.0, self.taper)))
+        filled = WhiteNoise(noise_dimensions="4D").node(marks, 3.0) < self.plugged
+        floor = mixed(filled, self.depth, math("MAXIMUM", self.recess, 0.0002))
+        sunk = clamped(inward / (wall * floor / self.depth + 0.0002)) * (inward > 0.0) * floor
+        stained = math("EXPONENT", positive(inward * -1.0) / self.halo * -1.0) * (1.0 - (inward > 0.0)) * self.tone
+        cut = held.toned(math("EXPONENT", stained)).carved(sunk)
+        mortar = Substance.of(self.plug, 0.9).toned(math("EXPONENT", ruggedness(held.stock, 0.004, 0.6, seed=seed + 4.0) * 0.06))
+        return msgspec.structs.replace(cut, body=mortar.over(cut.body, filled * (inward > wall * 0.5)))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["concrete"]
+__all__ = ["Formwork", "Lifts", "Paste", "Ties", "WoodGrain"]

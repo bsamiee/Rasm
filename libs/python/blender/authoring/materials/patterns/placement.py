@@ -30,13 +30,18 @@ from rasm.editors.elements.menus import Append, Menu, Submenus
 from rasm.editors.layout.buttons import OperatorButton
 from rasm.materials.patterns.aggregates import Aggregate, Fractures, Matrix, Patches, Spots
 from rasm.materials.patterns.ceramics import Firing, Forming, Glaze, GlazeSpeckle
+from rasm.materials.patterns.concrete import Formwork, Lifts, Paste, Ties, WoodGrain
+from rasm.materials.patterns.finishes import Blows, Machined, SawMarks, Scratches
 from rasm.materials.patterns.layouts import Breaks, Pointing, Units
+from rasm.materials.patterns.metals import Metal
 from rasm.materials.patterns.processes import Process, process_group, Stock, summary
 from rasm.materials.patterns.recipes import RECIPES
 from rasm.materials.patterns.shading import blend_surfaces, shade_surface, surface_properties, surroundings
+from rasm.materials.patterns.stone import Banded, Crystals, Granite, Shells, Veined
 from rasm.materials.slots import ACTIVE_OBJECT, assign_material
 from rasm.materials.surfaces.outputs import DISPLACEMENT_METHOD
 from rasm.materials.surfaces.subdivision import subdivided
+from rasm.materials.weathering.corrosion import Corrosion, Tarnish
 from rasm.materials.weathering.deposits import Dust, Growth, Leaks
 from rasm.materials.weathering.erosion import Abrasion, Erosion
 from rasm.materials.weathering.liquids import Water
@@ -59,23 +64,40 @@ from rasm.records.transactions import commit, remove_on_exit
 
 PROCESSES: Final[tuple[type[Process], ...]] = (
     Stock,
+    Units,
     Matrix,
+    Paste,
+    Banded,
+    Veined,
+    Granite,
+    Metal,
+    Crystals,
+    Shells,
     Aggregate,
     Spots,
     Patches,
     Fractures,
-    Units,
-    Breaks,
-    Pointing,
+    Lifts,
+    WoodGrain,
+    Formwork,
+    Ties,
     Forming,
     Firing,
     Glaze,
     GlazeSpeckle,
+    SawMarks,
+    Machined,
+    Blows,
+    Scratches,
+    Breaks,
+    Pointing,
     Growth,
     Leaks,
     Dust,
     Erosion,
     Abrasion,
+    Tarnish,
+    Corrosion,
     Water,
 )
 GAP: Final = 60.0

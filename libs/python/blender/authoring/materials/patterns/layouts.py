@@ -2,17 +2,15 @@
 
 from enum import Enum
 from functools import reduce
-from math import sqrt
-from typing import Annotated, Self
+from math import pi, sqrt
+from typing import Annotated
 
 import msgspec
 
 from rasm.materials.patterns.fields import bodies, Courses, deviate, patches, profile, ruggedness, strands
-from rasm.materials.patterns.processes import Amount, Angle, Layer, Length, number, Offset, Place, Process, Share, Substance, SurfaceState, Years
+from rasm.materials.patterns.processes import Amount, Angle, Layer, Length, number, Offset, picked, Place, Process, Share, Substance, SurfaceState, Years
 from rasm.materials.surfaces.inputs import Color
-from rasm.nodes.expressions.choices import menus
 from rasm.nodes.expressions.terms import Expr, math, mixed, positive, rotated, Scalar, vector, xyz
-from rasm.nodes.interfaces.menus import MenuItem
 from rasm.nodes.interfaces.ports import Fixed
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -45,12 +43,6 @@ class Bond(Enum):
     COMMON = Order(advance=0.5, header_courses=6.0)
     HERRINGBONE = Order(herringbone=1.0)
     CUSTOM = None
-
-    @classmethod
-    def ordered(cls, chosen: Self | Expr, custom: Order, /) -> Order:
-        """Order of the chosen bond, one menu selecting every number of it."""
-        cases = {MenuItem.of(bond): tuple(map(number, msgspec.structs.astuple(bond.value or custom))) for bond in cls}
-        return Order(**dict(zip(Order.__struct_fields__, menus(chosen if isinstance(chosen, Expr) else MenuItem.of(chosen), cases), strict=True)))
 
 
 class Tolerance(msgspec.Struct, frozen=True, kw_only=True):
@@ -95,7 +87,7 @@ class Units(Process, frozen=True, kw_only=True):
         seed, turn = held.object + self.seed, math("MULTIPLY", self.angle, -1.0)
         flat = rotated(vector("SUBTRACT", held.site, self.origin), turn)
         point = xyz(flat["X"], flat["Y"])
-        order = Bond.ordered(self.bond, self.order)
+        order = picked(Bond, self.bond, self.order)
         address, middle, size, header = (mixed(order.herringbone, *pair) for pair in zip(self._courses(point, seed, order), self._herringbone(point), strict=True))
         crosswise, local = header * order.herringbone, point - middle
         placed = msgspec.structs.replace(held, element=address + xyz(0.0, 0.0, seed))
@@ -115,7 +107,7 @@ class Units(Process, frozen=True, kw_only=True):
         corner = math("MINIMUM", edge.corner, math("MINIMUM", half["X"], half["Y"]) * 0.9)
         nook = xyz(corner, corner) - inward
         inset = corner - vector("LENGTH", vector("MAXIMUM", nook, 0.0)) - math("MINIMUM", math("MAXIMUM", nook["X"], nook["Y"]), 0.0) + stray
-        shoulder = (1.0 - math("DIVIDE", positive(inset), edge.width, clamp=True)) ** edge.fullness * edge.depth
+        shoulder = (1.0 - math("DIVIDE", positive(inset), math("MAXIMUM", edge.width, 0.000001), clamp=True)) ** edge.fullness * edge.depth
         slope = xyz(deviate(seat["Red"]), deviate(seat["Green"])) * tolerance.tilt
         rise = deviate(seat["Blue"]) * tolerance.thickness + vector("DOT_PRODUCT", slope, within) + header * self.projection
         fallen = profile(inset * -1.0, (0.0, math("MAXIMUM", held.step * 2.0, math("MULTIPLY", self.depth, 0.2))))
@@ -125,6 +117,7 @@ class Units(Process, frozen=True, kw_only=True):
             center=rotated(middle, self.angle) + self.origin,
             within=within,
             half_extent=half + xyz(z=1000.0),
+            turn=crosswise * (pi / 2.0) + self.angle,
             part=header,
             edge_distance=inset * -1.0,
             gap=mixed(inward["Y"] < inward["X"], self.head_joint, self.bed_joint),
@@ -264,7 +257,7 @@ class Pointing(Process, frozen=True, kw_only=True):
         fallen = patches(ruggedness(held.site, self.crumble, 0.6, seed=seed), self.missing) * profile(held.edge_distance, (0.0, math("MULTIPLY", self.reach, 0.2)))
         batch = math("EXPONENT", ruggedness(held.site, 0.4, 0.6, seed=math("ADD", seed, 3.0)) * mortar.mottle)
         flat = msgspec.structs.replace(
-            held,
+            held.replaced(Substance.of(mortar.color, mortar.roughness).toned(batch), hardness=mortar.hardness, pores=mortar.pores),
             stock=held.site + xyz(7.0, 3.0, 5.0),
             element=xyz(0.0, 0.0, -1.0),
             part=number(0.0),
@@ -272,11 +265,6 @@ class Pointing(Process, frozen=True, kw_only=True):
             coat_height=level - feathered,
             carried=level - feathered,
             slope_variance=number(0.0),
-            body=Substance.of(mortar.color, mortar.roughness).toned(batch),
-            layers=SurfaceState().layers,
-            scattering=number(0.0),
-            hardness=number(mortar.hardness),
-            pores=number(mortar.pores),
             plane=level,
             age=number(self.age),
         )

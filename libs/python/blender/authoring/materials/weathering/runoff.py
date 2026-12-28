@@ -6,13 +6,13 @@ from typing import Annotated
 import bpy
 import msgspec.structs
 
-from rasm.materials.patterns.fields import metric_noise
 from rasm.materials.surfaces.inputs import Factor
 from rasm.materials.weathering.deposition import accumulated
 from rasm.materials.weathering.events import Crossing, Fate, Load, Packet, Received, ZERO
 from rasm.nodes.expressions.choices import compare, switched
 from rasm.nodes.expressions.regions import repeat_zone
 from rasm.nodes.expressions.terms import boolean_math, clamped, Expr, float_to_int, math, positive, Scalar, Term, vector
+from rasm.nodes.expressions.textures import Noise
 from rasm.nodes.geometry.fields import at_index, capture, column, column_or, INDEX, POSITION, stored
 from rasm.nodes.geometry.matrices import composed, inverted, transform, transformed
 from rasm.nodes.geometry.meshes import element_count, element_points, face_delivery, face_of, face_sum, grouped_sum, joined, moved, on_corner, selected
@@ -275,7 +275,7 @@ def washed(mesh: Expr, arrivals: Expr, film: Film, gravity: Term, site: Site, /)
     spacing = statistic(mesh, distance, "Mean", selection=crossing.shared, domain="CORNER")
     stride = switched(spacing > 0.0, site.pitch, math("MINIMUM", site.pitch, spacing))
 
-    variation = (2.0 * metric_noise(middle, 2.0 * site.radius) - 1.0) * clamped(film.breakup)
+    variation = (2.0 * Noise(detail=1.0, scale=1.0).node(middle / (2.0 * site.radius)) - 1.0) * clamped(film.breakup)
     normal = Expr.of(bpy.types.GeometryNodeInputNormal, socket="True Normal", socket_type=bpy.types.NodeSocketVector)
     drift = variation * positive(film.migration) * site.scale / (distance + site.radius)
     grade = vector("DOT_PRODUCT", down + vector("SCALE", vector("CROSS_PRODUCT", down, at_index(normal, "FACE", own)), drift), (beside - center) / distance)
