@@ -24,6 +24,15 @@ public sealed record ArchOrder {
     [Description("How far every second stone from the foot stands out beyond the others")]
     public double Proud { get; init; }
 
+    [Description("How far every second stone from the foot stops short of the opening, as a share of its own thickness, so the edge is toothed")]
+    public double Toothed { get; init; }
+
+    [Description("Stones with holes between them, turn about from header to header, as a chequer. It bears nothing")]
+    public bool Open { get; init; }
+
+    [JsonIgnore]
+    public bool Bears => !Strip && !Open;
+
     [Description("How far it runs on along the wall from each foot in a level course, over the thickness of a header")]
     public double Returns { get; init; }
 
@@ -83,7 +92,7 @@ public sealed record ArchRing(
     [Description("The orders with every one that bears in one piece with the next")]
     internal Seq<ArchOrder> Merged
         => Orders.Map(static order => order with { Headers = 1, Thickness = order.Headers * order.Thickness })
-            .Fold(Seq<ArchOrder>(), static (held, order) => held.Last.Filter(last => !last.Strip && !order.Strip).Match(
+            .Fold(Seq<ArchOrder>(), static (held, order) => held.Last.Filter(last => last.Bears && order.Bears).Match(
                 Some: last => held.Init.Add(last with { Thickness = last.Thickness + order.Thickness }), None: () => held.Add(order)));
 
     // --- [KEYSTONE]

@@ -24,14 +24,11 @@ namespace Arches.Viewport.Controls;
 
 [SmartEnum]
 internal sealed partial class RingBack {
-    public static readonly RingBack Nothing = new(None, 0d, static (_, _) => []);
+    public static readonly RingBack Nothing = new(0d, static (_, _) => []);
     [Display(Name = "Lip of mortar")]
-    public static readonly RingBack Lip = new(UnitKind.Mortar, 0d, static (width, _) => [new() { Strip = true, Thickness = width, Kind = UnitKind.Mortar }]);
-    public static readonly RingBack Cover = new(UnitKind.Cover, 0d, static (width, proud) => [Flat(UnitKind.Cover, width, proud)]);
-    public static readonly RingBack Hood = new(UnitKind.Hood, 0.5, static (width, proud) => [new() { Proud = proud, Kind = UnitKind.Dentil }, Flat(UnitKind.Hood, width, proud) with { Returns = 4d }]);
-
-    [Description("What its outermost bricks are")]
-    private Option<UnitKind> Outermost { get; }
+    public static readonly RingBack Lip = new(0d, static (width, _) => [new() { Strip = true, Thickness = width, Kind = UnitKind.Mortar }]);
+    public static readonly RingBack Cover = new(0d, static (width, proud) => [Flat(UnitKind.Cover, width, proud)]);
+    public static readonly RingBack Hood = new(0.5, static (width, proud) => [new() { Proud = proud, Kind = UnitKind.Dentil }, Flat(UnitKind.Hood, width, proud) with { Returns = 4d }]);
 
     [Description("How far it stands out of the wall where nobody said, in headers")]
     public double Proud { get; }
@@ -42,7 +39,7 @@ internal sealed partial class RingBack {
     private static ArchOrder Flat(UnitKind kind, double width, double proud) => new() { Strip = true, Length = 2d, Thickness = width, Kind = kind with { Projection = proud } };
 
     public static RingBack Of(Seq<ArchOrder> orders)
-        => orders.Last.Bind(static last => toSeq(Items).Find(back => back.Outermost == Some(last.Kind with { Projection = 0d }))).IfNone(Nothing);
+        => orders.Last.Bind(static last => toSeq(Items).Find(back => back.Orders(1d, 0d).Last.Exists(outermost => outermost.Kind == last.Kind with { Projection = 0d }))).IfNone(Nothing);
 }
 
 internal sealed record RingOrders(int Rings, [property: Description("How far each ring stands back behind the one outside it")] double RingStep, ArchOrder Bearing, Option<ArchOrder> Strip) {
@@ -68,7 +65,16 @@ internal sealed record RingOrders(int Rings, [property: Description("How far eac
     [Description("How far the cover or the hood stands out of the wall")]
     public double BackProud { get; init; }
 
-    internal Seq<ArchOrder> Laid => (Strip.ToSeq() + ArchOrder.Recessed(Rings, RingStep, Bearing) + Back.Orders(BackWidth / Header, BackProud)).Strict();
+    [Description("How far every second brick along the opening stops short of its edge")]
+    public double ToothedEdge { get; init; }
+
+    [Description("Rows of brick ends and holes between one ring and the next, as nested arches have them")]
+    public int Chequer { get; init; }
+
+    internal Seq<ArchOrder> Laid
+        => (Strip.ToSeq() + ArchOrder.Recessed(Rings, RingStep, Bearing).Map((ring, place) => Seq(place is 0 ? ring with { Toothed = ToothedEdge } : ring)
+                + (Chequer > 0 && place < Rings - 1 ? Seq(new ArchOrder { Headers = Chequer, Open = true, Kind = UnitKind.Chequer with { Projection = ring.Kind.Projection } }) : [])).Flatten()
+            + Back.Orders(BackWidth / Header, BackProud)).Strict();
 
     private static (int Headers, double Share) Summed(Seq<ArchOrder> laid) => (laid.Sum(static order => order.Headers), laid.Sum(static order => order.Headers * order.Thickness));
 
@@ -86,12 +92,12 @@ internal sealed record RingOrders(int Rings, [property: Description("How far eac
     }
 
     internal static RingOrders Of(ArchRing ring) {
-        Seq<ArchOrder> bearing = ring.Orders.Filter(static order => !order.Strip && order.Kind != UnitKind.Dentil).Strict();
+        Seq<ArchOrder> bearing = ring.Orders.Filter(static order => order.Bears && order.Kind != UnitKind.Dentil).Strict();
         (RingBack back, double header) = (RingBack.Of(ring.Orders), HeaderOf(ring));
         ArchOrder outermost = ring.Orders[^1];
-        return new(bearing.Count, bearing is [var inner, var outer, ..] ? outer.Kind.Projection - inner.Kind.Projection : 0d, bearing[^1],
+        return new(bearing.Count, bearing is [var inner, var outer, ..] ? outer.Kind.Projection - inner.Kind.Projection : 0d, bearing[^1] with { Toothed = 0d },
             ring.Orders.Head.Filter(static first => first.Strip)) {
-            Header = header, Back = back, BackWidth = back == RingBack.Nothing ? 0d : outermost.Thickness * header, BackProud = back == RingBack.Nothing ? 0d : outermost.Kind.Projection,
+            ToothedEdge = bearing[0].Toothed, Chequer = ring.Orders.Find(static order => order.Open).Map(static order => order.Headers).IfNone(0), Header = header, Back = back, BackWidth = back == RingBack.Nothing ? 0d : outermost.Thickness * header, BackProud = back == RingBack.Nothing ? 0d : outermost.Kind.Projection,
         };
     }
 }
@@ -451,15 +457,29 @@ internal static class ArchParameters {
 
     public static Property<ArchState, bool> StripOut { get; } = Beside(Laid(static orders => orders.EdgeStrip, pulled: true), 0.5d);
 
+    [Description("The most of a part of the ring, from what the ring has left to grow by")]
+    private static Limit Room(ArchState state, Func<double, double> most) {
+        Limit widest = Widest(state, state.Stone.Taper);
+        return widest with { At = most(widest.At - state.Ring) };
+    }
+
+    public static Property<ArchState, double> ToothedEdge { get; } = Ruled(Laid(static orders => orders.ToothedEdge), static _ =>
+        Scale.Percent.Within(0d, Limit.Of(1d, ArchReason.DepthClosed) with { Excluded = true }) with { Detents = [new(0d, "None"), new(0.25, "A quarter"), new(0.5, "Half")] });
+
+    public static Property<ArchState, int> Chequer { get; } = Ruled(Laid(static orders => orders.Chequer, pulled: true), static state => {
+        RingOrders orders = RingOrders.Of(state.Stone);
+        return Scale.Count.Within(0d, Room(state, wide => orders.Chequer + double.Max(0d, double.Floor(wide / ((orders.Header + state.Stone.Joint) * int.Max(1, orders.Rings - 1))))));
+    });
+
     public static Property<ArchState, RingBack> Back { get; } = Laid(static orders => orders.Back, pulled: true) with {
         Name = "Behind the rings",
         Domain = static _ => new Domain<RingBack>.Offered(toSeq(RingBack.Items)),
     };
 
     public static Property<ArchState, double> BackWidth { get; } = Length(Laid(static orders => orders.BackWidth, pulled: true) with { Name = "Width behind the rings" }, static state => {
-        (RingOrders orders, Limit room) = (RingOrders.Of(state.Stone), Widest(state, state.Stone.Taper));
+        RingOrders orders = RingOrders.Of(state.Stone);
         double header = orders.Header;
-        return Scale.Length.Within(Limit.Of(Thinnest(state) / 5d, ArchReason.DepthClosed), room with { At = room.At - state.Ring + orders.BackWidth }) with { Detents = [new(header / 2d, "One brick"), new(header, "Two bricks")] };
+        return Scale.Length.Within(Limit.Of(Thinnest(state) / 5d, ArchReason.DepthClosed), Room(state, wide => wide + orders.BackWidth)) with { Detents = [new(header / 2d, "One brick"), new(header, "Two bricks")] };
     });
 
     public static Property<ArchState, double> BackProud { get; } = Length(Laid(static orders => orders.BackProud) with { Name = "Out of the wall" }, static state => {

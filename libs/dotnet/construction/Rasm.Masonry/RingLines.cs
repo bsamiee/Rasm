@@ -42,7 +42,7 @@ internal sealed class RingLines {
         (_profile, _aim, _corner) = (shape.Profile, shape.Type.Aim(ring.Slope), ring.Corner);
         _level = ring.Level > 0d && SpringsLevel ? Some(Leveled(ring.Level)) : None;
         _soffit = _profile is { Foiled: true, Line: ProfileLine.Struck { Half: var arcs } } ? Foiled(arcs, ring.Count) : identity;
-        _edges = new ConcurrentLruBuilder<RingDistance, Edge>().WithCapacity(2 * ring.Orders.Sum(static order => order.Headers) + 3).WithAtomicGetOrAdd().Build();
+        _edges = new ConcurrentLruBuilder<RingDistance, Edge>().WithCapacity(3 * ring.Orders.Sum(static order => order.Headers) + 3).WithAtomicGetOrAdd().Build();
     }
 
     private Func<double, double> Foiled(ArcChain arcs, int stones) {

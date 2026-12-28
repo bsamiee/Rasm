@@ -24,6 +24,9 @@ public sealed record UnitKind(string Name, double Projection = 0d) {
     [Description("A lip between rough rings and the wall behind them")]
     public static UnitKind Mortar { get; } = new("Mortar");
 
+    [Description("A brick end with a hole on each side")]
+    public static UnitKind Chequer { get; } = new("Chequer brick");
+
     [Description("A flat brick along the back of a ring")]
     public static UnitKind Cover { get; } = new("Cover brick");
 

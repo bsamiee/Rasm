@@ -69,7 +69,7 @@ public sealed class RingSection {
             : ring;
         _courses = Stacked(ring);
         _back = new(ring.Crown, ring.Foot);
-        Seq<(Course Course, int Index)> bearing = _courses.Map(static (course, index) => (Course: course, Index: index)).Filter(static row => !row.Course.Order.Strip).Strict();
+        Seq<(Course Course, int Index)> bearing = _courses.Map(static (course, index) => (Course: course, Index: index)).Filter(static row => row.Course.Order.Bears).Strict();
         _first = bearing[0].Index;
         _bearing = (bearing[0].Course.Headers[0].Low, bearing.Map(static row => row.Course.Headers[^1].High).Reduce(static (high, next) => next.Crown > high.Crown ? next : high));
 
@@ -121,9 +121,9 @@ public sealed class RingSection {
             _ when flat && !(ring.Slope > 0d) => Fault.Of(MasonryReason.AbutmentFlat, ring.Slope),
             _ when flat && ring.Slope >= double.Pi / 2d => Fault.Of(MasonryReason.AbutmentSteep, ring.Slope),
             { Level: not (>= 0d and < 1d) } => Fault.Of(MasonryReason.CoursesLevel, ring.Level),
-            _ when ring.Orders.ForAll(static order => order.Strip) => Fault.Of(MasonryReason.NothingBears, ring.Orders.Count),
+            _ when !ring.Orders.Exists(static order => order.Bears) => Fault.Of(MasonryReason.NothingBears, ring.Orders.Count),
             { Joint: not >= 0d } => Fault.Of(MasonryReason.JointClosed, ring.Joint),
-            _ when !ring.Orders.ForAll(static order => double.IsFinite(order.Proud) && order.Returns is >= 0d and < double.PositiveInfinity && order.Length.ForAll(static length => length > 0d))
+            _ when !ring.Orders.ForAll(static order => double.IsFinite(order.Proud) && order.Toothed is >= 0d and < 1d && order.Returns is >= 0d and < double.PositiveInfinity && order.Length.ForAll(static length => length > 0d))
                 => Fault.Of(MasonryReason.BrickUnmeasured, ring.Orders),
             _ => new RingSection(shape, ring, ends.IfNone(static () => new RingEnds())) switch {
                 var section when !section.Spans.ForAll(static span => span.From < span.To) => Fault.Of(MasonryReason.JointsWide, ring.Joint),
@@ -307,7 +307,7 @@ public sealed class RingSection {
 
         Seq<MasonryUnit> Between(double from, double to, double stones, Func<int, int> first) {
             int count = whole ? 1 : Rounded(course.Order.Length.Map(length => (to - from) / (length * course.Module)).IfNone(stones))
-                | (key.IsNone && !course.Order.Strip && (Profile.Pointed || course.Order.Proud is not 0d) ? 1 : 0);
+                | (key.IsNone && !course.Order.Strip && (Profile.Pointed || course.Order.Open || (course.Order.Proud, course.Order.Toothed) is not (0d, 0d)) ? 1 : 0);
             double joint = Ring.Joint / 2d;
             return toSeq(Range(0, count)).Bind(stone => Pieces(first(count) + stone, from is 0d ? stone : count - 1 - stone, (
                 at(double.Lerp(from, to, (double)stone / count) + (stone is 0 && from is 0d ? 0d : joint)),
@@ -316,10 +316,12 @@ public sealed class RingSection {
 
         Seq<MasonryUnit> Pieces(int place, int fromFoot, (RingBed From, RingBed To, int FromPoint) ends) {
             (ArchOrder order, bool turned) = (course.Order, int.IsOddInteger(fromFoot));
-            Seq<int> starts = toSeq(Range(0, order.Headers)).Filter(header => header is 0 || int.IsOddInteger(header) == turned).Strict();
-            return starts.Zip(starts.Tail.Add(order.Headers)).Map(piece => {
+            Seq<int> starts = toSeq(Range(0, order.Headers)).Filter(header => order.Open || header is 0 || int.IsOddInteger(header) == turned).Strict();
+            return starts.Zip(starts.Tail.Add(order.Headers)).Filter(piece => !order.Open || int.IsOddInteger(piece.First) == turned).Map(piece => {
+                (RingDistance low, RingDistance high) = (course.Headers[piece.First].Low, course.Headers[piece.Second - 1].High);
+                double shy = turned && piece.First is 0 ? order.Toothed : 0d;
                 MasonryUnit cut = Cut(order.Kind with { Projection = order.Kind.Projection + (turned ? 0d : order.Proud) }, new UnitAddress(place, course.Before + piece.First, course.Layer), ends,
-                    course.Headers[piece.First].Low, course.Headers[piece.Second - 1].High, tolerance);
+                    new RingDistance(double.Lerp(low.Crown, high.Crown, shy), double.Lerp(low.Foot, high.Foot, shy)), high, tolerance);
                 return (order.Rough && !whole ? cut.Whole() : cut) with { Depth = order.Depth };
             });
         }
