@@ -129,9 +129,7 @@ auto along(Plan& plan, const Pictures& held, const imaging_path_blur& path, cons
     const auto tents = static_cast<std::uint32_t>(std::max(std::ceil(std::pow(ratio, 1.0 / std::max(stages, 1U))), 1.0));
     const auto filled = [&](Resource finer, std::uint32_t wider) {
         auto tent = path;
-        tent.opening = 1.0F;
-        tent.closing = 1.0F;
-        tent.phase = 0.0F;
+        tent.shutter = {.seconds = path.shutter.seconds, .opening = 1.0F, .closing = 1.0F, .phase = 0.0F, .readout = {}};
         tent.softness = 16.0F;
         tent.dispersion = 0.0F;
         auto pass = held.pass;
@@ -242,13 +240,13 @@ auto planned(const imaging_blur_work& work, const scheduling_request& request) -
 auto planned(const imaging_path_blur_work& work, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     const auto& [blur, motion, frame] = work;
     Plan plan{request, imaging_blur_role_picture};
-    const bool follows = blur.seconds > 0.0F && plan.holds(imaging_blur_role_motion);
+    const bool follows = blur.shutter.seconds > 0.0F && plan.holds(imaging_blur_role_motion);
     const auto diagonal = frame.pixel * std::hypot(static_cast<float>(request.width), static_cast<float>(request.height));
     const auto farthest = follows ? std::min(blur.reach, diagonal) : 0.0F;
     return carried(frame, blur.softness, "blur.travel", imaging_path_blur_length(blur, farthest)).transform([&] {
         const auto held = pictures(plan, request, frame, blur.edge, {.steadiness = blur.steadiness, .highlights = 0.0F});
         auto path = blur;
-        path.seconds = follows ? blur.seconds : 0.0F;
+        path.shutter.seconds = follows ? blur.shutter.seconds : 0.0F;
         path.reach = farthest;
         const Moving moving{.picture = follows ? plan.supplied(imaging_blur_role_motion, held.finished) : Resource::none, .field = motion, .farthest = farthest};
         along(plan, held, path, moving, held.scene, last(held), frame.pixel);

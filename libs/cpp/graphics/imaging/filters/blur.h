@@ -1,6 +1,7 @@
 #pragma once
 
 #include "downsampling.h"
+#include "graphics/imaging/camera/exposure.h"
 #include "graphics/imaging/camera/lens.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/motion.h"
@@ -72,17 +73,15 @@ typedef struct imaging_path_blur {
     float spin MEANING("Points the path adds around the center at the rim");
     float order PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Power of the distance from the center by which zoom and spin grow, 1 for a turning or approaching picture");
     float roundness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Shape of the rim through the corners, 1 a circle and 0 an ellipse with the sides of the picture");
-    float seconds PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Exposure over a picture of motion, which the light follows around its curves. 0 for the path alone");
+    imaging_shutter shutter MEANING("Exposure along the path, and in seconds over a picture of motion, which the light follows around its curves. No seconds for the path alone");
     float reach MEANING("Farthest a picture of motion carries light over the whole exposure, in points, which cuts its spikes. INFINITY where it has none");
-    float opening PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the exposure the shutter takes to open");
-    float closing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the exposure the shutter takes to close");
-    float phase PARAMETER(parameter_unit_one, -0.5F, 0.5F, "Exposures from the pictured moment to the middle of the path, -0.5 to end on it, which leaves a trail");
     float softness PARAMETER(parameter_unit_one, 0.2F, 16.0F, "Standard deviation of the light along the path as a share of its half, 16 for an even one");
     float dispersion PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light that parts into its wavelengths along the path");
     float steadiness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its own light by which a place weighs less, which stops a single bright pixel from flickering and dims it");
     imaging_blur_edge edge;
 
 #ifdef __METAL_VERSION__
+    auto middle(float2 place) const -> float;
     auto passing(float place) const -> float;
     auto travelled(float2 position, float4 bounds) const -> float2;
 #endif
@@ -117,10 +116,10 @@ typedef struct imaging_blur_walk {
 
 static_assert(sizeof(imaging_blur) == 32U + sizeof(Lens_pupil) && alignof(imaging_blur) == 4U);
 static_assert(__builtin_offsetof(imaging_blur, pupil) == 20U && __builtin_offsetof(imaging_blur, highlights) == 20U + sizeof(Lens_pupil));
-static_assert(sizeof(imaging_path_blur) == 68U && alignof(imaging_path_blur) == 4U);
-static_assert(__builtin_offsetof(imaging_path_blur, seconds) == 32U && __builtin_offsetof(imaging_path_blur, softness) == 52U && __builtin_offsetof(imaging_path_blur, edge) == 64U);
+static_assert(sizeof(imaging_path_blur) == 76U && alignof(imaging_path_blur) == 4U);
+static_assert(__builtin_offsetof(imaging_path_blur, shutter) == 32U && __builtin_offsetof(imaging_path_blur, softness) == 60U && __builtin_offsetof(imaging_path_blur, edge) == 72U);
 static_assert(sizeof(imaging_blur_frame) == 12U && sizeof(imaging_blur_walk) == 16U);
-static_assert(sizeof(imaging_blur_work) == 44U + sizeof(Lens_pupil) && sizeof(imaging_path_blur_work) == 112U);
+static_assert(sizeof(imaging_blur_work) == 44U + sizeof(Lens_pupil) && sizeof(imaging_path_blur_work) == 120U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -148,11 +147,8 @@ static inline imaging_path_blur imaging_blur_line(const imaging_blur blur, const
         .spin = 0.0F,
         .order = 1.0F,
         .roundness = 1.0F,
-        .seconds = 0.0F,
+        .shutter = {.seconds = 0.0F, .opening = 0.0F, .closing = 0.0F, .phase = 0.0F, .readout = {0.0F, 0.0F}},
         .reach = 0.0F,
-        .opening = 0.0F,
-        .closing = 0.0F,
-        .phase = 0.0F,
         .softness = blur.softness,
         .dispersion = 0.0F,
         .steadiness = blur.steadiness,
@@ -479,10 +475,10 @@ template <typename Place, typename Moved>
 static inline auto flow_of(const imaging_path_blur record, const Place site, const Moved moved) {
     return [=, bounds = site.bounds](const float2 at) {
         const auto followed = [&] {
-            const float2 motion = moved(at, record.seconds);
+            const float2 motion = moved(at, record.shutter.seconds);
             return motion * metal::min(1.0F, record.reach / metal::max(metal::length(motion), FLT_MIN));
         };
-        return 2.0F * record.travelled(at, bounds) + (record.seconds > 0.0F ? followed() : float2(0.0F));
+        return 2.0F * record.travelled(at, bounds) + (record.shutter.seconds > 0.0F ? followed() : float2(0.0F));
     };
 }
 
@@ -510,17 +506,18 @@ template <typename Place, typename Picture, typename Flow>
 [[gnu::always_inline]] static inline auto along(
     const imaging_path_blur record, const Place site, const Picture picture, const Flow flow, const imaging_blur_walk walk, const float share, const metal_working_gamut gamut) -> float4 {
     const float length = metal::max(share * walk.reach, 1e-3F * walk.gap);
-    const float2 span = length * (record.phase + float2(-0.5F, 0.5F));
+    const float middle = record.middle((site.position - site.bounds.xy) / site.bounds.zw);
+    const float2 span = length * (middle + float2(-0.5F, 0.5F));
     const float allowed = float(metal::clamp(site.reads, 1U, most_reads));
     const float ratio = metal::log2(metal::max(length / (walk.gap * allowed), 1.0F));
     const float stage = walk.stages > 0U ? metal::min(metal::ceil(ratio / metal::log2(float(walk.tents)) - faintest), float(walk.stages)) : 0.0F;
     const float filled = walk.gap * metal::powr(float(metal::max(walk.tents, 1U)), stage);
     const float gap = metal::max(filled, length / allowed);
     const float shift = gap > filled ? (drawn_at(site).y - 0.5F) * (1.0F - filled / gap) : 0.0F;
-    const Streamline line = streamline(site.position, span + gap * float2(-0.5F, 0.5F), record.zoom == 0.0F && record.spin == 0.0F && record.seconds == 0.0F, length / walk.gap, flow);
+    const Streamline line = streamline(site.position, span + gap * float2(-0.5F, 0.5F), record.zoom == 0.0F && record.spin == 0.0F && record.shutter.seconds == 0.0F, length / walk.gap, flow);
     const auto read = [&](const float time) __attribute__((always_inline)) {
         const float covered = metal::saturate((metal::min(time + 0.5F * gap, span.y) - metal::max(time - 0.5F * gap, span.x)) / gap);
-        const float weight = covered * record.passing(2.0F * (metal::clamp(time, span.x, span.y) / length - record.phase));
+        const float weight = covered * record.passing(2.0F * (metal::clamp(time, span.x, span.y) / length - middle));
         const float2 at = line(time);
         const float shown = bounded(record.edge) ? weight * inside(site, at) : weight;
         return metal::float2x4(shown > 0.0F ? shown * picture(at, uint(stage)) : float4(0.0F), float4(record.edge == imaging_blur_edge_transparent ? weight : shown));
@@ -534,13 +531,13 @@ template <typename Place, typename Picture, typename Flow>
     };
     const auto parted = [&] {
         const float half_band = 0.5F * (visible_light.longest - visible_light.shortest);
-        const float middle = visible_light.shortest + half_band;
-        const auto wavelength = [&](const float time) { return middle - 2.0F * half_band * (time / length - record.phase); };
+        const float center = visible_light.shortest + half_band;
+        const auto wavelength = [&](const float time) { return center - 2.0F * half_band * (time / length - middle); };
         const float2 ends(metal::floor(span.x / gap - shift), metal::ceil(span.y / gap - shift));
         const float count = 4.0F * metal::ceil(0.25F * (ends.y - ends.x));
         const float first = ends.x - metal::floor(0.5F * (count - (ends.y - ends.x)));
         const metal_spectral_quadrature band{wavelength((first + count + shift) * gap), wavelength((first + shift) * gap), uint(count), 0.5F, 1.0F};
-        return dispersed<most_reads>(uint(count), [&](const float seen) { return read(length * (record.phase + (middle - seen) / (2.0F * half_band))); }, gamut, band);
+        return dispersed<most_reads>(uint(count), [&](const float seen) { return read(length * (middle + (center - seen) / (2.0F * half_band))); }, gamut, band);
     };
     const float parting = metal::saturate(record.dispersion) * metal::saturate(0.5F * length / gap - 1.0F);
     return metal::mix(parting < 1.0F ? exposed() : float4(0.0F), parting > 0.0F ? parted() : float4(0.0F), parting);
@@ -552,7 +549,7 @@ template <typename Place, typename Picture, typename Flow>
 [[gnu::always_inline]] static inline auto view(
     const imaging_path_blur record, const Place site, const Picture picture, const Flow flow, const float share, const metal_working_gamut gamut = rec709_gamut) -> float4 {
     const float farthest = metal::isfinite(record.reach) ? record.reach : metal::length(site.bounds.zw);
-    const float length = imaging_path_blur_length(record, record.seconds > 0.0F ? farthest : 0.0F);
+    const float length = imaging_path_blur_length(record, record.shutter.seconds > 0.0F ? farthest : 0.0F);
     const imaging_blur_walk walk{.gap = site.pixel / metal::max(length, site.pixel), .tents = 1U, .stages = 0U, .reach = 1.0F};
     const auto weighed = [&](const float2 at, const uint) { return entered(picture(at), record.steadiness, 0.0F); };
     const float4 mean = left(along(record, site, weighed, flow, walk, share, gamut), record.steadiness, 0.0F);
@@ -569,12 +566,10 @@ template <typename Place, typename Picture, typename Shape>
 
 }
 
+inline auto imaging_path_blur::middle(const float2 place) const -> float { return shutter.phase + safe_div(metal::dot(float2(shutter.readout), place - 0.5F), float(shutter.seconds)); }
+
 inline auto imaging_path_blur::passing(const float place) const -> float {
-    const float2 ramps = metal::saturate(float2(opening, closing));
-    const float2 blades = metal::max(ramps / metal::max(ramps.x + ramps.y, 1.0F), FLT_EPSILON);
-    const float light = 0.5F + 0.5F * place;
-    const float open = metal::saturate(metal::min(light / blades.x, (1.0F - light) / blades.y));
-    return metal::max(open * gaussian_weight(place * place, softness), blurs::faintest);
+    return metal::max(imaging_shutter_open(shutter, 0.5F + 0.5F * place) * gaussian_weight(place * place, softness), blurs::faintest);
 }
 
 inline auto imaging_path_blur::travelled(const float2 position, const float4 bounds) const -> float2 {
