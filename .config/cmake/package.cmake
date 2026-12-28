@@ -68,10 +68,11 @@ function(target_interface target)
         target_sources(${target} INTERFACE FILE_SET kernels TYPE SOURCES BASE_DIRS "${root}" FILES ${kernels})
     endif()
     target_compile_features(${target} ${scope} c_std_${CMAKE_C_STANDARD})
-    target_compile_options(
-        ${target}
-        INTERFACE "$<$<COMPILE_LANGUAGE:Swift>:SHELL:-Xcc ${CMAKE_C${CMAKE_C_STANDARD}_STANDARD_COMPILE_OPTION}>" "$<BUILD_INTERFACE:$<$<COMPILE_LANGUAGE:Swift>:-I${CMAKE_CURRENT_SOURCE_DIR}>>"
-    )
+    set(importer "$<$<COMPILE_LANGUAGE:Swift>:SHELL:-Xcc ${CMAKE_C${CMAKE_C_STANDARD}_STANDARD_COMPILE_OPTION}>")
+    if(type STREQUAL SHARED_LIBRARY)
+        set(importer "$<BUILD_INTERFACE:${importer}>")
+    endif()
+    target_compile_options(${target} INTERFACE "${importer}" "$<BUILD_INTERFACE:$<$<COMPILE_LANGUAGE:Swift>:-I${CMAKE_CURRENT_SOURCE_DIR}>>")
     include(GNUInstallDirs)
     target_include_directories(${target} INTERFACE "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/${folder}>")
 endfunction()
