@@ -33,7 +33,7 @@ lazy from rasm.records.iterables import grouped, reachable
 def imported(original: OpenTypeFont, face: Face | OrnamentFace, /) -> Outcome[Source]:
     """Reads a TrueType or CFF font into an editable source of a face.
 
-    What the face's coverage excludes is left out, as is `aalt`, which repeats the alternates of other features.
+    What the face's coverage excludes is left out, as is `aalt`, which repeats the alternates of other features. A letter mapped to a blank glyph takes the drawing `isol` sets for it.
     Of the positioning come the anchors marks attach at, the points letters join at (`entry` and `exit`) and the kerning of pairs. The rest, contextual positioning among it, is left to the drawing steps.
 
     Returns:
@@ -126,19 +126,17 @@ def _read(original: OpenTypeFont, face: Face | OrnamentFace, /) -> Outcome[Sourc
                 ),
             ),
         )
+    alone = {parts[0]: targets[0] for index, rules in plain.items() if "isol" in features.get(index, {}) for parts, targets in rules.items() if len(parts) == len(targets) == 1}
+
+    @cache
+    def outline(glyph: str, /) -> Outline:
+        return Outline.of(lambda pen: glyphs[glyph].draw(DecomposingFilterPen(pen, glyphs)))
+
     drawings = tuple(
         glyph
         for native_name, name in named.items()
-        for own in (glyphs[native_name],)
-        for glyph in (
-            Glyph(
-                name=name,
-                advance=own.width,
-                codes=frozenset(encodings.get(native_name, ())),
-                outline=Outline.of(lambda pen: own.draw(DecomposingFilterPen(pen, glyphs))),
-                anchors=anchors.get(native_name, ()),
-            ),
-        )
+        for shown in (native_name if outline(native_name) else alone.get(native_name, native_name),)
+        for glyph in (Glyph(name=name, advance=glyphs[shown].width, codes=frozenset(encodings.get(native_name, ())), outline=outline(shown), anchors=anchors.get(shown, ())),)
         if glyph.outline or glyph.role is not Role.ORNAMENT
     )
     drawn = {glyph.name.text for glyph in drawings}

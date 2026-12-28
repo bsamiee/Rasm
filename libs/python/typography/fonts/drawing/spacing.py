@@ -69,7 +69,7 @@ def _word_space(source: Source, face: Face, scale: float, /) -> float:
     """Word space at the face's ratio of the median gap inside words, held to its band and corrected by the bearings the original adds between words."""
     proportions, script, original = face.proportions, face.script, source.original
     space = original.encoded.get(script.spaces[0])
-    body = 0.25 * original.outline(original.encoded[script.stem]).area
+    body = 0.25 * measures.isolated(original, script.stem).area
     runs = tuple(original.shaped(line, language=language) for language, lines in face.coverage.corpus.prose.items() for line in lines)
     words = tuple(
         tuple(

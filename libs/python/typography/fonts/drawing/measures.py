@@ -6,7 +6,6 @@ lazy import copy
 lazy from functools import cache
 lazy from itertools import product
 
-lazy from expression import option
 lazy from expression.collections import Block
 lazy from expression.extra.result import catch, traverse
 lazy from fontTools.misc.transform import Transform
@@ -102,10 +101,15 @@ def naming[T](change: Callable[[Glyph], T], /) -> Callable[[Glyph], T]:
 def placement(source: Source, stem: int, /) -> Outcome[tuple[Glyph, Box, Transform]]:
     """Returns the source's stem letter, its extent, and the map from its original's drawing to its own by the height and foot of that letter."""
     original = source.original
-    return combined(
-        bounded(source, stem),
-        present("original", f"outline of {source.key(stem)}", option.of_optional(original.encoded.get(stem)).bind(lambda name: option.of_optional(original.outline(name).bounds))),
-    ).map(lambda held, extent: (*held, Transform(scale := held[1].height / extent.height, 0, 0, scale, 0, held[1].ymin - scale * extent.ymin)))
+    return combined(bounded(source, stem), present("original", f"outline of {source.key(stem)}", isolated(original, stem).bounds)).map(
+        lambda held, extent: (*held, Transform(scale := held[1].height / extent.height, 0, 0, scale, 0, held[1].ymin - scale * extent.ymin))
+    )
+
+
+def isolated(original: OpenTypeFont, code: int, /) -> Outline:
+    """Returns the drawing of a letter alone in a font, as `isol` sets it where the glyph it is mapped to is blank."""
+    name = original.encoded.get(code)
+    return Outline() if name is None else original.outline(name) or text_outline(original, chr(code))
 
 
 def text_outline(original: OpenTypeFont, text: str, /) -> Outline:

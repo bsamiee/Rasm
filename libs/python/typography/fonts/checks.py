@@ -404,20 +404,18 @@ def _join_kerning(subject: _Subject, /) -> Iterable[_Breach]:
 
 
 def _joins(subject: _Subject, /) -> Iterable[_Breach]:
-    """Lowest and highest density of a pixel column over a join, composited glyph by glyph against the joined outline, abutting edges short under it and overlaps twice over it."""
+    """Lowest and highest density of a pixel column over a join, composited glyph by glyph against the joined outline, abutting edges short under it and overlaps twice over it. That outline counts for no less than its fuller part, as skia-pathops can lose area where parts nearly coincide."""
     font, (least, most) = subject.font, subject.face.proportions.join_density
 
     def ratios(line: tuple[tuple[str, Outline, Box], ...], size: int, /) -> Iterator[tuple[float, str]]:
         unit, box = font.upem / size, reduce(Box.__or__, (extent for _, _, extent in line))
         left, bottom, right, top = math.floor(box.xmin / unit), math.floor(box.ymin / unit), math.ceil(box.xmax / unit), math.ceil(box.ymax / unit)
         return (
-            (
-                math.fsum(1 - math.prod(1 - cell for cell in row) for row in zip(*(part.densities(column, top - bottom, axis=1) for _, part in parts), strict=True)) / whole,
-                " ".join(name for name, _ in parts),
-            )
+            (math.fsum(1 - math.prod(1 - cell for cell in row) for row in zip(*rows, strict=True)) / whole, " ".join(name for name, _ in parts))
             for column in Box(xmin=left * unit, ymin=bottom * unit, xmax=right * unit, ymax=top * unit).strips(right - left)
             if len(parts := tuple((name, part) for name, outline, extent in line if extent & column and (part := outline & column.outline))) > 1
-            if (whole := math.fsum(Outline.union(*(part for _, part in parts)).densities(column, top - bottom, axis=1)))
+            for joined, *rows in ([outline.densities(column, top - bottom, axis=1) for outline in (Outline.union(*(part for _, part in parts)), *(part for _, part in parts))],)
+            if (whole := max(map(math.fsum, (joined, *rows))))
         )
 
     return (
