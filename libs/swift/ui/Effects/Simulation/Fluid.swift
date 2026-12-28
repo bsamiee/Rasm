@@ -1,12 +1,12 @@
 internal import CoreGraphics
 public import Foundation
-internal import SchedulingLayout
 public import EffectsLayout
 internal import Encoding
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 internal import ParametersLayout
 public import Rendering
+internal import SchedulingLayout
 public import ShadingLayout
 public import SimulationLayout
 
@@ -26,7 +26,7 @@ public import SimulationLayout
         fileprivate var lift: Self {
             var form = unsafe effect_volume.smoke
             unsafe form.vapor = record.stated(as: effect_volume.self).vapor
-            return unsafe Self(form)
+            return Self(form)
         }
 
         public static let smoke = unsafe Self(.smoke)
@@ -166,10 +166,11 @@ public import SimulationLayout
             var scene = unsafe simulation_fluid_scene()
             unsafe (scene.air.temperature, scene.air.density, scene.fuel.heat) = (record.temperature, record.density, record.heat)
             return withUnsafePointer(to: scene) { given in
-                var step = unsafe simulation_fluid_step()
                 let shape = textures[Int(simulation_fluid_role.velocity.rawValue)]
-                unsafe step.cells = (UInt32(shape?.width ?? 1), UInt32(shape?.height ?? 1), UInt32(shape?.depth ?? 1))
-                unsafe (step.scene, step.domain, step.steps, step.time, step.interval) = (given, record.domain, 1, record.seconds - record.step, record.step)
+                let cells = (UInt32(shape?.width ?? 1), UInt32(shape?.height ?? 1), UInt32(shape?.depth ?? 1))
+                var step = unsafe simulation_fluid_step(
+                    scene: given, domain: record.domain, cells: cells, refinement: 1, steps: 1, parts: 1, cycles: 1, even: 0, scheme: .projection, time: record.seconds - record.step,
+                    interval: record.step, sleep: 0, awake: nil)
                 var volume = unsafe field_picture()
                 let role = unsafe simulation_fluid_field_place(&step, quantity, &volume)
                 return textures[Int(role.rawValue)].map { texture in unsafe Field(volume, .picture(.texture(texture), at: \.picture)) }
@@ -182,16 +183,16 @@ public import SimulationLayout
                 UnsafeMutableRawPointer, UnsafePointer<CChar>, UnsafeMutablePointer<simulation_recording>, UnsafeMutablePointer<UnsafeMutableRawPointer?>, UInt32,
                 UnsafeMutablePointer<UnsafeMutableRawPointer?>
             ) -> scheduling_status).self, in: library?.path(percentEncoded: false), keepLoaded: true) {
-            case let found?: found
+            case let found?: unsafe found
             case nil: throw RenderingError.functionNotFound([name])
             }
             var record = held?.record ?? simulation_recording()
             var slots: [UnsafeMutableRawPointer?] = unsafe held?.textures.map { texture in
                 unsafe texture.map { image in unsafe Unmanaged.passUnretained(image as AnyObject).toOpaque() }
             } ?? Array(repeating: nil, count: Int(simulation_fluid_role.measures.rawValue))
-            defer { withExtendedLifetime((call.library, held, queue)) {} }
+            defer { unsafe withExtendedLifetime((call.library, held, queue)) {} }
             try unsafe RenderingError.settling { error in
-                unsafe file.path(percentEncoded: false).withCString { path in
+                file.path(percentEncoded: false).withCString { path in
                     unsafe call.function(Unmanaged.passUnretained(queue as AnyObject).toOpaque(), path, &record, &slots, held == nil ? 1 : 0, error)
                 }
             }
@@ -248,7 +249,10 @@ public import SimulationLayout
             let grids = try unsafe shown.map { row throws(RenderingError) in
                 var (role, volume) = unsafe flown.design.volume(of: row.quantity)
                 unsafe volume.time -= Float((1 - flown.share) * flown.last.seconds)
-                let texture = try sampled[role] ?? flown.texture(role, into: &graph)
+                let texture = switch sampled[role] {
+                case let known?: known
+                case nil: try flown.texture(role, into: &graph)
+                }
                 sampled[role] = texture
                 return unsafe (member: row.member, volume: volume, texture: texture)
             }
@@ -314,7 +318,7 @@ public import SimulationLayout
 
 // --- [DESIGN]
 
-private struct FluidDesign: RecordOverRows {
+private struct FluidDesign: @unsafe RecordOverRows {
     let lists: FieldLists
     let fluid: Fluid
     let domain: simulation_domain
@@ -389,7 +393,8 @@ private struct FluidDesign: RecordOverRows {
                 withUnsafePointer(to: scene) { scene in
                     let step = unsafe simulation_fluid_step(
                         scene: scene, domain: domain, cells: (UInt32(cells.x), UInt32(cells.y), UInt32(cells.z)), refinement: UInt32(clamping: fluid.refinement), steps: UInt32(clamping: fluid.steps),
-                        parts: UInt32(clamping: fluid.parts), cycles: UInt32(clamping: fluid.cycles), even: fluid.isEven ? 1 : 0, scheme: fluid.scheme, time: moment.time - moment.seconds, interval: moment.seconds, sleep: fluid.sleep, awake: arena.list(awake).map { first in unsafe UnsafePointer(first) })
+                        parts: UInt32(clamping: fluid.parts), cycles: UInt32(clamping: fluid.cycles), even: fluid.isEven ? 1 : 0, scheme: fluid.scheme,
+                        time: moment.time - moment.seconds, interval: moment.seconds, sleep: fluid.sleep, awake: arena.list(awake).map { first in unsafe UnsafePointer(first) })
                     return withUnsafePointer(to: step) { step in unsafe read(step, nodes) }
                 }
             }
