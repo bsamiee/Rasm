@@ -16,7 +16,7 @@ internal import simd
     public var frequencyRatios: SIMD4<Float> = SIMD4(1, 1.4, 1.96, 2.744)
     public var seed: UInt32 = 1
     public var turbulence: Float = 0.42
-    public var dispersion: Float = 0.055
+    public var dispersion: Float = 0.01
     public var directions: SIMD4<Double> = SIMD4(0, 0.43 * .pi, 0.83 * .pi, 1.48 * .pi)
     public var weights: SIMD4<Float> = SIMD4(repeating: 1)
     public var rates: SIMD4<Double> = SIMD4(1, 1.27, 0.74, 1.52)

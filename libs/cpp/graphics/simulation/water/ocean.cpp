@@ -263,7 +263,7 @@ auto raise(Plan& plan, simulation_ocean_role role, std::uint32_t side, std::uint
 auto advanced(const simulation_foam_frame& frame) -> simulation_foam_step {
     constexpr auto gone = double{effect_water_foam_gone};
     const auto& foam = frame.foam;
-    const auto steps = [&](double moment) { return std::floor(moment * effect_water_foam_half_life / double{foam.half_life}); };
+    const auto steps = [&](double moment) { return std::floor(moment * double{effect_water_foam_half_life} / double{foam.half_life}); };
     return {
         .window = simulation_foam_window(&foam, &frame.bands, frame.side, frame.time),
         .before = frame.before,

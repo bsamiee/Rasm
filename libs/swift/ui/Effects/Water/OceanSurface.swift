@@ -1,3 +1,4 @@
+internal import CoreGraphics
 public import EffectsLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
@@ -9,9 +10,27 @@ internal import Synchronization
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @MemberwiseInit(.public) public struct OceanSurface: ComputeEffect {
+    @MemberwiseInit(.public) public struct Ripples: Hashable, Sendable {
+        @Init(label: "_") public var heights: Field
+        public var corner: SIMD2<Float>
+        public var size: SIMD2<Float>
+        public var highest: Float = 0.1
+        public var cells: Int = 256
+    }
+
+    private final class Foam: Sendable {
+        let stream = Pass.Plan.Stream()
+        private let windows = Mutex<[Int: effect_water_window]>([:])
+
+        func keep(_ window: effect_water_window, at index: Int) { windows.withLock { windows in windows = [index - 1: windows[index - 1], index: window].compactMapValues(\.self) } }
+
+        func window(at index: Int) -> effect_water_window? { windows.withLock { windows in windows[index] } }
+    }
+
     @Init(label: "_") public var sea: simulation_ocean_sea = .breeze
     public var look: effect_water_look = .sea
     public var foam: simulation_foam? = .whitecaps
+    public var ripples: Ripples? = nil
     @Init(label: "in") public var scene: EffectScene = EffectScene()
     public var lamps: [metal_light] = []
     public var sunlight: (any MTLTexture)? = nil
@@ -20,7 +39,7 @@ internal import Synchronization
     public var foamResolution: Int = 512
     public var steps: Int = 24
     public var samples: Int = 8
-    public var clock: SimulationClock = SimulationClock()
+    public var clock: SimulationClock = SimulationClock(mostSteps: 32)
 
     public var drivers: EffectDriver { .clock }
 
@@ -30,20 +49,20 @@ internal import Synchronization
         let bands = withUnsafePointer(to: sea) { sea in unsafe simulation_ocean_bands(sea, UInt32(clamping: resolution)) }
         let target = try graph.effectTexture(like: textures.destination, format: .rgba16Float, label: "Effects.Ocean")
         let views = try scene.views(of: target)
-        let whitened = try foam.map { foam throws(RenderingError) in try spread(foam, over: bands, to: frame.context.time, session: textures.session, into: &graph) }
+        let foam = try foam.map { foam throws(RenderingError) in try spread(foam, over: bands, to: frame.context.time, session: textures.session, into: &graph) }
         let fields: [effect_water_role: (any MTLTexture)?] = [
-            .scene: light, .depth: scene.depth, .whole: scene.whole?.light, .whole_depth: scene.whole?.depth, .waves: try raised(over: bands, at: frame.context.time, into: &graph), .foam: whitened?.age,
-            .sunlight: sunlight, .surroundings: scene.surroundings?.radiance
+            .scene: light, .depth: scene.depth, .whole: try textures.leveled(scene.whole?.light, into: &graph), .whole_depth: scene.whole?.depth,
+            .waves: try raised(over: bands, at: frame.context.time, into: &graph), .foam: foam?.age, .sunlight: sunlight, .surroundings: scene.surroundings?.radiance
         ]
-        let (window, surroundings) = (whitened?.window ?? effect_water_window(), scene.environment)
-        let plan = Pass.Plan(
-            size: SIMD2(target.width, target.height), reading: fields.mapValues { image in image.map { image in .texture(image) } }, writing: [.picture: .texture(target)],
-            library: .bundle(EffectLibrary.bundle)
-        ) { [look, lamps, level, steps, samples] request, storage, bytes, refusal in
+        let given = try fields.mapValues { image in image.map { image in Pass.Plan.Resource.texture(image) } }.merging(laid(of: textures, in: frame, into: &graph)) { _, laid in laid }
+        let region = ripples.map { ripples in effect_water_ripples(corner: packed_float2(ripples.corner), size: packed_float2(ripples.size), highest: ripples.highest) }
+        let surroundings = scene.environment
+        let plan = Pass.Plan(size: SIMD2(target.width, target.height), reading: given, writing: [.picture: .texture(target)], library: .bundle(EffectLibrary.bundle)) {
+            [look, lamps, level, steps, samples] request, storage, bytes, refusal in
             lamps.withUnsafeBufferPointer { lamps in
                 let scene = unsafe effect_water_scene(
-                    look: look, bands: bands, window: window, ripples: effect_water_ripples(), view: views.seen, whole: views.whole, surroundings: surroundings, lamps: lamps.baseAddress, lamp_count: UInt32(clamping: lamps.count),
-                    level: level, steps: UInt32(clamping: steps), samples: UInt32(clamping: samples), encoding: linear)
+                    look: look, bands: bands, window: foam?.window ?? effect_water_window(), ripples: region ?? effect_water_ripples(), view: views.seen, whole: views.whole, surroundings: surroundings,
+                    lamps: lamps.baseAddress, lamp_count: UInt32(clamping: lamps.count), level: level, steps: UInt32(clamping: steps), samples: UInt32(clamping: samples), encoding: linear)
                 return withUnsafePointer(to: scene) { scene in unsafe effect_water_plan(scene, request, storage, bytes, refusal) }
             }
         }
@@ -62,20 +81,18 @@ internal import Synchronization
         }
     }
 
+    private func laid(of textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> [effect_water_role: Pass.Plan.Resource?] {
+        switch ripples {
+        case nil: return [:]
+        case let ripples?:
+            let region = EffectFrame(size: CGSize(width: Double(ripples.size.x), height: Double(ripples.size.y)), context: frame.context, budget: frame.budget)
+            let grid = try SimulationSpace(metersAcross: ripples.size.min(), cells: ripples.cells).grid(in: region)
+            let now = SimulationStep(index: 0, time: frame.context.time, seconds: 0)
+            return try grid.volumes([(effect_water_role.ripples, ripples.heights, .r16Float)], at: now, showing: nil, of: textures, in: region, into: &graph)
+        }
+    }
+
     // --- [FOAM]
-
-    private struct Spread: Sendable {
-        let stream = Pass.Plan.Stream()
-        let windows = Windows()
-    }
-
-    private final class Windows: Sendable {
-        private let held = Mutex<[Int: effect_water_window]>([:])
-
-        func keep(_ window: effect_water_window, of step: SimulationStep) { held.withLock { held in held = held.filter { index, _ in index == step.index - 1 }.merging([step.index: window]) { _, new in new } } }
-
-        func window(at index: Int) -> effect_water_window? { held.withLock { held in held[index] } }
-    }
 
     private func spread(
         _ foam: simulation_foam, over bands: effect_water_bands, to time: Double, session: ComputeEffectSession, into graph: inout PassGraph
@@ -84,30 +101,29 @@ internal import Synchronization
         func window(at time: Double) -> effect_water_window {
             withUnsafePointer(to: foam) { foam in withUnsafePointer(to: bands) { bands in unsafe simulation_foam_window(foam, bands, side, time) } }
         }
-        func plan(of step: SimulationStep, on spread: Spread, under waves: (any MTLTexture)? = nil) -> Pass.Plan {
-            let before = spread.windows.window(at: step.index - 1) ?? window(at: step.time - step.seconds)
+        func plan(of step: SimulationStep, on state: Foam, under waves: (any MTLTexture)? = nil) -> Pass.Plan {
+            let before = state.window(at: step.index - 1) ?? window(at: step.time - step.seconds)
             let frame = simulation_foam_frame(foam: foam, before: before, bands: bands, side: side, time: step.time, interval: Float(step.seconds))
             return Pass.Plan(
-                simulation_foam_plan, frame, size: SIMD2(foamResolution, foamResolution), reading: [simulation_foam_role.waves: waves.map { waves in .texture(waves) }], stream: spread.stream,
+                simulation_foam_plan, frame, size: SIMD2(foamResolution, foamResolution), reading: [simulation_foam_role.waves: waves.map { waves in .texture(waves) }], stream: state.stream,
                 step: step.index, library: .bundle(EffectLibrary.bundle))
         }
-        let shown = window(at: time)
         var clock = clock
         clock.mostLag = max(clock.mostLag, Double(effect_water_foam_gone + 1) / Double(effect_water_foam_half_life) * Double(foam.half_life))
-        let (spread, last, share) = try session.evolve(
-            Self.self, for: bands.tile, over: [foamResolution, foamResolution, Int(shown.rings)], clock: clock, to: time, into: &graph,
+        let (state, last, share) = try session.evolve(
+            Self.self, for: bands.tile, over: [foamResolution, foamResolution, Int(window(at: time).rings)], clock: clock, to: time, into: &graph,
             make: { allocator throws(RenderingError) in
-                let spread = Spread()
-                try spread.stream.allocate(plan(of: .first, on: spread), on: allocator.device, reusing: allocator.earlier)
-                allocator.track(spread.stream.allocations)
-                return spread
+                let state = Foam()
+                try state.stream.allocate(plan(of: .first, on: state), on: allocator.device, reusing: allocator.earlier)
+                allocator.track(state.stream.allocations)
+                return state
             },
-            step: { spread, step, graph throws(RenderingError) in
-                _ = try graph.encode(plan(of: step, on: spread, under: raised(over: bands, at: step.time, into: &graph)))
-                spread.windows.keep(window(at: step.time), of: step)
+            step: { state, step, graph throws(RenderingError) in
+                _ = try graph.encode(plan(of: step, on: state, under: raised(over: bands, at: step.time, into: &graph)))
+                state.keep(window(at: step.time), at: step.index)
             })
-        let (before, after) = spread.stream.states(of: simulation_foam_role.age, at: last.index)
-        let index = share > 0 ? last.index : last.index - 1
-        return ((share > 0 ? after : before)?.texture, spread.windows.window(at: index) ?? window(at: last.time - (share > 0 ? 0 : last.seconds)))
+        let ages = state.stream.states(of: simulation_foam_role.age, at: last.index)
+        let shown = share > 0 ? (age: ages.current, index: last.index, time: last.time) : (age: ages.before, index: last.index - 1, time: last.time - last.seconds)
+        return (shown.age?.texture, state.window(at: shown.index) ?? window(at: shown.time))
     }
 }
