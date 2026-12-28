@@ -3,7 +3,6 @@ import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { hashFile, hashObject } from '@nx/devkit/internal';
 import { CMakeTree } from '@rasm/nx-cpp/cmake-tree';
-import { ContentStore } from '@rasm/nx-cpp/content-store';
 import { Includes } from '@rasm/nx-cpp/includes';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
@@ -61,7 +60,7 @@ const gathered = (shaders: readonly { readonly unit: string; readonly findings: 
         .map(({ text, unit, stopped }) => `${text}stops ${stopped > 1 ? `${stopped} files` : unit}\n`);
 
 const analysis = Effect.fnUntraced(function* (root: string) {
-    const { xcrun, seat, sidecar, compile, analyze } = yield* MetalCompiler(root);
+    const { capacity, xcrun, seat, sidecar, compile, analyze } = yield* MetalCompiler(root);
     const inspected = Effect.fnUntraced(function* (unit: string, instructions: number, at: string) {
         const air = yield* xcrun(['metal-opt', '-S', at, '-o', '-']);
         const counted = air.hasExitCode(0) ? yield* xcrun(['metal-opt', ...Air.counting], { stdin: Stream.encodeText(Stream.make(Air.native(air.stdout))) }) : air;
@@ -91,7 +90,7 @@ const analysis = Effect.fnUntraced(function* (root: string) {
         ];
         return { text: yield* encodeFindings(failed ? diagnosed(root, unit, { text: counted.stderr, failed }) : refused), failed };
     });
-    return Effect.fnUntraced(function* <S extends { readonly unit: string; readonly words: readonly string[]; readonly instructions: number }>(shader: S) {
+    const check = Effect.fnUntraced(function* <S extends { readonly unit: string; readonly words: readonly string[]; readonly instructions: number }>(shader: S) {
         const { unit, words, instructions } = shader;
         const compiled = yield* compile(unit, words);
         const read = Effect.gen(function* () {
@@ -101,6 +100,7 @@ const analysis = Effect.fnUntraced(function* (root: string) {
         const findings = compiled.failed ? [] : yield* read;
         return { ...shader, reused: compiled.reused, findings: [...diagnosed(root, unit, compiled), ...findings] };
     });
+    return { capacity, check };
 });
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -114,7 +114,7 @@ const analyzeExecutor = executor.batch(
     }).annotate({ description: 'Compiles shaders, inspects LLVM AIR, and runs Metal static analysis. Paths select shaders below them and shaders that include a file there. An explicitly named header is also analyzed in each selected reader context' }),
     (batch, { root, projectGraph, requested, parallel }) =>
         Effect.gen(function* () {
-            const each = { concurrency: Math.min(parallel, ContentStore.places) };
+            const each = { concurrency: parallel };
 
             // --- [SELECTION]
 
@@ -197,8 +197,8 @@ const analyzeExecutor = executor.batch(
             // --- [ANALYSIS]
 
             const shaders = new Map(tasks.flatMap(({ units }) => [...units]));
-            const check = yield* analysis(root);
-            const analyzed = new Map(yield* Effect.forEach(shaders, ([key, shader]) => Effect.map(check(shader), (report) => [key, report] as const), each));
+            const { capacity, check } = yield* analysis(root);
+            const analyzed = new Map(yield* Effect.forEach(shaders, ([key, shader]) => Effect.map(check(shader), (report) => [key, report] as const), { concurrency: Math.min(parallel, capacity) }));
             return tasks.map(({ id, total, units }) => {
                 const covered = units
                     .keys()

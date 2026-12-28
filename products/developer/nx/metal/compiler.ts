@@ -31,13 +31,13 @@ const MetalCompiler = Object.assign(
         const base = Array.findFirst([process.env['METAL_AIR_CACHE_DIR'], process.env['CCHROOT']].filter(Predicate.isNotUndefined), String.isNonEmpty);
         const cacheName = 'metal-air';
         const metalCache = yield* Option.match(base, { onNone: () => UserDirectories.make().cache(cacheName), onSome: (dir) => Effect.succeed(join(dir, cacheName)) });
-        const { seat, remember, sidecar } = yield* ContentStore(root, join(metalCache, 'places'));
+        const { capacity, seat, remember, sidecar } = yield* ContentStore(root, join(metalCache, 'places'));
         const includes = new Includes({ root });
         const located = (path: string) => includes.located(resolve(root, path));
         const xcrun = (words: Array.NonEmptyReadonlyArray<string>, options?: Parameters<typeof runProcess<never, never>>[1]) => runProcess(['nice', 'xcrun', '--sdk', 'macosx', ...words], { cwd: root, accepts: ({ status }) => status._tag === 'Exited', ...options });
         const queried = Effect.map(
             Effect.forEach([['--show-sdk-build-version'], ['metal', '--version']] as const, (words) => xcrun(words, { accepts: (result) => result.hasExitCode(0) })),
-            (ended) => ended.map(({ stdout }) => stdout.split('\n', 1).join('')).join(' '),
+            (ended) => ended.map(({ lines }) => lines[0]).join(' '),
         );
         const toolchain = stated ?? (yield* queried);
         const identity = [DRIVER, toolchain, ENVIRONMENT.map((name) => process.env[name])];
@@ -92,7 +92,7 @@ const MetalCompiler = Object.assign(
                 seat(Effect.all([Clock.currentTimeMillis, xcrun(['metal', ...options, ...files, '-o', output])])).pipe(Effect.map(([started, ended]) => ({ started, text: ended.stderr, failed: !ended.hasExitCode(0), files: ended.hasExitCode(0) ? Option.some(files) : Option.none() }))),
             );
         });
-        return { xcrun, seat, remember, sidecar, link, compile: compiling(['-fno-finite-loops', '-gline-tables-only', '-frecord-sources', '-c'], textures), analyze: compiling(['--analyze', '--analyzer-output', 'text'], () => Effect.succeed([])) };
+        return { capacity, xcrun, seat, remember, sidecar, link, compile: compiling(['-fno-finite-loops', '-gline-tables-only', '-frecord-sources', '-c'], textures), analyze: compiling(['--analyze', '--analyzer-output', 'text'], () => Effect.succeed([])) };
     }),
     { environment: ENVIRONMENT, textures: TEXTURES },
 );
