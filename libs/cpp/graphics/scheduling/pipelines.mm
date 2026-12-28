@@ -191,8 +191,8 @@ auto draws_as(const Kernel& held, const Kernel& wanted, std::uint32_t index) -> 
     const auto graph = [](const Kernel& kernel) static {
         return kernel.chain.transform([](const Chain& chain) static { return Chain{.name = chain.name, .steps = {}, .advance = chain.advance, .inputs = chain.inputs}; });
     };
-    return held.name == wanted.name && held.reachable == wanted.reachable && held.library == wanted.library && covers(held.constants, wanted.constants) && graph(held) == graph(wanted)
-           && held.raster == wanted.raster && std::ranges::equal(steps_of(held), steps_of(wanted), alike);
+    return held.name == wanted.name && held.reachable == wanted.reachable && held.direct == wanted.direct && held.library == wanted.library && covers(held.constants, wanted.constants)
+           && graph(held) == graph(wanted) && held.raster == wanted.raster && std::ranges::equal(steps_of(held), steps_of(wanted), alike);
 }
 
 }
@@ -231,11 +231,7 @@ struct Pipelines::Compilation {
 // --- [KERNELS]
 
 auto Kernel::operator<(const Kernel& other) const -> bool {
-    const auto key = [](const Kernel& kernel) static {
-        return std::tuple<const std::string&, const std::vector<Constant>&, const std::vector<std::string>&, const std::optional<Chain>&, const std::optional<Raster>&, const void*>{
-            kernel.name, kernel.constants, kernel.reachable, kernel.chain, kernel.raster, (__bridge const void*)kernel.library
-        };
-    };
+    const auto key = [](const Kernel& kernel) static { return std::tuple{kernel.specialization(), (__bridge const void*)kernel.library}; };
     return key(*this) < key(other);
 }
 
@@ -607,7 +603,7 @@ auto Pipelines::describe_earlier(const Kernel& kernel, const Raster& raster) con
             return required<id<MTLFunction>>(made, error, std::format("function '{}'", name));
         });
     };
-    return valid({{.holds = kernel.reachable.empty() && !kernel.chain && raster.primitive != scheduling_primitive_mesh,
+    return valid({{.holds = kernel.reachable.empty() && kernel.direct.empty() && !kernel.chain && raster.primitive != scheduling_primitive_mesh,
                      .cause = Cause::unsupported,
                      .reason = "an open Metal 3 pass takes draws of whole functions, none of them linked or a mesh"}})
         .and_then([&] { return data::outcomes::traverse(std::array{raster.vertex, kernel.name}, found); })
@@ -660,15 +656,21 @@ auto Pipelines::describe_raster(const Kernel& kernel, const Raster& raster, MTL4
 
 auto Pipelines::describe_pipeline(const Kernel& kernel) const -> std::expected<MTL4PipelineDescriptor*, Failure> {
     NSMutableArray<MTL4FunctionDescriptor*>* const linked = [NSMutableArray new];
-    const auto link = [&](MTL4FunctionDescriptor* found) { [linked addObject:found]; };
+    NSMutableArray<MTL4FunctionDescriptor*>* const direct = [NSMutableArray new];
+    const auto append = [](NSMutableArray<MTL4FunctionDescriptor*>* functions) static { return [functions](MTL4FunctionDescriptor* found) { [functions addObject:found]; }; };
+    const auto resolve = [&](const std::vector<std::string>& names, auto record) {
+        return data::outcomes::each(names, [&](const std::string& name) { return function(kernel, {.name = name}).transform(record); });
+    };
     return valid({{.holds = !kernel.chain || (!kernel.chain->steps.empty() && kernel.chain->inputs > 1U), .reason = "a chain names a step at least, and each takes a value and a record"}})
-        .and_then([&] { return data::outcomes::each(kernel.reachable, [&](const std::string& name) { return function(kernel, {.name = name}).transform(link); }); })
-        .and_then([&] { return data::outcomes::each(kernel.chain, [&](const Chain& chain) { return stitched(kernel, chain).transform(link); }); })
+        .and_then([&] { return resolve(kernel.reachable, append(linked)); })
+        .and_then([&] { return resolve(kernel.direct, append(direct)); })
+        .and_then([&] { return data::outcomes::each(kernel.chain, [&](const Chain& chain) { return stitched(kernel, chain).transform(append(linked)); }); })
         .and_then([&] { return function(kernel, {.name = kernel.name, .constants = kernel.constants}); })
         .and_then([&](MTL4FunctionDescriptor* entry) {
             MTL4StaticLinkingDescriptor* const linking = [MTL4StaticLinkingDescriptor new];
             linking.functionDescriptors = linked;
-            MTL4StaticLinkingDescriptor* const wanted = linked.count == 0U ? nil : linking;
+            linking.privateFunctionDescriptors = direct;
+            MTL4StaticLinkingDescriptor* const wanted = linked.count + direct.count == 0U ? nil : linking;
             const auto dispatched = [&] -> std::expected<MTL4PipelineDescriptor*, Failure> {
                 MTL4ComputePipelineDescriptor* const descriptor = [MTL4ComputePipelineDescriptor new];
                 descriptor.computeFunctionDescriptor = entry;

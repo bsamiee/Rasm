@@ -21,7 +21,6 @@
 #include <string>
 #include <string_view>
 #include <thread>
-#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -175,10 +174,7 @@ auto copied(const Copy& copy) -> void {
 
 // --- [KERNELS]
 
-auto Kernel::operator<(const Kernel& other) const -> bool {
-    const auto key = [](const Kernel& kernel) static { return std::tie(kernel.name, kernel.constants, kernel.reachable, kernel.chain, kernel.raster); };
-    return key(*this) < key(other);
-}
+auto Kernel::operator<(const Kernel& other) const -> bool { return specialization() < other.specialization(); }
 
 // --- [CACHES]
 

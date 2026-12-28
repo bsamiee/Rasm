@@ -20,6 +20,7 @@
 #include <ranges>
 #include <span>
 #include <string>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 #include <variant>
@@ -89,10 +90,13 @@ struct Kernel {
     std::string name;
     std::vector<Constant> constants{};
     std::vector<std::string> reachable{};
+    std::vector<std::string> direct{};
     std::optional<Chain> chain{};
     id<MTLLibrary> _Nullable library{};
     std::optional<std::uint32_t> omitted{};
     std::optional<Raster> raster{};
+
+    auto specialization() const [[clang::lifetimebound]] { return std::tie(name, constants, reachable, direct, chain, raster); }
 
     auto operator<(const Kernel& other) const -> bool;
 };
