@@ -46,7 +46,7 @@ internal import simd
     private func record(in gamut: Gamut = .sRGB, applied weight: Float? = nil) -> imaging_gain_map {
         imaging_gain_map(
             least: lanes(minimumLogGain), greatest: lanes(maximumLogGain), gamma: lanes(gamma), standard_offset: lanes(standardOffset), alternate_offset: lanes(hdrOffset),
-            luminance: .init(channels == .rgb ? .zero : gamut.luminanceWeights), weight: weight ?? 0, applied: weight == nil ? 0 : 1)
+            luminance: .init(channels == .rgb ? .zero : gamut.luminanceWeights), weight: weight ?? 0, applied: weight == nil ? 0 : 1, origin: .init(), whole: .init())
     }
 
     private func weight(on display: Float) -> Float {
@@ -66,7 +66,7 @@ internal import simd
 
     public func encodeGain(standard: any MTLTexture, hdr: any MTLTexture, in gamut: Gamut = .sRGB, to gain: any MTLTexture, into graph: inout PassGraph) throws(RenderingError) {
         try refuseFault()
-        try graph.encode(record(in: gamut).passes(standard: standard, other: hdr, into: gain))
+        try graph.encode(record(in: gamut).plan(of: standard, with: hdr, into: gain))
     }
 
     private func refuseFault() throws(RenderingError) {

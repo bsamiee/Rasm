@@ -10,11 +10,14 @@
     constant imaging_gain_map& settings [[buffer(0)]]) {
     const imaging_gain_map map = settings;
     const uint2 position = grid_position();
-    const auto averaged = [&](const metal::texture2d<float, metal::access::read> picture) {
-        const float2 cell = float2(texture_extent(picture)) / float2(texture_extent(output));
-        return area_average(picture, shading::sample_position(position) * cell, metal::max(cell, 1.0F));
+    const auto averaged = [](const metal::texture2d<float, metal::access::read> picture, const uint2 at, const uint2 extent) {
+        const float2 cell = float2(texture_extent(picture)) / float2(extent);
+        return area_average(picture, shading::sample_position(at) * cell, metal::max(cell, 1.0F));
     };
-    const float4 first = averaged(standard);
-    const float4 second = averaged(other);
+    const uint2 extent = texture_extent(output);
+    const uint2 whole = map.applied != 0U ? metal::max(uint2(map.whole.x, map.whole.y), extent) : extent;
+    const uint2 origin = map.applied != 0U ? uint2(map.origin.x, map.origin.y) : uint2(0U);
+    const float4 first = averaged(standard, position, extent);
+    const float4 second = averaged(other, position + origin, whole);
     output.write(map.applied != 0U ? map.shown(first, second) : map.measured(first, second), position);
 }

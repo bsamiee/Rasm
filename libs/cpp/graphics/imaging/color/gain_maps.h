@@ -1,13 +1,28 @@
 #pragma once
 
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/spaces.h"
+#else
+#include <stddef.h>
+
+#include "graphics/scheduling/plan.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+typedef enum __attribute__((enum_extensibility(closed))) imaging_gain_map_role : uint32_t {
+    imaging_gain_map_role_standard MEANING("Picture for a display without headroom, premultiplied linear light"),
+    imaging_gain_map_role_other MEANING("The map to apply, over the whole picture at any size, or the alternate picture to measure it from"),
+    imaging_gain_map_role_mapped MEANING("The picture for the display at hand, or the map measured, each texel from all the light it covers")
+} imaging_gain_map_role;
 
 typedef struct SUBJECT(tone) imaging_gain_map {
     packed_float3 least MEANING("Stops from the standard picture to the alternate one where the map holds 0");
@@ -18,6 +33,8 @@ typedef struct SUBJECT(tone) imaging_gain_map {
     packed_float3 luminance MEANING("Shares of red, green and blue in the light that one gain for all of them is taken from. 0 for a gain of each");
     float weight PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Way from the standard picture to the alternate one, by what the display can show now");
     uint32_t applied MEANING("1 to turn the standard picture into the alternate one by its map, 0 to measure the map from both");
+    metal_grid_origin origin SUPPLIED("Pixel of the whole picture at the first pixel of this one, where a map is applied to a part of it");
+    metal_grid_origin whole SUPPLIED("Pixels of the whole picture, which the map lies over, 0 where this one is all of it");
 
 #ifdef __METAL_VERSION__
     auto measured(const float4 standard, const float4 alternate) const -> float4 {
@@ -44,4 +61,15 @@ typedef struct SUBJECT(tone) imaging_gain_map {
 #endif
 } imaging_gain_map;
 
-static_assert(sizeof(imaging_gain_map) == 80U && alignof(imaging_gain_map) == 4U);
+static_assert(sizeof(imaging_gain_map) == 96U && alignof(imaging_gain_map) == 4U);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+#ifndef __METAL_VERSION__
+[[gnu::nothrow]] MEANING("Pass that measures the gain between two pictures, or turns one into the other by it") size_t imaging_gain_map_plan(
+    const imaging_gain_map* _Nonnull map, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+#ifdef __cplusplus
+}
+#endif
+#endif

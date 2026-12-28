@@ -10,18 +10,17 @@ internal import ShadingLayout
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension imaging_gain_map: ImageKernel {
-    public static let function = "imaging_gain_mapped"
-
+extension imaging_gain_map {
     public static func spanning(stops: ClosedRange<Float>, gamma: Float = 1, offset: Float = 1 / 64, luminance: SIMD3<Float> = .zero) -> Self {
         let lanes: (Float) -> packed_float3 = { value in .init(SIMD3(repeating: value)) }
         return Self(
             least: lanes(stops.lowerBound), greatest: lanes(stops.upperBound), gamma: lanes(gamma), standard_offset: lanes(offset), alternate_offset: lanes(offset), luminance: .init(luminance),
-            weight: 1, applied: 0)
+            weight: 1, applied: 0, origin: .init(), whole: .init())
     }
 
-    public func passes(standard: any MTLTexture, other: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
-        [try ImageGPU.pass(self, into: target, sampling: [standard, other])]
+    public func plan(of standard: any MTLTexture, with other: any MTLTexture, into mapped: any MTLTexture) -> Pass.Plan {
+        let reading: [imaging_gain_map_role: Pass.Plan.Resource?] = [.standard: .texture(standard), .other: .texture(other)]
+        return Pass.Plan(unsafe imaging_gain_map_plan, self, reading: reading, writing: [.mapped: .texture(mapped)], library: .imaging)
     }
 
     fileprivate var isShared: Bool { [luminance.x, luminance.y, luminance.z].contains { share in share != 0 } }
@@ -55,7 +54,7 @@ extension Renderer {
         let target = try queue.makeTexture(width: width, height: height, pixelFormat: map.isShared ? .r8Unorm : .bgra8Unorm, usage: [.shaderRead, .shaderWrite], storageMode: .shared)
         var measuring = map
         measuring.applied = 0
-        _ = try await run(measuring.passes(standard: shown, other: bright, into: target))
+        _ = try await run([.plan(measuring.plan(of: shown, with: bright, into: target))])
         let row = width * (map.isShared ? 1 : 4)
         let codes = unsafe [UInt8](unsafeUninitializedCapacity: row * height) { bytes, count in
             unsafe target.getBytes(bytes.baseAddress.unsafelyUnwrapped, bytesPerRow: row, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
