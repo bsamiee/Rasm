@@ -1,8 +1,8 @@
+using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Content;
-using Rasm.RhinoCommon.Render.Renderers;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
