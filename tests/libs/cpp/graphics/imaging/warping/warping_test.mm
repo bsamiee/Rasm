@@ -199,7 +199,7 @@ TEST_CASE("Rows read in turn each see their own moment", "[gpu][warp]") {
     with_image(side, side, [](const Image& image) static {
         const auto source = image.plane(side, side, [](NSUInteger x, NSUInteger) static { return std::array{static_cast<float>(x), 0.0F, 0.0F, 1.0F}; });
         auto sampling = sampled(metal_wrap_mode_code_clamp, 2U);
-        sampling.shutter.readout = {0.0F, 0.02F};
+        sampling.shutter.readout = packed_float2{0.0F, 0.02F};
         const auto shown = warped(image, {{.picture = source, .content = warp_content_averaged}}, sampling, {chained({shifted(0)}), chained({shifted(8)})}).front();
         std::ranges::for_each(std::views::indices(side), [&](NSUInteger y) {
             CAPTURE(y);
@@ -370,8 +370,8 @@ TEST_CASE("The bound of a tile holds what its pixels read, and little more", "[g
         image.each_pixel(measured, [&](NSUInteger x, NSUInteger y, const auto& bounds) {
             CAPTURE(x, y);
             const auto low = std::array{static_cast<float>(x * tile), static_cast<float>(y * tile)};
-            const auto reach =
-                imaging_warp_reach(&sampling, moment.data(), moment.size(), {static_cast<float>(side), static_cast<float>(side)}, {.low = {low[0], low[1]}, .high = {low[0] + tile, low[1] + tile}});
+            const auto reach = imaging_warp_reach(
+                &sampling, moment.data(), moment.size(), packed_float2{static_cast<float>(side), static_cast<float>(side)}, {.low = {low[0], low[1]}, .high = {low[0] + tile, low[1] + tile}});
             const auto within = [&](float edge) { return std::clamp(edge, 0.0F, static_cast<float>(side)); };
             CHECK(reach.source.low.x <= within(bounds[0]) + 1e-3F);
             CHECK(reach.source.low.y <= within(bounds[1]) + 1e-3F);
@@ -386,7 +386,7 @@ TEST_CASE("A chain reaches as far as its maps move, and no farther where they mo
     const auto sampling = sampled(metal_wrap_mode_code_clamp);
     const auto reached = [&](const std::vector<std::byte>& map) {
         const auto moment = chained({map});
-        return imaging_warp_reach(&sampling, moment.data(), moment.size(), {400, 200}, {.low = {0, 0}, .high = {400, 200}}).farthest;
+        return imaging_warp_reach(&sampling, moment.data(), moment.size(), packed_float2{400, 200}, {.low = {0, 0}, .high = {400, 200}}).farthest;
     };
     CHECK_THAT(reached(shifted(12, -7)).x, Catch::Matchers::WithinAbs(13.0, 1e-3));
     CHECK_THAT(reached(shifted(12, -7)).y, Catch::Matchers::WithinAbs(8.0, 1e-3));

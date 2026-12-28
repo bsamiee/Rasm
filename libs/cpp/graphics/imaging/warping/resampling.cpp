@@ -50,6 +50,11 @@ struct Range {
     friend auto operator*(const Range& first, const Range& second) -> Range { return first.scaled(second.low).joined(first.scaled(second.high)); }
 };
 
+struct Point {
+    float x;
+    float y;
+};
+
 struct Area {
     Range across;
     Range down;
@@ -72,7 +77,9 @@ struct Area {
         return {.low = std::hypot(right.nearest(), below.nearest()), .high = std::hypot(right.farthest(), below.farthest())};
     }
 
-    auto corners() const -> std::array<packed_float2, 4> { return {{{across.low, down.low}, {across.high, down.low}, {across.high, down.high}, {across.low, down.high}}}; }
+    auto corners() const -> std::array<Point, 4> {
+        return {{{.x = across.low, .y = down.low}, {.x = across.high, .y = down.low}, {.x = across.high, .y = down.high}, {.x = across.low, .y = down.high}}};
+    }
 
     friend auto operator+(const Area& first, const Area& second) -> Area { return {.across = first.across + second.across, .down = first.down + second.down}; }
 
@@ -154,18 +161,18 @@ auto stated(const Area& from, packed_float2 farthest, const Frame& frame) -> Mov
 
 auto projected(const Area& from, const metal_packed_float4x4& matrix) -> Move {
     struct Seen {
-        packed_float2 at;
-        packed_float2 way;
+        Point at;
+        Point way;
         float delay;
         float depth;
     };
 
-    const auto corner = [&](packed_float2 at) {
+    const auto corner = [&](const Point& at) {
         const auto& [across, down, forward, origin] = matrix.rows;
         const auto along = [&](float right, float below, float begun) { return (at.x * right) + (at.y * below) + begun; };
         const auto depth = along(across.w, down.w, origin.w);
-        const packed_float2 seen{along(across.x, down.x, origin.x) / depth, along(across.y, down.y, origin.y) / depth};
-        return Seen{.at = seen, .way = {seen.x - at.x, seen.y - at.y}, .delay = along(across.z, down.z, origin.z), .depth = depth};
+        const Point seen{.x = along(across.x, down.x, origin.x) / depth, .y = along(across.y, down.y, origin.y) / depth};
+        return Seen{.at = seen, .way = {.x = seen.x - at.x, .y = seen.y - at.y}, .delay = along(across.z, down.z, origin.z), .depth = depth};
     };
     const auto corners = from.corners() | std::views::transform(corner) | std::ranges::to<std::vector>();
     const auto spanned = [&](auto member) {
@@ -186,7 +193,8 @@ auto projected(const Area& from, const metal_packed_float4x4& matrix) -> Move {
 
 auto pictured(const Area& from, const Warp_picture& picture, const Frame& frame) -> Move {
     auto move = stated(from, picture.farthest, frame);
-    const auto lags = std::ranges::any_of(picture.gain.rows, [](const packed_float4& row) static { return row.z != 0.0F; });
+    const auto& [right, below, back, begun] = picture.gain.rows;
+    const auto lags = right.z != 0.0F || below.z != 0.0F || back.z != 0.0F || begun.z != 0.0F;
     move.delay = lags ? Range::endless() : Range{.low = 0.0F, .high = 0.0F};
     return move;
 }
@@ -387,7 +395,7 @@ auto reads_of(const Area& cell, std::span<const std::byte> chain, const Warp_sam
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-extern "C" auto imaging_warp_reach(const Warp_sampling* sampling, const void* moments, std::size_t bytes, packed_float2 extent, Warp_box part) -> Warp_reach {
+extern "C" auto imaging_warp_reach(const Warp_sampling* sampling, const void* moments, std::size_t bytes, packed_float2 extent, Warp_box part) noexcept -> Warp_reach {
     constexpr auto cuts = 8UZ;
 #pragma clang unsafe_buffer_usage begin
     const std::span stored{static_cast<const std::byte*>(moments), bytes};

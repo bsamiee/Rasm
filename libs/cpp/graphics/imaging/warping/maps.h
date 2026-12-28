@@ -398,7 +398,11 @@ template <typename Plane>
     const float2 size = float2(texture_extent(plane));
     const float side = metal::min(extent.x, extent.y);
     const auto offset = [&](const float4 way) { return Warp_point{at + side * way.xy, metal::saturate(way.w), way.z}; };
-    const auto filtered = [&] { return sampled(plane, share * size, {picture.sampling, picture.reach, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp}); };
+    const auto filtered = [&] {
+        const Texture_filter filter{picture.sampling, picture.reach, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp};
+        const bool cubic = picture.sampling == metal_sampling_code_cubic;
+        return cubic ? texture_slopes(plane, share * size, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp, Catmull_rom{}).value : sampled(plane, share * size, filter);
+    };
     const auto sloped = [&] {
         const Texture_slopes relief = texture_slopes(plane, share * size, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp);
         return offset(gain * float4(float2(relief.slope[0].z, relief.slope[1].z) * size * side / extent, relief.value.zw) + float4(picture.carried * relief.value.xy, 0.0F, 0.0F));

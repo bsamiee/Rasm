@@ -84,7 +84,7 @@ auto brushed(const Warp_brushing& brushing, const scheduling_request& request) -
     static_cast<void>(std::ranges::fold_left(std::views::indices(epochs.size()), begun, [&](const Laid& before, std::size_t index) {
         const auto last = index + 1UZ == epochs.size();
         const auto epoch = epochs[index];
-        const std::span holding{std::ranges::find_if(epoch, freezes), epoch.end()};
+        const auto holding = epoch.subspan(static_cast<std::size_t>(std::ranges::find_if(epoch, freezes) - epoch.begin()));
         return Laid{
             .offsets = laid(epoch, index == 0UZ ? brushing.work.kept : 1.0F, false, last ? as_role(warp_strokes_role_offsets, way) : way, before),
             .frozen = laid(holding, 1.0F, true, last ? as_role(warp_strokes_role_frozen, still) : still, before)
@@ -107,21 +107,21 @@ auto undone(const Moved& held, const Warp_stroke& stroke, packed_float2 shape) -
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-extern "C" auto imaging_warp_strokes_plan(const Warp_brushing* brushing, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) -> std::size_t {
+extern "C" auto imaging_warp_strokes_plan(const Warp_brushing* brushing, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
     return stated([&] { return accepted(*brushing).transform([&] { return brushed(*brushing, *request); }); }, storage, size, refusal);
 }
 
-extern "C" auto imaging_warp_strokes_detail(const Warp_brushing* brushing) -> float {
+extern "C" auto imaging_warp_strokes_detail(const Warp_brushing* brushing) noexcept -> float {
     constexpr auto texels_a_radius = 8.0F;
     constexpr auto unknown = std::numeric_limits<float>::infinity();
-    const auto size = size_of(brushing->work, {unknown, unknown});
+    const auto size = size_of(brushing->work, packed_float2{unknown, unknown});
     const auto side = std::min(size.x, size.y);
-    const auto brushes =
-        strokes_of(*brushing) | std::views::transform([](const Warp_stroke& stroke) static { return stroke.radius; }) | std::views::filter([](float radius) static { return radius > 0.0F; });
-    return std::ranges::fold_left(brushes, std::min(side, 2.0F * texels_a_radius), [&](float held, float radius) { return std::max(held, std::min(texels_a_radius / radius, side)); });
+    return std::ranges::fold_left(strokes_of(*brushing), std::min(side, 2.0F * texels_a_radius), [&](float held, const Warp_stroke& stroke) {
+        return stroke.radius > 0.0F ? std::max(held, std::min(texels_a_radius / stroke.radius, side)) : held;
+    });
 }
 
-extern "C" auto imaging_warp_strokes_farthest(const Warp_brushing* brushing, Warp_box part) -> packed_float2 {
+extern "C" auto imaging_warp_strokes_farthest(const Warp_brushing* brushing, Warp_box part) noexcept -> packed_float2 {
     constexpr auto cuts = 8UZ;
     const auto size = size_of(brushing->work, part.high);
     const auto side = std::min(size.x, size.y);
@@ -130,7 +130,7 @@ extern "C" auto imaging_warp_strokes_farthest(const Warp_brushing* brushing, War
         const packed_float2 low{(part.low.x / side) + (static_cast<float>(index % cuts) * cell.x), (part.low.y / side) + (static_cast<float>(index / cuts) * cell.y)};
         return std::ranges::fold_left(strokes_of(*brushing) | std::views::reverse,
             Moved{.low = low, .high = {low.x + cell.x, low.y + cell.y}, .reach = {0.0F, 0.0F}},
-            [&](const Moved& held, const Warp_stroke& stroke) { return undone(held, stroke, {size.x / side, size.y / side}); })
+            [&](const Moved& held, const Warp_stroke& stroke) { return undone(held, stroke, packed_float2{size.x / side, size.y / side}); })
             .reach;
     };
     return std::ranges::fold_left(std::views::indices(cuts * cuts) | std::views::transform(reached), packed_float2{0.0F, 0.0F}, [](packed_float2 held, packed_float2 next) static {
