@@ -62,7 +62,7 @@ static_assert(sizeof(material_preference) == 48U && sizeof(material_sites) == 24
 #ifdef __METAL_VERSION__
 
 #include "graphics/materials/structure/fractures.h"
-#include "graphics/shading/gradient_noise.h"
+#include "graphics/shading/fields/gradient_noise.h"
 
 struct Front {
     struct Draws {

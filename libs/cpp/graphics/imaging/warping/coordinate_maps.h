@@ -3,8 +3,8 @@
 #include "displacements.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/projections.h"
-#include "graphics/shading/sampling.h"
+#include "graphics/shading/camera.h"
+#include "graphics/shading/textures.h"
 #include "graphics/shading/varying.h"
 
 #ifdef __METAL_VERSION__

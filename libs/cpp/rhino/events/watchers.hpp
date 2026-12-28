@@ -25,8 +25,9 @@
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/callbacks.hpp"
 #include "rhino/values/events.h"
-#include "rhino/values/host.hpp"
+#include "rhino/values/identities.hpp"
 #include "rhino/values/registrations.hpp"
+#include "rhino/values/threads.hpp"
 
 namespace rhino::events {
 

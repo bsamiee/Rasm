@@ -8,7 +8,7 @@
 #include "graphics/materials/structure/strands.h"
 #include "graphics/materials/weathering/fronts.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/spectra.h"
+#include "graphics/shading/color/spectra.h"
 #include "strokes.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------

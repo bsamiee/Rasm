@@ -4,7 +4,7 @@
 
 #include "graphics/effects/image_pair.h"
 #include "graphics/shading/geometry.h"
-#include "graphics/shading/optics.h"
+#include "graphics/shading/light/optics.h"
 #include "orders.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------

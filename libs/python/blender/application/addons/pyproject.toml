@@ -15,7 +15,7 @@ dependencies = [
     "opentelemetry-api",
     "opentelemetry-sdk",
     "opentelemetry-semantic-conventions",
-    "rasm-datablocks",
+    "rasm-blender-datablocks",
     "rasm-records",
     "rasm-telemetry[otlp-grpc,otlp-http,process]",
     "structlog",

@@ -6,7 +6,7 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/composition.h"
-#include "graphics/shading/cells.h"
+#include "graphics/shading/fields/cellular.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------

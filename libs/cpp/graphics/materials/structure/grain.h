@@ -15,7 +15,7 @@ typedef struct material_grain {
 #ifdef __METAL_VERSION__
 
 #include "fractures.h"
-#include "graphics/shading/cells.h"
+#include "graphics/shading/fields/cellular.h"
 #include "layering.h"
 
 struct Crystal {

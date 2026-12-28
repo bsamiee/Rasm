@@ -20,7 +20,7 @@
 #include <vector>
 
 #include "catch2/tolerance.hpp"
-#include "graphics/shading/blend.h"
+#include "graphics/shading/color/blending.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/vector/contours.h"
 #include "graphics/vector/paints.h"

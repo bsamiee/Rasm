@@ -21,8 +21,9 @@
 #include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"
 #include "rhino/values/geometry.hpp"
-#include "rhino/values/host.hpp"
 #include "rhino/values/identities.h"
+#include "rhino/values/identities.hpp"
+#include "rhino/values/threads.hpp"
 #include "views.hpp"
 
 namespace rhino::viewport {

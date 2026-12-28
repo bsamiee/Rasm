@@ -3,7 +3,7 @@
 #include "graphics/effects/marks.h"
 #include "graphics/effects/particles.h"
 #include "graphics/effects/simulation/neighbor_grid.h"
-#include "graphics/shading/hash.h"
+#include "graphics/shading/random/hash.h"
 #include "graphics/shading/primitives.h"
 #include "particle_flow.h"
 

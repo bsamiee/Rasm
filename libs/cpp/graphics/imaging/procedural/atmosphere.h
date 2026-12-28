@@ -1,9 +1,9 @@
 #pragma once
 
-#include "graphics/shading/hash.h"
-#include "graphics/shading/noise.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/projections.h"
+#include "graphics/shading/camera.h"
 #include "graphics/shading/stars.h"
 #include "graphics/shading/varying.h"
 
@@ -53,7 +53,7 @@ static_assert(__builtin_offsetof(Fog_layer, variation) == 368U && __builtin_offs
 static_assert(sizeof(Starfield_layer) == 1120U && alignof(Starfield_layer) == 8U);
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/scatter.h"
+#include "graphics/shading/fields/scatter.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

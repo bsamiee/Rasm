@@ -2,7 +2,7 @@
 
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/surface_properties.h"
+#include "graphics/shading/surfaces/properties.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

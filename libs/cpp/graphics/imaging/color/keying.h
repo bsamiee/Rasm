@@ -5,7 +5,7 @@
 
 #ifdef __METAL_VERSION__
 #include "grading.h"
-#include "graphics/shading/color.h"
+#include "graphics/shading/color/spaces.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------

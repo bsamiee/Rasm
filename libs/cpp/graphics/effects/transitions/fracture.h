@@ -4,7 +4,7 @@
 
 #include "graphics/effects/image_pair.h"
 #include "graphics/shading/geometry.h"
-#include "graphics/shading/projections.h"
+#include "graphics/shading/camera.h"
 #include "planes.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------

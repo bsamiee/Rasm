@@ -2,8 +2,8 @@
 
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/projections.h"
-#include "graphics/shading/transport.h"
+#include "graphics/shading/camera.h"
+#include "graphics/shading/light/transport.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

@@ -16,8 +16,8 @@
 #include "dispatch.hpp"
 
 extern "C" {
-#include "graphics/shading/optics.h"
-#include "graphics/shading/substances.h"
+#include "graphics/shading/light/optics.h"
+#include "graphics/shading/surfaces/substances.h"
 }
 
 namespace {

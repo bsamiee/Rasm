@@ -39,7 +39,7 @@ public sealed partial class KeyName {
         => value.Length > 0 && !value.Contains(Separator, StringComparison.Ordinal) && !value.Contains('\0', StringComparison.Ordinal);
 }
 
-public sealed record SnapshotText(SnapshotTable Table, SnapshotName Name);
+public sealed record SnapshotText(SnapshotTable Table, StateName Name);
 
 public readonly union TextOwner(
     RhinoDoc, File3dm, RhinoObject, ObjectAttributes, GeometryBase, RhinoViewport, Layer, Group, PageViewGroup, DimensionStyle, HatchPattern, Linetype, Material,

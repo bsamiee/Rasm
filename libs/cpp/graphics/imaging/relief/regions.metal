@@ -1,8 +1,8 @@
 #include <metal_stdlib>
 
 #include "domain.h"
-#include "graphics/shading/grid.h"
-#include "graphics/shading/hash.h"
+#include "graphics/shading/kernel.h"
+#include "graphics/shading/random/hash.h"
 #include "regions.h"
 
 // --- [VALUES] --------------------------------------------------------------------------

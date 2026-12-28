@@ -9,8 +9,8 @@
 #include "graphics/imaging/print/spot_colors.h"
 #include "graphics/imaging/procedural/cells.h"
 #include "graphics/imaging/video/glitch.h"
-#include "graphics/shading/color.h"
-#include "graphics/shading/hash.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/random/hash.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/sequences.h"
 

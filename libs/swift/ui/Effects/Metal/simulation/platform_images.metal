@@ -1,10 +1,10 @@
 #include <metal_stdlib>
 
 #include "graphics/reconstruction/accumulation.h"
-#include "graphics/shading/hash.h"
+#include "graphics/shading/random/hash.h"
 #include "graphics/shading/instantiation.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/projections.h"
+#include "graphics/shading/camera.h"
 #include "graphics/shading/random/sequences.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

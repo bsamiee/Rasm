@@ -1,7 +1,7 @@
 #include <metal_stdlib>
 
 #include "glitch.h"
-#include "graphics/shading/grid.h"
+#include "graphics/shading/kernel.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

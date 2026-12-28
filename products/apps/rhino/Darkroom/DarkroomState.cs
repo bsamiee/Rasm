@@ -1,0 +1,391 @@
+using System.Drawing;
+using System.Globalization;
+using System.Runtime.CompilerServices;
+using Darkroom.Cameras;
+using Darkroom.Filmstrips;
+using Darkroom.Grading;
+using Darkroom.Lighting;
+using Darkroom.Looks;
+using Darkroom.Output.Delivery;
+using Darkroom.Output.Proofs;
+using Darkroom.Pictures;
+using Darkroom.Queue.Frames;
+using Darkroom.Queue.Planning;
+using Darkroom.Queue.Runs;
+using Darkroom.Styles;
+using Rasm.Imaging.Color;
+using Rasm.Imaging.Effects;
+using Rasm.Imaging.Pixels;
+using Rasm.RhinoCommon.Documents.Files;
+using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Objects;
+using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Render.Effects;
+using Rasm.RhinoCommon.Render.Frames;
+using Rasm.RhinoCommon.Render.Settings;
+using Rasm.RhinoCommon.UI.Styling;
+using Rasm.RhinoCommon.UI;
+using Rasm.RhinoCommon.Viewport.Cameras;
+using Rasm.Skia.Editing.Properties;
+using Rasm.Skia.Editing.Quantities;
+using Rasm.Skia.Editing.Values;
+using Rasm.Skia.Editing;
+using Rasm.Skia.Mounting;
+using Rasm.Skia;
+using Rasm.Storage.Files;
+using Rasm.Storage.Records;
+using Rasm.Storage.Serialization;
+using Rasm.Traversals;
+using Rhino;
+using Wacton.Unicolour;
+
+namespace Darkroom;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+internal sealed record LookDraft(Guid Id, string Name, LookPlace Place, EffectChain Stack) {
+    public Option<LookBasis> Basis { get; init; }
+
+    public static LookDraft Of(string name, LookPlace place, EffectChain stack) => new(Guid.CreateVersion7(), name, place, stack);
+
+    public static LookDraft Suggested(DarkroomState room) {
+        CultureInfo culture = LocalText.Culture;
+        (double Weight, string Change) Difference(Effect effect, Effect previous)
+            => (effect, previous) switch {
+                (Effect<WhiteBalance> next, Effect<WhiteBalance> prior) => (double.Abs(double.Log2(next.State.White.Cct / prior.State.White.Cct)),
+                    DarkroomWords.Write(culture, next.State.White.Cct > prior.State.White.Cct ? "Look.Cooler" : "Look.Warmer")),
+                (Effect<SceneExposure> next, Effect<SceneExposure> prior) => (double.Abs(next.State.Stops - prior.State.Stops),
+                    DarkroomWords.Write(culture, next.State.Stops > prior.State.Stops ? "Look.Lighter" : "Look.Darker")),
+                _ => (double.Abs(effect.Mix - previous.Mix), effect.Kind.Name),
+            };
+
+        return room.BaseLook.Match(
+            Some: look => Of(toSeq(room.Stack.Effects.Choose(effect => look.Effects.Find(effect.Id).Filter(previous => previous != effect)
+                    .Map(previous => Difference(effect, previous)))
+                .OrderByDescending(static item => item.Weight)).Head
+                .Map(item => DarkroomWords.Write(culture, "Look.Changed", ("look", look.DisplayName(culture)), ("change", item.Change)))
+                .IfNone(() => look.DisplayName(culture)),
+                look.Place.Writable ? look.Place : LookPlace.Document, room.Stack) with { Basis = Some(new LookBasis(look.Id, look.Effects)) },
+            None: () => Of(DarkroomWords.Write(culture, "Look.New"), LookPlace.Document, room.Stack));
+    }
+}
+
+internal closed record WallState(Option<WorkId> Seen) {
+    internal sealed record Closed(Option<WorkId> Seen) : WallState(Seen);
+    internal sealed record Every(Option<WorkId> Seen, Option<Guid> Target = default) : WallState(Seen);
+    internal sealed record Morning(Option<WorkId> Seen) : WallState(Seen);
+}
+
+internal sealed record DarkroomView {
+    internal Option<Guid> SceneLight { get; init; }
+    public Seq<Guid> Open { get; init; }
+    public bool ViewsStrip { get; init; }
+    public bool ShowViewport { get; init; }
+    public Option<Guid> ModelReference { get; init; }
+    public Option<ViewportComparison> ViewportComparison { get; init; }
+    public Seq<StyleVariation> StyleVariations { get; init; }
+    public Option<PictureTool> Tool { get; init; }
+    public UnitPoint Spot { get; init; } = UnitPoint.Center;
+    public Option<PicturePreview> Preview { get; init; }
+    public WallState Wall { get; init; } = new WallState.Closed(None);
+    public Option<LookDraft> Naming { get; init; }
+    public bool CornerHeld { get; init; }
+    public bool PlacingCamera { get; init; }
+    public bool Plain { get; init; }
+    public bool Loupe { get; init; }
+    public Option<UnitRect> Region { get; init; }
+    public HashSet<Guid> LeftOut { get; init; }
+    internal Option<WorkId> DeliveryRun { get; init; }
+    public ScopeKind Scope { get; init; } = ScopeKind.Histogram;
+    public WaveformSignal Waveform { get; init; } = WaveformSignal.Luma;
+    public Option<WaveformCell> ScopeColumn { get; init; }
+    public HashSet<Key> Visible { get; init; }
+    public Option<Guid> Entry { get; init; }
+    internal Option<(Guid Entry, int Frame)> CameraFrame { get; init; }
+    internal CameraLoop CameraLoop { get; init; }
+    internal bool CameraFields { get; init; } = true;
+
+    internal Option<CameraPlayback> CameraPlayback { get; init; }
+    public int Moment { get; init; }
+    internal HashMap<int, KeptGeneration> PinnedPrints { get; init; }
+    internal Option<EffectChain> PinnedGrade { get; init; }
+    public Option<OutputProof> OutputProof { get; init; }
+    public Option<Guid> DismissedStop { get; init; }
+    public Option<RenderSize> Size { get; init; }
+
+    internal bool AcceptsPreview => ViewportComparison.IsNone && Tool.ForAll(static tool => tool is PictureTool.Layers { Channel.IsNone: true });
+    internal Option<PicturePreview> Proof => Preview.Filter(_ => AcceptsPreview);
+    internal Option<CompareSide.Model> ComparedModel => Held<PictureTool.Compare>()
+        .Bind(static compare => compare.Against is CompareSide.Model model ? Some(model) : None);
+
+    internal EffectChain DisplayGrade(EffectChain stack)
+        => Plain ? EffectChain.Empty : Proof.Map(preview => preview.Applied(stack)).IfNone(stack);
+
+    public Option<TTool> Held<TTool>() where TTool : PictureTool => Tool.Bind(static tool => tool is TTool held ? Some(held) : None);
+
+    public DarkroomView Kept(HashSet<Guid> ready, Seq<QueuedRender> prints)
+        => this with { LeftOut = LeftOut.Except(ready).Union(toHashSet(prints.Filter(print => !print.Active && ready.Contains(print.Id)).Map(static print => print.Id))) };
+}
+
+internal sealed record DarkroomState(
+    RhinoDoc Document, EffectChain Stack, Option<Guid> ActiveLook, LookLibrary Looks, RenderQueue Queue,
+    RunReading Run, DeliveryReading Delivery, PictureReading Picture, DarkroomView View) {
+    private static readonly ConditionalWeakTable<RhinoDoc, StateSource<DarkroomView>> s_views = [];
+    private static readonly Unicolour s_outline = new(ColourSpace.Rgb, 1d, 1d, 1d);
+    private static readonly Unicolour s_missing = new(ColourSpace.Rgb, 1d, 0.22d, 0.12d);
+
+    internal Seq<LightState> SceneLights { get; init; }
+
+    // --- [READINGS]
+
+    public Option<Effect> LastOpen => View.Open.Rev().Choose(Stack.Find).Head;
+    public Option<Looks.Look.Stack> BaseLook => ActiveLook.Match(
+        Some: Looks.FindStack,
+        None: () => Looks.Matching(Stack));
+    public bool LookChanged => BaseLook.Exists(look => !look.Matches(Stack));
+
+    public string LookHeading(CultureInfo culture)
+        => BaseLook.Map(look => look.DisplayName(culture)).IfNone(() => DarkroomWords.Write(culture, ActiveLook.IsSome
+            ? "Views.UnavailableLook" : Stack == EffectChain.Empty || Stack == EffectCatalog.Standard.Initial ? "Light.AsRendered" : "Strip.Edits"));
+
+    public string OwnerName(Guid id) => DarkroomWords.OwnerName(Document, id).IfNone(() => id.ToString("D", CultureInfo.InvariantCulture));
+
+    public EffectChain EffectiveStack => View.DisplayGrade(Stack);
+
+    public Fin<EffectChain> ViewStack => Chosen.Match(
+        Some: entry => entry.Stack(Looks, Stack),
+        None: () => Stack);
+
+    public Option<QueuedRender> Chosen => View.Entry.Bind(id => Queue.Entries.Find(entry => entry.Id == id));
+
+    public QueuedRender Now
+        => View.Region.Fold(Chosen.IfNone(() => View.Size.Fold(Queue.Draft(new RenderView.Active()), static (draft, size) => draft with { Size = size })),
+            static (entry, area) => entry with { Region = new RenderRegion.Share(area) });
+
+    public Option<SunWindow> Sun {
+        get => Chosen.Bind(static entry => entry.Series).Bind(static series => series.Sun);
+        init
+            => Queue = Chosen.Match(
+            Some: entry => Queue.Replaced(entry with { Series = entry.Series.Map(series => value.Fold(series, static (held, window) => held.Sunned(window))) }), None: Queue);
+    }
+
+    public bool Walking => Picture.Tolerance.Exists(Picture.Walking);
+    public bool ShowingModel => Picture.Frame.IsSome && !RenderingPreview && !View.Plain && View.ModelReference == Some(Picture.SourceId);
+    public bool RenderingPreview => !Run.InProgress && Picture.Active.IsSome;
+    public bool CanRender => !Run.Running && Picture.Active.IsNone;
+    public bool CanPreview => Picture.Frame.IsSome && Picture.Active.IsNone && !Walking && !Walled
+        && !View.Plain && !View.CornerHeld && View.AcceptsPreview && View.Preview.IsNone;
+    public bool StoppedBanner => Picture.Stopped.Exists(stopped => View.DismissedStop != Some(stopped.Id));
+
+    public bool HasWordsPill(SessionView session)
+        => !Walled && !Run.InProgress
+            && (View.ViewportComparison.IsSome || Walking || StoppedBanner || Picture.Active.IsSome || (session.Tool == DarkroomInterface.Picture && View.Tool.Exists(static tool =>
+                tool is PictureTool.Strip or PictureTool.Part or PictureTool.Vary or PictureTool.HuePick or PictureTool.Compare or PictureTool.Frame or PictureTool.Changes)));
+
+    public bool MorningWall
+        => !Run.InProgress && (View.Wall is WallState.Morning || (View.Wall is WallState.Closed
+        && Run.Work.Exists(work => work.Status is WorkStatus.Completed && Some(work.Id) != View.Wall.Seen)));
+
+    public bool Walled => View.Wall is WallState.Every || MorningWall;
+
+    public Seq<QueuedRender> Prints => Queue.Entries.Filter(entry => Run.Kept.ContainsKey(entry.Id) && Run.TakeOf(entry.Id).ForAll(static take => take.SkippedAt.IsNone));
+
+    public Seq<QueuedRender> MorningPrints => Run.Work.IsSome ? Run.Entries.Filter(entry => Run.HasKept(entry.Id)).Strict() : Prints;
+
+    public Seq<QueuedRender> Proofs => Run.Work.IsSome ? Run.Entries : Prints;
+
+    public bool UsesRunPrints => MorningWall || View.DeliveryRun.IsSome;
+
+    public Seq<QueuedRender> Deliverable => (UsesRunPrints
+        ? MorningWall || View.DeliveryRun == Run.Work.Map(static work => work.Id) ? MorningPrints : [] : Prints)
+        .Filter(entry => !View.LeftOut.Contains(entry.Id));
+
+    public DarkroomState ShutWall() => this with { View = View with { Wall = new WallState.Closed(Run.Work.Map(static item => item.Id) || View.Wall.Seen), Preview = None } };
+
+    public StripContent PictureStrip
+        => LastOpen.Bind(static effect => effect.Kind.Strength.Map<StripContent>(member => new StripContent.Strengths(new StripSource.Strengths(effect.Id, member.Key))))
+            .IfNone(static () => new StripContent.Looks());
+
+    public Option<StripContent> Strip(SessionView session)
+        => session switch {
+            _ when session.Panel == PanelState.Closed || session.Hidden || View.PlacingCamera || MorningWall || session.Tool == DarkroomInterface.Files
+                || StripLayout.Of(session).IsNone || HasWordsPill(session) => None,
+            _ when View.Wall is WallState.Every && (session.Tool == DarkroomInterface.Picture || session.Tool == DarkroomInterface.Views)
+                => Some<StripContent>(new StripContent.Looks()),
+            _ when Run.InProgress => Some<StripContent>(new StripContent.Night()),
+            _ when session.Tool == DarkroomInterface.Views => Some<StripContent>(new StripContent.Views()),
+            _ when session.Tool != DarkroomInterface.Picture || Picture.Frame.IsNone => None,
+            _ when View.Held<PictureTool.Stops>().IsSome => Some<StripContent>(new StripContent.Levels()),
+            _ when View.ViewsStrip => Some<StripContent>(new StripContent.Views()),
+            _ => Some(PictureStrip),
+        };
+
+    public PictureKind Shown(SessionView session)
+        => StackFor(session).Match(Succ: stack => Shown(session, stack), Fail: static _ => new PictureKind.Plain());
+
+    internal PictureKind Shown(SessionView session, EffectChain stack) {
+        PictureKind graded = new PictureKind.Graded(stack);
+        return session switch {
+            _ when View.Plain => new PictureKind.Plain(),
+            _ when session.Hidden || View.CornerHeld || Walking => graded,
+            _ when session.Tool == DarkroomInterface.Views => Run.Findings.Found.Filter(static finding => finding.Asset.IsSome)
+                .Bind(static finding => finding.Objects).Distinct().Strict() switch {
+                { IsEmpty: true } => graded,
+                    var missing => new PictureKind.Isolated(stack, new CoverageSource.Objects(missing), DimOutside: false, s_missing,
+                        Some(new IsolationHatch(new SignalLight(Picture.Working.Linear(s_missing), Transfer.Gamma.Srgb.Encode), 9f, 0.62f) {
+                            Geometry = HatchGeometry.Default with { Duty = Fraction.Clamped(0.2f), FilterWidth = 1f },
+                        })),
+                },
+            _ when session.Tool == DarkroomInterface.Picture => View.Tool.Fold(graded, (_, tool) => tool switch {
+                PictureTool.Stops => new PictureKind.Stops(stack, s_outline),
+                PictureTool.Compare compare when CanCompare(compare.Against)
+                    && (compare.By is not FrameKey.Distance || Picture.Frame.Exists(static frame => frame.DepthRange.IsSome))
+                    => new PictureKind.Keyed(stack, compare.By, compare.Against),
+                PictureTool.Part part when part.By != PartBy.Distance => new PictureKind.Isolated(stack,
+                    stack.Find(part.Effect).Map(static effect => effect.Where).IfNone(Coverage.Whole), DimOutside: true, s_outline),
+                PictureTool.Changes => new PictureKind.Isolated(stack, new CoverageSource.Objects(toSeq(Picture.Changes.Objects.Keys)), DimOutside: false, s_outline),
+                PictureTool.Layers { Channel: var channel } => channel.Filter(source => Picture.Frame.Exists(frame => frame.Channels.Exists(held => held == source)))
+                    .Map<PictureKind>(static source => new PictureKind.Channel(source)).IfNone(graded),
+                PictureTool.Light or PictureTool.Strip or PictureTool.Compare or PictureTool.Frame or PictureTool.Part or PictureTool.Vary or PictureTool.HuePick => graded,
+            }),
+            _ => graded,
+        };
+    }
+
+    internal bool CanCompare(CompareSide side)
+        => side switch {
+            CompareSide.Plain => Picture.Frame.IsSome,
+            CompareSide.Prior => Picture.RegisteredPrevious.IsSome,
+            CompareSide.Look look => Picture.Frame.IsSome && Looks.FindStack(look.Id).IsSome,
+            CompareSide.Model model => Picture.LiveViewport == Some(model.Viewport),
+            CompareSide.Channel channel => Picture.Frame.Exists(frame => frame.Channels.Exists(held => held == channel.Source)),
+        };
+
+    public Fin<EffectChain> StackFor(SessionView session)
+        => View.Plain || session.Tool == DarkroomInterface.Picture ? EffectiveStack
+            : View.PinnedGrade.Filter(_ => View.PinnedPrints.Find(View.Moment).Exists(print => View.Entry == Some(print.Entry)))
+                .Match(Some: Fin.Succ, None: () => ViewStack);
+
+    // --- [EDITS]
+
+    public DarkroomState Tooled(Option<PictureTool> tool)
+        => this with {
+            View = View with {
+                Tool = tool,
+                ViewportComparison = None,
+                Preview = None,
+                ScopeColumn = None,
+                Region = tool.Fold(View.Region, (area, active) => active is PictureTool.Frame frame && View.Held<PictureTool.Frame>().ForAll(held => held.Ratio is FrameRatio.Whole || held.Ratio.Aspect != frame.Ratio.Aspect)
+                    ? frame.Ratio is FrameRatio.Crop ? area : frame.Ratio.Area(Picture.Frame.Map(static graded => graded.Camera.Pixels).IfNone(Size.Empty))
+                    : area),
+            },
+        };
+
+    internal static Property<DarkroomState, T> Control<T>(Guid id, Key setting, string name, Scale scale,
+        Func<Effect, Option<T>> read, Func<Effect, T, Fin<Effect>> write) where T : notnull
+        => new(setting.Under(DarkroomInterface.KeyOf(id)), name, room => room.Stack.Find(id).Bind(read)) {
+            Write = Some<Func<DarkroomState, T, Fin<DarkroomState>>>((room, value) => room.Edited(id, effect => write(effect, value))),
+            Domain = _ => new Domain<T>.Measured(scale),
+        };
+
+    public Fin<DarkroomState> Edited(Guid effect, Func<Effect, Fin<Effect>> edit)
+        => Stack.Find(effect).ToFin(Fault.Of(DarkroomReason.Missing, effect)).Bind(edit)
+            .Bind(next => Stack.Applied(new EffectEdit.Replace(next))).Map(stack => this with { Stack = stack });
+
+    public Option<IO<Unit>> Cancelled(SessionView session, Option<IO<Unit>> unhide, Func<Func<DarkroomView, DarkroomView>, IO<Unit>> writeView)
+        => View switch {
+            _ when session.Hidden => unhide,
+            { Naming.IsSome: true } => Some(writeView(static view => view with { Naming = None })),
+            { CameraPlayback.IsSome: true } => Some(CameraNavigation.Stop(Document)),
+            { CameraFrame.IsSome: true } => Some(writeView(static view => view with { CameraFrame = None })),
+            { OutputProof.IsSome: true } when session.Tool == DarkroomInterface.Files => Some(OutputProof.Cancel(Document) >> OutputProof.Back(writeView)),
+            { ViewportComparison.IsSome: true } => Some(writeView(static view => view with { ViewportComparison = view.ViewportComparison.Bind(static held => held.Back) })),
+            { SceneLight.IsSome: true } when session.Tool == DarkroomInterface.Render => Some(SceneLighting.Focus(Document, None)),
+            { Preview: var proof } when proof.Exists(static current => current is PicturePreview.Layer) => Some(writeView(static view => view with { Preview = None })),
+            _ when View.Held<PictureTool.Layers>().Exists(static tool => tool.Channel.IsSome) => Some(writeView(static view => view with {
+                Tool = view.Held<PictureTool.Layers>().Map<PictureTool>(static tool => tool with { Channel = None }),
+            })),
+            { Tool.IsSome: true } => Some(writeView(static view => view with { Tool = None, Preview = None, ScopeColumn = None })),
+            _ when ShowingModel && session.Tool == DarkroomInterface.Picture => Some(writeView(static view => view with { ModelReference = None })),
+            _ when Walking => Some(Picture.Approach(Document)),
+            _ when Walled => Some(writeView(view => (this with { View = view }).ShutWall().View)),
+            { Open.IsEmpty: false } => Some(writeView(static view => view with { Open = view.Open.Take(view.Open.Count - 1) })),
+            _ => None,
+        };
+
+    internal IO<Unit> Apply(EffectEdit edit)
+        => StackEffect.Of<DarkroomEffect>(Document).Write(new Commit<EffectChain>(DarkroomWords.Undo(edit,
+            Stack, Document, RhinoQuantities.Of(Document)), stack => stack.Applied(edit)));
+
+    public Fin<IO<Unit>> Taking(Seq<FilePath> files) => files.Traverse(Took).As().Map(static takes => takes.MapM(static take => take).Map(unit));
+
+    private Fin<IO<Unit>> Took(FilePath file)
+        => file.Extension.Exists(static extension => CodecKind.TryGet(extension.Name, out CodecKind? kind) && kind == CodecKind.Json)
+            ? from look in LookStorage.Import(file)
+              let edit = new LookEdit.Saved(look)
+              from saved in LookStorage.Edit(Document, edit, DarkroomWords.Undo(edit, Looks, LocalText.Culture))
+              select unit
+            : Attached(new FileSetting(file)).ToFin(Fault.Of(SkiaReason.Unfit, file)).Map(Apply);
+
+    private Option<EffectEdit> Attached(EffectReader<Option<Effect>> file)
+        => LastOpen.Bind(effect => effect.Read(file)).Map(static EffectEdit (effect) => new EffectEdit.Replace(effect))
+           || EffectCatalog.Standard.Kinds.Filter(static kind => kind is EffectKind<ColorMatch> or EffectKind<ColorLut>)
+               .Rev().Choose(kind => kind.First.Read(file)).Head
+               .Map(static EffectEdit (effect) => new EffectEdit.Insert(effect with { Id = Guid.CreateVersion7() }));
+
+    // --- [SOURCES]
+
+    internal static IO<Unit> Write(RhinoDoc doc, Func<DarkroomView, DarkroomView> change) => ViewOf(doc).Write(new Commit<DarkroomView>("", view => change(view)));
+
+    internal static IO<T> PickingCamera<T>(RhinoDoc doc, IO<T> pick)
+        => (Scopes.Acquired(ViewOf(doc).Write(new Commit<DarkroomView>("", view =>
+                Fault.Unless(!view.PlacingCamera, RhinoReason.Taken, doc).Map(_ => view with { PlacingCamera = true }))),
+            _ => Write(doc, static view => view with { PlacingCamera = false })) >> pick).Bracket();
+
+    internal static StateSource<DarkroomView> ViewOf(RhinoDoc doc)
+        => s_views.GetValue(doc, static _ => StateSource.Held(new DarkroomView()));
+
+    public static StateSource<DarkroomState> Of(RhinoDoc doc) {
+        StateSource<DarkroomView> view = ViewOf(doc);
+        StateReading<LookLibrary> looks = LookLibrary.Of(doc);
+        StateReading<RunReading> run = QueueRun.Reading.State(doc);
+        StateSource<DeliveryReading> delivery = DeliveryReading.Of(doc);
+        StateSource<(DarkroomSnapshot Grade, RenderQueue Queue, DarkroomView View)> editable = StateSource.Join(
+            DarkroomSnapshot.Of(doc), RenderQueue.Of(doc), view, static (grade, queue, shown) => (grade, queue, shown), static parts => parts);
+        StateReading<(LookLibrary Looks, RunReading Run)> checks = new(
+            from library in looks.Read
+            from current in run.Read
+            select (library, current), Source.merge(looks.Changed, run.Changed));
+        StateSource<DarkroomState> state = StateSource.Join(
+            StateSource.Join(editable, checks, static (editable, checks) => (editable.Grade, editable.Queue, editable.View, checks.Looks, checks.Run),
+                static current => (current.Grade, current.Queue, current.View)),
+            PictureReading.Of(doc, view),
+            (held, picture) => new DarkroomState(doc, held.Grade.Stack, held.Grade.ActiveLook, held.Looks,
+                held.Queue, held.Run, DeliveryReading.Idle, picture, held.View),
+            static room => (new DarkroomSnapshot(room.Stack, room.ActiveLook), room.Queue, room.View, room.Looks, room.Run));
+        state = StateSource.Join(state, new StateReading<DeliveryReading>(delivery.Read.Map(static states => states.Head.IfNone(DeliveryReading.Idle)), delivery.Changed),
+            static (room, current) => room with { Delivery = current }, static room => room);
+        return state.Displayed(PictureCache.Of(doc).Standing);
+    }
+
+    internal static StateSource<DarkroomState> Mounted(RhinoDoc doc) {
+        StateSource<DarkroomState> state = StateSource.Join(Of(doc), SceneLighting.Source(doc),
+            static (room, lights) => room with { SceneLights = lights }, static room => (room with { SceneLights = [] }, room.SceneLights));
+        return state.Displayed(DeliveryReading.Displayed) with {
+            Changed = Source.merge(state.Changed, DeliveryReading.Changed(doc)),
+        };
+    }
+}
+
+file sealed record FileSetting(FilePath File) : EffectReader<Option<Effect>> {
+    public override Option<Effect> Read<T>(Effect<T> effect)
+        => Property.Derived<T>()
+            .Choose(property => property switch {
+                Property<T, Option<string>> path when path.Domain(effect.State) is Domain<Option<string>>.File { Rules.Kinds: var kinds }
+                    && kinds.Exists(kind => new FileTypeRow(None, kind.Name, kind.Extensions.Choose(static value => FileExtension.From(value).ToOption())).Accepts(File))
+                    => path.Written(effect.State, Some(File.To())).ToOption(),
+                _ => None,
+            })
+            .Head
+            .Map(Effect (state) => effect with { State = state });
+}

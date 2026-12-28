@@ -12,7 +12,9 @@
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
 #include "rhino/values/errors.hpp"
-#include "rhino/values/host.hpp"
+#include "rhino/values/identities.hpp"
+#include "rhino/values/text.hpp"
+#include "rhino/values/threads.hpp"
 
 namespace rhino::interactive::gestures {
 

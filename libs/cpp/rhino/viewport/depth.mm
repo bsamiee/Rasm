@@ -19,7 +19,9 @@
 #include "rhino/values/boundary.hpp"
 #include "rhino/values/errors.hpp"
 #include "rhino/values/geometry.hpp"
-#include "rhino/values/host.hpp"
+#include "rhino/values/identities.hpp"
+#include "rhino/values/pixels.hpp"
+#include "rhino/values/threads.hpp"
 #include "views.hpp"
 
 namespace rhino::viewport {

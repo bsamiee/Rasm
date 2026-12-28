@@ -7,8 +7,8 @@
 #ifdef __METAL_VERSION__
 #include "crumpling.h"
 #include "graphics/materials/structure/solids.h"
-#include "graphics/shading/gradient_noise.h"
-#include "graphics/shading/pigment.h"
+#include "graphics/shading/fields/gradient_noise.h"
+#include "graphics/shading/color/pigment.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

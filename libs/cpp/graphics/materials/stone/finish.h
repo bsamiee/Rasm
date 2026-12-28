@@ -49,8 +49,8 @@ typedef struct ROLE(finish, 0.1F) material_stone_finish {
 #include "graphics/materials/structure/grain.h"
 #include "graphics/materials/structure/strands.h"
 #include "graphics/shading/geometry.h"
-#include "graphics/shading/pigment.h"
-#include "graphics/shading/strewing.h"
+#include "graphics/shading/color/pigment.h"
+#include "graphics/shading/fields/boolean_model.h"
 
 struct Crystal_border {
     float radius;

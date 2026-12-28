@@ -1,7 +1,7 @@
 using System.Drawing;
 using System.Globalization;
-using Darkroom.Looks;
-using Darkroom.Output;
+using Darkroom.Grading;
+using Darkroom.Output.Formats;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Quantization;

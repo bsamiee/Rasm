@@ -3,9 +3,9 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
-#include "graphics/shading/grid.h"
-#include "graphics/shading/hash.h"
-#include "graphics/shading/projections.h"
+#include "graphics/shading/kernel.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/camera.h"
 #endif
 
 #ifdef __METAL_VERSION__

@@ -18,7 +18,7 @@
 
 extern "C" {
 #include "graphics/shading/distortion.h"
-#include "graphics/shading/projections.h"
+#include "graphics/shading/camera.h"
 }
 
 namespace {

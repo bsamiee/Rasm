@@ -9,9 +9,9 @@
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
 #include "graphics/materials/texel.h"
-#include "graphics/shading/filtered_fields.h"
-#include "graphics/shading/gradient_noise.h"
-#include "graphics/shading/hash.h"
+#include "graphics/shading/fields/filtered.h"
+#include "graphics/shading/fields/gradient_noise.h"
+#include "graphics/shading/random/hash.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

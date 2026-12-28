@@ -13,7 +13,7 @@
 
 extern "C" {
 #include "graphics/effects/environment/volumes.h"
-#include "graphics/shading/medium.h"
+#include "graphics/shading/light/media.h"
 }
 
 namespace effects {

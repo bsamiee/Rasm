@@ -43,8 +43,41 @@ endfunction()
 
 # --- [HEADERS]
 
+function(target_interface target)
+    set(root "${CMAKE_SOURCE_DIR}/libs/cpp")
+    cmake_path(RELATIVE_PATH CMAKE_CURRENT_SOURCE_DIR BASE_DIRECTORY "${root}" OUTPUT_VARIABLE folder)
+    file(GLOB_RECURSE headers CONFIGURE_DEPENDS "*.h")
+    file(GLOB_RECURSE kernels CONFIGURE_DEPENDS "*.metal")
+    file(GLOB module CONFIGURE_DEPENDS module.modulemap "*.apinotes")
+    set(scope PUBLIC)
+    get_property(type TARGET ${target} PROPERTY TYPE)
+    if(type STREQUAL INTERFACE_LIBRARY)
+        set(scope INTERFACE)
+    endif()
+    target_sources(
+        ${target}
+        ${scope}
+        FILE_SET HEADERS
+        BASE_DIRS
+        "${root}"
+        FILES
+        ${headers}
+    )
+    target_sources(${target} INTERFACE FILE_SET clang_module TYPE HEADERS BASE_DIRS "${root}" FILES ${module})
+    if(kernels)
+        target_sources(${target} INTERFACE FILE_SET kernels TYPE SOURCES BASE_DIRS "${root}" FILES ${kernels})
+    endif()
+    target_compile_features(${target} ${scope} c_std_${CMAKE_C_STANDARD})
+    target_compile_options(
+        ${target}
+        INTERFACE "$<$<COMPILE_LANGUAGE:Swift>:SHELL:-Xcc ${CMAKE_C${CMAKE_C_STANDARD}_STANDARD_COMPILE_OPTION}>" "$<BUILD_INTERFACE:$<$<COMPILE_LANGUAGE:Swift>:-I${CMAKE_CURRENT_SOURCE_DIR}>>"
+    )
+    include(GNUInstallDirs)
+    target_include_directories(${target} INTERFACE "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/${folder}>")
+endfunction()
+
 function(verify_headers target scope sets)
-    list(REMOVE_ITEM sets msl_headers clang_module)
+    list(REMOVE_ITEM sets clang_module)
     if(sets)
         set_target_properties(${target} PROPERTIES VERIFY_${scope}_HEADER_SETS ON ${scope}_HEADER_SETS_TO_VERIFY "${sets}")
     endif()
@@ -222,6 +255,7 @@ function(package_member)
         -ferror-limit=0
         "$<$<AND:$<BOOL:${TOOLCHAIN_SANITIZERS}>,$<PLATFORM_ID:Darwin>>:-O0>"
         "$<$<COMPILE_LANGUAGE:C>:-Wno-declaration-after-statement>"
+        "$<$<COMPILE_LANGUAGE:C>:-Wno-empty-translation-unit>"
         "$<$<COMPILE_LANGUAGE:OBJC,OBJCXX>:-fobjc-arc>"
     )
     set(lto_compile "")
@@ -322,13 +356,6 @@ function(package_member)
         endif()
         get_property(headers TARGET ${target} PROPERTY INTERFACE_HEADER_SETS)
         get_property(sources TARGET ${target} PROPERTY INTERFACE_SOURCE_SETS)
-        if(clang_module IN_LIST headers)
-            get_property(base TARGET ${target} PROPERTY HEADER_DIRS_clang_module)
-            cmake_path(ABSOLUTE_PATH base NORMALIZE)
-            cmake_path(RELATIVE_PATH CMAKE_CURRENT_SOURCE_DIR BASE_DIRECTORY "${base}" OUTPUT_VARIABLE folder)
-            target_compile_options(${target} INTERFACE "$<BUILD_INTERFACE:$<$<COMPILE_LANGUAGE:Swift>:-I${CMAKE_CURRENT_SOURCE_DIR}>>")
-            target_include_directories(${target} INTERFACE "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/${folder}>")
-        endif()
         list(TRANSFORM headers PREPEND "FILE_SET;")
         list(TRANSFORM sources REPLACE "^(.+)$" "FILE_SET;\\1;DESTINATION;${CMAKE_INSTALL_INCLUDEDIR}")
         install(TARGETS ${target} EXPORT ${PROJECT_NAME} ${component} ${headers} ${sources})

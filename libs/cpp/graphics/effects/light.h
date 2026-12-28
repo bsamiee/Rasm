@@ -12,7 +12,7 @@
 #include "graphics/imaging/camera/flares.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/spectra.h"
+#include "graphics/shading/color/spectra.h"
 #include "illumination.h"
 
 // --- [VALUES] --------------------------------------------------------------------------

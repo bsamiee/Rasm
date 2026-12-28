@@ -3,10 +3,10 @@
 #include "graphics/effects/environment/clouds.h"
 #include "graphics/effects/environment/sky.h"
 #include "graphics/effects/environment/volumes.h"
-#include "graphics/shading/medium.h"
+#include "graphics/shading/light/media.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/projections.h"
+#include "graphics/shading/camera.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

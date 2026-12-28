@@ -5,7 +5,6 @@
     <PropertyGroup>
         <Version>0.1.0</Version>
         <Description>Geometric modeling over RhinoCommon: construction, booleans, fillets, sweeps, intersections, and repair</Description>
-        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
@@ -14,12 +13,10 @@
         <PackageReference Include="HyperJet" />
         <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="MathNet.Numerics" />
-        <PackageReference Include="Meziantou.Polyfill" />
         <PackageReference Include="NetTopologySuite" />
         <PackageReference Include="NodaTime" />
         <PackageReference Include="PolyType" />
         <PackageReference Include="QuikGraph" />
-        <PackageReference Include="RhinoCommon" />
         <PackageReference Include="SuperLinq" />
         <PackageReference Include="Thinktecture.Runtime.Extensions" />
     </ItemGroup>
@@ -33,7 +30,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Bindings">
-        <BindingHeader Include="$(RhinoInterface)modeling/**/*.h;$(RhinoInterface)session/interface.h"
+        <BindingHeader Include="$(NativeSources)modeling/**/*.h;$(NativeSources)session/interface.h"
             MethodClassName="ModelingNative" Using="Rasm.RhinoCommon.Documents" />
     </ItemGroup>
 </Project>

@@ -1,4 +1,3 @@
-using CsCheck;
 using Rasm.Geometry.Fields;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.Meshes;
@@ -10,9 +9,6 @@ namespace Rasm.RhinoCommon.Modeling.Tests.Meshes;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class ImplicitMeshTests {
-
-    // --- [ISOSURFACES]
-
     [Fact]
     public async Task SphereIsosurfaceEnclosesTheAnalyticVolumeWithinOneCell() {
         Point3d center = new(3, -2, 5);
@@ -38,26 +34,5 @@ public sealed class ImplicitMeshTests {
         ScalarField field = new ScalarField.Measured(point => point.X > 5d ? nonFinite : Math.Sqrt(point.X * point.X + point.Y * point.Y + point.Z * point.Z) - 4d, None);
         Assert.Equal(RhinoReason.Invalid, (await RhinoHost.RunSafeAsync(new ImplicitMesh(16) { Within = new BoundingBox(-6, -6, -6, 6, 6, 6) }
             .Run(ModelGrid.Model, field))).RequireFailure().Single<Fault<RhinoReason>>().Reason);
-    }
-
-    // --- [DISTANCE_FIELDS]
-
-    [Fact]
-    public void SignedDistancesFollowTheOrientedBoxFaces()
-        => ModelGrid.Frame.Sample(static plane => {
-            ScalarField field = GeometryFields.Solid(new Box(plane, new Interval(-2, 5), new Interval(1, 7), new Interval(-3, 2))).ThrowIfFail();
-            Assert.Equal(-2d, field.Distance(plane.PointAt(0, 4, 0).ToVector3D()), ModelGrid.Model.Absolute);
-            Assert.Equal(0d, field.Distance(plane.PointAt(5, 4, 0).ToVector3D()), ModelGrid.Model.Absolute);
-            Assert.Equal(5d, field.Distance(plane.PointAt(8, 11, 0).ToVector3D()), ModelGrid.Model.Absolute);
-        });
-
-    [Fact]
-    public async Task CurveDistanceUsesTheClosestPointIncludingPastTheEndpoint() {
-        using LineCurve line = new(new Point3d(1, 3, 5), new Point3d(9, 3, 5));
-        (double before, double past, double on) = await RhinoHost.RunAsync(GeometryFields.Distance(line, static field =>
-            IO.pure((field.Distance(new(4, 0, 1)), field.Distance(new(21, 0, 1)), field.Distance(new(7, 3, 5))))));
-        Assert.Equal(5d, before, ModelGrid.Model.Absolute);
-        Assert.Equal(13d, past, ModelGrid.Model.Absolute);
-        Assert.Equal(0d, on, ModelGrid.Model.Absolute);
     }
 }

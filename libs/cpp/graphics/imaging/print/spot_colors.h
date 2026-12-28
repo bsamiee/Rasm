@@ -2,16 +2,16 @@
 
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/spectra.h"
+#include "graphics/shading/color/spectra.h"
 #include "inks.h"
 #include "screens.h"
 #ifdef __METAL_VERSION__
 #include "graphics/imaging/color/steps.h"
-#include "graphics/shading/dual.h"
-#include "graphics/shading/gradient_noise.h"
-#include "graphics/shading/perceptual.h"
-#include "graphics/shading/sampling.h"
-#include "graphics/shading/strewing.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/fields/gradient_noise.h"
+#include "graphics/shading/color/perceptual.h"
+#include "graphics/shading/textures.h"
+#include "graphics/shading/fields/boolean_model.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

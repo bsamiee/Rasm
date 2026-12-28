@@ -1,7 +1,7 @@
 #include <metal_stdlib>
 
 #include "conversion.h"
-#include "graphics/shading/grid.h"
+#include "graphics/shading/kernel.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

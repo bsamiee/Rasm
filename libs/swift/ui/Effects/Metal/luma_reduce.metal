@@ -2,7 +2,7 @@
 
 #include "graphics/effects/coverage.h"
 #include "graphics/shading/numerics/reduction.h"
-#include "graphics/shading/sampling.h"
+#include "graphics/shading/textures.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

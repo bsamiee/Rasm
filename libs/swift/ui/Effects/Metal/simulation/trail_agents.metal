@@ -1,7 +1,7 @@
 #include <metal_stdlib>
 
 #include "coverage.h"
-#include "graphics/shading/fields.h"
+#include "graphics/shading/fields/signed_distance.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

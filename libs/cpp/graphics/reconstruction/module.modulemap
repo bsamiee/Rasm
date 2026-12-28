@@ -1,6 +1,8 @@
+extern module Denoising "denoising/module.modulemap"
+
 module ReconstructionLayout {
     use ShadingLayout
-    header "accumulation.h"
-    header "history.h"
+    umbrella "."
+    exclude header "denoised_scaling.hpp"
     export *
 }

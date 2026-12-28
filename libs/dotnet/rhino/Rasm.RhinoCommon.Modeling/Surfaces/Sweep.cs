@@ -61,7 +61,7 @@ public closed record Sweep : IOperation<Seq<Curve>, Shapes<Brep>> {
                 Straight { BothSides: true, Taper.IsSome: true } straight => IO.fail<Seq<Brep>>(Fault.Of(RhinoReason.Unsupported, straight)),
                 Straight { Direction: var direction } when !direction.IsValid || direction.IsZero => IO.fail<Seq<Brep>>(Fault.Of(RhinoReason.OutOfRange, direction)),
                 Straight { Direction: var direction, BothSides: true } =>
-                    Scopes.Acquired(Recipe<Curve>.Apply(profile, Step.Transformed<Curve>(Transform.Translation(-direction))))
+                    Scopes.Acquired(EditSequence<Curve>.Apply(profile, Step.Transformed<Curve>(Transform.Translation(-direction))))
                         .Bind(start => Faced(() => Surface.CreateExtrusion(start, 2d * direction))).Bracket(),
                 Straight { Direction: var direction, Taper: var taper } => taper.Match(
                     Some: held => Calls.Many(() => {

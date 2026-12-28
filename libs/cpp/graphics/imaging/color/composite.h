@@ -1,6 +1,6 @@
 #pragma once
 
-#include "graphics/shading/blend.h"
+#include "graphics/shading/color/blending.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 

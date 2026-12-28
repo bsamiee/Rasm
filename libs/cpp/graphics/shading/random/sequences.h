@@ -3,7 +3,7 @@
 #ifdef __METAL_VERSION__
 #include "graphics/shading/aperture.h"
 #include "graphics/shading/geometry.h"
-#include "graphics/shading/hash.h"
+#include "hash.h"
 #include "graphics/shading/numerics/morton.h"
 #include "graphics/shading/primitives.h"
 

@@ -155,7 +155,7 @@ static_assert(sizeof(material_section) == 152U && alignof(material_section) == 4
 #ifdef __METAL_VERSION__
 
 #include "finishes.h"
-#include "graphics/shading/strewing.h"
+#include "graphics/shading/fields/boolean_model.h"
 
 struct Section_sample {
     Dual<2> height;

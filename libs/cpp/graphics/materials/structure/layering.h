@@ -5,9 +5,9 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/stage.h"
-#include "graphics/shading/dual.h"
-#include "graphics/shading/noise.h"
-#include "graphics/shading/surface_location.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/surfaces/location.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

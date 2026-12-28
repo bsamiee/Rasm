@@ -124,7 +124,7 @@ public static class Layouts {
             from position in IO.lift(Fault.Unless(index >= 0 && index <= remaining.Count, RhinoReason.OutOfRange, index))
             let order = remaining.Take(index) + ids + remaining.Skip(index)
             from written in unless(order == current, UndoRecords.Write(doc, nameof(Reorder), IO.pure(current),
-                wanted => IO.lift(() => Order(doc)).Bind(before => new NamedWrite(Positioned(doc, before)).OrUndo(Positioned(doc, wanted))), order)).As()
+                wanted => IO.lift(() => Order(doc)).Bind(before => new DocumentHold(Positioned(doc, before)).OrRevert(Positioned(doc, wanted))), order)).As()
             select written).OnMainThread;
 
     private static Seq<Guid> Order(RhinoDoc doc) => Viewports.Pages(doc.Views.GetPageViews()).Map(static page => page.MainViewport.Id).Strict();

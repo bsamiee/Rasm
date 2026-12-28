@@ -3,10 +3,10 @@
 #ifdef __METAL_VERSION__
 
 #include "graphics/effects/image_pair.h"
-#include "graphics/shading/blend.h"
-#include "graphics/shading/fields.h"
-#include "graphics/shading/microfacet.h"
-#include "graphics/shading/projections.h"
+#include "graphics/shading/color/blending.h"
+#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/surfaces/lobes.h"
+#include "graphics/shading/camera.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

@@ -3,9 +3,9 @@
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
 
-#include "color.h"
+#include "graphics/shading/color/spaces.h"
 #include "primitives.h"
-#include "sampling.h"
+#include "textures.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
