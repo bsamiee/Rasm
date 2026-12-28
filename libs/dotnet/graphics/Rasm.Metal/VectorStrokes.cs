@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Numerics;
 using Rasm.ClangSharp;
 using Rasm.Editing.Values;
+using Rasm.Geometry.Curves;
 using Rasm.Imaging;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Shading;
@@ -51,9 +52,30 @@ public sealed record VectorControl(VectorDriver Driver, VectorTarget Target) {
     }
 }
 
+public readonly record struct VectorMark(Vector2 Place, Vector2 Tangent, float Distance, uint Contour) {
+    public Vector2 Normal => new(Tangent.Y, -Tangent.X);
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class VectorStrokes {
+    extension(VectorPath path) {
+        public unsafe Seq<VectorMark> Placements(float spacing) {
+            using PinnedMemory pins = new();
+            (vector_path[] paths, VectorVerb[] verbs, Vector2[] points, float[] weights) = VectorDrawing.Outlines([path]);
+            vector_paths source = new() {
+                paths = pins.Of<vector_path>(paths), path_count = (nuint)paths.Length, verbs = pins.Of<VectorVerb>(verbs), verb_count = (nuint)verbs.Length,
+                points = pins.Of<Vector2>(points), point_count = (nuint)points.Length, weights = pins.Of<float>(weights), weight_count = (nuint)weights.Length,
+            };
+            vector_pattern pattern = new() { spacing = spacing };
+            vector_mark[] marks = new vector_mark[(int)NativeMethods.vector_marks(source, pattern, null)];
+            fixed (vector_mark* first = marks) {
+                int count = (int)NativeMethods.vector_marks(source, pattern, first);
+                return toSeq(marks).Take(count).Map(static row => new VectorMark(row.place, row.tangent, row.distance, row.contour));
+            }
+        }
+    }
+
     extension(VectorLoad tool) {
         [Description("Width under a load in newtons for a dip nib or millimeters of press for a round brush")]
         public UnitsNet.Length Width(float load) => UnitsNet.Length.FromMillimeters(NativeMethods.vector_load_width(tool.Parameters(), load));

@@ -250,6 +250,22 @@ vector_paths_draw_by_hand(const vector_paths* paths, const vector_hand* hand, vo
                          "strokes do not show stays as it says. Straight strokes show the time, the pace, the bow and the wobble, bent ones without a corner the speed in a bend") vector_hand
 vector_hand_measured(vector_hand usual, vector_paths strokes, vector_smoothing smoothing);
 
+// --- [MARKS]
+
+typedef struct vector_mark {
+    packed_float2 place;
+    packed_float2 tangent MEANING("Unit direction along the contour. Its left normal on a page is (y, -x)");
+    float distance MEANING("Length along the contour in path units");
+    uint32_t contour;
+} vector_mark;
+
+typedef struct vector_pattern {
+    float spacing MEANING("Distance between marks in path units");
+} vector_pattern;
+
+[[gnu::nothrow]] MEANING("Places the marks of a pattern along each contour in drawing order, with a single mark at a closed seam. A null destination asks for the count") size_t vector_marks(
+    vector_paths paths, vector_pattern pattern, vector_mark* _Nullable marks);
+
 // --- [HATCHES]
 
 enum : uint32_t { vector_marks_station_count = 18U };

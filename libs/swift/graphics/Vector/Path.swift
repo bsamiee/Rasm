@@ -60,6 +60,18 @@ public struct VectorPath: Hashable, Sendable {
             weights: arena.list(weights), weight_count: weights.count, samples: nil, sample_count: 0)
     }
 
+    public func placements(every spacing: Float) -> [vector_mark] {
+        let arena = RecordArena()
+        defer { withExtendedLifetime(arena) {} }
+        let paths = unsafe Self.lent([self], by: arena)
+        var pattern = vector_pattern()
+        pattern.spacing = spacing
+        let count = unsafe vector_marks(paths, pattern, nil)
+        return unsafe Array(unsafeUninitializedCapacity: count) { buffer, filled in
+            filled = unsafe vector_marks(paths, pattern, buffer.baseAddress)
+        }
+    }
+
     // --- [DRAWING]
 
     public mutating func move(to point: SIMD2<Float>) { append(.move, [point]) }

@@ -377,12 +377,6 @@ auto fitted(std::span<const vector_pen_sample> hand, const vector_smoothing& smo
 
 // --- [PACE]
 
-auto heading_of(const Cubic& curve, double t) -> simd_double2 {
-    constexpr auto step = 1e-3;
-    const auto velocity = curve.velocity(t);
-    return unit(simd_length(velocity) > 0 ? velocity : curve.at(std::min(t + step, 1.0)) - curve.at(std::max(t - step, 0.0)));
-}
-
 auto stretches_of(std::span<const Cubic> curves) -> std::vector<std::span<const Cubic>> {
     constexpr auto corner = 0.6;
     return curves

@@ -443,6 +443,56 @@ inline auto unit(simd_double2 way) -> simd_double2 {
     return length > 0 ? way / length : simd_double2{0, 0};
 }
 
+inline auto heading_of(const Cubic& curve, double t) -> simd_double2 {
+    constexpr auto step = 1e-3;
+    const auto velocity = curve.velocity(t);
+    return unit(simd_length(velocity) > 0 ? velocity : curve.at(std::min(t + step, 1.0)) - curve.at(std::max(t - step, 0.0)));
+}
+
+struct Measured_contour {
+    std::vector<Cubic> curves;
+    std::vector<double> distances{0.0};
+    bool closed;
+
+    Measured_contour(const Outlined_paths& paths, const vector_contour& contour)
+        : closed{contour.closed != 0U} {
+        const auto own = std::span{paths.curves}.subspan(contour.first_curve, contour.curve_count);
+        std::ranges::for_each(own, [&](const vector_curve& row) {
+            const auto curve = Cubic::of(row);
+            const auto end = distances.back() + length(curve, 1.0);
+            const int count = end > distances.back() ? 1 : 0;
+            curves.append_range(std::views::repeat(curve, count));
+            distances.append_range(std::views::repeat(end, count));
+        });
+    }
+
+    auto whole() const -> double { return distances.back(); }
+
+    auto at(double along, std::uint32_t contour) const -> vector_mark {
+        const auto distance = std::clamp(along, 0.0, whole());
+        const auto index = std::min(static_cast<std::size_t>(std::ranges::upper_bound(distances, distance) - distances.begin() - 1), curves.size() - 1UZ);
+        const auto& curve = curves[index];
+        const auto part = distance - distances[index];
+        const auto span = distances[index + 1UZ] - distances[index];
+        const auto parameter = [&](this auto&& solve, double t, double low, double high, int left) -> double {
+            const auto error = length(curve, t) - part;
+            const auto speed = simd_length(curve.velocity(t));
+            const auto next = speed > 0 ? t - error / speed : low;
+            const auto first = error > 0 ? low : t;
+            const auto last = error > 0 ? t : high;
+            return left == 0 || std::abs(error) <= span * 0x1p-24 ? t : solve(next > first && next < last ? next : std::midpoint(first, last), first, last, left - 1);
+        };
+        const auto t = parameter(part / span, 0.0, 1.0, 20);
+        return {.place = packed(curve.at(t)), .tangent = packed(heading_of(curve, t)), .distance = static_cast<float>(distance), .contour = contour};
+    }
+
+private:
+    static auto length(const Cubic& curve, double t) -> double {
+        constexpr auto divisions = 4;
+        return std::ranges::fold_left(std::views::indices(divisions), 0.0, [&](double sum, int step) { return sum + curve.length(t * step / divisions, t * (step + 1) / divisions); });
+    }
+};
+
 }
 
 #pragma clang assume_nonnull end
