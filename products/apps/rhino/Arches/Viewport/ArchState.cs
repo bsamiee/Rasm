@@ -5,7 +5,7 @@ using Arches.Viewport.Controls;
 using Arches.Walls;
 using Rasm.Editing;
 using Rasm.Editing.Quantities;
-using Rasm.Masonry.Arches;
+using Rasm.Masonry;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;

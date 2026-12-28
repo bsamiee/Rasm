@@ -3,7 +3,7 @@ using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
 using Rasm.Geometry.Curves;
 
-namespace Rasm.Masonry.Arches;
+namespace Rasm.Masonry;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

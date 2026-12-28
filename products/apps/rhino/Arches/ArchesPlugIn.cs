@@ -3,7 +3,7 @@ using Arches.Placement;
 using Arches.Viewport;
 using Arches.Walls;
 using Rasm.Editing;
-using Rasm.Masonry.Arches;
+using Rasm.Masonry;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents.Attachments;

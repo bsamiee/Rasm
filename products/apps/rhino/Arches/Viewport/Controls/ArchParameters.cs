@@ -9,7 +9,6 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Geometry.Curves;
 using Rasm.Masonry;
-using Rasm.Masonry.Arches;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Widgets;

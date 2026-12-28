@@ -1,10 +1,9 @@
 using System.Numerics;
 using CsCheck;
-using Rasm.Masonry.Arches;
 using Rasm.Testing;
 using Xunit;
 
-namespace Rasm.Masonry.Tests.Arches;
+namespace Rasm.Masonry.Tests;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

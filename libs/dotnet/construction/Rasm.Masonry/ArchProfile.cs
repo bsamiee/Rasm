@@ -6,7 +6,7 @@ using MathNet.Numerics.Interpolation;
 using MathNet.Numerics.RootFinding;
 using Rasm.Geometry.Curves;
 
-namespace Rasm.Masonry.Arches;
+namespace Rasm.Masonry;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

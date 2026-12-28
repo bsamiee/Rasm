@@ -6,7 +6,7 @@ using BitFaster.Caching.Lru;
 using MathNet.Numerics;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
-using Rasm.Masonry.Arches;
+using Rasm.Masonry;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
 

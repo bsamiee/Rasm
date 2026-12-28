@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using System.Numerics;
 using Rasm.Geometry.Statics;
-using Rasm.Masonry.Arches;
 using SuperLinq;
 
 namespace Rasm.Masonry;

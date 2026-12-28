@@ -1,4 +1,4 @@
-using Rasm.Masonry.Arches;
+using Rasm.Masonry;
 using Rhino;
 
 namespace Arches.Placement;

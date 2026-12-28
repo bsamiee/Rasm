@@ -5,7 +5,6 @@ using Rasm.Editing;
 using Rasm.Geometry.Curves;
 using Rasm.Geometry.Statics;
 using Rasm.Masonry;
-using Rasm.Masonry.Arches;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Host;

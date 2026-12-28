@@ -1,9 +1,8 @@
 using System.Numerics;
 using Rasm.Geometry.Curves;
-using Rasm.Masonry.Arches;
 using Xunit;
 
-namespace Rasm.Masonry.Tests.Arches;
+namespace Rasm.Masonry.Tests;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

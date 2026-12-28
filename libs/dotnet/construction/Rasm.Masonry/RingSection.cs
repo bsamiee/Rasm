@@ -8,7 +8,7 @@ using Rasm.Geometry;
 using Rasm.Geometry.Curves;
 using Rasm.Geometry.Statics;
 
-namespace Rasm.Masonry.Arches;
+namespace Rasm.Masonry;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

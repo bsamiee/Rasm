@@ -4,7 +4,6 @@ using Arches.Viewport.Drawing;
 using Rasm.Editing.Quantities;
 using Rasm.Geometry.Statics;
 using Rasm.Masonry;
-using Rasm.Masonry.Arches;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Widgets.Callouts;
 using Rasm.RhinoCommon.Widgets.Drawing;

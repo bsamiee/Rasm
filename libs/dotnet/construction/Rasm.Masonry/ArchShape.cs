@@ -6,7 +6,7 @@ using BitFaster.Caching.Lru;
 using MathNet.Numerics;
 using SuperLinq;
 
-namespace Rasm.Masonry.Arches;
+namespace Rasm.Masonry;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

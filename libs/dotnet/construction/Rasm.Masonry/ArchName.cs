@@ -1,7 +1,7 @@
 using System.ComponentModel;
 using System.Globalization;
 
-namespace Rasm.Masonry.Arches;
+namespace Rasm.Masonry;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

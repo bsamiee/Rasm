@@ -6,7 +6,6 @@ using BitFaster.Caching.Lru;
 using Rasm.Editing.Quantities;
 using Rasm.Geometry;
 using Rasm.Masonry;
-using Rasm.Masonry.Arches;
 using Rasm.RhinoCommon.Widgets;
 
 namespace Arches.Viewport.Inspection;

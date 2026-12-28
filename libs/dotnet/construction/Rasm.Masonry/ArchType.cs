@@ -4,7 +4,7 @@ using System.Numerics;
 using MathNet.Numerics;
 using Rasm.Geometry.Curves;
 
-namespace Rasm.Masonry.Arches;
+namespace Rasm.Masonry;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

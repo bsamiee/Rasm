@@ -1,9 +1,9 @@
 using System.Numerics;
 using MathNet.Numerics;
 using Rasm.Geometry.Curves;
-using static Rasm.Masonry.Arches.ArchProfile;
+using static Rasm.Masonry.ArchProfile;
 
-namespace Rasm.Masonry.Arches;
+namespace Rasm.Masonry;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

@@ -1,5 +1,4 @@
 using System.Numerics;
-using Rasm.Masonry.Arches;
 using Rasm.Testing;
 using Xunit;
 
