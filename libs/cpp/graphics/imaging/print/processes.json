@@ -12,15 +12,7 @@
                 { "name": "yellow", "ink": "offset_yellow", "screen": "offset", "press": "offset" }
             ]
         },
-        "stochastic_offset": {
-            "base": "offset",
-            "plates": [
-                { "name": "black", "screen": "stochastic" },
-                { "name": "cyan", "screen": "stochastic" },
-                { "name": "magenta", "screen": "stochastic" },
-                { "name": "yellow", "screen": "stochastic" }
-            ]
-        },
+        "stochastic_offset": { "base": "offset", "plates": { "black": { "screen": "stochastic" }, "cyan": { "screen": "stochastic" }, "magenta": { "screen": "stochastic" }, "yellow": { "screen": "stochastic" } } },
         "offset_two_inks": { "source": "Usual angles where no black prints, the strongest ink at 45 degrees and the other 30 away", "base": "offset", "plates": [{ "name": "cyan", "screen": { "angle": 0.785398 } }, { "name": "magenta" }] },
         "offset_on_card": {
             "source": "Ruling usual for uncoated sheets, 133 to 150",

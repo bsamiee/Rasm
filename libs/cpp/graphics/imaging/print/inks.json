@@ -9,25 +9,9 @@
             "light": 5003.0,
             "measured": "reflectance"
         },
-        "offset_cyan": {
-            "source": "color.org/chardata/FOGRA51_Spectral.txt: refusal fitted to the two-ink and three-ink solids of patches 81, 657, 721, 729, 1262, 1266 and 1278",
-            "printed": "reflectance_offset_cyan",
-            "sheet": "reflectance_coated_paper",
-            "scattering": 20000.0,
-            "refusal": 0.33,
-            "light": 5003.0,
-            "measured": "reflectance"
-        },
-        "offset_magenta": {
-            "source": "color.org/chardata/FOGRA51_Spectral.txt: refusal fitted to the two-ink and three-ink solids of patches 81, 657, 721, 729, 1262, 1266 and 1278",
-            "printed": "reflectance_offset_magenta",
-            "sheet": "reflectance_coated_paper",
-            "scattering": 20000.0,
-            "refusal": 0.37,
-            "light": 5003.0,
-            "measured": "reflectance"
-        },
-        "offset_yellow": { "printed": "reflectance_offset_yellow", "sheet": "reflectance_coated_paper", "scattering": 20000.0, "light": 5003.0, "measured": "reflectance" },
+        "offset_cyan": { "base": "offset_black", "printed": "reflectance_offset_cyan", "refusal": 0.33 },
+        "offset_magenta": { "base": "offset_black", "printed": "reflectance_offset_magenta", "refusal": 0.37 },
+        "offset_yellow": { "base": "offset_black", "printed": "reflectance_offset_yellow", "refusal": 0.0 },
         "newsprint_black": {
             "source": "color.org/chardata/IFRA26S.txt: density moved to the solid measured on newsprint, refusal fitted to its two-ink and three-ink solids",
             "printed": "reflectance_offset_black",
@@ -36,23 +20,9 @@
             "scattering": 35000.0,
             "refusal": 0.8
         },
-        "newsprint_cyan": {
-            "source": "color.org/chardata/IFRA26S.txt: density moved to the solid measured on newsprint, refusal fitted to its two-ink and three-ink solids",
-            "printed": "reflectance_offset_cyan",
-            "sheet": "reflectance_coated_paper",
-            "density": [-0.734, -0.117, 0.003],
-            "scattering": 35000.0,
-            "refusal": 0.42
-        },
-        "newsprint_magenta": {
-            "source": "color.org/chardata/IFRA26S.txt: density moved to the solid measured on newsprint, refusal fitted to its two-ink and three-ink solids",
-            "printed": "reflectance_offset_magenta",
-            "sheet": "reflectance_coated_paper",
-            "density": [-0.013, -0.66, -0.242],
-            "scattering": 35000.0,
-            "refusal": 0.61
-        },
-        "newsprint_yellow": { "source": "color.org/chardata/IFRA26S.txt: density moved to the solid measured on newsprint", "printed": "reflectance_offset_yellow", "sheet": "reflectance_coated_paper", "density": [0.025, 0.032, -0.547], "scattering": 35000.0 },
+        "newsprint_cyan": { "base": "newsprint_black", "printed": "reflectance_offset_cyan", "density": [-0.734, -0.117, 0.003], "refusal": 0.42 },
+        "newsprint_magenta": { "base": "newsprint_black", "printed": "reflectance_offset_magenta", "density": [-0.013, -0.66, -0.242], "refusal": 0.61 },
+        "newsprint_yellow": { "base": "newsprint_black", "printed": "reflectance_offset_yellow", "density": [0.025, 0.032, -0.547], "refusal": 0.0 },
         "uncoated_black": {
             "source": "color.org/chardata/FOGRA52.txt: density moved to the solid on wood-free uncoated paper of 120 g/m2, refusal fitted to its two-ink and three-ink solids",
             "printed": "reflectance_offset_black",
@@ -61,25 +31,11 @@
             "scattering": 20000.0,
             "refusal": 0.88
         },
-        "uncoated_cyan": {
-            "source": "color.org/chardata/FOGRA52.txt: density moved to the solid on wood-free uncoated paper of 120 g/m2, refusal fitted to its two-ink and three-ink solids",
-            "printed": "reflectance_offset_cyan",
-            "sheet": "reflectance_coated_paper",
-            "density": [-0.399, -0.027, 0.028],
-            "scattering": 20000.0,
-            "refusal": 0.39
-        },
-        "uncoated_magenta": {
-            "source": "color.org/chardata/FOGRA52.txt: density moved to the solid on wood-free uncoated paper of 120 g/m2, refusal fitted to its two-ink and three-ink solids",
-            "printed": "reflectance_offset_magenta",
-            "sheet": "reflectance_coated_paper",
-            "density": [-0.035, -0.419, -0.071],
-            "scattering": 20000.0,
-            "refusal": 0.44
-        },
-        "uncoated_yellow": { "source": "color.org/chardata/FOGRA52.txt: density moved to the solid on wood-free uncoated paper of 120 g/m2", "printed": "reflectance_offset_yellow", "sheet": "reflectance_coated_paper", "density": [-0.001, -0.002, -0.387], "scattering": 20000.0 },
+        "uncoated_cyan": { "base": "uncoated_black", "printed": "reflectance_offset_cyan", "density": [-0.399, -0.027, 0.028], "refusal": 0.39 },
+        "uncoated_magenta": { "base": "uncoated_black", "printed": "reflectance_offset_magenta", "density": [-0.035, -0.419, -0.071], "refusal": 0.44 },
+        "uncoated_yellow": { "base": "uncoated_black", "printed": "reflectance_offset_yellow", "density": [-0.001, -0.002, -0.387], "refusal": 0.0 },
         "risograph_yellow": {
-            "source": "exploriso.info RISO_MZ770_YellowFPinkBlueBlack.icc, targ tag: solid yellow",
+            "source": "exploriso.info RISO_MZ770_YellowFPinkBlueBlack.icc, targ tag: solid of each ink",
             "printed": { "shortest": 0.38, "interval": 0.025, "values": [0.0606, 0.0654, 0.0706, 0.0695, 0.0731, 0.3384, 0.8079, 0.8286, 0.8253, 0.8342, 0.8484, 0.8703, 0.8748, 0.8769, 0.8811, 0.8811] },
             "sheet": "reflectance_office_paper",
             "scattering": 10000.0,
@@ -87,30 +43,16 @@
         },
         "risograph_fluorescent_pink": {
             "source": "exploriso.info RISO_MZ770_YellowFPinkBlueBlack.icc, targ tag: solid fluorescent pink. Excitation is the light lost against the bare sheet below 0.59 um, emission the light above it past 0.59 um, both fitted",
+            "base": "risograph_yellow",
             "printed": { "shortest": 0.38, "interval": 0.025, "values": [0.2569, 0.4603, 0.7726, 0.696, 0.4259, 0.2357, 0.1397, 0.1555, 0.3421, 1.0974, 1.0749, 0.9978, 0.9289, 0.8982, 0.888, 0.888] },
-            "sheet": "reflectance_office_paper",
-            "scattering": 10000.0,
             "fluorescence": {
                 "excitation": { "shortest": 0.38, "interval": 0.025, "values": [0.2597, 0.2642, 0.2485, 0.2943, 0.542, 0.7363, 0.8389, 0.8172, 0.5932, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] },
                 "emission": { "shortest": 0.38, "interval": 0.025, "values": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.8288, 0.4598, 0.1706, 0.0382, 0.0, 0.0] },
                 "efficiency": 0.151
-            },
-            "measured": "reflectance"
+            }
         },
-        "risograph_blue": {
-            "source": "exploriso.info RISO_MZ770_YellowFPinkBlueBlack.icc, targ tag: solid blue",
-            "printed": { "shortest": 0.38, "interval": 0.025, "values": [0.053, 0.1094, 0.2082, 0.3686, 0.3736, 0.2613, 0.1172, 0.0474, 0.032, 0.0352, 0.0421, 0.0463, 0.0458, 0.0506, 0.0649, 0.0649] },
-            "sheet": "reflectance_office_paper",
-            "scattering": 10000.0,
-            "measured": "reflectance"
-        },
-        "risograph_black": {
-            "source": "exploriso.info RISO_MZ770_YellowFPinkBlueBlack.icc, targ tag: solid black",
-            "printed": { "shortest": 0.38, "interval": 0.025, "values": [0.0354, 0.0378, 0.0395, 0.0404, 0.0418, 0.0428, 0.0437, 0.0448, 0.0458, 0.0468, 0.0478, 0.0488, 0.0496, 0.0504, 0.0516, 0.0516] },
-            "sheet": "reflectance_office_paper",
-            "scattering": 10000.0,
-            "measured": "reflectance"
-        },
+        "risograph_blue": { "base": "risograph_yellow", "printed": { "shortest": 0.38, "interval": 0.025, "values": [0.053, 0.1094, 0.2082, 0.3686, 0.3736, 0.2613, 0.1172, 0.0474, 0.032, 0.0352, 0.0421, 0.0463, 0.0458, 0.0506, 0.0649, 0.0649] } },
+        "risograph_black": { "base": "risograph_yellow", "printed": { "shortest": 0.38, "interval": 0.025, "values": [0.0354, 0.0378, 0.0395, 0.0404, 0.0418, 0.0428, 0.0437, 0.0448, 0.0458, 0.0468, 0.0478, 0.0488, 0.0496, 0.0504, 0.0516, 0.0516] } },
         "hansa_yellow": {
             "source": "rit-mcsl.org/StudentResearch/paint_research.zip GOLDEN_fluid_matte_all_sce.txt HansaYellowMedium_100: opaque acrylic",
             "printed": { "shortest": 0.38, "interval": 0.025, "values": [0.0402, 0.0392, 0.0396, 0.0405, 0.0455, 0.1289, 0.4408, 0.6391, 0.691, 0.7039, 0.7015, 0.6904, 0.6734, 0.6562, 0.6353, 0.6139] },
@@ -200,32 +142,14 @@
         },
         "pearl_white": { "source": "Titania of 0.055 um on mica, the first order in silver. Cover and scatter assumed", "printed": "reflectance_white_board", "sheet": "reflectance_white_board", "metal": { "cover": 0.5, "roughness": 0.35, "titania": 0.055 } },
         "inkjet_black": {
-            "source": "redrivercatalog.com Red River Paper Epson P700 P900 ICC Profiles v2.1.zip, RR Aurora Natural Epson P700 P900 v2.icc, targ tag: patch of black at full strength. Scattering estimated",
+            "source": "redrivercatalog.com Red River Paper Epson P700 P900 ICC Profiles v2.1.zip, RR Aurora Natural Epson P700 P900 v2.icc, targ tag: patch of each ink at full strength. Scattering estimated",
             "printed": { "shortest": 0.38, "interval": 0.025, "values": [0.0226, 0.0235, 0.0245, 0.025, 0.0259, 0.0265, 0.0272, 0.0278, 0.0284, 0.0291, 0.0298, 0.0306, 0.0312, 0.032, 0.0324, 0.0324] },
             "sheet": "reflectance_rag_paper",
             "scattering": 20000.0,
             "measured": "reflectance"
         },
-        "inkjet_cyan": {
-            "source": "redrivercatalog.com Red River Paper Epson P700 P900 ICC Profiles v2.1.zip, RR Aurora Natural Epson P700 P900 v2.icc, targ tag: patch of cyan at full strength. Scattering estimated",
-            "printed": { "shortest": 0.38, "interval": 0.025, "values": [0.1602, 0.4612, 0.6851, 0.8149, 0.8238, 0.7433, 0.5457, 0.2904, 0.1604, 0.1308, 0.1267, 0.1488, 0.1578, 0.1369, 0.1756, 0.1756] },
-            "sheet": "reflectance_rag_paper",
-            "scattering": 20000.0,
-            "measured": "reflectance"
-        },
-        "inkjet_magenta": {
-            "source": "redrivercatalog.com Red River Paper Epson P700 P900 ICC Profiles v2.1.zip, RR Aurora Natural Epson P700 P900 v2.icc, targ tag: patch of magenta at full strength. Scattering estimated",
-            "printed": { "shortest": 0.38, "interval": 0.025, "values": [0.297, 0.5141, 0.577, 0.4555, 0.3071, 0.2009, 0.1298, 0.1342, 0.3971, 0.8198, 0.9114, 0.9244, 0.9274, 0.9303, 0.9265, 0.9265] },
-            "sheet": "reflectance_rag_paper",
-            "scattering": 20000.0,
-            "measured": "reflectance"
-        },
-        "inkjet_yellow": {
-            "source": "redrivercatalog.com Red River Paper Epson P700 P900 ICC Profiles v2.1.zip, RR Aurora Natural Epson P700 P900 v2.icc, targ tag: patch of yellow at full strength. Scattering estimated",
-            "printed": { "shortest": 0.38, "interval": 0.025, "values": [0.0404, 0.0416, 0.0466, 0.0505, 0.0672, 0.3283, 0.8377, 0.9021, 0.9202, 0.9279, 0.9307, 0.9335, 0.9341, 0.9351, 0.9292, 0.9292] },
-            "sheet": "reflectance_rag_paper",
-            "scattering": 20000.0,
-            "measured": "reflectance"
-        }
+        "inkjet_cyan": { "base": "inkjet_black", "printed": { "shortest": 0.38, "interval": 0.025, "values": [0.1602, 0.4612, 0.6851, 0.8149, 0.8238, 0.7433, 0.5457, 0.2904, 0.1604, 0.1308, 0.1267, 0.1488, 0.1578, 0.1369, 0.1756, 0.1756] } },
+        "inkjet_magenta": { "base": "inkjet_black", "printed": { "shortest": 0.38, "interval": 0.025, "values": [0.297, 0.5141, 0.577, 0.4555, 0.3071, 0.2009, 0.1298, 0.1342, 0.3971, 0.8198, 0.9114, 0.9244, 0.9274, 0.9303, 0.9265, 0.9265] } },
+        "inkjet_yellow": { "base": "inkjet_black", "printed": { "shortest": 0.38, "interval": 0.025, "values": [0.0404, 0.0416, 0.0466, 0.0505, 0.0672, 0.3283, 0.8377, 0.9021, 0.9202, 0.9279, 0.9307, 0.9335, 0.9341, 0.9351, 0.9292, 0.9292] } }
     }
 }
