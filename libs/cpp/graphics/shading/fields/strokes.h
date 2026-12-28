@@ -26,15 +26,15 @@ typedef struct SUBJECT(form) Stroke_marks {
     float thinning PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the width the thinnest strokes lack") USUAL(0.2F, 0.5F);
     float unevenness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the spacing in which a whole row of strokes lies away from its place. Lines without ends keep theirs") USUAL(0.0F, 1.0F);
     float leaning PARAMETER(parameter_unit_radian, 0.0F, 0.5F, "Farthest a stroke turns away from its row to either side") USUAL(0.0F, 0.05F);
-    packed_float2 pressure MEANING("Share of its width a stroke has where it begins and where it ends, 0 for a point");
-    packed_float2 taper MEANING("Share of its length over which a stroke gains its full width, and over which it loses it");
+    packed_float2 pressure PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its width a stroke has where it begins and where it ends, 0 for a point") LANES("start", "end");
+    packed_float2 taper PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its length over which a stroke gains its full width, and over which it loses it") LANES("start", "end");
 } Stroke_marks;
 
 static_assert(sizeof(Stroke_marks) == 56U && alignof(Stroke_marks) == 4U);
 
 typedef struct SUBJECT(form) hatch_family {
     float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Direction of the lines, turning from the right of the paper to its top") USUAL(-1.5707963F, 1.5707963F);
-    packed_float2 origin MEANING("Point of the paper one line passes through and its first dash begins at");
+    packed_float2 origin PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Point of the paper one line passes through and its first dash begins at");
     float spacing PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Distance from one line to the next. One line is left where it is wider than the paper");
     float shift PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Way along the line by which each next one begins later");
     float pen PARAMETER(parameter_unit_pixel, 0.0F, INFINITY, "Width of a line at full darkness at any distance. 0 takes the share of the spacing the marks state") USUAL(0.0F, 8.0F);

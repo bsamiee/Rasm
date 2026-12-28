@@ -7,13 +7,13 @@
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"
 #ifdef __METAL_VERSION__
-#include "shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/sequences.h"
 #include "noise.h"
 #include "repeats.h"
+#include "shapes.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -29,9 +29,10 @@ enum {
 };
 
 typedef struct metal_attitude_parameters {
-    packed_float3 turn MEANING("Heading in the plane, tilt out of it and spin about the element's own axis, in radians");
-    packed_float3 spread MEANING("Farthest an element departs from each angle to either side, in radians");
-    packed_float3 rate MEANING("Fastest tumble about each axis, in radians a second");
+    packed_float3 turn PARAMETER(parameter_unit_radian, -__FLT_MAX__, __FLT_MAX__, "Heading in the plane, tilt out of it and spin about the element's own axis") USUAL(-3.1415927F, 3.1415927F)
+        LANES("heading", "tilt", "spin");
+    packed_float3 spread PARAMETER(parameter_unit_radian, 0.0F, 3.1415927F, "Farthest an element departs from each angle to either side") LANES("heading", "tilt", "spin");
+    packed_float3 rate PARAMETER(parameter_unit_radian_per_second, 0.0F, __FLT_MAX__, "Fastest tumble about each axis") LANES("heading", "tilt", "spin");
 } metal_attitude_parameters;
 
 typedef struct metal_scatter_parameters {
@@ -44,11 +45,11 @@ typedef struct metal_scatter_parameters {
     metal_table_texture sites MEANING("Periodic tile of relaxed offsets and ranks in place of hashed ones");
     metal_table_texture stream MEANING("Directions elements align to, over the frame");
     metal_attitude_parameters attitude;
-    packed_float4 ranks MEANING("Correlation of size, gain, tint and phase with rank, from -1 to 1. Wider cells hold the rarer ranks");
+    packed_float4 ranks PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Correlation of size, gain, tint and phase with rank. Wider cells hold the rarer ranks") LANES("size", "gain", "tint", "phase");
     metal_seed_parameters seed;
-    packed_float2 variation MEANING("Stops of radius and of gain an element departs by, whatever its rank");
-    packed_float2 travel MEANING("Distance the field has moved");
-    packed_float2 fall MEANING("Distance a constant acceleration carries an element over its life");
+    packed_float2 variation PARAMETER(parameter_unit_stop, 0.0F, __FLT_MAX__, "Farthest an element departs in radius and in gain, whatever its rank") USUAL(0.0F, 4.0F) LANES("size", "gain");
+    packed_float2 travel PARAMETER(parameter_unit_drawing, -__FLT_MAX__, __FLT_MAX__, "Distance the field has moved");
+    packed_float2 fall PARAMETER(parameter_unit_drawing, -__FLT_MAX__, __FLT_MAX__, "Distance a constant acceleration carries an element over its life");
     float spacing PARAMETER(parameter_unit_drawing, 0.0F, __FLT_MAX__, "Distance between cells of the finest level");
     float separation PARAMETER(
         parameter_unit_drawing, 0.0F, __FLT_MAX__, "Least distance between two elements of a level. At the spacing they stand still in the middle of their cells, counted from the origin");

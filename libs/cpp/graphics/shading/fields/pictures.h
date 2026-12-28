@@ -54,15 +54,15 @@ typedef struct field_picture {
     metal_wrap_mode_code sides MEANING("What lies past its edges along each axis") SUBJECT(pattern)[3];
     picture_fit fit MEANING("How a picture of another shape lies on the whole");
     field_sampling sampling SUBJECT(quality);
-    packed_float2 texel MEANING("Column and row of a fixed texel, counted from 0");
+    packed_float2 texel PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Column and row of a fixed texel, counted from 0");
     float layer PARAMETER(parameter_unit_one,
         0.0F,
         INFINITY,
         "Layer shown of a texture array, counted from 0 and taken down to a whole number. Following the identity of a piece from 0 to the count of layers, each piece shows a picture of its own")
         SUBJECT(variation);
     parameter_unit unit MEANING("Unit of its lanes once scaled");
-    float scale MEANING("The quantity in its unit for one stored. With an offset of 0 too, 0 takes the numbers as they are stored");
-    float offset MEANING("The quantity in its unit for a stored 0");
+    float scale PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "The quantity in its unit for one stored. With an offset of 0 too, 0 takes the numbers as they are stored");
+    float offset PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "The quantity in its unit for a stored 0");
     uint32_t first PARAMETER(parameter_unit_one, 0, 3, "Lane its quantity starts at");
     uint32_t lanes PARAMETER(parameter_unit_one, 0, 4, "Lanes it takes, 0 for all. One lane answers in all four");
     uint32_t weight PARAMETER(
