@@ -1,4 +1,4 @@
-project(rasm-scheduling VERSION 0.1.0 DESCRIPTION "Budget, GPU share and patience of paced work, and compute passes on Metal 4 queues cut to measured commands" LANGUAGES C)
+project(rasm-scheduling VERSION 0.1.0 DESCRIPTION "Budget, GPU share and patience of paced work, and compute passes on Metal 4 queues cut to measured commands" LANGUAGES C CXX)
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
@@ -8,6 +8,7 @@ set(package_dependencies rasm-shading)
 
 add_library(${PROJECT_NAME}-pace INTERFACE)
 target_interface(${PROJECT_NAME}-pace)
+target_sources(${PROJECT_NAME}-pace INTERFACE FILE_SET HEADERS FILES plan.hpp)
 target_link_libraries(${PROJECT_NAME}-pace INTERFACE ${package_dependencies})
 if(APPLE AND NOT CMAKE_OSX_ARCHITECTURES)
     add_library(${PROJECT_NAME} STATIC pipelines.mm schedule.mm transients.mm)
