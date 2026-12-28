@@ -156,8 +156,8 @@ def _drawn(layout: bpy.types.UILayout, context: bpy.types.Context, _holder: BpyS
     if design is not None:
         layout.template_ID(design, "tree", text="Design")
     row = layout.row(align=True)
-    press(row, add_design_step, "Add Step")
     if tree is not None:
+        press(row, add_design_step, "Add Step")
         press(row, edit_material_design, "Edit Nodes")
         if tree.library is not None or tree.users > 1:
             press(layout, vary_material_design, "Vary on This Object")
