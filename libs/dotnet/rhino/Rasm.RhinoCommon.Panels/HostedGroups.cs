@@ -8,7 +8,7 @@ using Rasm.RhinoCommon.Events;
 using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.PlugIns.Commands;
 using Rasm.RhinoCommon.PlugIns.HostViews;
-using Rasm.RhinoCommon.Widgets.Styling;
+using Rasm.RhinoCommon.Widgets;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Eto;
 using Rasm.Skia.Panels;

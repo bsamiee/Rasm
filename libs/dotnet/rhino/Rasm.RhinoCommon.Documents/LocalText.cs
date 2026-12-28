@@ -29,7 +29,7 @@ public static class LocalText {
 
     private static Option<Speech> Spoken => Session.Assembly.ToOption().Map(For);
 
-    internal static Speech For(Assembly plugIn) => s_speech.GetValue(plugIn, static held => new Speech(held, SessionLanguage.LanguageOf(held)));
+    internal static Speech For(Assembly plugIn) => s_speech.GetValue(plugIn, static held => new Speech(held, SessionSettings.LanguageOf(held)));
 
     public static CultureInfo Culture => Session.Language;
 
