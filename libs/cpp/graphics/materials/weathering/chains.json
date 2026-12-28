@@ -6,6 +6,9 @@
             "fields": {
                 "span": { "stage": "field_value", "value": 0.0 },
                 "damp": { "stage": "field_value", "value": { "field": "span" } },
+                "foot": { "stage": "field_value", "value": 1.5, "unit": "meter" },
+                "thickness": { "stage": "field_value", "value": 0.215, "unit": "meter" },
+                "lightfastness": { "stage": "field_value", "value": 0.0 },
                 "years": { "stage": "material_setting", "base": "years", "span": { "field": "span" } },
                 "damp_years": { "stage": "material_setting", "base": "years", "span": { "field": "damp" } },
                 "rain": { "stage": "material_setting", "base": "rain", "span": { "field": "span" } },
@@ -15,10 +18,10 @@
                 "fallout": { "stage": "material_setting", "base": "fallout", "span": { "field": "span" } }
             },
             "stages": [
-                { "stage": "material_rising_damp", "base": "old_wall", "wall": { "evaporation": { "field": "drying" }, "season": { "field": "drying", "lane": "z" } }, "years": { "field": "damp_years" }, "dry": { "field": "damp_years", "lane": "y" } },
+                { "stage": "material_rising_damp", "base": "old_wall", "foot": { "field": "foot" }, "wall": { "thickness": { "field": "thickness" }, "evaporation": { "field": "drying" }, "season": { "field": "drying", "lane": "z" } }, "years": { "field": "damp_years" }, "dry": { "field": "damp_years", "lane": "y" } },
                 { "stage": "material_frost_damage", "base": "soft_brick", "frosts": { "field": "frost" }, "years": { "field": "years" } },
                 { "stage": "material_dust", "base": "open_ledge", "fall": { "field": "fallout", "lane": "z" }, "rains": { "field": "rain", "lane": "y" }, "washed": { "field": "rain", "lane": "z" }, "years": { "field": "years" } },
-                { "stage": "material_fading", "base": "sunlit", "brightness": { "field": "light" }, "filtered": { "field": "light", "lane": "y" }, "sun": 0.0, "years": { "field": "years" } }
+                { "stage": "material_fading", "base": "sunlit", "lightfastness": { "field": "lightfastness" }, "brightness": { "field": "light" }, "filtered": { "field": "light", "lane": "y" }, "sun": 0.0, "years": { "field": "years" } }
             ]
         },
         "aged_wall": {
@@ -27,12 +30,15 @@
             "fields": {
                 "span": { "stage": "field_value", "value": 0.0 },
                 "damp": { "stage": "field_value", "value": { "field": "span" } },
+                "foot": { "stage": "field_value", "value": 1.5, "unit": "meter" },
+                "thickness": { "stage": "field_value", "value": 0.215, "unit": "meter" },
+                "lightfastness": { "stage": "field_value", "value": 0.0 },
                 "years": { "stage": "material_setting", "base": "years", "span": { "field": "span" } },
                 "storm": { "stage": "material_setting", "base": "storm", "span": { "field": "span" } }
             },
             "stages": [
                 { "stage": "material_weathering", "base": "wall_rain", "weather": { "storm": { "slant": { "field": "storm" }, "rain": { "field": "storm", "lane": "w" }, "storms": { "field": "years", "lane": "z" } }, "ground": { "drying": { "field": "storm", "lane": "z" } } } },
-                { "chain": "aged_face", "fields": { "span": "span", "damp": "damp" } }
+                { "chain": "aged_face", "fields": { "span": "span", "damp": "damp", "foot": "foot", "thickness": "thickness", "lightfastness": "lightfastness" } }
             ]
         }
     }
