@@ -87,8 +87,6 @@ typedef struct material_dendrite {
     float ridge PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Distance between the ridges side branches leave, and between the planes that step a tilted crystal") USUAL(0.0001F, 0.001F);
     float relief PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Slope of the ridges on a crystal lying flat") USUAL(0.0F, 0.1F);
     float terrace PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Slope of the steps on a crystal standing upright") USUAL(0.05F, 0.5F);
-    float groove PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Depth of the valley where two crystals meet");
-    float groove_width PARAMETER(parameter_unit_meter, 0.000001F, 0.01F, "Reach of that valley into a crystal");
     float wander PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Bend of a ridge over the distance between ridges");
 } material_dendrite;
 
@@ -740,16 +738,9 @@ static inline auto ridged(const material_dendrite dendrite, const material_cryst
         return dendrite.ridge * (ridge_mean * steep.x + 0.5F * steep.y) + at.hidden(power);
     };
     const Dual<2> ridges = dendrite.ridge > 0.0F ? (distinct ? combed() : crowded()) : Dual<2>();
-    const auto grooved = [&] {
-        const Dual<2> edge = min(along(crystal.edge, at), 0.0F);
-        const float depth = -dendrite.groove * metal::exp(edge.value / dendrite.groove_width) / crystal.population;
-        const float slope = depth / dendrite.groove_width;
-        return edge.mapped(depth, slope, slope / dendrite.groove_width);
-    };
-    const Dual<2> valley = dendrite.groove_width > 0.0F && crystal.edge.value > -FLT_MAX ? grooved() : Dual<2>();
     const float2 across = safe_normalize((metal::mix(crystal.frame * branch_axis, pole - facing * outward, 1.0F - lying) * surface_axes(at)).xy);
     const float2 grain = distinct ? float2(across.y * across.y - across.x * across.x, -2.0F * across.x * across.y) : float2(0.0F);
-    return {ridges + valley, grain, 1.0F - lying};
+    return {ridges, grain, 1.0F - lying};
 }
 
 #endif

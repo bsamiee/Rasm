@@ -18,7 +18,7 @@ namespace Rasm.RhinoCommon.Widgets;
 
 internal sealed record WidgetShortcuts(uint Document, Func<Guid, Option<Key>> Focused, Func<Guid, bool> Hovered,
     Func<Guid, IO<bool>> Admitted, Func<WidgetShortcuts.Stroke, IO<Option<WidgetShortcuts.Match>>> Offer) {
-    internal readonly record struct Stroke(Guid Viewport, KeyName Key, KeyModifiers Modifiers) {
+    internal readonly record struct Stroke(Guid Viewport, KeyEquivalent Key, KeyModifiers Modifiers) {
         internal bool PlainText => Modifiers is KeyModifiers.None or KeyModifiers.Shift && Key.IsTextKey(Modifiers, ModifierConvention.Current);
 
         internal bool Available(rhino_input_state_flags state)
@@ -94,7 +94,7 @@ internal sealed record WidgetShortcuts(uint Document, Func<Guid, Option<Key>> Fo
 
     private static unsafe Option<rhino_input_state_flags> Input(RhinoDoc document)
         => (Native.Available
-                ? Native.Value<rhino_input_state_flags>(document, state => HostNative.rhino_input_state_read(document.RuntimeSerialNumber, state)).ToOption()
+                ? Native.Value<rhino_input_state>(document, state => HostNative.rhino_input_state_read(document.RuntimeSerialNumber, state)).Map(static state => state.flags).ToOption()
                 : Some(rhino_input_state_flags.none))
             .Filter(state => (state & (rhino_input_state_flags.overlay_entering | rhino_input_state_flags.in_command | rhino_input_state_flags.prompt_active))
                     is rhino_input_state_flags.none
@@ -121,7 +121,7 @@ internal sealed record WidgetShortcuts(uint Document, Func<Guid, Option<Key>> Fo
             let routing = s_routing.Value
             select OperatingSystem.IsMacOS() ? Pressed(document, viewport, input, routing)
                 : Enum.IsDefined((ConsoleKey)key) && (ConsoleKey)key is not ConsoleKey.Escape
-                    ? HeldKeys.Read.Bind(keys => Dispatched(document, new Stroke(viewport, (ConsoleKey)key, HeldKeys.Modifiers(keys)), routing))
+                    ? HeldKeys.Read.Bind(keys => Dispatched(document, new Stroke(viewport, (ConsoleKey)key, keys.Modifiers), routing))
                     : unitIO)
             .Match(Some: work => ignore(Session.Run(work.OnMainThread, nameof(WidgetShortcuts))), None: Clear);
 
@@ -138,7 +138,7 @@ internal sealed record WidgetShortcuts(uint Document, Func<Guid, Option<Key>> Fo
         };
 
     [SupportedOSPlatform("macos")]
-    private static Option<KeyName> Struck(NSEvent current)
+    private static Option<KeyEquivalent> Struck(NSEvent current)
         => MacKeys.Of((current.ModifierFlags.HasFlag(NSEventModifierMask.CommandKeyMask)
             ? current.GetCharacters(NSEventModifierFlags.Command | (NSEventModifierFlags)(current.ModifierFlags & NSEventModifierMask.ShiftKeyMask))
             : current.CharactersIgnoringModifiers) ?? "", current.KeyCode);

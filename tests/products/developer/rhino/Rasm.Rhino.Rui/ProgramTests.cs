@@ -10,7 +10,6 @@ using Rasm.RhinoCommon.UI.Styling;
 using Rasm.Testing;
 using Xunit;
 
-[assembly: AssemblyFixture(typeof(Fixtures))]
 [assembly: Guid("9e6b2d40-7a1c-4c32-8c5a-2b3f4e5d6a7b")]
 
 namespace Rasm.Rhino.Rui.Tests;

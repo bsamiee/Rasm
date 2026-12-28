@@ -4,6 +4,7 @@ using Rasm.Imaging;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Pixels;
+using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
 using Rasm.Traversals;
 
@@ -15,10 +16,10 @@ internal static class Defocus {
     private const double CoarseFootprint = 5d;
 
     internal static IO<Unit> Gather(Target target, ImageFilter.BokehGather gather)
-        => (from support in IO.lift(Bokeh.Taps(gather))
+        => (from support in IO.lift(gather.Taps)
             let aperture = new Defocus_gather {
-                pupil = new Lens_pupil { iris = gather.Iris.Parameters(), axial_color = (float)gather.Fringe, barrel = gather.CatEye, swirl = gather.Swirl },
-                limit = (float)gather.Cap, channel_scale = gather.ChannelScale.IfNone(Vector4.One), highlights = gather.Highlights, border = gather.Border.Code,
+                pupil = new Lens_pupil { iris = gather.Shape.Iris.Parameters(), axial_color = (float)gather.Shape.Fringe, barrel = gather.Shape.CatEye, swirl = gather.Shape.Swirl },
+                limit = (float)gather.Cap, channel_scale = gather.ChannelScale.IfNone(Vector4.One), highlights = gather.Shape.Highlights, border = gather.Border.Code,
             }
             from radius in target.Read(gather.Radius)
             from depth in gather.Depth.Traverse(target.Read).As()
@@ -37,18 +38,13 @@ internal static class Defocus {
         => (double)aperture.pupil.iris.circumradius * Widest(aperture.channel_scale) / float.Min(aperture.pupil.iris.squeeze, 1f);
 
     private static IO<Unit> GatherDirect(Target target, Defocus_gather aperture, MPSImage radii, Option<MPSImage> depth, Option<MPSImage> foreground = default) {
-        float footprint = aperture.limit * Widest(aperture.channel_scale) * aperture.pupil.iris.circumradius + 0.5f;
-        float stretch = 1f / aperture.pupil.iris.squeeze;
-        bool turn = aperture.pupil.swirl is not 0f && aperture.pupil.iris.squeeze is not 1f;
         int level = (int)double.Ceiling(double.Log2(1d + double.Min(InternalMetalTypes.defocus_reach_limit, aperture.limit * Reach(aperture))));
-        return (from across in IO.lift(Gaussian.Taps(footprint * (turn ? float.Max(stretch, 1f) : stretch)))
-                from down in IO.lift(Gaussian.Taps(footprint * (turn ? float.Max(stretch, 1f) : 1f)))
-                from nearest in Resampling.Reduced(target.Scope, radii, target.Extent, int.Min(level, int.Log2(int.Max(target.Extent.Width, target.Extent.Height))), Pyramid_reduction.least)
+        return (from nearest in Resampling.Reduced(target.Scope, radii, target.Extent, int.Min(level, int.Log2(int.Max(target.Extent.Width, target.Extent.Height))), Pyramid_reduction.least)
                 from gathered in target.Scope.Dispatch(
-                    Parameters.Of(bind => aperture with {
+                    KernelRecord.Of(bind => aperture with {
                         depth = depth.Map(plane => bind(plane)).IfNone(default(metal_table_texture)),
-                    }).Called(foreground.Match(Some: static _ => "defocus_layers", None: PixelKernel.DefaultEntry<Defocus_gather>)) with { WorkUnits = (long)(across - 2) * (down - 2) },
-                    target.Destination, [target.Source, radii, nearest], additionalDestinations: foreground.ToSeq())
+                    }).Called(foreground.IsSome ? ShaderFunction.DefocusLayers : ShaderFunction.DefocusGather),
+                    target.Destination, [.. foreground.ToSeq().Map(Some), target.Source, radii, nearest])
                 select gathered).Bracket();
     }
 
@@ -65,14 +61,14 @@ internal static class Defocus {
                         from nextRadius in target.Scope.Scratch(next, 1)
                         from nextDepth in held.Depth.Traverse(_ => target.Scope.Scratch(next, 1).Map<MPSImage>(static image => image)).As()
                         from encoded in target.Scope.Dispatch(
-                            Parameters.NoArguments.Called(held.Depth.IsSome ? "defocus_reduce_guided" : "defocus_reduce"), nextColor,
-                            [held.Color, held.Radii, .. held.Depth.ToSeq()], additionalDestinations: [nextRadius, .. nextDepth.ToSeq()])
+                            new KernelRecord(held.Depth.IsSome ? ShaderFunction.DefocusReduceGuided : ShaderFunction.DefocusReduce), nextColor,
+                            [nextRadius, .. nextDepth.ToSeq().Map(Some), held.Color, held.Radii, .. held.Depth.ToSeq().Map(Some)])
                         select (Color: (MPSImage)nextColor, Radii: (MPSImage)nextRadius, Depth: nextDepth),
                     roundUp: false)
                 from foreground in target.Scope.Scratch(pyramid[finer].Extent)
                 from levels in Seq(finer, reduction).Distinct().MapM(level => GatherLevel(pyramid[level], level == reduction
                     ? aperture.limit : CoarseFootprint * target.Extent.Height / pyramid[level].Extent.Height / Reach(aperture), Some<MPSImage>(foreground).Filter(_ => level == finer)))
-                from resolved in target.Dispatch(Parameters.Of(scale).Called("defocus_resolve"), [target.Source, radii, levels[0], levels[^1], foreground])
+                from resolved in target.Dispatch(KernelRecord.Of(scale).Called(ShaderFunction.DefocusResolve), [target.Source, radii, levels[0], levels[^1], foreground])
                 select resolved).Bracket();
 
         IO<MPSImage> GatherLevel((PixelExtent Extent, (MPSImage Color, MPSImage Radii, Option<MPSImage> Depth) Image) level, double limit, Option<MPSImage> foreground)
@@ -86,8 +82,8 @@ internal static class Defocus {
         => from magnitude in target.Scope.Scratch(target.Extent, 1)
            from blurred in target.Scope.Scratch(target.Extent, 1)
            from smoothed in target.Scope.Scratch(target.Extent, 1)
-           from sized in target.Scope.Dispatch("defocus_magnitude", magnitude, [radius])
+           from sized in target.Scope.Dispatch(new KernelRecord(ShaderFunction.DefocusMagnitude), magnitude, [radius])
            from spread in Filtering.Blur(target with { Source = magnitude, Destination = blurred }, sigma, sigma, WrapMode.Clamp)
-           from signed in target.Scope.Dispatch("defocus_limited", smoothed, [radius, blurred])
+           from signed in target.Scope.Dispatch(new KernelRecord(ShaderFunction.DefocusLimited), smoothed, [radius, blurred])
            select (MPSImage)smoothed;
 }

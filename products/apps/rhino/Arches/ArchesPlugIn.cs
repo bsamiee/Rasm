@@ -7,17 +7,15 @@ using Rasm.Editing;
 using Rasm.Masonry.Arches;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Display.Drawing;
-using Rasm.RhinoCommon.Documents.Editing;
+using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.Toolbars;
 using Rasm.RhinoCommon.UI.Styling;
-using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Hosts;
 using Rhino;
-using Rhino.Display;
 
 namespace Arches;
 
@@ -33,14 +31,21 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
         [ArchFamily.ThreeCentered, ArchFamily.FourCentered], [ArchFamily.Multifoil, ArchFamily.Catenary, ArchFamily.Flat],
     ];
 
-    private static readonly Seq<CommandDefinition> s_actions = [ArchEditing.Edit, ArchEditing.Thrust, WallOpening.Definition, ArchEditing.Stones];
+    private static readonly Seq<CommandDefinition> s_actions = [ArchEditing.Thrust, WallOpening.Definition, ArchEditing.Stones];
+
+    private static readonly CommandItem<Macro>.Run s_edit = new(new CommandPresentation(nameof(ArchEditing.Edit)) { Help = "Edit arches by typing their values", Icon = Icon(nameof(ArchEditing.Edit)) },
+        Macro.Of(ArchPlacement.Definition, ScriptWord.Create(nameof(ArchEditing.Edit))));
+
+    private static readonly DocumentData<bool> s_holdsArches = new(DictionaryCodec.Json<bool>(nameof(Arches), version: 1), Default: false,
+        static (doc, _) => ArchObjects.Definition.States(doc).Read.Map(static arches => !arches.IsEmpty), static (_, _) => unitIO);
 
     public static PlugInDefinition Definition { get; } = new() {
         Logger = PlugInTelemetry.Logger(),
-        Commands = toSeq(ArchFamily.Items).Map(static family => ArchPlacement.Definitions[family]) + ArchIncrements.Definition.Cons(s_actions),
-        Startup = [
-            ArchIncrements.Load,
-            DocumentEvents.Each(static doc => ArchObjects.Definition.Observe(doc) >> RetainLooks(doc)),
+        Commands = [ArchPlacement.Definition, .. s_actions, ArchSnap.Definition],
+        Stored = [s_holdsArches],
+        Load = [
+            ArchSnap.Load,
+            DocumentEvents.Each(static doc => ArchObjects.Definition.Observe(doc) >> RetainLooks(doc) >> WallOpening.Follow(doc)),
             IO.lift(static () => ArchWidget.Definition).Bind(static widget => widget.Show(new WidgetSource<ArchState>.Following(
                 ArchState.OwnerOf,
                 static (doc, id) => new WidgetSource<ArchState>.State(ArchState.Selected(doc, Some(id)), new WidgetHost.Overlay { Document = Some(doc), Owner = Some(id) }) {
@@ -52,7 +57,7 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
         Toolbars = new RuiFile {
             Toolbars = [new ToolbarDefinition(s_title, [
                 .. s_families.Map(static group => group.Bind(Items).Strict()),
-                Seq<CommandItem<Macro>>(ArchIncrements.Item) + s_actions.Map<CommandItem<Macro>>(static action => action.Item),
+                [ArchSnap.Item, s_edit, .. s_actions.Map<CommandItem<Macro>>(static action => action.Item)],
             ])],
         },
     };
@@ -87,11 +92,7 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
                    + DocumentEvents.GroupsChanged.In(doc).Signal() + DocumentEvents.AttributesChanged.In(doc).Signal())
                    .PerTurn().Within(_ => read)
                from readied in read
-               from enabled in new ViewConduit {
-                   Binding = new ConduitBinding(doc, new ViewportSet.Every(ViewTypeFilter.All, Details: true)),
-                   InCaptures = false,
-                   Looks = Some(looks),
-               }.Enable(new Redraw.AllViews(Deferred: true))
+               from enabled in new ViewConduit(doc) { Presence = ConduitPresence.LiveOnly, Looks = looks }.Enable()
                select unit;
     }
 
@@ -100,12 +101,13 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
     internal static IconResource Icon(string name) => new IconResource.Embedded(typeof(ArchesPlugIn).Assembly, $"{name}.svg");
 
     private static Seq<CommandItem<Macro>> Items(ArchFamily family)
-        => (ArchPlacement.Definitions[family].Items(ArchPlacement.Type) with {
+        => (ArchPlacement.Definition.Items(ArchPlacement.Type) with {
             Arrangement = ItemArrangement.FlyoutUnderCommand,
+            Fixed = [ArchPlacement.Type.To(family.Types[0])],
             Stops = family.Types,
             Alternate = [ArchPlacement.BothSides.To(value: true)],
             AlternateHelp = static (shown, effects) => string.Join(", ", shown.Caption.Cons(effects)),
             Presented = static type => new(type.Key) { Caption = type.Title, Help = type.Help, Icon = Icon(type.Key) },
-            Whole = ArchPlacement.Definitions[family].Presentation,
+            Whole = new(family.Key + nameof(Arch)) { Caption = family.Title, Help = $"{family.Title} arch: {family.Forms}", Icon = Icon(family.Types[0].Key) },
         }).Groups.Flatten();
 }

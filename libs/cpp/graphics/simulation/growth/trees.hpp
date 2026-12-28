@@ -8,7 +8,6 @@
 #include <exception>
 #include <expected>
 #include <functional>
-#include <limits>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -59,11 +58,10 @@ struct Offspring {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto bounded(const simulation_growth_girth& girth) -> std::expected<void, scheduling_refusal> {
-    constexpr auto unbounded = double{std::numeric_limits<float>::max()};
-    return scheduling::within("girth.tip", double{girth.tip}, 0.0, unbounded)
-        .and_then([&] { return scheduling::within("girth.widest", double{girth.widest}, double{girth.tip}, unbounded); })
-        .and_then([&] { return scheduling::within("girth.power", double{girth.power}, 1.0, 8.0); })
-        .and_then([&] { return scheduling::within("girth.thickening", double{girth.thickening}, 0.0, 1.0); });
+    return scheduling::every(scheduling::within("girth.tip", double{girth.tip}, 0.0, scheduling::greatest_finite),
+        scheduling::within("girth.widest", double{girth.widest}, double{girth.tip}, scheduling::greatest_finite),
+        scheduling::within("girth.power", double{girth.power}, 1.0, 8.0),
+        scheduling::within("girth.thickening", double{girth.thickening}, 0.0, 1.0));
 }
 
 inline auto rowed(std::span<const Grown> grown, const simulation_growth_girth& girth, float least) -> std::vector<field_branch_station> {

@@ -6,7 +6,7 @@ using Rasm.Metal.Commands;
 using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
 using Rasm.Traversals;
-using static Rasm.Metal.Pipelines.KernelPrograms;
+using static Rasm.Metal.Pictures.KernelRecord;
 
 namespace Rasm.Metal.Passes;
 
@@ -25,7 +25,7 @@ internal static class ColorMatching {
                         apply.Strength is >= 0f and <= 1f && apply.Tone is >= 0f and <= 1f && apply.Color is >= 0f and <= 1f && apply.Limit > 0f
                         && apply.NeutralProtection is >= 0f and <= 1f && apply.NeutralReach > 0f && apply.Protection is >= 0f and <= 1f && apply.ProtectedReach > 0f,
                         ImagingReason.Range, apply))
-                .Apply(Work (_, _) => new Work.Kernel(Parameters.Of(apply.Parameters()).Called("color_match_applied", 4L),
+                .Apply(Work (_, _) => new Work.Kernel(KernelRecord.Of(apply.Parameters()).Called(ShaderFunction.ColorMatchApplied),
                     [apply.Source, new Picture.Retained(apply.Transfer), apply.Kept.IfNone(Clear)])).As(),
         };
 
@@ -39,18 +39,17 @@ internal static class ColorMatching {
                 from settled in toSeq(Range(0, match.Rounds)).FoldM(first, (prior, round) =>
                     scope.Chain(extent, prior, (held, next) => Closer(round, source, references[round % references.Count], curve, held, next)))
                 from smoothed in toSeq(Range(1, match.Smoothing)).FoldM(settled, (prior, _) =>
-                    scope.Chain(extent, prior, (held, next) => scope.Dispatch("color_match_smoothed", next, [held], 7L)))
+                    scope.Chain(extent, prior, (held, next) => scope.Dispatch(new KernelRecord(ShaderFunction.ColorMatchSmoothed), next, [held])))
                 from copied in scope.Copy(smoothed, destination, extent)
                 select copied).Bracket();
 
         IO<Unit> Closer(int round, MPSImage source, MPSImage reference, MPSImage curve, MPSImage held, MPSImage next) {
-            Parameters record = Parameters.Of(new Color_match_round {
+            KernelRecord record = KernelRecord.Of(new Color_match_round {
                 round = (uint)round, seed = match.Seed, adaptation = match.Adaptation, span = match.Span, clipping = match.Clipping,
             });
-            return scope.Dispatch(record.Called("color_match_curve", 2L * 96L * 96L) with {
-                Collective = Some(ThreadgroupShape.AtMost(nint.MaxValue)),
-                Block = (256, 1),
-            }, curve, [source, reference, held]).Bind(_ => scope.Dispatch(record.Called("color_match_displaced"), next, [held, curve]));
+            return scope.Dispatch(record.Called(ShaderFunction.ColorMatchCurve) with {
+                Grid = KernelGrid.Groups(1),
+            }, curve, [source, reference, held]).Bind(_ => scope.Dispatch(record.Called(ShaderFunction.ColorMatchDisplaced), next, [held, curve]));
         }
     }
 }

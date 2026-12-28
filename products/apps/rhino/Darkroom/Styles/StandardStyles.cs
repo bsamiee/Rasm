@@ -21,7 +21,8 @@ internal static class StandardStyles {
 
     private static readonly ViewportStyle s_presentation = new() {
         Grid = new() { UseDocumentGrid = false, DrawGrid = false, DrawAxes = false, DrawZAxis = false, DrawWorldAxes = false },
-        Scene = new() { ClippingPlanes = false, Lights = false, TangentEdges = false, TangentSeams = false, MeshVertices = false },
+        Scene = new() { ClippingPlanes = false, Lights = false, TangentEdges = false, TangentSeams = false },
+        Points = new() { ShowMeshVertices = false },
         Lines = s_noEdges,
         Isocurves = new() { Visible = false },
         Shadows = new() { ClippedGeometryCasts = false },

@@ -18,6 +18,7 @@
 
 using graphics::scheduling::as_role;
 using graphics::scheduling::each_row;
+using graphics::scheduling::every;
 using graphics::scheduling::Kept;
 using graphics::scheduling::Plan;
 using graphics::scheduling::plane;
@@ -70,9 +71,11 @@ auto accepted(const Video_path& path) -> std::expected<void, scheduling_refusal>
     const auto fields = raster.scan == video_scan_mode_progressive ? 1U : 2U;
     return within("standard.carrier.run", path.standard.carrier.run, 1.0, std::numeric_limits<std::uint32_t>::max())
         .and_then([&] { return within("samples", samples_in_line(path), video_lanes, video_sample_limit); })
-        .and_then([&] { return within("standard.raster.lines", raster.lines, 1.0, video_line_limit); })
-        .and_then([&] { return within("standard.raster.active", raster.active, 1.0, static_cast<double>(raster.lines) - static_cast<double>(fields * raster.field_sync)); })
-        .and_then([&] { return within("standard.raster.picture", double{raster.lead} + double{raster.picture}, 0.0, raster.line); })
+        .and_then([&] {
+            return every(within("standard.raster.lines", raster.lines, 1.0, video_line_limit),
+                within("standard.raster.active", raster.active, 1.0, static_cast<double>(raster.lines) - static_cast<double>(fields * raster.field_sync)),
+                within("standard.raster.picture", double{raster.lead} + double{raster.picture}, 0.0, raster.line));
+        })
         .and_then([&] { return each_row(path.links, [](const auto& link, std::uint32_t row) static { return within("links.copies", link.copies, 0.0, video_copy_limit, row); }); });
 }
 

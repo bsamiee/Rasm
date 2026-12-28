@@ -1,6 +1,5 @@
 using System.Numerics;
 using BenchmarkDotNet.Attributes;
-using Metal;
 using Rasm.Benchmarking;
 using Rasm.Graphics.Benchmarks;
 using Rasm.Imaging;
@@ -29,7 +28,7 @@ public class QuantizationBenchmarks : FramePassBenchmarks {
             static pixel => new Vector4(Vector3.Clamp(pixel.AsVector3() / (Vector3.One + pixel.AsVector3()), Vector3.Zero, Vector3.One), 1f));
 
     [Benchmark]
-    public MTLCommandBufferStatus Quantize() => SubmitNextFrame();
+    public Unit Quantize() => SubmitNextFrame();
 
     private protected override void RequireResult(FrameTextures frame, Vector4[] pixels) {
         Vector4[] source = ReadPixels(frame.Read);

@@ -2,6 +2,7 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Modeling.Booleans;
 using Rasm.RhinoCommon.Modeling.Surfaces;
 using Rasm.Traversals;
 using Rhino.Runtime;
@@ -14,32 +15,30 @@ public readonly union EdgeReplacement(BrepReplaceEdgeMethod, Curve);
 
 public readonly union FaceMove(Transform, double);
 
-[SmartEnum]
-public sealed partial class BrepCleanup {
-    public static readonly BrepCleanup CapHoles = new(static conditions => Step.Then<Brep>(brep => BrepEdit.Capped(brep, conditions.Tolerances.Absolute)));
-    public static readonly BrepCleanup CullUnused = new(static _ => Step.Of<Brep>(static brep =>
+public closed record BrepEdit : GeometryEdit<Brep> {
+
+    // --- [CLEANING]
+
+    public static BrepEdit CapHoles { get; } = new Plain(nameof(CapHoles), static conditions => Step.Then<Brep>(brep => Capped(brep, conditions.Tolerances.Absolute)));
+    public static BrepEdit CullUnused { get; } = new Plain(nameof(CullUnused), static _ => Step.Of<Brep>(static brep =>
         brep.CullUnusedFaces() && brep.CullUnusedLoops() && brep.CullUnusedTrims() && brep.CullUnusedEdges()
         && brep.CullUnusedVertices() && brep.CullUnused3dCurves() && brep.CullUnused2dCurves() && brep.CullUnusedSurfaces()));
-    public static readonly BrepCleanup Flip = new(static _ => Step.Write<Brep>(static brep => IO.lift(brep.Flip)));
-    public static readonly BrepCleanup JoinNakedEdges = new(static conditions =>
+    public static BrepEdit Flip { get; } = new Plain(nameof(Flip), static _ => Step.Write<Brep>(static brep => IO.lift(brep.Flip)));
+    public static BrepEdit JoinNakedEdges { get; } = new Plain(nameof(JoinNakedEdges), static conditions =>
         Step.Count<Brep>(brep => brep.JoinNakedEdges(conditions.Tolerances.Absolute), static joined => joined >= 0));
-    public static readonly BrepCleanup PrepareForBooleans = new(static conditions => Step.Of<Brep>(brep => brep.PrepareForBooleans(conditions.Tolerances.Angle)));
-    public static readonly BrepCleanup RemoveFins = new(static _ => Step.Of<Brep>(static brep => brep.RemoveFins()));
-    public static readonly BrepCleanup RemoveMicroEdges = new(static conditions =>
+    public static BrepEdit PrepareForBooleans { get; } = new Plain(nameof(PrepareForBooleans), static conditions => Step.Of<Brep>(brep => brep.PrepareForBooleans(conditions.Tolerances.Angle)));
+    public static BrepEdit RemoveFins { get; } = new Plain(nameof(RemoveFins), static _ => Step.Of<Brep>(static brep => brep.RemoveFins()));
+    public static BrepEdit RemoveMicroEdges { get; } = new Plain(nameof(RemoveMicroEdges), static conditions =>
         Step.Count<Brep>(brep => brep.Edges.RemoveNakedMicroEdges(conditions.Tolerances.Absolute, cleanUp: true), static removed => removed >= 0));
-    public static readonly BrepCleanup RemoveSlits = new(static _ => Step.Of<Brep>(static brep => brep.Faces.RemoveSlits()));
-    public static readonly BrepCleanup Repair = new(static conditions => Step.Of<Brep>(brep => brep.Repair(conditions.Tolerances.Absolute)));
-    public static readonly BrepCleanup SplitBipolarFaces = new(static _ => Step.Of<Brep>(static brep => brep.Faces.SplitBipolarFaces()));
-    public static readonly BrepCleanup Standardize = new(static _ => Step.Write<Brep>(static brep => IO.lift(brep.Standardize).Bind(_ => IO.lift(brep.Compact))));
-    public static readonly BrepCleanup Straighten = new(BrepEdit.Straightened);
+    public static BrepEdit RemoveSlits { get; } = new Plain(nameof(RemoveSlits), static _ => Step.Of<Brep>(static brep => brep.Faces.RemoveSlits()));
+    public static BrepEdit Repair { get; } = new Plain(nameof(Repair), static conditions => Step.Of<Brep>(brep => brep.Repair(conditions.Tolerances.Absolute)));
+    public static BrepEdit SplitBipolarFaces { get; } = new Plain(nameof(SplitBipolarFaces), static _ => Step.Of<Brep>(static brep => brep.Faces.SplitBipolarFaces()));
+    public static BrepEdit Standardize { get; } = new Plain(nameof(Standardize), static _ => Step.Write<Brep>(static brep => IO.lift(brep.Standardize).Bind(_ => IO.lift(brep.Compact))));
+    public static BrepEdit Straighten { get; } = new Plain(nameof(Straighten), static conditions => Fitted(conditions.Tolerances, rhino_fit_kind.straighten, IO.pure));
 
-    [UseDelegateFromConstructor]
-    internal partial Step<Brep> Stepped(Conditions conditions);
-
-    public static implicit operator BrepEdit(BrepCleanup cleanup) => new BrepEdit.Clean(cleanup);
-}
-
-public closed record BrepEdit : GeometryEdit<Brep> {
+    private sealed record Plain(string Name, Func<Conditions, Step<Brep>> Steps) : BrepEdit {
+        public override string ToString() => Name;
+    }
 
     // --- [FACES]
 
@@ -128,7 +127,49 @@ public closed record BrepEdit : GeometryEdit<Brep> {
 
     public sealed record MergeCylinders(int First, int Second) : BrepEdit;
 
-    public sealed record PushPull(int Face, FaceMove By) : BrepEdit;
+    public sealed record PushPull(int Face, FaceMove By) : BrepEdit {
+        public bool Extend { get; init; } = true;
+
+        internal IO<Brep> Pushed(Conditions conditions, Brep brep) {
+            double tolerance = conditions.Tolerances.Absolute;
+            return from held in IO.lift(() => brep.Within(ComponentIndexType.BrepFace, [Face]))
+                   let face = brep.Faces[Face]
+                   from inside in IO.lift(() => face.InteriorPoint())
+                   from normal in IO.lift(() => Fault.Unless(face.ClosestPoint(inside, out double u, out double v), RhinoReason.Declined, Face).Map(_ => face.OrientedNormalAt(u, v)))
+                   from pushed in !Extend ? Extruded(conditions, brep, face, inside, normal) : (
+                       from flat in IO.lift(() => Face.Cons(toSeq(face.AdjacentFaces())).Filter(at => !brep.Faces[at].IsPlanar(tolerance)).Strict() is { IsEmpty: false } curved
+                           ? Fault.Of(RhinoReason.Mismatched, (nameof(Extend), Curved: curved))
+                           : Fin.Succ(unit))
+                       from extended in Calls.Of(() => brep.PushPullExtend(Face, By switch {
+                           Transform move => move,
+                           double distance => Transform.Translation(distance * normal),
+                           null => Transform.Unset,
+                       }, tolerance))
+                       select extended)
+                   select pushed;
+        }
+
+        private IO<Brep> Extruded(Conditions conditions, Brep brep, BrepFace face, Point3d inside, Vector3d normal) {
+            double tolerance = conditions.Tolerances.Absolute;
+            Vector3d along = By switch {
+                Transform { IsTranslation: true } move => new Vector3d(move.M03, move.M13, move.M23),
+                double distance => distance * normal,
+                Transform or null => Vector3d.Zero,
+            };
+            return (from moving in IO.lift(Fault.Unless(double.Abs(along * normal) > tolerance, RhinoReason.Unsupported, (nameof(Extend), By)))
+                    from body in Scopes.Acquired(By is Transform || face.IsPlanar(tolerance) ? Swept() : Offset(1d) | @catch(static error => !error.WasCancelled, _ => Offset(-1d)))
+                    from pushed in new SolidBoolean(along * normal > 0d ? SetOperation.Union : SetOperation.Difference).With(conditions,
+                        along * normal > 0d ? new Operands<Brep>([brep, body]) : new Operands<Brep>([brep], Seq(body)), static made => made.Only)
+                    select pushed).Bracket();
+
+            IO<Brep> Swept() => use(() => new LineCurve(inside, inside + along)).Bind(path => new FaceExtrusion.Along(path).Run(conditions, face)).Bracket();
+
+            IO<Brep> Offset(double side)
+                => Scopes.Transfer(Calls.Of(() => Brep.CreateFromOffsetFace(face, side * along * normal, tolerance, bothSides: false, createSolid: true)), body =>
+                    IO.lift(() => Fault.Unless(body.IsSolid && body.IsPointInside(inside + along / 2d, tolerance, strictlyIn: false), RhinoReason.Declined, (nameof(Extend), Face)))
+                        .Bind(_ => Outward(body)));
+        }
+    }
 
     // --- [EDGES]
 
@@ -163,8 +204,6 @@ public closed record BrepEdit : GeometryEdit<Brep> {
     }
 
     // --- [BREPS]
-
-    public sealed record Clean(BrepCleanup Cleanup) : BrepEdit;
 
     public sealed record Move(Seq<ComponentIndex> Components, Transform By) : BrepEdit {
         public Option<NodaTime.Duration> TimeLimit { get; init; }
@@ -227,11 +266,7 @@ public closed record BrepEdit : GeometryEdit<Brep> {
             MergeCoplanar { Faces.Count: var count } => Step.Then<Brep>(_ => IO.fail<Brep>(Fault.Of(RhinoReason.Mismatched, (nameof(MergeCoplanar), count)))),
             MergeCylinders { First: var first, Second: var second } => Step.At<Brep>(ComponentIndexType.BrepFace, [first, second], (brep, _) =>
                 brep.MergeCylindricalFaces(first, second, conditions.Tolerances.Absolute, conditions.Tolerances.Angle)),
-            PushPull { Face: var face, By: var by } => Faced(face, (brep, held) => brep.PushPullExtend(face, by switch {
-                Transform move => move,
-                double distance => Transform.Translation(distance * held.OrientedNormalAt(held.Domain(0).Mid, held.Domain(1).Mid)),
-                null => Transform.Unset,
-            }, conditions.Tolerances.Absolute)),
+            PushPull push => Step.Then<Brep>(brep => push.Pushed(conditions, brep)),
             ReplaceEdges { Edges: var edges, By: var by } => Step.Then<Brep>(brep => by switch {
                 Curve path => Calls.OnGeometry([path], Retrimmed(brep, edges, BrepReplaceEdgeMethod.Curve, path, conditions.Tolerances.Absolute)),
                 BrepReplaceEdgeMethod method => Retrimmed(brep, edges, method, path: null, conditions.Tolerances.Absolute),
@@ -292,14 +327,15 @@ public closed record BrepEdit : GeometryEdit<Brep> {
                     },
                 },
             })),
-            Clean { Cleanup: var cleanup } => cleanup.Stepped(conditions),
+            Plain plain => plain.Steps(conditions),
             Move move => Step.Write<Brep>(brep => IO.lift(() => brep.Within(move.Components))
                 .Bind(held => Calls.Accepted(() => brep.TransformComponent(
                     held, move.By, conditions.Tolerances.Absolute, move.TimeLimit.Map(static span => span.TotalSeconds).IfNone(0d), move.MultipleThreads)))),
             Extrude extrusion => Step.Then<Brep>(brep => Calls.OnGeometry([extrusion.Path],
                 Scopes.Transfer(Calls.Of(() => brep.CreateExtrusion(extrusion.Path, extrusion.Capped)), Outward))),
             ChangeSeam { Face: var face, Direction.Index: var direction, At: var at } =>
-                Faced(face, (_, held) => Brep.ChangeSeam(held, direction, at, conditions.Tolerances.Absolute)),
+                Step.Then<Brep>(brep => IO.lift(() => brep.Within(ComponentIndexType.BrepFace, [face]))
+                    .Bind(_ => Calls.Of(() => Brep.ChangeSeam(brep.Faces[face], direction, at, conditions.Tolerances.Absolute)))),
         };
 
     internal static IO<Brep> Outward(Brep made) => when(made.SolidOrientation is BrepSolidOrientation.Inward, IO.lift(made.Flip)).As().Map(_ => made);
@@ -314,11 +350,6 @@ public closed record BrepEdit : GeometryEdit<Brep> {
             None: () => Outward(piece)))).BracketFail();
 
     internal static IO<Brep> Capped(Brep brep, double tolerance) => Scopes.Transfer(Calls.Of(() => brep.CapPlanarHoles(tolerance)), Outward);
-
-    internal static Step<Brep> Straightened(Conditions conditions) => Fitted(conditions.Tolerances, rhino_fit_kind.straighten, IO.pure);
-
-    private static Step<Brep> Faced(int face, Func<Brep, BrepFace, Brep?> made)
-        => Step.Then<Brep>(brep => IO.lift(() => brep.Within(ComponentIndexType.BrepFace, [face])).Bind(_ => Calls.Of(() => made(brep, brep.Faces[face]))));
 
     private static IO<Brep> Retrimmed(Brep brep, Seq<int> edges, BrepReplaceEdgeMethod method, Curve? path, double tolerance)
         => IO.lift(() => brep.Within(ComponentIndexType.BrepEdge, edges)).Bind(held => Calls.Of(() => brep.ReplaceEdge(held, method, path, tolerance)));

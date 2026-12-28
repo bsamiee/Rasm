@@ -48,9 +48,9 @@ public static class CommandState {
     }
 
     private sealed record Resolver<TState>(Snapshot<TState> State, Option<Property<TState>> Member, Seq<TState> Targets) : CommandReader<TState, CommandState<TState>> where TState : notnull {
-        public override CommandState<TState> Read(Update<TState> change) {
-            Key key = (change.Key || Member.Map(static member => member.Key)).IfNone(Slots.Handle);
-            Property<TState> owner = Member.IfNone(() => new Property<TState, Unit>(key, change.Name.IfNone(nameof(Update<>)), static _ => None));
+        public override CommandState<TState> Read(Command<TState>.Change change) {
+            Key key = (change.Key || Member.Map(static member => member.Key)).IfNone(View.Handle);
+            Property<TState> owner = Member.IfNone(() => new Property<TState, Unit>(key, change.Name.IfNone(nameof(Command<>.Change)), static _ => None));
             Property<TState, Unit> preview = new(s_previewKey.Under(owner.Key), owner.Name, static _ => None);
             return (from unlocked in Unlocked(State, owner.Key, key)
                     from ready in Ready(Targets, change.Ready)
@@ -59,25 +59,27 @@ public static class CommandState {
                     }).IfFail(static error => new CommandState<TState>.Refused(error));
         }
 
-        public override CommandState<TState> Read(Operation<TState> effect)
+        public override CommandState<TState> Read(Command<TState>.Run effect)
             => Targets.TraverseM(effect.Effect).As()
                 .Map(static CommandState<TState> (runs) => new CommandState<TState>.Executable(runs.IterM(identity)))
                 .IfFail(static error => new CommandState<TState>.Refused(error));
 
-        public override CommandState<TState> Read<T>(Offer<TState, T> offer)
+        public override CommandState<TState> Read<T>(Command<TState>.Choose<T> offer)
             => OfferedRows(offer, State, Member).Map(static CommandState<TState> (rows) => new CommandState<TState>.Offered(rows))
                 .IfFail(static error => new CommandState<TState>.Refused(error));
     }
 
     private sealed record Offers<TState>(Snapshot<TState> State) : CommandReader<TState, Option<Seq<Row<TState>>>> where TState : notnull {
-        public override Option<Seq<Row<TState>>> Read(Update<TState> change) => None;
+        public override Option<Seq<Row<TState>>> Read(Command<TState>.Change change) => None;
 
-        public override Option<Seq<Row<TState>>> Read(Operation<TState> effect) => None;
+        public override Option<Seq<Row<TState>>> Read(Command<TState>.Run effect) => None;
 
-        public override Option<Seq<Row<TState>>> Read<T>(Offer<TState, T> offer) => OfferedRows(offer, State).ToOption();
+        public override Option<Seq<Row<TState>>> Read<T>(Command<TState>.Choose<T> offer) => OfferedRows(offer, State).ToOption();
     }
 
-    private static readonly Key.Path s_previewKey = new([Slots.Handle, new Key.Named(nameof(EditPhase.Preview))]);
+    private static readonly Key.Path s_previewKey = new([View.Handle, new Key.Named(nameof(EditPhase.Preview))]);
+
+    internal static Snapshot<Unit> Stateless { get; } = new([unit], static (_, _) => unitIO);
 
     public static CommandState<TState> Resolve<TState>(Command<TState> command, Snapshot<TState> state, Option<Property<TState>> member = default) where TState : notnull {
         Seq<TState> targets = Targets(state);
@@ -85,6 +87,13 @@ public static class CommandState {
             ? new CommandState<TState>.Refused(Fault.Of(SkiaReason.Missing, typeof(TState)))
             : command.Read(new Resolver<TState>(state, member, targets));
     }
+
+    internal static Seq<(Key Key, string Name, IO<Unit> Run)> Named(Seq<Command<Unit>> commands)
+        => commands.Map(static (command, index) => (Command: command, Key: command.Key.IfNone(() => new Key.Position((uint)index))))
+            .Filter(static held => held.Command.Shown(unit))
+            .Choose(static held => from name in held.Command.Name
+                                   from run in Resolve(held.Command, Stateless).Action
+                                   select (held.Key, name, run)).Strict();
 
     public static IO<Unit> CancelPreview<TState>(Snapshot<TState> state) where TState : notnull
         => state.Edited(Preview<TState>.s_property, new Edit<TState>(EditPhase.Cancel, static target => target));
@@ -97,10 +106,10 @@ public static class CommandState {
     internal static bool PreviewHeld<TState>(Snapshot<TState> state) where TState : notnull
         => state.Held.Exists(static key => key is Key.Path path && path.Segments.AsSpan().EndsWith(s_previewKey.Segments.AsSpan()));
 
-    internal static Fin<Seq<(T Value, Item<T> Face, Update<TState> Command)>> Candidates<TState, T>(
-        Offer<TState, T> offer, Snapshot<TState> state, Option<Property<TState>> member = default) where TState : notnull where T : notnull {
+    internal static Fin<Seq<(T Value, Item<T> Face, Command<TState>.Change Command)>> Candidates<TState, T>(
+        Command<TState>.Choose<T> offer, Snapshot<TState> state, Option<Property<TState>> member = default) where TState : notnull where T : notnull {
         Seq<TState> targets = Targets(state);
-        Key ownerKey = (member.Map(static property => property.Key) || offer.Key).IfNone(Slots.Handle);
+        Key ownerKey = (member.Map(static property => property.Key) || offer.Key).IfNone(View.Handle);
         Key offerKey = offer.Key.Map(key => key.Within(ownerKey) ? key : key.Under(ownerKey)).IfNone(ownerKey);
         Error missing = Fault.Of(SkiaReason.Missing, typeof(T));
         return from target in targets.Head.ToFin(Fault.Of(SkiaReason.Missing, typeof(TState)))
@@ -120,7 +129,7 @@ public static class CommandState {
                select choices;
     }
 
-    private static Fin<Seq<Row<TState>>> OfferedRows<TState, T>(Offer<TState, T> offer, Snapshot<TState> state, Option<Property<TState>> member = default)
+    private static Fin<Seq<Row<TState>>> OfferedRows<TState, T>(Command<TState>.Choose<T> offer, Snapshot<TState> state, Option<Property<TState>> member = default)
         where TState : notnull where T : notnull
         => Candidates(offer, state, member).Map(choices => GroupedBySection(choices.Map(choice => (
             Scope: Option<Key>.None,

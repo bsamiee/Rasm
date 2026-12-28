@@ -13,12 +13,11 @@ using Rasm.Imaging.Effects;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal;
-using Rasm.Metal.Frames;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Frames;
-using Rasm.RhinoCommon.UI.Panes;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Skia.Accessibility;
+using Rasm.Skia.AppKit;
 using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Media;
 using Rasm.Storage.Files;
@@ -40,11 +39,16 @@ internal static class ProofImages {
 
     internal static ItemPicture.Live Print(RhinoDoc doc, PlannedFile.Print print, EffectChain stack, LayerKey layer,
         Option<DifferenceGain> difference = default, float exposure = 0f, Option<(UnitPoint At, double Scale)> detail = default)
-        => new((print.Identity, print.LegacyTime, stack, print.Output, layer, difference, exposure, detail), size => PictureCache.Of(doc).Kept(doc, print.Source,
-            detail.IsSome ? KeptSize.Print : KeptSize.Picture, frame => IO.lift(frame.Rendered).Bind(output => Mapped(print.Output.Proof(output with {
-                Time = output.Time || print.LegacyTime,
-                Window = detail.Map(place => Around(output.Window.IfNone(new Rectangle(Point.Empty, output.Camera.Pixels)), place.At, size, place.Scale)) || output.Window,
-            }, stack, print.PaperWidth, layer, difference), size, difference.IsSome ? None : Mapping(print.Output, layer), exposure))));
+        => new((print.Identity, print.LegacyTime, stack, print.Output, layer, difference, exposure, detail), size => {
+            return detail.Match(
+                Some: place => KeptFrames.Reading(doc, print.Source, KeptSize.Print, kept =>
+                    Shown(kept with { Window = Around(kept.Window.IfNone(new Rectangle(Point.Empty, kept.Camera.Pixels)), place.At, size, place.Scale) })),
+                None: () => PictureCache.Of(doc).Kept(doc, print.Source, KeptSize.Picture, frame => IO.lift(frame.Rendered).Bind(Shown)));
+
+            IO<Rasm.Skia.Media.ImageSource> Shown(RenderedView kept)
+                => Mapped(print.Output.Proof(kept with { Time = kept.Time || print.LegacyTime }, stack, print.PaperWidth, layer, difference), size,
+                    difference.IsSome ? None : Mapping(print.Output, layer), exposure);
+        });
 
     private static Rectangle Around(Rectangle sheet, UnitPoint at, SKSizeI shown, double scale) {
         (int left, int width) = Part(sheet.Width, at.Vector.X, shown.Width);
@@ -146,7 +150,7 @@ internal static class ProofImages {
         }).IfNone("Files.Proof.Display"));
 
     private static Seq<OutputProof.Sheet> Flat(FilePath path, CultureInfo culture) => Seq(new OutputProof.Sheet(new OutputProof.SheetSource.Picture(),
-        Wording.Write(culture, "Files.Layer.AllInFile"), ImageDecoding.Read(path.To())));
+        Wording.Write(culture, "Files.Layer.AllInFile"), Rasm.Imaging.Files.ImageFile.Read(path.To())));
 
     internal static IO<Rasm.Skia.Media.ImageSource> Mapped(IO<PixelFrame> frame, SKSizeI size, Option<DisplayMapping> mapping = default, float exposure = 0f)
         => (from opened in frame
@@ -155,8 +159,8 @@ internal static class ProofImages {
             let mode = display is DisplayMapping.Color color ? color with { Exposure = exposure } : display
             from pass in mode.Preview(opened, extent)
             from renderer in MetalRenderer.Default
-            from pixels in pass is Picture.Image { Source: Rasm.Imaging.Pixels.ImageSource.Frame direct } ? IO.pure(direct.Data) : renderer.ReadBack(pass)
-            from lease in use(IO.lift(renderer.Textures.Leased(pixels)))
-            from source in IO.lift(MetalImages.Backed(lease, s_srgb))
+            from pixels in pass is Picture.Image { Source: Rasm.Imaging.Pixels.ImageSource.Frame direct } ? IO.pure(direct.Data) : renderer.Rendered(pass)
+            from lease in IO.lift(renderer.Textures.Leased(pixels))
+            from source in IO.lift(MetalImages.Backed(lease.Texture, lease, s_srgb))
             select source).Bracket();
 }

@@ -7,7 +7,6 @@ using Rasm.Imaging.Effects;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Skies;
 using Rasm.Imaging.Warping;
 using Rasm.Testing;
 using Wacton.Unicolour;
@@ -17,7 +16,7 @@ namespace Rasm.Imaging.Tests.Effects;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class EffectChoiceTests(Fixtures fixtures) {
+public sealed class EffectChoiceTests {
 
     // --- [SETTINGS]
 
@@ -62,16 +61,6 @@ public sealed class EffectChoiceTests(Fixtures fixtures) {
         Assert.Equal(field.Kind.Key, Assert.IsType<string>(Expect.FailedReason(stops.Written(field, 0.5f), ImagingReason.Mismatch).Subject));
     }
 
-    [Fact]
-    public void ClearAirNeedsNeitherCameraNorDepthAndLeavesThePictureUntouched() {
-        Picture input = new Picture.Frame();
-        EffectChain chain = EffectChain.Validated([EffectSamples.Entry<Fog>(new Fog.Depth { Density = 0f })]).ThrowIfFail();
-        EffectGraph graph = chain.Graph(input, EffectSamples.Context(), EffectFiles.Create()).Run();
-
-        Assert.Same(input, graph.Root);
-        Assert.Empty(chain.Needs.Guides);
-    }
-
     // --- [COVERAGE]
 
     public static TheoryData<MaskOperation, string, string> InvertedSubjectLayers
@@ -97,21 +86,10 @@ public sealed class EffectChoiceTests(Fixtures fixtures) {
         Coverage area = new(new CoverageSource.Subject(), CoverageSource.Distance.Default);
         EffectContext context = EffectSamples.Context() with { Subject = Some(input) };
 
-        Assert.Equal(GuideRole.Depth, Expect.FailedReason(area.Plane(input, context), ImagingReason.Missing).Subject);
+        Assert.Equal(PlaneRole.Depth, Expect.FailedReason(area.Plane(input, context), ImagingReason.Missing).Subject);
     }
 
     // --- [LATTICES]
-
-    [Fact]
-    public async Task ARelocatedUnreadableGradeIdentifiesBothTheSavedReferenceAndTheFileToRepair() {
-        string path = await fixtures.PathAsync($"lost{LutFormat.Cube.Extension}");
-        string reference = Path.Join("looks", Path.GetFileName(path));
-        EffectFiles files = EffectFiles.Create() with { Resolve = _ => IO.pure(path) };
-        EffectChain chain = EffectChain.Validated([EffectSamples.Entry(ColorLut.Default with { Lut = Some(reference) }, EffectStage.Display)]).ThrowIfFail();
-
-        IO<EffectGraph> refused = chain.Graph(new Picture.Frame(), EffectSamples.Context(), files);
-        Assert.Equal((reference, path), Assert.IsType<(string, string)>((await Expect.FailReasonAsync(refused, ImagingReason.Unreadable)).Subject));
-    }
 
     [Fact]
     public void EveryDisplayEncodingALatticeBakeWritesCanBeReadBackIncludingBothRangesOfPqAndHlg() {

@@ -20,11 +20,19 @@ internal static class ThrustReadout {
             BedPressure.Departure => "Trial crosses outside a bed",
         };
 
-    private static string Push(RingStability standing, QuantityFormat format) {
+    private static string Push(RingStability standing, QuantityFormat format, Arch bay) {
         string criterion = standing.LeastWithin.Map(band => band == ThrustBand.MiddleThird ? "middle third"
             : band == ThrustBand.Ring ? "full bed" : $"central {Percent((double)band, format)}").IfNone("trial");
-        return $"Least span thrust {Percent(standing.Push, format)} ({criterion})";
+        return double.Abs(bay.Span.Frame.XAxis.Z) <= Rhino.RhinoMath.SqrtEpsilon ? $"Least span thrust {Percent(standing.Push, format)} ({criterion})"
+            : $"Least span thrust {Percent(standing.Push, format)} at the lower foot ({criterion})";
     }
+
+    private static string Factor(RingStability standing, QuantityFormat format)
+        => standing.SafetyFactor is double.PositiveInfinity ? "∞" : standing.SafetyFactor.ToString("0.00", format.Culture);
+
+    internal static string Sentence(RingStability standing, QuantityFormat format, Arch bay)
+        => standing.Stands ? $"{Status(standing, bay)} · {Push(standing, format, bay)} · Safety factor {Factor(standing, format)}"
+            : $"No compression line fits the ring · Safety factor {Factor(standing, format)}";
 
     private static string Percent(double share, QuantityFormat format) => format.Write(Scale.Percent.Notation, share);
 
@@ -57,7 +65,7 @@ internal static class ThrustReadout {
     }
 
     internal static Readout Summary(RingStability standing, QuantityFormat format, Arch bay, bool row, Option<RingStability> previous = default) {
-        string factor = standing.SafetyFactor is double.PositiveInfinity ? "∞" : standing.SafetyFactor.ToString("0.00", format.Culture);
+        string factor = Factor(standing, format);
         string friction = standing.Line.RequiredFriction.ToString("0.00", format.Culture);
         string scope = $"{(standing.Mortared ? "Weightless mortar" : "Dry beds")} · Fixed bearings";
         string limitations = ThrustSolutions.HasOutOfPlaneGravity(bay) ? "Sliding and out-of-plane stability unchecked" : "Sliding unchecked";
@@ -68,8 +76,8 @@ internal static class ThrustReadout {
             },
             None: static () => "Ring self-weight");
         string status = Status(standing, bay);
-        string force = Push(standing, format);
-        string chosen = previous.Filter(old => old.Stands && double.IsFinite(old.Push) && !string.Equals(Push(old, format), force, StringComparison.Ordinal))
+        string force = Push(standing, format, bay);
+        string chosen = previous.Filter(old => old.Stands && double.IsFinite(old.Push) && !string.Equals(Push(old, format, bay), force, StringComparison.Ordinal))
             .Map(old => $"{force} · Was {Percent(old.Push, format)}").IfNone(force);
         string range = standing.PushRange.Map(bounds => bounds.Greatest.Match(
             Some: high => $"{Percent(bounds.Least, format)}–{Percent(high, format)}",

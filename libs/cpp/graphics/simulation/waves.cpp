@@ -6,7 +6,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <limits>
 #include <ranges>
 #include <span>
 
@@ -19,6 +18,9 @@ namespace {
 
 using scheduling::as_role;
 using scheduling::each_row;
+using scheduling::every;
+using scheduling::greatest_finite;
+using scheduling::least_normal;
 using scheduling::Plan;
 using scheduling::Record;
 using scheduling::Resource;
@@ -41,14 +43,13 @@ auto cells_crossed(const simulation_wave_step& frame) -> double {
 }
 
 auto divisible(const simulation_wave_step& frame, double crossed) -> std::expected<void, scheduling_refusal> {
-    constexpr auto unbounded = double{std::numeric_limits<float>::max()};
     const std::array sizes{frame.domain.size.x, frame.domain.size.y, frame.domain.size.z};
     const auto resolved = each_row(std::views::zip(std::span{frame.cells}, sizes), [](const auto& axis, std::uint32_t row) static {
         const auto& [count, size] = axis;
-        return within("cells", count, 1.0, +simulation_most_side, row).and_then([&] { return within("domain.size", double{size}, double{std::numeric_limits<float>::min()}, unbounded, row); });
+        return every(within("cells", count, 1.0, +simulation_most_side, row), within("domain.size", double{size}, least_normal, greatest_finite, row));
     });
-    return resolved.and_then([&] { return within("speed", double{frame.speed}, 0.0, unbounded); }).and_then([&] {
-        return within("interval", double{frame.interval}, 0.0, crossed > 0.0 ? std::min(most_steps * stable_crossing / crossed, unbounded) : unbounded);
+    return resolved.and_then([&] { return within("speed", double{frame.speed}, 0.0, greatest_finite); }).and_then([&] {
+        return within("interval", double{frame.interval}, 0.0, crossed > 0.0 ? std::min(most_steps * stable_crossing / crossed, greatest_finite) : greatest_finite);
     });
 }
 

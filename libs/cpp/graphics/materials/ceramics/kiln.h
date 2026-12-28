@@ -13,7 +13,7 @@
 #include "graphics/materials/structure/strands.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/filtered.h"
-#include "graphics/shading/fields/gathering.h"
+#include "graphics/shading/fields/gaussian_field.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -128,13 +128,13 @@ struct Kiln_heat {
 };
 
 struct Fired_body {
-    float3 absorbed;
+    Band_spectrum absorbed;
     Dual<2> pores;
     Dual<2> glass;
     Dual<2> hardness;
 
     auto joined(const Fired_body other, const Dual<2> share) const -> Fired_body {
-        return {metal::mix(absorbed, other.absorbed, share.value), mix(pores, other.pores, share), mix(glass, other.glass, share), mix(hardness, other.hardness, share)};
+        return {mix(absorbed, other.absorbed, share.value), mix(pores, other.pores, share), mix(glass, other.glass, share), mix(hardness, other.hardness, share)};
     }
 };
 
@@ -146,10 +146,10 @@ struct Fired_body {
     const Dual<2> kelvin = heat.temperature;
     const float lost = kelvin.variance + metal::length_squared(kelvin.slope) / 12.0F;
     const float airless = starved.knots.count > 0U ? metal::saturate(heat.reduction.value) : 0.0F;
-    const auto shaded = [&](const field_response answer) { return kubelka_munk_ratio(answer.knots.count > 0U ? tinted(own, answer(kelvin.value, lost).rgb) : own); };
+    const auto shaded = [&](const field_response answer) { return Pigment::from(answer.knots.count > 0U ? tinted(own, answer(kelvin.value, lost).rgb) : own).absorption; };
     const auto answered = [&](const field_response answer, const Dual<2> absent) { return answer.knots.count > 0U ? answer(kelvin) : absent; };
-    const float3 clean = shaded(tint);
-    return {airless > 0.0F ? metal::mix(clean, shaded(starved), airless) : clean, answered(pores, 1.0F), answered(glass, 0.0F), answered(hardness, hardened)};
+    const Band_spectrum clean = shaded(tint);
+    return {airless > 0.0F ? mix(clean, shaded(starved), airless) : clean, answered(pores, 1.0F), answered(glass, 0.0F), answered(hardness, hardened)};
 }
 
 template <auto Response>
@@ -166,7 +166,7 @@ static inline auto clay_answer(const material_clay_rows clays, const uint name, 
 
 inline auto material_kiln::exposure(const Unit_identity unit, const float3 center, const float2 period) const -> Kiln_exposure {
     const auto drawn = [&](const uint stream) { return unit_draws(int2(as_type<int>(unit.element), as_type<int>(stream)), seed); };
-    const auto packed_draw = [&](const uint stream) { return gathered_draw(drawn(stream).x, center.xy, float2(pack), coherence, period, branch(seed, stream), 1.0F); };
+    const auto packed_draw = [&](const uint stream) { return correlated_draw(drawn(stream).x, center.xy, float2(pack), coherence, period, branch(seed, stream), 1.0F); };
     const auto delivered = [&]() -> material_fired_lot {
         const auto stated = [&](const uint name) { return name != 0U ? row_named<&material_fired_lot::name>(lots, name) : lots.count; };
         const uint own = stated(unit.lot);
@@ -236,11 +236,13 @@ inline auto material_kiln::distorted(const Unit_identity unit, const float3 cent
     const Fired_body own = ripened(first);
     const Fired_body mixed_body = lot.mixture > 0.0F ? own.joined(other(lot.second), lot.streak > 0.0F ? streaks() : Dual<2>(lot.mixture)) : own;
     const Fired_body clay = share.value > 0.0F ? mixed_body.joined(other(inlaid), share) : mixed_body;
-    const float3 absorbed = kubelka_munk_ratio(held.surface.base.rgb) * clay.absorbed / metal::max(kubelka_munk_ratio(body), FLT_EPSILON);
-    const float3 color = tinted(kubelka_munk_reflectance(absorbed, float3(1.0F)), float3(metal::exp(lot.stray * piece.departure.x)));
+    const Band_spectrum raw = Pigment::from(Band_spectrum::reflecting(held.surface.base.rgb, held.surface.metamerism)).absorption;
+    const Band_spectrum changed = clay.absorbed.mapped(Pigment::from(body).absorption, [](const float4 burnt, const float4 stated) { return burnt / metal::max(stated, FLT_EPSILON); });
+    const Band_spectrum baked = Pigment{raw * changed, 1.0F}.opaque();
+    const float3 color = tinted(baked.color(), float3(metal::exp(lot.stray * piece.departure.x)));
     const Dual<2> glass = clay.glass * heat.skin;
     const float shine = mixed_roughness(held.surface.roughness, sintered, glass.value);
-    const auto face = with<&metal_surface_properties::roughness>(recolored(held.surface, color), shine);
+    const auto face = with<&metal_surface_properties::roughness, &metal_surface_properties::metamerism>(recolored(held.surface, color), shine, baked.metamerism());
     const Dual<2> melted = heat.licked * glass;
     const Dual<2> ash = max(flame.ash - max(held.surroundings.worn, 0.0F), 0.0F);
     const auto ashed = [&] { return phase_mixed(face, overlaid(face, float3(flame.glass), glass_index, sintered, ash.value), melted.value); };

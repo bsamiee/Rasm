@@ -92,11 +92,18 @@ typedef struct imaging_flare_element {
     float first MEANING("Place of the first copy on that line, 1 at the lamp, 0 at the axis, below 0 across from the lamp");
     float last MEANING("Place of the last copy");
     float spacing MEANING("Power that gathers copies at the first place, 1 for even steps");
+    packed_float2 offset MEANING("Short sides right and down from that line, which places a piece of a streak or a second row by hand");
+    float pitch
+        MEANING("Short sides between copies on a square grid about the first place, as the small lenses of a sensor send a lamp back. The square of an odd number fills it. 0 for copies on the line");
+    float growth MEANING("Share by which the last copy, or the farthest of a grid, is larger than the first");
     float variation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share by which copies differ in place, and in size, where a smaller one keeps its light");
     float size MEANING("Short sides within which a glow holds half of its light, that a star or a streak reaches, or of the radius of a ring or an opening");
     float width MEANING("Short sides across a streak where it has half its light, or across a ring");
     float softness MEANING("Short sides over which haze softens a glow, or an edge fades");
     float falloff MEANING("Power of the fade along a star or a streak");
+    float fullness MEANING("Power beyond 1 on the distance along a streak, which keeps it bright toward its ends. 1 with a falloff of 0.5 is a round opening drawn out to a line");
+    float taper PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share by which a streak narrows to a point at its ends");
+    float lamps MEANING("Widths of the lamp a streak is wider by, 1 as a cylinder draws it");
     float turn PARAMETER(parameter_unit_radian, -6.2831853F, 6.2831853F, "Direction of a streak or of the first spike of a star, clockwise from the right");
     uint32_t spikes MEANING("Spikes of a star, 0 for those the opening gives");
     float rays MEANING("Rays of dust around a whole turn of a star");
@@ -139,11 +146,11 @@ typedef struct imaging_shafts {
 } imaging_shafts;
 
 static_assert(sizeof(Anchor_parameters) == 164U && alignof(Anchor_parameters) == 4U && sizeof(imaging_lamp) == 184U && alignof(imaging_lamp) == 4U);
-static_assert(sizeof(imaging_flare_answer) == 40U && sizeof(imaging_flare_ramp) == 12U && sizeof(imaging_flare_element) == 144U && alignof(imaging_flare_element) == 4U);
+static_assert(sizeof(imaging_flare_answer) == 40U && sizeof(imaging_flare_ramp) == 12U && sizeof(imaging_flare_element) == 172U && alignof(imaging_flare_element) == 4U);
 static_assert(sizeof(imaging_flare) == 328U && alignof(imaging_flare) == 4U && sizeof(imaging_ghost_copies) == 28U && sizeof(imaging_shafts) == 220U && alignof(imaging_shafts) == 4U);
 static_assert(__builtin_offsetof(Anchor_parameters, target) == 136U && __builtin_offsetof(Anchor_parameters, projected) == 160U);
 static_assert(__builtin_offsetof(imaging_flare, dust) == 192U && __builtin_offsetof(imaging_flare, reflected) == 320U);
-static_assert(__builtin_offsetof(imaging_flare_element, first) == 32U && __builtin_offsetof(imaging_flare_element, answer) == 104U);
+static_assert(__builtin_offsetof(imaging_flare_element, first) == 32U && __builtin_offsetof(imaging_flare_element, answer) == 132U);
 static_assert(__builtin_offsetof(imaging_shafts, reach) == 184U && __builtin_offsetof(imaging_shafts, seed) == 208U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -156,8 +163,8 @@ static_assert(__builtin_offsetof(imaging_shafts, reach) == 184U && __builtin_off
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_flare_role : uint32_t {
     imaging_flare_role_scene MEANING("Linear picture a lamp is measured in"),
-    imaging_flare_role_source MEANING(
-        "Light a glare selects with an opacity of 1, linear, which casts shafts and whose images the glass shows. Alpha holds the share of a lamp that shows there where no depth tells it"),
+    imaging_flare_role_source
+    MEANING("Light a glare selects with an opacity of 1, linear, which casts shafts and whose images the glass shows. Alpha holds the share of a lamp that shows there where no depth tells it"),
     imaging_flare_role_depth MEANING("Distance along the view to each surface, in red, which hides a lamp behind it"),
     imaging_flare_role_before MEANING("Light to add to, such as that of another flare or the spread of glare, linear"),
     imaging_flare_role_reflections MEANING("What each pair of faces reflects, kept while the glass stays"),
@@ -177,8 +184,8 @@ typedef struct imaging_flare_scene {
     const imaging_shafts* _Nullable shafts MEANING("Shafts around what stands before their lamp");
 } imaging_flare_scene;
 
-[[gnu::nothrow]] MEANING("Passes that draw the light a lens and the air add to a picture. Each part left out costs nothing") size_t
-    imaging_flare_plan(const imaging_flare_scene* scene, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Passes that draw the light a lens and the air add to a picture. Each part left out costs nothing") size_t imaging_flare_plan(
+    const imaging_flare_scene* scene, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #pragma clang assume_nonnull end
 
@@ -193,9 +200,7 @@ typedef struct imaging_flare_scene {
 
 [[gnu::always_inline]] static inline auto anchor_point(const Anchor_parameters anchor) -> float3 {
     const float4 target = float4(anchor.target);
-    const Projected source = anchor.projected == 0U ? Projected{float2(anchor.position), INFINITY}
-                             : target.w == 0.0F     ? distant(anchor.camera, target.xyz)
-                                                    : camera_pixel(anchor.camera, float4(target.xyz, 1.0F));
+    const Projected source = anchor.projected == 0U ? Projected{float2(anchor.position), INFINITY} : camera_pixel(anchor.camera, float4(target.xyz, target.w == 0.0F ? 0.0F : 1.0F));
     return present(float3(source.point, source.depth), present(source.point));
 }
 
@@ -301,10 +306,12 @@ static inline auto flare_star(const thread Flare_view& view, const thread imagin
 static inline auto flare_streak(const thread Flare_view& view, const thread imaging_flare_element& element, const Flare_copy copy, const float turn) -> Flare_shade {
     const float2 along = bearing(turn);
     const float2 across(-along.y, along.x);
-    const float share = metal::abs(metal::dot(copy.offset, along)) / copy.size;
-    const float width = metal::max(copy.width, view.footprint(across));
+    const float share = metal::saturate(metal::abs(metal::dot(copy.offset, along)) / copy.size);
+    const float left = 1.0F - metal::powr(share, 1.0F + element.fullness);
+    const float stated = (copy.width + 2.0F * element.lamps * view.radius) * metal::mix(1.0F, metal::sqrt(left), element.taper);
+    const float width = metal::max(stated, view.footprint(across));
     const float apart = 2.0F * metal::dot(copy.offset, across) / width;
-    return {float3(falloff_power(1.0F - share, element.falloff) * copy.width / (width * (1.0F + apart * apart))), share};
+    return {float3(falloff_power(left, element.falloff) * stated / (width * (1.0F + apart * apart))), share};
 }
 
 static inline auto flare_ring(const thread Flare_view& view, const Flare_copy copy) -> Flare_shade {
@@ -340,6 +347,7 @@ template <typename Colors>
     const Steps<uint(imaging_flare_copy_limit)> copies(element.copies);
     const float variation = copies.count > 1U ? element.variation : 0.0F;
     const uint field = seeded(element.seed);
+    const uint across = uint(metal::ceil(metal::sqrt(float(copies.count)))) | 1U;
     const auto shaded = [&](const Flare_copy copy) {
         switch (element.shape) {
         case imaging_flare_shape_glow:
@@ -357,11 +365,13 @@ template <typename Colors>
     const auto drawn = [&] {
         return fold(copies, float3(0.0F), [&](const uint index, const float3 held) {
             const float2 draw = unit_draws(int4(int(index), 0, 0, 0), field).xy;
-            const float along = copies.count > 1U ? metal::saturate((float(index) + 0.5F + variation * (draw.y - 0.5F)) / float(copies.count)) : 0.0F;
-            const float place = metal::mix(element.first, element.last, falloff_power(along, element.spacing));
+            const float2 cell = element.pitch > 0.0F ? float2(uint2(index % across, index / across)) - float(across / 2U) : float2(0.0F);
+            const float even = element.pitch > 0.0F ? metal::length(cell) * M_SQRT2_F / float(across) : (float(index) + 0.5F + variation * (draw.y - 0.5F)) / float(copies.count);
+            const float along = copies.count > 1U ? metal::saturate(even) : 0.0F;
+            const float place = element.pitch > 0.0F ? element.first : metal::mix(element.first, element.last, falloff_power(along, element.spacing));
             const float scale = 1.0F - variation * draw.x;
-            const float size = scale * grown;
-            const float2 middle = place * view.lamp;
+            const float size = scale * grown * (1.0F + element.growth * along);
+            const float2 middle = place * view.lamp + float2(element.offset) + element.pitch * (rotation(turn) * cell);
             const Flare_shade shade = shaded({view.at - middle, middle, size * element.size, size * element.width, size * element.softness, scale, metal::copysign(1.0F, place)});
             const float4 color = metal::any(shade.light > 0.0F) ? colors(element.colors, copies.count > 1U ? along : shade.place) : float4(0.0F);
             return held + metal::max(shade.light, 0.0F) * color.rgb * color.a;

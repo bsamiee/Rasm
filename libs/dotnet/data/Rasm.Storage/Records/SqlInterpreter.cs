@@ -21,7 +21,7 @@ public enum SqlAccess {
     Direct,
 }
 
-public abstract partial class SqlInterpreter(IO<Instant> now, SqlDialect dialect, IAsyncDisposable resources, Option<(DataConnection Db, Scope Scope)> ambient)
+public abstract class SqlInterpreter(IO<Instant> now, SqlDialect dialect, IAsyncDisposable resources, Option<(DataConnection Db, Scope Scope)> ambient)
     : StoreInterpreter(now) {
     protected SqlDialect Dialect { get; } = dialect;
 
@@ -157,6 +157,40 @@ public abstract partial class SqlInterpreter(IO<Instant> now, SqlDialect dialect
             .HasPrimaryKey(static row => row.Key, 1)
             .Property(static row => row.Json).HasDataType(DataType.Json);
 
+    // --- [DOCUMENTS]
+
+    protected internal override Fin<Execution<Option<Stored<EncodedBytes>>>> GetDocument(string collection, string key)
+        => Session(SqlAccess.Read, new SqlCells<Stored<EncodedBytes>>(collection).Get(key, static row => row.Document()));
+
+    protected internal override Fin<Execution<Revision>> PutDocument(string collection, string key, EncodedBytes content, Option<int> version, Option<Precondition> when)
+        => new SqlCells<Stored<EncodedBytes>>(collection).Put(key, content, version, None, when).Bind(run => Session(SqlAccess.Write, run));
+
+    protected internal override Fin<Execution<bool>> DeleteDocument(string collection, string key, Option<Precondition> when)
+        => new SqlCells<Stored<EncodedBytes>>(collection).Delete(key, when).Bind(run => Session(SqlAccess.Write, run));
+
+    protected internal override Fin<Execution<Seq<Stored<Unit>>>> ListDocuments(string collection, Page page)
+        => Session(SqlAccess.Read, new SqlCells<Stored<EncodedBytes>>(collection).List(
+            page,
+            static rows => rows.Select(static row => new { row.Key, row.Revision, row.UpdatedAt, row.SchemaVersion, ByteCount = CellSql.ByteCount(row.Json, row.Bytes) }),
+            static row => new Stored<Unit>(row.Key, unit, row.Revision, row.UpdatedAt, row.ByteCount, Optional(row.SchemaVersion))));
+
+    protected internal override Fin<Execution<Seq<Stored<EncodedBytes>>>> ListDocumentValues(string collection, Page page)
+        => Session(SqlAccess.Read, new SqlCells<Stored<EncodedBytes>>(collection).List(page, static rows => rows, static row => row.Document()));
+
+    // --- [VALUES]
+
+    protected internal override Fin<Execution<Option<(EncodedBytes Value, Revision Revision)>>> GetValue(string keyspace, string key)
+        => Session(SqlAccess.Read, new SqlCells<EncodedBytes>(keyspace).Get(key, static row => (Value: row.Content, row.Revision)));
+
+    protected internal override Fin<Execution<Revision>> SetValue(string keyspace, string key, EncodedBytes value, Option<Precondition> when, Option<NodaTime.Duration> expiry)
+        => new SqlCells<EncodedBytes>(keyspace).Put(key, value, None, expiry, when).Bind(run => Session(SqlAccess.Write, run));
+
+    protected internal override Fin<Execution<bool>> RemoveValue(string keyspace, string key, Option<Precondition> when)
+        => new SqlCells<EncodedBytes>(keyspace).Delete(key, when).Bind(run => Session(SqlAccess.Write, run));
+
+    protected internal override Fin<Execution<Seq<string>>> ScanValues(string keyspace, Page page)
+        => Session(SqlAccess.Read, new SqlCells<EncodedBytes>(keyspace).List(page, static rows => rows.Select(static row => row.Key), identity));
+
     // --- [ROWS]
 
     protected internal override Fin<Execution<Seq<TRow>>> SelectRows<TRow>(RowQuery<TRow> query, Option<Scope> scope)
@@ -187,6 +221,32 @@ public abstract partial class SqlInterpreter(IO<Instant> now, SqlDialect dialect
 
     protected internal override Fin<Execution<long>> DeleteRows<TRow>(Filter<TRow> where, Option<Scope> scope)
         => SqlTables.Delete(Mapping, where).Bind(run => Session(SqlAccess.Write, run, scope: scope));
+
+    // --- [QUEUES]
+
+    protected internal override Fin<Execution<WriteOutcome<WorkId>>> Enqueue(string queue, string partition, EncodedBytes data, int priority, int maxAttempts,
+        Option<NodaTime.Duration> delay, Option<Dedupe> dedupe)
+        => Session(SqlAccess.Write, new SqlQueue(Dialect, queue).Enqueue(partition, data, priority, maxAttempts, delay, dedupe), Some(IsolationLevel.ReadCommitted));
+
+    protected internal override Fin<Execution<Seq<Lease<EncodedBytes, EncodedBytes>>>> Lease(string queue, WorkerId worker, NodaTime.Duration lease, int count,
+        Option<string> partition, Option<int> maxActive)
+        => Session(SqlAccess.Write, new SqlQueue(Dialect, queue).Lease(worker, lease, count, partition, maxActive), Some(IsolationLevel.ReadCommitted));
+
+    protected internal override Fin<Execution<LeaseTransition>> ApplyLease(string queue, WorkId id, DeliveryToken token, LeaseAction action)
+        => Session(SqlAccess.Write, new SqlQueue(Dialect, queue).Apply(id, token, action), Some(IsolationLevel.ReadCommitted))
+            .Map(plan => AmbientScope.IsSome ? plan : Execution.Direct(plan.Run()
+                    | @catch(static error => StorageFailure.Aborted(error) && StorageReason.Contended.IsCauseOf(error),
+                        static _ => IO.pure(new LeaseTransition(LeaseOutcome.Busy, None))),
+                static transition => transition.Outcome is LeaseOutcome.Applied or LeaseOutcome.Cancelled ? transition : null));
+
+    protected internal override Fin<Execution<bool>> Release(string queue, WorkId id, ReleaseAction action)
+        => Session(SqlAccess.Write, new SqlQueue(Dialect, queue).Release(id, action));
+
+    protected internal override Fin<Execution<Seq<WorkItem<EncodedBytes, EncodedBytes>>>> Inspect(string queue, WorkFilter where)
+        => Session(SqlAccess.Read, new SqlQueue(Dialect, queue).Inspect(where));
+
+    protected internal override Fin<Execution<Seq<WorkSummary>>> InspectSummary(string queue, WorkFilter where)
+        => Session(SqlAccess.Read, new SqlQueue(Dialect, queue).Summarize(where));
 
     // --- [MAINTENANCE]
 

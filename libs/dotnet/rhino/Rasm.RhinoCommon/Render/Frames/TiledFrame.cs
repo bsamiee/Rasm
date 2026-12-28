@@ -45,6 +45,4 @@ public sealed class TiledFrame : IRenderedFrame {
                 return unit;
             })));
     }
-
-    public IO<Unit> Write(FrameSave save, FilePath path) => save.Written(this, path);
 }

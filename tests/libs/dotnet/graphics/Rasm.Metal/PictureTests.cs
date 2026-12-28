@@ -1,6 +1,7 @@
 using System.Drawing;
 using System.Numerics;
 using System.Text.Json;
+using CommunityToolkit.HighPerformance;
 using CsCheck;
 using Rasm.Editing.Values;
 using Rasm.Imaging;
@@ -119,8 +120,8 @@ public sealed class PictureTests {
         PixelExtent extent = PixelExtent.Validated(32, 3).ThrowIfFail();
         Picture input = TextureSamples.Pass(PixelSamples.Create(32, 3, static p => p.X is 16 ? Vector4.One : Vector4.UnitW), extent);
         Picture share = TextureSamples.Pass(PixelSamples.Create(32, 3, static p => new Vector4(new Vector3(p.Y / 2f), 1f)), extent);
-        CoordinateMap.Planar shift = new(Matrix3x2.CreateTranslation(8f, 0f), new(Sampling.Nearest, WrapMode.Clamp, WrapMode.Clamp));
-        Picture.Warped moved = new(input, [new WarpSample(shift, Vector4.One)]) { Share = new VaryingNumber(0.5f, -1f, Some(share)) };
+        WarpMap.Homography shift = new(Matrix3x2.CreateTranslation(8f, 0f)) { Share = new VaryingNumber(0.5f, -1f, Some(share)) };
+        Picture moved = input.Through(new Warp(shift) { Sampler = new(Sampling.Nearest, WrapMode.Clamp, WrapMode.Clamp) });
         PixelFrame image = TestHost.Renderer.Rendered(moved, extent).Run();
 
         Vector4[] expected = PixelSamples.Create(32, 3, static p => p.X == 20 - 4 * p.Y ? Vector4.One : Vector4.UnitW);
@@ -157,7 +158,7 @@ public sealed class PictureTests {
         Picture input = TextureSamples.Pass(pixels, extent);
         Picture mask = TextureSamples.Pass([Vector4.UnitW, Vector4.UnitW, Vector4.One], extent);
         Picture graded = BlendingMode.Normal.Mixed(input, input.Exposed(2f), 1f,
-            [new Mask(MaskOperation.Multiply, new MaskKey.Lightness(Gamut.StandardRgb), Some(mask), Inverted: false)]).IfNone(input);
+            [new Mask(MaskOperation.Multiply, MaskKey.Lightness(Gamut.StandardRgb), Some(mask), Inverted: false)]).IfNone(input);
 
         Expect.Close([pixels[0], pixels[1], new Vector4(4f, 4f, 4f, 1f)], TestHost.Renderer.Rendered(graded, extent).Run().View.Span.GetRowSpan(0), 1e-5f);
     }
@@ -167,7 +168,7 @@ public sealed class PictureTests {
         PixelExtent extent = PixelExtent.Validated(1, 1).ThrowIfFail();
         Picture half = TextureSamples.Pass([new Vector4(0.5f, 0.5f, 0.5f, 1f)], extent);
         Picture quarter = TextureSamples.Pass([new Vector4(0.25f, 0.25f, 0.25f, 1f)], extent);
-        MaskKey.Lightness key = new(Gamut.StandardRgb);
+        MaskKey key = MaskKey.Lightness(Gamut.StandardRgb);
         Picture result = BlendingMode.Normal.Composite(quarter, TextureSamples.Pass([Vector4.One], extent), 1f, [
             new Mask(MaskOperation.Multiply, key, Some(half), Inverted: false),
             new Mask(MaskOperation.Subtract, key, Some(quarter), Inverted: false),
@@ -184,7 +185,7 @@ public sealed class PictureTests {
         Picture white = TextureSamples.Pass([Vector4.One, Vector4.One], extent);
         Vector4 dark = new(0.25f, 0.25f, 0.25f, 1f);
         Vector4 bright = new(0.75f, 0.75f, 0.75f, 1f);
-        MaskKey.Lightness key = new(Gamut.StandardRgb);
+        MaskKey key = MaskKey.Lightness(Gamut.StandardRgb);
         Picture result = BlendingMode.Normal.Composite(black, white, 1f, [
             new Mask(MaskOperation.Add, key, Some(TextureSamples.Pass([dark, bright], extent)), Inverted: false),
             new Mask(MaskOperation.Add, key, Some(TextureSamples.Pass([dark, bright], extent)), Inverted: true),
@@ -275,7 +276,7 @@ public sealed class PictureTests {
             Vector4.UnitW, new(0.25f, 0.25f, 0.25f, 0.5f), Vector4.UnitW, Vector4.UnitW], extent);
         Picture reference = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, static _ => Vector4.UnitW), extent);
         Measurement.Reach meter = new(reference, Quantile: 1f, Interior: Some(new UnitRect(UnitPoint.Top, UnitPoint.BottomTrailing)));
-        MeasuredValue.Reach reach = Assert.IsType<MeasuredValue.Reach>(TestHost.Renderer.Measured(source, meter).Run());
+        DifferenceReach reach = TestHost.Renderer.Measured(source.Read(meter)).Run();
 
         Assert.Equal(1f, reach.Quantile, 1e-5f);
         Assert.Equal(1.5f / 8f, reach.Mean, 1e-5f);
@@ -289,8 +290,8 @@ public sealed class PictureTests {
         Picture source = TextureSamples.Pass(PixelSamples.Create(4, 2, static _ => new Vector4(0.25f)), extent);
         Picture reference = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, static _ => Vector4.One), extent);
 
-        Assert.Equal(new MeasuredValue.Reach(UnitPoint.Center, 0f, 0f, 0f),
-            Assert.IsType<MeasuredValue.Reach>(TestHost.Renderer.Measured(source, new Measurement.Reach(reference, Quantile: 0.95f)).Run()));
+        Assert.Equal(new DifferenceReach(UnitPoint.Center, 0f, 0f, 0f),
+            TestHost.Renderer.Measured(source.Read(new Measurement.Reach(reference, Quantile: 0.95f))).Run());
     }
 
     [Fact]
@@ -298,7 +299,7 @@ public sealed class PictureTests {
         PixelExtent extent = PixelExtent.Validated(2, 1).ThrowIfFail();
         Picture source = TextureSamples.Pass([Vector4.One, Vector4.Zero], extent);
         Picture reference = TextureSamples.Pass([Vector4.Zero, Vector4.One], extent);
-        Expect.FailedReason(TestHost.Renderer.Measured(source, new Measurement.Reach(reference, Quantile: 0.95f)).RunSafe(), ImagingReason.NoSamples);
+        Expect.FailedReason(TestHost.Renderer.Measured(source.Read(new Measurement.Reach(reference, Quantile: 0.95f))).RunSafe(), ImagingReason.NoSamples);
     }
 
     // --- [MEASUREMENTS]
@@ -313,8 +314,10 @@ public sealed class PictureTests {
         Vector4 blue = new(0f, 0f, 1f, 1f);
         SignalLight warm = new(red, ColorTransform.Of([]));
         SignalLight cold = new(blue, ColorTransform.Of([]));
-        PositionalOperation.Contours lines = new(light, Gamut.StandardRgb, warm, cold, warm, Step: 2f, Saturation: 1f, Dim: 1f,
-            LineWidth: 1f, ZeroWidth: 2f, LineOpacity: 1f, HatchPitch: 6f, BurnOpacity: 0.5f, BurnStops: Some(2.6f));
+        PositionalOperation.Contours lines = new(light, Gamut.StandardRgb, warm, cold, Step: 2f, Saturation: 1f, Dim: 1f,
+            LineWidth: 1f, ZeroWidth: 2f, LineOpacity: 1f) {
+            Burn = Some((2.6f, new OverlayHatch(warm, 6f, 0.5f))),
+        };
         PixelFrame image = TestHost.Renderer.Rendered(new Picture.Positional(black, lines), extent).Run();
 
         Vector4[] expected = PixelSamples.Create(extent.Width, 1, p => p.X switch {
@@ -333,11 +336,11 @@ public sealed class PictureTests {
         Picture source = TextureSamples.Pass([new(0.5f, 0f, 0f, 0.5f), new(0.5f, 0.5f, 0.5f, 1f), Vector4.One, Vector4.UnitW], extent);
         UnitRect left = new(UnitPoint.Start, UnitPoint.Bottom);
         Measurement.ChromaticProfile profile = new(Gamut.StandardRgb, [
-            new ChromaticBand(left, new ChromaticWeight.Uniform()),
-            new ChromaticBand(left, new ChromaticWeight.Powered(1f, 1f)),
-            new ChromaticBand(new UnitRect(UnitPoint.Top, UnitPoint.BottomTrailing), new ChromaticWeight.LinearLuma(-0.5f, 1f)),
+            new ChromaticBand(left),
+            new ChromaticBand(left) { LumaPower = 1f, ChromaPower = 1f },
+            new ChromaticBand(new UnitRect(UnitPoint.Top, UnitPoint.BottomTrailing)) { LumaPower = 1f, Offset = -0.5f },
         ]);
-        MeasuredValue.ChromaticProfile measured = Assert.IsType<MeasuredValue.ChromaticProfile>(TestHost.Renderer.Measured(source, profile).Run());
+        ChromaProfile measured = TestHost.Renderer.Measured(source.Read(profile)).Run();
 
         Assert.Equal(0.25f, measured.MeanChroma, 1e-5f);
         Assert.Collection(measured.Bands,
@@ -352,10 +355,10 @@ public sealed class PictureTests {
         Picture source = TextureSamples.Pass([Vector4.Zero, new(0.125f, 0.125f, 0.125f, 0.5f), Vector4.UnitW, Vector4.One,
             new(0.5f, 0.5f, 0.5f, 1f), new(2f, 2f, 2f, 1f), new(0.25f, 0.25f, 0.25f, 1f), new(0.75f, 0.75f, 0.75f, 1f)], extent);
         Measurement.Tones tones = new(PixelExtent.Validated(2, 2).ThrowIfFail(), Gamut.StandardRgb, 0f, 1f);
-        MeasuredValue.Tones measured = Assert.IsType<MeasuredValue.Tones>(TestHost.Renderer.Measured(source, tones).Run());
+        ReadOnlyMemory2D<Option<LevelRange>> measured = TestHost.Renderer.Measured(source.Read(tones)).Run();
 
-        Assert.Equal([(0.25d, 0.25d), (0d, 1d), (0.5d, 1d), (0.25d, 0.75d)], toSeq(measured.Grid.Cells.ToArray()).Somes().Map(static cell => (cell.Darkest, cell.Lightest)),
-            static (a, b) => double.Abs(a.Item1 - b.Item1) < 1e-5d && double.Abs(a.Item2 - b.Item2) < 1e-5d);
+        Assert.Equal([(0.25f, 0.25f), (0f, 1f), (0.5f, 1f), (0.25f, 0.75f)], toSeq(measured.Span.ToArray().Cast<Option<LevelRange>>()).Somes().Map(static cell => (cell.Low, cell.High)),
+            static (a, b) => float.Abs(a.Item1 - b.Item1) < 1e-5f && float.Abs(a.Item2 - b.Item2) < 1e-5f);
     }
 
     [Fact]
@@ -367,10 +370,10 @@ public sealed class PictureTests {
             _ => new Vector4(new Vector3(0.18f), 1f),
         }), extent);
         Measurement.Tones tones = new(PixelExtent.Validated(1, 1).ThrowIfFail(), Gamut.StandardRgb, 0.05f, 0.95f);
-        MeasuredValue.Tones read = Assert.IsType<MeasuredValue.Tones>(TestHost.Renderer.Measured(source, tones).Run());
+        ReadOnlyMemory2D<Option<LevelRange>> read = TestHost.Renderer.Measured(source.Read(tones)).Run();
 
-        (double dark, double light) = Assert.Single(toSeq(read.Grid.Cells.ToArray()).Somes().Map(static cell => (cell.Darkest, cell.Lightest)));
-        Assert.InRange(dark, 0.17d, 0.19d);
+        (float dark, float light) = Assert.Single(toSeq(read.Span.ToArray().Cast<Option<LevelRange>>()).Somes().Map(static cell => (cell.Low, cell.High)));
+        Assert.InRange(dark, 0.17f, 0.19f);
         Assert.Equal(dark, light);
     }
 }

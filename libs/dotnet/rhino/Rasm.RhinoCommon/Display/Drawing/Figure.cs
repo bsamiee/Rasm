@@ -1,5 +1,6 @@
 using System.Drawing;
 using Rasm.RhinoCommon.Display.Analysis;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Skia.Media;
@@ -10,9 +11,17 @@ namespace Rasm.RhinoCommon.Display.Drawing;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+public enum FigureStage {
+    BeforeObjects,
+    BeforeTransparentObjects,
+    AfterObjects,
+    Foreground,
+    Overlay,
+}
+
 public readonly union TextSpot(Point2d, Point3d, Plane);
 
-public readonly union Finish(DisplayMaterial, GrasshopperDisplayMaterial, Finish.Gradient, Finish.VertexColors, Finish.Analysis) {
+public readonly union Finish(Color, DisplayPen, DisplayMaterial, GrasshopperDisplayMaterial, Finish.Gradient, Finish.VertexColors, Finish.Analysis) {
     public sealed record Gradient(ColorGradient Value) {
         public Option<DisplayPen> Boundary { get; init; }
         public Color Background { get; init; }
@@ -21,37 +30,23 @@ public readonly union Finish(DisplayMaterial, GrasshopperDisplayMaterial, Finish
     public sealed record Analysis(SurfaceAnalysis Value, Color Color);
 }
 
-public closed record ObjectOutline {
-    public sealed record Silhouette(float Thickness = -1f, uint Pattern = uint.MaxValue) : ObjectOutline;
-    public sealed record Technical(float Border, float Contour, float Crease) : ObjectOutline;
-
-    internal (rhino_preview_kind Kind, rhino_preview_data Data) Row
-        => this switch {
-            Silhouette { Thickness: var thickness, Pattern: var pattern } => (rhino_preview_kind.silhouette,
-                new() { silhouette = new() { thickness = thickness, pattern = pattern } }),
-            Technical { Border: var border, Contour: var silhouette, Crease: var crease } => (rhino_preview_kind.technical_wires,
-                new() { technical_wires = new() { border = border, silhouette = silhouette, crease = crease } }),
-        };
-}
-
 public closed record Figure {
-    public sealed record Shaded(Seq<GeometryBase> Geometry, Finish Finish) : Figure {
+    public sealed record Geometry(Finish Finish, params Seq<GeometryBase> Shapes) : Figure {
         public Seq<ComponentIndex> Faces { get; init; }
         public Option<MeshingParameters> Meshing { get; init; }
-    }
-    public sealed record Wires(Seq<GeometryBase> Geometry, DisplayPen Pen) : Figure {
+        public Option<RhinoObject> Parent { get; init; }
+        public Option<DrawnLength> Width { get; init; }
+        public Option<ColorGradient> Gradient { get; init; }
         public Option<(DisplayPen Smooth, DisplayPen Crease, DisplayPen Nonmanifold)> Interior { get; init; }
         public int WireDensity { get; init; } = 1;
-        public Option<ColorGradient> Gradient { get; init; }
     }
     public sealed record Points(Seq<Point3d> At, DisplayPointAttributes Mark) : Figure {
         public DisplayPointAttributes Overrides { get; init; } = new();
     }
-    public sealed record Arrows(Seq<Line> Along, DisplayPen Pen, double HeadSize) : Figure {
-        public bool HeadPerLength { get; init; }
+    public sealed record Arrows(Seq<Line> Along, DisplayPen Pen, Func<Line, DrawnLength> Head) : Figure {
+        public Option<DrawnLength> Width { get; init; }
     }
-    public sealed record Annotation(AnnotationBase Text, Color Color, Option<RhinoObject> Parent = default) : Figure;
-    public sealed record Words(string Text, TextSpot At, double Height, Color Color) : Figure {
+    public sealed record Words(string Text, TextSpot At, DrawnLength Height, Color Color) : Figure {
         public bool Strikethrough { get; init; }
         public bool Kerning { get; init; } = true;
         public string Face { get; init; } = "";
@@ -59,29 +54,50 @@ public closed record Figure {
         public (TextHorizontalAlignment Across, TextVerticalAlignment Down) Align { get; init; }
     }
     public sealed record Dot(TextDot Value, Color Fill, Color Text, Color Border) : Figure;
-    public sealed record Panel(RectangleF Area, Corners Radius, Color Fill, float Border, Color Edge) : Figure;
+    public sealed record Panel(Func<DisplayPipeline, RectangleF> Area, Corners Radius, Color Fill, DrawnLength Border, Color Edge) : Figure;
     public sealed record Picture(DisplayImage Image, Func<DisplayPipeline, Rectangle> Destination) : Figure;
-    public sealed record Sprites(DisplayBitmap Image, Seq<(Point3d At, Color Tint)> Places, float Size, bool InWorld) : Figure {
+    public sealed record Sprites(DisplayBitmap Image, Seq<(Point3d At, Color Tint)> Places, DrawnLength Size) : Figure {
         public Vector3d Translation { get; init; }
 
         internal BoundingBox Extent {
             get {
                 BoundingBox bounds = new(Places.Map(place => place.At + Translation));
-                bounds.Inflate(InWorld ? Size / 2d : 0d);
+                bounds.Inflate(Size is DrawnLength.Model { Units: var units } ? units / 2d : 0d);
                 return bounds;
             }
         }
     }
     public sealed record Object(RhinoObject Value) : Figure;
     public sealed record Block(InstanceDefinition Value, Option<DisplayMaterial> Material = default) : Figure;
-    public sealed record Outlined(RhinoObject Subject, ObjectOutline Outline, Color Color) : Figure;
-    public sealed record Directions(SurfaceDirectionIndicators Value) : Figure;
-    public sealed record Held(DrawState State, Seq<Figure> Figures) : Figure;
-    public sealed record Custom(BoundingBox Area, Func<DisplayPipeline, Fin<Unit>> Draw) : Figure;
+    public sealed record Outlined(RhinoObject Subject, Color Color) : Figure {
+        public Option<DrawnLength> Width { get; init; }
+        public uint Pattern { get; init; } = uint.MaxValue;
+    }
+    public sealed record TechnicalWires(RhinoObject Subject, Color Color, DrawnLength Border, DrawnLength Contour, DrawnLength Crease) : Figure;
+    public sealed record Held(DrawState State, params Seq<Figure> Figures) : Figure;
+    public sealed record Custom(Func<BoundingBox> Area, Func<DisplayPipeline, Fin<Unit>> Draw) : Figure {
+        internal Func<rhino_handle> List { get; init; } = static () => default;
+    }
+
+    public Option<FigureStage> Stage { get; init; }
+
+    internal Option<rhino_handle> Hosted => this is Custom { Stage.IsNone: true, List: var list } ? Some(list()).Filter(static handle => handle.pool is not 0u) : None;
+
+    // --- [STAGES]
+
+    internal Seq<(FigureStage Stage, Figure Figure)> Staged(FigureStage outer) {
+        FigureStage stage = Stage.IfNone(outer);
+        return this is Held held
+            ? toSeq(held.Figures.Bind(figure => figure.Staged(stage)).GroupBy(static row => row.Stage))
+                .Map(group => (group.Key, (Figure)(held with { Figures = toSeq(group.Select(static row => row.Figure)).Strict() }))).Strict()
+            : [(stage, this)];
+    }
 
     // --- [BOUNDS]
 
     public BoundingBox Bounds => In(Transform.Identity);
+
+    internal bool ReadsBounds => this is Custom || (this is Held held && held.Figures.Exists(static figure => figure.ReadsBounds));
 
     internal static BoundingBox Joined(Seq<Figure> figures, Transform pose)
         => figures.Fold(BoundingBox.Empty, (box, figure) => BoundingBox.Union(box, figure.In(pose)));
@@ -89,8 +105,8 @@ public closed record Figure {
     private BoundingBox In(Transform pose) {
         BoundingBox Moved(BoundingBox box) => box.IsValid && (pose.IsIdentity || box.Transform(pose)) ? box : BoundingBox.Empty;
         BoundingBox Spanned(Seq<GeometryBase> geometry) => geometry.Fold(BoundingBox.Empty, (box, piece) => BoundingBox.Union(box, piece.GetBoundingBox(pose)));
-        BoundingBox Label(Words words, Plane plane) {
-            using Text3d text = new(words.Text, plane, words.Height) {
+        BoundingBox Label(Words words, Plane plane, double height) {
+            using Text3d text = new(words.Text, plane, height) {
                 FontFace = words.Face, Bold = words.Style.Bold, Italic = words.Style.Italic,
                 HorizontalAlignment = words.Align.Across, VerticalAlignment = words.Align.Down,
             };
@@ -98,25 +114,25 @@ public closed record Figure {
         }
 
         return this switch {
-            Shaded shaded => Spanned(shaded.Geometry),
-            Wires wires => Spanned(wires.Geometry),
+            Geometry drawn => Spanned(drawn.Shapes),
             Points points => new BoundingBox(points.At.Map(point => pose * point)),
             Arrows arrows => new BoundingBox(arrows.Along.Bind(line => Seq(pose * line.From, pose * line.To))),
-            Annotation label => label.Text.GetBoundingBox(pose),
-            Words words => words.At switch {
-                Point2d => BoundingBox.Empty,
-                Point3d at => new BoundingBox(pose * at, pose * at),
-                Plane plane => Label(words, plane),
+            Words words => (words.At, words.Height) switch {
+                (Point2d, _) => BoundingBox.Empty,
+                (Point3d at, _) => new BoundingBox(pose * at, pose * at),
+                (Plane plane, DrawnLength.Model { Units: var units }) => Label(words, plane, units),
+                (Plane plane, _) => new BoundingBox(pose * plane.Origin, pose * plane.Origin),
             },
-            Panel or Picture or Directions => BoundingBox.Empty,
+            Panel or Picture => BoundingBox.Empty,
             Dot dot => dot.Value.GetBoundingBox(pose),
             Sprites sprites => Moved(sprites.Extent),
             Object obj => obj.Value.Geometry.GetBoundingBox(pose),
-            Outlined outlined => outlined.Subject.Geometry.GetBoundingBox(pose),
+            Outlined { Subject: var subject } => subject.Geometry.GetBoundingBox(pose),
+            TechnicalWires { Subject: var subject } => subject.Geometry.GetBoundingBox(pose),
             Block block => Spanned(toSeq(block.Value.GetObjects()).Map(static member => member.Geometry)),
             Held { State: { Projection2d: true } or { Projection.IsSome: true } } => BoundingBox.Empty,
             Held held => Joined(held.Figures, held.State.ModelTransform.Map(motion => pose * motion).IfNone(pose)),
-            Custom custom => Moved(custom.Area),
+            Custom custom => Moved(custom.Area()),
         };
     }
 
@@ -124,8 +140,7 @@ public closed record Figure {
 
     public static IO<(Func<BoundingBox> Bounds, Action<DisplayPipeline> Draw)> Drawn(Atom<Seq<Figure>> shown, Option<IO<Unit>> redraw = default)
         => Scopes.Owned(
-            from scene in Scopes.Acquired(IO.lift(static () => new FigureScene()), static held => IO.lift(held.Dispose).OnMainThread)
-            from prepared in scene.Update(shown.Value)
+            from scene in FigureScene.Open(shown.Value)
             from subscribed in HostEvent.Of(shown).Within(figures => scene.Update(figures) >> redraw.IfNone(unitIO))
-            select (Bounds: fun(() => scene.Bounds), Draw: act((DisplayPipeline pipeline) => scene.Draw(pipeline)))).Map(static held => held.Value);
+            select (Bounds: fun(() => scene.Bounds), Draw: act((DisplayPipeline pipeline) => scene.Draw(pipeline, Enum.GetValues<FigureStage>())))).Map(static held => held.Value);
 }

@@ -73,7 +73,7 @@ typedef struct LANES("length", "share") field_ramp {
 #endif
 } field_ramp;
 
-static_assert(sizeof(field_ramp) == 36U && alignof(field_ramp) == 4U;
+static_assert(sizeof(field_ramp) == 36U && alignof(field_ramp) == 4U);
 
 // --- [COMBINATIONS]
 
@@ -106,7 +106,7 @@ typedef struct field_combination {
     float softness PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Width, in the unit of the fields, over which a comparison turns and a least or a greatest rounds its corner") SUBJECT(pattern);
 #ifdef __METAL_VERSION__
     template <typename Read>
-    auto operator()(Field_site at, Read read) const->Field_sample;
+    auto operator()(Field_site at, Read read) const -> Field_sample;
     auto rates(float4 a, float4 b, float4 hidden) const -> struct Joined_rates;
 #endif
 } field_combination;
@@ -195,8 +195,7 @@ template <typename Read>
         const bool mirrored = past == field_repeat_mirrored;
         const auto periods = mirrored ? share * 0.5F : share;
         const Blur blur = Blur::of(periods.slope, periods.variance);
-        const auto seen =
-            past == field_repeat_held ? Profile<Ramp_shape>{}.averaged(periods.value, blur) : wave_form(mirrored ? 0.5F : 1.0F, 0.0F, mirrored ? 0.5F : 0.0F).averaged(periods.value, blur);
+        const auto seen = past == field_repeat_held ? ramp_form().averaged(periods.value, blur) : wave_form(mirrored ? 0.5F : 1.0F, 0.0F, mirrored ? 0.5F : 0.0F).averaged(periods.value, blur);
         return beyond_slope(seen.applied(periods));
     };
     const Dual<2> passed = past == field_repeat_continued ? share : cycled();
@@ -207,11 +206,13 @@ template <typename Read>
 
 inline auto field_combination::rates(const float4 a, const float4 b, const float4 hidden) const -> Joined_rates {
     const auto cornered = [&](const float side) {
+        constexpr float normal_mean = 8.0F / M_PI_F;
+        const float4 rounding = metal::sqrt(softness * softness + normal_mean * hidden);
         const float4 apart = side * (a - b);
-        const float4 overlap = softness > 0.0F ? metal::saturate(1.0F - metal::abs(apart) / softness) : float4(0.0F);
+        const float4 overlap = metal::select(float4(0.0F), metal::saturate(1.0F - safe_div(metal::abs(apart), rounding)), rounding > 0.0F);
         const float4 taken = metal::select(0.5F * overlap, 1.0F - 0.5F * overlap, apart < 0.0F);
-        const float4 bend = -side * metal::select(float4(0.0F), float4(safe_div(0.5F, softness)), overlap > 0.0F);
-        return Joined_rates{side * (metal::min(side * a, side * b) - 0.25F * softness * overlap * overlap), taken, 1.0F - taken, bend, bend, -bend};
+        const float4 bend = -side * metal::select(float4(0.0F), safe_div(float4(0.5F), rounding), overlap > 0.0F);
+        return Joined_rates{side * (metal::min(side * a, side * b) - 0.25F * rounding * overlap * overlap), taken, 1.0F - taken, bend, bend, -bend};
     };
     const auto compared = [&] {
         const float4 width = metal::sqrt(softness * softness + 12.0F * hidden) + FLT_MIN;

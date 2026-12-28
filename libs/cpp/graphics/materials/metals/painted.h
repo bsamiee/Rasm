@@ -3,20 +3,16 @@
 #include "corrosion.h"
 #include "graphics/materials/coatings/paint.h"
 #include "graphics/materials/stage.h"
-#include "graphics/materials/weathering/fronts.h"
 #include "graphics/materials/weathering/leaks.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct ROLE(finish, 0.2F) material_painted_metal {
-    material_paint paint MEANING("Coats over it, sound where no front arrived");
-    material_corrosion corrosion MEANING("Corrosion of the ground before painting and at places opened by a later failure");
-    material_leaks leaks MEANING("Material deposited by water from old sources and from newly opened coating failures");
-    material_fronts failure MEANING("Points and cuts where the coats fail, exposing primer and metal and feeding runoff as they grow, the dose being years");
-    float age PARAMETER(parameter_unit_year, 0.0F, 200.0F, "Time since painting. Zero leaves the prior finish and defects specified in the coats");
-    float primer PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that age the primer has been failing for") USUAL(0.7F, 1.0F);
-    float bare PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that age the metal has been corroding for") USUAL(0.5F, 1.0F);
-    float edge_delay PARAMETER(parameter_unit_year, 0.0F, 1000.0F, "Exposure before a cut edge or fixing starts to lift the coating, 0 for sealed edges");
+    material_paint paint MEANING("Coats over it. Where their loss starts, paint lifts, breaks after a while, and from then on bares metal that rusts and feeds a run");
+    material_corrosion corrosion MEANING("Rust of the metal, its age that of the rust painted over, 0 for clean metal");
+    material_leaks leaks MEANING("What water carried down, from old sources and from each place that broke");
+    float supply PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Rate at which metal rusts under paint that lifted and stayed closed, over that of bare metal") USUAL(0.05F, 0.6F);
+    uint32_t reserved;
     STAGE
 } material_painted_metal;
 
@@ -25,32 +21,30 @@ typedef struct ROLE(finish, 0.2F) material_painted_metal {
 #include "graphics/materials/coatings/films.h"
 #include "graphics/materials/composition.h"
 #include "graphics/materials/structure/detachment.h"
-#include "graphics/materials/weathering/growth.h"
 #include "graphics/shading/numerics/dual.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::always_inline]] inline auto material_painted_metal::operator()(const Surface_state held) const -> Surface_state {
-    const float elapsed = failure.active() || metal::min(failure.sites.speed, edge_delay) > 0.0F ? age : 0.0F;
-    const float primer_age = paint.coats.count > 1U ? elapsed * primer : elapsed;
-    const float bare_metal_age = metal::min(primer_age, elapsed * bare);
-    const Front opened = bare_metal_age > 0.0F ? failure(held, bare_metal_age, edge_delay) : Front{};
-    const auto intact = [&]() __attribute__((always_inline)) {
-        const auto ground = [&](const Surface_state at) { return corrosion(at); };
-        const Surface_state corroded = corrosion(held);
-        const auto failing = with<&material_detachment::fronts, &material_detachment::age, &material_detachment::border_delay>(paint.loss, failure, elapsed, edge_delay);
-        const auto coats = with<&material_paint::loss, &material_paint::undercoat>(paint, failing, primer);
-        return coats.over(corroded, laid_over(held, paint.coats.first[0].film, corroded, ground), {.share = opened.covered, .inside = -opened.depth});
+    const auto ground = [&](const Surface_state at) { return corrosion(at); };
+    const Surface_state bare = ground(held);
+    const Local_air air = corrosion.air(held);
+    const float years = paint.loss.age * metal::powr(paint.undercoat, float(paint.coats.count));
+    const Layer_loss gone = with<&material_detachment::age>(paint.loss, years).lost(bare);
+    const auto painted = [&]() __attribute__((always_inline)) {
+        const Dual<2> swollen = corrosion.swelling(with<&Local_air::first_year>(air, air.first_year * supply), gone.standing) * gone.loosened;
+        return paint.over(bare, laid_over(held, paint.coats.first[0].film, bare, ground), gone).raised(swollen);
     };
-    const Surface_state sealed = opened.covered.value < 1.0F ? (paint.coats.count > 0U ? intact() : corrosion(held)) : held;
-    const auto weathered = [&] {
-        const Surface_state exposed = corrosion.over(held, {.age = corrosion.age + max(opened.age, 0.0F), .covered = 1.0F});
-        return covered(sealed, exposed, opened.covered);
+    const Surface_state sealed = paint.coats.count > 0U && gone.share.value < 1.0F ? painted() : bare;
+    const auto broken = [&] {
+        const float open = metal::isfinite(gone.since) ? gone.since : 0.0F;
+        const Dual<2> exposure = corrosion.age + open + (gone.standing - open) * supply;
+        return covered(sealed, corrosion.over(held, {.age = exposure, .covered = 1.0F}), gone.share);
     };
-    const Surface_state coated = opened.covered.value > 0.0F ? weathered() : sealed;
-    const float reach = saturating_growth(max(opened.depth + opened.radius, 0.0F), corrosion.system.bleed).value;
-    const Dual<2> halo = opened.beyond(reach) * (1.0F - opened.covered) * corrosion.spilled(corrosion.air(held), bare_metal_age);
-    return leaks.over(corrosion.stained(coated, halo), held, failure, bare_metal_age);
+    const Surface_state coated = gone.share.value > 0.0F ? broken() : sealed;
+    const float oldest = metal::max(years - paint.loss.holding, 0.0F);
+    const Dual<2> halo = gone.beside(corrosion.system.bleed) * (1.0F - gone.share) * corrosion.spilled(air, oldest);
+    return leaks.over(corrosion.stained(coated, halo), bare, paint.loss.fronts, corrosion.climate.rain > 0.0F ? oldest : 0.0F);
 }
 
 #endif

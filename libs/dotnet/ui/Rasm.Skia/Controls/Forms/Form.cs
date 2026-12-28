@@ -1,84 +1,146 @@
+using System.ComponentModel;
 using System.Globalization;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
-using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Controls.Navigation;
 using Rasm.Skia.Controls.Timelines;
-using Rasm.Skia.Input;
+using Rasm.Skia.Figures;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Media;
-using Rasm.Skia.Mounting;
-using Rasm.Skia.Parts;
-using Rasm.Skia.Plotting;
+using Rasm.Skia.Sessions;
 using Rasm.Skia.Styling;
-using Rasm.Typography;
 
 namespace Rasm.Skia.Controls.Forms;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TState>> Groups) : View.Component where TState : notnull {
-    internal FieldControls Controls { get; init; } = new();
-    public required SessionLayout Layout { get; init => (field, Controls) = (value, Controls with { Layout = value }); }
-    public Func<Func<SessionLayout, SessionLayout>, IO<Unit>> Relaid { get => Controls.Relaid; init => Controls = Controls with { Relaid = value }; }
-    internal Option<Arrangement> Results { get => Controls.Results; init => Controls = Controls with { Results = value }; }
-    public Search Filter { get => Controls.Find; init => Controls = Controls with { Find = value }; }
-    public Option<Key> Labels { get => Controls.Labels; init => Controls = Controls with { Labels = value }; }
+[Description("Changes to the sections and rows of every form below a view, each taking what the form made and returning it changed")]
+public sealed record FormStyle : Monoid<FormStyle> {
+    public static FormStyle Empty { get; } = new();
+
+    public Seq<Func<Disclosure, Disclosure>> Sections { get; init; }
+    public Seq<Func<FieldRow, FieldRow>> Rows { get; init; }
+
+    public FormStyle Combine(FormStyle rhs) => new() { Sections = Sections + rhs.Sections, Rows = Rows + rhs.Rows };
+}
+
+[Description("Editor of every field a record states, or of the groups given in their place")]
+public sealed record Form<TState>(Snapshot<TState> State) : View.Component where TState : notnull {
+    private readonly Option<Seq<Group<TState>>> _groups;
+
+    public Form(Snapshot<TState> state, params Seq<Group<TState>> groups) : this(state) => Groups = groups;
+
+    public Seq<Group<TState>> Groups { get => _groups.IfNone(Group.Derived<TState>); init => _groups = Some(value); }
     public Arrangement Arrangement { get; init; } = new Arrangement.Form();
-    public ValidationPlacement Validation { get => Controls.Validation; init => Controls = Controls with { Validation = value }; }
-    public bool Divided { get => Controls.Divided; init => Controls = Controls with { Divided = value }; }
-    public Func<ItemPicture.Live, Option<Fin<ImageSource>>> Pictures { get => Controls.Pictures; init => Controls = Controls with { Pictures = value }; }
+    [Description("Words the rows answer. The form offers its own field for them where it is searchable")]
+    public Search Filter { get; init; } = Search.Everything;
+    [Description("How lists and choices lay out what a search finds, in place of their own arrangement")]
+    public Option<Arrangement> Results { get; init; }
+    [Description("Whether the form shows a search field. Unstated, it shows one over the groups it derived from a record of several")]
+    public Option<bool> Searchable { get; init; }
+    [Description("Forms naming one key line their labels up in one column, which a person can resize")]
+    public Option<Key> SharedColumns { get; init; }
     internal HashSet<Type> Within { get; init; } = [typeof(TState)];
 
-    public override View Drawn(Context context) {
-        Option<Key> shared = Labels || Key;
+    public override View Build(BuildContext context) {
+        CultureInfo culture = context.Format.Culture;
+        bool root = Within.Count is 1;
+        Option<Bound<SessionLayout>> layout = context.Layout.Filter(static held => held.Settable);
+        SessionLayout saved = layout.Bind(static held => held.Value).IfNone(static () => new SessionLayout(View.Handle));
+        Option<Key> shared = SharedColumns || Key;
         Option<Axis> reach = FieldRow.Reach(context);
-        Option<float> sized = from key in shared from axis in reach from width in Layout.Sized.Find(key) select axis.Constrained(width);
+        Option<float> sized = from key in shared from axis in reach from width in saved.Sized.Find(key) select axis.Constrained(width);
         Tracks columns = FieldRow.Columns(context, shared, sized);
+        Option<Bound<string>> query = root && Searchable.IfNone(() => _groups.IsNone && Groups.Count > 1)
+            ? layout.Map(held => held.Query(shared.IfNone(static () => new Key.Named(typeof(TState).Name))) with {
+                Name = Readout.Words.Write(culture, "Search"),
+                Format = State.Format,
+            }) : None;
+        Search filter = query.Bind(static held => held.Value).Map(static text => Search.Of(text)).IfNone(Filter);
+        Drawing drawing = new(this, context, layout, saved, columns, filter);
         Seq<(Group<TState> Group, Key Key)> groups = Groups.Map((group, index) => (Group: group, Key: group.Key.IfNone(() => new Key.Position((uint)index))))
             .Filter(held => Shown(held.Group)).Strict();
-        Seq<Seq<View>> pinned = PinnedFields(groups.Map(static held => held.Group)).Bind(field => Cells(field, columns, context)).Strict();
-        Seq<(Key Key, string Name, View Section)> sections = groups.Choose(held => Sectioned(held.Group, held.Key, columns, context)
+        Seq<Seq<View>> pinned = drawing.Cells(drawing.Lines(PinnedFields(groups.Map(static held => held.Group), saved.Pinned)
+            .Map(static Row<TState> (field) => field), View.Handle)).Strict();
+        Seq<(Key Key, string Name, View Section)> sections = groups.Choose(held => drawing.Section(held.Group, held.Key)
             .Map(section => (held.Key, Name: held.Group.Name.IfNone(held.Key.Identifier), Section: section))).Strict();
         View body = new Flex(PhysicalAxis.Vertical, [
+            .. query.Field.ToSeq(),
             .. pinned.IsEmpty ? [] : Seq<View>(new Flex(PhysicalAxis.Vertical,
                 new Flex(PhysicalAxis.Horizontal, new Layers { Style = new(StyleRole.Pin) { States = [StyleState.Chosen] } }) { Style = StyleRole.Header },
                 FieldRow.Laid(pinned, columns)) {
                 Key = new Key.Named(nameof(SessionLayout.Pinned)),
             }),
-            .. sections.IsEmpty ? [] : Arrangement switch {
-                Arrangement.Line => Seq<View>(Evenly(sections.Map(static held => held.Section), Gap.Group)),
-                Arrangement.Tabs => Seq<View>(Tabbed(sections)),
-                Arrangement.Form or Arrangement.Icons or Arrangement.List or Arrangement.Outline or Arrangement.Table
-                    or Arrangement.Frames or Arrangement.Gallery or Arrangement.Sheets or Arrangement.Sentence => sections.Map(static held => held.Section),
+            .. (sections.IsEmpty, Arrangement) switch {
+                (true, _) => pinned.IsEmpty ? query.Unfound(culture).ToSeq() : [],
+                (false, Arrangement.Line) => Seq<View>(Evenly(sections.Map(static held => held.Section), Gap.Group)),
+                (false, Arrangement.Tabs) => layout.Map<View>(held => Tabbed(held, sections)).ToSeq() + (layout.IsSome ? [] : sections.Map(static held => held.Section)),
+                (false, Arrangement.Form or Arrangement.Icons or Arrangement.List or Arrangement.Outline or Arrangement.Table
+                    or Arrangement.Frames or Arrangement.Gallery or Arrangement.Sheets or Arrangement.Sentence) => sections.Map(static held => held.Section),
             },
         ]) {
             Gap = Gap.Group,
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
             Spoken = Accessible.Derived with { Role = AccessRole.Group },
         };
-        return (from key in shared
+        return (from held in layout
+                from key in shared
                 from axis in reach
-                where Within.Count is 1
-                let plane = new PlotPlane.Track(PhysicalAxis.Horizontal, axis)
+                where root
                 let rest = axis.Constrained(FieldRow.Rest(context))
                 let current = sized.IfNone(rest)
                 let extent = new Sizing.Fixed(new StyleLength { Icons = 1f })
-                let handle = (Form.Resizer(Form.Sized(key, Layout, Relaid), key, nameof(Labels), current, Some(rest), plane) with {
-                    Face = static (_, _) => new Layers { Style = StyleRole.Grip }.Grown(),
-                }).Drawn(plane) with { BoxSizing = new BoxSizing(extent, extent) }
-                select new Layers(body, new Layers(Empty, handle) {
+                select new Layers(body, new Layers(Empty, new ResizeHandle(held.Sized(key), key, current, new PlotPlane.Track(PhysicalAxis.Horizontal, axis)) {
+                    Name = Readout.Words.Write(culture, "Labels.Resize"),
+                    Rest = rest,
+                    BoxSizing = new BoxSizing(extent, extent),
+                }) {
                     Align = UnitPoint.Trailing,
                     BoxSizing = new BoxSizing(new Sizing.Fixed(new StyleLength(current)), Sizing.Fill),
                 }).Stretched(PhysicalAxis.Horizontal)).IfNone(body);
     }
+
+    // --- [ROWS]
+
+    internal bool Shown(Row<TState> row) => State.Targets.ForAll(row.Shown);
+
+    internal Seq<Field<TState>> PinnedFields(Seq<Group<TState>> shown, HashSet<Key> pinned) {
+        return pinned.IsEmpty ? [] : toSeq(shown.Bind(Pinned).DistinctBy(static field => field.Property.Key));
+
+        Seq<Field<TState>> Pinned(Row<TState> row)
+            => row switch {
+                Field<TState> field => (pinned.Contains(field.Property.Key) ? Seq(field) : []) + field.Folded.Filter(Shown).ToSeq().Bind(Pinned),
+                Group<TState> group => group.Rows.Filter(Shown).Bind(Pinned),
+                Command<TState> or Display<TState> => [],
+            };
+    }
+
+    [Description("Runs the first choice or item that answers the filter, in the order a person sees them")]
+    internal Option<IO<Unit>> First(BuildContext context) {
+        Seq<Field<TState>> pinned = PinnedFields(Groups.Filter(Shown), context.Layout.Bind(static held => held.Value).Map(static held => held.Pinned).IfNone([]));
+        return new FirstResult<TState>(this, Filter, context.Format.Culture).Of(pinned.Map(static Row<TState> (field) => field) + Groups.Map(static Row<TState> (group) => group));
+    }
+
+    private bool Configured(Row<TState> row)
+        => Shown(row) && row switch {
+            Field<TState> field => field.Property.In(State).IsConfigured,
+            Group<TState> group => group.Rows.Exists(Configured),
+            Command<TState> or Display<TState> => false,
+        };
+
+    internal static Fin<Seq<(T Value, Key Key, Item<T> Face, CommandState<TState>.Executable Action)>> Choices<T>(
+        Command<TState>.Choose<T> offer, Snapshot<TState> state, Search find, CultureInfo culture) where T : notnull
+        => CommandState.Candidates(offer, state).Map(choices => choices.Choose(choice =>
+            from key in choice.Command.Key
+            let face = choice.Face.In(culture)
+            where find.Matches(face, culture)
+            from action in CommandState.Resolve(choice.Command, state) is CommandState<TState>.Executable ready ? Some(ready) : None
+            select (choice.Value, key, face, action)));
 
     // --- [SECTIONS]
 
@@ -87,240 +149,170 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
             BoxSizing = view.BoxSizing with { Width = new Sizing.Share(Fraction.Clamped(1f / views.Count)) },
         })) { Gap = gap };
 
-    private Tabs Tabbed(Seq<(Key Key, string Name, View Section)> sections) {
-        Key tabset = new Key.Named(nameof(Tabs)).Under((Key || Labels).IfNone(Layout.Tool));
+    private Tabs Tabbed(Bound<SessionLayout> layout, Seq<(Key Key, string Name, View Section)> sections) {
+        Key tabset = new Key.Named(nameof(Tabs)).Under((Key || SharedColumns).IfNone(static () => new Key.Named(typeof(TState).Name)));
         Seq<Key> keys = sections.Map(static section => section.Key).Strict();
-        return new(sections.Map(static section => new Destination(section.Key, new Item<Key>(section.Name), () => section.Section)), Form.LayoutValue(tabset, nameof(Tabs), Layout, Relaid,
-            layout => keys.Find(key => layout.Unfolded.Contains(key.Under(tabset))) || keys.Head,
-            (layout, key) => layout with { Unfolded = layout.Unfolded.Filter(found => !found.Within(tabset)).TryAdd(key.Under(tabset)) }));
+        return new(sections.Map(static section => new Destination(section.Key, new Item<Key>(section.Name), () => section.Section)), layout.Setting(tabset, nameof(Tabs),
+            held => keys.Find(key => held.Unfolded.Contains(key.Under(tabset))) || keys.Head,
+            (held, key) => held with { Unfolded = held.Unfolded.Filter(found => !found.Within(tabset)).TryAdd(key.Under(tabset)) }));
     }
 
-    private Option<View> Sectioned(Group<TState> group, Key key, Tracks columns, Context context) {
-        bool open = !group.Folded || Layout.Unfolded.Contains(key) || !Filter.Terms.IsEmpty;
-        Arrangement arrangement = group.Arrangement.IfNone(Arrangement);
-        Form<TState> kept = this with { Filter = Narrowed(group, context.Format.Culture) };
-        Option<Seq<(int Index, Row<TState> Row, Seq<Seq<View>> Cells)>> matches = open && !kept.Filter.Terms.IsEmpty ? Some(Projected()) : None;
-        return matches.Exists(static rows => rows.IsEmpty) ? None : Some<View>(new Disclosure(
-            new Heading(group.Name) {
-                Help = group.Help,
-                Role = group.Folded || arrangement is Arrangement.Gallery ? TypeRole.Heading : TypeRole.Title,
-                MaxLines = None,
-                Highlight = Filter,
-                Actions = group.On.Map(on => Form.Control(on, State)).ToSeq()
-                    + (group.Actions.IsEmpty ? [] : Seq<View>(Toolbar<TState>.Horizontal(group.Actions, State))),
-            }, () => Body(matches.IfNone(Projected))) {
-            Key = key,
-            Divided = Divided,
-            Open = group.Folded ? Some(Form.Unfolded(key, Layout, Relaid) with { Value = Some(open) }) : None,
-        });
+    private sealed record Line(int Index, Row<TState> Row, View Face) {
+        internal Option<FieldRow> Field { get; init; }
+        internal Seq<Line> Details { get; init; }
+    }
 
-        Seq<(int Index, Row<TState> Row, Seq<Seq<View>> Cells)> Projected()
-            => group.Rows.Map(static (row, index) => (Row: row, Index: index)).Filter(held => Shown(held.Row))
-                .Map(held => (held.Index, held.Row, Cells: kept.Cells(held.Row, new Key.Position((uint)held.Index).Under(key), columns, context)))
-                .Filter(static held => !held.Cells.IsEmpty).Strict();
+    private sealed record Drawing(Form<TState> Owner, BuildContext Context, Option<Bound<SessionLayout>> Layout, SessionLayout Saved, Tracks Columns, Search Filter) {
+        private FormStyle Style { get; } = Context.Style<FormStyle>();
+        private Snapshot<TState> State => Owner.State;
+        private CultureInfo Culture => Context.Format.Culture;
+        private bool Searching => !Filter.Terms.IsEmpty;
 
-        View Body(Seq<(int Index, Row<TState> Row, Seq<Seq<View>> Cells)> rows) {
-            Seq<Seq<View>> cells = rows.Bind(static row => row.Cells);
-            return arrangement switch {
-                Arrangement.Sentence sentence => WithDetails(Sentence(group, sentence, rows, context), rows, columns),
-                Arrangement.Frames => WithDetails(Framed(rows), rows, columns),
-                Arrangement.Line when group.Arrangement.IsSome => Evenly(rows.Map(static row => (View)new Flex(PhysicalAxis.Vertical, row.Cells.Flatten())), Gap.Row),
+        private bool Opened(Key key) => Layout.IsNone || Searching || Saved.Unfolded.Contains(key);
+
+        private Drawing Under(Row<TState> row) => this with { Filter = Filter.Unanswered(row, Culture) };
+
+        internal Option<View> Section(Group<TState> group, Key key) {
+            Arrangement arrangement = group.Arrangement.IfNone(Owner.Arrangement);
+            Drawing inner = Under(group);
+            bool open = !group.Folded || Opened(key);
+            Option<Seq<Line>> found = open && inner.Searching ? Some(inner.Lines(group.Rows, key)) : None;
+            return found.Exists(static lines => lines.IsEmpty) ? None : Some<View>(Style.Sections.Fold(new Disclosure(
+                new Heading(group.Name) {
+                    Help = group.Help,
+                    Role = group.Folded || arrangement is Arrangement.Gallery ? TypeRole.Heading : TypeRole.Title,
+                    MaxLines = None,
+                    Highlight = Filter,
+                    Actions = group.On.Map(on => Form.Control(on, State)).ToSeq()
+                        + (group.Actions.IsEmpty ? [] : Seq<View>(Toolbar<TState>.Horizontal(group.Actions, State))),
+                }, () => Arranged(group, arrangement, found.IfNone(() => inner.Lines(group.Rows, key)))) {
+                Key = key,
+                Open = Layout.Filter(_ => group.Folded).Map(held => held.Unfolded(key) with { Value = open }),
+            }, static (section, change) => change(section)));
+        }
+
+        private View Arranged(Group<TState> group, Arrangement arrangement, Seq<Line> lines)
+            => arrangement switch {
+                Arrangement.Sentence sentence => Noted(new Sentence<TState>(group, sentence, State, lines.Map(static line => (line.Index, line.Face))), lines),
+                Arrangement.Frames => Noted(Framed(lines), lines),
+                Arrangement.Line when group.Arrangement.IsSome => Evenly(lines.Map(line => (View)new Flex(PhysicalAxis.Vertical, Cells([line]).Flatten())), Gap.Row),
                 Arrangement.Form or Arrangement.Line or Arrangement.Icons or Arrangement.List or Arrangement.Outline
                     or Arrangement.Table or Arrangement.Sheets or Arrangement.Gallery or Arrangement.Tabs
-                    => rows.Exists(static row => row.Row.Arrangement.Exists(static layout => layout is Arrangement.Frames)) ? WithDetails(Framed(rows), rows, columns)
-                        : rows.Exists(static row => row.Row.Samples.IsSome) ? new Grid(columns, cells).Stretched(PhysicalAxis.Horizontal)
-                        : FieldRow.Laid(cells, columns),
+                    => lines.Exists(static line => line.Row.Arrangement.Exists(static layout => layout is Arrangement.Frames)) ? Noted(Framed(lines), lines)
+                        : lines.Exists(static line => line.Row.Samples.IsSome) ? new Grid(Columns, Cells(lines)).Stretched(PhysicalAxis.Horizontal)
+                        : FieldRow.Laid(Cells(lines), Columns),
+            };
+
+        private View Noted(View face, Seq<Line> lines) {
+            Seq<Seq<View>> notes = lines.Bind(line => line.Field.Bind(static row => row.Refusal).Map(note => Seq(FieldRow.Spanned(note, Columns))).ToSeq() + Cells(line.Details)).Strict();
+            return notes.IsEmpty ? face : new Flex(PhysicalAxis.Vertical, face, FieldRow.Laid(notes, Columns)) { Gap = Gap.Row };
+        }
+
+        private static Flex Framed(Seq<Line> lines) {
+            (Seq<Line> tracks, Seq<Line> strip) = lines.Partition(static line => line.Face is ITimelineView);
+            return new Flex(PhysicalAxis.Vertical, Seq<View>(new Flex(PhysicalAxis.Horizontal, strip.Map(static line => line.Face with {
+                BoxSizing = line.Face.BoxSizing with { Width = line.Row.Arrangement.Exists(static layout => layout is Arrangement.Frames) ? Sizing.Fill : Sizing.Content },
+            })) { Align = UnitPoint.Center }) + tracks.Map(static line => line.Face));
+        }
+
+        // --- [LINES]
+
+        internal Seq<Seq<View>> Cells(Seq<Line> lines)
+            => lines.Bind(line => line.Field.Map(field => field.Rows(Columns, Context)).IfNone(() => [[FieldRow.Spanned(line.Face, Columns)]]) + Cells(line.Details));
+
+        internal Seq<Line> Lines(Seq<Row<TState>> rows, Key owner)
+            => rows.Map(static (row, index) => (Row: row, Index: index)).Filter(held => Owner.Shown(held.Row))
+                .Choose(held => Lined(held.Row, held.Index, new Key.Position((uint)held.Index).Under(owner))).Strict();
+
+        private Option<Line> Lined(Row<TState> row, int index, Key position)
+            => row switch {
+                Field<TState> field => Fielded(field, index),
+                Command<TState> command => command.Read(new Commands(this)).Map(face => new Line(index, row, face)),
+                Display<TState> display => Under(display).Searching ? None
+                    : State.Targets.Head.Bind(state => display.View(state, None)).Map(face => new Line(index, row, face)),
+                Group<TState> group => Section(group, group.Key.IfNone(position)).Map(face => new Line(index, row, face)),
+            };
+
+        private Option<Line> Fielded(Field<TState> field, int index) {
+            Key key = field.Property.Key;
+            string name = field.Name.IfNone(field.Property.Name);
+            Drawing inner = Under(field);
+            (View control, Option<View> link) = field.Read(new FieldControls<TState>(Owner with { Filter = inner.Filter, SharedColumns = Columns.Shared }) {
+                Layout = Layout,
+                Actions = Toolbar<TState>.Listed(field.Actions, State) + Layout.Map(held => Pinning(held.Pinned(key))).ToSeq(),
+            });
+            Option<Group<TState>> folded = field.Folded.Filter(Owner.Shown);
+            bool open = Opened(key);
+            Seq<Line> details = folded.Filter(_ => open).ToSeq().Bind(more => inner.Lines(more.Rows, key)).Strict();
+            bool answers = !inner.Searching || field.Arrangement.IsSome || (Owner.Results.IsSome && field.Property.Shape is StateShape.Sequence or StateShape.Choice)
+                || control.Spoken.Value.Exists(value => inner.Filter.Matches(value.Spoken(Context.Format), Culture));
+            return answers || !details.IsEmpty ? Some(Rowed()) : None;
+
+            Line Rowed() {
+                FieldRow row = (Style.Rows + RowAppearance.Of(field).Rows).Fold(new FieldRow(name, control) {
+                    Key = key,
+                    Help = field.Help,
+                    Refused = State.Refused.Find(key),
+                    Validation = ValidationPlacement.Inline,
+                    Placement = LabelPlacement.Of(field.Kind, Owner.Results || field.Arrangement),
+                    Tools = [
+                        .. link.ToSeq(),
+                        .. (from more in folded
+                           from held in Layout
+                           let chevron = DisclosureState.Of(open).Drawn(Some(held.Unfolded(key).Write(EditPhase.Commit, !open)), new Key.Named(nameof(Field<>.Folded)).Under(key), name)
+                           select open || more.Rows.Exists(Owner.Configured) ? chevron.WithState(StyleState.Changed) : chevron).ToSeq(),
+                        .. field.Action.Filter(action => Owner.Shown(action.Command)).Map(action => {
+                            View button = action.Command.Button(State);
+                            return State.Targets.Exists(action.Active) ? button.WithState(StyleState.Chosen) : new Layers(button) { Style = StyleRole.Actions };
+                        }).ToSeq(),
+                    ],
+                    Highlight = Filter,
+                    Quiet = State.Held.Exists(active => active != key),
+                }, static (held, change) => change(held));
+                return new Line(index, field, row.Inline) { Field = row, Details = details };
+            }
+        }
+
+        private Command<Unit> Pinning(Bound<bool> pinned) {
+            bool held = pinned.Value.IfNone(noneValue: false);
+            return Row.Run<Unit>(Readout.Words.Write(Culture, held ? "Unpin" : "Pin"), _ => pinned.Write(EditPhase.Commit, !held)) with {
+                Key = new Key.Named(nameof(SessionLayout.Pinned)).Under(pinned.Key),
             };
         }
-    }
 
-    private static View WithDetails(View face, Seq<(int Index, Row<TState> Row, Seq<Seq<View>> Cells)> rows, Tracks columns) {
-        Seq<Seq<View>> notes = rows.Bind(static row => row.Cells.Head.Map(static cells => cells.Init.Filter(static cell => cell.Spoken.Role == Some(AccessRole.Status)))
-            .Filter(static cells => !cells.IsEmpty).ToSeq() + row.Cells.Tail).Strict();
-        return notes.IsEmpty ? face : new Flex(PhysicalAxis.Vertical, face, FieldRow.Laid(notes, columns)) { Gap = Gap.Row };
-    }
+        // --- [COMMANDS]
 
-    // --- [FILTERING]
+        private sealed record Commands(Drawing Drawing) : CommandReader<TState, Option<View>> {
+            public override Option<View> Read(Command<TState>.Change change) => Button(change);
 
-    private bool Holds(Row<TState> row)
-        => row switch {
-            Field<TState> field => field.Property.In(State).IsConfigured,
-            Group<TState> group => group.Rows.Exists(Holds),
-            Command<TState> or Display<TState> => false,
-        };
+            public override Option<View> Read(Command<TState>.Run effect) => Button(effect);
 
-    internal bool Shown(Row<TState> row) => State.Targets.ForAll(row.Shown);
+            public override Option<View> Read<T>(Command<TState>.Choose<T> offer) {
+                Drawing inner = Drawing.Under(offer);
+                return (Drawing.Owner.Results || offer.Arrangement).Bind(layout => Choices(offer, Drawing.State, layout is Arrangement.Tabs ? Search.Everything : inner.Filter, Drawing.Culture)
+                    .ToOption().Map(static entries => entries.Strict()).Filter(static entries => !entries.IsEmpty)
+                    .Map<View>(choices => Offered(offer, layout, choices, inner.Filter))) || Button(offer);
+            }
 
-    internal Search Narrowed(Row<TState> row, CultureInfo culture)
-        => Filter.Unanswered(row switch {
-            Field<TState> field => Seq(row.Name.IfNone(field.Property.Name)) + (row.Help || field.Property.Help).ToSeq() + row.Terms,
-            Command<TState> or Display<TState> or Group<TState> => row.Name.ToSeq() + row.Help.ToSeq() + row.Terms,
-        }, culture);
+            private Option<View> Button(Command<TState> command)
+                => !Drawing.Under(command).Searching || command.Arrangement.IsSome ? Some<View>(Toolbar<TState>.Horizontal([command], Drawing.State)) : None;
 
-    internal Seq<Field<TState>> PinnedFields(Seq<Group<TState>> shown)
-        => Layout.Pinned.IsEmpty ? [] : toSeq(shown.Bind(Pinned).DistinctBy(static field => field.Property.Key));
-
-    private Seq<Field<TState>> Pinned(Row<TState> row)
-        => row switch {
-            Field<TState> field => (Layout.Pinned.Contains(field.Property.Key) ? Seq(field) : []) + field.Folded.Filter(Shown).ToSeq().Bind(Pinned),
-            Group<TState> group => group.Rows.Filter(Shown).Bind(Pinned),
-            Command<TState> or Display<TState> => [],
-        };
-
-    // --- [ROWS]
-
-    private Seq<Seq<View>> Cells(Row<TState> row, Key fallback, Tracks columns, Context context) {
-        return row switch {
-            Field<TState> field => Cells(field, columns, context),
-            Command<TState> command => Span(command.Read(new Commands(this, context.Format.Culture))),
-            Display<TState> display => Narrowed(display, context.Format.Culture).Terms.IsEmpty ? Span(State.Targets.Head.Bind(state => display.View(state, None))) : [],
-            Group<TState> group => Span(Sectioned(group, group.Key.IfNone(fallback), columns, context)),
-        };
-
-        Seq<Seq<View>> Span(Option<View> content) => content.Map(view => Seq(FieldRow.Spanned(view, columns))).ToSeq();
-    }
-
-    private Seq<Seq<View>> Cells(Field<TState> field, Tracks columns, Context context) {
-        CultureInfo culture = context.Format.Culture;
-        Key key = field.Property.Key;
-        string name = field.Name.IfNone(field.Property.Name);
-        Form<TState> kept = this with { Filter = Narrowed(field, culture) };
-        View control = field.Read(new FieldControls<TState>(State) { Within = Within, Controls = kept.Controls with { Labels = columns.Shared } });
-        bool visible = kept.Filter.Terms.IsEmpty || field.Arrangement.IsSome || (Results.IsSome && field.Property.Shape is StateShape.Sequence or StateShape.Choice)
-            || control.Spoken.Value.Exists(value => kept.Filter.Matches(value.Spoken(context.Format), culture));
-        Option<Group<TState>> folded = field.Folded.Filter(Shown);
-        bool open = Layout.Unfolded.Contains(key) || !Filter.Terms.IsEmpty;
-        Seq<Seq<View>> details = folded.Filter(_ => open).ToSeq().Bind(more => more.Rows.Map(static (row, index) => (Row: row, Key: new Key.Position((uint)index)))
-            .Filter(held => Shown(held.Row)).Bind(held => kept.Cells(held.Row, held.Key.Under(key), columns, context))).Strict();
-        return visible || !details.IsEmpty ? Rendered() + details : [];
-
-        Seq<Seq<View>> Rendered() {
-            View pinnable = control with {
-                Behavior = control.Behavior with {
-                    Menu = control.Behavior.Menu + Toolbar<TState>.Listed(field.Actions, State)
-                        + Seq<Command<Unit>>(Row.Run<Unit>(Readout.Words.Write(culture, Layout.Pinned.Contains(key) ? "Unpin" : "Pin"),
-                            _ => Relaid(layout => layout with { Pinned = layout.Pinned.SymmetricExcept([key]) })) with {
-                            Key = new Key.Named(nameof(SessionLayout.Pinned)).Under(key),
-                        }),
-                },
-            };
-            View held = field.Kind == Some(ControlKind.Scrub) && pinnable is Grid grid ? grid with { Columns = grid.Columns with { Shared = columns.Shared } } : pinnable;
-            Seq<View> tools = folded.Map(more => {
-                Bound<bool> unfolded = Form.Unfolded(key, Layout, Relaid);
-                View chevron = DisclosureState.Of(open).Drawn(Some(unfolded.Write(EditPhase.Commit, !open)), new Key.Named(nameof(Field<>.Folded)).Under(key), name);
-                return open || more.Rows.Filter(Shown).Exists(Holds) ? chevron.WithState(StyleState.Changed) : chevron;
-            }).ToSeq()
-                + field.Action.Filter(action => Shown(action.Command)).Map(action => {
-                    View button = Form.Button(action.Command, State);
-                    return State.Targets.Exists(action.Active) ? button.WithState(StyleState.Chosen) : new Layers(button) { Style = StyleRole.Actions };
-                }).ToSeq();
-            return new FieldRow(name, held) {
-                Key = key,
-                Help = field.Help || field.Property.Help,
-                Refused = State.Refused.Find(key),
-                Validation = Validation,
-                Wide = FieldRow.UsesFullWidth(field.Kind, Results || field.Arrangement),
-                Tools = tools,
-                Highlight = Filter,
-                Quiet = State.Held.Exists(active => active != key),
-            }.Rows(columns, culture);
-        }
-    }
-
-    private static Flex Framed(Seq<(int Index, Row<TState> Row, Seq<Seq<View>> Cells)> rows) {
-        Seq<(View Face, bool Frames)> controls = rows.Choose(static row => row.Cells.Head.Bind(static cells => cells.Last)
-            .Map(view => (Face: view with { BoxSizing = view.BoxSizing with { Span = None } },
-                Frames: row.Row.Arrangement.Exists(static layout => layout is Arrangement.Frames)))).Strict();
-        (Seq<(View Face, bool Frames)> tracks, Seq<(View Face, bool Frames)> strip) = controls.Partition(static held => held.Face is ITimelineView);
-        return new Flex(PhysicalAxis.Vertical, Seq<View>(new Flex(PhysicalAxis.Horizontal, strip.Map(held => held.Face with {
-            BoxSizing = held.Face.BoxSizing with { Width = held.Frames ? Sizing.Fill : Sizing.Content },
-        })) { Align = UnitPoint.Center }) + tracks.Map(static held => held.Face));
-    }
-
-    private Flex Sentence(Group<TState> group, Arrangement.Sentence sentence, Seq<(int Index, Row<TState> Row, Seq<Seq<View>> Cells)> rows, Context context) {
-        CultureInfo culture = context.Format.Culture;
-        string separator = sentence.Separator.IfNone(" ");
-        Option<string> end = sentence.End.Filter(static text => text.Length > 0);
-        Seq<(string Name, string Token)> slots = group.Rows.Map(static (row, index) => {
-            string position = index.ToString(CultureInfo.InvariantCulture);
-            return (row.TemplateKey.Map(static key => key.Identifier).IfNone(position), $"\uFFFC{position}\uFFFC");
-        }).Strict();
-        HashMap<string, View> visible = toHashMap(rows.Choose(row =>
-            from cells in row.Cells.Head
-            from control in cells.Last
-            select (slots[row.Index].Token, control.WithState(StyleState.Borderless) with { BoxSizing = BoxSizing.Content })));
-        Seq<string> clauses = group.Template.Match(
-            Some: template => {
-                string phrase = (group.Messages | Readout.Words).Write(culture, template,
-                    State.Targets.Head.Map(group.Args).IfNone([]) + slots.Map(static slot => (slot.Name, Value: (MessageValue)slot.Token)));
-                string body = end.Filter(suffix => phrase.EndsWith(suffix, StringComparison.Ordinal)).Map(suffix => phrase[..^suffix.Length]).IfNone(phrase);
-                Seq<string> hidden = slots.Map(static slot => slot.Token).Filter(token => !visible.ContainsKey(token)).Strict();
-                return (separator.Length > 0 ? toSeq(body.Split(separator, StringSplitOptions.None)) : Seq(body))
-                    .Filter(clause => !hidden.Exists(token => clause.Contains(token, StringComparison.Ordinal)));
-            },
-            None: () => rows.Map(row => slots[row.Index].Token).Filter(visible.ContainsKey)).Strict();
-        ElementStyle style = ElementStyle.Styled(StyleRole.Sentence, new ViewStyle { Type = sentence.Role, Lengths = [(LengthProperty.Gap, new StyleLength(0f))] });
-        Seq<string> slices = (clauses.IsEmpty ? Option<string>.None : end.Fold(string.Join(separator, clauses), static (text, suffix) => text + suffix)).Match(
-            Some: text => {
-                Seq<int> boundaries = TextBoundaries.Lines(text, culture).Filter(at => at is 0 || at == text.Length
-                    || (text[at - 1] != '\uFFFC' && text[at] != '\uFFFC' && !char.IsPunctuation(text, at))
-                    || char.IsWhiteSpace(text, at - 1)).Strict();
-                return boundaries.Zip(boundaries.Tail, (start, finish) => text[start..finish]);
-            },
-            None: static () => []);
-        Seq<View> words = slices.Map(slice => {
-            Seq<View> pieces = toSeq(slice.Split('\uFFFC')).Map((piece, index) => (int.IsOddInteger(index), piece) switch {
-                (true, _) => visible.Find($"\uFFFC{piece}\uFFFC"),
-                (false, { Length: > 0 }) => Some<View>(new Text(piece) { Role = sentence.Role || Some(TypeRole.Prose) }),
-                (false, _) => None,
-            }).Somes().Strict();
-            return pieces is [var word] ? word : new Flex(PhysicalAxis.Horizontal, pieces) { Style = style, Baseline = Baseline.First };
-        });
-        return new Flex(PhysicalAxis.Horizontal, words) { Wraps = true, Baseline = Baseline.First, Style = style };
-    }
-
-    internal static Fin<Seq<(T Value, Key Key, Item<T> Face, CommandState<TState>.Executable Action)>> Choices<T>(
-        Offer<TState, T> offer, Snapshot<TState> state, Search find, CultureInfo culture) where T : notnull
-        => CommandState.Candidates(offer, state).Map(choices => choices.Choose(choice =>
-            from key in choice.Command.Key
-            let face = choice.Face.In(culture)
-            where find.Matches(face, culture)
-            from action in CommandState.Resolve(choice.Command, state) is CommandState<TState>.Executable ready ? Some(ready) : None
-            select (choice.Value, key, face, action)));
-
-    private sealed record Commands(Form<TState> Owner, CultureInfo Culture) : CommandReader<TState, Option<View>> {
-        public override Option<View> Read(Update<TState> change) => Button(change);
-
-        public override Option<View> Read(Operation<TState> effect) => Button(effect);
-
-        public override Option<View> Read<T>(Offer<TState, T> offer) {
-            Search find = Owner.Narrowed(offer, Culture);
-            return (Owner.Results || offer.Arrangement).Bind(layout => Choices(offer, Owner.State, layout is Arrangement.Tabs ? Search.Everything : find, Culture)
-                .ToOption().Map(static entries => entries.Strict()).Filter(static entries => !entries.IsEmpty)
-                .Map<View>(choices => Offered(offer, layout, choices, find))) || Button(offer);
-        }
-
-        private Option<View> Button(Command<TState> command)
-            => Owner.Narrowed(command, Culture).Terms.IsEmpty || command.Arrangement.IsSome ? Some<View>(Toolbar<TState>.Horizontal([command], Owner.State)) : None;
-
-        private CollectionView<(Key Key, T Value)> Offered<T>(Offer<TState, T> offer, Arrangement layout,
-            Seq<(T Value, Key Key, Item<T> Face, CommandState<TState>.Executable Action)> choices, Search find) where T : notnull {
-            Key key = offer.Key.IfNone(Slots.Handle);
-            string name = offer.Name.IfNone(key.Identifier);
-            StateScope<(Key Key, T Value), T> scope = new(static item => Some(item.Value));
-            HashMap<Key, (Item<T> Face, CommandState<TState>.Executable Action)> byKey = toHashMap(choices.Map(static entry => (entry.Key, (entry.Face, entry.Action))));
-            return new CollectionView<(Key Key, T Value)>(Bound.ReadOnly(key, name, choices.Map(static entry => (entry.Key, entry.Value))) with { Format = Owner.State.Format },
-                item => byKey[item.Key].Face.Under(scope), static item => item.Key) {
-                Key = key,
-                Arrangement = layout,
-                Find = find,
-                Pictures = Owner.Pictures,
-                Layout = Owner.Layout,
-                Relaid = Owner.Relaid,
-                Ordered = false,
-                Removable = false,
-                Hovered = Some((Option<(Key Key, T Value)> item) => item.Bind(held => byKey[held.Key].Action.Preview).IfNone(() => CommandState.CancelPreview(Owner.State))),
-            }.WithSelection(None, item => byKey[item.Key].Action.Run);
+            private CollectionView<(Key Key, T Value)> Offered<T>(Command<TState>.Choose<T> offer, Arrangement layout,
+                Seq<(T Value, Key Key, Item<T> Face, CommandState<TState>.Executable Action)> choices, Search find) where T : notnull {
+                Snapshot<TState> state = Drawing.State;
+                Key key = offer.Key.IfNone(View.Handle);
+                StateScope<(Key Key, T Value), T> scope = new(static item => Some(item.Value));
+                HashMap<Key, (Item<T> Face, CommandState<TState>.Executable Action)> byKey = toHashMap(choices.Map(static entry => (entry.Key, (entry.Face, entry.Action))));
+                return new CollectionView<(Key Key, T Value)>(Bound.ReadOnly(key, offer.Name.IfNone(key.Identifier), choices.Map(static entry => (entry.Key, entry.Value))) with { Format = state.Format },
+                    item => byKey[item.Key].Face.Under(scope), static item => item.Key) {
+                    Key = key,
+                    Arrangement = layout,
+                    Find = find,
+                    Ordered = false,
+                    Removable = false,
+                    Hovered = Some((Option<(Key Key, T Value)> item) => item.Bind(held => byKey[held.Key].Action.Preview).IfNone(() => CommandState.CancelPreview(state))),
+                }.WithSelection(None, item => byKey[item.Key].Action.Run);
+            }
         }
     }
 }
@@ -328,23 +320,19 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Form {
-
-    // --- [CONTROLS]
-
-    public static View Control<TState>(Field<TState> field, Snapshot<TState> state) where TState : notnull => field.Read(new FieldControls<TState>(state));
+    public static View Control<TState>(Field<TState> field, Snapshot<TState> state) where TState : notnull => field.Read(new FieldControls<TState>(new Form<TState>(state))).Control;
 
     public static View Control<T>(Bound<T> value, Option<ControlKind> kind = default, Option<Arrangement> arrangement = default,
-        Option<Func<T, Item<T>>> face = default, Seq<(string Name, T Value)> presets = default) where T : notnull
-        => new FieldControls().Build(value, kind, arrangement, face, presets);
+        Option<Func<T, Item<T>>> face = default) where T : notnull
+        => new FieldControls().Build(value, kind, arrangement, face).Control;
 
     public static FieldRow Row<T>(Bound<T> value, Option<ControlKind> kind = default, Option<Arrangement> arrangement = default,
-        Option<Func<T, Item<T>>> face = default, Option<ValidationPlacement> validation = default, Option<Key> sharedColumns = default) where T : notnull
-        => new(value.Name, new FieldControls { Labels = sharedColumns }.Build(value, kind, arrangement, face)) {
+        Option<Func<T, Item<T>>> face = default, Option<Key> sharedColumns = default) where T : notnull
+        => new(value.Name, new FieldControls { SharedColumns = sharedColumns }.Build(value, kind, arrangement, face).Control) {
             Key = value.Key,
             Help = value.Help,
             Refused = value.Refused,
-            Validation = validation.IfNone(ValidationPlacement.Note),
-            Wide = FieldRow.UsesFullWidth(kind, arrangement),
+            Placement = LabelPlacement.Of(kind, arrangement),
             SharedColumns = sharedColumns,
         };
 
@@ -355,61 +343,4 @@ public static class Form {
             Style = new(StyleRole.Caption) { States = [StyleState.Refused] },
             Spoken = Accessible.Derived with { Role = AccessRole.Status, Live = AccessLive.Polite, StatusText = error.Message },
         };
-
-    // --- [LAYOUT]
-
-    public static Bound<bool> Unfolded(Key key, SessionLayout layout, Func<Func<SessionLayout, SessionLayout>, IO<Unit>> relaid)
-        => LayoutFlag(key, nameof(SessionLayout.Unfolded), layout, relaid,
-            static held => held.Unfolded, static (held, unfolded) => held with { Unfolded = unfolded });
-
-    internal static Bound<bool> LayoutFlag(Key key, string name, SessionLayout layout, Func<Func<SessionLayout, SessionLayout>, IO<Unit>> relaid,
-        Func<SessionLayout, HashSet<Key>> read, Func<SessionLayout, HashSet<Key>, SessionLayout> write)
-        => LayoutValue(key, name, layout, relaid, held => Some(read(held).Contains(key)),
-            (held, on) => write(held, on ? read(held).TryAdd(key) : read(held).Remove(key)));
-
-    internal static Bound<HashMap<Key, float>> Sized(Key key, SessionLayout layout, Func<Func<SessionLayout, SessionLayout>, IO<Unit>> relaid)
-        => LayoutValue(key, nameof(SessionLayout.Sized), layout, relaid, static held => Some(held.Sized), static (held, sized) => held with { Sized = sized });
-
-    internal static Bound<T> LayoutValue<T>(Key key, string name, SessionLayout layout, Func<Func<SessionLayout, SessionLayout>, IO<Unit>> relaid,
-        Func<SessionLayout, Option<T>> read, Func<SessionLayout, T, SessionLayout> write) where T : notnull {
-        Option<T> current = read(layout);
-        return new(key, name, current, edit => IO.lift(() => edit.From(current)).Bind(_ => relaid(held => edit.From(read(held)).Match(
-            Succ: wanted => write(held, wanted), Fail: _ => held)))) { Settable = true };
-    }
-
-    internal static Part.Drag<float> Resizer(Bound<HashMap<Key, float>> sized, Key key, string name, float length, Option<float> rest, PlotPlane.Track plane) {
-        Axis axis = plane.Axis;
-        float current = axis.Constrained(length);
-        Bound<float> width = sized.Focused(lengths => lengths.Find(key).Map(axis.Constrained) || Some(current), (lengths, next) => lengths.AddOrUpdate(key, axis.Constrained(next))) with {
-            Key = key,
-            Name = name,
-            Value = current,
-            Default = rest.Map(axis.Constrained),
-        };
-        return new(width, Grips.Along(plane, Lens.identity<float>()) with {
-            Placed = None,
-            Incremented = Some<Func<float, Key, int, Gear, KeyModifiers, Option<float>>>((held, _, steps, gear, _) => axis.Constrained(held + steps * (float)gear.Factor * 8f)),
-        }) { Gearing = Some<float>(MathF.Sign(axis.Domain.Span)), Arranges = true };
-    }
-
-    // --- [BUTTONS]
-
-    public static View.Layers Button(string label, Option<IO<Unit>> run, Option<string> help = default, Option<Icon> icon = default, Option<Emphasis> emphasis = default)
-        => Pressable([CommandAppearance.Faced(icon.Map<View>(static glyph => new View.Glyph(glyph)).ToSeq().Add(new View.Text(label) { Role = TypeRole.Label, MaxLines = 1 }),
-            iconOnly: false)], run.Map<Part>(static effect => new Part.Press(_ => effect)), Accessible.Derived with { Label = label, Help = help },
-            CommandAppearance.Emphasized(emphasis.IfNone(Emphasis.Standard))) with {
-            Align = UnitPoint.Center,
-        };
-
-    public static View Button<TState>(Row<TState> row, Snapshot<TState> state) where TState : notnull => new CommandButton<TState>(state).Drawn(row);
-
-    internal static View.Layers Pressable(Seq<View> face, Option<Part> part, Accessible spoken, HashSet<StyleState> states = default, Option<StyleRole> role = default)
-        => new(face) {
-            Style = new(role || Some(StyleRole.Button)) { States = part.IsSome ? states : states.TryAdd(StyleState.Disabled) },
-            Behavior = Behavior.None with { Part = part, Help = CommandAppearance.HelpTip(spoken.Help) },
-            Spoken = spoken.Combine(Accessible.Derived with { Role = AccessRole.Button }),
-        };
-
-    internal static View Dismiss(Key key, string label, IO<Unit> remove)
-        => Pressable([], Some<Part>(new Part.Press(_ => remove) { Delete = remove }), Accessible.Derived with { Label = label }, role: StyleRole.Dismiss) with { Key = key };
 }

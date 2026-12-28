@@ -32,4 +32,17 @@ public sealed class TolerancesTests {
     [MemberData(nameof(RejectedToleranceLimits))]
     public void TolerancesRejectOutOfDomainAndNonFiniteValues(double absolute, double relative, double angle)
         => _ = Expect.FailedReason(Tolerances.Validated(absolute, relative, angle), RhinoReason.OutOfRange);
+
+    [Fact]
+    public void ScalingCarriesTheDistanceAloneToAnotherUnit()
+        => Assert.Equal((0.25d, 0.02d, 0.1d), Tolerances.Validated(0.5d, 0.02d, 0.1d).Bind(static held => held.Scaled(0.5d))
+            .Map(static held => (held.Absolute, held.Relative, held.Angle)).ThrowIfFail());
+
+    [Theory]
+    [InlineData(0d)]
+    [InlineData(-1d)]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    public void ScalingByNoFiniteSizeIsRefused(double factor)
+        => _ = Expect.FailedReason(Tolerances.Validated(0.5d, 0.02d, 0.1d).Bind(held => held.Scaled(factor)), RhinoReason.OutOfRange);
 }

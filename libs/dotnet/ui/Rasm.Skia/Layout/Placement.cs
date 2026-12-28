@@ -1,7 +1,7 @@
 using System.Collections.Concurrent;
 using System.Numerics;
 using Rasm.Editing;
-using Rasm.Skia.Plotting;
+using Rasm.Skia.Figures;
 using Rasm.Skia.Rendering;
 using Rasm.Skia.Styling;
 using SkiaSharp;

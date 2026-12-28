@@ -217,7 +217,8 @@
             "width": 0.2,
             "stages": [
                 { "stage": "material_alloy", "base": "ferritic_steel" },
-                { "stage": "material_metal_finish", "base": "roll_ground", "seed": 120 },
+                { "stage": "material_grain_structure", "base": "pickled" },
+                { "stage": "material_metal_finish", "base": "roll_ground", "tool": { "bridging": 0.05 }, "seed": 120 },
                 { "stage": "material_scratches", "base": "ticks" },
                 { "stage": "material_fingerprints", "base": "carried" }
             ]
@@ -856,6 +857,42 @@
                 { "stage": "material_alloy", "base": "carbon_steel" },
                 { "stage": "material_metal_finish", "base": "roll_ground" },
                 { "stage": "material_painted_metal", "base": "distressed_black" }
+            ]
+        },
+        "pickled_steel": {
+            "synonyms": ["2D stainless", "dull pickled stainless"],
+            "source": "Waterworth, Huddersfield 2006, eprints.hud.ac.uk/385: 2D, cold rolled, annealed and pickled, matt and of low reflectance",
+            "width": 0.1,
+            "stages": [
+                { "stage": "material_alloy", "base": "stainless_steel" },
+                { "stage": "material_grain_structure", "base": "pickled" }
+            ]
+        },
+        "shakudo": {
+            "synonyms": ["black patinated copper", "sword guard black"],
+            "width": 0.06,
+            "stages": [
+                { "stage": "material_alloy", "base": "copper" },
+                { "stage": "material_metal_finish", "base": "buff", "seed": 380 },
+                { "stage": "material_tarnish", "base": "shakudo" }
+            ]
+        },
+        "shakudo_fish_roe": {
+            "synonyms": ["nanako ground", "punched black copper"],
+            "width": 0.03,
+            "stages": [
+                { "stage": "material_alloy", "base": "copper" },
+                { "stage": "material_metal_finish", "base": "fish_roe", "seed": 381 },
+                { "stage": "material_tarnish", "base": "shakudo" }
+            ]
+        },
+        "shibuichi": {
+            "synonyms": ["gray patinated copper", "silver gray bronze"],
+            "width": 0.06,
+            "stages": [
+                { "stage": "material_alloy", "base": "copper" },
+                { "stage": "material_metal_finish", "base": "polish", "seed": 382 },
+                { "stage": "material_tarnish", "base": "shibuichi" }
             ]
         }
     }

@@ -29,8 +29,9 @@ public static class RhinoDocLifetime {
                select life;
 
         public IO<T> WhileOpen<T>(IO<T> work)
-            => (from life in doc.Follow(unitIO)
-                let closed = fun(() => life.Scope.Token.IsCancellationRequested)
+            => (from caller in IO.env
+                from life in doc.Follow(unitIO)
+                let closed = fun(() => life.Scope.Token.IsCancellationRequested && !caller.Token.IsCancellationRequested)
                 from result in work.Bracket().Scoped(Some(life.Scope)).Catch(error => error.Is(Errors.Cancelled) && closed(), _ => IO.fail<T>(Ended(doc))).As()
                 from current in IO.lift(() => closed() ? Fin.Fail<T>(Ended(doc)) : result)
                 select current).Bracket();

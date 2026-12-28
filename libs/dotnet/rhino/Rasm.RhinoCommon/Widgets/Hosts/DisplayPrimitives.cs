@@ -92,9 +92,7 @@ internal sealed unsafe class DisplayPrimitives(DisplayRows rows, DisplayPrograms
 
     internal uint Drag(Drag drag)
         => _drags.Add(new rhino_drag {
-            constraint = drag.Guide.LowerConstraint(rows.Geometry),
-            draw_bounds = drag.Guide.DrawBounds.IfNone(default(BoundingBox)),
-            base_object = drag.Guide.BaseReference,
+            guide = drag.Guide.Lowered(rows.Geometry),
             @base = Position(drag.Base),
             distance = programs.Constant(drag.Distance),
             motions = Motions(drag.Motions),
@@ -109,12 +107,10 @@ internal sealed unsafe class DisplayPrimitives(DisplayRows rows, DisplayPrograms
             construction_points = programs.Lowered(drag.ConstructionPoints, DisplayPrograms.At),
             previews = _objects.Add(drag.Previews.AsSpan()),
             pressure = DisplayRows.Indexed(drag.Pressure, programs.First),
-            elevator = (int)drag.Guide.Elevator,
-            flags = drag.Guide.Flags | (drag.Scrub.IsSome ? rhino_drag_flags.scrub : rhino_drag_flags.none)
+            flags = drag.Guide.DragFlags | (drag.Scrub.IsSome ? rhino_drag_flags.scrub : rhino_drag_flags.none)
                 | (drag.GridSnap ? rhino_drag_flags.grid_snap : rhino_drag_flags.none)
                 | (drag.AcrossViewports && drag.Scrub.IsNone ? rhino_drag_flags.portable : rhino_drag_flags.none)
                 | drag.Ruling.Map(static ruling => ruling.Enabled ? rhino_drag_flags.ruler_snap : rhino_drag_flags.free_ruler).IfNone(rhino_drag_flags.none),
-            excluded = drag.Guide.ExcludedObject,
         });
 
     internal rhino_range DragMotions(uint drag) => _drags.Rows[(int)drag].motions;

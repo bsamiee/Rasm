@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
 using System.IO.Hashing;
 using System.Linq.Expressions;
 using System.Numerics;
@@ -10,10 +11,12 @@ using System.Text.Json.Nodes;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Color.Grading;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Warping;
+using UnitsNet.Units;
 
 namespace Rasm.Imaging.Effects;
 
@@ -44,6 +47,9 @@ public interface IEffect<TSelf> : IEffect where TSelf : class, IEffect<TSelf> {
     [Description("How far the effect reads around a pixel, none when it needs the whole picture")]
     public Option<EffectReach> Reach(EffectContext context) => None;
 
+    [Description("Setting the effect around the hue of a light, none where it acts on no hue")]
+    public Option<Func<Vector3, Fin<TSelf>>> AroundHue() => None;
+
     Option<Effect> IEffect.Placed(EffectCatalog catalog, Guid id)
         => catalog.Kinds.Choose(kind => kind is EffectKind<TSelf> held && this is TSelf state ? Some<Effect>(held.First with { Id = id, State = state }) : None).Head;
 }
@@ -63,12 +69,10 @@ public closed record EffectResult {
 
     public sealed record Layer(Picture Pass) : EffectResult {
         public Option<Picture> Backdrop { get; init; }
+        [Description("Adds its light to the picture in place of covering it")] public bool AddsLight { get; init; }
     }
 
-    public sealed record Light(Picture Pass) : EffectResult;
-
-    public sealed record Movement(Seq<WarpSample> Samples) : EffectResult {
-        public Movement(CoordinateMap map) : this([new WarpSample(map, Vector4.One)]) { }
+    public sealed record Movement(Warp Warp) : EffectResult {
         public Option<Func<Picture, Fin<Picture>>> Finish { get; init; }
     }
 
@@ -82,18 +86,26 @@ public closed record EffectResult {
                 when effect.Blend == BlendingMode.Normal && masks.IsEmpty && ReferenceEquals(point.Input, input) && effect.Mixed is > 0f and < 1f
                 => input.Graded(new ColorTransform.Affine(affine.Matrix * Picture.Exposure(effect.Exposure).Matrix), effect.Mixed),
             Replacement { Pass: var pass } => effect.Blend.Mixed(input, pass.Exposed(effect.Exposure), effect.Mixed, masks, context.Blending).IfNone(input),
-            Layer { Pass: var pass, Backdrop: var backdrop } => effect.Blend.Layered(
+            Layer { Pass: var pass, Backdrop: var backdrop, AddsLight: var lit } => effect.Blend.Layered(
                 backdrop.Bind(ground => BlendingMode.Normal.Mixed(input, ground, effect.Mixed, masks)).IfNone(input),
-                pass.Exposed(effect.Exposure), effect.Mixed, masks, context.Blending),
-            Light { Pass: var pass } => effect.Blend.Composite(input, pass.Exposed(effect.Exposure), effect.Mixed, masks, AlphaComposition.Light, context.Blending),
-            Movement { Samples: var samples, Finish: var finish } =>
-                from plane in Coverage.Plane(masks, context.Extent)
-                let warped = new Picture.Warped(input, samples) { Share = new VaryingNumber(effect.Mixed, Coverage: plane) }
+                pass.Exposed(effect.Exposure), effect.Mixed, masks, context.Blending, lit),
+            Movement { Warp: var warp, Finish: var finish } =>
+                from placed in effect.Blend == BlendingMode.Normal || finish.IsSome ? Placed(warp, masks, effect, context) : warp
+                let warped = input.Through(placed with { Taps = context.Rendering ? int.Max(warp.Taps, 256) : warp.Taps })
                 from combined in finish.Match(
                     Some: step => step(warped).Map(finished => effect.Blend.Mixed(warped, finished.Exposed(effect.Exposure), effect.Mixed, masks, context.Blending).IfNone(warped)),
                     None: () => effect.Blend == BlendingMode.Normal ? warped : effect.Blend.Mixed(input, warped, effect.Mixed, masks, context.Blending).IfNone(input))
                 select combined,
         });
+
+    [Description("Way the planes of the scene follow the picture. None where it still shows them in place")]
+    internal Fin<Option<Warp>> Followed(Picture input, Effect effect, EffectContext context)
+        => this is Movement { Warp: var warp, Finish: var finish } && (effect.Blend == BlendingMode.Normal || finish.IsSome)
+            ? effect.Where.Masks(input, context, effect.Modulation).Bind(masks => Placed(warp, masks, effect, context)).Map(Some)
+            : Option<Warp>.None;
+
+    private static Fin<Warp> Placed(Warp warp, Seq<Mask> masks, Effect effect, EffectContext context)
+        => Coverage.Plane(masks, context.Extent).Map(plane => warp.Shared(new VaryingNumber(effect.Mixed, Coverage: plane)));
 }
 
 [SmartEnum<string>]
@@ -200,7 +212,7 @@ public sealed record EffectKind<T>(string Key, EffectStage Stage, EffectFamily F
     private Effect<T> Opened(Guid id, T state) => new(id, this, state) { Exposure = Exposure.IfNone(0f) };
 }
 
-public abstract record Effect(Guid Id) : IDomains<Effect> {
+public abstract record Effect(Guid Id) {
     private sealed record StateSettings : EffectReader<Seq<Property<Effect>>> {
         public override Seq<Property<Effect>> Read<T>(Effect<T> effect)
             => Property.Derived(effect.State).Map(static property => property.Under<Effect>(
@@ -212,14 +224,9 @@ public abstract record Effect(Guid Id) : IDomains<Effect> {
         public override Property<Effect> Read<T>(Effect<T> effect) => Setting(Property.Of<T, T>([]));
     }
 
-    public static Seq<DomainRule<Effect>> Domains { get; } = [
-        DomainRule.Of(static (Effect effect) => effect.Mix, static _ => Scale.Percent),
-        DomainRule.Of(static (Effect effect) => effect.Exposure, static _ => Scale.Free.Within(-10d, 10d)),
-    ];
-
     public bool On { get; init; } = true;
-    public float Mix { get; init; } = 1f;
-    [Description("Stops of light a drawn layer gains before it joins the picture")] public float Exposure { get; init; }
+    [Unit(RatioUnit.DecimalFraction)] public float Mix { get; init; } = 1f;
+    [Description("Stops of light a drawn layer gains before it joins the picture")][Range(-10d, 10d)] public float Exposure { get; init; }
     public BlendingMode Blend { get; init; } = BlendingMode.Normal;
     public Coverage Where { get; init; } = Coverage.Whole;
     [Description("Spatial variation of the contribution within the placement")]
@@ -263,7 +270,9 @@ public abstract record Effect(Guid Id) : IDomains<Effect> {
 
     public abstract TResult Read<TResult>(EffectReader<TResult> reader);
 
-    internal abstract Fin<Option<EffectStep>> Stepped(Picture input, EffectContext context);
+    public abstract Option<Func<Vector3, Fin<Effect>>> AroundHue();
+
+    internal abstract Fin<Option<EffectStep>> Stepped(Picture input, EffectContext context, Func<int, Fin<(Picture Input, EffectContext Context)>> ahead);
 
     public static Property<Effect, TValue> Setting<T, TValue>(Expression<Func<T, TValue>> member) where T : class, IEffect<T> where TValue : notnull
         => Setting(Property.Of(member));
@@ -296,15 +305,23 @@ public sealed record Effect<T>(Guid Id, EffectKind<T> Of, T State) : Effect(Id) 
 
     public override TResult Read<TResult>(EffectReader<TResult> reader) => reader.Read(this);
 
-    internal override Fin<Option<EffectStep>> Stepped(Picture input, EffectContext context)
+    public override Option<Func<Vector3, Fin<Effect>>> AroundHue()
+        => State.AroundHue().Map<Func<Vector3, Fin<Effect>>>(around => light =>
+            Fault.Unless(HueRange.HasHue(light), ImagingReason.Range, light).Bind(_ => around(light)).Map(Effect (state) => this with { State = state }));
+
+    internal override Fin<Option<EffectStep>> Stepped(Picture input, EffectContext context, Func<int, Fin<(Picture Input, EffectContext Context)>> ahead)
         => from state in Motions.FoldM(State, (held, motion) => motion.Moved(held, context)).As()
-           let drawing = context with { Stream = Of.Stream }
+           let drawing = context with {
+               Stream = Of.Stream,
+               Ahead = frame => ahead(frame).Bind(held => Motions.FoldM(State, (moved, motion) => motion.Moved(moved, held.Context)).As()
+                   .Map(moved => (State: (IEffect)moved, held.Input, Context: held.Context with { Stream = Of.Stream }))),
+           }
            from found in state.Idle ? Option<EffectResult>.None : state.Pass(input, drawing)
-           from step in found.Traverse(result => result.Joined(input, this, drawing).Map(mixed => new EffectStep(
+           from step in found.Traverse(result => (result.Joined(input, this, drawing), result.Followed(input, this, drawing)).Apply((mixed, moved) => new EffectStep(
                this, input, result,
                ReferenceEquals(input, mixed) || (Kind.Stage == EffectStage.SceneLight && mixed is Picture.Point { Transform.Statistics.IsEmpty: true })
                    ? mixed : new Picture.Retained(mixed),
-               Spatial ? context : state.After(Mixed, context)) {
+               moved.Fold(Spatial ? context : state.After(Mixed, context), static (after, warp) => after.Moved(warp))) {
                Reach = Spatial ? None
                    : result is EffectResult.Replacement { Pass: Picture.Point { Transform.Statistics.IsEmpty: true } point } && ReferenceEquals(point.Input, input) ? new EffectReach(0)
                    : state.Reach(context),

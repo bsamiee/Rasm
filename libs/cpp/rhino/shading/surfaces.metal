@@ -1,13 +1,15 @@
 #include <metal_stdlib>
 
 #include "graphics/materials/lit_texel.h"
-#include "graphics/shading/color.h"
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/geometry.h"
-#include "graphics/shading/grid.h"
 #include "graphics/shading/instantiation.h"
-#include "graphics/shading/lights.h"
+#include "graphics/shading/kernel.h"
+#include "graphics/shading/light/sources.h"
+#include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/sampling.h"
+#include "graphics/shading/surfaces/lit_surface.h"
+#include "graphics/shading/textures.h"
 #include "pixels.hpp"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -39,9 +41,8 @@ namespace {
 using shading::basis;
 using shading::clip_to_ndc;
 using shading::Environment;
-using shading::Lamps;
 using shading::Light;
-using shading::Lit_texel;
+using shading::Lit_surface;
 using shading::Mirror_lobe;
 using shading::octahedral_position;
 using shading::Surroundings;
@@ -80,38 +81,53 @@ struct Material_plane {
     }
 };
 
-struct Viewport_lights {
-    constant rhino_shading_room* room;
-    constant rhino_shading_lamp* lamps;
-    float3 point;
+struct Viewport_room {
+    constant rhino_shading_room* held;
 
-    auto lamp(const uint index) const -> Light {
-        const rhino_shading_lamp held = lamps[index];
-        const metal_light distant = room->distant;
-        const float3 offset = float3(held.place) - held.placed * point;
-        const float distance = metal::length(offset);
-        const float3 toward = safe_div(offset, float3(distance));
-        const float cosine = -metal::dot(toward, float3(held.heading));
-        const float spot = float(cosine >= held.edge) * metal::powr(metal::max(cosine, FLT_MIN), held.focus);
-        const float fallen = safe_div(1.0F, metal::dot(float3(held.falloff), float3(1.0F, distance, distance * distance)), 1.0F);
-        const float light = spot * metal::mix(1.0F, fallen, held.placed);
-        return {with<&metal_light::center, &metal_light::radiance>(distant, packed_float3(toward), packed_float3(light * float3(held.color) * float3(distant.radiance)))};
+    template <typename Around>
+    auto added(const Around around) const -> float3 {
+        const auto surrounded = [&] { return around(Environment{held->environment}); };
+        return float3(held->ambient) + (metal::is_null_texture(held->environment.filtered) ? float3(0.0F) : surrounded());
     }
 
-    template <typename From_room, typename From_lamp>
-    auto summed(const From_room from_room, const From_lamp from_lamp) const -> float3 {
-        const auto surrounded = [&] { return from_room(Surroundings<1U>{Environment{room->environment}, Lamps<1U>{nullptr, 0U}, point}); };
-        const float3 around = metal::is_null_texture(room->environment.filtered) ? float3(0.0F) : surrounded();
-        return fold(Steps<rhino_shading_most_lamps>(room->lamp_count), around, [&](const uint index, const float3 sum) { return sum + from_lamp(lamp(index)); });
-    }
-
-    template <typename Sparkle>
-    auto reflected(const Mirror_lobe lobe, const Sparkle sparkle) const -> float3 {
-        return float3(room->ambient) + summed([&](const Surroundings<1U> around) { return around.reflected(lobe, sparkle); }, [&](const Light light) { return light.reflected(point, lobe, sparkle); });
+    auto reflected(const Mirror_lobe lobe) const -> float3 {
+        return added([&](const Environment around) { return around.reflected(lobe); });
     }
 
     auto irradiance(const float3 normal) const -> float3 {
-        return M_PI_F * float3(room->ambient) + summed([&](const Surroundings<1U> around) { return around.irradiance(normal); }, [&](const Light light) { return light.irradiance(point, normal); });
+        return M_PI_F * added([&](const Environment around) { return M_1_PI_F * around.irradiance(normal); });
+    }
+};
+
+struct Viewport_lamps {
+    constant rhino_shading_room* room;
+    constant rhino_shading_lamp* held;
+
+    auto lamp(const uint index, const float3 point) const -> Light {
+        const rhino_shading_lamp at = held[index];
+        const metal_light distant = room->distant;
+        const float3 offset = float3(at.place) - at.placed * point;
+        const float distance = metal::length(offset);
+        const float3 toward = safe_div(offset, float3(distance));
+        const float cosine = -metal::dot(toward, float3(at.heading));
+        const float spot = float(cosine >= at.edge) * metal::powr(metal::max(cosine, FLT_MIN), at.focus);
+        const float fallen = safe_div(1.0F, metal::dot(float3(at.falloff), float3(1.0F, distance, distance * distance)), 1.0F);
+        const float light = spot * metal::mix(1.0F, fallen, at.placed);
+        return {with<&metal_light::center, &metal_light::radiance>(distant, packed_float3(toward), packed_float3(light * float3(at.color) * float3(distant.radiance)))};
+    }
+
+    template <typename Lit>
+    auto summed(const float3 point, const Lit lit) const -> float3 {
+        return fold(Steps<rhino_shading_most_lamps>(room->lamp_count), float3(0.0F), [&](const uint index, const float3 sum) { return sum + lit(lamp(index, point)); });
+    }
+
+    template <typename Sparkle>
+    auto reflected(const float3 point, const Mirror_lobe lobe, const Sparkle sparkle) const -> float3 {
+        return summed(point, [&](const Light light) { return light.reflected(point, lobe, sparkle); });
+    }
+
+    auto irradiance(const float3 point, const float3 normal) const -> float3 {
+        return summed(point, [&](const Light light) { return light.irradiance(point, normal); });
     }
 };
 
@@ -147,15 +163,7 @@ auto is_cut(const device rhino_shading_draw& draw, const device rhino_shading_cu
 }
 
 auto draw_of(const device rhino_shading_draw* draws, const uint count, const uint triangle) -> uint {
-    const uint2 found = fold(
-        Steps<32U>(),
-        uint2(0U, count),
-        [&](const uint, const uint2 span) {
-            const uint middle = (span.x + span.y) / 2U;
-            return triangle >= draws[middle].first ? uint2(middle, span.y) : uint2(span.x, middle);
-        },
-        [](const uint2 span) { return span.y - span.x > 1U; });
-    return found.x;
+    return partition_point(0U, count, [&](const uint index) { return draws[index].first <= triangle; }) - 1U;
 }
 
 // --- [PIXELS]
@@ -349,8 +357,8 @@ template <uint... Map>
     const float3 toward = room.perspective > 0.0F ? -safe_normalize(in.eye) : float3(room.toward);
     const auto lit = [&] {
         const Material_plane plane = Material_plane::of(eye, metal::float2x2(material[0].xy, material[1].xy), normal);
-        const Lit_texel at = Lit_texel::facing(texel, Tangent_plane{plane.across, plane.down, normal}, toward);
-        return at.lit(Viewport_lights{&room, lamps, in.eye}, toward, 1.0F, room.white);
+        const Lit_surface at = lit_surface(texel, Tangent_plane{plane.across, plane.down, normal}, toward);
+        return at.lit(Surroundings{Viewport_room{&room}, Viewport_lamps{&room, lamps}, in.eye}, toward, 1.0F, room.white);
     };
     const float3 light = is_finished ? texel.surface.base.rgb : lit();
     const float3 color = room.encoded != 0U ? srgb_encoded(light) : light;

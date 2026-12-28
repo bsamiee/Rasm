@@ -1,7 +1,8 @@
 using System.Numerics;
+using System.Reflection;
 using Rasm.Editing;
-using Rasm.Skia.Parts;
-using Rasm.Skia.Plotting;
+using Rasm.Skia.Figures;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Text;
 using Rasm.Typography;
@@ -103,15 +104,13 @@ internal static class Layouts {
             Cascade inner = cascade.Entered(node with { Style = node.Style with { States = node.Style.States.Union(live) } });
             LayoutNode shell = node.Written.Match(
                 Some: text => {
-                    (Passage passage, Inking inking) = Typesetting.Composed(pass.Fonts, inner, text,
-                        node.Behavior.Part.Bind(Option<TextSelection> (part) => part switch {
-                            Part.Select select => select.Share(text.Content),
-                            Part.Enter { Selection: var selection } => selection.Bind(static bound => bound.Value),
-                            Part.Press or Part.Choose or Part.Drag or Part.Navigate or Part.Trace or Part.Chord or Part.Browse => None,
+                    (TextLayout laid, Inking inking) = Typesetting.Composed(pass.Fonts, inner, text,
+                        node.Behavior.Interaction.Bind(Option<TextSelection> (part) => part switch {
+                            Interaction.Select select => select.Share(text.Content),
+                            Interaction.Enter { Selection: var selection } => selection.Bind(static bound => bound.Value),
+                            Interaction.Press or Interaction.Choose or Interaction.Drag or Interaction.Navigate or Interaction.Trace or Interaction.Chord or Interaction.Browse => None,
                         }), pass.Format.Culture);
-                    Paragraph paragraph = prior.Bind(static held => held.TextNode).Map(static held => held.Typeset.Paragraph)
-                        .Filter(held => held.Passage == passage).IfNone(() => new Paragraph(passage));
-                    return (LayoutNode)new LayoutNode.Text(text, paragraph.Natural, inking) {
+                    return (LayoutNode)new LayoutNode.Text(text, laid, inking) {
                         Path = path,
                         View = node, Cascade = cascade, Inner = inner, Style = inner.Enclosing, Live = live,
                     };
@@ -126,8 +125,9 @@ internal static class Layouts {
             }, list));
             HashMap<Seq<Key>, LayoutNode> earlier = prior.Map(static held => HashMap<Seq<Key>, LayoutNode>()
                 .AddOrUpdateRange(held.Members.Map(static child => (child.Path, child)))).IfNone([]);
-            Option<Context.Measurement> scope = node.Case<View.Component>().Map(_ => shell.Room(pass, offer))
-                .Map(room => new Context.Measurement(descendants with { Width = room.Width, Height = room.Height }, path));
+            Option<BuildContext.Measurement> scope = node.Case<View.Component>().Map(_ => shell.Room(pass, offer))
+                .Map(room => new BuildContext.Measurement(descendants with { Width = room.Width, Height = room.Height }, path,
+                    prior.Bind(static held => held.Scope).Map(static held => held.Memory).IfNone(static () => Atom(HashMap<MethodInfo, object>()))));
             LayoutPass nearby = scope.Map(static held => held.Pass).IfNone(descendants);
             Seq<(LayoutNode Layout, int Ordinal)> built = (node switch {
                 View.List list => window.Map(held => held.Visible(pass, list)).IfNone([])
@@ -137,9 +137,10 @@ internal static class Layouts {
                         with { Role = held.Element.Style.Role | Some(list.Rows) },
                     }, Ordinal: held.Index)),
                 View.Overflowing overflowing => CollapsedItems.Members(overflowing),
-                View.Component component => Segments(scope.Map(held => held.Drawn(component, new Context(cascade.Theme, inner.Enclosing.Phase, pass.Tier, pass.Format, nearby.Width) {
+                View.Component component => Segments(scope.Map(held => held.Drawn(component, new BuildContext(cascade.Theme, inner.Enclosing.Phase, pass.Tier, pass.Format, nearby.Width) {
                     Enclosing = inner,
                     Height = nearby.Height,
+                    Layout = pass.Layout,
                     Hovered = pass.Hovered.Filter(hover => hover.StartsWith(path)).Map(hover => hover.Skip(path.Count).Strict()),
                 })).ToSeq()),
                 View.Flex or View.Grid or View.Scroll or View.Layers or View.Fitted or View.Opening or View.Plotted
@@ -169,7 +170,7 @@ internal static class Layouts {
             View.Flex { Views: var views } => Segments(views),
             View.Grid { Rows: var rows } => Segments(rows.Flatten()),
             View.Scroll { Content: var content } => Segments([content])
-                .Add((Slots.Handle, new View.Layers { Key = Slots.Handle, Style = StyleRole.Scrollbar }, 1)),
+                .Add((View.Handle, new View.Layers { Key = View.Handle, Style = StyleRole.Scrollbar }, 1)),
             View.Layers { Views: var views } => Segments(views),
             View.Fitted { First: var first, Others: var others } => Segments(first.Cons(others)),
             View.Opening { Owner: var owner } => Segments([owner]),
@@ -205,7 +206,7 @@ internal static class Layouts {
 
         float content = layout switch {
             { View.Shrinks: true } when minimum => 0f,
-            LayoutNode.Text text => minimum ? text.Typeset.Paragraph.MinContent : along.Of(text.Typeset.Size),
+            LayoutNode.Text text => minimum ? text.Typeset.MinContentWidth : along.Of(text.Typeset.Size),
             LayoutNode.Box { View: View.Flex stack } box => FlexLines.Extent(box, stack, along, offer, minimum, Reach),
             LayoutNode.Box { View: View.Overflowing overflowing } box => CollapsedItems.Extent(box, overflowing, along, minimum, Reach),
             LayoutNode.Box { View: View.Grid grid } box => Lattice.Of(box, grid).Extent(along),
@@ -254,7 +255,7 @@ internal static class Layouts {
                 + FlexLines.Across(available, framed.Members.Tail, None, along.Of(layers.Align), available.Band)).Strict()),
             View.Fitted fitted => Chosen(available, fitted),
             View.Overflowing overflowing => CollapsedItems.Arranged(available, overflowing),
-            View.Plotted plotted => Gutter.Plot(available, plotted),
+            View.Plotted plotted => PlotMargins.Plot(available, plotted),
             View.Component or View.Opening or View.Mark or View.Text or View.Glyph or View.Image or View.Native
                 => framed.Shown(framed.Members.Map(member => Filled(available, member)).Strict()),
         };
@@ -275,11 +276,7 @@ internal static class Layouts {
     private static LayoutNode Wrapped(AvailableSpace available, LayoutNode layout)
         => layout switch {
             LayoutNode.Text wrapped when wrapped.Typeset.Width.CompareTo(available.Space) is not 0 => wrapped with {
-                Typeset = available.Pass.Prior.Find(wrapped.Path)
-                    .Bind(static held => held.TextNode)
-                    .Map(static held => held.Typeset)
-                    .Filter(held => held.Width.CompareTo(available.Space) is 0 && ReferenceEquals(held.Paragraph, wrapped.Typeset.Paragraph))
-                    .IfNone(() => wrapped.Typeset.Paragraph.At(available.Space)),
+                Typeset = wrapped.Typeset.At(available.Space),
             },
             LayoutNode.Text or LayoutNode.Box => layout,
         };
@@ -304,12 +301,13 @@ internal static class Layouts {
 
     // --- [PINS]
 
-    internal static Seq<LayoutNode> Pins(AvailableSpace available, SKRect box, Seq<(LayoutNode Member, Pinned Pin)> pinned, Func<Vector2, SKPoint> at)
+    internal static Seq<LayoutNode> Pins(AvailableSpace available, SKRect box, Seq<(LayoutNode Member, Positioned Pin)> pinned, Func<Vector2, SKPoint> at)
         => pinned.Map(held => available.Along == PhysicalAxis.Horizontal ? held.Member : Anchored(available, box, held.Member, held.Pin, at)).Strict();
 
-    private static LayoutNode Anchored(AvailableSpace available, SKRect box, LayoutNode member, Pinned pin, Func<Vector2, SKPoint> at) {
+    private static LayoutNode Anchored(AvailableSpace available, SKRect box, LayoutNode member, Positioned pin, Func<Vector2, SKPoint> at) {
         SKPoint point = at(pin.At);
         Option<SKRect> covered = member switch {
+            _ when pin.Covers => Some(box),
             LayoutNode.Box { View: View.Mark } => Some(box),
             LayoutNode.Box or LayoutNode.Text => pin.Span.Map(span => at(pin.At + span)).Map(end => new SKRect(point.X, point.Y, end.X, end.Y).Standardized),
         };

@@ -8,8 +8,10 @@
 
 #include <cstdint>
 #include <expected>
+#include <filesystem>
 #include <map>
 #include <span>
+#include <utility>
 
 #include "compute.hpp"
 
@@ -26,9 +28,13 @@ struct Pipeline_metrics {
 
 class Pipeline_inspector {
 public:
+    explicit Pipeline_inspector(std::filesystem::path scratch)
+        : scratch_{std::move(scratch)} {}
+
     auto inspect(std::span<const Compiled_command> commands) -> std::expected<Pipeline_metrics, Compute_error>;
 
 private:
+    std::filesystem::path scratch_;
     std::map<id<MTLAllocation>, std::uint64_t> archives_;
 };
 

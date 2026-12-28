@@ -17,11 +17,11 @@
             "radius": 0.0125,
             "taper": 0.8,
             "depth": 0.032,
-            "chips": { "share": 0.12, "size": 0.005, "slope": 0.3, "jag": 0.2, "raggedness": 0.6, "halvings": 1 }
+            "chips": { "share": 0.12, "size": 0.005, "slope": 0.3, "jag": 0.2, "hurst": 0.74, "halvings": 1 }
         },
         "sleeved": {
             "source": "studies/evidence/masonry/cement.md, Tie holes: push cone of 40 to 44.8 mm for a rod of 15 mm. Sleeve and depth are estimates",
-            "chips": { "share": 0.2, "size": 0.006, "slope": 0.3, "jag": 0.2, "raggedness": 0.6, "halvings": 1 },
+            "chips": { "share": 0.2, "size": 0.006, "slope": 0.3, "jag": 0.2, "hurst": 0.74, "halvings": 1 },
             "fixings": { "spacing": [0.45, 0.6], "stray": 0.0017, "seed": 7 },
             "radius": 0.02,
             "taper": 0.88,
@@ -84,7 +84,7 @@
                 "depth": 0.0003,
                 "stagger": 0.25,
                 "tolerance": { "thickness": 0.0011, "size": [0.0, 0.0008], "tilt": [0.0002, 0.006], "wander": 0.0003, "reach": 0.06, "raggedness": 0.5 },
-                "edge": { "base": "square", "chips": { "share": 0.12, "size": 0.014, "slope": 0.25, "jag": 0.35, "raggedness": 0.6, "halvings": 3 }, "width": 0.0015, "depth": 0.0008 },
+                "edge": { "base": "square", "chips": { "share": 0.12, "size": 0.014, "slope": 0.25, "jag": 0.35, "hurst": 0.74, "halvings": 3 }, "width": 0.0015, "depth": 0.0008 },
                 "turns": 1,
                 "seed": 4
             },
@@ -129,7 +129,7 @@
                 "joint": [0.003, 0.003],
                 "scatter": [0.0, 0.16],
                 "tolerance": { "thickness": 0.0012, "wander": 0.0006, "reach": 0.035 },
-                "edge": { "chips": { "share": 0.32, "size": 0.024, "slope": 0.22, "jag": 0.4, "raggedness": 0.52 } },
+                "edge": { "chips": { "share": 0.32, "size": 0.024, "slope": 0.22, "jag": 0.4, "hurst": 0.94 } },
                 "crown": { "rise": [0.0, -0.0009], "fullness": 2.0, "share": 1.0, "rolls": 1 },
                 "seed": 24
             },

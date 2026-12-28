@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO.Compression;
+using System.Runtime.Versioning;
 using CommunityToolkit.HighPerformance;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
@@ -13,7 +14,7 @@ namespace Rasm.Imaging.Files;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal enum ImageFamily { Exr, Tiff, Radiance, Raster }
+internal enum ImageFamily { Exr, Tiff, Radiance, Jpeg, Raster }
 
 internal readonly union ImageBytes(FileStream, ReadOnlyMemory<byte>);
 
@@ -64,6 +65,10 @@ public closed record ImageFile {
 
     public sealed record Jpeg(PixelStream Pixels, JpegCodec Codec) : ImageFile;
 
+    public sealed record Heic(PixelStream Pixels, OutputDepth Depth, int Quality) : ImageFile;
+
+    public sealed record GainMap(PixelStream Pixels, ImageFormat Container, int Quality) : ImageFile;
+
     public sealed record Radiance(PixelStream Pixels) : ImageFile;
 
     public sealed record Bmp(PixelStream Pixels, bool Alpha) : ImageFile;
@@ -84,6 +89,8 @@ public closed record ImageFile {
             Dng dng => (ImageFormat.Dng, ImageFormat.Dng.Depths[0], [(dng.Pixels, ImageFacts.Alpha)]),
             Png png => (ImageFormat.Png, png.Depth, [(png.Pixels, Dropped(png.Alpha))]),
             Jpeg jpeg => (ImageFormat.Jpeg, ImageFormat.Jpeg.Depths[0], [(jpeg.Pixels, ImageFacts.Alpha)]),
+            Heic heic => (ImageFormat.Heic, heic.Depth, [(heic.Pixels, ImageFacts.Alpha)]),
+            GainMap map => (map.Container, map.Container.Depths[0], [(map.Pixels, ImageFacts.Alpha)]),
             Radiance radiance => (ImageFormat.Radiance, ImageFormat.Radiance.Depths[0], [(radiance.Pixels, ImageFacts.Alpha)]),
             Bmp bmp => (ImageFormat.Bmp, ImageFormat.Bmp.Depths[0], [(bmp.Pixels, Dropped(bmp.Alpha))]),
             Targa targa => (ImageFormat.Targa, ImageFormat.Targa.Depths[0], [(targa.Pixels, Dropped(targa.Alpha))]),
@@ -93,7 +100,8 @@ public closed record ImageFile {
 
     public ImageFacts Losses(FileMetadata metadata) {
         (ImageFormat format, OutputDepth depth, Seq<(PixelStream Pixels, ImageFacts Dropped)> planes) = Stored;
-        ImageFacts held = format.Holds & ~(depth.Levels.IsSome ? ImageFacts.Unbounded : ImageFacts.None);
+        ImageFacts held = this is GainMap || (this is Heic && depth == OutputDepth.UInt10) ? format.Holds | ImageFacts.Unbounded
+            : depth.Levels.IsSome ? format.Holds & ~ImageFacts.Unbounded : format.Holds;
         return planes.Fold(metadata.Facts & ~held, (lost, plane) => lost | (plane.Pixels.Facts & ~(held & ~plane.Dropped)));
     }
 
@@ -111,6 +119,7 @@ public closed record ImageFile {
                png: static state => new Png(state.Pixels, state.Depth, state.Alpha),
                jpeg: static state => new Jpeg(state.Pixels, JpegCodec.Default),
                radiance: static state => new Radiance(state.Pixels),
+               heic: static state => new Heic(state.Pixels, state.Depth, JpegCodec.Default.Quality),
                dng: static _ => Fault.Of(ImagingReason.Missing, nameof(Dng.CameraModel)),
                bmp: static state => new Bmp(state.Pixels, state.Alpha),
                targa: static state => new Targa(state.Pixels, state.Alpha, RunLength: true))
@@ -118,8 +127,13 @@ public closed record ImageFile {
 
     // --- [READING]
 
-    public static FrozenSet<string> Extensions { get; } = RasterFiles.Extensions.Concat(ImageFormat.Items.Select(static format => format.Extension))
-        .ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+    private static readonly Lazy<bool> s_imageIO = new(static () => OperatingSystem.IsMacOSVersionAtLeast(26) && Try.lift(AppleFiles.Extensions).Run().IsSucc);
+
+    [SupportedOSPlatformGuard("macos26.0")]
+    private static bool HasImageIO => s_imageIO.Value;
+
+    public static FrozenSet<string> Extensions { get; } = RasterFiles.Extensions.Concat(ImageFormat.Items.Where(static format => format != ImageFormat.Heic).Select(static format => format.Extension))
+        .Concat(HasImageIO ? AppleFiles.Extensions() : []).ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
     public static IO<PixelFrame> Read(string path, Option<string> layer = default, bool values = false, Option<Rectangle> region = default)
         => Opened(path, input => Decoded(input, layer, values, region));
@@ -143,15 +157,20 @@ public closed record ImageFile {
             (ImageFamily.Tiff, _) => TiffFiles.Decoded(input.Stream, input.Name, values, region),
             (ImageFamily.Radiance, _) => RadianceFiles.Decoded(input.Stream, input.Name)
                 .Bind(frame => IO.lift(PixelStream.Cropped(values ? frame.As(new PixelContent.Values()) : frame, region))),
-            (ImageFamily.Raster, _) => RasterFiles.Decoded(input.Stream, input.Name, values: values).Bind(frame => IO.lift(PixelStream.Cropped(frame, region))),
+            (ImageFamily.Jpeg or ImageFamily.Raster, _) => Rastered(input, values).Bind(frame => IO.lift(PixelStream.Cropped(frame, region))),
         };
+
+    private static IO<PixelFrame> Rastered(Input input, bool values)
+        => (HasImageIO && !values && input.Family is ImageFamily.Jpeg ? AppleFiles.Expanded(input.Bytes, input.Name) : IO.pure(Option<PixelFrame>.None))
+            .Bind(expanded => expanded.Match(Some: IO.pure, None: () => RasterFiles.Decoded(input.Stream, input.Name, values: values)))
+            | @catch(Unidentified, error => HasImageIO ? AppleFiles.Decoded(input.Bytes, input.Name, values) : IO.fail<PixelFrame>(error));
 
     private static IO<Seq<string>> Named(Input input)
         => input.Family switch {
             ImageFamily.Exr => ExrSource.Open(input.Bytes, static file => IO.pure(file.Layers)),
             ImageFamily.Tiff => TiffFiles.Names(input.Stream, input.Name),
             ImageFamily.Radiance => IO.pure(Seq<string>()),
-            ImageFamily.Raster => RasterFiles.Described(input.Stream).Map(static _ => Seq<string>()),
+            ImageFamily.Jpeg or ImageFamily.Raster => Described(input).Map(static _ => Seq<string>()),
         };
 
     private static IO<FileMetadata> Described(Input input)
@@ -159,7 +178,8 @@ public closed record ImageFile {
             ImageFamily.Exr => ExrSource.Open(input.Bytes, static file => IO.pure(file.Metadata)),
             ImageFamily.Tiff => RasterFiles.Described(input.Stream) | @catch(Thrown, _ => TiffFiles.Described(input.Stream, input.Name)),
             ImageFamily.Radiance => RadianceFiles.Described(input.Stream, input.Name),
-            ImageFamily.Raster => RasterFiles.Described(input.Stream),
+            ImageFamily.Jpeg or ImageFamily.Raster => RasterFiles.Described(input.Stream)
+                | @catch(Unidentified, error => HasImageIO ? AppleFiles.Described(input.Bytes, input.Name) : IO.fail<FileMetadata>(error)),
         };
 
     public static IO<Seq<FilePath>> Extract(FilePath source, FolderPath root) {
@@ -179,6 +199,8 @@ public closed record ImageFile {
                select file;
     }
 
+    private static bool Unidentified(Error error) => error.HasException<SixLabors.ImageSharp.UnknownImageFormatException>();
+
     internal static bool Thrown(Error error) => error.IsExceptional && !error.HasException<OperationCanceledException>();
 
     private static IO<FileStream> Reading(string path)
@@ -195,7 +217,7 @@ public closed record ImageFile {
             from held in read(new Input(name, bytes, stream, family))
             select held).Bracket()
             | @catch(Thrown, error => IO.fail<T>(Fault.Of(
-                error.HasException<SixLabors.ImageSharp.UnknownImageFormatException>() || error.HasException<NotSupportedException>()
+                Unidentified(error) || error.HasException<NotSupportedException>()
                     ? ImagingReason.UnknownFormat : ImagingReason.Unreadable, name, inner: error)));
 
     private static ImageFamily Family(Stream stream) {
@@ -204,7 +226,8 @@ public closed record ImageFile {
         stream.Position = 0;
         return ExrFile.IsExr(held) ? ImageFamily.Exr
             : TiffFiles.Detected(held) ? ImageFamily.Tiff
-            : RadianceFiles.Detected(held) ? ImageFamily.Radiance : ImageFamily.Raster;
+            : RadianceFiles.Detected(held) ? ImageFamily.Radiance
+            : held.StartsWith(JpegCodec.Signature) ? ImageFamily.Jpeg : ImageFamily.Raster;
     }
 
     // --- [WRITING]
@@ -220,6 +243,8 @@ public closed record ImageFile {
                 Dng dng => TiffFiles.Written(dng, metadata, stream),
                 Png png => PngFiles.Written(png, metadata, stream),
                 Jpeg jpeg => RasterFiles.Written(jpeg, metadata, stream),
+                Heic heic => HasImageIO ? AppleFiles.Written(heic, metadata, stream) : IO.fail<Unit>(Fault.Of(ImagingReason.Unsupported, format)),
+                GainMap map => HasImageIO ? AppleFiles.Written(map, metadata, stream) : IO.fail<Unit>(Fault.Of(ImagingReason.Unsupported, format)),
                 Radiance radiance => RadianceFiles.Written(radiance, metadata, stream),
                 Bmp bmp => RasterFiles.Written(bmp, metadata, stream),
                 Targa targa => RasterFiles.Written(targa, metadata, stream),

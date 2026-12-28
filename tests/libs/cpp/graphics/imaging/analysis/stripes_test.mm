@@ -26,8 +26,6 @@ using test::metal::Supplied;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-using std::array<float, 4> = std::array<float, 4>;
-
 constexpr std::uint32_t side = 96U;
 constexpr auto rate = 0.25F;
 

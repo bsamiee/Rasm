@@ -13,6 +13,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Projects">
+        <ProjectReference Include="../../../../../products/apps/rhino/Arches/Arches.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Editing/Rasm.Editing.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/construction/Rasm.Masonry/Rasm.Masonry.csproj" />
@@ -23,9 +24,5 @@
         <ProjectReference Include="../../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Modeling/Rasm.RhinoCommon.Modeling.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/ui/Rasm.Skia/Rasm.Skia.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Storage/Rasm.Storage.csproj" />
-    </ItemGroup>
-
-    <ItemGroup Label="Rhino Plug-In">
-        <ProjectReference Include="../../../../../products/apps/rhino/Arches/Arches.csproj" ReferenceOutputAssembly="false" OutputItemType="RhinoPlugIn" Private="false" ResolvePlugInBody="true" />
     </ItemGroup>
 </Project>

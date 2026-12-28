@@ -195,7 +195,7 @@ public static class ViewportStrip {
     }
 
     private static Readout Fitted(Readout text, SolvedTheme theme, WidgetStyle style, double width) {
-        bool Fits(Readout candidate) => Readout.ContentBounds(candidate.Measure(theme, style)).Width <= width;
+        bool Fits(Readout candidate) => candidate.Measure(theme, style).Bounds.Width <= width;
         return text.Runs is [ReadoutRun.Text plain] && !Fits(text) ? Shortened(plain, TextBoundaries.Graphemes(plain.Content)) : text;
 
         Readout Shortened(ReadoutRun.Text run, Seq<int> ends) {
@@ -214,7 +214,7 @@ public static class ViewportStrip {
         WidgetPart plate = WidgetPart.Plate(at, center, size);
         WidgetStyle style = member.Style;
         (Vector2d label, double width, Seq<Primitive> art) = member.Artwork.Map(artwork => {
-            SKRect letters = Readout.ContentBounds(member.Label.Measure(theme, style));
+            SKRect letters = member.Label.Measure(theme, style).Bounds;
             return artwork.Placed(center, size, new Vector2d(letters.Width, letters.Height));
         }).IfNone((center, size.X, Seq<Primitive>()));
         Readout title = Fitted(member.Label, theme, style, width);

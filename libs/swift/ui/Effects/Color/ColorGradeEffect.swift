@@ -163,7 +163,7 @@ public enum ColorGradeEffect: Sendable {
     }
 
     @MemberwiseInit(.public) public struct Clarity: RenderedEffect {
-        public var radius: CGFloat = 8
+        public var radius: EffectLength = 8
         public var clarity: CGFloat = 0.4
         public var edge: Float = 0.75
         public var shadows: Float = 0
@@ -173,23 +173,20 @@ public enum ColorGradeEffect: Sendable {
 
         private var tone: Local_tone {
             Local_tone(
-                light: .init(Gamut.sRGB.luminanceWeights), pivot: log2(0.18), contrast: SIMD2(1, 1), lift: .zero, reach: 2, detail: SIMD2(1 - min(max(shadows, 0), 1), 1 - min(max(highlights, 0), 1)),
-                edge: max(.ulpOfOne, edge), noise: max(noise, 0), darkest: range.lowerBound, brightest: range.upperBound, equalization: .init(), haze: .init())
+                contrast: .one, detail: SIMD2(1 - min(max(shadows, 0), 1), 1 - min(max(highlights, 0), 1)), edge: max(.ulpOfOne, edge), noise: max(noise, 0), range: range)
         }
 
-        public func draw(in _: EffectFrame) -> EffectDraw {
-            let record = Nearby_tone(tone: tone, radius: radius.isFinite ? Float(max(0, radius)) : 0, gain: held(clarity, -1...2))
+        public func draw(in frame: EffectFrame) -> EffectDraw {
+            let record = Nearby_tone(tone: tone, radius: Float(max(0, frame.points(radius))), gain: held(clarity, -1...2))
             return EffectDraw(ColorFunction.tone, record, reach: .square(record.radius))
         }
 
         public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
             let source = try textures.content()
-            let levels = max(1, Int(log2(max(1, radius / frame.context.pixelLength)).rounded()))
-            var local = ImageLocalTone(gains: Array(repeating: held(clarity, -1...2), count: levels))
-            (local.edge, local.noise, local.range) = (max(edge, .ulpOfOne), max(noise, 0), range)
-            local.detail = SIMD2(1 - min(max(shadows, 0), 1), 1 - min(max(highlights, 0), 1))
+            let width = Float(max(1, frame.points(radius) / Double(frame.context.pixelLength)) / Double(min(source.width, source.height)))
+            let gains = [Detail_gain(width: width / 2, gain: held(clarity, -1...2)), Detail_gain(width: width, gain: 0)]
             try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
-                input, output, _ throws(RenderingError) in try local.passes(from: input, into: output)
+                input, output, _ throws(RenderingError) in [.plan(tone.plan(of: input, gains: gains, into: output))]
             }
         }
     }

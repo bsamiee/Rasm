@@ -1,8 +1,12 @@
 {
+    "material_crests": {
+        "snow_ripples": { "wavelength": 0.15, "steepness": 0.071, "direction": 0.6, "run": 8.0, "spread": 0.2, "sharpness": 0.5, "repose": 0.6, "seed": 2, "source": "studies/evidence/masonry/ground.md [05]: ripples 100 to 250 mm apart and 5 to 20 mm high" },
+        "sastrugi": { "wavelength": 0.67, "steepness": 0.238, "direction": -0.9708, "run": 5.0, "spread": 0.16, "sharpness": 0.9, "repose": 1.1, "seed": 12, "source": "studies/evidence/masonry/ground.md [05]: sastrugi 140 to 400 mm deep, 450 to 900 mm between points, their ridges along the wind" }
+    },
     "material_snow": {
         "fresh": {
-            "snow": { "body": { "color": [1.0, 1.0, 1.0], "roughness": 0.8, "ior": 1.31 }, "pitch": 0.004, "relief": 0.0004, "hurst": 0.69, "porosity": 0.88, "seed": 1 },
-            "terrain": { "swell": { "amplitude": 0.00674, "wavelength": 0.9, "hurst": 0.85, "ductility": 1.0 }, "strength": { "pressure": 4000.0, "stiffening": 0.9, "softening": 1.0, "packing": 2.0, "repose": 0.8, "standing": 0.4, "binding": 0.7, "heave": 0.05, "crumb": 0.006 } },
+            "snow": { "body": { "color": [1.0, 1.0, 1.0], "roughness": 0.8, "ior": 1.31, "hardness": 0.01 }, "pitch": 0.004, "relief": 0.0004, "hurst": 0.69, "porosity": 0.88, "seed": 1 },
+            "swell": { "amplitude": 0.00674, "wavelength": 0.9, "hurst": 0.85, "ductility": 1.0 },
             "ice": "ice",
             "density": [
                 [0, 0.12],
@@ -21,89 +25,195 @@
             ],
             "fall": 0.15,
             "age": 0.0015,
-            "packed": 0.6,
             "leveling": 0.85,
             "repose": 1.0,
             "synonyms": ["powder", "new snow"],
-            "source": "studies/evidence/masonry/ground.md [05]: new snow of 110 kg/m3 settling with the 0.3 power of its days (Martinec 1977). Radii 0.033 mm fresh, 0.062 broken, 0.16 rounded, 0.93 after melt and freeze. 550 kg/m3 under a tire"
+            "source": "studies/evidence/masonry/ground.md [05]: new snow of 110 kg/m3 settling with the 0.3 power of its days (Martinec 1977). Radii 0.033 mm fresh, 0.062 broken, 0.16 rounded, 0.93 after melt and freeze"
         },
-        "settled": { "base": "fresh", "age": 0.03, "terrain": { "swell": { "amplitude": 0.00433 } }, "snow": { "mottle": 0.05, "patch": 0.6 } },
+        "settled": { "base": "fresh", "age": 0.03, "swell": { "amplitude": 0.00433 }, "snow": { "mottle": 0.05, "patch": 0.6 }, "source": "studies/evidence/masonry/ground.md [05]: the same snow after 11 days, a quarter of it ice" },
         "drifted": {
             "base": "fresh",
             "age": 0.02,
             "snow": { "pitch": 0.003, "relief": 0.00025 },
-            "terrain": { "swell": { "amplitude": 0.0144 }, "crests": [{ "name": "ripples", "wavelength": 0.15, "steepness": 0.071, "direction": 0.6, "run": 8.0, "spread": 0.2, "sharpness": 0.5, "repose": 0.6, "seed": 2 }] },
+            "swell": { "amplitude": 0.0144 },
             "density": 0.35,
             "radius": 0.00016,
             "drifting": 1.4,
+            "wind": 0.6,
             "synonyms": ["wind slab"],
-            "source": "studies/evidence/masonry/ground.md [05]: ripples 100 to 250 mm apart and 5 to 20 mm high, rounded grains of a wind slab 0.16 mm"
+            "source": "studies/evidence/masonry/ground.md [05]: rounded grains of a wind slab 0.16 mm. Its density and how far it drifted are choices"
         },
-        "sastrugi": {
-            "base": "drifted",
-            "fall": 0.6,
-            "snow": { "pitch": 0.02, "relief": 0.0012 },
-            "terrain": { "swell": { "amplitude": 0.0241, "wavelength": 1.6 }, "crests": [{ "name": "ridges", "wavelength": 0.67, "steepness": 0.238, "direction": -0.9708, "run": 5.0, "spread": 0.16, "sharpness": 0.9, "repose": 1.1, "seed": 12 }] },
-            "density": 0.4,
-            "drifting": 0.0,
-            "source": "studies/evidence/masonry/ground.md [05]: sastrugi 140 to 400 mm deep, 450 to 900 mm between points, their ridges along the wind"
-        },
-        "trodden": { "base": "fresh", "age": 0.006, "terrain": { "tracks": [{ "name": "walkers", "base": "walkers" }] }, "dirt": [0.12, 0.14, 0.19] },
-        "driven": { "base": "fresh", "age": 0.003, "terrain": { "tracks": [{ "name": "car", "base": "car" }] }, "dirt": [0.4, 0.45, 0.6] },
         "melting": {
             "base": "fresh",
             "age": 0.02,
             "fall": 0.09,
-            "thaw": 0.72,
             "snow": { "pitch": 0.008, "relief": 0.0008, "moisture": 0.35, "mottle": 0.25, "patch": 0.16, "body": { "roughness": 0.55 } },
-            "terrain": { "swell": { "amplitude": 0.00578, "wavelength": 0.4 } },
+            "swell": { "amplitude": 0.00578, "wavelength": 0.4 },
             "radius": 0.00065,
             "dirt": [1.5, 3.0, 7.0],
-            "synonyms": ["thawing snow"],
-            "source": "studies/evidence/masonry/ground.md [05]: wet snow holds 3 to 6% of water by volume before it drains"
+            "synonyms": ["wet snow", "slushy snow"],
+            "source": "studies/evidence/masonry/ground.md [05]: melt and freeze grains from 0.65 mm. Wet snow holds 3 to 6% of water by volume before it drains"
         },
-        "crusted": {
+        "firn": {
             "base": "fresh",
-            "age": 0.04,
-            "thaw": 0.25,
-            "snow": { "relief": 0.0003, "body": { "roughness": 0.5 } },
-            "radius": 0.00093,
-            "crust": {
-                "thickness": 0.004,
-                "share": 0.85,
-                "roughness": 0.22,
-                "plates": {
-                    "network": { "walls": { "amplitude": 0.00417, "wavelength": 0.12, "hurst": 0.7, "ductility": 0.2 }, "spacing": 0.32, "length": 0.32, "turn": 0.6, "spread": 0.7, "bend": 0.3, "share": 0.45, "aperture": 0.006, "aperture_spread": 0.6, "finest": 0.09, "division": 0.5, "rounding": 0.02, "seed": 14 },
-                    "motion": { "rise": 0.003, "tilt": 0.05 },
-                    "filling": { "body": { "color": [0.93, 0.95, 0.97], "roughness": 0.85, "ior": 1.31 }, "rise": -0.02, "opacity": 1.0, "batter": 0.1 }
-                }
-            },
-            "synonyms": ["sun crust", "breakable crust"],
-            "source": "studies/evidence/masonry/ground.md [05]: melt and freeze grains of 0.93 mm, a crust of a few centimeters at most, sun crust a thin film of ice"
-        },
-        "suncupped": {
-            "base": "crusted",
-            "fall": 1.2,
             "age": 0.35,
-            "thaw": 0.4,
-            "crust": { "share": 0.2, "plates": { "network": { "aperture": 0.0, "share": 0.0 } } },
-            "hollows": { "pitch": [0.4, 0.4], "depth": -0.07, "flattening": 0.0, "rounding": 0.15, "scatter": 0.8, "spread": 0.5 },
+            "fall": 0.7,
+            "snow": { "relief": 0.0003, "body": { "roughness": 0.5 } },
             "density": 0.52,
+            "radius": 0.00093,
             "dirt": [2.0, 3.0, 5.0],
-            "synonyms": ["suncups"],
-            "source": "studies/evidence/masonry/ground.md [05]: suncups of 20 to 500 mm, 70 mm deep on average"
+            "synonyms": ["spring snow", "corn snow"],
+            "source": "studies/evidence/masonry/ground.md [05]: melt and freeze grains of 0.93 mm. Its density is a choice"
         },
-        "hoarfrosted": { "base": "settled", "snow": { "pitch": 0.009, "relief": 0.0022 }, "hoar": 0.009, "source": "studies/evidence/masonry/ground.md [05]: surface hoar of 0 to 14 mm in open forest" },
-        "roadside": {
+        "crust": {
+            "base": "firn",
+            "age": 0.0,
+            "fall": 0.004,
+            "swell": { "amplitude": 0.0 },
+            "leveling": 0.0,
+            "dirt": [0.0, 0.0, 0.0],
+            "synonyms": ["melt and freeze crust", "breakable crust"],
+            "source": "studies/evidence/masonry/ground.md [05]: a melt and freeze crust of a few centimeters at most, of grains of 0.93 mm"
+        },
+        "glaze": {
+            "base": "crust",
+            "fall": 0.0008,
+            "snow": { "relief": 0.0, "porosity": 0.0, "body": { "roughness": 0.12 } },
+            "density": 1.0,
+            "radius": 0.01,
+            "synonyms": ["rain crust", "sun crust", "firnspiegel"],
+            "source": "studies/evidence/masonry/ground.md [05]: rain and sun leave a thin, clear film of ice. Its thickness is a choice, as the classification gives none"
+        },
+        "hoarfrosted": { "base": "settled", "snow": { "pitch": 0.009, "relief": 0.0022 }, "hoar": 0.009, "synonyms": ["surface hoar"], "source": "studies/evidence/masonry/ground.md [05]: surface hoar of 0 to 14 mm in open forest" },
+        "plowed": {
             "base": "melting",
-            "fall": 0.4,
+            "fall": 0.2,
             "age": 0.1,
-            "thaw": 0.55,
             "snow": { "pitch": 0.03, "relief": 0.004, "moisture": 0.2, "mottle": 0.6, "spots": { "color": [0.12, 0.1, 0.08], "dark": [0.03, 0.028, 0.026], "opacity": 0.9, "size": 0.006, "share": 0.1, "relief": 0.3, "raggedness": 0.3, "roughness": 0.9, "halvings": 3, "seed": 15 } },
             "density": 0.5,
             "dirt": [30.0, 42.0, 60.0],
-            "synonyms": ["dirty snow", "plowed bank"],
-            "source": "studies/evidence/masonry/ground.md [05]: snow packed by vehicles 370 to 560 kg/m3"
+            "synonyms": ["dirty snow", "roadside snow", "plowed bank"],
+            "source": "studies/evidence/masonry/ground.md [05]: snow packed by vehicles 370 to 560 kg/m3. Its dirt is a choice"
+        }
+    },
+    "material_thaw": {
+        "mild_night": { "melt": 0.0075, "ripening": 2.0, "holding": 1.0, "seed": 21, "source": "A day at 3 degrees above freezing at 2.74 mm of water a degree, within the 1.6 to 6 of the USDA National Engineering Handbook 630, chapter 11" },
+        "warm_spell": { "base": "mild_night", "melt": 0.03, "seed": 22, "source": "The same rate over four such days" },
+        "suncups": {
+            "cups": { "pitch": [0.4, 0.4], "depth": -0.07, "flattening": 0.0, "rounding": 0.15, "scatter": 0.8, "spread": 0.5 },
+            "melt": 0.058,
+            "ripening": 2.0,
+            "holding": 1.0,
+            "seed": 23,
+            "synonyms": ["sun cups", "ablation hollows"],
+            "source": "studies/evidence/masonry/ground.md [05]: suncups of 20 to 500 mm, 70 mm deep on average"
+        }
+    },
+    "chains": {
+        "wind_rippled_snow": {
+            "width": 2.5,
+            "synonyms": ["snow ripples", "wind packed snow"],
+            "source": "studies/evidence/masonry/ground.md [05]: ripples 100 to 250 mm apart on a wind slab",
+            "stages": [
+                { "stage": "material_snow", "base": "drifted" },
+                { "stage": "material_crests", "base": "snow_ripples" }
+            ]
+        },
+        "sastrugi": {
+            "width": 2.5,
+            "synonyms": ["wind carved snow"],
+            "source": "studies/evidence/masonry/ground.md [05]: ridges 140 to 400 mm high in old, hard snow. The depth of the snow is a choice",
+            "stages": [
+                { "stage": "material_snow", "base": "drifted", "fall": 0.6, "snow": { "pitch": 0.02, "relief": 0.0012 }, "swell": { "amplitude": 0.0241, "wavelength": 1.6 }, "density": 0.4, "drifting": 0.0 },
+                { "stage": "material_crests", "base": "sastrugi" }
+            ]
+        },
+        "trodden_snow": {
+            "width": 2.5,
+            "synonyms": ["footprints in snow"],
+            "source": "studies/evidence/masonry/ground.md [05]: a boot sinks through soft new snow to its firm base",
+            "stages": [
+                { "stage": "material_snow", "base": "fresh", "age": 0.006, "dirt": [0.12, 0.14, 0.19] },
+                { "stage": "material_tracks", "base": "walkers", "strength": { "base": "snow", "firm": 0.13 } }
+            ]
+        },
+        "driven_snow": {
+            "width": 2.5,
+            "synonyms": ["tire tracks in snow"],
+            "source": "studies/evidence/masonry/ground.md [05]: a tire packs snow of any density to about 550 kg/m3",
+            "stages": [
+                { "stage": "material_snow", "base": "fresh", "age": 0.003, "dirt": [0.4, 0.45, 0.6] },
+                { "stage": "material_tracks", "base": "car", "strength": { "base": "snow", "firm": 0.13 } }
+            ]
+        },
+        "raised_footprints": {
+            "width": 1.6,
+            "synonyms": ["footprints left by a thaw", "pedestal footprints", "snow on leaves"],
+            "source": "studies/evidence/masonry/ground.md [05]: snow a night old on wet leaves over a gravel path. Boots packed it, then a mild night bared about half the ground. The order and the depths are choices",
+            "stages": [
+                { "stage": "material_bed", "base": "compacted_gravel" },
+                { "stage": "material_litter", "base": "wet_leaves" },
+                { "stage": "material_snow", "base": "fresh", "fall": 0.09, "age": 0.003, "snow": { "moisture": 0.35 } },
+                { "stage": "material_tracks", "base": "walkers", "strength": { "base": "snow", "firm": 0.07 }, "lanes": { "spacing": 1.6, "share": 1.0 }, "disorder": 0.0, "crossings": 1 },
+                { "stage": "material_thaw", "base": "mild_night" }
+            ]
+        },
+        "crusted_snow": {
+            "width": 1.2,
+            "synonyms": ["broken snow crust"],
+            "source": "studies/evidence/masonry/ground.md [05]: a crust over softer snow. The width of its plates is a choice",
+            "stages": [
+                { "stage": "material_snow", "base": "settled", "fall": 0.3 },
+                { "stage": "material_snow", "base": "crust" },
+                {
+                    "stage": "material_fractures",
+                    "network": {
+                        "walls": { "amplitude": 0.00417, "wavelength": 0.12, "hurst": 0.7, "ductility": 0.2 },
+                        "spacing": 0.32,
+                        "length": 0.32,
+                        "depth": 0.02,
+                        "turn": 0.6,
+                        "spread": 0.7,
+                        "bend": 0.3,
+                        "share": 0.45,
+                        "aperture": 0.006,
+                        "aperture_spread": 0.6,
+                        "finest": 0.09,
+                        "division": 0.5,
+                        "rounding": 0.02,
+                        "seed": 14
+                    },
+                    "motion": { "rise": 0.003, "tilt": 0.05 },
+                    "filling": { "open": 1.0, "batter": 0.1 }
+                }
+            ]
+        },
+        "glazed_snow": {
+            "width": 1.2,
+            "synonyms": ["ice crust on snow", "freezing rain on snow"],
+            "source": "studies/evidence/masonry/ground.md [05]: a clear glaze of ice over snow",
+            "stages": [
+                { "stage": "material_snow", "base": "settled" },
+                { "stage": "material_snow", "base": "glaze" }
+            ]
+        },
+        "suncupped_snow": {
+            "width": 2.5,
+            "synonyms": ["suncups", "neve"],
+            "source": "studies/evidence/masonry/ground.md [05]: suncups of 20 to 500 mm in old snow",
+            "stages": [
+                { "stage": "material_snow", "base": "firn" },
+                { "stage": "material_thaw", "base": "suncups" }
+            ]
+        },
+        "roadside_snow": {
+            "width": 1.6,
+            "synonyms": ["dirty snow bank"],
+            "source": "studies/evidence/masonry/ground.md [05]: dirt gathers at the face as snow melts. How much melted is a choice",
+            "stages": [
+                { "stage": "material_snow", "base": "plowed", "fall": 0.4 },
+                { "stage": "material_thaw", "base": "warm_spell", "melt": 0.1 }
+            ]
         }
     }
 }

@@ -1,4 +1,5 @@
 internal import Foundation
+internal import IOSurface
 @unsafe @preconcurrency public import Metal
 public import Rendering
 internal import ShadingLayout
@@ -21,7 +22,7 @@ extension SingleImageKernel where Self: BitwiseCopyable {
     public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] { [try ImageGPU.pass(self, into: target, matching: [source])] }
 }
 
-enum ImageGPU {
+package enum ImageGPU {
     static let dispatchWorkLimit = 1 << 33
 
     // --- [TEXTURES]
@@ -30,7 +31,7 @@ enum ImageGPU {
         try texture(on: reference.device, width: width ?? reference.width, height: height ?? reference.height, format: format, storage: .private, usage: [.shaderRead, .shaderWrite])
     }
 
-    static func table(_ samples: [SIMD4<Float>], on device: any MTLDevice, rowWidth: Int? = nil) throws(RenderingError) -> any MTLTexture {
+    package static func table(_ samples: [SIMD4<Float>], on device: any MTLDevice, rowWidth: Int? = nil) throws(RenderingError) -> any MTLTexture {
         let width = rowWidth ?? min(samples.count, device.maximumTexture2DExtent)
         let height = width > 0 ? 1 + (samples.count - 1) / width : 0
         try RenderingError.require(!samples.isEmpty && width > 0 && width <= samples.count && height <= Int.max / width, .parameters)
@@ -51,27 +52,22 @@ enum ImageGPU {
         return target
     }
 
-    static func texture(on device: any MTLDevice, width: Int, height: Int, format: MTLPixelFormat, storage: MTLStorageMode, usage: MTLTextureUsage) throws(RenderingError) -> any MTLTexture {
+    static func texture(
+        on device: any MTLDevice, width: Int, height: Int, format: MTLPixelFormat, storage: MTLStorageMode, usage: MTLTextureUsage, over plane: (surface: IOSurfaceRef, index: Int)? = nil
+    ) throws(RenderingError) -> any MTLTexture {
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: width, height: height, mipmapped: false)
-        descriptor.storageMode = storage
-        descriptor.usage = usage
-        return try device.texture(descriptor)
+        (descriptor.storageMode, descriptor.usage) = (storage, usage)
+        return try device.texture(descriptor, over: plane)
     }
 
     // --- [VALIDATION]
 
     static func match(_ inputs: [any MTLTexture], _ target: any MTLTexture, sampling tables: [any MTLTexture] = [], type: MTLTextureType = .type2D) throws(RenderingError) {
-        try requireMatchingExtent(inputs, target, sampling: tables, type: type)
-        try requireDisjoint(inputs + tables, from: target)
-    }
-
-    static func requireMatchingExtent(_ inputs: [any MTLTexture], _ target: any MTLTexture, sampling tables: [any MTLTexture] = [], type: MTLTextureType = .type2D) throws(RenderingError) {
         try RenderingError.requireMatchingExtent(inputs, target, sampling: tables, type: type)
+        try RenderingError.requireDisjoint(inputs + tables, from: target)
     }
 
-    static func requireCompatible(_ inputs: [any MTLTexture], _ target: any MTLTexture, type: MTLTextureType = .type2D) throws(RenderingError) {
-        try RenderingError.requireCompatible(inputs, target, type: type)
-    }
+    static func requireCompatible(_ inputs: [any MTLTexture], _ target: any MTLTexture) throws(RenderingError) { try RenderingError.requireCompatible(inputs, target) }
 
     static func requireDisjoint(_ inputs: [any MTLTexture], from target: any MTLTexture) throws(RenderingError) { try RenderingError.requireDisjoint(inputs, from: target) }
 

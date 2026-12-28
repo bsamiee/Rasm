@@ -106,14 +106,14 @@ auto shot_from(simd_float3 eye, float reach, std::uint32_t samples) -> material_
     const auto guide = std::abs(back.z) < 0.99F ? simd_float3{0, 0, 1} : simd_float3{0, 1, 0};
     const auto right = simd_normalize(simd_cross(guide, back));
     const auto row = [](simd_float3 axis, float weight) static { return packed_float4{axis.x, axis.y, axis.z, weight}; };
-    auto shot = material_shot_quick;
+    material_shot shot{.sampling = material_sampling_quick};
     shot.view.camera = {
         .view_to_world = {.rows = {row(right, 0), row(simd_cross(back, right), 0), row(back, 0), row(eye, 1)}}, .lens = {.kind = shading_camera_projection_orthographic, .size = {2 * reach, 2 * reach}}
     };
-    shot.samples = samples;
-    shot.bounces = 24;
-    shot.seed = 3;
-    shot.brightest = std::numeric_limits<float>::infinity();
+    shot.sampling.samples = samples;
+    shot.sampling.bounces = 24;
+    shot.sampling.seed = 3;
+    shot.sampling.brightest = std::numeric_limits<float>::infinity();
     return shot;
 }
 
@@ -176,7 +176,7 @@ TEST_CASE("A body that absorbs nothing vanishes in uniform light, whatever it is
 TEST_CASE("A slope that falls to the right turns its light side to a lamp on the right", "[gpu][materials][lighting]") {
     const Bench bench;
     const metal_light lamp{.shape = metal_light_shape_distant, .center = {.x = 1, .y = 0, .z = 1}, .angular_radius = 0.02F, .radiance = {.x = 1, .y = 1, .z = 1}};
-    const auto room = bench.lighting({.lights = &lamp, .light_count = 1, .backdrop = {.horizon_width = 0.1F, .softbox_width = 0.1F}});
+    const auto room = bench.lighting({.lights = {.first = &lamp, .count = 1U}, .backdrop = {.horizon_width = 0.1F, .softbox_width = 0.1F}});
     const auto lit = [&](float across, float down) {
         auto texel = changed([](auto& surface) { surface.specular.w = 0; });
         texel.slope = texel.coat_slope = packed_float2{across, down};
@@ -201,7 +201,7 @@ TEST_CASE("A softbox over a matte plane gives the light its size, distance and r
         .up = {.x = 0, .y = -half, .z = 0},
         .radiance = {.x = radiance, .y = radiance, .z = radiance}
     };
-    const auto room = bench.lighting({.lights = &softbox, .light_count = 1, .backdrop = {.horizon_width = 0.1F, .softbox_width = 0.1F}});
+    const auto room = bench.lighting({.lights = {.first = &softbox, .count = 1U}, .backdrop = {.horizon_width = 0.1F, .softbox_width = 0.1F}});
     const auto matte = surface_of(changed([](auto& surface) { surface.specular.w = 0; }));
     const auto seen = bench.lit(shape_of(material_form_plane, matte, 1), *room, shot_from(simd_float3{0, 0, 1}, 0.01F, 256));
     const float slope = half / std::hypot(half, distance);
@@ -221,8 +221,8 @@ TEST_CASE("Every method shows a formed material from every side, and refuses a p
     const auto render = [&](material_method method, id<MTLTexture> radiance) {
         const auto shots = views | std::views::transform([&](const material_view& view) {
             auto shot = material_scene_shot_read(scene.get(), view, 1);
-            shot.method = method;
-            shot.samples = 8;
+            shot.sampling.method = method;
+            shot.sampling.samples = 8;
             return shot;
         }) | std::ranges::to<std::vector>();
         const material_picture picture{.radiance = (__bridge void*)radiance};

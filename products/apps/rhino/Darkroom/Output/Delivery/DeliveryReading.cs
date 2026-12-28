@@ -14,8 +14,8 @@ using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.UI;
-using Rasm.Skia.Mounting;
 using Rasm.Skia.Panels;
+using Rasm.Skia.Sessions;
 using Rasm.Storage.Digests;
 using Rasm.Storage.Files;
 using Rasm.Storage.Serialization;
@@ -31,13 +31,25 @@ internal sealed record DeliveryReceipt(Seq<FilePath> Paths, Seq<FileReceipt> Wri
 
     internal static IO<FilePath> Located(Guid key) => IO.lift(() => Session.PlugIn.Bind(plugin => FilePath.From(Path.Join(plugin.SettingsDirectory, nameof(DeliveryPlan), $"{key:N}.json"))));
 
+    private static IO<Seq<FileInfo>> Journals
+        => Located(Guid.Empty).Bind(static journal => IO.lift(() => new DirectoryInfo(journal.Folder.To()) switch {
+            { Exists: true } folder => toSeq(folder.EnumerateFiles("*.json").OrderByDescending(static file => file.LastWriteTimeUtc)).Strict(),
+            _ => [],
+        }));
+
     internal static IO<Seq<FolderPath>> Folders
-        => from journal in Located(Guid.Empty)
-           let folder = new DirectoryInfo(journal.Folder.To())
-           from files in IO.lift(() => folder.Exists ? toSeq(folder.EnumerateFiles("*.json").OrderByDescending(static file => file.LastWriteTimeUtc)) : [])
+        => from files in Journals
            from receipts in files.MapM(Opened)
            select receipts.Somes().Filter(static receipt => !receipt.Written.IsEmpty)
                .Choose(static receipt => receipt.Paths.Head.Map(static path => path.Folder)).Distinct().Strict();
+
+    internal static IO<long> Bytes => Journals.Map(static files => files.Sum(static file => file.Length));
+
+    internal static IO<Unit> Clear
+        => from files in Journals
+           from receipts in files.MapM(static file => Opened(file).Map(receipt => (File: file, Unfinished: receipt.Exists(static held => held.Pending.IsSome))))
+           from cleared in IO.lift(() => receipts.Filter(static row => !row.Unfinished).Iter(static row => row.File.Delete()))
+           select cleared;
 
     private static IO<Option<DeliveryReceipt>> Opened(FileInfo file)
         => IO.lift(FilePath.From(file.FullName)).Bind(static path => FilePublication.Read(path, Codec))
@@ -144,7 +156,7 @@ internal sealed record DeliveryReading(Option<(int Done, int Total)> Active, Opt
     internal static IO<Workspace> Displayed(Workspace workspace) {
         DeliverySession live = s_sessions.GetOrCreateValue(workspace.Document);
         return from context in live.Preview.ValueIO
-               let demanded = context.Page.Exists(page => page == PanelInterface.Files || workspace.MorningWall)
+               let demanded = context.Page.Exists(page => page == PanelInterface.Files || workspace.ShowsResults)
                from current in (demanded, workspace.Delivery.Active.IsSome) switch {
                    (false, _) =>
                        from cleared in live.Preview.SwapMaybeIO(state => Conversions.Present(
@@ -204,9 +216,9 @@ internal sealed record DeliveryReading(Option<(int Done, int Total)> Active, Opt
     // --- [DELIVERY]
 
     public static IO<Unit> Deliver(RhinoDoc doc, DeliveryPlan plan)
-        => from queue in RenderQueue.Read(doc)
+        => from queue in ViewList.Read(doc)
            from source in plan.Run.Traverse(id => QueueRun.Reading.State(doc).Read.Bind(run => IO.lift(run.Work.Filter(work => work.Id == id)
-               .ToFin(Fault.Of(FinishingReason.Missing, id)).Map(static work => work.Data.Entries)))).As()
+               .ToFin(Fault.Of(FinishingReason.Missing, id)).Map(static work => work.Entries)))).As()
            from current in LookLibrary.ReadWithGrade(doc)
            from valid in DeliveryPlan.Verify(doc, plan, queue with { Entries = source.IfNone(queue.Entries) }, current.Looks, current.Grade.ActiveLook, current.Grade.Stack)
            from final in Publish(doc, plan)
@@ -277,12 +289,8 @@ internal sealed record DeliveryReading(Option<(int Done, int Total)> Active, Opt
 
         IO<(DeliveryReceipt Progress, Seq<Error> Failures)> Printed((DeliveryReceipt Progress, Seq<Error> Failures) state,
             KeptGeneration frame, Seq<PlannedFile.Print> prints)
-            => (from found in Scopes.Acquired(KeptFrames.Find(doc, frame, KeptSize.Print))
-                from graded in IO.lift(found.ToFin(Fault.Of(FinishingReason.Missing, frame)))
-                from print in IO.lift(graded.Rendered)
-                from saved in prints.FoldM(state, (progress, file) => Write(progress, file.Destination, IO.lift(plan.Grade(file).Bind(grade =>
-                    file.Output.Source(print with { Time = print.Time || file.LegacyTime }, grade, file.Resolution)))))
-                select saved).Bracket()
+            => KeptFrames.Reading(doc, frame, KeptSize.Print, print => prints.FoldM(state, (progress, file) => Write(progress, file.Destination, IO.lift(plan.Grade(file).Bind(grade =>
+                    file.Output.Source(print with { Time = print.Time || file.LegacyTime }, grade, file.Resolution))))).As())
                | @catch(Recoverable, error => Failed(state, prints.Map(static file => file.Destination), error));
 
         IO<(DeliveryReceipt Progress, Seq<Error> Failures)> Failed((DeliveryReceipt Progress, Seq<Error> Failures) state, Seq<FilePath> paths, Error error)

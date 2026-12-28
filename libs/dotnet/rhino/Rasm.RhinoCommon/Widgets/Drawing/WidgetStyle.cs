@@ -4,6 +4,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.Skia.Media;
+using Rasm.Skia.Motion;
 using Rasm.Skia.Styling;
 using Rasm.Typography;
 using Rhino.ApplicationSettings;
@@ -227,10 +228,11 @@ public sealed record WidgetStyle : Monoid<WidgetStyle> {
             Width = Stretch.Filter(static stretch => stretch is not Font.FontStretch.Unset).Map(static stretch => (SKFontStyleWidth)(int)stretch),
             Italic = Slant.Filter(static slant => slant is not Font.FontStyle.Unset).Map(static slant => slant is not Font.FontStyle.Upright),
             LetterSpacing = Tracking.Map(static spacing => (float)spacing),
+            Case = Uppercase.Map(static upper => upper ? TextCase.Upper : TextCase.Written),
         };
 
-    internal static SKFontStyleWeight FaceWeight(Font.FontWeight weight)
-        => weight is Font.FontWeight.Unset ? SKFontStyleWeight.Normal : (SKFontStyleWeight)(100 * (int)weight);
+    internal static int FaceWeight(Font.FontWeight weight)
+        => weight is Font.FontWeight.Unset ? (int)SKFontStyleWeight.Normal : 100 * (int)weight;
 
     // --- [STATES]
 

@@ -20,6 +20,7 @@ public sealed record DrawState {
     public Option<ViewportInfo> Projection { get; init; }
     public Option<Seq<Light>> Lights { get; init; }
     public Option<bool> ClipTesting { get; init; }
+    public Option<(Atom<ViewLine> Line, bool Opposite)> Side { get; init; }
     public DepthClearing DepthClearing { get; init; }
     public bool BackBuffer { get; init; }
     public bool ColorLocked { get; init; }
@@ -41,7 +42,7 @@ public sealed record DrawState {
             | (Attributes.IsEmpty ? rhino_frame_push_flags.none : rhino_frame_push_flags.saves_attributes);
 
     private Seq<Func<DisplayPipeline, Func<DisplayPipeline, Fin<Unit>>, Fin<Unit>>> Pushes => Seq(
-        Conversions.Present(Projection.IsSome || Lights.IsSome || ClipTesting.IsSome || Flags is not rhino_frame_push_flags.none, Pushed<nint>(PushFrame, PopFrame)),
+        Conversions.Present(Projection.IsSome || Lights.IsSome || ClipTesting.IsSome || Side.IsSome || Flags is not rhino_frame_push_flags.none, Pushed<nint>(PushFrame, PopFrame)),
         Conversions.Present(!Attributes.IsEmpty, Pushed(
             pipeline => EditStage.InPlace<DisplayPipelineAttributes>().Apply(pipeline.DisplayPipelineAttributes, Attributes).Map(unit).RunSafe(), static (_, _) => unit)),
         Conversions.Present(Projection2d, Pushed(static pipeline => Try.lift(pipeline.Flush).Run().Bind(_ => Try.lift(pipeline.Push2dProjection).Run()),
@@ -91,15 +92,16 @@ public sealed record DrawState {
         using SimpleArrayGeometryPointer? lights = Lights.Map(static held => new SimpleArrayGeometryPointer(held)).ValueUnsafe();
         nint replacement = lights?.ConstPointer() ?? nint.Zero;
         return Native.Available
-            ? Try.lift(pipeline.Flush).Run().Bind(_ => Native.Sent(ClipTesting, clipping => Native.Value<nint>(this, prior => {
+            ? Try.lift(pipeline.Flush).Run().Bind(_ => Native.Sent(ClipTesting, clipping => Native.Sent(Side.Map(static held => held.Line.Value.Beside(held.Opposite)), side => Native.Value<nint>(this, prior => {
                 rhino_frame_projection change = new() {
                     projection = (void*)Projection.Map(Interop.NativeNonConstPointer).IfNone(nint.Zero),
                     lights = (void*)replacement,
                     clipping = clipping,
+                    side = side,
                     flags = Flags,
                 };
                 return HostNative.rhino_frame_push((void*)Interop.NativeNonConstPointer(pipeline), &change, (rhino_prior_frame**)prior);
-            }, pipeline, this)))
+            }, pipeline, this))))
             : Fault.Of(RhinoReason.Unavailable, this);
     }
 

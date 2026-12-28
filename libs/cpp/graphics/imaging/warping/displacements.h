@@ -6,7 +6,6 @@
 #include "graphics/shading/random/hash.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/distortion.h"
 #include "graphics/shading/numerics/iteration.h"
 #endif
 
@@ -179,8 +178,16 @@ static inline auto displaced(const float2 offset, const Wave_parameters wave) ->
 }
 
 static inline auto displaced(const float2 offset, const Turbulence_parameters turbulence) -> float2 {
-    const float2 most = metal::abs(float2(turbulence.amount));
-    return offset + metal::clamp(turbulent(offset, turbulence.source, turbulence.seed, turbulence.amount) - offset, -most, most);
+    const metal_noise_source_parameters source = turbulence.source;
+    const bool uniform = source.basis == metal_noise_basis_code_magic || (source.basis == metal_noise_basis_code_wave && source.distortion == 0.0F);
+    const bool centered = source.basis == metal_noise_basis_code_perlin && source.perlin.fractal == metal_fractal_code_fbm;
+    const auto moved = [&] {
+        const uint field = seeded(turbulence.seed);
+        const auto pair = [&](const uint lane) { return noise_pair(source, float4(offset.x, -offset.y, 0.0F, 0.0F), uint2(branch(field, lane), branch(field, lane + 2U))); };
+        const float2 drawn = pair(0U);
+        return offset + float2(turbulence.amount) * metal::clamp(centered ? 2.0F * drawn - 1.0F : drawn - pair(1U), -1.0F, 1.0F);
+    };
+    return uniform || metal::all(float2(turbulence.amount) == 0.0F) ? offset : moved();
 }
 
 static inline auto displaced(const float2 offset, const Brush_stroke stroke) -> float2 {

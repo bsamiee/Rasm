@@ -95,7 +95,7 @@ def formed($book; $record; $place; $node): . as $held | $book.fields[$record] as
           else . end end)
     | (if $node.name != null then .name = $node.name else . end) | .source = ($node.source // .source) | . + {base: ($base // .base)} + ($node | {synonyms, title, family, appearance});
 
-def looks($book; $listed; made): [$book.documents | to_entries[] | .key as $record | select($listed[$record]) | .value | to_entries[] | .key as $name | "\($record).\($name)" as $place | .value as $node
+def looks($book; chosen; made): [$book.documents | to_entries[] | .key as $record | select($book.fields[$record] != null) | .value | to_entries[] | .key as $name | select({$record, $name} | chosen) | "\($record).\($name)" as $place | .value as $node
     | try ({record: $record, name: $name, book: ($book | .place = $place), look: (null | formed($book; $record; $place; $node))} | made) catch {refused: "\($book.stated[capture("^(?<place>\\w+\\.[^ .]+)").place] // $book.stated[$place] // $book.stated[$record] // $record): error: \(.)"}]
     | accepted(.[] | .refused? // empty) as $_ | .[];
 

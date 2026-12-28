@@ -42,12 +42,29 @@ internal closed record FrameRatio {
     public static FrameRatio SixteenNine { get; } = new Proportion(16, 9);
     public static FrameRatio TwoOne { get; } = new Proportion(2, 1);
     public static FrameRatio Square { get; } = new Proportion(1, 1);
+    public static FrameRatio FourFive { get; } = new Proportion(4, 5);
+    public static FrameRatio NineSixteen { get; } = new Proportion(9, 16);
+
+    public static Seq<FrameRatio> Formats { get; } = [ThreeTwo, SixteenNine, TwoOne, Square, FourFive, NineSixteen];
 
     public static Seq<RenderSize.Fixed> Presets(double aspect)
         => Seq(2160, 4320, 5760).Map(width => new RenderSize.Fixed(Extent(width, aspect)));
 
     public static Size Extent(int width, double aspect)
         => new(width, int.Max(1, int.CreateSaturating(double.Round(width / aspect, MidpointRounding.AwayFromZero))));
+
+    public static Size Within(int side, double aspect)
+        => Extent(aspect >= 1d ? side : int.Max(1, int.CreateSaturating(double.Round(side * aspect, MidpointRounding.AwayFromZero))), aspect);
+
+    public string Title(CultureInfo culture)
+        => this switch {
+            Whole => Wording.Write(culture, "Frame.Whole"),
+            Crop => Wording.Write(culture, "Frame.Crop"),
+            Proportion { Wide: 1, Tall: 1 } => Wording.Write(culture, "Frame.Square"),
+            Proportion { Wide: var wide, Tall: var tall } => Wording.Write(culture, "Frame.Ratio", ("wide", wide), ("tall", tall)),
+            Paper { Size.Name: var name, Orientation: var orientation } => Wording.Write(culture,
+                orientation == SheetOrientation.Portrait ? "Frame.Portrait" : "Frame.Landscape", ("sheet", name)),
+        };
 
     public static RegionInfo RegionOf(CultureInfo culture) => culture.IsNeutralCulture || culture.Equals(CultureInfo.InvariantCulture) ? RegionInfo.CurrentRegion : new(culture.Name);
 
@@ -68,28 +85,5 @@ internal closed record FrameRatio {
         => Aspect.Map(static factor => (double)(float)factor).IfNone(() => view is { Width: > 0, Height: > 0 } ? (double)view.Width / view.Height : 1d);
 
     public Option<UnitRect> Area(Size view)
-        => Aspect.Filter(_ => view is { Width: > 0, Height: > 0 })
-            .Map(wide => (float)wide * view.Height / view.Width)
-            .Map(static across => across switch {
-                > 1f => new Vector2(1f, 1f / across),
-                _ => new Vector2(across, 1f),
-            })
-            .Map(static share => new UnitRect(UnitPoint.Clamped((Vector2.One - share) / 2f), UnitPoint.Clamped((Vector2.One + share) / 2f)));
-
-    public UnitRect Resized(UnitRect prior, UnitRect moved, Size view)
-        => prior.Low == moved.Low ? Resized(prior, prior.Low, moved.High, view) : Resized(prior, prior.High, moved.Low, view);
-
-    public UnitRect Resized(UnitRect prior, UnitPoint fixedCorner, UnitPoint pointer, Size view) {
-        Vector2 anchored = fixedCorner.Vector;
-        Vector2 direction = new(fixedCorner.X == prior.Low.X ? 1f : -1f, fixedCorner.Y == prior.Low.Y ? 1f : -1f);
-        Vector2 requested = (pointer.Vector - anchored) * direction;
-        Vector2 extent = Area(view).Map(area => {
-            Vector2 span = area.High.Vector - area.Low.Vector;
-            return span * float.Min(requested.X / span.X, requested.Y / span.Y);
-        }).IfNone(requested);
-        Vector2 moved = anchored + extent * direction;
-        return requested.X * view.Width >= 1f && requested.Y * view.Height >= 1f
-            ? new UnitRect(UnitPoint.Clamped(Vector2.Min(anchored, moved)), UnitPoint.Clamped(Vector2.Max(anchored, moved)))
-            : prior;
-    }
+        => Aspect.Filter(_ => view is { Width: > 0, Height: > 0 }).Map(proportion => UnitRect.Fitted(proportion, new Vector2(view.Width, view.Height)));
 }

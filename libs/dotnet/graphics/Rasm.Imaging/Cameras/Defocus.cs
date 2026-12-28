@@ -60,14 +60,14 @@ public closed record Defocus : IEffect<Defocus>, IDomains<Defocus> {
 
     public bool Idle => (float)Radius.Value is 0f || Aperture.Obstruction is 1d;
 
-    public EffectNeeds Needs => this is Depth ? new EffectNeeds { Guides = [GuideRole.Depth] } + Radius.Needs : Radius.Needs;
+    public EffectNeeds Needs => this is Depth ? new EffectNeeds { Guides = [PlaneRole.Depth] } + Radius.Needs : Radius.Needs;
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         BokehShape shape = new(Aperture, Fringe, CatEye, (float)Swirl.Radians, Highlights);
         return from radius in context.Varied(input, Radius)
                from blurred in this switch {
                    Uniform => Bokeh.Uniform(input, context.Extent, shape, radius, WrapMode.Clamp).Map(static pass => Some(pass)),
-                   Depth depth => from guide in context.Required(GuideRole.Depth)
+                   Depth depth => from guide in context.Required(PlaneRole.Depth)
                                   from camera in context.View
                                   from gathered in Bokeh.Depth(input, guide, shape, camera, radius, depth.FocusDistance, depth.Lens, depth.FocusNormal)
                                   select gathered,
@@ -79,8 +79,8 @@ public closed record Defocus : IEffect<Defocus>, IDomains<Defocus> {
         Fin<Option<Picture>> Focal(VaryingNumber radius, FieldPlacement placement, ShortSideLength extent, ShortSideLength feather, float aspect, int power)
             => from valid in Fault.Unless(aspect is >= 0f and < float.PositiveInfinity && (float)feather > 0f, ImagingReason.Range, (aspect, feather))
                from region in aspect switch {
-                   > 0f => DistanceField.Ellipse.Validated(new Vector2(extent * aspect, extent), 2f).Map(static DistanceField (ellipse) => ellipse),
-                   _ => new DistanceField.Box(new Vector2(float.PositiveInfinity, extent), 0f),
+                   > 0f => ShapePrimitive.Default.Sized(new Vector2(extent * aspect, extent)),
+                   _ => DistanceField.Shape.Box(new Vector2(float.PositiveInfinity, extent)),
                }
                from focal in Bokeh.Focal(input, shape, context.Extent, region, context.Frame(placement), feather, power, radius)
                select Some(focal);

@@ -2,16 +2,11 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Numerics;
 using System.Runtime.Intrinsics;
-using System.Text.Json;
-using System.Text.Json.Nodes;
 using CommunityToolkit.HighPerformance;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
-using Rasm.Materials.Designs;
-using Rasm.Materials.Interchange;
 using Rasm.Materials.Maps;
 using Rasm.Testing;
 using UnitsNet;
@@ -21,49 +16,12 @@ namespace Rasm.Materials.Tests;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class MaterialMapsTests(Fixtures fixtures) {
+public sealed class MaterialMapsTests {
     private static PixelFrame Row(params ReadOnlySpan<Vector4> texels) => PixelFrame.Row(texels, new PixelContent.Values()).ThrowIfFail();
 
     private static PixelFrame Photograph(Vector4 texel) => PixelFrame.Row([texel], new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.Srgb)).ThrowIfFail();
 
     private static material_texel Sampled(MaterialMaps maps, int x) => maps.Sample(new(x, 0)).IfNone(static () => throw new InvalidOperationException(nameof(MaterialMaps.Sample)));
-
-    private async Task<MaterialMaps> ReturnedAsync(MaterialMaps maps, bool multipart) {
-        string path = await fixtures.PathAsync("material.exr");
-        CancellationToken token = TestContext.Current.CancellationToken;
-        await using (FileStream stream = File.Create(path))
-            await maps.Exr(multipart).Write(FileMetadata.Empty, stream).RunAsync(token);
-        return await MaterialExr.Read(path).RunAsync(token);
-    }
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task EveryPropertyOfEveryTexelReturnsFromItsFile(bool multipart) {
-        static Vector4 Second(int index) => new Vector4(4f, 3f, 2f, 1f) / (index + 1);
-        MaterialMaps maps = MaterialMaps.Of(MaterialValues.Empty, material_texel.Stored.Map(static (channel, index) =>
-            PropertyPlane.Of(channel.Property, Row(new Vector4(1f, 2f, 3f, 4f) * (index + 1), Second(index))))).ThrowIfFail();
-        material_texel texel = Sampled(await ReturnedAsync(maps, multipart), 1);
-
-        Assert.All(material_texel.Stored.Map(static (channel, index) => (channel, index)), row => {
-            Vector4 actual = texel.Values(row.channel.Property);
-            Assert.All(Enumerable.Range(0, row.channel.Lanes), lane => Assert.Equal(Second(row.index)[lane], actual[lane]));
-        });
-    }
-
-    [Fact]
-    public async Task PropertiesWithoutAMapReturnFromTheFileAsTheirUniformValue() {
-        material_texel uniform = material_texel.Unformed.With(material_property.edge_tint, [0.95f, 0.75f, 0.5f]).With(material_property.haze, [1f, 0.5f, 0.25f, 0.25f])
-            .With(material_property.coat, [0.75f, 0.5f, 0.25f, 0.5f]);
-        MaterialMaps maps = MaterialMaps.Of(MaterialValues.Of(uniform), [
-            PropertyPlane.Of(material_property.specular_roughness, Row(new Vector4(0.125f))), PropertyPlane.Of(material_property.height, Row(new Vector4(2f))),
-        ]).ThrowIfFail();
-
-        material_texel expected = uniform.With(material_property.specular_roughness, [0.125f]).With(material_property.height, [2f]).With(material_property.coat_height, [2f]);
-        material_texel texel = Sampled(await ReturnedAsync(maps, multipart: false), 0);
-
-        Assert.All(material_texel.Stored, channel => Assert.Equal(expected.Values(channel.Property), texel.Values(channel.Property)));
-    }
 
     [Theory]
     [InlineData(0f, 0d)]
@@ -95,37 +53,6 @@ public sealed class MaterialMapsTests(Fixtures fixtures) {
         => Assert.Equal(
             new material_texture { color = Vector128.Create(0.02f, 0.02f, 0.02f, 1f), roughness = 0.02f, ior = 1f, film = 0.42f, film_ior = 1.33f },
             MaterialPresets.material_texture_soap_film);
-
-    [Fact]
-    public void AControlOfOneLaneStatesItsPlaceItsScalarAndItsEnds() {
-        material_varying control = MaterialSurface.Vary(static (ref material_texture stage) => ref stage.film, 0.25f, 0.75f).Control;
-
-        Assert.Equal((60u, 1u, material_scalar.float32, 0.25f, 0.75f), (control.offset, control.lanes, control.scalar, control.least.X, control.most.X));
-    }
-
-    [Fact]
-    public void ASurfaceUsedTwiceIsFormedOnceAndBeforeWhatReadsIt() {
-        MaterialSurface stone = MaterialSurface.Of(default(material_texture));
-        MaterialSurface wet = stone.Then(default(material_texture));
-        MaterialSurface joined = stone.Joined(wet, default(material_mixture));
-
-        Assert.Equal(Seq(stone, wet, joined), joined.Ordered);
-    }
-
-    [Theory]
-    [InlineData("unheard_of", 1f)]
-    [InlineData("specular_roughness", 0.5f, 0.5f)]
-    [InlineData("specular_roughness", 7f)]
-    public async Task ATexelAttributeOutsideItsListingIsRefused(string name, params float[] lanes) {
-        string path = await fixtures.PathAsync("refused.exr");
-        CancellationToken token = TestContext.Current.CancellationToken;
-        MaterialMaps maps = MaterialMaps.Of(MaterialValues.Empty, [PropertyPlane.Of(material_property.height, Row(Vector4.One))]).ThrowIfFail();
-        ImageFile.Exr file = maps.Exr();
-        await using (FileStream stream = File.Create(path))
-            await (file with { Fields = file.Fields.SetItem("material:texel", new JsonObject { [name] = JsonSerializer.SerializeToNode(lanes) }.ToJsonString()) }).Write(FileMetadata.Empty, stream).RunAsync(token);
-
-        Assert.NotEmpty((await MaterialExr.Read(path).RequireFailureAsync()).Faults<ImagingReason>());
-    }
 
     [Fact]
     public void MapsOfDifferentExtentsAreRefused()
@@ -174,6 +101,17 @@ public sealed class MaterialMapsTests(Fixtures fixtures) {
         Error failure = await MaterialMaps.Joined(s_wall, windows, static _ => throw new InvalidOperationException("formed")).RequireFailureAsync();
 
         Assert.Equal(overlapping ? ImagingReason.Repeated : ImagingReason.Missing, Assert.Single(failure.Reasons<ImagingReason>()));
+    }
+
+    [Fact]
+    public void FacesLaidApartKeepTheirTexelsAndTheGapTakesTheirMean() {
+        static MaterialMaps Face(float age, float lot)
+            => MaterialMaps.Of(MaterialValues.Empty.With(material_property.lot, [lot, 0f]), [PropertyPlane.Of(material_property.age, Row(new(age), new(age + 2f)))]).ThrowIfFail();
+        MaterialMaps wall = MaterialMaps.Laid(PixelExtent.Validated(5, 1).ThrowIfFail(), new MapPlacement.Unwrapped(), [(new(0, 0), Face(0f, 3f)), (new(3, 0), Face(10f, 4f))]).ThrowIfFail();
+        float[] Read(material_property property) => [.. Enumerable.Range(0, 5).Select(x => wall.Sample(new(x, 0), property).IfNone(Vector4.Zero).X)];
+
+        Assert.Equal([0f, 2f, 6f, 10f, 12f], Read(material_property.age));
+        Assert.Equal([3f, 3f, 0f, 4f, 4f], Read(material_property.lot));
     }
 
     [Fact]

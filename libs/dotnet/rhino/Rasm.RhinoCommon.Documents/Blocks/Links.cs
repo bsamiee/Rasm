@@ -179,18 +179,16 @@ public static class Links {
     public static unsafe IO<Guid> CopyLinkedReference(RhinoDoc doc, Guid definition, Option<string> name = default, bool update = true)
         => Native.Available
             ? Commits.Write(doc, EditTransaction.Created(
-                IO.lift(() => Native.Value<Guid>(definition, copied => name.Match(
-                    Some: held => Native.Sent(held, text => DocumentNative.rhino_block_copy_linked_reference(doc.RuntimeSerialNumber, definition, &text, update, copied)),
-                    None: () => DocumentNative.rhino_block_copy_linked_reference(doc.RuntimeSerialNumber, definition, name: null, update, copied)))),
+                IO.lift(() => Native.Value<Guid>(definition, copy => Native.Sent(name, text =>
+                    DocumentNative.rhino_block_linked_copy(doc.RuntimeSerialNumber, definition, text, update, copy)))),
                 made => Definitions.Remove(doc, made, Prune.Delete, deleteReferences: true)))
             : IO.fail<Guid>(Native.Unavailable);
 
     public static unsafe IO<Unit> Keep(RhinoDoc doc, Guid definition, Option<string> name = default)
         => Native.Available
             ? Commits.Write(doc,
-                IO.lift(() => Native.Value<byte>(definition, _ => name.Match(
-                    Some: held => Native.Sent(held, text => DocumentNative.rhino_block_keep(doc.RuntimeSerialNumber, definition, &text)),
-                    None: () => DocumentNative.rhino_block_keep(doc.RuntimeSerialNumber, definition, name: null))))).Map(static _ => unit)
+                IO.lift(() => Native.Value<Unit>(definition, _ => Native.Sent(name, text =>
+                    DocumentNative.rhino_block_promote(doc.RuntimeSerialNumber, definition, text)))))
             : IO.fail<Unit>(Native.Unavailable);
 
     // --- [UPDATES]
@@ -254,10 +252,10 @@ public static class Links {
 
     public static unsafe IO<Seq<LinkedLayer>> Layers(RhinoDoc doc, Guid definition, Seq<Guid> nested = default)
         => IO.lift(() => Native.Pinned(nested, ids => Native.Rows<rhino_linked_layer, LinkedLayer>(
-            definition, static row => new LinkedLayer(row.id, Look(row.authored), Look(row.current)), rows => DocumentNative.rhino_linked_layers_read(
+            definition, static row => new LinkedLayer(row.id, Settings(row.reference_file), Settings(row.current)), rows => DocumentNative.rhino_block_linked_layers_read(
                 doc.RuntimeSerialNumber, definition, ids, (nuint)nested.Count, *rows)))).OnMainThread;
 
-    private static ReferencedLayerState Look(rhino_layer_look row)
+    private static ReferencedLayerState Settings(rhino_layer_settings row)
         => new(
             Native.Argb(row.color),
             row.has_plot_color ? Some(Native.Argb(row.plot_color)) : None,

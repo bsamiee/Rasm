@@ -125,7 +125,7 @@ struct Deposit {
     }
 
     auto laid(const Surface_state held, const material_deposit matter, const Dual<2> area) const -> Surface_state {
-        const Dual<2> hidden = area * shading::removed_share(depth * matter.scattering);
+        const Dual<2> hidden = area * -expm1(depth * -matter.scattering);
         return held.raised(depth * area)
             .with<&Surface_state::deposit, &Surface_state::pores, &Surface_state::flakes>(
                 held.deposit + (1.0F - held.deposit) * hidden.value, mix(held.pores, matter.porosity, hidden), held.flakes.thinned(1.0F - hidden.value));
@@ -265,18 +265,21 @@ static inline auto shade_deposit(const metal_surface_properties host, const mate
         const float3 through = metal::max((film * 2.0F).direct().color(reflected), 0.0F);
         const float shown = metal::max3(through.x, through.y, through.z);
         const float3 ground = host.base.rgb * (host.base.a * (1.0F - host.conductor.a));
-        const float3 color = metal::min(safe_div(film.over(Band_spectrum::reflecting(ground)).color(), float3(1.0F - host.conductor.a * shown)), 1.0F);
+        const Band_spectrum seen = film.over(Band_spectrum::reflecting(ground, host.metamerism));
+        const float3 color = metal::min(safe_div(seen.color(), float3(1.0F - host.conductor.a * shown)), 1.0F);
         const auto cover = with<&metal_surface_properties::diffuse_roughness,
+            &metal_surface_properties::metamerism,
             &metal_surface_properties::ior,
             &metal_surface_properties::opacity,
             &metal_surface_properties::thickness,
             &metal_surface_properties::thin_wall,
             &metal_surface_properties::fuzz>(
-            dielectric_surface(color, tone.roughness), 1.0F, metal::mix(matter.ior, air, matter.porosity), host.opacity, host.thickness, host.thin_wall, float4(color, matter.fuzz));
+            dielectric_surface(color, tone.roughness), 1.0F, seen.metamerism(), metal::mix(matter.ior, air, matter.porosity), host.opacity, host.thickness, host.thin_wall, float4(color, matter.fuzz));
         const auto filmed = host.film_weight > 0.0F ? host
                                                     : with<&metal_surface_properties::film_weight, &metal_surface_properties::film_thickness, &metal_surface_properties::film_ior>(
                                                           host, 1.0F - matter.porosity, micrometers * depth, matter.ior);
-        const auto veiled = with<&metal_surface_properties::base, &metal_surface_properties::conductor>(filmed, cover.base, host.conductor * float4(safe_div(through, float3(shown)), 1.0F));
+        const auto veiled = with<&metal_surface_properties::base, &metal_surface_properties::metamerism, &metal_surface_properties::conductor>(
+            filmed, cover.base, cover.metamerism, host.conductor * float4(safe_div(through, float3(shown)), 1.0F));
         return phase_mixed(veiled, cover, metal::saturate(1.0F - shown));
     };
     return depth > 0.0F ? covered() : host;
@@ -334,7 +337,7 @@ static inline auto stained(const Surface_state held, const material_deposit matt
         const Dual<2> loose = held.surroundings.loose + fallen;
         const float3 mixed = metal::mix(held.surroundings.matter, float3(matter.dried.color), safe_div(fallen.value, loose.value));
         const auto crumbs = with<&metal_surface_properties::diffuse_roughness>(dielectric_surface(float3(matter.dried.color), 1.0F), 1.0F);
-        return grown.replaced(crumbs, shading::removed_share(fallen * matter.scattering), grown.constituent, matter.porosity)
+        return grown.replaced(crumbs, -expm1(fallen * -matter.scattering), grown.constituent, matter.porosity)
             .with<&Surface_state::surroundings, &Surface_state::coat>(with<&Surface_surroundings::loose, &Surface_surroundings::matter>(grown.surroundings, loose, mixed), grown.coat + fallen);
     };
     return remains > 0.0F ? shed() : grown;

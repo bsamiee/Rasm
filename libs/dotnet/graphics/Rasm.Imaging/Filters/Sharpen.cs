@@ -1,6 +1,6 @@
 using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Quantities;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 
@@ -8,11 +8,7 @@ namespace Rasm.Imaging.Filters;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record Sharpen(float Sharpness = 0.5f) : IEffect<Sharpen>, IDomains<Sharpen> {
-    public static Seq<DomainRule<Sharpen>> Domains { get; } = [
-        DomainRule.Of(static (Sharpen state) => state.Sharpness, static _ => Scale.Free.Within(0d, 8d) with { Usual = Some((0d, 2d)) }),
-    ];
-
+public sealed record Sharpen([property: Range(0d, 8d), Usual(0d, 2d)] float Sharpness = 0.5f) : IEffect<Sharpen> {
     public static Sharpen Default { get; } = new();
 
     public ShortSideLength Radius { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(1d));

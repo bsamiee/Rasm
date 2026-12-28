@@ -26,29 +26,16 @@ public closed record WireCutter {
     }
 }
 
-[SmartEnum]
-public sealed partial class BrepPartition {
-    public static readonly BrepPartition Disjoint = new(static brep =>
-        Shapes<Brep>.Mapped(() => (Brep.SplitDisjointPieces(brep, out List<int[]> map), map)).Bind(parts => parts.Values.IsEmpty
-            ? Scopes.Transfer(Calls.Of(brep.DuplicateBrep), BrepEdit.Outward).Map(whole => new BrepPieces(whole) { Sources = [toSeq(Range(0, brep.Faces.Count))] })
-            : IO.pure(new BrepPieces(parts.Values) { Sources = parts.Sources })));
-    public static readonly BrepPartition Regions = new(static brep =>
-        from regions in IO.lift(() => toSeq(brep.GetRegions()).Filter(static region => region.IsFinite).Strict())
-        from pieces in Scopes.Transfer(regions.Map(static region => Calls.Of(region.BoundaryBrep)).Strict())
-        select new BrepPieces(pieces) {
-            Sources = regions.Map(static region => toSeq(region.GetFaceSides().Select(static side => side.Face.FaceIndex).Distinct())).Strict(),
-        });
-
-    [UseDelegateFromConstructor]
-    internal partial IO<BrepPieces> Parted(Brep brep);
-}
-
 public closed record BrepCut : IOperation<Brep, BrepPieces> {
     public sealed record ByBreps(IterableNE<Brep> Cutters) : BrepCut {
         public bool Trim { get; init; }
+
+        public bool RaiseTolerance { get; init; }
     }
 
-    public sealed record ByPlane(Plane Plane) : BrepCut;
+    public sealed record ByPlane(Plane Plane) : BrepCut {
+        public bool Cap { get; init; } = true;
+    }
 
     public sealed record ByCurves(IterableNE<Curve> Cutters) : BrepCut;
 
@@ -60,7 +47,17 @@ public closed record BrepCut : IOperation<Brep, BrepPieces> {
         public bool SplitKinkyFaces { get; init; }
     }
 
-    public sealed record IntoPieces(BrepPartition By) : BrepCut;
+    public static BrepCut Disjoint { get; } = new Plain(nameof(Disjoint), Shells);
+    public static BrepCut Regions { get; } = new Plain(nameof(Regions), static brep =>
+        from regions in IO.lift(() => toSeq(brep.GetRegions()).Filter(static region => region.IsFinite).Strict())
+        from pieces in Scopes.Transfer(regions.Map(static region => Calls.Of(region.BoundaryBrep)).Strict())
+        select new BrepPieces(pieces) {
+            Sources = regions.Map(static region => toSeq(region.GetFaceSides().Select(static side => side.Face.FaceIndex).Distinct())).Strict(),
+        });
+
+    private sealed record Plain(string Name, Func<Brep, IO<BrepPieces>> Parts) : BrepCut {
+        public override string ToString() => Name;
+    }
 
     public sealed record IntoFaces : BrepCut {
         public bool Meshes { get; init; }
@@ -81,7 +78,7 @@ public closed record BrepCut : IOperation<Brep, BrepPieces> {
             ByProjection by => [brep, .. by.Cutters],
             ByWire { Cutter: WireCutter.Closed closed } => [brep, .. closed.Curves],
             ByWire { Cutter: WireCutter.Open open } => [brep, open.Curve],
-            ByPlane or IntoPieces or IntoFaces or AtTangents or AtEdges => [brep],
+            ByPlane or Plain or IntoFaces or AtTangents or AtEdges => [brep],
         }, this switch {
             ByBreps { Trim: true, Cutters: var cutters } => Shapes.Successive((Kept: Seq(brep), Away: Seq<Brep>()), toSeq(cutters), (held, cutter) =>
                 Scopes.Captured(
@@ -91,14 +88,19 @@ public closed record BrepCut : IOperation<Brep, BrepPieces> {
                                 .Map(static pieces => pieces.Flatten().Strict())))).Bracket(), static parts => parts[1].AsEnumerable())
                     .Map(parts => (Kept: parts[0], Away: held.Away + parts[1])), static prior => prior.Kept.AsEnumerable())
                 .Map(static held => new BrepPieces(held.Kept) { CutAway = held.Away }),
-            ByBreps { Cutters: var cutters } => toSeq(cutters) switch {
-                [var cutter] => Calls.Many(() => (brep.Split(cutter, conditions.Tolerances.Absolute, out bool raised), raised), minimum: 0)
-                    .Map(static split => new BrepPieces(split.Values) { Findings = Conversions.Present<Finding>(split.Out, new Finding.ToleranceRaised([0])).ToSeq() }),
+            ByBreps { Cutters: var cutters, RaiseTolerance: var raise } => toSeq(cutters) switch {
+                [var cutter] => (
+                    from split in Scopes.Captured(Calls.Many(() => (brep.Split(cutter, conditions.Tolerances.Absolute, out bool raised), raised), minimum: 0),
+                        static made => made.Values.AsEnumerable())
+                    let findings = Conversions.Present<Finding>(split.Out, new Finding.ToleranceRaised(2d * conditions.Tolerances.Absolute, [0])).ToSeq()
+                    from accepted in IO.lift(Fault.Unless(raise || !split.Out, RhinoReason.Declined, findings))
+                    select new BrepPieces(split.Values) { Findings = findings }).BracketFail(),
                 var many => Calls.Many(() => brep.Split(many, conditions.Tolerances.Absolute), minimum: 0).Map(static pieces => new BrepPieces(pieces)),
             },
-            ByPlane { Plane: var plane } => Scopes.Transfer(Seq(
-                    Calls.Many(() => brep.Trim(plane, conditions.Tolerances.Absolute), minimum: 0),
-                    Calls.Many(() => brep.Trim(new Plane(plane.Origin, plane.YAxis, plane.XAxis), conditions.Tolerances.Absolute), minimum: 0)))
+            ByPlane { Plane: var plane, Cap: var cap } => Scopes.Transfer(Seq(plane, new Plane(plane.Origin, plane.YAxis, plane.XAxis)).Map(side => {
+                IO<Seq<Brep>> half = Calls.Many(() => brep.Trim(side, conditions.Tolerances.Absolute), minimum: 0);
+                return cap && brep.IsSolid ? BrepEdit.Outward(half, conditions.Tolerances.Absolute, requireSolid: true) : half;
+            }))
                 .Map(static parts => new BrepPieces(parts[0]) { CutAway = parts[1] }),
             ByCurves { Cutters: var cutters } => Calls.Many(() => brep.Split(cutters, conditions.Tolerances.Absolute), minimum: 0).Map(static pieces => new BrepPieces(pieces)),
             ByProjection { Cutters: var cutters, Normal: var normal, PlanView: var plan } =>
@@ -121,7 +123,7 @@ public closed record BrepCut : IOperation<Brep, BrepPieces> {
                  from kept in Calls.Many(() => cut.Kept, minimum: 0)
                  from away in Calls.Many(() => cut.Away, minimum: 0)
                  select new BrepPieces(kept) { CutAway = away }).BracketFail(),
-            IntoPieces { By: var partition } => partition.Parted(brep),
+            Plain plain => plain.Parts(brep),
             IntoFaces { Meshes: var meshes } =>
                 from pieces in Scopes.Transfer(toSeq(brep.Faces).Map(face => Calls.Of(() => face.DuplicateFace(meshes))))
                 select new BrepPieces(pieces) { Sources = pieces.Map(static (_, index) => Seq(index)).Strict() },
@@ -132,4 +134,9 @@ public closed record BrepCut : IOperation<Brep, BrepPieces> {
                 .Bind(held => Calls.Many(() => brep.UnjoinEdges(held), minimum: 0))
                 .Map(static pieces => new BrepPieces(pieces)),
         });
+
+    internal static IO<BrepPieces> Shells(Brep brep)
+        => Shapes<Brep>.Mapped(() => (Brep.SplitDisjointPieces(brep, out List<int[]> map), map)).Bind(parts => parts.Values.IsEmpty
+            ? Scopes.Transfer(Calls.Of(brep.DuplicateBrep), BrepEdit.Outward).Map(whole => new BrepPieces(whole) { Sources = [toSeq(Range(0, brep.Faces.Count))] })
+            : IO.pure(new BrepPieces(parts.Values) { Sources = parts.Sources }));
 }

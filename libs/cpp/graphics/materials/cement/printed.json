@@ -44,9 +44,9 @@
                                 { "opening": 0.01, "passing": 1.0 },
                                 { "opening": 0.006, "passing": 0.62 },
                                 { "opening": 0.003, "passing": 0.3 },
-                                { "opening": 0.0015, "passing": 0.1 }
-                            ],
-                            "finest": 0.0008
+                                { "opening": 0.0015, "passing": 0.1 },
+                                { "opening": 0.0008, "passing": 0.0 }
+                            ]
                         },
                         "volume": 0.4,
                         "film": 0.0004,

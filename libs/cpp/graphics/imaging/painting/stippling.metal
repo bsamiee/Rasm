@@ -5,6 +5,7 @@
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/random/sequences.h"
@@ -219,7 +220,7 @@ inline auto total(const device uint* const words) -> float { return float(words[
 
 [[kernel]] void imaging_stipple_measure(metal::texture2d<float, metal::access::read> darkness [[texture(0)]],
     metal::texture2d<float, metal::access::read> nearest [[texture(1)]],
-    device metal::atomic_uint* const sums [[buffer(0)]],
+    device imaging_stipple_sums* const sums [[buffer(0)]],
     const device uint* const owners [[buffer(1)]],
     const constant imaging_stipple_cells& layout [[buffer(2)]]) {
     const uint2 at = grid_position();
@@ -227,21 +228,18 @@ inline auto total(const device uint* const words) -> float { return float(words[
     const int2 site = labeled_sites(nearest.read(at)).xy;
     const uint weight = site.x >= 0 ? uint(metal::rint(darkness.read(at).r * float(UCHAR_MAX))) : 0U;
     const uint owner = weight != 0U ? cells.claim(owners[cells.pixel(uint2(site))]) : 0U;
-    const auto deposit = [&](const uint dot, const uint3 moments) {
-        device metal::atomic_uint* const words = sums + cells.sums(dot);
-        return deposited(words, moments.x) | deposited(words + 2U, moments.y) | deposited(words + 4U, moments.z);
-    };
+    const auto deposit = [&](const uint dot, const uint3 moments) { each(Steps<3U>(), [&](const uint lane) { add_wide(sums[dot].words[lane], long(moments[lane])); }); };
     const uint3 moments = weight * uint3(at, 1U);
     const uint heard = metal::simd_max(owner);
     const bool uniform = metal::simd_all(weight == 0U || owner == heard);
     const uint3 together = metal::simd_sum(moments);
-    static_cast<void>(uniform ? (metal::simd_is_first() && together.z != 0U ? deposit(heard, together) : 0U) : weight != 0U ? deposit(owner, moments) : 0U);
+    uniform ? (metal::simd_is_first() && together.z != 0U ? deposit(heard, together) : void()) : weight != 0U ? deposit(owner, moments) : void();
 }
 
 [[kernel]] void imaging_stipple_move(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> sites [[texture(1)]],
     const device uint* const owners [[buffer(0)]],
-    const device uint* const sums [[buffer(1)]],
+    const device imaging_stipple_sums* const sums [[buffer(1)]],
     const constant imaging_stipple& stipple [[buffer(2)]],
     const constant imaging_stipple_cells& layout [[buffer(3)]]) {
     const uint2 at = grid_position();
@@ -250,8 +248,8 @@ inline auto total(const device uint* const words) -> float { return float(words[
     const float4 held = sites.read(at);
     const auto moved = [&] {
         const uint2 pixel = metal::min(uint2(held.xy), cells.image() - 1U);
-        const device uint* const words = sums + cells.sums(dot);
-        const float weight = total(words + 4U);
+        const auto sum = [&](const uint lane) { return float(wide_sum(sums[dot].words[lane])); };
+        const float weight = sum(2U);
         const auto displaced = [&] {
             const uint phase = pcg(uint3(at, stipple.seed)).x % 8U;
             return fold(
@@ -266,7 +264,7 @@ inline auto total(const device uint* const words) -> float { return float(words[
                 [&](const float2 place) { return metal::all(place == held.xy); });
         };
         const auto centered = [&] {
-            const float2 middle = float2(total(words), total(words + 2U)) / weight + 0.5F;
+            const float2 middle = float2(sum(0U), sum(1U)) / weight + 0.5F;
             return metal::clamp(metal::mix(held.xy, middle, stipple.relaxation), 0.5F, float2(cells.image()) - 0.5F);
         };
         const float2 place = weight > 0.0F ? centered() : owners[cells.pixel(pixel)] != cells.claim(dot) ? displaced() : held.xy;
@@ -285,7 +283,7 @@ inline auto total(const device uint* const words) -> float { return float(words[
     metal::texture2d<float> form [[texture(5)]],
     metal::texture2d<float> stamp [[texture(6)]],
     const device uint* const owners [[buffer(0)]],
-    const device uint* const sums [[buffer(1)]],
+    const device imaging_stipple_sums* const sums [[buffer(1)]],
     const constant imaging_stipple& stipple [[buffer(2)]],
     const constant imaging_stipple_cells& layout [[buffer(3)]]) {
     constexpr metal::sampler smooth(metal::coord::normalized, metal::filter::linear, metal::address::clamp_to_edge);
@@ -303,7 +301,7 @@ inline auto total(const device uint* const words) -> float { return float(words[
             const uint dot = cells.claim(owners[cells.pixel(pixel)]);
             const float2 center = sites.read(cells.cell(dot)).xy;
             const float tone = darkness.read(pixel).r;
-            const float carried = metal::sqrt(total(sums + cells.sums(dot) + 4U) / (M_PI_F * float(UCHAR_MAX)));
+            const float carried = metal::sqrt(float(wide_sum(sums[dot].words[2])) / (M_PI_F * float(UCHAR_MAX)));
             const float radius = metal::clamp(metal::mix(metal::mix(limits.x, limits.y, metal::sqrt(tone)), carried, stipple.carrying), limits.x, limits.y);
             const float opacity = stipple.faint > 0.0F ? metal::smoothstep(0.0F, stipple.faint, tone) : float(tone > 0.0F);
             const Orientation along = metal::is_null_texture(form) ? Orientation{float2(1.0F, 0.0F), 0.0F} : Orientation::of(form.sample(smooth, center / image).xyz);

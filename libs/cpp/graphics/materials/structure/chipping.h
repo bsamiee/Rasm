@@ -14,6 +14,7 @@
 #include "graphics/shading/random/distributions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
+#include "roughness.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -28,7 +29,7 @@ typedef struct ROLE(finish, 0.3F) material_chipping {
     float size PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Diameter of the largest chip") USUAL(0.004F, 0.04F);
     float slope PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Depth of a chip over its radius") USUAL(0.2F, 0.6F);
     float jag PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of a broken face over the depth of its chip") USUAL(0.1F, 0.4F);
-    float raggedness PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Height each halving keeps on a broken face") USUAL(0.5F, 0.6F);
+    float hurst PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Hurst exponent of a broken face, 1 for smooth bays, 0.4 for ragged ones and 4 for one size alone") USUAL(0.7F, 1.0F);
     float gathering PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance from the border over which chips thin out, 0 for chips on the border alone") USUAL(0.0F, 0.1F);
     uint32_t halvings PARAMETER(parameter_unit_one, 0, 6, "Halvings from the largest chip to the smallest, each size taking an equal share");
 #ifdef __METAL_VERSION__
@@ -66,7 +67,7 @@ static inline auto border_normal(const Surface_location at, const Dual<2> outlin
 inline auto material_chipping::lost(const Dual<2> outline, const Dual<2> face, const Surface_location stock, const uint key) const -> Chipped {
     const auto broken = [&] {
         const Dual_vector<2, 2> normal = border_normal(stock, outline);
-        const Dual<2> jagged = min(ruggedness(stock, size, raggedness, branch(key, 1U)) * jag, farthest_deviation * jag);
+        const Dual<2> jagged = min(rough(stock, size, hurst, branch(key, 1U)) * jag, farthest_deviation * jag);
         const auto bitten = [&](const Chipped held, const Boolean_element<2> chip) {
             const Dual<2> middle = outline - dot(normal, chip.local) * chip.radius + inside(chip.radius, chip.draw.y);
             const Dual<2> attached = shape_coverage(-middle, metal::sqrt(metal::max(middle.slope_variance(), 0.0F)));

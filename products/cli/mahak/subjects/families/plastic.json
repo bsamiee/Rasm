@@ -6,7 +6,7 @@
         "formed": [
             { "stage": "material_compound", "base": "polyethylene_black", "body": { "color": [0.016, 0.016, 0.016], "roughness": 0.3 } },
             { "stage": "material_marks", "base": "vdi_18" },
-            { "stage": "material_bosses", "base": "dimples" }
+            { "stage": "material_stamping", "base": "dimples" }
         ]
     },
     {
@@ -26,7 +26,7 @@
             { "stage": "material_compound", "base": "abs_white", "body": { "color": [0.366, 0.385, 0.407], "roughness": 0.33 } },
             { "stage": "material_marks", "base": "vdi_12" },
             { "stage": "material_scratches", "strokes": { "length": 0.03, "length_spread": 1.5, "width": 5e-5, "density": 0.03, "density_spread": 4.0, "curvature_spread": 18.0, "orientation_spread": 0.9 } },
-            { "stage": "material_scratches", "direction": 1.1, "strokes": { "length": 0.03, "density": 0.02, "density_spread": 5.0, "curvature_spread": 14.0, "orientation_spread": 0.5 } },
+            { "stage": "material_scratches", "lay": { "direction": 1.1 }, "strokes": { "length": 0.03, "density": 0.02, "density_spread": 5.0, "curvature_spread": 14.0, "orientation_spread": 0.5 } },
             { "stage": "material_bloom", "base": "rubbed", "name": "rubbed" }
         ]
     },
@@ -58,7 +58,7 @@
         "width": 0.3,
         "formed": [
             { "stage": "material_compound", "base": "polyethylene", "body": { "color": [0.537, 0.513, 0.526] } },
-            { "stage": "material_bosses", "base": "bubbles" },
+            { "stage": "material_stamping", "base": "bubbles" },
             { "stage": "material_tire_face", "tread": { "depth": 0.0012, "draft": 0.0016, "spacing": 0.0273, "width": [0.0006, 0.0006] } }
         ]
     },
@@ -84,10 +84,10 @@
                 "stage": "material_solid",
                 "base": "resin",
                 "matrix": { "absorption": [9000, 2200, 420], "scattering": [2600, 2600, 2600], "ior": 1.49 },
-                "zoning": { "second": { "absorption": [1500, 700, 260], "scattering": [6000, 6000, 6000], "ior": 1.49 }, "share": 0.35, "content": { "clouds": { "size": 0.012, "stretch": 1.0, "contrast": 2.6, "persistence": 0.841 } } },
+                "zoning": { "second": { "absorption": [1500, 700, 260], "scattering": [6000, 6000, 6000], "ior": 1.49 }, "share": 0.35, "content": { "clouds": { "size": 0.012, "stretch": 1.0, "contrast": 2.6, "hurst": 0.25 } } },
                 "inclusions": [{ "content": 0.0 }, { "content": 0.0 }],
-                "cords": { "height": 0.0, "width": 0.0 },
-                "faces": [{ "swell": { "height": 0.0, "width": 0.0 }, "roughness": 0.48 }, { "swell": { "height": 0.0, "width": 0.0 } }],
+                "cords": { "amplitude": 0.0 },
+                "faces": [{ "swell": { "amplitude": 0.0 }, "roughness": 0.48 }, { "swell": { "amplitude": 0.0 } }],
                 "thickness": 0.012
             }
         ]

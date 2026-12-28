@@ -32,6 +32,7 @@ namespace {
 
 using scheduling::buffer;
 using scheduling::each_row;
+using scheduling::greatest_finite;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
@@ -63,10 +64,9 @@ struct Mirrored_levels {
 // --- [REFUSALS]
 
 auto ordered(std::span<const float> levels) -> std::expected<void, scheduling_refusal> {
-    constexpr auto widest = double{std::numeric_limits<float>::max()};
     return each_row(levels, [&](float level, std::uint32_t row) {
         const auto least = row == 1U ? std::numeric_limits<float>::lowest() : std::nextafter(levels[row - 2U], std::numeric_limits<float>::infinity());
-        return within("levels", level, least, widest, row);
+        return within("levels", level, least, greatest_finite, row);
     });
 }
 

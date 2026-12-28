@@ -17,9 +17,19 @@ namespace Rasm.RhinoCommon.Capture;
 
 public sealed record DepthObject(uint Id, GeometryBase Geometry, Option<MeshingParameters> Mesh = default);
 
-public enum DepthComparison { Nearer, NearerOrEqual, Farther, FartherOrEqual, Always }
+public enum DepthComparison {
+    Nearer = (int)rhino_depth_comparison.nearer,
+    NearerOrEqual = (int)rhino_depth_comparison.nearer_or_equal,
+    Farther = (int)rhino_depth_comparison.farther,
+    FartherOrEqual = (int)rhino_depth_comparison.farther_or_equal,
+    Always = (int)rhino_depth_comparison.always,
+}
 
-public enum DepthFacing { Both, Front, Back }
+public enum DepthFacing {
+    Both = (int)rhino_depth_facing.both,
+    Front = (int)rhino_depth_facing.front,
+    Back = (int)rhino_depth_facing.back,
+}
 
 public closed record DepthSource {
     public sealed record Drawn(ViewportTarget Viewport, Option<Size> Size = default, Option<Rectangle> Region = default) : DepthSource {
@@ -109,11 +119,10 @@ public closed record DepthSource {
             })).Bind(rows => rows.Head.ToFin(Fault.Of(RhinoReason.Missing, viewport))).Bind(identity);
 
     private static unsafe Fin<DepthReading> Decoded(rhino_depth_snapshot snapshot, Drawn drawn) {
-        rhino_depth_frame frame = snapshot.samples;
-        Rectangle area = frame.area;
-        Transform world = frame.pixel_to_world;
-        Size extent = new(frame.frame_width, frame.frame_height);
+        Rectangle area = snapshot.area;
+        Transform world = snapshot.pixel_to_world;
         rhino_frame_pass pass = snapshot.pass;
+        Size extent = new(pass.frame_width, pass.frame_height);
         DepthProjection.Buffer project = new(world);
         DepthRegistration registration = new(drawn.Size.IsSome ? DepthProducer.ViewCapture : DepthProducer.Drawn, DepthCoordinates.Buffer, extent, area) {
             Viewport = Some((snapshot.document, (Guid)pass.viewport)),
@@ -122,11 +131,11 @@ public closed record DepthSource {
                 FramebufferSize = new Size(pass.framebuffer_width, pass.framebuffer_height), DpiScale = pass.dpi_scale,
             }),
             Projection = Some<DepthProjection>(project),
-            ColorArea = frame.color is null ? None : Some(frame.color->region),
+            ColorArea = snapshot.color is null ? None : Some(snapshot.color->region),
         };
-        return from valid in Fault.Unless(Fits(area.Size) && world.IsValid && frame.bottom_up is not null, RhinoReason.Invalid, area)
-               let depths = Copied(frame.bottom_up, area.Size)
-               from bitmap in frame.color is null ? Option<Bitmap>.None : PixelView.Read(*frame.color, static source => source.ToBitmap()).Bind(identity).Map(Some)
+        return from valid in Fault.Unless(Fits(area.Size) && world.IsValid && snapshot.bottom_up is not null, RhinoReason.Invalid, area)
+               let depths = Copied(snapshot.bottom_up, area.Size)
+               from bitmap in snapshot.color is null ? Option<Bitmap>.None : PixelView.Read(*snapshot.color, static source => source.ToBitmap()).Bind(identity).Map(Some)
                select DepthReading.Buffered(registration, depths, project, bitmap);
     }
 
@@ -168,47 +177,25 @@ public closed record DepthSource {
         => Scopes.Acquired(IO.liftAsync(environment => Task.Run(() => Created(computed, projection), environment.Token))
                 .Bind(static created => IO.lift(created)),
             static scene => IO.lift(() => HostNative.rhino_depth_scene_destroy((rhino_depth_scene*)scene)))
-            .Bind(scene => IO.liftAsync(environment => Task.Run(() => Native.Cancelable(
-                stop => Bands(scene, computed, area, stop, environment.Token), environment.Token), environment.Token)).Bind(static bands => IO.lift(bands)))
+            .Bind(scene => IO.liftAsync(environment => Task.Run(() => {
+                Fin<(double[] Depths, uint[]? Ids)> sampled = Native.Cancelable(stop => Sampled(scene, computed, area, stop), environment.Token);
+                environment.Token.ThrowIfCancellationRequested();
+                return sampled;
+            }, environment.Token)).Bind(static sampled => IO.lift(sampled)))
             .Bracket();
 
-    private static Fin<(double[] Depths, uint[]? Ids)> Bands(nint scene, Computed computed, Rectangle area, rhino_cancellation stop, CancellationToken token) {
-        rhino_depth_comparison comparison = computed.Comparison switch {
-            DepthComparison.Nearer => rhino_depth_comparison.nearer,
-            DepthComparison.NearerOrEqual => rhino_depth_comparison.nearer_or_equal,
-            DepthComparison.Farther => rhino_depth_comparison.farther,
-            DepthComparison.FartherOrEqual => rhino_depth_comparison.farther_or_equal,
-            DepthComparison.Always => rhino_depth_comparison.always,
-            _ => throw new ArgumentOutOfRangeException(nameof(computed)),
-        };
-        rhino_depth_facing facing = computed.Facing switch {
-            DepthFacing.Both => rhino_depth_facing.both,
-            DepthFacing.Front => rhino_depth_facing.front,
-            DepthFacing.Back => rhino_depth_facing.back,
-            _ => throw new ArgumentOutOfRangeException(nameof(computed)),
-        };
-        int workers = int.Min(computed.Workers.IfNone(() => System.Environment.ProcessorCount), area.Height);
-        int bands = workers is 1 ? 1 : (int)long.Min((long)workers * computed.BandsPerWorker, area.Height);
+    private static unsafe Fin<(double[] Depths, uint[]? Ids)> Sampled(nint scene, Computed computed, Rectangle area, rhino_cancellation stop) {
         double[] depths = GC.AllocateUninitializedArray<double>(area.Width * area.Height);
         uint[]? ids = computed.IncludeIds ? GC.AllocateUninitializedArray<uint>(depths.Length) : null;
-        Fin<Unit>[] outcomes = new Fin<Unit>[bands];
-        _ = Parallel.For(0, bands, new ParallelOptions { CancellationToken = token, MaxDegreeOfParallelism = workers }, band => {
-            int top = (int)((long)area.Height * band / bands);
-            int bottom = (int)((long)area.Height * (band + 1) / bands);
-            Rectangle crop = new(area.X, area.Y + top, area.Width, bottom - top);
-            outcomes[band] = Band(scene, crop, comparison, facing, area.Width * top, depths, ids, stop);
-        });
-        return toSeq(outcomes).Traverse(identity).As().Map(_ => (Depths: depths, Ids: ids));
-    }
-
-    private static unsafe Fin<Unit> Band(nint scene, Rectangle crop, rhino_depth_comparison comparison, rhino_depth_facing facing, int start,
-        double[] depths, uint[]? ids, rhino_cancellation stop)
-        => Native.Value<Unit>(crop, _ => {
-            int count = crop.Width * crop.Height;
-            fixed (double* depth = depths.AsSpan(start, count))
-            fixed (uint* hits = ids is null ? [] : ids.AsSpan(start, count)) {
-                rhino_depth_band band = new() { area = crop, comparison = comparison, facing = facing, depths = depth, ids = hits, count = (nuint)count, cancellation = stop };
-                return HostNative.rhino_depth_scene_sample((rhino_depth_scene*)scene, &band);
+        return Native.Value<Unit>(area, _ => {
+            fixed (double* depth = depths)
+            fixed (uint* hits = ids) {
+                rhino_depth_request request = new() {
+                    area = area, comparison = (rhino_depth_comparison)computed.Comparison, facing = (rhino_depth_facing)computed.Facing, depths = depth, ids = hits,
+                    count = (nuint)depths.Length, cancellation = stop, workers = (uint)computed.Workers.IfNone(0), bands_per_worker = (uint)computed.BandsPerWorker,
+                };
+                return HostNative.rhino_depth_scene_sample((rhino_depth_scene*)scene, &request);
             }
-        });
+        }).Map(_ => (Depths: depths, Ids: ids));
+    }
 }

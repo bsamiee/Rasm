@@ -1,3 +1,4 @@
+internal import CustomDump
 internal import Fixtures
 @unsafe @preconcurrency internal import Metal
 internal import TestSupport
@@ -17,6 +18,10 @@ private let shaders = """
         texture2d<float, access::write> output [[texture(0)]], texture2d<float, access::read> input [[texture(1)]], constant float& gain [[buffer(0)]], uint2 at [[thread_position_in_grid]]) {
         output.write(input.read(at) * gain, at);
     }
+
+    vertex float4 cornered(uint corner [[vertex_id]]) { return float4(corner % 2 == 0 ? -1 : 1, corner < 2 ? -1 : 1, 0, 1); }
+
+    fragment float4 white() { return float4(1); }
     """
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -47,6 +52,16 @@ private let shaders = """
         }
     }
 
+    @Test func everyDrawOfABatchReadsItsOwnRunOfIndices() async throws {
+        let device = try GPU.current.device
+        let library = try await PipelineLibrary.compiled(from: shaders, on: device)
+        let target = try device.output(.r8, 8, 8)
+        let indices = try device.buffer([3, 0, 1, 2, 2, 1, 3] as [UInt16])
+        let halves = [1..<4, 4..<7].map { run in Pass.Draw.indexed(.triangle, indexType: .uint16, indexBuffer: indices, indices: run) }
+        _ = try await Renderer(device: device).run([.render(into: target) { Pass.RenderCommand.draw(.functions(vertex: "cornered", fragment: "white", library: .pipeline(library)), .batch(halves)) }])
+        expectNoDifference(try target.raster(.r8), Raster(width: 8, height: 8) { _, _ in .max })
+    }
+
     // --- [TIMING]
 
     @Test func aMeasuredProgramStatesATimeForEachOfItsPassesInOrder() async throws {
@@ -60,6 +75,37 @@ private let shaders = """
         let metrics = try await Renderer.shared(for: device).run(passes, measurePasses: true)
         #expect(metrics.passTimings.map(\.label) == ["inked", "scaled"])
         #expect(metrics.passTimings.compactMap(\.duration).count { $0 > .zero } == 2)
+    }
+
+    @Test func aTimeTakenBeforeTheFirstDispatchOfAPassPrecedesItsWorkAndLeavesItItsPipeline() async throws {
+        let device = try GPU.current.device
+        let side = 2_048
+        let output = try device.output(.rgba16, side, side)
+        let pipeline = try await PipelineLibrary.compiled(from: shaders, on: device).pipeline(for: ComputeRequest("inked"))
+        let heap = try CounterHeapPool(device: device).acquire()
+        _ = try await FrameRing(device: device).submit { graph throws(RenderingError) in
+            let ink = try graph.scratch.allocate(SIMD2<Float>(1, 0))
+            let table = try graph.argumentTable(buffers: [ink.binding], textures: [output])
+            try graph.computePass(usages: [PassResourceUsage(resource: output, access: .write(stages: .dispatch))]) { scope in
+                scope.setComputePipelineState(pipeline)
+                scope.setArgumentTable(table)
+                scope.writeTimestamp(counterHeap: heap, index: 0)
+                scope.encoder.dispatchThreads(threadsPerGrid: MTLSize(width: side, height: side, depth: 1), threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1))
+                scope.writeTimestamp(counterHeap: heap, index: 1)
+            }
+        }.completion()
+        let entries = try #require(try heap.resolveCounterRange(0..<2))
+        let times = entries.withUnsafeBytes { bytes in unsafe bytes.bindMemory(to: MTL4TimestampHeapEntry.self).map(\.timestamp) }
+        #expect(times[0] > 0)
+        #expect(times[1] > times[0])
+        #expect(try output.raster(.rgba16)[side - 1, side - 1] == SIMD4(1, 0, 0, 1))
+    }
+
+    @Test func aProgramWithMorePassesThanAHeapHoldsGetsALongerOne() throws {
+        let pool = CounterHeapPool(device: try GPU.current.device, configuration: .init(slotsPerHeap: 4, maxLiveHeaps: 1))
+        pool.release(try pool.acquire())
+        let heap = try pool.acquire(slots: 5)
+        #expect(heap.count >= 5)
     }
 
     @Test func aCounterHeapGivenBackTwiceIsLentOnce() throws {

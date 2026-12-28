@@ -11,7 +11,7 @@
         "emerald_glass": { "source": "refractiveindex.info specs/isuzu/filter/IVG550", "absorption": [826.9, 294.5, 1854.7], "ior": 1.5208, "dispersion": 0.016 },
         "opal_glass": { "source": "Scattering set so half a millimeter passes a quarter of the light, no measurement found", "absorption": [3.1, 1.0, 1.2], "scattering": [8000.0, 8000.0, 8000.0], "ior": 1.5234, "dispersion": 0.0156 }
     },
-    "material_wires": { "georgian": { "color": [0.56, 0.54, 0.52], "roughness": 0.32, "spacing": [0.0127, 0.0127], "diameter": 0.00048, "anisotropy": 0.6, "depth": 0.5, "stray": 0.0012 } },
+    "material_wires": { "georgian": { "color": [0.56, 0.54, 0.52], "roughness": 0.32, "spacing": [0.0127, 0.0127], "diameter": 0.00048, "anisotropy": 0.6, "depth": 0.5, "stray": 0.0005 } },
     "material_glass": {
         "float": { "sheet": { "matrix": "clear_glass", "faces": [{ "base": "floated" }, { "base": "floated" }], "thickness": 0.006 } },
         "low_iron": { "sheet": { "matrix": "low_iron_glass", "faces": [{ "base": "floated" }, { "base": "floated" }], "thickness": 0.01 } },
@@ -53,7 +53,7 @@
             "sheet": {
                 "matrix": { "absorption": [95.0, 22.0, 48.0], "ior": 1.5234, "dispersion": 0.0156 },
                 "inclusions": [{ "name": "drawn_seeds", "base": "drawn_seeds" }],
-                "cords": { "height": 3e-5, "width": 0.004 },
+                "cords": { "base": "melt", "amplitude": 1.24e-5, "wavelength": 0.004, "stretch": 2.0 },
                 "faces": [
                     { "name": "wavy", "base": "wavy" },
                     { "name": "rolled", "base": "rolled" }
@@ -130,7 +130,7 @@
                     { "name": "seeds", "base": "seeds" },
                     { "name": "stones", "base": "stones" }
                 ],
-                "cords": { "height": 0.0001, "width": 0.012 },
+                "cords": { "base": "melt", "amplitude": 4.14e-5, "wavelength": 0.012, "stretch": 1.6 },
                 "faces": [
                     { "name": "cast", "base": "cast" },
                     { "name": "wavy", "base": "wavy" }
@@ -138,6 +138,6 @@
                 "thickness": 0.022
             }
         },
-        "slumped": { "base": "low_iron", "mold": { "figures": [{ "pitch": [0.09, 0.09], "depth": -0.014, "rounding": 0.9, "scatter": 0.35, "spread": 0.3 }], "swell": { "height": 0.002, "width": 0.16 }, "seed": 2 }, "pane": 1 }
+        "slumped": { "base": "low_iron", "mold": { "figures": [{ "pitch": [0.09, 0.09], "depth": -0.014, "rounding": 0.9, "scatter": 0.35, "spread": 0.3 }], "swell": { "base": "melt", "amplitude": 0.000827, "wavelength": 0.16 }, "seed": 2 }, "pane": 1 }
     }
 }

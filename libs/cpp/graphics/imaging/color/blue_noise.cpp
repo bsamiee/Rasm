@@ -4,7 +4,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <limits>
 #include <ranges>
 
 #include "blue_noise.h"
@@ -16,8 +15,10 @@ namespace graphics::imaging {
 namespace {
 
 using scheduling::as_role;
+using scheduling::every;
+using scheduling::greatest_finite;
+using scheduling::least_normal;
 using scheduling::Plan;
-using scheduling::plane;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::within;
@@ -29,17 +30,14 @@ auto pass_record(const imaging_noise_mask& mask, std::uint32_t first, std::uint3
 }
 
 auto planned(const imaging_noise_mask& mask, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    constexpr auto smallest = double{std::numeric_limits<float>::min()};
-    constexpr auto greatest = double{std::numeric_limits<float>::max()};
-    return within("width", request.width, 1.0, noise_mask_limit_texels)
-        .and_then([&] { return within("height", request.height, 1.0, noise_mask_limit_texels / request.width); })
-        .and_then([&] { return within("frames", mask.frames, 1.0, request.height); })
+    return every(within("width", request.width, 1.0, noise_mask_limit_texels),
+        within("height", request.height, 1.0, noise_mask_limit_texels / request.width),
+        within("frames", mask.frames, 1.0, request.height))
         .and_then([&] { return within("height", request.height, request.height / mask.frames * mask.frames, request.height / mask.frames * mask.frames); })
-        .and_then([&] { return within("spread", mask.spread, smallest, greatest); })
-        .and_then([&] { return within("persistence", mask.persistence, smallest, greatest); })
+        .and_then([&] { return every(within("spread", mask.spread, least_normal, greatest_finite), within("persistence", mask.persistence, least_normal, greatest_finite)); })
         .transform([&] {
             Plan plan{request, imaging_noise_mask_role_mask};
-            const auto content = plane(scheduling_format_rgba32_float, request.width, request.height);
+            const auto content = plan.picture(scheduling_format_rgba32_float);
             const auto ranks = as_role(imaging_noise_mask_role_ranks, content);
             const auto order = plan.holds(imaging_noise_mask_role_ranks) ? plan.supplied(imaging_noise_mask_role_ranks, content) : ranked_noise(plan, mask, ranks);
             noise_values(plan, mask, order, as_role(imaging_noise_mask_role_mask, content));

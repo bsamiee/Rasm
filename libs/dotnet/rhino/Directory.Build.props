@@ -14,14 +14,14 @@
     </ItemDefinitionGroup>
 
     <ItemDefinitionGroup Label="Native Interface">
-        <BindingHeader Access="Internal" LibraryPath="rasm-rhino" LibraryScope="Process" DigestEntry="rhino_interface_verify" />
+        <BindingHeader LibraryPath="rasm-rhino" LibraryScope="Process" DigestEntry="rhino_interface_verify" />
         <BindingRemap DeclarationPrefix="rhino_" />
     </ItemDefinitionGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Native Interface">
-        <InterfaceHeader Include="$(NativeSources)**/*.h" Exclude="$(NativeSources)shading/**" />
+        <InterfaceHeader Include="$(NativeSources)**/*.h" />
         <BindingRemap Include="Vector2d;Interval;Line;Plane;Circle;Arc;Sphere;Cylinder;BoundingBox;ComponentIndex" />
         <BindingRemap Include="Guid" Declaration="rhino_uuid" />
         <BindingRemap Include="Point3d" Declaration="rhino_point" />

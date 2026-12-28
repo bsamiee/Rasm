@@ -6,6 +6,7 @@ using System.Net;
 using System.Text;
 using Darkroom.Queue.Runs;
 using NodaTime;
+using Rasm.RhinoCommon.UI.Notices;
 using Rhino.Runtime.Notifications;
 using SkiaSharp;
 using Xunit;
@@ -30,7 +31,6 @@ public sealed class NoticeTests {
     public async Task AttachingTheFirstPrintMovesTheTextToTheMessageHeaderAndLeavesTheJpegIntact() {
         Recipient recipient = new();
         using HttpClient client = new(recipient);
-        NoticeSender sender = new(client);
         const string Topic = "Courtyard/A #2";
         NoticeSettings settings = NoticeSettings.Default with { Topic = Some(Topic), Here = false };
         using SKBitmap swatch = new(3, 2);
@@ -40,8 +40,8 @@ public sealed class NoticeTests {
         const string Filename = "Courtyard.jpg";
         QueueNotice.Complete finished = new(3, 3, [], None);
 
-        _ = await RhinoHost.RunAsync(sender.Notify(settings, finished));
-        _ = await RhinoHost.RunAsync(sender.Notify(settings, finished with { FirstPrint = Some((Filename, bytes)) }));
+        _ = await RhinoHost.RunAsync(NoticeSender.Notify(settings, finished, client: client));
+        _ = await RhinoHost.RunAsync(NoticeSender.Notify(settings, finished with { FirstPrint = Some(new PushAttachment(Filename, MediaTypeNames.Image.Jpeg, bytes)) }, client: client));
 
         Assert.Collection(recipient.Requests,
             sent => {
@@ -58,7 +58,7 @@ public sealed class NoticeTests {
             });
         Assert.All(recipient.Requests, sent => {
             Assert.Equal("/Courtyard%2FA%20%232", sent.Target);
-            Assert.Equal("default", Assert.Single(sent.Headers.GetValues("Priority")));
+            Assert.Equal("3", Assert.Single(sent.Headers.GetValues("Priority")));
         });
     }
 

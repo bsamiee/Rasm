@@ -40,34 +40,4 @@
     <ItemGroup Label="Metal Validation" Condition="'$(IsTestApplication)' == 'true' and ('$(TestHost)' == 'metal' or '$(MetalValidation)' == 'true')">
         <RuntimeEnvironmentVariable Include="MTL_DEBUG_LAYER;MTL_SHADER_VALIDATION;MTL_SHADER_VALIDATION_REPORT_TO_STDERR;MTL_SHADER_VALIDATION_ABORT_ON_FAULT" Value="1" />
     </ItemGroup>
-
-    <ItemGroup Label="Rhino Plug-In" Condition="@(ProjectReference->AnyHaveMetadataValue('ResolvePlugInBody', 'true'))">
-        <ProjectReferenceTargets Include="Build" Targets="GetPlugInBody" SkipNonexistentTargets="true" />
-    </ItemGroup>
-
-    <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
-
-    <Target Name="ReferencePlugInBody" BeforeTargets="ResolveAssemblyReferences" DependsOnTargets="ResolveProjectReferences;ResolvePackageAssets" Condition="@(ProjectReference->AnyHaveMetadataValue('ResolvePlugInBody', 'true'))">
-        <ItemGroup>
-            <_PlugInBodyProject Include="@(_MSBuildProjectReferenceExistent->WithMetadataValue('ResolvePlugInBody', 'true'))" />
-        </ItemGroup>
-        <MSBuild Projects="@(_PlugInBodyProject)" Targets="GetPlugInBody" BuildInParallel="$(BuildInParallel)"
-            Properties="%(_PlugInBodyProject.SetConfiguration);%(_PlugInBodyProject.SetPlatform);%(_PlugInBodyProject.SetTargetFramework)"
-            RemoveProperties="%(_PlugInBodyProject.GlobalPropertiesToRemove)$(_GlobalPropertiesToRemoveFromProjectReferences)">
-            <Output TaskParameter="TargetOutputs" ItemName="_PlugInBody" />
-        </MSBuild>
-        <ItemGroup>
-            <_PlugInBodyNative Include="@(_PlugInBody->WithMetadataValue('AssetType', 'native'))" />
-        </ItemGroup>
-        <SelectRuntimeIdentifierSpecificItems TargetRuntimeIdentifier="$(RuntimeIdentifier)" Items="@(_PlugInBodyNative)" RuntimeIdentifierGraphPath="$(RuntimeIdentifierGraphPath)"
-            Condition="'@(_PlugInBodyNative)' != '' and '$(RuntimeIdentifier)' != ''">
-            <Output TaskParameter="SelectedItems" ItemName="_PlugInBodyRuntimeNative" />
-        </SelectRuntimeIdentifierSpecificItems>
-        <ItemGroup>
-            <_PlugInBodyRuntimeNative Update="@(_PlugInBodyRuntimeNative)" Source="%(FullPath)" />
-            <_PlugInBodyAbsentNative Include="@(_PlugInBodyRuntimeNative->'%(Filename)%(Extension)')" Exclude="@(NativeCopyLocalItems->'%(Filename)%(Extension)')" />
-            <Reference Include="@(_PlugInBody)" Exclude="@(_PlugInBodyNative)" Private="true" />
-            <ReferenceCopyLocalPaths Include="@(_PlugInBodyAbsentNative->'%(Source)')" DestinationSubDirectory="" />
-        </ItemGroup>
-    </Target>
 </Project>

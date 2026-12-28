@@ -25,9 +25,20 @@ public readonly union FrameTexture(IMTLTexture, TextureLease) {
         => this is TextureLease lease ? lease.Retain().ToFin(Fault.Of(MetalReason.Missing, lease.Shape)).Map(resources.Keep) : unit;
 }
 
-public sealed record FrameTextures(FrameTexture Read, FrameTexture Write, FrozenDictionary<GuideRole, FrameTexture> Guides) {
+public sealed record FrameTextures(FrameTexture Read, FrameTexture Write, FrozenDictionary<PlaneRole, FrameTexture> Guides) {
     public Option<Rectangle> Region { get; init; }
-    public GpuPace Pace { get; init; } = GpuPace.Shared;
+
+    [Description("A frame goes ahead of other work. State another pace for a render nobody is watching, such as one that goes to a file")]
+    public GpuPace Pace { get; init; } = GpuPace.Frame;
+
+    [Description("Whether the textures already hold their pictures. One that does not state its content is then read where that finds work kept from an earlier frame")]
+    public bool Settled { get; init; }
+
+    [Description("Values other queues or devices reach before the GPU starts this frame. The frames submitted after it on the same GPU wait with it")]
+    public Seq<(IMTLSharedEvent Event, ulong Value)> Waits { get; init; }
+
+    [Description("Values the frame reaches when it ends, also where it fails or is refused, so nobody waits for it in vain")]
+    public Seq<(IMTLSharedEvent Event, ulong Value)> Signals { get; init; }
 
     [Description("Frames before this one, for steps that gather light or motion over time. Without it those steps start afresh")]
     public Option<TemporalHistory> History { get; init; }
@@ -46,6 +57,8 @@ public sealed record FrameTextures(FrameTexture Read, FrameTexture Write, Frozen
         => work.Role.Match(
             Some: role => Guides.TryGetValue(role, out FrameTexture guide) ? Some(guide) : None,
             None: () => Some(Read));
+
+    internal Unit Raised() => Signals.Iter(static signal => signal.Event.SignaledValue = signal.Value);
 
     internal Fin<Unit> Kept(CommandResources resources)
         => (Seq(Read, Write) + toSeq(Guides.Values)).Traverse(texture => texture.Kept(resources)).As().Map(static _ => unit);

@@ -8,15 +8,17 @@ using Darkroom.Queue.Planning;
 using Darkroom.Queue.Runs;
 using NodaTime;
 using Rasm.Imaging.Effects;
-using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.PostEffects;
+using Rasm.RhinoCommon.Render.Queues;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
+using Rasm.Storage.Files;
 using Rasm.Storage.Records;
+using Rasm.Storage.Serialization;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
@@ -35,14 +37,25 @@ public sealed class Studio(Fixtures fixtures) : ICollectionFixture<Studio>, IAsy
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
     internal static Workspace Room(RhinoDoc doc)
-        => new(doc, EffectCatalog.Standard.Initial, None, LookLibrary.Empty, RenderQueue.Empty, new RunReading(None, Alive: false, None, new RenderFindings([]), []),
+        => new(doc, EffectCatalog.Standard.Initial, None, LookLibrary.Empty, ViewList.Empty, new RunReading(None, new RenderFindings([]), []),
             DeliveryReading.Idle, new PictureReading(None), new WorkspaceView());
 
-    internal static WorkItem<QueueJob, QueueProgress> Work(WorkStatus status, Seq<QueuedRender> shots, Option<QueueProgress> checkpoint = default) {
-        QueueJob job = new(None, 1, shots, OutputCapture.Default, 9);
-        Instant started = Instant.FromUnixTimeSeconds(0);
-        return new(WorkId.Create(Guid.NewGuid()), job.Partition.ThrowIfFail(), status, job, checkpoint, None, None, 1, 3, 0, started, started, None);
+    internal static ViewRun Run(params Seq<(QueuedRender Entry, JobState State, int Saved)> views) {
+        Guid submission = Guid.CreateVersion7();
+        EncodedBytes grade = ViewWork.Encoded(EffectCatalog.Standard.Initial).ThrowIfFail();
+        return new(submission, views.Map(view => {
+            ViewWork work = new(submission, view.Entry, grade, OutputCapture.Default);
+            JobProgress progress = new(Instant.FromUnixTimeSeconds(0), toSeq(Range(0, view.Saved)).Map(static index => new FrameReceipt(SequenceNumber.From(index).ToOption(), None)).Strict());
+            return new ViewJob(ViewRendering.Program.Job(view.Entry.Label, view.Entry.Frames, work).ThrowIfFail() with {
+                Id = Guid.CreateVersion7(),
+                Submission = submission,
+                State = view.State,
+                Progress = Conversions.Present(view.Saved > 0, progress),
+            }, work, []);
+        }).Strict());
     }
+
+    internal static JobState Rendering { get; } = new JobState.Rendering(new WorkerId(nameof(Studio), 1, Instant.FromUnixTimeSeconds(0)));
 
     internal static IO<Fixture<Seq<QueuedRender>>> Prints(Seq<QueuedRender> entries)
         => IO.lift(() => RhinoHost.OwnedFixture(entries, _ => KeptFrames.Drop(entries.Map(static entry => entry.Id)).OnMainThread));
@@ -64,7 +77,7 @@ public sealed class Studio(Fixtures fixtures) : ICollectionFixture<Studio>, IAsy
                     Overscan = 0.125,
                 };
             })
-            from included in ChannelRequest.Include(doc, toSeq(GuideRole.Items).Map(static RenderChannel (role) => role.Channel))
+            from included in ChannelRequest.Include(doc, toSeq(RenderGuide.Items).Map(static RenderChannel (role) => role.Channel))
             from stamp in DocumentStamp.Of(doc)
             from source in new CameraSource.Port(new ViewportTarget.Active()).Read(doc)
             from picture in scene.Run(doc, session =>

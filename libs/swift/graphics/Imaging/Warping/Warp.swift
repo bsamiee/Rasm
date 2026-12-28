@@ -1,314 +1,303 @@
-internal import Algorithms
-internal import Darwin
+internal import Foundation
 public import ImagingLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
 public import ShadingLayout
-internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+public protocol WarpRecord: BitwiseCopyable, Sendable {
+    static var kind: Warp_map_code { get }
+    var map: Warp_map { get set }
+}
+
+public protocol WarpRow: BitwiseCopyable, Sendable { static var kind: Warp_map_code { get } }
+
 public struct ImageWarp: Sendable {
-    public enum Displacement: Sendable {
-        case twirl(Twirl_parameters)
-        case bulge(Bulge_parameters)
-        case wave(Wave_parameters)
-        case turbulence(Turbulence_parameters)
-        case kaleidoscope(Kaleidoscope_parameters)
-        case poles(Poles)
-        case brush(Brush_stroke)
-        case edgeCurl(Edge_curl)
-
-        fileprivate var payload: (Displacement_code, ImageRecord) {
-            switch self {
-            case .twirl(let record): (.displacement_code_twirl, ImageRecord(record))
-            case .bulge(let record): (.displacement_code_bulge, ImageRecord(record))
-            case .wave(let record): (.displacement_code_wave, ImageRecord(record))
-            case .turbulence(let record): (.displacement_code_turbulence, ImageRecord(record))
-            case .kaleidoscope(let record): (.displacement_code_kaleidoscope, ImageRecord(record))
-            case .poles(let record): (.displacement_code_poles, ImageRecord(record))
-            case .brush(let record): (.displacement_code_brush, ImageRecord(record))
-            case .edgeCurl(let record): (.displacement_code_edge_curl, ImageRecord(record))
-            }
-        }
-    }
-
-    public enum Coordinates: Sendable {
-        case identity
-        case image(any MTLTexture)
-        case offsets(any MTLTexture, gain: metal_packed_float4x4)
-        case gradient(slopes: any MTLTexture, offsets: (any MTLTexture)? = nil, gain: metal_packed_float3x2, light: (any MTLTexture)? = nil, refraction: Float = 1, dispersion: Float = 0)
-        case planar(metal_packed_float4x4)
-        case reprojection(output: shading_camera_lens, input: shading_camera_lens, rotation: SIMD4<Float>)
-        case displacement(center: SIMD2<Float>, Displacement)
-        case polar(center: SIMD2<Float>, inverse: Bool, feather: Float = 0)
-        case grid(points: any MTLTexture)
-        case shake(time: Float, pose: Pose_shake_parameters, motion: metal_packed_float3x2, placement: metal_packed_float3x2)
-
-        fileprivate var isTurbulent: Bool {
-            switch self {
-            case .displacement(_, .turbulence): true
-            default: false
-            }
-        }
-
-        fileprivate var evaluations: Double {
-            switch self {
-            case .displacement(_, .turbulence(let parameters)):
-                let source = parameters.source
-                let detail = Double(source.octaves.detail)
-                let octaves = detail.isFinite ? 1 + max(0, detail).rounded(.up) : 1
-                let bending = source.distortion == 0 ? 0 : Double(max(source.stages, 1))
-                let channels = source.basis == .perlin && source.perlin.fractal == .fbm ? 2.0 : 4.0
-                return channels * (octaves + bending)
-            case .displacement(_, .wave(let wave)): return Double(max(1, wave.count))
-            case .displacement(_, .poles(let field)): return Double(max(1, field.count))
-            default: return 1
-            }
-        }
-    }
-
     public struct Map: Sendable {
-        public var coordinates: Coordinates
-        public var sampling: metal_sampling_code
-        public var across: metal_wrap_mode_code
-        public var down: metal_wrap_mode_code
-        public var reach: Int32
+        fileprivate let kind: Warp_map_code
+        fileprivate let isFollowing: Bool
+        fileprivate let step: @Sendable (FieldConditions, (any MTLDevice)?) throws(RenderingError) -> Step
+    }
 
-        public init(_ coordinates: Coordinates, sampling: metal_sampling_code = .linear, across: metal_wrap_mode_code = .clamp, down: metal_wrap_mode_code = .clamp, reach: Int32 = 3) {
-            self.coordinates = coordinates
-            self.sampling = sampling
-            self.across = across
-            self.down = down
-            self.reach = reach
+    public struct Plane: Sendable {
+        public struct Frame: Sendable {
+            public var picture: any MTLTexture
+            public var motion: (any MTLTexture)?
+
+            public init(_ picture: any MTLTexture, motion: (any MTLTexture)? = nil) { (self.picture, self.motion) = (picture, motion) }
         }
 
-        private var window: Int {
-            switch sampling {
-            case .nearest: return 1
-            case .linear: return 4
-            case .cubic: return 16
-            case .lanczos:
-                let side = 2 * min(Int(reach), Int(metal_sampling_limit.reach.rawValue))
-                return side * side
-            }
+        public var content: Warp_content
+        public var frames: [Frame]
+        public var field: motion_field
+        public var absent: Float
+
+        public init(_ frames: [Frame], holding content: Warp_content = .color, field: motion_field = .init(), absent: Float = 0) {
+            (self.content, self.frames, self.field, self.absent) = (content, frames, field, absent)
         }
 
-        fileprivate var evaluations: Double {
-            switch coordinates {
-            case .image: across == .periodic || down == .periodic ? 5 : 4
-            case .offsets: Double(window)
-            case .gradient(_, let offsets, _, _, _, _): Double(window) * (offsets == nil ? 1 : 2)
-            case .grid: 16
-            default: coordinates.evaluations
-            }
-        }
-
-        fileprivate var support: (images: Int, texels: Int) {
-            let read = sampling == .linear && across == down && across != .transparentBlack ? 1 : window
-            switch coordinates {
-            case .gradient(_, _, _, let light, _, let dispersion):
-                let wavelengths = dispersion == 0 ? 1 : Int(visible_light.count)
-                return light == nil ? (wavelengths, wavelengths * read) : (2 * wavelengths + 1, wavelengths * (read + window) + read)
-            case .polar(_, true, let feather) where feather > 0: return (2, 2 * read)
-            default: return (1, read)
-            }
-        }
-
-        fileprivate func encode(pose: (any MTLTexture)? = nil) throws(RenderingError) -> ImageRecord {
-            try RenderingError.require(reach > 0, .parameters)
-            let map = { (kind: Coordinate_map_code) in Map_parameters(kind: kind, sampling: sampling, across: across, down: down, reach: reach) }
-            switch coordinates {
-            case .identity: return ImageRecord(map(.coordinate_map_code_composed))
-            case .image(let coordinates): return ImageRecord(St_map_map_parameters(map: map(.coordinate_map_code_st_map), coordinates: .init()), attaching: [(\.coordinates, coordinates)])
-            case .offsets(let plane, let gain): return ImageRecord(Offsets_map_parameters(map: map(.coordinate_map_code_offsets), plane: .init(), gain: gain), attaching: [(\.plane, plane)])
-            case .gradient(let slopes, let plane, let gain, let light, let refraction, let dispersion):
-                try RenderingError.require(refraction.isFinite && dispersion.isFinite, .parameters)
-                return ImageRecord(
-                    Gradient_map_parameters(map: map(.coordinate_map_code_gradient), slopes: .init(), gain: gain, plane: .init(), light: .init(), refraction: refraction, dispersion: dispersion),
-                    attaching: [(\.slopes, slopes), (\.plane, plane), (\.light, light)])
-            case .planar(let homography): return ImageRecord(Planar_map_parameters(map: map(.coordinate_map_code_planar), homography: homography))
-            case .reprojection(let output, let input, let rotation):
-                return ImageRecord(Reprojection_map_parameters(map: map(.coordinate_map_code_reprojection), output: output, input: input, turn: rotation))
-            case .displacement(_, .wave(let wave)) where Int(wave.count) > Int(wave_count_limit): throw .unmet(.capacity(Int(wave.count), limit: Int(wave_count_limit)))
-            case .displacement(_, .poles(let field)) where Int(field.count) > Int(pole_count_limit): throw .unmet(.capacity(Int(field.count), limit: Int(pole_count_limit)))
-            case .displacement(let center, let displacement):
-                let (kind, payload) = displacement.payload
-                return ImageRecord(Displacement_map_parameters(map: map(.coordinate_map_code_displacement), center: center, field: kind), followedBy: [payload])
-            case .polar(let center, let inverse, let feather):
-                return ImageRecord(Polar_map_parameters(map: map(.coordinate_map_code_polar), inverse: inverse ? 1 : 0, center: center, feather: feather))
-            case .grid(let points): return ImageRecord(Grid_map_parameters(map: map(.coordinate_map_code_grid), points: .init()), attaching: [(\.points, points)])
-            case .shake(let time, let shake, let motion, let placement):
-                switch pose {
-                case let texel?: return ImageRecord(Posed_map_parameters(map: map(.coordinate_map_code_posed), pose: .init(), motion: motion, placed: placement), attaching: [(\.pose, texel)])
-                case nil: return ImageRecord(Shaken_map_parameters(map: map(.coordinate_map_code_shaken), shake: shake, time: time, motion: motion, placed: placement))
-                }
-            }
+        public init(_ picture: any MTLTexture, holding content: Warp_content = .color, field: motion_field = .init(), absent: Float = 0) {
+            self.init([Frame(picture)], holding: content, field: field, absent: absent)
         }
     }
 
-    public struct Sample: Sendable {
-        public var maps: [Map]
-        public var gains: SIMD4<Float>
+    fileprivate struct Step {
+        var bytes: Data
+        var reads: [any MTLTexture]
+    }
 
-        public init(_ maps: [Map], gains: SIMD4<Float> = .one) {
-            self.maps = maps
-            self.gains = gains
+    private struct Encoded {
+        let sampling: Warp_sampling
+        let moments: Data
+        let bytes: [UInt8]
+        let reads: [any MTLTexture]
+
+        var argument: Pass.Argument { .bytes(bytes, accesses: reads.map { texture in PassResourceUsage(resource: texture, access: .read(stages: .dispatch)) }) }
+    }
+
+    public var sampling: Warp_sampling
+    public var softened: (any MTLTexture)?
+    public var following: [FieldMember<Warp_sampling>]
+    private let moments: [[Map]]
+
+    public init(
+        _ sampling: Warp_sampling = .init(.cubic), softened: (any MTLTexture)? = nil, following: [FieldMember<Warp_sampling>] = [], maps: (_ seconds: Float) throws(RenderingError) -> [Map]
+    ) throws(RenderingError) {
+        (self.sampling, self.softened, self.following) = (sampling, softened, following)
+        moments = try (0..<max(1, sampling.moments)).map { index throws(RenderingError) in try maps(imaging_warp_moment(sampling, index)) }
+        try RenderingError.require(moments.count <= Int(warp_most_moments), .capacity(moments.count, limit: Int(warp_most_moments)))
+        let longest = moments.map(\.count).max() ?? 0
+        try RenderingError.require(longest <= Int(warp_most_maps), .capacity(longest, limit: Int(warp_most_maps)))
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [MAPS]
+
+extension ImageWarp.Map {
+    private init<Record: BitwiseCopyable & Sendable>(
+        _ kind: Warp_map_code, _ record: Record, _ members: [FieldMember<Record>], rows: Data = Data(), rowCount: Int = 0, reads: [any MTLTexture] = []
+    ) throws(RenderingError) {
+        try RenderingError.require(rowCount <= Int(warp_most_rows), .capacity(rowCount, limit: Int(warp_most_rows)))
+        let authored = AuthoredRecord(record, members)
+        self.init(kind: kind, isFollowing: !members.isEmpty) { conditions, device throws(RenderingError) in
+            try ImageWarp.followed(authored, by: \Warp_map.fields, behind: rows, reads: reads, under: conditions, on: device)
         }
+    }
 
-        private var axis: Int {
-            switch maps.last {
-            case let map? where map.sampling != .nearest:
-                let taps = Warped_parameters.axisLimit * Warped_parameters.axisLimit / map.support.images
-                return min(2 * Int(map.reach) + 1, Int(Double(taps).squareRoot()))
-            default: return 1
+    private static func stated(_ kind: Warp_map_code, share: Float, across: Warp_edge, down: Warp_edge) -> Warp_map { Warp_map(kind: kind, share: share, across: across, down: down, fields: 0) }
+
+    public init<Record: WarpRecord>(_ record: Record, share: Float = 1, across: Warp_edge = .open, down: Warp_edge = .open, following members: [FieldMember<Record>] = []) throws(RenderingError) {
+        var stated = record
+        stated.map = Self.stated(Record.kind, share: share, across: across, down: down)
+        try self.init(Record.kind, stated, members)
+    }
+
+    public init<Row: WarpRow>(
+        _ rows: some Collection<Row>, share: Float = 1, across: Warp_edge = .open, down: Warp_edge = .open, following members: [FieldMember<Warp_rows>] = []
+    ) throws(RenderingError) {
+        let record = Warp_rows(map: Self.stated(Row.kind, share: share, across: across, down: down), count: UInt32(clamping: rows.count))
+        try self.init(Row.kind, record, members, rows: Array(rows).withUnsafeBytes { bytes in unsafe Data(bytes) }, rowCount: rows.count)
+    }
+
+    public init(
+        _ picture: Warp_picture, in plane: any MTLTexture, share: Float = 1, across: Warp_edge = .open, down: Warp_edge = .open, following members: [FieldMember<Warp_picture>] = []
+    ) throws(RenderingError) {
+        var stated = Pass.attach(picture, [(\.plane, plane)])
+        stated.map = Self.stated(.picture, share: share, across: across, down: down)
+        try self.init(.picture, stated, members, reads: [plane])
+    }
+
+    public init(
+        _ motion: Warp_motion, in plane: any MTLTexture, share: Float = 1, across: Warp_edge = .open, down: Warp_edge = .open, following members: [FieldMember<Warp_motion>] = []
+    ) throws(RenderingError) {
+        var stated = Pass.attach(motion, [(\.plane, plane)])
+        stated.map = Self.stated(.motion, share: share, across: across, down: down)
+        try self.init(.motion, stated, members, reads: [plane])
+    }
+}
+
+extension Warp_homography: WarpRecord { public static var kind: Warp_map_code { .homography } }
+extension Warp_lens: WarpRecord { public static var kind: Warp_map_code { .lens } }
+extension Warp_polar: WarpRecord { public static var kind: Warp_map_code { .polar } }
+extension Warp_waves: WarpRecord { public static var kind: Warp_map_code { .waves } }
+extension Warp_turbulence: WarpRecord { public static var kind: Warp_map_code { .turbulence } }
+extension Warp_edges: WarpRecord { public static var kind: Warp_map_code { .edges } }
+extension Warp_ripple: WarpRow { public static var kind: Warp_map_code { .ripples } }
+extension Warp_pole: WarpRow { public static var kind: Warp_map_code { .poles } }
+extension Warp_stroke: WarpRow { public static var kind: Warp_map_code { .strokes } }
+extension Warp_face: WarpRow { public static var kind: Warp_map_code { .faces } }
+
+extension Warp_sampling {
+    public init(
+        _ sampling: metal_sampling_code, across: metal_wrap_mode_code = .clamp, down: metal_wrap_mode_code = .clamp, taps: UInt32 = 64, shutter: imaging_shutter = .init(), moments: UInt32 = 1,
+        time: Float = 0
+    ) {
+        self.init()
+        (self.sampling, self.reach, self.across, self.down) = (sampling, 3, across, down)
+        (self.share, self.axis, self.fringe_power) = (1, SIMD2(0.5, 0.5), 2)
+        (self.taps, self.shutter, self.moments, self.frames, self.time) = (taps, shutter, moments, 1, time)
+    }
+}
+
+extension Warp_picture {
+    public init(_ reading: Warp_reading, gain: metal_packed_float4x4 = .identity, farthest: SIMD2<Float> = .zero, sampling: metal_sampling_code = .linear, carried: Float = 0) {
+        self.init(map: .init(), reading: reading, plane: .init(handle: 0), gain: gain, farthest: farthest, sampling: sampling, reach: 3, carried: carried, reserved: 0)
+    }
+
+    public static func refraction(depth: SIMD2<Float>, refractiveIndex: Float = 1.5, carried: Float = 0) -> Self {
+        let ways = depth * (1 - 1 / refractiveIndex)
+        return Self(.slopes, gain: .init(rows: (SIMD4(ways.x, 0, 0, 0), SIMD4(0, ways.y, 0, 0), .zero, SIMD4(0, 0, 0, 1))), carried: carried)
+    }
+}
+
+extension metal_packed_float4x4 { public static var identity: Self { Self(rows: (SIMD4(1, 0, 0, 0), SIMD4(0, 1, 0, 0), SIMD4(0, 0, 1, 0), SIMD4(0, 0, 0, 1))) } }
+
+// --- [ENCODING]
+
+extension ImageWarp {
+    private static func padded(_ data: Data) -> Data { data + Data(count: (alignment - data.count % alignment) % alignment) }
+
+    private static var alignment: Int { MemoryLayout<metal_step_header>.stride }
+
+    private static func stepped(_ body: Data) -> Data {
+        withUnsafeBytes(of: metal_step_header(stride: UInt32(alignment + body.count), reserved: (0, 0, 0))) { header in unsafe Data(header) } + body
+    }
+
+    fileprivate static func followed<Record>(
+        _ record: AuthoredRecord, by member: KeyPath<Record, UInt32>, behind rows: Data, reads: [any MTLTexture], under conditions: FieldConditions, on device: (any MTLDevice)?
+    ) throws(RenderingError) -> Step {
+        let lowered = try Result { () throws(FieldRefusal) in try record.lowered(under: conditions) }.mapError { refusal in RenderingError(refusal) }.get()
+        try RenderingError.require(!lowered.readsContent, .requiredInput)
+        let pictures = try device.map { device throws(RenderingError) in
+            try lowered.pictures.map { picture throws(RenderingError) in try picture.texture(on: device) { _ throws(RenderingError) in throw .unmet(.requiredInput) } }
+        } ?? []
+        var body = padded(lowered.bytes) + padded(rows)
+        switch (lowered.chain.isEmpty, MemoryLayout<Record>.offset(of: member)) {
+        case (false, let place?):
+            withUnsafeBytes(of: UInt32(body.count)) { offset in unsafe body.replaceSubrange(place..<(place + offset.count), with: offset) }
+            body += padded(lowered.chain + pictures.map(\.gpuResourceID).withUnsafeBytes { handles in unsafe Data(handles) })
+        default: ()
+        }
+        return Step(bytes: body, reads: reads + pictures)
+    }
+
+    private func encoded(over extent: SIMD2<Float>, frames: Int = 1, on device: (any MTLDevice)?) throws(RenderingError) -> Encoded {
+        var stated = Pass.attach(sampling, [(\.softened, softened)])
+        (stated.moments, stated.frames, stated.fields) = (UInt32(moments.count), UInt32(frames), 0)
+        func conditions(_ seconds: Float) -> FieldConditions { FieldConditions(extent: extent / extent.min(), time: Double(sampling.time + seconds)) }
+        let chains = try moments.enumerated().map { index, maps throws(RenderingError) -> Step in
+            let seen = conditions(imaging_warp_moment(stated, UInt32(index)))
+            let steps = try maps.map { map throws(RenderingError) in try map.step(seen, device) }
+            return Step(bytes: Self.stepped(steps.reduce(into: Data()) { chain, step in chain += Self.stepped(step.bytes) }), reads: steps.flatMap(\.reads))
+        }
+        let joined = chains.reduce(into: Data()) { bytes, chain in bytes += chain.bytes }
+        let head = try Self.followed(AuthoredRecord(stated, following), by: \Warp_sampling.fields, behind: joined, reads: softened.map { [$0] } ?? [], under: conditions(0), on: device)
+        return Encoded(sampling: stated, moments: joined, bytes: Array(head.bytes), reads: head.reads + chains.flatMap(\.reads))
+    }
+
+    private var constants: FunctionConstants {
+        let kinds = moments.joined().reduce(0 as UInt32) { kinds, map in kinds | 1 << map.kind.rawValue }
+        let isFollowing = !following.isEmpty || moments.joined().contains(where: \.isFollowing)
+        return [Int(warp_constant_kinds): .uint32(kinds), Int(warp_constant_followed): .bool(isFollowing)]
+    }
+
+    // --- [PICTURES]
+
+    public func passes(of planes: [Plane], into targets: [any MTLTexture]) throws(RenderingError) -> [Pass] {
+        let most = Int(warp_most_planes)
+        try RenderingError.require(1...most ~= planes.count, .capacity(planes.count, limit: most))
+        let count = planes[0].frames.count
+        try RenderingError.require(planes.count == targets.count && 1...Int(warp_most_frames) ~= count && planes.allSatisfy { plane in plane.frames.count == count }, .requiredInput)
+        let (source, target) = (planes[0].frames[0].picture, targets[0])
+        let encoded = try encoded(over: SIMD2(Float(source.width), Float(source.height)), frames: count, on: target.device)
+        let frames = planes.flatMap { plane in
+            plane.frames.map { frame in
+                Pass.attach(Warp_frame(picture: .init(), motion: .init(), field: plane.field, absent: plane.absent, reserved: 0), [(\.picture, frame.picture), (\.motion, frame.motion)])
             }
         }
-
-        fileprivate func reads(resamplingCoverage: Bool) -> Double {
-            let taps = axis * axis
-            let traces = axis == 1 ? 1 : 5
-            let coverage = resamplingCoverage ? 4 * (axis == 1 ? 1 : traces + taps) : 0
-            let evaluations = maps.reduce(0.0) { cost, map in cost + map.evaluations }
-            return Double(traces) * evaluations + Double(taps * (maps.last?.support.texels ?? 0) + coverage)
-        }
-
-        fileprivate var fields: [Int] { maps.indices.filter { maps[$0].coordinates.isTurbulent } }
-        fileprivate var isGrouped: Bool {
-            maps.count <= Warped_parameters.groupMaps && axis <= Warped_parameters.groupAxis && maps.last?.support.images == 1 && !maps.contains { $0.coordinates.isTurbulent }
-        }
-    }
-
-    public let samples: [Sample]
-    public let share: Float
-    public let leastShare: Float
-    public let shareCoverage: (any MTLTexture)?
-
-    public init(_ samples: [Sample], share: Float = 1, leastShare: Float = 0, shareCoverage: (any MTLTexture)? = nil) {
-        self.samples = samples
-        self.share = share
-        self.leastShare = leastShare
-        self.shareCoverage = shareCoverage
-    }
-
-    public init(_ maps: [Map], share: Float = 1, leastShare: Float = 0, shareCoverage: (any MTLTexture)? = nil) {
-        self.init([Sample(maps)], share: share, leastShare: leastShare, shareCoverage: shareCoverage)
-    }
-
-    public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
-        try RenderingError.require(1...Warped_parameters.sampleLimit ~= samples.count && share.isFinite && leastShare.isFinite, .parameters)
-        try RenderingError.require(samples.allSatisfy { sample in 1...Warped_parameters.mapLimit ~= sample.maps.count && (0..<4).allSatisfy { sample.gains[$0].isFinite } }, .parameters)
-        let prepared = try samples.map { sample throws(RenderingError) in try Self.prepare(sample.maps, frame: target) }
-        let weight = samples.reduce(SIMD4<Float>.zero) { sum, sample in sum + sample.gains }
-        let groups = samples.indices.chunked { one, next in samples[one].isGrouped && samples[next].isGrouped }.flatMap { run in run.chunks(ofCount: Warped_parameters.groupSamples) }
-        let sums = try groups.dropLast().prefix(2).map { _ throws(RenderingError) in try ImageGPU.surface(target) }
-        let probes: [(WritableKeyPath<Placed_map_parameters, metal_table_texture>, SIMD2<Float>)] = [
-            (\.center, .zero), (\.left, SIMD2(-0.5, 0)), (\.right, SIMD2(0.5, 0)), (\.top, SIMD2(0, -0.5)), (\.bottom, SIMD2(0, 0.5))
+        let pictures = planes.flatMap { plane in plane.frames.flatMap { frame in [frame.picture, frame.motion].compactMap(\.self) } }
+        _ = try targets.map { output throws(RenderingError) in try ImageGPU.match(Array(targets.prefix(1)).filter { $0 !== output }, output, sampling: encoded.reads + pictures) }
+        let contents = planes.enumerated().reduce(0 as UInt32) { held, plane in held | plane.element.content.rawValue << UInt32(4 * plane.offset) }
+        var constants = constants
+        constants.set(.uint32(contents), at: Int(warp_constant_contents))
+        let bindings: [Pass.Binding: Pass.Argument] = [
+            .texture(0): .textures(targets + repeatElement(nil, count: most - targets.count)), .buffer(0): encoded.argument,
+            .buffer(1): .array(frames, accesses: pictures.map { texture in PassResourceUsage(resource: texture, access: .read(stages: .dispatch)) })
         ]
-        let depths = samples.map(\.fields)
-        let turbulent = zip(samples, depths).lazy.filter { _, fields in !fields.isEmpty }
-        let probeCounts = turbulent.map { sample, _ -> Int in sample.maps.last?.sampling == .nearest ? 1 : probes.count }
-        let count = probeCounts.max() ?? 0
-        let planes = try probes.prefix(count).map { _ throws(RenderingError) in try ImageGPU.surface(target) }
-        let scratch = try Self.surfaces(for: depths.lazy.map(\.count).max() ?? 0, on: target)
-        let placed = try samples.indices.map { index throws(RenderingError) -> (records: [ImageRecord], passes: [Pass]) in
-            let fields = depths[index]
-            return try fields.last.map { last throws(RenderingError) in
-                let sample = samples[index]
-                let records = prepared[index].records
-                let end = last + 1
-                let final = end == sample.maps.count
-                let map = sample.maps[last]
-                let header = Map_parameters(kind: .coordinate_map_code_placed, sampling: map.sampling, across: map.across, down: map.down, reach: map.reach)
-                let sites = zip(probes, planes).prefix(sample.maps.last?.sampling == .nearest ? 1 : probes.count)
-                let stages = try sites.map { site, plane throws(RenderingError) in
-                    let parameters = St_map_parameters(width: final ? UInt32(source.width) : 0, height: final ? UInt32(source.height) : 0, open: 1, raw: 1, offset: site.1, previous: .init())
-                    return try Self.coordinates(records[..<end], fields: fields, record: parameters, into: plane, scratch: scratch)
-                }
-                var placement = Placed_map_parameters()
-                placement.map = header
-                let prefix = ImageRecord(placement, attaching: sites.map { ($0.0.0, $0.1) })
-                return ([prefix] + records[end...], prepared[index].passes + stages.joined())
-            } ?? prepared[index]
+        let reads = Double(planes.count * max(1, Int(sampling.taps))) + 5 * Double(moments.joined().count)
+        let rows = Int(min(Double(target.height), max(1, Double(ImageGPU.dispatchWorkLimit) / (Double(target.width) * reads))))
+        return stride(from: 0, to: target.height, by: rows).map { top in
+            let origin = Pass.Argument.value(SIMD3<UInt32>(0, UInt32(top), 0))
+            return Pass(
+                "imaging_warp", bindings: bindings.merging([.buffer(Int(grid_origin_slot)): origin]) { bound, _ in bound }, library: .imaging, constants: constants,
+                grid: .threads(MTLSize(width: target.width, height: min(rows, target.height - top), depth: 1)))
         }
-        let drawn = try groups.enumerated().map { index, group throws(RenderingError) -> [Pass] in
-            let encoded = group.map { ImageRecord(Warp_sample_parameters(gains: samples[$0].gains), followedBy: placed[$0].records) }
-            let parameters = Warped_parameters(share: metal_varying_parameters(coverage: .init(), value: share, least: leastShare), weight: weight, samples: UInt32(group.count), reserved: 0)
-            let record = ImageRecord(parameters, attaching: [(\.share.coverage, shareCoverage)], prefixed: false, followedBy: encoded)
-            try ImageGPU.requireDisjoint([source] + record.reads, from: target)
-            let buffer = try target.device.buffer(copying: record.bytes.span)
-            let name = group.count > 1 ? "warped_group" : "warped"
-            let output = index + 1 == groups.count ? target : sums[index % sums.count]
-            let previous = index > 0 ? sums[(index - 1) % sums.count] : nil
-            let coverage = share != 0 && leastShare != 1 ? shareCoverage : nil
-            let local = coverage.map { $0.width <= target.width && $0.height <= target.height } ?? false
-            let reads = group.reduce(local ? 9.0 : 0.0) { reads, index in reads + samples[index].reads(resamplingCoverage: coverage != nil && !local) }
-            let planned = Double(ImageGPU.dispatchWorkLimit) / (Double(target.width) * reads)
-            let rows = Int(min(Double(target.height), max(1, planned)))
-            let uses = record.reads.map { PassResourceUsage(resource: $0, access: .read(stages: .dispatch)) }
-            let bindings = Pass.bindings([output, source, previous], buffers: [.buffer(buffer, accesses: uses)])
-            return group.flatMap { placed[$0].passes }
-                + stride(from: 0, to: target.height, by: rows).map { top in
-                    let extent = MTLSize(width: target.width, height: min(rows, target.height - top), depth: 1)
-                    let origin = Pass.Argument.value(SIMD3<UInt32>(0, UInt32(top), 0))
-                    return Pass(name, bindings: bindings.merging([.buffer(Int(grid_origin_slot)): origin]) { bound, _ in bound }, library: .imaging, grid: .threads(extent))
-                }
-        }
-        return Array(drawn.joined())
     }
 
-    private static func prepare(_ maps: [Map], frame: any MTLTexture) throws(RenderingError) -> (records: [ImageRecord], passes: [Pass]) {
-        let posed = try maps.map { map throws(RenderingError) -> (record: ImageRecord, passes: [Pass]) in
-            switch map.coordinates {
-            case .shake(let time, let shake, _, _):
-                let pose = try ImageGPU.surface(frame, width: 1, height: 1)
-                return (try map.encode(pose: pose), [ImageGPU.kernel("shake_pose", into: pose, buffers: [.value(Shake_pose(shake: shake, time: time))])])
-            default: return (try map.encode(), [])
+    public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] { try passes(of: [Plane(source)], into: [target]) }
+
+    // --- [PLACES]
+
+    public func places(
+        in source: SIMD2<Int>, moment: Int = 0, parting: Float = 0, isExchanged: Bool = false, into target: any MTLTexture
+    ) throws(RenderingError) -> Pass {
+        try RenderingError.require(moments.indices.contains(moment) && source.min() > 0 && [.rgba16Float, .rgba32Float].contains(target.pixelFormat), .parameters)
+        let encoded = try encoded(over: SIMD2<Float>(source), on: target.device)
+        try RenderingError.requireDisjoint(encoded.reads, from: target)
+        let placement = Warp_placement(width: UInt32(source.x), height: UInt32(source.y), moment: UInt32(moment), exchanged: isExchanged ? 1 : 0, parting: parting)
+        return Pass("imaging_warp_places", bindings: Pass.bindings([target], buffers: [encoded.argument, .value(placement)]), library: .imaging, constants: constants)
+    }
+
+    public func regions(
+        of result: SIMD2<Int>, in source: SIMD2<Int>, tile: Int, cuts: Int = 8, into places: any MTLTexture, delays: (any MTLTexture)? = nil
+    ) throws(RenderingError) -> Pass {
+        try RenderingError.require(result.min() > 0 && source.min() > 0 && tile > 0 && 1...Int(warp_most_cuts) ~= cuts, .parameters)
+        try RenderingError.require(places.width == (result.x - 1) / tile + 1 && places.height == (result.y - 1) / tile + 1, .matchingExtent)
+        let encoded = try encoded(over: SIMD2<Float>(source), on: places.device)
+        try RenderingError.requireDisjoint(encoded.reads, from: places)
+        let regions = Warp_regions(
+            width: UInt32(result.x), height: UInt32(result.y), source_width: UInt32(source.x), source_height: UInt32(source.y), tile: UInt32(tile), cuts: UInt32(cuts))
+        return Pass("imaging_warp_regions", bindings: Pass.bindings([places, delays], buffers: [encoded.argument, .value(regions)]), library: .imaging, constants: constants)
+    }
+
+    public func reach(of part: Warp_box? = nil, in source: SIMD2<Int>) throws(RenderingError) -> Warp_reach {
+        let extent = SIMD2<Float>(source)
+        let encoded = try encoded(over: extent, on: nil)
+        return withUnsafePointer(to: encoded.sampling) { sampling in
+            encoded.moments.withUnsafeBytes { bytes in
+                unsafe imaging_warp_reach(sampling, bytes.baseAddress.unsafelyUnwrapped, bytes.count, extent, part ?? Warp_box(low: .zero, high: extent))
             }
         }
-        return (posed.map(\.record), posed.flatMap(\.passes))
+    }
+}
+
+// --- [STROKES]
+
+extension Collection<Warp_stroke> {
+    private func brushed<Value>(over picture: SIMD2<Int>, kept: Float = 0, _ run: (UnsafePointer<Warp_brushing>) -> Value) -> Value {
+        let work = Warp_brushwork(width: UInt32(clamping: picture.x), height: UInt32(clamping: picture.y), count: UInt32(clamping: count), kept: kept)
+        return Array(self).withUnsafeBufferPointer { strokes in unsafe withUnsafePointer(to: Warp_brushing(work: work, strokes: strokes.baseAddress)) { brushing in unsafe run(brushing) } }
     }
 
-    private static func surfaces(for fields: Int, on target: any MTLTexture) throws(RenderingError) -> [any MTLTexture] {
-        try (0..<min(2, max(fields - 1, 0))).map { _ throws(RenderingError) in try ImageGPU.surface(target) }
-    }
+    public func detail(over picture: SIMD2<Int>) -> Float { unsafe brushed(over: picture) { brushing in unsafe imaging_warp_strokes_detail(brushing) } }
 
-    private static func coordinates(
-        _ records: ArraySlice<ImageRecord>, fields: [Int], record: St_map_parameters, into target: any MTLTexture, scratch: [any MTLTexture]
-    ) throws(RenderingError) -> [Pass] {
-        let boundaries = [records.startIndex] + fields.dropLast().map { $0 + 1 } + [records.endIndex]
-        return try boundaries.adjacentPairs().enumerated().map { index, bounds throws(RenderingError) in
-            let previous = index == 0 ? nil : scratch[(index - 1) % scratch.count]
-            let final = bounds.1 == records.endIndex
-            let output = final ? target : scratch[index % scratch.count]
-            let stage = final ? record : St_map_parameters(width: 0, height: 0, open: 0, raw: 1, offset: record.offset, previous: .init())
-            let maps = ImageRecord(followedBy: Array(records[bounds.0..<bounds.1]))
-            let encoded = ImageRecord(stage, attaching: [(\.previous, previous)], prefixed: false, followedBy: [maps])
-            try ImageGPU.requireDisjoint(encoded.reads, from: output)
-            let buffer = try target.device.buffer(copying: encoded.bytes.span)
-            return ImageGPU.kernel("st_map", into: output, buffers: [.buffer(buffer)], indirectReads: encoded.reads)
+    public func farthest(over picture: SIMD2<Int>) -> SIMD2<Float> {
+        unsafe brushed(over: picture) { brushing in unsafe imaging_warp_strokes_farthest(brushing, Warp_box(low: .zero, high: SIMD2<Float>(picture))) }
+    }
+}
+
+extension Pass.Plan {
+    public static func strokes(
+        _ strokes: some Collection<Warp_stroke> & Sendable, over picture: SIMD2<Int>, onto earlier: (any MTLTexture)? = nil, kept: Float = 1, sparing shield: (any MTLTexture)? = nil,
+        into offsets: any MTLTexture, freezing frozen: (any MTLTexture)? = nil
+    ) -> Self {
+        let reading: [Warp_strokes_role: Resource?] = [.earlier: earlier.map { .texture($0) }, .shield: shield.map { .texture($0) }]
+        let writing: [Warp_strokes_role: Resource?] = [.offsets: .texture(offsets), .frozen: frozen.map { .texture($0) }]
+        return Self(size: SIMD2(offsets.width, offsets.height), reading: reading, writing: writing.compactMapValues(\.self), library: .imaging) { request, storage, size, refusal in
+            unsafe strokes.brushed(over: picture, kept: earlier == nil ? 0 : kept) { brushing in unsafe imaging_warp_strokes_plan(brushing, request, storage, size, refusal) }
         }
-    }
-
-    package static func chain(_ maps: [Map]) throws(RenderingError) -> [UInt8] {
-        try RenderingError.require(1...Warped_parameters.mapLimit ~= maps.count, .parameters)
-        let record = ImageRecord(followedBy: try maps.map { map throws(RenderingError) in try map.encode() })
-        try RenderingError.require(maps.count { $0.coordinates.isTurbulent } <= 1 && record.reads.isEmpty, .parameters)
-        return record.bytes
-    }
-
-    public static func slopes(of height: any MTLTexture, reach: Float = 1) throws(RenderingError) -> (texture: any MTLTexture, passes: [Pass]) {
-        try RenderingError.require(reach.isFinite && reach > 0, .parameters)
-        let slopes = try ImageGPU.surface(height, format: .rg16Float)
-        return (slopes, [ImageGPU.kernel("relief_slopes", into: slopes, reading: [height], buffers: [.value(Relief_slopes(reach: reach))])])
-    }
-
-    public static func coordinateMap(_ maps: [Map], source: SIMD2<UInt32>, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
-        try RenderingError.require(
-            1...Warped_parameters.mapLimit ~= maps.count && source.x > 0 && source.y > 0 && (target.pixelFormat == .rgba16Float || target.pixelFormat == .rgba32Float), .parameters)
-        let (records, passes) = try prepare(maps, frame: target)
-        let fields = Sample(maps).fields
-        let record = St_map_parameters(width: source.x, height: source.y, open: 0, raw: 0, offset: .zero, previous: .init())
-        return try passes + coordinates(records[...], fields: fields, record: record, into: target, scratch: surfaces(for: fields.count, on: target))
     }
 }

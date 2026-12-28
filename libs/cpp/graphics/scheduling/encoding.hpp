@@ -136,13 +136,9 @@ struct Command_slot {
     std::shared_ptr<std::expected<void, Failure>> completion_result{};
     id<MTL4CommandQueue> _Nullable queue{};
     std::uint64_t place{};
-    std::optional<Clock> clock{};
-    std::optional<Turn> turn{};
+    std::unique_ptr<Turn> turn{};
+    Taken taken{};
     id<NSObject> _Nullable backing{};
-    std::chrono::steady_clock::time_point submitted{};
-    std::chrono::steady_clock::time_point completed{};
-    double occupied{};
-    std::optional<double> seconds{};
     double completes{};
     NSError* _Nullable error{};
     std::expected<void, Failure> commit_result{};
@@ -198,10 +194,6 @@ auto with_encoder(Encoder _Nullable encoder, std::string_view subject, Operation
     }
 }
 
-// --- [PACING]
-
-auto normalized_pace(scheduling_pace pace) -> scheduling_pace;
-
 // --- [ACCESSES]
 
 auto storages(std::span<const Access> accesses, std::size_t step = 0U) -> std::vector<Storage>;
@@ -234,7 +226,7 @@ auto work_of(const Drawing& drawing, simd_ulong3 part) -> double;
 
 auto timing_of(const Pipelines& pipelines, const Drawing& drawing) -> std::shared_ptr<Timing>;
 
-auto cost_of(const Pipelines& pipelines, const Drawing& drawing) -> Cost;
+auto cost_of(const Pipelines& pipelines, const Drawing& drawing) -> scheduling_cost;
 
 auto render_pass(const Drawing& drawing) -> MTLRenderPassDescriptor*;
 

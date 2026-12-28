@@ -11,6 +11,7 @@
 #include "rhino/render/overlays.h"
 #include "rhino/render/sessions.h"
 #include "rhino/render/windows.h"
+#include "rhino/views.h"
 #include "rhino_host/library_session.hpp"
 
 // --- [TESTS] ---------------------------------------------------------------------------

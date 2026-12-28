@@ -1,6 +1,7 @@
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
+using Rhino.DocObjects;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Documents.Tests.Host;
@@ -36,5 +37,11 @@ public sealed class CallsTests(Fixtures fixtures) {
         Fin<RhinoDoc> result = await RhinoHost.RunSafeAsync(IO.lift(() => Calls.Scripted(closed)).OnMainThread);
 
         Assert.Equal(closed.RuntimeSerialNumber, Assert.IsType<uint>(Expect.FailedReason(result, RhinoReason.Missing).Subject));
+    }
+
+    [Fact]
+    public async Task ARefusedCallIsNamedByTheRhinoCallItMade() {
+        Fin<Layer> result = await RhinoHost.RunSafeAsync(RhinoHost.Headless(static doc => Calls.Of(() => doc.Layers.FindName("Vault"))));
+        Assert.Equal("doc.Layers.FindName(\"Vault\")", Assert.IsType<HostCall>(Expect.FailedReason(result, RhinoReason.Missing).Subject).ToString());
     }
 }

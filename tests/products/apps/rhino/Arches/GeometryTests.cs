@@ -72,7 +72,7 @@ public sealed class GeometryTests {
             Arch arch = Springings.Semicircle with {
                 Stilt = stilt,
                 Ring = new ArchRing(1d, 0.5),
-                Row = new Arcade(bays) { Pier = Some(3d) },
+                Row = new Arcade(bays) { Piers = [3d] },
             };
             using Shapes<Brep> openings = await RhinoHost.RunAsync(ArchGeometry.Voids(ModelGrid.Model, arch, new Interval(-1d, depth)));
             double sill = 2d * ModelGrid.Model.Absolute;

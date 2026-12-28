@@ -229,18 +229,22 @@ public closed record WidgetHost {
     private static IO<ShownWidget> Joined(Ref<HashMap<(uint Document, Guid Owner), Owned<Installation>>> children)
         => from scope in IO.env
            from pictures in IO.lift(static () => Ref(HashMap<uint, CameraSample>()))
+           from pointed in atomIO(Option<Key>.None)
            from watch in IO.lift(static () => Ref(Option<Owned<Unit>>.None))
            let widgets = children.ValueIO.Map(static rows => toSeq(rows.Values).Map(static owned => owned.Value.Widget).Strict())
            let observe = Scopes.Replace(watch, widgets.Bind(rows => {
                Seq<Ref<HashMap<uint, CameraSample>>> sources = rows.Map(static widget => widget.Pictures).Strict();
                IO<Unit> merge = pictures.Exchange(_ => sources.Fold(HashMap<uint, CameraSample>(), static (all, source) => all + source.Value)).Map(unit);
-               return Monoid.combine(sources.Map(static source => HostEvent.Of(source).Signal())).Within(_ => merge) >> merge;
+               IO<Unit> point = rows.MapM(static widget => widget.Pointed.Read).Bind(keys => pointed.SwapIO(_ => keys.Somes().Head)).Map(unit);
+               return Monoid.combine(sources.Map(static source => HostEvent.Of(source).Signal())).Within(_ => merge) >> merge
+                   >> Monoid.combine(rows.Map(static widget => HostEvent.Of(widget.Pointed.Changed))).Within(_ => point) >> point;
            })).Scoped(Some(scope))
            from observed in HostEvent.Of(children).Within(_ => observe)
            from initial in observe
            select new ShownWidget(widgets.Bind(static rows => rows.MapM(static shown => shown.Bounds))
                .Map(static bounds => bounds.Fold(BoundingBox.Empty, BoundingBox.Union)), WidgetNeeds.None) {
                Pictures = pictures,
+               Pointed = new(pointed.ValueIO, HostEvent.Of(pointed).Signal().Feed),
                Targets = children.ValueIO.Bind(static rows => toSeq(rows.AsIterable()).MapM(static row =>
                    row.Value.Value.Widget.Targets.Map(targets => (row.Key.Document, row.Key.Owner, Targets: targets)))).Map(JoinedTargets),
                ViewBounds = viewport => widgets.Bind(rows => rows.MapM(shown => shown.BoundsIn(viewport))).Map(static bounds =>

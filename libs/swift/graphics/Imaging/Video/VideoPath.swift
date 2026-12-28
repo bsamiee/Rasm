@@ -37,7 +37,7 @@ extension Video_path {
     // --- [PASSES]
 
     public func passes(from picture: any MTLTexture, into target: any MTLTexture, beside pictures: VideoPictures = .init()) throws(RenderingError) -> [Pass] {
-        try ImageGPU.requireCompatible([picture], target)
+        try RenderingError.requireCompatible([picture], target)
         let shown = try received(picture, beside: pictures)
         return shown.passes + [ImageGPU.kernel("imaging_cubic_upsample", into: target, reading: [shown.picture])]
     }
@@ -62,8 +62,7 @@ extension Video_path {
         let (sent, one) = (signal(route.wiring, at: 0), MTLSize(width: 1, height: 1, depth: 1))
         let line = MTLSize(width: Int(video_lanes), height: 1, depth: 1)
         let set = [
-            ImageGPU.kernel(
-                "imaging_video_measure", into: pulses, reading: [decoded], buffers: [sent], grid: .threadgroups(MTLSize(width: 1, height: lines, depth: 1), threadsPerThreadgroup: line)),
+            ImageGPU.kernel("imaging_video_measure", into: pulses, reading: [decoded], buffers: [sent], grid: .threadgroups(MTLSize(width: 1, height: lines, depth: 1), threadsPerThreadgroup: line)),
             ImageGPU.kernel("imaging_video_lock", into: timing, reading: [pulses, nil], buffers: [sent, .value(receiver)], grid: .threadgroups(one, threadsPerThreadgroup: one)),
             ImageGPU.kernel("imaging_video_sweep", into: shown, reading: [decoded, timing], buffers: [sent, .value(receiver)])
         ]
@@ -115,9 +114,7 @@ extension Video_path {
         return Dictionary(uniqueKeysWithValues: scanned)
     }
 
-    private func signal(_ wiring: Video_wiring, at place: Int) -> Pass.Argument {
-        .value(Video_signal(standard: standard, wiring: wiring, frame: frame, place: UInt32(place), seed: seed))
-    }
+    private func signal(_ wiring: Video_wiring, at place: Int) -> Pass.Argument { .value(Video_signal(standard: standard, wiring: wiring, frame: frame, place: UInt32(place), seed: seed)) }
 
     private func lined(_ stage: VideoStage, at place: Int, from input: any MTLTexture, driving drives: [Video_drive: (signal: any MTLTexture, pass: Pass)], into output: any MTLTexture) -> Pass {
         let phased = stage.kernel == "imaging_video_phase"

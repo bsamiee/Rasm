@@ -1,9 +1,10 @@
 using System.Collections.Generic;
 using System.Numerics;
-using System.Resources;
+using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Rasm.Imaging.Shading;
 using Rasm.Materials.Maps;
 
 namespace Rasm.Materials.Interchange;
@@ -23,36 +24,49 @@ public sealed record FidelityRule(Fidelity Fidelity) {
     public Option<string> Reason { get; init; }
 }
 
-public sealed record PropertyFidelity(string Reader, material_property Property, FidelityRule Rule);
+public sealed record PropertyFidelity(string Reader, material_property Property, FidelityRule Rule) {
+    private static readonly FrozenSet<material_property> s_relief = FrozenSet.ToFrozenSet([
+        material_property.height, material_property.slope, material_property.slope_variance, material_property.slope_covariance, material_property.spread_slope,
+        material_property.coat_height, material_property.coat_slope, material_property.coat_slope_variance, material_property.coat_slope_covariance,
+        material_property.displacement, material_property.visibility, material_property.glint_density, material_property.glint_roughness,
+    ]);
 
-internal sealed record FidelityTable(string Title, FidelityRule Otherwise, ImmutableDictionary<string, Seq<FidelityRule>> Properties) {
+    public bool IsSeen => (int)Property * sizeof(float) < Unsafe.SizeOf<metal_surface_properties>() || s_relief.Contains(Property);
+}
+
+public sealed record FidelityTable(string Reader, FidelityRule Otherwise, HashMap<material_property, Seq<FidelityRule>> Rules) {
+    private sealed record Delivery(string Title, FidelityRule Otherwise, ImmutableDictionary<string, Seq<FidelityRule>> Properties);
+
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Skip)]
+    private sealed record Listing(ImmutableDictionary<string, Delivery> Deliveries);
+
     private static readonly JsonSerializerOptions s_json = new(JsonSerializerOptions.Strict) {
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower), new OptionConverterFactory(), new SeqConverterFactory() },
     };
-    private static readonly FrozenDictionary<string, FidelityTable> s_listed = Embedded();
+    private static readonly FrozenDictionary<string, FidelityTable> s_listed = Read(MaterialListing.Source.Span);
 
-    internal static FidelityTable Exr => s_listed["exr"];
-    internal static FidelityTable OpenPbr => s_listed["open_pbr"];
-    internal static FidelityTable PreviewSurface => s_listed["preview_surface"];
-    internal static FidelityTable Gltf => s_listed["gltf"];
+    public static FidelityTable Exr => s_listed["exr"];
+    public static FidelityTable OpenPbr => s_listed["open_pbr"];
+    public static FidelityTable PreviewSurface => s_listed["preview_surface"];
+    public static FidelityTable Gltf => s_listed["gltf"];
 
-    private static FrozenDictionary<string, FidelityTable> Embedded() {
-        using Stream source = typeof(FidelityTable).Assembly.GetManifestResourceStream("deliveries.json") ?? throw new MissingManifestResourceException("deliveries.json");
-        return (JsonSerializer.Deserialize<ImmutableDictionary<string, ImmutableDictionary<string, FidelityTable>>>(source, s_json) ?? throw new JsonException(nameof(FidelityTable)))
-            .Values.Single().ToFrozenDictionary(StringComparer.Ordinal);
+    private static FrozenDictionary<string, FidelityTable> Read(ReadOnlySpan<byte> listing) {
+        FrozenDictionary<string, material_property> names = MaterialListing.Current.Channels.ToFrozenDictionary(static channel => channel.Name, static channel => channel.Property, StringComparer.Ordinal);
+        return (JsonSerializer.Deserialize<Listing>(listing, s_json) ?? throw new JsonException(nameof(FidelityTable))).Deliveries
+            .ToFrozenDictionary(static row => row.Key, row => new FidelityTable(row.Value.Title, row.Value.Otherwise,
+                toHashMap(row.Value.Properties.Select(rules => (names[rules.Key], rules.Value)))), StringComparer.Ordinal);
     }
 
-    internal bool States(material_property property)
-        => Properties.GetValueOrDefault(property.Channel.Name, [Otherwise]).Exists(static rule => rule.Fidelity is not Fidelity.Dropped);
+    public Seq<material_property> Stated => material_texel.Stored.Map(static channel => channel.Property).Filter(States).Strict();
 
-    internal Seq<material_property> Stated => material_texel.Stored.Map(static channel => channel.Property).Filter(States).Strict();
+    public bool States(material_property property) => Rules.Find(property).IfNone([Otherwise]).Exists(static rule => rule.Fidelity is not Fidelity.Dropped);
 
-    internal Fin<Seq<PropertyFidelity>> Of(MaterialMaps maps) => maps.Stored.Map(Rows);
+    public Fin<Seq<PropertyFidelity>> Of(MaterialMaps maps) => maps.Stored.Map(Rows);
 
     internal Seq<PropertyFidelity> Rows(MaterialMaps stored)
-        => material_texel.Stored.Filter(channel => stored.Matters(channel.Property)).Map(channel => new PropertyFidelity(Title, channel.Property,
-            Properties.GetValueOrDefault(channel.Name, []).Find(rule => rule.When.ForAll(condition => stored.Meets(condition, channel.Property))).IfNone(Otherwise))).Strict();
+        => material_texel.Stored.Map(static channel => channel.Property).Filter(stored.Matters).Map(property => new PropertyFidelity(Reader, property,
+            Rules.Find(property).IfNone([]).Find(rule => rule.When.ForAll(condition => stored.Meets(condition, property))).IfNone(Otherwise))).Strict();
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -73,7 +87,7 @@ internal static class MaterialReading {
             [material_property.dispersion] = (material_property.transmission, 3, false),
             [material_property.thickness] = (material_property.transmission, 3, true),
             [material_property.subsurface] = (material_property.subsurface, 3, true),
-            [material_property.subsurface_radius] = (material_property.subsurface, 3, true),
+            [material_property.subsurface_radius] = (material_property.subsurface, 3, false),
             [material_property.subsurface_scatter_anisotropy] = (material_property.subsurface, 3, false),
             [material_property.coat] = (material_property.coat, 3, true),
             [material_property.coat_roughness] = (material_property.coat, 3, true),
@@ -90,6 +104,7 @@ internal static class MaterialReading {
             [material_property.thin_film_thickness] = (material_property.thin_film_weight, 0, true),
             [material_property.thin_film_ior] = (material_property.thin_film_weight, 0, true),
             [material_property.emission] = (material_property.emission, 3, true),
+            [material_property.glint_roughness] = (material_property.glint_density, 0, false),
             [material_property.fluorescence] = (material_property.fluorescence, 3, true),
             [material_property.fluorescence_band] = (material_property.fluorescence, 3, true),
         }.ToFrozenDictionary();
@@ -128,7 +143,7 @@ internal static class MaterialReading {
             FidelityCondition.Even => !maps.Varies(property),
             FidelityCondition.Mixed => maps.Mixed,
             FidelityCondition.AboveOne => Vector3.GreaterThanAny(maps.Range(property).Most.AsVector3(), Vector3.One),
-            FidelityCondition.Tinted => maps.Any(property, [], static (_, value) => value.X != value.Y || value.Y != value.Z),
+            FidelityCondition.Tinted => maps.Range(property) is var range && (range.Least.AsVector3() != Vector3.One || range.Most.AsVector3() != Vector3.One),
             FidelityCondition.Thin => maps.Reaches(material_property.geometry_thin_walled),
             FidelityCondition.Covered => !maps.Levelled,
             FidelityCondition.Deep => maps.Range(property).Most.X is 0f && maps.Range(material_property.geometry_thin_walled).Least.X < 1f,

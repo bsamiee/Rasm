@@ -34,6 +34,8 @@ public sealed record JpegCodec {
     public static Scale Qualities { get; } = Scale.Count.Within(1d, 100d);
     public static JpegCodec Default { get; } = new(95, JpegColor.Ratio420);
 
+    internal static ReadOnlySpan<byte> Signature => [0xFF, 0xD8, 0xFF];
+
     private JpegCodec(int quality, JpegColor color) => (Quality, Color) = (quality, color);
 
     [MethodShape]

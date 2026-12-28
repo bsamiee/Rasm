@@ -2,7 +2,6 @@
 #include "graphics/imaging/relief/heights.h"
 #include "graphics/imaging/relief/sky_view.h"
 #include "graphics/materials/baking/region.h"
-#include "graphics/materials/baking/surroundings.h"
 #include "graphics/materials/forming.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/kernel.h"

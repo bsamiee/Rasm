@@ -69,7 +69,7 @@ struct PixelContractTests {
 
     @Test(arguments: [6, 8]) func ditheringMovesNoLevelByMoreThanAStep(bitDepth: Int) async throws {
         let image = try column(Array(repeating: 0.5, count: 64))
-        let levels = try await context.floatPixels(of: PixelContract.sdr.applySubLSBDithering(to: image, bitDepth: bitDepth), in: image.extent).map(\.x)
+        let levels = try await context.floatPixels(of: PixelContract.sdr.dithered(image, bitDepth: bitDepth), in: image.extent).map(\.x)
         #expect(Set(levels).count > 1)
         expectNoDifference(levels.filter { level in abs(level - 0.5) * Float(1 << bitDepth) > 1 }, [])
     }

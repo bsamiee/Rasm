@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers_range_equals.hpp>
 
 #include <algorithm>
 #include <array>
@@ -14,6 +15,7 @@
 #include <vector>
 
 #include "graphics/shading/dispatch.hpp"
+#include "testing/tolerance.hpp"
 
 namespace {
 
@@ -79,6 +81,17 @@ TEST_CASE_METHOD(shading::Probes, "Perceptual mixing blends Oklab lightness and 
     CHECK(turned.front() > 0.0);
     CHECK(turned.back() < 1.0);
     CHECK(std::ranges::adjacent_find(turned, std::ranges::greater_equal{}) == turned.end());
+}
+
+TEST_CASE("A color moves from one white to another as CAT16 states, and stays where the eye takes no part of it", "[shading][color]") {
+    constexpr packed_float3 illuminant_a{1.0985F, 1.0F, 0.35585F};
+    constexpr packed_float3 illuminant_d65{0.95047F, 1.0F, 1.08883F};
+    constexpr packed_float3 color{0.3F, 0.4F, 0.2F};
+    const auto [from, adaptation, want] =
+        GENERATE_COPY(table<packed_float3, float, packed_float3>({{color, 1.0F, {0.262814F, 0.402911F, 0.59809F}}, {illuminant_a, 1.0F, illuminant_d65}, {color, 0.0F, color}}));
+    CAPTURE(adaptation);
+    const auto moved = std::bit_cast<std::array<float, 3>>(shading_white_converted(from, illuminant_a, illuminant_d65, adaptation));
+    CHECK_THAT(moved, Catch::Matchers::RangeEquals(std::bit_cast<std::array<float, 3>>(want), test::Tolerance{1e-4}));
 }
 
 }

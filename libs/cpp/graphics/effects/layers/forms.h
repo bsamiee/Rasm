@@ -113,6 +113,27 @@ static inline float effect_layer_face_height(const effect_layer_face face) {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [PROFILES]
+
+struct Rim_shape {
+    effect_layer_section section;
+
+    auto ends() const -> float2 { return float2(0.0F, 1.0F); }
+
+    auto operator()(const float x) const -> float3 {
+        const float whole = 1.0F - section.fillet;
+        const float shared = 2.0F * whole + section.edge * section.fillet;
+        const float flare = safe_div(section.edge, section.fillet * shared);
+        const float left = metal::min(1.0F - x, whole);
+        const float fallen = 2.0F * metal::powr(whole, 1.0F - section.edge) / shared * metal::powr(left, section.edge);
+        const float steep = section.edge * safe_div(fallen, left);
+        const float3 face = x < section.fillet ? flare * float3(x * x, 2.0F * x, 2.0F) : float3(1.0F - fallen, steep, (1.0F - section.edge) * safe_div(steep, left));
+        const float level = metal::powr(metal::max(face.x, 0.0F), section.roundness);
+        const float rate = section.roundness * safe_div(level, face.x);
+        return float3(level, rate * face.y, rate * (face.z + (section.roundness - 1.0F) * safe_div(face.y * face.y, face.x)));
+    }
+};
+
 // --- [FORMS]
 
 struct Layer_form {
@@ -129,8 +150,6 @@ struct Layer_form {
 [[gnu::always_inline]] static inline auto layer_place(const float2 point, const float pixel) -> Place<2, 2, true> { return placed(point, metal::float2x2(pixel)); }
 
 [[gnu::always_inline]] static inline auto turned_axes(const Place<2, 2, true>& at, const float angle) -> Place<2, 2, true> { return at.moved(at.at.template turned<2>(bearing(-angle))); }
-
-static inline auto rounded(const Dual<2> height, const float roundness) -> Dual<2> { return roundness == 1.0F ? height : powr(max(height, 0.0F), roundness); }
 
 // --- [FIGURES]
 
@@ -183,8 +202,8 @@ template <typename Read>
 static inline auto beveled(const effect_layer_outline outline, const Shape_contour contour, const float corner, const Place<2, 2, true>& at) -> Dual<2> {
     const float width = metal::max(outline.bezel.x, outline.bezel.y * corner);
     const auto sloped = [&] {
-        const Dual<2> outward(1.0F + contour.distance / width, contour.slope / width);
-        return rounded(at.averaged(crowned(outline.section.edge, true, outline.section.fillet), outward), outline.section.roundness);
+        const Dual<2> inward(-contour.distance / width, -contour.slope / width);
+        return at.averaged(Sampled_section<Rim_shape>{{outline.section}}, inward);
     };
     return (width > 0.0F && outline.rise != 0.0F ? sloped() - 1.0F : Dual<2>()) * outline.rise;
 }

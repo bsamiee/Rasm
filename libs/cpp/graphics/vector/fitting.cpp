@@ -1,5 +1,3 @@
-#include "fitting.h"
-
 #include <algorithm>
 #include <array>
 #include <bit>

@@ -1,7 +1,7 @@
 using System.Runtime.CompilerServices;
+using Rasm.Skia.Figures;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
-using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Text;
 using Rasm.Typography;
@@ -48,6 +48,7 @@ internal sealed class PaintCache(PaintDevice device, SKImageInfo target, SKSurfa
         : this(device, target, properties, detached, new ResourcePool()) => _stopping = _shutdown.Token;
 
     internal bool Detached => detached;
+    internal SKSurfaceProperties Properties => properties;
     private SKCanvasSaveLayerRecFlags Precision => target.BytesPerPixel < 8 && Boundary.NeedsExtendedLayer ? SKCanvasSaveLayerRecFlags.F16ColorType : SKCanvasSaveLayerRecFlags.None;
 
     // --- [SCALE_INDEPENDENT_SLOTS]
@@ -64,7 +65,6 @@ internal sealed class PaintCache(PaintDevice device, SKImageInfo target, SKSurfa
 
     // --- [DEVICE_SPECIFIC_SLOTS]
 
-    private ResourceCache<GlyphRun, Option<SKTextBlob>> TextBlobs { get; } = new(Release, pool);
     internal ResourceCache<(LayoutNode Layout, Option<Marker> Marker, float Diameter, float Density, double Sample), Option<SKImage>> Sprites { get; } = new(Release, pool);
     internal ResourceCache<(TextLayout Set, MarkKey Mark, float Offset), Option<SKTextBlob>> Labels { get; } = new(Release, pool);
     internal ResourceCache<(OutlineKey Outline, float Density, float Sigma), Option<Paint.Image>> Slopes { get; } = new(
@@ -91,7 +91,6 @@ internal sealed class PaintCache(PaintDevice device, SKImageInfo target, SKSurfa
     private ResourceCache<(SKColorF Color, Option<SKBlender> Blend), SKPaint> Solids { get; } = new(Release, pool);
     private ResourceCache<(LayoutNode.Text Layout, TextSelection Selection), (TextLayout Set, Inking Ink, TextLayout CaretSet)> Drafts { get; } = new(release: null, pool);
     private ResourceCache<(SKColorF Color, float Width, float Blur), SKPaint> GlyphPaints { get; } = new(Release, pool);
-    internal ResourceCache<(TextLayout Set, int Run, UnderlineStyle Underline, StrikeThroughStyle Strike), Seq<TextRule>> TextRules { get; } = new(release: null, pool);
     internal ResourceCache<(FillKey Fill, Backdrop Backdrop, Option<uint> SlopeId), Option<SKImageFilter>> BackdropFilters { get; } = new(Release, pool);
     internal ResourceCache<(GlassStyle Style, bool Dark, uint SlopeId, SKRect Frame), Option<SKPaint>> GlassRims { get; } = new(Release, pool);
 
@@ -175,16 +174,12 @@ internal sealed class PaintCache(PaintDevice device, SKImageInfo target, SKSurfa
 
     internal (TextLayout Set, Inking Ink, TextLayout CaretSet) Draft(ResourceLease resources, LayoutNode.Text layout, TextSelection selection)
         => Drafts.GetOrAdd(resources, (layout, selection), () => {
-            Passage laid = layout.Typeset.Paragraph.Passage;
             View.Text written = layout.Written with { Spans = [selection.Text] };
-            (Passage passage, Inking ink) = Typesetting.Composed(laid.Fonts, layout.Inner, written, Some(selection), laid.Culture);
-            TextLayout set = Sized(passage);
-            TextLayout caret = selection.Text.Length is 0 && written.Placeholder.IsSome
-                ? Sized(Typesetting.Composed(laid.Fonts, layout.Inner, written with { Placeholder = None }, Some(selection), laid.Culture).Passage)
-                : set;
-            return (set, ink, caret);
+            (TextLayout set, Inking ink) = Composed(written);
+            return (set, ink, selection.Text.Length is 0 && written.Placeholder.IsSome ? Composed(written with { Placeholder = None }).Laid : set);
 
-            TextLayout Sized(Passage draft) => laid == draft ? layout.Typeset : new Paragraph(draft).At(layout.Typeset.Width);
+            (TextLayout Laid, Inking Inking) Composed(View.Text text)
+                => Typesetting.Composed(layout.Typeset.Fonts, layout.Inner, text, Some(selection), layout.Typeset.Culture, layout.Typeset.Width);
         });
 
     internal SKPaint GlyphPaint(ResourceLease resources, SKColorF color, float width = 0f, float sigma = 0f)
@@ -204,8 +199,6 @@ internal sealed class PaintCache(PaintDevice device, SKImageInfo target, SKSurfa
     internal Option<SKPicture> Glyph(ResourceLease resources, OutlineKey key, SKColorF color)
         => Outline.Keyed(this, resources, key).Map(outline => Glyphs.GetOrAdd(resources, (key, color),
             () => Recorded(key.Frame, canvas => outline.Draw(canvas, Solid(resources, color, None)))));
-
-    internal Option<SKTextBlob> Blob(ResourceLease resources, GlyphRun run) => TextBlobs.GetOrAdd(resources, run, () => run.Blob(properties));
 
     // --- [IMAGES]
 

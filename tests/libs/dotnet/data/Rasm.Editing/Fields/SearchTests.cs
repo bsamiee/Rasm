@@ -35,6 +35,6 @@ public sealed class SearchTests {
     public void APhraseKeptWholeMarksItsWordsOnlyTogether() {
         Search phrase = new(["bed joint"]);
 
-        Assert.Equal<Range>([7..16], phrase.Ranges("joint, bed joint", CultureInfo.InvariantCulture));
+        Assert.Equal<System.Range>([7..16], phrase.Ranges("joint, bed joint", CultureInfo.InvariantCulture));
     }
 }

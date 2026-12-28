@@ -22,11 +22,18 @@ file readonly record struct Strip((double At, double Height, double Depth) Start
 public sealed record Load(Complex At, Complex Force) {
     internal bool IsFinite => Complex.IsFinite(At) && Complex.IsFinite(Force);
 
-    public static Fin<Load> Weight(double measure, Complex centroid, double density)
-        => Fault.Unless(measure >= 0d && density >= 0d && double.IsFinite(measure * density) && Complex.IsFinite(centroid), GeometryReason.OutOfRange, (measure, centroid, density))
-            .Map(_ => new Load(centroid, new Complex(0d, -measure * density)));
+    internal static Fin<Complex> Pull(Option<Complex> gravity)
+        => Fault.Ensure(gravity.IfNone(new Complex(0d, -1d)), static pull => Complex.IsFinite(pull) && pull != Complex.Zero, GeometryReason.OutOfRange);
 
-    public static Fin<Load> Region(Seq<Complex> outline, double density)
+    internal static Complex Level(Complex pull) => Complex.ImaginaryOne * pull / Complex.Abs(pull);
+
+    public static Fin<Load> Weight(double measure, Complex centroid, double density, Option<Complex> gravity = default)
+        => from pull in Pull(gravity)
+           let load = new Load(centroid, measure * density * pull)
+           from valid in Fault.Unless(measure >= 0d && density >= 0d && load.IsFinite, GeometryReason.OutOfRange, (measure, centroid, density))
+           select load;
+
+    public static Fin<Load> Region(Seq<Complex> outline, double density, Option<Complex> gravity = default)
         => from shaped in (Fault.Unless(outline.Count >= 3 && (outline.Count > 3 || outline[0] != outline[^1]), GeometryReason.Count, outline.Count),
                    Fault.Unless(outline.ForAll(Complex.IsFinite), GeometryReason.OutOfRange, outline))
                .Apply(static (_, _) => unit).As()
@@ -39,21 +46,26 @@ public sealed record Load(Complex At, Complex Force) {
                    Fault.Unless(polygon.IsValid, GeometryReason.Shape, outline))
                .Apply(static (_, _) => unit).As()
            let center = Centroid.GetCentroid(polygon)
-           from load in Weight(area, origin + new Complex(center.X, center.Y), density)
+           from load in Weight(area, origin + new Complex(center.X, center.Y), density, gravity)
            select load;
 
-    public static Fin<Seq<Option<Load>>> Fill(Seq<Seq<Complex>> surfaces, Seq<(double At, double Height, double Depth)> crest, double density)
-        => (Fault.Unless(density is >= 0d and < double.PositiveInfinity, GeometryReason.OutOfRange, density),
+    public static Fin<Seq<Seq<Load>>> Fill(Seq<Seq<Complex>> surfaces, Seq<(double At, double Height, double Depth)> crest, double density, Option<Complex> gravity = default)
+        => (Pull(gravity),
+            Fault.Unless(density is >= 0d and < double.PositiveInfinity, GeometryReason.OutOfRange, density),
             Fault.Unless(surfaces.ForAll(static surface => surface.ForAll(Complex.IsFinite)), GeometryReason.OutOfRange, surfaces),
-            Fault.Unless(crest.Count >= 2, GeometryReason.Count, crest.Count),
+            Fault.Unless(!crest.IsEmpty, GeometryReason.Count, crest.Count),
             Fault.Unless(crest.ForAll(static station => double.IsFinite(station.At) && double.IsFinite(station.Height) && station.Depth is >= 0d and < double.PositiveInfinity)
                 && crest.Zip(crest.Tail).ForAll(static pair => pair.First.At < pair.Second.At), GeometryReason.Order, crest))
-            .Apply(static (_, _, _, _) => unit).As()
-            .Map(_ => {
-                HashMap<int, (double Volume, Complex Moment)> carried = Overburden.Above(surfaces, crest);
+            .Apply((pull, _, _, _, _) => {
+                Complex level = Level(pull);
+                Seq<Seq<Complex>> upright = surfaces.Map(surface => surface.Map(at => at * Complex.Conjugate(level)).Strict()).Strict();
+                Seq<double> along = upright.Flatten().Map(static at => at.Real).Strict();
+                HashMap<int, (double Volume, Complex Moment)> carried = Overburden.Above(upright, crest is [var even]
+                    ? Seq(along.Min(double.PositiveInfinity), along.Max(double.NegativeInfinity)).Map(at => (At: at, even.Height, even.Depth)).Strict()
+                    : crest);
                 return surfaces.Map((_, block) => carried.Find(block).Filter(static mass => mass.Volume > 0d)
-                    .Map(mass => new Load(mass.Moment / mass.Volume, new Complex(0d, -mass.Volume * density)))).Strict();
-            });
+                    .Map(mass => new Load(level * mass.Moment / mass.Volume, mass.Volume * density * pull)).ToSeq()).Strict();
+            }).As();
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

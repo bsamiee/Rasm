@@ -13,9 +13,9 @@ private let motion = [
     EffectCase(OpticsEffect.VelocityMotionBlur(), answer: changes(detail: 0.05...0.7)), EffectCase(OpticsEffect.ChromaticFringe(mode: .radial), ["mode": "radial"], answer: changes(detail: 0.3...1.1)),
     EffectCase(OpticsEffect.ChromaticFringe(mode: .directional), ["mode": "directional"], answer: changes(detail: 0.3...1.1)),
     EffectCase(answer: changes(detail: 0.05...0.95, touched: 0.3...1)) { surfaces throws(RenderingError) in
-        try FinishingEffect.MotionBlur(
-            depth: surfaces.depth(), current: defaultViewportCamera(width: surfaces.width, height: surfaces.height),
-            previous: defaultViewportCamera(width: surfaces.width, height: surfaces.height, shift: 0.05), shutterAngle: .degrees(180), maximumRadius: 24, taps: 16)
+        try CameraMotionBlur(
+            depth: surfaces.depth(), camera: defaultViewportCamera(width: surfaces.width, height: surfaces.height),
+            previous: defaultViewportCamera(width: surfaces.width, height: surfaces.height, shift: 0.05), taps: 16, discontinuity: 0.02)
     }
 ]
 

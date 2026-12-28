@@ -1,22 +1,21 @@
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.IO.Hashing;
 using System.Runtime.InteropServices;
 using System.Text;
 using Metal;
-using Rasm.Imaging.Color;
+using Rasm.ClangSharp;
 using Rasm.Imaging.Pixels;
-using Rasm.Materials.Interchange;
-using Rasm.Materials.Maps;
 using Rasm.Metal;
-using Rasm.Metal.Textures;
 using Rasm.Traversals;
 
 namespace Rasm.Materials.Metal;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed unsafe class MaterialLibrary : MetalHandle {
-    internal delegate (material_status Status, T Value) NativeCall<T>(material_library* library, material_error** error);
+[Description("Compiled stages and their listings. Without a device it reads and edits designs, and compiles none")]
+public sealed unsafe class MaterialLibrary : IDisposable {
+    internal delegate (material_status Status, T Value) LibraryCall<T>(material_library* library, material_error** error);
 
     private static readonly Lazy<nint> s_interface = new(static () => {
         material_interface* table = NativeMethods.material_interface_resolve(NativeMethods.InterfaceDigest);
@@ -25,45 +24,51 @@ public sealed unsafe class MaterialLibrary : MetalHandle {
 
     internal static material_interface* Table => (material_interface*)s_interface.Value;
 
-    private static readonly Lazy<Fin<MaterialLibrary>> s_default = new(static ()
-        => Optional(MTLDevice.SystemDefault).ToFin(Fault.Of(MetalReason.Missing, nameof(MTLDevice.SystemDefault))).Bind(static device => Open(device).RunSafe()));
+    private static readonly Lazy<Fin<MaterialLibrary>> s_default = new(static () => Open(Optional(MTLDevice.SystemDefault)).RunSafe());
 
-    public IMTLDevice Device { get; }
+    private readonly Lazy<Fin<MetalRenderer>> _renderer;
+
+    internal NativeResource Native { get; }
+    public Option<IMTLDevice> Device { get; }
     public UInt128 ShaderDigest { get; }
     public Seq<string> ShaderLibraries { get; }
 
-    public Seq<MaterialStage> Stages { get; }
-    public FrozenDictionary<string, MaterialStage> Parts { get; }
-    private readonly FrozenDictionary<string, MaterialStage> _stages;
+    [Description("Records of every library that was opened, a later one taking the place of an earlier of the same name")]
+    public MaterialListing Listing { get; }
 
-    private MaterialLibrary(material_library* library, IMTLDevice device, UInt128 shaderDigest, Seq<string> shaderLibraries, Seq<MaterialListing> listings) : base((nint)library) {
-        Device = device;
-        ShaderDigest = shaderDigest;
-        ShaderLibraries = shaderLibraries;
-        Stages = toSeq(listings.Bind(static listing => toSeq(listing.Stages)).DistinctBy(static stage => stage.Name, StringComparer.Ordinal)).Strict();
-        _stages = Stages.ToFrozenDictionary(static stage => stage.Name, StringComparer.Ordinal);
-        Parts = (listings.Bind(static listing => toSeq(listing.Parts)) + Stages).DistinctBy(static stage => stage.Name, StringComparer.Ordinal)
-            .ToFrozenDictionary(static stage => stage.Name, StringComparer.Ordinal);
+    [Description("Draws this library's materials, for everyone who shares it")]
+    public SceneRenderer Scenes { get; }
+
+    public bool IsClosed => Native.IsClosed;
+
+    private MaterialLibrary(nint library, Option<IMTLDevice> device, UInt128 shaderDigest, Seq<string> shaderLibraries, MaterialListing listing) {
+        Native = new NativeResource(library, static address => Table->library_destroy((material_library*)address));
+        _renderer = new(() => Device.ToFin(Fault.Of(MetalReason.Unsupported, nameof(Device))).Bind(static held => MetalRenderer.For(held).RunSafe()));
+        (Device, ShaderDigest, ShaderLibraries, Listing, Scenes) = (device, shaderDigest, shaderLibraries, listing, new SceneRenderer(this));
     }
 
-    protected override void Destroy(nint value) => Table->library_destroy((material_library*)value);
+    public void Dispose() {
+        Scenes.Dispose();
+        _ = Some(_renderer).Filter(static held => held.IsValueCreated).Iter(static held => held.Value.Iter(static renderer => renderer.Dispose()));
+        Native.Dispose();
+    }
 
     // --- [OPENING]
 
     public static IO<MaterialLibrary> Default => IO.lift(static () => s_default.Value);
 
-    public static IO<MaterialLibrary> Open(IMTLDevice device, Option<string> archives = default, Seq<string> shaderLibraries = default)
-        => (from shaders in use(Embedded<MaterialLibrary>)
+    public static IO<MaterialLibrary> Open(Option<IMTLDevice> device, Option<string> archives = default, Seq<string> shaderLibraries = default)
+        => (from shaders in use(static () => NativeCall.Shaders(typeof(MaterialLibrary).Assembly))
             from pins in use(static () => new PinnedMemory())
             from library in Opened(device, archives, shaderLibraries, shaders, pins)
             select library).Bracket()
             .MapFail(static error => error.HasException<DllNotFoundException>() || error.HasException<EntryPointNotFoundException>()
                 ? Fault.Of(MetalReason.Missing, typeof(NativeMethods), inner: error) : error);
 
-    private static IO<MaterialLibrary> Opened(IMTLDevice device, Option<string> archives, Seq<string> libraries, UnmanagedMemoryStream shaders, PinnedMemory pins) {
+    private static IO<MaterialLibrary> Opened(Option<IMTLDevice> device, Option<string> archives, Seq<string> libraries, UnmanagedMemoryStream shaders, PinnedMemory pins) {
         XxHash128 digest = new XxHash128().Integer(libraries.Count + 1);
         material_shaders embedded = Source(shaders.PositionPointer, checked((int)shaders.Length), MaterialListing.Source);
-        return libraries.FoldM((Paths: Seq<string>(), Listings: Seq(MaterialListing.Current), Sources: Seq(embedded)), (held, file) =>
+        return libraries.FoldM((Paths: Seq<string>(), Listing: MaterialListing.Current, Sources: Seq(embedded)), (held, file) =>
             from path in IO.lift(() => Path.GetFullPath(file))
             from code in IO.liftAsync(environment => File.ReadAllBytesAsync(path, environment.Token))
                 .MapFail(error => error.HasException<FileNotFoundException>() || error.HasException<DirectoryNotFoundException>()
@@ -71,17 +76,17 @@ public sealed unsafe class MaterialLibrary : MetalHandle {
             from metadata in IO.liftAsync(environment => File.ReadAllBytesAsync(Path.ChangeExtension(path, ".json"), environment.Token))
                 .Catch(static error => error.HasException<FileNotFoundException>(), static _ => IO.pure<byte[]>([]))
             let listing = metadata switch { [] => "{}"u8.ToArray(), _ => metadata }
-            select (Paths: held.Paths.Add(path), Listings: held.Listings.Add(MaterialListing.Read(listing)),
+            select (Paths: held.Paths.Add(path), Listing: held.Listing + MaterialListing.Read(listing),
                 Sources: held.Sources.Add(Source(pins.Of<byte>(code), code.Length, listing))))
-            .Bind(loaded => IO.lift(() => {
+            .Bind(loaded => Apart(_ => {
                 material_shaders* first = pins.Of<material_shaders>(loaded.Sources.ToArray());
                 sbyte* folder = (sbyte*)archives.Map(path => (nint)pins.Text(path)).IfNone(0);
                 return Answered((_, error) => {
                     material_library* made = null;
-                    material_status status = Table->library_open(
-                        NativeMethods.InterfaceDigest, (void*)(nint)device.Handle, first, (nuint)loaded.Sources.Count, folder, &made, error);
+                    material_status status = Table->library_open(NativeMethods.InterfaceDigest, (void*)device.Map(static held => (nint)held.Handle).IfNone(0),
+                        first, (nuint)loaded.Sources.Count, folder, &made, error);
                     return (status, (nint)made);
-                }, library: null, device.Name).Map(made => new MaterialLibrary((material_library*)made, device, digest.GetCurrentHashAsUInt128(), loaded.Paths, loaded.Listings));
+                }, library: null, device).Map(made => new MaterialLibrary(made, device, digest.GetCurrentHashAsUInt128(), loaded.Paths, loaded.Listing));
             }));
 
         material_shaders Source(byte* code, int size, ReadOnlyMemory<byte> listing) {
@@ -92,99 +97,52 @@ public sealed unsafe class MaterialLibrary : MetalHandle {
 
     // --- [CALLS]
 
-    internal Fin<Unit> Compatible(params Seq<IMTLDevice> devices)
-        => Fault.Unless(devices.ForAll(device => device.Handle == Device.Handle), MetalReason.Invalid, nameof(IMTLDevice));
+    internal IO<MetalRenderer> Renderer => IO.lift(() => _renderer.Value);
 
-    internal Fin<T> Called<T>(NativeCall<T> call, object subject) => Retained(() => Answered(call, (material_library*)handle, subject));
+    internal Fin<Unit> Compatible(IMTLDevice device) => Fault.Unless(Device.Exists(held => held.Handle == device.Handle), MetalReason.Invalid, nameof(IMTLDevice));
 
-    internal Fin<T> Created<T>(NativeCall<nint> call, object subject, Func<nint, T> create)
-        => Retained(() => Answered(call, (material_library*)handle, subject).Map(create));
+    internal Fin<T> Called<T>(LibraryCall<T> call, object subject) => Native.Retained(address => Answered(call, (material_library*)address, subject));
 
-    private static Fin<T> Answered<T>(NativeCall<T> call, material_library* library, object subject) {
-        material_interface* table = Table;
+    internal Fin<T> Created<T>(LibraryCall<nint> call, object subject, Func<nint, T> create) => Called(call, subject).Map(create);
+
+    private static Fin<T> Answered<T>(LibraryCall<T> call, material_library* library, object subject) {
         material_error* error = null;
         try {
             (material_status status, T value) = call(library, &error);
-            string place = Text(table->error_place_read(error));
-            object told = place.Length > 0 ? place : subject;
             return status switch {
                 material_status.done => value,
-                material_status.missing => Fault.Of(MetalReason.Missing, told, inner: Cause(error)),
-                material_status.invalid => Fault.Of(MetalReason.Invalid, told, inner: Cause(error)),
-                material_status.unsupported => Fault.Of(MetalReason.Unsupported, told, inner: Cause(error)),
-                material_status.failed => Fault.Of(MetalReason.Failed, told, inner: Cause(error)),
-                material_status.out_of_memory => Fault.Of(MetalReason.OutOfMemory, told, inner: Cause(error)),
-                material_status.stalled => Fault.Of(MetalReason.Stalled, told, inner: Cause(error)),
+                material_status.cancelled => Errors.Cancelled,
+                material_status.missing => Refused(MetalReason.Missing, subject, error),
+                material_status.invalid => Refused(MetalReason.Invalid, subject, error),
+                material_status.unsupported => Refused(MetalReason.Unsupported, subject, error),
+                material_status.failed => Refused(MetalReason.Failed, subject, error),
+                material_status.out_of_memory => Refused(MetalReason.OutOfMemory, subject, error),
+                material_status.stalled => Refused(MetalReason.Stalled, subject, error),
+                material_status.interrupted => Refused(MetalReason.Interrupted, subject, error),
             };
         } finally {
-            table->error_destroy(error);
+            Table->error_destroy(error);
         }
     }
 
-    private static Option<Error> Cause(material_error* error) => error is null ? None : Some(Error.New(Text(Table->error_message_read(error))));
+    private static Error Refused(MetalReason reason, object subject, material_error* error)
+        => (nint)error switch {
+            0 => Fault.Of(reason, subject),
+            _ => MaterialRefusal.Of(error).IfNone(() => Fault.Of(reason, Text(error->place) switch { "" => subject, var place => place }, inner: Error.New(Text(error->message)))),
+        };
+
+    [Description("Runs a call that waits for the GPU or a compiler on a thread of its own")]
+    internal static IO<T> Apart<T>(Func<EnvIO, Fin<T>> call)
+        => IO.liftAsync(env => Task.Factory.StartNew(() => call(env), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default)).Bind(static outcome => IO.lift(outcome));
 
     internal static string Text(sbyte* text) => Encoding.UTF8.GetString(MemoryMarshal.CreateReadOnlySpanFromNullTerminated((byte*)text));
 
-    internal static UnitsNet.Length DefaultWidth { get; } = UnitsNet.Length.FromMeters(1d);
-
-    public Option<MaterialStage> Stage(string name) => Optional(_stages.GetValueOrDefault(name));
-
-    internal MaterialStage Stage(material_node node) => _stages[Text(node.stage)];
-
-    internal UnitsNet.Length Width(material_graph* graph)
-        => Width(toSeq(Range(0, (int)graph->count)).Map(index => Stage(graph->nodes[index])));
-
-    internal static UnitsNet.Length Width(Seq<MaterialStage> stages)
-        => (stages.Filter(static stage => stage.Role is material_role.substance).Last || stages.Last)
-            .Filter(static stage => stage.Width > 0f).Map(static stage => UnitsNet.Length.FromMeters(stage.Width)).IfNone(DefaultWidth);
-
     // --- [MATERIALS]
-
-    public static material_sheet QuickSheet => Table->sheet_quick_read();
 
     public Fin<MaterialDesign> Design(string text, Option<string> origin = default) => MaterialDesign.Of(this, text, origin);
 
-    public IO<Unit> Archive(MaterialSource material, Stream stream, int texels, UnitsNet.Length span, Option<UnitsNet.Length> width = default,
-        Option<MaterialAtlas> atlas = default, Func<MaterialBaking, MaterialBaking>? adjusted = null, Func<MaterialImage, IO<PixelFrame>>? opened = null)
-        => Baking(material, texels, width, atlas, adjusted, opened, (_, program, extent, baking) =>
-            program.Archive(stream, extent, span, baking, (material_texel.Stored + toSeq(MaterialListing.Current.Channels).Filter(static channel => channel.Derived))
-                .Map(static channel => channel.Property)));
-
-    public IO<MaterialMaps> Baked(MaterialSource material, TextureProfile profile, int texels, Option<UnitsNet.Length> width = default,
-        Option<MaterialAtlas> atlas = default, Func<MaterialBaking, MaterialBaking>? adjusted = null, Func<MaterialImage, IO<PixelFrame>>? opened = null)
-        => Baking(material, texels, width, atlas, adjusted, opened, (_, program, extent, baking) => program.Read(extent, baking, profile));
-
-    public IO<MaterialMaps> Baked(
-        MaterialSource material, Option<UnitsNet.Length> width = default, int texels = 2048, Seq<material_property> channels = default,
-        Option<MaterialAtlas> atlas = default, Func<MaterialBaking, MaterialBaking>? adjusted = null, Func<MaterialImage, IO<PixelFrame>>? opened = null)
-        => Baking(material, texels, width, atlas, adjusted, opened, (renderer, program, extent, baking) =>
-            program.Read(renderer, extent, baking, channels.IsEmpty ? material_texel.Stored.Map(static channel => channel.Property) : channels));
-
-    private IO<T> Baking<T>(MaterialSource material, int texels, Option<UnitsNet.Length> width, Option<MaterialAtlas> atlas,
-        Func<MaterialBaking, MaterialBaking>? adjusted, Func<MaterialImage, IO<PixelFrame>>? opened,
-        Func<MetalRenderer, MaterialProgram, PixelExtent, MaterialBaking, IO<T>> render)
-        => WithProgram(material, opened, (renderer, program) => IO.lift(atlas.Match(
-                Some: static held => PixelExtent.Validated((int)held.Positions.Width, (int)held.Positions.Height), None: () => PixelExtent.Validated(texels, texels)))
-            .Bind(extent => render(renderer, program, extent, (adjusted ?? identity)(program.Baking(extent, width, atlas)))));
-
-    private IO<T> WithProgram<T>(MaterialSource material, Func<MaterialImage, IO<PixelFrame>>? opened, Func<MetalRenderer, MaterialProgram, IO<T>> render)
-        => (from renderer in MetalRenderer.For(Device)
-            from program in use(MaterialProgram.Compiled(this, renderer.Textures, material, opened))
-            from result in render(renderer, program)
-            select result).Bracket();
-
-    public IO<PixelFrame> Pictured(MaterialSource material, int pixels, Option<material_sheet> sheet = default, Func<MaterialImage, IO<PixelFrame>>? opened = null)
-        => Pictured<PixelFrame>(material, pixels, static target => MaterialProgram.Read(target.Texture, target.Shape.Extent, 4,
-            new PixelContent.Colors(AlphaConvention.Associated, ColorMetadata.LinearSrgb.Encoding)), sheet, opened);
-
-    public IO<T> Pictured<T>(MaterialSource material, int pixels, Func<TextureLease, Fin<T>> display, Option<material_sheet> sheet = default,
-        Func<MaterialImage, IO<PixelFrame>>? opened = null)
-        => WithProgram(material, opened, (renderer, program) =>
-            from extent in IO.lift(PixelExtent.Validated(pixels * int.PopCount((int)sheet.Map(static held => held.views).IfNone(material_view_flags.whole)), pixels))
-            from target in use(IO.lift(() => renderer.Textures.Mapped(MaterialProgram.Shape(extent, 4))))
-            from drawn in program.Pictured(target, sheet)
-            from picture in IO.lift(() => display(target))
-            select picture);
+    [Description("Compiles a design to be formed on any number of domains. Pictures it names are read from their files unless a reader is given")]
+    public IO<MaterialProgram> Compile(MaterialDesign design, Func<MaterialImage, IO<PixelFrame>>? opened = null) => MaterialProgram.Compiled(this, design, opened ?? (static image => image.Open()));
 
     // --- [USAGE]
 
@@ -193,10 +151,4 @@ public sealed unsafe class MaterialLibrary : MetalHandle {
             material_usage usage = Table->library_usage_read(library);
             return (material_status.done, (NodaTime.Duration.FromSeconds(usage.longest), NodaTime.Duration.FromSeconds(usage.seconds), usage.peak));
         }, nameof(Usage)));
-}
-
-public abstract class MaterialHandle : MetalHandle {
-    internal MaterialLibrary Library { get; }
-
-    private protected MaterialHandle(MaterialLibrary library, nint native) : base(native, library) => Library = library;
 }

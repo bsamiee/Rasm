@@ -320,7 +320,7 @@ public closed record ScalarField {
         private double Overlap(Nearest found) => Blend > 0d ? found.First == found.Second ? Blend : double.Max(Blend - (found.Second - found.First), 0d) : 0d;
 
         private Nearest Measured(Vector3D<double> point) {
-            Nearest found = new(double.PositiveInfinity, double.PositiveInfinity, null, null);
+            Nearest found = new(double.PositiveInfinity, double.PositiveInfinity, Near: null, Next: null);
             foreach (ScalarField field in _scanned)
                 found = found.Offered(Combination.Sign * field.Distance(point), field);
             return _tree is null ? found : _tree.Search(point, found, Blend);
@@ -522,13 +522,13 @@ internal sealed class FieldTree {
     private readonly Node[] _nodes;
 
     public FieldTree((ScalarField Field, Bounds Extent)[] leaves) {
-        List<Node> nodes = new(2 * leaves.Length);
+        List<Node> nodes = [with(2 * leaves.Length)];
         Grow(leaves, nodes);
         _nodes = [.. nodes];
     }
 
     public Nearest Search(Vector3D<double> point, Nearest held, double blend)
-        => Floor(_nodes[0], point, Limit(held, blend)) >= Limit(held, blend) ? held : Visit(0, point, held, blend);
+        => Floor(in _nodes[0], point, Limit(held, blend)) >= Limit(held, blend) ? held : Visit(0, point, held, blend);
 
     private static double Limit(Nearest held, double blend) => double.Min(held.Second, held.First + blend);
 
@@ -537,7 +537,7 @@ internal sealed class FieldTree {
         if (node.Field is { } field)
             return held.Offered(field.Distance(point), field);
         double limit = Limit(held, blend);
-        (double left, double right) = (Floor(_nodes[index + 1], point, limit), Floor(_nodes[node.Right], point, limit));
+        (double left, double right) = (Floor(in _nodes[index + 1], point, limit), Floor(in _nodes[node.Right], point, limit));
         (int near, double nearFloor, int far, double farFloor) = left <= right ? (index + 1, left, node.Right, right) : (node.Right, right, index + 1, left);
         Nearest closer = nearFloor >= limit ? held : Visit(near, point, held, blend);
         return farFloor >= Limit(closer, blend) ? closer : Visit(far, point, closer, blend);
@@ -574,7 +574,7 @@ internal sealed class FieldTree {
         int index = nodes.Count;
         nodes.Add(default);
         Grow(leaves[..split], nodes);
-        nodes[index] = new(low, high, steepness, null, nodes.Count);
+        nodes[index] = new(low, high, steepness, Field: null, nodes.Count);
         Grow(leaves[split..], nodes);
     }
 

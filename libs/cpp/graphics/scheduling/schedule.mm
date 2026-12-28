@@ -17,7 +17,7 @@ namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto clock_of(id<MTL4CommandQueue> queue, std::chrono::steady_clock::time_point (&now)() noexcept) -> Clock {
+auto clock_of(id<MTL4CommandQueue> queue) -> std::shared_ptr<scheduling_clock> {
     const void* const key = sel_registerName(SCHEDULING_CLOCK);
     const auto attached = [&] {
         NSMutableData* const made = [NSMutableData dataWithLength:sizeof(scheduling_clock)];
@@ -27,7 +27,7 @@ auto clock_of(id<MTL4CommandQueue> queue, std::chrono::steady_clock::time_point 
     @synchronized(queue) {
         NSMutableData* const found = objc_getAssociatedObject(queue, key);
         NSMutableData* const held = found != nil ? found : attached();
-        return Clock{std::shared_ptr<scheduling_clock>{static_cast<scheduling_clock*>(held.mutableBytes), [held](scheduling_clock*) { static_cast<void>(held); }}, now};
+        return {static_cast<scheduling_clock*>(held.mutableBytes), [held](scheduling_clock*) { static_cast<void>(held); }};
     }
 }
 
@@ -81,11 +81,11 @@ struct Schedule::Recorder::Charge {
 Schedule::Recorder::Recorder(Machine& machine, id<MTL4CommandQueue> queue, const Submission& submission, std::chrono::steady_clock::time_point (&now)() noexcept)
     : machine_{machine},
       queue_{queue},
-      clock_{clock_of(queue, now)},
+      clock_{clock_of(queue)},
       submission_{submission},
       now_{&now},
       memory_{submission.memory > 0U ? submission.memory : machine.device().recommendedMaxWorkingSetSize},
-      pace_{normalized_pace(submission.pace)} {}
+      pace_{scheduling_pace_resolve(submission.pace)} {}
 
 Schedule::Recorder::~Recorder() { abandon(); }
 
@@ -176,7 +176,7 @@ auto Schedule::Recorder::encode_partition(const Charge& charge, const Pass& pass
     const auto permitted = [&](std::size_t side) { return ((axes >> side) & 1U) != 0U; };
     const bool chosen = pass.group || pipeline.needs_scratch() || simd_all(grid_dimensions(pipeline.state().requiredThreadsPerThreadgroup) > 0U);
     const bool multiple = std::ranges::any_of(std::views::indices(3UZ), [&](std::size_t side) { return permitted(side) && extent[side] > group[side]; });
-    const auto grain = chosen || multiple || !charge.timing->read().known() ? group : simd_ulong3{pipeline.state().threadExecutionWidth, 1U, 1U};
+    const auto grain = chosen || multiple || !known(charge.timing->read()) ? group : simd_ulong3{pipeline.state().threadExecutionWidth, 1U, 1U};
     const simd_ulong3 cuts = (extent - 1U) / grain;
     const auto cut_count = [&](std::size_t side) { return permitted(side) ? cuts[side] : 0U; };
     const auto axis = std::ranges::max(std::views::indices(3UZ), {}, cut_count);
@@ -226,7 +226,7 @@ auto Schedule::Recorder::attempt(const Pass& pass) -> std::expected<void, Failur
         };
         return grow(*timing, group * permitted + extent * (1U - permitted), extent, run_middle);
     };
-    return timing->read().known() ? std::expected<void, Failure>{} : threadgroup_size(pass, pipeline).and_then(grown_from);
+    return known(timing->read()) ? std::expected<void, Failure>{} : threadgroup_size(pass, pipeline).and_then(grown_from);
 }
 
 auto Schedule::Recorder::attempt(const Drawing& drawing) -> std::expected<void, Failure> {
@@ -237,7 +237,7 @@ auto Schedule::Recorder::attempt(const Drawing& drawing) -> std::expected<void, 
         const auto extent = extent_of(drawing);
         const auto touched = charge(accesses_of(drawing), timing, work_of(drawing, extent));
         const auto run_middle = [&](simd_ulong3 part) { return encode_within_budget(touched, work_of(drawing, part), [&] { return frame_->draw(pipelines, drawing, touched.accesses, part); }); };
-        return timing->read().known() ? std::expected<void, Failure>{} : grow(*timing, least, extent, run_middle);
+        return known(timing->read()) ? std::expected<void, Failure>{} : grow(*timing, least, extent, run_middle);
     };
     return valid_drawing(drawing).and_then(grown);
 }
@@ -325,9 +325,9 @@ auto Schedule::Recorder::drain() -> std::expected<void, Failure> {
 auto Schedule::Recorder::encode_within_budget(const Charge& charge, double work, std::invocable auto operation, std::function<std::expected<void, Failure>()> split) -> std::expected<void, Failure> {
     return begin().and_then([&] {
         const auto cost = charge.timing->read();
-        const auto predicted = cost.estimate(work);
+        const auto predicted = scheduling_cost_estimate(cost, work);
         const auto budget = static_cast<double>(pace_.command);
-        const bool probing = !cost.known() || work > cost.proven;
+        const bool probing = !known(cost) || work > cost.proven;
         const bool full = !frame_->workloads.entries.empty() && (probing || crowded(charge) || frame_->workloads.predicted + predicted > budget);
         const bool waiting = crowded(charge) && machine_.submitted_count_ != machine_.completed_count_;
         const auto again = [&] { return encode_within_budget(charge, work, operation, split); };
@@ -336,7 +336,7 @@ auto Schedule::Recorder::encode_within_budget(const Charge& charge, double work,
             frame_->completes += charge.portion * work / charge.work;
             return probing ? submit(true) : std::expected<void, Failure>{};
         };
-        return split && !cost.permits(work, budget) ? split() : full ? submit().and_then(again) : waiting ? drain().and_then(again) : operation().and_then(account);
+        return split && scheduling_cost_permits(cost, work, budget) == 0U ? split() : full ? submit().and_then(again) : waiting ? drain().and_then(again) : operation().and_then(account);
     });
 }
 
@@ -415,14 +415,13 @@ auto Schedule::Recorder::claim(bool draining) -> std::expected<void, Failure> {
 // --- [SUBMISSION]
 
 auto Schedule::Recorder::begin() -> std::expected<void, Failure> {
-    const auto reset = [&](Turn entered) {
+    const auto reset = [&](std::unique_ptr<Turn> entered) {
         const auto slots = machine_.command_slots_.size();
         frame_ = machine_.command_slots_[machine_.submitted_count_ % slots];
         frame_->completion_result = completion_result_;
         frame_->pace = pace_;
         frame_->trial = trial_;
         frame_->queue = queue_;
-        frame_->clock = clock_;
         frame_->turn = std::move(entered);
         frame_->backing = submission_.retained;
         frame_->constant_offset = 0U;
@@ -442,8 +441,11 @@ auto Schedule::Recorder::begin() -> std::expected<void, Failure> {
         const bool ordered = pending && !machine_.command_slots_[machine_.completed_count_ % machine_.command_slots_.size()]->timed_out && machine_.last_queue_ == queue_;
         return settle(ordered ? Machine::max_pending_buffers : 0UZ);
     };
-    const auto opened = [&](Turn entered) { return claim(false).and_then(prior).and_then([&] { return reset(std::move(entered)); }); };
-    return frame_ != nullptr ? *completion_result_ : proceeds().and_then([&] { return clock_.enter(pace_, data::outcomes::borrowed(submission_.cancelled)); }).and_then(opened);
+    const auto opened = [&] {
+        auto turn = std::make_unique<Turn>(clock_, pace_, data::outcomes::borrowed(submission_.cancelled), *now_);
+        return turn->enter().and_then([&] { return claim(false); }).and_then(prior).and_then([&] { return reset(std::move(turn)); });
+    };
+    return frame_ != nullptr ? *completion_result_ : opened();
 }
 
 auto Schedule::Recorder::submit(bool settled) -> std::expected<void, Failure> {
@@ -453,13 +455,8 @@ auto Schedule::Recorder::submit(bool settled) -> std::expected<void, Failure> {
         const id<MTL4CommandBuffer> commands = frame->commands;
         MTL4CommitOptions* const options = [MTL4CommitOptions new];
         [options addFeedbackHandler:^(id<MTL4CommitFeedback> feedback) {
-            frame->completed = now();
             const auto start = feedback.GPUStartTime;
-            const auto elapsed = feedback.GPUEndTime - start;
-            const auto wall = std::chrono::duration<double>(frame->completed - frame->submitted).count();
-            frame->seconds = start > 0.0 && elapsed > 0.0 && elapsed <= wall ? std::optional{elapsed} : std::nullopt;
-            const auto measured = frame->seconds.transform([](double seconds) static { return steady_duration(seconds); });
-            frame->occupied = std::chrono::duration<double>(frame->turn->land(frame->completed, measured)).count();
+            frame->taken = frame->turn->land(now(), start > 0.0 ? feedback.GPUEndTime - start : 0.0);
             frame->error = feedback.error;
             dispatch_group_notify(frame->commit_returned, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
                 frame->retire();
@@ -473,7 +470,6 @@ auto Schedule::Recorder::submit(bool settled) -> std::expected<void, Failure> {
         [commands useResidencySet:frame->resident];
         [commands endCommandBuffer];
         frame_ = nullptr;
-        frame->submitted = now();
         frame->place = machine_.submitted_count_ + 1U;
         const id<MTLSharedEvent> reached = machine_.reached_;
         dispatch_group_async(frame->commit_returned, machine_.submissions_, ^{
@@ -501,18 +497,17 @@ auto Schedule::Recorder::release(std::size_t remaining) -> std::expected<void, F
 }
 
 auto Schedule::Recorder::settle(std::size_t remaining) -> std::expected<void, Failure> {
-    const auto patience = static_cast<double>(pace_.timeout);
     const auto land = [&](Command_slot& frame) {
         const auto outcome = frame.error != nil ? failure(frame.error, "the GPU stopped") : frame.commit_result;
-        const auto alone = frame.workloads.entries.size() == 1U && frame.occupied > 0.0 ? std::optional{frame.occupied} : std::nullopt;
-        const auto observed = frame.seconds ? frame.seconds : alone;
+        const auto alone = frame.workloads.entries.size() == 1U && frame.taken.occupied > 0.0 ? std::optional{frame.taken.occupied} : std::nullopt;
+        const auto observed = frame.taken.measured ? frame.taken.measured : alone;
         *frame.completion_result = drained(*frame.completion_result, outcome.transform([&] { std::ranges::for_each(observed, [&](double elapsed) { frame.workloads.learn(elapsed, frame.trial); }); }));
         landed_ += outcome && frame.completion_result == completion_result_ ? frame.completes : 0.0;
         report(std::fmin(landed_, until_));
         machine_.submissions_revoked_ = machine_.submissions_revoked_ || fault_of(frame.error) == Fault::submissions_refused;
         ++machine_.completed_count_;
         {
-            const auto took = frame.seconds.value_or(0.0);
+            const auto took = frame.taken.measured.value_or(0.0);
             const std::unique_lock counting{machine_.state_mutex_};
             const auto& [longest, seconds, peak] = machine_.usage_;
             machine_.usage_ = {.longest = std::max(longest, took), .seconds = seconds + took, .peak = std::max(peak, frame.in_flight.bytes)};
@@ -523,8 +518,7 @@ auto Schedule::Recorder::settle(std::size_t remaining) -> std::expected<void, Fa
     const auto pending = machine_.submitted_count_ - machine_.completed_count_;
     const auto landed = data::outcomes::each(std::views::indices(pending), [&](std::size_t index) -> std::expected<void, Failure> {
         auto& frame = *machine_.command_slots_[machine_.completed_count_ % machine_.command_slots_.size()];
-        const auto deadline = std::max(frame.submitted, frame.clock->completed()) + steady_duration(patience);
-        const auto left = std::chrono::duration<double>(deadline - now_()).count();
+        const auto left = std::chrono::duration<double>(frame.turn->due() - now_()).count();
         const bool wait = pending - index > remaining;
         const auto until = wait && left > 0.0 ? deadline_after(left) : DISPATCH_TIME_NOW;
         const bool completed = dispatch_group_wait(frame.commit_returned, until) == 0 && (!frame.commit_result || dispatch_semaphore_wait(frame.gpu_completed, until) == 0);

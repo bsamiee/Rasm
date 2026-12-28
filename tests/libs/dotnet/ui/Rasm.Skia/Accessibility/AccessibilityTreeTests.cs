@@ -1,15 +1,16 @@
 using System.Globalization;
 using System.Numerics;
 using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Figures;
 using Rasm.Skia.Input;
-using Rasm.Skia.Mounting;
-using Rasm.Skia.Parts;
-using Rasm.Skia.Plotting;
+using Rasm.Skia.Interactions;
+using Rasm.Skia.Sessions;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Tests.Rendering;
 using Rasm.Skia.Text;
@@ -60,12 +61,12 @@ public sealed class AccessibilityTreeTests(RasterFixture raster) {
         View row = new View.Layers(new View.Text("Edit") {
             Key = button,
             Spoken = Accessible.Derived with { Role = AccessRole.Button },
-            Behavior = Behavior.None with { Part = new Part.Press(static _ => unitIO) },
+            Behavior = Behavior.None with { Interaction = new Interaction.Press(static _ => unitIO) },
         }) { Key = group };
         Mount focused = raster.Open(new View.Layers(row), new SKSize(300f, 100f)).Focus(Some(button), NodaTime.Duration.Zero).Next;
         Assert.Equal(new Key.Path([RasterFixture.Pane, group, button]), Assert.Single(focused.Focused.ToSeq()));
 
-        View replaced = new View.Layers(new View.Text(new Span("Read only") { Part = new Part.Press(static _ => unitIO) }) { Key = group });
+        View replaced = new View.Layers(new View.Text(new Span("Read only") { Interaction = new Interaction.Press(static _ => unitIO) }) { Key = group });
         Mount next = RasterFixture.Show(focused, replaced, NodaTime.Duration.FromSeconds(1));
 
         Assert.Empty(next.Focused.ToSeq());
@@ -76,17 +77,41 @@ public sealed class AccessibilityTreeTests(RasterFixture raster) {
         Atom<int> activated = Atom(0);
         Span link = new("guide") {
             Role = StyleRole.Link,
-            Part = new Part.Press(_ => activated.SwapIO(static count => count + 1).Map(static _ => unit)),
+            Interaction = new Interaction.Press(_ => activated.SwapIO(static count => count + 1).Map(static _ => unit)),
         };
         Mount mount = raster.Open(new View.Layers(new View.Text("Read ", link, " now")), new SKSize(300f, 100f));
         AccessibilityNode spoken = Assert.Single(mount.Spoken[RasterFixture.Pane].Flattened, static node => node.Role == AccessRole.Link);
         Assert.Equal(Some("guide"), spoken.Spoken.Label);
-        Assert.Contains(Act.Press, spoken.Actions);
+        Assert.Contains(InputAction.Press, spoken.Actions);
 
-        (_, Dispatch action) = mount.Receive(RasterFixture.Pane, new InputEvent.Perform(Act.Press, new Target.Element(spoken.Key)), NodaTime.Duration.Zero);
+        (_, Dispatch action) = mount.Receive(RasterFixture.Pane, new InputEvent.Perform(InputAction.Press, new EventTarget.Element(spoken.Key)), NodaTime.Duration.Zero);
         await action.Effects.MapM(identity).RunAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(1, activated.Value);
+    }
+
+    [Fact]
+    public async Task ACommandOfAMenuIsANamedActionAndRunsWithTheMenuClosed() {
+        Atom<int> removed = Atom(0);
+        Mount mount = raster.Open(new View.Layers(new View.Text("Brick bond")) {
+            Key = new Key.Named("row"),
+            Spoken = Accessible.Derived with { Role = AccessRole.ListItem },
+            Behavior = Behavior.None with {
+                Menu = [
+                    new Command<Unit>.Run(_ => Fin.Succ(removed.SwapIO(static count => count + 1).Map(static _ => unit))) { Name = "Remove" },
+                    new Command<Unit>.Run(static _ => Fin.Fail<IO<Unit>>(Errors.Closed)) { Name = "Restore" },
+                ],
+            },
+        }, new SKSize(300f, 100f));
+        AccessibilityNode spoken = Assert.Single(mount.Spoken[RasterFixture.Pane].Flattened, static node => node.Role == AccessRole.ListItem);
+        NamedAction action = Assert.Single(spoken.NamedActions.AsEnumerable());
+
+        (Mount next, Dispatch answer) = mount.Receive(RasterFixture.Pane, Assert.Single(spoken.Perform(action).ToSeq()), NodaTime.Duration.Zero);
+        await answer.Effects.MapM(identity).RunAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal("Remove", action.Name);
+        Assert.Equal(1, removed.Value);
+        Assert.Empty(next.Laid.Openings.Open);
     }
 
     // --- [SPEECH]
@@ -104,13 +129,13 @@ public sealed class AccessibilityTreeTests(RasterFixture raster) {
 
     [Fact]
     public void APressableMaskedSpanOffersItsActionWithoutReadingTheCharacters() {
-        View text = new View.Text(new Span("swordfish") { Part = new Part.Press(static _ => unitIO) }) {
+        View text = new View.Text(new Span("swordfish") { Interaction = new Interaction.Press(static _ => unitIO) }) {
             Style = new(StyleRole.Field) { Rules = new([(StyleRole.Field, new ViewStyle { Face = new() { Replacement = '•' } })]) },
         };
         AccessibilityTree tree = raster.Open(text, new SKSize(240f, 80f)).Spoken[RasterFixture.Pane];
         AccessibilityNode button = Assert.Single(tree.Flattened, static node => node.Role == AccessRole.Button);
 
-        Assert.Contains(Act.Press, button.Actions);
+        Assert.Contains(InputAction.Press, button.Actions);
         Assert.True(button.Spoken.Label.IsNone);
     }
 
@@ -134,11 +159,11 @@ public sealed class AccessibilityTreeTests(RasterFixture raster) {
 
     public static TheoryData<AccessValue, string> SpokenValues
         => new() {
-            { new AccessValue.Ranged(new Axis.Linear(AxisRange.Validated(0f, 100f).ThrowIfFail()) { Notation = new Notation.Number(1) { Suffix = " mm" } }, 25.5d), "25,5 mm" },
+            { new AccessValue.Ranged(new Axis.Continuous(AxisRange.Validated(0f, 100f).ThrowIfFail(), new Notation.Number(1) { Suffix = " mm" }), 25.5d), "25,5 mm" },
             {
                 new AccessValue.Point(new PlotPlane.Cartesian(
-                    new Axis.Linear(AxisRange.Unit) { Notation = new Notation.Number(2) },
-                    new Axis.Linear(AxisRange.Unit) { Notation = new Notation.Number(2) }), new Vector2(0.5f, 0.25f)),
+                    new Axis.Continuous(AxisRange.Unit, new Notation.Number(2)),
+                    new Axis.Continuous(AxisRange.Unit, new Notation.Number(2))), new Vector2(0.5f, 0.25f)),
                 "0,50; 0,25"
             },
         };

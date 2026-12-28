@@ -68,9 +68,25 @@ public abstract record Port {
 
     internal abstract bool HasDefault { get; }
 
+    internal bool IsSettled => HasDefault || Placement is Placement.Pinned;
+
     internal abstract Port RepeatedItem(int index);
 
     internal abstract Fin<object?> Read(Solving at);
+
+    internal Fin<bool> Arrives(Solving at)
+        => Placement switch {
+            Placement.Panel or Placement.Pinned => false,
+            Placement.Repeated => at.Layout.Repeated(Key).Exists(index => Holds(at.Access, index)),
+            Placement.Wired or Placement.Optional or Placement.Viewport => at.Layout.Located(this, Side.Input).Map(index => Holds(at.Access, index)),
+        };
+
+    private static bool Holds(IDataAccess access, int index)
+        => access.AccessIn(index) switch {
+            Access.Item => access.GetIPear(index, out IPear pear) && pear is not null,
+            Access.Twig => access.GetITwig(index, out ITwig twig) && twig is { LeafCount: > 0 },
+            Access.Tree => access.GetITree(index, out ITree tree) && tree is { LeafCount: > 0 },
+        };
 
     internal abstract Fin<object?> Setting(Component owner, Solving? at = null);
 
@@ -118,17 +134,19 @@ public sealed record Port<T> : Port where T : notnull {
 
     // --- [DATA]
 
+    internal StoredValueKey<T> Saved => new(Key.ToString()) { Formerly = Formerly.Map(static name => name.ToString()).Strict() };
+
     internal override Fin<object?> Setting(Component owner, Solving? at = null)
         => (Placement switch {
             Placement.Pinned { Pin: var pin } => (at?.Pinned<T>(pin) ?? Solving.Pinned<T>(owner, pin)) || Default,
-            Placement.Panel => Default.Map(fallback => ObjectValue.Read(owner, Key, fallback)),
+            Placement.Panel => Default.Map(fallback => owner.Held(Saved, fallback)),
             Placement.Wired or Placement.Optional or Placement.Repeated or Placement.Viewport => Default,
         })
             .ToFin(Fault.Of(RhinoReason.Missing, Key)).Map(static object? (value) => Garden.Pear(value));
 
     internal override Fin<DocumentEdit> Stored(Component owner, object? value)
         => Conversions.Cast<T>(value is Pear<T> pear ? pear.Item : value, Key).Bind(Entered)
-            .Map(held => ObjectValue.Storing(owner, Key, held));
+            .Bind(held => DocumentEdit.SetValue(owner, Saved, held));
 
     private Fin<T> Entered(T value) => Rules.FoldM(value, (held, rule) => rule.Entered(held, Key)).As();
 
@@ -165,15 +183,15 @@ public sealed record Port<T> : Port where T : notnull {
 
     internal override Option<BarControl> Row(IDocumentObject owner)
         => Placement is Placement.Panel
-            ? Default.Map(fallback => ObjectValue.Read(owner, Key, fallback)).Bind(current => Faced(owner, current))
+            ? Default.Map(fallback => owner.Held(Saved, fallback)).Bind(current => Faced(owner, current))
             : None;
 
     private Option<BarControl> Faced(IDocumentObject owner, T current) {
-        Fin<T> Read() => Try.lift(() => ObjectValue.Read(owner, Key, Default.IfNone(current))).Run();
+        Fin<T> Read() => Try.lift(() => owner.Held(Saved, Default.IfNone(current))).Run();
         Fin<T> Write(T value, Func<T, bool> matches, Guid gesture) => from latest in Read()
                                                                       from unchanged in Fault.Unless(matches(latest), RhinoReason.Declined, Key)
                                                                       from checkedValue in Entered(value)
-                                                                      from stored in Session.Run(ObjectValue.Modify(owner, Key, latest, ("Set", Nomen.Name), _ => Fin.Succ(checkedValue), gesture))
+                                                                      from stored in Session.Run(owner.Revise(Saved, latest, _ => Fin.Succ(checkedValue), ("Set", Nomen.Name), gesture))
                                                                       select checkedValue;
         T Changed(T value, Guid gesture) => Write(value, static _ => true, gesture).IfFail(error => Session.Failed(error).Return(Read().IfFail(current)));
         Seq<Preset<T>> presets = Wire is Wire<T> { Presets.IsEmpty: false } typed

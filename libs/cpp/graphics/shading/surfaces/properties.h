@@ -166,7 +166,7 @@ struct Highlight {
 
         const auto seen = carrying([](const thread metal_surface_properties&) { return 1.0F; });
         const auto insulating = carrying(dielectric);
-        const auto based = carrying([&](const thread metal_surface_properties& at) { return dielectric(at) * at.base.a; });
+        const auto based = carrying([&](const thread metal_surface_properties& at) { return (opaque(at) + 0x1p-10F) * at.base.a; });
         const auto fuzzed = carrying([](const thread metal_surface_properties& at) { return at.fuzz.a; });
         const auto emitted = carrying([](const thread metal_surface_properties& at) { return at.emission.a; });
         const auto interface = carrying([&](const thread metal_surface_properties& at) { return dielectric(at) * at.specular.a; });

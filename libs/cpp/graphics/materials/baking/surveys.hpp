@@ -19,8 +19,7 @@
 #include "graphics/imaging/relief/erosion.h"
 #include "graphics/imaging/relief/sky_view.h"
 #include "graphics/materials/weathering/exposure.h"
-#include "placement.hpp"
-#include "windows.hpp"
+#include "steps.hpp"
 
 #pragma clang assume_nonnull begin
 
@@ -190,8 +189,8 @@ struct Surveys {
 
 private:
     auto reduce(id<MTLTexture> _Nullable heights, const Relief_domain& over) -> void;
-    auto measure_sky(id<MTLTexture> relief, const Relief_sky_view& search, const Window& over, const Window& need) -> id<MTLTexture>;
-    auto measure_curvature(id<MTLTexture> relief, float radius, const Window& over, const Window& need) -> id<MTLTexture>;
+    auto map_relief(id<MTLTexture> relief, const Window& over, const Window& need, MTLPixelFormat format, std::array<const char*, 2U> kernels, std::vector<std::byte> settings, double weight)
+        -> id<MTLTexture>;
 
     struct Support;
 
@@ -199,6 +198,10 @@ private:
 
     std::vector<std::vector<std::size_t>> nodes_{};
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto search_weight(const Relief_sky_view& search, float texel) -> double;
 
 }
 

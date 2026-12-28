@@ -31,7 +31,7 @@ public sealed class ViewFixture : IDisposable {
 
     internal HostAppearance Host { get; }
     internal SolvedTheme Solved => _theme.Value;
-    internal Context Context => new(Solved, Phase.Of([]), Tier.Panel, Host.Format, 400f);
+    internal BuildContext Context => new(Solved, Phase.Of([]), Tier.Panel, Host.Format, 400f);
 
     public void Dispose() => _fonts.Dispose();
 }

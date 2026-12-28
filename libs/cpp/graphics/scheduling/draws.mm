@@ -330,8 +330,8 @@ auto timing_of(const Pipelines& pipelines, const Drawing& drawing) -> std::share
     return pipeline.timing(workload);
 }
 
-auto cost_of(const Pipelines& pipelines, const Drawing& drawing) -> Cost {
-    return priced(pipelines, drawing).transform([](const Priced& held) static { return held.pipeline.cost(held.workload); }).value_or(Cost{});
+auto cost_of(const Pipelines& pipelines, const Drawing& drawing) -> scheduling_cost {
+    return priced(pipelines, drawing).transform([](const Priced& held) static { return held.pipeline.cost(held.workload); }).value_or(scheduling_cost{});
 }
 
 // --- [RENDER_PASSES] -------------------------------------------------------------------

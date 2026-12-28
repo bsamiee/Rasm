@@ -176,7 +176,7 @@ typedef struct material_cloud {
     float size PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Thickness of the largest cloud across the layers, 0 for none") USUAL(0.002F, 0.5F);
     float stretch PARAMETER(parameter_unit_one, 0.05F, 100.0F, "Length of a cloud along the layers over its thickness, below 1 for columns through them") USUAL(1.0F, 12.0F);
     float contrast PARAMETER(parameter_unit_one, 0.0F, 3.0F, "Standard deviation of the logarithm of the content between clouds");
-    float persistence PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Strength each halving of a cloud keeps, soft clouds at 0 and wisps toward 1");
+    float hurst PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Hurst exponent of a cloud, 4 for soft ones and wisps toward 0") USUAL(0.3F, 1.0F);
 #ifdef __METAL_VERSION__
     auto drift(const struct Strata_point at, const uint field) const -> Dual<2>;
 
@@ -216,11 +216,13 @@ struct Strata_point {
     float3 origin = 0.0F;
     Dual<3> lift = 0.0F;
     float3 outward = 0.0F;
+    metal::float2x3 sides MEANING("Of the tile, along the beds, through them and along the strike") = metal::float2x3(0.0F);
 
     static auto framed(const material_attitude attitude, const Surface_location at, const float3 origin = 0.0F) -> Strata_point {
         const auto axes = attitude();
         const auto axis = [&](const int index) { return Dual<3>(metal::dot(at.point, axes[index]), axes[index]); };
-        return {axis(1), axis(0), axis(2), 0.0F, metal::float2x3(at.dx, at.dy), float3(metal::dot(origin, axes[1]), metal::dot(origin, axes[0]), metal::dot(origin, axes[2]))};
+        const auto turned = [&](const float3 step) { return float3(metal::dot(step, axes[1]), metal::dot(step, axes[0]), metal::dot(step, axes[2])); };
+        return {axis(1), axis(0), axis(2), 0.0F, metal::float2x3(at.dx, at.dy), turned(origin), 0.0F, 0.0F, metal::float2x3(turned(at.sides[0]), turned(at.sides[1]))};
     }
 
     auto position() const -> float3 { return origin + float3(along.value, depth.value, strike.value); }
@@ -237,7 +239,7 @@ struct Strata_point {
 
     auto location() const -> Surface_location {
         const metal::float3x3 axes(along.slope, depth.slope, strike.slope);
-        return {position(), pixel[0] * axes, pixel[1] * axes};
+        return {position(), pixel[0] * axes, pixel[1] * axes, metal::float3x3(0.0F), sides};
     }
 
     auto axes() const -> metal::float3x3 {
@@ -251,7 +253,7 @@ struct Strata_point {
     auto raised(const Dual<3> height, const float3 normal) const -> Strata_point {
         const auto rise = height.pulled_back(metal::float3x3(1.0F) - Dual<3>::outer(normal, normal));
         const auto moved = [&](const Dual<3> axis) { return axis + metal::dot(normal, axis.slope) * rise; };
-        return {moved(along), moved(depth), moved(strike), moved(bulge), pixel, origin, rise, normal};
+        return {moved(along), moved(depth), moved(strike), moved(bulge), pixel, origin, rise, normal, sides};
     }
 
     auto physical(const Dual<3> level) const -> Dual_vector<3, 3> {
@@ -262,20 +264,12 @@ struct Strata_point {
     template <typename Travel>
     auto displaced(const Travel travel) const -> Strata_point {
         const auto carried = [&](const Dual<3> axis) { return axis + dot(physical(axis.without_unresolved_variance()), travel); };
-        return {carried(along), carried(depth), carried(strike), carried(bulge), pixel, origin, lift, outward};
+        return {carried(along), carried(depth), carried(strike), carried(bulge), pixel, origin, lift, outward, sides};
     }
 
     auto turned(const float2 heading) const -> Strata_point {
-        return {
-            along * heading.x + strike * heading.y,
-            depth,
-            strike * heading.x - along * heading.y,
-            bulge,
-            pixel,
-            float3(metal::dot(origin.xz, heading), origin.y, origin.z * heading.x - origin.x * heading.y),
-            lift,
-            outward
-        };
+        const auto swung = [&](const float3 step) { return float3(metal::dot(step.xz, heading), step.y, step.z * heading.x - step.x * heading.y); };
+        return {along * heading.x + strike * heading.y, depth, strike * heading.x - along * heading.y, bulge, pixel, swung(origin), lift, outward, metal::float2x3(swung(sides[0]), swung(sides[1]))};
     }
 
     auto drift(const float reach, const uint field) const -> Dual<3> {
@@ -623,7 +617,7 @@ inline auto material_flow::operator()(const Surface_state held) const -> Surface
 
 // --- [DISPERSION]
 
-inline auto material_cloud::drift(const Strata_point at, const uint field) const -> Dual<2> { return ruggedness(at.location(), size * float3(stretch, 1.0F, stretch), persistence, field); }
+inline auto material_cloud::drift(const Strata_point at, const uint field) const -> Dual<2> { return rough(at.location(), size * float3(stretch, 1.0F, stretch), hurst, field); }
 
 inline auto material_cloud::density(const Strata_point at, const uint field) const -> Dual<2> {
     const auto drifting = [&] {
@@ -668,6 +662,12 @@ inline auto material_seam::laid(const Stratigraphy_sample layers, const uint fie
     return thickness > 0.0F && draw.x < occupancy ? covered() : Seam_sample{};
 }
 
+template <typename Reader, int N>
+static inline auto stepped(const Reader at, const Dual<N> place, const float riser) -> Dual<N> {
+    const float run = 1.0F - riser;
+    return at.averaged(wave_form(run, 0.0F, riser), place) * -run;
+}
+
 inline auto material_terraces::cut(const Layer layer, const Strata_point at, const Dual<2> loss) const -> Terrace_sample {
     const auto projected = [&](const Dual<3> axis) { return along(axis, at.pixel[0], at.pixel[1]); };
     const auto span = [](const Dual<2> axis) { return length(gradient(axis.without_unresolved_variance())); };
@@ -675,29 +675,17 @@ inline auto material_terraces::cut(const Layer layer, const Strata_point at, con
     const Dual<2> thickness = projected(layer.span);
     const Dual<2> stride = M_SQRT1_2_F * length(span(projected(at.along)), span(projected(at.strike)));
     const Dual<2> grade = stride.value > 0.0F ? span(loss) / stride : Dual<2>();
-    const Dual<2> ramp = steepness > 0.0F ? max(FLT_EPSILON, min(grade / steepness, 1.0F)) : Dual<2>(1.0F);
-    const Dual<2> width = max(span(place), FLT_EPSILON);
-    const Dual<2> left = place.without_unresolved_variance() - 0.5F * width;
-    const Dual<2> start = left - metal::floor(left.value);
-    const Dual<2> end = start + width;
-    const float count = metal::floor(end.value);
-    const Dual<2> tail = min(1.0F - start, ramp);
-    const Dual<2> head = max(end - count - 1.0F + ramp, 0.0F);
-    const Dual<2> run = count > 0.0F ? tail + (count - 1.0F) * ramp + head : min(head, width);
-    const Dual<2> area =
-        count > 0.0F ? tail * (1.0F - 0.5F * tail / ramp) + 0.5F * (count - 1.0F) * (count + ramp) + count * (end - count) + 0.5F * squared(head) / ramp : run * (head - 0.5F * run) / ramp;
-    const Dual<2> broken = saturate(run / width);
-    const float unresolved = broken.value * (1.0F - broken.value) * metal::length_squared(loss.slope) / (ramp.value * ramp.value);
+    const float riser = steepness > 0.0F ? metal::clamp(grade.value / steepness, FLT_EPSILON, 1.0F) : 1.0F;
     const Dual<2> through = place - metal::floor(place.value);
     const bool lifted = curl * grade.value * curl_reach > 0.0F;
-    const auto curled = [&] { return through * min((1.0F - through) / ramp, 1.0F) * exp((through - 1.0F) * thickness / (grade * curl_reach)) * frequency_clamp(width) * curl; };
+    const auto curled = [&] { return through * min((1.0F - through) / riser, 1.0F) * exp((through - 1.0F) * thickness / (grade * curl_reach)) * frequency_clamp(span(place)) * curl; };
     const auto shadowed = [&] {
         const float beyond = through.value * thickness.value / grade.value;
         return 0.5F * (1.0F - beyond * metal::rsqrt(beyond * beyond + curl * curl)) * layer.resolved.value;
     };
     return {
-        .depth = loss + thickness * (area / width - start - 0.5F * width) + Dual<2>(0.0F, float2(0.0F), metal::float2x2(0.0F), 0.0F, unresolved),
-        .broken = broken,
+        .depth = loss + stepped(placed(0.0F, 1.0F), place, riser) * thickness,
+        .broken = 1.0F - wave_form(0.0F, 1.0F - riser, 0.0F)(place),
         .lift = lifted ? curled() : Dual<2>(),
         .through = through,
         .light = lifted ? 1.0F - shadowed() : 1.0F
@@ -733,11 +721,9 @@ inline auto material_splitting::split(const Strata_point sawn, const Surface_loc
     const Stratigraphy_sample met = read(sawn.raised(rough, outward));
     const Layer layer = contact == material_contact_bed ? met.bed : met.lamina;
     const float facing = metal::dot(outward, layer.normal);
-    const float run = 1.0F - riser;
     const Dual<3> step = layer.thickness * layer.resolved * (1.0F / metal::max(metal::abs(facing), steepest));
     const Dual<3> passed = facing < 0.0F ? 1.0F - layer.place : layer.place;
-    const Dual<3> tread = met.point.place().averaged(wave_form(run, 0.0F, riser), passed) * step * -run;
-    const Dual<3> relief = rough + tread;
+    const Dual<3> relief = rough + stepped(met.point.place(), passed, riser) * step;
     return {sawn.raised(relief - step * skin, outward), relief};
 }
 

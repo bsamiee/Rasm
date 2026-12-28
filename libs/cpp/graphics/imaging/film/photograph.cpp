@@ -30,6 +30,9 @@ using graphics::imaging::burned;
 using graphics::imaging::downsampled;
 using graphics::imaging::level_of;
 using graphics::scheduling::as_role;
+using graphics::scheduling::every;
+using graphics::scheduling::greatest_finite;
+using graphics::scheduling::least_normal;
 using graphics::scheduling::listed;
 using graphics::scheduling::Plan;
 using graphics::scheduling::plane;
@@ -276,25 +279,26 @@ auto roles(std::uint64_t named, std::initializer_list<film_role> among) -> doubl
 auto carried(std::string_view place, const Film_wear& wear) -> std::expected<void, scheduling_refusal> {
     const auto last_point = [](const Film_marks& mark) static { return mark.shape == film_mark_code_path ? std::uint64_t{mark.first_point} + mark.points : std::uint64_t{0U}; };
     const auto points = std::ranges::fold_left(listed(wear.marks, wear.mark_count) | std::views::transform(last_point), std::uint64_t{0U}, std::ranges::max);
-    return within(place, wear.mark_count, 0.0, film_damage_limit_populations).and_then([&] { return within(place, wear.event_count, 0.0, film_damage_limit_events); }).and_then([&] {
+    return every(within(place, wear.mark_count, 0.0, film_damage_limit_populations), within(place, wear.event_count, 0.0, film_damage_limit_events)).and_then([&] {
         return within(place, points, 0.0, wear.point_count);
     });
 }
 
 auto accepted(const Film_photograph& photograph, const scheduling_request& request, const Film_frame& frame) -> std::expected<void, scheduling_refusal> {
-    constexpr auto least = std::numeric_limits<float>::min();
-    constexpr auto most = std::numeric_limits<float>::max();
     constexpr double widest = std::numeric_limits<std::uint16_t>::max();
     const bool prints = is_printed(photograph);
-    return within("width", request.width, 1.0, widest)
-        .and_then([&] { return within("height", request.height, 1.0, widest); })
+    return every(within("width", request.width, 1.0, widest), within("height", request.height, 1.0, widest))
         .and_then([&] {
-            return within(
-                "scene", roles(request.held, {film_role_scene, film_role_spectrum, film_role_light, film_role_negative, film_role_print, film_role_transmitted, film_role_projected}), 1.0, most);
+            return within("scene",
+                roles(request.held, {film_role_scene, film_role_spectrum, film_role_light, film_role_negative, film_role_print, film_role_transmitted, film_role_projected}),
+                1.0,
+                greatest_finite);
         })
         .and_then([&] { return within("process.print.stock", roles(request.held | request.wanted, {film_role_print}), 0.0, prints ? 1.0 : 0.0); })
-        .and_then([&] { return within("gauge.picture", frame.pixel, least, most); })
-        .and_then([&] { return within("process.printing.enlargement", prints ? photograph.process.printing.enlargement : 1.0F, least, most); })
+        .and_then([&] {
+            return every(within("gauge.picture", frame.pixel, least_normal, greatest_finite),
+                within("process.printing.enlargement", prints ? photograph.process.printing.enlargement : 1.0F, least_normal, greatest_finite));
+        })
         .and_then([&] { return carried("camera.wear", photograph.camera.wear); })
         .and_then([&] { return carried("print.wear", photograph.print.wear); })
         .and_then([&] { return carried("taking.wear", photograph.taking.wear); })
@@ -308,9 +312,8 @@ auto accepted(const Film_photograph& photograph, const scheduling_request& reque
 
 auto photographed(const Film_photograph& photograph, const scheduling_request& request) -> Plan {
     Plan plan{request, film_role_picture};
-    const auto image = plane(scheduling_format_rgba16_float, request.width, request.height);
-    const auto supplied = [&](film_role role) { return plan.supplied(role, plane(scheduling_format_any, request.width, request.height)); };
-    const auto scene = supplied(film_role_scene);
+    const auto image = plan.picture(scheduling_format_rgba16_float);
+    const auto scene = plan.supplied(film_role_scene);
     const auto spectrum = plan.supplied(film_role_spectrum, {.kind = scheduling_resource_kind_planes, .extent = {request.width, request.height}});
     const auto table = process_table(plan, photograph.process);
     const Supplied_marks marks{
@@ -328,7 +331,7 @@ auto photographed(const Film_photograph& photograph, const scheduling_request& r
         .strip = photograph.print, .reach = prints ? reach_of(process.print) : Film_reach{}, .frame = printed_frame(photograph, camera.frame), .image = image, .table = table, .marks = marks
     };
     const auto printed = [&] {
-        const auto exposure = plan.run({.function = "imaging_film_printing"}, image, {.resources = {negative, supplied(film_role_dodging), table}, .reach = {Reach{}}});
+        const auto exposure = plan.run({.function = "imaging_film_printing"}, image, {.resources = {negative, plan.supplied(film_role_dodging), table}, .reach = {Reach{}}});
         return strip_image(plan, print, film_role_print, exposure);
     };
     const auto& last = prints ? print : camera;
@@ -341,7 +344,7 @@ auto photographed(const Film_photograph& photograph, const scheduling_request& r
     const auto projected = plan.run({.function = "imaging_film_projection"}, as_role(film_role_projected, image), {.resources = {shown, table}, .records = {Record{last.frame}}, .reach = {Reach{}}});
     const auto focused = diffused(plan, last, projected, film_spread_code_lens, film_spread_end(process.projection.lens, film_lens_halo_width));
     plan.update({.function = "imaging_film_finish", .grid = {request.width, request.height, 1U}, .cut = scheduling_axis_flags_all},
-        plan.result(film_role_picture, plane(scheduling_format_any, request.width, request.height)),
+        plan.result(film_role_picture, plan.picture(scheduling_format_any)),
         {.resources = {focused, scene, table}, .records = {Record{photograph.finish}}, .reach = {Reach{}}},
         scheduling_access_written);
     return plan;

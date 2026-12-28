@@ -1,13 +1,14 @@
+using System.ComponentModel;
 using System.Drawing;
 using System.Runtime.CompilerServices;
 using CommunityToolkit.HighPerformance;
-using CommunityToolkit.HighPerformance.Buffers;
-using Rasm.Imaging.Effects;
-using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Viewport;
+using Rhino;
+using Rhino.DocObjects;
 using Rhino.Render;
 
 namespace Rasm.RhinoCommon.Render.Frames;
@@ -18,7 +19,7 @@ public closed record RenderChannel {
     public sealed record Standard(RenderWindow.StandardChannels Channel) : RenderChannel;
     public sealed record Custom(Guid ChannelId, string Name, int PixelSize) : RenderChannel;
 
-    internal static Standard Rgba { get; } = new(RenderWindow.StandardChannels.RGBA);
+    public static Standard Rgba { get; } = new(RenderWindow.StandardChannels.RGBA);
     public static Seq<Standard> Standards { get; } = toSeq(Enum.GetValues<RenderWindow.StandardChannels>())
         .Filter(static channel => channel is not RenderWindow.StandardChannels.None).Map(static channel => new Standard(channel)).Strict();
 
@@ -79,24 +80,10 @@ public closed record RenderChannel {
     internal static unsafe Fin<Memory2D<float>> Exact(Standard channel, rhino_channel_source source, Rectangle region)
         => Block<float>(channel, region, channel.PixelBytes, None, pixels => Received(source, pixels), channel);
 
-    internal static unsafe PixelFrame Read(Standard channel, rhino_channel_source source, Rectangle region, PixelContent content, PixelExtent extent) {
-        int bytes = channel.PixelBytes;
-        int lanes = bytes / sizeof(float);
-        int count = region.Width * region.Height;
-        using MemoryOwner<float>? packed = lanes is 4 ? null : MemoryOwner<float>.Allocate(count * lanes);
-        return new PixelFrame(default, extent, extent, content, packed is null ? Fill : target => {
-            Fill(packed.Span);
-            Span2D<float> samples = packed.Span.AsSpan2D(count, lanes);
-            Span2D<float> rgba = target.AsSpan2D(count, 4);
-            samples.GetColumn(0).CopyTo(rgba.GetColumn(0));
-            samples.GetColumn(lanes is 1 ? 0 : 1).CopyTo(rgba.GetColumn(1));
-            samples.GetColumn(lanes - 1).CopyTo(rgba.GetColumn(2));
-            rgba.GetColumn(3).Fill(1f);
-        });
-
-        void Fill(Span<float> samples) => ignore(Filled<float>(samples.AsSpan2D(region.Height, region.Width * lanes), region, bytes,
-            block => Received(source, block)).ToFin(channel, unit).ThrowIfFail());
-    }
+    internal static unsafe Fin<Unit> Exact(Standard channel, rhino_channel_source source, Rectangle region, Span2D<float> target)
+        => target.Height == region.Height && (long)target.Width * sizeof(float) == (long)region.Width * channel.PixelBytes
+            ? Filled<float>(target, region, channel.PixelBytes, block => Received(source, block)).ToFin(channel, unit)
+            : Fault.Of(RhinoReason.Mismatched, (channel, region, target.Width, target.Height));
 
     public static unsafe Fin<Unit> Written(RenderWindow.Channel channel, Rectangle region, ReadOnlyMemory2D<float> pixels)
         => from inside in RenderRegion.Within(new Size(channel.Width, channel.Height), region)
@@ -235,7 +222,8 @@ public closed record ChannelRequest {
 
     public Seq<Guid> Requested
         => this switch {
-            Automatic => [RenderChannel.Rgba.Id, GuideRole.Depth.Channel.Id, GuideRole.ObjectId.Channel.Id, GuideRole.MaterialId.Channel.Id],
+            Automatic => Seq(RenderWindow.StandardChannels.RGBA, RenderWindow.StandardChannels.DistanceFromCamera, RenderWindow.StandardChannels.ObjectIds, RenderWindow.StandardChannels.MaterialIds)
+                .Map(RenderWindow.ChannelId),
             Listed { Channels: var ids } => ids,
         };
 
@@ -289,21 +277,40 @@ public sealed record FrameChannels(Seq<Guid> Requested, HashSet<Guid> Available,
     public bool Holds(RenderChannel channel) => Available.Contains(channel.Id);
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+[Description("Objects or materials one number of a channel stands for")]
+public sealed record RenderOwnerId(RenderWindow.StandardChannels Channel, ushort Id, Seq<Guid> Owners) {
+    [Description("Number a pixel of the channel holds")]
+    public static Option<ushort> Decoded(float id) => id is >= 0f and <= ushort.MaxValue && float.IsInteger(id) ? Some((ushort)id) : None;
 
-public static class GuideChannels {
-    extension(GuideRole role) {
-        public RenderChannel.Standard Channel
-            => new(role.Map(
-                depth: RenderWindow.StandardChannels.DistanceFromCamera,
-                normal: RenderWindow.StandardChannels.NormalXYZ,
-                albedo: RenderWindow.StandardChannels.AlbedoRGB,
-                objectId: RenderWindow.StandardChannels.ObjectIds,
-                materialId: RenderWindow.StandardChannels.MaterialIds));
-    }
+    [Description("Numbers of these channels as a picture holds them, or as the document gives them now")]
+    public static IO<Seq<RenderOwnerId>> Of(Option<Seq<RenderOwnerId>> held, Option<RhinoDoc> document, Seq<RenderWindow.StandardChannels> channels)
+        => held.Match(
+            Some: rows => IO.pure(rows.Filter(row => channels.Exists(channel => channel == row.Channel)).Strict()),
+            None: () => document.Filter(_ => channels.Exists(static channel => channel is RenderWindow.StandardChannels.ObjectIds or RenderWindow.StandardChannels.MaterialIds)).Match(
+                Some: doc => IO.lift(() => {
+                    Seq<RhinoObject> objects = SceneMember.Placed(doc);
+                    return channels.Bind(channel => toSeq(Numbered(doc, objects, channel).GroupBy(static row => row.Id, static row => row.Owner)
+                        .Select(rows => new RenderOwnerId(channel, rows.Key, toSeq(rows).Strict())))).Strict();
+                }).OnMainThread,
+                None: static () => IO.pure(Seq<RenderOwnerId>())));
 
-    extension(EffectChain stack) {
-        public Seq<RenderChannel> Channels => stack.Needs.RequestedGuides.Map<RenderChannel>(static role => role.Channel);
-        internal bool Runs => stack.Effects.Exists(static effect => effect.Runs) || stack.Unread.Exists(static effect => effect.On && effect.Mix is not 0f);
-    }
+    [Description("Numbers that stand for one object or material alone")]
+    public static HashMap<Guid, ushort> Unique(Seq<RenderOwnerId> rows) => toHashMap(rows.Filter(static row => row.Owners.Count is 1).Map(static row => (row.Owners[0], row.Id)));
+
+    [Description("Number Rhino writes for an object or a material")]
+    public static ushort Channeled(RhinoDoc doc, Guid owner) => Optional(doc.RenderMaterials.Find(owner)).Map(Channeled).IfNone(() => Channeled(owner));
+
+    private static Seq<(ushort Id, Guid Owner)> Numbered(RhinoDoc doc, Seq<RhinoObject> objects, RenderWindow.StandardChannels channel)
+        => channel switch {
+            RenderWindow.StandardChannels.MaterialIds => toSeq((Conversions.Rows(doc.RenderMaterials)
+                + Conversions.Rows(doc.Layers).Filter(static layer => !layer.IsDeleted).Choose(static layer => Optional(layer.RenderMaterial))
+                + SceneMember.Of(objects).Bind(static row => Contents.Materials(row.Item))).DistinctBy(static material => material.Id))
+                .Map(static material => (Channeled(material), material.Id)),
+            RenderWindow.StandardChannels.ObjectIds => objects.Map(static found => (Channeled(found.Id), found.Id)),
+            _ => [],
+        };
+
+    private static ushort Channeled(RenderMaterial material) => (ushort)(material.RenderHashExclude(CrcRenderHashFlags.ExcludeLinearWorkflow, "") & short.MaxValue);
+
+    private static ushort Channeled(Guid found) => (ushort)(RhinoMath.CRC32(0u, found.ToByteArray()) & short.MaxValue);
 }

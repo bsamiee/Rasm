@@ -89,9 +89,9 @@ public sealed class LookTests(Fixtures fixtures) {
             from changed in IO.lift(band.Pick(workspace)).Flatten()
             let records = doc.GetUndoRecords()
             let echo = RhinoApp.CommandHistoryWindowText[offset..]
-            from undone in UndoRecords.Undo(doc)
+            from undone in UndoRecords.Move(doc, -1)
             from prior in DocumentGrade.Read(doc)
-            from redone in UndoRecords.Redo(doc)
+            from redone in UndoRecords.Move(doc, 1)
             from restored in DocumentGrade.Read(doc)
             select (beforeSeeding, afterSeeding, before, records.Length, records[0].Description, echo, prior.Stack, prior.ActiveLook,
                 restored.Stack, restored.ActiveLook)).OnMainThread);

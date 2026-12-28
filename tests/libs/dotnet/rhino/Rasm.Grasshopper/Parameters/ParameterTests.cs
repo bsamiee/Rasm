@@ -42,7 +42,6 @@ internal sealed class Doubled : IDefined<ObjectDefinition> {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-[Collection(typeof(Grasshopper2PlugIn))]
 public sealed class ParameterTests(Fixtures fixtures) {
     [Fact]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]

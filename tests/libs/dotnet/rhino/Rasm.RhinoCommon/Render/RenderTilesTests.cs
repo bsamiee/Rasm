@@ -1,14 +1,17 @@
 using System.Drawing;
 using CommunityToolkit.HighPerformance;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Frames;
+using Rasm.RhinoCommon.Render.Queues;
 using Rasm.RhinoCommon.Render.Renderers;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Storage.Files;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
 using Rhino.Render;
@@ -68,10 +71,10 @@ public sealed class RenderTilesTests(Fixtures fixtures) {
         int tiles = cut.Tiles.Bind(static held => held.Of(s_picture).ToOption()).Map(static held => held.Count).IfNone(0);
         FolderPath kept = FolderPath.From(folder.FullName).ThrowIfFail();
 
-        Memory2D<float> expected = await RhinoHost.RunAsync(whole.Render(doc, Pixels));
+        Memory2D<float> expected = await RhinoHost.RunAsync(RhinoHost.Native(whole.Render(doc, Pixels)));
         ignore(drawn.Swap(static _ => 0));
-        await Expect.FailReasonAsync((cut with { Renderer = new Renderer.Own(Sights(drawn, 2)) }).Render(doc, Pixels, kept), RhinoReason.Unfinished);
-        Memory2D<float> joined = await RhinoHost.RunAsync(cut.Render(doc, Pixels, kept));
+        await Expect.FailReasonAsync(RhinoHost.Native((cut with { Renderer = new Renderer.Own(Sights(drawn, 2)) }).Render(doc, Pixels, kept)), RhinoReason.Unfinished);
+        Memory2D<float> joined = await RhinoHost.RunAsync(RhinoHost.Native(cut.Render(doc, Pixels, kept)));
 
         Assert.Equal(tiles + 1, drawn.Value);
         Assert.Equal((expected.Width, expected.Height), (joined.Width, joined.Height));
@@ -80,29 +83,35 @@ public sealed class RenderTilesTests(Fixtures fixtures) {
 
     [Fact]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
-    public async Task ABatchReusesTheTilesOfAnInterruptedFrameAndRemovesThemOnceItIsSaved() {
+    public async Task AQueueReusesTheTilesOfAnInterruptedFrameAndRemovesThemOnceItIsSaved() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         FolderPath kept = FolderPath.From((await fixtures.TakeAsync(Fixtures.Folder)).FullName).ThrowIfFail();
         FolderPath saved = FolderPath.From((await fixtures.TakeAsync(Fixtures.Folder)).FullName).ThrowIfFail();
+        RenderQueue queue = RenderQueue.In(FolderPath.From((await fixtures.TakeAsync(Fixtures.Folder)).FullName).ThrowIfFail());
         CameraView camera = await RhinoHost.RunAsync(new CameraSource.Port(new ViewportTarget.Active()).Read(doc).OnMainThread);
         Atom<int> drawn = Atom(0);
         RenderTiles tiles = new(100) { Border = 6 };
         int count = tiles.Of(s_picture).ThrowIfFail().Count;
-        BatchJob Cut(int limit) => new(Guid.Empty, new RenderJob {
-            Renderer = new Renderer.Own(Sights(drawn, limit)), Camera = Some(camera), Size = Some<RenderSize>(new RenderSize.Fixed(s_picture)), Tiles = Some(tiles),
-        }, new FileOutput(new OutputFolder.Absolute(saved), Stem.Validated("tiled").ThrowIfFail()), static (_, view) =>
-            IO.pure(Seq(new FrameSave.Encoded(FileExtension.Create(".raw"), static (frame, stream) => frame.Size.Bind(size => IO.lift(() => stream.WriteByte((byte)size.Width)))).Staged(view.Frame)))) {
-            Kept = Some(kept),
-        };
-        IO<BatchProgress> Run(int limit) => new RenderBatch([Cut(limit)]) { Clock = TimeProvider.System }.Run(doc, static _ => unitIO).OnMainThread;
+        IO<QueueReading> Run(int limit) {
+            RenderProgram<int, int> program = new("Tiles", 1, DictionaryCodec.Info<int>(), DictionaryCodec.Info<int>(), (_, _) => IO.pure(new JobPlan(new RenderJob {
+                Renderer = new Renderer.Own(Sights(drawn, limit)), Camera = Some(camera), Size = Some<RenderSize>(new RenderSize.Fixed(s_picture)), Tiles = Some(tiles),
+            }, new FileOutput(new OutputFolder.Absolute(saved), Stem.Validated("tiled").ThrowIfFail()), static (_, view) =>
+                IO.pure(Seq(new FrameSave.Encoded(FileExtension.Create(".raw"), static (frame, stream) => frame.Size.Bind(size => IO.lift(() => stream.WriteByte((byte)size.Width)))).Staged(view.Frame))))));
+            RenderWorker worker = new(queue, [program]) { Clock = TimeProvider.System, Failure = new JobFailure.Skip(), Tiles = Some(kept), Open = _ => new DocumentSource.Live(doc) };
+            return from held in queue.Read(program)
+                   from sent in held.Jobs.IsEmpty ? IO.lift(program.Job("tiled", 1, 0)).Bind(job => queue.Submit(doc, job)).Map(unit) : held.Jobs.IterM(job => queue.Resume(job.Id).Map(unit))
+                   from ran in RhinoHost.Native(worker.Run)
+                   from reading in queue.Read(program)
+                   select reading;
+        }
 
-        await Expect.FailReasonAsync(Run(2), RhinoReason.Unfinished);
+        Assert.IsType<JobState.Failed>(Assert.Single((await RhinoHost.RunAsync(Run(2))).Jobs).State);
         int left = Directory.GetFiles(kept.To(), "*", SearchOption.AllDirectories).Length;
-        BatchProgress done = await RhinoHost.RunAsync(Run(int.MaxValue));
+        QueuedJob done = Assert.Single((await RhinoHost.RunAsync(Run(int.MaxValue))).Jobs);
 
         Assert.Equal(2, left);
         Assert.Equal(count + 1, drawn.Value);
-        Assert.Equal(1L, done.Completed);
+        Assert.Equal((typeof(JobState.Finished), 1), (done.State.GetType(), done.Saved));
         Assert.Empty(Directory.EnumerateFileSystemEntries(kept.To()));
         Assert.Equal((byte)s_picture.Width, Assert.Single(await File.ReadAllBytesAsync(Assert.Single(Directory.GetFiles(saved.To(), "*.raw")), TestContext.Current.CancellationToken)));
     }

@@ -55,40 +55,32 @@ public static class Layouts {
     // --- [PAGES]
 
     public static IO<RhinoPageView> Ensure(RhinoDoc doc, LayoutSource source)
-        => (source switch {
+        => EditTransaction.Run(edit => source switch {
             LayoutSource.Created { Sheet: var sheet } =>
                 from units in IO.lift(() => doc.PageUnits)
                 let size = sheet.Sheet.Extent
                 let extent = (Width: Quantities.As(size.Width, units), Height: Quantities.As(size.Height, units))
                 from valid in IO.lift(Fault.Unless(extent is { Width: > 0d and < double.PositiveInfinity, Height: > 0d and < double.PositiveInfinity },
                     RhinoReason.OutOfRange, extent))
-                from page in Found(doc, sheet.Name, Calls.Of(() => doc.Views.AddPageView(sheet.Name, extent.Width, extent.Height, setActive: false)))
+                from page in Found(doc, sheet.Name, edit, Calls.Of(() => doc.Views.AddPageView(sheet.Name, extent.Width, extent.Height, setActive: false)))
                 from held in SheetOf(doc, page, [sheet.Sheet.Size])
-                from written in EditStage.InPlace<RhinoPageView>().Apply(page,
-                    (held.Exists(found => found.Orientation == sheet.Sheet.Orientation)
-                        ? Seq<Step<RhinoPageView>>()
-                        : Seq(
-                            Step.Set<RhinoPageView, double>(static view => view.PageWidth, static (view, width) => view.PageWidth = width, extent.Width),
-                            Step.Set<RhinoPageView, double>(static view => view.PageHeight, static (view, height) => view.PageHeight = height, extent.Height)))
-                    + sheet.Description.Map(static text => Step.Set<RhinoPageView, string>(static view => view.Description,
-                        static (view, value) => view.Description = value, text)).ToSeq()
-                    + sheet.Printer.Map(static name => Step.Set<RhinoPageView, string>(static view => view.PrinterName,
-                        static (view, value) => view.PrinterName = value, name)).ToSeq())
-                from framed in sheet.Frame.Traverse(style => Frame(doc, written, sheet.Sheet, style)).As()
+                from written in EditTransaction.Held(Kept(page), Written(page,
+                    held.Exists(found => found.Orientation == sheet.Sheet.Orientation) ? None : Some(extent), sheet.Description, sheet.Printer))
+                from framed in sheet.Frame.Traverse(style => Commits.Write(doc, Frame(doc, written, sheet.Sheet, style))).As()
                 select written,
-            LayoutSource.Copy { Page: var page, Name: var name, Geometry: var geometry } => Found(doc, name,
+            LayoutSource.Copy { Page: var page, Name: var name, Geometry: var geometry } => Found(doc, name, edit,
                 IO.lift(() => Fault.Unless(Conversions.Serial(page.Document) == Some(doc.RuntimeSerialNumber), RhinoReason.Unsupported, page.RuntimeSerialNumber))
                 >> Calls.Of(() => page.Duplicate(geometry)).Transferring(copy => IO.lift(() => {
                     copy.PageName = name;
                     return Fault.Unless(name == copy.PageName, RhinoReason.Declined, name).Map(_ => copy);
-                }), static copy => Calls.Accepted(copy.Close))),
-            LayoutSource.Imported { File: var file, Page: var page, Name: var name } => Found(doc, name,
+                }), Closed)),
+            LayoutSource.Imported { File: var file, Page: var page, Name: var name } => Found(doc, name, edit,
                 IO.lift(() => toHashSet(doc.Views.GetPageViews().Select(static held => held.RuntimeSerialNumber))).Transferring(
                     _ => Calls.Accepted(() => doc.Views.ImportPageView(file.To(), page, name))
                         >> IO.lift(() => Conversions.Required(Find(doc, name), subject: name)),
                     before => IO.lift(() => toSeq(doc.Views.GetPageViews()).Filter(held => !before.Contains(held.RuntimeSerialNumber)).Strict())
-                        .Bind(strays => Calls.Each(strays.Map(static stray => Calls.Accepted(stray.Close))).Map(unit)))),
-        }).OnMainThread;
+                        .Bind(static strays => Calls.Each(strays.Map(Closed)).Map(unit)))),
+        });
 
     public static IO<(UnitsNet.Length Width, UnitsNet.Length Height)> Extent(RhinoPageView page)
         => IO.lift(() => {
@@ -141,9 +133,24 @@ public static class Layouts {
            from ordered in IO.lift(() => Fault.Unless(Order(doc).Take(layouts.Count) == layouts, RhinoReason.Declined, layouts))
            select ordered;
 
-    private static IO<RhinoPageView> Found(RhinoDoc doc, LayoutName name, IO<RhinoPageView> made) => IO.lift(() => Find(doc, name)).Bind(found => found.Match(Some: IO.pure, None: () => made));
+    private static IO<RhinoPageView> Found(RhinoDoc doc, LayoutName name, EditTransaction edit, IO<RhinoPageView> made)
+        => IO.lift(() => Find(doc, name)).Bind(found => found.Match(Some: IO.pure, None: () => edit.Apply(made, Closed)));
 
     private static Option<RhinoPageView> Find(RhinoDoc doc, LayoutName name) => Optional(doc.Views.GetPageViews().Where(page => name == page.PageName).MinBy(static page => page.PageNumber));
+
+    private static IO<Unit> Closed(RhinoPageView page) => Calls.Accepted(page.Close);
+
+    private static IO<DocumentHold> Kept(RhinoPageView page)
+        => IO.lift(() => new DocumentHold(Written(page, Some((page.PageWidth, page.PageHeight)),
+            Some(Conversions.Unset(Optional(page.Description))), Some(Conversions.Unset(Optional(page.PrinterName)))).Map(static _ => unit)));
+
+    private static IO<RhinoPageView> Written(RhinoPageView page, Option<(double Width, double Height)> extent, Option<string> description, Option<string> printer)
+        => EditStage.InPlace<RhinoPageView>().Apply(page,
+            extent.ToSeq().Bind(static size => Seq(
+                Step.Set<RhinoPageView, double>(static view => view.PageWidth, static (view, width) => view.PageWidth = width, size.Width),
+                Step.Set<RhinoPageView, double>(static view => view.PageHeight, static (view, height) => view.PageHeight = height, size.Height)))
+            + description.Map(static text => Step.Set<RhinoPageView, string>(static view => view.Description, static (view, value) => view.Description = value, text)).ToSeq()
+            + printer.Map(static name => Step.Set<RhinoPageView, string>(static view => view.PrinterName, static (view, value) => view.PrinterName = value, name)).ToSeq());
 
     // --- [GROUPS]
 
@@ -180,27 +187,25 @@ public static class Layouts {
                    EditStage.InPlace<ObjectAttributes>().Apply(attributes, [
                            Step.Set<ObjectAttributes, int>(static held => held.LayerIndex, static (held, index) => held.LayerIndex = index, layer.Index),
                            Step.Set<ObjectAttributes, ActiveSpace>(static held => held.Space, static (held, space) => held.Space = space, ActiveSpace.PageSpace),
-                           Step.Set<ObjectAttributes, Guid>(static held => held.ViewportId, static (held, viewport) => held.ViewportId = viewport, page.MainViewport.Id),
-                           Step.Of<ObjectAttributes>(held => held.SetUserString(style.Key, name))])
-                       .Bind(staged => IO.lift(() => Conversions.Required(Conversions.Present(doc.Objects.AddInstanceObject(definition, Transform.Identity, staged))))))
+                           Step.Set<ObjectAttributes, Guid>(static held => held.ViewportId, static (held, viewport) => held.ViewportId = viewport, page.MainViewport.Id)])
+                       .Bind(staged => Instances.Place(doc, definition, [Transform.Identity], HashMap((style.Key, name)), Some(staged))))
                    .Map(static _ => unit)).As()
            from cleared in when(!stale.IsEmpty, ObjectEdits.Remove(doc, new ObjectTarget.Ids(stale.Map(static mark => mark.Id)),
                Prune.Delete, Some(ObjectModes.Ignored)).Map(unit)).As()
-           let candidates = toHashMap(stale.Map(static mark => mark.Key).Distinct().Choose(key => Optional(doc.InstanceDefinitions.Find(key)))
-               .Filter(row => row.Index != definition && !row.IsReference).Map(static row => (row.Id, row.Index)))
+           from replaced in stale.Map(static mark => mark.Key).Distinct().Strict().MapM(key => Definitions.Find(doc, key)
+               .Map(found => found.Filter(row => row.Id != definition && !row.IsReference).Map(static row => row.Id))).Bracket()
+           let candidates = toHashSet(replaced.Somes())
            from purged in unless(candidates.IsEmpty, DefinitionGraph.Read(doc).Bind(graph =>
-               Calls.Each(graph.Removable(toHashSet(candidates.Keys), rewritten: [])
-                   .Map(id => Calls.Accepted(() => doc.InstanceDefinitions.Delete(candidates[id], deleteReferences: false, quiet: true)))).Map(unit))).As()
+               graph.Removable(candidates, rewritten: []).IterM(id => Definitions.Remove(doc, id, Prune.Delete)))).As()
            select unit;
 
-    private static IO<int> Defined(RhinoDoc doc, string name, string key, int layer, Seq<IO<(GeometryBase Geometry, Option<double> Weight)>> marks)
-        => Optional(doc.InstanceDefinitions.Find(name)).Match(
-            Some: static held => IO.pure(held.Index),
-            None: () => (from rows in marks.MapM(static mark => mark)
-                         from attributes in rows.MapM(row => Attributed(doc, layer, row.Weight))
-                         from index in IO.lift(() => Conversions.Required(Conversions.Present(doc.InstanceDefinitions.Add(name, key, Point3d.Origin,
-                             rows.Map(static row => row.Geometry), attributes))))
-                         select index).Bracket());
+    private static IO<Guid> Defined(RhinoDoc doc, string name, string key, int layer, Seq<IO<(GeometryBase Geometry, Option<double> Weight)>> marks)
+        => Definitions.Find(doc, name).Bind(found => found.Match(
+            Some: static held => IO.pure(held.Id),
+            None: () => marks.MapM(mark => from row in mark
+                                           from attributes in Attributed(doc, layer, row.Weight)
+                                           select new GeometryPair(row.Geometry, Some(attributes)))
+                .Bind(members => Definitions.Add(doc, new DefinitionMetadata(name) { Description = key }, Point3d.Origin, members)))).Bracket();
 
     private static IO<ObjectAttributes> Attributed(RhinoDoc doc, int layer, Option<double> weight)
         => use(doc.CreateDefaultAttributes).Bind(held => EditStage.InPlace<ObjectAttributes>().Apply(held,

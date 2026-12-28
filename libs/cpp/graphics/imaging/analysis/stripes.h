@@ -44,7 +44,7 @@ typedef enum Stripes_stage : uint32_t {
 } Stripes_stage;
 
 typedef struct Stripes {
-    float spacing PARAMETER(parameter_unit_one, 2.0F, 256.0F, "Distance between rows in texels of the solved picture") USUAL(4.0F, 6.0F);
+    float spacing PARAMETER(parameter_unit_one, 1.0F, 4096.0F, "Distance between rows in texels of the solved picture") USUAL(4.0F, 6.0F);
     float pitch PARAMETER(parameter_unit_one, 0.05F, 256.0F, "Distance between marks along a row, in spacings");
     float stagger PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Shift of each row along the last, in marks");
     float angle PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Direction of the rows from the form, 0 along it and a quarter turn around it");

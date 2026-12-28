@@ -26,11 +26,13 @@ namespace {
 using scheduling::any_size;
 using scheduling::as_role;
 using scheduling::buffer;
+using scheduling::every;
+using scheduling::greatest_finite;
 using scheduling::Kept;
 using scheduling::Plan;
-using scheduling::plane;
 using scheduling::Record;
 using scheduling::Resource;
+using scheduling::unlimited;
 using scheduling::within;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -69,10 +71,9 @@ auto reaching_rounds(const Frame_history& history, const scheduling_request& req
 }
 
 auto carried(const Frame_history& history, std::uint32_t rounds) -> std::expected<void, scheduling_refusal> {
-    constexpr auto endless = std::numeric_limits<double>::infinity();
     const auto least = rounds == 0U ? 0.0 : double{std::numeric_limits<float>::min()};
-    return within("frames", double{history.frames}, 1.0, endless).and_then([&] { return within("settled", double{history.settled}, least, std::numeric_limits<double>::max()); }).and_then([&] {
-        return within("antialiasing", double{history.antialiasing}, 0.0, endless);
+    return every(within("frames", double{history.frames}, 1.0, unlimited), within("settled", double{history.settled}, least, greatest_finite)).and_then([&] {
+        return within("antialiasing", double{history.antialiasing}, 0.0, unlimited);
     });
 }
 
@@ -92,7 +93,7 @@ auto planned(const Frame_history& history, const scheduling_request& request) ->
     return carried(history, rounds).transform([&] {
         Plan plan{request, history_role_picture};
         const auto image = [&](scheduling_format format, std::uint32_t role = 0U) {
-            auto content = plane(format, request.width, request.height);
+            auto content = plan.picture(format);
             content.role = role;
             return content;
         };

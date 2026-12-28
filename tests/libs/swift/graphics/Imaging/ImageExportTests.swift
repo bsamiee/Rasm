@@ -46,6 +46,18 @@ private func written(_ source: CGImageSource?, in space: CFString = CGColorSpace
         try written(CGImageSourceCreateWithData(image.encoded() as CFData, nil), in: CGColorSpace.displayP3).expect(matches: red, "Encoded")
     }
 
+    @Test func theHighlightsOfAnHDRPictureStayApartInAFileForEveryDisplay() async throws {
+        let levels: [Float] = [0.25, 2, 4]
+        let texels = levels.map { level in SIMD4(level, level, level, 1) }
+        let bytes = texels.withUnsafeBytes { bytes in unsafe Data(bytes) }
+        let space = try #require(CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3))
+        let bright = CIImage(bitmapData: bytes, bytesPerRow: bytes.count, size: CGSize(width: levels.count, height: 1), format: .RGBAf, colorSpace: space).settingContentHeadroom(4)
+        let url = try TemporaryFolder.current.url.appending(path: "bright.png")
+        try await RasterRevision(bright).export(to: url, as: ImageEncoding(range: .sdr), context: context)
+        let shown = try written(CGImageSourceCreateWithURL(url as CFURL, nil)).values.map(\.x)
+        expectNoDifference(shown, Set(shown).sorted())
+    }
+
     @Test(arguments: [("picture.txt", 84, .exportFailed(nil)), ("picture.png", 83, .unmet(.capacity(21, limit: 20))), ("picture.png", 84, .unmet(.gainRange))] as [(String, Int, RenderingError)])
     func anExportThatFailsLeavesTheFileThatStoodThere(name: String, budget: Int, failure: RenderingError) async throws {
         let folder = try TemporaryFolder.current.url

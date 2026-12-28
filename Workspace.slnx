@@ -26,6 +26,7 @@
     <Folder Name="/libs/dotnet/graphics/">
         <Project Path="libs/dotnet/graphics/Rasm.Drafting/Rasm.Drafting.csproj" />
         <Project Path="libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
+        <Project Path="libs/dotnet/graphics/Rasm.Materials.Meshes/Rasm.Materials.Meshes.csproj" />
         <Project Path="libs/dotnet/graphics/Rasm.Materials.Metal/Rasm.Materials.Metal.csproj" />
         <Project Path="libs/dotnet/graphics/Rasm.Materials/Rasm.Materials.csproj" />
         <Project Path="libs/dotnet/graphics/Rasm.Metal.Denoising/Rasm.Metal.Denoising.csproj" />
@@ -50,7 +51,10 @@
         <Project Path="libs/dotnet/typography/Rasm.Typography/Rasm.Typography.csproj" />
     </Folder>
     <Folder Name="/libs/dotnet/ui/">
-        <Project Path="libs/dotnet/ui/Rasm.Eto/Rasm.Eto.csproj" />
+        <Project Path="libs/dotnet/ui/Rasm.Skia.AppKit/Rasm.Skia.AppKit.csproj" />
+        <Project Path="libs/dotnet/ui/Rasm.Skia.Eto/Rasm.Skia.Eto.csproj" />
+        <Project Path="libs/dotnet/ui/Rasm.Skia.Charts/Rasm.Skia.Charts.csproj" />
+        <Project Path="libs/dotnet/ui/Rasm.Skia.Documents/Rasm.Skia.Documents.csproj" />
         <Project Path="libs/dotnet/ui/Rasm.Skia.NodeGraphs/Rasm.Skia.NodeGraphs.csproj" />
         <Project Path="libs/dotnet/ui/Rasm.Skia/Rasm.Skia.csproj" />
     </Folder>
@@ -76,6 +80,8 @@
     <Folder Name="/tests/benchmarks/dotnet/graphics/">
         <Project Path="tests/benchmarks/dotnet/graphics/Rasm.Drafting/Rasm.Drafting.Benchmarks.csproj" />
         <Project Path="tests/benchmarks/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.Benchmarks.csproj" />
+        <Project Path="tests/benchmarks/dotnet/graphics/Rasm.Materials.Metal/Rasm.Materials.Metal.Benchmarks.csproj" />
+        <Project Path="tests/benchmarks/dotnet/graphics/Rasm.Materials/Rasm.Materials.Benchmarks.csproj" />
         <Project Path="tests/benchmarks/dotnet/graphics/Rasm.Metal/Rasm.Metal.Benchmarks.csproj" />
     </Folder>
     <Folder Name="/tests/benchmarks/dotnet/observability/">
@@ -113,6 +119,7 @@
         <Project Path="tests/libs/dotnet/graphics/Rasm.Materials.Metal/Rasm.Materials.Metal.Tests.csproj" />
         <Project Path="tests/libs/dotnet/graphics/Rasm.Materials/Rasm.Materials.Tests.csproj" />
         <Project Path="tests/libs/dotnet/graphics/Rasm.Metal.Denoising/Rasm.Metal.Denoising.Tests.csproj" />
+        <Project Path="tests/libs/dotnet/graphics/Rasm.Metal.Simulation/Rasm.Metal.Simulation.Tests.csproj" />
         <Project Path="tests/libs/dotnet/graphics/Rasm.Metal/Rasm.Metal.Tests.csproj" />
     </Folder>
     <Folder Name="/tests/libs/dotnet/observability/">
@@ -134,7 +141,10 @@
         <Project Path="tests/libs/dotnet/typography/Rasm.Typography/Rasm.Typography.Tests.csproj" />
     </Folder>
     <Folder Name="/tests/libs/dotnet/ui/">
-        <Project Path="tests/libs/dotnet/ui/Rasm.Eto/Rasm.Eto.Tests.csproj" />
+        <Project Path="tests/libs/dotnet/ui/Rasm.Skia.AppKit/Rasm.Skia.AppKit.Tests.csproj" />
+        <Project Path="tests/libs/dotnet/ui/Rasm.Skia.Eto/Rasm.Skia.Eto.Tests.csproj" />
+        <Project Path="tests/libs/dotnet/ui/Rasm.Skia.Charts/Rasm.Skia.Charts.Tests.csproj" />
+        <Project Path="tests/libs/dotnet/ui/Rasm.Skia.Documents/Rasm.Skia.Documents.Tests.csproj" />
         <Project Path="tests/libs/dotnet/ui/Rasm.Skia.NodeGraphs/Rasm.Skia.NodeGraphs.Tests.csproj" />
         <Project Path="tests/libs/dotnet/ui/Rasm.Skia/Rasm.Skia.Tests.csproj" />
     </Folder>

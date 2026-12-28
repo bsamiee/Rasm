@@ -1,18 +1,13 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Quantities;
 using Rasm.Imaging.Effects;
 
 namespace Rasm.Imaging.Color;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record OutputDither(Dither Method, [property: Range(0f, 2f)] float Amount = 1f) : IEffect<OutputDither>, IDomains<OutputDither> {
-    public static Seq<DomainRule<OutputDither>> Domains { get; } = [
-        DomainRule.Of(static (OutputDither state) => state.Amount, static _ => Scale.Free.Within(0d, 2d) with { Usual = Some((0d, 2d)) }),
-    ];
-
+public sealed record OutputDither(Dither Method, [property: Range(0f, 2f), Usual(0d, 2d)] float Amount = 1f) : IEffect<OutputDither> {
     public static OutputDither Default { get; } = new(Dither.BlueNoise);
 
     [Description("0 keeps the mean light of every level, 1 gives every level noise of equal strength")]
@@ -20,11 +15,11 @@ public sealed record OutputDither(Dither Method, [property: Range(0f, 2f)] float
 
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
-    private bool Refreshed => Amount is not 0f && Method.Pattern.Match(Left: static map => map is not ThresholdMap.Rounding, Right: static _ => false);
+    private bool Refreshed => Amount is not 0f && Method.Pattern is not (DitherPattern.Rounding or DitherPattern.Diffusion);
 
     public EffectNeeds Needs => Refreshed ? Clock.Reseeding : EffectNeeds.None;
 
-    public Option<EffectReach> Reach(EffectContext context) => Amount is 0f ? new EffectReach(0) : Method.Repeat.Map(static pixels => new EffectReach(0, pixels));
+    public Option<EffectReach> Reach(EffectContext context) => Amount is 0f ? new EffectReach(0) : Method.Pattern.Repeat.Map(static pixels => new EffectReach(0, pixels));
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => context.Depth.Bind(static depth => depth.Levels).Map(EffectResult (levels) => new Picture.Quantized(input, new QuantizationScheme.Uniform(

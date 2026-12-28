@@ -39,11 +39,10 @@ public closed record SurfacePrint : IEffect<SurfacePrint>, IDomains<SurfacePrint
 
     public static Seq<DomainRule<SurfacePrint>> Domains { get; } = [
         DomainRule.Of(static (SurfacePrint state) => state.Angle, static _ => Scale.Angle with { Curve = new ScaleCurve.Periodic(double.Tau) }),
-        DomainRule.Of(static (SurfacePrint state) => state.Spacing, static _ => Scale.Free.Above(0d) with { Usual = Some((0.002d, 0.03d)) }),
     ];
 
     [Description("Spacing between marks as a share of the shorter frame edge")]
-    public ShortSideLength Spacing { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(10d));
+    [Range(0d, double.PositiveInfinity), Usual(0.002d, 0.03d)] public ShortSideLength Spacing { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(10d));
 
     public UnitsNet.Angle Angle { get; init; } = UnitsNet.Angle.FromDegrees(45d);
     public Unicolour Paper { get; init; } = Css.White;
@@ -56,7 +55,7 @@ public closed record SurfacePrint : IEffect<SurfacePrint>, IDomains<SurfacePrint
     [Description("Minimum projected aspect when choosing the mark scale")]
     public Option<Fraction> MinimumProjectionAspect { get; init; }
 
-    public EffectNeeds Needs => new() { Guides = [GuideRole.Depth], OptionalGuides = [GuideRole.Normal] };
+    public EffectNeeds Needs => new() { Guides = [PlaneRole.Depth], OptionalGuides = [PlaneRole.Normal] };
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => context.Surface.Map(surface => Some(context.Layer(
@@ -65,7 +64,7 @@ public closed record SurfacePrint : IEffect<SurfacePrint>, IDomains<SurfacePrint
                     Sharpness = ProjectionSharpness,
                     Aspect = MinimumProjectionAspect.Map(static aspect => (float)aspect).IfNone(0.2f),
                 }) {
-                NormalMap = context.Guide(GuideRole.Normal),
+                NormalMap = context.Guide(PlaneRole.Normal),
                 Tone = Some((context.Decoded(input), context.Working.Luminance, new LevelRange(1f, 0f))),
                 Gamma = ToneGamma,
                 Ground = context.Working.Linear(Paper),

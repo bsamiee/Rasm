@@ -126,8 +126,14 @@ typedef struct material_rolled_face {
     float content PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Volume the particles fill at the face over that inside, above 1 where more were sown on and rolled in") USUAL(0.7F, 1.5F);
     float alignment PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Turn of their thin axes toward the depth of the stock there, in place of the one inside");
     float reach PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Depth over which both pass into the body, 0 where the face is like the rest") USUAL(0.0F, 0.02F);
+    float sizing PARAMETER(parameter_unit_one,
+        0.0F,
+        1.0F,
+        "How far that depth follows the width of a particle, 0 the same for all and 1 in proportion from the coarsest down, as beside a form, which keeps the middle of each its own radius away");
 #ifdef __METAL_VERSION__
-    auto fading(const float depth) const -> float { return reach > 0.0F ? metal::exp(-metal::max(depth, 0.0F) / reach) : 0.0F; }
+    auto rate(const float halvings) const -> float { return metal::exp2(sizing * halvings) / reach; }
+
+    auto fading(const float depth, const float halvings) const -> float { return reach > 0.0F ? metal::exp(-metal::max(depth, 0.0F) * rate(halvings)) : 0.0F; }
 #endif
 } material_rolled_face;
 
@@ -142,7 +148,7 @@ typedef struct material_packing {
     float alignment PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Turn of the thin axes toward the depth of the stock, flakes lying flat at 1");
     float patch PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between places rich in particles");
     float segregation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Swing of the particle count between rich and poor places, 0 mixing them evenly");
-    material_rolled_face rolled MEANING("What sowing and rolling did to the particles near the cast face");
+    material_rolled_face rolled MEANING("What a form, sowing or rolling did to the particles near the cast face");
     uint32_t seed SEED("Draw of the stock");
 #ifdef __METAL_VERSION__
     template <bool Pores = false, typename Finish, typename... Around>
@@ -482,7 +488,7 @@ struct Particle_window {
     auto inverse_volume(const material_packing& stock, const float3 center, const float draw) const -> float {
         const float depth = behind - metal::dot(center, column.normal);
         const auto richness = [&] { return stock.segregation * stock.patch > 0.0F ? 1.0F + stock.segregation * gradient_noise((lookup + center) / stock.patch, stock.seed) : 1.0F; };
-        return depth > 0.0F ? grade.inverse_volume(draw, grade.occupancy * richness() * (1.0F + (grade.rise - 1.0F) * stock.rolled.fading(depth))) : INFINITY;
+        return depth > 0.0F ? grade.inverse_volume(draw, grade.occupancy * richness() * (1.0F + (grade.rise - 1.0F) * stock.rolled.fading(depth, grade.sizes.halvings))) : INFINITY;
     }
 
     template <typename State, typename Step>
@@ -846,7 +852,7 @@ inline auto Particle_window::through(const material_packing& stock, const State 
                 const float density = inverse_volume(stock, center, draw.w);
                 const float size = density < INFINITY ? metal::powr(density, -1.0F / 3.0F) : 0.0F;
                 const float limit = grade.half_length(size) + margin;
-                const float lie = metal::mix(stock.alignment, stock.rolled.alignment, stock.rolled.fading(behind - metal::dot(center, column.normal)));
+                const float lie = metal::mix(stock.alignment, stock.rolled.alignment, stock.rolled.fading(behind - metal::dot(center, column.normal), grade.sizes.halvings));
                 return size > 0.0F && distance < limit * limit ? placed(stock, {words(cell, ~grade.field), center, 0.5F * size, grade.index, rank, lie}, held, step) : held;
             };
             return distance < reach * reach ? sized() : held;
@@ -914,7 +920,7 @@ template <bool Pores, typename Finish, typename... Around>
         const Dual<2> within = grown(fraction - 0.5F * spread);
         return within + (grown(fraction) - within) / spread;
     };
-    const Dual<2> enriched = rolled.reach > 0.0F ? 1.0F + exp(max(entered, 0.0F) * (-1.0F / rolled.reach)) * (rolled.content - 1.0F) : Dual<2>(1.0F);
+    const auto enriched = [&](const float halvings) { return rolled.reach > 0.0F ? 1.0F + exp(max(entered, 0.0F) * -rolled.rate(halvings)) * (rolled.content - 1.0F) : Dual<2>(1.0F); };
 
     struct Crossed {
         Dual<2> area;
@@ -923,7 +929,7 @@ template <bool Pores, typename Finish, typename... Around>
 
     const auto crossed = [&](const Particle_sizes& sizes) {
         const float inverse = 1.0F / sizes.diameter();
-        const Dual<2> behind = enriched * covered_by(entered * inverse) * sizes.share;
+        const Dual<2> behind = enriched(sizes.halvings) * covered_by(entered * inverse) * sizes.share;
         return Crossed{behind, behind * inverse};
     };
     const auto each_grade = [&](const auto start, const auto step) {
@@ -1372,11 +1378,12 @@ inline auto material_aggregate::mineral(const uint element, const float halvings
         return max(saturate(2.0F * stone.clouding * draw.z + metal::sqrt(stone.clouding * (1.0F - stone.clouding)) * field[1]), vein);
     };
     const Dual<2> share = stone.pitch > 0.0F ? figured() : Dual<2>();
-    const material_constituent drawn = mixed<Mixing::intimate>(stone.lying(host, own.z), stone.figure, share.value);
-    const auto plain = with<&metal_surface_properties::roughness>(drawn.filling(dielectric_surface(), found.breadth < INFINITY ? 0.5F * found.breadth : 0.0F), drawn.roughness);
-    const auto made = recolored(plain, plain.base.rgb * lognormal(stone.variety, normal_quantile(draw.w)));
+    const material_constituent drawn = mixed<Mixing::intimate>(stone.lying(host, own.z), stone.figure, share.value).toned(float3(lognormal(stone.variety, normal_quantile(draw.w))));
     const auto face = with<&metal_surface_properties::roughness, &metal_surface_properties::film_weight, &metal_surface_properties::film_thickness>(
-        made, metal::saturate(made.roughness * lognormal(stone.roughness_variety, standard.x)), float(stone.nacre > 0.0F), stone.nacre * metal::mix(plates.x, plates.y, draw.y));
+        drawn.filling(dielectric_surface(), found.breadth < INFINITY ? 0.5F * found.breadth : 0.0F),
+        metal::saturate(drawn.roughness * lognormal(stone.roughness_variety, standard.x)),
+        float(stone.nacre > 0.0F),
+        stone.nacre * metal::mix(plates.x, plates.y, draw.y));
     const float firm = stone.body.hardness;
     const Dual<2> hardness = min(mix(firm, stone.figure.hardness > 0.0F ? stone.figure.hardness : firm, share) * lognormal(stone.hardness_variety, standard.y), 1.0F);
     return {face, stone.rise, firm > 0.0F ? hardness : Dual<2>()};

@@ -82,18 +82,6 @@ public abstract record TypeDefinition(Guid Id) {
     internal static string Explained<T>(string? info) where T : notnull
         => string.Join(System.Environment.NewLine, Conversions.Present(info).ToSeq() + Assistant<T>().Map(static assistant => assistant.Accepts).IfNone([]));
 
-    internal static Seq<(GeometryBase Shape, bool HasMaterial)> Placed(ModelPart part, Transform motion)
-        => part.Shape switch {
-            GeometryBase shape => [(motion.IsIdentity ? shape : Moved(shape, motion), part.Material.IsSome || !part.Faces.IsEmpty)],
-            BlockPlacement { Block: var block, Motion: var placed } => block.Members.Bind(member => Placed(member, motion * placed)),
-        };
-
-    private static GeometryBase Moved(GeometryBase shape, Transform motion) {
-        GeometryBase copy = shape.Duplicate();
-        _ = copy.Transform(motion);
-        return copy;
-    }
-
     public static Option<Func<Parameter<T>, Control>> Slider<T>() where T : notnull, IMinMaxValue<T> => DerivedDefaults<T>.Ranged(T.MinValue, T.MaxValue);
 }
 
@@ -129,7 +117,7 @@ public sealed record TypeDefinition<T>(Guid Id) : TypeDefinition(Id) where T : n
 
     internal Seq<GeometryBase> Shapes(Pear<T> pear)
         => HasParts
-            ? Parts(pear).Bind(static part => Placed(part, Transform.Identity)).Map(static placed => placed.Shape).Strict()
+            ? PlacedShape.Of(Parts(pear)).Map(static placed => placed.Moved()).Strict()
             : (Surface.Map(surface => Seq<GeometryBase>(surface(pear.Item))) || Curve.Map(curve => Seq<GeometryBase>(curve(pear.Item)))).IfNone([]);
 
     internal bool Measures(Metric metric)

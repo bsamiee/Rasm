@@ -5,6 +5,7 @@
 
 #include "copying.h"
 #include "graphics/scheduling/plan.h"
+#include "graphics/shading/fields/rows.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "halftones.h"
@@ -12,7 +13,6 @@
 #include "paper.h"
 #include "plates.h"
 #include "processes.h"
-#include "tearing.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -49,7 +49,8 @@ typedef enum __attribute__((enum_extensibility(closed))) print_role : uint32_t {
     print_role_surface MEANING("Height of the printed sheet, meters, its slope across and down, and its coverage"),
     print_role_specular MEANING("Light its face mirrors straight on, then its roughness"),
     print_role_transmission MEANING("Light it passes from behind, then the share of metal in its face"),
-    print_role_sheet MEANING("Printed sheet in the light it hangs in, premultiplied")
+    print_role_sheet MEANING("Printed sheet in the light it hangs in, premultiplied"),
+    print_role_inks MEANING("Solved inks, a row for each plate, as a halftone drawn in a color step reads them beside films and thresholds")
 } print_role;
 
 typedef struct Print_head {
@@ -57,42 +58,34 @@ typedef struct Print_head {
     Plate_diffusion diffusion;
 } Print_head;
 
+ROWS(Print_plate);
+
 typedef struct Print_proof {
-    Print_process process MEANING("The plan takes the count from the plates, and the scale from the width of the picture asked for where texel_size is 0");
-    const Print_plate* plates MEANING("Plates in print order, first ink lowest");
-    size_t plate_count;
-    uint32_t columns MEANING("Pixels of the picture and its separations, over the whole printed size");
-    uint32_t rows;
+    Print_process process MEANING("The plan takes the count from the plates, the size of the whole sheet where size is 0, and the scale from the width of the picture asked for where texel_size is 0");
+    Print_plate_rows plates MEANING("Plates in print order, first ink lowest");
+    uint32_t columns SUPPLIED("Pixels of the picture and its separations, over the whole printed size");
+    uint32_t rows SUPPLIED("Rows of them");
     uint32_t rounds PARAMETER(parameter_unit_one, 1, 32, "Times the grains of a screen push each other apart");
-    uint32_t exposed_rows MEANING("Rows of dots in one image of the setter, 0 for all from its first row on");
+    uint32_t exposed_rows SUPPLIED("Rows of dots in one image of the setter, 0 for all from its first row on");
     const Print_head* _Nullable head MEANING("Print head that sets fixed marks in place of the screens, null for plates");
     const Plate_setter* _Nullable setter MEANING("Setter whose dots the plates are exposed at, read where they are asked for");
     Viewing_lamp lamp;
-    Paper_sheet sheet MEANING("The plan takes its counts from the rows below");
-    const Sheet_crease* _Nullable folds MEANING("Creases in the order of folding");
-    size_t fold_count;
-    const Paper_curl* _Nullable curls;
-    size_t curl_count;
-    const Paper_rip* _Nullable rips;
-    size_t rip_count;
-    const packed_float2* _Nullable points MEANING("Points of the drawn rips, meters from the sheet's center");
-    size_t point_count;
-    const Paper_fastener* _Nullable fasteners;
-    size_t fastener_count;
+    Whole_sheet sheet MEANING("The plan counts its rows");
 } Print_proof;
 
 // --- [COPIES]
 
 typedef struct Scanned_picture {
     Imaging_scan scan;
-    uint32_t columns MEANING("Pixels of the sheet or picture on the glass, over its whole size");
-    uint32_t rows;
+    Scan_key_rows keys MEANING("Ways the sheet was moved while the lamp traveled, down the scan");
+    uint32_t columns SUPPLIED("Pixels of the sheet or picture on the glass, over its whole size");
+    uint32_t rows SUPPLIED("Rows of them");
 } Scanned_picture;
 
 typedef struct Photographed_page {
     Imaging_page_photograph photograph;
-    uint32_t columns MEANING("Pixels of the page or spread, over its whole size");
-    uint32_t rows;
+    uint32_t columns SUPPLIED("Pixels of the page or spread, over its whole size");
+    uint32_t rows SUPPLIED("Rows of them");
 } Photographed_page;
 
 typedef enum __attribute__((enum_extensibility(closed))) Imaging_scan_role : uint32_t {
@@ -110,24 +103,24 @@ typedef enum __attribute__((enum_extensibility(closed))) Imaging_copy_role : uin
 typedef struct Imaging_copy_run {
     Photocopier machine;
     uint32_t copies PARAMETER(parameter_unit_one, 1.0F, 64.0F, "Copies made one from another. Each advances the draw by one") USUAL(1.0F, 8.0F);
-    uint32_t columns MEANING("Pixels of the original, over the whole sheet on the glass");
-    uint32_t rows;
+    uint32_t columns SUPPLIED("Pixels of the original, over the whole sheet on the glass");
+    uint32_t rows SUPPLIED("Rows of them");
 } Imaging_copy_run;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::nothrow]] MEANING("Passes that print a picture. It stops at separations, plates, impressions, relief or any plane of the sheet where the caller asks for it, and goes on from any the caller "
                          "holds. The bare sheet with its places and stains needs no plates") size_t
-    imaging_print_plan(const Print_proof* proof, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+imaging_print_plan(const Print_proof* proof, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
-[[gnu::nothrow]] MEANING("Passes that scan a sheet or any picture") size_t
-    imaging_scan_plan(const Scanned_picture* scanned, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Passes that scan a sheet or any picture") size_t imaging_scan_plan(
+    const Scanned_picture* scanned, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
-[[gnu::nothrow]] MEANING("Passes that photograph a page or an open book") size_t
-    imaging_page_photograph_plan(const Photographed_page* photographed, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Passes that photograph a page or an open book") size_t imaging_page_photograph_plan(
+    const Photographed_page* photographed, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
-[[gnu::nothrow]] MEANING("Passes that copy a picture, each copy made from the one before") size_t
-    imaging_copy_plan(const Imaging_copy_run* run, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Passes that copy a picture, each copy made from the one before") size_t imaging_copy_plan(
+    const Imaging_copy_run* run, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #pragma clang assume_nonnull end
 

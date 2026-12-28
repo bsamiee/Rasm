@@ -71,7 +71,7 @@ public sealed record PointSnap(OsnapModes Mode, OsnapModes Secondary) {
 
     public static unsafe IO<Option<PointSnap>> Find(RhinoView view, Point3d near)
         => IO.lift(() => Fault.Unless(near.IsValid, RhinoReason.Invalid, near).Bind(_ => Native.Available
-            ? Native.Value<rhino_snap>(view.ActiveViewportID, snap => HostNative.rhino_snap_find(view.RuntimeSerialNumber, near, snap), view)
+            ? Native.Value<rhino_snap>(view.ActiveViewportID, snap => HostNative.rhino_snap_read(getter: null, view.RuntimeSerialNumber, near, snap), view)
                 .Found.Map(static found => found.Map(Raised))
                 .BindFail(error => error.Only(RhinoReason.Unavailable) ? FindManaged(view, near) : error)
             : FindManaged(view, near))).OnMainThread;
@@ -82,7 +82,7 @@ public sealed record PointSnap(OsnapModes Mode, OsnapModes Secondary) {
 
     internal static unsafe IO<Option<PointSnap>> Read(GetPoint getter, Point3d point, Option<Option<ObjRef>> picked = default)
         => IO.lift(static () => Native.Available).Bind(native => native
-            ? IO.lift(() => Native.Value<rhino_snap>(getter.GetType(), snap => HostNative.rhino_snap_read((void*)Rhino.Runtime.Interop.NativeNonConstPointer(getter), point, snap), getter)
+            ? IO.lift(() => Native.Value<rhino_snap>(getter.GetType(), snap => HostNative.rhino_snap_read((void*)Rhino.Runtime.Interop.NativeNonConstPointer(getter), view: 0, point, snap), getter)
                     .Found.Map(static found => found.Map(Raised)))
                 | @catch(static error => error.Only(RhinoReason.Missing, RhinoReason.Unavailable), _ => Managed(getter, point, picked))
             : Managed(getter, point, picked));

@@ -4,13 +4,21 @@
         "hessian": {
             "warp": { "yarn": "jute", "pitch": 0.00156, "count_spread": 0.1, "crimp": 0.57, "compression": 0.6, "squeeze": 0.075 },
             "weft": { "yarn": { "base": "jute", "diameter": 0.00076, "twist": 78.0 }, "pitch": 0.00143, "count_spread": 0.14, "crimp": 0.43, "compression": 0.61, "squeeze": 0.04 },
-            "ground": { "crossings": [9], "ends": 2, "picks": 2 },
+            "ground": { "base": "squared", "columns": 2, "squares": ["x.", ".x"] },
             "hairs": "jute",
             "distortion": 0.00024,
             "distortion_reach": 0.014,
             "seed": 1
         },
-        "linen": { "warp": { "yarn": "linen", "pitch": 0.00055, "crimp": 0.5, "compression": 0.3 }, "weft": { "yarn": "linen", "pitch": 0.00073, "crimp": 0.5, "compression": 0.3 }, "ground": { "crossings": [9], "ends": 2, "picks": 2 }, "hairs": "cotton", "distortion": 0.00012, "distortion_reach": 0.02, "seed": 1 },
+        "linen": {
+            "warp": { "yarn": "linen", "pitch": 0.00055, "crimp": 0.5, "compression": 0.3 },
+            "weft": { "yarn": "linen", "pitch": 0.00073, "crimp": 0.5, "compression": 0.3 },
+            "ground": { "base": "squared", "columns": 2, "squares": ["x.", ".x"] },
+            "hairs": "cotton",
+            "distortion": 0.00012,
+            "distortion_reach": 0.02,
+            "seed": 1
+        },
         "canvas": {
             "warp": {
                 "yarn": { "fiber": "cotton", "color": [0.56, 0.5, 0.4], "diameter": 0.00035, "plies": 2, "ply_press": 0.35, "ply_twist": -380.0, "twist": 560.0, "unevenness": 0.1, "reach": 0.012, "drift": 5.3, "looseness": 0.22, "shade": 0.05, "wander": 0.06 },
@@ -24,7 +32,7 @@
                 "crimp": 0.5,
                 "compression": 0.3
             },
-            "ground": { "crossings": [9], "ends": 2, "picks": 2 },
+            "ground": { "base": "squared", "columns": 2, "squares": ["x.", ".x"] },
             "hairs": "cotton",
             "distortion": 0.0001,
             "distortion_reach": 0.02,
@@ -33,7 +41,7 @@
         "poplin": {
             "warp": { "yarn": { "fiber": "cotton", "color": [0.8, 0.82, 0.85], "diameter": 0.00013, "twist": 1100.0, "unevenness": 0.07, "reach": 0.012, "drift": 5.3, "looseness": 0.12, "shade": 0.02, "wander": 0.06 }, "pitch": 0.00018, "crimp": 0.77, "compression": 0.3 },
             "weft": { "yarn": { "fiber": "cotton", "color": [0.8, 0.82, 0.85], "diameter": 0.00013, "twist": 1100.0, "unevenness": 0.07, "reach": 0.012, "drift": 5.3, "looseness": 0.12, "shade": 0.02, "wander": 0.06 }, "pitch": 0.00023, "crimp": 0.23, "compression": 0.3 },
-            "ground": { "crossings": [9], "ends": 2, "picks": 2 },
+            "ground": { "base": "squared", "columns": 2, "squares": ["x.", ".x"] },
             "seed": 1
         },
         "gingham": {
@@ -41,14 +49,14 @@
             "weft": { "yarn": { "fiber": "cotton", "color": [0.8, 0.82, 0.85], "diameter": 0.00013, "twist": 1100.0, "unevenness": 0.07, "reach": 0.012, "drift": 5.3, "looseness": 0.12, "shade": 0.02, "wander": 0.06 }, "pitch": 0.00023, "crimp": 0.23, "compression": 0.3 },
             "ends": { "runs": [{ "count": 28 }, { "dye": "green", "count": 28 }] },
             "picks": { "runs": [{ "count": 22 }, { "dye": "green", "count": 22 }] },
-            "ground": { "crossings": [9], "ends": 2, "picks": 2 },
+            "ground": { "base": "squared", "columns": 2, "squares": ["x.", ".x"] },
             "dyes": [{ "name": "green", "color": [0.012, 0.085, 0.042] }],
             "seed": 1
         },
         "organza": {
             "warp": { "yarn": { "fiber": "polyester", "color": [0.85, 0.82, 0.76], "diameter": 7e-5, "twist": 900.0, "unevenness": 0.04, "reach": 0.012, "drift": 5.3, "shade": 0.03, "wander": 0.06 }, "pitch": 0.00025, "crimp": 0.5, "compression": 0.1 },
             "weft": { "yarn": { "fiber": "polyester", "color": [0.85, 0.82, 0.76], "diameter": 7e-5, "twist": 900.0, "unevenness": 0.04, "reach": 0.012, "drift": 5.3, "shade": 0.03, "wander": 0.06 }, "pitch": 0.00028, "crimp": 0.5, "compression": 0.1 },
-            "ground": { "crossings": [9], "ends": 2, "picks": 2 },
+            "ground": { "base": "squared", "columns": 2, "squares": ["x.", ".x"] },
             "distortion": 0.0001,
             "distortion_reach": 0.02,
             "seed": 1
@@ -63,7 +71,7 @@
                 "compression": 0.35,
                 "squeeze": 0.1
             },
-            "ground": { "crossings": [48615], "ends": 4, "picks": 4 },
+            "ground": { "base": "squared", "columns": 4, "squares": ["xxx.", ".xxx", "x.xx", "xx.x"] },
             "hairs": { "base": "cotton", "strands": { "length": 0.001, "width": 1.4e-5, "depth": 7e-6, "density": 0.006 }, "color": { "sections": [{ "color": [0.3, 0.32, 0.36] }] }, "paling": 0.12, "lift": 0.0001, "fuzz": 0.05, "lie": 0.6 },
             "rise": 0.04,
             "distortion": 0.0001,
@@ -115,7 +123,38 @@
                 "crimp": 0.5,
                 "compression": 0.5
             },
-            "ground": { "crossings": [1724695347, 1020028518, 2576980275], "ends": 24, "picks": 4 },
+            "ground": {
+                "base": "squared",
+                "columns": 4,
+                "squares": ["xx..", ".xx.", "..xx", "x..x"],
+                "threading": [
+                    { "shaft": 1 },
+                    { "shaft": 2 },
+                    { "shaft": 3 },
+                    { "shaft": 4 },
+                    { "shaft": 1 },
+                    { "shaft": 2 },
+                    { "shaft": 3 },
+                    { "shaft": 4 },
+                    { "shaft": 1 },
+                    { "shaft": 2 },
+                    { "shaft": 3 },
+                    { "shaft": 4 },
+                    { "shaft": 4 },
+                    { "shaft": 3 },
+                    { "shaft": 2 },
+                    { "shaft": 1 },
+                    { "shaft": 4 },
+                    { "shaft": 3 },
+                    { "shaft": 2 },
+                    { "shaft": 1 },
+                    { "shaft": 4 },
+                    { "shaft": 3 },
+                    { "shaft": 2 },
+                    { "shaft": 1 }
+                ],
+                "treadling": [{ "treadle": 1 }, { "treadle": 2 }, { "treadle": 3 }, { "treadle": 4 }]
+            },
             "hairs": "wool",
             "seed": 1
         },
@@ -134,7 +173,7 @@
                     { "dye": "black", "count": 4 }
                 ]
             },
-            "ground": { "crossings": [40035], "ends": 4, "picks": 4 },
+            "ground": { "base": "squared", "columns": 4, "squares": ["xx..", ".xx.", "..xx", "x..x"] },
             "hairs": "wool",
             "dyes": [
                 { "name": "white", "color": [0.62, 0.59, 0.52] },
@@ -183,7 +222,7 @@
                 "crimp": 0.5,
                 "compression": 0.3
             },
-            "ground": { "crossings": [9], "ends": 2, "picks": 2 },
+            "ground": { "base": "squared", "columns": 2, "squares": ["x.", ".x"] },
             "hairs": "wool",
             "distortion": 0.0002,
             "distortion_reach": 0.02,
@@ -226,7 +265,7 @@
                 ],
                 "mirrored": 1
             },
-            "ground": { "crossings": [40035], "ends": 4, "picks": 4 },
+            "ground": { "base": "squared", "columns": 4, "squares": ["xx..", ".xx.", "..xx", "x..x"] },
             "hairs": "wool",
             "dyes": [
                 { "name": "red", "color": [0.3, 0.012, 0.015] },
@@ -277,7 +316,7 @@
                 ],
                 "mirrored": 1
             },
-            "ground": { "crossings": [40035], "ends": 4, "picks": 4 },
+            "ground": { "base": "squared", "columns": 4, "squares": ["xx..", ".xx.", "..xx", "x..x"] },
             "hairs": "wool",
             "dyes": [
                 { "name": "blue", "color": [0.008, 0.018, 0.055] },
@@ -289,14 +328,14 @@
         "satin": {
             "warp": { "yarn": { "fiber": "silk", "color": [0.55, 0.42, 0.3], "diameter": 8e-5, "twist": 40.0, "unevenness": 0.05, "reach": 0.03, "drift": 5.3, "shade": 0.03, "wander": 0.03 }, "pitch": 7.4e-5, "crimp": 0.2, "compression": 0.5, "bloom": 0.2 },
             "weft": { "yarn": { "fiber": "silk", "color": [0.55, 0.42, 0.3], "diameter": 0.00021, "twist": 40.0, "unevenness": 0.05, "reach": 0.03, "drift": 5.3, "shade": 0.03, "wander": 0.03 }, "pitch": 0.000222, "crimp": 0.8, "compression": 0.4 },
-            "ground": { "crossings": [4257216510, 3757801455], "ends": 8, "picks": 8 },
+            "ground": { "base": "squared", "columns": 8, "squares": [".xxxxxxx", "xxx.xxxx", "xxxxxx.x", "x.xxxxxx", "xxxx.xxx", "xxxxxxx.", "xx.xxxxx", "xxxxx.xx"] },
             "seed": 1
         },
         "damask": {
             "warp": { "yarn": { "fiber": "silk", "color": [0.34, 0.005, 0.02], "diameter": 0.00012, "twist": 40.0, "unevenness": 0.05, "reach": 0.03, "drift": 5.3, "shade": 0.03, "wander": 0.03 }, "pitch": 0.000128, "crimp": 0.25, "compression": 0.5, "bloom": 0.2 },
             "weft": { "yarn": { "fiber": "silk", "color": [0.34, 0.005, 0.02], "diameter": 0.00022, "twist": 40.0, "unevenness": 0.05, "reach": 0.03, "drift": 5.3, "shade": 0.03, "wander": 0.03 }, "pitch": 0.000279, "crimp": 0.75, "compression": 0.4, "bloom": 0.2 },
-            "ground": { "crossings": [4257216510, 3757801455], "ends": 8, "picks": 8 },
-            "pattern": { "crossings": [37750785, 537165840], "ends": 8, "picks": 8 },
+            "ground": { "base": "squared", "columns": 8, "squares": [".xxxxxxx", "xxx.xxxx", "xxxxxx.x", "x.xxxxxx", "xxxx.xxx", "xxxxxxx.", "xx.xxxxx", "xxxxx.xx"] },
+            "pattern": { "base": "squared", "columns": 8, "squares": ["x.......", "...x....", "......x.", ".x......", "....x...", ".......x", "..x.....", ".....x.."] },
             "figure": {
                 "rows": [
                     3758100464, 1879052272, 1006635000, 234881532, 125829631, 29361151, 14681087, 7341055, 3670527, 1835239, 917511, 983043, 458752, 491520, 1073971200, 3758342144, 4026777600, 4026646528, 4175552512, 4226867200, 4293455872, 4292636672, 4290525184, 4286323712, 4277669376, 502793984, 66061184,
@@ -319,8 +358,20 @@
                     { "dye": "pale_gold", "count": 1 }
                 ]
             },
-            "ground": { "crossings": [4155178581, 4255825749, 2141908821, 3752524629], "ends": 8, "picks": 16 },
-            "pattern": { "crossings": [145359189, 44712021, 2158628949, 548013141], "ends": 8, "picks": 16 },
+            "ground": {
+                "base": "squared",
+                "columns": 8,
+                "squares": ["x.x.x.x.", ".xxxxxxx", ".x.x.x.x", "xxx.xxxx", "xxxxxx.x", "x.xxxxxx", "xxxx.xxx", "xxxxxxx.", "xx.xxxxx", "xxxxx.xx"],
+                "threading": [{ "shaft": 1 }, { "shaft": 2 }, { "shaft": 3 }, { "shaft": 4 }, { "shaft": 5 }, { "shaft": 6 }, { "shaft": 7 }, { "shaft": 8 }],
+                "treadling": [{ "treadle": 1 }, { "treadle": 2 }, { "treadle": 3 }, { "treadle": 4 }, { "treadle": 1 }, { "treadle": 5 }, { "treadle": 3 }, { "treadle": 6 }, { "treadle": 1 }, { "treadle": 7 }, { "treadle": 3 }, { "treadle": 8 }, { "treadle": 1 }, { "treadle": 9 }, { "treadle": 3 }, { "treadle": 10 }]
+            },
+            "pattern": {
+                "base": "squared",
+                "columns": 8,
+                "squares": ["x.x.x.x.", "x.......", ".x.x.x.x", "...x....", "......x.", ".x......", "....x...", ".......x", "..x.....", ".....x.."],
+                "threading": [{ "shaft": 1 }, { "shaft": 2 }, { "shaft": 3 }, { "shaft": 4 }, { "shaft": 5 }, { "shaft": 6 }, { "shaft": 7 }, { "shaft": 8 }],
+                "treadling": [{ "treadle": 1 }, { "treadle": 2 }, { "treadle": 3 }, { "treadle": 4 }, { "treadle": 1 }, { "treadle": 5 }, { "treadle": 3 }, { "treadle": 6 }, { "treadle": 1 }, { "treadle": 7 }, { "treadle": 3 }, { "treadle": 8 }, { "treadle": 1 }, { "treadle": 9 }, { "treadle": 3 }, { "treadle": 10 }]
+            },
             "figure": {
                 "rows": [
                     3758100464, 1879052272, 1006635000, 234881532, 125829631, 29361151, 14681087, 7341055, 3670527, 1835239, 917511, 983043, 458752, 491520, 1073971200, 3758342144, 4026777600, 4026646528, 4175552512, 4226867200, 4293455872, 4292636672, 4290525184, 4286323712, 4277669376, 502793984, 66061184,
@@ -363,7 +414,13 @@
             "weft": "honeycomb",
             "ends": { "runs": [{ "count": 2 }, { "dye": "brown", "count": 7 }, { "count": 1 }] },
             "picks": { "runs": [{ "count": 2 }, { "dye": "brown", "count": 7 }, { "count": 1 }] },
-            "ground": { "crossings": [3761243168, 2058311625, 100911605], "ends": 10, "picks": 10 },
+            "ground": {
+                "base": "squared",
+                "columns": 6,
+                "squares": [".....x", "x.....", "xx....", "xxx..x", "xxx.x.", "xx.x.x"],
+                "threading": [{ "shaft": 1 }, { "shaft": 2 }, { "shaft": 3 }, { "shaft": 4 }, { "shaft": 5 }, { "shaft": 6 }, { "shaft": 5 }, { "shaft": 4 }, { "shaft": 3 }, { "shaft": 2 }],
+                "treadling": [{ "treadle": 1 }, { "treadle": 2 }, { "treadle": 3 }, { "treadle": 4 }, { "treadle": 5 }, { "treadle": 6 }, { "treadle": 5 }, { "treadle": 4 }, { "treadle": 3 }, { "treadle": 2 }]
+            },
             "hairs": { "base": "cotton", "strands": { "density": 0.05 } },
             "dyes": [{ "name": "brown", "color": [0.08, 0.034, 0.009] }],
             "rise": 0.32,
@@ -375,12 +432,73 @@
             "warp": { "yarn": { "fiber": "polyester", "color": [0.6, 0.55, 0.48], "diameter": 0.0002, "twist": 40.0, "unevenness": 0.12, "reach": 0.012, "drift": 5.3, "shade": 0.08, "wander": 0.2 }, "pitch": 0.00021, "crimp": 0.5, "compression": 0.3 },
             "weft": { "yarn": { "fiber": "polyester", "color": [0.1, 0.1, 0.105], "diameter": 0.0002, "twist": 40.0, "unevenness": 0.12, "reach": 0.012, "drift": 5.3, "shade": 0.08, "wander": 0.2 }, "pitch": 0.00021, "crimp": 0.5, "compression": 0.3 },
             "ground": {
-                "crossings": [
-                    3221258239, 4026540031, 4227860479, 4278190591, 4290773119, 4293918751, 4294705159, 2147418113, 536854528, 134213632, 33553408, 8388352, 2097088, 524272, 4294836224, 1073709056, 268427264, 67106816, 16776704, 4194176, 1048544, 262136, 2147549182, 3758112767, 4160753663, 4261413887, 4286578943,
-                    4292870207, 15
+                "base": "squared",
+                "columns": 2,
+                "squares": ["x.", ".x"],
+                "threading": [
+                    { "shaft": 1 },
+                    { "shaft": 1 },
+                    { "shaft": 1 },
+                    { "shaft": 1 },
+                    { "shaft": 1 },
+                    { "shaft": 1 },
+                    { "shaft": 1 },
+                    { "shaft": 1 },
+                    { "shaft": 1 },
+                    { "shaft": 1 },
+                    { "shaft": 1 },
+                    { "shaft": 1 },
+                    { "shaft": 1 },
+                    { "shaft": 1 },
+                    { "shaft": 1 },
+                    { "shaft": 2 },
+                    { "shaft": 2 },
+                    { "shaft": 2 },
+                    { "shaft": 2 },
+                    { "shaft": 2 },
+                    { "shaft": 2 },
+                    { "shaft": 2 },
+                    { "shaft": 2 },
+                    { "shaft": 2 },
+                    { "shaft": 2 },
+                    { "shaft": 2 },
+                    { "shaft": 2 },
+                    { "shaft": 2 },
+                    { "shaft": 2 },
+                    { "shaft": 2 }
                 ],
-                "ends": 30,
-                "picks": 30
+                "treadling": [
+                    { "treadle": 1 },
+                    { "treadle": 1 },
+                    { "treadle": 1 },
+                    { "treadle": 1 },
+                    { "treadle": 1 },
+                    { "treadle": 1 },
+                    { "treadle": 1 },
+                    { "treadle": 1 },
+                    { "treadle": 1 },
+                    { "treadle": 1 },
+                    { "treadle": 1 },
+                    { "treadle": 1 },
+                    { "treadle": 1 },
+                    { "treadle": 1 },
+                    { "treadle": 1 },
+                    { "treadle": 2 },
+                    { "treadle": 2 },
+                    { "treadle": 2 },
+                    { "treadle": 2 },
+                    { "treadle": 2 },
+                    { "treadle": 2 },
+                    { "treadle": 2 },
+                    { "treadle": 2 },
+                    { "treadle": 2 },
+                    { "treadle": 2 },
+                    { "treadle": 2 },
+                    { "treadle": 2 },
+                    { "treadle": 2 },
+                    { "treadle": 2 },
+                    { "treadle": 2 }
+                ]
             },
             "hairs": "lint",
             "rise": 0.08,

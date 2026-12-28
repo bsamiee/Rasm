@@ -3,6 +3,7 @@ using System.ComponentModel.DataAnnotations;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Filters;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Pixels;
 using UnitsNet;
@@ -63,6 +64,10 @@ public sealed record Painterly : IEffect<Painterly>, IDomains<Painterly> {
            from finish in this is { StrokeHold: 0f, CanvasRelief: 0f }
                ? Option<KuwaharaFinish>.None
                : KuwaharaFinish.Validated(StrokeHold, EdgeBand, CanvasRelief, (float)CanvasPitch.Pixels(context.Canvas), Weave).Map(Some)
-           from pass in Kuwahara.Sectors(input, radius, Uniformity.Pixels(context.Canvas) / 3d, Sharpness, Eccentricity, Impasto, finish)
-           select ReferenceEquals(pass, input) ? Option<EffectResult>.None : Some<EffectResult>(pass);
+           let sectors = new ImageFilter.KuwaharaSectors(radius, Uniformity.Pixels(context.Canvas) / 3d, Sharpness, Eccentricity, Impasto, finish)
+           from valid in Fault.Unless(float.IsFinite(Sharpness) && Impasto is >= 0f and <= 4f, ImagingReason.Range, (Sharpness, Impasto))
+           from taps in sectors.Taps
+           select taps is 1 && Impasto is 0f && finish.ForAll(static paper => paper.Relief is 0f)
+               ? Option<EffectResult>.None
+               : Some<EffectResult>(input.Recolored(new Picture.Filtered(input.Straight, sectors)));
 }

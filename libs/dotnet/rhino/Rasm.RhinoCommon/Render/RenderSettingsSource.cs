@@ -117,7 +117,7 @@ public closed record RenderSettingsSource {
         => Scopes.Transfer(static () => EnvIO.New(token: CancellationToken.None), scope => (
             from prior in use(Snapshot(doc))
             from next in use(Copied(edited))
-            from registered in UndoRecords.Register(doc, nameof(RhinoDoc.RenderSettings), _ => Enqueued(doc, prior, next), _ => Enqueued(doc, next, prior), payload: Some<IDisposable>(scope))
+            from registered in UndoRecords.Register(doc, nameof(RhinoDoc.RenderSettings), Enqueued(doc, prior, next), Enqueued(doc, next, prior), payload: Some<IDisposable>(scope))
             select unit).Scoped(Some(scope))) >> Written(doc, edited);
 
     private static IO<LanguageExt.Unit> Written(RhinoDoc doc, RenderSettings settings)
@@ -127,16 +127,17 @@ public closed record RenderSettingsSource {
         => IO.lift(() => ignore(doc.RenderSettings = settings))
             .Bind(_ => current?.Invoke() is false ? unitIO : Opened(doc, live => EffectList.OrderedLike(live, settings))).OnMainThread;
 
-    public static DocumentDictionary Stored { get; } = new(
+    public static PresetLocation.Document Stored { get; } = new(
         static doc => Dictionary(doc),
         static header => new DictionaryOwner(
             header.Settings(static settings => use(() => settings.RenderSettings).Bind(static render => IO.lift(() => render.AttachedDictionary.Clone())).Bracket()),
-            _ => IO.fail<LanguageExt.Unit>(Fault.Of(RhinoReason.Unwritable, header))),
-        EffectList.Changed);
+            _ => IO.fail<LanguageExt.Unit>(Fault.Of(RhinoReason.Unwritable, header))));
 
     public static DictionaryOwner Dictionary(RenderSettingsSource source)
         => new(Read(source, static settings => IO.lift(() => settings.AttachedDictionary.Clone())),
-            edit => Edit(source, Step.Write<RenderSettings>(settings => IO.lift(() => edit(settings.UserDictionary)))));
+            edit => Edit(source, Step.Write<RenderSettings>(settings => IO.lift(() => edit(settings.UserDictionary))))) {
+            Changed = source is Live { Document: var doc } ? Some(EffectList.Changed(doc)) : None,
+        };
 
     // --- [RESTORATION]
 
@@ -181,7 +182,7 @@ public closed record RenderSettingsSource {
             object? before = Value(prior);
             object? written = Value(applied);
             return Same(before, written) || !Same(written, Value(live)) ? unit
-                : before is null ? ignore(current.UserDictionary.Remove(key)) : current.UserDictionary.Put(key, before);
+                : before is null ? current.UserDictionary.Erase(key) : current.UserDictionary.Put(key, before);
         }).Map(static _ => unit);
     }
 

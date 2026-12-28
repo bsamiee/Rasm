@@ -3,6 +3,7 @@ internal import BenchmarkSupport
 internal import Effects
 internal import Fixtures
 internal import Imaging
+internal import ImagingLayout
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
 internal import SwiftUI
@@ -40,13 +41,16 @@ private let details = [
         answer: equals(within: 0.01) { source, x, y in SIMD3(repeating: simd_smoothstep(0.15, 0.25, scharr(source, x, y))) }),
     EffectCase(FinishingEffect.GuidedFilter(radius: 4, edgeTolerance: 0.08), ["radius": "4"], answer: changes(light: 0.97...1.03, detail: 0.2...0.55)),
     EffectCase(FinishingEffect.GuidedFilter(radius: 16, edgeTolerance: 0.08), ["radius": "16"], answer: changes(light: 0.97...1.03, detail: 0.25...0.65)),
-    EffectCase(FinishingEffect.Detail(gains: [1.3, 1.15, 0.95, 1.05], edgeThreshold: 0.12, shadows: 0.3, highlights: 0.3), answer: changes(light: 0.8...1.3, detail: 1.01...1.8))
+    EffectCase(
+        FinishingEffect.Detail(
+            gains: zip([0.3, 0.15, -0.05, 0.05, 0], 0...).map { gain, octave in Detail_gain(width: Float(1 << octave) / 1080, gain: gain) }, edgeThreshold: 0.12, shadows: 0.3,
+            highlights: 0.3), answer: changes(light: 0.8...1.3, detail: 1.01...1.8))
 ]
 
 private let dehazes = [("measured", false), ("depth", true)].map { haze, readsDepth in
     EffectCase(["haze": haze], answer: changes(light: 0.2...1, detail: 0.9...5, touched: 0.3...1, balance: nil)) { surfaces throws(RenderingError) in
         try FinishingEffect.Dehaze(
-            haze: readsDepth ? .depth(surfaces.depth().texture, density: 0.8) : .measured, air: SIMD3(0.85, 0.88, 0.92), strength: 0.85, minimumTransmission: 0.15,
+            haze: readsDepth ? .depth(surfaces.depth(), density: 0.8) : .measured, air: SIMD3(0.85, 0.88, 0.92), strength: 0.85, minimumTransmission: 0.15,
             refinement: FinishingEffect.GuidedFilter(radius: 8, edgeTolerance: 0.06))
     }
 }

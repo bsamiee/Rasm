@@ -15,14 +15,19 @@
 #include <vector>
 
 #include "rhino/identities.h"
-#include "rhino/input/guides.h"
+#include "rhino/input/getters.h"
 #include "rhino/viewport/displays.hpp"
-#include "rhino/widgets/drawing/evaluations.hpp"
-#include "rhino/widgets/drawing/lettering.hpp"
-#include "rhino/widgets/drawing/model.hpp"
 #include "rhino/widgets/hosts/interactions.hpp"
 #include "rhino/widgets/hosts/overlay.hpp"
 #include "rhino/widgets/lists.h"
+#include "rhino/widgets/lists/evaluations.hpp"
+#include "rhino/widgets/lists/lists.hpp"
+#include "rhino/widgets/lists/rows.hpp"
+#include "rhino/widgets/lists/scenes.hpp"
+#include "rhino/widgets/lists/states.hpp"
+#include "rhino/widgets/styles/transitions.hpp"
+#include "rhino/widgets/text/candidates.hpp"
+#include "rhino/widgets/text/labels.hpp"
 #include "rhino_host/evaluated_list.hpp"
 #include "rhino_host/headless_document.hpp"
 #include "rhino_host/top_view.hpp"
@@ -181,13 +186,13 @@ TEST_CASE_METHOD(test::Headless_document, "An overlay with keyboard focus owns n
     const auto [state, overlay, host] = attach(list, {.owner = ON_CreateId(), .document = serial(), .viewport = 0U});
     take_focus(*overlay, *document(), {.list = list->handle, .part = 0U}, CRhinoUserInterfaceObject::FocusReason::Pointer, since);
     REQUIRE(overlay->canvas->HasKeyboardFocus());
-    auto flags = rhino_input_state_flags_none;
-    REQUIRE(rhino_input_state_read(serial(), &flags) == rhino_status_done);
-    CHECK((flags & rhino_input_state_flags_overlay_focused) != 0U);
-    CHECK((flags & rhino_input_state_flags_overlay_entering) == 0U);
+    rhino_input_state keyboard{};
+    REQUIRE(rhino_input_state_read(serial(), &keyboard) == rhino_status_done);
+    CHECK((keyboard.flags & rhino_input_state_flags_overlay_focused) != 0U);
+    CHECK((keyboard.flags & rhino_input_state_flags_overlay_entering) == 0U);
     overlay->canvas->release_keyboard_focus(*document());
-    REQUIRE(rhino_input_state_read(serial(), &flags) == rhino_status_done);
-    CHECK((flags & rhino_input_state_flags_overlay_focused) == 0U);
+    REQUIRE(rhino_input_state_read(serial(), &keyboard) == rhino_status_done);
+    CHECK((keyboard.flags & rhino_input_state_flags_overlay_focused) == 0U);
 }
 
 TEST_CASE("Right drag orbits unless the frontmost grip offers a secondary action", "[rhino][overlay]") {

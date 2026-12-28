@@ -19,10 +19,10 @@ using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Panels;
-using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
 using Rhino;
 using SkiaSharp;
@@ -51,22 +51,19 @@ internal static class EffectRows {
         Lengths = [(LengthProperty.Inset, Gap.Inset), (LengthProperty.Radius, new StyleLength(4f))],
     })]);
 
-    internal static Seq<GuideRole> MissingGuides(Workspace workspace, Seq<GuideRole> required)
-        => workspace.Picture.Frame.Map(frame => {
-            HashSet<RenderChannel> available = toHashSet(frame.Channels);
-            return required.Distinct().Filter(role => !available.Contains(role.Channel));
-        }).IfNone([]);
+    internal static Seq<PlaneRole> MissingGuides(Workspace workspace, Seq<PlaneRole> required)
+        => workspace.Picture.Frame.Map(frame => toSeq(required.AsEnumerable().Except(frame.Source.Roles)).Strict()).IfNone([]);
 
-    internal static Seq<GuideRole> MissingGuides(Workspace workspace, Effect effect)
+    internal static Seq<PlaneRole> MissingGuides(Workspace workspace, Effect effect)
         => MissingGuides(workspace, (effect with { On = true, Mix = effect.Mix is 0f ? 1f : effect.Mix }).Needs.Guides);
 
-    internal static Option<string> MissingNote(Seq<GuideRole> guides, CultureInfo culture)
+    internal static Option<string> MissingNote(Seq<PlaneRole> guides, CultureInfo culture)
         => Some(guides).Filter(static needed => !needed.IsEmpty).Map(needed => Wording.Write(culture, "Picture.NeedsChannels", ("channels",
             Wording.FormatList(needed.Map(role => GuideName(role, culture)), culture))));
 
-    internal static string GuideName(GuideRole role, CultureInfo culture)
-        => Wording.Write(culture, role.Map(depth: "Files.Layer.Distance", normal: "Compare.Normal", albedo: "Files.Layer.Albedo",
-            objectId: "Files.Layer.Objects", materialId: "Files.Layer.Materials"));
+    internal static string GuideName(PlaneRole role, CultureInfo culture)
+        => RenderGuide.For(role).Map(guide => Wording.Write(culture, guide.Map(depth: "Files.Layer.Distance", normal: "Compare.Normal", albedo: "Files.Layer.Albedo",
+            objectId: "Files.Layer.Objects", materialId: "Files.Layer.Materials"))).IfNone(role.ToString);
 
     internal static Option<ItemPicture> Patch(Workspace workspace, EffectChain stack, EffectScale scale, UnitPoint spot)
         => workspace.Picture.Frame.Map<ItemPicture>(frame => new ItemPicture.Live((frame, workspace.Picture.Revision, stack, scale, spot),
@@ -117,7 +114,7 @@ internal static class EffectRows {
         return endpoints.Read(effect).IsSome ? (endpoints, true) : (main, false);
     }
 
-    internal static Rasm.Editing.Fields.Operation<Effect> Variation(Workspace workspace, Key setting)
+    internal static Command<Effect>.Run Variation(Workspace workspace, Key setting)
         => Row.Run<Effect>(Wording.Write(LocalText.Culture, "Picture.Two"), held => VariationTool.Open(workspace, held, setting))
             .Styled(icon: Overlays.IconFor("Two"));
 
@@ -134,7 +131,7 @@ internal static class EffectRows {
             Selected = Some<Field<Workspace>>(new Field<Workspace, Seq<Key>>(opened)),
             Face = (workspace, effect) => {
                 bool open = workspace.View.Open.Exists(id => id == effect.Id);
-                Seq<GuideRole> missing = MissingGuides(workspace, effect);
+                Seq<PlaneRole> missing = MissingGuides(workspace, effect);
                 string power = Wording.Write(culture, effect.On ? "Picture.ToggleOff" : "Picture.ToggleOn", ("effect", effect.Kind.Name));
                 string disclosure = Wording.Write(culture, open ? "Picture.Shut" : "Picture.Open");
                 IO<Unit> ToggleSettings(Effect held)
@@ -143,9 +140,9 @@ internal static class EffectRows {
                         Preview = view.Preview.Filter(preview => preview is not PicturePreview.Layer layer || layer.Id != held.Id),
                     });
                 Option<Property<Effect>> strength = effect.Kind.Strength;
-                Option<Rasm.Editing.Fields.Operation<Effect>> test = strength.Filter(_ => missing.IsEmpty && workspace.Picture.Frame.IsSome).Map(main => Row.Run<Effect>(Wording.Write(culture, "Picture.Test"),
+                Option<Command<Effect>.Run> test = strength.Filter(_ => missing.IsEmpty && workspace.Picture.Frame.IsSome).Map(main => Row.Run<Effect>(Wording.Write(culture, "Picture.Test"),
                     held => Test(workspace, held, main.Key)).Styled(icon: Overlays.IconFor("Steps")));
-                Option<Rasm.Editing.Fields.Operation<Effect>> vary = effect.Kind.Main.Filter(main => EffectVariation.Of(effect, main.Key).Exists(static varied => varied.Applies)).Map(main => Variation(workspace, main.Key));
+                Option<Command<Effect>.Run> vary = effect.Kind.Main.Filter(main => EffectVariation.Of(effect, main.Key).Exists(static varied => varied.Applies)).Map(main => Variation(workspace, main.Key));
                 Fraction ink = effect.On ? Fraction.MaxValue : Fraction.Create(0.55f);
                 View name = new View.Flex(PhysicalAxis.Horizontal,
                     new View.Layers { Style = new(StyleRole.Chevron) { States = open ? [StyleState.Chosen] : [] } },
@@ -154,7 +151,7 @@ internal static class EffectRows {
                     Align = UnitPoint.Leading,
                     Gap = Gap.Inner,
                     Style = new(None) { Opacity = ink },
-                    Behavior = Behavior.None with { Part = new Part.Press(_ => ToggleSettings(effect)), Help = new View.Text(disclosure) },
+                    Behavior = Behavior.None with { Interaction = new Interaction.Press(_ => ToggleSettings(effect)), Help = new View.Text(disclosure) },
                     Spoken = Accessible.Derived with { Role = AccessRole.Disclosure, Expanded = open, Label = effect.Kind.Name },
                 };
                 return new Item<Effect>(effect.Kind.Name) {
@@ -219,7 +216,7 @@ internal static class EffectRows {
     internal static IO<Unit> Test(Workspace workspace, Effect effect, Key setting)
         => TestStrip.Open(workspace, new StripSource.Strengths(effect.Id, setting));
 
-    internal static Rasm.Editing.Fields.Operation<Effect> Remove(Workspace workspace)
+    internal static Command<Effect>.Run Remove(Workspace workspace)
         => Row.Run<Effect>(Wording.Write(LocalText.Culture, "Picture.Remove"), held => workspace.Apply(new EffectEdit.Remove(held.Id))
             >> Workspace.Write(workspace.Document, view => view with {
                 Open = view.Open.Filter(id => id != held.Id),

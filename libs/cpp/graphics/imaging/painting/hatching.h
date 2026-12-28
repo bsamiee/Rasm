@@ -82,7 +82,7 @@ PRESET Hatch_layer hatch_layer_engraved_dots = {
 
 #ifdef __METAL_VERSION__
 
-template <typename Number = Own_number>
+template <typename Number = Stroke_numbers>
 struct Hatched_rows {
     Solved_rows rows;
     Number number;

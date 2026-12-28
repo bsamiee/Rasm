@@ -113,7 +113,7 @@ auto specimens() {
         };
     };
     const auto varnish = @"checked_varnish";
-    const auto paint = @{@"coats" : @[ varnish, varnish, varnish ]};
+    const auto paint = @{@"coats" : @[ varnish, varnish, varnish ], @"loss" : @{@"age" : @0}};
     const auto birch = @{@"base" : @"lenticels_birch", @"share" : @0.2};
     const auto beech = @{@"base" : @"lenticels_beech", @"share" : @0.2};
     const auto cork = @{@"grit" : beech, @"sand" : birch};
@@ -131,14 +131,7 @@ auto specimens() {
                 0x1p-13F,
                 fingertip,
                 "cast_bronze"),
-            observe(
-                @{@"stage" : @"material_painted_metal",
-                    @"base" : @"peeling_steel",
-                    @"paint" : paint,
-                    @"age" : @0},
-                0x1p-13F,
-                fingertip,
-                "cast_bronze"),
+            observe(@{@"stage" : @"material_painted_metal", @"base" : @"peeling_steel", @"paint" : paint}, 0x1p-13F, fingertip, "cast_bronze"),
             observe(@{@"stage" : @"material_painted_metal", @"base" : @"peeling_steel", @"corrosion" : cooling}, 0x1p-9F, {}, "material_alloy/carbon_steel+material_metal_finish/roll_ground"),
             observe(
                 @{@"stage" : @"material_painted_metal", @"base" : @"peeling_steel", @"corrosion" : @"bronze_streaks"}, 0x1p-9F, {}, "material_alloy/carbon_steel+material_metal_finish/roll_ground"),
@@ -853,7 +846,7 @@ TEST_CASE("every control stays physical to its limits and changes the picture", 
                                              : timber                                                                                ? "material_log/oak"
                                                                                                                                      : "";
             const std::string_view finish = name == "material_sawing" || name == "material_register" ? "material_log/oak"
-                                            : name == "material_flow" || name == "material_slabs"    ? "material_veined/carrara"
+                                            : name == "material_flow"                                ? "material_veined/carrara"
                                             : mill                                                   ? "satin_copper"
                                                                                                      : "";
             const auto under = support.empty() ? std::vector<Node>{} : checked(library().chain(support));

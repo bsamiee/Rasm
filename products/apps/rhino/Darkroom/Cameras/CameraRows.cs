@@ -46,7 +46,7 @@ internal static class CameraRows {
                        from name in IO.lift(StateName.Validated(ViewRows.NextName(named, entry.Label)))
                        let source = new RenderView.Named(name)
                        from saved in Commits.Commit(doc, Wording.Write(LocalText.Culture, "Camera.Freeze"),
-                           from written in NamedStates.Apply(doc, [new NamedCameraState(name, camera)])
+                           from written in NamedStates.Apply(doc, [new NamedViewState(name) { Camera = camera }])
                            from id in QueuedRender.Identify(doc, source)
                            from linked in Edited(doc, entry.Id, "Camera.Freeze", held => held with {
                                View = source,
@@ -70,7 +70,7 @@ internal static class CameraRows {
                 .. CameraMotion.Rows(workspace, entry, series),
                 .. CameraNavigation.Controls(workspace, entry, series, preview),
                 .. CameraMotion.TimingRows(workspace, entry, series),
-                Button("Camera.RemoveMotion", Edited(doc, entry.Id, "Camera.RemoveMotion", static held => held with { Series = None })),
+                Button("Camera.RemoveMotion", Stilled(doc, entry.Id)),
             ]) { Gap = Gap.Inner }).ToSeq(),
         ];
         return PanelLayout.Section(Wording.Write(LocalText.Culture, "Camera.Title"), edits,
@@ -105,6 +105,8 @@ internal static class CameraRows {
 
     private static IO<Unit> Edited(RhinoDoc doc, Guid id, string message, Func<QueuedRender, QueuedRender> update)
         => CameraNavigation.Stop(doc) >> ViewRows.Changed(doc, id, Wording.Write(LocalText.Culture, message), held => update(held)) >> ClearedFrame(doc, id);
+
+    internal static IO<Unit> Stilled(RhinoDoc doc, Guid id) => Edited(doc, id, "Camera.RemoveMotion", static held => held with { Series = None });
 
     internal static IO<Unit> ClearedFrame(RhinoDoc doc, Guid id)
         => Workspace.Write(doc, view => view.Entry == Some(id)
@@ -154,15 +156,8 @@ internal static class CameraRows {
         };
     }
 
-    internal static View Number<T>(QueuedRender entry, string key, T value, Scale scale, Func<T, IO<Unit>> write, Option<Key> location = default) where T : notnull {
-        string caption = Wording.Write(LocalText.Culture, key);
-        Key address = new Key.Named(key).Under(location.IfNone(() => PanelInterface.KeyOf(entry.Id)));
-        Bound<T> field = new(address, caption, Some(value), edit =>
-            when(edit.Phase == EditPhase.Commit || edit.Phase == EditPhase.Step, IO.lift(() => edit.Change(value)).Bind(write)).As()) {
-            Settable = true, Domain = new Domain<T>.Measured(scale),
-        };
-        return PanelLayout.Line(caption, new Slider<T>(field) { Kind = ControlKind.Scrub });
-    }
+    internal static View Number<T>(QueuedRender entry, string key, T value, Scale scale, Func<T, IO<Unit>> write, Option<Key> location = default) where T : notnull
+        => PanelLayout.Number(new Key.Named(key).Under(location.IfNone(() => PanelInterface.KeyOf(entry.Id))), Wording.Write(LocalText.Culture, key), value, scale, Some(write));
 
     private static IO<Unit> Lens(RhinoDoc doc, QueuedRender entry, CameraView camera, CameraFraming framing)
         => IO.lift(framing.Apply(camera)).Bind(_ => Edited(doc, entry.Id, "Camera.EditLens", held => held with { Framing = Some(framing) }));

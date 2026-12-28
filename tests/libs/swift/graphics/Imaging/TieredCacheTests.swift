@@ -23,7 +23,7 @@ struct TieredCacheTests {
     }
 
     @Test func anEntryLeavesOnceNoFrameReadItForItsLifetime() {
-        var cache = TieredCache<Int, Int>(.init(frameTTL: 3))
+        var cache = TieredCache<Int, Int>(.init(unreadFrames: 3))
         cache.hold(1)
         cache.hold(2, isPinned: true)
         expectNoDifference((0..<2).map { _ in cache.advanceFrame(at: .zero) }, [0, 0])

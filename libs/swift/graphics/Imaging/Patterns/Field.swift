@@ -13,7 +13,7 @@ public enum ImageField: Sendable {
         try ImageGPU.match([], target, sampling: [heights])
         try slopeVariance.map { moments throws(RenderingError) in
             try ImageGPU.match([target], moments)
-            try ImageGPU.requireDisjoint([heights], from: moments)
+            try RenderingError.requireDisjoint([heights], from: moments)
         }
         try RenderingError.require(
             [texelSizeInMeters.x, texelSizeInMeters.y].allSatisfy { $0.isNormal && $0 > 0 } && (target.pixelFormat == .rgba16Float || target.pixelFormat == .rgba32Float), .parameters)
@@ -85,9 +85,9 @@ public struct ImageRamp: Sendable {
     }
 
     private static func scan(_ source: any MTLTexture, into target: any MTLTexture, inclusive: Bool) -> Pass {
-        let extent = MTLSize(width: source.width, height: source.height, depth: 1)
-        let row = MTLSize(width: source.width, height: 1, depth: 1)
-        return ImageGPU.kernel("image_row_prefix", into: target, reading: [source], buffers: [.value(UInt32(inclusive ? 1 : 0))], grid: .threads(extent, threadsPerThreadgroup: row))
+        let sum = imaging_running_sum(upright: 0, exclusive: inclusive ? 0 : 1, whole: 0)
+        return ImageGPU.kernel(
+            "imaging_running_sum", into: target, reading: [source], buffers: [.value(sum)], grid: .cooperative(MTLSize(width: 1, height: source.height, depth: 1), simdgroups: 1))
     }
 }
 
@@ -144,7 +144,7 @@ public struct ImageDistanceProgram: Sendable {
         density: (any MTLTexture)? = nil, size: (any MTLTexture)? = nil, gain: (any MTLTexture)? = nil
     ) throws(RenderingError) -> [Pass] {
         let reads = [density, size, gain].compactMap(\.self)
-        try ImageGPU.requireDisjoint(reads, from: target)
+        try RenderingError.requireDisjoint(reads, from: target)
         let numbers = [elements.density, elements.size, elements.gain]
         try RenderingError.require(
             (1...2).contains(colors.count) && colors.texture.height == 1 && radius.isFinite && radius > 0 && (0...1).contains(sizeSpread) && turn.isFinite && style.band > 0

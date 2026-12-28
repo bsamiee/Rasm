@@ -71,6 +71,7 @@ typedef struct ROLE(wear, 0.1F) material_fingerprints {
 #ifdef __METAL_VERSION__
 
 #include "graphics/materials/structure/constituents.h"
+#include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/fields/boolean_model.h"
 #include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/guides.h"
@@ -89,13 +90,12 @@ typedef struct ROLE(wear, 0.1F) material_fingerprints {
     constexpr float kilograms_a_year = 365.2425e-6F;
     constexpr float mineral = 2650.0F;
     const auto& around = held.surroundings;
-    const float pixel = held.site.footprint();
     const auto [slope, convexity] = held.shape(reach);
     const float3 above = metal::any(float3(up) != 0.0F) ? safe_normalize(float3(up)) : around.toward(0.0F, 0.0F);
     const float facing = metal::saturate(metal::dot(slope_normal(slope), above));
     const float settled = metal::mix(1.0F, facing * around.visibility.value * held.local_visibility, settling);
     const float kept = gathering * metal::saturate(metal::max(-convexity.y, 0.0F) * reach + metal::exp(safe_div(metal::min(held.edge.value, 0.0F), reach, -INFINITY)));
-    const float load = fall * kilograms_a_year * metal::min(years, held.age) * settled * metal::exp(kept) * uneven(held.site.point, cloud, brownian, clouding, pixel, branch(seed, 1U));
+    const float load = fall * kilograms_a_year * metal::min(years, held.age) * settled * metal::exp(kept) * uneven(held.site, cloud, clouding, branch(seed, 1U)).value;
     const Dual<2> depth = max(load / density - around.worn, 0.0F);
     const float shadow = depth.value * density * covering;
     const auto speck = [&](const float clear, const Boolean_element<2> place) {
@@ -122,7 +122,7 @@ typedef struct ROLE(wear, 0.1F) material_fingerprints {
 [[gnu::always_inline]] inline auto material_wiping::lost(const Surface_state held) const -> Dual<2> {
     const auto wiped = [&] {
         const Dual<2> beside = abs(path(held.site)).without_unresolved_variance();
-        const float streaked = left * uneven(float3(beside.value, 0.0F, 0.0F), streak, brownian, streaking, metal::length(beside.slope), seed);
+        const float streaked = left * uneven(Surface_location::of(Dual_vector<3, 2>{{{beside, Dual<2>(), Dual<2>()}}}), streak, streaking, seed).value;
         return held.surroundings.loose * shape_coverage(beside - 0.5F * width, margin) * (1.0F - metal::min(streaked, 1.0F));
     };
     return path.stated() && held.surroundings.loose.value > 0.0F ? wiped() : Dual<2>();
@@ -144,7 +144,7 @@ typedef struct ROLE(wear, 0.1F) material_fingerprints {
 [[gnu::always_inline]] inline auto material_fingerprints::operator()(const Surface_state held) const -> Surface_state {
     const float2 half_size = 0.5F * float2(extent);
     const float pixel = held.site.footprint();
-    const float4 skin = wander(held.site.point, extent.x, brownian, 1.0F, pixel, branch(seed, 1U)).standard();
+    const float4 skin = lanes_of<4, float>([&](const int lane) { return rough(held.site, extent.x, brownian, branch(branch(seed, 1U), uint(lane))).value; });
     const float shown = frequency_clamp(2.0F * pixel / ridge) * (1.0F - slide * normal_survival(skin.z));
     const auto touched = [&](const float over, const Boolean_element<2> place) {
         const auto finger = rotation(-direction - disorder * (2.0F * place.draw.x - 1.0F)) * place.local;

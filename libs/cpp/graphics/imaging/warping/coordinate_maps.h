@@ -9,7 +9,6 @@
 #ifdef __METAL_VERSION__
 #include "graphics/imaging/camera/lens.h"
 #include "graphics/shading/color/spectra.h"
-#include "graphics/shading/distortion.h"
 #include "graphics/shading/numerics/iteration.h"
 #endif
 
@@ -289,7 +288,18 @@ static inline auto map_point(const Displacement_map_parameters record, const flo
 }
 
 static inline auto map_point(const Polar_map_parameters record, const float2 at, const Warp_domain frame) -> float3 {
-    return float3(polar_point(at, frame.source, record.center, record.inverse != 0U), 1.0F);
+    const float side = metal::min(frame.source.x, frame.source.y);
+    const float2 center = float2(record.center) * frame.source;
+    const auto unrolled = [&] {
+        const float2 offset = (at - center) / side;
+        const float angle = metal::any(offset != 0.0F) ? metal::precise::atan2(-offset.x, offset.y) : 0.0F;
+        return float2(0.5F + angle / math_tau, 2.0F * metal::length(offset)) * frame.source;
+    };
+    const auto rolled = [&] {
+        const float phase = 2.0F * coordinate_remainder(at.x, frame.source.x) / frame.source.x;
+        return center + float2(metal::sinpi(phase), -metal::cospi(phase)) * side * at.y / (2.0F * frame.source.y);
+    };
+    return float3(record.inverse != 0U ? unrolled() : rolled(), 1.0F);
 }
 
 [[gnu::always_inline]] static inline auto map_point(const Shaken_map_parameters record, const float2 at, const Warp_domain frame) -> float3 {
@@ -420,10 +430,20 @@ template <typename Record, typename Picture>
 template <typename Picture>
 [[gnu::always_inline]] static inline auto sample_mapped_color(const Polar_map_parameters record, const Picture picture, const Map_parameters map, const float3 at, const float2, const float share)
     -> float4 {
-    const float feather = record.feather * metal::abs(share);
-    const bool joined = record.inverse != 0U && feather > 0.0F;
-    const auto tap = [&](const float2 point) { return picture(map, point); };
-    return at.z <= 0.0F ? float4(0.0F) : at.z * (joined ? polar_sample(at.xy, picture.extent.x, feather, tap) : tap(at.xy));
+    const float feather = metal::saturate(record.feather * metal::abs(share));
+    const auto joined = [&] {
+        const float width = picture.extent.x;
+        const float span = width / (1.0F + feather);
+        const float turn = coordinate_remainder(at.x, width);
+        const float across = turn < 0.0F ? turn + width : turn;
+        const bool left = across < 0.5F * width;
+        const float place = metal::fma(across - 0.5F * width, span / width, 0.5F * width);
+        const float overlap = 0.5F * width * feather;
+        const float edge = left ? across : width - across;
+        const float4 color = picture(map, float2(place, at.y));
+        return edge < overlap ? metal::mix(picture(map, float2(place + (left ? span : -span), at.y)), color, metal::smoothstep(-overlap, overlap, edge)) : color;
+    };
+    return at.z <= 0.0F ? float4(0.0F) : at.z * (record.inverse != 0U && feather > 0.0F ? joined() : picture(map, at.xy));
 }
 
 template <bool Lit, typename Picture, typename Bend>

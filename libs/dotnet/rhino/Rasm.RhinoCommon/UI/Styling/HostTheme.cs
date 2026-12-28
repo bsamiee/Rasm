@@ -1,7 +1,6 @@
 using Eto.Drawing;
 using Eto.Forms;
 using Rasm.Editing.Quantities;
-using Rasm.Eto.Styling;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -30,14 +29,11 @@ public sealed record HostFont(Rhino.UI.Fonts.Style Style, Rhino.UI.Fonts.Size Si
     public IO<TextFace> Face => Metrics.Map(static metrics => metrics.Face);
 
     internal IO<(TextFace Face, float Size)> Metrics
-        => IO.lift(() => !OperatingSystem.IsMacOS() && Application.Instance is not null)
-            .Bind(eto => eto
-                ? UiFont.Map(static font => (EtoAppearance.Face(font), font.Size))
-                : Read.Map(static font => (new TextFace {
-                    Family = font.Name,
-                    Weight = font.Bold ? SKFontStyleWeight.Bold : SKFontStyleWeight.Normal,
-                    Italic = font.Italic,
-                }, font.SizeInPoints))).OnMainThread;
+        => Read.Map(static font => (new TextFace {
+            Family = font.Name,
+            Weight = (int)(font.Bold ? SKFontStyleWeight.Bold : SKFontStyleWeight.Normal),
+            Italic = font.Italic,
+        }, font.SizeInPoints));
 }
 
 public sealed record AppearanceInputs(
@@ -47,7 +43,8 @@ public sealed record AppearanceInputs(
     float Scale,
     bool DarkMode,
     Option<Skin> Skin,
-    QuantityFormat Format) {
+    QuantityFormat Format,
+    HashSet<DisplayChoice> Choices) {
     public HostAppearance ToHostAppearance(FontCollection fonts, Option<HostAppearance> platform = default)
         => platform.Match(
             Some: host => host with {
@@ -67,7 +64,7 @@ public sealed record AppearanceInputs(
                 Rounding.Standard.Share,
                 NodaTime.Duration.FromSeconds(1d / 30d),
                 Format,
-                fonts));
+                fonts) { Choices = Choices });
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -85,7 +82,7 @@ public static class HostTheme {
                     RhinoTheme.ToUnicolour(AppearanceSettings.GetPaintColor(PaintColor.TextEnabled)),
                     RhinoTheme.ToUnicolour(AppearanceSettings.GetPaintColor(PaintColor.ActiveCaption))),
                 metrics.Face, metrics.Size, scale, HostUtils.RunningInDarkMode, Optional(Skin.ActiveSkin),
-                doc.Map(static held => RhinoQuantities.Of(held)).IfNone(static () => new QuantityFormat(LocalText.Culture))))
+                doc.Map(static held => RhinoQuantities.Of(held)).IfNone(static () => new QuantityFormat(LocalText.Culture)), DisplayChoice.Current))
             select snapshot).OnMainThread;
 
     public static IO<HostAppearance> Read(FontCollection fonts, Option<RhinoDoc> doc = default) => Inputs(None, doc).Map(inputs => inputs.ToHostAppearance(fonts));
@@ -98,19 +95,12 @@ public static class HostTheme {
 
     public static IO<Option<SolvedTheme>> Solved(RhinoDoc doc, FontCollection fonts)
         => IO.lift(() => Application.Instance is null ? None : Optional(RhinoEtoApp.MainWindowForDocument(doc)))
-            .Bind(window => window.Traverse(main =>
-                from platform in EtoAppearance.Read(main, fonts)
-                from inputs in Inputs(Some<Control>(main), Some(doc))
-                let host = inputs.ToHostAppearance(fonts, Some(platform))
-                from solved in IO.lift(Skia.Styling.Theme.Of(host).Solved(host))
-                select solved).As())
+            .Bind(window => window.Traverse(_ => Solved(fonts, Some(doc))).As())
             .OnMainThread;
 
     // --- [CHANGES]
 
     public static IO<Unit> Applied(Option<Control> owner, IO<Unit> apply)
-        => RhinoAppearance.Applied(owner, apply, RhinoAppearance.Changed + owner.Map(Preferred).IfNone(static () => HostEvent.Empty<Unit>()));
-
-    private static HostEvent<Unit> Preferred(Control control)
-        => new(nameof(EtoAppearance), deliver => Scopes.Acquired(EtoAppearance.Watch(control, IO.lift(() => deliver(unit)))).Map(static _ => unit));
+        => RhinoAppearance.Applied(owner, apply, RhinoAppearance.Changed + HostEvent.Of<EventHandler, EventArgs>(
+            static handler => DisplayChoice.Changed += handler, static handler => DisplayChoice.Changed -= handler, static deliver => (_, args) => deliver(args)).Signal());
 }

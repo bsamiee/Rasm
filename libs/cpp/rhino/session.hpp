@@ -32,6 +32,12 @@ struct Displays;
 
 }
 
+namespace rhino::shading {
+
+struct Shadings;
+
+}
+
 namespace rhino::widgets {
 
 struct State;
@@ -47,6 +53,7 @@ struct Session final : values::Protected_region::Retire_node {
     const std::unique_ptr<rhino::render::Display_updates> render;
     const std::unique_ptr<rhino::render::Realtime_modes> realtime;
     const std::shared_ptr<rhino::viewport::Displays> viewport;
+    const std::unique_ptr<rhino::shading::Shadings> shading;
     const std::unique_ptr<rhino::widgets::State> widgets;
 
     explicit Session(const ON_UUID& product);

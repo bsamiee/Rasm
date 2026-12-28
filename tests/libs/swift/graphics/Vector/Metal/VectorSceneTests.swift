@@ -37,9 +37,7 @@ private func drawn(_ scene: VectorScene, width: Int, height: Int) async throws -
         let first = try await red.prepared(on: ring, using: library)
         let second = try await green.prepared(on: other, using: library)
         #expect(second.buffers.outlines.segments === first.buffers.outlines.segments)
-        func expected(_ ink: SIMD4<Float16>) -> Raster<SIMD4<Float16>> {
-            Raster(width: 32, height: 28) { x, y in (8..<20).contains(x) && (4..<24).contains(y) ? ink : .zero }
-        }
+        func expected(_ ink: SIMD4<Float16>) -> Raster<SIMD4<Float16>> { Raster(width: 32, height: 28) { x, y in (8..<20).contains(x) && (4..<24).contains(y) ? ink : .zero } }
         let target = try device.output(.rgba16, 32, 28, usage: [.shaderRead, .shaderWrite])
         _ = try await other.submit { graph throws(RenderingError) in try graph.encode(first.passes(into: target)) }.completion()
         expectNoDifference(try target.raster(.rgba16).snapped(to: expected(SIMD4(1, 0, 0, 1)), within: 0.002), expected(SIMD4(1, 0, 0, 1)))
@@ -59,6 +57,18 @@ private func drawn(_ scene: VectorScene, width: Int, height: Int) async throws -
         let expected = Raster<SIMD4<Float16>>(width: 24, height: 8) { x, y in (2..<6).contains(y) && (x + 2) % 8 < 4 ? SIMD4(Float16(x) / 8, 0, 0, 0.5) : .zero }
         let routes = try await drawn(scene, width: 24, height: 8).map { $0.snapped(to: expected, within: 0.002) }
         expectNoDifference(routes, [expected, expected])
+    }
+
+    @Test func aSceneInAnOpenPassCoversWhatThatHoldsAsMuchAsItsInkDoes() async throws {
+        let device = try GPU.current.device
+        let ring = try FrameRing(device: device)
+        let scene = VectorScene(paths: [VectorPath(subpaths: .connecting(rectangle(x: 5, y: 2, width: 11, height: 4)), fillColor: SIMD4(1, 0, 0, 0.5))], width: 24, height: 8)
+        let command = try await scene.prepared(on: ring, using: PipelineLibrary(device: device, bundle: VectorScene.shaders)).renderCommand
+        let target = try device.output(.rgba16, 24, 8, usage: [.shaderRead, .renderTarget])
+        let held = Pass.render(into: target, clear: MTLClearColorMake(0, 0, 1, 1)) { command }
+        _ = try await ring.submit { graph throws(RenderingError) in try graph.encode(held) }.completion()
+        let expected = Raster<SIMD4<Float16>>(width: 24, height: 8) { x, y in (5..<16).contains(x) && (2..<6).contains(y) ? SIMD4(0.5, 0, 0.5, 1) : SIMD4(0, 0, 1, 1) }
+        expectNoDifference(try target.raster(.rgba16).snapped(to: expected, within: 0.002), expected)
     }
 
     @Test func aPictureIsNotPaintedIntoItself() async throws {

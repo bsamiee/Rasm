@@ -21,6 +21,7 @@ namespace graphics::imaging {
 namespace {
 
 using scheduling::as_role;
+using scheduling::every;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
@@ -51,10 +52,10 @@ auto swept(Plan& plan, Resource coarse, const scheduling_resource& cells, float 
 auto planned(const imaging_sky& sky, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     constexpr auto analysis_side = 1080U;
     constexpr auto profile_texels = 4U;
-    return within("band", sky.band, 0.001, 1.0).and_then([&] { return within("retention", sky.retention, 0.0, 1.0); }).transform([&] {
+    return every(within("band", sky.band, 0.001, 1.0), within("retention", sky.retention, 0.0, 1.0)).transform([&] {
         Plan plan{request, imaging_sky_role_sky};
-        const auto content = plane(scheduling_format_rgba16_float, request.width, request.height);
-        const auto picture = plan.supplied(imaging_sky_role_picture, plane(scheduling_format_any, request.width, request.height));
+        const auto content = plan.picture(scheduling_format_rgba16_float);
+        const auto picture = plan.supplied(imaging_sky_role_picture);
         const auto matte = plan.supplied(imaging_sky_role_matte, plane(scheduling_format_any, 0U, 0U));
         const auto profile = plan.run({.function = "sky_profile", .grid = {1U, 1U, 1U}, .unit = scheduling_unit_groups, .group = {sky_profile_threads, 1U, 1U}},
             as_role(imaging_sky_role_profile, plane(scheduling_format_rgba32_float, profile_texels, 1U)),
@@ -66,7 +67,7 @@ auto planned(const imaging_sky& sky, const scheduling_request& request) -> std::
         const auto key = plan.run({.function = "sky_key"}, small, {.resources = {source, profile, matte}});
         const auto coarse = plan.run({.function = "sky_coarse"}, cells, {.resources = {key}});
         const auto edge = plan.run({.function = "sky_matte"}, small, {.resources = {source, key, swept(plan, coarse, cells, sky.retention)}});
-        plan.output({.function = "sky_refine"}, as_role(imaging_sky_role_sky, plane(scheduling_format_r16_float, request.width, request.height)), {.resources = {picture, edge}});
+        plan.output({.function = "sky_refine"}, as_role(imaging_sky_role_sky, plan.picture(scheduling_format_r16_float)), {.resources = {picture, edge}});
         return plan;
     });
 }

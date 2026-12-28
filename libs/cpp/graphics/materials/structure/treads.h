@@ -25,6 +25,7 @@ typedef struct material_tread {
     float pitch PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Distance between the bars that press, 0 for ribs that run on") USUAL(0.01F, 0.2F);
     float land PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that distance a bar takes") USUAL(0.25F, 0.7F);
     float lean PARAMETER(parameter_unit_radian, 0.0F, 1.4F, "Turn of a bar from straight across, both halves trailing from the middle") USUAL(0.0F, 0.8F);
+    float overlap PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Distance a bar runs on past the middle, between those of the other half") USUAL(0.0F, 0.06F);
     float stagger PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Shift of one half against the other over the distance between bars");
 #ifdef __METAL_VERSION__
     auto left() const -> float { return metal::max(depth - worn, 0.0F); }
@@ -72,9 +73,13 @@ inline auto material_tread::cut(const Dual<2> along, const Dual<2> across) const
         return {notch > 0.0F ? min(edge, slot) : edge, mean};
     };
     const auto barred = [&]() -> Tread_gap {
-        const Dual<2> trailing = (along + abs(across) * metal::tan(lean)) / pitch + shape_coverage(across) * stagger;
-        const Dual<2> from = abs(trailing - metal::floor(trailing.value) - 0.5F) - 0.5F * (1.0F - land);
-        return {from * (pitch * metal::cos(lean)), 1.0F - land};
+        const auto half = [&](const float side) {
+            const Dual<2> outward = across * side;
+            const Dual<2> trailing = (along + outward * metal::tan(lean)) / pitch + (side < 0.0F ? stagger : 0.0F);
+            const Dual<2> bar = abs(trailing - metal::floor(trailing.value) - 0.5F) - 0.5F * (1.0F - land);
+            return min(bar * (pitch * metal::cos(lean)), outward + metal::max(overlap, draft));
+        };
+        return {max(half(1.0F), half(-1.0F)), 1.0F - land};
     };
     const Tread_gap lengthwise = spacing > 0.0F ? grooved() : Tread_gap{};
     const Tread_gap crosswise = pitch > 0.0F ? barred() : Tread_gap{};

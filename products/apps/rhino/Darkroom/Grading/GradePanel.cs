@@ -20,10 +20,11 @@ using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
+using Rasm.Skia.Controls.Navigation;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Panels;
-using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
 using Rhino;
 using UnitsNet.Units;
@@ -47,24 +48,16 @@ internal static class GradePanel {
         Seq<Effect> listed = EffectRows.Visible(workspace.Stack).Strict();
         View line = PanelInterface.Rule(PhysicalAxis.Horizontal);
         View space = new View.Layers().Stretched(PhysicalAxis.Horizontal);
-        Key toneKey = new Key.Named(nameof(Tone));
-        bool advanced = form.Layout.Unfolded.Contains(toneKey);
-        View Section(string name, Seq<View> tail)
-            => new View.Flex(PhysicalAxis.Vertical, line,
-                new View.Flex(PhysicalAxis.Horizontal, Seq<View>(new View.Text(name) { Role = TypeRole.Heading, MaxLines = 1 }) + tail) {
-                    Align = UnitPoint.Center,
-                    Gap = Gap.Inset,
-                }.Stretched(PhysicalAxis.Horizontal)) { Gap = Gap.Inner }.Stretched(PhysicalAxis.Horizontal);
+        View Section(string name, Seq<View> actions, Seq<View> content, Option<string> summary = default)
+            => new Disclosure(new Heading(name) { Role = TypeRole.Heading, Along = PhysicalAxis.Horizontal, Summary = summary, Actions = actions },
+                () => new View.Flex(PhysicalAxis.Vertical, content) { Gap = Gap.Inset }.Stretched(PhysicalAxis.Horizontal)) { Divided = true };
         View Tool<TTool>(string icon, string label, string empty, TTool tool) where TTool : PictureTool {
-            View button = Form.Button(Row.Change<Workspace>(label, state => (state.Picture.Frame.IsSome, state.Walking) switch {
+            View button = Row.Change<Workspace>(label, state => (state.Picture.Frame.IsSome, state.Walking) switch {
                 _ when state.View.Held<TTool>().IsSome => state.Tooled(None),
                 (false, _) => Error.New(Wording.Write(culture, empty)),
                 (true, true) => Error.New(Wording.Write(culture, "Picture.ReturnToCamera")),
                 (true, false) => state with { View = Overlays.OpenTool(state, tool) },
-            }).Styled(icon: Overlays.IconFor(icon)) with {
-                Name = None,
-                Help = label,
-            }, form.State);
+            }).Styled(icon: Overlays.IconFor(icon)).Button(form.State, LabelPresentation.IconOnly);
             return workspace.View.Held<TTool>().IsSome ? button.WithState(StyleState.Chosen) : button;
         }
 
@@ -82,7 +75,6 @@ internal static class GradePanel {
                 view => Overlays.OpenTool(workspace with { View = view }, new PictureTool.Stops())))) with {
                 Behavior = Behavior.None with { Help = new View.Text(Wording.Write(culture, workspace.Walking ? "Picture.ReturnToCamera" : "Picture.Graph")) },
             }).IfNone(() => ToneScope.Status(workspace.Picture, culture))) with { BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Content with { Limits = s_graph }) };
-        string toneSettings = Wording.Write(culture, "Picture.ToneSettings");
         Form<Workspace> toneFields = form with {
             Key = None,
             Arrangement = new Arrangement.List(),
@@ -92,7 +84,7 @@ internal static class GradePanel {
                 Tone(Contrast with { Name = Wording.Write(culture, "Picture.Contrast") }, static domain => Measured(domain, Scale.Percent) with {
                     Notation = Scale.Percent.Notation, Step = Scale.Percent.Step,
                 }, pictured: true),
-                .. advanced ? Seq<Row<Workspace>>(
+                new Group<Workspace>([
                     Tone(LightPoint.Base<ToneZones, float>(Effect.Setting(static (ToneZones grade) => grade.Zones.Highlights.Master))
                         with { Name = Wording.Write(culture, "Picture.Highlights") }),
                     Tone(LightPoint.Base<ToneZones, float>(Effect.Setting(static (ToneZones grade) => grade.Zones.Shadows.Master))
@@ -100,52 +92,35 @@ internal static class GradePanel {
                     Tone(LightPoint.Tint with { Name = Wording.Write(culture, "Picture.Tint") }),
                     Tone(LightPoint.Base<ContrastGrade, float>(Effect.Setting(static (ContrastGrade grade) => grade.Pivot))),
                     Tone(LightPoint.Base<ContrastGrade, float>(Effect.Setting(static (ContrastGrade grade) => grade.Vibrance))),
-                    Tone(LightPoint.Base<ContrastGrade, float>(Effect.Setting(static (ContrastGrade grade) => grade.Saturation)))) : [],
+                    Tone(LightPoint.Base<ContrastGrade, float>(Effect.Setting(static (ContrastGrade grade) => grade.Saturation))),
+                ]) { Key = new Key.Named("Tone"), Name = Wording.Write(culture, "Picture.ToneSettings"), Folded = true },
             ])],
         };
-        View tone = new View.Flex(PhysicalAxis.Vertical, [
-            Section(Wording.Write(culture, "Picture.Tone"), [
-                new View.Layers {
-                    Key = toneKey,
-                    Style = new(StyleRole.Chevron) { States = advanced ? [StyleState.Chosen] : [] },
-                    Spoken = Accessible.Derived with { Role = AccessRole.Disclosure, Expanded = advanced, Label = toneSettings },
-                    Behavior = Behavior.None with {
-                        Help = new View.Text(toneSettings),
-                        Part = new Part.Press(_ => form.Relaid(layout => layout with { Unfolded = layout.Unfolded.SymmetricExcept([toneKey]) })),
-                    },
-                },
-                space,
-                Tool("Levels", Wording.Write(culture, "Rail.Stops"), "Levels.NoPicture", new PictureTool.Stops()),
-                Tool("Aim", Wording.Write(culture, "Rail.Light"), "Picture.EmptyHint", new PictureTool.Light()),
-            ]),
+        View tone = Section(Wording.Write(culture, "Picture.Tone"), [
+            Tool("Levels", Wording.Write(culture, "Rail.Stops"), "Levels.NoPicture", new PictureTool.Stops()),
+            Tool("Aim", Wording.Write(culture, "Rail.Light"), "Picture.EmptyHint", new PictureTool.Light()),
+        ], [
             histogram,
             .. workspace.Picture.Levels.IsSome && unmeasured.IsNone ? ToneScope.ClippingRows(workspace.Picture, culture, compact: true) : [],
             toneFields,
             .. workspace.BaseLook.Map(active => LookFields(workspace, form, active)).ToSeq(),
-            .. workspace.View.Held<PictureTool.Light>().Map<View>(_ => new View.Opening(
-                new View.Text(Wording.Write(culture, "Light.Actions")) { Role = TypeRole.Label },
-                new Lazy<View>(() => new Menu<Workspace>(LightPoint.Actions(culture).Filter(action => action.Shown(workspace))
-                    .Map(static action => (Row<Workspace>)action), form.State))) {
+            .. workspace.View.Held<PictureTool.Light>().Map(_ => new Group<Workspace>(LightPoint.Actions(culture).Map(static Row<Workspace> (action) => action)) {
                 Key = new Key.Named(nameof(LightPoint.Actions)),
-            }).ToSeq(),
-        ]) { Gap = Gap.Inset }.Stretched(PhysicalAxis.Horizontal);
+                Name = Wording.Write(culture, "Light.Actions"),
+                Folded = true,
+            }.Button(form.State)).ToSeq(),
+        ]);
         string add = Wording.Write(culture, listed.IsEmpty ? "Picture.First" : "Picture.AddEffect");
-        View effects = new View.Flex(PhysicalAxis.Vertical, [
-            Section(Wording.Write(culture, "Picture.Effects"), [
-                new View.Text(listed.Count.ToString(culture)) { Role = TypeRole.Note },
-                space,
-                .. Some(workspace).Filter(_ => !listed.IsEmpty)
-                    .Map(_ => Tool("Layers", Wording.Write(culture, "Picture.Layers"), "Layers.NoPicture", new PictureTool.Layers())).ToSeq(),
-                Form.Button(PanelInterface.Find.Styled(icon: Overlays.IconFor("Add")) with { Name = None, Help = add }, form.State),
-            ]),
-            .. listed.IsEmpty ? [] : Seq(Form.Button(EffectRows.Films(form.State, new Arrangement.List(), Some(Detail)),
-                form.State).Stretched(PhysicalAxis.Horizontal)),
-        ]) { Gap = Gap.Inset }.Stretched(PhysicalAxis.Horizontal);
+        View effects = Section(Wording.Write(culture, "Picture.Effects"), [
+            .. listed.IsEmpty ? [] : Seq(Tool("Layers", Wording.Write(culture, "Picture.Layers"), "Layers.NoPicture", new PictureTool.Layers())),
+            (PanelInterface.Find.Styled(icon: Overlays.IconFor("Add")) with { Name = add }).Button(form.State, LabelPresentation.IconOnly),
+        ], listed.IsEmpty ? [] : [EffectRows.Films(form.State, new Arrangement.List(), Some(Detail)).Button(form.State).Stretched(PhysicalAxis.Horizontal)],
+            summary: listed.Count.ToString(culture));
         View Detail(Effect effect) {
-            Option<MeasuredValue.Reach> reach = workspace.Picture.Reaches.Find(effect.Id);
+            Option<DifferenceReach> reach = workspace.Picture.Reaches.Find(effect.Id);
             Key film = EffectRows.FilmKey(effect);
             bool near = form.State.Hovered.Exists(key => key.Within(film));
-            Seq<GuideRole> missing = EffectRows.MissingGuides(workspace, effect);
+            Seq<PlaneRole> missing = EffectRows.MissingGuides(workspace, effect);
             bool available = workspace.Picture.Frame.IsSome && missing.IsEmpty;
             bool comparable = available && !workspace.Walking;
             bool emphasized = near || effect.Kind.Scale == EffectScale.Fine;
@@ -159,8 +134,7 @@ internal static class GradePanel {
             Form<Workspace> fields = form with {
                 Key = PanelInterface.KeyOf(effect.Id),
                 Groups = effect.Read(new EffectParameters(Some(workspace))).Map(group =>
-                    group.Under<Workspace>(state => state.Stack.Find(effect.Id), static (state, held) =>
-                        state.Stack.Applied(new EffectEdit.Replace(held)).Map(stack => state with { Stack = stack }))),
+                    group.Under<Workspace>(state => state.Stack.Find(effect.Id), static (state, held) => state.Edited(held.Id, _ => held))),
             };
             Seq<View> proof = effect.Kind.Strength.Filter(_ => comparable).Map<View>(main => {
                 string test = Wording.Write(culture, "Picture.Test");
@@ -179,16 +153,16 @@ internal static class GradePanel {
                 ]) {
                     Key = EffectRows.ProofKey(effect),
                     Spoken = Accessible.Derived with { Role = AccessRole.Button, Label = test },
-                    Behavior = Behavior.None with { Part = new Part.Press(_ => run) },
+                    Behavior = Behavior.None with { Interaction = new Interaction.Press(_ => run) },
                     Align = UnitPoint.Center, Gap = Gap.Inset, Style = StyleRole.Button,
                     BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
                 };
             }).ToSeq();
             Seq<View> tools = (comparable, missing.IsEmpty, workspace.CanRender, workspace.Walking) switch {
                 (true, _, _, _) => [EffectLayers.Comparison(workspace, effect, culture)],
-                (false, false, true, _) => [Form.Button(RenderRows.RenderAction(workspace, culture) with { Name = Wording.Write(culture, "Picture.RenderChannels") }, form.State)],
-                (false, true, _, true) => [Form.Button(Row.Run<Workspace>(Wording.Write(culture, "Pill.Back"),
-                    static held => held.Picture.Approach(held.Document)) with { Help = Wording.Write(culture, "Picture.ReturnToCamera") }, form.State)],
+                (false, false, true, _) => [(RenderRows.RenderAction(workspace, culture) with { Name = Wording.Write(culture, "Picture.RenderChannels") }).Button(form.State)],
+                (false, true, _, true) => [(Row.Run<Workspace>(Wording.Write(culture, "Pill.Back"),
+                    static held => held.Picture.Approach(held.Document)) with { Help = Wording.Write(culture, "Picture.ReturnToCamera") }).Button(form.State)],
                 (false, true, _, false) => [new View.Text(Wording.Write(culture, "Layers.NoPicture")) { Role = TypeRole.Note }],
                 _ => [],
             };
@@ -200,16 +174,15 @@ internal static class GradePanel {
         View footer = new View.Flex(PhysicalAxis.Horizontal, [
             Original(),
             space,
-            History(Wording.Write(LocalText.Culture, "Picture.Undo"), Overlays.IconFor("Undo"), static doc => UndoRecords.Undo(doc)),
-            History(Wording.Write(LocalText.Culture, "Picture.Redo"), Overlays.IconFor("Redo"), static doc => UndoRecords.Redo(doc)),
+            History(Wording.Write(LocalText.Culture, "Picture.Undo"), Overlays.IconFor("Undo"), static doc => UndoRecords.Move(doc, -1).Map(unit)),
+            History(Wording.Write(LocalText.Culture, "Picture.Redo"), Overlays.IconFor("Redo"), static doc => UndoRecords.Move(doc, 1).Map(unit)),
             line with { BoxSizing = new BoxSizing(PanelInterface.Fixed(1f), PanelInterface.Fixed(16f)) },
-            .. workspace.BaseLook.Filter(look => workspace.LookChanged && look.Place.Writable).Map(look => Form.Button(
-                Row.Run<Workspace>(Wording.Write(culture, "Look.Update"), state =>
-                    EffectGallery.Updated(state, new LookEdit.Updated(look.Id, state.Stack), culture)), form.State)).ToSeq(),
-            Form.Button(Row.Change<Workspace>(Wording.Write(culture, "Picture.Save"), static state =>
+            .. workspace.BaseLook.Filter(look => workspace.LookChanged && look.Place.Writable).Map(look => Row.Run<Workspace>(Wording.Write(culture, "Look.Update"), state =>
+                EffectGallery.Updated(state, new LookEdit.Updated(look.Id, state.Stack), culture)).Button(form.State)).ToSeq(),
+            (Row.Change<Workspace>(Wording.Write(culture, "Picture.Save"), static state =>
                 state with { View = state.View with { Naming = state.View.Naming || Some(LookDraft.Suggested(state)) } }).Styled(icon: Overlays.IconFor("Save")) with {
                 Help = Wording.Write(culture, "Picture.SaveLook"),
-            }, form.State)]) {
+            }).Button(form.State)]) {
             Align = UnitPoint.Leading, Gap = Gap.Float, BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Content),
         };
         View narrow = Column([identity, tone, effects], Sizing.Fill);
@@ -238,16 +211,16 @@ internal static class GradePanel {
             };
 
         View History(string label, Option<Icon> icon, Func<RhinoDoc, IO<Unit>> run)
-            => Form.Button(Row.Run<Workspace>(label, state => run(state.Document)).Styled(icon: icon) with { Name = None, Help = label }, form.State);
+            => Row.Run<Workspace>(label, state => run(state.Document)).Styled(icon: icon).Button(form.State, LabelPresentation.IconOnly);
 
         Field<Workspace, T> Tone<T>(Property<Workspace, T> property, Func<Domain<T>, Scale>? scale = null, bool pictured = false) where T : notnull
             => GradeTrack.WithSamples(scale is null ? property : property with { Domain = state => new Domain<T>.Measured(scale(property.Domain(state))) },
                 pictured && workspace.Picture.Frame.IsSome)
-                .Styled(arrangement: new Arrangement.List()).Drawn(bound => GradeTrack.Of(bound, proof: pictured && workspace.Picture.Frame.IsSome));
+                .Drawn(bound => GradeTrack.Of(bound, proof: pictured && workspace.Picture.Frame.IsSome));
     }
 
     private static Form<Workspace> LookFields(Workspace workspace, Form<Workspace> form, Looks.Look.Stack active)
-        => new(form.State, LookRows.Of(workspace, active, form.State.Format.Culture)) { Layout = form.Layout, Relaid = form.Relaid, Pictures = form.Pictures };
+        => new(form.State, LookRows.Of(workspace, active, form.State.Format));
 
     private static Scale Measured<T>(Domain<T> domain, Scale fallback) where T : notnull
         => domain is Domain<T>.Measured measured ? measured.Scale : fallback;
@@ -264,15 +237,15 @@ internal static class GradePanel {
                             : name.Edited(edit),
                     }) { Submitted = Some<Func<string, IO<Unit>>>(text => Saved(workspace, draft with { Name = text })) },
                     new View.Flex(PhysicalAxis.Horizontal,
-                        Form.Button(Row.Choose<Workspace, LookPlace>(Wording.Place(draft.Place, culture), static state => state.Looks.SavePlaces,
+                        (Row.Choose<Workspace, LookPlace>(Wording.Place(draft.Place, culture), static state => state.Looks.SavePlaces,
                             static (state, place) => state with { View = state.View with { Naming = state.View.Naming.Map(held => held with { Place = place }) } }) with {
                             Face = static (_, place) => new Item<LookPlace>(Wording.Place(place, LocalText.Culture)),
-                        }, snapshot),
-                        Form.Button(Row.Change<Workspace>(Wording.Write(culture, "Picture.Cancel"), static state =>
-                            state with { View = state.View with { Naming = None } }), snapshot),
-                        Form.Button(Row.Run<Workspace>(Wording.Write(culture, "Picture.Keep"), static state =>
+                        }).Button(snapshot),
+                        Row.Change<Workspace>(Wording.Write(culture, "Picture.Cancel"), static state =>
+                            state with { View = state.View with { Naming = None } }).Button(snapshot),
+                        (Row.Run<Workspace>(Wording.Write(culture, "Picture.Keep"), static state =>
                             state.View.Naming.ToFin(Fault.Of(FinishingReason.Missing, nameof(LookDraft)))
-                                .Map(held => Saved(state, held))) with { Emphasis = Emphasis.Primary }, snapshot)));
+                                .Map(held => Saved(state, held))) with { Emphasis = Emphasis.Primary }).Button(snapshot)));
             },
             None: () => new View.Opening(new View.Flex(PhysicalAxis.Horizontal, [
                 new View.Text(workspace.LookHeading(culture)) {
@@ -302,7 +275,7 @@ internal static class GradePanel {
             new KeyPlan(workspace) {
                 Hover = hover,
                 Behavior = Behavior.None with {
-                    Part = new Part.Press(_ => Workspace.Write(workspace.Document, static view => view with { Wall = new WallState.Every(view.Wall.Seen) })),
+                    Interaction = new Interaction.Press(_ => Workspace.Write(workspace.Document, static view => view with { Sheet = new SheetState.Compare(view.Sheet.Seen) })),
                     Help = new View.Text(cameras),
                 },
                 Spoken = Accessible.Derived with { Role = AccessRole.Button, Label = cameras },

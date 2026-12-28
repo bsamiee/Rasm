@@ -1,10 +1,9 @@
+using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
 using System.Runtime.Versioning;
+using Metal;
 using Rasm.Editing.Values;
-using Rasm.Imaging.Color;
-using Rasm.Imaging.Pixels;
-using Rasm.Metal.Textures;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -13,7 +12,7 @@ using Rasm.RhinoCommon.Widgets.Details;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Hosts;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Styling;
+using Rasm.Skia.Motion;
 using Rhino;
 using Rhino.Display;
 using SkiaSharp;
@@ -22,28 +21,56 @@ namespace Rasm.RhinoCommon.Widgets.Pictures;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record CameraFrame(TextureLease Texture) : IDisposable {
+[Description("A texture the GPU has finished writing, for a viewport to draw. The owner is disposed of once, after the last frame that holds the texture. The viewport's own commands can still read it then, so nobody may write the texture again")]
+public sealed class CameraFrame : IDisposable {
+    private sealed class Shares(IDisposable owner) {
+        private int _held = 1;
+
+        internal bool Taken() {
+            int held = Volatile.Read(ref _held);
+            while (held > 0 && Interlocked.CompareExchange(ref _held, held + 1, held) is var seen && seen != held)
+                held = seen;
+            return held > 0;
+        }
+
+        internal void Returned() {
+            if (Interlocked.Decrement(ref _held) is 0)
+                owner.Dispose();
+        }
+    }
+
+    private Shares? _shares;
+
+    public IMTLTexture Texture { get; }
     public Option<ToneField.Grid> Tones { get; init; }
     public Option<SKColorSpace> ColorSpace { get; init; }
-    public Option<(ColorMetadata Source, ColorMetadata Destination)> Color { get; init; }
 
-    public Option<CameraFrame> Retain() => Texture.Retain().Map(texture => this with { Texture = texture });
+    [Description("Brightest light the colors hold, 1 for reference white. Light above it rolls off to fit the viewport")]
+    public float EdrHeadroom { get; init; } = 1f;
 
-    public void Dispose() => Texture.Dispose();
+    public CameraFrame(IMTLTexture texture, IDisposable owner) : this(texture, new Shares(owner)) { }
+
+    private CameraFrame(IMTLTexture texture, Shares shares) => (Texture, _shares) = (texture, shares);
+
+    public Option<CameraFrame> Retain()
+        => Optional(Volatile.Read(ref _shares)).Filter(static shares => shares.Taken())
+            .Map(shares => new CameraFrame(Texture, shares) { Tones = Tones, ColorSpace = ColorSpace, EdrHeadroom = EdrHeadroom });
+
+    public void Dispose() => Interlocked.Exchange(ref _shares, value: null)?.Returned();
 }
 
 internal sealed record CameraSample(Guid Viewport, CameraPicture.FrameKey Source, Option<ToneField.Grid> Tones) : IDisposable {
-    internal Option<(TextureLease Texture, SKColorSpace ColorSpace, SKRect Frame)> Surface { get; init; }
+    internal Option<(CameraFrame Picture, SKColorSpace ColorSpace, SKRect Frame)> Surface { get; init; }
 
     internal CameraSample Retained()
-        => this with { Surface = Surface.Bind(surface => surface.Texture.Retain().Map(texture => (texture, surface.ColorSpace, surface.Frame))) };
+        => this with { Surface = Surface.Bind(static surface => surface.Picture.Retain().Map(picture => (picture, surface.ColorSpace, surface.Frame))) };
 
     internal bool SamePresentation(CameraSample other)
         => Viewport == other.Viewport && Source == other.Source && Tones == other.Tones
-            && Surface.Map(static row => (row.Texture.Texture.Handle, row.ColorSpace, row.Frame))
-            == other.Surface.Map(static row => (row.Texture.Texture.Handle, row.ColorSpace, row.Frame));
+            && Surface.Map(static row => (row.Picture.Texture.Handle, row.ColorSpace, row.Frame))
+            == other.Surface.Map(static row => (row.Picture.Texture.Handle, row.ColorSpace, row.Frame));
 
-    public void Dispose() => Surface.Iter(static surface => surface.Texture.Dispose());
+    public void Dispose() => Surface.Iter(static surface => surface.Picture.Dispose());
 }
 
 internal sealed record CameraAperture(
@@ -57,7 +84,7 @@ public closed record PictureProjection {
     public sealed record Matched(Option<Guid> Viewport = default) : PictureProjection;
     public sealed record Screen(uint View) : PictureProjection;
     public sealed record Standing : PictureProjection;
-    public sealed record Worn(IO<Option<TextureLease>> Depth, float FallbackOpacity, int GridWidth, int GridHeight, float JumpThreshold) : PictureProjection;
+    public sealed record Worn(IO<Option<CameraFrame>> Depth, float FallbackOpacity, int GridWidth, int GridHeight, float JumpThreshold) : PictureProjection;
 
     internal bool Flat => this is Matched or Screen;
 }
@@ -81,12 +108,12 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
     internal readonly record struct Slot(bool Grouped, object Id, PictureProjection Projection, CameraView Camera);
 
     internal readonly record struct Placement(FrameScreenPort Port, SKRect Frame, SKRect Located, SKRect Surface, Size Size, Vector2 Grid, UnitRect Support) {
-        internal Vector4 Destination {
-            get {
-                Point2d first = Port.ToMetalClip(new Point2d(Frame.Left, Frame.Top));
-                Point2d last = Port.ToMetalClip(new Point2d(Frame.Right, Frame.Bottom));
-                return new Vector4((float)first.X, (float)first.Y, (float)last.X, (float)last.Y);
-            }
+        internal Vector2 First => Clip(Frame.Left, Frame.Top);
+        internal Vector2 Last => Clip(Frame.Right, Frame.Bottom);
+
+        private Vector2 Clip(float x, float y) {
+            Point2d clip = Port.ToMetalClip(new Point2d(x, y));
+            return new Vector2((float)clip.X, (float)clip.Y);
         }
 
         internal Option<(UnitRect Clip, Seq<UnitPoint> Coverage)> ClipFor(CameraPicture picture) {
@@ -129,7 +156,7 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
     public Option<UnitRect> Clip { get; init; }
     public bool SnapCropToPixels { get; init; } = true;
     public Option<(TimeProvider Clock, TimingCurve Curve)> Transition { get; init; }
-    public Option<PixelExtent> MaximumPixels { get; init; }
+    public Option<Size> MaximumPixels { get; init; }
     public Schedule Retry { get; init; } = Schedule.Never;
     public float Opacity { get; init; } = 1f;
 
@@ -225,7 +252,7 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
                 Output = Output || owner.Output,
                 Shown = owner.Shown,
                 Role = WidgetRole.Content,
-                Style = new WidgetStyle { Fill = WidgetStyleSheet.Tint(WidgetStyleSheet.Ground, 0.94d), OccludedOpacity = 1d, Reveal = WidgetReveal.Always },
+                Style = new WidgetStyle { Fill = WidgetStyleSheet.Tint(ColorBinding.Ground, 0.94d), OccludedOpacity = 1d, Reveal = WidgetReveal.Always },
             })
             : None);
 

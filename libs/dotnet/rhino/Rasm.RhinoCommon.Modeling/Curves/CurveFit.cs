@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
@@ -6,32 +7,35 @@ namespace Rasm.RhinoCommon.Modeling.Curves;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[SmartEnum]
-public sealed partial class CurvePrimitive {
-    public static readonly CurvePrimitive Line = new(static points => Calls
+public closed record CurveFit : ISingleOperation<Seq<Point3d>, Curve> {
+
+    // --- [PRIMITIVES]
+
+    public static CurveFit Line { get; } = new Plain(nameof(Line), static points => Calls
         .Accepted(() => (Rhino.Geometry.Line.TryFitLineToPoints(points, out Rhino.Geometry.Line fitted), fitted))
         .Bind(static fitted => Calls.Of<Curve>(() => new LineCurve(fitted))));
-    public static readonly CurvePrimitive Arc = new(static points => ByThree(points, static (start, middle, end) => new ArcCurve(new Rhino.Geometry.Arc(start, middle, end))));
-    public static readonly CurvePrimitive Circle = new(static points => Calls
+    public static CurveFit Arc { get; } = new Plain(nameof(Arc), static points => ByThree(points, static (start, middle, end) => new ArcCurve(new Rhino.Geometry.Arc(start, middle, end))));
+    public static CurveFit Circle { get; } = new Plain(nameof(Circle), static points => Calls
         .Accepted(() => (Rhino.Geometry.Circle.TryFitCircleToPoints(points, out Rhino.Geometry.Circle fitted), fitted))
         .Bind(static fitted => Calls.Of<Curve>(() => new ArcCurve(fitted))));
-    public static readonly CurvePrimitive Ellipse = new(static points => Calls
+    public static CurveFit Ellipse { get; } = new Plain(nameof(Ellipse), static points => Calls
         .Accepted(() => (Rhino.Geometry.Ellipse.TryFitEllipseToPoints(points, out Rhino.Geometry.Ellipse fitted), fitted))
         .Bind(static fitted => Calls.Of<Curve>(() => NurbsCurve.CreateFromEllipse(fitted))));
-    public static readonly CurvePrimitive ParabolaFromVertex = new(static points => ByThree(points, static (start, middle, end) => NurbsCurve.CreateParabolaFromVertex(middle, start, end)));
-    public static readonly CurvePrimitive ParabolaFromFocus = new(static points => ByThree(points, static (start, middle, end) => NurbsCurve.CreateParabolaFromFocus(middle, start, end)));
-    public static readonly CurvePrimitive ParabolaFromPoints = new(static points => ByThree(points, static (start, middle, end) => NurbsCurve.CreateParabolaFromPoints(start, middle, end)));
+    public static CurveFit ParabolaFromVertex { get; } = new Plain(nameof(ParabolaFromVertex), static points => ByThree(points, static (start, middle, end) => NurbsCurve.CreateParabolaFromVertex(middle, start, end)));
+    public static CurveFit ParabolaFromFocus { get; } = new Plain(nameof(ParabolaFromFocus), static points => ByThree(points, static (start, middle, end) => NurbsCurve.CreateParabolaFromFocus(middle, start, end)));
+    public static CurveFit ParabolaFromPoints { get; } = new Plain(nameof(ParabolaFromPoints), static points => ByThree(points, static (start, middle, end) => NurbsCurve.CreateParabolaFromPoints(start, middle, end)));
 
-    [UseDelegateFromConstructor]
-    internal partial IO<Curve> Fitted(Seq<Point3d> points);
+    private sealed record Plain(string Name, Func<Seq<Point3d>, IO<Curve>> Fitted) : CurveFit {
+        public override string ToString() => Name;
+    }
 
-    private static IO<Curve> ByThree(Seq<Point3d> points, Func<Point3d, Point3d, Point3d, Curve?> make)
+    private static IO<Curve> ByThree(Seq<Point3d> points, Func<Point3d, Point3d, Point3d, Curve?> make, [CallerArgumentExpression(nameof(make))] string expression = "")
         => points is [var start, var middle, var end]
-            ? Calls.Of(() => make(start, middle, end))
+            ? Calls.Of(() => make(start, middle, end), expression)
             : IO.fail<Curve>(Fault.Of(RhinoReason.Mismatched, points.Count));
-}
 
-public closed record CurveFit : ISingleOperation<Seq<Point3d>, Curve> {
+    // --- [FREEFORM]
+
     public sealed record Polygonal : CurveFit {
         public bool Closed { get; init; }
 
@@ -72,12 +76,10 @@ public closed record CurveFit : ISingleOperation<Seq<Point3d>, Curve> {
         public bool Periodic { get; init; }
     }
 
-    public sealed record Primitive(CurvePrimitive Kind) : CurveFit;
-
     public IO<Curve> Run(Conditions conditions, Seq<Point3d> points)
         => (this, points) switch {
-            (Polygonal or Controlled or Interpolated or Approximated or Hermite or SubDFriendly or Primitive, [] or [_]) =>
-                IO.fail<Curve>(Fault.Of(RhinoReason.Mismatched, points.Count)),
+            (_, [] or [_]) => IO.fail<Curve>(Fault.Of(RhinoReason.Mismatched, points.Count)),
+            (Plain plain, _) => plain.Fitted(points),
             (Polygonal polygon, _) =>
                 from line in IO.lift(() => new Polyline(polygon.Closed && points[0] != points[^1] ? points.Add(points[0]) : points))
                 from merged in polygon.MergeAngle.Traverse(angle => IO.lift(() => line.MergeColinearSegments(angle, polygon.Closed))).As()
@@ -90,6 +92,5 @@ public closed record CurveFit : ISingleOperation<Seq<Point3d>, Curve> {
                 Conversions.Unset(fit.Tangents.Start), Conversions.Unset(fit.Tangents.End))),
             (Hermite fit, _) => Calls.Of<Curve>(() => NurbsCurve.CreateHSpline(points, Conversions.Unset(fit.Tangents.Start), Conversions.Unset(fit.Tangents.End))),
             (SubDFriendly fit, _) => Calls.Of<Curve>(() => NurbsCurve.CreateSubDFriendly(points, fit.Interpolate, fit.Periodic)),
-            (Primitive { Kind: var kind }, _) => kind.Fitted(points),
         };
 }

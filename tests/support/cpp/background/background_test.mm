@@ -49,12 +49,10 @@ struct Answer {
     id sender;
     NSModalResponse response;
     void* context;
-    bool main_thread;
+    bool main_thread{NSThread.isMainThread != NO};
 
     auto operator==(const Answer&) const -> bool = default;
 };
-
-auto answered(id sender, NSModalResponse response, void* context) -> Answer { return {.sender = sender, .response = response, .context = context, .main_thread = NSThread.isMainThread != NO}; }
 
 }
 
@@ -66,7 +64,7 @@ auto answered(id sender, NSModalResponse response, void* context) -> Answer { re
 @implementation TSTSheetDelegate
 
 - (void)sheetDidEnd:(id)sender returnCode:(NSInteger)response contextInfo:(void*)context {
-    self.answers->push_back(answered(sender, response, context));
+    self.answers->push_back({.sender = sender, .response = response, .context = context});
 }
 
 @end
@@ -334,7 +332,7 @@ TEST_CASE("A refused sheet answers its caller once on the main thread and never 
         TSTSheetDelegate* const delegate = [TSTSheetDelegate new];
         delegate.answers = answers;
         const auto handler = ^(NSModalResponse response) {
-            answers->push_back(answered(nil, response, nullptr));
+            answers->push_back({.sender = nil, .response = response, .context = nullptr});
         };
         const SEL begin_window = @selector(beginSheet:modalForWindow:modalDelegate:didEndSelector:contextInfo:);
         const SEL begin_alert = @selector(beginSheetModalForWindow:modalDelegate:didEndSelector:contextInfo:);

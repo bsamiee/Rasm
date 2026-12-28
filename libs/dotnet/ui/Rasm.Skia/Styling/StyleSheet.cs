@@ -44,7 +44,7 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
 
     // --- [FACES]
 
-    private static readonly TextFace s_semiBold = new() { Weight = SKFontStyleWeight.SemiBold };
+    private static readonly TextFace s_semiBold = new() { Weight = (int)SKFontStyleWeight.SemiBold };
     private static readonly TextFace s_italic = new() { Italic = true };
 
     // --- [STYLES]
@@ -198,7 +198,7 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
         (StyleRole.Mark, ViewStyle.Unpainted with { TextPaint = Marked(new ColorValue.Hue(HueRole.Warning)), States = Signals(static signal => new ViewStyle { TextPaint = Marked(signal) }) }),
         (StyleRole.Emphasis, ViewStyle.Unpainted with { Face = s_italic }),
         (StyleRole.Strong, ViewStyle.Unpainted with { Face = s_semiBold }),
-        (StyleRole.Link, ViewStyle.Unpainted with { Text = s_accent, Face = new TextFace { Underline = UnderlineStyle.Gapped } }),
+        (StyleRole.Link, ViewStyle.Unpainted with { Text = s_accent, Face = new TextFace { Underline = UnderlineStyle.SkipInk } }),
         (StyleRole.Stat, ViewStyle.Unpainted with { Type = TypeRole.Figure, States = s_signaled }),
         (StyleRole.ListRow, new ViewStyle { Fills = Seq<Paint>(), Lengths = [(LengthProperty.Extent, s_control), (LengthProperty.Inset, Gap.Cell), (LengthProperty.Gap, Gap.Cell)],
             States = (s_tones + s_picked + s_edits + s_signaled + s_reached).AddOrUpdate(StyleState.Refused, s_refused) }),
@@ -209,7 +209,7 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
         (StyleRole.Sentence, ViewStyle.Unpainted with {
             Type = TypeRole.Prose,
             Within = toHashMap(Seq(StyleRole.Field, StyleRole.Button).Map(static role => (role, ViewStyle.Unpainted with {
-                Type = TypeRole.Prose, Face = new TextFace { Underline = UnderlineStyle.Gapped },
+                Type = TypeRole.Prose, Face = new TextFace { Underline = UnderlineStyle.SkipInk },
                 Lengths = [(LengthProperty.Inset, s_none), (LengthProperty.Extent, s_none)],
                 States = s_unbounded.Add(StyleState.Disabled, new ViewStyle { Face = new TextFace { Underline = UnderlineStyle.None } }),
             }))),
@@ -314,6 +314,8 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
     ]);
 
     public Seq<StyleRole> Roles => toSeq(Styles.Keys).Strict();
+    private HashMap<Type, ControlStyle> Controls { get; init; }
+    private bool IsEmpty => Styles.IsEmpty && Controls.IsEmpty;
 
     public ViewStyle Resolve(StyleRole role)
         => s_prepared.GetOrCreateValue(this).GetValue(role, key => Monoid.combine(key.Lineage.Rev().Choose(Styles.Find)));
@@ -336,13 +338,21 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
         });
 
     public StyleSheet With(StyleRole role, ViewStyle style)
-        => ReferenceEquals(style, ViewStyle.Empty) ? this : new(Styles.AddOrUpdate(role, under => under.Combine(style), () => style));
+        => ReferenceEquals(style, ViewStyle.Empty) ? this : this with { Styles = Styles.AddOrUpdate(role, under => under.Combine(style), () => style) };
+
+    public StyleSheet With<T>(T style) where T : Monoid<T>
+        => this with { Controls = Controls.AddOrUpdate(typeof(T), new ControlStyle<T>(Of<T>().Combine(style))) };
+
+    public T Of<T>() where T : Monoid<T>
+        => Controls.Find(typeof(T)).Bind(static held => held is ControlStyle<T> { Value: var style } ? Some(style) : None).IfNone(static () => T.Empty);
 
     public StyleSheet Combine(StyleSheet rhs)
-        => rhs.Styles.IsEmpty ? this
-            : Styles.IsEmpty ? rhs
+        => rhs.IsEmpty ? this
+            : IsEmpty ? rhs
             : s_combined.GetOrCreateValue(this).GetOrAdd(rhs,
-                over => new(Styles.Union(over.Styles, Merge: static (_, under, next) => under.Combine(next))));
+                over => new(Styles.Union(over.Styles, Merge: static (_, under, next) => under.Combine(next))) {
+                    Controls = Controls.Union(over.Controls, Merge: static (_, under, next) => under.Combine(next)),
+                });
 
     // --- [ROWS]
 
@@ -372,4 +382,12 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
     private static HashMap<StyleState, ViewStyle> Signals(Func<ColorValue, ViewStyle> style)
         => toHashMap(Seq((State: StyleState.Good, Hue: HueRole.Good), (State: StyleState.Warning, Hue: HueRole.Warning), (State: StyleState.Refused, Hue: HueRole.Failed))
             .Map(signal => (signal.State, style(new ColorValue.Hue(signal.Hue)))));
+}
+
+internal abstract record ControlStyle {
+    internal abstract ControlStyle Combine(ControlStyle rhs);
+}
+
+internal sealed record ControlStyle<T>(T Value) : ControlStyle where T : Monoid<T> {
+    internal override ControlStyle Combine(ControlStyle rhs) => rhs is ControlStyle<T> { Value: var over } ? new ControlStyle<T>(Value.Combine(over)) : this;
 }

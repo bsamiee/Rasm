@@ -30,6 +30,7 @@ public sealed partial class ImageFormat {
     public static readonly ImageFormat Jpeg = new("jpg", [OutputDepth.UInt8], Described | ImageFacts.Color);
     public static readonly ImageFormat Radiance = new("hdr", [OutputDepth.Float16], ImageFacts.Unbounded | ImageFacts.Color | ImageFacts.Created | ImageFacts.Software | ImageFacts.Fields);
     public static readonly ImageFormat Dng = new("dng", [OutputDepth.Float32], Described | ImageFacts.Unbounded | ImageFacts.Color);
+    public static readonly ImageFormat Heic = new("heic", [OutputDepth.UInt8, OutputDepth.UInt10], Described | ImageFacts.Color);
     public static readonly ImageFormat Bmp = new("bmp", [OutputDepth.UInt8], ImageFacts.Alpha | ImageFacts.Color | ImageFacts.Density);
     public static readonly ImageFormat Targa = new("tga", [OutputDepth.UInt8], ImageFacts.Alpha);
 
@@ -42,6 +43,7 @@ public sealed partial class ImageFormat {
         => Path.GetExtension(path).TrimStart('.') switch {
             var suffix when string.Equals(suffix, "tiff", StringComparison.OrdinalIgnoreCase) => Some(Tiff),
             var suffix when string.Equals(suffix, "jpeg", StringComparison.OrdinalIgnoreCase) => Some(Jpeg),
+            var suffix when string.Equals(suffix, "heif", StringComparison.OrdinalIgnoreCase) => Some(Heic),
             var suffix => TryGet(suffix, out ImageFormat? format) ? Some(format) : None,
         };
 }

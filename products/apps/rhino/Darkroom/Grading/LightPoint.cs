@@ -13,7 +13,6 @@ using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Grading;
 using Rasm.Imaging.Effects;
-using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Skies;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Input;
@@ -26,6 +25,7 @@ using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.RhinoCommon.Widgets.Pictures;
+using Rasm.Skia.Motion;
 using Rasm.Skia.Styling;
 using Rhino;
 using Rhino.ApplicationSettings;
@@ -44,13 +44,13 @@ internal static class LightPoint {
     private const double ArrowWidth = 2.4d;
     private const double GripRadius = 4.6d;
     private const double GripStroke = 1.9d;
-    private static readonly ColorBinding s_ground = new ColorBinding.Set(new Unicolour(ColourSpace.Rgb, 24d / 255d));
-    private static readonly ColorBinding s_casing = new ColorBinding.Set(new Unicolour(ColourSpace.Rgb, 0d, 0d, 0d, 0.4d));
-    private static readonly ColorBinding s_white = new ColorBinding.Set(new Unicolour(ColourSpace.Rgb, 1d));
-    private static readonly ColorBinding s_mist = new ColorBinding.Set(new Unicolour(ColourSpace.Rgb, 236d / 255d, 206d / 255d, 186d / 255d));
-    private static readonly ColorBinding s_gold = new ColorBinding.Set(new Unicolour(ColourSpace.Rgb, 1d, 236d / 255d, 200d / 255d));
-    private static readonly ColorBinding s_clear = new ColorBinding.Set(new Unicolour(ColourSpace.Rgb, 0d, 0d, 0d, 0d));
-    private static readonly ColorBinding s_caught = new ColorBinding.Inherit(new ThemeKey.Setting(ColorSetting.Of(static () => SmartTrackSettings.ActivePointColor)), []);
+    private static readonly ColorBinding s_ground = new Unicolour(ColourSpace.Rgb, 24d / 255d);
+    private static readonly ColorBinding s_casing = new Unicolour(ColourSpace.Rgb, 0d, 0d, 0d, 0.4d);
+    private static readonly ColorBinding s_white = new Unicolour(ColourSpace.Rgb, 1d);
+    private static readonly ColorBinding s_mist = new Unicolour(ColourSpace.Rgb, 236d / 255d, 206d / 255d, 186d / 255d);
+    private static readonly ColorBinding s_gold = new Unicolour(ColourSpace.Rgb, 1d, 236d / 255d, 200d / 255d);
+    private static readonly ColorBinding s_clear = new Unicolour(ColourSpace.Rgb, 0d, 0d, 0d, 0d);
+    private static readonly ColorBinding s_caught = ThemeKey.Of(static () => SmartTrackSettings.ActivePointColor);
     private static readonly TimingCurve s_motion = new TimingCurve.Eased(NodaTime.Duration.FromMilliseconds(160d), PanelInterface.Move.Easing);
     private static readonly Effect s_haze = Basis<Fog>() switch {
         Effect<Fog> { State: Fog.Depth depth } fog => fog with { State = depth with { Density = depth.Density with { Value = 0f } } },
@@ -77,7 +77,7 @@ internal static class LightPoint {
         Property.Of(static (Fog.Depth state) => state.Density.Value).Under<Effect>(
             static effect => effect is Effect<Fog> { State: Fog.Depth depth } ? Some(depth) : None,
             static (effect, depth) => effect is Effect<Fog> fog ? fog with { State = depth } : Fault.Of(FinishingReason.Missing, effect.Id)),
-        DepthFog,
+        static effect => effect is Effect<Fog> { State: Fog.Depth, Plain: true },
         s_haze) with { Name = nameof(Haze) };
 
     public static Property<Workspace, Fraction> Glow { get; } = Prepared(
@@ -85,35 +85,23 @@ internal static class LightPoint {
             ? bloom with { Mix = mix, State = bloom.State with { Strength = Bloom.Default.Strength } }
             : effect with { Mix = mix })
             .Mapped(Fraction.Clamped, static mix => (float)mix) with { Domain = static _ => new Domain<Fraction>.Measured(Scale.Percent) },
-        static stack => stack.Base<Bloom>(),
+        static effect => effect is Effect<Bloom> { Plain: true },
         Basis<Bloom>() with { Mix = 0f }, editsMix: true) with { Name = nameof(Glow) };
 
     public static bool IsJudgingKey(Key key) => key.Within(Light.Key) || key.Within(Warmth.Key) || key.Within(Kelvin.Key) || key.Within(Tint.Key);
 
     internal static Property<Workspace, TValue> Base<T, TValue>(Property<Effect, TValue> setting) where T : class, IEffect<T> where TValue : notnull
-        => Prepared(setting, static stack => stack.Base<T>(), Basis<T>());
+        => Prepared(setting, static effect => effect is Effect<T> { Plain: true }, Basis<T>());
 
     private static Effect Basis<T>() where T : class, IEffect<T> => EffectCatalog.Standard.Kinds.First(static kind => kind is EffectKind<T>).First;
 
-    private static Option<Effect> DepthFog(EffectChain stack)
-        => stack.Effects.Find(static effect => effect is Effect<Fog> { State: Fog.Depth, Plain: true });
-
-    private static Property<Workspace, TValue> Prepared<TValue>(Property<Effect, TValue> setting, Func<EffectChain, Option<Effect>> first, Effect basis,
-        bool editsMix = false)
-        where TValue : notnull {
-        Option<Effect> Read(Workspace workspace) => first(workspace.Stack) || Some(basis);
-        Fin<Workspace> Apply(Workspace workspace, Effect next) {
-            Effect active = next with { On = true, Mix = next.Mix is 0f && !editsMix ? 1f : next.Mix };
-            return first(workspace.Stack).Match(
-                Some: held => workspace.Stack.Applied(new EffectEdit.Replace(active with { Id = held.Id })),
-                None: () => workspace.Stack.TryInsert(active, Enumerable.InfiniteSequence(0, 1).Select(index => index is 0 ? basis.Id : Guid.CreateVersion7()))
-                    .Map(static inserted => inserted.Stack)).Map(stack => workspace with { Stack = stack });
-        }
-
-        return setting.Under<Workspace>(Read, Apply) with {
-            Default = Some<Func<Workspace, Option<TValue>>>(workspace => setting.Read(LookLibrary.Basis(workspace.BaseLook, first(workspace.Stack).IfNone(basis)))),
+    private static Property<Workspace, TValue> Prepared<TValue>(Property<Effect, TValue> setting, Func<Effect, bool> matches, Effect basis, bool editsMix = false)
+        where TValue : notnull
+        => EffectChain.Setting(setting.Under<Effect>(static effect => Some(effect),
+                (_, next) => next with { On = true, Mix = next.Mix is 0f && !editsMix ? 1f : next.Mix }), basis, matches)
+            .Under<Workspace>(static workspace => Some(workspace.Stack), static (workspace, stack) => workspace with { Stack = stack }) with {
+            Default = Some<Func<Workspace, Option<TValue>>>(workspace => setting.Read(LookLibrary.Basis(workspace.BaseLook, workspace.Stack.Effects.Find(matches).IfNone(basis)))),
         };
-    }
 
     // --- [COMMANDS]
 
@@ -160,13 +148,13 @@ internal static class LightPoint {
         string balance = Wording.Write(format.Culture, "Light.BalanceSample");
         Option<StateEdit> white = neutral.Map(target => workspace.Press(balance, current => Warmth.Written(current, target.White)));
         Handle warmth = Arrow(workspace, Kelvin, plane, plane.XAxis, pixels, ArrowLength, 46d / 900d, BalanceMarks(neutral),
-            new ColorBinding.Set(new Unicolour(ColourSpace.Rgb, 0.56d, 0.8d, 1d)),
-            new ColorBinding.Set(new Unicolour(ColourSpace.Rgb, 1d, 0.8d, 0.38d)))
+            new Unicolour(ColourSpace.Rgb, 0.56d, 0.8d, 1d),
+            new Unicolour(ColourSpace.Rgb, 1d, 0.8d, 0.38d))
             .Gripped(grip => grip with {
                 Secondary = white,
                 Tooltip = white.Map(_ => balance),
             });
-        Option<Widget> haze = frame.Channels.Exists(static channel => channel == GuideRole.Depth.Channel) ? Some<Widget>(Arrow(workspace, Haze, plane,
+        Option<Widget> haze = frame.Channels.Exists(static channel => channel == RenderGuide.Depth.Channel) ? Some<Widget>(Arrow(workspace, Haze, plane,
             HazeDirection(frame.Camera, plane.Origin, sample.Bind(static read => read.Distance)), pixels, ArrowLength - 10d, 190d,
             (from read in sample
              from distance in read.Distance
@@ -279,7 +267,7 @@ internal static class LightPoint {
             + sample.Distance.Map(distance => widget.Units.Format(distance)).ToSeq();
         Readout reading = new(new ReadoutRun.Text("■  ") { Accent = 1d, Size = Some<Scalar>(11d) },
             new ReadoutRun.Text(Stops(format, sample.Stops)) { Weight = Font.FontWeight.Semibold });
-        Readout surface = details.IsEmpty ? new() : new(new ReadoutRun.Text($"\n{string.Join($"{format.Culture.TextInfo.ListSeparator} ", details)}"));
+        Readout surface = details.IsEmpty ? new() : new(new ReadoutRun.Text($"\n{format.Listed(details)}"));
         Readout prior = workspace.Run.Running ? $"\n{Wording.Write(format.Culture, "Light.PassOld", ("view", workspace.Now.Label))}" : new Readout();
         Option<string> neutral = balance.Map(_ => Wording.Write(format.Culture, "Light.BalanceSample"));
         Readout correction = neutral.Map<Readout>(static label => $"\n{label}").IfNone(new Readout());

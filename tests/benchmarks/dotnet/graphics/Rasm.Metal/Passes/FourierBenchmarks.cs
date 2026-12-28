@@ -1,6 +1,5 @@
 using System.Numerics;
 using BenchmarkDotNet.Attributes;
-using Metal;
 using Rasm.Benchmarking;
 using Rasm.Imaging;
 using Rasm.Imaging.Filters;
@@ -30,7 +29,7 @@ public class FourierBenchmarks : FramePassBenchmarks {
     }
 
     [Benchmark]
-    public MTLCommandBufferStatus Convolve() => SubmitNextFrame();
+    public Unit Convolve() => SubmitNextFrame();
 
     private protected override void RequireResult(FrameTextures frame, Vector4[] pixels) {
         Vector4[] source = ReadPixels(frame.Read);

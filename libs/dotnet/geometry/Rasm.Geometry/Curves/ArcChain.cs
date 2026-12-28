@@ -243,8 +243,8 @@ public sealed partial class ArcChain {
     }
 
     private static Envelope EnvelopeOf(CircularArc arc, double padding = 0d) {
-        (Complex min, Complex max) = arc.Bounds;
-        return new(min.Real - padding, max.Real + padding, min.Imaginary - padding, max.Imaginary + padding);
+        Bounds box = arc.Bounds;
+        return new(box.Min.X - padding, box.Max.X + padding, box.Min.Y - padding, box.Max.Y + padding);
     }
 
     // --- [TRANSFORMS]

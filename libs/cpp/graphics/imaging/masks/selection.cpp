@@ -4,7 +4,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <limits>
 #include <ranges>
 #include <utility>
 
@@ -20,8 +19,9 @@ namespace graphics::imaging {
 namespace {
 
 using scheduling::as_role;
+using scheduling::every;
+using scheduling::greatest_finite;
 using scheduling::Plan;
-using scheduling::plane;
 using scheduling::Record;
 using scheduling::within;
 
@@ -44,19 +44,17 @@ constexpr field_type key_type{
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto planned(const imaging_selection& selection, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    constexpr auto greatest = double{std::numeric_limits<float>::max()};
     constexpr auto roles = 64U;
     const auto chain = scheduling::Field_chain::of(selection.fields);
-    return within("canvas.shutter", selection.canvas.shutter, 0.0, greatest)
-        .and_then([&] { return within("fields.pictures", chain.pictures, 0.0, roles - imaging_selection_role_followed); })
-        .transform([&] {
-            Plan plan{request, imaging_selection_role_matte};
-            auto handles = chain.handles(plan, imaging_selection_role_followed, 0U);
-            plan.output({.function = "imaging_selection_matte"},
-                as_role(imaging_selection_role_matte, plane(scheduling_format_r16_unorm, request.width, request.height)),
-                {.records = {Record{chain.bytes}, Record{selection.canvas}}, .handles = std::move(handles)});
-            return plan;
-        });
+    return every(within("canvas.shutter", selection.canvas.shutter, 0.0, greatest_finite), within("fields.pictures", chain.pictures, 0.0, roles - imaging_selection_role_followed)).transform([&] {
+        Plan plan{request, imaging_selection_role_matte};
+        auto handles = chain.handles(plan, imaging_selection_role_followed, 0U);
+        const auto picture = plan.supplied(imaging_selection_role_picture);
+        plan.output({.function = "imaging_selection_matte"},
+            as_role(imaging_selection_role_matte, plan.picture(scheduling_format_r16_unorm)),
+            {.resources = {picture}, .records = {Record{chain.bytes}, Record{selection.canvas}}, .handles = std::move(handles)});
+        return plan;
+    });
 }
 
 }

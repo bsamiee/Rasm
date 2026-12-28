@@ -21,7 +21,6 @@ namespace Rasm.Grasshopper.Tests.Canvases;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-[Collection(typeof(Grasshopper2PlugIn))]
 public sealed class ThemeTests {
 
     // --- [SKINS]

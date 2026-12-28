@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Modeling.Curves;
 using Rasm.RhinoCommon.Modeling.Drawings;
 using Rasm.RhinoCommon.Modeling.Placement;
 using Rhino;
@@ -47,14 +48,14 @@ public sealed class SectionTests {
         using Brep sheet = plane.ToBrep();
         Assert.NotNull(sheet);
         using LineCurve path = new(new Line(new Point3d(0, 2, 0), new Point3d(8, 2, 0)), 0d, 8d);
-        Spacing spacing = new Spacing.Parameters(Seq(4d).Map(static parameter => {
+        Spacing spacing = new Spacing.Stations(CurveMeasure.Parameter, Seq(4d).Map(static parameter => {
             Assert.True(RhinoApp.IsOnMainThread);
             return parameter;
         }));
         Fin<SectionShapes> result = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             from id in IO.lift(() => doc.Objects.AddBrep(sheet))
             let owner = Assert.IsType<Brep>(doc.Objects.FindGeometry(id))
-            let rail = new Rail(path) { Alignment = new Alignment.Surface(owner.Trims[0]) }
+            let rail = new Rail.Surface(path, owner.Trims[0])
             let section = new Section(new FrameArray.Along(rail, spacing))
             from started in Session.Detached(section.Run(ModelGrid.Model, [new DrawingSubject(sheet)]))
             from finished in IO.liftAsync(() => started)

@@ -23,8 +23,8 @@ using data::outcomes::Overloaded;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto file_bytes(id<MTL4PipelineDataSetSerializer> _Nonnull serializer) -> std::expected<std::uint64_t, Compute_error> {
-    const auto file = std::filesystem::temp_directory_path() / NSUUID.UUID.UUIDString.UTF8String;
+auto file_bytes(id<MTL4PipelineDataSetSerializer> _Nonnull serializer, const std::filesystem::path& scratch) -> std::expected<std::uint64_t, Compute_error> {
+    const auto file = scratch / NSUUID.UUID.UUIDString.UTF8String;
     NSError* error = nil;
     const bool written = [serializer serializeAsArchiveAndFlushToURL:[NSURL fileURLWithFileSystemRepresentation:file.c_str() isDirectory:NO relativeToURL:nil] error:&error];
     std::error_code unsized;
@@ -34,7 +34,7 @@ auto file_bytes(id<MTL4PipelineDataSetSerializer> _Nonnull serializer) -> std::e
     return require(written && !unsized, Compute_failure::pipeline, "Cannot write a pipeline archive", error).transform([bytes] { return std::uint64_t{bytes}; });
 }
 
-auto archive_bytes(id<MTLDevice> _Nonnull device, auto descriptor) -> std::expected<std::uint64_t, Compute_error> {
+auto archive_bytes(id<MTLDevice> _Nonnull device, auto descriptor, const std::filesystem::path& scratch) -> std::expected<std::uint64_t, Compute_error> {
     @autoreleasepool {
         MTL4PipelineDataSetSerializerDescriptor* const capture = [MTL4PipelineDataSetSerializerDescriptor new];
         capture.configuration = MTL4PipelineDataSetSerializerConfigurationCaptureBinaries;
@@ -42,9 +42,10 @@ auto archive_bytes(id<MTLDevice> _Nonnull device, auto descriptor) -> std::expec
         MTL4CompilerDescriptor* const settings = [MTL4CompilerDescriptor new];
         settings.pipelineDataSetSerializer = serializer;
         NSError* error = nil;
-        return present([device newCompilerWithDescriptor:settings error:&error], Compute_failure::pipeline, "Cannot create a compiler that captures its pipelines", error)
+        const id<MTL4Compiler> capturing = [device newCompilerWithDescriptor:settings error:&error];
+        return present(capturing, Compute_failure::pipeline, "Cannot create a compiler that captures its pipelines", error)
             .and_then([descriptor](id<MTL4Compiler> _Nonnull compiler) { return compile_pipeline(compiler, descriptor); })
-            .and_then([serializer](const auto&) { return file_bytes(serializer); });
+            .and_then([&](const auto&) { return file_bytes(serializer, scratch); });
     }
 }
 
@@ -55,7 +56,7 @@ auto Pipeline_inspector::inspect(std::span<const Compiled_command> commands) -> 
     const auto added_bytes = [&](const auto& use) {
         const id<MTLAllocation> pipeline = use.pipeline;
         const auto held = archives_.find(pipeline);
-        const auto known = held != archives_.end() ? std::expected<std::uint64_t, Compute_error>{held->second} : archive_bytes(use.pipeline.device, use.descriptor);
+        const auto known = held != archives_.end() ? std::expected<std::uint64_t, Compute_error>{held->second} : archive_bytes(use.pipeline.device, use.descriptor, scratch_);
         return known.transform([&](std::uint64_t bytes) {
             archives_.try_emplace(pipeline, bytes);
             return counted.insert(pipeline).second ? bytes : 0U;

@@ -24,6 +24,7 @@
 #include "surfaces.hpp"
 
 extern "C" {
+#include "graphics/imaging/analysis/measurement.h"
 #include "graphics/imaging/analysis/sorting.h"
 #include "graphics/imaging/camera/aperture.h"
 #include "graphics/imaging/patterns/density.h"
@@ -383,7 +384,7 @@ auto ramp_gradient_workload(const Compute_harness& harness, const benchmark::Sta
     return lift(
         [&](auto opening, auto closing, auto exclusive, auto inclusive, auto record, auto colors, auto bins, auto within, auto totals, auto groups, auto output) {
             const auto scan = [](id<MTLTexture> source, id<MTLTexture> target, id<MTLBuffer> inclusion, Extent span) {
-                return kernel({.entry = "image_row_prefix", .threadgroup = MTLSizeMake(span.width, 1U, 1U)}, span, target, {source}, {inclusion});
+                return kernel({.entry = "imaging_running_sum", .simd_rows = true}, Extent{.width = 1U, .height = span.height}, target, {source}, {inclusion});
             };
             const auto frame = [&](id<MTLBuffer> binning) -> std::vector<Step> {
                 return {
@@ -398,8 +399,8 @@ auto ramp_gradient_workload(const Compute_harness& harness, const benchmark::Sta
         },
         harness.upload(std::views::single(Ramp_bins{.profile = metal_wave_profile_code_saw, .offset = 0.0F, .duty = 0.5F})),
         harness.upload(std::views::single(Ramp_bins{.profile = metal_wave_profile_code_saw, .offset = 0.25F, .duty = 0.5F})),
-        harness.upload(std::views::single(std::uint32_t{0U})),
-        harness.upload(std::views::single(std::uint32_t{1U})),
+        harness.upload(std::views::single(imaging_running_sum{.upright = 0U, .exclusive = 1U, .whole = 0U})),
+        harness.upload(std::views::single(imaging_running_sum{.upright = 0U, .exclusive = 0U, .whole = 0U})),
         harness.upload(std::views::single(gradient)),
         ramp_of(harness, 32U, 0U),
         plane_of(harness, ramp_bin_extent, MTLPixelFormatRGBA32Float),

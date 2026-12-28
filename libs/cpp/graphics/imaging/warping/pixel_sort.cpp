@@ -6,7 +6,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <limits>
 #include <ranges>
 
 #include "graphics/imaging/analysis/sorting.hpp"
@@ -19,10 +18,13 @@ namespace graphics::imaging {
 namespace {
 
 using scheduling::as_role;
+using scheduling::every;
+using scheduling::greatest_finite;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
 using scheduling::Resource;
+using scheduling::unlimited;
 using scheduling::within;
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -90,21 +92,20 @@ auto sort_lines(Plan& plan, const imaging_sort& sort, imaging_sort_frame frame, 
 }
 
 auto planned(const imaging_sort& sort, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    constexpr auto greatest = double{std::numeric_limits<float>::max()};
-    return within("spans.angle", sort.spans.angle, -greatest, greatest)
-        .and_then([&] { return within("spans.margin", sort.spans.margin, 0.0, greatest); })
-        .and_then([&] { return within("hold", sort.hold, 0.0, std::numeric_limits<double>::infinity()); })
-        .and_then([&] { return within("interval", sort.interval, 0.0, greatest); })
+    return every(within("spans.angle", sort.spans.angle, -greatest_finite, greatest_finite),
+        within("spans.margin", sort.spans.margin, 0.0, greatest_finite),
+        within("hold", sort.hold, 0.0, unlimited),
+        within("interval", sort.interval, 0.0, greatest_finite))
         .transform([&] {
             Plan plan{request, imaging_sort_role_picture};
-            const auto any = plane(scheduling_format_any, request.width, request.height);
+            const auto any = plan.picture(scheduling_format_any);
             const auto asked = [&](imaging_sort_role role, const scheduling_resource& content) { return plan.wants(role) ? plan.result(role, content) : Resource::none; };
             const Pictures pictures{
                 .scene = plan.required(imaging_sort_role_scene, any),
                 .mask = plan.supplied(imaging_sort_role_mask, any),
                 .shares = plan.supplied(imaging_sort_role_share, any),
                 .motion = plan.supplied(imaging_sort_role_motion, plane(scheduling_format_any, 0U, 0U)),
-                .outputs = {asked(imaging_sort_role_moves, plane(scheduling_format_rg32_float, request.width, request.height)), asked(imaging_sort_role_picture, any)}
+                .outputs = {asked(imaging_sort_role_moves, plan.picture(scheduling_format_rg32_float)), asked(imaging_sort_role_picture, any)}
             };
             const bool follows = sort.motion != nullptr;
             const imaging_sort_frame frame{
@@ -118,7 +119,7 @@ auto planned(const imaging_sort& sort, const scheduling_request& request) -> std
             };
             const bool leveled = follows || sort.spans.margin > 0.0F || sort.hold > 0.0F || plan.wants(imaging_sort_role_levels) || plan.holds(imaging_sort_role_levels);
             const auto shuffled = [&] {
-                const auto moves = plan.required(imaging_sort_role_moves, plane(scheduling_format_any, request.width, request.height));
+                const auto moves = plan.required(imaging_sort_role_moves, plan.picture(scheduling_format_any));
                 plan.update({.function = "imaging_sorted", .grid = {request.width, request.height, 1U}, .cut = scheduling_axis_flags_all},
                     pictures.outputs[1],
                     {.resources = {pictures.scene, moves, pictures.shares}, .records = {Record{sort.spans}}},

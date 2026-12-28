@@ -32,9 +32,13 @@ public sealed partial class DefectKind {
     public static readonly DefectKind SeamKink = new("kink at the closed seam");
 
     public string Message { get; }
+
+    public override string ToString() => Message;
 }
 
-public sealed record Defect<T>(DefectKind Kind, int Count, Seq<ComponentIndex> At, Seq<GeometryEdit<T>> Repair) where T : GeometryBase;
+public sealed record Defect<T>(DefectKind Kind, int Count, Seq<ComponentIndex> At, Seq<GeometryEdit<T>> Repair) where T : GeometryBase {
+    public Option<double> Gap { get; init; }
+}
 
 public sealed record Diagnosis<T>(Option<string> Log, Seq<Defect<T>> Defects) where T : GeometryBase {
     public EditSequence<T> Repair => new(Defects.Bind(static defect => defect.Repair).Strict());
@@ -50,27 +54,27 @@ public static class Diagnosis {
     public static IO<Diagnosis<Mesh>> Of(Conditions conditions, Mesh mesh)
         => Repaired(conditions, mesh, kind => kind.SwitchPartially<double, Seq<GeometryEdit<Mesh>>>(conditions.Tolerances.Absolute,
             @default: static (_, _) => [],
-            zeroAreaFaces: static _ => [MeshCleanup.CullZeroAreaFaces],
+            zeroAreaFaces: static _ => [MeshEdit.CullZeroAreaFaces],
             nakedEdges: static _ => [new MeshEdit.FillHoles()],
             shortEdges: static tolerance => [new MeshEdit.CollapseByEdgeLength(tolerance)],
-            badNormals: static _ => [MeshCleanup.ComputeNormals],
-            duplicateFaces: static _ => [MeshCleanup.CullDuplicateFaces],
-            randomNormals: static _ => [MeshCleanup.UnifyNormals],
-            unusedVertices: static _ => [MeshCleanup.CullUnusedVertices],
+            badNormals: static _ => [MeshEdit.ComputeNormals],
+            duplicateFaces: static _ => [MeshEdit.CullDuplicateFaces],
+            randomNormals: static _ => [MeshEdit.UnifyNormals],
+            unusedVertices: static _ => [MeshEdit.CullUnusedVertices],
             invalidNgons: static _ => [new MeshEdit.RemoveNgons { InvalidOnly = true }],
             inwardSolid: static _ => [new MeshEdit.Flip()]));
 
     public static IO<Diagnosis<Brep>> Of(Conditions conditions, Brep brep)
         => Repaired(conditions, brep, static kind => kind.SwitchPartially<Seq<GeometryEdit<Brep>>>(
             @default: static _ => [],
-            invalid: static () => [BrepCleanup.Repair],
-            nakedEdges: static () => [BrepCleanup.JoinNakedEdges],
-            shortEdges: static () => [BrepCleanup.RemoveMicroEdges],
-            inwardSolid: static () => [BrepCleanup.Flip]));
+            invalid: static () => [BrepEdit.Repair],
+            nakedEdges: static () => [BrepEdit.JoinNakedEdges],
+            shortEdges: static () => [BrepEdit.RemoveMicroEdges],
+            inwardSolid: static () => [BrepEdit.Flip]));
 
     public static IO<Diagnosis<Curve>> Of(Conditions conditions, Curve curve)
         => Repaired(conditions, curve, static kind => kind.SwitchPartially<Seq<GeometryEdit<Curve>>>(
-            @default: static _ => [], invalid: static () => [CurveCleanup.Repair], openCurve: static () => [CurveCleanup.MakeClosed]));
+            @default: static _ => [], invalid: static () => [CurveEdit.Repair], openCurve: static () => [CurveEdit.MakeClosed]));
 
     public static IO<Diagnosis<GeometryBase>> Of(Conditions conditions, GeometryBase geometry) => Repaired(conditions, geometry, static _ => []);
 
@@ -87,8 +91,11 @@ public static class Diagnosis {
                 _ => IO.pure((Logs: Seq<string>(), Rows: Seq<(DefectKind Kind, int Count, Seq<ComponentIndex> At)>())),
             }
             let rows = validity.Valid ? family.Rows : (Kind: DefectKind.Invalid, Count: 1, At: Seq<ComponentIndex>()).Cons(family.Rows)
+            from gap in IO.lift(() => validity.Valid && held[0] is Brep solid ? Gap(solid) : None)
             select new Diagnosis<T>(Conversions.Present(string.Join(Environment.NewLine, validity.Log.ToSeq() + family.Logs)),
-                rows.Filter(static row => row.Count > 0).Map(row => new Defect<T>(row.Kind, row.Count, row.At, repairs(row.Kind))).Strict()));
+                rows.Filter(static row => row.Count > 0).Map(row => new Defect<T>(row.Kind, row.Count, row.At, repairs(row.Kind)) {
+                    Gap = gap.Filter(_ => row.Kind == DefectKind.NakedEdges),
+                }).Strict()));
 
     // --- [DEFECTS]
 
@@ -131,6 +138,17 @@ public static class Diagnosis {
                 ? (DefectKind.SeamKink, curve.IsContinuous(Continuity.G1_locus_continuous, curve.Domain.T1) ? 0 : 1, [])
                 : (DefectKind.OpenCurve, curve.IsClosable(tolerances.Absolute) ? 1 : 0, []),
         ];
+
+    private static Option<double> Gap(Brep brep) {
+        Seq<BrepEdge> open = toSeq(brep.Edges).Filter(static edge => edge.Valence is EdgeAdjacency.Naked).Strict();
+        return Conversions.Present(open.Count > 1, open.Map(Across).Max(0d));
+
+        double Across(BrepEdge edge) {
+            Point3d middle = edge.PointAt(edge.Domain.Mid);
+            return open.Filter(other => other.EdgeIndex != edge.EdgeIndex)
+                .Choose(other => Conversions.Present(other.ClosestPoint(middle, out double at), other.PointAt(at).DistanceTo(middle))).Min(double.PositiveInfinity);
+        }
+    }
 
     internal static Seq<Finding> Located(double tolerance, Seq<Brep> breps, params Seq<DefectKind> kinds)
         => Finding.Locations(kinds.Map(kind =>

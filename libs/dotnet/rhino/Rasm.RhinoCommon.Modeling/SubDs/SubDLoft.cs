@@ -11,14 +11,12 @@ namespace Rasm.RhinoCommon.Modeling.SubDs;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public closed record SubDLoft : ISingleOperation<Seq<Curve>, SubD> {
+public closed record SubDLoft : ISingleOperation<Seq<SurfaceSection>, SubD> {
     public sealed record Sections([property: Range(1, int.MaxValue)] int Divisions) : SubDLoft {
         public bool Creases { get; init; }
     }
 
-    public sealed record OnRail(Rail Rail) : SubDLoft {
-        public ProfilePlacing Placing { get; init; }
-    }
+    public sealed record OnRail(Rail Rail) : SubDLoft;
 
     public sealed record OnRails(Curve First, Curve Second) : SubDLoft;
 
@@ -30,34 +28,37 @@ public closed record SubDLoft : ISingleOperation<Seq<Curve>, SubD> {
         => sections.MapM(static chain => Scopes.Acquired(chain.Curve(forLoft: true)))
             .Bind(curves => Run(conditions, [.. curves])).Bracket();
 
-    public IO<SubD> Run(Conditions conditions, Seq<Curve> sections)
-        => Calls.OnGeometry([.. sections, .. this switch {
-                Sections => Seq<GeometryBase>(),
-                OnRail sweep => sweep.Rail.Guides,
-                OnRails sweep => Seq<GeometryBase>(sweep.First, sweep.Second),
-            }],
-            (this switch {
-                Sections loft => IO.lift(Fault.Unless(loft.Divisions > 0, RhinoReason.OutOfRange, loft.Divisions))
-                    .Bind(_ => Lowered(sections))
-                    .Bind(profiles => Calls.Of(() => SubD.CreateFromLoft(profiles, Closed, Corners, loft.Creases, loft.Divisions))),
-                OnRail { Placing: Seq<double> or Seq<(double First, double Second)> } or OnRail { Rail.Alignment: Alignment.Surface } =>
-                    IO.fail<SubD>(Fault.Of(RhinoReason.Unsupported, this)),
-                OnRail { Rail: var rail, Placing: var placing } =>
-                    from frame in IO.lift(() => rail.ForSweep)
-                    from path in rail.Path.Nurbs
-                    from made in placing.WithProfiles(conditions, rail, sections, (shapes, _) => Lowered(shapes)
-                        .Bind(profiles => Calls.Of(() => SubD.CreateFromSweep(path, profiles, Closed, Corners, frame.Frame is SweepFrame.Roadlike, frame.Up))))
-                    select made,
-                OnRails sweep =>
-                    from first in sweep.First.Nurbs
-                    from second in sweep.Second.Nurbs
-                    from profiles in Lowered(sections)
-                    from made in Calls.Of(() => SubD.CreateFromSweep(first, second, profiles, Closed, Corners))
-                    select made,
-            }).Bracket());
+    public IO<SubD> Run(Conditions conditions, Seq<SurfaceSection> sections) {
+        Seq<GeometryBase> rails = this switch { Sections => [], OnRail one => one.Rail.Guides, OnRails two => [two.First, two.Second] };
+        return Calls.OnGeometry(rails + sections.Bind(static section => section.Held), (this switch {
+            Sections loft =>
+                from valid in IO.lift(Fault.Unless(loft.Divisions > 0, RhinoReason.OutOfRange, loft.Divisions))
+                from profiles in Lowered(sections)
+                from made in Calls.Of(() => SubD.CreateFromLoft(profiles, Closed, Corners, loft.Creases, loft.Divisions))
+                select made,
+            OnRail { Rail: var rail } =>
+                from frame in IO.lift(() => rail.ForSweep)
+                from supported in IO.lift(Fault.Unless(frame.Frame is not SweepFrame.AlignWithSurface, RhinoReason.Unsupported, frame.Frame))
+                from path in rail.Path.Nurbs
+                from laid in SurfaceSection.Repeated(conditions, rail, sections)
+                from profiles in Lowered(sections is [ValueTuple<Curve, Plane, Spacing, LawPlacement>]
+                    ? laid.Map(static section => section is ValueTuple<Curve, CurveAddress>(var shape, _) ? new SurfaceSection(shape) : section)
+                    : sections)
+                from made in Calls.Of(() => SubD.CreateFromSweep(path, profiles, Closed, Corners, frame.Frame is SweepFrame.Roadlike, frame.Up))
+                select made,
+            OnRails two =>
+                from first in two.First.Nurbs
+                from second in two.Second.Nurbs
+                from profiles in Lowered(sections)
+                from made in Calls.Of(() => SubD.CreateFromSweep(first, second, profiles, Closed, Corners))
+                select made,
+        }).Bracket());
+    }
 
-    private static IO<Seq<NurbsCurve>> Lowered(Seq<Curve> curves)
-        => curves.IsEmpty
-            ? IO.fail<Seq<NurbsCurve>>(Fault.Of(RhinoReason.Missing, nameof(Curve)))
-            : curves.MapM(static curve => curve.Nurbs);
+    private static IO<Seq<NurbsCurve>> Lowered(Seq<SurfaceSection> sections)
+        => from order in IO.lift(() => SectionOrder.Of(sections))
+           from drawn in IO.lift(Fault.Unless(order.Start.IsNone && order.End.IsNone, RhinoReason.Unsupported, (order.Start, order.End)))
+           from curves in order.Plain
+           from lowered in curves.MapM(static curve => curve.Nurbs)
+           select lowered;
 }

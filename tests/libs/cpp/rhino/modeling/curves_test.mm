@@ -9,7 +9,6 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
-#include <numbers>
 #include <ranges>
 #include <span>
 #include <vector>
@@ -85,22 +84,6 @@ constexpr auto curve_options(const double* tolerances, int levels) -> rhino_surf
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("The Rhino geometry solver projects an off-plane point onto the interior of a rational arc", "[modeling][curve]") {
-    constexpr double radius = 2.0;
-    const ON_Arc quarter{ON_Plane::World_xy, radius, std::numbers::pi / 2.0};
-    ON_NurbsCurve curve;
-    REQUIRE(quarter.GetNurbForm(curve) != 0);
-    REQUIRE(curve.IsRational());
-    REQUIRE(curve.SetDomain(-4.0, 6.0));
-    const auto [x, y] = GENERATE(table<double, double>({{3.0, 4.0}, {4.0, 3.0}}));
-    const double scale = radius / std::hypot(x, y);
-    const ON_3dPoint expected{scale * x, scale * y, 0.0};
-    double parameter = ON_UNSET_VALUE;
-    REQUIRE(curve.GetClosestPoint(ON_3dPoint{x, y, 3.0}, &parameter));
-    CHECK(curve.Domain().Includes(parameter, true));
-    CHECK_THAT(curve.PointAt(parameter).DistanceTo(expected), Catch::Matchers::WithinAbs(0.0, tolerance));
-}
-
 TEST_CASE("A signed height ramp follows the surface normal and has the hypotenuse length", "[modeling][curve]") {
     const auto [first, last] = GENERATE(table<double, double>({{-2.0, 1.0}, {0.5, -0.5}}));
     const auto plane = GENERATE(ON_Plane::World_yz, ON_Plane::World_zx, ON_Plane::World_xy);
@@ -155,7 +138,7 @@ TEST_CASE("An offset out of refinements hands over its nearest curve and says it
         CHECK(report.sampled_deviation > tolerance);
     }
     SECTION("Cancelled before it starts") {
-        offset.cancellation.requested = [](void*) static noexcept { return true; };
+        offset.cancellation = test::cancelled;
         test::expect_geometry_refusal(rhino_status_declined, [&](void*& output) { return rhino_curve_offset_normal(&path, &offset, &report, &output); });
         CHECK(report.stop == rhino_curve_offset_stop_cancelled);
     }

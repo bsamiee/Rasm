@@ -22,6 +22,9 @@ public sealed class StudioTests(Fixtures fixtures) {
             return Assert.IsType<RhinoObject>(doc.Objects.FindId(doc.Objects.AddBrep(wall)), exactMatch: false);
         });
 
+    private static bool Selected(RhinoObject wall)
+        => wall.SelectSubObject(new ComponentIndex(ComponentIndexType.BrepFace, 0), select: true, syncHighlight: true) > 0;
+
     private static uint[] Undone(RhinoDoc doc) => [.. doc.GetUndoRecords().Select(static record => record.SerialNumber)];
 
     private static (string? Whole, int Faces, string? Layer) Worn(RhinoDoc doc, Guid id) {
@@ -50,7 +53,7 @@ public sealed class StudioTests(Fixtures fixtures) {
                 (MaterialAppearance appearance, MaterialTarget target, _) = Assert.Single(hovering.Previewed);
                 Assert.Equal(tile.Appearance, appearance);
                 Assert.Equal(SurfaceTarget.Whole(wall.Id), Assert.Single(Assert.IsType<MaterialTarget.Surfaces>(target).Rows));
-                Assert.Equal(wall.Id, Assert.Single(hovering.Reached).Object.Id);
+                Assert.Equal(wall.Id, Assert.Single(hovering.Reached).Placed.Object.Id);
                 Assert.Empty(rested.Previewed);
                 Assert.False(doc.Modified);
                 Assert.Equal(materials, doc.RenderMaterials.Select(static row => row.Id));
@@ -106,7 +109,7 @@ public sealed class StudioTests(Fixtures fixtures) {
                 Assert.Equal((Some("Other"), false), (after.Name, after.Differs));
                 Assert.Equal(records, Undone(doc).Skip(1));
             })
-            from undone in UndoRecords.Undo(doc)
+            from undone in UndoRecords.Move(doc, -1)
             from back in StudioState.Read(doc)
             from restored in IO.lift(() => {
                 Assert.Equal(("Hand", 0, null), Worn(doc, wall.Id));
@@ -129,7 +132,7 @@ public sealed class StudioTests(Fixtures fixtures) {
         await RhinoHost.RunAsync((
             from wall in Wall(doc, 0d)
             from selected in Calls.Accepted(() => face
-                ? wall.SelectSubObject(new ComponentIndex(ComponentIndexType.BrepFace, 0), select: true, syncHighlight: true) > 0
+                ? Selected(wall)
                 : doc.Objects.Select(wall.Id))
             let records = Undone(doc)
             from drafted in StudioState.Bring(doc, bench => bench.With(Drafted("Tile", 0.9f)) with {
@@ -141,7 +144,7 @@ public sealed class StudioTests(Fixtures fixtures) {
                 Assert.Equal(expected, Worn(doc, wall.Id));
                 Assert.Equal(records, Undone(doc).Skip(1));
             })
-            from undone in UndoRecords.Undo(doc)
+            from undone in UndoRecords.Move(doc, -1)
             from restored in IO.lift(() => Assert.Equal((null, 0, null), Worn(doc, wall.Id)))
             select restored).OnMainThread);
     }
@@ -161,7 +164,7 @@ public sealed class StudioTests(Fixtures fixtures) {
             from state in StudioState.Read(doc)
             from followed in state.Follow
             from left in StudioState.Read(doc)
-            from undone in UndoRecords.Undo(doc)
+            from undone in UndoRecords.Move(doc, -1)
             from back in StudioState.Read(doc)
             from asserted in IO.lift(() => {
                 Assert.False(left.IsDraft);

@@ -17,8 +17,10 @@
 
 #include "bench/results.hpp"
 #include "bench/runner.hpp"
-#include "rhino/widgets/drawing/evaluations.hpp"
-#include "rhino/widgets/drawing/screens.hpp"
+#include "rhino/widgets/drawing/views.hpp"
+#include "rhino/widgets/lists/rows.hpp"
+#include "rhino/widgets/text/candidates.hpp"
+#include "rhino/widgets/text/lettering.hpp"
 #include "scene.hpp"
 
 namespace bench::widgets {

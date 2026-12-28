@@ -22,8 +22,8 @@ public sealed record ShapeRequest<TShape> : Request<TShape> {
 
     internal ShapeRequest(Func<RhinoDoc, string, IO<(Result Result, Option<TShape> Shape)>> get) => _get = get;
 
-    internal override IO<T> Ask<T>(RhinoDoc doc, Asked<T> asked, Func<TShape, IO<T>> answered)
-        => asked.Closed(doc, _get(doc, asked.Shown), shape => IO.lift(Conversions.Required(shape, subject: asked.Text)).Bind(answered));
+    public override IO<T> Ask<T>(RhinoDoc doc, Prompt<T> prompt, Func<TShape, IO<T>> answered)
+        => prompt.Run(doc, text => _get(doc, text), shape => IO.lift(Conversions.Required(shape, subject: prompt.Text)).Bind(answered));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

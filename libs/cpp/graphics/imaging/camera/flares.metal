@@ -39,7 +39,7 @@ inline auto scaled(const float4 factor, const metal::float2x4 vector) -> metal::
 
 inline auto clear_of(const metal::texture2d<float, metal::access::read> depth, const uint2 pixel, const float distance) -> bool {
     const float surface = depth.read(pixel).r;
-    return !(surface_depth(surface) && surface < distance);
+    return !(is_surface(surface) && surface < distance);
 }
 
 // --- [TRACE]

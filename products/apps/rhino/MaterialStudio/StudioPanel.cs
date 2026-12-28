@@ -18,8 +18,10 @@ using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Views;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Input;
-using Rasm.Skia.Mounting;
+using Rasm.Skia.Layout;
 using Rasm.Skia.Panels;
+using Rasm.Skia.Sessions;
+using Rasm.Skia.Styling;
 using Rhino;
 using Rhino.Commands;
 
@@ -58,7 +60,7 @@ internal static class StudioTools {
         new Tool<StudioState>(nameof(Find), MaterialGallery.Groups) {
             Key = Find, Help = "Name, trade word or control", Actions = MaterialFiles.Sources, Focus = Some(new Key.Named(nameof(Search)).Under(Find)),
         },
-        new Tool<StudioState>(nameof(Edit), [s_material, .. PhysicalEditor.Groups, MaterialForm.Steps.Under(Finish).Under(Finished)]) {
+        new Tool<StudioState>(nameof(Edit), [s_material, .. PhysicalEditor.Groups, Building.Guide, MaterialForm.Steps.Under(Finish).Under(Finished)]) {
             Key = Edit, Help = "Find a control", Shown = static state => state.Appearance.IsSome,
         },
         new Tool<StudioState>("Compare", Comparison.Groups) { Shown = static state => state.Appearance.IsSome },
@@ -70,36 +72,43 @@ internal static class StudioTools {
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [Guid("1d198876-8f59-4244-8826-48cca927f102")]
-public sealed class StudioPanel(RhinoDoc document) : DefinedPanel<StudioPanel>(document), IDefined<HostView.Panel> {
-    internal static PanelDefinition<StudioState> Interface { get; } = new(typeof(StudioPanel), new Interface<StudioState>(StudioTools.All) {
-        Switcher = new Arrangement.Tabs(),
-        Collapses = false,
+internal static class StudioPanel {
+    private static readonly Seq<Seq<PanelPart>> s_sheet = [[PanelPart.Search, PanelPart.Dock], [PanelPart.Content], [PanelPart.Divider], [PanelPart.Actions]];
+
+    internal static PanelDefinition<StudioState> Interface { get; } = new(new Interface<StudioState>(StudioTools.All.Map(static tool => tool with { Search = new() { Prompt = tool.Help || Some(tool.Name) } })) {
+        Docked = new(new Place.Panel()) { Lines = [[PanelPart.Switcher], .. s_sheet], Gap = Gap.Inset },
+        Undocked = new(new Place.Floating(UnitPoint.Trailing, UnitPoint.Leading, UnitPoint.TopTrailing, UnitPoint.Start) { Region = Region.Active, Movable = true }) {
+            Lines = s_sheet,
+            Gap = Gap.Inset,
+            Width = new Sizing.Share(Fraction.Create(0.45f)) { Limits = new Limits(new StyleLength(240f), new StyleLength(300f)) },
+            MaxHeight = Fraction.Create(2f / 3f),
+        },
+        Collapsed = None,
         WhileHeld = Some(Fraction.MinValue),
-        Panel = Some(ToolSheet.Drawn),
-        UndockedAt = new(UnitPoint.Trailing, UnitPoint.Leading, UnitPoint.TopTrailing, UnitPoint.Start) { Region = Region.Active, Movable = true },
         Panes = [MaterialBar.Overlay],
         Commands = [MaterialBar.Apply, MaterialBar.ApplyTo, MaterialBar.Material, MaterialBar.Original, Comparison.Flick],
         Hide = Some<Shortcut>(new Shortcut.Pressed('/')),
         Search = Some<Shortcut>(new Shortcut.Pressed('f')),
         SearchArrangement = Some<Arrangement>(MaterialGallery.Tiles),
-        Dropped = Some(MaterialFiles.Dropped),
-        Cancel = static (state, session, _) => (session.Hidden, session.Panel == PanelState.Undocked, state.Bench.Rival.IsSome || state.Bench.Tried.IsSome) switch {
+        Dropped = Some(MaterialGallery.Dropped),
+        Cancel = static (state, session, _) => (session.Hidden, session.Panel == PanelState.Undocked, state.Bench.Rival.IsSome || state.Bench.Tried.IsSome || state.Bench.SettingOut.IsSome) switch {
             (false, true, _) => Some(Close(state.Document)),
-            (false, false, true) => Some(state.Bring(static bench => bench.With(bench.Subject))),
+            (false, false, true) => Some(state.Bring(static bench => bench.With(bench.Subject) with { SettingOut = None })),
             _ => None,
         },
         Theme = StudioTheme.Themed,
     }, StudioState.Source) {
+        Identity = typeof(StudioPanel),
         Presentation = new(nameof(MaterialStudio)) { Caption = "Material Studio" },
         Clock = TimeProvider.System,
         Placement = new DockPlacement.Beside(Rhino.UI.PanelIds.Materials),
-        Model = Placement.Model,
+        Model = static state => Placement.Model(state) + Reach.Outlined(state),
         Subjects = static state => state.Selected.Map(static row => row.Bounds),
         Drafted = Some(StudioState.Drafted),
         Observe = StudioState.Observe,
     };
 
-    public static HostView.Panel Definition { get; } = Interface.Panel;
+    internal static HostView.Panel Definition { get; } = Interface.Panel;
 
     internal static CommandDefinition Command { get; } = Interface.Open with {
         Input = new CommandInput.Document(static run => run.Mode switch {
@@ -115,14 +124,12 @@ public sealed class StudioPanel(RhinoDoc document) : DefinedPanel<StudioPanel>(d
     // --- [TOOLS]
 
     internal static IO<Unit> Open(RhinoDoc doc, Key tool)
-        => from docked in new HostPanel(typeof(StudioPanel).GUID).Visible(doc, isSelectedTab: false)
+        => from docked in Definition.Host.Visible(doc, isSelectedTab: false)
            from opened in Arranged(doc, layout => layout with { Tool = tool, Panel = docked ? PanelState.Docked : PanelState.Undocked })
            select opened;
 
-    internal static IO<Unit> Dock(RhinoDoc doc, bool docked) => Arranged(doc, layout => layout with { Panel = docked ? PanelState.Docked : PanelState.Undocked });
-
     internal static IO<Unit> Close(RhinoDoc doc)
-        => StudioState.Bring(doc, static bench => bench with { Tried = None }) >> Arranged(doc, static layout => layout with { Panel = PanelState.Closed });
+        => StudioState.Bring(doc, static bench => bench with { Tried = None, Hovered = None }) >> Arranged(doc, static layout => layout with { Panel = PanelState.Closed });
 
     private static IO<Unit> Toggle(RhinoDoc doc)
         => from visible in StudioState.Visible(doc)

@@ -75,7 +75,7 @@ typedef struct ROLE(wear, 0.2F) material_bloom {
         const float loosened = chalking * open * (1.0F - held.wear);
         const float parted = metal::saturate(safe_div(open, holding, float(open > 0.0F)));
         const Strand_contact cracks = crazes.contact(straight_guide(held.site, direction, held.period));
-        const auto chalked = refaced(turbid(held.surface, absorbed, loosened + glinting * parted * cracks.coverage()), 1.0F, -expm1(-loosened));
+        const auto chalked = dulled(turbid(held.surface, absorbed, loosened + glinting * parted * cracks.coverage()), 1.0F, -expm1(-loosened));
         return held.with<&Surface_state::surface>(chalked).raised(cracks.height * parted);
     };
     return exposure > 0.0F ? aged() : held;
@@ -88,9 +88,19 @@ typedef struct ROLE(wear, 0.2F) material_bloom {
         const float share = metal::saturate(cover * uneven(held.site, patch, contrast, seed).value) * (1.0F - held.wear);
         const metal_surface_properties host = held.surface;
         const float bare = 1.0F - hiding;
-        const auto covered = with<&metal_surface_properties::base, &metal_surface_properties::subsurface, &metal_surface_properties::transmission>(
-            host, metal::mix(host.base, float4(float3(color), 1.0F), hiding), float4(host.subsurface.rgb, host.subsurface.a * bare), float4(host.transmission.rgb, host.transmission.a * bare));
-        return held.replaced(refaced(covered, roughness, 1.0F), share, held.constituent).with<&Surface_state::deposit>(metal::max(held.deposit, share * hiding));
+        const auto covered = with<&metal_surface_properties::base,
+            &metal_surface_properties::subsurface,
+            &metal_surface_properties::transmission,
+            &metal_surface_properties::roughness,
+            &metal_surface_properties::haze_roughness,
+            &metal_surface_properties::coat_roughness>(host,
+            metal::mix(host.base, float4(float3(color), 1.0F), hiding),
+            float4(host.subsurface.rgb, host.subsurface.a * bare),
+            float4(host.transmission.rgb, host.transmission.a * bare),
+            mixed_roughness(roughness, host.roughness, host.coat.a),
+            metal::max(host.haze_roughness, roughness),
+            roughness);
+        return held.replaced(covered, share, held.constituent).with<&Surface_state::deposit>(metal::max(held.deposit, share * hiding));
     };
     return cover > 0.0F ? risen() : held;
 }

@@ -10,15 +10,8 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_blade {
-    material_cut cut MEANING("Edge of a saw, a chisel, a boaster or a claw, and the scores it leaves");
-    material_lay lay MEANING("Way it was led over the face, its direction measured from the arris in a margin");
-} material_blade;
-
-ROWS(material_blade);
-
 typedef struct material_margin {
-    material_blade_rows blades MEANING("Chisels that dressed it");
+    material_tool_marks_rows blades MEANING("Chisels that dressed it, their directions measured from the arris");
     float width PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Width of the band dressed along the edges of a block, 0 for none") USUAL(0.0F, 0.05F);
     float depth PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Rise of the panel above it") USUAL(0.0F, 0.02F);
     float shoulder PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Width the panel falls to it over") USUAL(0.0F, 0.02F);
@@ -26,7 +19,7 @@ typedef struct material_margin {
 } material_margin;
 
 typedef struct ROLE(finish, 0.3F) material_dressing {
-    material_blade_rows blades MEANING("Saws and chisels that went over the face, their marks crossing where two did");
+    material_tool_marks_rows blades MEANING("Saws, chisels, boasters and claws that went over the face, their marks crossing where two did");
     material_marks_rows blows MEANING("Points, bush hammers and picks, the deepest mark showing where two of them met");
     material_margin margin MEANING("Band along the edges the other tools leave out");
     material_patches place MEANING("Part of the face that was worked, all of it at a share of 1");
@@ -43,7 +36,7 @@ typedef struct ROLE(finish, 0.3F) material_dressing {
     float bruising PARAMETER(parameter_unit_one, 0.0F, 20.0F, "Light the skin crushed by a blade, a blow or a flame scatters over that of the sound matter") USUAL(0.0F, 3.0F);
     uint32_t seed SEED("Draw of the scores, the blows and the break");
 #ifdef __METAL_VERSION__
-    auto worked(const Surface_state held, const Dual<2> top) const -> struct Dressed_face;
+    auto worked(const Surface_state held) const -> struct Dressed_face;
 #endif
     WEAR
 } material_dressing;
@@ -66,15 +59,6 @@ struct Dressed_face {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [MARKS]
-
-static inline auto scored(const material_blade_rows blades, const Surface_location at, const float arris, const uint seed) -> Dual<2> {
-    return fold(Steps<field_rows_limit>(blades.count), Dual<2>(), [&](const uint index, const Dual<2>& before) {
-        const material_blade blade = blades.first[index];
-        const material_lay lay = with<&material_lay::direction>(blade.lay, blade.lay.direction + arris);
-        const Edge_marks marks = cut_by(blade.cut, tool_path(lay, at, branch(seed, index)), INFINITY);
-        return blade.cut.feed > 0.0F ? max(before, blade.cut.ridge() + blade.cut.runout - marks.height) : before;
-    });
-}
 
 [[gnu::always_inline]] static inline auto split_open(const Surface_state held, const float steepest) -> Dual<2> {
     constexpr float4 levels(0.0694318442F, 0.330009478F, 0.669990522F, 0.930568156F);
@@ -102,16 +86,15 @@ static inline auto arris_angle(const Surface_location at, const Dual<2> edge) ->
 
 // --- [DRESSING]
 
-[[gnu::always_inline]] inline auto material_dressing::worked(const Surface_state held, const Dual<2> top) const -> Dressed_face {
+[[gnu::always_inline]] inline auto material_dressing::worked(const Surface_state held) const -> Dressed_face {
     constexpr float apart = 4.0F;
-    constexpr float softest = 0.05F;
     constexpr float volume = 0.9F;
 
     enum Stream : uint { pieces, panels, bands, breaks };
 
-    const Surface_location frame = held.unit.own.element != 0U ? held.unit.within : held.site;
+    const Surface_location frame = worked_frame(held);
     const float3 start = apart * float3(unit_draws(int2(as_type<int>(held.element), 0), branch(seed, pieces)).xy, 0.0F);
-    const Surface_location at{frame.point + float(held.element != 0U) * start, frame.dx, frame.dy};
+    const Surface_location at = frame.shifted(float(held.element != 0U) * start);
 
     const Dual<2> area = place.share < 1.0F ? place(held.site) : Dual<2>(1.0F);
     const bool bordered = margin.width > 0.0F && held.edge.value > -FLT_MAX;
@@ -124,30 +107,28 @@ static inline auto arris_angle(const Surface_location at, const Dual<2> edge) ->
         const bool struck = depth > 0.0F;
         const bool parted = broken && !struck;
         const bool faced = struck || broken || blades.count > 0U;
-        const Dual<2> scores = scored(inside ? blades : margin.blades, at, inside ? 0.0F : arris_angle(at, held.edge), branch(seed, inside ? panels : bands)) * abs(panel * 2.0F - 1.0F);
+        const Worked_relief scores = worked_by(inside ? blades : margin.blades, Tool_contact().grained(held), at, branch(seed, inside ? panels : bands), inside ? 0.0F : arris_angle(at, held.edge));
         const Dual<2> burst = broken ? breaking(at, branch(seed, breaks)) * panel : Dual<2>();
-        const Dual<2> line = (metal::isfinite(held.bed.value) ? held.bed.without_unresolved_variance() : Dual<2>()) - held.leveled.field();
-        const Dual<2> standing = struck ? top - line + depth : Dual<2>();
-        const Dual<2> cut = standing + band * margin.depth + scores - burst;
+        const Dual<2> standing = struck ? held.coat - face_line(held) + depth : Dual<2>();
+        const Dual<2> cut = standing + band * margin.depth - scores.height * abs(panel * 2.0F - 1.0F) - burst;
         const Dual<2> swept = parted ? Dual<2>(1.0F) : positive_share(cut + finest_relief) * (faced ? Dual<2>(1.0F) : band);
 
-        const Dual<2> yielding = reference > 0.0F ? powr(reference / max(held.hardness, softest), volume) : Dual<2>(1.0F);
         const Impression blow = landed(blows, at, lay);
         const Dual<2> pressed = blow.pressed * panel;
         const Dual<2> reached = swept + (1.0F - swept) * pressed;
         const Dual<2> split = splitting > 0.0F && metal::isfinite(held.constituent_breadth) ? split_open(held, splitting) * reached : Dual<2>();
-        return {((parted ? cut : positive_part(cut)) - blow.rise * yielding * panel + split) * area, reached * area, area};
+        return {((parted ? cut : positive_part(cut)) - blow.rise * yielding(held.hardness, reference, volume) * panel + split) * area, reached * area, area};
     };
     return area.value > 0.0F ? dressed() : Dressed_face{};
 }
 
 [[gnu::always_inline]] inline auto material_dressing::lost(const Surface_state held) const -> Dual<2> {
     const Dual<2> body = held.body_hardness > 0.0F ? Dual<2>(held.body_hardness) : held.hardness;
-    return max(worked(held.with<&Surface_state::hardness, &Surface_state::constituent_breadth>(body, INFINITY), held.coat).loss, 0.0F);
+    return max(worked(held.with<&Surface_state::hardness, &Surface_state::constituent_breadth>(body, INFINITY)).loss, 0.0F);
 }
 
 [[gnu::always_inline]] inline auto material_dressing::operator()(const Surface_state held, const Dual<2> taken) const -> Surface_state {
-    const Dressed_face own = worked(held, held.coat + taken);
+    const Dressed_face own = worked(restored(held, taken));
     const float share = own.reached.value * (1.0F - held.opened().value);
     const Abraded face{.renewed = share, .scattered = share, .crushed = bruising * share};
     const Dual<2> loss = own.loss.value > 0.0F ? own.loss.without_unresolved_variance() : own.loss;

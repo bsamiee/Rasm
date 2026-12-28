@@ -1,5 +1,3 @@
-#include "materials.h"
-
 #import <Metal/MTLTexture.h>
 #include <simd/vector_types.h>
 

@@ -33,6 +33,8 @@ public sealed record RigidBlockRing {
     private sealed record Trial(double Margin, double Band, (Complex Reaction, double Moment) State);
 
     private const double SolverFeasibility = 1e-10;
+    private const int PrimalSimplex = 4;
+    private const int Unscaled = 0;
     private const double CompressionResolution = 10d * SolverFeasibility;
     private readonly Loading _loading;
     private readonly Seq<(Section Center, Seq<Section> Faces)> _beds;
@@ -106,14 +108,29 @@ public sealed record RigidBlockRing {
            select new RigidBlockRing(joints.Strict(), blocks.Map(static block => block.Strict()).Strict(), faces.Map(static row => row.Strict()).Strict(),
                tolerance, friction, loading, beds, (sense, span));
 
-    public static Fin<RigidBlockRing> Of(Seq<Block> blocks, double density, double tolerance, Option<double> friction = default)
-        => from enough in Fault.Unless(!blocks.IsEmpty, GeometryReason.Count, blocks.Count)
-           from weights in blocks.Map(block => Load.Region(block.Outline, density).Map(static load => Seq(load))).Traverse(identity).As()
-           let sides = toSeq(Enumerable.Range(0, blocks.Count + 1)).Map(at => ((at > 0 ? blocks.At(at - 1) : None).Map(static block => block.End).ToSeq()
-               + blocks.At(at).Map(static block => block.Start).ToSeq()).Distinct().Strict()).Strict()
-           from ring in Validated(sides.Map(static side => new Joint((side[0].Intrados + side[^1].Intrados) / 2d, (side[0].Extrados + side[^1].Extrados) / 2d)).Strict(),
-               weights, tolerance, sides.Map(static side => side.Count is 1 ? Seq<Joint>() : side).Strict(), friction)
+    public static Fin<RigidBlockRing> Of(
+        Seq<Block> blocks, double density, double tolerance, Seq<Seq<Load>> added = default, Option<Complex> gravity = default, Option<double> friction = default)
+        => from paired in Fault.Unless(!blocks.IsEmpty && (added.IsEmpty || added.Count == blocks.Count), GeometryReason.Count, (blocks.Count, added.Count))
+           from pull in Load.Pull(gravity)
+           from weights in blocks.Map(block => Load.Region(block.Outline, density, pull)).Traverse(identity).As()
+           let beds = toSeq(Enumerable.Range(0, blocks.Count + 1)).Map(at => Bed(((at > 0 ? blocks.At(at - 1) : None).Map(static block => block.End).ToSeq()
+               + blocks.At(at).Map(static block => block.Start).ToSeq()).Distinct().Strict())).Strict()
+           let level = Load.Level(pull)
+           let travel = level * Orientation(level.Dot(beds[^1].Center.Middle - beds[0].Center.Middle))
+           from ring in Validated(beds.Map(static bed => bed.Center).Strict(),
+               weights.Map((weight, block) => toSeq(added.At(block).IfNone([]).Add(weight).OrderBy(load => travel.Dot(load.At)))).Strict(),
+               tolerance, beds.Map(static bed => bed.Faces).Strict(), friction)
            select ring;
+
+    private static (Joint Center, Seq<Joint> Faces) Bed(Seq<Joint> sides) {
+        Joint shorter = sides.MinBy(static side => Complex.Abs(side.Span)) ?? sides[0];
+        Joint center = sides is [var before, var after] && before.Intrados != after.Intrados && before.Extrados != after.Extrados
+            ? new((before.Intrados + after.Intrados) / 2d, (Reached(before) + Reached(after)) / 2d)
+            : shorter;
+        return (center, sides.Filter(side => side != center).Strict());
+
+        Complex Reached(Joint side) => side.Intrados + side.Span * (Complex.Abs(shorter.Span) / Complex.Abs(side.Span));
+    }
 
     private static Fin<Unit> Loaded(Seq<Seq<Load>> blocks)
         => blocks.Map(static (block, index) => Fault.Unless(block.ForAll(static load => load.IsFinite), GeometryReason.OutOfRange, block, index))
@@ -182,11 +199,11 @@ public sealed record RigidBlockRing {
                 }, token).Bind(_ => Optimum(solver, () => Collapse(solver, live, limit), token)), token);
             });
 
-    public static Fin<double> Critical(Func<double, Fin<RigidBlockRing>> family, ParameterSpan span, ThrustBand band, double accuracy = 1e-7, CancellationToken token = default)
+    public static Fin<double> Critical(Func<double, Fin<RigidBlockRing>> family, ParameterSpan span, Option<ThrustBand> band = default, double accuracy = 1e-7, CancellationToken token = default)
         => WithSolver(solver => {
             Fin<double> MarginAt(double at) => guard<Error>(!token.IsCancellationRequested, static () => Errors.Cancelled).ToFin()
                 .Bind(_ => family(at))
-                .Bind(ring => ring.Margin(solver, (double)band, token))
+                .Bind(ring => ring.Margin(solver, (double)band.IfNone(ThrustBand.Ring), token))
                 .Map(static trial => trial.Margin);
             return from valid in Fault.Unless(accuracy is > 0d and < double.PositiveInfinity, GeometryReason.OutOfRange, accuracy)
                    from start in MarginAt(span.Start)
@@ -380,13 +397,15 @@ public sealed record RigidBlockRing {
 
     private static Fin<T> WithSolver<T>(Func<HighsLpSolver, Fin<T>> solve, CancellationToken token) {
         using HighsLpSolver solver = new();
-        return from quiet in Accepted(solver.setBoolOptionValue("output_flag", 0), token)
-               from presolve in Accepted(solver.setStringOptionValue("presolve", "off"), token)
-               from threads in Accepted(solver.setIntOptionValue("threads", 1), token)
-               from entries in Accepted(solver.setDoubleOptionValue("small_matrix_value", SolverFeasibility / 10d), token)
-               from primal in Accepted(solver.setDoubleOptionValue("primal_feasibility_tolerance", SolverFeasibility), token)
-               from dual in Accepted(solver.setDoubleOptionValue("dual_feasibility_tolerance", SolverFeasibility), token)
-               from result in solve(solver)
-               select result;
+        return Seq(
+                solver.setBoolOptionValue("output_flag", 0),
+                solver.setStringOptionValue("presolve", "off"),
+                solver.setIntOptionValue("threads", 1),
+                solver.setIntOptionValue("simplex_strategy", PrimalSimplex),
+                solver.setIntOptionValue("simplex_scale_strategy", Unscaled),
+                solver.setDoubleOptionValue("small_matrix_value", SolverFeasibility / 10d),
+                solver.setDoubleOptionValue("primal_feasibility_tolerance", SolverFeasibility),
+                solver.setDoubleOptionValue("dual_feasibility_tolerance", SolverFeasibility))
+            .TraverseM(status => Accepted(status, token)).As().Bind(_ => solve(solver));
     }
 }

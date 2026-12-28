@@ -1,8 +1,8 @@
 {
     "material_pointing": {
-        "floor_dirt": { "mortar": { "body": { "color": [0.03, 0.02, 0.013], "roughness": 0.9 } }, "joint": "floor" },
-        "cladding_dirt": { "mortar": { "body": { "color": [0.03, 0.02, 0.013], "roughness": 0.9 } }, "joint": "cladding" },
-        "glue_line": { "mortar": { "body": { "color": [0.12, 0.08, 0.05], "roughness": 0.6 } }, "joint": "floor" }
+        "floor_dirt": { "mortar": { "matrix": { "body": { "color": [0.03, 0.02, 0.013], "roughness": 0.9 } } }, "joint": "floor" },
+        "cladding_dirt": { "mortar": { "matrix": { "body": { "color": [0.03, 0.02, 0.013], "roughness": 0.9 } } }, "joint": "cladding" },
+        "glue_line": { "mortar": { "matrix": { "body": { "color": [0.12, 0.08, 0.05], "roughness": 0.6 } } }, "joint": "floor" }
     },
     "chains": {
         "oak_plank_floor": {
@@ -851,48 +851,9 @@
                 { "stage": "material_pointing", "base": "cladding_dirt" }
             ]
         },
-        "charred_brushed_oak": {
-            "synonyms": ["yakisugi oak", "burnt then brushed oak"],
-            "width": 1.0,
-            "stages": [
-                { "stage": "material_units", "base": "cladding" },
-                { "stage": "material_sawing", "base": "plain" },
-                { "stage": "material_log", "base": "oak" },
-                { "stage": "material_tooling", "base": "planed" },
-                { "stage": "material_pointing", "base": "cladding_dirt" },
-                { "stage": "material_charring", "base": "alligator" },
-                { "stage": "material_abrasion", "base": "wire_brushed" },
-                { "stage": "material_oiling", "base": "linseed" }
-            ]
-        },
-        "brushed_charred_oak": {
-            "synonyms": ["brushed then burnt oak"],
-            "width": 1.0,
-            "stages": [
-                { "stage": "material_units", "base": "cladding" },
-                { "stage": "material_sawing", "base": "plain" },
-                { "stage": "material_log", "base": "oak" },
-                { "stage": "material_tooling", "base": "planed" },
-                { "stage": "material_pointing", "base": "cladding_dirt" },
-                { "stage": "material_abrasion", "base": "wire_brushed" },
-                { "stage": "material_charring", "base": "alligator" },
-                { "stage": "material_oiling", "base": "linseed" }
-            ]
-        },
-        "weathered_oak_cladding": {
-            "synonyms": ["silvered oak with iron stains"],
-            "width": 1.0,
-            "stages": [
-                { "stage": "material_units", "base": "cladding" },
-                { "stage": "material_sawing", "base": "plain" },
-                { "stage": "material_log", "base": "oak" },
-                { "stage": "material_tooling", "base": "planed" },
-                { "stage": "material_pointing", "base": "cladding_dirt" },
-                { "stage": "material_oiling", "base": "linseed" },
-                { "stage": "material_greying", "base": "south" },
-                { "stage": "material_nailing", "base": "iron_in_oak" }
-            ]
-        },
+        "charred_brushed_oak": { "synonyms": ["yakisugi oak", "burnt then brushed oak"], "width": 1.0, "stages": [{ "chain": "oak_cladding" }, { "stage": "material_charring", "base": "alligator" }, { "stage": "material_abrasion", "base": "wire_brushed" }, { "stage": "material_oiling", "base": "linseed" }] },
+        "brushed_charred_oak": { "synonyms": ["brushed then burnt oak"], "width": 1.0, "stages": [{ "chain": "oak_cladding" }, { "stage": "material_abrasion", "base": "wire_brushed" }, { "stage": "material_charring", "base": "alligator" }, { "stage": "material_oiling", "base": "linseed" }] },
+        "weathered_oak_cladding": { "synonyms": ["silvered oak with iron stains"], "width": 1.0, "stages": [{ "chain": "oak_cladding" }, { "stage": "material_oiling", "base": "linseed" }, { "stage": "material_greying", "base": "south" }, { "stage": "material_nailing", "base": "iron_in_oak" }] },
         "waxed_walnut_stain": {
             "synonyms": ["walnut-stained oak", "waxed stained oak"],
             "width": 1.0,
@@ -906,20 +867,7 @@
                 { "stage": "material_oiling", "base": "wax" }
             ]
         },
-        "lye_and_soap_floor": {
-            "synonyms": ["Scandinavian soaped floor", "Dinesen floor"],
-            "width": 1.0,
-            "stages": [
-                { "stage": "material_units", "base": "plank_floor" },
-                { "stage": "material_sawing", "base": "plain" },
-                { "stage": "material_log", "base": "pine", "drying": 0.04 },
-                { "stage": "material_tooling", "base": "planed" },
-                { "stage": "material_pointing", "base": "floor_dirt" },
-                { "stage": "material_filling", "base": "white_lye" },
-                { "stage": "material_oiling", "base": "soap" },
-                { "stage": "material_abrasion", "base": "trodden" }
-            ]
-        },
+        "lye_and_soap_floor": { "synonyms": ["Scandinavian soaped floor", "Dinesen floor"], "width": 1.0, "stages": [{ "chain": "pine_plank_floor" }, { "stage": "material_filling", "base": "white_lye" }, { "stage": "material_oiling", "base": "soap" }, { "stage": "material_abrasion", "base": "trodden" }] },
         "french_polished_walnut": {
             "synonyms": ["shellac-polished walnut", "piano finish walnut"],
             "width": 0.5,
@@ -928,7 +876,7 @@
                 { "stage": "material_log", "wood": "walnut", "stem": "broadleaf", "grain": "straight", "trees": 12 },
                 { "stage": "material_tooling", "base": "sanded" },
                 { "stage": "material_filling", "base": "dark_putty", "least": 0.0 },
-                { "stage": "material_paint", "coats": [{ "name": "finish", "base": "french_polish" }] }
+                { "stage": "material_paint", "base": "shellac" }
             ]
         }
     }

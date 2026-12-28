@@ -65,6 +65,30 @@ public sealed class FrameFileTests(Fixtures fixtures) {
 
     [Fact]
     [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
+    public async Task LineChannelsReadBackWithTheirOwnTransparency() {
+        string path = await fixtures.PathAsync("lines.rimage");
+        Size size = new(5, 4);
+        Rectangle region = new(2, 1, 3, 2);
+        Vector4[] lines = PixelSamples.Create(size.Width, size.Height, static at => new(at.X / 8f, at.Y / 8f, at.Index / 32f, at.Index % 3 / 2f));
+        await RhinoHost.RunAsync(IO.lift(() => {
+            using RenderWindow window = Assert.IsType<RenderWindow>(RenderWindow.Create(size));
+            Assert.True(window.AddChannel(RenderWindow.StandardChannels.WireframeCurvesRGBA));
+            using (RenderWindow.Channel channel = Assert.IsType<RenderWindow.Channel>(window.OpenChannel(RenderWindow.StandardChannels.WireframeCurvesRGBA)))
+                _ = RenderChannel.Written(channel, new Rectangle(System.Drawing.Point.Empty, size), MemoryMarshal.Cast<Vector4, float>(lines).ToArray().AsMemory().AsMemory2D(size.Height, 4 * size.Width)).ThrowIfFail();
+            window.SaveRenderImageAs(path, saveAlpha: true);
+        }).OnMainThread);
+        using FrameFile file = await RhinoHost.RunAsync(FrameFile.Open(FilePath.From(path).ThrowIfFail()));
+        Memory2D<float> read = await RhinoHost.RunAsync(file.Read(RenderWindow.StandardChannels.WireframeCurvesRGBA, region).OnMainThread);
+
+        Assert.Contains(RenderWindow.StandardChannels.WireframeCurvesRGBA, file.Available);
+        Assert.Equal((region.Width * 4, region.Height), (read.Width, read.Height));
+        Assert.All(Enumerable.Range(0, region.Height), row => Assert.Equal(
+            lines.AsSpan((region.Y + row) * size.Width + region.X, region.Width).ToArray(),
+            MemoryMarshal.Cast<float, Vector4>(read.Span.GetRowSpan(row)).ToArray()));
+    }
+
+    [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public async Task ReadingARegionOutsideTheFrameIsRefusedBeforeAnyPlaneIsRead() {
         string path = await fixtures.PathAsync("outside.rimage");
         Size size = new(4, 2);

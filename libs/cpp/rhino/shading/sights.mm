@@ -19,6 +19,8 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/traversal.hpp"
 #include "pieces.hpp"
 #include "pixels.hpp"
 #include "rhino/arguments.hpp"
@@ -32,11 +34,16 @@
 #include "rhino/viewport/passes.hpp"
 #include "surfaces.h"
 
+using data::outcomes::borrowed;
+using data::outcomes::traverse;
+
 namespace rhino::shading {
 
 namespace {
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+static_assert(std::to_underlying(rhino_shading_no_slot) == std::to_underlying(rhino_shading_absent));
 
 struct Placed {
     std::reference_wrapper<const CRhinoObject> top;
@@ -108,8 +115,8 @@ auto shows(const CRhinoDisplayPipeline& pipeline, const CRhinoDoc& document, con
 auto clippings_of(const CRhinoDisplayPipeline& pipeline, const CRhinoDoc& document) -> std::vector<Clipping> {
     const auto of_engine = [&](const CRhinoDisplayEngine& engine) {
         return engine.ClippingPlanes() | std::views::filter(&ON_ClippingPlaneInfo::m_bEnabled) | std::views::transform([&](const ON_ClippingPlaneInfo& info) {
-            const auto source = values::borrowed(CRhinoObject::FromId(document.RuntimeSerialNumber(), info.m_plane_id)).and_then([](const CRhinoObject& object) static {
-                return values::borrowed(CRhinoClippingPlaneObject::Cast(&object));
+            const auto source = borrowed(CRhinoObject::FromId(document.RuntimeSerialNumber(), info.m_plane_id)).and_then([](const CRhinoObject& object) static {
+                return borrowed(CRhinoClippingPlaneObject::Cast(&object));
             });
             return Clipping{
                 .section = {.plane = info.m_plane_equation, .depth = info.DepthEnabled() ? info.Depth() : std::numeric_limits<double>::infinity()},
@@ -117,8 +124,8 @@ auto clippings_of(const CRhinoDisplayPipeline& pipeline, const CRhinoDoc& docume
             };
         }) | std::ranges::to<std::vector>();
     };
-    return values::borrowed(pipeline.Engine())
-        .and_then([](const CRhinoDisplayEngine& engine) static { return values::borrowed(engine.UseClipPlanes() ? &engine : nullptr); })
+    return borrowed(pipeline.Engine())
+        .and_then([](const CRhinoDisplayEngine& engine) static { return borrowed(engine.UseClipPlanes() ? &engine : nullptr); })
         .transform(of_engine)
         .value_or(std::vector<Clipping>{});
 }
@@ -163,13 +170,12 @@ auto metal_clip(const ON_Xform& to_clip) -> simd_float4x4 {
 // --- [SURFACES]
 
 auto Surface::of(const rhino_shaded_surface& stated) -> std::expected<Surface, values::Rhino_error> {
-    const auto faces =
-        values::elements_of(stated.faces, stated.face_count).and_then([](std::span<const rhino_component_index> rows) static { return values::traverse(rows, values::component_index_of); });
-    const auto instances = values::elements_of(stated.instances, stated.instance_count).transform([](std::span<const rhino_uuid> rows) static {
+    const auto faces = values::elements_of(stated.faces, stated.face_count).and_then([](std::span<const rhino_component_index> rows) static { return traverse(rows, values::component_index_of); });
+    const auto instances = values::elements_of(stated.instances_outermost_first, stated.instance_count).transform([](std::span<const rhino_uuid> rows) static {
         return rows | std::views::transform([](const rhino_uuid& id) static { return std::bit_cast<ON_UUID>(id); }) | std::ranges::to<std::vector>();
     });
-    const auto mapping = values::decode_optional(values::borrowed(stated.mapping == nullptr ? nullptr : &stated),
-        [](const rhino_shaded_surface& held) static { return values::as<ON_TextureMapping>(held.mapping).transform([](const ON_TextureMapping& found) static { return found; }); });
+    const auto mapping = values::decode_optional(borrowed(stated.texture_mapping == nullptr ? nullptr : &stated),
+        [](const rhino_shaded_surface& held) static { return values::as<ON_TextureMapping>(held.texture_mapping).transform([](const ON_TextureMapping& found) static { return found; }); });
     const auto made = [&stated](std::vector<ON_COMPONENT_INDEX> parts, std::vector<ON_UUID> path, std::optional<ON_TextureMapping> laid, const ON_Xform& to_material) {
         return Surface{
             .object = std::bit_cast<ON_UUID>(stated.object),
@@ -181,8 +187,8 @@ auto Surface::of(const rhino_shaded_surface& stated) -> std::expected<Surface, v
             .translucent = stated.translucent
         };
     };
-    return values::require(stated.slot != rhino_shading_absent, values::Rhino_error::out_of_range).and_then([&] {
-        return values::build_from(made, faces, instances, mapping, values::check(std::bit_cast<ON_Xform>(stated.to_material)));
+    return values::require(stated.slot != rhino_shading_no_slot, values::Rhino_error::out_of_range).and_then([&] {
+        return values::build_from(made, faces, instances, mapping, values::check(std::bit_cast<ON_Xform>(stated.object_to_material_meters)));
     });
 }
 

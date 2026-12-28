@@ -4,20 +4,16 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
+using UnitsNet.Units;
 
 namespace Rasm.Imaging.Filters;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Equalize(
-    [property: Description("Greatest gain in contrast")][property: Range(1f, 16f)] float Limit = 3f,
-    [property: Range(0f, 1f)] float Amount = 0.5f) : IEffect<Equalize>, IDomains<Equalize> {
+    [property: Description("Greatest gain in contrast")][property: Range(1f, 16f), Usual(1d, 6d)] float Limit = 3f,
+    [property: Unit(RatioUnit.DecimalFraction), Range(0f, 1f)] float Amount = 0.5f) : IEffect<Equalize> {
     public static Equalize Default { get; } = new();
-
-    public static Seq<DomainRule<Equalize>> Domains { get; } = [
-        DomainRule.Of(static (Equalize state) => state.Limit, static _ => Scale.Free.Within(1d, 16d) with { Usual = Some((1d, 6d)) }),
-        DomainRule.Of(static (Equalize state) => state.Amount, static _ => Scale.Percent),
-    ];
 
     [Description("Side of the tiles that share a histogram")]
     public ShortSideLength Tile { get; init; } = ShortSideLength.Create(1f / 6f);

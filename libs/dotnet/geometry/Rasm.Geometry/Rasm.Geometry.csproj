@@ -4,7 +4,7 @@
 
     <PropertyGroup>
         <Version>0.1.0</Version>
-        <Description>Read, transform and write SVG path data, trace, measure, offset and cross curves, evaluate splines in one to three dimensions, and combine and sample signed distance fields</Description>
+        <Description>Read, transform and write SVG path data, trace, measure, offset and cross curves, evaluate splines in one to three dimensions, combine and sample signed distance fields, and hold triangle meshes with their normals and coordinates</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
@@ -21,5 +21,9 @@
 
     <ItemGroup Label="Projects">
         <ProjectReference Include="../../observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
+    </ItemGroup>
+
+    <ItemGroup Label="Bindings">
+        <BindingHeader Include="$(NativeSources)meshes/body.h" MethodClassName="MeshTypes" Access="Public" Namespace="$(RootNamespace).Meshes" />
     </ItemGroup>
 </Project>

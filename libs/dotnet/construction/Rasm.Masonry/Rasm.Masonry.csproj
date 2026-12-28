@@ -4,7 +4,7 @@
 
     <PropertyGroup>
         <Version>0.1.0</Version>
-        <Description>Set out arches, voussoirs and brick bonds, cut bricks to an opening, and find whether a ring stands</Description>
+        <Description>Set out arches by their traditional constructions, give the voussoirs of a ring as units, and find whether it stands</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->

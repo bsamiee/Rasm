@@ -1,18 +1,32 @@
 {
-    "material_film": { "bole": { "thickness": 0.0001, "leveling": 0.003, "cling": 0.5, "ior": 1.5 } },
     "material_units": {
         "leaf": {
             "cell": "stack",
             "size": [0.08, 0.08],
             "tolerance": { "size": [0.001, 0.001], "turn": 0.012, "wander": 0.00015, "reach": 0.02, "raggedness": 0.5, "drift": 0.003, "span": 0.6 },
-            "edge": { "chips": { "share": 0.05, "size": 0.003, "slope": 0.0001, "jag": 0.3, "raggedness": 0.55, "halvings": 2 }, "width": 0.0004, "depth": 3e-6, "fullness": 2.0 },
+            "edge": { "chips": { "share": 0.05, "size": 0.003, "slope": 0.0001, "jag": 0.3, "hurst": 0.86, "halvings": 2 }, "width": 0.0004, "depth": 3e-6, "fullness": 2.0 },
             "cut": [1.0, 1.0, 0.0]
         }
     },
     "material_coating": {
-        "red_bole": { "film": { "base": "bole", "roughness": 0.32 }, "pigments": { "colorants": [{ "name": "iron_oxide_red", "pigment": "pigment_iron_oxide_red", "share": 0.3 }] }, "seed": 71 },
-        "black_bole": { "film": { "base": "bole", "roughness": 0.3 }, "pigments": { "colorants": [{ "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.3 }] }, "seed": 72 },
-        "oil_size": { "film": { "base": "bole", "roughness": 0.42 }, "pigments": { "colorants": [{ "name": "yellow_ochre", "pigment": "pigment_yellow_ochre", "share": 0.3 }] }, "strokes": "brush", "seed": 73 }
+        "red_bole": { "base": "bole", "seed": 71 },
+        "yellow_bole": { "base": "bole", "pigments": "yellow_clay", "seed": 70 },
+        "black_bole": { "base": "bole", "film": { "roughness": 0.3 }, "pigments": { "colorants": [{ "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.3 }] }, "seed": 72 },
+        "oil_size": { "source": "Ochre in boiled oil, one coat laid thin so it dries level. 20 um is an estimate", "film": { "base": "oil", "thickness": 2e-5, "coats": 1, "leveling": 0.003, "roughness": 0.42, "haze": 0.0 }, "pigments": "yellow_clay", "strokes": "brush", "seed": 73 },
+        "toning": {
+            "source": "Glue and umber wiped off the high places, so it stays in the hollows. An estimate",
+            "film": { "base": "distemper", "thickness": 8e-6, "coats": 1, "filling": 0.002, "cling": 0.05, "drainage": 0.002 },
+            "pigments": { "colorants": [{ "name": "raw_umber", "pigment": "pigment_raw_umber", "share": 0.25 }] },
+            "strokes": "dry_brush",
+            "seed": 69
+        },
+        "gold_varnish": {
+            "source": "Shellac dyed with saffron or gamboge over silver, as mecca gilding. The dye is an estimate",
+            "base": "varnish",
+            "film": { "coats": 2, "roughness": 0.08 },
+            "pigments": { "colorants": [{ "name": "saffron", "pigment": { "color": [0.75, 0.3, 0.01], "scattering": 3000.0 }, "share": 0.5 }] },
+            "seed": 68
+        }
     },
     "material_strands": { "leaf_wrinkles": { "length": 0.008, "length_spread": 1.2, "width": 8e-5, "width_spread": 1.0, "depth": 1.4e-6, "depth_spread": 1.0, "curvature_spread": 80.0, "orientation_spread": 3.1416, "density": 0.1, "density_spread": 2.0, "taper": 0.9, "seed": 1 } },
     "material_application": {
@@ -55,38 +69,37 @@
     "material_fractures": { "leaf": { "network": "leaf" } },
     "material_fronts": {
         "holidays": { "preference": { "edge": 1.5, "seam": 1.5, "reach": 0.004, "clustering": 0.8, "cluster": 0.15 }, "sites": { "spacing": 0.03, "delay": 25.0, "speed": 0.002, "speed_spread": 1.5, "raggedness": 0.06, "generations": 3 }, "grain": 0.003, "seed": 5 },
-        "rubbing": { "preference": { "edge": 3.0, "seam": 1.0, "pit": -2.0, "reach": 0.004, "clustering": 1.0, "cluster": 0.2 }, "sites": { "spacing": 0.05, "delay": 4.0, "speed": 0.004, "speed_spread": 1.5, "raggedness": 0.2, "generations": 3 }, "grain": 0.012, "seed": 6 }
+        "rubbing": { "preference": { "edge": 3.0, "seam": 1.0, "pit": -2.0, "reach": 0.004, "clustering": 1.0, "cluster": 0.2 }, "sites": { "spacing": 0.05, "delay": 80.0, "speed": 0.0002, "speed_spread": 1.5, "raggedness": 0.2, "generations": 3 }, "grain": 0.012, "seed": 6 }
     },
     "material_metal_leaf": {
         "burnished_gold": {
+            "source": "studies/evidence/masonry/coats.md 6: 0.095 to 0.118 um, a side of 86 mm with laps of 3 to 10 mm. Misses, tears and wrinkles are estimates",
             "metal": "conductor_gold",
             "leaves": { "base": "leaf", "size": [0.074, 0.074], "seed": 7 },
             "wrinkles": "leaf_wrinkles",
             "burnishing": { "base": "agate", "burnish": 0.95 },
             "tears": "leaf",
             "lap": [0.003, 0.01],
-            "thickness": 0.12,
+            "thickness": 0.11,
             "pinholes": 0.02,
             "roughness": 0.05,
             "loss": { "fronts": "holidays", "age": 1.0 },
             "stray": 0.3
         },
-        "matte_gold": { "metal": "conductor_gold", "leaves": { "base": "leaf", "size": [0.074, 0.074], "seed": 7 }, "wrinkles": "leaf_wrinkles", "tears": "leaf", "lap": [0.003, 0.01], "thickness": 0.12, "pinholes": 0.02, "loss": { "fronts": "holidays", "age": 1.0 }, "stray": 0.3 },
-        "rubbed_gold": { "base": "burnished_gold", "pinholes": 0.06, "roughness": 0.1, "loss": { "fronts": "rubbing", "age": 3.0 }, "burnishing": { "base": "agate", "burnish": 0.6 } },
-        "silver": {
-            "metal": "conductor_silver",
-            "tarnish": "silver",
-            "leaves": { "base": "leaf", "size": [0.088, 0.088], "seed": 7 },
+        "matte_gold": {
+            "source": "studies/evidence/masonry/coats.md 6: 0.095 to 0.118 um, a side of 86 mm with laps of 3 to 10 mm. Misses, tears and wrinkles are estimates",
+            "metal": "conductor_gold",
+            "leaves": { "base": "leaf", "size": [0.074, 0.074], "seed": 7 },
             "wrinkles": "leaf_wrinkles",
-            "burnishing": { "base": "agate", "burnish": 0.9 },
             "tears": "leaf",
             "lap": [0.003, 0.01],
-            "thickness": 0.2,
-            "pinholes": 0.012,
-            "roughness": 0.06,
+            "thickness": 0.11,
+            "pinholes": 0.02,
             "loss": { "fronts": "holidays", "age": 1.0 },
             "stray": 0.3
         },
-        "composition": { "metal": "conductor_brass_85_15", "tarnish": "brass", "leaves": { "base": "leaf", "size": [0.133, 0.133], "seed": 7 }, "wrinkles": "leaf_wrinkles", "tears": "leaf", "lap": [0.003, 0.01], "thickness": 0.5, "pinholes": 0.004, "loss": { "fronts": "holidays", "age": 1.5 }, "stray": 0.3 }
+        "rubbed_gold": { "source": "Handling wears it through at the arrises over sixty years. Speeds are estimates", "base": "burnished_gold", "pinholes": 0.06, "roughness": 0.1, "loss": { "fronts": "rubbing", "age": 60.0 }, "burnishing": { "base": "agate", "burnish": 0.6 } },
+        "silver": { "source": "Silver leaf is beaten 2 to 3 times as thick as gold", "base": "burnished_gold", "metal": "conductor_silver", "tarnish": "silver", "leaves": { "size": [0.088, 0.088] }, "thickness": 0.25, "pinholes": 0.012, "burnishing": { "burnish": 0.9 }, "roughness": 0.06 },
+        "composition": { "source": "Brass leaf of 85 copper to 15 zinc, 0.5 um thick and 140 mm wide as its makers sell it", "base": "matte_gold", "metal": "conductor_brass_85_15", "tarnish": "brass", "leaves": { "size": [0.133, 0.133] }, "thickness": 0.5, "pinholes": 0.004, "loss": { "age": 1.5 } }
     }
 }

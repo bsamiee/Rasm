@@ -1,14 +1,19 @@
+using System.ComponentModel;
 using System.Numerics;
+using System.Reflection;
+using LanguageExt.ClassInstances;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
+using Rasm.Skia.Figures;
 using Rasm.Skia.Input;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
-using Rasm.Skia.Parts;
-using Rasm.Skia.Plotting;
+using Rasm.Skia.Sessions;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Text;
 using Rasm.Typography;
@@ -76,7 +81,7 @@ public closed record View {
         public Opening(View owner, Func<View> opened) : this(owner, new Lazy<View>(opened)) { }
     }
 
-    public sealed record Plotted(PlotPlane Plane, params Seq<Pinned> Views) : View {
+    public sealed record Plotted(PlotPlane Plane, params Seq<Positioned> Views) : View {
         public Seq<Guide> Guides { get; init; }
         public Option<Func<Option<Vector2>, IO<Unit>>> Hovered { get; init; }
         public Option<Func<Option<Nearest>, IO<Unit>>> Pointed { get; init; }
@@ -108,16 +113,17 @@ public closed record View {
     public sealed record Native(Key Control) : View;
 
     public abstract record Component : View {
-        public abstract View Drawn(Context context);
+        public abstract View Build(BuildContext context);
     }
 
-    public sealed record Adaptive(Func<Context, View> Draw) : Component {
-        public override View Drawn(Context context) => Draw(context);
+    public sealed record Adaptive(Func<BuildContext, View> Draw) : Component {
+        public override View Build(BuildContext context) => Draw(context);
     }
 
     private static readonly Entrance s_fade = new Entrance.Fade();
 
     public static View Empty { get; } = new Layers();
+    public static Key Handle { get; } = new Key.Slot(nameof(Handle));
 
     public Option<Key> Key { get; init; }
     public BoxSizing BoxSizing { get; init; } = BoxSizing.Content;
@@ -139,6 +145,8 @@ public closed record View {
 
     public View Styled(ElementStyle style) => this with { Style = Style.Combine(style) };
 
+    public View Styled<T>(T style) where T : Monoid<T> => this with { Style = Style with { Rules = Style.Rules.With(style) } };
+
     public View LabelledBy(Key label) => this with { Spoken = Spoken with { LabelledBy = label } };
 
     public View Resized(PhysicalAxis along, Sizing extent)
@@ -150,6 +158,19 @@ public closed record View {
     }
 
     public View Grown() => Stretched(PhysicalAxis.Horizontal).Stretched(PhysicalAxis.Vertical);
+
+    // --- [VALUES]
+
+    public View Showing(Bound value)
+        => this with {
+            Key = Key || Some(value.Key),
+            Style = Style with { States = Style.States.Union(value.States) },
+            Behavior = Behavior with {
+                Menu = (Behavior.Menu + value.Commands.Filter(offered => !Behavior.Menu.Exists(held => held.Key == offered.Key))).Strict(),
+                Help = value.Refused.Map<View>(static error => new Text(error.Message) { Role = TypeRole.Note }) || Behavior.Help,
+            },
+            Spoken = Spoken.Describing(value),
+        };
 
     // --- [PROJECTIONS]
 
@@ -190,21 +211,29 @@ public closed record View {
     internal bool Clips(View child) => this is Scroll || (this is Plotted && child is Mark);
 }
 
-public sealed record Pinned(Vector2 At, View View) {
+public sealed record Positioned(Vector2 At, View View) {
     public Option<Vector2> Span { get; init; }
     public UnitPoint Align { get; init; }
+    public bool Covers { get; init; }
+
+    public static implicit operator Positioned(View view) => new(Vector2.Zero, view) { Covers = true };
 }
 
-public sealed record Context(SolvedTheme Theme, Phase Phase, Tier Tier, QuantityFormat Format, float Width) {
-    internal sealed class Measurement(LayoutPass pass, Seq<Key> path) {
+public sealed record BuildContext(SolvedTheme Theme, Phase Phase, Tier Tier, QuantityFormat Format, float Width) {
+    internal sealed class Measurement(LayoutPass pass, Seq<Key> path, Atom<HashMap<MethodInfo, object>> memory) {
+        private sealed record Kept<TInputs, TValue>(TInputs Inputs, TValue Value);
+
         private readonly Atom<HashSet<PhysicalAxis>> _read = Atom(HashSet<PhysicalAxis>());
+        private readonly Atom<bool> _readsLayout = Atom(false);
 
         internal LayoutPass Pass { get; private set; } = pass;
         internal Seq<Key> Path { get; } = path;
+        internal Atom<HashMap<MethodInfo, object>> Memory => memory;
+        internal bool ReadsLayout => _readsLayout.Value;
 
-        internal View Drawn(View.Component component, Context context) {
+        internal View Drawn(View.Component component, BuildContext context) {
             try {
-                return component.Drawn(context with { Scope = Some(this) });
+                return component.Build(context with { Scope = Some(this) });
             } finally {
                 Pass = Pass with { Prior = [] };
             }
@@ -215,15 +244,33 @@ public sealed record Context(SolvedTheme Theme, Phase Phase, Tier Tier, Quantity
             return extent;
         }
 
+        internal Option<Bound<SessionLayout>> Read(Option<Bound<SessionLayout>> layout) {
+            _ = _readsLayout.Swap(static _ => true);
+            return layout;
+        }
+
         internal bool Adapts(SKSize room)
             => _read.Value.Exists(along => along.Of(room).CompareTo(along.Of(new SKSize(Pass.Width, Pass.Height))) is not 0);
+
+        internal TValue Recalled<TInputs, TValue>(TInputs inputs, Func<TInputs, TValue> build) where TInputs : notnull where TValue : notnull
+            => memory.Value.Find(build.Method)
+                .Bind(held => held is Kept<TInputs, TValue> kept && EqDefault<TInputs>.Equals(kept.Inputs, inputs) ? Some(kept.Value) : None)
+                .IfNone(() => {
+                    TValue made = build(inputs);
+                    _ = memory.Swap(slots => slots.AddOrUpdate(build.Method, new Kept<TInputs, TValue>(inputs, made)));
+                    return made;
+                });
     }
 
+    public StyleSheet Sheet => Enclosing.Map(static cascade => cascade.Sheet).IfNone(Theme.Sheet);
     internal Option<Cascade> Enclosing { get; init; }
     internal Option<Measurement> Scope { get; init; }
     public Option<Seq<Key>> Hovered { get; init; }
     public float Width { get => Scope.Fold(field, static (width, scope) => scope.Offered(PhysicalAxis.Horizontal, width)); init; } = Width;
     public float Height { get => Scope.Fold(field, static (height, scope) => scope.Offered(PhysicalAxis.Vertical, height)); init; } = float.PositiveInfinity;
+
+    [Description("What a person folded, pinned, sized and typed in this pane, kept by the session showing it")]
+    public Option<Bound<SessionLayout>> Layout { get => Scope.Fold(field, static (layout, scope) => scope.Read(layout)); init; }
 
     public bool RightToLeft => Format.Culture.TextInfo.IsRightToLeft;
 
@@ -231,14 +278,23 @@ public sealed record Context(SolvedTheme Theme, Phase Phase, Tier Tier, Quantity
         => Hovered.Exists(path => new Key.Path([key]).Segments is { IsEmpty: false } run
             && new Key.Path(path).Segments.AsSpan().IndexOf(run.AsSpan()) >= 0);
 
+    private Cascade Cascade => Enclosing.IfNone(() => Cascade.Root(Theme, Theme.Over(Tier, None), Tier));
+
+    public T Style<T>() where T : Monoid<T> => Cascade.Sheet.Of<T>();
+
+    internal float Length(StyleRole role, LengthProperty length) => Cascade.Resolve(role, [])[length];
+
+    [Description("Keeps what a static function made of equal inputs, for as long as the component stays at its place")]
+    public TValue Remembered<TInputs, TValue>(TInputs inputs, Func<TInputs, TValue> build) where TInputs : notnull where TValue : notnull
+        => Scope.Map(scope => scope.Recalled(inputs, build)).IfNone(() => build(inputs));
+
     public SKSize Measure(View view, Option<SKSize> offered = default) {
         SKSize asked = offered.IfNone(() => new SKSize(Width, Height));
         SKSize room = new(float.MaxNumber(0f, asked.Width), float.MaxNumber(0f, asked.Height));
-        LayoutPass pass = Scope.Map(static held => held.Pass).IfNone(() => new LayoutPass([], [], Theme.Host.Fonts, Format, Tier, Width) { Hovered = Hovered })
+        LayoutPass pass = Scope.Map(static held => held.Pass).IfNone(() => new LayoutPass([], [], Theme.Host.Fonts, Format, Tier, Width) { Hovered = Hovered, Layout = Layout })
             with { Width = float.MinNumber(room.Width, Width), Height = room.Height };
         Seq<Key> path = Scope.Map(static held => held.Path).IfNone([]).Add(view.Key.IfNone(static () => new Key.Position(0)));
-        Cascade cascade = Enclosing.IfNone(() => Cascade.Root(Theme, Theme.Over(Tier, None), Tier));
-        return Layouts.Preferred(pass, Layouts.Built(pass, cascade, path, view, pass.Prior.Find(path), Some(room)), room);
+        return Layouts.Preferred(pass, Layouts.Built(pass, Cascade, path, view, pass.Prior.Find(path), Some(room)), room);
     }
 }
 
@@ -274,7 +330,7 @@ public sealed record ElementStyle(Option<StyleRole> Role) {
 public sealed record Behavior : Monoid<Behavior> {
     public static Behavior None { get; } = new();
 
-    public Option<Part> Part { get; init; }
+    public Option<Interaction> Interaction { get; init; }
     public Seq<Command<Unit>> Menu { get; init; }
     public Option<View> Help { get; init; }
     public Option<Uri> Link { get; init; }
@@ -288,7 +344,7 @@ public sealed record Behavior : Monoid<Behavior> {
         => ReferenceEquals(this, None) ? rhs
             : ReferenceEquals(rhs, None) ? this
             : new() {
-                Part = rhs.Part | Part,
+                Interaction = rhs.Interaction | Interaction,
                 Menu = Menu + rhs.Menu,
                 Help = rhs.Help | Help,
                 Link = rhs.Link | Link,
@@ -318,10 +374,10 @@ public closed record Trigger {
 
     public sealed record Held : Trigger;
 
-    internal Seq<Act> Acts
+    internal Seq<InputAction> Acts
         => this switch {
-            Press or Typed => [Act.Press, Act.Confirm],
-            Secondary or Held => [Act.ShowMenu],
+            Press or Typed => [InputAction.Press, InputAction.Confirm],
+            Secondary or Held => [InputAction.ShowMenu],
             Hover => [],
         };
 

@@ -15,6 +15,8 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/traversal.hpp"
 #include "displays.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
@@ -26,6 +28,10 @@
 #include "rhino/identities.hpp"
 #include "rhino/threads.hpp"
 #include "views.hpp"
+
+using data::outcomes::borrowed;
+using data::outcomes::each;
+using data::outcomes::traverse;
 
 namespace rhino::viewport {
 
@@ -70,7 +76,7 @@ struct Settings {
     auto remember(rhino_viewport_flags field, auto& target, auto revert) -> void {
         const auto serial = target.RuntimeSerialNumber();
         changes.emplace_back(field, serial, [serial, undo = std::move(revert)] {
-            return values::borrowed(std::remove_reference_t<decltype(target)>::FromRuntimeSerialNumber(serial))
+            return borrowed(std::remove_reference_t<decltype(target)>::FromRuntimeSerialNumber(serial))
                 .transform([&](auto& host) { return values::build_from([&] { return std::invoke(undo, host); }); })
                 .value_or(values::all());
         });
@@ -87,9 +93,7 @@ struct Settings {
 namespace {
 
 auto draw_list(std::span<const rhino_object> objects) -> std::expected<ObjectArray, values::Rhino_error> {
-    return values::traverse(objects, values::object_of).and_then([](const auto& resolved) static {
-        return values::simple_array_of(resolved, [](const CRhinoObject& object) static { return &object; });
-    });
+    return traverse(objects, values::object_of).and_then([](const auto& resolved) static { return values::simple_array_of(resolved, [](const CRhinoObject& object) static { return &object; }); });
 }
 
 auto set_objects(Settings& held, CRhinoDisplayPipeline& pipeline, const rhino_viewport_settings& request) -> std::expected<void, values::Rhino_error> {
@@ -133,20 +137,20 @@ auto change_settings(Settings& held, CRhinoViewport& viewport, const rhino_viewp
                     return held.apply(field, target, engine.GetMultiSampleMode(), write, request.samples);
                 });
             });
-        case rhino_viewport_flags_model_pose:
-            return values::check(std::bit_cast<ON_Xform>(request.model_pose)).transform([&](const ON_Xform& pose) {
+        case rhino_viewport_flags_model_xform:
+            return values::check(std::bit_cast<ON_Xform>(request.model_xform)).transform([&](const ON_Xform& xform) {
                 ON_Xform prior;
                 viewport.GetModelXform(prior);
                 held.remember(field, viewport, [prior](CRhinoViewport& host) { host.SetModelXform(prior); });
-                viewport.SetModelXform(pose);
+                viewport.SetModelXform(xform);
             });
-        case rhino_viewport_flags_marked_pose:
-            return values::check(std::bit_cast<ON_Xform>(request.marked_pose)).transform([&](const ON_Xform& pose) {
+        case rhino_viewport_flags_marked_object_xform:
+            return values::check(std::bit_cast<ON_Xform>(request.marked_object_xform)).transform([&](const ON_Xform& xform) {
                 ON_Xform prior;
                 int mark{};
                 viewport.GetMarkedObjectXform(&mark, prior);
                 held.remember(field, viewport, [prior, mark](CRhinoViewport& host) { host.SetMarkedObjectXform(mark, prior); });
-                viewport.SetMarkedObjectXform(request.mark, pose);
+                viewport.SetMarkedObjectXform(request.mark, xform);
             });
         case rhino_viewport_flags_frame_rate:
             return pipeline([&](CRhinoDisplayPipeline& target) {
@@ -167,7 +171,7 @@ auto change_settings(Settings& held, CRhinoViewport& viewport, const rhino_viewp
         return std::unexpected{values::Rhino_error::invalid};
     };
     constexpr auto fields = magic_enum::enum_values<rhino_viewport_flags, magic_enum::as_flags<>>();
-    return values::each(fields | std::views::filter([&](auto field) { return magic_enum::enum_flags_test(request.flags, field); }), change);
+    return each(fields | std::views::filter([&](auto field) { return magic_enum::enum_flags_test(request.flags, field); }), change);
 }
 
 }
@@ -181,10 +185,6 @@ auto apply_settings(Displays& displays, const rhino_viewport_settings& settings)
             return change_settings(*held, viewport, settings).transform([&] { return std::move(held); });
         });
     });
-}
-
-extern "C" rhino_status rhino_viewport_frame_rate_read(uint32_t document, rhino_uuid viewport, uint32_t* frames_per_second) noexcept {
-    return values::boundary(values::borrowed(frames_per_second), [=] { return viewport_at(document, viewport).and_then(pipeline_of).transform(&CRhinoDisplayPipeline::GetFramesPerSecond); });
 }
 
 }

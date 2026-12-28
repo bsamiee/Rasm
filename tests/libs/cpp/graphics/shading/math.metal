@@ -102,12 +102,17 @@ typedef struct shading_lamp_input {
     packed_float3 radiance;
 } shading_lamp_input;
 
+typedef struct shading_shown_input {
+    lamp_rendering light;
+    float bands[metal_spectral_bands];
+} shading_shown_input;
+
 static_assert(sizeof(shading_figure_input) == 12 && alignof(shading_figure_input) == 4);
 static_assert(sizeof(shading_sample_input) == 20 && alignof(shading_sample_input) == 4);
 static_assert(sizeof(shading_mix_input) == 36 && alignof(shading_mix_input) == 4);
 static_assert(sizeof(shading_noise_input) == 152 && alignof(shading_noise_input) == 4);
 static_assert(sizeof(shading_segment_input) == 16 && sizeof(shading_slab_input) == 12);
-static_assert(sizeof(shading_film_input) == 144 && sizeof(shading_lamp_input) == 116);
+static_assert(sizeof(shading_film_input) == 144 && sizeof(shading_lamp_input) == 116 && sizeof(shading_shown_input) == 116);
 
 #ifdef __METAL_VERSION__
 
@@ -469,6 +474,13 @@ static_assert(sizeof(shading_film_input) == 144 && sizeof(shading_lamp_input) ==
             return float4(body.opaque().mapped([&](const float4 within) { return saunderson_external(within, film.binder); }).color(), 1.0F);
         }
     }());
+}
+
+[[kernel]] void shown_probe(device packed_float4* output [[buffer(0)]], const device shading_shown_input* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
+    const shading_shown_input input = inputs[index];
+    const Band_spectrum body = Band_spectrum::loaded(input.bands);
+    const float3 color = body.color();
+    output[index] = packed_float4(input.light(color, mean_level(color) * body.metamerism()), 1.0F);
 }
 
 [[kernel]] void fluorescence_probe(device packed_float4* output [[buffer(0)]], const device shading_lamp_input* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {

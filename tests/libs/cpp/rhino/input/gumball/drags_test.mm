@@ -12,9 +12,9 @@
 #include "rhino/errors.h"
 #include "rhino/geometry.h"
 #include "rhino/geometry.hpp"
-#include "rhino/input/gumball/drags.hpp"
-#include "rhino/input/gumball/frames.h"
-#include "rhino/widgets/interaction/transforms.hpp"
+#include "rhino/input/gumball/gumballs.h"
+#include "rhino/input/gumball/gumballs.hpp"
+#include "rhino/widgets/interaction/getters.hpp"
 #include "rhino_host/headless_document.hpp"
 #include "rhino_host/library_session.hpp"
 
@@ -22,8 +22,11 @@
 
 TEST_CASE_PERSISTENT_FIXTURE(test::Headless_document, "An invalid gumball fails before the headless drag refusal and publishes no transform", test::Headless_document::tags) {
     REQUIRE(ready());
-    constexpr auto direction = [](double x, double y) static { return rhino_vector{.x = x, .y = y, .z = 0.0}; };
-    static constexpr std::array partial_compass{direction(1.0, 0.0), direction(-1.0, 0.0), direction(0.0, 1.0), direction(0.0, -1.0)};
+    static constexpr rhino_gumball_steps unstepped{};
+    static constexpr rhino_gumball_steps backward{.move = -1.0};
+    static constexpr rhino_gumball_steps unmeasured{.turn = std::numeric_limits<double>::quiet_NaN()};
+    static constexpr rhino_gumball_uvn compass{.east = {.x = 1.0, .y = 0.0, .z = 0.0}, .active_edge = -1};
+    static constexpr rhino_gumball_uvn absent_edge{.east = compass.east, .active_edge = 0};
     constexpr auto unknown = static_cast<rhino_gumball_control_flags>(rhino_gumball_control_flags_extrude_z << 1U);
     const auto [configure, expected] = GENERATE(table<void (*)(rhino_gumball&), rhino_status>(
         {{[](rhino_gumball&) static {}, rhino_status_unsupported},
@@ -32,26 +35,25 @@ TEST_CASE_PERSISTENT_FIXTURE(test::Headless_document, "An invalid gumball fails 
             {[](rhino_gumball& row) static { row.appearance.cut_axes = 8U; }, rhino_status_invalid},
             {[](rhino_gumball& row) static { row.appearance.extend_axes = 4U; }, rhino_status_unsupported},
             {[](rhino_gumball& row) static { row.appearance.extend_axes = 3U; }, rhino_status_invalid},
-            {[](rhino_gumball& row) static { row.move_step = -1.0; }, rhino_status_out_of_range},
-            {[](rhino_gumball& row) static { row.turn_step = std::numeric_limits<double>::quiet_NaN(); }, rhino_status_out_of_range},
+            {[](rhino_gumball& row) static { row.steps = &backward; }, rhino_status_out_of_range},
+            {[](rhino_gumball& row) static { row.steps = &unmeasured; }, rhino_status_out_of_range},
             {[](rhino_gumball& row) static {
-                 row.move_step = 1.0;
-                 row.kind = rhino_gumball_drag_kind_whole;
+                 row.uvn = &compass;
+                 row.steps = nullptr;
              },
                 rhino_status_invalid},
             {[](rhino_gumball& row) static { row.frame.scale_mode = 4; }, rhino_status_unsupported},
             {[](rhino_gumball& row) static { row.frame.scale_mode = 5; }, rhino_status_invalid},
             {[](rhino_gumball& row) static { row.object_count = 1U; }, rhino_status_invalid},
-            {[](rhino_gumball& row) static { row.direction_count = partial_compass.size(); }, rhino_status_invalid}}));
+            {[](rhino_gumball& row) static { row.uvn = &absent_edge; }, rhino_status_invalid}}));
     rhino_gumball request{};
     request.document = serial();
-    request.directions = partial_compass.data();
-    request.kind = rhino_gumball_drag_kind_stepped;
+    request.steps = &unstepped;
     request.appearance.controls = rhino_gumball_control_flags_translate_x;
-    request.frame = {.plane = rhino::values::plane_record(ON_Plane::World_xy), .scale_grip_distance = {.x = 1.0, .y = 2.0, .z = 3.0}, .scale_mode = 1, .reserved = 0U};
+    request.frame = {.plane = rhino::values::plane_record(ON_Plane::World_xy), .scale_grip_distance = {.x = 1.0, .y = 2.0, .z = 3.0}, .scale_mode = 1, .extend_axes = 0U};
     configure(request);
     CAPTURE(request.appearance.controls, request.appearance.cut_axes, request.appearance.extend_axes);
-    CAPTURE(request.move_step, request.turn_step, request.frame.scale_mode, request.kind, request.object_count, request.direction_count);
+    CAPTURE(request.frame.scale_mode, request.object_count, request.steps != nullptr, request.uvn != nullptr);
     rhino_gumball_drag drag{};
     drag.frame = request.frame;
     drag.mode = gb_mode_scalez;

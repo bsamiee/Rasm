@@ -1,12 +1,10 @@
 using System.Numerics;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Values;
-using Rasm.Skia.Accessibility;
-using Rasm.Skia.Controls.Fields;
+using Rasm.Skia.Figures;
 using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
-using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
 using SkiaSharp;
 
@@ -26,6 +24,8 @@ public sealed record ImageRegistration {
     };
 
     internal static ElementStyle Clipped { get; } = ElementStyle.Styled(new StyleRole(), Viewport);
+    internal static ViewStyle IsolatedGroup { get; } = Viewport with { Blend = SKBlender.CreateBlendMode(SKBlendMode.SrcOver) };
+    internal static ElementStyle Isolated { get; } = ElementStyle.Styled(new StyleRole(), IsolatedGroup);
 
     public static ImageRegistration Whole { get; } = new();
 
@@ -49,15 +49,12 @@ public sealed record ImageRegistration {
     internal static SKRect Bounds(UnitRect bounds)
         => new SKRect(bounds.Low.X, bounds.Low.Y, bounds.High.X, bounds.High.Y).Standardized;
 
-    public static ImageRegistration FromUnit(UnitRect bounds, SKEncodedOrigin orientation = SKEncodedOrigin.TopLeft)
-        => new() { Window = Bounds(bounds), Orientation = orientation };
+    public static ImageRegistration FromUnit(UnitRect bounds) => new() { Window = Bounds(bounds) };
 
-    public static Option<ImageRegistration> FromPixels(SKRect bounds, SKSize sourceSize, SKEncodedOrigin orientation = SKEncodedOrigin.TopLeft)
+    public static Option<ImageRegistration> FromPixels(SKRect bounds, SKSize sourceSize)
         => ImageRules.FinitePositive(sourceSize)
-            ? Some(new ImageRegistration {
-                Window = ImageFit.Mapping(SKRect.Create(sourceSize), Unit).MapRect(bounds.Standardized),
-                Orientation = orientation,
-            }).Filter(static registration => registration.IsValid)
+            ? Some(new ImageRegistration { Window = ImageFit.Mapping(SKRect.Create(sourceSize), Unit).MapRect(bounds.Standardized) })
+                .Filter(static registration => registration.IsValid)
             : None;
 
     public Option<Vector2> ToSource(Vector2 displayed, Option<SKSize> displayPoints = default)
@@ -77,9 +74,6 @@ public sealed record ImageRegistration {
            where ImageRules.FinitePositive(window.Size)
            select new ImageRegistration { Window = window, Orientation = orientation };
 
-    public Option<ImageRegistration> Slice(PhysicalAxis along, float start, float end)
-        => end > start ? Subregion(along.Spanned(Unit, start, end - start)) : None;
-
     public Option<SKMatrix> Projection(SKSize displayPoints)
         => IsValid && ImageRules.FinitePositive(displayPoints)
             ? Some(Transform.Fold(ImageFit.Mapping(Window, Unit).PostConcat(Origin), (mapped, extra) => {
@@ -88,8 +82,12 @@ public sealed record ImageRegistration {
             })).Filter(InputCoordinates.IsFinite)
             : None;
 
+    internal ImageRegistration Cropped(SKRect crop, SKSizeI sourcePixels)
+        => !ImageRules.FinitePositive(crop.Size) || crop == SKRect.Create(sourcePixels) ? this
+            : this with { Window = ImageFit.Mapping(Unit, ImageFit.Mapping(SKRect.Create(sourcePixels), Unit).MapRect(crop)).MapRect(Window) };
+
     private static Option<Vector2> Mapped(SKMatrix matrix, Vector2 point)
-        => Some(InputCoordinates.Projected(Vector4.Transform(point, (SKMatrix44)matrix))).Filter(InputCoordinates.IsFinite).Map<Vector2>(static at => at);
+        => Some<Vector2>(InputCoordinates.Projected(Vector4.Transform(point, (SKMatrix44)matrix))).Filter(Figure.Placeable);
 
     private static (int XX, int XY, int YX, int YY) Axes(SKMatrix matrix) {
         int sign = float.Sign(matrix.Persp2);
@@ -175,11 +173,13 @@ public sealed record ImageRegistration {
             : Turned(Window == Unit ? content : ImageView.Projected(content, Window).IfNone(View.Empty).Grown(),
                 sourceSize.Map(size => new SKSize(size.Width * Window.Width, size.Height * Window.Height)).Filter(ImageRules.FinitePositive));
 
-    public View Place(ItemPicture picture, Func<ItemPicture.Live, Option<Fin<ImageSource>>> pictures, ImageRules rules, Option<ElementStyle> backing = default) {
+    internal View Place(ItemPicture picture, ImageRules rules, Option<ElementStyle> backing = default) {
         return picture switch {
-            ItemPicture.Still still => backing.IfNone(ElementStyle.None).Behind(Place(still.Source, rules)),
+            ItemPicture.Loaded { Content: var content } => content.Current.Map(source => backing.IfNone(ElementStyle.None).Behind(Place(source, rules)))
+                .Map(view => content is Content<ImageSource>.Pending ? view.WithState(StyleState.Busy) : view)
+                .IfNone(() => backing.IfNone(StyleRole.Well).Stated(content)),
             ItemPicture.Drawn drawn => Drawn(drawn),
-            ItemPicture.Live live => new LivePicture(live) { Shown = pictures(live), Rules = rules, Registration = this, Backing = backing.IfNone(ImageBacking.Well) },
+            ItemPicture.Live live => new LivePicture(live) { Rules = rules, Registration = this, Backing = backing.IfNone(StyleRole.Well) },
         };
 
         View Drawn(ItemPicture.Drawn drawn) {
@@ -187,7 +187,7 @@ public sealed record ImageRegistration {
                 Footprint = drawn.Footprint.Filter(ImageRules.FinitePositive) || rules.Footprint.Filter(ImageRules.FinitePositive),
                 FootprintPolicy = drawn.FootprintPolicy.Inherit(rules.FootprintPolicy),
             };
-            return backing.IfNone(ElementStyle.None).Behind(Place(LivePicture.Propagate(drawn.View, inherited, pictures), inherited.Footprint));
+            return backing.IfNone(ElementStyle.None).Behind(Place(LivePicture.Propagate(drawn.View, inherited), inherited.Footprint));
         }
     }
 
@@ -205,60 +205,7 @@ public sealed record ImageRegistration {
                 let span = new Vector2(raw.Width, raw.Height)
                 from plane in PlotPlane.Cartesian.FromBounds(SKRect.Create(shown), PhysicalAxis.Vertical).ToOption()
                 select (View)new View.Plotted(plane with { FrameAspect = plane.Proportion },
-                    new Pinned((new Vector2(shown.Width, shown.Height) - span) / 2f, turned) { Span = span }) { Style = Clipped })
+                    new Positioned((new Vector2(shown.Width, shown.Height) - span) / 2f, turned) { Span = span }) { Style = Clipped })
             .IfNone(() => Transform.IsNone && !Transposed ? turned : new View.Layers(turned.Grown()) { Style = Clipped });
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public static class ImageBacking {
-    private static readonly StyleRole s_surface = new();
-    private static readonly ColorValue s_light = new ColorValue.Ground();
-    private static readonly Seq<Paint> s_checker = [Paint.Effect.Validated(
-        """
-        uniform float cell;
-        layout(color) uniform half4 light;
-        layout(color) uniform half4 dark;
-        half4 main(float2 p) {
-            float2 q = floor(p / (cell > 0.0 ? cell : 1.0));
-            half4 c = mod(q.x + q.y, 2.0) < 1.0 ? light : dark;
-            return half4(c.rgb * c.a, c.a);
-        }
-        """,
-        colors: [("light", new ColorValue.Current(ContextColor.Text)), ("dark", new ColorValue.Data())],
-        lengths: [("cell", LengthProperty.Spacing)]).ThrowIfFail()];
-
-    public static ElementStyle Well { get; } = new(StyleRole.Well);
-
-    public static ElementStyle Filled(params Seq<Paint> fills) => ElementStyle.Styled(s_surface, ImageRegistration.Viewport with { Clips = None, Fills = fills });
-
-    public static ElementStyle Checkerboard(Option<StyleLength> cell = default, Option<ColorValue> light = default, Option<ColorValue> dark = default)
-        => ElementStyle.Styled(s_surface, ImageRegistration.Viewport with {
-            Clips = None,
-            Fills = s_checker,
-            Text = light.IfNone(s_light),
-            Lengths = ImageRegistration.Viewport.Lengths.Add(LengthProperty.Spacing, cell.IfNone(static () => new StyleLength(8f))),
-        }) with {
-            Series = new DataSeries(0u) {
-                Color = dark.IfNone(() => new ColorValue.Mixed(light.IfNone(s_light), new ColorValue.Ink(Ink.Strong), Fraction.Create(0.14f))),
-            },
-        };
-
-    extension(ElementStyle backing) {
-        internal View Behind(View content) => backing == ElementStyle.None ? content : new View.Layers(backing.Drawn(), content.Grown());
-
-        internal View Drawn(HashSet<StyleState> states = default, params Seq<View> content)
-            => new View.Layers(content) { Style = backing with { States = backing.States + states } }.Grown();
-
-        internal View Stated<T>(Content<T> content) where T : notnull {
-            Option<string> message = content is Content<T>.Failed failed ? Some(failed.Error.Message) : content.Message;
-            return backing.Drawn(content.States, message.Map<View>(static text => new View.Fitted(
-                new View.Flex(PhysicalAxis.Vertical, new View.Text(text) { Role = TypeRole.Note, MaxLines = 3 }) { Align = UnitPoint.Center }.Grown(),
-                View.Empty) { Along = PhysicalAxis.Vertical }).ToSeq()) with {
-                Behavior = Behavior.None with { Help = message.Map<View>(static text => new View.Text(text) { Role = TypeRole.Note }) },
-                Spoken = Accessible.Derived with { Role = content is Content<T>.Pending ? AccessRole.ProgressBar : AccessRole.Status, Help = message },
-            };
-        }
     }
 }

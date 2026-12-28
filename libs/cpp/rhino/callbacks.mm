@@ -8,13 +8,19 @@
 #include <atomic>
 #include <cstddef>
 #include <expected>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <utility>
 
 #include "arguments.hpp"
 #include "boundary.hpp"
+#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/traversal.hpp"
 #include "errors.hpp"
+
+using data::outcomes::borrowed;
+using data::outcomes::iterate;
 
 namespace rhino::values {
 
@@ -52,11 +58,13 @@ struct Protected_region::Queue {
 
     auto drain() noexcept -> void {
         const Protected_region region;
-        exhaust(gate.run([this] noexcept { return borrowed(tail.load(std::memory_order::relaxed)); }), [this](Retire_node& last) {
-            auto retired = pop();
-            const auto remaining = retired && retired.get() != &last ? std::optional<Retire_node&>{last} : std::nullopt;
-            contain([&] { retired.reset(); });
-            return remaining;
+        std::ranges::for_each(gate.run([this] noexcept { return borrowed(tail.load(std::memory_order::relaxed)); }), [this](Retire_node& last) {
+            iterate(std::ref(last), [this](std::reference_wrapper<Retire_node> until) {
+                auto retired = pop();
+                const auto remaining = retired && retired.get() != &until.get() ? std::optional{until} : std::nullopt;
+                contain([&] { retired.reset(); });
+                return remaining;
+            });
         });
     }
 };

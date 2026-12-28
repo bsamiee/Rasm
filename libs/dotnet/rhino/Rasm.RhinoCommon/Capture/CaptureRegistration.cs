@@ -2,7 +2,6 @@ using System.Drawing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rhino;
@@ -54,7 +53,7 @@ public sealed class CaptureRegistration {
             select current).OnMainThread;
 
     private static (HashSet<Guid> Objects, HashMap<Guid, uint> Clips) Visibility(RhinoDoc doc, RhinoViewport viewport) {
-        ActiveSpace space = Viewports.SpaceIn(viewport) == Space.Page ? ActiveSpace.PageSpace : ActiveSpace.ModelSpace;
+        ActiveSpace space = Viewports.SpaceIn(viewport).Key;
         Guid view = viewport.Id;
         HashSet<int> shown = toHashSet(doc.Layers.Where(layer => !layer.IsDeleted && layer.IsVisible && layer.PerViewportIsVisible(view))
             .Select(static layer => layer.Index));

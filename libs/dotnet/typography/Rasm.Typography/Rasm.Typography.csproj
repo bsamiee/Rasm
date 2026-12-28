@@ -4,7 +4,7 @@
 
     <PropertyGroup>
         <Version>0.1.0</Version>
-        <Description>Shape, lay out, justify, hit test and edit text in any script and direction, and draw it on a Skia canvas</Description>
+        <Description>Set, justify, measure and edit text in any script and direction, draw it on a Skia canvas and turn it into outlines to cut or engrave</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
@@ -25,6 +25,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Projects">
+        <ProjectReference Include="../../geometry/Rasm.Geometry/Rasm.Geometry.csproj" />
         <ProjectReference Include="../../data/Rasm.Traversals/Rasm.Traversals.csproj" />
     </ItemGroup>
 </Project>

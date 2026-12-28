@@ -18,6 +18,7 @@
 #include <string>
 #include <utility>
 
+#include "data/outcomes/borrowed.hpp"
 #include "displays.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
@@ -34,6 +35,9 @@
 #include "rhino/registrations.hpp"
 #include "rhino/text.hpp"
 #include "rhino/threads.hpp"
+#include "rhino/views.h"
+
+using data::outcomes::borrowed;
 
 namespace rhino::viewport {
 
@@ -81,7 +85,7 @@ Frame_start::~Frame_start() {
 auto Frame_start::ExecConduit(CRhinoDisplayPipeline& pipeline, UINT, bool&) -> bool {
     const values::Protected_region region;
     values::contain([&] {
-        const auto channel = values::borrowed(m_pChannelAttrs);
+        const auto channel = borrowed(m_pChannelAttrs);
         const auto fill_of = [&](const CRhinoViewport& shown) {
             rhino_frame_fill fill{};
             const rhino_frame_start frame{
@@ -204,14 +208,6 @@ auto create() noexcept -> ON_Object* _Nullable {
 
 constexpr auto creators = []<std::size_t... Index>(std::index_sequence<Index...>) static { return std::array{&create<Index>...}; }(std::make_index_sequence<slot_count>{});
 
-constexpr auto reset_views = [](CRhinoDoc& document) static { document.ResetViewPipelines(); };
-
-auto reset_pipelines() -> void {
-    ON_SimpleArray<unsigned int> open;
-    CRhinoDoc::GetDocList(open);
-    std::ranges::for_each(open, [](unsigned int serial) static { std::ranges::for_each(values::borrowed(CRhinoDoc::FromRuntimeSerialNumber(serial)), reset_views); });
-}
-
 auto identity_of(Slot& slot, std::size_t index, const ON_UUID& id) -> const ON_ClassId& {
     const auto claim = [&] -> const ON_ClassId& {
         ON_String text;
@@ -223,13 +219,23 @@ auto identity_of(Slot& slot, std::size_t index, const ON_UUID& id) -> const ON_C
 
 Pipeline::~Pipeline() {
     values::contain([this] {
-        std::ranges::for_each(values::borrowed(identity), [](const ON_ClassId& registered) static {
+        std::ranges::for_each(borrowed(identity), [](const ON_ClassId& registered) static {
             UnregisterDisplayPipeline(&registered);
             reset_pipelines();
         });
     });
 }
 
+}
+
+auto reset_pipelines(std::optional<const CRhinoDoc&> spared) -> void {
+    ON_SimpleArray<unsigned int> open;
+    CRhinoDoc::GetDocList(open);
+    auto others = open
+                  | std::views::transform([](unsigned int serial) static { return borrowed(CRhinoDoc::FromRuntimeSerialNumber(serial)); })
+                  | std::views::join
+                  | std::views::filter([spared](const CRhinoDoc& document) { return !spared || &*spared != &document; });
+    std::ranges::for_each(others, &CRhinoDoc::ResetViewPipelines);
 }
 
 auto register_pipeline(Displays& displays, const rhino_pipeline& pipeline, rhino_pipeline_callbacks callbacks) -> std::expected<rhino_handle, values::Rhino_error> {
@@ -269,7 +275,7 @@ auto add_frame_start(Displays& displays, rhino_frame_start_callbacks callbacks) 
     });
 }
 
-extern "C" rhino_status rhino_display_pipeline_require(rhino_uuid pipeline) noexcept {
+extern "C" rhino_status rhino_display_pipeline_find(rhino_uuid pipeline) noexcept {
     return values::boundary([pipeline] {
         return values::require_main_thread().and_then([pipeline] {
             RegisteredPipeline found{};
@@ -279,7 +285,7 @@ extern "C" rhino_status rhino_display_pipeline_require(rhino_uuid pipeline) noex
 }
 
 extern "C" rhino_status rhino_display_pipelines_reset(uint32_t document) noexcept {
-    return values::boundary([document] { return values::require_main_thread().and_then([document] { return values::document_of(document); }).transform(reset_views); });
+    return values::boundary([document] { return values::require_main_thread().and_then([document] { return values::document_of(document); }).transform(&CRhinoDoc::ResetViewPipelines); });
 }
 
 }

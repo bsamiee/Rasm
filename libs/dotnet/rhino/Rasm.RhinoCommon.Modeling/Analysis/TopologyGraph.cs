@@ -73,12 +73,17 @@ public sealed record TopologyGraph(IUndirectedGraph<int, TaggedUndirectedEdge<in
         return components;
     }
 
+    internal static Seq<int> Numbered(ForestDisjointSet<int> sets, int count) {
+        int[] roots = [.. Enumerable.Range(0, count).Select(sets.FindSet)];
+        FrozenDictionary<int, int> numbers = roots.Distinct().Index().ToFrozenDictionary(static row => row.Item, static row => row.Index);
+        return toSeq(roots.Select(root => numbers[root])).Strict();
+    }
+
     private static TopologyGraph Network(Seq<Curve> curves, Seq<Seq<int>> near, bool dual) {
         ForestDisjointSet<int> ends = Partition(Enumerable.Range(0, near.Count),
             near.SelectMany(static (found, end) => found.Filter(other => other > end).Map(other => (end, other))));
-        int[] roots = [.. Enumerable.Range(0, near.Count).Select(ends.FindSet)];
-        FrozenDictionary<int, int> labels = roots.Distinct().Index().ToFrozenDictionary(static row => row.Item, static row => row.Index);
-        Seq<(int Start, int End)> spans = curves.Map((_, curve) => (Start: labels[roots[2 * curve]], End: labels[roots[2 * curve + 1]])).Strict();
+        Seq<int> joints = Numbered(ends, near.Count);
+        Seq<(int Start, int End)> spans = curves.Map((_, curve) => (Start: joints[2 * curve], End: joints[2 * curve + 1])).Strict();
         Func<int, double> length = memoUnsafe((int curve) => Passable(curves[curve].GetLength()));
         return dual
             ? Build(
@@ -88,7 +93,7 @@ public sealed record TopologyGraph(IUndirectedGraph<int, TaggedUndirectedEdge<in
                     .SelectMany(static joint => Across(joint.Key, joint)),
                 edge => (length(edge.Source) + length(edge.Target)) / 2d)
             : Build(
-                Enumerable.Range(0, labels.Count),
+                Enumerable.Range(0, ends.SetCount),
                 spans.Map(static (span, curve) => Edge(span.Start, span.End, curve)),
                 edge => length(edge.Tag));
     }

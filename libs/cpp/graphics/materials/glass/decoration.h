@@ -10,6 +10,7 @@
 #include "forming.h"
 #include "graphics/materials/layouts/units.h"
 #include "graphics/materials/structure/constituents.h"
+#include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/gaussian_field.h"
 #include "graphics/shading/fields/noise.h"
@@ -39,7 +40,7 @@ typedef struct ROLE(finish, 0.2F) material_etching {
     material_face face MEANING("Pits the acid or the grit leaves. At a roughness of 0 the body keeps its own");
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the open stencil that is cut, 0 for a face left alone");
     float pitch PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance between islands of a spattered resist, 0 without one") USUAL(0.0002F, 0.003F);
-    float raggedness PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Departure of the outline of an island each halving of that distance keeps") USUAL(0.2F, 0.6F);
+    float hurst PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Hurst exponent of the outline of an island, 1 for smooth bays, 0.4 for ragged ones and 4 for one size alone") USUAL(0.4F, 1.0F);
     float depth PARAMETER(parameter_unit_meter, -0.002F, 0.02F, "Matter taken off where it is cut. Below 0 the mold was cut, and its bite stands up on the part") USUAL(-0.0002F, 0.002F);
     float undercut PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Width of the wall around an island over that depth");
     uint32_t seed MEANING("Draw of the resist");
@@ -100,7 +101,7 @@ typedef struct ROLE(finish, 0.5F) material_glass_enamel {
 
 [[gnu::always_inline]] inline auto material_etching::operator()(const Surface_state held) const -> Surface_state {
     const auto bitten = [&] {
-        const Dual<2> resist = ruggedness(held.stock, float3(pitch), raggedness, seed);
+        const Dual<2> resist = rough(held.stock, pitch, hurst, seed);
         return patches(resist, share, metal::length(resist.slope) * safe_div(undercut * metal::abs(depth), held.stock.footprint()));
     };
     const auto cut = [&] {

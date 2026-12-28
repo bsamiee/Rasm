@@ -56,6 +56,53 @@ public sealed class DefinitionsTests {
         Assert.Equal(painted, held.ThrowIfFail());
     }
 
+    [Fact]
+    public async Task MembersAreKnownByTheirFirstIdThroughAnEditAMoveAndARefusedEdit() {
+        using Point first = new(Point3d.Origin);
+        using Point second = new(new Point3d(2, 3, 5));
+        (Guid[] original, Guid[] unchanged, Guid[] present, Guid[] known) = await RhinoHost.RunAsync(RhinoHost.Headless(doc => {
+            IO<Unit> Renamed(Guid id, string name) => Definitions.EditMembers(doc, id, _ => [
+                Step.Set<ObjectAttributes, string>(static held => held.Name, static (held, next) => held.Name = next, name),
+            ]);
+            Guid[] Ids(Guid id) => [.. Assert.IsType<InstanceDefinition>(doc.InstanceDefinitions.FindId(id)).GetObjects().Select(static member => member.Id)];
+            return from definition in Definitions.Add(doc, new DefinitionMetadata("Panel"), Point3d.Origin, [new GeometryPair(first, None), new GeometryPair(second, None)])
+                   let original = Ids(definition)
+                   from idle in Definitions.EditMembers(doc, definition, static _ => [])
+                   let unchanged = Ids(definition)
+                   from refused in Commits.Commit(doc, "Outer", Commits.Write(doc, Renamed(definition, "Refused") >> IO.fail<Unit>(Errors.Closed)).Try().Run().As())
+                   from moved in Definitions.MoveBasePoint(doc, definition, new Point3d(1, 1, 1))
+                   from renamed in Renamed(definition, "Kept")
+                   let present = Ids(definition)
+                   from names in IO.lift(() => PlacedRecord.Names(Assert.IsType<InstanceDefinition>(doc.InstanceDefinitions.FindId(definition))))
+                   select (original, unchanged, present, present.Select(id => names[id]).ToArray());
+        }));
+
+        Assert.Equal(original, unchanged);
+        Assert.Empty(present.Intersect(original));
+        Assert.Equal(original, known);
+    }
+
+    [Fact]
+    public async Task GeometryGivenAnewIsKnownByTheIdOfTheMemberItMatches() {
+        using Point first = new(Point3d.Origin);
+        using Point second = new(new Point3d(2, 3, 5));
+        using Point added = new(new Point3d(7, 11, 13));
+        (HashMap<Point3d, Guid> before, HashMap<Point3d, Guid> after) = await RhinoHost.RunAsync(RhinoHost.Headless(doc => {
+            HashMap<Point3d, Guid> Known(Guid id) {
+                InstanceDefinition panel = Assert.IsType<InstanceDefinition>(doc.InstanceDefinitions.FindId(id));
+                return PlacedRecord.Names(panel).Map(names => toHashMap(panel.GetObjects().Select(member => (Assert.IsType<Point>(member.Geometry).Location, names[member.Id])))).ThrowIfFail();
+            }
+
+            return from definition in Definitions.Add(doc, new DefinitionMetadata("Panel"), Point3d.Origin, [new GeometryPair(first, None), new GeometryPair(second, None)])
+                   let before = Known(definition)
+                   from written in Definitions.ModifyGeometry(doc, definition, [new GeometryPair(added, None), new GeometryPair(second, None), new GeometryPair(first, None)])
+                   select (before, Known(definition));
+        }));
+
+        Assert.Equal((before[first.Location], before[second.Location]), (after[first.Location], after[second.Location]));
+        Assert.DoesNotContain(after[added.Location], before.Values);
+    }
+
     // --- [REFUSALS]
 
     [Theory]
@@ -71,6 +118,23 @@ public sealed class DefinitionsTests {
 
         Expect.FailedReason(removed, RhinoReason.Taken);
         Assert.Equal(1, placed);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ABlockOneLeaderDrawsAsItsOwnArrowIsTakenAndKept(bool purge) {
+        using Point point = new(Point3d.Origin);
+        (Fin<Unit> removed, bool kept) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+            (from definition in Definitions.Add(doc, new DefinitionMetadata("Arrow"), Point3d.Origin, [new GeometryPair(point, None)])
+             from leader in use(() => Leader.Create("Note", Plane.WorldXY, doc.DimStyles.Current, [Point3d.Origin, new Point3d(5, 5, 0), new Point3d(9, 5, 0)]))
+             from pointed in IO.lift(() => (leader.LeaderArrowType, leader.LeaderArrowBlockId) = (DimensionStyle.ArrowType.UserBlock, definition))
+             from drawn in Calls.Accepted(() => doc.Objects.AddLeader(leader) != Guid.Empty)
+             from attempt in Definitions.Remove(doc, definition, purge ? Prune.Purge : Prune.Delete).Try().Run().As()
+             select (attempt, doc.InstanceDefinitions.Find(definition, ignoreDeletedInstanceDefinitions: true) is not null)).Bracket()));
+
+        Expect.FailedReason(removed, RhinoReason.Taken);
+        Assert.True(kept);
     }
 
     [Fact]

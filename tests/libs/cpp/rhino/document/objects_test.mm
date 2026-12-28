@@ -1,5 +1,4 @@
 #include <catch2/catch_test_macros.hpp>
-#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <array>
@@ -7,31 +6,14 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
-#include <optional>
+#include <tuple>
 #include <utility>
 #include <vector>
 
+#include "rhino/document/components.h"
 #include "rhino/document/objects.h"
 #include "rhino_host/headless_document.hpp"
 #include "rhino_host/library_session.hpp"
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-namespace {
-
-auto remove_default(const ON_Object& object, rhino_rows receiver, std::optional<std::size_t> limit = std::nullopt) -> rhino_status {
-    const auto version = ON_BinaryArchive::CurrentArchiveVersion();
-    ON_Write3dmBufferArchive archive{0U, 0U, version, ON_BinaryArchive::ArchiveOpenNURBSVersionToWrite(static_cast<unsigned int>(version), ON::Version())};
-    REQUIRE(archive.WriteObject(object));
-    const auto size = archive.SizeOfArchive();
-    return rhino_default_override_remove({.data = static_cast<const std::uint8_t*>(archive.Buffer()),
-                                             .count = std::min(size, limit.value_or(size)),
-                                             .version = archive.Archive3dmVersion(),
-                                             .opennurbs = archive.ArchiveOpenNURBSVersion()},
-        receiver);
-}
-
-}
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -49,9 +31,10 @@ TEST_CASE_METHOD(test::Headless_document, "Captive enumeration returns the origi
     CRhinoObject* placed = control.release();
     const auto id = placed->ModelObjectId();
     const rhino_object object{.document = serial(), .id = std::bit_cast<rhino_uuid>(id)};
-    const rhino_rows receiver{.context = static_cast<void*>(&placed), .receive = [](void* context, const void*, std::size_t) static {
+    const rhino_rows receiver{.context = static_cast<void*>(&placed), .receive = [](void* context, const void*, std::size_t, ON_Geometry**) static {
                                   auto*& owner = *static_cast<CRhinoObject**>(context);
                                   owner->Document()->PurgeObject(owner);
+                                  return rhino_status_done;
                               }};
     rhino_uuid reported{};
     CHECK(rhino_captives_read(object, &reported, receiver) == rhino_status_done);
@@ -59,40 +42,26 @@ TEST_CASE_METHOD(test::Headless_document, "Captive enumeration returns the origi
     CHECK(std::bit_cast<ON_UUID>(reported) == id);
 }
 
-TEST_CASE("An unreadable archive and a different object type have distinct refusals and publish no edited bytes", "[rhino][document]") {
-    ON::Begin();
-    const auto [limit, expected] = GENERATE(table<std::optional<std::size_t>, rhino_status>({{std::nullopt, rhino_status_mismatched}, {1UZ, rhino_status_invalid}}));
-    CAPTURE(limit);
-    unsigned publications{};
-    CHECK(remove_default(ON_Point{ON_3dPoint::Origin}, test::counting_rows(publications), limit) == expected);
-    CHECK(publications == 0U);
-}
-
-TEST_CASE("Removing default display overrides keeps every viewport material in its order in the reopened attributes", "[rhino][document]") {
+TEST_CASE("Clearing the default display mode keeps the mode of every viewport and what hides an object in a detail", "[rhino][document]") {
     ON::Begin();
     ON_3dmObjectAttributes attributes;
-    attributes.m_uuid = ON_CreateId();
-    const auto reference = [](const ON_UUID& viewport) static {
+    const auto reference = [](const ON_UUID& viewport, const ON_UUID& mode) static {
         ON_DisplayMaterialRef held;
         held.m_viewport_id = viewport;
-        held.m_display_material_id = ON_CreateId();
+        held.m_display_material_id = mode;
         return held;
     };
-    const std::array stated{reference(ON_CreateId()), reference(ON_nil_uuid), reference(ON_CreateId()), reference(ON_nil_uuid)};
+    const auto hidden = reference(ON_CreateId(), ON_DisplayMaterialRef::m_invisible_in_detail_id);
+    const std::array stated{reference(ON_CreateId(), ON_CreateId()), reference(ON_nil_uuid, ON_CreateId()), hidden, reference(ON_CreateId(), ON_CreateId())};
     attributes.m_dmref.Append(static_cast<int>(stated.size()), stated.data());
-    REQUIRE(attributes.m_dmref.Count() == static_cast<int>(stated.size()));
-    std::vector<std::unique_ptr<ON_Object>> decoded;
-    constexpr auto reopen = [](const rhino_archive& item) static {
-        ON_Read3dmBufferArchive reader{item.count, item.data, false, item.version, item.opennurbs};
-        std::unique_ptr<ON_Object> object;
-        const int read = reader.ReadObject(std::out_ptr(object));
-        return read == 1 ? std::move(object) : nullptr;
-    };
-    REQUIRE(remove_default(attributes, test::collecting_rows<rhino_archive, reopen>(decoded)) == rhino_status_done);
-    REQUIRE(decoded.size() == 1U);
-    const auto* reopened = ON_3dmObjectAttributes::Cast(decoded.front().get());
-    REQUIRE(reopened != nullptr);
-    CHECK(reopened->m_uuid == attributes.m_uuid);
+    const ON_3dmObjectAttributes plain;
+    REQUIRE(rhino_attributes_display_mode_set(&attributes, {}, {}) == rhino_status_done);
     const auto ids = [](const ON_DisplayMaterialRef& ref) static { return std::pair{ref.m_viewport_id, ref.m_display_material_id}; };
-    CHECK(std::ranges::equal(reopened->m_dmref, std::array{stated[0], stated[2]}, {}, ids, ids));
+    CHECK(std::ranges::equal(attributes.m_dmref, std::array{stated[0], stated[2], stated[3]}, {}, ids, ids));
+
+    constexpr auto row = [](const rhino_display_mode_override& held) static { return std::tuple{held.attributes, std::bit_cast<ON_UUID>(held.viewport), std::bit_cast<ON_UUID>(held.mode)}; };
+    std::vector<std::tuple<std::uint32_t, ON_UUID, ON_UUID>> read;
+    const std::array<const ON_3dmObjectAttributes*, 2> selection{&plain, &attributes};
+    REQUIRE(rhino_attributes_display_modes_read(selection.data(), selection.size(), test::collecting_rows<rhino_display_mode_override, row>(read)) == rhino_status_done);
+    CHECK(read == std::vector{std::tuple{1U, stated[0].m_viewport_id, stated[0].m_display_material_id}, std::tuple{1U, stated[3].m_viewport_id, stated[3].m_display_material_id}});
 }

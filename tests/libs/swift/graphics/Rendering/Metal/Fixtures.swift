@@ -20,11 +20,11 @@ extension FrameRing {
         return try await body()
     }
 
-    func faulted(after limit: Duration, behind gate: any MTLSharedEvent, _ refused: () async throws -> Void = {}) async throws {
+    func faulted(after limit: Duration, behind gate: any MTLSharedEvent, _ refused: (GPUSubmission) async throws -> Void = { _ in }) async throws {
         try await held(by: gate) {
             let command = try await submit { _ in }
             await #expect(throws: RenderingError.renderTimedOut(limit)) { try await command.completion() }
-            try await refused()
+            try await refused(command)
         }
         let answered = await AsyncTimerSequence(interval: .milliseconds(10), clock: .continuous).prefix(200).contains { _ in inFlightCount == 0 }
         try #require(answered, "The queue never answered a command it was free to start")

@@ -15,8 +15,22 @@
 #include <string_view>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 namespace bench {
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Call_site {
+    std::vector<std::string> stack;
+    double allocations;
+    double bytes;
+};
+
+struct Note {
+    std::vector<std::string_view> defects{};
+    std::vector<Call_site> sites{};
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

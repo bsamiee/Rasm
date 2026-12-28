@@ -41,8 +41,6 @@ public sealed record TextSelection(string Text, int Anchor, int Focus) {
         return (start, first == second ? start : Clamp(text, int.Max(first, second), forward: true));
     }
 
-    public Option<ImeClause> ClauseAt(int offset) => Clauses.Find(clause => offset >= clause.Start && offset < clause.End);
-
     public TextSelection WithCaret(int offset, CaretAffinity affinity = CaretAffinity.Leading) => WithRange(offset, offset, affinity);
 
     public TextSelection WithRange(int anchor, int focus, CaretAffinity affinity = CaretAffinity.Leading)
@@ -53,7 +51,7 @@ public sealed record TextSelection(string Text, int Anchor, int Focus) {
         bool reversed = anchor > focus && first < last;
         (int low, int high) = (first, last);
         if ((first > 0 && first < Length) || (last > 0 && last < Length)) {
-            Seq<int> boundaries = TextSource.Graphemes(Text, layout);
+            Seq<int> boundaries = TextLayout.Graphemes(Text, layout);
             low = TextBoundaries.Nearest(boundaries, first);
             high = first == last ? low : TextBoundaries.Nearest(boundaries, last, after: true);
         }
@@ -65,10 +63,6 @@ public sealed record TextSelection(string Text, int Anchor, int Focus) {
     }
 
     public TextSelection Unmarked() => Marked.IsSome || !Clauses.IsEmpty ? this with { Marked = None, Clauses = [] } : this;
-
-    public TextSelection Inserted(string text) => Replaced(new TextSelection(text), None, marking: false);
-
-    public TextSelection Composed(string marked, int caret) => Replaced(new TextSelection(marked, caret, caret), None, marking: true);
 
     public TextSelection Replaced(TextSelection inserted, Option<(int Start, int End)> replaced, bool marking) {
         (int start, int end) = (replaced || Marked).Map(range => ClampRange(Text, range.Start, range.End)).IfNone(() => Range);

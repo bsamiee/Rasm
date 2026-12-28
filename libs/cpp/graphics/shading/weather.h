@@ -56,6 +56,7 @@ typedef struct shading_weather_spell {
     shading_weather_wind wind;
     shading_weather_precipitation fall;
     float seconds PARAMETER(parameter_unit_second, 0.0F, 1.0e9F, "How long it lasts") USUAL(60.0F, 36000.0F);
+    float onset PARAMETER(parameter_unit_second, 0.0F, 1.0e6F, "Time over which it comes on while the spell before dies down") USUAL(0.0F, 600.0F);
     float drying PARAMETER(parameter_unit_millimeter_per_hour, 0.0F, 10.0F, "Water the air takes from a wet face. 0.05 on a still night, 0.8 in sun and wind") USUAL(0.05F, 0.8F);
     float air PARAMETER(parameter_unit_kelvin, 200.0F, 330.0F, "Temperature of the air near the ground, which thaws lying snow from 273 up") USUAL(255.0F, 300.0F);
     float sunshine PARAMETER(parameter_unit_watt_per_square_meter, 0.0F, 1500.0F, "Sunlight on a face turned to the sun, which thaws snow in such air where it strikes") USUAL(0.0F, 1000.0F);
@@ -86,7 +87,7 @@ typedef struct shading_weather_approach {
 static_assert(sizeof(shading_weather_wind) == 32U && alignof(shading_weather_wind) == 4U && __builtin_offsetof(shading_weather_wind, gust_length) == 20U);
 static_assert(sizeof(shading_weather_level) == 24U && alignof(shading_weather_level) == 4U && __builtin_offsetof(shading_weather_level, wind) == 12U);
 static_assert(sizeof(shading_weather_precipitation) == 20U && alignof(shading_weather_precipitation) == 4U);
-static_assert(sizeof(shading_weather_spell) == 68U && __builtin_offsetof(shading_weather_spell, seconds) == 52U && sizeof(shading_weather_storm) == 548U && alignof(shading_weather_storm) == 4U);
+static_assert(sizeof(shading_weather_spell) == 72U && __builtin_offsetof(shading_weather_spell, seconds) == 52U && sizeof(shading_weather_storm) == 580U && alignof(shading_weather_storm) == 4U);
 static_assert(sizeof(shading_weather_drops) == 8U && sizeof(shading_weather_pace) == 8U && sizeof(shading_weather_approach) == 12U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -193,9 +194,8 @@ static inline shading_weather_approach shading_weather_slant(const shading_weath
 
 // --- [THAW]
 
-MEANING("Water that melts out of lying snow in m/s, by the enhanced temperature index of Pellicciotti et al. 2005, for sunlight the snow keeps in W/m2")
-
-static inline float shading_weather_thaw(const float air, const float kept) {
+MEANING("Water that melts out of lying snow in m/s, by the enhanced temperature index of Pellicciotti et al. 2005, for sunlight the snow keeps in W/m2") static inline float shading_weather_thaw(
+    const float air, const float kept) {
     const float over = air > 273.15F ? air - 273.15F : 0.0F;
     const float open = over < 1.0F ? over : 1.0F;
     return open * (0.05F * over + 0.0094F * kept) / 3.6e6F;

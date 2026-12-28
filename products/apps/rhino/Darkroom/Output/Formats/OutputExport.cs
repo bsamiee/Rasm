@@ -1,8 +1,9 @@
 using System.ComponentModel.DataAnnotations;
 using System.Drawing;
-using System.Globalization;
+using System.Linq.Expressions;
 using System.Numerics;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using Darkroom.Grading;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
@@ -62,32 +63,39 @@ internal sealed record LegendChoice([property: Range(-24f, 0f)] float Low = -16f
            select rendered;
 }
 
-internal sealed record ReferenceChoice(ReferencePreset Preset, Option<ReferenceDistribution> Distribution = default, [property: Range(0, int.MaxValue)] int Seed = 0)
-    : IDomains<ReferenceChoice> {
-    public static Seq<DomainRule<ReferenceChoice>> Domains { get; } = [
-        DomainRule.Of(static (ReferenceChoice choice) => choice.Preset, static _ => ReferencePreset.Items),
-        DomainRule.Of(static (ReferenceChoice choice) => choice.Distribution, static _ => ReferenceDistribution.Items),
-    ];
+[SmartEnum<string>]
+internal sealed partial class ExportKind {
+    public static readonly ExportKind Lut = new(nameof(Lut), static () => Under(static edit => edit.Lut), static edit => new OutputExport.Lut(edit.Lut));
+    public static readonly ExportKind StMap = new(nameof(StMap), static () => [], static _ => new OutputExport.StMap());
+    public static readonly ExportKind Legend = new(nameof(Legend), static () => Under(static edit => edit.Legend), static edit => new OutputExport.Legend(edit.Legend));
 
-    internal IO<PixelFrame> Rendered(PixelExtent extent)
-        => MetalRenderer.Default.Bind(renderer => renderer.Rendered(new Picture.Generated(extent, new ProceduralField.ReferenceScene(
-                Distribution.Map(distribution => distribution.Ranges.Drawn(Seed)).IfNone(Preset.Lighting), Seed)), extent))
-            .Map(static frame => frame.As(frame.Content.Encoded(ColorMetadata.LinearSrgb.Encoding)));
+    [UseDelegateFromConstructor]
+    public partial Seq<Property<ExportEdit>> Settings();
 
-    internal FileMetadata Described(FileMetadata metadata)
-        => metadata with {
-            Fields = Distribution.Match(
-            Some: distribution => metadata.Fields.Add(nameof(ReferenceDistribution), distribution.ToString()),
-            None: () => metadata.Fields.Add(nameof(ReferencePreset), Preset.ToString())).Add(nameof(Seed), Seed.ToString(CultureInfo.InvariantCulture))
-        };
+    [UseDelegateFromConstructor]
+    public partial OutputExport Export(ExportEdit edit);
+
+    private static Seq<Property<ExportEdit>> Under<T>(Expression<Func<ExportEdit, T>> settings) where T : notnull
+        => Property.Derived<T>().Map(property => property.Under(Property.Of(settings))).Strict();
 }
+
+internal sealed record ExportEdit(ExportKind Type, EffectLut Lut, LegendChoice Legend);
 
 internal closed record OutputExport {
     internal sealed record Lut(EffectLut Table) : OutputExport {
         internal static Lut Default { get; } = new(new EffectLut().BoundedBy(PixelExtent.Validated(TexturePool.MaximumExtent, TexturePool.MaximumExtent).ThrowIfFail()));
     }
     internal sealed record StMap : OutputExport;
-    internal sealed record Reference(ReferenceChoice Choice) : OutputExport;
+    internal sealed record Reference(string Name, ReferenceLighting Lighting) : OutputExport {
+        internal IO<PixelFrame> Rendered(PixelExtent extent)
+            => MetalRenderer.Default.Bind(renderer => renderer.Rendered(new Picture.Generated(extent, new ProceduralField.ReferencePicture(Lighting)), extent))
+                .Map(static frame => frame.As(frame.Content.Encoded(ColorMetadata.LinearSrgb.Encoding)));
+
+        internal FileMetadata Described(FileMetadata metadata)
+            => metadata with {
+                Fields = metadata.Fields.Add(nameof(Reference), Name).Add(nameof(ReferenceLighting), JsonSerializer.Serialize(Lighting, ReferenceLighting.Json)),
+            };
+    }
     internal sealed record Legend(LegendChoice Choice) : OutputExport;
 
     public Option<FileExtension> Extension
@@ -105,12 +113,10 @@ internal closed record OutputExport {
             Lut or StMap or Reference =>
                 from extension in IO.lift(Extension.ToFin(Fault.Of(FinishingReason.Missing, this)))
                 from document in IO.lift(() => Conversions.Present(doc.Path).Traverse(static path => FilePath.From(path)).As()).OnMainThread
-                from entered in Prompt.Of(Wording.Write(LocalText.Culture, "Export.FilePrompt"),
-                    new ValueRequest<string>(new Domain<string>.File(new FileRules(FileChoice.Save) { Kinds = [(GetType().Name, [extension.To()])] })) {
+                from path in Prompt.Of(Wording.Write(LocalText.Culture, "Export.FilePrompt"),
+                    new FileRequest(new FileRules(FileChoice.Save) { Kinds = [(GetType().Name, [extension.To()])] }) {
                         Default = document.Bind(path => new Stem.DocumentName().Of(Some(path)).ToOption().Map(stem => path.Folder[stem, extension].To())),
                     }).Ask(doc)
-                from path in IO.lift(FilePath.From(Path.HasExtension(entered.Value) ? entered.Value : entered.Value + extension.To())
-                    .Bind(path => Fault.Unless(path.Extension == Some(extension), RhinoReason.Mismatched, extension).Map(_ => path)))
                 from written in FilePublication.Write(path, stream => Encoded(doc, stack, stream, report: Some<Func<Seq<string>, IO<Unit>>>(
                     static effects => IO.lift(() => RhinoApp.WriteLine(Wording.LutOmitted(effects, LocalText.Culture))).OnMainThread)), FileWriteMode.Overwrite)
                 select written,
@@ -143,10 +149,10 @@ internal closed record OutputExport {
                     Fields = metadata.Fields.Add(nameof(StMap), "R=U G=V B=valid A=valid; pixel centers; lower-left UV origin"),
                 }, Some(shown))
                 select written,
-            Reference { Choice: var choice } =>
+            Reference reference =>
                 from extent in Framed(doc)
-                from frame in choice.Rendered(extent)
-                from written in Exr(doc, stream, frame, ExrChannels.Rgb, choice.Described)
+                from frame in reference.Rendered(extent)
+                from written in Exr(doc, stream, frame, ExrChannels.Rgb, reference.Described)
                 select written,
             Legend => IO.fail<Unit>(Fault.Of(FinishingReason.Missing, this)),
         };
@@ -186,10 +192,8 @@ internal closed record OutputExport {
            let top = int.Min(grid.Height - output.Height, (int)double.Round(region.Top * down, MidpointRounding.ToEven))
            let cropped = new Rectangle(left, top, output.Width, output.Height)
            let lensView = new Projection.Rectilinear(grid, projection.Window, projection.Distortion)
-           let identity = new CoordinateMap.Planar(Matrix3x2.Identity, new(Sampling.Linear, WrapMode.Clamp, WrapMode.Clamp))
-           let maps = lenses.Map(lens => lens.State.Map(lensView)).Strict()
-           let map = maps.Head.Map(first => maps.Tail.Fold(first, static (prior, lens) => new CoordinateMap.Composed(prior, lens))).IfNone(identity)
-           let pass = (Picture)new Picture.Generated(grid, new ProceduralField.STMap(map, grid))
+           let warp = new Warp(lenses.Rev().Map<WarpMap>(lens => lens.State.Map(lensView))) { Sampler = new(Sampling.Linear, WrapMode.Clamp, WrapMode.Clamp) }
+           let pass = (Picture)new Picture.Generated(grid, new ProceduralField.STMap(warp, grid))
            let local = output == grid ? pass : new Picture.Point(new Picture.Filtered(pass, new ImageFilter.Crop(cropped)), new ColorTransform.Affine(
                Matrix4x4.CreateScale((float)grid.Width / output.Width, (float)grid.Height / output.Height, 1f)
                * Matrix4x4.CreateTranslation(-(float)left / output.Width, -(float)(grid.Height - cropped.Bottom) / output.Height, 0f)))
@@ -216,22 +220,16 @@ internal closed record OutputExport {
 
     // --- [COMMANDS]
 
-    public static Seq<CommandDefinition> Commands { get; } = [
-        Asked("DarkroomExportLut", "Export.LutPrompt", Lut.Default.Table, static table => new Lut(table)),
-        Asked("DarkroomExportStMap", "Export.StMapPrompt", new StMap(), static map => map),
-        Asked("DarkroomExportReference", "Export.ReferencePrompt", new ReferenceChoice(ReferencePreset.Default), static choice => new Reference(choice)),
-        Asked("DarkroomFalseColorLegend", "Export.LegendPrompt", new LegendChoice(), static choice => new Legend(choice)),
-    ];
-
-    private static CommandDefinition Asked<TChoice>(string name, string promptKey, TChoice fallback, Func<TChoice, OutputExport> export) where TChoice : notnull
-        => new(name, run => {
-            Seq<Property<TChoice>> properties = Property.Derived<TChoice>();
-            Preference<TChoice> stored = run.Stored(properties, fallback);
-            return from held in stored.Read
-                   from chosen in (Stages.Edit(held, Wording.Write(LocalText.Culture, promptKey), static choice => choice)
-                       with { Properties = properties }).Ask(run.Document)
-                   from kept in stored.Write(chosen)
-                   from ran in export(chosen).Run(run.Document)
-                   select ran;
-        });
+    public static CommandDefinition Command { get; } = new("DarkroomExport", static run => {
+        Property<ExportEdit> type = Property.Of(static (ExportEdit edit) => edit.Type);
+        Preference<ExportEdit> stored = run.Stored(type.Cons(toSeq(ExportKind.Items).Bind(static kind => kind.Settings())),
+            new ExportEdit(ExportKind.Lut, Lut.Default.Table, new LegendChoice()));
+        return from held in stored.Read
+               from chosen in (Stages.Edit(held, Wording.Write(LocalText.Culture, "Export.Prompt"), static edit => edit) with {
+                   PropertiesAt = Some<Func<ExportEdit, Seq<Property<ExportEdit>>>>(edit => type.Cons(edit.Type.Settings())),
+               }).Ask(run.Document)
+               from kept in stored.Write(chosen)
+               from ran in chosen.Type.Export(chosen).Run(run.Document)
+               select ran;
+    });
 }

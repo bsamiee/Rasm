@@ -90,7 +90,7 @@ static inline auto stretched(const metal::texture2d<float, metal::access::read> 
     };
     const auto missed = [&] {
         const metal::float2x2 step(float2(1.0F, 0.0F), float2(0.0F, -1.0F));
-        const float hatched = settings.hatch_ink.w > 0.0F && settings.hatch.spacing > 0.0F ? shading::hatch_coverage(settings.hatch, float2(at.x, -at.y), step, 1.0F, 0U) : 0.0F;
+        const float hatched = settings.hatch_ink.w > 0.0F && settings.hatch.spacing > 0.0F ? hatch_coverage(settings.hatch, float2(at.x, -at.y), step, 1.0F, 0U) : 0.0F;
         return source_over(premultiply(float4(settings.missing)), premultiply(float4(settings.hatch_ink), hatched));
     };
     const auto drawn = [&] {

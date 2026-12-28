@@ -1,20 +1,22 @@
+using MaterialStudio.Library;
 using MaterialStudio.Surfaces;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Values;
+using Rasm.RhinoCommon.Display;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Render.Materials;
 using Rasm.RhinoCommon.UI;
-using Rasm.RhinoCommon.UI.StockDialogs;
 using Rasm.Skia;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
-using Rasm.Skia.Mounting;
 using Rasm.Skia.Panels;
+using Rasm.Skia.Sessions;
 using Rasm.Skia.Styling;
 using SkiaSharp;
 
@@ -30,10 +32,10 @@ internal static class MaterialBar {
         Emphasis = Emphasis.Primary,
     };
 
-    internal static Offer<StudioState, Reach> ApplyTo { get; } = Row.Choose<StudioState, Reach>("Apply To", Reach.Offered,
+    internal static Command<StudioState>.Choose<Reach> ApplyTo { get; } = Row.Choose<StudioState, Reach>("Apply To", Reach.Offered,
         static (state, reach) => state with { Bench = state.Bench with { Reach = reach } }) with {
         Face = static (state, reach) => new Item<Reach>(reach.Caption(state)),
-        Shown = Apply.Shown,
+        Shown = static state => Apply.Shown(state) && state.Bench.SettingOut.IsNone,
         Help = "How far the material goes. The model outlines it.",
     };
 
@@ -43,7 +45,7 @@ internal static class MaterialBar {
         Shown = static state => !state.Previewed.IsEmpty || state.Bench.Original,
     };
 
-    private static readonly Offer<StudioState, MaterialEntry> s_stored = Row.Choose<StudioState, MaterialEntry>("In This Model", static state => state.Materials,
+    private static readonly Command<StudioState>.Choose<MaterialEntry> s_stored = Row.Choose<StudioState, MaterialEntry>("In This Model", static state => state.Materials,
         static (state, entry) => state with { Bench = state.Bench.With(new Subject.Stored(entry.Id)) }) with {
         Face = static (_, entry) => new Item<MaterialEntry>(entry.Name) { Section = "In this model", Note = Used(entry), Terms = [entry.Kind, entry.Tags] },
         Identity = Some<Func<MaterialEntry, Key>>(static entry => entry.Key),
@@ -89,17 +91,16 @@ internal static class MaterialBar {
     private static Option<View> Drawn(StudioState state, Snapshot<StudioState> snapshot, SessionView session, SolvedTheme theme) {
         bool open = session.Panel == PanelState.Docked || session.Panel == PanelState.Undocked;
         (string title, string standing) = Described(state);
-        Toolbar<StudioState> tools = new(StudioTools.All.Filter(tool => tool.Shown(state)).Map<Row<StudioState>>(tool => {
+        View tools = new Toolbar<StudioState>(StudioTools.All.Filter(tool => tool.Shown(state)).Map<Row<StudioState>>(tool => {
             bool chosen = open && session.Tool == tool.Key;
             return Row.Run<StudioState>(tool.Name, held => chosen && session.Panel == PanelState.Undocked
                 ? StudioPanel.Close(held.Document) : StudioPanel.Open(held.Document, tool.Key)) with {
                 Key = tool.Key,
                 Help = tool.Help,
-                Emphasis = chosen ? Emphasis.Primary : Emphasis.Standard,
             };
         }), snapshot) {
-            Axis = PhysicalAxis.Horizontal, Gap = Gap.Inner, Labels = LabelPresentation.Labeled, Align = UnitPoint.Leading, Pinned = open ? [session.Tool] : [],
-        };
+            Axis = PhysicalAxis.Horizontal, Chosen = open ? [session.Tool] : [],
+        }.Styled(new ToolbarStyle { Labels = LabelPresentation.Labeled, Gap = Some<StyleLength>(Gap.Inner), Align = UnitPoint.Leading });
         return Some<View>(new View.Flex(PhysicalAxis.Horizontal, [
             Cell(Material, Swatch(state), title, standing, s_material, () => new Menu<StudioState>(s_actions + Offered(s_stored, snapshot), snapshot)),
             View.Divider(PhysicalAxis.Horizontal),
@@ -109,7 +110,7 @@ internal static class MaterialBar {
                 View.Divider(PhysicalAxis.Horizontal),
                 Cell(ApplyTo, [], state.Reach.Caption(state), state.Reach.Count(state).ToString(LocalText.Culture), s_extent,
                     () => new Menu<StudioState>(Offered(ApplyTo, snapshot), snapshot))) : [],
-            .. Apply.Shown(state) ? Seq(Form.Button(Apply, snapshot)) : [],
+            .. Apply.Shown(state) ? Seq(Apply.Button(snapshot)) : [],
         ]) {
             Align = UnitPoint.Center,
             Gap = Gap.Inner,
@@ -163,16 +164,18 @@ internal static class MaterialBar {
         { Bench.Original: true } => "The model as it is",
         { Shown.Appearance.IsNone: true, Selected.IsEmpty: true } => "Click a surface to work on it",
         { Differs: true, Previewed.IsEmpty: true } => "Click a surface to see it there",
+        { Differs: true, Selected.IsEmpty: false, Reached.IsEmpty: true } => "Nothing here would change",
         { Differs: true, Realtime: true } => "Shows here once applied",
         _ => None,
     };
 
-    private static Seq<View> Swatch(StudioState state)
-        => state.Shown.Appearance.Bind(static held => Optional(held as PhysicalMaterial)).Map<View>(static physical => new View.Layers {
-            BoxSizing = new BoxSizing(new Sizing.Fixed(new StyleLength { Controls = 0.8f }), new Sizing.Fixed(new StyleLength { Controls = 0.8f })),
-            Style = ElementStyle.Styled(StudioTheme.Swatch, new ViewStyle {
-                Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Fixed(ValueKind.Unicolour.Made(physical.BaseColor)))),
-            }),
-            Spoken = Accessible.Derived with { Label = "Base color" },
-        }).ToSeq();
+    private static Seq<View> Swatch(StudioState state) {
+        Sizing side = new Sizing.Fixed(new StyleLength { Controls = 0.8f });
+        return (MaterialGallery.Picture(state, state.Shown).Map<View>(static picture => new LivePicture(picture))
+            || state.Shown.Appearance.Bind(static held => Optional(held as PhysicalMaterial)).Map<View>(static physical => new View.Layers {
+                Style = ElementStyle.Styled(StudioTheme.Swatch, new ViewStyle {
+                    Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Fixed(physical.BaseColor.ToUnicolour()))),
+                }),
+            })).Map(view => view with { BoxSizing = new BoxSizing(side, side) }).ToSeq();
+    }
 }

@@ -4,7 +4,7 @@
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/evaluation.h"
 #include "graphics/shading/fields/field.h"
-#include "graphics/shading/fields/gathering.h"
+#include "graphics/shading/fields/gaussian_field.h"
 #include "graphics/shading/fields/pictures.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/motion.h"
@@ -178,7 +178,7 @@ template <typename Read>
     const auto gathered = [&](const int3 identity, const uint stream) {
         const float4 draws = unit_draws(identity, branch(seed, stream));
         return lanes_of<4, float>(
-            [&](const int lane) { return gathered_draw(draws[lane], block_center(cell, side), float2(damage.patch), damage.likeness, float2(0.0F), branch(seed, 8U + 4U * stream + uint(lane))); });
+            [&](const int lane) { return correlated_draw(draws[lane], block_center(cell, side), float2(damage.patch), damage.likeness, float2(0.0F), branch(seed, 8U + 4U * stream + uint(lane))); });
     };
     const float4 losses = sliced ? unit_draws(torn, branch(seed, 0U)) : gathered(torn, 0U);
     const float4 fates = gathered(alone, 1U);

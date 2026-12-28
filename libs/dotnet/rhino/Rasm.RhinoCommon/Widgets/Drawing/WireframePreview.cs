@@ -64,7 +64,7 @@ public sealed record WireframePreview {
             WireframeEdges.Features feature => (rhino_geometry_display.features, feature.Angle),
         };
         Option<WidgetPaint> face = Faces.Fill | Face | Pattern.Map(static pattern => (WidgetPaint)RhinoTheme.ToUnicolour(pattern.Diffuse))
-            | Material.Bind(static _ => WidgetStyleSheet.Tint(WidgetStyleSheet.Ground, 1d));
+            | Material.Bind(static _ => WidgetStyleSheet.Tint(ColorBinding.Ground, 1d));
         Seq<(rhino_geometry_display Channel, WidgetStyle Style)> layers = Seq(
             face.Map(fill => (rhino_geometry_display.faces, s_faces.Combine(Faces) with { Fill = Some(fill) })),
             Conversions.Present(Edges is not WireframeEdges.None, (display, Wires with { Fill = Some(WidgetPaint.Transparent) })),

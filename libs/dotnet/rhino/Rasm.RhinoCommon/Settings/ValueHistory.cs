@@ -73,8 +73,8 @@ public closed record HistoryScope {
 }
 
 public sealed record HistoryFrame(HistoryLimits Limits, IO<Instant> Now) {
-    public ArchiveFrame<HashMap<Guid, ValueHistory>> Archive { get; } = new(
-        0x4849_5354u, DictionaryCodec.Json<HashMap<Guid, ValueHistory>>(nameof(ValueHistory), 3), HashMap<Guid, ValueHistory>(),
+    public DocumentData<HashMap<Guid, ValueHistory>> Archive { get; } = new(
+        DictionaryCodec.Json<HashMap<Guid, ValueHistory>>(nameof(ValueHistory), 3), HashMap<Guid, ValueHistory>(),
         static (doc, options) => options.WriteAsTemplate
             ? IO.pure(HashMap<Guid, ValueHistory>())
             : HistoryScope.Saved(doc).Bind(static registry => registry.ValueIO),

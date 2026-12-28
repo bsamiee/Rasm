@@ -15,6 +15,8 @@
 #include <vector>
 
 #include "captures.hpp"
+#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/traversal.hpp"
 #include "displays.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
@@ -24,6 +26,9 @@
 #include "rhino/pixels.hpp"
 #include "rhino/threads.hpp"
 #include "views.hpp"
+
+using data::outcomes::borrowed;
+using data::outcomes::traverse;
 
 namespace rhino::viewport {
 
@@ -150,19 +155,19 @@ extern "C" rhino_status rhino_depth_read(void* pipeline, int32_t frame_height, r
     return values::boundary(
         [=](CRhinoDisplayPipeline& target) {
             return values::require_main_thread().and_then([&] {
-                return values::build_from([&](Depth_area area, std::span<float> into) { return read_depth(target, area, into, values::borrowed(nearest), values::borrowed(farthest)); },
+                return values::build_from([&](Depth_area area, std::span<float> into) { return read_depth(target, area, into, borrowed(nearest), borrowed(farthest)); },
                     Depth_area::of(target.GetFrameSize(), frame_height, region),
                     values::elements_of(pixels, count));
             });
         },
-        values::borrowed(static_cast<CRhinoDisplayPipeline*>(pipeline)));
+        borrowed(static_cast<CRhinoDisplayPipeline*>(pipeline)));
 }
 
 extern "C" rhino_status rhino_depth_client_read(void* viewport, rhino_screen_point client, rhino_depth_hit* hit) noexcept {
     return values::boundary(
-        values::borrowed(hit),
+        borrowed(hit),
         [client](const CRhinoViewport& shown) { return values::require_main_thread().and_then([&] { return client_hit(shown, client); }); },
-        values::borrowed(static_cast<const CRhinoViewport*>(viewport)));
+        borrowed(static_cast<const CRhinoViewport*>(viewport)));
 }
 
 // --- [SNAPSHOTS]
@@ -181,7 +186,7 @@ auto read_snapshot(CRhinoDisplayPipeline& pipeline, std::uint32_t document, rhin
     auto pass = pass_of(pipeline);
     pass.viewport = viewport;
     const ON_2iSize frame{pass.frame_width, pass.frame_height};
-    const auto area = values::borrowed(request.region).value_or(full_region(frame));
+    const auto area = borrowed(request.region).value_or(full_region(frame));
     const auto inverse = buffer_projection(projection).and_then([](const ON_Viewport& view) static { return projection_of(view, ON::screen_cs, ON::world_cs); });
     const auto ready = [&] {
         const auto now = pipeline.GetFrameSize();
@@ -195,13 +200,10 @@ auto read_snapshot(CRhinoDisplayPipeline& pipeline, std::uint32_t document, rhin
                     return values::require((!color || pipeline.CopyBackBufferTo(*color)) && ready(), values::Rhino_error::declined).transform([&] {
                         return Depth_snapshot{
                             .metadata =
-                                {.samples =
-                                        {.pixel_to_world = std::bit_cast<rhino_xform>(pixel_to_world),
-                                            .area = area,
-                                            .frame_width = frame.cx,
-                                            .frame_height = frame.cy,
-                                            .bottom_up = depths.Array(),
-                                            .color = nullptr},
+                                {.pixel_to_world = std::bit_cast<rhino_xform>(pixel_to_world),
+                                    .area = area,
+                                    .bottom_up = depths.Array(),
+                                    .color = nullptr,
                                     .pass = pass,
                                     .serial = serial,
                                     .document = document},
@@ -217,21 +219,21 @@ auto read_snapshot(CRhinoDisplayPipeline& pipeline, std::uint32_t document, rhin
 
 auto deliver(const Depth_snapshot& snapshot, const CRhinoDib& color, const rhino_depth_view& request, auto&& receive) -> std::expected<void, values::Rhino_error> {
     auto data = snapshot.metadata;
-    data.samples.bottom_up = snapshot.depths.Array();
+    data.bottom_up = snapshot.depths.Array();
     const auto publish = [&](const rhino_pixels* _Nullable picture) {
-        data.samples.color = picture;
+        data.color = picture;
         return values::build_from([&] { std::invoke(receive, data); });
     };
     const auto transfer = [&](const rhino_pixels& picture) {
-        const auto& samples = data.samples;
-        const auto area = samples.area;
+        const auto& frame = data.pass;
+        const auto area = data.area;
         const auto cropped = [&] {
             const auto rows = static_cast<std::size_t>(area.height);
             const auto left = static_cast<std::size_t>(area.x) * picture.pixel_size;
             auto crop = picture;
             crop.region = area;
             const auto by_rows = [&] {
-                const auto start = static_cast<std::size_t>(picture.bottom_up ? samples.frame_height - area.y - area.height : area.y);
+                const auto start = static_cast<std::size_t>(picture.bottom_up ? frame.frame_height - area.y - area.height : area.y);
                 return values::pixel_buffer(picture).and_then([&](const values::Pixel_buffer& buffer) {
                     const auto& layout = buffer.bounds;
                     const auto view = buffer.bytes.subspan(start * layout.stride, (rows - 1UZ) * layout.stride + layout.row_bytes);
@@ -253,9 +255,9 @@ auto deliver(const Depth_snapshot& snapshot, const CRhinoDib& color, const rhino
                     return publish(&crop);
                 });
             };
-            return area.width == samples.frame_width ? by_rows() : by_columns();
+            return area.width == frame.frame_width ? by_rows() : by_columns();
         };
-        return values::require(picture.region.width == samples.frame_width && picture.region.height == samples.frame_height, values::Rhino_error::mismatched).and_then([&] {
+        return values::require(picture.region.width == frame.frame_width && picture.region.height == frame.frame_height, values::Rhino_error::mismatched).and_then([&] {
             return request.crops_color ? cropped() : publish(&picture);
         });
     };
@@ -309,7 +311,7 @@ extern "C" rhino_status rhino_depth_view_sample(uint32_t document, rhino_uuid vi
         [&](const rhino_depth_view& view, const rhino_rows& receiver) {
             return view_snapshot(document, viewport, view, [&](const rhino_depth_snapshot& frame) { values::deliver(receiver, std::views::single(frame)); });
         },
-        values::borrowed(request),
+        borrowed(request),
         values::receiver_of(snapshots));
 }
 
@@ -340,7 +342,7 @@ auto seen(CRhinoDisplayPipeline& pipeline, std::span<const ON_3dPoint> places) -
     };
 
     const auto frame = pipeline.GetFrameSize();
-    const auto engine = values::borrowed(pipeline.Engine());
+    const auto engine = borrowed(pipeline.Engine());
     const auto clipped = [&](const ON_3dPoint& placed) {
         return engine && engine->UseClipPlanes()
                && std::ranges::any_of(engine->ClippingPlanes(), [&](const ON_ClippingPlaneInfo& plane) { return plane.m_bEnabled && plane.m_plane_equation.ValueAt(placed) > 0.0; });
@@ -384,13 +386,16 @@ auto seen(CRhinoDisplayPipeline& pipeline, std::span<const ON_3dPoint> places) -
 
 auto seen(CRhinoDisplayPipeline& pipeline, const ON_3dPoint& place) -> bool { return seen(pipeline, std::views::single(place)).front(); }
 
-extern "C" rhino_status rhino_depth_seen(void* pipeline, rhino_point place, bool* visible) noexcept {
+extern "C" rhino_status rhino_visible_points_read(void* pipeline, const rhino_point* points, bool* visible, size_t count) noexcept {
     return values::boundary(
-        values::borrowed(visible),
         [=](CRhinoDisplayPipeline& target) {
-            return values::require_main_thread().and_then([&] { return values::point_of(place).transform([&](const ON_3dPoint& at) { return seen(target, at); }); });
+            return values::require_main_thread().and_then([&] {
+                return values::build_from([&](const std::vector<ON_3dPoint>& places, std::span<bool> shown) { std::ranges::copy(seen(target, places), shown.begin()); },
+                    values::elements_of(points, count).and_then([](std::span<const rhino_point> given) static { return traverse(given, values::point_of); }),
+                    values::elements_of(visible, count));
+            });
         },
-        values::borrowed(static_cast<CRhinoDisplayPipeline*>(pipeline)));
+        borrowed(static_cast<CRhinoDisplayPipeline*>(pipeline)));
 }
 
 }

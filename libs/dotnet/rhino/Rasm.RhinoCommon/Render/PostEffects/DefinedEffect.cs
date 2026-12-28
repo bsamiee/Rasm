@@ -4,7 +4,6 @@ using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Runtime.Versioning;
 using CommunityToolkit.HighPerformance;
-using Foundation;
 using Metal;
 using ObjCRuntime;
 using Rasm.Editing;
@@ -137,18 +136,8 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistra
            from source in use(IO.lift(() => Pipelines.Texture(read)))
            from target in use(IO.lift(() => Pipelines.Texture(write)))
            from guides in Guides(pipeline, standards, static (opened, _) => use(IO.lift(() => Pipelines.Texture(opened))))
-           from buffer in Scopes.Acquired(gpu(state, frame, new(source, target, guides, custom, fills)))
-           from completed in IO.lift(() => buffer.Traverse(Finished).As())
-           select buffer.IsSome;
-
-    [SupportedOSPlatform("macos")]
-    private static Fin<Unit> Finished(IMTLCommandBuffer command) {
-        using NSAutoreleasePool pool = new();
-        ignore(command.Status is MTLCommandBufferStatus.NotEnqueued or MTLCommandBufferStatus.Enqueued ? fun(command.Commit)() : unit);
-        command.WaitUntilCompleted();
-        return Fault.Unless(command.Status is MTLCommandBufferStatus.Completed, RhinoReason.Unfinished,
-            (typeof(TSelf), command.Status, Optional(command.Error).Map(static error => error.LocalizedDescription)));
-    }
+           from drew in gpu(state, frame, new(source, target, guides, custom, fills))
+           select drew;
 
     private static IO<HashMap<Guid, T>> Guides<TChannel, T>(PostEffectPipeline pipeline, Seq<TChannel> channels, Func<PostEffectChannel, TChannel, IO<T>> read)
         where TChannel : RenderChannel {
@@ -284,7 +273,7 @@ internal sealed class EffectSection<TState> : EtoPostEffectCollapsibleSection, I
             .ToOption()
             .Map(doc => (Document: doc, View: _build(doc, State)))
             .Map(built => (built.View, new HostedSection(this, built.View.Actions, Some(Edited), () => Excluded, visible: true,
-                built.View.Open(new RowScope(built.View.Identity, Some(built.Document), new CommitMode.Immediate())))));
+                built.View.Open(Some(built.Document)))));
 
     private HostEvent<Unit> Edited => SectionModels.DataChanged(this, ProviderIds.RdkRenderingPostEffects);
 
@@ -316,7 +305,7 @@ internal sealed class EffectSection<TState> : EtoPostEffectCollapsibleSection, I
 
     public override bool Hidden => Excluded || Built.ForAll(static built => built.Hosted.Hidden);
 
-    private Guid Identity => Conversions.Unset(Built.Map(static built => built.View.Identity.GUID));
+    private Guid Identity => Conversions.Unset(Built.Map(static built => built.View.Id));
 
     private bool Excluded => !GetPostEffects(_stage).Any(listed => listed.Id == PostEffectId && listed.IsSelected && (_stage is PostEffectType.ToneMapping || listed.Shown));
 

@@ -1,0 +1,116 @@
+import Color
+import EffectsLayout
+import Fixtures
+@unsafe @preconcurrency import Metal
+import Rendering
+import SwiftUI
+import TestSupport
+import Testing
+import simd
+
+@testable import Effects
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+@Suite(.gpu) struct RegionSheetTests {
+    private static let window = SurfaceRegion(CGRect(x: 12, y: 12, width: 40, height: 40))
+
+    private static func border(_ look: effect_layer_line = .solid, side: Float = 0, thickness: CGFloat = 4, colors: ColorGradient? = nil, around region: SurfaceRegion = Self.window) -> RegionGroup {
+        var line = look
+        line.side = side
+        return RegionGroup(region, style: RegionStyle(styles: [.stroke(RegionLine(line, thickness: thickness, colors: colors), color: .white)]))
+    }
+
+    @Test(arguments: [(-1, -4...0), (0, -2...2), (1, 0...4)] as [(Float, ClosedRange<Float>)]) func aLineCoversItsSideOfTheOutlineAndNothingElse(side: Float, outward: ClosedRange<Float>) async throws {
+        let image = try await RegionSheet(groups: [Self.border(side: side)]).drawn()
+        let covered = (0..<32).filter { x in image[x, 32].w > 0.5 }
+        #expect(covered == (0..<32).filter { x in outward.contains(12 - Float(x) - 0.5) })
+    }
+
+    @Test(
+        arguments: [
+            Self.border(), Self.border(side: -1, around: SurfaceRegion(Self.window.frame, radius: 16)), Self.border(.glow, thickness: 1, around: SurfaceRegion(Self.window.frame, radius: 12, smoothness: 0))
+        ]) func theMiddleABorderLeavesOutIsEmpty(border: RegionGroup) async throws
+    {
+        var whole = border
+        whole.style.styles.append(.fill(.clear))
+        let regions = unsafe border.body.lowered(in: EffectFrame(size: border.frame.size)).regions
+        #expect(border.opening(around: regions) > 0)
+        #expect(whole.opening(around: regions) < 0)
+        let (framed, full) = (try await RegionSheet(groups: [border]).drawn(), try await RegionSheet(groups: [whole]).drawn())
+        #expect(zip(framed.values, full.values).allSatisfy { left, right in left == right })
+    }
+
+    @Test func aGradientColorsALineThatStandsStill() async throws {
+        let colors = ColorGradient(colors: [SIMD3(1, 0, 0), SIMD3(0, 1, 0)].map { color in PerceptualColor(gamut: .sRGB, linear: color) })
+        let image = try await RegionSheet(groups: [Self.border(.ring, thickness: 8, colors: colors)]).drawn()
+        let (edge, middle) = (image[8, 32], image[12, 32])
+        #expect(edge.x > 4 * abs(edge.y))
+        #expect(middle.y > middle.x)
+    }
+
+    @Test func joinedRegionsLookTheSameInAnyOrder() async throws {
+        let regions = [CGRect(x: 6, y: 20, width: 16, height: 20), CGRect(x: 26, y: 12, width: 14, height: 24), CGRect(x: 44, y: 26, width: 14, height: 16)].map { frame in SurfaceRegion(frame, radius: 5) }
+        let colors: [Color] = [.red, .green, .blue]
+        let orders = [[0, 1, 2], [2, 0, 1], [1, 2, 0]]
+        let groups = orders.map { order in RegionGroup(order.map { place in regions[place] }, flow: 16, style: RegionStyle(styles: [.fill(regions: order.map { place in colors[place] })])) }
+        let images = [try await RegionSheet(groups: [groups[0]]).drawn(), try await RegionSheet(groups: [groups[1]]).drawn(), try await RegionSheet(groups: [groups[2]]).drawn()]
+        #expect(images[0][24, 26].w > 0)
+        images.dropFirst().forEach { image in #expect(image.farthest(from: images[0]) < 0.004) }
+    }
+
+    @Test func everyGroupOfASheetReadsItsOwnRows() async throws {
+        let colors = ColorGradient(colors: [SIMD3(1, 1, 0), SIMD3(0, 0, 1)].map { color in PerceptualColor(gamut: .sRGB, linear: color) })
+        let groups = [
+            RegionGroup(SurfaceRegion(CGRect(x: 4, y: 4, width: 20, height: 20), radius: 6), style: RegionStyle(styles: [.fill(.red)])),
+            Self.border(.ring, side: -1, colors: colors, around: SurfaceRegion(CGRect(x: 36, y: 4, width: 24, height: 24), radius: 8)),
+            RegionGroup(
+                [CGRect(x: 4, y: 40, width: 12, height: 16), CGRect(x: 20, y: 40, width: 12, height: 16)].map { frame in SurfaceRegion(frame) }, flow: 12,
+                style: RegionStyle(styles: [.fill(regions: [.green, .white])])),
+            RegionGroup(.ring(center: CGPoint(x: 48, y: 48), radii: 6...12, arc: .init(middle: .zero, width: .degrees(120))), style: RegionStyle(styles: [.fill(.blue)]))
+        ]
+        let together = try await RegionSheet(groups: groups).drawn()
+        let apart = [
+            try await RegionSheet(groups: [groups[0]]).drawn(), try await RegionSheet(groups: [groups[1]]).drawn(), try await RegionSheet(groups: [groups[2]]).drawn(),
+            try await RegionSheet(groups: [groups[3]]).drawn()
+        ]
+        let summed = together.values.indices.map { index in apart.reduce(SIMD4<Float16>.zero) { held, image in held + image.values[index] } }
+        #expect(apart.allSatisfy { image in image.values.contains { pixel in pixel.w > 0.9 } })
+        #expect(Raster(width: together.width, height: together.height, values: summed).farthest(from: together) < 0.004)
+    }
+
+    @Test func aPictureFillsItsOutlineAlone() async throws {
+        let picture = try GPU.current.device.texture(.rgba16, 40, 40) { x, _ in x < 20 ? SIMD4<Float16>(1, 0, 0, 1) : SIMD4(0, 0, 1, 1) }
+        let image = try await RegionSheet(groups: [RegionGroup(SurfaceRegion(Self.window.frame, radius: 14), style: RegionStyle(), picture: picture)]).drawn()
+        #expect(image[20, 32] == SIMD4(1, 0, 0, 1))
+        #expect(image[44, 32] == SIMD4(0, 0, 1, 1))
+        #expect([image[12, 12], image[51, 12], image[12, 51], image[51, 51], image[4, 32]].allSatisfy { pixel in pixel == .zero })
+    }
+
+    @Test func aSheetWithASourceIsDrawnOverIt() async throws {
+        let source = try GPU.current.device.texture(.rgba16, 64, 64) { _, _ in SIMD4<Float16>(0, 1, 0, 1) }
+        let image = try await RegionSheet(groups: [Self.border()]).drawn(over: source)
+        #expect(image[32, 32] == SIMD4(0, 1, 0, 1))
+        #expect(simd_distance(SIMD4<Float>(image[12, 32]), .one) < 0.01)
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension RegionSheet {
+    fileprivate func drawn(over source: (any MTLTexture)? = nil) async throws -> Raster<SIMD4<Float16>> {
+        let device = try GPU.current.device
+        let ring = try FrameRing(device: device, depth: .double)
+        let target = try device.output(.rgba16, source?.width ?? 64, source?.height ?? 64)
+        let context = EffectContext(destination: .extendedLinearSRGB)
+        let ticket = try await ring.submit { graph throws(RenderingError) in
+            try encode(EffectTextures(source: source, destination: target, session: ComputeEffectSession(device: device)), in: EffectFrame(covering: target, context: context), into: &graph)
+        }
+        try #require(try await ring.awaitCompletion(ticket).error == nil)
+        return try target.raster(.rgba16)
+    }
+}
+
+extension Raster<SIMD4<Float16>> {
+    fileprivate func farthest(from other: Self) -> Float { zip(values, other.values).reduce(0) { held, pair in max(held, simd_reduce_max(abs(SIMD4<Float>(pair.0) - SIMD4<Float>(pair.1)))) } }
+}

@@ -23,6 +23,10 @@ public abstract record StateMember {
     public Option<string> Help { get; init; }
     public bool Identifies { get; init; }
     public Option<(double Low, double High)> Range { get; internal init; }
+    public Option<(double Low, double High)> Usual { get; internal init; }
+    public Option<double> Step { get; internal init; }
+    public Option<UnitsNet.UnitKey> Unit { get; internal init; }
+    public bool Measures => Range.IsSome || Usual.IsSome || Step.IsSome || Unit.IsSome;
 
     private protected StateMember(Key key, string name, ITypeShape shape) => (Key, Name, Source) = (key, name, shape);
 
@@ -35,6 +39,11 @@ public abstract record StateMember {
     public abstract Option<object> Held(object owner);
 
     internal abstract Fin<TState> Written<TState>(TState owner, object value) where TState : notnull;
+
+    internal Option<Scale> Measured(Option<Notation> quantity)
+        => (Unit.Map(Scale.Storing) || quantity.Map(Scale.Of) || (Measures ? Some(Scale.Free) : None))
+            .Map(scale => Range.Map(ends => scale.Within(ends.Low, ends.High)).IfNone(scale))
+            .Map(scale => Step.Map(step => scale with { Step = step }).IfNone(scale) with { Usual = Usual || scale.Usual });
 }
 
 public abstract record StateMember<TOwner> : StateMember where TOwner : notnull {
@@ -58,6 +67,9 @@ public sealed record StateMember<TOwner, T> : StateMember<TOwner> where TOwner :
         Help = StateShape.Stated<DescriptionAttribute>(attributes).Map(static held => held.Description);
         Range = StateShape.Stated<RangeAttribute>(attributes).Bind(static held => Try.lift(() => (
             Convert.ToDouble(held.Minimum, CultureInfo.InvariantCulture), Convert.ToDouble(held.Maximum, CultureInfo.InvariantCulture))).Run().ToOption());
+        Usual = StateShape.Stated<UsualAttribute>(attributes).Map(static held => (held.Low, held.High));
+        Step = StateShape.Stated<StepAttribute>(attributes).Map(static held => held.Size);
+        Unit = StateShape.Stated<UnitAttribute>(attributes).Map(static held => held.Unit);
         Identifies = StateShape.Stated<KeyAttribute>(attributes).IsSome;
     }
 

@@ -109,7 +109,7 @@
             "source": "studies/evidence/masonry/cement.md, Usual New Mexico brick 102 x 254 x 356 mm, 97% of production, laid in the soil of the bricks. Joint and tolerance are estimates",
             "cell": "running",
             "tolerance": { "shift": [0.004, 0.004], "size": [0.005, 0.004], "tilt": [0.012, 0.012], "turn": 0.008, "thickness": 0.004, "wander": 0.002, "reach": 0.06, "raggedness": 0.55, "drift": 0.006, "span": 1.5 },
-            "edge": { "chips": { "share": 0.3, "size": 0.025, "slope": 0.35, "jag": 0.3, "raggedness": 0.6, "halvings": 2 }, "width": 0.008, "depth": 0.005, "fullness": 2.0, "corner": 0.008 },
+            "edge": { "chips": { "share": 0.3, "size": 0.025, "slope": 0.35, "jag": 0.3, "hurst": 0.74, "halvings": 2 }, "width": 0.008, "depth": 0.005, "fullness": 2.0, "corner": 0.008 },
             "size": [0.356, 0.102],
             "joint": [0.02, 0.02],
             "depth": 0.02,
@@ -122,7 +122,7 @@
             "source": "studies/evidence/masonry/cement.md, Pressed-earth block 102 x 254 x 356 mm. The thin joint and square arris follow from the press and are estimates",
             "base": "adobe",
             "tolerance": { "shift": [0.001, 0.001], "size": [0.001, 0.001], "tilt": [0.003, 0.003], "turn": 0.002, "thickness": 0.001, "wander": 0.0004, "drift": 0.0015 },
-            "edge": { "chips": { "share": 0.1, "size": 0.008, "slope": 0.3, "jag": 0.2, "raggedness": 0.55, "halvings": 2 }, "width": 0.002, "depth": 0.0012, "corner": 0.002 },
+            "edge": { "chips": { "share": 0.1, "size": 0.008, "slope": 0.3, "jag": 0.2, "hurst": 0.86, "halvings": 2 }, "width": 0.002, "depth": 0.0012, "corner": 0.002 },
             "joint": [0.01, 0.01],
             "seed": 53
         }
@@ -145,11 +145,11 @@
             "load": 0.4,
             "stipple": [0.12, 0.09],
             "relief": 0.0025,
-            "persistence": 0.5,
+            "hurst": 1.0,
             "seed": 62
         },
         "patted": { "base": "pared", "source": "A course of chineh patted level by hand. An estimate", "pass": [0.45, 0.2], "direction": 0.0, "swing": 0.5, "bead": 0.0008, "stipple": [0.2, 0.12], "relief": 0.002, "seed": 64 },
-        "smeared": { "source": "Passes a palm wide over daub. An estimate", "marks": "palm", "pass": [0.22, 0.09], "overlap": 0.35, "swing": 1.2, "bow": 4.0, "feather": 0.015, "bead": 0.0009, "load": 0.35, "stipple": [0.05, 0.035], "relief": 0.0012, "persistence": 0.55, "seed": 66 }
+        "smeared": { "source": "Passes a palm wide over daub. An estimate", "marks": "palm", "pass": [0.22, 0.09], "overlap": 0.35, "swing": 1.2, "bow": 4.0, "feather": 0.015, "bead": 0.0009, "load": 0.35, "stipple": [0.05, 0.035], "relief": 0.0012, "hurst": 0.86, "seed": 66 }
     },
     "chains": {
         "adobe_wall": {

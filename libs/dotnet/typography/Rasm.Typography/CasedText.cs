@@ -20,7 +20,7 @@ internal sealed record CasedText(string Written, Seq<(int Start, int Length, Tex
         string written = string.Concat(runs.Map(static run => run.Text));
         Option<(int Columns, float Column)> tab = plain.Tab.Filter(_ => written.Contains('\t', StringComparison.Ordinal));
         Seq<(string Text, TextStyle Style)> faces = runs.Filter(static run => run.Text.Length > 0)
-            .Map(run => (run.Text, run.Style with { Tab = run.Style.ReplacementCharacter is '\0' ? tab : None })).Strict();
+            .Map(run => (run.Text, run.Style with { Tab = run.Style.Mask.IsNone ? tab : None })).Strict();
         Seq<(int Start, int Length, TextStyle Style)> writtenStyles = Located(faces);
         if (faces.ForAll(static face => face.Style.Case is TextCase.Written))
             return new(written, writtenStyles, written, writtenStyles);

@@ -9,7 +9,7 @@
 #include "attachments.h"
 #include "rhino/errors.hpp"
 #include "rhino/identities.h"
-#include "rhino/widgets/drawing/model.hpp"
+#include "rhino/widgets/lists/scenes.hpp"
 
 namespace rhino::widgets {
 

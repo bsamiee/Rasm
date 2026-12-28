@@ -35,7 +35,7 @@ public sealed record UnfoldedMesh(Mesh Source, Mesh Flat, Seq<Plane> Frames, Seq
 
     public IO<Shapes<Curve>> Curves(Conditions conditions, Seq<Curve> sheet)
         => Operations.Detached(Seq(Source), held =>
-            (from tolerances in IO.lift(Tolerances.Validated(conditions.Tolerances.Absolute / Unit, conditions.Tolerances.Relative, conditions.Tolerances.Angle))
+            (from tolerances in IO.lift(conditions.Tolerances.Scaled(1d / Unit))
              from stack in Stacked(conditions, held[0])
              from cut in Scopes.Acquired(new Projection(Seq(stack.Mesh)) { Along = Vector3d.ZAxis }.Run(tolerances, sheet))
              from lines in IO.lift(() => Calls.Each(cut.Values, (curve, index) =>
@@ -156,12 +156,6 @@ public sealed record Unfolding : IOperation<Mesh, UnfoldedMesh> {
         ForestDisjointSet<int> Joined(IEnumerable<STaggedUndirectedEdge<int, (EdgePiece Piece, bool Sharp, int Rank)>> through)
             => TopologyGraph.Partition(faces, through.Select(static fold => (fold.Source, fold.Target)));
 
-        Seq<int> Numbered(ForestDisjointSet<int> sets) {
-            int[] keys = [.. faces.Select(sets.FindSet)];
-            FrozenDictionary<int, int> numbers = keys.Distinct().Index().ToFrozenDictionary(static row => row.Item, static row => row.Index);
-            return toSeq(keys.Select(key => numbers[key])).Strict();
-        }
-
         ForestDisjointSet<int> trees = Joined(forest);
         FrozenDictionary<int, int> roots = faces.GroupBy(trees.FindSet).ToFrozenDictionary(static piece => piece.Key, piece => piece.MaxBy(Standing));
         Plane[] turned = roots.Values
@@ -181,8 +175,8 @@ public sealed record Unfolding : IOperation<Mesh, UnfoldedMesh> {
 
         ILookup<bool, STaggedUndirectedEdge<int, (EdgePiece Piece, bool Sharp, int Rank)>> held = folds.ToLookup(Meets);
         return (toSeq(frames).Strict(),
-            Numbered(Joined(held[true])),
-            Numbered(Joined(held[true].Where(static fold => !fold.Tag.Sharp))),
+            TopologyGraph.Numbered(Joined(held[true]), faces.Length),
+            TopologyGraph.Numbered(Joined(held[true].Where(static fold => !fold.Tag.Sharp)), faces.Length),
             toSeq(held[false].Select(static fold => fold.Tag.Piece.Edge).Distinct()).Strict());
     }
 }

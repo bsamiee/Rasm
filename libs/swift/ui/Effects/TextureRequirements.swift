@@ -15,9 +15,10 @@ extension MTLTexture {
 
 extension PassGraph {
     mutating func effectTexture(
-        like texture: any MTLTexture, format: MTLPixelFormat? = nil, label: String, usage: MTLTextureUsage = [.shaderRead, .shaderWrite]
+        like texture: any MTLTexture, extent: SIMD2<Int>? = nil, format: MTLPixelFormat? = nil, label: String, usage: MTLTextureUsage = [.shaderRead, .shaderWrite]
     ) throws(RenderingError) -> any MTLTexture {
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format ?? texture.pixelFormat, width: texture.width, height: texture.height, mipmapped: false)
+        let extent = extent ?? SIMD2(texture.width, texture.height)
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format ?? texture.pixelFormat, width: extent.x, height: extent.y, mipmapped: false)
         descriptor.usage = usage
         descriptor.storageMode = .private
         return try self.texture(descriptor, label: label)

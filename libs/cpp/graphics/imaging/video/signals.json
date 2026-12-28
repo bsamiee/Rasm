@@ -1,0 +1,220 @@
+{
+    "Video_raster": {
+        "525": {
+            "title": "525 lines",
+            "source": "ITU-R BT.470-6, M/NTSC, line blanking of 10.9 µs. The picture starts 9.4 µs after the sync edge, as in SMPTE 170M as commonly stated",
+            "line": 6.35556e-5,
+            "picture": 5.26556e-5,
+            "lead": 9.4e-6,
+            "sync": 4.7e-6,
+            "lines": 525,
+            "active": 480,
+            "field_sync": 3,
+            "scan": "top_first"
+        },
+        "262": { "title": "262 lines, progressive", "source": "One field of the 525 lines sent again and again without interlace, as consoles do", "line": 6.35556e-5, "picture": 5.26556e-5, "lead": 9.4e-6, "sync": 4.7e-6, "lines": 262, "active": 240, "field_sync": 3, "scan": "progressive" },
+        "625": { "title": "625 lines", "source": "ITU-R BT.470-6, line blanking of 12.05 µs inside its 12 ± 0.3 µs", "line": 6.4e-5, "picture": 5.195e-5, "lead": 1.04e-5, "sync": 4.7e-6, "lines": 625, "active": 576, "field_sync": 3, "scan": "top_first" }
+    },
+    "Video_carrier": { "ntsc": { "title": "NTSC", "source": "ITU-R BT.470-6, 227.5 cycles a line", "system": "ntsc", "cycles": 455, "run": 2 } },
+    "Video_band": {
+        "ntsc": { "title": "NTSC", "source": "FCC 47 CFR 73.682 as commonly stated, I and Q at 1.3 and 0.5 MHz. Sharpness of the cutoff estimated", "luma": 4200000.0, "chroma": [1300000.0, 500000.0], "axis": 0.5759587, "lobes": 3.0 },
+        "pal": { "title": "PAL", "source": "ITU-R BT.470-6, systems B and G. Sharpness of the cutoff estimated", "luma": 5000000.0, "chroma": [1300000.0, 1300000.0], "lobes": 3.0 },
+        "pal_narrow": { "title": "PAL, narrow", "source": "Luma of 4.2 MHz as in systems M and N. Sharpness of the cutoff estimated", "luma": 4200000.0, "chroma": [1300000.0, 1300000.0], "lobes": 3.0 },
+        "secam": { "title": "SECAM", "source": "Estimated, luma kept below the color carriers", "luma": 3800000.0, "chroma": [1300000.0, 1300000.0], "lobes": 4.0 }
+    },
+    "Video_standard": {
+        "ntsc": { "title": "NTSC", "raster": "525", "carrier": "ntsc", "band": "ntsc", "gamma": 2.2 },
+        "ntsc_progressive": { "title": "NTSC, 262 lines", "raster": "262", "carrier": "ntsc", "band": "ntsc", "gamma": 2.2 },
+        "nes": {
+            "title": "Nintendo Entertainment System",
+            "source": "341 dots of 8 clocks a line and 12 clocks to a cycle of color, https://www.nesdev.org/wiki/NTSC_video",
+            "raster": { "line": 6.35114e-5, "picture": 4.768e-5, "lead": 1.19e-5, "sync": 4.7e-6, "lines": 262, "active": 240, "field_sync": 3, "scan": "progressive" },
+            "carrier": { "system": "ntsc", "cycles": 682, "run": 3 },
+            "gamma": 2.2
+        },
+        "pal": { "title": "PAL", "source": "ITU-R BT.470-6, 283.7516 cycles of color a line", "raster": "625", "carrier": { "system": "pal", "cycles": 709379, "run": 2500 }, "band": "pal", "gamma": 2.2 },
+        "pal_m": { "title": "PAL-M", "source": "ITU-R BT.470-6, 227.25 cycles of color a line", "raster": "525", "carrier": { "system": "pal", "cycles": 909, "run": 4 }, "band": "pal_narrow", "gamma": 2.2 },
+        "pal_n": { "title": "PAL-N", "source": "ITU-R BT.470-6, 229.2516 cycles of color a line", "raster": "625", "carrier": { "system": "pal", "cycles": 573129, "run": 2500 }, "band": "pal_narrow", "gamma": 2.2 },
+        "secam": { "title": "SECAM", "source": "ITU-R BT.470-6, resting carriers at 272 and 282 times the line rate", "raster": "625", "carrier": { "system": "secam", "cycles": 272, "run": 1 }, "band": "secam", "gamma": 2.2 }
+    },
+    "Video_camera": {
+        "studio": { "source": "Estimated, a broadcast camera", "clip": 1.1, "detail": 0.6, "detail_time": 1.4e-7, "noise": 0.003 },
+        "vidicon": { "source": "Estimated, three pickup tubes a little out of register", "clip": 1.0, "detail": 0.3, "detail_time": 2e-7, "lag": 0.09, "noise": 0.012, "red": [0.0015, 0.0], "blue": [-0.002, 0.001] },
+        "camcorder": { "source": "Estimated, one small chip", "clip": 0.95, "detail": 1.1, "detail_time": 3e-7, "noise": 0.02 }
+    },
+    "Video_patch": {
+        "inverted": { "source": "Estimated", "gain": -2.0, "bias": 0.4 },
+        "folded": { "source": "Estimated", "gain": 1.2, "fold": 0.55, "kept_sync": 1 },
+        "smeared": { "source": "Estimated", "smear": 1.6, "smear_time": 4e-6 },
+        "ringing": { "source": "Estimated", "smear": 0.7, "smear_time": 1.2e-6, "ringing": 1800000.0 },
+        "oscillating": { "source": "Estimated", "oscillator": 0.35, "frequency": 94400.0, "kept_sync": 1 },
+        "pulled": { "source": "Estimated", "pull": 6e-6, "kept_sync": 1 },
+        "feedback": { "source": "Estimated", "mix": 0.85, "kept_sync": 1 }
+    },
+    "Video_channel": {
+        "cable": { "source": "Estimated", "noise": 0.002 },
+        "long_cable": { "source": "Estimated", "loss": 0.5, "noise": 0.01, "bandwidth": 3200000.0, "hum": 0.03, "mains": 60.0 },
+        "antenna": { "source": "Estimated", "carrier_noise": 0.025, "bandwidth": 4200000.0, "echo": 0.18, "echo_delay": 1.6e-6, "echo_phase": 0.4 },
+        "fringe": { "source": "Estimated", "carrier_noise": 0.2, "bandwidth": 4200000.0, "echo": 0.12, "echo_delay": 2.4e-6, "echo_phase": 2.6, "beat": 0.03, "beat_frequency": 920000.0, "hum": 0.02, "mains": 60.0 },
+        "empty": { "title": "Empty channel", "source": "Estimated, noise a hundred times the carrier", "carrier_noise": 100.0, "bandwidth": 4200000.0 }
+    },
+    "Video_decoder": {
+        "trap": { "source": "Estimated, a trap that cuts luma at the carrier", "band": { "luma": 3000000.0, "chroma": [500000.0, 500000.0], "lobes": 2.0, "delay": 1.2e-7 } },
+        "comb": { "source": "Estimated, a comb over the lines beside that gives way at edges", "band": { "luma": 4200000.0, "chroma": [600000.0, 600000.0], "lobes": 2.0 }, "comb": 1.0, "comb_luma": 1.0, "comb_caution": 8.0 },
+        "delay_line": { "source": "Estimated, color averaged over two lines as in a PAL set", "band": { "luma": 3800000.0, "chroma": [800000.0, 800000.0], "lobes": 2.0 }, "comb": 1.0 },
+        "studio": { "source": "Estimated, a monitor of a control room", "band": { "luma": 6000000.0, "chroma": [1300000.0, 1300000.0], "lobes": 2.0 }, "comb": 1.0, "comb_luma": 1.0, "comb_caution": 12.5 }
+    },
+    "Video_transport": {
+        "vhs": { "title": "VHS", "source": "Estimated", "head_step": 4e-6, "head_lines": 7.0, "jitter": 2e-8, "wow": 4e-8, "wow_lines": 60.0 },
+        "vhs_long_play": { "title": "VHS, long play", "source": "Estimated", "head_step": 7e-6, "head_lines": 7.0, "jitter": 5e-8, "wow": 1.2e-7, "wow_lines": 60.0 }
+    },
+    "Video_tape": {
+        "vhs": {
+            "title": "VHS",
+            "source": "1 MHz from sync tip to white, emphasis of 14 dB with 1.3 µs, the same for NTSC and PAL, https://github.com/oyvindln/vhs-decode/blob/vhs_decode/vhsdecode/format_defs/vhs.py. Luma of 3 MHz, https://en.wikipedia.org/wiki/VHS. Noise, dropouts and color band estimated",
+            "input": "trap",
+            "band": { "luma": 3000000.0, "chroma": [400000.0, 400000.0], "lobes": 2.0, "delay": 2.5e-7 },
+            "transport": "vhs",
+            "deviation": 714000.0,
+            "emphasis": 4.0,
+            "emphasis_time": 1.3e-6,
+            "clip": 1.6,
+            "carrier_noise": 0.03,
+            "chroma_noise": 0.0126,
+            "hue_noise": 0.04,
+            "comb": 0.5,
+            "dropouts": 6.0,
+            "dropout_length": 8e-6,
+            "compensation": 0.9
+        },
+        "vhs_long_play": {
+            "title": "VHS, long play",
+            "source": "Carrier and emphasis as at standard play. Bands, noise and dropouts estimated",
+            "input": "trap",
+            "band": { "luma": 2400000.0, "chroma": [300000.0, 300000.0], "lobes": 2.0, "delay": 4e-7 },
+            "transport": "vhs_long_play",
+            "deviation": 714000.0,
+            "emphasis": 4.0,
+            "emphasis_time": 1.3e-6,
+            "clip": 1.5,
+            "carrier_noise": 0.065,
+            "chroma_noise": 0.025,
+            "hue_noise": 0.08,
+            "comb": 0.5,
+            "dropouts": 60.0,
+            "dropout_length": 1e-5,
+            "compensation": 0.7
+        },
+        "super_vhs": {
+            "title": "Super VHS",
+            "source": "1.6 MHz from sync tip to white, https://github.com/oyvindln/vhs-decode/blob/vhs_decode/vhsdecode/format_defs/vhs.py. Luma of 5 MHz, https://en.wikipedia.org/wiki/VHS. The rest estimated",
+            "input": "comb",
+            "band": { "luma": 5000000.0, "chroma": [400000.0, 400000.0], "lobes": 2.0, "delay": 1.5e-7 },
+            "transport": "vhs",
+            "deviation": 1140000.0,
+            "emphasis": 4.0,
+            "emphasis_time": 1.3e-6,
+            "clip": 2.1,
+            "carrier_noise": 0.022,
+            "chroma_noise": 0.01,
+            "hue_noise": 0.03,
+            "comb": 0.5,
+            "dropouts": 3.0,
+            "dropout_length": 8e-6,
+            "compensation": 0.95
+        },
+        "betacam_sp": {
+            "title": "Betacam SP",
+            "source": "2 MHz from sync tip to white and bands of 4.5 and 1.5 MHz as commonly stated. The rest estimated",
+            "input": "studio",
+            "band": { "luma": 4500000.0, "chroma": [1500000.0, 1500000.0], "lobes": 3.0 },
+            "transport": { "correction": 1.0 },
+            "deviation": 1430000.0,
+            "emphasis": 2.0,
+            "emphasis_time": 6e-7,
+            "clip": 2.5,
+            "carrier_noise": 0.0095,
+            "chroma_noise": 0.0022,
+            "dropouts": 0.5,
+            "dropout_length": 6e-6,
+            "compensation": 1.0
+        }
+    },
+    "Video_receiver": {
+        "portable": { "title": "Portable television", "source": "Estimated", "decoder": { "base": "trap", "peaking": 0.5 }, "leveling": 0.8, "color_gain": 4.0, "killer": 0.12, "saturation": 0.14, "gamma": 2.4, "flywheel": 6.0, "vertical_slip": 9.0 },
+        "comb": { "title": "Television with a comb filter", "source": "Estimated", "decoder": { "base": "comb", "peaking": 0.3 }, "leveling": 0.9, "color_gain": 4.0, "killer": 0.12, "gamma": 2.4, "flywheel": 6.0, "vertical_slip": 9.0 },
+        "pal": { "title": "PAL television", "source": "Estimated", "decoder": { "base": "delay_line", "peaking": 0.3 }, "leveling": 0.9, "color_gain": 4.0, "killer": 0.12, "gamma": 2.4, "flywheel": 6.0, "vertical_slip": 9.0 },
+        "monitor": { "title": "Studio monitor", "source": "Estimated", "decoder": "studio", "color_gain": 1.0, "killer": 0.05, "gamma": 2.4, "flywheel": 6.0, "vertical_slip": 9.0 },
+        "capture": { "title": "Capture", "source": "Estimated. Signal values without the gamma of a set, each line put straight by its own sync, as a time base corrector does", "base": "comb", "decoder": "comb", "leveling": 1.0, "gamma": 1.0, "flywheel": 0.0 },
+        "capture_pal": { "title": "Capture, PAL", "base": "capture", "decoder": "delay_line" }
+    },
+    "Video_path": {
+        "ntsc": { "title": "NTSC", "standard": "ntsc", "links": [{ "channel": "cable", "copies": 1 }], "receiver": "portable" },
+        "comb": { "title": "NTSC with a comb filter", "standard": "ntsc", "links": [{ "channel": "cable", "copies": 1 }], "receiver": "comb" },
+        "console": { "standard": "nes", "links": [{ "channel": "cable", "copies": 1 }], "receiver": "portable" },
+        "pal": { "title": "PAL", "standard": "pal", "links": [{ "channel": "cable", "copies": 1 }], "receiver": "pal" },
+        "secam": { "title": "SECAM", "standard": "secam", "links": [{ "channel": "cable", "copies": 1 }], "receiver": "pal" },
+        "antenna": { "standard": "ntsc", "camera": "studio", "links": [{ "channel": "antenna", "copies": 1 }], "receiver": "portable" },
+        "fringe": { "title": "Fringe reception", "standard": "ntsc", "camera": "studio", "links": [{ "channel": "fringe", "copies": 1 }], "receiver": "portable" },
+        "empty": { "title": "Empty channel", "standard": "ntsc", "links": [{ "channel": "empty", "copies": 1 }], "receiver": "portable" },
+        "vhs": {
+            "title": "VHS",
+            "standard": "ntsc",
+            "links": [
+                { "channel": { "wiring": "component" }, "tape": "vhs", "copies": 1 },
+                { "channel": "cable", "copies": 1 }
+            ],
+            "receiver": "portable"
+        },
+        "vhs_long_play": {
+            "title": "VHS, long play",
+            "standard": "ntsc",
+            "links": [
+                { "channel": { "wiring": "component" }, "tape": "vhs_long_play", "copies": 1 },
+                { "channel": "cable", "copies": 1 }
+            ],
+            "receiver": "portable"
+        },
+        "super_vhs": {
+            "title": "Super VHS",
+            "standard": "ntsc",
+            "links": [
+                { "channel": { "wiring": "component" }, "tape": "super_vhs", "copies": 1 },
+                { "channel": { "wiring": "separate", "noise": 0.002 }, "copies": 1 }
+            ],
+            "receiver": "comb"
+        },
+        "betacam_sp": {
+            "title": "Betacam SP",
+            "standard": "ntsc",
+            "links": [
+                { "channel": { "wiring": "component" }, "tape": "betacam_sp", "copies": 1 },
+                { "channel": { "wiring": "component", "noise": 0.002 }, "copies": 1 }
+            ],
+            "receiver": "monitor"
+        },
+        "taped_broadcast": {
+            "standard": "ntsc",
+            "camera": "studio",
+            "links": [
+                { "channel": "antenna", "tape": "vhs", "copies": 1 },
+                { "channel": "cable", "copies": 1 }
+            ],
+            "receiver": "portable"
+        },
+        "third_generation": {
+            "title": "Third generation of VHS",
+            "standard": "ntsc",
+            "camera": "camcorder",
+            "links": [
+                { "channel": { "wiring": "component" }, "tape": "vhs", "copies": 1 },
+                { "channel": "cable", "tape": "vhs_long_play", "copies": 2 },
+                { "channel": "cable", "copies": 1 }
+            ],
+            "receiver": "portable"
+        },
+        "inverted_sync": { "standard": "ntsc", "links": [{ "patch": "inverted", "channel": "cable", "copies": 1 }], "receiver": "portable" },
+        "feedback": { "standard": "ntsc", "camera": "vidicon", "links": [{ "patch": "feedback", "channel": "cable", "drive": "shown", "copies": 1 }], "receiver": "portable" },
+        "vhs_pal": { "title": "VHS, PAL", "base": "vhs", "standard": "pal", "receiver": "pal" }
+    }
+}

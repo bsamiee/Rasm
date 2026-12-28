@@ -4,9 +4,9 @@ using Rasm.Imaging.Effects;
 using Rasm.Skia;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Images;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
-using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
 using SkiaSharp;
 
@@ -29,7 +29,7 @@ internal sealed record EffectPlate(View Caption, Option<View> Picture, Factor As
 
     internal Option<(IO<Unit> Run, string Name)> Inspection { get; init; }
 
-    public override View Drawn(Context context)
+    public override View Build(BuildContext context)
         => Picture.Map(picture => {
             float gap = context.Theme.Points(Gap.Inset);
             float cap = context.Theme.Points(new StyleLength { Controls = 7f });
@@ -48,7 +48,7 @@ internal sealed record EffectPlate(View Caption, Option<View> Picture, Factor As
         }) {
             Style = new(s_edge) { Rules = s_plate, States = Selected ? [StyleState.Chosen] : Near ? [StyleState.Hovered] : [] },
             Behavior = Behavior.None with {
-                Part = Inspection.Map<Part>(held => new Part.Press(_ => held.Run)),
+                Interaction = Inspection.Map<Interaction>(held => new Interaction.Press(_ => held.Run)),
                 Help = Inspection.Map<View>(static held => new Text(held.Name)),
             },
             Spoken = Inspection.Map(held => Accessible.Derived with { Role = AccessRole.Button, Label = held.Name })
@@ -60,7 +60,7 @@ internal sealed record EffectPlate(View Caption, Option<View> Picture, Factor As
 }
 
 internal sealed record Film(Workspace Room, Effect Effect, bool Emphasized) : View.Component {
-    public override View Drawn(Context context) => new LivePicture(Pictured(Room, Effect, Emphasized, light: !context.Theme.Dark)) {
+    public override View Build(BuildContext context) => new LivePicture(Pictured(Room, Effect, Emphasized, light: !context.Theme.Dark)) {
         Rules = ImageRules.Default with { Fit = ImageFit.Contain },
     }.Grown();
 

@@ -54,7 +54,7 @@ public static class Licensing {
     // --- [ACTIONS]
 
     public static IO<Unit> Enter(LicenseBuildType build, bool standalone)
-        => (from interactive in HostLifecycle.Interactive
+        => (from interactive in RhinoProcess.Interactive
             from bound in Bound
             from license in IO.lift(bound.License.ToFin(Fault.Of(RhinoReason.Missing, typeof(LicenseDefinition))))
             from callbacks in Callbacks(license)
@@ -76,10 +76,10 @@ public static class Licensing {
     public static IO<Unit> Delete(Option<Guid> product = default) => Asked(product, LicenseUtils.DeleteLicense);
 
     public static IO<Unit> ChangeKey(Option<Guid> product = default)
-        => HostLifecycle.Interactive >> IO.lift(() => product.Match(Some: Fin.Succ, None: static () => Session.Product)).Bind(id => Asked(id, RhinoApp.ChangeLicenseKey));
+        => RhinoProcess.Interactive >> IO.lift(() => product.Match(Some: Fin.Succ, None: static () => Session.Product)).Bind(id => Asked(id, RhinoApp.ChangeLicenseKey));
 
     public static IO<Unit> Buy(Option<Guid> product = default)
-        => (HostLifecycle.Interactive >> Licensed(product).Bind(static id => IO.lift(() => LicenseUtils.ShowBuyLicenseUi(id)))).OnMainThread;
+        => (RhinoProcess.Interactive >> Licensed(product).Bind(static id => IO.lift(() => LicenseUtils.ShowBuyLicenseUi(id)))).OnMainThread;
 
     public static IO<Unit> Validate(string cdkey) => Shown(() => LicenseUtils.ShowLicenseValidationUi(cdkey));
 
@@ -91,7 +91,7 @@ public static class Licensing {
         => Bound.Bind(bound => IO.lift(() => bound.Members.SetLicenseCapabilities(textMask.ValueUnsafe(), capabilities, license))).OnMainThread;
 
     private static IO<Unit> Shown(Func<bool> dialog, [CallerMemberName] string operation = "")
-        => (HostLifecycle.Interactive >> IO.lift(() => Fault.Unless(dialog(), RhinoReason.Declined, operation))).OnMainThread;
+        => (RhinoProcess.Interactive >> IO.lift(() => Fault.Unless(dialog(), RhinoReason.Declined, operation))).OnMainThread;
 
     private static IO<Unit> Asked(Option<Guid> product, Func<Guid, bool> request, [CallerMemberName] string operation = "")
         => Licensed(product).Bind(id => IO.lift(() => Fault.Unless(request(id), RhinoReason.Declined, (operation, id)))).OnMainThread;

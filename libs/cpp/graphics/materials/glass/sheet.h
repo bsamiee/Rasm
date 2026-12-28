@@ -6,6 +6,7 @@
 #include "forming.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/constituents.h"
+#include "graphics/materials/structure/roughness.h"
 #include "graphics/materials/structure/solids.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
@@ -32,7 +33,7 @@ typedef struct ROLE(finish, 0.2F) material_wires {
     float turn PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Turn of the mesh in the sheet");
     float anisotropy PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Stretch of a highlight across the round of a wire");
     float depth PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Depth of the mesh over the thickness");
-    float stray PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Distance the rollers dragged a wire from its line");
+    float stray PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Standard deviation of the distance the rollers dragged a wire from its line");
     uint32_t seed MEANING("Draw of the mesh");
     STAGE
 } material_wires;
@@ -98,7 +99,7 @@ struct Glass_stack {
 [[gnu::always_inline]] inline auto material_wires::operator()(const Surface_state held) const -> Surface_state {
     const auto meshed = [&] {
         const float2 mesh(spacing);
-        const Dual<2> bent = swelled(held.stock, 0.0F, material_swell{.height = stray, .width = 4.0F * metal::max(mesh.x, mesh.y)}, leveled_melt, seed);
+        const Dual<2> bent = material_roughness{.amplitude = stray, .wavelength = 4.0F * metal::max(mesh.x, mesh.y), .hurst = 2.0F, .ductility = 1.0F}(held.stock, seed);
         const Strand_guide axes = straight_guide(held.stock, turn);
         const Dual<2> upright = mesh.x > 0.0F ? periodic_coverage(axes.along + bent, mesh.x, diameter) : Dual<2>();
         const Dual<2> level = mesh.y > 0.0F ? periodic_coverage(axes.across + bent, mesh.y, diameter) : Dual<2>();
@@ -166,7 +167,7 @@ inline auto material_glass::stacked() const -> Glass_stack {
     };
     const Surface_state made = body.cleaved(held, formed) >> fluorescence >> edge >> temper >> frosting >> film >> with<&material_glass_enamel::depth>(enamel, placed(enamel.depth));
     const Surface_state backed = turned ? silvering.painted(made) : silvering.laid(made, held.height - (stack.thickness + stack.front));
-    return pane > 0U ? backed.with<&Surface_state::surface>(with<&metal_surface_properties::thin_wall>(backed.surface, 1.0F)) : backed;
+    return pane > 0U ? backed.with<&Surface_state::surface>(sheeted(backed.surface)) : backed;
 }
 
 #endif

@@ -23,11 +23,12 @@ static inline float drift_layer(const uint32_t field, const int64_t place, const
 #pragma METAL fp math_mode(safe)
 #pragma METAL fp contract(off)
 #endif
-    const int64_t span = 4294967296 >> doublings;
-    const int64_t whole = place >> (32 - doublings);
-    const uint32_t knot = (uint32_t)(whole & 0xFFFFFFFF);
-    const uint32_t next = (uint32_t)(whole + 1 & 0xFFFFFFFF);
-    const float past = (float)(place & (span - 1)) / (float)span;
+    const uint64_t at = place < 0 ? ~(uint64_t)(-(place + 1)) : (uint64_t)place;
+    const uint32_t shift = 32U - (uint32_t)doublings;
+    const uint64_t span = (uint64_t)1U << shift;
+    const uint32_t knot = (uint32_t)(at >> shift & 0xFFFFFFFFU);
+    const uint32_t next = (uint32_t)((at >> shift) + 1U & 0xFFFFFFFFU);
+    const float past = (float)(at & (span - 1U)) / (float)span;
     const float after = past * past * (3.0F - 2.0F * past);
     const float before = 1.0F - after;
     return (before * drift_draw(field, knot) + after * drift_draw(field, next)) / __builtin_sqrtf(before * before + after * after);

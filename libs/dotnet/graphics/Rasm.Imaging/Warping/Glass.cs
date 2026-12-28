@@ -3,7 +3,6 @@ using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using System.Text.Json.Serialization;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Quantities;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Filters;
@@ -17,13 +16,9 @@ namespace Rasm.Imaging.Warping;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Glass(
-    float Strength = 0.06f,
+    [property: Usual(0d, 2d)] float Strength = 0.06f,
     [property: Range(0f, float.MaxValue, MinimumIsExclusive = true)] float RefractiveIndex = 1.5f,
-    [property: Description("Fractional change of refraction between green and either end of the spectrum")] float Dispersion = 0f, int Seed = 0) : IEffect<Glass>, IDomains<Glass> {
-    public static Seq<DomainRule<Glass>> Domains { get; } = [
-        DomainRule.Of(static (Glass state) => state.Strength, static _ => Scale.Free with { Usual = Some((0d, 2d)) }),
-    ];
-
+    [property: Description("Fractional change of refraction between green and either end of the spectrum")] float Dispersion = 0f, int Seed = 0) : IEffect<Glass> {
     public GlassSurface Texture { get; init; } = GlassSurface.Raindrops.Default;
     public ShortSideLength Pitch { get; init; } = ShortSideLength.Create(0.085f);
     public ShortSideLength Smoothness { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(1.5d));
@@ -43,37 +38,37 @@ public sealed record Glass(
             ? rain.Fall is 0f ? rain.Elements.Timed(Clock) : rain.Elements.Needs + Clock.Needs
             : EffectNeeds.None;
 
+    public bool Idle => Texture is GlassSurface.Raindrops rain ? rain.Elements.IsEmpty : Strength is 0f && Blur.IsNone;
+
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => Texture switch {
-            GlassSurface.Raindrops { Elements.IsEmpty: true } => Option<EffectResult>.None,
-            not GlassSurface.Raindrops when Strength is 0f && Blur.IsNone => Option<EffectResult>.None,
-            _ when (float)Pitch is 0f => Fault.Of(ImagingReason.Range, Pitch),
-            _ when RefractiveIndex is not (> 0f and < float.PositiveInfinity) || !float.IsFinite(Dispersion) => Fault.Of(ImagingReason.Range, (RefractiveIndex, Dispersion)),
-            GlassSurface.Raindrops or GlassSurface.Blocks or GlassSurface.Canvas or GlassSurface.Frosted or GlassSurface.TinyLens =>
-                from drops in Texture is GlassSurface.Raindrops rain
-                    ? context.Scattered(input, rain.Elements with { Seed = rain.Elements.Seed ^ Seed }, Clock.At(context).Held,
-                            reach: rain.Trails > 0f ? rain.Length : 1f)
-                        .Map(placed => {
-                            (double sine, double cosine) = double.SinCos(rain.Direction.Radians);
-                            return Some(placed with { Travel = new Vector2((float)cosine, (float)-sine) * (rain.Fall * (float)placed.Time) });
-                        })
-                    : Option<PointScatter>.None
-                let surface = context.Field(new ProceduralField.Surface(Texture, Pitch, context.Seeded(Seed), drops))
-                let sigma = Smoothness.Pixels(context.Canvas)
-                let pitch = drops.Map(static placed => placed.Size.Value).IfNone((float)Pitch) * context.Canvas.ShortSide
-                let gain = Matrix3x2.CreateScale(-Strength * pitch * context.Canvas.ShortSide / 8f)
-                from light in Blur.Map(length => length.Pixels(context.Canvas)).IfNone(0d) switch {
-                    0d => input,
-                    var radius => Aperture.Match(
-                        Some: iris => Bokeh.Uniform(input, context.Extent, new BokehShape(iris), new VaryingNumber((float)radius), Sampler.Across),
-                        None: () => new Picture.Filtered(input, new ImageFilter.Gaussian(radius, Sampler.Across))),
-                }
-                select Some<EffectResult>(new EffectResult.Movement(new CoordinateMap.Gradient(
-                    sigma > 0d ? new Picture.Filtered(surface, new ImageFilter.Gaussian(sigma, WrapMode.Clamp)) : surface,
-                    gain, Sampler) {
-                    Plane = Some(surface), Light = Some(light), Refraction = 1f - 1f / RefractiveIndex, Dispersion = Dispersion,
-                })),
-        };
+        => from sized in Fault.Unless((float)Pitch is not 0f, ImagingReason.Range, Pitch)
+           from optics in Fault.Unless(RefractiveIndex is > 0f and < float.PositiveInfinity && float.IsFinite(Dispersion) && float.IsFinite(Strength),
+               ImagingReason.Range, (RefractiveIndex, Dispersion, Strength))
+           from drops in Texture is GlassSurface.Raindrops rain
+               ? context.Scattered(input, rain.Elements with { Seed = rain.Elements.Seed ^ Seed }, Clock.At(context).Held, reach: rain.Trails > 0f ? rain.Length : 1f)
+                   .Map(placed => {
+                       (double sine, double cosine) = double.SinCos(rain.Direction.Radians);
+                       return Some(placed with { Travel = new Vector2((float)cosine, (float)-sine) * (rain.Fall * (float)placed.Time) });
+                   })
+               : Option<PointScatter>.None
+           let surface = context.Field(new ProceduralField.Surface(Texture, Pitch, context.Seeded(Seed), drops))
+           let sigma = Smoothness.Pixels(context.Canvas)
+           let relief = sigma > 0d
+               ? new Picture.Positional(surface, new PositionalOperation.Channels(
+                   new Picture.Filtered(surface, new ImageFilter.Gaussian(sigma, WrapMode.Clamp)),
+                   ChannelSource.InputRed, ChannelSource.InputGreen, ChannelSource.SourceBlue, ChannelSource.InputAlpha))
+               : surface
+           let refraction = 1f - 1f / RefractiveIndex
+           let bend = -refraction * Strength * drops.Map(static placed => placed.Size.Value).IfNone((float)Pitch)
+           from light in Blur.Map(length => length.Pixels(context.Canvas)).IfNone(0d) switch {
+               0d => input,
+               var radius => Aperture.Match(
+                   Some: iris => Bokeh.Uniform(input, context.Extent, new BokehShape(iris), new VaryingNumber((float)radius), Sampler.Across),
+                   None: () => new Picture.Filtered(input, new ImageFilter.Gaussian(radius, Sampler.Across))),
+           }
+           select new Warp(new WarpMap.Slopes(relief, Matrix3x2.CreateScale(bend), refraction / context.Canvas.ShortSide)) {
+               Softened = Some(light), Dispersion = Dispersion, Sampler = Sampler,
+           }.Result;
 }
 
 [JsonDerivedType(typeof(Raindrops), nameof(Raindrops))]

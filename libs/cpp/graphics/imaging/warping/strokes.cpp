@@ -18,9 +18,9 @@
 namespace {
 
 using graphics::scheduling::as_role;
+using graphics::scheduling::every;
 using graphics::scheduling::listed;
 using graphics::scheduling::Plan;
-using graphics::scheduling::plane;
 using graphics::scheduling::Record;
 using graphics::scheduling::Resource;
 using graphics::scheduling::stated;
@@ -59,16 +59,16 @@ auto size_of(const Warp_brushwork& work, packed_float2 otherwise) -> packed_floa
 // --- [PASSES]
 
 auto accepted(const Warp_brushing& brushing) -> std::expected<void, scheduling_refusal> {
-    return within("work.count", brushing.work.count, 0, brushing.strokes != nullptr ? int{warp_most_strokes} : 0)
-        .and_then([&] { return within("work.width", brushing.work.width, 0, 16384); })
-        .and_then([&] { return within("work.height", brushing.work.height, brushing.work.width > 0U ? 1 : 0, 16384); });
+    return every(within("work.count", brushing.work.count, 0, brushing.strokes != nullptr ? int{warp_most_strokes} : 0),
+        within("work.width", brushing.work.width, 0, 16384),
+        within("work.height", brushing.work.height, brushing.work.width > 0U ? 1 : 0, 16384));
 }
 
 auto brushed(const Warp_brushing& brushing, const scheduling_request& request) -> Plan {
     Plan plan{request, warp_strokes_role_offsets};
-    const auto any = plane(scheduling_format_any, request.width, request.height);
-    const auto way = plane(scheduling_format_rg32_float, request.width, request.height);
-    const auto still = plane(scheduling_format_r16_float, request.width, request.height);
+    const auto any = plan.picture(scheduling_format_any);
+    const auto way = plan.picture(scheduling_format_rg32_float);
+    const auto still = plan.picture(scheduling_format_r16_float);
     const auto laid = [&](std::span<const Warp_stroke> strokes, float kept, bool freezing, const scheduling_resource& output, const Laid& before) {
         const scheduling_constant variant{.index = warp_constant_freezing, .value = freezing ? 1U : 0U, .type = scheduling_constant_type_bool};
         const Warp_brushwork work{.width = brushing.work.width, .height = brushing.work.height, .count = static_cast<std::uint32_t>(strokes.size()), .kept = kept};

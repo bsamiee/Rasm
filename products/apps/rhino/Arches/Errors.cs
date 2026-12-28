@@ -37,7 +37,6 @@ internal sealed partial class ArchReason : IFaultReason {
     public static readonly ArchReason Line = new("This arch is a line. Pull it outward to make stones first");
     public static readonly ArchReason JointMissed = new("A joint crosses no edge of the ring");
     public static readonly ArchReason WallMissed = new("No arch stands in the wall");
-    public static readonly ArchReason WallLaterOpenings = new("The cut wall has dependent objects");
     public static readonly ArchReason WallLeavesOverlap = new("The opening crosses wall leaves that cannot be cut independently");
     public static readonly ArchReason OpeningHeld = new("Restore the wall before splitting its arch into separate stones");
 }

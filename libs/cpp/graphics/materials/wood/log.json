@@ -620,7 +620,7 @@
             "sweep_span": 0.9
         }
     },
-    "material_fibers": { "clean": { "bundle": 0.0003, "length": 0.03, "persistence": 0.7, "contrast": 0.09, "fray": 0.00016, "swelling": 1e-5, "roughness": 0.4, "diffuse_roughness": 0.4, "slope": 0.3, "luster": 0.35, "variety": 0.1, "soaking": 0.4, "clouding": 0.06, "cloud": 0.05, "cloud_length": 4.0 } },
+    "material_fibers": { "clean": { "bundle": 0.0003, "length": 0.03, "hurst": 0.51, "contrast": 0.09, "fray": 0.00016, "swelling": 1e-5, "roughness": 0.4, "diffuse_roughness": 0.4, "slope": 0.3, "luster": 0.35, "variety": 0.1, "soaking": 0.4, "clouding": 0.06, "cloud": 0.05, "cloud_length": 4.0 } },
     "material_log_grain": {
         "straight": { "waves": { "amplitude": 0.0008, "wavelength": 0.1, "hinge": 0.08, "persistence": 0.08, "bearing": 1.5708, "octaves": 1 }, "fibers": "clean" },
         "curly": { "waves": { "amplitude": 0.0011, "wavelength": 0.013, "hinge": 0.05, "persistence": 0.12, "bearing": 1.5708, "roughness": 0.35, "octaves": 2 }, "fibers": "clean" },
@@ -647,7 +647,7 @@
         "ambrosia_beetle": { "dust": [0.03, 0.022, 0.016], "diameter": 0.0011, "spread": 0.2, "spacing": 0.045, "run": 0.2, "packed": 0.2, "crossing": 0.8 }
     },
     "material_log_stain": {
-        "mineral_streak": { "color": [0.13, 0.12, 0.075], "border": [0.13, 0.12, 0.075], "share": 0.05, "strength": 0.55, "width": 0.006, "length": 30.0, "radial": 1.0, "raggedness": 0.4, "fading": 0.6 },
+        "mineral_streak": { "color": [0.13, 0.12, 0.075], "border": [0.13, 0.12, 0.075], "share": 0.05, "strength": 0.55, "width": 0.006, "length": 30.0, "radial": 1.0, "hurst": 1.32, "fading": 0.6 },
         "blue_stain": {
             "source": "Mean of a stained face of Pinus sylvestris over the clear one: drewno-wood.pl 208267, table 2",
             "color": [0.307, 0.356, 0.295],
@@ -657,10 +657,10 @@
             "width": 0.03,
             "length": 12.0,
             "radial": 5.0,
-            "raggedness": 0.55,
+            "hurst": 0.86,
             "fading": 1.6,
             "sapwood": 1.0
         },
-        "spalted": { "color": [0.86, 0.74, 0.56], "border": [0.02, 0.015, 0.012], "share": 0.45, "strength": 0.55, "width": 0.035, "length": 3.0, "radial": 1.0, "raggedness": 0.5, "fading": 0.25, "line": 0.0009 }
+        "spalted": { "color": [0.86, 0.74, 0.56], "border": [0.02, 0.015, 0.012], "share": 0.45, "strength": 0.55, "width": 0.035, "length": 3.0, "radial": 1.0, "hurst": 1.0, "fading": 0.25, "line": 0.0009 }
     }
 }

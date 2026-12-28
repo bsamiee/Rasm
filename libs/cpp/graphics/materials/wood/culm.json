@@ -1,5 +1,5 @@
 {
-    "material_fibers": { "bamboo": { "bundle": 0.0004, "length": 0.05, "persistence": 0.6, "contrast": 0.05, "swelling": 8e-6, "roughness": 0.38, "diffuse_roughness": 0.35, "slope": 0.2, "luster": 0.4, "variety": 0.1, "clouding": 0.05, "cloud": 0.03, "cloud_length": 6.0 } },
+    "material_fibers": { "bamboo": { "bundle": 0.0004, "length": 0.05, "hurst": 0.74, "contrast": 0.05, "swelling": 8e-6, "roughness": 0.38, "diffuse_roughness": 0.35, "slope": 0.2, "luster": 0.4, "variety": 0.1, "clouding": 0.05, "cloud": 0.03, "cloud_length": 6.0 } },
     "material_spots": {
         "culm_mold": { "source": "Dark specks of Poly Haven bamboo_wall", "color": [0.12, 0.115, 0.1], "dark": [0.035, 0.032, 0.028], "opacity": 0.8, "size": 0.004, "share": 0.1, "relief": 0.0, "raggedness": 0.35, "grading": 0.3, "running": 1.6, "fall": 0.0, "roughness": 0.8, "halvings": 4, "seed": 121 },
         "culm_lichen": { "base": "culm_mold", "color": [0.42, 0.44, 0.36], "dark": [0.3, 0.32, 0.24], "size": 0.012, "share": 0.12, "relief": 0.05, "halvings": 3, "seed": 122 }

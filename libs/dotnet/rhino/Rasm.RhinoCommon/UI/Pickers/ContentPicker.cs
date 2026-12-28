@@ -1,13 +1,11 @@
 using System.Linq.Expressions;
 using Rasm.Editing.Fields;
-using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.UI.StockDialogs;
 using Rasm.RhinoCommon.UI.Styling;
-using Rasm.Skia;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
 using Rhino;
@@ -16,24 +14,22 @@ using SkiaSharp;
 
 namespace Rasm.RhinoCommon.UI.Pickers;
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed record ContentPicker(Bound<Picked<Guid>> Value, ContentBrowser Browser) : View.Component {
-    public override View Drawn(Context context) => Picker.Drawn(Value, static picked => picked.Name, Chosen);
-
+public static class ContentPicker {
     public static Field<TState, Picked<Guid>> Of<TState>(Expression<Func<TState, Picked<Guid>>> member, ContentBrowser browser) where TState : notnull
-        => Row.Of(member).Drawn(bound => new ContentPicker(bound, browser)) with {
-            Face = static (_, picked) => new Item<Picked<Guid>>(picked.Name).Styled(picture: Some<ItemPicture>(ItemPicture.Live.Of(picked.Value, size => Icon(picked.Value, size)))),
+        => Picker.Of(member, (value, doc) => Chosen(browser with { Instance = value.Value.Map(static picked => picked.Value) | browser.Instance }, doc), static picked => picked.Name) with {
+            Face = static (_, picked) => new Item<Picked<Guid>>(picked.Name).Styled(picture: Some<ItemPicture>(new ItemPicture.Live(picked.Value, size => Icon(picked.Value, size)))),
         };
 
-    private IO<Picked<Guid>> Chosen(RhinoDoc doc)
-        => from picked in (Browser with { Instance = Value.Value.Map(static picked => picked.Value) | Browser.Instance }).Show(doc)
+    private static IO<Picked<Guid>> Chosen(ContentBrowser browser, RhinoDoc doc)
+        => from picked in browser.Show(doc)
            from id in IO.lift(() => picked.Contents.Head.ToFin(Errors.Cancelled))
-           let existing = Contents.Resolve(doc, Browser.Kinds, new ContentSource.Existing(id))
+           let existing = Contents.Find<RenderContent>(doc, id)
            from content in picked.Choice switch {
-               Utilities.ContentNewExistingResults.New => Contents.Resolve(doc, Browser.Kinds, new ContentSource.Type(id)),
-               Utilities.ContentNewExistingResults.Copy => existing.Bind(found => Contents.Resolve(doc, Browser.Kinds, new ContentSource.Copy(found))),
-               Utilities.ContentNewExistingResults.Instance => existing.Bind(found => Contents.Resolve(doc, Browser.Kinds, new ContentSource.Instance(found))),
+               Utilities.ContentNewExistingResults.New => Contents.Add(doc, Contents.Create(doc, new ContentSource.Type(id))),
+               Utilities.ContentNewExistingResults.Copy => existing.Bind(found => Contents.Add(doc, Contents.Create(doc, new ContentSource.Copy(found)))),
+               Utilities.ContentNewExistingResults.Instance => existing.Bind(found => Contents.Add(doc, Contents.Create(doc, new ContentSource.Instance(found)))),
                Utilities.ContentNewExistingResults.Reference => existing,
                Utilities.ContentNewExistingResults.None => IO.fail<RenderContent>(Errors.Cancelled),
            }

@@ -24,7 +24,7 @@ public sealed record Block(Joint Start, Joint End, Seq<Complex> Outline) {
            select starts.Zip(ends).Map(cut => Between(edge, samples, cut.First, cut.Second, depth, aim)).Strict();
 
     private static Block Between(ParametricCurve edge, Seq<CurvePoint> samples, CurvePoint first, CurvePoint last, double depth, Option<Complex> aim) {
-        Seq<Joint> rungs = (first.Cons(samples.Filter(at => at.Parameter > first.Parameter && at.Parameter < last.Parameter)).Add(last))
+        Seq<Joint> rungs = first.Cons(samples.Filter(at => at.Parameter > first.Parameter && at.Parameter < last.Parameter)).Add(last)
             .Map(at => Across(edge, at, depth, aim)).Strict();
         return new(rungs[0], rungs[^1], (rungs.Map(static rung => rung.Intrados) + rungs.Rev().Map(static rung => rung.Extrados)).Strict());
     }

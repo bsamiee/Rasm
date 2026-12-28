@@ -17,6 +17,7 @@
 #include "graphics/shading/random/distributions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
+#include "roughness.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -80,7 +81,7 @@ typedef struct material_detachment {
     float holding_spread PARAMETER(parameter_unit_one, 0.0F, 6.0F, "Octaves from the median of that time to the shortest and longest, drawn for each place") USUAL(0.0F, 2.0F);
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share torn away at once, by a form, a blow or frost, where nothing weakens or strengthens its hold");
     packed_float2 size PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Length and width of the largest patch torn so") USUAL(0.005F, 0.3F);
-    float raggedness PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Departure of its border each halving of that size keeps") USUAL(0.4F, 0.75F);
+    float hurst PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Hurst exponent of its border, 1 for smooth bays, 0.4 for ragged ones and 4 for one size alone") USUAL(0.4F, 1.0F);
     float breakage PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Layer wears away along its fronts at 0 and leaves in whole plates between its cracks at 1");
     float scatter PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance ahead of a front at which weak plates leave and strong ones stay behind it") USUAL(0.0F, 0.03F);
     float crazing PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance around a bare place over which the layer cracked, 0 for cracks all over") USUAL(0.0F, 0.3F);
@@ -188,7 +189,7 @@ inline auto material_detachment::torn(const Surface_location place, const Dual<2
     constexpr float quarter_wave = 0.25F;
     const float narrow = metal::min(size[0], size[1]);
     const auto parted = [&] {
-        const Dual<2> excess = ruggedness(place, float3(size[0], size[1], narrow), raggedness, branch(branch(seed, 1U), draw)) + weakness + normal_quantile(share);
+        const Dual<2> excess = rough(place, float3(size[0], size[1], narrow), hurst, branch(branch(seed, 1U), draw)) + weakness + normal_quantile(share);
         return Layer_loss{.share = positive_share(excess), .inside = excess * (-quarter_wave * narrow)};
     };
     return share * narrow > 0.0F ? parted() : Layer_loss{};
@@ -229,13 +230,14 @@ inline auto material_detachment::lost(const Surface_state ground, const material
             const float3 normal = set.attitude()[2];
             const auto shift = [&](const float3 offset) { return whole * (set.depth > 0.0F ? offset : offset - normal * metal::dot(normal, offset)); };
             const Surface_location site = ground.site;
-            return ground.with<&Surface_state::site>(Surface_location{site.point + shift(crack.center - site.point), site.dx - shift(site.dx), site.dy - shift(site.dy)});
+            return ground.with<&Surface_state::site>(
+                with<&Surface_location::point, &Surface_location::dx, &Surface_location::dy>(site, site.point + shift(crack.center - site.point), site.dx - shift(site.dx), site.dy - shift(site.dy)));
         };
         const float smooth = 1.0F - ground.surface.roughness * ground.surface.roughness;
         const float grip = 1.0F - metal::saturate(1.0F - ground.pores.value) * smooth;
         const Dual<2> thicker = (hold.thickness - 1.0F) / max(hold.thickness, 1.0F);
         const Dual<2> rate = hold.rate * exp(thicker * (-refuge * (1.0F - whole)) - key * grip);
-        const Dual<2> crumbs = crumbling > 0.0F ? ruggedness(ground.site, 2.0F * crumbling, metal::exp2(-brownian), branch(seed, 3U)) * (0.5F * crumbling * (1.0F - whole)) : Dual<2>();
+        const Dual<2> crumbs = crumbling > 0.0F ? rough(ground.site, 2.0F * crumbling, brownian, branch(seed, 3U)) * (0.5F * crumbling * (1.0F - whole)) : Dual<2>();
         const float stays = whole * scatter * normal_quantile(pose.x);
         const Dual<2> elapsed = age * rate + (crumbs - stays) * safe_div(1.0F, fronts.sites.speed);
         return elapsed.value > 0.0F ? fronts(whole > 0.0F ? anchored() : ground, elapsed, border_delay) : Front{};
