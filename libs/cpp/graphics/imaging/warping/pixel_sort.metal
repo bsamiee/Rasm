@@ -55,7 +55,7 @@ static inline auto sort_level(const Spans spans, const metal::texture2d<float, m
     constant shading_motion_field& path [[buffer(2)]]) {
     const uint2 position = grid_position();
     const uint2 size = texture_extent(scene);
-    const float2 extent(size);
+    const float2 extent = float2(size);
     const float2 center = graphics::shading::sample_position(position);
     const auto lines = Lines::over(parameters.angle, size, frame.upright != 0U, uint2(frame.origin.x, frame.origin.y));
     const auto spans = Spans::of(parameters, false);
