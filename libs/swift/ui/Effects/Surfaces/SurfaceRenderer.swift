@@ -208,9 +208,9 @@ final class SurfaceRenderer<State: Equatable & Sendable>: NSObject, CAMetalDispl
             let frame = EffectFrame(size: points, context: draft.context, budget: active.budget)
             let drawing = SurfaceDrawing(drawable: draft.drawable, target: target, state: active.content.state, frame: frame, session: draft.run.session, label: settings.label)
             let drawn = try program.make(renderer.frame(for: target, at: time, on: ring), drawing)
-            let finish = target === whole.target ? [] : [Pass.upscale(target, to: whole.target, mode: settings.pixels.upscaling)]
+            let enlarged = target === whole.target ? [] : [Pass.upscale(target, to: whole.target, mode: settings.pixels.upscaling)]
             let cleared = settings.emptyFrame == .clear ? [Pass.render(into: whole.target, load: .clear, label: "Clear drawable")] : []
-            let passes = drawn.isEmpty ? cleared : drawn + finish
+            let passes = drawn.isEmpty ? cleared : drawn + enlarged
             let sent: Renderer.FrameAttempt? =
                 try passes.isEmpty
                 ? nil

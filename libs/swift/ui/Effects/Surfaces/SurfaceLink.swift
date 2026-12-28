@@ -44,24 +44,24 @@ final class SurfaceLink: Sendable {
 }
 
 final class RenderLoop: Sendable {
-    private enum Thread: Sendable { case main, shared, owned }
+    private enum Kind: Sendable { case main, shared, owned }
 
     @MainActor static let interface = RenderLoop(.main, CFRunLoopGetMain())
     @MainActor static let shared = RenderLoop(.shared, stackSize: MetalSurfaceExecutionPolicy.defaultStackSize)
 
     let turns: FrameTurns?
-    private let thread: Thread
+    private let kind: Kind
     private let state: Mutex<(loop: CFRunLoop?, waiting: [@Sendable () -> Void])>
 
-    private init(_ thread: Thread, _ loop: CFRunLoop? = nil) {
-        (self.thread, turns) = (thread, thread == .shared ? FrameTurns() : nil)
+    private init(_ kind: Kind, _ loop: CFRunLoop? = nil) {
+        (self.kind, turns) = (kind, kind == .shared ? FrameTurns() : nil)
         state = Mutex((loop: loop, waiting: []))
     }
 
-    private convenience init(_ thread: Thread, stackSize: Int) {
-        self.init(thread)
-        let worker = Foundation::Thread { [self] in run() }
-        worker.name = thread == .shared ? "Effects.MetalSurface.SharedRenderLoop" : "Effects.MetalSurface.RenderThread"
+    private convenience init(_ kind: Kind, stackSize: Int) {
+        self.init(kind)
+        let worker = Thread { [self] in run() }
+        worker.name = kind == .shared ? "Effects.MetalSurface.SharedRenderLoop" : "Effects.MetalSurface.RenderThread"
         (worker.qualityOfService, worker.stackSize) = (.userInteractive, stackSize)
         worker.start()
     }
@@ -70,27 +70,30 @@ final class RenderLoop: Sendable {
 
     private func run() {
         RunLoop.current.add(Port(), forMode: .common)
-        let waiting = state.withLock { state in
+        state.withLock { state in
             state.loop = CFRunLoopGetCurrent()
-            return exchange(&state.waiting, with: [])
+            state.waiting.forEach { work in Self.schedule(work, on: CFRunLoopGetCurrent()) }
+            state.waiting = []
         }
-        waiting.forEach { work in work() }
         CFRunLoopRun()
     }
 
     func perform(_ work: @escaping @Sendable () -> Void) {
         state.withLock { state in
             switch state.loop {
-            case let loop?:
-                CFRunLoopPerformBlock(loop, CFRunLoopMode.commonModes.rawValue, work)
-                CFRunLoopWakeUp(loop)
+            case let loop?: Self.schedule(work, on: loop)
             case nil: state.waiting.append(work)
             }
         }
     }
 
+    private static func schedule(_ work: @escaping @Sendable () -> Void, on loop: CFRunLoop) {
+        CFRunLoopPerformBlock(loop, CFRunLoopMode.commonModes.rawValue, work)
+        CFRunLoopWakeUp(loop)
+    }
+
     fileprivate func end() {
-        switch thread {
+        switch kind {
         case .main, .shared: ()
         case .owned: perform { CFRunLoopStop(CFRunLoopGetCurrent()) }
         }
