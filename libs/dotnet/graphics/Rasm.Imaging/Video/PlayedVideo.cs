@@ -168,7 +168,7 @@ public sealed record PlayedVideo : IEffect<PlayedVideo>, IDomains<PlayedVideo> {
                from later in Following(context, light)
                select new PlayedFrame(this with { Display = Display.Map(display => Fitted ? Shaped(display) : display) }, input.Converted(context.Encoding, light)) {
                    Time = time, Held = held, Runs = Clock.Pace is not 0f && context.Time.IsSome,
-                   Later = later, Drives = drives, Wall = wall, Tile = tile, Window = drawn.Window || Some((drawn.Canvas, Point.Empty)), Passing = Some(PixelExtent.Single),
+                   Later = later, Drives = drives, Wall = wall, Tile = tile, Window = drawn.Window || Some((Extent: drawn.Canvas, Origin: Point.Empty)), Passing = Some(PixelExtent.Single),
                };
 
         Display Shaped(Display display)
