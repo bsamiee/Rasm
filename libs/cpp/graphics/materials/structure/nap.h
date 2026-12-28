@@ -70,7 +70,10 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(relief) material_nap {
     material_whorl_rows whorls MEANING("Places the fibers turn about, as at the crown, the shoulder and the flank of an animal");
     float length PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Length of the raised fibers") USUAL(0.0002F, 0.1F);
     float clump PARAMETER(parameter_unit_meter, 0.00001F, 0.1F, "Width of a tuft of fibers that lean together") USUAL(0.0001F, 0.003F);
-    float hollow PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light lost between upright fibers, seen from above") USUAL(0.2F, 1.0F);
+    float hollow PARAMETER(parameter_unit_one,
+        0.0F,
+        1.0F,
+        "Share of the light they meet that fibers keep from the foot of the nap, from whichever side it comes, 1 where dark or coarse and less where fine and pale ones pass it on") USUAL(0.2F, 1.0F);
     float cover PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the surface under raised fibers");
     uint32_t seed SEED("Draw of the strokes and tufts");
 #ifdef __METAL_VERSION__
@@ -828,7 +831,7 @@ inline auto material_tufts::canopy(const float2 point, const metal::float2x2 foo
     const float strand_width = width(yarn.thickness);
     const float2 opened = safe_div(uniform * (spread - (1.0F - gathering) * metal::min(spread, 1.0F)) * pitch, float2(growth.length)) * (1.0F - growth.looped);
     const float cut = 1.0F - growth.looped;
-    const float2 loose = disorder * disorder + opened * opened + growth.disorder * growth.disorder;
+    const float2 loose = disorder * disorder + opened * opened + growth.disorder * growth.disorder * metal::saturate(1.0F - number.variance);
     const float straight = metal::length_squared(lean);
     const float slant = metal::sqrt(straight + loose.x + loose.y);
     const float secant = 1.0F + slant * slant;
@@ -905,7 +908,8 @@ inline auto material_nap::operator()(const Surface_state held) const -> Surface_
         const Surface_location at = held.stock;
         const Nap_tuft tuft = closing(held.period.on(at)).tufted(Nap_ground::over(held, at));
         const Dual<2> stand = tuft.lie.upright();
-        const float shaded = 1.0F - cover * hollow * stand.value * stand.value;
+        const float bare = metal::max(1.0F - cover, FLT_EPSILON);
+        const float shaded = 1.0F - bare * lost(-metal::log(bare) / metal::max(metal::tan(lean), FLT_EPSILON));
         const auto matted = [&](const float smooth) { return metal::mix(smooth, 1.0F, cover); };
         const auto beneath = held.surface;
         const auto surface = with<&metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness, &metal_surface_properties::fuzz, &metal_surface_properties::fuzz_roughness>(
