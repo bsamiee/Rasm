@@ -62,7 +62,7 @@ public sealed record Disclosure(Heading Header, Func<View> Content) : View.Compo
             return new Flex(PhysicalAxis.Horizontal, ChevronFirst ? chevron.Cons(face) : face.Add(chevron)) {
                 Key = toggleKey,
                 Align = UnitPoint.Center,
-                Style = HeaderStyle.Role.IsSome ? HeaderStyle with { States = marks.Union(bound.Marks) } : HeaderStyle,
+                Style = HeaderStyle.Role.IsSome ? HeaderStyle with { States = marks.Union(bound.States) } : HeaderStyle,
                 Behavior = Behavior.None with {
                     Part = bound.Settable ? Some<Part>(new Part.Press(_ => bound.Write(EditPhase.Commit, !open))) : None,
                     Help = CommandAppearance.HelpTip(spoken.Help),

@@ -12,6 +12,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.StockDialogs;
 using Rasm.Skia;
+using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Panels;
@@ -73,7 +74,7 @@ internal static class FileRows {
                         ("folder", Path.Join([.. beside.Segments.Map(static segment => segment.To())]))),
                 }, None: static () => Wording.Write(LocalText.Culture, "Files.ChooseFolder")),
                 next => next.Match(Some: path => Change(workspace, "Files.Folder", capture => capture with { Folder = path }), None: () => Browse(workspace))),
-        ], Some(Form.Button(AddFormat, form.State)));
+        ], Some(AddFormat.Button(form.State)));
         Seq<PlannedFile.Print> prints = plan.Map(static current => toSeq(current.Files.OfType<PlannedFile.Print>()).Strict()).IfNone([]);
         FileProgress<PlannedFile.Print> progress = new(delivery, prints);
         string count = progress.Finished ? Wording.Write(LocalText.Culture, "Files.Written")
@@ -95,10 +96,10 @@ internal static class FileRows {
                     view => workspace.Prints.IsEmpty ? view : view with { Wall = new WallState.Morning(view.Wall.Seen) })),
                 (_, true, _, true) or (_, _, true, true) => PanelLayout.Button(Wording.Write(LocalText.Culture, "Files.Retry"), DeliveryReading.Refresh(workspace.Document)),
                 (_, true, _, _) => PanelLayout.Button(Wording.Write(LocalText.Culture, "Files.Preparing"), None),
-                _ => Form.Button(plan.Exists(delivery.AllWritten) ? Reveal : Deliver with { Name = verb }, form.State),
+                _ => (plan.Exists(delivery.AllWritten) ? Reveal : Deliver with { Name = verb }).Button(form.State),
             });
         return PanelLayout.Stage(layout, heading, [output, .. empty ? Seq<View>() : Seq(rows), CompanionRows.Body(workspace, form)],
-            [button, Form.Button(OpenFile, form.State), Form.Button(Export, form.State)]);
+            [button, OpenFile.Button(form.State), Export.Button(form.State)]);
     }
 
     private static View Format(Workspace workspace, OutputTarget target, int index, bool busy, Snapshot<Workspace> state) {
