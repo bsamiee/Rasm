@@ -29,7 +29,7 @@ internal sealed record WallMeasure(material_property Property, string Name, Scal
 
     internal static Seq<WallMeasure> All { get; } = [
         new(material_property.visibility, "Open sky", Scale.Percent, "How much of the sky each place sees. Sheltered places are low."),
-        new(material_property.rain, "Driving rain", s_share, "Rain that reaches the wall, against rain on open ground."),
+        new(material_property.rain, "Driving rain", s_share, "Rain that reaches the wall, against what the same face takes in the open."),
         new(material_property.flow, "Water running down", Scale.Length, "Length of wall above whose rain passes here.") { Lane = 1 },
         new(material_property.splash, "Splash from the ground", s_share, "Rain thrown back up from the ground or a ledge."),
         new(material_property.contact_height, "Height above the ground", Scale.Length, "Height over the line where the wall meets what it stands on."),

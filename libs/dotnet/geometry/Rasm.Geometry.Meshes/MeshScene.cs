@@ -18,8 +18,6 @@ public sealed record MeshPlacement(MeshShape Shape) {
 }
 
 public sealed unsafe class MeshScene : IDisposable {
-    private delegate mesh_status SitesCall(mesh_scene* scene, mesh_site* sites, nuint count);
-
     internal NativeResource Native { get; }
 
     public (double X, double Y, double Z) Origin { get; }
@@ -54,84 +52,23 @@ public sealed unsafe class MeshScene : IDisposable {
     private static Vector3 From((double X, double Y, double Z) origin, (double X, double Y, double Z) point)
         => new((float)(point.X - origin.X), (float)(point.Y - origin.Y), (float)(point.Z - origin.Z));
 
-    private Fin<Unit> Read(ReadOnlyMemory<mesh_site> sites, object subject, SitesCall call) {
-        using MemoryHandle pinned = sites.Pin();
-        mesh_site* first = (mesh_site*)pinned.Pointer;
-        return Native.Retained(scene => Checked(call((mesh_scene*)scene, first, (nuint)sites.Length), subject));
-    }
+    // --- [SEARCHES]
 
-    // --- [SITES]
-
+    [Description("Nearest place to each point of the scene with its distance in meters, the largest number where none is within reach")]
     public IO<(ReadOnlyMemory<mesh_site> Sites, ReadOnlyMemory<float> Distances)> Nearest(
-        ReadOnlyMemory<Vector3> points, float reach, Option<int> body = default, Option<int> except = default)
-        => IO.lift(() => {
-            (mesh_site[] sites, float[] distances) = (Rows<mesh_site>(points.Length), Rows<float>(points.Length));
-            using MemoryHandle pinned = points.Pin();
-            Vector3* first = (Vector3*)pinned.Pointer;
-            return Native.Retained(scene => Checked(NativeMethods.mesh_sites_find((mesh_scene*)scene, first, (nuint)points.Length, Index(body), Index(except), reach, First(sites), First(distances)), reach))
-                .Map(_ => ((ReadOnlyMemory<mesh_site>)sites, (ReadOnlyMemory<float>)distances));
+        ReadOnlyMemory<Vector3> points, float reach, Option<int> body = default, Option<int> except = default, Option<IProgress<double>> progress = default)
+        => from token in cancelToken
+           from found in IO.lift(() => {
+               (mesh_site[] sites, float[] distances) = (Rows<mesh_site>(points.Length), Rows<float>(points.Length));
+               using MemoryHandle pinned = points.Pin();
+               Vector3* first = (Vector3*)pinned.Pointer;
+               return Native.Retained(scene => NativeCall.Watched(token, progress.ValueUnsafe(), (cancelled, share) => Checked(NativeMethods.mesh_sites_find(
+                       (mesh_scene*)scene, first, (nuint)points.Length, Index(body), Index(except), reach, cancelled, share, First(sites), First(distances)), reach)))
+                   .Map(_ => ((ReadOnlyMemory<mesh_site>)sites, (ReadOnlyMemory<float>)distances));
 
-            static uint Index(Option<int> stated) => stated.Match(Some: static index => (uint)index, None: static () => uint.MaxValue);
-        });
-
-    public IO<ReadOnlyMemory<Vector4>> Positions(ReadOnlyMemory<mesh_site> sites, mesh_space space = mesh_space.scene)
-        => IO.lift(() => {
-            Vector4[] rows = Rows<Vector4>(sites.Length);
-            return Read(sites, space, (scene, first, count) => NativeMethods.mesh_sites_read(scene, first, count, space, First(rows), null, null, null)).Map(_ => (ReadOnlyMemory<Vector4>)rows);
-        });
-
-    [Description("Normals with coverage in the fourth lane, and tangents along rising u with the sign of the bitangent there")]
-    public IO<(ReadOnlyMemory<Vector4> Normals, ReadOnlyMemory<Vector4> Tangents)> Axes(ReadOnlyMemory<mesh_site> sites, mesh_space space = mesh_space.scene)
-        => IO.lift(() => {
-            (Vector4[] normals, Vector4[] tangents) = (Rows<Vector4>(sites.Length), Rows<Vector4>(sites.Length));
-            return Read(sites, space, (scene, first, count) => NativeMethods.mesh_sites_read(scene, first, count, space, null, First(normals), First(tangents), null))
-                .Map(_ => ((ReadOnlyMemory<Vector4>)normals, (ReadOnlyMemory<Vector4>)tangents));
-        });
-
-    public IO<ReadOnlyMemory<uint>> Parts(ReadOnlyMemory<mesh_site> sites)
-        => IO.lift(() => {
-            uint[] rows = Rows<uint>(sites.Length);
-            return Read(sites, nameof(Parts), (scene, first, count) => NativeMethods.mesh_sites_read(scene, first, count, mesh_space.scene, null, null, null, First(rows)))
-                .Map(_ => (ReadOnlyMemory<uint>)rows);
-        });
-
-    [Description("Gravity to the right and down the texture, the outward normal against up, and coverage")]
-    public IO<ReadOnlyMemory<Vector4>> Facing(ReadOnlyMemory<mesh_site> sites, Vector3 up)
-        => IO.lift(() => {
-            Vector4[] rows = Rows<Vector4>(sites.Length);
-            return Read(sites, up, (scene, first, count) => NativeMethods.mesh_sites_face(scene, first, count, up, First(rows))).Map(_ => (ReadOnlyMemory<Vector4>)rows);
-        });
-
-    // --- [MEASURES]
-
-    public IO<Seq<(ReadOnlyMemory<Vector2> Bends, ReadOnlyMemory<Vector3> Directions)>> Curvature(ReadOnlyMemory<mesh_site> sites, Seq<float> radii, mesh_space space = mesh_space.raster)
-        => IO.lift(() => {
-            int count = sites.Length;
-            (Vector2[] bends, Vector3[] directions, float[] stated) = (Rows<Vector2>(checked(count * radii.Count)), Rows<Vector3>(checked(count * radii.Count)), Rows<float>(radii.Count));
-            radii.AsSpan().CopyTo(stated);
-            return Read(sites, radii, (scene, first, rows) =>
-                    NativeMethods.mesh_curvature_measure(scene, first, rows, First(stated), (nuint)stated.Length, space, First(bends), First(directions)))
-                .Map(_ => radii.Map((_, index) =>
-                    ((ReadOnlyMemory<Vector2>)bends.AsMemory(index * count, count), (ReadOnlyMemory<Vector3>)directions.AsMemory(index * count, count))).Strict());
-        });
-
-    public IO<(ReadOnlyMemory<Vector4> Open, ReadOnlyMemory<float> Received)> Openness(ReadOnlyMemory<mesh_site> sites, mesh_openness openness)
-        => IO.lift(() => {
-            (Vector4[] open, float[] received) = (Rows<Vector4>(sites.Length), Rows<float>(sites.Length));
-            return Read(sites, openness, (scene, first, count) => {
-                mesh_openness stated = openness;
-                return NativeMethods.mesh_openness_measure(scene, first, count, &stated, First(open), First(received));
-            }).Map(_ => ((ReadOnlyMemory<Vector4>)open, (ReadOnlyMemory<float>)received));
-        });
-
-    public IO<(ReadOnlyMemory<float> Depths, ReadOnlyMemory<mesh_site> Ends)> Thickness(ReadOnlyMemory<mesh_site> sites, mesh_thickness thickness)
-        => IO.lift(() => {
-            (float[] depths, mesh_site[] ends) = (Rows<float>(sites.Length), Rows<mesh_site>(sites.Length));
-            return Read(sites, thickness, (scene, first, count) => {
-                mesh_thickness stated = thickness;
-                return NativeMethods.mesh_thickness_measure(scene, first, count, &stated, First(depths), First(ends));
-            }).Map(_ => ((ReadOnlyMemory<float>)depths, (ReadOnlyMemory<mesh_site>)ends));
-        });
+               static uint Index(Option<int> stated) => stated.Match(Some: static index => (uint)index, None: static () => uint.MaxValue);
+           })
+           select found;
 
     [Description("Follows rain over every body, down each face and from one body to the next. The drainage of a scene before a change gives over what no changed body stands in the way of")]
     public IO<MeshDrainage> Drainage(mesh_rain rain, Option<MeshDrainage> before = default, Option<IProgress<double>> progress = default)
@@ -150,8 +87,6 @@ public sealed unsafe class MeshScene : IDisposable {
            }))
            select followed;
 
-    // --- [LINES]
-
     public IO<MeshLines> Edges(mesh_edge_search search, Option<IProgress<double>> progress = default)
         => from token in cancelToken
            from found in IO.lift(() => Native.Retained(scene => NativeCall.Watched(token, progress.ValueUnsafe(), (cancelled, share) => {
@@ -161,13 +96,6 @@ public sealed unsafe class MeshScene : IDisposable {
                return Checked(NativeMethods.mesh_lines_find((mesh_scene*)scene, &stated, cancelled, share, lines), search).Map(_ => new MeshLines((nint)(*lines)));
            })))
            select found;
-
-    public IO<ReadOnlyMemory<mesh_line_reading>> Nearest(MeshLines lines, ReadOnlyMemory<mesh_site> sites, float reach, Vector3 up)
-        => IO.lift(() => {
-            mesh_line_reading[] rows = Rows<mesh_line_reading>(sites.Length);
-            return lines.Native.Retained(held => Read(sites, reach, (scene, first, count) =>
-                NativeMethods.mesh_lines_measure((mesh_lines*)held, scene, first, count, reach, up, First(rows)))).Map(_ => (ReadOnlyMemory<mesh_line_reading>)rows);
-        });
 }
 
 public sealed unsafe class MeshLines : IDisposable {
@@ -197,25 +125,11 @@ public sealed unsafe class MeshLines : IDisposable {
         });
 }
 
-[Description("Water for rain of unit depth on open ground. Runoff is the volume that crosses a meter of width to the right and down the texture, arriving the depth that lands, and splash the depth thrown there by "
-    + "drops landing nearby")]
-public sealed record MeshWater(ReadOnlyMemory<Vector2> Runoff, ReadOnlyMemory<float> Arriving, ReadOnlyMemory<float> Splash);
-
-[Description("Rain followed over every body of a scene, for any tile of any of them")]
+[Description("Rain followed over every body of a scene, for any places on any of them")]
 public sealed unsafe class MeshDrainage : IDisposable {
     internal NativeResource Native { get; }
 
     internal MeshDrainage(nint drainage) => Native = new NativeResource(drainage, static address => NativeMethods.mesh_drainage_destroy((mesh_drainage*)address));
 
     public void Dispose() => Native.Dispose();
-
-    public IO<MeshWater> Water(ReadOnlyMemory<mesh_site> sites)
-        => IO.lift(() => {
-            (Vector2[] runoff, float[] arriving, float[] splash) = (Rows<Vector2>(sites.Length), Rows<float>(sites.Length), Rows<float>(sites.Length));
-            using MemoryHandle pinned = sites.Pin();
-            mesh_site* first = (mesh_site*)pinned.Pointer;
-            return Native.Retained(held => Checked(
-                    NativeMethods.mesh_drainage_measure((mesh_drainage*)held, first, (nuint)sites.Length, First(runoff), First(arriving), First(splash)), nameof(MeshWater)))
-                .Map(_ => new MeshWater(runoff, arriving, splash));
-        });
 }

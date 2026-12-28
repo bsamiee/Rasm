@@ -41,29 +41,34 @@ public sealed unsafe class MeshShape : IDisposable {
             }).MapFail(Absent)
             select shapes).Bracket();
 
-    public Fin<(ReadOnlyMemory<mesh_edge> Edges, ReadOnlyMemory<uint> Sides)> Edges
-        => _shape.Retained(shape => {
-            mesh_edge* first = null;
-            nuint count = 0;
-            uint* sides = null;
-            Fin<Unit> read = Checked(NativeMethods.mesh_shape_edges_read((mesh_shape*)shape, &first, &count, &sides), nameof(Edges));
-            (mesh_edge[] edges, uint[] turns) = (new ReadOnlySpan<mesh_edge>(first, checked((int)count)).ToArray(), new ReadOnlySpan<uint>(sides, sides is null ? 0 : _corners).ToArray());
-            return read.Map(_ => ((ReadOnlyMemory<mesh_edge>)edges, (ReadOnlyMemory<uint>)turns));
-        });
+    [Description("Edges between places, and the three edges of each triangle, from each corner to the next")]
+    public IO<(ReadOnlyMemory<mesh_edge> Edges, ReadOnlyMemory<uint> Sides)> Edges
+        => from token in cancelToken
+           from read in IO.lift(() => _shape.Retained(shape => NativeCall.Watched(token, progress: null, (cancelled, share) => {
+               mesh_edge* first = null;
+               nuint count = 0;
+               uint* sides = null;
+               Fin<Unit> found = Checked(NativeMethods.mesh_shape_edges_read((mesh_shape*)shape, cancelled, share, &first, &count, &sides), nameof(Edges));
+               (mesh_edge[] edges, uint[] turns) = (new ReadOnlySpan<mesh_edge>(first, checked((int)count)).ToArray(), new ReadOnlySpan<uint>(sides, sides is null ? 0 : _corners).ToArray());
+               return found.Map(_ => ((ReadOnlyMemory<mesh_edge>)edges, (ReadOnlyMemory<uint>)turns));
+           })))
+           select read;
 
     [Description("Lower left corners of the texture tiles the mapping of a material slot covers, by rising v and then u")]
     public Fin<ReadOnlyMemory<Vector2>> Tiles(uint slot = uint.MaxValue)
         => _shape.Retained(shape => Listed<Vector2>((rows, capacity, count) => NativeMethods.mesh_shape_tiles_read((mesh_shape*)shape, slot, rows, capacity, count), nameof(Tiles)));
 
-    public IO<MeshAtlas> Atlas(mesh_raster raster)
-        => IO.lift(() => _shape.Retained(shape => {
-            mesh_raster stated = raster;
-            mesh_atlas* made = null;
-            mesh_atlas** atlas = &made;
-            float pitch = 0f;
-            float* spanned = &pitch;
-            return Checked(NativeMethods.mesh_atlas_create((mesh_shape*)shape, &stated, spanned, atlas), raster).Map(_ => new MeshAtlas((nint)(*atlas), raster, *spanned));
-        }));
+    public IO<MeshAtlas> Atlas(mesh_raster raster, Option<IProgress<double>> progress = default)
+        => from token in cancelToken
+           from laid in IO.lift(() => _shape.Retained(shape => NativeCall.Watched(token, progress.ValueUnsafe(), (cancelled, share) => {
+               mesh_raster stated = raster;
+               mesh_atlas* made = null;
+               mesh_atlas** atlas = &made;
+               float pitch = 0f;
+               float* spanned = &pitch;
+               return Checked(NativeMethods.mesh_atlas_create((mesh_shape*)shape, &stated, cancelled, share, spanned, atlas), raster).Map(_ => new MeshAtlas((nint)(*atlas), raster, *spanned));
+           })))
+           select laid;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -82,7 +87,7 @@ internal static unsafe class MeshCalls {
             mesh_status.invalid => Fault.Of(MeshReason.Invalid, subject, index),
             mesh_status.missing => Fault.Of(MeshReason.Missing, subject),
             mesh_status.out_of_memory => Fault.Of(MeshReason.OutOfMemory, subject),
-            mesh_status.failed => Fault.Of(MeshReason.Failed, subject),
+            mesh_status.failed or mesh_status.unsupported => Fault.Of(MeshReason.Failed, subject),
         };
 
     public static Fin<ReadOnlyMemory<T>> Listed<T>(Listing<T> call, object subject) where T : unmanaged {
