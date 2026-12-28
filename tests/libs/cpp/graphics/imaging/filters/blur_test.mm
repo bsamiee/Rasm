@@ -370,6 +370,12 @@ TEST_CASE("Light parts along the path from one end of the spectrum to the other 
 
 // --- [PLANS]
 
+TEST_CASE("A softness gives the deviation of its falloff cut at the reach", "[blur]") {
+    const auto softness = GENERATE(0.2F, gaussian_softness, 1.0F, flat_softness);
+    CAPTURE(softness);
+    CHECK_THAT(double{imaging_blur_deviation(softness)}, WithinRel(std::sqrt(cut_normal_variance(double{softness})), 1e-4));
+}
+
 TEST_CASE("A blur that no pass can carry is refused by the name of its control", "[blur]") {
     const auto [softness, pixel, control] = GENERATE(
         table<float, float, std::string_view>({{0.0F, 1.0F, "blur.softness"}, {gaussian_softness, 0.0F, "frame.pixel"}, {gaussian_softness, std::numeric_limits<float>::quiet_NaN(), "frame.pixel"}}));

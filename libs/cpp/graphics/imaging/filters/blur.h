@@ -171,6 +171,9 @@ static inline float imaging_blur_octave(const float variance, const float reads,
 
 #ifndef __METAL_VERSION__
 
+[[gnu::nothrow]] MEANING("Standard deviation of an even falloff of a softness as a share of its reach, by which a deviation a caller holds becomes a reach") float imaging_blur_deviation(
+    float softness);
+
 // --- [PLANS]
 
 [[gnu::nothrow]] MEANING("Passes that soften a picture around each place, evenly, along an axis or through an opening") size_t
