@@ -1005,7 +1005,8 @@ auto material_design_starts_read(const material_design* design,
         const auto stated = data::outcomes::borrowed(instance);
         const auto measured = [&](const auto& held) {
             const auto& [library, record] = held;
-            return data::outcomes::traverse(std::views::cartesian_product(landings, landings), [&](const auto& landing) {
+            const auto beside = [&](material_landing up) { return landings | std::views::transform([up](material_landing along) { return std::pair{up, along}; }); };
+            return data::outcomes::traverse(landings | std::views::transform(beside) | std::views::join, [&](const auto& landing) {
                 const auto [up, along] = landing;
                 return graphics::materials::set_out(library, graphics::materials::landed(record, along, up), *request, stated ? stated->object : 0U)
                     .transform([&](const graphics::materials::Set_units& found) {
