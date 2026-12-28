@@ -568,7 +568,6 @@ struct Light {
         const uint strips = metal::min(uint(metal::clamp(metal::ceil(2.0F * (metal::abs(rise.x) + metal::abs(rise.y)) / response.spread), 1.0F, most_strips)), most);
         const uint pieces = most / strips;
         const float share = 1.0F / float(strips * pieces);
-        const auto nearness = [](const float3 offset) { return metal::powr(metal::length_squared(offset), -1.5F); };
         const auto stepped = [&](const uint index, const Lit sum) {
             const Strip own = strip(rise, index % strips, strips);
             const float2 ends = (float2(0.0F, 1.0F) + float(index / strips)) / float(pieces);
@@ -576,11 +575,17 @@ struct Light {
             const float3 offset = face.at(middle);
             const float3 half_run = 0.5F * (ends.y - ends.x) * face.along(own.to - own.from);
             const float slimness = metal::min(safe_div(share * metal::length(whole), 4.0F * metal::length_squared(half_run), 1.0F), 1.0F);
-            const float seen = share * facing * (nearness(offset - half_run) + 4.0F * nearness(offset) + nearness(offset + half_run)) / 6.0F;
-            const float3 passed = seen * patterned(face, middle, share) * masks().passed(point, share * slimness * whole, offset, float3(0.0F), half_run);
+            const float3 from = offset - half_run;
+            const float3 to = offset + half_run;
+            const float2 ways(metal::length(from), metal::length(to));
+            const float both = ways.x * ways.y;
+            const float alike = metal::dot(from, to);
+            const float closing = alike < 0.0F ? metal::length_squared(metal::cross(from, to)) / (both - alike) : both + alike;
+            const float seen = share * facing * (ways.x + ways.y) / (both * closing);
+            const float3 passed = seen * patterned(face, middle, (ends.y - ends.x) * (own.to - own.from), own.step) * masks().passed(point, share * slimness * whole, offset, float3(0.0F), half_run);
             const float3 toward = metal::normalize(offset);
             const float across = metal::dot(response.axis - metal::dot(response.axis, toward) * toward, face.along(own.step)) / metal::length(offset);
-            const Directions_run run{metal::normalize(offset - half_run), toward, metal::normalize(offset + half_run), across};
+            const Directions_run run{from / ways.x, toward, to / ways.y, across};
             return Lit{sum.answered + passed * response.value(run), sum.passed + passed};
         };
         return facing > 0.0F ? fold(Steps<most_points>(strips * pieces), Lit{}, stepped) : Lit{};
@@ -592,6 +597,7 @@ private:
     static constexpr constant uint most_corners = 24U;
     static constexpr constant uint most_points = 16U;
     static constexpr constant float graded_points = 12.0F;
+    static constexpr constant float2 picture_scale = float2(0.5F, -0.5F);
 
     struct Part {
         float2 mean;
@@ -670,12 +676,22 @@ private:
 
     auto pictured() const -> float { return metal::is_null_texture(held.picture) ? 0.0F : float(held.picture.get_width()) * float(held.picture.get_height()); }
 
-    auto patterned(const Face face, const float2 at, const float covered = 0.0F) const -> float3 {
+    auto emitted(const Face face, const float2 at) const -> float3 {
         const float3 toward = -safe_normalize(face.at(at));
         const float cosine = metal::max(metal::dot(safe_normalize(face.normal()), toward), 0.0F);
+        return graded(at) * beamed(face, toward, cosine);
+    }
+
+    auto patterned(const Face face, const float2 at, const float covered = 0.0F) const -> float3 {
         const float texels = pictured();
-        const auto shown = [&] { return filtered_radiance(held.picture, float2(0.5F, -0.5F) * at + 0.5F, 0.5F * metal::log2(metal::max(covered * texels, 1.0F))); };
-        return graded(at) * beamed(face, toward, cosine) * (texels > 0.0F ? shown() : float3(1.0F));
+        const auto shown = [&] { return filtered_radiance(held.picture, picture_scale * at + 0.5F, 0.5F * metal::log2(metal::max(covered * texels, 1.0F))); };
+        return emitted(face, at) * (texels > 0.0F ? shown() : float3(1.0F));
+    }
+
+    auto patterned(const Face face, const float2 at, const float2 run, const float2 step) const -> float3 {
+        constexpr metal::sampler stretched(metal::filter::linear, metal::mip_filter::linear, metal::address::clamp_to_edge, metal::max_anisotropy(16));
+        const auto shown = [&] { return held.picture.sample(stretched, picture_scale * at + 0.5F, metal::gradient2d(picture_scale * run, picture_scale * step)).rgb; };
+        return emitted(face, at) * (pictured() > 0.0F ? shown() : float3(1.0F));
     }
 
     auto area(const Face face) const -> float3 { return (round() ? M_PI_F : 4.0F) * face.normal(); }
