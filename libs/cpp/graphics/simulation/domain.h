@@ -74,10 +74,6 @@ static_assert(sizeof(simulation_standing) == 60U && alignof(simulation_standing)
 
 #ifdef __METAL_VERSION__
 
-typedef metal::texture3d<float, metal::access::sample> Grid_field;
-typedef metal::texture3d<float, metal::access::read> Grid_cells;
-typedef metal::texture3d<float, metal::access::write> Grid_output;
-
 struct Grid {
     int3 cells;
     float3 origin;
@@ -182,9 +178,9 @@ static inline auto dithered(const float4 value, const uint4 place, const uint tu
 
 // --- [PICTURES]
 
-static inline auto is_open(const Grid_cells openness, const uint3 cell) -> bool { return metal::is_null_texture(openness) || openness.read(cell).w > 0.5F; }
+static inline auto is_open(const metal::texture3d<float, metal::access::read> openness, const uint3 cell) -> bool { return metal::is_null_texture(openness) || openness.read(cell).w > 0.5F; }
 
-static inline auto pictured(const Grid_field picture, const Grid grid, const float3 place, const float4 otherwise) -> float4 {
+static inline auto pictured(const metal::texture3d<float> picture, const Grid grid, const float3 place, const float4 otherwise) -> float4 {
     const auto read = [&] {
         const float3 margin = 0.5F / float3(metal::min(uint3(grid.cells), Grid::extent(picture)));
         const float3 share = place / float3(grid.cells);
