@@ -117,6 +117,14 @@ auto Evaluations::chained(std::span<const std::uint32_t> results, const std::map
         [&]() -> std::expected<void, Failure> { return answer.refusal == field_refusal_none ? std::expected<void, Failure>{} : std::unexpected{field_failure(program_->surfaces.fields, answer)}; });
     return outcome
         .transform([&] {
+            struct Steps {
+                std::size_t offset = sizeof(field_chain_header);
+                std::uint32_t kinds = field_kind_bit(field_kind_value);
+            };
+            made.kinds = std::ranges::fold_left(std::views::indices(answer.steps), Steps{}, [&](Steps held, std::uint32_t) {
+                const auto step = got<field_step>(std::span{made.bytes}.subspan(held.offset));
+                return Steps{held.offset + step.stride, held.kinds | field_kind_bit(step.type)};
+            }).kinds;
             made.pictures.assign_range(slots | std::views::transform([](const field_picture_slot& slot) static { return texture_of(slot); }));
             const std::vector<std::uint64_t> handles(std::from_range, made.pictures | std::views::transform(handle));
             made.bytes.append_range(std::as_bytes(std::span{handles}));
@@ -128,6 +136,7 @@ auto Evaluations::chained(std::span<const std::uint32_t> results, const std::map
 auto Evaluations::lower(std::size_t evaluation) -> void {
     auto& held = evaluations_[evaluation];
     const auto made = chained(plan_.evaluations[evaluation].results, held.maps);
+    held.kinds = made.kinds;
     held.chain = recorder_.storing.copy(made.bytes);
     held.textures.assign_range(made.pictures);
     std::ranges::for_each(std::views::values(held.maps), [&](const Field_maps& maps) { held.textures.append_range(std::array{filled(maps.relief), filled(maps.pieces)} | std::views::join); });
@@ -191,7 +200,7 @@ auto Evaluations::draw(const Plane& plane, std::uint32_t field, field_lane lane)
     const std::array output{field_output{.texture = std::bit_cast<std::uint64_t>(plane.texture.gpuResourceID), .holds = field_texel_moments, .lane = lane}};
     const auto grid = [&](std::size_t level) { return MTLSizeMake(std::max(plane.texture.width >> level, 1UZ), std::max(plane.texture.height >> level, 1UZ), 1U); };
     scheduling::Pass pass{
-        .kernel = {.name = "material_fields_plane"},
+        .kernel = {.name = "material_fields_plane", .constants = {{.index = field_kinds_constant, .value = made.kinds}}},
         .grid = grid(0U),
         .arguments = {{.slot = 0U, .value = Range{.buffer = recorder_.storing.copy(made.bytes)}}, {.slot = 1U, .value = bytes(plane.grid)}, {.slot = 2U, .value = bytes(output)}},
         .written = {plane.texture},
@@ -229,6 +238,7 @@ auto Evaluations::prepare_guide(Guide& guide) -> void {
         auto made = chained(std::span{&guide.field, 1UZ}, {});
         const auto frame = frame_of(domain_, guide.extent, *program_);
         made.bytes.insert_range(made.bytes.begin(), std::as_bytes(std::span{&frame, 1UZ}));
+        guide.kinds = made.kinds;
         guide.pictures = std::move(made.pictures);
         return recorder_.storing.copy(made.bytes);
     };
@@ -378,8 +388,7 @@ auto Evaluations::held_bytes() const -> Held_bytes {
 
 // --- [PASSES]
 
-auto Evaluations::evaluating(const scheduling::Kernel& kernel, const Tile& tile, const material_region& region, std::size_t evaluation, const std::function<id<MTLBuffer>(std::size_t)>& state) const
-    -> scheduling::Pass {
+auto Evaluations::evaluating(bool losing, const Tile& tile, const material_region& region, std::size_t evaluation, const std::function<id<MTLBuffer>(std::size_t)>& state) const -> scheduling::Pass {
     const auto& stated = plan_.evaluations[evaluation];
     const auto& own = evaluations_[evaluation];
     const auto held = stated.surfaces | std::views::transform([&](std::uint32_t node) { return state(node); }) | std::ranges::to<std::vector>();
@@ -388,6 +397,9 @@ auto Evaluations::evaluating(const scheduling::Kernel& kernel, const Tile& tile,
         const auto& [node, texels] = entry;
         surfaces[node - 1U].texels = texels.gpuAddress;
     });
+    const scheduling::Kernel kernel{
+        .name = "material_fields", .constants = {{.index = 3U, .value = static_cast<std::uint32_t>(losing), .type = scheduling_constant_type_bool}, {.index = field_kinds_constant, .value = own.kinds}}
+    };
     auto pass = Recorder::pass(kernel, tile, {}, {{0U, own.chain}, {3U, state(stated.before)}, {4U, own.samples}}, region);
     pass.grid = stated.reach == field_reach_surface ? MTLSizeMake(1U, 1U, 1U) : MTLSizeMake(tile.width, tile.height, 1U);
     pass.arguments.push_back({.slot = 1U, .value = bytes(stated.reach)});
@@ -413,7 +425,8 @@ auto Evaluations::bind(scheduling::Pass& pass, std::size_t stage) const -> void 
                                                    : scheduling::Argument{.slot = 1U, .value = bytes(material_following{})});
     const bool spatial = domain_.spatial && !held.guides.empty();
     pass.kernel.constants.insert(pass.kernel.constants.end(), spatial ? 1U : 0U, {.index = material_spatial_guides_constant, .value = 1U, .type = scheduling_constant_type_bool});
-    pass.kernel.direct.insert(pass.kernel.direct.end(), spatial ? 1U : 0U, "material_guide_sample");
+    const auto kinds = std::ranges::fold_left(std::views::keys(held.guides), 0U, [this](std::uint32_t seen, std::size_t index) { return seen | guides_[index].kinds; });
+    pass.kernel.direct.insert(pass.kernel.direct.end(), spatial ? 1U : 0U, scheduling::Function{.name = "material_guide_sample", .constants = {{.index = field_kinds_constant, .value = kinds}}});
     std::ranges::for_each(std::views::keys(held.guides), [&](std::size_t index) {
         const auto& guide = guides_[index];
         pass.reached.append_range(filled(guide.source));

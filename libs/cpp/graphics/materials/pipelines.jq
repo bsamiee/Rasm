@@ -10,7 +10,8 @@ def stage:
 def entry:
     if .kind == "SPAN" or .kind == "SPACINGS" then {name: "\(.name)_\(.kind | ascii_downcase)"}
     elif .kind == "LOSS" then {name: (.name, "\(.name)_lost"), constants: stage}
-    elif .kind == "STAGE" or .name == "material_fields" or .name == "material_finished" then {name, constants: stage}
+    elif .name == "material_fields" or .name == "material_fields_plane" then empty
+    elif .kind == "STAGE" or .name == "material_finished" then {name, constants: stage}
     elif (.name | test("^material_(placed|surrounded|closed|joined|open_sky|pieces_counted|rows(_measured)?|export(_integer|_counts)?)$")) then {name, constants: []}
     elif .name == "material_traced" or .name == "material_shaded" then {name, links: ["#material_opening", "#material_relief_opening"]}
     else {name} end;

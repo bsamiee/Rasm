@@ -14,7 +14,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { field_places = 4, field_steps_limit = 32, field_controls_limit = 256, field_alignment = 16, field_form_constant = 41, field_rows_limit = 1U << 16U };
+enum { field_places = 4, field_steps_limit = 32, field_controls_limit = 256, field_alignment = 16, field_form_constant = 41, field_kinds_constant = 42, field_rows_limit = 1U << 16U };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -47,6 +47,8 @@ typedef struct field_chain_header {
     uint32_t pictures MEANING("Picture slots its steps read, counted from 1");
     field_chain_form form MEANING("What a kernel built for this chain alone has to hold");
 } field_chain_header;
+
+static inline uint32_t field_kind_bit(uint32_t type) { return 1U << (type - 1U); }
 
 typedef struct field_step {
     uint32_t stride MEANING("Bytes from this step to the next");

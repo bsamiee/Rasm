@@ -675,12 +675,10 @@ auto Pipelines::describe_pipeline(const Kernel& kernel) const -> std::expected<M
     NSMutableArray<MTL4FunctionDescriptor*>* const linked = [NSMutableArray new];
     NSMutableArray<MTL4FunctionDescriptor*>* const direct = [NSMutableArray new];
     const auto append = [](NSMutableArray<MTL4FunctionDescriptor*>* functions) static { return [functions](MTL4FunctionDescriptor* found) { [functions addObject:found]; }; };
-    const auto resolve = [&](const std::vector<std::string>& names, auto record) {
-        return data::outcomes::each(names, [&](const std::string& name) { return function(kernel, {.name = name}).transform(record); });
-    };
+    const auto resolve = [&](const Function& called) { return function(kernel, called).transform(append(direct)); };
     return valid({{.holds = !kernel.chain || (!kernel.chain->steps.empty() && kernel.chain->inputs > 1U), .reason = "a chain names a step at least, and each takes a value and a record"}})
-        .and_then([&] { return resolve(kernel.reachable, append(linked)); })
-        .and_then([&] { return resolve(kernel.direct, append(direct)); })
+        .and_then([&] { return data::outcomes::each(kernel.reachable, [&](const std::string& name) { return function(kernel, {.name = name}).transform(append(linked)); }); })
+        .and_then([&] { return data::outcomes::each(kernel.direct, resolve); })
         .and_then([&] { return data::outcomes::each(kernel.chain, [&](const Chain& chain) { return stitched(kernel, chain).transform(append(linked)); }); })
         .and_then([&] { return function(kernel, {.name = kernel.name, .constants = kernel.constants}); })
         .and_then([&](MTL4FunctionDescriptor* entry) {

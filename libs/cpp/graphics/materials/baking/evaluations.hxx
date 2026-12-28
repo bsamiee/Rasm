@@ -65,8 +65,7 @@ struct Evaluations {
 
     MEANING("Bytes of its guides, and of the planes it measures shares on") auto held_bytes() const -> Held_bytes;
 
-    auto evaluating(const scheduling::Kernel& kernel, const Tile& tile, const material_region& region, std::size_t evaluation, const std::function<id<MTLBuffer>(std::size_t)>& state) const
-        -> scheduling::Pass;
+    auto evaluating(bool losing, const Tile& tile, const material_region& region, std::size_t evaluation, const std::function<id<MTLBuffer>(std::size_t)>& state) const -> scheduling::Pass;
 
     auto needed(std::size_t stage) const -> std::vector<std::size_t>;
 
@@ -76,11 +75,13 @@ struct Evaluations {
 
 private:
     struct Chain {
+        std::uint32_t kinds{};
         std::vector<std::byte> bytes{};
         std::vector<id<MTLTexture>> pictures{};
     };
 
     struct Evaluation {
+        std::uint32_t kinds{};
         std::map<std::uint32_t, Field_maps> maps{};
         id<MTLBuffer> _Nullable chain{};
         id<MTLBuffer> _Nullable samples{};
@@ -101,6 +102,7 @@ private:
     };
 
     struct Guide {
+        std::uint32_t kinds{};
         std::uint32_t field;
         field_lane lane;
         packed_float2 extent;

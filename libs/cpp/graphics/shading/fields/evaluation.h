@@ -62,6 +62,7 @@ static_assert(sizeof(field_follower) == 32U && alignof(field_follower) == 4U && 
 #ifdef __METAL_VERSION__
 
 constant uint fields_form [[function_constant(field_form_constant)]];
+constant uint fields_kinds [[function_constant(field_kinds_constant)]];
 
 template <typename... Type>
 struct Field_types {
@@ -187,29 +188,30 @@ struct Field_reading {
 
     // --- [EVALUATION]
 
-    [[gnu::noinline]] auto follow(thread uchar* const bytes) const -> void {
-        const device field_follower* const own = followers();
-        each(Steps<field_controls_limit>(uint(step().own)), [&](const uint index) {
-            const device field_follower& row = own[index];
-            const Field_sample followed = before(row.place);
-            row.control().store(row.answer(field_reach(row.reach) == field_reach_texel ? followed : Field_sample(followed.value)), bytes);
-        });
+    [[gnu::noinline]] auto answer(const device field_follower& row) const -> float4 {
+        const Field_sample followed = before(row.place);
+        return row.answer(field_reach(row.reach) == field_reach_texel ? followed : Field_sample(followed.value));
     }
 
     template <typename Type>
     [[gnu::noinline]] auto sampled(const Field_site& at) const -> Field_sample {
+        const device field_follower* const own = followers();
         const uint count = step().own;
-        Type taken = *reinterpret_cast<const device Type*>(followers() + count + step().followers);
-        count > 0U ? follow(reinterpret_cast<thread uchar*>(&taken)) : void();
+        Type taken = *reinterpret_cast<const device Type*>(own + count + step().followers);
+        each(Steps<field_controls_limit>(count), [&](const uint index) __attribute__((always_inline)) {
+            const device field_follower& row = own[index];
+            row.control().store(answer(row), reinterpret_cast<thread uchar*>(&taken));
+        });
         return taken(at, *this);
     }
 
     template <uint Number, typename First, typename... Rest>
-    auto chosen_from(const Field_site& at) const -> Field_sample {
+    [[gnu::always_inline]] auto chosen_from(const Field_site& at) const -> Field_sample {
+        const bool used = !is_function_constant_defined(fields_kinds) || (fields_kinds & field_kind_bit(Number)) != 0U;
         if constexpr (sizeof...(Rest) == 0U) {
-            return sampled<First>(at);
+            return used ? sampled<First>(at) : Field_sample();
         } else {
-            return step().type == Number ? sampled<First>(at) : chosen_from<Number + 1U, Rest...>(at);
+            return used && step().type == Number ? sampled<First>(at) : chosen_from<Number + 1U, Rest...>(at);
         }
     }
 };

@@ -90,7 +90,7 @@ struct Kernel {
     std::string name;
     std::vector<Constant> constants{};
     std::vector<std::string> reachable{};
-    std::vector<std::string> direct{};
+    std::vector<Function> direct{};
     std::optional<Chain> chain{};
     id<MTLLibrary> _Nullable library{};
     std::optional<std::uint32_t> omitted{};

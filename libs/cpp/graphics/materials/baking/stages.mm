@@ -254,9 +254,7 @@ struct Stages::Tile_run {
             auto settings = standing(step, survey ? stages.region_within(tile, continued, *survey) : region());
             settings.windowed = survey ? 1U : 0U;
             std::ranges::for_each(std::views::indices(stages.pricing ? 0 : 1), [&](int) { fields.supply(evaluation, stages.surveys.maps_of(evaluation)); });
-            auto pass = fields.evaluating(stage_kernel("material_fields", false, stages.losing), tile, settings, evaluation, [&](std::size_t surface) {
-                return surface == before && step.found == 0U ? ground : state(value(surface));
-            });
+            auto pass = fields.evaluating(stages.losing, tile, settings, evaluation, [&](std::size_t surface) { return surface == before && step.found == 0U ? ground : state(value(surface)); });
             pass.workload = work_of(step, stages.field_workloads[evaluation]);
             remember(pass, follows ? below(step) : material_history{});
             pass = tile.placed(std::move(pass));
