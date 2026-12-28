@@ -3,6 +3,8 @@ module ImagingLayout {
     use ShadingLayout
     umbrella "."
     exclude header "analysis/pyramids.hpp"
+    exclude header "analysis/ranks.hpp"
+    exclude header "analysis/sorting.hpp"
     exclude header "analysis/stripes.hpp"
     exclude header "analysis/structure_tensor.hpp"
     exclude header "filters/distance_transform.hpp"
