@@ -28,7 +28,7 @@
 
     <ItemGroup Label="Projects">
         <ProjectReference Include="../../observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
-        <ProjectReference Include="../../drawing/Rasm.Drafting/Rasm.Drafting.csproj" />
+        <ProjectReference Include="../../graphics/Rasm.Drafting/Rasm.Drafting.csproj" />
         <ProjectReference Include="../../ui/Rasm.Skia/Rasm.Skia.csproj" />
         <ProjectReference Include="../../data/Rasm.Storage/Rasm.Storage.csproj" />
         <ProjectReference Include="../../data/Rasm.Traversals/Rasm.Traversals.csproj" />

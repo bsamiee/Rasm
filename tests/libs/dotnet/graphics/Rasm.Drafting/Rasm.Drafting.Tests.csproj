@@ -3,16 +3,20 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup>
-        <Description>Sheet name parsing and renumbering under drafting naming standards</Description>
+        <Description>Lettering, line, naming, scale, sheet, and title block standards of Rasm.Drafting</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Packages">
+        <PackageReference Include="CsCheck" />
         <PackageReference Include="LanguageExt.Core" />
+        <PackageReference Include="NodaTime" />
+        <PackageReference Include="UnitsNet" />
     </ItemGroup>
 
     <ItemGroup Label="Projects">
-        <ProjectReference Include="../../../../../libs/dotnet/drawing/Rasm.Drafting/Rasm.Drafting.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Drafting/Rasm.Drafting.csproj" />
+        <ProjectReference Include="../../../../support/dotnet/Rasm.Testing/Rasm.Testing.csproj" />
     </ItemGroup>
 </Project>
