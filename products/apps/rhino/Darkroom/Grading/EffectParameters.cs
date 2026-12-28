@@ -71,7 +71,7 @@ internal sealed record EffectParameters(Option<Workspace> Room) : EffectReader<S
                 new Group<Effect>([
                     .. Room.Filter(static workspace => workspace.Picture.Frame.IsSome).ToSeq().Map(workspace => (Row<Effect>)Row.Run<Effect>(Wording.Write(LocalText.Culture,
                         "Picture.Placement", ("place", MaskTool.Title(workspace, effect.Where))),
-                        held => Workspace.Write(workspace.Document, _ => MaskTool.Open(workspace, held)))),
+                        held => workspace.Write(live => MaskTool.Open(live, held)))),
                     Row.Show<Effect>(nameof(Effect.Blend), static _ => new View.Text(Wording.Write(LocalText.Culture, "Picture.Blend")) { Role = TypeRole.Label }),
                     Row.Of(static (Effect held) => held.Blend), .. Room.Map(EffectRows.Remove).ToSeq(),
                 ]).Styled(arrangement: new Arrangement.Sentence()),
@@ -133,7 +133,7 @@ internal sealed record EffectParameters(Option<Workspace> Room) : EffectReader<S
     }
 
     private static Command<Effect>.Run Tool(Workspace workspace, string name, PictureTool tool)
-        => Row.Run<Effect>(name, _ => Workspace.Write(workspace.Document, view => view with { Tool = Some(tool), Preview = None }));
+        => Row.Run<Effect>(name, _ => workspace.Write(live => live.Tooled(Some(tool))));
 
     private Items<Effect, CoverageLayer> CoverageLayers(Property<Effect, Coverage> coverage) {
         Property<Effect, Seq<CoverageLayer>> layers = Property.Of(static (Coverage held) => held.Layers).Under(coverage.Read, coverage.Written);

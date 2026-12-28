@@ -14,7 +14,7 @@ public sealed class SelectionTests {
                    let other = doc.Objects.AddPoint(new Point3d(2, 3, 5))
                    let owner = doc.Objects.AddLine(Point3d.Origin, new Point3d(2, 3, 5))
                    from selected in new Selection([(first, ObjectSelection.Selected), (other, ObjectSelection.Persistent)], [], []).Select(doc, SelectionChange.Replaced)
-                   from refused in new Selection([], [], [new GripReference.Indexed(owner, Guid.Empty, 0)]).Select(doc, SelectionChange.Replaced).Try().Run().As()
+                   from refused in new Selection([], [], [(new GripReference.Indexed(owner, Guid.Empty, 0), ObjectSelection.Persistent)]).Select(doc, SelectionChange.Replaced).Try().Run().As()
                    let held = States(first, other, owner)
                    from removed in new Selection([(first, ObjectSelection.Selected)], [], []).Select(doc, SelectionChange.Removed)
                    select (owner, refused, held, States(first, other, owner));

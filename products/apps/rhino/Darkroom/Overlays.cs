@@ -249,13 +249,10 @@ internal static class Overlays {
                 "Picture.StoppedElapsed", ("span", Wording.FormatSpan(stopped.State.Elapsed, culture)))),
             _ when workspace.Run.Running && workspace.Now is { Frames: > 1 } current => workspace.Run.JobOf(current.Id)
                 .Map(job => Wording.Write(culture, "Run.RowFrame", ("current", int.Min(job.Job.Saved + 1, current.Frames)), ("total", current.Frames))),
-            _ when ModelReference(workspace, session) && workspace.View.Proof.IsNone => Some(Wording.Write(culture, "Strip.Model")),
+            _ when session.Tool == PanelInterface.Picture && workspace.ShowsModel(session) => Some(Wording.Write(culture, "Strip.Model")),
             _ when SceneLighting.HasOlderPicture(workspace) => Some(Wording.Write(culture, "SceneLight.RenderEarlier")),
             _ => None,
         };
-
-    private static bool ModelReference(Workspace workspace, SessionView session)
-        => session.Tool == PanelInterface.Picture && workspace.ShowingModel && workspace.View.Tool.IsNone;
 
     private static View.Text GradeRefusal(Workspace workspace, Error error, CultureInfo culture)
         => new(Wording.Refusal(error, RhinoQuantities.Of(workspace.Document), culture)) {
@@ -289,8 +286,7 @@ internal static class Overlays {
     }
 
     private static View Lens(Workspace workspace, SessionView session, GradedFrame frame, PictureKind kind, UnitPoint center, CultureInfo culture)
-        => workspace.View.ViewportComparison.IsSome || workspace.View.CornerHeld || (session.Tool == PanelInterface.Views && workspace.View.ShowViewport)
-            || ModelReference(workspace, session) || kind is PictureKind.Keyed { Against: CompareSide.Model }
+        => workspace.View.ViewportComparison.IsSome || workspace.View.CornerHeld || workspace.ShowsModel(session) || kind is PictureKind.Keyed { Against: CompareSide.Model }
             || (session.Tool == PanelInterface.Picture && !workspace.View.Plain && (workspace.View.Proof.Exists(static proof => proof is PicturePreview.Layer { Mode: LayerProof.Difference })
                 || workspace.View.Tool.Exists(static tool => tool is PictureTool.Strip or PictureTool.Part or PictureTool.Vary)))
             ? new View.Text(Wording.Write(culture, "Rail.LoupeSingle")) { Role = TypeRole.Body, Style = StyleRole.Caption }
@@ -328,7 +324,7 @@ internal static class Overlays {
                 from idle in guard<Error>(grading, () => Wording.Reason(culture, "Rail.AfterRender")).ToFin()
                 from standing in guard<Error>(!docked || !workspace.Walking, () => Wording.Reason(culture, "Pill.Back")).ToFin()
                 select FinishingPanel.Interface.Show(workspace.Document, expand: docked).Bind(shown =>
-                    Workspace.Write(workspace.Document, view => OpenTool(workspace with { View = view }, tool))
+                    workspace.Write(live => live.Toggled(tool))
                     >> shown.Arrange(static layout => layout with { Tool = PanelInterface.Picture })
                     >> shown.Session.Show(static state => state with { Hidden = false })),
                 workspace.View.Held<TTool>().IsSome);
@@ -360,7 +356,7 @@ internal static class Overlays {
                 guard<Error>(render.Shown(workspace), () => Wording.Reason(culture, "Rail.AfterRender")).ToFin().Bind(_ => render.Effect(workspace)),
                 workspace.Run.InProgress || workspace.RenderingPreview, renderMenu),
             new View.Flex(axis, tools) { Gap = Gap.Inner },
-            ModelReference(workspace, session)
+            session.Tool == PanelInterface.Picture && workspace.ShowsModel(session)
                 ? Button("Picture", Wording.Write(culture, "Rail.ReturnPicture"), Workspace.Write(workspace.Document,
                     static view => view with { ModelReference = None }))
                 : bare) {
@@ -368,9 +364,6 @@ internal static class Overlays {
                 Accessibility = new() { Role = AccessibilityRole.Toolbar, Orientation = axis },
             };
     }
-
-    internal static WorkspaceView OpenTool<TTool>(Workspace workspace, TTool tool) where TTool : PictureTool
-        => (workspace.ShowsSheet ? workspace.CloseSheet() : workspace).Tooled(workspace.View.Held<TTool>().IsSome ? None : Some<PictureTool>(tool)).View;
 
     private static IO<Unit> ToggleBare(RhinoDoc doc) => FinishingPanel.Interface.Show(doc).Bind(static shown => shown.Session.Show(static state => state with { Hidden = !state.Hidden }));
 
@@ -415,7 +408,7 @@ internal static class Overlays {
                         workspace.Stack.Find(pick.Effect).Map(static effect => effect.Kind.Name)), Done(culture))),
                     PictureTool.Compare compare => Some(compare.Rows(workspace, culture)),
                     PictureTool.Frame frame => Some(frame.Rows(workspace, culture)),
-                    PictureTool.Light or PictureTool.Stops or PictureTool.Layers => None,
+                    PictureTool.Light or PictureTool.Stops or PictureTool.Layers or PictureTool.Styles or PictureTool.Sheet or PictureTool.Results => None,
                 }).IfNone(() => RenderRows.ActiveRender(workspace, culture)),
             });
     }

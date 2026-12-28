@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.ComponentModel;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.States;
@@ -34,9 +35,6 @@ public closed record ObjectTarget {
         public static All Every(ObjectType types, Option<int> layer = default)
             => new(Matching(types, layer), Matching(types, layer, definition: true));
 
-        public static All InViewport(RhinoViewport viewport, ObjectType types = ObjectType.AnyObject)
-            => new(Matching(types)) { ActiveInViewport = Some(viewport) };
-
         public static All InSpace(ActiveSpace space, ObjectType types = ObjectType.AnyObject)
             => new(Matching(types, space: space));
 
@@ -47,10 +45,6 @@ public closed record ObjectTarget {
                 ReferenceObjects = true,
                 ObjectTypeFilter = ObjectType.Brep | ObjectType.Surface | ObjectType.Extrusion | ObjectType.Mesh | ObjectType.SubD | ObjectType.InstanceReference,
             });
-
-        public static All WithMaterial(int materialIndex) => new(Matching(ObjectType.None, markups: false, material: materialIndex));
-
-        public static All OfMarkup(Guid markupId) => new(Matching(ObjectType.None, markup: markupId));
     }
 
     public sealed record Selected(GripTargets Grips = GripTargets.Excluded, bool IncludeSubObjects = false, bool UseFastSelection = false) : ObjectTarget {
@@ -68,7 +62,9 @@ public closed record ObjectTarget {
 
     public sealed record Serials(Seq<uint> Values) : ObjectTarget;
 
-    public sealed record On(Seq<ComponentRef<Layer>> Layers) : ObjectTarget;
+    public sealed record On(Seq<ComponentRef<Layer>> Layers) : ObjectTarget {
+        public bool Sublayers { get; init; }
+    }
 
     public sealed record Lookup(Func<ObjectTable, IEnumerable<RhinoObject>> Find) : ObjectTarget;
 
@@ -88,10 +84,6 @@ public closed record ObjectTarget {
 
     public sealed record InGroup(ComponentRef<Group> Address) : ObjectTarget;
 
-    public sealed record LayerTree(ComponentRef<Layer> Root, bool IncludeRoot = true) : ObjectTarget;
-
-    public sealed record Space(ActiveSpace Value, Option<Guid> Viewport = default) : ObjectTarget;
-
     public sealed record InMarkup(ComponentRef<Markup> Address) : ObjectTarget;
 
     public sealed record ClippedBy(Guid ClippingPlaneId) : ObjectTarget;
@@ -104,11 +96,9 @@ public closed record ObjectTarget {
 
     public sealed record Where(ObjectTarget Source, Func<RhinoObject, bool> Predicate) : ObjectTarget;
 
-    public static Where Bounded(ObjectEnumeratorSettings settings, Func<BoundingBox, bool> predicate, Option<BoundingBox> coarse = default, Option<Plane> plane = default)
-        => new(new All(settings), found => coarse.ForAll(region => found.Geometry?.GetBoundingBox(accurate: false) is not { IsValid: true } box || BoundingBox.Intersection(box, region).IsValid)
-            && plane.Match(
-                Some: frame => RhinoObject.GetTightBoundingBox([found], frame, out BoundingBox tight) && predicate(tight),
-                None: () => RhinoObject.GetTightBoundingBox([found], out BoundingBox tight) && predicate(tight)));
+    [Description("What can stand in a region, by the box Rhino keeps for each object, which can be larger than the object")]
+    public static Where InRegion(ObjectEnumeratorSettings settings, BoundingBox region)
+        => new(new All(settings), found => found.Geometry?.GetBoundingBox(accurate: false) is { IsValid: true } box && BoundingBox.Intersection(box, region).IsValid);
 
     public static Lookup UserString(string key, Option<string> value = default, bool caseSensitive = true, bool searchGeometry = false, bool searchAttributes = true, ObjectType filter = ObjectType.AnyObject)
         => new(objects => objects.FindByUserString(key, value.IfNone("*"), caseSensitive, searchGeometry, searchAttributes, filter));
@@ -117,11 +107,13 @@ public closed record ObjectTarget {
 
     public IO<Seq<RhinoObject>> In(RhinoDoc doc)
         => (this switch {
-            All or Selected or Where => Project(doc, Conversions.Rows),
+            All all => IO.lift(() => all.ActiveInViewport.Traverse(view => InDocument(doc, view)).As().Map(view => Conversions.Rows(Candidates(doc, all, view)))),
+            Selected selected => IO.lift(() => Conversions.Rows(Candidates(doc.Objects, selected))),
             Ids ids => IO.lift(() => Located(ids.Values, doc.Objects.FindId)),
             Serials serials => IO.lift(() => Located(serials.Values, doc.Objects.Find)),
             On on => on.Layers.MapM(address => Layers.Table.Find(doc, address))
-                .Bind(layers => ScanLayers(doc, layers.Map(static layer => layer.Index))),
+                .Bind(layers => ScanLayers(doc, layers + (on.Sublayers
+                    ? layers.Bind(static layer => Conversions.Rows(layer.GetChildren(allChildren: true))).Filter(static child => !child.IsDeleted) : []))),
             Lookup lookup => IO.lift(() => Conversions.Rows(lookup.Find(doc.Objects))),
             Window window => (from viewport in IO.lift(() => InDocument(doc, window.Viewport))
                               from held in Scopes.Acquired(Selection.Read(doc), prior => prior.Select(doc, SelectionChange.Replaced))
@@ -135,13 +127,6 @@ public closed record ObjectTarget {
                 .Map(found => found.Filter(item => item is InstanceObject { InstanceDefinition: { } definition } && definition.Id == placed.Id).Strict()).Bracket(),
             At => Placed(doc).Map(static found => Unique(found.Map(static placed => placed.Object))),
             InGroup group => Groups.Find(doc, group.Address).Map(found => Conversions.Rows(doc.Groups.GroupMembers(found.Index))),
-            LayerTree tree => Layers.Table.Find(doc, tree.Root).Bind(root => {
-                Seq<int> indices = (tree.IncludeRoot ? Seq(root.Index) : Seq<int>())
-                    + Conversions.Rows(root.GetChildren(allChildren: true)).Filter(static child => !child.IsDeleted).Map(static child => child.Index);
-                return ScanLayers(doc, indices);
-            }),
-            Space space => IO.lift(() => space.Viewport.Traverse(id => ViewportIn(doc, id)).As())
-                .Bind(view => (All.InSpace(space.Value) with { ActiveInViewport = view }).In(doc)),
             InMarkup markup => Markups.ObjectIds(doc, markup.Address).Bind(ids => IO.lift(() => Located(ids, doc.Objects.FindId))),
             ClippedBy clipped => IO.lift(() =>
                 from found in Conversions.Required(doc.Objects.FindId(clipped.ClippingPlaneId), subject: clipped.ClippingPlaneId)
@@ -150,7 +135,7 @@ public closed record ObjectTarget {
                                         let id = candidate.Id
                                         where id != clipped.ClippingPlaneId && plane.ObjectParticipates(id)
                                         select candidate)),
-            Union or Intersect or Except => Combined(target => target.In(doc), static found => found.RuntimeSerialNumber, static found => found),
+            Union or Intersect or Except or Where => Combined(target => target.In(doc), static found => found.RuntimeSerialNumber, static found => found),
         }).OnMainThread;
 
     public IO<Seq<PlacedObject>> Placed(RhinoDoc doc)
@@ -193,12 +178,6 @@ public closed record ObjectTarget {
     private static Seq<RhinoObject> Unique(IEnumerable<RhinoObject> rows)
         => toSeq(rows.DistinctBy(static found => found.RuntimeSerialNumber)).Strict();
 
-    private static Fin<RhinoViewport> ViewportIn(RhinoDoc doc, Guid id)
-        => Conversions.Required(doc.Views.Find(id)?.MainViewport
-            ?? Conversions.Rows(doc.Views.GetPageViews()).SelectMany(static page => Conversions.Rows(page.GetDetailViews()))
-                .Select(static detail => detail.Viewport).FirstOrDefault(view => view.Id == id)
-            ?? RhinoViewport.FromId(id), subject: id).Bind(view => InDocument(doc, view));
-
     private static Fin<RhinoViewport> InDocument(RhinoDoc doc, RhinoViewport viewport)
         => viewport.ParentView?.Document is { } owner && owner.RuntimeSerialNumber != doc.RuntimeSerialNumber
             ? Fault.Of(RhinoReason.Mismatched, (doc.RuntimeSerialNumber, viewport.Id))
@@ -208,22 +187,6 @@ public closed record ObjectTarget {
         Func<TKey, Option<RhinoObject>> located = memoUnsafe((TKey key) => Optional(find(key)));
         return Calls.Each(keys, (key, index) => Conversions.Required(located(key), index, key));
     }
-
-    // --- [ENUMERATION]
-
-    public IO<int> Count(RhinoDoc doc)
-        => Project(doc, Enumerable.Count).OnMainThread;
-
-    public IO<bool> Any(RhinoDoc doc)
-        => Project(doc, Enumerable.Any).OnMainThread;
-
-    public IO<Option<RhinoObject>> First(RhinoDoc doc)
-        => Project(doc, static rows => Optional(rows.FirstOrDefault())).OnMainThread;
-
-    public IO<Seq<Guid>> IdList(RhinoDoc doc)
-        => (this is InMarkup markup ? Markups.ObjectIds(doc, markup.Address)
-            : Project(doc, static rows => toSeq(rows.Select(static row => row.Id)))
-                .Map(ids => (this is All ? ids.Distinct() : ids).Strict())).OnMainThread;
 
     public static IO<(TObject Object, TGeometry Geometry)> Resolve<TObject, TGeometry>(RhinoDoc doc, Guid id) where TObject : RhinoObject where TGeometry : GeometryBase
         => IO.lift(() =>
@@ -242,16 +205,13 @@ public closed record ObjectTarget {
     // --- [SCANNING]
 
     private static ObjectEnumeratorSettings Matching(
-        ObjectType types, Option<int> layer = default, bool definition = false, ActiveSpace space = ActiveSpace.None,
-        bool markups = true, Guid markup = default, int material = RhinoMath.UnsetIntIndex)
+        ObjectType types, Option<int> layer = default, bool definition = false, ActiveSpace space = ActiveSpace.None, bool markups = true)
         => new() {
             ObjectTypeFilter = types,
             ReferenceObjects = true,
             IncludeLights = types.HasFlag(ObjectType.Light),
             IncludeMarkups = markups && !definition,
-            MarkupIdFilter = markup,
             LayerIndexFilter = Conversions.Unset(layer),
-            MaterialIndexFilter = material,
             SpaceFilter = space,
             NormalObjects = !definition,
             LockedObjects = !definition,
@@ -259,19 +219,11 @@ public closed record ObjectTarget {
             IdefObjects = definition,
         };
 
-    private static IO<Seq<RhinoObject>> ScanLayers(RhinoDoc doc, Seq<int> indices)
-        => indices.Distinct().Strict() switch {
+    private static IO<Seq<RhinoObject>> ScanLayers(RhinoDoc doc, Seq<Layer> rows)
+        => rows.Map(static layer => layer.Index).Distinct().Strict() switch {
             [] => IO.pure(Seq<RhinoObject>()),
             [int index] => All.Every(ObjectType.AnyObject, Some(index)).In(doc),
             var layers => new Where(All.Every(ObjectType.AnyObject), found => layers.Exists(index => index == found.Attributes.LayerIndex)).In(doc),
-        };
-
-    private IO<T> Project<T>(RhinoDoc doc, Func<IEnumerable<RhinoObject>, T> project)
-        => this switch {
-            All query => IO.lift(() => query.ActiveInViewport.Traverse(view => InDocument(doc, view)).As().Map(active => project(Candidates(doc, query, active)))),
-            Selected query => IO.lift(() => project(Candidates(doc.Objects, query))),
-            Where query => query.Source.Project(doc, rows => project(rows.Where(query.Predicate))),
-            _ => In(doc).Map(rows => project(rows)),
         };
 
     private static IEnumerable<RhinoObject> Scanned(RhinoDoc doc, ObjectEnumeratorSettings settings) {

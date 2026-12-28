@@ -82,8 +82,8 @@ public closed record ProceduralField {
 
     public sealed record SkyKey(Picture Input, Picture Profile, float ReachRetention = 0.8f, Option<Picture> Matte = default) : ProceduralField;
 
-    public sealed record Peaks(
-        Picture Input, Picture Finest, Picture Fine, Picture Coarse, Picture Coarsest, Picture Brightest, float Stops, float Within, Gamut Working) : ProceduralField;
+    [Description("Where the light of a picture stands above its surroundings. The size is the radius of the largest peak in pixels")]
+    public sealed record Peaks(Picture Input, float Size, float Stops, float Within, Gamut Working) : ProceduralField;
 
     // --- [OPTICS]
 

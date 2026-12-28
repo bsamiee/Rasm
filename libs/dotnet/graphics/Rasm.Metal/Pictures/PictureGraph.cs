@@ -471,9 +471,7 @@ internal sealed class PictureGraph {
             ProceduralField.PopulationLayer population => Populations.Encode(population, generated.Extent),
             ProceduralField.SkyProfile profile => Skies.Encode(profile, generated.Extent),
             ProceduralField.SkyKey sky => Skies.Encode(sky, generated.Extent),
-            ProceduralField.Peaks peaks => new Work.Kernel(
-                KernelRecord.Of(new Peak_key { light = new Light_weights { rgb = peaks.Working.Luminance }, stops = peaks.Stops, within = peaks.Within }).Called(ShaderFunction.ImagingPeakKey),
-                [peaks.Input, peaks.Finest, peaks.Fine, peaks.Coarse, peaks.Coarsest, peaks.Brightest]),
+            ProceduralField.Peaks peaks => Selections.Encode(peaks, generated.Extent),
             ProceduralField.DepthMeters depth => new Work.FusedChain(depth.Distances, [KernelRecord.Of(new shading_camera_depth { scale = depth.Meters }).Called(ShaderFunction.ImagingDepth)]),
             ProceduralField.UnitNormals normals => new Work.FusedChain(normals.Sums, [new KernelRecord(ShaderFunction.ImagingNormals)]),
             ProceduralField.ReferencePicture reference => Patterns.Encode(reference),

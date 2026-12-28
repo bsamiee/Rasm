@@ -28,6 +28,11 @@ internal static class Selections {
            ])
            select selected;
 
+    internal static Work Encode(ProceduralField.Peaks peaks, PixelExtent extent)
+        => Work.Draw(peaks, extent, static (scope, held, destination) => scope.Record(nameof(Planners.imaging_peak_key_plan), _ => new imaging_peak_key {
+            light = new Light_weights { rgb = held.Working.Luminance }, size = held.Size, stops = held.Stops, within = held.Within,
+        }, (imaging_peak_key_role.matte, destination), [(imaging_peak_key_role.picture, held.Input)]));
+
     // --- [FIELDS]
 
     internal static Fin<FieldChain<Picture>> Chain(

@@ -211,7 +211,7 @@ internal static class QueueSession {
     internal static IO<Unit> Review(RhinoDoc doc)
         => from panel in FinishingPanel.Interface.Show(doc, expand: true)
            from opened in panel.Arrange(static layout => layout with { Tool = PanelInterface.Views })
-           from shown in Workspace.Write(doc, static view => view with { Sheet = new SheetState.Results(view.Sheet.Seen) })
+           from shown in Workspace.Write(doc, static view => view with { Tool = Some<PictureTool>(new PictureTool.Results()) })
            select unit;
 
     // --- [WALL]
@@ -225,11 +225,11 @@ internal static class QueueSession {
         },
         Selected = new Field<Workspace, Option<Key>>(new Property<Workspace, Option<Key>>(new Key.Named("PrintTarget"),
             Wording.Write(LocalText.Culture, "Results.Title"),
-            static workspace => Some(workspace.View.Sheet is SheetState.Compare { Target: var target } ? target.Map(PanelInterface.KeyOf) : None)) {
+            static workspace => Some(workspace.View.Held<PictureTool.Sheet>().Bind(static sheet => sheet.Target).Map(PanelInterface.KeyOf))) {
             Write = Some<Func<Workspace, Option<Key>, Fin<Workspace>>>(static (workspace, key) => key.Traverse(PanelInterface.IdOf).As().Map(id => workspace.ShowsResults
                 ? id.Filter(key => workspace.FinishedPrints.Exists(print => print.Id == key)).Fold(workspace, static (held,
                     entry) => held with { View = held.View with { LeftOut = held.View.LeftOut.SymmetricExcept([entry]) } })
-                : workspace.View.Sheet is SheetState.Compare every ? workspace with { View = workspace.View with { Sheet = every with { Target = every.Target == id ? None : id } } } : workspace)),
+                : workspace with { View = workspace.View with { Tool = workspace.View.Tool.Map(tool => tool is PictureTool.Sheet every ? every with { Target = every.Target == id ? None : id } : tool) } })),
         }),
         Face = SheetRow,
         Added = None,
@@ -261,14 +261,14 @@ internal static class QueueSession {
         return new View.Flex(PhysicalAxis.Horizontal,
             new View.Text(title) { Role = TypeRole.Title },
             (workspace.ShowsResults ? (View)PanelLayout.Note(selected) : new View.Layers()).Stretched(PhysicalAxis.Horizontal),
-            PanelLayout.Button(Wording.Write(LocalText.Culture, "Results.Close"), Workspace.Write(workspace.Document, view => (workspace with { View = view }).CloseSheet().View))) {
+            PanelLayout.Button(Wording.Write(LocalText.Culture, "Results.Close"), workspace.Write(static live => live.CloseSheet()))) {
             Align = UnitPoint.Center,
         }.Stretched(PhysicalAxis.Horizontal);
     }
 
     private static Item<QueuedRender> SheetRow(Workspace workspace, QueuedRender entry)
         => workspace.ShowsResults ? SessionRow(workspace, entry) : ViewRows.Proof(workspace, entry) with {
-            Note = Conversions.Present(workspace.View.Sheet is SheetState.Compare { Target: var target } && target == Some(entry.Id), Wording.Write(LocalText.Culture, "Sheet.PickLook"))
+            Note = Conversions.Present(workspace.View.Held<PictureTool.Sheet>().Exists(sheet => sheet.Target == Some(entry.Id)), Wording.Write(LocalText.Culture, "Sheet.PickLook"))
                 || entry.Look.Map(id => workspace.Looks.FindStack(id).Map(look => Wording.Write(LocalText.Culture, "Sheet.Wears",
                         ("look", look.DisplayName(LocalText.Culture))))
                     .IfNone(static () => Wording.Write(LocalText.Culture, "Views.UnavailableLook"))),

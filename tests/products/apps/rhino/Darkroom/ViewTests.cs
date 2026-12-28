@@ -67,7 +67,7 @@ public sealed class ViewTests(Fixtures fixtures) {
         Instant at = Instant.FromUnixTimeSeconds(60);
         Workspace room = Studio.Room(doc) with { Queue = ViewList.Empty.Added(shot) };
         Workspace rendering = room with { Run = room.Run with { Work = Some(Studio.Run((shot, new JobState.Rendering(new WorkerId("studio", 1, at)), 0))) } };
-        Workspace sheet = rendering with { View = new WorkspaceView { Sheet = new SheetState.Compare(None, Some(shot.Id)) } };
+        Workspace sheet = rendering with { View = new WorkspaceView { Tool = Some<PictureTool>(new PictureTool.Sheet(Some(shot.Id))) } };
         Workspace results = room with { Run = room.Run with { Work = Some(Studio.Run((shot, new JobState.Finished(at), 1))) } };
 
         Assert.IsType<StripContent.Run>(Assert.Single(rendering.Strip(Views).ToSeq()));

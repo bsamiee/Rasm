@@ -104,9 +104,7 @@ public sealed record SelectionState(string Name) : NamedState(Table, Name) {
             (true, _) => members.Referenced(doc, rows => Calls.Accepted(() => doc.NamedSelections.Save(Name, rows))),
             (false, true) => members.Referenced(doc, rows => Calls.Accepted(() => doc.NamedSelections.Append(Name, rows))),
             (false, false) => Stored(doc).Bind(stored => {
-                HashSet<Guid> owners = toHashSet(members.Objects.Map(static row => row.Id));
-                HashSet<(Guid, ComponentIndex)> parts = toHashSet(members.SubObjects);
-                HashSet<GripReference> grips = toHashSet(members.Grips);
+                (HashSet<Guid> owners, HashSet<(Guid, ComponentIndex)> parts, HashSet<GripReference> grips) = members.Members;
                 return Calls.Accepted(() => doc.NamedSelections.Save(Name, stored.Filter(row =>
                     !owners.Contains(row.ObjectId) && !parts.Contains((row.ObjectId, row.GeometryComponentIndex))
                         && !(row.Object() is GripObject grip && (owners.Contains(grip.OwnerId) || GripReference.Of(grip).Exists(grips.Contains))))));
@@ -127,24 +125,22 @@ public sealed record SelectionState(string Name) : NamedState(Table, Name) {
             ? IO.pure(value: false)
             : from wanted in Wanted(doc)
               from held in Read(doc)
-              select toHashSet(held.Objects.Map(static row => row.Id)) == toHashSet(wanted.Objects.Map(static row => row.Id))
-                  && toHashSet(held.SubObjects) == toHashSet(wanted.SubObjects)
-                  && toHashSet(held.Grips) == toHashSet(wanted.Grips);
+              select held.Members == wanted.Members;
 
     // --- [MEMBERS]
 
     public IO<Selection> Read(RhinoDoc doc)
         => Stored(doc)
             .Map(static references => references.Fold(Selection.Empty, static (held, row) => row.Object() switch {
-                GripObject grip => held with { Grips = held.Grips + GripReference.Of(grip).ToSeq() },
-                _ when row.GeometryComponentIndex is var part && !part.IsUnset() => held with { SubObjects = held.SubObjects.Add((row.ObjectId, part)) },
+                GripObject grip => held with { Grips = held.Grips + GripReference.Of(grip).Map(static found => (found, ObjectSelection.Persistent)).ToSeq() },
+                _ when row.GeometryComponentIndex is var part && !part.IsUnset() => held with { SubObjects = held.SubObjects.Add((row.ObjectId, part, ObjectSelection.Persistent)) },
                 _ => held with { Objects = held.Objects.Add((row.ObjectId, ObjectSelection.Persistent)) },
             }))
             .Bracket().OnMainThread;
 
     public override IO<Seq<Guid>> ObjectIds(RhinoDoc doc)
         => Read(doc).Map(static held => (held.Objects.Map(static row => row.Id) + held.SubObjects.Map(static row => row.ObjectId)
-            + held.Grips.Map(static row => row.OwnerId)).Distinct().Strict());
+            + held.Grips.Map(static row => row.Grip.OwnerId)).Distinct().Strict());
 
     private IO<Selection> Wanted(RhinoDoc doc) => Members.Match(Some: IO.pure, None: () => Selection.Read(doc));
 

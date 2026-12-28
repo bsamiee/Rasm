@@ -35,12 +35,12 @@ public sealed partial class SelectionChange {
 }
 
 public sealed record Selection(
-    Seq<(Guid Id, ObjectSelection State)> Objects, Seq<(Guid ObjectId, ComponentIndex Component)> SubObjects, Seq<GripReference> Grips) {
-    public HashMap<(Guid ObjectId, ComponentIndex Component), ObjectSelection> SubObjectStates { get; init; }
-
-    public HashMap<GripReference, ObjectSelection> GripStates { get; init; }
-
+    Seq<(Guid Id, ObjectSelection State)> Objects, Seq<(Guid ObjectId, ComponentIndex Component, ObjectSelection State)> SubObjects,
+    Seq<(GripReference Grip, ObjectSelection State)> Grips) {
     public static Selection Empty { get; } = new([], [], []);
+
+    internal (HashSet<Guid> Objects, HashSet<(Guid ObjectId, ComponentIndex Component)> SubObjects, HashSet<GripReference> Grips) Members
+        => (toHashSet(Objects.Map(static row => row.Id)), toHashSet(SubObjects.Map(static row => (row.ObjectId, row.Component))), toHashSet(Grips.Map(static row => row.Grip)));
 
     // --- [FACTORIES]
 
@@ -49,25 +49,13 @@ public sealed record Selection(
 
     public static IO<Selection> Of(RhinoDoc doc, ObjectTarget target)
         => target.In(doc).Map(static rows => OfObjects(rows.Filter(static row => row is not GripObject).Map(static row => row.Id)) with {
-            Grips = rows.Choose(static row => row is GripObject grip ? GripReference.Of(grip) : None).Strict(),
+            Grips = rows.Choose(static row => row is GripObject grip ? GripReference.Of(grip).Map(static held => (held, ObjectSelection.Persistent)) : None).Strict(),
         });
 
     public static Selection OfPlaced(Seq<PlacedObject> pieces, ObjectSelection? state = null)
-        => Of(
+        => new(
             OfObjects(pieces.Filter(static piece => piece.Part.IsNone).Map(static piece => piece.Object.Id), state).Objects,
             pieces.Choose(piece => piece.Part.Map(part => (piece.Owner.Id, part, state ?? ObjectSelection.Persistent))).Distinct().Strict(), []);
-
-    public static Selection Of(
-        Seq<(Guid Id, ObjectSelection State)> objects,
-        Seq<(Guid ObjectId, ComponentIndex Component, ObjectSelection State)> subObjects,
-        Seq<(GripReference Grip, ObjectSelection State)> grips)
-        => new(
-            objects,
-            subObjects.Map(static row => (row.ObjectId, row.Component)).Strict(),
-            grips.Map(static row => row.Grip).Strict()) {
-            SubObjectStates = toHashMap(subObjects.Map(static row => ((row.ObjectId, row.Component), row.State))),
-            GripStates = toHashMap(grips.Map(static row => (row.Grip, row.State))),
-        };
 
     // --- [READS]
 
@@ -87,7 +75,7 @@ public sealed record Selection(
 
     public static Selection Of(Seq<RhinoObject> rows, bool subObjects = true) {
         Seq<RhinoObject> objects = rows.Filter(static found => found is not GripObject).Strict();
-        return Of(
+        return new(
             objects.Map(static found => (found.Id, State: ObjectSelection.Of(found))).Filter(static row => row.State.On).Strict(),
             subObjects ? objects.Bind(static found => Conversions.Rows(found.GetSelectedSubObjects()).Map(component => (found.Id, component, ObjectSelection.Selected))).Strict() : [],
             rows.Choose(static found => found is GripObject grip ? GripReference.Of(grip).Map(reference => (reference, State: ObjectSelection.Of(grip))) : None)
@@ -106,14 +94,15 @@ public sealed record Selection(
 
     private Fin<Unit> Applied(
         RhinoDoc doc, SelectionChange change, (FrozenDictionary<Guid, RhinoObject> Objects, Seq<(GripReference Reference, GripObject Grip)> Grips) resolved) {
+        FrozenDictionary<GripReference, ObjectSelection> grips = Grips.DistinctBy(static row => row.Grip).ToFrozenDictionary(static row => row.Grip, static row => row.State);
         if (change.Clears) _ = doc.Objects.UnselectAll();
         return (
             Batched(Objects.Distinct().Map(row => (row.State, resolved.Objects[row.Id])), (rows, state) => doc.Objects.Select(
                 rows.Map(static row => row.Id), state.On, syncHighlight: true, state.PersistentSelect, ignoreGripsState: true, ignoreLayerLocking: true, ignoreLayerVisibility: true)),
-            Batched(resolved.Grips.Map(row => (GripStates.Find(row.Reference).IfNone(ObjectSelection.Persistent), row.Grip)), (rows, state) => doc.Objects.SelectGrips(
+            Batched(resolved.Grips.Map(row => (grips[row.Reference], row.Grip)), (rows, state) => doc.Objects.SelectGrips(
                 rows, state.On, syncHighlight: true, state.PersistentSelect)),
             Calls.Each(SubObjects, (row, index) => {
-                ObjectSelection wanted = change.Applied(SubObjectStates.Find(row).IfNone(ObjectSelection.Persistent));
+                ObjectSelection wanted = change.Applied(row.State);
                 int answer = resolved.Objects[row.ObjectId].SelectSubObject(row.Component, wanted.On, syncHighlight: true, wanted.PersistentSelect);
                 return Fault.Unless(answer == wanted.Key || (wanted.On && answer > 0), RhinoReason.Declined, (row.ObjectId, row.Component, answer), index);
             })).Apply(static (_, _, _) => unit).As();
@@ -127,11 +116,11 @@ public sealed record Selection(
     }
 
     private Fin<(FrozenDictionary<Guid, RhinoObject> Objects, Seq<(GripReference Reference, GripObject Grip)> Grips)> Resolve(RhinoDoc doc) {
-        Seq<Guid> gripOwners = Grips.Map(static row => row.OwnerId).Distinct();
+        Seq<Guid> gripOwners = Grips.Map(static row => row.Grip.OwnerId).Distinct();
         Seq<Guid> ids = (Objects.Map(static row => row.Id) + SubObjects.Map(static row => row.ObjectId) + gripOwners).Distinct();
         return from found in Calls.Each(ids, (id, index) => Conversions.Required(doc.Objects.FindId(id), index, id))
                let owners = found.ToFrozenDictionary(static owner => owner.Id)
-               from grips in GripReference.Resolve(Grips, gripOwners.Map(id => owners[id]))
+               from grips in GripReference.Resolve(Grips.Map(static row => row.Grip).Strict(), gripOwners.Map(id => owners[id]))
                select (owners, grips);
     }
 
@@ -147,15 +136,6 @@ public sealed record Selection(
             let next = OfObjects(candidates.Filter(static found => found.IsSelected(checkSubObjects: false) is 0).Map(static found => found.Id))
             from applied in next.Select(doc, SelectionChange.Replaced)
             select next).OnMainThread;
-
-    public static IO<Unit> Highlight(RhinoDoc doc, Seq<(Guid ObjectId, ComponentIndex Component)> parts, bool active)
-        => IO.lift(() => Calls.Each(parts, (part, index) =>
-            from owner in Conversions.Required(doc.Objects.FindId(part.ObjectId), index, subject: part.ObjectId)
-            from highlighted in Fault.Unless(owner.HighlightSubObject(part.Component, active) == active, RhinoReason.Declined, part.Component, index)
-            select unit)).Map(static _ => unit).OnMainThread;
-
-    public static IO<Seq<Guid>> Highlight(RhinoDoc doc, ObjectTarget target, bool active)
-        => target.Each(doc, found => found.Highlight(active) == active);
 
     // --- [REFERENCES]
 

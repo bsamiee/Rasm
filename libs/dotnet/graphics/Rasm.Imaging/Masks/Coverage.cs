@@ -3,7 +3,6 @@ using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using System.Reflection;
 using Rasm.Editing.Values;
-using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Grading;
 using Rasm.Imaging.Effects;
@@ -88,7 +87,7 @@ public closed record CoverageSource {
     }
 
     public sealed record Peaks(
-        [property: Description("Radius of the largest peak")] ShortSideLength Size,
+        [property: Description("Radius of the largest peak")][property: Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)] ShortSideLength Size,
         [property: Description("Stops a peak stands above the ring around it at its own size")][property: Range(0d, 10d)] float Stops,
         [property: Description("Stops below the brightest light of the picture where peaks end")][property: Range(0d, 10d)] float Within) : CoverageSource {
         public static Peaks Default { get; } = new(ShortSideLength.Create(0.01f), 1f, 1.5f);
@@ -236,7 +235,7 @@ public closed record CoverageSource {
             Color { Range: var range, FromSource: var fromSource } =>
                 Some(KeyedColor((fromSource ? context.SourceColor : None).IfNone((input, context.Encoding)), range)),
             Peaks { Size: var size, Stops: var stops, Within: var within } =>
-                Some<Picture>(Peaked(input, size.Pixels(context.Canvas) / (4d * double.Sqrt(2d)), stops, within, context)),
+                Some(context.Field(new ProceduralField.Peaks(context.Decoded(input), (float)size.Pixels(context.Canvas), stops, within, context.Working))),
             Dust dust => Some(dust.Marked(context.Decoded(input), context)),
             Sky { Beyond: var beyond } => context.Guide(PlaneRole.Depth)
                 .Match<Fin<Picture>>(
@@ -295,18 +294,6 @@ public closed record CoverageSource {
         Picture linear = input.Converted(context.Encoding, ColorEncoding.LinearSrgb);
         Picture profile = new Picture.Generated(s_skyProfile, new ProceduralField.SkyProfile(linear));
         return context.Field(new ProceduralField.SkyKey(linear, profile));
-    }
-
-    private static Picture.Generated Peaked(Picture input, double sigma, float stops, float within, EffectContext context) {
-        int step = int.Clamp(int.CreateSaturating(double.Round(sigma, MidpointRounding.AwayFromZero)), 1, context.Extent.ShortSide);
-        PixelExtent extent = step is 1 ? context.Extent : PixelExtent.Validated(context.Extent.Width / step, context.Extent.Height / step).ThrowIfFail();
-        Picture scaled = step is 1 ? input : new Picture.Filtered(input, new ImageFilter.Scale(extent, Resampling.Linear));
-        Picture light = context.Decoded(scaled.Straight);
-        double scale = sigma * extent.ShortSide / context.Extent.ShortSide;
-        Picture Blurred(double width) => new Picture.Filtered(light, new ImageFilter.Gaussian(width, WrapMode.Clamp));
-        return new Picture.Generated(extent, new ProceduralField.Peaks(
-            light, Blurred(scale), Blurred(2d * scale), Blurred(4d * scale), Blurred(8d * scale),
-            new Picture.Measured(light, new Measurement.Luminance(FrameStatistic.Maximum) { Working = context.Working }), stops, within, context.Working));
     }
 
     private static Fin<Option<Picture>> Owned(PlaneRole role, Seq<Guid> ids, EffectContext context)

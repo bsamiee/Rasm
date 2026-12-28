@@ -387,6 +387,6 @@ internal static class ViewportStyleEditor {
                 }).Ask(doc)
                 from kept in opened.Comparison.Save(workspace, style)
                 select kept).Ensuring(ended => ended.IsFail
-                    ? Workspace.Write(doc, view => view with { ViewportComparison = workspace.View.ViewportComparison, StyleVariations = workspace.View.StyleVariations }) : unitIO);
+                    ? Workspace.Write(doc, view => view with { Tool = workspace.View.Tool, StyleVariations = workspace.View.StyleVariations }) : unitIO);
     }
 }

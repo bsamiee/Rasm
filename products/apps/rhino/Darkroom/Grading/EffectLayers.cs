@@ -227,7 +227,6 @@ internal sealed record EffectLayers(Workspace Room, Form<Workspace> Panel) : Vie
                     edit => IO.lift(edit.Change(chosen)).Bind(selected => Workspace.Write(workspace.Document, view => view with {
                         Preview = selected ? proof : view.Preview == proof ? None : view.Preview,
                         Tool = selected ? None : view.Tool,
-                        ViewportComparison = selected ? None : view.ViewportComparison,
                     }))) { Settable = true };
                 return new Toggle(held) { Key = held.Key, Kind = ControlKind.Button, Content = [label], Behavior = Behavior.None with { Help = Some(label) } };
             }).Strict();

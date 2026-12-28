@@ -187,7 +187,7 @@ public sealed record Handle(WidgetPart Grip) {
 
     private Widget Ruled(PartInput.Hold hold, Option<RhinoDoc> document) {
         Drag drag = hold.Drag;
-        Seq<PartMotion> parent = drag.Carriers(Grip.Motions);
+        Seq<PartMotion> parent = Grip.Motions.Filter(held => !drag.Motions.Exists(motion => ReferenceEquals(motion, held))).Strict();
         Option<Bound> field = hold.Held;
         bool Matches(Bound bound) => field.Exists(held => held.Key == bound.Key);
         Seq<(GraduatedTrack Track, Primitive.Ruler Ruler, WidgetPaint Feedback)> tracks = drag.Motions

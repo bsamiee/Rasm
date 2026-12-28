@@ -12,6 +12,7 @@ using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
+using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Modeling;
@@ -375,7 +376,7 @@ internal static class WallOpening {
     private static IO<Seq<Guid>> Around(RhinoDoc doc, Arch arch) {
         BoundingBox region = new(arch.Stood.Bind(static bay => bay.Contour));
         region.Inflate(doc.ModelAbsoluteTolerance);
-        return new ObjectTarget.Bounded(new ObjectEnumeratorSettings { ObjectTypeFilter = Walls }, static _ => true) { CoarseRegion = region }.In(doc)
+        return ObjectTarget.InRegion(new ObjectEnumeratorSettings { ObjectTypeFilter = Walls }, region).In(doc)
             .Map(found => found.Filter(wall => !wall.IsReference && wall.IsNormal && WallFit.Around(wall, arch).IsSome).Map(static wall => wall.Id).Strict());
     }
 }
