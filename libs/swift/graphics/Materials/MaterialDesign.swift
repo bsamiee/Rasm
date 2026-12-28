@@ -179,7 +179,7 @@ internal import Synchronization
         let folder = url.deletingLastPathComponent()
         let pictures = OrderedSet(images.compactMap(\.picture))
         let names = Dictionary(uniqueKeysWithValues: zip(pictures, pictures.indices.map { index in "\(url.deletingPathExtension().lastPathComponent)_\(index + 1)" }))
-        let paths = try await pictures.elements.concurrentMap { picture async throws(RenderingError) in (picture, try await picture.saved(in: folder, named: names[picture] ?? "", copies: gathers)) }
+        let paths = try await pictures.elements.concurrentMap { picture async throws(RenderingError) in (picture, try await picture.saved(in: folder, named: names[picture] ?? "", copies: gathers, by: library.pictures.context)) }
         let places = Dictionary(uniqueKeysWithValues: paths)
         let moved = images.compactMap { image in image.picture.flatMap { picture in places[picture] }.map { path in Edit.write(image.place, path) } }
         let design = try moved.isEmpty ? self : applying(moved)
@@ -504,7 +504,7 @@ extension MaterialDesign {
 // --- [PICTURES] ------------------------------------------------------------------------
 
 extension FieldPicture {
-    fileprivate func saved(in folder: URL, named name: String, copies: Bool) async throws(RenderingError) -> String {
+    fileprivate func saved(in folder: URL, named name: String, copies: Bool, by context: CIContext) async throws(RenderingError) -> String {
         let image: CIImage?
         let options: [CIImageOption: Any] = holds == .color ? [:] : [.colorSpace: NSNull()]
         switch source {
@@ -527,7 +527,7 @@ extension FieldPicture {
         case nil: throw .refused(RenderingError.Refusal(.unfit, stating: "A picture made for each frame has no file a design can name"))
         case let image?:
             let (extent, width, height) = try image.extent.finitePixelExtent()
-            let pixels = try await CIContext().floatPixels(of: image, in: extent, colorSpace: holds == .color ? PixelColorSpace.extendedLinearSRGB.cgColorSpace : nil, alphaMode: .unpremultiplied)
+            let pixels = try await context.floatPixels(of: image, in: extent, colorSpace: holds == .color ? PixelColorSpace.extendedLinearSRGB.cgColorSpace : nil, alphaMode: .unpremultiplied)
             let file = OpenEXR(width: width, height: height, layers: [OpenEXR.Layer("", channels: ["R", "G", "B", "A"])])
             try await file.write(to: folder.appending(component: "\(name).exr")) { lines in [Array(pixels[(lines.lowerBound * width)..<(lines.upperBound * width)])] }
             return "\(name).exr"
