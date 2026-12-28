@@ -106,7 +106,8 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_cloud_grid : uin
 } effect_cloud_grid;
 
 typedef struct SUBJECT(form) effect_cloud_volume {
-    uint32_t grid MEANING("Number of the texture that holds the cells of the box, x, then height, then z, among those the caller hands over for the clouds, counted from 1");
+    uint32_t grid
+        MEANING("Number of the texture that holds the cells of the box, x, then height, then z where z_up says nothing else, among those the caller hands over for the clouds, counted from 1");
     packed_float2 size PARAMETER(
         parameter_unit_meter, 0x1p-126F, __FLT_MAX__, "Width of the box along x and z before its turn. It stands about the middle of the deck, from its base through its depth") USUAL(100.0F, 20000.0F)
         LANES("x", "z");
@@ -116,6 +117,7 @@ typedef struct SUBJECT(form) effect_cloud_volume {
     effect_cloud_grid kind;
     uint32_t lane PARAMETER(parameter_unit_one, 0, 3, "Lane of a cell that holds the distance or the density") SUPPLIED("Lane of the volume handed over, as solved cells hold several quantities");
     float scale PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "The meters or the density for one stored, 0 for the numbers as they are stored") SUPPLIED("Scale of that volume");
+    uint32_t z_up PARAMETER(parameter_unit_one, 0, 1, "1 for cells along x, then against z, then height, as a solver lays them in a world with z up") SUPPLIED("Way that volume was laid");
 } effect_cloud_volume;
 
 typedef struct SUBJECT(pattern) effect_cloud_noise {
@@ -220,7 +222,7 @@ typedef struct __attribute__((swift_attr("BitwiseCopyable"))) SUBJECT(form) effe
 
 static_assert(
     sizeof(effect_cloud_station) == 16U && sizeof(effect_cloud_ink) == 16U && sizeof(effect_cloud_updrafts) == 56U && sizeof(effect_cloud_sheet) == 52U && sizeof(effect_cloud_streaks) == 64U);
-static_assert(sizeof(effect_cloud_volume) == 36U && sizeof(effect_cloud_noise) == sizeof(imaging_noise_density) + 12U && sizeof(effect_cloud_edge) == 52U && sizeof(effect_cloud_matter) == 80U
+static_assert(sizeof(effect_cloud_volume) == 40U && sizeof(effect_cloud_noise) == sizeof(imaging_noise_density) + 12U && sizeof(effect_cloud_edge) == 52U && sizeof(effect_cloud_matter) == 80U
               && sizeof(effect_cloud_life) == 20U);
 static_assert(
     sizeof(effect_cloud_paint) == 120U && alignof(effect_cloud_paint) == 8U && __builtin_offsetof(effect_cloud_paint, inks) == 72U && __builtin_offsetof(effect_cloud_paint, blended) == 104U);
