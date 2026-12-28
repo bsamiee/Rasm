@@ -58,7 +58,7 @@ inline auto layered(const metal::texture2d<float, Access> cells) {
 template <typename Cells>
 inline auto grid_over(const multigrid_box box, const Cells cells) -> Grid {
     const int3 count = int3(Grid::extent(cells));
-    const auto holds = [&](const uint sides, const uint first) { return count > 1 && ((sides >> (first + uint3(0U, 1U, 2U))) & 1U) != 0U; };
+    const auto holds = [&](const uint sides, const uint first) { return count > 1 && ((uint3(sides) >> (first + uint3(0U, 1U, 2U))) & 1U) != 0U; };
     return {count, float3(0.0F), float3(box.size) / float3(count), holds(box.open, 0U), holds(box.open, 3U), holds(box.joined, 0U)};
 }
 
