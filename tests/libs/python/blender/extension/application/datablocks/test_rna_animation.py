@@ -4,6 +4,7 @@ from contextlib import ExitStack
 from typing import Annotated
 
 import bpy
+from bpy_extras import anim_utils
 from expression import Ok, Some
 import pytest
 
@@ -11,7 +12,7 @@ from rasm.addons.lifecycle.callbacks import Handler
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.settings.forms import PropertyCallbacks
 from rasm.blender_host.addons import Registered
-from rasm.datablocks.animation.curves import Animation, Driver, FModifier, Keyframes, sample
+from rasm.datablocks.animation.curves import Animation, clear_animation, copy_animation, Driver, FModifier, Keyframes, sample
 from rasm.datablocks.ids import scopes
 from rasm.datablocks.rna.conditions import Equals, JobRunning, Present
 from rasm.datablocks.rna.descriptors import Descriptor
@@ -123,6 +124,50 @@ def test_animation_slotted_actions_drivers_modifiers_and_sampled_projection(regi
     target.location.x = -4.0
     scene.frame_set(9)
     assert target.evaluated_get(depsgraph).location.to_tuple() == (-4.0, -3.0, 4.0)
+
+
+def test_an_effect_takes_up_no_animation_of_a_removed_one_of_its_name(scene: bpy.types.Scene) -> None:
+    """Blender keeps the F-curves of a removed effect at its name, where the next effect of that name reads them."""
+    effects = scene.compositor_effects
+    removed, kept = effects.new(name="Glare"), effects.new(name="Glare Wide")
+    for effect in (removed, kept):
+        effect.enable_for_render = False
+        assert effect.keyframe_insert("enable_for_render", frame=1)
+        effect.driver_add("enable_for_preview")
+
+    assert settled(clear_animation(removed)) == 2
+    effects.remove(removed)
+    effects.new(name="Glare")
+    kept.enable_for_render = True
+    scene.frame_set(1)
+
+    evaluated = scene.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    assert {effect.name: effect.enable_for_render for effect in evaluated.compositor_effects} == {"Glare": True, "Glare Wide": False}
+    animation = scene.animation_data
+    assert animation is not None
+    assert [driver.data_path for driver in animation.drivers] == ['compositor_effects["Glare Wide"].enable_for_preview']
+
+
+def test_copied_animation_replaces_what_the_target_held_in_another_scene(scene: bpy.types.Scene) -> None:
+    """Keys, drivers and nothing of the target's own move to a struct of another data-block, and the source keeps its own."""
+    other = bpy.data.scenes.new("Other")
+    source, target = scene.compositor_effects.new(name="Glare"), other.compositor_effects.new(name="Bloom")
+    source.enable_for_render = False
+    assert source.keyframe_insert("enable_for_render", frame=3)
+    source.driver_add("enable_for_preview")
+    assert target.keyframe_insert("enable_for_preview", frame=8)
+
+    assert settled(copy_animation(source, target)) == 2
+
+    def held(owner: bpy.types.Scene) -> tuple[set[tuple[str, tuple[float, ...]]], set[str]]:
+        animation = owner.animation_data
+        assert animation is not None
+        bag = anim_utils.animdata_get_channelbag_for_assigned_slot(animation)
+        assert bag is not None
+        return {(curve.data_path, tuple(key.co.x for key in curve.keyframe_points)) for curve in bag.fcurves}, {driver.data_path for driver in animation.drivers}
+
+    assert held(other) == ({('compositor_effects["Bloom"].enable_for_render', (3.0,))}, {'compositor_effects["Bloom"].enable_for_preview'})
+    assert held(scene) == ({('compositor_effects["Glare"].enable_for_render', (3.0,))}, {'compositor_effects["Glare"].enable_for_preview'})
 
 
 def test_conditions_algebra_and_scopes_skip_runtime_scenes(scene: bpy.types.Scene) -> None:

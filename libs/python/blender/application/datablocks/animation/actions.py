@@ -10,6 +10,29 @@ from rasm.datablocks.rna.structs import struct_at
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+def held_curves(owner: bpy.types.ID, slot: bpy.types.ActionSlot | None = None, /) -> bpy.types.ActionChannelbagFCurves | None:
+    """Returns the F-curves of a slot, or of the one the data-block uses, without making either."""
+    if slot is not None:
+        bag = anim_utils.action_get_channelbag_for_slot(slot_action(owner, slot), slot)
+    else:
+        data = getattr(owner, "animation_data", None)
+        bag = anim_utils.animdata_get_channelbag_for_assigned_slot(data) if isinstance(data, bpy.types.AnimData) else None
+    return None if bag is None else bag.fcurves
+
+
+def held_drivers(owner: bpy.types.ID, /) -> bpy.types.AnimDataDrivers | None:
+    """Returns the drivers of a data-block that has animation data."""
+    data = getattr(owner, "animation_data", None)
+    return data.drivers if isinstance(data, bpy.types.AnimData) else None
+
+
+def editable[T: bpy.types.ID](block: T, /) -> T:
+    """Returns a data-block this file owns, raising for a linked one, as Blender keeps an edit of linked animation until its library loads again and drops it then."""
+    if block.is_editable:
+        return block
+    raise RuntimeError(f"{block.name_full} is linked from a library")
+
+
 def animation_data(owner: bpy.types.ID, rollback: ExitStack, /) -> bpy.types.AnimData:
     """Get or create animation data and arrange to remove new data on rollback."""
     if (data := struct_at(owner, ("animation_data",), bpy.types.AnimData).to_optional()) is not None:
@@ -102,4 +125,4 @@ def _assigned_action(owner: bpy.types.ID, data: bpy.types.AnimData, rollback: Ex
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["animation_data", "key_curves", "slot_action"]
+__all__ = ["animation_data", "editable", "held_curves", "held_drivers", "key_curves", "slot_action"]
