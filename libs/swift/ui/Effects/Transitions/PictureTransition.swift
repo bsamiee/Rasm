@@ -108,7 +108,15 @@ public struct PictureTransition<Geometry: PictureGeometry>: Sendable {
 
     public var drivers: EffectDriver { EffectDriver([guide?.field?.drivers, density?.drivers, light?.drivers].compactMap(\.self)) }
     public var authoredColors: [EffectColor] { [light?.color].compactMap(\.self) + paints.map(\.color) }
-    public var duration: TimeInterval? { scene.timing.seconds > 0 ? TimeInterval(scene.timing.seconds) : nil }
+    public var duration: TimeInterval? { duration(in: CGSize(width: 1, height: 1)) }
+
+    public func duration(in size: CGSize) -> TimeInterval? {
+        let extent = SIMD2(Float(max(1, size.width)), Float(max(1, size.height)))
+        var stated = scene
+        stated.frame.side = measuresPoints ? extent.min() : scene.frame.side
+        let seconds = withUnsafePointer(to: stated) { scene in unsafe effect_transition_duration(scene, extent.x, extent.y) }
+        return seconds > 0 ? TimeInterval(seconds) : nil
+    }
 
     // --- [RECORD]
 
@@ -135,11 +143,13 @@ public struct PictureTransition<Geometry: PictureGeometry>: Sendable {
         let scaled = { (count: UInt32) in UInt32(max(1, (Double(count) * budget.sampleScale).rounded())) }
         let lamp = light?.seen(from: stage.frame.bounds.size, in: context)
         var record = paints.reduce(into: self.record) { record, paint in record[keyPath: paint.place] = paint.color.light(at: paint.place, in: context) }
-        let usual: Double = duration.map { seconds in 1 / seconds } ?? 1
-        (record.scene.timing.progress, record.scene.timing.rate) = (Float(stage.progress), Float(stage.rate ?? usual))
+        let size = stage.frame.bounds.size
+        let seconds = duration(in: size)
+        record.scene.timing.seconds = Float(seconds ?? 0)
+        (record.scene.timing.progress, record.scene.timing.rate) = (Float(stage.progress), Float(stage.rate ?? seconds.map { 1 / $0 } ?? 1))
         (record.scene.frame.taps, record.scene.camera.steps) = (scaled(scene.frame.taps), scaled(scene.camera.steps))
         record.scene.frame.index = stage.frameNumber
-        record.scene.frame.side = measuresPoints ? Float(stage.extent.min()) : scene.frame.side
+        record.scene.frame.side = measuresPoints ? Float(max(1, min(size.width, size.height))) : scene.frame.side
         record.scene.frame.mirrored = followsLayoutDirection && context.isRTL ? 1 : scene.frame.mirrored
         (record.scene.light.direction, record.scene.light.color) = (lamp?.direction ?? scene.light.direction, lamp?.color ?? record.scene.light.color)
         (record.scene.wipe.light, record.scene.wipe.influence) = (guide?.levels ?? scene.wipe.light, guide?.influence ?? scene.wipe.influence)

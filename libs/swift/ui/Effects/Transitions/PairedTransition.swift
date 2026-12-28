@@ -18,6 +18,7 @@ public nonisolated protocol PairedTransition: Transition, RenderedTransition, Eq
     var authoredColors: [EffectColor] { get }
     var duration: TimeInterval? { get }
 
+    func duration(in size: CGSize) -> TimeInterval?
     func picture(in stage: TransitionStage) -> PictureTransition<Geometry>
 }
 
@@ -82,6 +83,7 @@ extension PairedTransition {
     public var drivers: EffectDriver { [] }
     public var authoredColors: [EffectColor] { [] }
     public var duration: TimeInterval? { nil }
+    public func duration(in _: CGSize) -> TimeInterval? { duration }
 
     public func frame(at progress: Double, rate: Double? = nil, to destination: FieldPicture? = nil) -> TransitionFrame<Self> {
         TransitionFrame(transition: self, progress: progress, rate: rate, destination: destination)

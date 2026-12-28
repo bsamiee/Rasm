@@ -153,7 +153,10 @@ typedef struct SUBJECT(motion) effect_transition_wipe {
     uint32_t hexagonal PARAMETER(parameter_unit_one, 0U, 1U, "Six-sided pieces in place of squares");
     uint32_t inverted PARAMETER(parameter_unit_one, 0U, 1U, "Runs the wipe from its end");
     uint32_t ranked PARAMETER(parameter_unit_one, 0U, 1U, "Read the guide by distance along each outline between its own start and end, keeping its piece number");
-    float speed PARAMETER(parameter_unit_meter_per_second, 0.0F, 100.0F, "Spread per second from scattered sites one cell apart. Stretch acts along the heading. Zero keeps whole pieces");
+    float speed PARAMETER(parameter_unit_meter_per_second,
+        0.0F,
+        100.0F,
+        "Speed of the outline across the print, setting the duration. With cells it sets the spread from each site within the stated seconds. Zero keeps the stated seconds and whole pieces");
     float drift PARAMETER(parameter_unit_one, -0.25F, 0.25F, "Drift along the grain as a fraction of the spread speed there");
 } effect_transition_wipe;
 
@@ -393,6 +396,9 @@ static inline float effect_transition_stepped(const float share, const uint32_t 
 }
 
 #ifndef __METAL_VERSION__
+
+MEANING("Seconds for the outline to cross the given frame at its speed, including the time each front takes. With cells or zero speed, the stated seconds")
+[[gnu::nothrow]] float effect_transition_duration(const effect_transition_scene* _Nonnull scene, float width, float height);
 
 MEANING("Farthest a place of the finished picture reads from itself, right and down, in the unit of the extent") static inline packed_float2 effect_transition_reach(
     const effect_transition* _Nonnull transition, const packed_float2 extent) {

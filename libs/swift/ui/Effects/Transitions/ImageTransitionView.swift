@@ -131,13 +131,13 @@ public struct ImageTransitionView<Key: Hashable & Sendable, Source: Sendable, Co
         let destination = state.active.flatMap { flight in destinationImage?(flight.reversed ? flight.fromSource : flight.toSource) }
         ImageCrossing(state: state, destination: destination, content: content) { state.settle(at: CACurrentMediaTime()) }.environment(
             \.surfaceEffectColors, (state.active?.transition ?? transition).authoredColors
-        ).onChange(of: input, initial: true) { present() }.onChange(of: policy.motion.permitsCrossfade) { present() }
+        ).onGeometryChange(for: CGSize.self, of: \.size) { state.resize(to: $0) }.onChange(of: input, initial: true) { present() }.onChange(of: policy.motion.permitsCrossfade) { present() }
     }
 
     private func present() {
         let budget = policy.budget
         let stated = duration.flatMap { value in value.isFinite ? max(0, value) : nil }
-        let interval = stated ?? (policy.drawsTransitions(in: budget) ? transition.duration : nil) ?? budget.transitionDuration
+        let interval = stated ?? (policy.drawsTransitions(in: budget) ? transition.duration(in: state.viewportSize) : nil) ?? budget.transitionDuration
         state.update(key: input.key, source: input.source, transition: transition, at: CACurrentMediaTime(), duration: interval, curve: curve, motionPolicy: policy.motion)
     }
 }

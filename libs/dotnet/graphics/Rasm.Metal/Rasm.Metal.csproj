@@ -58,7 +58,7 @@
         <BindingRemap Include="field_type" MethodClassName="InternalMetalTypes" />
         <BindingRemap Include="Rasm.Imaging.Shading.Lens" Declaration="Lens" MethodClassName="InternalMetalTypes" />
         <BindingRemap Include="Rasm.Imaging.Media.Stripes" Declaration="Stripes" MethodClassName="Planners" />
-        <BindingExport Include="effect_cloud_formed;imaging_aces_rendering_for;imaging_tone_zones_table;scheduling_first_frame" MethodClassName="Planners" />
+        <BindingExport Include="effect_cloud_formed;effect_transition_duration;imaging_aces_rendering_for;imaging_tone_zones_table;scheduling_first_frame" MethodClassName="Planners" />
         <BindingHeader Include="$(NativeSources)scheduling/ordering.h" MethodClassName="OrderingTypes" Layout="true" Namespace="$(RootNamespace).Commands" Plans="exclude" />
         <BindingHeader Include="$(NativeSources)scheduling/plan.h" MethodClassName="SchedulingTypes" Access="Public" Namespace="$(RootNamespace).Commands" />
         <BindingHeader Include="$(NativeSources)vector/scrolls.h" MethodClassName="VectorScrolls" Access="Public" LibraryPath="$(InterfaceLibrary)" Namespace="$(RootNamespace).Commands" Using="Rasm.Imaging;Rasm.Imaging.Shading" />

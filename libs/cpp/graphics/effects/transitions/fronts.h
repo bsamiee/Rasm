@@ -1,5 +1,26 @@
 #pragma once
 
+#include "scene.h"
+
+#ifdef __cplusplus
+
+struct Front_span {
+    float lag = 0.0F;
+    float start = 0.0F;
+    float end = 0.0F;
+
+    auto including(const effect_transition_front& front) const -> Front_span {
+        const float after = lag + front.lag;
+        const float first = front.ahead - after;
+        const float last = after + front.duration + front.behind;
+        return {after, start > first ? start : first, end > last ? end : last};
+    }
+
+    auto crossing() const -> float { return start + end < 1.0F ? 1.0F - (start + end) : 0.0F; }
+};
+
+#endif
+
 #ifdef __METAL_VERSION__
 
 #include "exposure.h"
@@ -7,7 +28,6 @@
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
-#include "scene.h"
 #include "wipe.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -162,25 +182,15 @@ static inline auto carried_along(const effect_transition_flow& flow, const Trans
 
 template <typename Pictures>
 static inline auto fronts_at(const effect_transition_scene& scene, const Transition_location at, const Pictures& pictures) -> Fronts {
-    struct Span {
-        float lag;
-        float start;
-        float end;
-    };
-
     constexpr metal::array<float2, 4> taps{{float2(-0.125F, -0.375F), float2(0.375F, -0.125F), float2(-0.375F, 0.125F), float2(0.125F, 0.375F)}};
     constexpr float tap_moment = 0.3125F;
     constexpr float gaps_over_kept = 3.0F / 2.0F;
     constexpr uint first_grain = 7U;
     const Steps<effect_transition_limit_fronts> count(scene.front_count);
     const uint seed = scene.frame.seed;
-    const Span span = fold(count, Span{0.0F, 0.0F, 0.0F}, [&](const uint index, const Span held) {
-        const effect_transition_front& front = scene.fronts[index];
-        const float lag = held.lag + front.lag;
-        return Span{lag, metal::max(held.start, front.ahead - lag), metal::max(held.end, lag + front.duration + front.behind)};
-    });
+    const Front_span span = fold(count, Front_span{}, [&](const uint index, const Front_span held) { return held.including(scene.fronts[index]); });
     const float whole = span.start + span.end;
-    const float hold = metal::max(1.0F - whole, 0.0F);
+    const float hold = span.crossing();
     const auto drawn = [&] {
         const auto field = Wipe_field<Pictures>::of(scene.wipe, seed, at, pictures, scene.timing.seconds * hold);
         return fold(Steps<4U>(), float4(0.0F), [&](const uint tap, const float4 held) { return metal::select(held, float4(field(at.beside(taps[tap]))), uint4(0U, 1U, 2U, 3U) == tap); });

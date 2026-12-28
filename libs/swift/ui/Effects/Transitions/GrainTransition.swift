@@ -22,7 +22,7 @@ public import SimulationLayout
 
     private func loosen(_ pair: TransitionPair, into graph: inout PassGraph) throws(RenderingError) {
         let (stage, output) = (pair.stage, pair.output)
-        let whole = Float(sheet.duration ?? 1)
+        let whole = Float(sheet.duration(in: stage.frame.bounds.size) ?? 1)
         let side = sheet.scene.frame.side > 0 ? sheet.scene.frame.side : 1
         let bounds = side * SIMD2(Float(output.width), Float(output.height)) / Float(min(output.width, output.height))
         let moments = try graph.effectTexture(like: output, format: .rgba32Float, label: "Transition.Moments")

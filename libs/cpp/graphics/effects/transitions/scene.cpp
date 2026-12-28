@@ -10,10 +10,12 @@
 #include <iterator>
 #include <numbers>
 #include <ranges>
+#include <span>
 #include <utility>
 #include <vector>
 
 #include "data/parameters/vectors.h"
+#include "fronts.h"
 #include "graphics/scheduling/ordering.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
@@ -70,6 +72,32 @@ struct Breakage {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [TIMING]
+
+auto crossing(const effect_transition_scene& scene, float width, float height) -> float {
+    const auto& wipe = scene.wipe;
+    const auto side = scene.frame.side > 0.0F ? scene.frame.side : 1.0F;
+    const auto unit = side / std::min(width, height);
+    const auto at = [&](float across, float down) {
+        const auto x = (across - wipe.center.x) * width * unit;
+        const auto y = (down - wipe.center.y) * height * unit;
+        const auto radius = std::hypot(x, y);
+        const auto facing = [&] {
+            constexpr auto pi = std::numbers::pi_v<float>;
+            const auto turn = (std::atan2(y, x) - wipe.angle) / (2.0F * pi);
+            const auto sector = (turn - std::floor(turn)) * wipe.corners;
+            const auto angle = std::abs(sector - std::round(sector)) * (2.0F * pi) / wipe.corners;
+            return std::cos(angle) - (wipe.corners > 2.0F ? wipe.inset * std::sin(angle) / std::tan(pi / wipe.corners) : 0.0F);
+        };
+        return radius * (wipe.corners > 0.0F ? facing() : 1.0F);
+    };
+    const auto [first, last] = std::ranges::minmax(std::array{at(0.0F, 0.0F), at(1.0F, 0.0F), at(0.0F, 1.0F), at(1.0F, 1.0F)});
+    const auto span = std::ranges::fold_left(std::span{scene.fronts} | std::views::take(scene.front_count), Front_span{}, &Front_span::including);
+    const auto travel = scene.front_count > 0U ? span.crossing() : scene.timing.stagger;
+    const auto distance = (last - std::min(first, 0.0F)) / std::max(1.0F, wipe.repeats);
+    return travel > 0.0F && distance > 0.0F ? distance / (wipe.speed * travel) : scene.timing.seconds;
+}
 
 // --- [COST]
 
@@ -291,8 +319,15 @@ auto planned(const effect_transition& transition, const scheduling_request& requ
 
 // --- [INTERFACE]
 
+extern "C" auto effect_transition_duration(const effect_transition_scene* scene, float width, float height) noexcept -> float {
+    return scene->wipe.speed > 0.0F && scene->wipe.cell <= 0.0F ? crossing(*scene, width, height) : scene->timing.seconds;
+}
+
 extern "C" auto effect_transition_plan(const effect_transition* transition, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return scheduling::stated([&] { return planned(*transition, *request); }, storage, size, refusal);
+    const auto extent = Window::of(transition->scene.frame, *request).extent;
+    auto timed = *transition;
+    timed.scene.timing.seconds = effect_transition_duration(&timed.scene, extent.x, extent.y);
+    return scheduling::stated([&] { return planned(timed, *request); }, storage, size, refusal);
 }
 
 }
