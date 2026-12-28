@@ -1056,9 +1056,9 @@ auto succeeding(Record_bytes before, Record_bytes next) -> Record_bytes {
 }
 
 auto supply_rows(Record_bytes& held, std::size_t offset, Record_bytes rows, std::size_t count) -> void {
-    const auto link = std::ranges::find_if(held.links, [&](const List_link& known) { return known.block == 0U && known.offset == offset; });
-    const auto target = link != held.links.end() ? link->target : held.lists.size() + 1U;
-    held.links.insert(held.links.end(), link != held.links.end() ? 0U : 1U, List_link{.block = 0U, .offset = offset, .target = target});
+    const auto known_list = held.list_at({.offset = offset});
+    const auto target = known_list != 0U ? known_list : held.lists.size() + 1U;
+    held.links.insert(held.links.end(), known_list != 0U ? 0U : 1U, List_link{.block = 0U, .offset = offset, .target = target});
     held.lists.resize(std::max(held.lists.size(), target));
     held.lists[target - 1U] = std::move(rows.record);
     const auto slots = std::views::zip(held.pictures, held.texts)

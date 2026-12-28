@@ -168,6 +168,11 @@ auto Record_bytes::linked() -> void {
     follow(held, held_lists);
 }
 
+auto Record_bytes::list_at(const Address& place) const -> std::size_t {
+    const auto found = std::ranges::find_if(links, [&](const List_link& held) { return held.block == place.list && held.offset == place.offset; });
+    return found != links.end() ? found->target : 0U;
+}
+
 auto Record_bytes::at(const Address& place) -> std::span<std::byte> { return std::span{place.list == 0U ? record : lists[place.list - 1U]}.subspan(place.offset); }
 
 auto Record_bytes::at(const Address& place) const -> std::span<const std::byte> { return std::span{place.list == 0U ? record : lists[place.list - 1U]}.subspan(place.offset); }
@@ -235,6 +240,29 @@ auto alike(const Node& one, const Node& other) -> bool {
     const auto b = bare(other.made);
     return one.stage == other.stage && one.before == other.before && one.second == other.second && same(a.record, b.record) && std::ranges::equal(a.lists, b.lists)
            && same(std::as_bytes(std::span{a.controls}), std::as_bytes(std::span{b.controls}));
+}
+
+// --- [PLACES]
+
+auto joined(const std::string& path, std::string_view key) -> std::string { return path.empty() || key.starts_with('[') ? path + std::string{key} : std::format("{}.{}", path, key); }
+
+auto indexed(const std::string& path, std::size_t index) -> std::string { return std::format("{}[{}]", path, index); }
+
+auto parts_of(const Definition& definition, const Record_bytes& record, const Address& at, const std::string& place) -> std::vector<Part> {
+    std::vector<Part> made{{.definition = &definition, .at = at, .place = place}};
+    std::ranges::for_each(std::views::zip(definition.parameters, definition.parts), [&](const auto& row) {
+        const auto& [parameter, part] = row;
+        const bool rows = parameter.kind == material_parameter_kind_rows;
+        const Address own{.list = at.list, .offset = at.offset + parameter.offset};
+        const auto list = rows ? record.list_at(own) : 0UZ;
+        const auto first = rows ? Address{.list = list} : own;
+        const auto count = part == nullptr ? 0UZ : !rows ? std::max(1UZ, std::size_t{parameter.count}) : list != 0U ? record.lists[list - 1U].size() / part->size : 0UZ;
+        const auto spot = joined(place, parameter.name);
+        std::ranges::for_each(std::views::indices(count), [&](std::size_t index) {
+            made.append_range(parts_of(*part, record, {.list = first.list, .offset = first.offset + index * part->size}, rows || parameter.count > 0U ? indexed(spot, index) : spot));
+        });
+    });
+    return made;
 }
 
 // --- [LISTING]

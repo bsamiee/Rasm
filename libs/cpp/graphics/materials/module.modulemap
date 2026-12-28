@@ -26,7 +26,6 @@ module MaterialsLayout {
     exclude header "layouts/unit_tally.hpp"
     exclude header "library.hpp"
     exclude header "lists.hpp"
-    exclude header "parts.hpp"
     exclude header "records.hpp"
     exclude header "scene.hpp"
     exclude header "spacings.hpp"

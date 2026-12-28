@@ -16,8 +16,8 @@
 #include <utility>
 #include <vector>
 
+#include "catalog.hpp"
 #include "graphics/scheduling/outcome.hpp"
-#include "parts.hpp"
 #include "records.hpp"
 
 using graphics::scheduling::viewed;

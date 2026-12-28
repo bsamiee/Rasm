@@ -13,12 +13,12 @@
 #include <tuple>
 #include <utility>
 
+#include "catalog.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "fields/types.hpp"
 #include "following.hpp"
 #include "graphics/shading/primitives.h"
 #include "layouts/bonds.h"
-#include "parts.hpp"
 
 #pragma clang assume_nonnull begin
 

@@ -77,6 +77,8 @@ struct Record_bytes {
 
     auto linked() -> void;
 
+    auto list_at(const Address& place) const -> std::size_t;
+
     auto at(const Address& place) [[clang::lifetimebound]] -> std::span<std::byte>;
     auto at(const Address& place) const [[clang::lifetimebound]] -> std::span<const std::byte>;
 };
@@ -140,6 +142,12 @@ struct Definition {
     std::vector<material_preset> presets{};
 
     auto preset(std::string_view wanted) const [[clang::lifetimebound]] -> std::optional<const material_preset&>;
+};
+
+struct Part {
+    const Definition* definition;
+    Address at;
+    std::string place;
 };
 
 struct Listed {
@@ -254,6 +262,14 @@ auto got(std::span<const std::byte> from) -> Value {
     std::ranges::copy(from.first(sizeof(Value)), held.begin());
     return std::bit_cast<Value>(held);
 }
+
+// --- [PLACES]
+
+auto joined(const std::string& path, std::string_view key) -> std::string;
+
+auto indexed(const std::string& path, std::size_t index) -> std::string;
+
+auto parts_of(const Definition& definition, const Record_bytes& record, const Address& at, const std::string& place) -> std::vector<Part>;
 
 // --- [COMPARISON]
 

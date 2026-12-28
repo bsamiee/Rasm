@@ -165,10 +165,6 @@ struct Importer {
 
 // --- [PLACES]
 
-auto joined(const std::string& path, std::string_view key) -> std::string;
-
-auto indexed(const std::string& path, std::size_t index) -> std::string;
-
 auto index_of(std::string_view token) -> std::optional<std::size_t>;
 
 // --- [REFUSING]
