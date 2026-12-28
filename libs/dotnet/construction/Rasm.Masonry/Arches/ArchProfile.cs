@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Numerics;
 using Rasm.Geometry.Curves;
 
@@ -5,25 +6,24 @@ namespace Rasm.Masonry.Arches;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record ArchProfile(ProfileLine Line) {
+public sealed record ArchProfile(
+    ProfileLine Line,
+    [property: Description("The plain arch around a foiled line, which its beds follow")] Option<ProfileLine> Enclosing = default,
+    Option<PlanarCircle> FoilCenters = default) {
     public const double Tolerance = 1e-9;
 
     public static Complex Foot { get; } = new(-0.5, 0d);
 
-    public ProfileLine Bedding { get; init; } = Line;
+    internal static ArchProfile Of(Seq<ArcTurn> line, Option<Seq<ArcTurn>> enclosing = default, Option<PlanarCircle> foilCenters = default)
+        => new(Chained(line), enclosing.Map<ProfileLine>(Chained), foilCenters);
 
-    public Option<PlanarCircle> FoilCenters { get; init; }
-
-    internal static ArchProfile Of(Seq<ArcTurn> line) => new(Chained(line));
-
-    internal static ArchProfile Of(Seq<ArcTurn> line, Seq<ArcTurn> bedding, Option<PlanarCircle> foilCenters = default)
-        => new(Chained(line)) { Bedding = Chained(bedding), FoilCenters = foilCenters };
+    public ProfileLine Bedding => Enclosing.IfNone(Line);
 
     public Seq<CircularArc> Arcs => Bedding.Arcs;
 
     public double Rise => Line.At(1d).Imaginary;
 
-    public bool Foiled => !ReferenceEquals(Line, Bedding);
+    public bool Foiled => Enclosing.IsSome;
 
     public bool Pointed => double.Abs(Bedding.Outward(1d).Real) > Tolerance;
 

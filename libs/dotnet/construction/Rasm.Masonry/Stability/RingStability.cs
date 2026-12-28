@@ -108,7 +108,7 @@ public sealed class RingStability {
            from supported in Fault.Unless(wall.ForAll(static load => load.Valid), MasonryReason.LoadBroken, wall)
            from active in guard<Error>(!token.IsCancellationRequested, static () => Errors.Cancelled).ToFin()
            from above in wall.Filter(_ => -gravity.Imaginary > ArchProfile.Tolerance * Complex.Abs(gravity))
-               .Map(load => load.Over(section, gravity)).IfNone(Fin.Succ(Seq<Seq<Load>>()))
+               .Map(load => load.Over(section, gravity)).IfNone(Seq<Seq<Load>>())
            from ring in RigidBlockRing.Of(section.Faces.Map((face, stone) => {
                (Joint start, Joint end) = section.StoneEnds(stone);
                return new Block(start, end, face);

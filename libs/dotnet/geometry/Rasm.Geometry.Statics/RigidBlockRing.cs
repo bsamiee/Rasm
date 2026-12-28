@@ -33,6 +33,8 @@ public sealed record RigidBlockRing {
     private sealed record Trial(double Margin, double Band, (Complex Reaction, double Moment) State);
 
     private const double SolverFeasibility = 1e-10;
+    private const int PrimalSimplex = 4;
+    private const int Unscaled = 0;
     private const double CompressionResolution = 10d * SolverFeasibility;
     private readonly Loading _loading;
     private readonly Seq<(Section Center, Seq<Section> Faces)> _beds;
@@ -395,13 +397,15 @@ public sealed record RigidBlockRing {
 
     private static Fin<T> WithSolver<T>(Func<HighsLpSolver, Fin<T>> solve, CancellationToken token) {
         using HighsLpSolver solver = new();
-        return from quiet in Accepted(solver.setBoolOptionValue("output_flag", 0), token)
-               from presolve in Accepted(solver.setStringOptionValue("presolve", "off"), token)
-               from threads in Accepted(solver.setIntOptionValue("threads", 1), token)
-               from entries in Accepted(solver.setDoubleOptionValue("small_matrix_value", SolverFeasibility / 10d), token)
-               from primal in Accepted(solver.setDoubleOptionValue("primal_feasibility_tolerance", SolverFeasibility), token)
-               from dual in Accepted(solver.setDoubleOptionValue("dual_feasibility_tolerance", SolverFeasibility), token)
-               from result in solve(solver)
-               select result;
+        return Seq(
+                solver.setBoolOptionValue("output_flag", 0),
+                solver.setStringOptionValue("presolve", "off"),
+                solver.setIntOptionValue("threads", 1),
+                solver.setIntOptionValue("simplex_strategy", PrimalSimplex),
+                solver.setIntOptionValue("simplex_scale_strategy", Unscaled),
+                solver.setDoubleOptionValue("small_matrix_value", SolverFeasibility / 10d),
+                solver.setDoubleOptionValue("primal_feasibility_tolerance", SolverFeasibility),
+                solver.setDoubleOptionValue("dual_feasibility_tolerance", SolverFeasibility))
+            .TraverseM(status => Accepted(status, token)).As().Bind(_ => solve(solver));
     }
 }

@@ -16,7 +16,7 @@ public static class Interlacing {
            let ranks = toHashMap(visits.Bind(static along => along.Map(static (visit, rank) => ((visit.Crossing, visit.Second), rank))))
            let turns = crossings.Map((crossing, index) => (crossing.First, crossing.Second, Turned: int.IsEvenInteger(ranks[(index, false)] + ranks[(index, true)]))).Strict()
            let flipped = Enumerable.Range(0, curves.Count).Aggregate(HashMap<int, bool>(), (held, curve) => held.ContainsKey(curve) ? held : Spread(turns, held.Add(curve, valueToAdd: false), [curve]))
-           from woven in turns.Map((turn, index) => Fault.Unless((flipped[turn.First] != flipped[turn.Second]) == turn.Turned, GeometryReason.Shape, (crossings[index].FirstAt, crossings[index].SecondAt), index)).Traverse(identity).As()
+           from woven in turns.Map((turn, index) => Fault.Unless(flipped[turn.First] != flipped[turn.Second] == turn.Turned, GeometryReason.Shape, (crossings[index].FirstAt, crossings[index].SecondAt), index)).Traverse(identity).As()
            from strands in curves.Map((curve, index) => Cut(curve, visits[index].Map(static visit => visit.At).Strict(), tolerance)
                .Map(cut => cut.Map((strand, rank) => (Strand: strand, Over: int.IsOddInteger(rank) != flipped[index])))).Traverse(identity).As()
            select strands.Flatten().Strict();

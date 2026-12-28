@@ -702,13 +702,13 @@ public closed record ParametricCurve {
 
         Option<(CurvePoint First, CurvePoint Second)> Met((CurvePoint Start, CurvePoint End) near, (CurvePoint Start, CurvePoint End) far) {
             (CurvePoint at, CurvePoint to) = (Evaluate(double.Lerp(near.Start.Parameter, near.End.Parameter, 0.5d)), other.Evaluate(double.Lerp(far.Start.Parameter, far.End.Parameter, 0.5d)));
-            (double Near, double Far) stride = (near.End.Parameter - near.Start.Parameter, far.End.Parameter - far.Start.Parameter);
+            (double nearStride, double farStride) = (near.End.Parameter - near.Start.Parameter, far.End.Parameter - far.Start.Parameter);
             for (int step = 0; step < 24; step++) {
                 Vector3D<double> gap = at.Position - to.Position;
                 (double a, double b, double c) = (at.Velocity.Dot(at.Velocity), at.Velocity.Dot(to.Velocity), to.Velocity.Dot(to.Velocity));
                 (double d, double e, double determinant) = (at.Velocity.Dot(in gap), to.Velocity.Dot(in gap), a * c - b * b);
                 (double along, double across) = determinant > 0d ? ((b * e - c * d) / determinant, (a * e - b * d) / determinant) : (0d, 0d);
-                (double next, double facing) = (Domain.Clamp(at.Parameter + double.Clamp(along, -stride.Near, stride.Near)), other.Domain.Clamp(to.Parameter + double.Clamp(across, -stride.Far, stride.Far)));
+                (double next, double facing) = (Domain.Clamp(at.Parameter + double.Clamp(along, -nearStride, nearStride)), other.Domain.Clamp(to.Parameter + double.Clamp(across, -farStride, farStride)));
                 if (next == at.Parameter && facing == to.Parameter)
                     break;
                 (at, to) = (Evaluate(next), other.Evaluate(facing));

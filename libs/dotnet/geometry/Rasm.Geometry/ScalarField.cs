@@ -522,7 +522,7 @@ internal sealed class FieldTree {
     private readonly Node[] _nodes;
 
     public FieldTree((ScalarField Field, Bounds Extent)[] leaves) {
-        List<Node> nodes = new(2 * leaves.Length);
+        List<Node> nodes = [with(2 * leaves.Length)];
         Grow(leaves, nodes);
         _nodes = [.. nodes];
     }

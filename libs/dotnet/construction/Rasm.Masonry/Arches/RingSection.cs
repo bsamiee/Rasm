@@ -404,7 +404,7 @@ public sealed class RingSection {
         Seq<MasonryUnit> Laid(double from, double to, int below, Func<int, int> first) {
             (double start, double end) = (RimStation(from, low), RimStation(to, low));
             double length = Measured(ExtradosBetween(start, end, low));
-            int nearest = int.Max(1, (int)double.Round(below * length / Measured(Profile.Line.Sampled(from, to))));
+            int nearest = int.Max(1, (int)double.Round(below * length / Measured(Profile.Line.Sampled(from, to)), MidpointRounding.ToEven));
             int count = Profile.Pointed && !Ring.Keystone ? nearest | 1 : nearest;
             double half = Ring.Joint / (2d * length);
             return toSeq(Range(0, count)).Map(stone => {

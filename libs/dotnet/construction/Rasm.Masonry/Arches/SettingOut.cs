@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Numerics;
 using MathNet.Numerics;
 using Rasm.Geometry.Curves;
@@ -15,7 +16,10 @@ public enum MarkLine {
 
 public closed record Mark {
     public sealed record Trace(params Seq<Complex> Through) : Mark {
-        public Option<double> Length { get; init; } = Through is [var from, var to] ? Some(Complex.Abs(to - from)) : None;
+        [Description("Length to write where the points are not the two ends of a line")]
+        public Option<double> Stated { get; init; }
+
+        public Option<double> Length => Stated || (Through is [var from, var to] ? Some(Complex.Abs(to - from)) : None);
     }
 
     public sealed record Point(Complex At) : Mark;
@@ -110,7 +114,7 @@ internal static class SettingOut {
 
     public static Seq<Mark> Chain(ArchProfile profile)
         => [new Mark.Trace(profile.Line.Sampled().Map(Complex.Conjugate).Strict())
-            { Line = MarkLine.Chain, Caption = "Chain", Length = 2d * profile.Line.Length, Whole = true }];
+            { Line = MarkLine.Chain, Caption = "Chain", Stated = 2d * profile.Line.Length, Whole = true }];
 
     public static Seq<Mark> Strings(ArchProfile profile) {
         Complex tip = new(0d, 2d * profile.Rise);
@@ -127,7 +131,7 @@ internal static class SettingOut {
         Complex held = profile.Line.At(0.4);
         return [
             new Mark.Trace(-pin, held) { Whole = true },
-            new Mark.Trace(held, pin) { Caption = "String", Length = 2d * double.Max(0.5, profile.Rise), Whole = true },
+            new Mark.Trace(held, pin) { Caption = "String", Stated = 2d * double.Max(0.5, profile.Rise), Whole = true },
             new Mark.Point(-pin) { Caption = "Pin", Whole = true },
             new Mark.Point(pin) { Caption = "Pin", Whole = true },
             new Mark.Point(held) { Whole = true },
