@@ -17,10 +17,10 @@ namespace Rasm.RhinoCommon.Documents.States;
 public sealed record NamedPosition(Guid Id, string Name, Seq<(Guid ObjectId, Transform Xform)> Objects, Seq<Guid> Skipped);
 
 public sealed record PositionState(StateName Name, ObjectTarget Objects) : NamedState(NamedPositions.Table, Name) {
-    protected internal override IO<NamedWrite> Save(RhinoDoc doc)
+    protected internal override IO<DocumentHold> Save(RhinoDoc doc)
         => from objects in Objects.In(doc)
            from saved in IO.lift(() => NamedPositions.Saved(doc.NamedPositions, Name, toHashSet(objects.Map(static found => found.Id))))
-           select NamedWrite.Undoable;
+           select DocumentHold.Empty;
 }
 
 public sealed record PositionRestore(StateName Name) : NamedRestore(NamedPositions.Table, Name) {
@@ -31,59 +31,58 @@ public sealed record PositionRestore(StateName Name) : NamedRestore(NamedPositio
                 .Map(id => NamedPositions.HistoryMembers(doc.NamedPositions, id)))
             .OnMainThread;
 
-    protected internal override IO<NamedWrite> Restore(RhinoDoc doc)
+    protected internal override IO<DocumentHold> Restore(RhinoDoc doc)
         => (from skipped in FailOnSkipped
                 ? Skipped(doc).Bind(held => IO.lift(Fault.Unless(held.IsEmpty, RhinoReason.Declined, (Name, Skipped: held))))
                 : unitIO
             from restored in NamedPositions.Restore(doc, Name)
-            select NamedWrite.Undoable).OnMainThread;
+            select DocumentHold.Empty).OnMainThread;
 }
 
 public sealed record NamedSelection(string Name, Selection Members);
 
-public sealed record SelectionState(StateName Name, ObjectTarget Objects, SelectionChange Change) : NamedState(NamedSelections.Table, Name) {
-    public Seq<(Guid ObjectId, ComponentIndex Component)> SubObjects { get; init; }
+public readonly union SelectionMembers(ObjectTarget, Selection) {
+    internal IO<Selection> In(RhinoDoc doc)
+        => this switch {
+            ObjectTarget target => target.In(doc).Map(static rows => new Selection(
+                rows.Filter(static row => row is not GripObject).Map(static row => (row.Id, ObjectSelection.Persistent)).Strict(), [],
+                toSeq(rows.OfType<GripObject>()).Choose(static grip => GripReference.Of(grip)).Strict())),
+            Selection selection => IO.pure(selection),
+        };
+}
 
+public sealed record SelectionState(StateName Name, SelectionMembers Members, SelectionChange Change) : NamedState(NamedSelections.Table, Name) {
     protected internal override IO<bool> Matches(RhinoDoc doc, NamedEntry entry)
         => !Change.Clears
             ? IO.pure(value: false)
-            : from objects in Objects.In(doc)
-              from current in NamedSelections.Recorded(doc, entry.Name)
-              select current.Grips.IsEmpty
-                  && toHashSet(current.Objects.Map(static row => row.Id)) == toHashSet(objects.Map(static item => item.Id))
-                  && toHashSet(current.SubObjects) == toHashSet(SubObjects);
+            : from wanted in Members.In(doc)
+              from held in NamedSelections.Recorded(doc, entry.Name)
+              select toHashSet(held.Objects.Map(static row => row.Id)) == toHashSet(wanted.Objects.Map(static row => row.Id))
+                  && toHashSet(held.SubObjects) == toHashSet(wanted.SubObjects)
+                  && toHashSet(held.Grips) == toHashSet(wanted.Grips);
 
-    protected internal override IO<NamedWrite> Save(RhinoDoc doc)
-        => Objects.In(doc).Bind(objects => NamedSelections.Change(doc, Name, prior => (Change.Clears, Change.Selects) switch {
-            (true, _) => Write(doc, objects, doc.NamedSelections.Save),
-            (false, true) => Write(doc, objects, doc.NamedSelections.Append),
+    protected internal override IO<DocumentHold> Save(RhinoDoc doc)
+        => Members.In(doc).Bind(members => NamedSelections.Change(doc, Name, prior => (Change.Clears, Change.Selects) switch {
+            (true, _) => members.Referenced(doc, rows => Calls.Accepted(() => doc.NamedSelections.Save(Name, rows))),
+            (false, true) => members.Referenced(doc, rows => Calls.Accepted(() => doc.NamedSelections.Append(Name, rows))),
             (false, false) => IO.lift(prior.ToFin(NamedSelections.Table.Missing(Name))).Bind(stored => {
-                HashSet<Guid> removed = toHashSet(objects.Map(static item => item.Id));
-                HashSet<(Guid, ComponentIndex)> parts = toHashSet(SubObjects);
+                HashSet<Guid> owners = toHashSet(members.Objects.Map(static row => row.Id));
+                HashSet<(Guid, ComponentIndex)> parts = toHashSet(members.SubObjects);
+                HashSet<GripReference> grips = toHashSet(members.Grips);
                 return Calls.Accepted(() => doc.NamedSelections.Save(Name, stored.Filter(row =>
-                    !removed.Contains(row.ObjectId) && !parts.Contains((row.ObjectId, row.GeometryComponentIndex))
-                        && !(row.Object() is GripObject grip && removed.Contains(grip.OwnerId)))));
+                    !owners.Contains(row.ObjectId) && !parts.Contains((row.ObjectId, row.GeometryComponentIndex))
+                        && !(row.Object() is GripObject grip && (owners.Contains(grip.OwnerId) || GripReference.Of(grip).Exists(grips.Contains))))));
             }),
         }));
-
-    private IO<Unit> Write(RhinoDoc doc, Seq<RhinoObject> objects, Func<string, System.Collections.Generic.IEnumerable<ObjRef>, bool> save)
-        => (from whole in toSeq(objects.DistinctBy(static item => item.RuntimeSerialNumber)).MapM(static item => use(() => new ObjRef(item)))
-            from parts in SubObjects.Distinct().MapM(part =>
-                from owner in IO.lift(() => Conversions.Required(doc.Objects.FindId(part.ObjectId), subject: part.ObjectId))
-                from row in use(() => new ObjRef(doc, owner.Id, part.Component))
-                from valid in IO.lift(() => Fault.Unless(!part.Component.IsUnset() && row.Geometry() is not null, RhinoReason.Invalid, part))
-                select row)
-            from written in Calls.Accepted(() => save(Name, whole + parts))
-            select written).Bracket();
 }
 
 public sealed record SelectionRestore(StateName Name, SelectionChange Change) : NamedRestore(NamedSelections.Table, Name) {
-    protected internal override IO<NamedWrite> Restore(RhinoDoc doc)
+    protected internal override IO<DocumentHold> Restore(RhinoDoc doc)
         => from present in IO.lift(() => Conversions.Rows(doc.NamedSelections.Names)
                .Find(held => NamedSelections.Table.Comparer.Equals(held, Name))
                .ToFin(NamedSelections.Table.Missing(Name)))
            from held in NamedSelections.Table.Hold(doc, None)
-           from restored in held.OrUndo(Change.Clears
+           from restored in held.OrRevert(Change.Clears
                ? IO.lift(() => {
                    if (doc.NamedSelections.Select(Name) is 0) _ = doc.Objects.UnselectAll();
                })
@@ -92,12 +91,12 @@ public sealed record SelectionRestore(StateName Name, SelectionChange Change) : 
 }
 
 public sealed record MarkupState(StateName Name, RhinoView Source, Seq<GeometryPair> Geometry) : NamedState(MarkupStates.Table, Name) {
-    protected internal override IO<NamedWrite> Save(RhinoDoc doc)
+    protected internal override IO<DocumentHold> Save(RhinoDoc doc)
         => IO.lift(() => Conversions.Present(doc.Markups.Find(Name)))
             .Bind(prior => prior.Match(
                 Some: index => Replaced(doc, index),
                 None: () => MarkupStates.Ended(doc) >> Created(doc)))
-            .Map(static _ => NamedWrite.Undoable);
+            .Map(static _ => DocumentHold.Empty);
 
     private IO<Unit> Created(RhinoDoc doc)
         => GeometryPair.WithAttributes(doc.CreateDefaultAttributes, Geometry, (geometry, attributes) =>
@@ -116,15 +115,15 @@ public sealed record MarkupState(StateName Name, RhinoView Source, Seq<GeometryP
                 from cleared in ObjectEdits.Remove(doc, new ObjectTarget.Ids(stale), Prune.Delete)
                 from drawn in ObjectEdits.Add(doc, Geometry)
                 from stored in Calls.Accepted(doc.Markups.Save)
-                select stored).Ensuring(held.Undone)
+                select stored).Ensuring(held.Reverted)
             select saved).Bracket();
 }
 
 public sealed record MarkupRestore(StateName Name) : NamedRestore(MarkupStates.Table, Name) {
-    protected internal override IO<NamedWrite> Restore(RhinoDoc doc)
+    protected internal override IO<DocumentHold> Restore(RhinoDoc doc)
         => from index in MarkupStates.Index(doc, Name)
            from held in MarkupStates.Hold(doc)
-           from viewed in held.OrUndo(MarkupStates.Ended(doc) >> Calls.Accepted(() => doc.Markups.View(index)))
+           from viewed in held.OrRevert(MarkupStates.Ended(doc) >> Calls.Accepted(() => doc.Markups.View(index)))
            select held;
 }
 
@@ -173,11 +172,11 @@ public sealed class NamedPositions : NamedTable {
     public override IO<Seq<NamedEntry>> Entries(RhinoDoc doc)
         => IO.lift(() => Conversions.Rows(doc.NamedPositions.Ids).Map(id => new NamedEntry(Table, doc.NamedPositions.Name(id), Some(id))).Strict()).OnMainThread;
 
-    protected internal override IO<NamedWrite> Rename(RhinoDoc doc, NamedEntry entry, StateName name)
-        => Located(doc, entry).Bind(id => Calls.Accepted(() => doc.NamedPositions.Rename(id, name))).Map(static _ => NamedWrite.Undoable);
+    protected internal override IO<DocumentHold> Rename(RhinoDoc doc, NamedEntry entry, StateName name)
+        => Located(doc, entry).Bind(id => Calls.Accepted(() => doc.NamedPositions.Rename(id, name))).Map(static _ => DocumentHold.Empty);
 
-    protected internal override IO<NamedWrite> Delete(RhinoDoc doc, NamedEntry entry)
-        => Located(doc, entry).Bind(id => Calls.Accepted(() => doc.NamedPositions.Delete(id))).Map(static _ => NamedWrite.Undoable);
+    protected internal override IO<DocumentHold> Delete(RhinoDoc doc, NamedEntry entry)
+        => Located(doc, entry).Bind(id => Calls.Accepted(() => doc.NamedPositions.Delete(id))).Map(static _ => DocumentHold.Empty);
 
     public override Option<Func<RhinoDoc, NamedEntry, IO<Seq<Guid>>>> Members
         => Some<Func<RhinoDoc, NamedEntry, IO<Seq<Guid>>>>(static (doc, entry) => Located(doc, entry).Map(id => Conversions.Rows(doc.NamedPositions.ObjectIds(id))));
@@ -189,7 +188,7 @@ public sealed class NamedPositions : NamedTable {
 
     // --- [HOLDS]
 
-    protected internal override IO<DocumentHold> Hold(RhinoDoc doc, HoldScope scope)
+    protected internal override IO<DocumentHold> Hold(RhinoDoc doc, Option<Seq<Guid>> viewports)
         => IO.lift(() => Conversions.Rows(doc.NamedPositions.Ids)
                 .Bind(id => Conversions.Rows(doc.NamedPositions.ObjectIds(id))).Distinct()
                 .Choose(id => Optional(doc.Objects.FindId(id)).Filter(ObjectSnapshot.IsLocal))
@@ -197,9 +196,6 @@ public sealed class NamedPositions : NamedTable {
             .Bind(Scopes.Transfer)
             .Bind(captured => new ObjectSnapshotStore(captured).Hold(doc))
             .OnMainThread;
-
-    protected internal override IO<NamedWrite> Hold(RhinoDoc doc, Option<Guid> viewport)
-        => Hold(doc, new HoldScope(viewport.Map(static id => Seq(id)))).Map(static hold => new NamedWrite(hold.Revert, hold.Release));
 }
 
 public sealed class NamedSelections : NamedTable {
@@ -220,13 +216,13 @@ public sealed class NamedSelections : NamedTable {
         => IO.lift(() => toSeq(Conversions.Rows(doc.NamedSelections.Names).Distinct(Table.Comparer)).Map(static name => new NamedEntry(Table, name, None)).Strict())
             .OnMainThread;
 
-    protected internal override IO<NamedWrite> Rename(RhinoDoc doc, NamedEntry entry, StateName name)
+    protected internal override IO<DocumentHold> Rename(RhinoDoc doc, NamedEntry entry, StateName name)
         => Calls.Accepted(() => doc.NamedSelections.Rename(entry.Name, name))
-            .Map(_ => new NamedWrite(Calls.Accepted(() => doc.NamedSelections.Rename(name, entry.Name))));
+            .Map(_ => new DocumentHold(Calls.Accepted(() => doc.NamedSelections.Rename(name, entry.Name))));
 
-    protected internal override IO<NamedWrite> Delete(RhinoDoc doc, NamedEntry entry) => Change(doc, entry.Name, _ => Calls.Accepted(() => doc.NamedSelections.Delete(entry.Name)));
+    protected internal override IO<DocumentHold> Delete(RhinoDoc doc, NamedEntry entry) => Change(doc, entry.Name, _ => Calls.Accepted(() => doc.NamedSelections.Delete(entry.Name)));
 
-    protected internal override IO<NamedWrite> Hold(RhinoDoc doc, Option<Guid> viewport) => Selection.Read(doc).Map(held => new NamedWrite(held.Select(doc, SelectionChange.Replaced)));
+    protected internal override IO<DocumentHold> Hold(RhinoDoc doc, Option<Seq<Guid>> viewports) => Selection.Read(doc).Map(held => new DocumentHold(held.Select(doc, SelectionChange.Replaced)));
 
     protected internal override Fin<Unit> Accepted(StateName entry) => Fault.Unless(!((string)entry).Contains("::", StringComparison.Ordinal), RhinoReason.Invalid, (string)entry);
 
@@ -239,11 +235,11 @@ public sealed class NamedSelections : NamedTable {
 
     // --- [ACCESS]
 
-    internal static IO<NamedWrite> Change(RhinoDoc doc, string name, Func<Option<Seq<ObjRef>>, IO<Unit>> write)
+    internal static IO<DocumentHold> Change(RhinoDoc doc, string name, Func<Option<Seq<ObjRef>>, IO<Unit>> write)
         => from original in IO.lift(() => Conversions.Rows(doc.NamedSelections.Names).Find(held => Table.Comparer.Equals(held, name)))
            from prior in original.Traverse(held => Scopes.Owned(Scopes.Acquired(IO.lift(() => Conversions.Rows(doc.NamedSelections.Objects(held)))))).As()
-           let undo = prior.Map(held => new NamedWrite(Calls.Accepted(() => doc.NamedSelections.Save(original.IfNone(name), held.Value)), held.Release))
-               .IfNone(() => new NamedWrite(Calls.Accepted(() => doc.NamedSelections.Delete(name))))
+           let undo = prior.Map(held => new DocumentHold(Calls.Accepted(() => doc.NamedSelections.Save(original.IfNone(name), held.Value)), held.Release))
+               .IfNone(() => new DocumentHold(Calls.Accepted(() => doc.NamedSelections.Delete(name))))
            from changed in write(prior.Map(static held => held.Value)).Catch(error => undo.Release >> IO.fail<Unit>(error)).As()
            select undo;
 
@@ -272,19 +268,19 @@ public sealed class MarkupStates : NamedTable {
     public override IO<Seq<NamedEntry>> Entries(File3dm file)
         => IO.lift(() => Conversions.Rows(file.AllMarkups).Filter(static row => !row.IsReference && Conversions.Present(row.Name).IsSome).Map(Entry).Strict());
 
-    protected internal override IO<NamedWrite> Rename(RhinoDoc doc, NamedEntry entry, StateName name)
-        => Index(doc, entry.Name).Bind(index => Named(doc, index, name)).Map(static _ => NamedWrite.Undoable);
+    protected internal override IO<DocumentHold> Rename(RhinoDoc doc, NamedEntry entry, StateName name)
+        => Index(doc, entry.Name).Bind(index => Named(doc, index, name)).Map(static _ => DocumentHold.Empty);
 
     protected internal override IO<Unit> Rename(File3dm file, NamedEntry entry, StateName name)
         => IO.lift(() => Filed(file, entry.Name).Map(markup => markup.Name = name)).Map(unit);
 
-    protected internal override IO<NamedWrite> Delete(RhinoDoc doc, NamedEntry entry)
-        => Index(doc, entry.Name).Bind(index => Calls.Accepted(() => doc.Markups.Delete(index, quiet: true))).Map(static _ => NamedWrite.Undoable);
+    protected internal override IO<DocumentHold> Delete(RhinoDoc doc, NamedEntry entry)
+        => Index(doc, entry.Name).Bind(index => Calls.Accepted(() => doc.Markups.Delete(index, quiet: true))).Map(static _ => DocumentHold.Empty);
 
     protected internal override IO<Unit> Delete(File3dm file, NamedEntry entry)
         => IO.lift(() => Filed(file, entry.Name)).Bind(markup => Calls.Accepted(() => file.AllMarkups.Delete(markup)));
 
-    protected internal override IO<NamedWrite> Hold(RhinoDoc doc, Option<Guid> viewport) => Hold(doc);
+    protected internal override IO<DocumentHold> Hold(RhinoDoc doc, Option<Seq<Guid>> viewports) => Hold(doc);
 
     public override Option<Func<RhinoDoc, NamedEntry, IO<Seq<Guid>>>> Members
         => Some<Func<RhinoDoc, NamedEntry, IO<Seq<Guid>>>>(static (doc, entry) => Index(doc, entry.Name).Map(index => Conversions.Rows(doc.Markups.GetObjectIds(index))));
@@ -302,7 +298,7 @@ public sealed class MarkupStates : NamedTable {
 
     // --- [HOLDS]
 
-    internal static IO<NamedWrite> Hold(RhinoDoc doc)
+    internal static IO<DocumentHold> Hold(RhinoDoc doc)
         => IO.lift(() => {
             uint serial = doc.RuntimeSerialNumber;
             MarkupMode priorMode = doc.MarkupMode;
@@ -324,7 +320,7 @@ public sealed class MarkupStates : NamedTable {
                 },
                 None: static () => unitIO));
             IO<Unit> release = IO.lift(() => priorView.Iter(static held => held.Info.Dispose())).Uninterrupted;
-            return new NamedWrite(revert, release);
+            return new DocumentHold(revert, release);
         }).OnMainThread;
 
     private static IO<Unit> RestoreMarkup(RhinoDoc doc, Option<Guid> id, Option<int> fallbackIndex, Func<MarkupTable, int, bool> apply)

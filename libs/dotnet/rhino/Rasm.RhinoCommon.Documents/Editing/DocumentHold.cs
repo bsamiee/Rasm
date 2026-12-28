@@ -17,11 +17,22 @@ public sealed record HoldScope(Option<Seq<Guid>> Viewports = default, Option<Hol
     public HoldMode EffectiveMode => Mode.IfNone(static () => new HoldMode.Transient());
 }
 
-public sealed record DocumentHold(IO<Unit> Revert, IO<Unit> Release) {
-    public static DocumentHold Empty { get; } = new(unitIO, unitIO);
+public sealed record DocumentHold(IO<Unit> Revert, IO<Unit> Release) : Monoid<DocumentHold> {
+    public static DocumentHold Empty { get; } = new(unitIO);
+
+    public DocumentHold(IO<Unit> revert) : this(revert, unitIO) { }
+
+    internal IO<Unit> Reverted => Calls.Each(Seq(Revert, Release)).Map(unit);
 
     public DocumentHold Combine(DocumentHold next)
         => new(Calls.Each(Seq(next.Revert, Revert)).Map(unit), Calls.Each(Seq(next.Release, Release)).Map(unit).Uninterrupted);
+
+    public IO<T> OrRevert<T>(IO<T> body)
+        => IO.env.Bind(scope => body.Scoped(Some(scope))
+            .Catch(error => Reverted.MapFail(failure => Error.Many(Seq(error, failure))) >> IO.fail<T>(error)).As().Uninterrupted);
+
+    public static IO<DocumentHold> Sequence<T>(Seq<T> rows, Func<T, IO<DocumentHold>> acquire)
+        => IO.env.Bind(scope => rows.FoldM(Empty, (held, row) => held.OrRevert(acquire(row).Scoped(Some(scope))).Map(held.Combine)).Uninterrupted);
 
     public static IO<T> Run<T>(RhinoDoc doc, HoldScope scope, IO<DocumentHold> acquire, IO<T> body)
         => scope.EffectiveMode switch {
