@@ -165,6 +165,11 @@
         "torn_page": { "width": 0.1, "stages": [{ "chain": "copy_paper" }, { "stage": "material_tearing", "base": "torn_copy" }] },
         "corrugated_board": { "synonyms": ["cardboard box"], "width": 0.2, "stages": [{ "chain": "kraft_paper" }, { "stage": "material_corrugation", "base": "washboard_c" }] },
         "punctured_box": { "width": 0.1, "stages": [{ "chain": "corrugated_board" }, { "stage": "material_tearing", "base": "punctured_liner" }] },
+        "scored_box": {
+            "source": "Solid blue ink on kraft. Ink weight, color and scattering estimated",
+            "width": 0.1,
+            "stages": [{ "chain": "corrugated_board" }, { "stage": "material_paper_coating", "color": [0.024, 0.065, 0.18], "weight": 0.003, "density": 1150.0, "scattering": 140.0, "roughness": 0.51, "sides": 1 }, { "stage": "material_folding", "base": "scored_board" }]
+        },
         "torn_corrugated_board": {
             "synonyms": ["torn cardboard", "torn carton"],
             "source": "C flute between two liners, each sheet torn farther back than the one below it, with pulp of the outer liner left on the glued tips. The tears lie 25 degrees off the flutes and step from one to the next, as in EveryTexture 00040. Its outer ply peels over wider patches than those torn through. Distances estimated",

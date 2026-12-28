@@ -80,6 +80,19 @@
         "pleats": { "from": [0.0, 0.0], "to": [0.0, 1.0], "angle": 3.1416, "radius": 0.0008, "pitch": 0.025, "wear": 0.15, "band": 0.001 }
     },
     "material_folding": {
+        "scored_board": {
+            "source": "A pressed box fold opened flat with color broken along the ridge. Radius, wear and remaining height estimated",
+            "folds": [{ "from": [0.0, 0.05], "to": [0.1, 0.05], "angle": 1.5708, "radius": 0.0018, "wear": 0.78, "band": 0.00059 }],
+            "memory": 0.85,
+            "opening": 1.0,
+            "kink": 0.00018,
+            "wander": 0.000085,
+            "wander_length": 0.018,
+            "stiffness": { "base": "kraft", "crossing": 0.0016 },
+            "face": { "base": "kraft", "baring": 1.0, "tuft": 0.00036 },
+            "pressing": 0.9,
+            "seed": 15
+        },
         "letter": {
             "source": "A4 sheet folded in thirds. Copy paper folded hard opens to 36 degrees between its faces, Farain, arXiv 1905.09220",
             "folds": ["letter_first", "letter_second"],
