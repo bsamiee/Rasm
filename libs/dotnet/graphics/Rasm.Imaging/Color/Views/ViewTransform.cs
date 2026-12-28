@@ -67,8 +67,10 @@ public sealed record DisplayDevice(ColorEncoding Encoding, Luminance Peak, Gamut
     public static DisplayDevice Rec2100HlgSdr { get; } = Of(new(Gamut.Rec2020, Transfer.Hlg.Standard), Gamut.StandardRgb);
     public static DisplayDevice Default => Srgb;
 
+    private readonly Option<Luminance> _black;
+
     [Description("Darkest it shows")]
-    public Luminance Black { get; init; } = Luminance.FromNits(Encoding.Transfer.Range.MinLuminance);
+    public Luminance Black { get => _black.IfNone(() => Luminance.FromNits(Encoding.Transfer.Range.MinLuminance)); init => _black = value; }
 
     [Description("Times brighter than white in a standard picture it goes")]
     public float Headroom => (float)(Peak.Nits.ToDouble() / DynamicRange.Standard.WhiteLuminance);
