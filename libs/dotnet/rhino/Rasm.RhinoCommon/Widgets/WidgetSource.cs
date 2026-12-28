@@ -59,7 +59,7 @@ public closed record WidgetSource<TState> where TState : notnull {
         internal bool Attended(Guid viewport) => IsHoveredIn(viewport) || Focus.Value.Exists(held => held.Viewport == viewport);
     }
 
-    public sealed record Following(Func<RhinoObject, Option<RhinoObject>> OwnerOf, Func<RhinoDoc, Guid, State> In) : WidgetSource<TState>;
+    public sealed record Following(Func<Seq<RhinoObject>, Seq<RhinoObject>> OwnersOf, Func<RhinoDoc, Guid, State> In) : WidgetSource<TState>;
 
     public sealed record Each(Func<RhinoDoc, State> In) : WidgetSource<TState>;
 }
@@ -68,7 +68,7 @@ public closed record WidgetSource<TState> where TState : notnull {
 
 public static class WidgetSource {
     public static WidgetSource<TState>.Following Following<TState>(CustomObjectDefinition<TState> objects) where TState : notnull
-        => new(member => objects.OwnerOf(member).Filter(owner => Live(owner) && objects.State(owner).IsSucc), (doc, id) => {
+        => new(members => objects.OwnersOf(members).Filter(owner => Live(owner) && objects.State(owner).IsSucc), (doc, id) => {
             Key root = new Key.Named(id.ToString("N"));
             Atom<Option<uint>> pending = Atom(Option<uint>.None);
             Atom<(uint Epoch, Option<uint> Serial)> installed = Atom((0u, Option<uint>.None));

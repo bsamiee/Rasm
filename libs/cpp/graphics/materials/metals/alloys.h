@@ -40,7 +40,9 @@ inline auto material_tarnish::over(const Surface_state held, const float relief)
         const float sheltered = rubbed > 0.0F ? metal::clamp(-relief / rubbed, -1.0F, 1.0F) : 0.0F;
         const float film = micrometer * thickness * uneven(held.stock, size, M_LN2_F * spread, seed).value * metal::exp2(sheltered);
         const bool parted = size > 0.0F && matter.separation > 0.0F;
-        const auto strewn = [&](const uint lane) { return parted ? rough(held.stock, size, brownian, branch(seed, lane)) : Dual<2>(0.0F, float2(0.0F), metal::float2x2(0.0F), 1.0F); };
+        const auto strewn = [&](const uint lane) {
+            return parted ? rough(held.stock, patch_wavelength * size, brownian, branch(seed, lane)) : Dual<2>(0.0F, float2(0.0F), metal::float2x2(0.0F), 1.0F);
+        };
         const Dual<2> first = strewn(1U);
         const Dual<2> second = strewn(2U);
         const float seen = 1.0F - first.variance;

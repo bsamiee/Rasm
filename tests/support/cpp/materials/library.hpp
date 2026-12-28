@@ -74,7 +74,6 @@ public:
     static auto open(std::span<const std::filesystem::path> beside = {}) -> std::expected<Library, metal::Compute_error>;
 
     auto handle() const [[clang::lifetimebound]] -> material_library&;
-    auto records() const [[clang::lifetimebound]] -> std::span<const material_stage>;
     auto stages() const [[clang::lifetimebound]] -> std::span<const material_stage>;
     auto channels() const [[clang::lifetimebound]] -> std::span<const material_channel>;
     auto usage() const -> scheduling_usage;
@@ -106,13 +105,15 @@ auto answer(std::invocable<const material_error* _Nullable* _Nonnull> auto call)
     return {.status = status, .message = held ? held->message : ""};
 }
 
-auto note_stall(std::string_view message) -> void;
+auto accepted(const Answer& given) -> std::expected<void, metal::Compute_error>;
+
+template <typename Made, auto Destroy>
+auto made(auto create) -> std::expected<std::shared_ptr<Made>, metal::Compute_error> {
+    Made* value = nullptr;
+    return accepted(answer([&](const material_error* _Nullable* _Nonnull error) { return create(&value, error); })).transform([&] { return std::shared_ptr<Made>{value, Destroy}; });
+}
 
 auto node_of(const material_stage& stage, const material_preset& preset, std::string_view rest = {}) -> Node;
-
-auto edited(const material_design& design, std::span<const material_edit> edits) -> std::expected<std::shared_ptr<material_design>, metal::Compute_error>;
-
-auto compiled(const material_design& design) -> std::expected<std::shared_ptr<material_program>, metal::Compute_error>;
 
 auto target_for(Region region) -> std::expected<id<MTLTexture>, metal::Compute_error>;
 

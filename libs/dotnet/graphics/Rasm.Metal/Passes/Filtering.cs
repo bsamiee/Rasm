@@ -89,7 +89,8 @@ internal static class Filtering {
                     new KernelRecord(ShaderFunction.ImagingResidualRestored) with { Constants = [(InternalMetalTypes.residual_constant_denoised, denoised.Flag)] },
                     target.Destination, [target.Source, reference, estimate])
                 select restored),
-            ImageFilter.Ghosts ghosts => Pass(target => target.Scope.Image(ghosts.Wide).Bind(wide => target.Scope.Dispatch(KernelRecord.Of(ghosts.Parameters()), target.Destination, [target.Source, wide]))),
+            ImageFilter.Ghosts ghosts => Pass(target => Flares.Imaged(target, ghosts)),
+            ImageFilter.BrightPass bright => Pass(target => Lenses.Selected(target, bright)),
             ImageFilter.Defocused lens => Pass(target => Lenses.Defocused(target, lens)),
             ImageFilter.Glazed glazed => Pass(target => Panes.Glazed(target, glazed)),
             ImageFilter.Glare glare => Pass(target => Lenses.Glared(target, glare)),
@@ -213,7 +214,7 @@ internal static class Filtering {
         => new() {
             measure = spans.Measure, stops = spans.Stops.Flag, encoding = spans.Encoding.Stored, light = new Light_weights { rgb = spans.Encoding.Gamut.Luminance },
             low = spans.Low, high = spans.High, margin = spans.Margin, descending = spans.Descending.Flag, jitter = spans.Jitter, length = (uint)spans.Length,
-            raggedness = spans.Raggedness, angle = (float)spans.Heading.Radians, share = spans.Share, seed = new metal_seed_parameters { seed = spans.Seed },
+            raggedness = spans.Raggedness, angle = (float)spans.Heading.Radians, share = spans.Share, seed = spans.Seed.Parameters(),
         };
 
     private static unsafe IO<Unit> Answered(Target target, imaging_measurement_role role, Option<imaging_running_sum> sum = default)

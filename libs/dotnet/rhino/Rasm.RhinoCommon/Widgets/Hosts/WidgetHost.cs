@@ -184,10 +184,10 @@ public closed record WidgetHost {
     internal static IO<ShownWidget> Follow<TState>(WidgetDefinition<TState> definition, WidgetSource<TState>.Following following) where TState : notnull
         => Follow(definition, following.In,
             doc => new ObjectTarget.Selected(GripTargets.Owners, IncludeSubObjects: true).In(doc)
-                .Map(selected => toHashMap(selected.Choose(following.OwnerOf)
+                .Map(selected => toHashMap(following.OwnersOf(selected)
                     .Filter(owner => !owner.IsDeleted && owner.Document?.RuntimeSerialNumber == doc.RuntimeSerialNumber
                         && doc.Objects.FindId(owner.Id)?.RuntimeSerialNumber == owner.RuntimeSerialNumber)
-                    .Map(static owner => (owner.Id, owner.RuntimeSerialNumber)).Distinct())),
+                    .Map(static owner => (owner.Id, owner.RuntimeSerialNumber)))),
             static doc => DocumentEvents.SelectionChanged.In(doc).Signal() + DocumentEvents.ObjectReplaced.In(doc).Signal()
                 + DocumentEvents.ObjectAdded.In(doc).Signal() + DocumentEvents.ObjectDeleted.In(doc).Signal() + DocumentEvents.ObjectUndeleted.In(doc).Signal()
                 + DocumentEvents.GroupsChanged.In(doc).Signal() + DocumentEvents.AttributesChanged.In(doc).Signal());

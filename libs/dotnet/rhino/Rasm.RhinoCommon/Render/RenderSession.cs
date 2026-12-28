@@ -29,10 +29,10 @@ public enum RenderStatus {
 }
 
 public enum SessionControl {
-    Pause,
-    Resume,
-    Stop,
-    Close,
+    Pause = (int)rhino_render_session_command.pause,
+    Resume = (int)rhino_render_session_command.resume,
+    Stop = (int)rhino_render_session_command.stop,
+    Close = (int)rhino_render_session_command.close,
 }
 
 public enum RenderSetting {
@@ -144,10 +144,10 @@ public sealed unsafe record RenderSession {
     private IO<CameraView> NativeCamera
         => (from document in IO.lift(() => Document.ToFin(Fault.Of(RhinoReason.Missing, _document)))
             from viewport in use(static () => new ViewportInfo())
-            from view in IO.lift(() => Native.Value<rhino_render_view>(Id, read => {
-                read->viewport = (ON_Viewport*)Interop.NativeNonConstPointer(viewport);
-                return HostNative.rhino_render_window_view_read(Id, read);
-            }, viewport))
+            from view in IO.lift(() => Native.Value<rhino_render_window>(Id, read => {
+                read->view.viewport = (ON_Viewport*)Interop.NativeNonConstPointer(viewport);
+                return HostNative.rhino_render_window_read(Id, read);
+            }, viewport).Map(static read => read.view))
             from size in Frame.Size
             from camera in IO.lift(CameraSource.Viewed(viewport, size, document.ModelUnits,
                 Some(new FocalBlur((ViewInfoFocalBlurModes)view.blur, view.blur_distance, view.blur_aperture, view.blur_jitter, view.blur_samples))))
@@ -157,27 +157,21 @@ public sealed unsafe record RenderSession {
         => Rows(new() { id = Id }).Bind(rows => IO.lift(rows.Head.ToFin(Fault.Of(RhinoReason.Missing, Id)).Bind(static row => Conversions.Known((RenderStatus)row.status).Map(status =>
             new RenderSessionState(status, row.canceled, row.renderer, NodaTime.Duration.FromSeconds(row.elapsed_seconds), row.valuable, row.can_pause)))));
 
-    public IO<Unit> SetPaused(bool paused) => Command(paused ? rhino_render_session_command.pause : rhino_render_session_command.resume);
-
-    public IO<Unit> Stop => Command(rhino_render_session_command.stop);
-
-    public IO<Unit> Close => Command(rhino_render_session_command.close);
-
-    public IO<Option<RenderSessionState>> Control(SessionControl control)
-        => State.Bind(state => control switch {
-            SessionControl.Pause when state.Status is RenderStatus.Paused => IO.pure(Some(state)),
-            SessionControl.Pause when state.Status.Live && state.CanPause => Apply(SetPaused(paused: true)),
-            SessionControl.Pause when state.Status.Live => IO.fail<Option<RenderSessionState>>(Fault.Of(RhinoReason.Unsupported, (Id, state.Status))),
-            SessionControl.Resume when state.Status is RenderStatus.Paused => Apply(SetPaused(paused: false)),
-            SessionControl.Resume when state.Status.Live => IO.pure(Some(state)),
-            SessionControl.Pause or SessionControl.Resume => IO.fail<Option<RenderSessionState>>(Fault.Of(RhinoReason.Unavailable, (Id, state.Status))),
-            SessionControl.Stop => state.Status.Live ? Apply(Stop) : IO.pure(Some(state)),
-            SessionControl.Close => Close.Map(static _ => Option<RenderSessionState>.None),
+    public IO<Option<RenderSessionState>> Control(SessionControl control) {
+        IO<Unit> commanded = IO.lift(() => Command(Id, (rhino_render_session_command)control)).OnMainThread;
+        return State.Bind(state => (control, state.Status) switch {
+            (SessionControl.Close, _) => commanded.Map(static _ => Option<RenderSessionState>.None),
+            (SessionControl.Pause, RenderStatus.Paused) => IO.pure(Some(state)),
+            (SessionControl.Resume, not RenderStatus.Paused) when state.Status.Live => IO.pure(Some(state)),
+            (SessionControl.Stop, _) when !state.Status.Live => IO.pure(Some(state)),
+            (SessionControl.Pause or SessionControl.Resume, _) when !state.Status.Live => IO.fail<Option<RenderSessionState>>(Fault.Of(RhinoReason.Unavailable, (Id, state.Status))),
+            (SessionControl.Pause, _) when !state.CanPause => IO.fail<Option<RenderSessionState>>(Fault.Of(RhinoReason.Unsupported, (Id, state.Status))),
+            _ => commanded.Bind(_ => State.Map(Some)),
         });
+    }
 
-    private IO<Option<RenderSessionState>> Apply(IO<Unit> control) => control.Bind(_ => State.Map(Some));
-
-    private IO<Unit> Command(rhino_render_session_command command) => IO.lift(() => Native.Value<Unit>(Id, _ => HostNative.rhino_render_session_control(Id, command))).OnMainThread;
+    internal static Fin<Unit> Command(Guid session, rhino_render_session_command command)
+        => Native.Value<Unit>(session, _ => HostNative.rhino_render_session_control(session, command));
 
     // --- [LOOKUP]
 

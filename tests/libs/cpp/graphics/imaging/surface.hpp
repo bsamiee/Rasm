@@ -33,11 +33,7 @@ struct Surface {
                 .kind = shading_camera_projection_orthographic,
                 .width = static_cast<std::uint32_t>(extent.width),
                 .height = static_cast<std::uint32_t>(extent.height),
-                .center = {},
-                .size = {static_cast<float>(extent.width) * pitch, static_cast<float>(extent.height) * pitch},
-                .distortion = {},
-                .sweep = 0,
-                .panini = {}
+                .size = {static_cast<float>(extent.width) * pitch, static_cast<float>(extent.height) * pitch}
             }
         };
     }

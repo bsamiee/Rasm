@@ -57,7 +57,8 @@ auto accepted(const viewport_model& model) -> std::expected<void, scheduling_ref
         within("section.camera.depth.reciprocal", camera.depth.reciprocal, divides, divides),
         within("section.camera.depth.empty", camera.depth.empty, 0.0, 1.0),
         within("section.count", model.section.count, 0.0, viewport_section_most_planes),
-        within("bodies", model.bodies, 1.0, most))
+        within("bodies", model.bodies, 1.0, most),
+        within("batch_count", model.batch_count, 0.0, model.batches != nullptr ? double{most} : 0.0))
         .and_then([&] { return within("shown", shown.empty() ? 0U : std::ranges::max(shown), 0.0, model.bodies - 1.0); })
         .and_then([&] {
             return scheduling::each_row(borrowed(model.batches, model.batch_count), [=](const viewport_batch& batch, std::uint32_t row) {

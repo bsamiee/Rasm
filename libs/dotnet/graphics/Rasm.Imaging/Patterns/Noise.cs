@@ -317,17 +317,6 @@ public sealed record FlameShape(
             && Sway is >= 0f and < float.PositiveInfinity && Soot is >= 0f and < float.PositiveInfinity;
 }
 
-public sealed record EmberStyle {
-    public static EmberStyle Default { get; } = new();
-
-    [Description("Length of an ember along its way over its width")] public float Streak { get; init; } = 1.6f;
-    [Description("Light spread around an ember over the light in it")] public Fraction Halo { get; init; } = Fraction.Clamped(0.14f);
-    [Description("Radii over which it spreads")] public float HaloReach { get; init; } = 3f;
-    [Description("Light a cold ember returns")] public Fraction Reflected { get; init; } = Fraction.Clamped(0.014f);
-
-    internal bool IsValid => Streak is >= 1f and < float.PositiveInfinity && HaloReach is >= 1f and < float.PositiveInfinity;
-}
-
 public sealed record NoiseSource(NoiseBasis Basis, ShortSideLength ScaleX, ShortSideLength ScaleY, float DriftX, float DriftY, float Evolution) {
     public static NoiseSource Default { get; } = new(NoiseBasis.Perlin.Default, ShortSideLength.Create(1f), ShortSideLength.Create(1f), 0f, 0f, 0f);
 

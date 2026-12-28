@@ -1,15 +1,19 @@
 using System.ComponentModel;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using Metal;
 using MetalPerformanceShaders;
 using Rasm.ClangSharp;
 using Rasm.Imaging;
+using Rasm.Imaging.Cameras;
+using Rasm.Imaging.Filters;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Skies;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
+using UnitsNet;
 
 namespace Rasm.Metal.Passes;
 
@@ -19,17 +23,77 @@ public static class Populations {
     private const int MostTiles = 1 << 10;
     private const int PitchesPerTile = 8;
 
-    internal static Population_layer Layer(ProceduralField.PopulationLayer layer, Func<Picture, metal_table_texture> bind, metal_field_program_parameters program)
+    private static readonly Vector2 s_down = new(1f, -1f);
+
+    // --- [PICTURES]
+
+    [Description("The elements over nothing. What is behind them is laid under the picture this makes")]
+    internal static Fin<Work> Encode(ProceduralField.PopulationLayer layer, PixelExtent extent)
+        => from level in Fault.Unless(layer.Turn == Angle.Zero, MetalReason.Unsupported, nameof(ProceduralField.PopulationLayer.Turn))
+           from visits in Visits(layer, 1d / layer.Window.Map(static held => held.Extent).IfNone(extent).ShortSide)
+           from outline in layer.Outline.Traverse(static held => DistanceProgram.Of(held.Field, Matrix3x2.CreateScale(s_down))).As()
+           let followed = Seq((Places: Some(layer.Points.Elements), Name: nameof(metal_population_parameters.elements)), (layer.Points.Clusters.Map(static held => held.Places), nameof(metal_population_parameters.clusters)))
+               .Fold(new FieldGraph<Picture> { Time = (float)layer.Points.Elements.Time }, static (graph, row) => row.Places.Fold(graph, (held, places) => Followed(held, places, (int)Marshal.OffsetOf<metal_population_parameters>(row.Name))))
+           from drawn in DrawnEffect.Of(ShaderFunction.EffectPopulationLayer, ShaderFunction.EffectPopulationLayerVaried, bind => Record(layer, outline.Map(static held => held.Program).IfNone(default(metal_field_program_parameters)), plane => bind(plane)), followed,
+               DrawnEffect.Inks([.. layer.Colors.Samples, layer.Ink]), layer.Window.Map(held => (extent, held.Extent, held.Origin)), outline.Map(static held => held.Steps).IfNone([]))
+           select (Work)new Work.Kernel(drawn, [new Picture.Filtered(KernelRecord.Clear, new ImageFilter.Scale(extent, Sampling.Linear))]);
+
+    private static effect_population_layer Record(ProceduralField.PopulationLayer layer, metal_field_program_parameters program, Func<Picture, metal_table_texture> bind)
         => new() {
-            population = layer.Points.Parameters(bind),
+            population = Downward(layer.Points.Parameters(bind), layer.Center),
             sprite = new population_sprite {
-                frame = layer.Frame, within = layer.Shares, program = program, radius = layer.Radius, softness = layer.Softness,
-                thinness = layer.Thinness, additivity = layer.Additivity, crowding = layer.Crowding, colors = (uint)layer.Colors.Samples.Length,
+                program = program, style = layer.Style.Map(held => held.Style.Parameters(Matrix3x2.Identity, layer.Points.Elements.Seed, held.Band)).IfNone(() => new Shape_layer { edge = NoiseSource.Default.Field(1f, layer.Points.Elements.Seed) }),
+                lens = layer.Lens.Map(static lens => new population_lens {
+                    iris = lens.Aperture.Parameters(), defocus = lens.Defocus, focus = lens.Focus, spread = lens.Spread, fringe = lens.Fringe, clipping = lens.Clipping, rim = lens.Rim, rim_width = lens.RimWidth,
+                }).IfNone(default(population_lens)),
+                wind = new population_wind { strength = layer.Wind.Strength, eddy = layer.Wind.Eddy, evolution = layer.Wind.Turns },
+                radius = layer.Outline.Map(static held => held.Radius).IfNone(1f), softness = layer.Softness, thinness = layer.Thinness, additivity = layer.Additivity, crowding = layer.Crowding,
+                colors = (uint)layer.Colors.Samples.Length,
             },
         };
 
-    internal static Fin<long> Visits(ProceduralField.PopulationLayer layer)
-        => Visits(layer.Points, layer.Points.Elements.Largest, Pixel(layer.Frame), layer.Crowding, PopulationTypes.population_most_painted);
+    [Description("The same places in a picture whose rows run down, about a middle in short sides from that of the picture, up")]
+    internal static metal_population_parameters Downward(metal_population_parameters population, Vector2 center) {
+        return population with { elements = Placed(population.elements), clusters = Placed(population.clusters) };
+
+        metal_scatter_parameters Placed(metal_scatter_parameters places)
+            => places with {
+                travel = (places.travel + center) * s_down,
+                fall = places.fall * s_down,
+                attitude = places.attitude with { turn = places.attitude.turn * new Vector3(-1f, 1f, 1f) },
+            };
+    }
+
+    // --- [FIELDS]
+
+    [Description("The graph with what the density, radius, light and pull of a scatter follow, each read at the place of an element. The scatter starts so many bytes into the record")]
+    internal static FieldGraph<Picture> Followed(FieldGraph<Picture> graph, PointScatter places, int start)
+        => Seq(
+                (Number: places.Density, Name: nameof(metal_scatter_parameters.density)), (places.Size, nameof(metal_scatter_parameters.size)),
+                (places.Gain, nameof(metal_scatter_parameters.gain)), (places.Attractor, nameof(metal_scatter_parameters.attractor)))
+            .Filter(static row => row.Number.IsVarying).Fold(graph, (held, row) => row.Number.Coverage.Map(picture => held with {
+                Fields = held.Fields.Add(FieldNode<Picture>.Of(picture, row.Number.Value, row.Number.Least)),
+                Followers = held.Followers.Add(new FieldFollower(new field_control {
+                    field = (uint)held.Fields.Count + 1u, lane = field_lane.x, lanes = 1u, scalar = parameter_scalar.float32, reach = field_reach.element,
+                    offset = (uint)(start + (int)Marshal.OffsetOf<metal_scatter_parameters>(row.Name)), response = new() { blend = field_blend.linear },
+                })),
+            }).IfNone(held));
+
+    // --- [COST]
+
+    private static Fin<long> Visits(ProceduralField.PopulationLayer layer, double pixel) {
+        Scatter places = layer.Points.Elements.Places;
+        double farthest = double.Pow(places.Recession, 1 - places.Layers);
+        double rim = layer.Style.Map(static held => (double)float.Abs(held.Style.OutlineOffset.Share) + held.Style.OutlineWidth.Share + float.Abs(held.Style.Roughness.Share) + held.Band / 2f).IfNone(0d);
+        return Visits(layer.Points, level => layer.Wind.Strength + layer.Lens.Match(Some: lens => Opened(lens, layer.Points.Elements.Largest(level)), None: () => layer.Points.Elements.Largest(level) + rim),
+            pixel, layer.Crowding, PopulationTypes.population_most_painted);
+
+        double Opened(PopulationLens lens, double size) {
+            double radius = size + lens.Defocus * double.Max(double.Abs(1d - lens.Focus), double.Abs(farthest / lens.Spread - lens.Focus));
+            (double across, double down) = lens.Aperture.Footprint(radius, double.Max(pixel, radius * layer.Softness));
+            return double.Max(across, down);
+        }
+    }
 
     internal static Fin<long> Visits(ProceduralField.Starfield field, PixelExtent extent) {
         (Starfield sky, PointScatter stars, double pixel) = (field.Settings, field.Stars.Elements, 1d / extent.ShortSide);
@@ -40,8 +104,6 @@ public static class Populations {
             level => (sky.Reach(stars, level, pixel) + sky.Velocity.Length() * shutter * double.Exp2(double.Max(sky.Parallax, 0f) * (level + 1)) + smeared) / double.Max(1d - double.Max(approach, 0d), float.Epsilon),
             pixel, sky.Crowding, InternalMetalTypes.effect_star_most_visits);
     }
-
-    private static double Pixel(Matrix3x2 frame) => double.Sqrt(float.Abs(frame.GetDeterminant()));
 
     private static Fin<long> Visits(PointPopulation points, Func<int, double> reach, double margin, double crowding = 0d, long most = ShadingTypes.metal_population_budget) {
         metal_population_parameters population = (points with {

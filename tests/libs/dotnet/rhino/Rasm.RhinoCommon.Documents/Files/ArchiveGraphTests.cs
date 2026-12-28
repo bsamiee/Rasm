@@ -38,6 +38,25 @@ public sealed class ArchiveGraphTests {
     }
 
     [Fact]
+    public async Task ABlockOneLeaderDrawsAsItsOwnArrowIsUsed() {
+        using File3dm model = new();
+        using Point tip = new(Point3d.Origin);
+        using DimensionStyle notes = new() { Name = "Notes" };
+        model.AllDimStyles.Add(notes);
+        _ = model.AllInstanceDefinitions.Add("Arrow", "", Point3d.Origin, [tip]);
+        Guid arrow = Assert.Single(model.AllInstanceDefinitions).Id;
+        using Leader leader = Leader.Create("Note", Plane.WorldXY, Assert.Single(model.AllDimStyles, style => style.Name == notes.Name),
+            [Point3d.Origin, new Point3d(5, 5, 0), new Point3d(9, 5, 0)]);
+        (leader.LeaderArrowType, leader.LeaderArrowBlockId) = (DimensionStyle.ArrowType.UserBlock, arrow);
+        Guid note = model.Objects.AddLeader(leader);
+
+        ArchiveGraph graph = await RhinoHost.RunAsync(ArchiveGraph.Of(model).OnMainThread);
+
+        Assert.Equal(arrow, Assert.Single(graph.Components.Edges, edge => edge.Source.Id == note && edge.Kind == RelationKind.LeaderArrow).Target.Id);
+        Assert.DoesNotContain(graph.Unreferenced, row => row.Id == arrow);
+    }
+
+    [Fact]
     public async Task MissingMaterialReferenceDoesNotResolveToLayerWithTheSameIndex() {
         using File3dm model = new();
         using Layer layer = new() { Name = "Only layer" };

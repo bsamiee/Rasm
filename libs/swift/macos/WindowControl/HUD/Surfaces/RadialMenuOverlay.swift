@@ -248,6 +248,7 @@ enum RadialIcon: Equatable {
     public var configuration: RadialMenuConfiguration = RadialMenuConfiguration()
     public var entrance: Double = 1
     public var looks: OverlayLooks = .standard
+    public var onPresentation: (@MainActor @Sendable (SurfacePresentation<[RegionGroup]>?) -> Void)? = nil
     @Init(.ignore) private var content: Content? = nil
 
     public var body: some View {
@@ -256,7 +257,7 @@ enum RadialIcon: Equatable {
         let size = drawn.canvasSize(for: metrics, looks: looks, pixelLength: pixelLength)
         let groups = state.groups(in: size, metrics: metrics, drawn, looks: looks, isSelected: content.isSelected, moves: motionPolicy.permitsMotion, pixelLength: pixelLength)
         ZStack {
-            RegionSurface(groups).environment(\.layoutDirection, .leftToRight).frame(width: size.width, height: size.height).allowsHitTesting(false).accessibilityHidden(true)
+            RegionSurface(groups, onPresentation: onPresentation).environment(\.layoutDirection, .leftToRight).frame(width: size.width, height: size.height).allowsHitTesting(false).accessibilityHidden(true)
             ring(content).allowsHitTesting(false).accessibilityHidden(true)
             switch content.onTap {
             case let advance?:

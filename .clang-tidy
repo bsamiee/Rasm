@@ -401,7 +401,7 @@ CustomChecks:
             Message: '`std::pair` or `std::tuple` in a parameter, take an aggregate naming each field'
           - BindName: field
             Message: '`std::pair` or `std::tuple` in a field, declare an aggregate naming each field'
-    # C names follow their declarations across forward declarations and linkage blocks. C++ bodies and specializations retain their own rules. Objective-C runtime type encodings preserve host names
+    # C names follow their declarations across forward declarations and linkage blocks. Types of a host stand in a C header without a definition, under the host's names, and one of ours is reported where it is defined. C++ bodies and specializations retain their own rules. Objective-C runtime type encodings preserve host names
     - Name: type-name
       Query: |-
           let linked allOf(hasAncestor(linkageSpecDecl()), unless(hasAncestor(functionDecl())))
@@ -411,13 +411,15 @@ CustomChecks:
           let unit anyOf(layout, hasAncestor(translationUnitDecl(unless(has(typedefDecl(hasType(hasDeclaration(cxxRecordDecl()))))))))
           let c anyOf(linked, unit)
           let named namedDecl(unless(isExpansionInSystemHeader()), unless(hasAttr("attr::ExternalSourceSymbol")), unless(isImplicit()), unless(matchesName("[)]$")))
+          let foreign tagDecl(unless(isDefinition()), unless(matchesName("::[A-Za-z](_?[a-z0-9]+)*$")))
+          let stated anyOf(tagDecl(unless(foreign)), typedefDecl(unless(hasType(qualType(hasDeclaration(foreign))))))
           let declared hasAncestor(translationUnitDecl(has(linkageSpecDecl(unless(isExpansionInSystemHeader()), has(tagDecl(declaresSameEntityAsBoundNode("type")))))))
           let prefixed matchesName("::[A-Z]{3,}([A-Z][a-z0-9]+)+$")
           let category objcCategoryDecl(hasDescendant(typeLoc(loc(qualType(hasDeclaration(tagDecl(declaresSameEntityAsBoundNode("named"))))))))
           let encoded hasAncestor(translationUnitDecl(anyOf(has(category), has(linkageSpecDecl(has(category))))))
-          match namedDecl(named, anyOf(tagDecl(), typedefDecl()), interface, unless(matchesName("::[a-z](_?[a-z0-9]+)*$")), decl().bind("named"), unless(encoded)).bind("c")
-          match namedDecl(named, anyOf(tagDecl(), typedefDecl()), unit, unless(matchesName("::[A-Za-z](_?[a-z0-9]+)*$")), decl().bind("named"), unless(encoded)).bind("unit")
-          match namedDecl(named, anyOf(tagDecl(isDefinition(), unless(cxxRecordDecl(isLambda()))), typedefDecl()), unless(classTemplateSpecializationDecl()), unless(isInstantiated()), unless(matchesName("::[A-Z](_?[a-z0-9]+)*$")), unless(c), decl().bind("type"), unless(declared)).bind("cpp")
+          match namedDecl(named, stated, interface, unless(matchesName("::[a-z](_?[a-z0-9]+)*$")), decl().bind("named"), unless(encoded)).bind("c")
+          match namedDecl(named, stated, unit, unless(matchesName("::[A-Za-z](_?[a-z0-9]+)*$")), decl().bind("named"), unless(encoded)).bind("unit")
+          match namedDecl(named, anyOf(tagDecl(isDefinition(), unless(cxxRecordDecl(isLambda()))), typedefDecl()), unless(classTemplateSpecializationDecl()), unless(isInstantiated()), unless(matchesName("::[A-Z](_?[a-z0-9]+)*$")), unless(c), decl().bind("type"), unless(allOf(matchesName("::[a-z](_?[a-z0-9]+)*$"), declared))).bind("cpp")
           match objcImplementationDecl(unless(prefixed)).bind("objc")
           match objcProtocolDecl(unless(isExpansionInSystemHeader()), unless(hasAttr("attr::ExternalSourceSymbol")), has(decl()), unless(prefixed)).bind("objc")
       Diagnostic:

@@ -26,12 +26,12 @@ namespace Rasm.Metal.Pipelines;
 
 internal enum ShaderFunction {
     ColorProgram, ColorProgramFragment, CornerColors, DepthMeters, Distance, EffectPrismDelays,
-    EffectPrismPicture, EffectStarField, EffectStarFieldVaried, EffectTransitionContainer, EffectTransitionCurtain, EffectTransitionFlat, EffectTransitionGenie, EffectTransitionMelt,
+    EffectPrismPicture, EffectPopulationLayer, EffectPopulationLayerVaried, EffectStarField, EffectStarFieldVaried, EffectTransitionContainer, EffectTransitionCurtain, EffectTransitionFlat, EffectTransitionGenie, EffectTransitionMelt,
     EffectTransitionMorph, EffectTransitionPage, EffectTransitionPanels, GamutCheck, ImagingColorMoves,
     ImagingCubicUpsample, ImagingDeband, ImagingDefectsFound, ImagingDensity, ImagingDepthVeil, ImagingDigest, ImagingEdgeMatte,
     ImagingExtremum, ImagingExtremumRuns, ImagingFilmDamage, ImagingFilmExposure, ImagingFilmGate,
     ImagingFlickerRemoved, ImagingFringesRemoved,
-    ImagingGamutFit, ImagingGlitch, ImagingLightLeak, ImagingNoiseDeviations,
+    ImagingGamutFit, ImagingLightLeak, ImagingNoiseDeviations,
     ImagingNoiseFiltered, ImagingNoiseHalved, ImagingNoiseMeasurement, ImagingNoiseMerged, ImagingNoiseRestored, ImagingNoiseStabilized, ImagingOutlineClaim,
     ImagingOverlaid, ImagingPeakKey, ImagingReferencePicture, ImagingRepairDifferences, ImagingRepaired, ImagingResidualRestored,
     ImagingScopeCells, ImagingScopeTallies, ImagingSelectiveGrade, ImagingSharpen, ImagingSpreadJoined, ImagingSpreadReduced,
@@ -261,8 +261,6 @@ public static partial class ShaderTypes {
 
     internal static partial Tone_curve_segmented_parameters Parameters(this ToneCurveShape.Segmented source, Tone_curve_parameters tone_curve);
 
-    internal static partial Bright_pass_parameters Parameters(this PositionalOperation.BrightPass source);
-
     internal static partial Color_match Parameters(this Matching.Apply source);
 
     internal static partial Haze Parameters(this HazeRemoval source, Vector3 air);
@@ -270,8 +268,6 @@ public static partial class ShaderTypes {
     internal static partial Tone_equalization Parameters(this ToneEqualization source, float darkest, float range);
 
     internal static partial Adaptive_sharpen_parameters Parameters(this ImageFilter.AdaptiveSharpen source, Light_weights light);
-
-    internal static partial Ghost_copies Parameters(this ImageFilter.Ghosts source);
 
     internal static partial Defect_search Parameters(this ImageFilter.DefectRepair source, Light_weights light);
 
@@ -303,7 +299,7 @@ public static partial class ShaderTypes {
     internal static metal_scatter_parameters Parameters(this PointScatter source, Func<Picture, metal_table_texture> bind) {
         Scatter places = source.Places;
         return new() {
-            density = source.Density.Parameters(bind), size = source.Size.Parameters(bind), gain = source.Gain.Parameters(bind), attractor = source.Attractor.Parameters(bind),
+            density = source.Density.Magnitude, size = source.Size.Magnitude, gain = source.Gain.Magnitude, attractor = source.Attractor.Magnitude,
             size_spread = places.Sizes.Parameters(bind), gain_spread = places.Lights.Parameters(bind),
             sites = source.Sites.Map(bind).IfNone(default(metal_table_texture)), stream = source.Stream.Map(bind).IfNone(default(metal_table_texture)),
             attitude = places.Attitude.Parameters(), ranks = new Vector4(places.SizeByRank, places.LightByRank, places.TintByRank, places.PhaseByRank),
@@ -323,9 +319,17 @@ public static partial class ShaderTypes {
     [UserMapping(Default = false)]
     private static uint UnsignedCount(int value) => uint.CreateSaturating(value);
 
-    internal static Glitch Parameters(this ProceduralField.DamagedSignal source, metal_scatter_parameters blocks)
+    [Description("A glitch with the fields its blocks follow, each read at the middle of a block in pixels")]
+    internal static Fin<FieldChain<Picture>> Followed(this ProceduralField.DamagedSignal source, PixelExtent extent) {
+        ReadOnlyMemory<byte> record = MemoryMarshal.AsBytes<imaging_glitch>([new() { glitch = source.Parameters() }]).ToArray();
+        FieldGraph<Picture> graph = Populations.Followed(
+            new FieldGraph<Picture> { Extent = new Vector2(extent.Width, extent.Height), Time = (float)source.Blocks.Time }, source.Blocks, (int)Marshal.OffsetOf<Glitch>(nameof(Glitch.blocks)));
+        return graph.Fields.IsEmpty ? new FieldChain<Picture>(record, default, []) : graph.Lowered(record);
+    }
+
+    private static Glitch Parameters(this ProceduralField.DamagedSignal source)
         => new() {
-            blocks = blocks, shift = source.Shift, freeze = source.Freeze, heading = source.Heading, split = source.Split, lean = source.Lean, follow = source.Follow,
+            blocks = source.Blocks.Parameters(static _ => default), shift = source.Shift, freeze = source.Freeze, heading = source.Heading, split = source.Split, lean = source.Lean, follow = source.Follow,
             light = new Light_weights { rgb = source.Luminance }, aspect = source.Aspect, snap = source.Snap, band = (float)source.Band, tear = source.Tear, drift = source.Drift,
             torn = source.Torn, ragged = source.Ragged, strip = (float)source.Strip, evenness = source.Evenness, joint = source.Joint, jitter = source.Jitter, smear = source.Smear,
             luma = source.Luma, chroma = source.Chroma, stops = source.Stops, wraps = source.Wraps, fall = source.Fall, grain = source.Grain,

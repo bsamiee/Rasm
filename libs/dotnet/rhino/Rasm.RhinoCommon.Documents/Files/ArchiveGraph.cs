@@ -45,6 +45,12 @@ public sealed partial class RelationKind {
         => Seq((FirstArrow, style.ArrowType1, style.ArrowBlockId1), (SecondArrow, style.ArrowType2, style.ArrowBlockId2),
                 (LeaderArrow, style.LeaderArrowType, style.LeaderArrowBlockId))
             .Choose(static row => Conversions.Present(row.Item2 is DimensionStyle.ArrowType.UserBlock && row.Item3 != Guid.Empty, (row.Item1, row.Item3))).Strict();
+
+    internal static Seq<(RelationKind Kind, Guid Target)> Arrows(AnnotationBase annotation, Func<Guid, DimensionStyle?> styles) {
+        using AnnotationBase? copy = annotation.HasPropertyOverrides ? annotation.Duplicate() as AnnotationBase : null;
+        using DimensionStyle? style = copy?.GetDimensionStyle(styles(annotation.DimensionStyleId));
+        return style is null ? [] : Arrows(style);
+    }
 }
 
 public sealed record ComponentRelation(ComponentIdentity Source, ComponentIdentity Target, RelationKind Kind) : IEdge<ComponentIdentity>;
@@ -144,7 +150,7 @@ public sealed record ArchiveGraph {
                 .Map(item => new DuplicateIndex(slot.Key.Type, slot.Key.Index, first, item.Identity.Id));
         });
         Seq<(DanglingLink Link, Option<ComponentRelation> Edge)> links = active
-            .Bind(item => Relations(item.Identity, item.Row).Map(link => (link, Resolve(item.Identity, link)))).Strict();
+            .Bind(item => Relations(item.Identity, item.Row, model.AllDimStyles.FindId).Map(link => (link, Resolve(item.Identity, link)))).Strict();
         Seq<ComponentRelation> edges = links.Choose(static row => row.Edge).Strict();
         BidirectionalGraph<ComponentIdentity, ComponentRelation> graph = new(allowParallelEdges: true, vertices.Count);
         _ = graph.AddVertexRange(vertices);
@@ -170,7 +176,7 @@ public sealed record ArchiveGraph {
             => vertices.TryGetValue(identity, out ComponentIdentity? found) ? Some(found) : None;
     }
 
-    internal static Seq<DanglingLink> Relations(ComponentIdentity identity, ModelComponent component) {
+    internal static Seq<DanglingLink> Relations(ComponentIdentity identity, ModelComponent component, Func<Guid, DimensionStyle?> styles) {
         return component switch {
             File3dmObject item => ObjectRelations(item.Attributes, item.Geometry),
             RhinoObject item => ObjectRelations(item.Attributes, item.Geometry),
@@ -213,7 +219,8 @@ public sealed record ArchiveGraph {
                 + styled + Conversions.Rows(held.GetGroupList()).Bind(group => Links((RelationKind.InGroup, group))) + decals
                 + shape switch {
                     Hatch hatch => Links((RelationKind.UsesHatchPattern, hatch.PatternIndex)),
-                    AnnotationBase annotation => Links((RelationKind.UsesDimensionStyle, annotation.DimensionStyleId)),
+                    AnnotationBase annotation => Links((RelationKind.UsesDimensionStyle, annotation.DimensionStyleId))
+                        + RelationKind.Arrows(annotation, styles).Map(row => new DanglingLink(identity.Id, row.Kind, row.Target)),
                     InstanceReferenceGeometry placed => Links((RelationKind.InstanceOf, placed.ParentIdefId)),
                     ClippingPlaneSurface clipper => Links((RelationKind.UsesDimensionStyle, clipper.DimensionStyleId))
                         + (clipper.ParticipationListsEnabled ? Clipping(clipper) : []),

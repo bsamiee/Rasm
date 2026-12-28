@@ -101,7 +101,7 @@ struct Arrangement {
     auto copy_space(const uint at, const uint copy) const -> Placed_space {
         constant vector_batch& batch = batches[at];
         const uint each_repeat = metal::max(batch.placement_count, 1U);
-        const float2 cell(repeat_of(batch, copy));
+        const float2 cell = float2(repeat_of(batch, copy));
         const float shift = metal::abs(metal::fmod(cell.y, 2.0F)) * batch.row_shift;
         const float2 moved = (cell.x + shift) * float2(batch.column) + cell.y * float2(batch.row);
         const auto stated = [&] { return drawing.placements()[batch.first_placement + copy % each_repeat]; };

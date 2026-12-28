@@ -147,8 +147,8 @@ public closed record CoverageSource {
                 select Some(plane),
             Scattered { Elements: var elements, Softness: var softness, Clock: var clock } =>
                 from placed in context.Scattered(input, elements, clock.At(context).Held)
-                from plane in Coarse(context, _ => new ProceduralField.ScatterCoverage(placed, softness))
-                select Some(plane),
+                from white in RampTable.From([Vector4.One])
+                select Some(context.Field(new ProceduralField.PopulationLayer(new PointPopulation(placed), white) { Softness = softness, Window = context.Window })),
             Image { Path: var path } => path.Traverse(context.Image).As().Map(found => found.Map(frame => Leveled(
                 new Picture.Filtered(Picture.Of(frame.As(new PixelContent.Values())), new ImageFilter.Scale(context.Extent, Sampling.Linear)),
                 context.Working.Luminance, 0f, 1f))),

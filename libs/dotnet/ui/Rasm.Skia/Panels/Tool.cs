@@ -97,7 +97,7 @@ public sealed record ToolSearch<TState> where TState : notnull {
 }
 
 internal sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TState> State, Bound<Key> Open) : View.Component where TState : notnull {
-    public PanelArrangement Arranged { get => field ?? Declared.Docked; init; }
+    public PanelArrangement Layout { get => field ?? Declared.Docked; init; }
     public Option<Bound<string>> Query { get; init; }
 
     public override View Build(BuildContext context) {
@@ -108,18 +108,18 @@ internal sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TS
     private sealed record Drawing(ToolPanel<TState> Owner, Tool<TState> Tool, Seq<Tool<TState>> Tools, BuildContext Context) {
         private static readonly ToolbarStyle s_lone = new() { Labels = LabelPresentation.Labeled, Align = UnitPoint.Center };
 
-        private PanelArrangement Arranged => Owner.Arranged;
+        private PanelArrangement Layout => Owner.Layout;
         private Snapshot<TState> State => Owner.State;
         private Option<TState> Target => State.Targets.Head;
         private CultureInfo Culture => Context.Format.Culture;
         private Search Filter { get; } = Search.Everything.With(Owner.Query);
 
         internal View Panel() {
-            Seq<(bool Divides, View View)> lines = Arranged.Lines.Choose(parts => Line(parts).Map(view => (Divides: parts.ForAll(PanelPart.Divider.Equals), view))).Strict();
+            Seq<(bool Divides, View View)> lines = Layout.Lines.Choose(parts => Line(parts).Map(view => (Divides: parts.ForAll(PanelPart.Divider.Equals), view))).Strict();
             View page = new Flex(PhysicalAxis.Vertical, lines.Zip(lines.Tail.Map(static next => !next.Divides).Add(false), static (line, continues) => (line.View, Kept: !line.Divides || continues))
-                .Filter(static line => line.Kept).Map(static line => line.View)) { Gap = Arranged.Gap }.Grown();
+                .Filter(static line => line.Kept).Map(static line => line.View)) { Gap = Layout.Gap }.Grown();
             bool narrow = Context.Width > 0f && Context.Width < Context.Theme.Control * 10f;
-            Option<View> sided = from stated in Arranged.SwitcherSide
+            Option<View> sided = from stated in Layout.SwitcherSide
                                  let side = narrow && stated.Axis == PhysicalAxis.Horizontal ? Side.Top : stated
                                  from tools in Switched(side.Axis.Cross)
                                  select Beside(side, tools);
@@ -161,7 +161,7 @@ internal sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TS
         private Option<View> Stated(PanelPart part, bool alone)
             => part.Switch<(Drawing Drawing, bool Alone), Option<View>>(
                 (Drawing: this, Alone: alone),
-                switcher: static held => held.Drawing.Arranged.SwitcherSide.IsSome ? None
+                switcher: static held => held.Drawing.Layout.SwitcherSide.IsSome ? None
                     : held.Drawing.Switched(PhysicalAxis.Horizontal).Map(static tools => tools.Stretched(PhysicalAxis.Horizontal)),
                 search: static _ => None,
                 heading: static held => Some(held.Drawing.Tool.Heading.Bind(heading => held.Drawing.Target.Map(heading))
@@ -175,12 +175,12 @@ internal sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TS
         // --- [PARTS]
 
         private Option<View> Switched(PhysicalAxis axis)
-            => Tools.Count < 2 ? None : Some<View>(Arranged.Switcher is Arrangement.List
+            => Tools.Count < 2 ? None : Some<View>(Layout.Switcher is Arrangement.List
                 ? new Menu<TState>(Tools.Map<Row<TState>>(tool => (Row.Run<TState>(tool.Name, _ => Owner.Open.Settable
                     ? Owner.Open.Write(EditPhase.Commit, tool.Key) : Fault.Of(EditingReason.ReadOnly, Owner.Open.Key)) with { Key = tool.Key, Help = tool.Help }).Styled(icon: tool.Icon)), State)
                 : new Tabs(Tools.Map(static tool => new Destination(tool.Key, new Item<Key>(tool.Name) { Note = tool.Help }.Styled(icon: tool.Icon))), Owner.Open with { Value = Tool.Key }) {
                     Axis = axis,
-                    Labels = Arranged.Switcher is Arrangement.Icons ? LabelPresentation.IconOnly : LabelPresentation.Adaptive,
+                    Labels = Layout.Switcher is Arrangement.Icons ? LabelPresentation.IconOnly : LabelPresentation.Adaptive,
                     Style = StyleRole.Switcher,
                 });
 
@@ -227,8 +227,8 @@ internal sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TS
                 Form<TState> form = Form;
                 return Tool.Drawn.Map(draw => draw(form)).IfNone(() => {
                     Seq<Group<TState>> groups = Tool.Groups.Filter(form.Shown).Strict();
-                    return new PanelPage(Filter.Terms.IsEmpty && PanelPage.Columns(Context, Arranged.Column, groups.Count) > 1
-                        ? groups.Map<View>(group => form with { Groups = [group], SharedColumns = Tool.Key }) : [form]) { ColumnWidth = Arranged.Column };
+                    return new PanelPage(Filter.Terms.IsEmpty && PanelPage.Columns(Context, Layout.Column, groups.Count) > 1
+                        ? groups.Map<View>(group => form with { Groups = [group], SharedColumns = Tool.Key }) : [form]) { ColumnWidth = Layout.Column };
                 }) with { Key = Tool.Key };
             }
         }

@@ -144,7 +144,7 @@ inline auto material_blisters::operator()(const Surface_location at, const uint 
     constexpr float mean_mouth = 7.0F / 12.0F;
     const float slope = rise / radius;
     const auto strewed = [&] {
-        const Dual<2> opened = mouth * burst > 0.0F ? saturate(mouth * (1.0F + rough(at, radius, brownian, branch(seed, 1U)) / farthest_deviation)) : Dual<2>();
+        const Dual<2> opened = mouth * burst > 0.0F ? saturate(mouth * (1.0F + rough(at, patch_wavelength * radius, brownian, branch(seed, 1U)) / farthest_deviation)) : Dual<2>();
         const auto lifted = [&](const Layer_loss held, const Boolean_element<2> place) {
             const Dual<2> away = length(place.local);
             const Dual<2> opening = opened * metal::mix(narrowest, 1.0F, place.draw.y);

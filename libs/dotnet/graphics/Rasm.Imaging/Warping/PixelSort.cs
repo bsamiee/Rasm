@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using Rasm.Editing.Properties;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
 using UnitsNet;
@@ -40,7 +41,7 @@ public closed record SortOrder {
         [Description("Share of the way each pixel goes to its sorted place")]
         [Range(0f, 1f)] public float Share { get; init; } = 1f;
 
-        public int Seed { get; init; }
+        public HashSeed Seed { get; init; }
 
         [Description("Where pixels may move, in red. Everywhere when empty")]
         public Option<Picture> Within { get; init; }
@@ -100,7 +101,7 @@ public sealed record PixelSort(
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Some<EffectResult>(new Picture.Sorted(input, new SortOrder.Spans(Key, context.Encoding, Low, High) {
-            Stops = Stops, Heading = Heading, Descending = Descending, Jitter = Jitter, Raggedness = Raggedness, Share = Share, Seed = Seed,
+            Stops = Stops, Heading = Heading, Descending = Descending, Jitter = Jitter, Raggedness = Raggedness, Share = Share, Seed = context.Seeded(Seed),
             Length = Length.Map(length => int.Max(2, (int)double.Round(length.Pixels(context.Extent), MidpointRounding.ToEven))).IfNone(0),
         }));
 }

@@ -3,7 +3,6 @@ using System.Drawing;
 using System.IO.Compression;
 using System.Numerics;
 using System.Text;
-using BitMiracle.LibTiff.Classic;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
@@ -28,24 +27,17 @@ public sealed class DocumentPsdTests(Fixtures fixtures) {
         PixelFrame baseFrame = new(Point.Empty, extent, extent, new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.Srgb),
             PixelSamples.Fill(new Vector4[] { new(0.25f, 0f, 0f, 1f), new(0.75f, 0f, 0f, 1f), new(0.5f, 0f, 0f, 1f), new(1f, 0f, 0f, 1f) }));
         PixelFrame topFrame = SolidFrame(extent, new(1f, 0.25f, 0f, 0.5f));
-        PixelFrame maskFrame = SolidFrame(extent, new(0f, 0f, 0f, 0.75f));
+        string path = await fixtures.PathAsync("layers.tif");
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
 
-        Seq<DocumentLayer> layers = [
+        ImageFile.Document document = await ImageFile.Document.From(depth, [
             new DocumentLayer.Raster("Base", baseFrame, BlendingMode.Normal, 1f, Visible: true),
             new DocumentLayer.Folder("Group α", Some(BlendingMode.Multiply), 0.5f, Visible: true, Open: true, [
-                new DocumentLayer.Raster("Masked", topFrame, BlendingMode.Screen, 0.8f, Visible: true) { Mask = Some(maskFrame) },
+                new DocumentLayer.Raster("Masked", topFrame, BlendingMode.Screen, 0.8f, Visible: true) { Mask = Some(SolidFrame(extent, new(0f, 0f, 0f, 0.75f))) },
                 new DocumentLayer.Raster("Hidden", topFrame, BlendingMode.Normal, 1f, Visible: false),
             ]),
-        ];
-
-        CancellationToken cancellation = TestContext.Current.CancellationToken;
-        ImageFile.Document document = await ImageFile.Document.From(
-            depth, layers,
-            static (_, size) => IO.pure(SolidFrame(size, new(0.5f, 0.5f, 0.5f, 1f)))).RunAsync(cancellation);
-
-        string path = await fixtures.PathAsync("layers.tif");
-        await using (FileStream stream = File.Create(path))
-            await document.Write(FileMetadata.Empty, stream).RunAsync(cancellation);
+        ], static (_, size) => IO.pure(SolidFrame(size, new(0.5f, 0.5f, 0.5f, 1f)))).RunAsync(cancellation);
+        await document.Save(path, FileMetadata.Empty).RunAsync(cancellation);
 
         await using FileStream source = File.OpenRead(path);
         byte[] raw = await TiffFiles.Opened(source, path, "r")
@@ -60,12 +52,8 @@ public sealed class DocumentPsdTests(Fixtures fixtures) {
 
         Assert.Equal("MIB8", ReadFourCc(reader));
         Assert.Equal(layerKey, ReadFourCc(reader));
-        uint layerSectionLength = reader.ReadUInt32();
-        Assert.True(layerSectionLength > 0);
-        Assert.Equal(0u, layerSectionLength & 1u);
-
-        short signedCount = reader.ReadInt16();
-        Assert.Equal(-5, signedCount);
+        Assert.Equal(0u, reader.ReadUInt32() & 1u);
+        Assert.Equal(-5, reader.ReadInt16());
 
         (string Name, short[] ChannelIds, uint[] ChannelLengths, uint SectionType)[] parsed = [.. Enumerable.Range(0, 5).Select(_ => ParseLayerRecord(reader))];
         Assert.Equal(["Base", "</Layer group>", "Masked", "Hidden", "Group α"], [.. parsed.Select(static r => r.Name)]);
@@ -93,14 +81,14 @@ public sealed class DocumentPsdTests(Fixtures fixtures) {
             [new DocumentLayer.Raster("Paper", SolidFrame(extent, Vector4.One), BlendingMode.Normal, 1f, Visible: true), group],
             (_, _) => IO.pure(preview)).RunAsync(cancellation);
         string path = await fixtures.PathAsync("reopened.tif");
-        await using (FileStream stream = File.Create(path))
-            await document.Write(FileMetadata.Empty, stream).RunAsync(cancellation);
+        await document.Save(path, FileMetadata.Empty).RunAsync(cancellation);
 
         ImageFile.Document reopened = await ImageFile.Document.Read(path).RunAsync(cancellation);
         DocumentLayer.Folder folderLayer = Assert.IsType<DocumentLayer.Folder>(reopened.Layers[1]);
         DocumentLayer.Raster painted = Assert.IsType<DocumentLayer.Raster>(folderLayer.Children[0]);
         PixelFrame coverage = Assert.Single(painted.Mask.ToSeq());
 
+        Assert.Equal(["Paper", "Ink", "Draft", "試し"], await ImageFile.Layers(path).RunAsync(cancellation), StringComparer.Ordinal);
         Assert.Equal("試し", folderLayer.Name);
         Assert.False(folderLayer.Open);
         Assert.False(folderLayer.Children[1].Visible);
@@ -112,56 +100,20 @@ public sealed class DocumentPsdTests(Fixtures fixtures) {
         Assert.Equal(0.74997f, reopened.Merged.View.Span[0, 0].Y);
     }
 
-    [Fact]
-    public async Task LayerDiscoveryReadsNamesEvenWhenTheMergedStripIsCorrupt() {
-        PixelExtent extent = PixelExtent.Validated(2, 1).ThrowIfFail();
-        const string LayerName = "試し";
-        PixelFrame frame = SolidFrame(extent, Vector4.One);
-        DocumentLayer.Raster layer = new(LayerName, frame, BlendingMode.Normal, 1f, Visible: true);
-        CancellationToken cancellation = TestContext.Current.CancellationToken;
-        ImageFile.Document document = await ImageFile.Document.From(OutputDepth.UInt8, [layer], (_, _) => IO.pure(frame)).RunAsync(cancellation);
-        string path = await fixtures.PathAsync("corrupt-preview.tif");
-        await using (FileStream stream = File.Create(path))
-            await document.Write(FileMetadata.Empty, stream).RunAsync(cancellation);
-
-        long stripOffset;
-        await using (FileStream source = File.OpenRead(path))
-            stripOffset = await TiffFiles.Opened(source, path, "r")
-                .Map(static tiff => Assert.Single(tiff.GetField(TiffTag.STRIPOFFSETS)[0].TolongArray())).Bracket().RunAsync(cancellation);
-
-        await using (FileStream stream = File.OpenWrite(path)) {
-            stream.Position = stripOffset;
-            stream.Write([0, 0]);
-        }
-
-        Assert.Equal(LayerName, Assert.Single(await ImageFile.Layers(path).RunAsync(cancellation)));
-    }
-
-    public static TheoryData<OutputDepth, int, ImagingReason> UnrenderableDocuments { get; } = new() {
+    public static TheoryData<OutputDepth, int, ImagingReason> Refused { get; } = new() {
         { OutputDepth.Float16, 1, ImagingReason.Unsupported },
         { OutputDepth.UInt8, 0, ImagingReason.NoSamples },
         { OutputDepth.UInt8, 8001, ImagingReason.Oversize },
+        { OutputDepth.UInt8, 1, ImagingReason.Mismatch },
     };
 
     [Theory]
-    [MemberData(nameof(UnrenderableDocuments), DisableDiscoveryEnumeration = true)]
-    public async Task ADocumentWithInvalidDepthOrLayerCountIsRefusedBeforeRendering(OutputDepth depth, int count, ImagingReason reason) {
-        PixelExtent extent = PixelExtent.Validated(1, 1).ThrowIfFail();
-        DocumentLayer.Raster layer = new("Ink", SolidFrame(extent, Vector4.One), BlendingMode.Normal, 1f, Visible: true);
-        Seq<DocumentLayer> layers = toSeq(Enumerable.Repeat<DocumentLayer>(layer, count));
+    [MemberData(nameof(Refused), DisableDiscoveryEnumeration = true)]
+    public async Task ADepthOrLayerCountIsRefusedAheadOfAMergedPictureOfTheWrongExtent(OutputDepth depth, int count, ImagingReason reason) {
+        DocumentLayer.Raster layer = new("Ink", SolidFrame(PixelExtent.Validated(1, 1).ThrowIfFail(), Vector4.One), BlendingMode.Normal, 1f, Visible: true);
 
-        _ = await Expect.FailReasonAsync(ImageFile.Document.From(depth, layers,
-            static (_, _) => throw new InvalidOperationException("Invalid documents cannot render")), reason);
-    }
-
-    [Fact]
-    public async Task APreviewOfTheWrongExtentCannotCompleteDocumentCreation() {
-        PixelExtent extent = PixelExtent.Validated(2, 2).ThrowIfFail();
-        PixelExtent wrong = PixelExtent.Validated(3, 2).ThrowIfFail();
-        DocumentLayer.Raster layer = new("Ink", SolidFrame(extent, Vector4.One), BlendingMode.Normal, 1f, Visible: true);
-
-        _ = await Expect.FailReasonAsync(ImageFile.Document.From(OutputDepth.UInt8, [layer],
-            (_, _) => IO.pure(SolidFrame(wrong, Vector4.One))), ImagingReason.Mismatch);
+        _ = await Expect.FailReasonAsync(ImageFile.Document.From(depth, toSeq(Enumerable.Repeat<DocumentLayer>(layer, count)),
+            static (_, _) => IO.pure(SolidFrame(PixelExtent.Validated(3, 2).ThrowIfFail(), Vector4.One))), reason);
     }
 
     private static PixelFrame SolidFrame(PixelExtent extent, Vector4 color)

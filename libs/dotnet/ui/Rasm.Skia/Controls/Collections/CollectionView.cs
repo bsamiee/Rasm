@@ -148,14 +148,14 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
             Layout = context.Layout.Filter(static held => held.Settable),
             Format = Items.Formatted(context.Format),
         };
-        (View drawn, Option<IO<Unit>> first) = shown.Arranged(context);
+        (View drawn, Option<IO<Unit>> first) = shown.Populated(context);
         View mixed = Items.Mixed ? drawn.WithState(StyleState.Mixed) : drawn;
         return Query.Above(Disabled ? mixed.WithState(StyleState.Disabled) : mixed, first);
     }
 
     // --- [ARRANGEMENTS]
 
-    private (View Drawn, Option<IO<Unit>> First) Arranged(BuildContext context) {
+    private (View Drawn, Option<IO<Unit>> First) Populated(BuildContext context) {
         CultureInfo culture = context.Format.Culture;
         bool tabled = Arrangement is Arrangement.Table;
         CollectionRows<T> rows = context.Remembered(new CollectionContents<T>(Face, Identity, Holds, Arrangement is Arrangement.Tabs ? Search.Everything : Asked, context.Format) {

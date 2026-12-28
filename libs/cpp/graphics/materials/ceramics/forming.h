@@ -121,7 +121,7 @@ template <typename Entry, typename Rows>
         const float seen = frequency_clamp(metal::length(layers.slope));
         return (layers - whole - smoothstep(0.5F - riser, 0.5F + riser, layers - whole)) * (lamination * seen) * body.broken;
     };
-    const Dual<2> ledges = lamination > 0.0F && body.broken.value > 0.0F ? stepped() : Dual<2>();
+    const Dual<2> ledges = lamination > 0.0F && body.broken.value > 0.0F && held.unit.sawn == 0U ? stepped() : Dual<2>();
     const Surface_state worked = broken_off(held, Chipped{-cut * torn, torn}).raised(cut * (1.0F - torn) + ledges + swell(held.stock, seed));
     return pores.settled(sand.settled(worked, face * (1.0F - torn) * (1.0F - bare(held.stock))), 1.0F);
 }

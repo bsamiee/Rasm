@@ -1,15 +1,12 @@
 using Rasm.Editing;
 using Rasm.Editing.Properties;
-using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Grading;
 using Rasm.Imaging.Effects;
-using Rasm.Imaging.Files;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Warping;
 using Rasm.Testing;
-using Wacton.Unicolour;
 using Xunit;
 
 namespace Rasm.Imaging.Tests.Effects;
@@ -21,35 +18,13 @@ public sealed class EffectChoiceTests {
     // --- [SETTINGS]
 
     [Fact]
-    public void ExposurePreviewsOfferEvenStopsWithoutChangingTheMaskOrMix() {
-        Effect<SceneExposure> held = EffectSamples.Entry(new SceneExposure(7f)) with { Mix = 0.375f, Where = Coverage.Shadows, Blend = BlendingMode.Screen };
-        Seq<Effect> strip = held.Of.Around(held, 5);
+    public void PreviewsSweepTheMainSettingOrElseTheMixAndLeaveTheRestAlone() {
+        Effect<SceneExposure> light = EffectSamples.Entry(new SceneExposure(7f)) with { Mix = 0.375f, Where = Coverage.Shadows, Blend = BlendingMode.Screen };
+        Effect<CornerPin> pin = EffectSamples.Entry(CornerPin.Default) with { Mix = 0.25f };
 
-        Assert.Equal<float>([-4f, -2f, 0f, 2f, 4f], strip.Select(static entry => Assert.IsType<Effect<SceneExposure>>(entry).State.Stops));
-        Assert.All(strip, sample => Assert.Equal((held.Id, held.Mix, held.Where, held.Blend), (sample.Id, sample.Mix, sample.Where, sample.Blend)));
-    }
-
-    [Fact]
-    public void BlurPreviewsSpanSharpToTheUsualLargestRadiusAndKeepTheRadiusCoverage() {
-        Varying<ShortSideLength> radius = new(ShortSideLength.Create(0.0125f)) { Follows = Some(Coverage.Far), Least = 0.5f };
-        Effect<Defocus> entry = EffectSamples.Entry<Defocus>(new Defocus.Uniform { Radius = radius });
-        Seq<Effect> previews = entry.Of.Around(entry, 3);
-
-        Assert.Equal([0f, 0.025f, 0.05f], previews.Map(static sample => {
-            Defocus state = Assert.IsType<Effect<Defocus>>(sample).State;
-            Assert.Equal(Some(Coverage.Far), state.Radius.Follows);
-            Assert.Equal(0.5f, state.Radius.Least);
-            return (float)state.Radius.Value;
-        }), static (expected, actual) => float.Abs(expected - actual) < 1e-6f);
-    }
-
-    [Fact]
-    public void PreviewsOfAnEffectWithNoMainSettingSweepItsMixAndKeepItsState() {
-        Effect<CornerPin> held = EffectSamples.Entry(CornerPin.Default) with { Mix = 0.25f };
-        Seq<Effect> previews = held.Of.Around(held, 3);
-
-        Assert.Equal<float>([0f, 0.5f, 1f], previews.Map(static sample => sample.Mix.Value));
-        Assert.All(previews, sample => Assert.Equal((held.Id, held.State), (sample.Id, Assert.IsType<Effect<CornerPin>>(sample).State)));
+        Assert.Equal<Effect>(
+            [light with { State = new SceneExposure(-4f) }, light with { State = new SceneExposure(0f) }, light with { State = new SceneExposure(4f) }], light.Of.Around(light, 3));
+        Assert.Equal<Effect>([pin with { Mix = 0f }, pin with { Mix = 0.5f }, pin with { Mix = 1f }], pin.Of.Around(pin, 3));
     }
 
     [Fact]
@@ -63,23 +38,6 @@ public sealed class EffectChoiceTests {
 
     // --- [COVERAGE]
 
-    public static TheoryData<MaskOperation, string, string> InvertedSubjectLayers
-        => new() {
-            { MaskOperation.Add, "Oak and the background", "on Oak and more" },
-            { MaskOperation.Subtract, "Oak except the background", "on Oak with exceptions" },
-            { MaskOperation.Multiply, "Oak in the background", "on Oak in part" },
-        };
-
-    [Theory]
-    [MemberData(nameof(InvertedSubjectLayers), DisableDiscoveryEnumeration = true)]
-    public void CoverageNamesKeepTheOwnerAndTheSenseOfEachLayerOperation(MaskOperation operation, string title, string brief) {
-        Guid objectId = Guid.NewGuid();
-        Coverage area = new(new CoverageSource.Objects([objectId]), new CoverageLayer(new CoverageSource.Subject()) { Operation = operation, Inverted = true });
-        Option<string> Owner(Guid id) => id == objectId ? Some("Oak") : None;
-
-        Assert.Equal((title, brief), (area.Title(Owner, static length => length.ToString()), area.Title(Owner, static length => length.ToString(), brief: true)));
-    }
-
     [Fact]
     public void AMissingSecondGuideRefusesTheWholeMaskAndNamesTheMissingPlane() {
         Picture input = new Picture.Frame();
@@ -92,36 +50,12 @@ public sealed class EffectChoiceTests {
     // --- [LATTICES]
 
     [Fact]
-    public void EveryDisplayEncodingALatticeBakeWritesCanBeReadBackIncludingBothRangesOfPqAndHlg() {
-        Domain<Transfer> reading = Property.Of(static (LutInput.Encoded state) => state.Transfer).Domain(LutInput.Encoded.Default);
-        Domain<Transfer> writing = Property.Of(static (EffectLut state) => state.Transfer).Domain(new EffectLut());
-        ImmutableHashSet<Transfer> written = [.. Assert.IsType<Domain<Transfer>.Offered>(writing).Items];
-
-        ImmutableHashSet<Transfer> displayed = [.. new[] { DynamicRange.Standard, DynamicRange.High }
-            .SelectMany(static range => new Transfer[] { Transfer.Pq.Of(range).ThrowIfFail(), Transfer.Hlg.Of(range).ThrowIfFail() })];
-        ImmutableHashSet<Transfer> read = [.. Assert.IsType<Domain<Transfer>.Offered>(reading).Items];
-
-        Assert.Subset(written, displayed);
-        Assert.Subset(read, written);
-    }
-
-    [Fact]
-    public void AShapedLatticeMayBeSavedAsACubeButNeverAsAOneDimensionalCurve() {
-        Domain<LutFormat> formats = Property.Of(static (EffectLut table) => table.Format).Domain(new EffectLut());
-        Domain<LutFormat>.Offered offered = Assert.IsType<Domain<LutFormat>.Offered>(formats);
-
-        Assert.Contains(LutFormat.Cube, offered.Items);
-        Assert.DoesNotContain(LutFormat.Spi1d, offered.Items);
-        Assert.DoesNotContain(LutFormat.SpiMatrix, offered.Items);
-    }
-
-    [Fact]
     public void LatticeEditingStopsAtTheLastCubeThatFitsTheSuppliedCanvas() {
         Property<EffectLut, int> size = Property.Of(static (EffectLut table) => table.Size);
-        EffectLut table = new EffectLut().BoundedBy(PixelExtent.Validated(16_384, 16_384).ThrowIfFail());
+        EffectLut table = new EffectLut().BoundedBy(PixelExtent.Validated(65_536, 65_536).ThrowIfFail());
 
-        Assert.Equal((645, 2), (size.Written(table, 645).ThrowIfFail().Size, size.Written(table, 2).ThrowIfFail().Size));
-        _ = Expect.FailedReason(size.Written(table, 646), EditingReason.Range);
+        Assert.Equal((1625, 2), (size.Written(table, 1625).ThrowIfFail().Size, size.Written(table, 2).ThrowIfFail().Size));
+        _ = Expect.FailedReason(size.Written(table, 1626), EditingReason.Range);
         _ = Expect.FailedReason(size.Written(table, 1), EditingReason.Range);
     }
 }

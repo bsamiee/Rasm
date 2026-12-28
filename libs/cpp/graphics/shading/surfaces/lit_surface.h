@@ -130,7 +130,7 @@ struct Lit_surface {
                 const float fall = -metal::dot(ray, upright);
                 const float3 level = surface.ior * (ray + fall * upright);
                 const float rising = 1.0F - metal::length_squared(level);
-                const float roughness = relief.wall.w * relief.wall.w * (walks ? 2.0F / (1.0F - 1.0F / bending(surface.ior)) : surface.ior);
+                const float roughness = relief.wall.w * relief.wall.w * (walks ? 2.0F / (1.0F - 1.0F / Interface::bending(surface.ior)) : surface.ior);
                 return {
                     walks ? face : safe_normalize(toward + level - metal::sqrt(metal::max(rising, 0.0F)) * upright),
                     relief.wall_share * dielectric_fresnel(metal::abs(metal::dot(inside, face)), 1.0F / surface.ior),

@@ -25,6 +25,15 @@
             "source": "studies/evidence/masonry/ground.md [01]: play sand takes a heel 41 mm deep, and ripples stand 0.04 of their distance high. How deep the wind moved the sand is a choice",
             "stages": [{ "chain": "rippled_sand" }, { "stage": "material_tracks", "base": "bare_feet", "strength": "dry_sand" }, { "stage": "material_crests", "base": "wind_ripples", "depth": 0.01, "hiding": 20000.0, "seed": 17 }]
         },
+        "crumbled_sand": {
+            "width": 0.2,
+            "synonyms": ["dried sand crumbs", "crusted fine sand"],
+            "source": "Photogranulometry v1.0, doi 10.20383/103.01316: fine silty sand, 62 percent of its mass under 0.16 mm and 9 under 0.08, spread moist and dried. Crumbs of 2 to 10 mm and the breadth of the cracks between them are a choice",
+            "stages": [
+                { "stage": "material_bed", "base": "pale_sand", "fines": { "pitch": 0.0004, "relief": 0.00004, "seed": 91 }, "swell": { "amplitude": 0.0009, "wavelength": 0.03 }, "loose": 0.0 },
+                { "stage": "material_shrinkage", "base": "crushed", "pattern": { "filling": { "open": 1.0 }, "chips": { "size": 0.0008, "gathering": 0.0004 } }, "depth": 0.003, "spacing": 0.017, "loss": 0.07 }
+            ]
+        },
         "sand_dunes": {
             "width": 12.0,
             "synonyms": ["desert dunes", "dune sand"],

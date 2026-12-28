@@ -3,7 +3,6 @@ using System.Drawing;
 using System.IO.Hashing;
 using System.Numerics;
 using System.Runtime.CompilerServices;
-using MathNet.Numerics.Integration;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
@@ -25,7 +24,6 @@ namespace Rasm.Imaging.Effects;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDevice Display) {
-    private static readonly Func<int, GaussLegendreRule> s_rules = memoUnsafe(static (int count) => new GaussLegendreRule(0d, 1d, count));
 
     public Transfer Signal { get; init; } = new Transfer.Linear();
     [Description("Size of the whole picture and the place in it where the drawn window starts")]
@@ -85,7 +83,6 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
             (true, true) => new BlendingSpace.Display(Working) { White = ReferenceWhite },
             (_, false) => new BlendingSpace.Signal(Working),
         };
-    public GaussLegendreRule Integration => s_rules(Samples);
 
     // --- [PLACES]
 
@@ -189,6 +186,12 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     // --- [LAYERS]
 
     internal Picture Field(ProceduralField field) => new Picture.Generated(Extent, field);
+
+    [Description("Elements of a population as a layer of this picture, their light alone where they only add it")]
+    internal Picture Drawn(ProceduralField.PopulationLayer layer) {
+        Picture drawn = Field(layer with { Window = Window });
+        return (layer.Additivity is 1f ? drawn.Opaque : drawn).Converted(ColorEncoding.Linear(Working), Encoding);
+    }
 
     internal EffectResult Replacement(ProceduralField field) => Field(field);
 

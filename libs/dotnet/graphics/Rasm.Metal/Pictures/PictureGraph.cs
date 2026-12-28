@@ -380,8 +380,6 @@ internal sealed class PictureGraph {
             Picture.Generated { Field: ProceduralField.DensityLayer layer } generated when layer.Source.Basis is not NoiseBasis.White =>
                 Sampled(generated, frame => layer with { Frame = frame * layer.Frame }, layer.Source.Basis is NoiseBasis.Voronoi ? 2 : 1,
                     double.Min(double.Abs(layer.Source.ScaleX), double.Abs(layer.Source.ScaleY))),
-            Picture.Generated { Field: ProceduralField.Particles motes } generated =>
-                Sampled(generated, _ => motes, motes.Shutter > 0d ? 3 : 2),
             Picture.Generated { Field: CodedFrame coded } generated =>
                 Walked(coded.Picture).Map(read => _lowered.TryGetValue(read, out Node? given) && given.Constant).Bind(replays =>
                     Lower(generated, Codecs.Coded(coded, generated.Extent, replays)).Map(digest => {

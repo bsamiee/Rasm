@@ -463,7 +463,7 @@ TEST_CASE("Distances to crossed strokes ignore the edges buried where they overl
         sketch.shapes.front().stroke = 0U;
         vector_stroke pen{};
         pen.width = 2 * static_cast<float>(half_width);
-        pen.start_cap = pen.end_cap = vector_cap_round;
+        pen.start.cap = pen.end.cap = vector_cap_round;
         sketch.strokes = {pen};
         const auto held = bench.picture(sketch);
         const vector_results results{.distance = bench.target()};

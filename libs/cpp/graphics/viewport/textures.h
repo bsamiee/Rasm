@@ -11,7 +11,9 @@
 
 typedef enum __attribute__((enum_extensibility(closed))) viewport_texture_role : uint32_t {
     viewport_texture_role_picture MEANING("Picture laid over the surfaces again and again, its first row at the top") = viewport_surface_roles,
-    viewport_texture_role_levels MEANING("That picture as it is mixed, on every level. Made once and kept while the picture stays"),
+    viewport_texture_role_levels
+    MEANING("That picture as it is mixed, on every level: its colors, its slopes, or where copies of a color move apart the scores of its colors. Made once and kept while the picture stays"),
+    viewport_texture_role_table MEANING("Colors those scores stand for, with a row for each level. None for a plain tile or a relief. Kept as the levels are"),
     viewport_texture_role_under MEANING("Color of another texture that lies under this one"),
     viewport_texture_role_result MEANING("Color of the surfaces with its opacity, or their normals with the relief of the picture. Other materials keep the color under it, or their normal")
 } viewport_texture_role;

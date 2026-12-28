@@ -172,8 +172,8 @@ public static class Picks {
     private static IO<Option<FaceHit>> Faces(RhinoViewport viewport, PickContext context, Func<FaceHit, Option<FaceHit>> accept)
         => (from doc in Calls.Of(() => context.View?.Document)
             from references in Scopes.Acquired(Calls.Many(() => doc.Objects.PickObjects(context), minimum: 0))
-            let tolerance = Viewports.SpaceIn(Some(viewport)) == Space.Page ? doc.PageAbsoluteTolerance : doc.ModelAbsoluteTolerance
-            select Nearest(context.PickLine, references, tolerance, accept)).Bracket();
+            from tolerances in Tolerances.Read(doc, Viewports.SpaceIn(viewport))
+            select Nearest(context.PickLine, references, tolerances.Absolute, accept)).Bracket();
 
     private static Option<FaceHit> Nearest(Line line, Seq<ObjRef> references, double tolerance, Func<FaceHit, Option<FaceHit>> accept)
         => references

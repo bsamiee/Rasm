@@ -4,6 +4,7 @@
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/kernel.h"
+#include "graphics/shading/random/distributions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"
 #include "marks.h"
@@ -56,10 +57,12 @@ static inline auto facing_plane(const float3 normal, const uint axis) -> metal::
 [[kernel]] void viewport_textured(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const viewport::Surface_textures given,
     const metal::texture2d<float, metal::access::sample> levels [[texture(5)]],
-    const metal::texture2d<float, metal::access::read> under [[texture(6)]],
+    const metal_table_texture table [[texture(6)]],
+    const metal::texture2d<float, metal::access::read> under [[texture(7)]],
     const constant viewport_texture& settings [[buffer(0)]],
     constant viewport_texture_start* const starts [[buffer(1)]]) {
-    constexpr metal::sampler tiled(metal::coord::normalized, metal::address::repeat, metal::filter::linear, metal::mip_filter::linear, metal::max_anisotropy(8));
+    constexpr int most_taps = 8;
+    constexpr metal::sampler tiled(metal::coord::normalized, metal::address::repeat, metal::filter::linear, metal::mip_filter::linear, metal::max_anisotropy(most_taps));
     const uint2 pixel = grid_position();
     const viewport_texture texture = settings;
     const viewport::View view = viewport::View::from(texture.camera);
@@ -90,8 +93,15 @@ static inline auto facing_plane(const float3 normal, const uint axis) -> metal::
             };
             const uint seed = branch(surface.identity.object ^ texture.seed, axis);
             const bool plain = texture.shifting <= 0.0F && texture.turning <= 0.0F;
-            const float4 mixed =
-                plain ? copied(float4(0.0F), float2(0.0F)) : stochastic_tiling(place, Tiling_start{float2(start.ahead), int2(start.cell[0], start.cell[1])}, texture.blend, seed, mean, copied);
+            const Tiling_start ahead{float2(start.ahead), int2(start.cell[0], start.cell[1])};
+            const auto recolored = [&] {
+                const float2 size = float2(texture_extent(levels));
+                const auto turn = rotation(texture.turn);
+                const float2 axes = footprint_axes(metal::float2x2(on_plane(across) * turn * size, on_plane(down) * turn * size));
+                const float level = 0.5F * metal::log2(metal::max(axes.x * metal::max(axes.y, axes.x / float(most_taps)), 1.0F));
+                return stochastic_tiling(place, ahead, texture.blend, seed, Normal_scores{table}, copied, level);
+            };
+            const float4 mixed = plain ? copied(float4(0.0F), float2(0.0F)) : metal::is_null_texture(table) ? stochastic_tiling(place, ahead, texture.blend, seed, mean, copied) : recolored();
             const float3 detail = plane * float3(mixed.xy, 0.0F);
             return weight[axis] * (raised ? float4(detail + normal * (mixed.z - metal::dot(normal, detail)), mixed.a) : float4(metal::max(mixed.rgb, 0.0F), metal::saturate(mixed.a)));
         };

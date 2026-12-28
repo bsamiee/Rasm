@@ -1,6 +1,8 @@
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Drawing;
 using System.Numerics;
+using System.Numerics.Tensors;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Rasm.Imaging;
@@ -126,13 +128,27 @@ internal sealed record FieldGraph<TSource>(params Seq<FieldNode<TSource>> Fields
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class DrawnEffect {
-    [Description("Kernel of an effect whose numbers follow fields, on a canvas where every pixel is a point. Followers count their offsets from the record of the effect")]
+    [Description("Linear colors as an effect reads them, their light times their coverage")]
+    internal static ReadOnlyMemory<byte> Inks(ReadOnlySpan<Vector4> colors) {
+        Vector4[] lit = System.Array.ConvertAll(colors.ToArray(), static color => new Vector4(color.AsVector3() * color.W, color.W));
+        Half[] inks = new Half[4 * lit.Length];
+        TensorPrimitives.ConvertToHalf(MemoryMarshal.Cast<Vector4, float>(lit), inks);
+        return MemoryMarshal.AsBytes<Half>(inks).ToArray();
+    }
+
+    [Description("Kernel of an effect whose numbers follow fields, on a canvas where every pixel is a point. Followers count their offsets from the record of the effect. "
+        + "A window draws its part of a larger canvas, and what the effect reads behind its record stands in the steps")]
     internal static unsafe Fin<KernelRecord> Of<T>(
-        ShaderFunction even, ShaderFunction varied, Func<Func<KernelSource, metal_table_texture>, T> record, FieldGraph<Picture> graph, ReadOnlyMemory<byte> colors) where T : unmanaged {
+        ShaderFunction even, ShaderFunction varied, Func<Func<KernelSource, metal_table_texture>, T> record, FieldGraph<Picture> graph, ReadOnlyMemory<byte> colors,
+        Option<(PixelExtent Drawn, PixelExtent Canvas, Point Origin)> window = default, Seq<BoundRecord<KernelSource>> steps = default) where T : unmanaged {
         BoundRecord<KernelSource> stated = BoundRecord.Of<T, KernelSource>(bind => record(source => bind(source)));
         byte[] whole = [
             .. MemoryMarshal.AsBytes<effect_placement>([
-                new() { mix = 1f, reads = 1u, blending = new Blending_parameters { mode = Blending_mode_code.normal }, time = graph.Time, shutter = graph.Shutter, pixel = 1f },
+                new() {
+                    mix = 1f, reads = 1u, blending = new Blending_parameters { mode = Blending_mode_code.normal }, time = graph.Time, shutter = graph.Shutter, pixel = 1f,
+                    margin = window.Map(static held => -new Vector4(
+                        held.Origin.X, held.Origin.Y, held.Canvas.Width - held.Origin.X - held.Drawn.Width, held.Canvas.Height - held.Origin.Y - held.Drawn.Height)).IfNone(Vector4.Zero),
+                },
             ]), .. stated.Bytes.Span,
         ];
         return (graph.Fields.IsEmpty ? new FieldChain<Picture>(whole, default, []) : (graph with {
@@ -140,14 +156,16 @@ internal static class DrawnEffect {
         }).Lowered(whole)).Map(chain => new KernelRecord(chain.Bytes.IsEmpty ? even : varied) with {
             Record = new(Placed(chain), []),
             Buffers = [
-                stated with { Bytes = chain.Record[sizeof(effect_placement)..] }, new BoundRecord<KernelSource>(colors, []),
+                (stated with { Bytes = chain.Record[sizeof(effect_placement)..] }).Followed(steps), new BoundRecord<KernelSource>(colors, []),
                 new BoundRecord<KernelSource>(new byte[int.Max(chain.Pictures.Count, 1) * sizeof(metal_table_texture)],
                     chain.Pictures.Map(static (picture, index) => (index * sizeof(metal_table_texture), (KernelSource)picture)).Strict()),
             ],
         });
 
-        static byte[] Placed(FieldChain<Picture> chain) {
-            ReadOnlySpan<byte> parts = MemoryMarshal.AsBytes<effect_picture_part>([.. chain.Pictures.Map(static _ => new effect_picture_part { area = new Vector4(0f, 0f, 1f, 1f) })]);
+        byte[] Placed(FieldChain<Picture> chain) {
+            Vector4 area = window.Map(static held => new Vector4(-held.Origin.X, -held.Origin.Y, held.Canvas.Width, held.Canvas.Height)
+                / new Vector4(held.Drawn.Width, held.Drawn.Height, held.Drawn.Width, held.Drawn.Height)).IfNone(new Vector4(0f, 0f, 1f, 1f));
+            ReadOnlySpan<byte> parts = MemoryMarshal.AsBytes<effect_picture_part>([.. chain.Pictures.Map(_ => new effect_picture_part { area = area })]);
             int start = (sizeof(effect_placement) + parts.Length + ShadingTypes.field_alignment - 1) / ShadingTypes.field_alignment * ShadingTypes.field_alignment;
             effect_placement placement = MemoryMarshal.Read<effect_placement>(chain.Record.Span) with { chain = chain.Bytes.IsEmpty ? 0u : (uint)start };
             return [.. MemoryMarshal.AsBytes<effect_placement>([placement]), .. parts, .. new byte[start - sizeof(effect_placement) - parts.Length], .. chain.Bytes.Span];
