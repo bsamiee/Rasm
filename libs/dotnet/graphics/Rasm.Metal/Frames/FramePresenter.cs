@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using BitFaster.Caching;
 using Foundation;
 using Metal;
+using ObjCRuntime;
 using Rasm.Editing.Values;
 using Rasm.Imaging;
 using Rasm.Imaging.Cameras;
@@ -20,22 +21,25 @@ namespace Rasm.Metal.Frames;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 [Description("Attachments of a render pass, of Metal 3 unless it says otherwise. A picture goes into the first color, and the others keep what they hold")]
-public sealed record PassAttachments(
+public sealed partial record PassAttachments(
     Seq<MTLPixelFormat> Colors, MTLPixelFormat Depth = MTLPixelFormat.Invalid, MTLPixelFormat Stencil = MTLPixelFormat.Invalid, nuint Samples = 1) {
     private const int MostColors = 8;
 
     public bool Metal4 { get; init; }
 
-    public static PassAttachments Of(MTLRenderPassDescriptor pass) => Of(pass.ColorAttachments, pass.DepthAttachment?.Texture, pass.StencilAttachment?.Texture);
+    public static PassAttachments Of(MTLRenderPassDescriptor pass) => Of(pass.ColorAttachments, pass.DepthAttachment?.Texture, pass.StencilAttachment?.Texture, pass.DefaultRasterSampleCount);
 
-    public static PassAttachments Of(MTL4RenderPassDescriptor pass) => Of(pass.ColorAttachments, pass.DepthAttachment?.Texture, pass.StencilAttachment?.Texture) with { Metal4 = true };
+    public static PassAttachments Of(MTL4RenderPassDescriptor pass) => Of(pass.ColorAttachments, pass.DepthAttachment?.Texture, pass.StencilAttachment?.Texture, pass.DefaultRasterSampleCount) with { Metal4 = true };
 
-    private static PassAttachments Of(MTLRenderPassColorAttachmentDescriptorArray colors, IMTLTexture? depth, IMTLTexture? stencil) {
+    private static PassAttachments Of(MTLRenderPassColorAttachmentDescriptorArray colors, IMTLTexture? depth, IMTLTexture? stencil, nuint samples) {
         Seq<Option<IMTLTexture>> drawn = toSeq(Range(0, MostColors)).Map(slot => Optional(colors[slot].Texture)).Strict();
         return new(drawn.Map(static color => color.Map(static texture => texture.PixelFormat).IfNone(MTLPixelFormat.Invalid)).Strict(),
             depth?.PixelFormat ?? MTLPixelFormat.Invalid, stencil?.PixelFormat ?? MTLPixelFormat.Invalid,
-            (drawn.Somes() + Seq(Optional(depth), Optional(stencil)).Somes()).Head.Map(static texture => texture.SampleCount).IfNone(1));
+            (drawn.Somes() + Seq(Optional(depth), Optional(stencil)).Somes()).Head.Map(static texture => SampleCount(texture.Handle, Selector.GetHandle("sampleCount"))).IfNone(samples));
     }
+
+    [LibraryImport(Constants.ObjectiveCLibrary, EntryPoint = "objc_msgSend")]
+    private static partial nuint SampleCount(nint texture, nint selector);
 }
 
 [Description("Camera a picture was taken with, and how the pass sees the world it stood in, with positions in meters. The picture stands upright this far before the camera, or is worn by the scene whose distances in meters a texture holds. A cell of its grid stays open where its corners lie further apart than the jump")]
@@ -200,7 +204,8 @@ public sealed class FramePresenter {
                               from output in Encoding(mapping.Destination, destination)
                               let peaks = (Source: Headroom(mapping.Source), Destination: Headroom(mapping.Destination))
                               let compress = peaks.Source > peaks.Destination
-                              select !compress && input.encoding.Equals(output.encoding) && input.encoding.transfer is shading_color_transfer.linear
+                              select !compress && input.encoding.primaries == output.encoding.primaries
+                                  && input.encoding.transfer is shading_color_transfer.linear && output.encoding.transfer is shading_color_transfer.linear
                                   && input.alpha is shading_color_alpha.premultiplied && output.alpha is shading_color_alpha.premultiplied
                                   ? Option<imaging_present_color>.None
                                   : Some(new imaging_present_color {
