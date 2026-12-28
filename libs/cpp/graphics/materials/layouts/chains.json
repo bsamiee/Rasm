@@ -1,5 +1,24 @@
 {
     "chains": {
+        "mitred_arcade": {
+            "width": 3.0,
+            "source": "Two rings end on the middle of a 240 mm pier. The span, mortar lip and springing heights are design choices, references/brickwork.md 07",
+            "stages": [
+                {
+                    "stage": "material_fired_clay",
+                    "base": "handmade",
+                    "units": {
+                        "base": "brick",
+                        "bond": "running",
+                        "zones": [
+                            { "base": "level_springing", "place": [0.78, -1.3], "limits": [{ "point": [0.715, 0], "normal": [1, 0] }] },
+                            { "base": "level_springing", "place": [2.22, -1.3], "limits": [{ "point": [-0.715, 0], "normal": [-1, 0] }] }
+                        ]
+                    }
+                },
+                { "stage": "material_pointing", "base": "lime" }
+            ]
+        },
         "gereh_brick": {
             "width": 2.4,
             "source": "Octagon and square gereh with a 50 mm bar as at Nakhchivān, studies/evidence/masonry/bonds.md. The 2.4 m repeat, 5 mm joint and 12 mm projection are estimates.",

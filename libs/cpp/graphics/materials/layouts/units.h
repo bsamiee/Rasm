@@ -210,7 +210,7 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(pattern) material_units {
     }
 
     MEANING("Brick of a ring, standing as proud as its kind and out of the lots of that") auto voussoir(
-        const Placed_zone zone, const uint index, const Zone_rings rings, const uint ring, const uint number, const uint count, const uint brick) const -> struct Unit_place;
+        const Placed_zone& zone, const uint index, const Zone_rings& rings, const uint ring, const uint number, const uint count, const uint brick) const -> struct Unit_place;
 
     MEANING("Section of the kind of that name") auto molding(const uint kind) const -> field_section { return row_at(bond.kinds, row_named<&material_unit_kind::name>(bond.kinds, kind) + 1U).section; }
 
@@ -942,10 +942,13 @@ public:
 
     [[gnu::always_inline]] auto zoned(const Surface_location place) const -> Laid_units {
         return by_reference([&]() __attribute__((always_inline)) -> Laid_units {
-            const auto met = [&](const uint index, const Laid_units& held) __attribute__((always_inline)) {
+            const uint zones = units.zones.count + wall.zones.count;
+            const auto met = [&](const uint visited, const Laid_units& held) __attribute__((always_inline)) {
+                const uint index = zones - 1U - visited;
                 const Placed_zone own = units.zone(index, wall, start, place.point.xy, grid);
                 const material_zone zone = own.zone();
                 const Zone_cut cut = zone.cut(place, grid.course);
+                const Dual<2> stop = max(held.trim, cut.stop);
                 const Curve_place found = cut.at;
                 const Dual<2> inside = min(cut.band, cut.aperture);
                 const Dual<2> trim = -inside + 0.5F * length(border_normal(place, inside) * units.gaps());
@@ -966,17 +969,18 @@ public:
                         const Unit_wedge wedge = cut.rings.brick(ring, voussoir, count, brick, grid.tile.stated);
                         const Unit_place unit = units.voussoir(own, index, cut.rings, ring, voussoir, count, brick);
                         const auto laid = [&]() __attribute__((always_inline)) {
-                            return with<&Unit_contact::thickness, &Unit_contact::outward>(contact(unit, cut.rings.kind(ring, voussoir, count), wedge, joint, -INFINITY, zone.rings.first[ring].joint),
+                            return with<&Unit_contact::thickness, &Unit_contact::outward>(contact(unit, cut.rings.kind(ring, voussoir, count), wedge, joint, stop, zone.rings.first[ring].joint),
                                 back.value - soffit.value,
                                 found.outward - 0.5F * (soffit + back));
                         };
-                        return once && near(wedge.middle, wedge.half_box) ? last.met(laid()) : last;
+                        const bool solid_brick = zone.rings.first[ring].mortar == 0U && row_at(units.bond.kinds, unit.kind).vacancy == material_vacancy_none;
+                        return solid_brick && once && near(wedge.middle, wedge.half_box) ? last.met(laid()) : last;
                     });
                 };
                 const Unit_pair pair = cut.band.value < margin ? fold(Steps<field_rows_limit>(zone.rings.count), held.pair, ringed) : held.pair;
                 return Laid_units{pair, min(held.opening, cut.aperture), max(held.trim, trim)};
             };
-            return fold(Steps<field_rows_limit>(units.zones.count + wall.zones.count), Laid_units{}, met);
+            return fold(Steps<field_rows_limit>(zones), Laid_units{}, met);
         });
     }
 };
@@ -1128,7 +1132,7 @@ inline auto material_units::batched(const Surface_state& held) const -> Unit_ide
 }
 
 [[gnu::always_inline]] inline auto material_units::voussoir(
-    const Placed_zone zone, const uint index, const Zone_rings rings, const uint ring, const uint number, const uint count, const uint brick) const -> Unit_place {
+    const Placed_zone& zone, const uint index, const Zone_rings& rings, const uint ring, const uint number, const uint count, const uint brick) const -> Unit_place {
     const uint kind = row_named<&material_unit_kind::name>(bond.kinds, rings.kind(ring, number, count)) + 1U;
     return {.address = rings.address(zone.apart(index), ring, number, count, brick), .kind = kind, .zone = zone.numbered(index), .projection = row_at(bond.kinds, kind).projection};
 }
@@ -1266,7 +1270,7 @@ template <typename Distort>
             const Surface_location upright = drifted(still);
             const auto panelled = [&](const uint index, const uint before) {
                 const material_zone found = zone(index, belongings, first, upright.point.xy, whole).zone();
-                return found.panel != 0U && found.sides() > 0U && found.placed(upright).outward.value < 0.0F ? index + 1U : before;
+                return found.panel != 0U && found.sides() > 0U && found.limit(upright).value <= 0.0F && found.placed(upright).outward.value < 0.0F ? index + 1U : before;
             };
             const uint number = fold(Steps<field_rows_limit>(coursed() ? zones.count + belongings.zones.count : 0U), 0U, panelled);
             const Laid_panel part = panel(number, belongings, upright.point.xy, whole);

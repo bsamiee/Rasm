@@ -7,6 +7,34 @@
         "combed": { "rise": [-0.0025, 0.0], "fullness": 2.0, "share": 0.3, "rolls": 20 }
     },
     "material_zone": {
+        "level_springing": {
+            "source": "A designed facing and rough back, references/brickwork.md 07. The first sixth of each side has level beds, a border two thirds of a brick high follows the bearing ring, and the wall mortar fills a lip 30 mm deep",
+            "curve": [{ "place": [-0.5, 0], "bulge": -1 }, { "place": [0.5, 0] }],
+            "span": 1.2,
+            "jamb": 1.1,
+            "rings": [
+                { "kind": "stretcher", "level": 0.166667 },
+                { "kind": "header", "crown": 0.05, "unit": 0.1125 },
+                { "crown": 0.03, "mortar": 1 }
+            ]
+        },
+        "dome_gores": {
+            "source": "Plan of a dome with twelve gores and two plain rings at the eye. Counts and sizes are design choices, references/brickwork.md 07",
+            "curve": [
+                { "place": [0.5, 0], "bulge": -1 },
+                { "place": [-0.5, 0], "bulge": -1 }
+            ],
+            "span": 0.45,
+            "closed": 1,
+            "jamb": 1.0,
+            "rings": [
+                { "crown": 0.1125, "unit": 0.16 },
+                { "crown": 0.1125, "unit": 0.16 },
+                { "gores": 12, "band": "header", "kind": "stretcher", "unit": 0.16 },
+                { "gores": 12, "band": "header", "kind": "stretcher", "unit": 0.16 },
+                { "gores": 12, "band": "header", "kind": "stretcher", "unit": 0.16 }
+            ]
+        },
         "segmental": { "curve": [{ "place": [-0.5, 0], "bulge": -0.5316456 }, { "place": [0.5, 0] }], "rings": [{ "kind": "voussoir" }], "place": [1.25, -1.57], "span": 1.58 },
         "flat": {
             "synonyms": ["flat arch", "camber arch", "jack arch", "straight arch", "French arch"],

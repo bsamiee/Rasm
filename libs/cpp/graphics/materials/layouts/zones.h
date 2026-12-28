@@ -47,15 +47,27 @@ typedef struct SUBJECT(pattern) material_ring {
     uint32_t springers WORD("Name of the kind its first and last voussoir are, that of the others where none is stated");
     uint32_t alternate WORD("Name of the kind every second voussoir is, counted from its left foot, that of the others where none is stated");
     uint32_t joint ENTRY("bond.joints", "Joint between its voussoirs, that of the wall where none is stated");
+    uint32_t mortar PARAMETER(parameter_unit_one, 0, 1, "1 for the mortar of the wall over the back of a rough ring");
+    float level PARAMETER(parameter_unit_one, 0.0F, 0.4F, "Share of the soffit from each springing with level beds");
+    uint32_t gores PARAMETER(parameter_unit_one, 0, 32, "Sectors of the dome this course keeps, 0 for a plain ring");
+    uint32_t band WORD("Kind of the first unit in each gore");
 } material_ring;
 
 ROWS(material_ring);
+
+typedef struct SUBJECT(pattern) material_zone_limit {
+    packed_float2 point PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Point on the cut from the middle of the springing line, in wall axes");
+    packed_float2 normal PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Outward normal of the cut on the wall");
+} material_zone_limit;
+
+ROWS(material_zone_limit);
 
 typedef struct SUBJECT(pattern) material_zone {
     uint32_t name WORD("Name its units are drawn and chosen by, whatever joins the list before it. Its place in the list where none is stated. Two of one name count as one") OWN_NAME;
     uint32_t reserved;
     material_curve_corner_rows curve MEANING("Corners the soffit runs through in turn, from the left springing to the right, clockwise where it closes");
     material_ring_rows rings MEANING("Rings on the curve, from the soffit out. The units around are cut to the back of the last");
+    material_zone_limit_rows limits MEANING("Lines that end the zone, as over the pier between two arches");
     packed_float2 place PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Middle of its springing line on the wall, y up");
     packed_float2 step PARAMETER(
         parameter_unit_meter, -1000.0F, 1000.0F, "Distance from one of its copies to the next beside it and to the next above, as from window to window and from storey to storey") USUAL(0.0F, 10.0F);
@@ -110,6 +122,14 @@ typedef struct SUBJECT(pattern) material_zone {
     }
 
     MEANING("The copy nearest to a place, where the tile holds them all") auto homed(const float2 near, const float2 period, const float2 pitch) const -> struct Placed_zone;
+
+    auto limit(const Surface_location& wall) const -> Dual<2> {
+        return fold(Steps<field_rows_limit>(limits.count), Dual<2>(-INFINITY), [&](const uint index, const Dual<2> held) {
+            const material_zone_limit edge = limits.first[index];
+            const float2 normal = safe_normalize(float2(edge.normal));
+            return max(held, plane_axis(wall, normal) - metal::dot(float2(place) + float2(edge.point), normal));
+        });
+    }
 
     auto cut(const Surface_location wall, const float2 pitch) const -> struct Zone_cut;
 #endif
@@ -215,13 +235,19 @@ struct Zone_rings {
         const float halfway = 0.5F * (built(index, 0.5F * length) + built(index + 1U, 0.5F * length));
         const float middle = zone.aim > 0.0F ? length * (1.0F + halfway / (zone.aim * zone.span)) : length - turned * halfway;
         const float width = own.unit > 0.0F ? own.unit : pitch.y;
-        return own.voussoirs > 0U ? own.voussoirs : 2U * Steps<2047U>(metal::rint(0.5F * (middle / width - 1.0F))).count + 1U;
+        const uint count = own.voussoirs > 0U ? own.voussoirs : 2U * Steps<2047U>(metal::rint(0.5F * (middle / width - 1.0F))).count + 1U;
+        const auto divided = [&] {
+            const uint per = uint(metal::rint(float(count) / float(own.gores)));
+            return own.gores * metal::clamp(per, 1U, 4095U / own.gores);
+        };
+        return zone.closed != 0U && own.gores > 0U ? divided() : count;
     }
 
     MEANING("Name of the kind a voussoir is. A ring that closes has no key and no springers") auto kind(const uint ring, const uint voussoir, const uint count) const -> uint {
         const material_ring own = zone.rings.first[ring];
         const uint apart = zone.closed != 0U ? 0U : 2U * voussoir + 1U == count ? own.key : voussoir == 0U || voussoir + 1U == count ? own.springers : 0U;
-        return apart != 0U ? apart : voussoir % 2U == 1U && own.alternate != 0U ? own.alternate : own.kind;
+        const bool rib = zone.closed != 0U && own.gores > 0U && own.band != 0U && voussoir % (count / own.gores) == 0U;
+        return rib ? own.band : apart != 0U ? apart : voussoir % 2U == 1U && own.alternate != 0U ? own.alternate : own.kind;
     }
 
     auto headers(const uint ring) const -> uint { return metal::max(zone.rings.first[ring].headers, 1U); }
@@ -255,7 +281,14 @@ struct Zone_rings {
         const Curve_station from = zone.station(along.x);
         const Curve_station to = zone.station(along.y);
         const float turned = metal::precise::atan2(wedge(from.outward, to.outward), metal::dot(from.outward, to.outward));
-        return Unit_wedge::between(zone.bedded(from), zone.bedded(to), heights(through.x), heights(through.y), turned, stated);
+        const auto bed = [&](const Curve_station at, const float run) {
+            const float2 across = rotation(zone.turn) * float2(1.0F, 0.0F);
+            const float slope = metal::dot(across, at.outward);
+            const float level = zone.rings.first[ring].level;
+            const bool flat = zone.closed == 0U && level > 0.0F && metal::min(run, length - run) <= level * length && metal::abs(slope) > 0x1p-12F;
+            return flat ? Curve_station{at.place, across / slope} : zone.bedded(at);
+        };
+        return Unit_wedge::between(bed(from, along.x), bed(to, along.y), heights(through.x), heights(through.y), turned, stated);
     }
 };
 
@@ -326,6 +359,7 @@ struct Zone_cut {
     Zone_rings rings;
     Dual<2> band MEANING("Distance to the rings, below 0 within them");
     Dual<2> aperture MEANING("Distance to the opening under them, below 0 inside it") = INFINITY;
+    Dual<2> stop = -INFINITY;
 };
 
 inline auto material_zone::along_side(const uint side, const float share) const -> Curve_station {
@@ -398,7 +432,9 @@ inline auto material_zone::homed(const float2 near, const float2 period, const f
         const float2 lean = safe_normalize(float2(depth, 0.5F * span));
         const Dual<2> past = closed != 0U ? Dual<2>(-INFINITY) : aim > 0.0F ? abs(across) * lean.x - (above + depth) * lean.y : max(-at.along, at.along - at.length);
         const Dual<2> band = max(max(at.outward - laid.built(rings.count, at.along), -at.outward), past);
-        return {at, laid, band, jamb <= 0.0F || sides() == 0U ? Dual<2>(INFINITY) : closed != 0U ? under : max(under, -above - jamb)};
+        const Dual<2> stop = limit(wall);
+        const Dual<2> aperture = jamb <= 0.0F || sides() == 0U ? Dual<2>(INFINITY) : closed != 0U ? under : max(under, -above - jamb);
+        return {at, laid, max(band, stop), max(aperture, stop), stop};
     });
 }
 

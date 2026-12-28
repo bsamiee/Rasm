@@ -88,12 +88,23 @@ public sealed record LayoutRing {
     [Description("Joint between its voussoirs, by its place among the joints of the bond, from 1. Omit for that of the wall")]
     public Option<int> Joint { get; init; }
 
+    [Description("Fill the ring with the mortar of the wall")]
+    public bool Mortar { get; init; }
+
+    [Description("Share of the soffit from each foot with level beds")]
+    public float Level { get; init; }
+
+    [Description("Gores of a dome, with one brick of the band at the start of each. Omit for plain rings")]
+    public Option<int> Gores { get; init; }
+    public Option<LayoutEntry> Band { get; init; }
+
     internal material_ring Parameters {
         get {
             return new() {
                 crown = Meters(Crown), courses = (uint)Courses.IfNone(0), springing = Meters(Springing), unit = Meters(Width),
                 voussoirs = (uint)Voussoirs.IfNone(0), headers = (uint)Headers.IfNone(0), joint = (uint)Joint.IfNone(0),
                 kind = Number(Kind), key = Number(Key), springers = Number(Springers), alternate = Number(Alternate),
+                mortar = Mortar ? 1u : 0u, level = Level, gores = (uint)Gores.IfNone(0), band = Number(Band),
             };
 
             static uint Number(Option<LayoutEntry> entry) => entry.Map(static held => held.Number).IfNone(0u);
@@ -119,6 +130,9 @@ public sealed record LayoutCopies(
     [property: Description("Distance from one to the next beside it")] UnitsNet.Length Along,
     [property: Description("Distance from one to the next above it")] UnitsNet.Length Up);
 
+[Description("Line that ends a zone at a point on the wall in meters. The normal faces away from the part kept")]
+public sealed record LayoutLimit(Complex Point, Complex Normal);
+
 [Description("Opening under an arch, a ring inlaid in the wall, or a panel. The units around it are cut to the back of its last ring")]
 public sealed record LayoutZone(
     [property: Description("Curve of the soffit on the wall, in meters with y up. An open one runs from the left springing to the right")] ArcChain Soffit,
@@ -135,11 +149,14 @@ public sealed record LayoutZone(
     [Description("Omit to let the wall run on inside the soffit")]
     public Option<LayoutFilling> Inside { get; init; }
 
+    public Seq<LayoutLimit> Limits { get; init; }
+
     [Description("The zone where another plane has it: its origin there, and its axes as long as a meter of it. A plane seen from behind mirrors it. Copies keep to the axes of the wall")]
     public Fin<LayoutZone> Placed(Complex origin, Complex x, Complex y) {
         (double scale, bool mirrored) = (Complex.Abs(x), x.Cross(y) < 0d);
         return (mirrored ? Soffit.Mirrored(Complex.Zero, Complex.One) : Fin.Succ(Soffit)).Bind(line => line.Placed(origin, x)).Map(line => this with {
             Soffit = mirrored && !line.IsClosed ? line.Reversed() : line,
+            Limits = Limits.Map(limit => new LayoutLimit(origin + limit.Point.Real * x + limit.Point.Imaginary * y, limit.Normal.Real * x + limit.Normal.Imaginary * y)).Strict(),
             Rings = Rings.Map(ring => ring with { Crown = Sized(ring.Crown), Springing = Sized(ring.Springing), Width = Sized(ring.Width) }).Strict(),
             Aim = Sized(Aim),
             Inside = Inside.Map<LayoutFilling>(filling => filling switch {
@@ -158,7 +175,9 @@ public sealed record LayoutZone(
             return ContentKeys.Of(nameof(LayoutZone), hash => Sized(hash, Aim).Optional(Name, Named)
                 .Rows(Soffit.Vertices, static (rows, corner) => rows.Number(corner.Position.Real).Number(corner.Position.Imaginary).Number(corner.Bulge))
                 .Rows(Rings, static (rows, ring) => Sized(Sized(Sized(rows, ring.Crown), ring.Springing), ring.Width).Integer(ring.Courses.IfNone(0)).Integer(ring.Voussoirs.IfNone(0))
-                    .Integer(ring.Headers.IfNone(0)).Integer(ring.Joint.IfNone(0)).Optional(ring.Kind, Named).Optional(ring.Key, Named).Optional(ring.Springers, Named).Optional(ring.Alternate, Named))
+                    .Integer(ring.Headers.IfNone(0)).Integer(ring.Joint.IfNone(0)).Optional(ring.Kind, Named).Optional(ring.Key, Named).Optional(ring.Springers, Named).Optional(ring.Alternate, Named)
+                    .Flag(ring.Mortar).Number(ring.Level).Integer(ring.Gores.IfNone(0)).Optional(ring.Band, Named))
+                .Rows(Limits, static (rows, limit) => rows.Number(limit.Point.Real).Number(limit.Point.Imaginary).Number(limit.Normal.Real).Number(limit.Normal.Imaginary))
                 .Optional(Inside, static (rows, filling) => filling switch {
                     LayoutFilling.Opening { Jamb: var jamb } => rows.Flag(value: true).Number(jamb.Meters.ToDouble()),
                     LayoutFilling.Panel { Turn: var turn } => rows.Flag(value: false).Number(turn.Radians.ToDouble()),
@@ -184,9 +203,14 @@ public sealed record LayoutZone(
         material_curve_corner[] curve = [.. soffit.Vertices.Map(vertex => vertex with { Position = (vertex.Position - middle) / across })
             .Map(static vertex => new material_curve_corner { place = new((float)vertex.Position.Real, (float)vertex.Position.Imaginary), bulge = (float)vertex.Bulge })];
         material_ring[] rings = [.. Rings.Map(static ring => ring.Parameters)];
+        material_zone_limit[] limits = [.. Limits.Map(limit => new material_zone_limit {
+            point = new((float)(limit.Point.Real - middle.Real), (float)(limit.Point.Imaginary - middle.Imaginary)),
+            normal = new((float)(limit.Normal.Real / limit.Normal.Magnitude), (float)(limit.Normal.Imaginary / limit.Normal.Magnitude)),
+        })];
         return new() {
             curve = new() { first = pins.Of<material_curve_corner>(curve), count = (uint)curve.Length },
             rings = new() { first = pins.Of<material_ring>(rings), count = (uint)rings.Length },
+            limits = new() { first = pins.Of<material_zone_limit>(limits), count = (uint)limits.Length },
             place = new((float)middle.Real, (float)middle.Imaginary), span = (float)Complex.Abs(across), turn = (float)across.Phase,
             jamb = (float)jamb, closed = soffit.IsClosed ? 1u : 0u, panel = turn.IsSome ? 1u : 0u,
             aim = Aim.Map(depth => (float)(depth.Meters / Complex.Abs(across))).IfNone(0f),

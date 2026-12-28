@@ -573,16 +573,28 @@ auto zone_lines(const Set_units& whole) -> std::vector<Zone_line> {
         held = std::min(held, unit.element);
     });
     const auto line = [&](const material_set_unit& unit) {
-        return Zone_line{
-            .line = lines_of(std::span{whole.corners}.subspan(unit.first_corner, unit.corner_count)).front(),
-            .zone = unit.zone,
-            .order = data::outcomes::find(first, named(unit)).value_or(unit.element),
-            .region = unit.region,
-            .inside = unit.address[0] != 0,
-            .panel = unit.address[1] != 0
+        const auto corners = std::span{whole.corners}.subspan(unit.first_corner, unit.corner_count);
+        const auto molded = molded_in(corners);
+        auto curve = lines_of(molded).front();
+        const bool inside = unit.address[0] != 0;
+        const auto orient = [](cavc::Polyline<double>& loop, bool positive) static {
+            std::ranges::for_each(std::views::repeat(0, (cavc::getArea(loop) > 0.0) != positive ? 1 : 0), [&](int) { cavc::invertDirection(loop); });
         };
+        orient(curve, true);
+        const auto pieces = std::ranges::fold_left(lines_of(corners.subspan(molded.size())), std::vector{Shape{.outline = std::move(curve)}}, cut_along);
+        return pieces | std::views::transform([&](Shape shape) {
+            orient(shape.outline, inside);
+            return Zone_line{
+                .line = std::move(shape.outline),
+                .zone = unit.zone,
+                .order = data::outcomes::find(first, named(unit)).value_or(unit.element),
+                .region = unit.region,
+                .inside = inside,
+                .panel = unit.address[1] != 0
+            };
+        }) | std::ranges::to<std::vector>();
     };
-    auto lines = rows | std::views::transform(line) | std::ranges::to<std::vector>();
+    auto lines = rows | std::views::transform(line) | std::views::join | std::ranges::to<std::vector>();
     std::ranges::sort(lines, {}, [](const Zone_line& held) static { return std::tuple{held.region, held.order, held.inside}; });
     return lines;
 }
@@ -599,7 +611,8 @@ auto zoned(std::vector<Shape> shapes, const material_set_unit& unit, std::uint32
             held.append_range(next.inside && (own ? unit.zone == next.zone : enters) ? cut_along(before, next.line) : std::vector<Shape>{});
             return held;
         };
-        return std::ranges::fold_left(zone, own ? std::vector<Shape>{} : std::ranges::fold_left(zone, before, passed), entered);
+        return unit.address[2] == material_leaf_voussoir && first.order <= order ? before
+                                                                                 : std::ranges::fold_left(zone, own ? std::vector<Shape>{} : std::ranges::fold_left(zone, before, passed), entered);
     });
 }
 
@@ -876,8 +889,7 @@ auto cut_out(const Layout_record& record, const Set_units& whole, std::span<cons
         const bool front = std::abs(face.facing.z) > 0.0F;
         const auto molded = molded_in(corners);
         auto bounded_by = parted(corners, front ? std::span{lines} : std::span<const cavc::Polyline<double>>{});
-        const auto shapes =
-            front && unit.address[2] != material_leaf_voussoir ? zoned(std::move(bounded_by), unit, data::outcomes::find(orders, unit.zone).value_or(0U), zones) : std::move(bounded_by);
+        const auto shapes = front ? zoned(std::move(bounded_by), unit, data::outcomes::find(orders, unit.zone).value_or(0U), zones) : std::move(bounded_by);
         const auto held = [&](const Shape& shape) {
             constexpr auto inward = 0x1p-13;
             const auto extents = cavc::getExtents(shape.outline);
