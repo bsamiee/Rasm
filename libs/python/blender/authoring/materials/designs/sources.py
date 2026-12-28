@@ -22,8 +22,8 @@ from rasm.datablocks.ids.ownership import Persistence
 from rasm.image_data.images import read_image
 from rasm.image_data.pixels import write_pixels
 from rasm.nodes.expressions.values import Expr
+from rasm.nodes.geometry.evaluation import attach_modifier
 from rasm.nodes.geometry.meshes import join_geometry
-from rasm.nodes.geometry.modifiers import attach_modifier
 from rasm.nodes.geometry.queries import object_info, transform_geometry
 from rasm.nodes.groups.functions import node_group
 from rasm.records.faults import Fault, Outcome, Reason
