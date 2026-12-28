@@ -228,12 +228,7 @@ static inline auto unclipped(const viewport::View view, const float4 place) -> f
     const bool clockwise [[front_facing]],
     constant viewport_section& section [[buffer(0)]],
     const device viewport_body* const bodies [[buffer(1)]]) {
-    const auto removed = [&] {
-        return fold(Steps<viewport_section_most_planes>(section.count), section.count > 0U, [&](const uint index, const bool held) {
-            return held && viewport::beyond(section.planes[index], in.world) > -section.tolerance;
-        });
-    };
-    const bool taken = notched && removed();
-    taken ? metal::discard_fragment() : void();
+    const bool removed = notched && viewport::taken(section, in.world, notched);
+    removed ? metal::discard_fragment() : void();
     return {float4(in.world, 1.0F), float4((clockwise ? -1.0F : 1.0F) * safe_normalize(in.normal), 0.0F), viewport_identity_packed(viewport::identity_of(bodies[in.body], triangle))};
 }
