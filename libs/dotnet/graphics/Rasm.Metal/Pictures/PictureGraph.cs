@@ -399,8 +399,7 @@ internal sealed class PictureGraph {
             Picture.Measured measured => Lower(measured, Statistics.Plan(measured)),
             Picture.Quantized owner => owner.Scheme switch {
                 QuantizationScheme.Uniform uniform => Lower(owner, Uniform(owner.Input, uniform)),
-                Posterized posterized => Lower(owner, new Work.FusedChain(owner.Input, Straight(owner.Input, [QuantizationKernels.Posterized(posterized)]))),
-                Palettized palette => Lower(owner, Work.Transform(owner.Input, palette, QuantizationKernels.Painted)),
+                QuantizationScheme.Palettized palette => Lower(owner, Work.Transform(owner.Input, palette, QuantizationKernels.Painted)),
                 QuantizationScheme.Jpeg { Saves.IsEmpty: true } => Walked(owner.Input),
                 QuantizationScheme.Jpeg history => Lower(owner, Work.Transform(owner.Input, history, Codecs.Saved)),
             },

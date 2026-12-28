@@ -10,7 +10,6 @@ using Foundation;
 using Metal;
 using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
-using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Reconstruction;

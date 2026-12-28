@@ -67,16 +67,6 @@ file sealed class PaletteConverter : JsonConverter<Palette> {
         => JsonSerializer.Serialize(writer, value.Colors.Bind(static color => Seq(color.Oklab.X, color.Oklab.Y, color.Oklab.Z, color.Share)).ToArray(), JsonSerializerOptions.Strict);
 }
 
-public closed record PaletteSource {
-    public sealed record Reduced(Option<int> Colors) : PaletteSource {
-        public int Count => int.Clamp(Colors.IfNone(QuantizerConstants.MaxColors), QuantizerConstants.MinColors, QuantizerConstants.MaxColors);
-    }
-
-    public sealed record Mapped(Picture Lights) : PaletteSource;
-}
-
-public sealed record Palettized(PaletteSource Source, DitherPattern Pattern, float Strength, uint Period = 0u) : QuantizationScheme;
-
 [Description("Colors a picture is reduced to")]
 public closed record PaletteColors {
     [Description("Colors the picture holds most of")]
@@ -111,10 +101,13 @@ public sealed record PaletteReduction(
 
     private static PaletteReduction Stated(Seq<Unicolour> colors) => Default with { Colors = new PaletteColors.Stated(colors) };
 
-    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => from source in Colors switch {
-               PaletteColors.Derived derived => Fin.Succ<PaletteSource>(new PaletteSource.Reduced(derived.Count)),
-               PaletteColors.Stated stated => context.Table(stated.Colors).Map(PaletteSource (lights) => new PaletteSource.Mapped(lights)),
-           }
-           select Some<EffectResult>(new Picture.Quantized(input, new Palettized(source, Method, DitherStrength, Clock.At(context).Period)));
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
+        return Colors switch {
+            PaletteColors.Derived { Count: var count } => Fin.Succ(Reduced(int.Clamp(count.IfNone(QuantizerConstants.MaxColors), QuantizerConstants.MinColors, QuantizerConstants.MaxColors))),
+            PaletteColors.Stated stated => context.Table(stated.Colors).Map(lights => Reduced(lights)),
+        };
+
+        Option<EffectResult> Reduced(Either<int, Picture> colors)
+            => Some<EffectResult>(new Picture.Quantized(input, new QuantizationScheme.Palettized(colors, Method, DitherStrength, Clock.At(context).Period)));
+    }
 }
