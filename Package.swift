@@ -420,7 +420,7 @@ let exported: [(target: Target, suite: Suite?)] = [
     (
         library(
             "MaterialsUI", "libs/swift/ui/Materials",
-            ["Effects", "Imaging", "Interface", "Materials", "MaterialsLayout", "Rendering", "ShadingLayout", "OrderedCollections"], swift: resourceSwiftSettings), nil
+            ["Effects", "Imaging", "ImagingLayout", "Interface", "Materials", "MaterialsLayout", "Rendering", "ShadingLayout", "OrderedCollections"], swift: resourceSwiftSettings), nil
     ),
     (
         library(

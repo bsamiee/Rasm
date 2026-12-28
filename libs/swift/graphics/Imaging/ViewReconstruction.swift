@@ -19,11 +19,8 @@ private final class EncodedResources: Sendable {
     private let handle: reconstruction_scaler
 
     init(on device: any MTLDevice) throws(RenderingError) {
-        var made: reconstruction_scaler?
-        try unsafe RenderingError.settling { error in unsafe reconstruction_scaler_create(device, &made, error) }
-        switch unsafe made {
-        case let made?: unsafe handle = made
-        case nil: throw .unavailable(.device)
+        unsafe handle = try RenderingError.made(.device) { made throws(RenderingError) in
+            try unsafe RenderingError.settling { error in unsafe reconstruction_scaler_create(device, made, error) }
         }
         self.device = device
     }
