@@ -4,14 +4,16 @@ include "declarations";
 
 def claimed: ["chains", "deliveries", "file_names", "packed_letters", "profiles"];
 
-def joined: .notes.role[0].symbol == "material_role_field";
+def role($name; $enumerations): .role // (if $name | ltrimstr("field_") | "field_\(.)" == $name and IN($enumerations.field_kind.cases[1:-1][]?.name) then [{symbol: "material_role_field"}, {value: 1}] else null end);
 
-def stated($book; $name): .notes as $notes | if $notes.role == null then {} else ($notes.role[0].symbol | ltrimstr("material_role_")) as $role | if $role == "part" then {} else {
+def joined: .name as $name | .enumerations as $enumerations | .notes | role($name; $enumerations)[0].symbol? == "material_role_field";
+
+def stated($book; $name): .notes as $notes | ($notes | role($name; $book.enumerations)) as $stated | if $stated == null then {} else ($stated[0].symbol | ltrimstr("material_role_")) as $role | if $role == "part" then {} else {
     role: $role,
     surfaces: (if $role == "join" then 2 elif $role == "field" and ($book.homes[$name] | owned($book) | not) then 0 else 1 end),
-    width: $notes.role[1].value,
-    neighbors: ($notes.neighbors != null),
-    lanes: $notes.gives[0].value,
+    width: $stated[1].value,
+    lanes: ($notes.lanes | if . == null then null else length end),
+    lane_names: $notes.lanes,
     omitted: ($book.calls[$name] // [] | if length > 32 then error("\($name) names \(length) parts to leave out, 32 fit") else map(. as $part | $book.fields[$name][$part] as $member
         | if $member == null or $member.kind != "part" or $member.count != null then error("\($name) leaves out \($part), no single part of it") else {path: $part, offset: ("offsetof(\($name), \($part))" | measure), size: ("sizeof(\($member.part))" | measure)} end) end)
 } end end;

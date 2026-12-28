@@ -132,7 +132,7 @@ def book($given; joined): $given.documents as $documents | {own: ($given.own | p
             | {key: .name, value: (try member($records; $enumerations; $scalars; $record.fields; $documents[$name] == null) catch {refused: "\($homes[$name]):\($field.line): error: \($name).\($field.name) \(.)"})}] | from_entries;
     def reached($name; $supplied): if has($name) then . else members($name; $supplied) as $members
         | .[$name] = $members | reduce (($members[] | select($supplied or (.supplied | not)) | .part // empty), ($documents[$name] // {} | .. | objects | .stage? | strings | select($records[.] != null))) as $part (.; reached($part; $supplied)) end;
-    (reduce ($records | to_entries[] | select(.value != null and ($chosen[.key] != null or (.value | joined))) | .key) as $name ({}; reached($name; false)))
+    (reduce ($records | to_entries[] | select(.value != null and ($chosen[.key] != null or ({name: .key, notes: .value.notes, enumerations: $enumerations} | joined))) | .key) as $name ({}; reached($name; false)))
     | reduce ([.[][] | select(.supplied) | .part // empty] | unique[]) as $part (.; reached($part; true)))
     | accepted(.fields[][] | .refused // empty) as $_ | .;
 
