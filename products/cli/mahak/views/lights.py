@@ -62,7 +62,7 @@ class Rig(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, forbid_
 class Light(FieldEnum):
     """The five lights a view is drawn in, each with its rig."""
 
-    OVERCAST = "overcast", Rig(illuminance=10_000.0, sky=1.0, horizon=1.0 / 3.0)
+    OVERCAST = "overcast", Rig(illuminance=10_000.0, sky=1.0, horizon=0.45)
     SUN = "sun", Rig(illuminance=100_000.0, sky=0.15, kelvin=12_000.0, lamps=(Lamp(elevation=45.0, azimuth=60.0, width=0.53, share=0.85, kelvin=5600.0),))
     STUDIO = (
         "studio",
