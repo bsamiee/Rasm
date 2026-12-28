@@ -40,10 +40,6 @@ typedef struct material_plaster_coat {
     material_application tool MEANING("Passes that spread the mix, marking it wherever their plane touches");
     material_roughness waves MEANING("Waves of the wall the rule, the darby or the arm left in its face, none for a wall ruled true");
     material_shrinkage drying MEANING("Water it lost as it set, which sinks it over the joints it fills and parts it into plates, its depth that of the coat");
-    material_guide figure PARAMETER(parameter_unit_meter,
-        -1.0F,
-        1.0F,
-        "Distance from the edge of the parts cut away while the coat was soft, below 0 inside them, where the coat beneath shows. Nothing is cut where it follows no field");
     material_detachment detachment MEANING("Where it lets go of the wall and how its broken edge looks");
     material_blisters drums MEANING("Places it stands off the wall before it falls");
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Mean thickness, a coat showing what lies under it wherever its relief dips lower, 0 for no coat") USUAL(0.0003F, 0.05F);
@@ -149,12 +145,7 @@ struct Plaster_sample {
         const Plaster_face face = worked(ground, crack.stock, fill + thickness);
         const Surface_state whole = face.state.with<&Surface_state::constituent>(kind);
         const Dual<2> standing = whole.height + fill;
-        const Layer_loss lifted = fallen(ground, checks, crack, standing, hollow).joined(beneath);
-        const auto cut = [&] {
-            const Dual<2> border = figure(ground.site);
-            return Layer_loss{.share = shape_coverage(border), .inside = border};
-        };
-        const Layer_loss loss = figure.stated() ? lifted.joined(cut()) : lifted;
+        const Layer_loss loss = fallen(ground, checks, crack, standing, hollow).joined(beneath);
 
         // --- [SECTION]
 
@@ -201,9 +192,9 @@ struct Plaster_sample {
         };
         const Surface_state bare = loss.share.value > 0.5F ? ground.with<&Surface_state::age>(metal::min(ground.age, loss.since)) : ground;
         const Surface_state seen = area.value > 0.0F ? covering() : bare;
-        const Surface_state tied = fibers.spanning(seen, lie, lifted.inside, 0.5F * standing);
+        const Surface_state tied = fibers.spanning(seen, lie, loss.inside, 0.5F * standing);
         const Dual<2> plane = (faced ? ground.bed : ground.coat).without_unresolved_variance() + (mending ? 0.0F : thickness);
-        return Plaster_sample{tied.with<&Surface_state::bed>(plane), mending ? torn.joined(lifted) : lifted};
+        return Plaster_sample{tied.with<&Surface_state::bed>(plane), mending ? torn.joined(loss) : loss};
     };
     return thickness > 0.0F ? plastered() : Plaster_sample{ground, torn};
 }
