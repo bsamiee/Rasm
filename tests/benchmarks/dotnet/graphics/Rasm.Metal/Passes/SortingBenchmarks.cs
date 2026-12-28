@@ -34,24 +34,22 @@ public class SortingBenchmarks : FramePassBenchmarks {
 
     private protected override int ExpectedStages
         => Regime switch {
-            SortingRegime.HorizontalSpans => 2,
+            SortingRegime.HorizontalSpans => 4,
             SortingRegime.TailQuantiles => 3,
         };
 
     private protected override PixelPass PassAt(int slot)
         => Regime switch {
-            SortingRegime.HorizontalSpans => Spans(SortDirection.Right),
+            SortingRegime.HorizontalSpans => new PixelPass.Sorted(new PixelPass.Frame(), new SortOrder.Spans(SortMetric.Luma, GradingStyle.Linear, Gamut.Acescg, 0f, 1f)),
             SortingRegime.TailQuantiles => new PixelPass.Measured(new PixelPass.Frame(), new Measurement.Percentiles(0.00005f, 0.99995f, Gamut.Acescg)),
         };
 
     [Benchmark]
     public MTLCommandBufferStatus Sort() => SubmitNextFrame();
 
-    private static PixelPass Spans(SortDirection direction) => direction.Sorted(new PixelPass.Frame(), SortMetric.Luma, GradingStyle.Linear, Gamut.Acescg, 0f, 1f);
-
     private protected override void RequireResult(FrameTextures frame, Vector4[] pixels)
         => DigestValidator.Require(nameof(Sort), Regime switch {
-            SortingRegime.HorizontalSpans => SpansConserved(frame, pixels, SortDirection.Right),
+            SortingRegime.HorizontalSpans => SpansConserved(frame, pixels),
             SortingRegime.TailQuantiles => QuantilesMatched(frame, pixels, 0.00005f, 0.99995f),
         });
 
@@ -65,23 +63,20 @@ public class SortingBenchmarks : FramePassBenchmarks {
         return Luminance(Vector4.Abs(pixel)) * operations / (1d - operations);
     }
 
-    private bool SpansConserved(FrameTextures frame, Vector4[] pixels, SortDirection direction) {
+    private bool SpansConserved(FrameTextures frame, Vector4[] pixels) {
         Vector4[] source = ReadPixels(frame.Read);
-        (int rows, int length, int stride) = direction.Transposed ? (Extent.Width, Extent.Height, Extent.Width) : (Extent.Height, Extent.Width, 1);
         return !source.AsSpan().SequenceEqual(pixels) && Enumerable.Range(0, source.Length).All(index => {
             Vector4 before = source[index];
             Vector4 after = pixels[index];
-            bool start = direction.Transposed ? index < stride : index % length is 0;
-            Vector4 left = start ? after : pixels[index - stride];
+            Vector4 left = index % Extent.Width is 0 ? after : pixels[index - 1];
             return Luminance(before) - Rounding(before) > 1d || Luminance(before) + Rounding(before) < 0d
                 ? before == after
                 : Luminance(left) + Rounding(left) > 1d || Luminance(after) < Rounding(after)
                     || Luminance(left) - Rounding(left) <= Luminance(after) + Rounding(after);
-        }) && new[] { 0, rows / 2, rows - 1 }.All(row => {
-            int start = direction.Transposed ? row : row * length;
+        }) && new[] { 0, Extent.Height / 2, Extent.Height - 1 }.All(row => {
             return Ordered(source).SequenceEqual(Ordered(pixels));
 
-            IEnumerable<Vector4> Ordered(Vector4[] plane) => Enumerable.Range(0, length).Select(index => plane[start + index * stride]).OrderBy(static pixel => (pixel.X, pixel.Y, pixel.Z, pixel.W));
+            IEnumerable<Vector4> Ordered(Vector4[] plane) => plane.Skip(row * Extent.Width).Take(Extent.Width).OrderBy(static pixel => (pixel.X, pixel.Y, pixel.Z, pixel.W));
         });
     }
 
