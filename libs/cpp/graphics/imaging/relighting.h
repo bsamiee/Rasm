@@ -105,8 +105,9 @@ MEANING("Passes that light a scene again from its depth. It starts from the scen
     imaging_relighting_role) size_t
     imaging_relight_plan(const imaging_relit_scene* _Nonnull scene, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
-[[gnu::nothrow]] MEANING("Light of a rig as a picture without a subject: what a surface shows that faces the camera in the middle and turns away to a quarter turn at the edges") size_t
-imaging_rig_picture_plan(const imaging_rig_picture* _Nonnull picture, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]]
+MEANING("Light of a rig as a picture without a subject: what a surface shows that faces the camera in the middle and turns away to a quarter turn at the edges") RECORD(imaging_relighting_role) size_t
+    imaging_rig_picture_plan(const imaging_rig_picture* _Nonnull picture, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #ifdef __cplusplus
 }
