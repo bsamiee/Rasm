@@ -14,6 +14,13 @@ namespace Rasm.Imaging.Depth;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+public enum SurfaceFacing {
+    Any,
+    Up,
+    Down,
+    Side,
+}
+
 [Description("Parallel lines, dashes, dots or strokes in one ink, with lengths in spacings of the print and a pen in points of the page")]
 public sealed record SurfaceMark([property: Description("Its angle turns from the direction of the print")] HatchFamily Family) {
     [Description("Ink of these marks in place of that of the print")]
@@ -24,6 +31,12 @@ public sealed record SurfaceMark([property: Description("Its angle turns from th
 
     [Description("Cutting plane whose faces are marked, counted from one, with zero for surfaces no plane opened. Without one all are")]
     public Option<uint> Cut { get; init; }
+
+    [Description("Face of the shared frame that takes this ink")]
+    public SurfaceFacing Facing { get; init; }
+
+    [Description("Plane of this mark in place of the shared projection")]
+    public Option<ScenePlane> Plane { get; init; }
 
     internal Seq<SurfaceMark> Crossed(float onset, float full)
         => [this, this with { Family = Family with { Angle = Family.Angle + Angle.FromDegrees(90d), Marks = Family.Marks with { Onset = onset, Full = full } } }];

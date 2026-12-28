@@ -264,10 +264,12 @@ auto planned(const viewport_marking& marking, const scheduling_request& request)
     const auto rows = borrowed(marking.rows, stated.count);
     const auto sheets = borrowed(marking.sheets, marking.sheet_count);
     const auto fewest = stated.paper == viewport_paper_screen ? 0.0 : 1.0 + (stated.paper == viewport_paper_cut ? 1.0 : 0.0);
-    return every(flat("marks.camera.camera.lens", stated.camera), within_limits(marking), within("sheet_count", sheets.size(), fewest, 1.0 + double{viewport_section_most_planes}))
+    return every(
+        flat("marks.camera.camera.lens", stated.camera), within_limits(marking), within("sheet_count", sheets.size(), fewest, 1.0 + double{viewport_section_most_planes} + double{viewport_most_marks}))
         .and_then([&] {
-            return each_row(rows, [](const viewport_mark& mark, std::uint32_t row) static {
+            return each_row(rows, [&](const viewport_mark& mark, std::uint32_t row) {
                 return every(entry_within_limits<&viewport_marking::rows>(mark, row),
+                    within("rows.sheet", mark.sheet, 0.0, sheets.empty() ? 0.0 : static_cast<double>(sheets.size() - 1U), row),
                     within("rows.family.spacing", mark.family.spacing, least_normal, greatest_finite, row),
                     within("rows.family.lengths", repeat_of(mark.family), least_normal, greatest_finite, row));
             });
@@ -280,14 +282,16 @@ auto planned(const viewport_marking& marking, const scheduling_request& request)
             const auto frame = stated.paper == viewport_paper_screen ? seated(marking) : seated(sheets.front(), scene, solid);
             const auto cuts = sheets | std::views::drop(1) | std::views::transform([&](const viewport_sheet& sheet) { return seated(sheet, scene, false); }) | std::ranges::to<std::vector>();
             const auto padding = std::vector<simd_double2>(3U - frame.starts.size());
-            const auto froms = std::views::concat(padding, frame.starts, cuts | std::views::transform(&Seat::starts) | std::views::join);
-            const auto starts =
-                froms
-                | std::views::transform([&](simd_double2 from) {
-                      return rows | std::views::transform([&, from](const viewport_mark& mark) { return start_of(mark.family, from / double{stated.unit}, largest); }) | std::ranges::to<std::vector>();
-                  })
-                | std::views::join
-                | std::ranges::to<std::vector>();
+            const auto froms = std::views::concat(padding, frame.starts, cuts | std::views::take(viewport_section_most_planes) | std::views::transform(&Seat::starts) | std::views::join);
+            const auto starts = froms
+                                | std::views::transform([&](simd_double2 from) {
+                                      return rows | std::views::transform([&](const viewport_mark& mark) {
+                                          const auto origin = mark.sheet > 0U ? cuts[mark.sheet - 1U].starts.front() : from;
+                                          return start_of(mark.family, origin / double{stated.unit}, largest);
+                                      }) | std::ranges::to<std::vector>();
+                                  })
+                                | std::views::join
+                                | std::ranges::to<std::vector>();
             const auto planes = cuts | std::views::transform(&Seat::plane) | std::ranges::to<std::vector>();
             auto marks = stated;
             marks.frame = frame.plane;

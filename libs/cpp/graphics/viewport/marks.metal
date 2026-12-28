@@ -53,43 +53,42 @@ inline auto marked(const viewport_marks& marks,
     const bool cut = marks.paper == viewport_paper_cut && surface.identity.cut > 0U;
     const viewport_plane sheet = cut ? viewport_plane(cuts[surface.identity.cut - 1U]) : marks.frame;
     const metal::float3x3 frame(float3(sheet.across), float3(sheet.up), sheet.normal());
-    const auto laid = [&](const uint side, const float2 point, const metal::float2x2 step) {
-        return held_apart(point, step, marks, [&](const float2 at, const metal::float2x2 across, const float grown, const uint parts) {
-            return fold(Steps<viewport_most_marks>(marks.count), premultiply(float4(marks.ground)), [&](const uint index, const float4 held) {
-                const viewport_mark mark = rows[index];
-                const bool chosen = (mark.material == viewport_every_surface || mark.material == surface.identity.material) && (mark.cut == viewport_every_surface || mark.cut == surface.identity.cut);
-                const auto inked = [&] {
-                    return source_over(held,
-                        premultiply(float4(mark.ink),
-                            hatch_coverage(with<&shading_hatch_family::pen>(mark.family, mark.family.pen / marks.pixel),
-                                at,
-                                across,
-                                darkness,
-                                branch(marks.seed, index),
-                                hatch_grown(starts[side * marks.count + index], grown, parts))));
-                };
-                return chosen ? inked() : held;
-            });
-        });
-    };
+    const float3 normal = surface.normal * metal::float3x3(float3(marks.frame.across), float3(marks.frame.up), marks.frame.normal());
+    const bool model = !cut && (marks.paper == viewport_paper_model || marks.paper == viewport_paper_cut);
     const auto placed = [&](const uint axis) {
+        const viewport_facing facing = axis < 2U ? viewport_facing_side : normal.z < 0.0F ? viewport_facing_down : viewport_facing_up;
         const auto project = [&](const float3 way) {
             const float3 held = way * frame;
-            return axis == 0U ? held.yz : axis == 1U ? held.xz : held.xy;
+            return !model ? held.xy : axis == 0U ? held.yz : axis == 1U ? held.xz : held.xy;
         };
-        return laid(cut ? 2U + surface.identity.cut : axis, project(surface.position - float3(sheet.origin)), metal::float2x2(project(steps[0]), project(steps[1])));
+        const bool screen = marks.paper == viewport_paper_screen;
+        const float2 point = screen ? marks.pixel * shading::sample_position(pixel) * float2(1.0F, -1.0F) : project(surface.position - float3(sheet.origin));
+        const metal::float2x2 step = screen ? metal::float2x2(float2(marks.pixel, 0.0F), float2(0.0F, -marks.pixel)) : metal::float2x2(project(steps[0]), project(steps[1]));
+        const uint side = cut ? 2U + surface.identity.cut : model ? axis : 2U;
+        return fold(Steps<viewport_most_marks>(marks.count), premultiply(float4(marks.ground)), [&](const uint index, const float4 held) {
+            const constant viewport_mark& mark = rows[index];
+            const bool chosen = (mark.material == viewport_every_surface || mark.material == surface.identity.material) && (mark.cut == viewport_every_surface || mark.cut == surface.identity.cut)
+                                && (mark.facing == viewport_facing_any || mark.facing == facing);
+            const auto inked = [&](const float2 place, const metal::float2x2 span) {
+                return held_apart(place, span, marks, [&](const float2 at, const metal::float2x2 across, const float grown, const uint parts) {
+                    return premultiply(float4(mark.ink),
+                        hatch_coverage(with<&shading_hatch_family::pen>(mark.family, mark.family.pen / marks.pixel),
+                            at,
+                            across,
+                            darkness,
+                            branch(marks.seed, index),
+                            hatch_grown(starts[side * marks.count + index], grown, parts)));
+                });
+            };
+            const auto own = [&] {
+                const viewport_plane plane = cuts[mark.sheet - 1U];
+                const metal::float2x3 axes(float3(plane.across), float3(plane.up));
+                return inked(plane.place(surface.position), metal::float2x2(steps[0] * axes, steps[1] * axes));
+            };
+            return chosen ? source_over(held, mark.sheet > 0U ? own() : inked(point, step)) : held;
+        });
     };
-    const auto shown = [&] { return laid(2U, marks.pixel * shading::sample_position(pixel) * float2(1.0F, -1.0F), metal::float2x2(float2(marks.pixel, 0.0F), float2(0.0F, -marks.pixel))); };
-    switch (marks.paper) {
-    case viewport_paper_screen:
-        return shown();
-    case viewport_paper_plane:
-    case viewport_paper_ground:
-        return placed(2U);
-    case viewport_paper_model:
-    case viewport_paper_cut:
-        return cut ? placed(2U) : viewport::facing_planes(surface.normal * frame, marks.sharpness, placed);
-    }
+    return viewport::facing_planes(normal, marks.sharpness, placed);
 }
 
 inline auto faded(const float reach, const float distance) -> float {

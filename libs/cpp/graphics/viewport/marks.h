@@ -25,11 +25,15 @@ typedef enum __attribute__((enum_extensibility(closed))) viewport_paper : uint32
     viewport_paper_cut MEANING("The plane that opened each cut, bound beside the marks. Surfaces of the model take the planes of the frame")
 } viewport_paper;
 
+typedef enum __attribute__((enum_extensibility(closed))) viewport_facing : uint32_t { viewport_facing_any, viewport_facing_up, viewport_facing_down, viewport_facing_side } viewport_facing;
+
 typedef struct viewport_mark {
     shading_hatch_family family MEANING("Lines, dashes, dots or strokes, their lengths in units of the pattern and their pen in points");
     packed_float4 ink;
     uint32_t material MEANING("Material marked, viewport_every_surface for each");
     uint32_t cut MEANING("Cutting plane whose surfaces are marked, counted from 1, 0 for surfaces no plane opened, viewport_every_surface for all");
+    viewport_facing facing MEANING("Side of the shared frame that takes the ink");
+    uint32_t sheet MEANING("Plane to project this mark onto, counted from 1 after the shared sheet. 0 follows the paper");
 } viewport_mark;
 
 typedef struct SUBJECT(form) viewport_marks {
@@ -113,7 +117,7 @@ typedef struct viewport_sheet {
 typedef struct SUBJECT(form) viewport_marking {
     viewport_marks marks;
     const viewport_mark* _Nonnull rows;
-    const viewport_sheet* _Nullable sheets MEANING("The plane of the marks, then the plane of each cut. Marks on the picture read none");
+    const viewport_sheet* _Nullable sheets MEANING("The plane of the marks, then the plane of each cut, then any other planes the marks name. Marks on the picture read none");
     shading_camera_view whole MEANING("Camera of the whole picture where this one is a tile of it, as shading_camera_part makes them. A lens without pixels for a picture by itself");
     double scene MEANING("Place in the world that positions and the camera are measured from, which has to lie beside the view")[3];
     double visible PARAMETER(parameter_unit_meter,
@@ -127,7 +131,7 @@ typedef struct SUBJECT(form) viewport_marking {
 static_assert(sizeof(viewport_sheet) == 72U && alignof(viewport_sheet) == 8U);
 #endif
 
-static_assert(sizeof(viewport_mark) == 140U && alignof(viewport_mark) == 4U);
+static_assert(sizeof(viewport_mark) == 148U && alignof(viewport_mark) == 4U);
 static_assert(__builtin_offsetof(viewport_mark, ink) == 116U && __builtin_offsetof(viewport_mark, material) == 132U);
 static_assert(sizeof(viewport_marks) == 304U && alignof(viewport_marks) == 4U);
 static_assert(__builtin_offsetof(viewport_marks, paper) == 196U && __builtin_offsetof(viewport_marks, weights) == 232U && __builtin_offsetof(viewport_marks, ground) == 256U);

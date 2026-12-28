@@ -11,8 +11,8 @@ public import ViewportLayout
 // --- [ROWS]
 
 extension viewport_mark {
-    public init(_ family: shading_hatch_family, ink: SIMD4<Float>, on material: UInt32 = viewport_every_surface, cut plane: UInt32 = viewport_every_surface) {
-        self.init(family: family, ink: ink, material: material, cut: plane)
+    public init(_ family: shading_hatch_family, ink: SIMD4<Float>, on material: UInt32 = viewport_every_surface, cut plane: UInt32 = viewport_every_surface, facing: viewport_facing = .any, sheet: UInt32 = 0) {
+        self.init(family: family, ink: ink, material: material, cut: plane, facing: facing, sheet: sheet)
     }
 
     public static func hatch(
@@ -45,11 +45,11 @@ extension viewport_marks { public static let capped = drawn.with { marks in (mar
 
 extension ViewportSurfaces {
     public func marked(
-        _ rows: [viewport_mark], as marks: viewport_marks = .drawn, on plane: ViewportPlane = .ground, toned light: (any MTLTexture)? = nil, into ink: any MTLTexture
+        _ rows: [viewport_mark], as marks: viewport_marks = .drawn, on plane: ViewportPlane = .ground, sheets additional: [ViewportPlane] = [], toned light: (any MTLTexture)? = nil, into ink: any MTLTexture
     ) throws(RenderingError) -> Pass.Plan {
         try RenderingError.require(none: viewport_marks.refusals(of: Double(rows.count), at: \.count))
-        let held = rows.map { row in viewport_mark(row.family.held, ink: row.ink, on: row.material, cut: row.cut) }
-        let sheets = ([plane] + cuts).map(\.sheet)
+        let held = rows.map { row in viewport_mark(row.family.held, ink: row.ink, on: row.material, cut: row.cut, facing: row.facing, sheet: row.sheet) }
+        let sheets = ([plane] + cuts + additional).map(\.sheet)
         let (scene, visible) = ((camera.origin.x, camera.origin.y, camera.origin.z), camera.visibleHeight ?? 0)
         var record = marks.held
         (record.camera, record.pixel, record.count) = (try camera.view(of: ink), pixel, UInt32(clamping: held.count))

@@ -216,30 +216,32 @@ internal static class Surfaces {
         (viewport_paper kind, Seq<ScenePlane> planes, float sharpness) = print.Sheet switch {
             MarkSheet.Model model => (model.Cuts.IsEmpty ? viewport_paper.model : viewport_paper.cut, model.Plane.Cons(model.Cuts), model.Sharpness),
             MarkSheet.Flat flat => (flat.Grounded ? viewport_paper.ground : viewport_paper.plane, Seq(flat.Plane), 0f),
-            MarkSheet.Screen => (viewport_paper.screen, Seq<ScenePlane>(), 0f),
+            MarkSheet.Screen => (viewport_paper.screen, Seq(ScenePlane.Level), 0f),
         };
         bool shown = print.Sheet is MarkSheet.Screen;
         Vector4 ink = view.Working.Linear(print.Ink);
+        ScenePlane[] sheets = [.. planes, .. print.Marks.Bind(static mark => mark.Plane.ToSeq()).Distinct()];
         viewport_marking marking = new() {
             marks = new viewport_marks {
-                camera = view.Camera.Metric(), paper = kind, pixel = pixel, unit = shown ? apart : print.Pitch.Map(static pitch => (float)pitch.Meters).IfNone(1e-6f),
+                camera = view.Camera.Metric(), frame = Placed(ScenePlane.Level, view.Origin), paper = kind, pixel = pixel, unit = shown ? apart : print.Pitch.Map(static pitch => (float)pitch.Meters).IfNone(1e-6f),
                 least = shown ? 0f : apart, growth = print.Growth, steps = print.Pitch.Bind(_ => print.Steps).Map(static steps => (float)steps).IfNone(float.PositiveInfinity),
                 aspect = print.Aspect, sharpness = sharpness, softness = print.Softness, weights = print.Weights.IfNone(view.Working.Luminance),
                 tone = new Vector2(print.Tone.Low, print.Tone.High), gamma = print.ToneGamma, ground = view.Working.Linear(print.Paper),
                 outline = print.OutlineInk.Map(view.Working.Linear).IfNone(ink), outline_width = Points(print.Outline),
                 reach = print.Reach.Map(static reach => (float)reach.Meters).IfNone(float.PositiveInfinity), count = (uint)print.Marks.Count, seed = unchecked((uint)print.Seed),
             },
-            rows = pins.Of<viewport_mark>(print.Marks.Map(mark => Row(mark, print.Angle, mark.Ink.Map(view.Working.Linear).IfNone(ink))).ToArray()),
-            sheets = pins.Of<viewport_sheet>(planes.Map(Sheet).ToArray()), sheet_count = (uint)planes.Count, whole = view.Window.Whole(view.Camera.Metric()),
+            rows = pins.Of<viewport_mark>(print.Marks.Map(mark => Row(mark, sheets, print.Angle, mark.Ink.Map(view.Working.Linear).IfNone(ink))).ToArray()),
+            sheets = pins.Of<viewport_sheet>(Array.ConvertAll(sheets, Sheet)), sheet_count = (uint)sheets.Length, whole = view.Window.Whole(view.Camera.Metric()),
             visible = view.Height.Map(static height => (double)height.Meters).IfNone(0d),
         };
         Place(view.Origin).CopyTo(marking.scene);
         return marking;
     }
 
-    private static viewport_mark Row(SurfaceMark mark, UnitsNet.Angle turn, Vector4 ink)
+    private static viewport_mark Row(SurfaceMark mark, ScenePlane[] sheets, UnitsNet.Angle turn, Vector4 ink)
         => new() {
             family = (mark.Family with { Angle = mark.Family.Angle + turn }).Parameters(), ink = ink,
+            facing = (viewport_facing)mark.Facing, sheet = mark.Plane.Map(plane => (uint)Array.IndexOf(sheets, plane, 1)).IfNone(0u),
             material = mark.Material.IfNone((uint)InternalMetalTypes.viewport_every_surface), cut = mark.Cut.IfNone((uint)InternalMetalTypes.viewport_every_surface),
         };
 
