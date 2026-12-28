@@ -272,13 +272,11 @@ internal static class ExrOutput {
     }
 
     private static IO<Unit> Stored(Chunks chunks, PartPlan part, int level, int top, Seq<Rows> rows, Seq<Reduction> below)
-        => from written in Blocks(chunks, part, level, top, rows)
-           from reduced in below.Head.Match(
+        => Blocks(chunks, part, level, top, rows).Bind(_ => below.Head.Match(
                Some: next => IO.lift(() => next.Reduced(top, rows)).Bind(ready => ready.Match(
                    Some: band => Stored(chunks, part, level + 1, band.Top, band.Rows, below.Tail),
                    None: static () => unitIO)),
-               None: static () => unitIO)
-           select reduced;
+               None: static () => unitIO));
 
     private static IO<Unit> Blocks(Chunks chunks, PartPlan part, int level, int top, Seq<Rows> rows) {
         Rectangle area = rows[0].Area;
