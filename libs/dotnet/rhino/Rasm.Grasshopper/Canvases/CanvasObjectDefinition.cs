@@ -1,4 +1,5 @@
 using Eto.Drawing;
+using Grasshopper2.Data;
 using Grasshopper2.Doc;
 using Grasshopper2.Eto.Drawing;
 using Grasshopper2.UI.Canvas;
@@ -48,7 +49,7 @@ public sealed class CanvasObjectScope<TState> where TState : notnull {
 
     public IO<Unit> Edit(Canvas canvas, RectangleF frame)
         => (from current in State.Read
-            from edited in CanvasView.Edit(canvas, frame, Owner, current, next => Seq(ObjectValue.Storing(Owner, s_key, next)))
+            from edited in canvas.EditInline(Owner, frame, Garden.Pear(current), next => Seq(ObjectValue.Storing(Owner, s_key, next.Item)))
             select unit).OnMainThread;
 }
 

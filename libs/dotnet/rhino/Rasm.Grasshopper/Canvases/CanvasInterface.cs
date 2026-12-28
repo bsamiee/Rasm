@@ -31,7 +31,7 @@ public sealed record CanvasInterface<TState>(Interface<TState> Interface, Func<C
     public Option<Key> LayoutKey { get; init; }
     public required TimeProvider Clock { get; init; }
 
-    public CanvasExtension Extension => new CanvasExtension.Attached(Opened);
+    public IO<Unit> Attach(Canvas canvas) => canvas.InDocument(document => Opened(canvas, document));
 
     private IO<Unit> Opened(Canvas canvas, Document document)
         => from control in Scopes.Acquired(IO.lift(() => new InterfaceControl(Clock)))

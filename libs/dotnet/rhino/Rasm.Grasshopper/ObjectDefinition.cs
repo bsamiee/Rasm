@@ -50,7 +50,7 @@ public abstract record ObjectDefinition(Guid Id) {
 
     internal Unit Panelled(IDocumentObject owner, InputPanel panel, Seq<BarItem> rows)
         => ignore(Session.Run(IO.lift(() => (rows + Rows(owner)).Iter(row => panel.AddBar(drawCategoryLabels: false, row)))
-            .Bind(_ => Panel(owner, panel)) >> EditorExtension.Panelled(owner, panel)));
+            .Bind(_ => Panel(owner, panel)) >> EditorCommands.Panelled(owner, panel)));
 
     internal IIcon Iconed(Type marker, Func<IIcon> fallback)
         => Icon.Match(Some: static create => create(), None: () => ComponentIcons.Conventional(marker.Assembly, marker.Name).IfNone(fallback));

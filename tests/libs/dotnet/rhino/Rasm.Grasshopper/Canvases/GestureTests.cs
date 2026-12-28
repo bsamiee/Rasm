@@ -37,11 +37,11 @@ public sealed class GestureTests {
             let relay = new Relay()
             from placed in IO.lift(() => Assert.True(document.Objects.Add(relay)))
             let state = ObjectValue.Of(relay, nameof(Access), Access.Item, relay.Nomen)
-            let choices = Assert.IsType<CanvasAction.Choice>(CanvasAction.Choose(state, [
+            let choices = Assert.IsType<CanvasAction.Choice>(CanvasCommand.Choose(relay.Nomen, state, [
                 (new(nameof(Access.Tree), ""), Access.Tree),
                 (new(nameof(Access.Twig), ""), Access.Twig),
                 (new(nameof(Access.Item), ""), Access.Item),
-            ]))
+            ]).Action)
             from selected in choices.Items[0].Select
             from stored in state.Read
             from after in choices.Checked.Read

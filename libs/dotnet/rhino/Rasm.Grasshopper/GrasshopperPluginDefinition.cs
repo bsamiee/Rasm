@@ -1,4 +1,5 @@
 using Grasshopper2;
+using Grasshopper2.UI;
 using Grasshopper2.UI.Icon;
 using Rasm.Grasshopper.Canvases;
 using Rasm.Grasshopper.Styling;
@@ -19,8 +20,8 @@ public sealed record GrasshopperPluginDefinition {
     public Option<FolderPath> Documentation { get; init; }
     public Admission Admission { get; init; }
     public Seq<GrasshopperTheme> Themes { get; init; }
-    public Seq<EditorExtension> Editor { get; init; }
-    public Seq<CanvasExtension> Canvas { get; init; }
+    public Seq<CanvasCommand> Commands { get; init; }
+    public Option<Func<Editor, IO<Unit>>> Editor { get; init; }
     public IO<Unit> Loaded { get; init; } = IO.pure(unit);
 }
 

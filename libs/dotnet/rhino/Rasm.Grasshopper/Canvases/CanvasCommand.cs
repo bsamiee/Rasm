@@ -10,7 +10,6 @@ using Grasshopper2.UI.Canvas;
 using Grasshopper2.UI.Flex;
 using Grasshopper2.UI.Icon;
 using Grasshopper2.UI.Slider;
-using Grasshopper2.Undo;
 using Rasm.Editing;
 using Rasm.Grasshopper.Documents;
 using Rasm.RhinoCommon.Documents;
@@ -23,14 +22,39 @@ namespace Rasm.Grasshopper.Canvases;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record CanvasCommand(Nomen Nomen, CanvasAction Action) {
+public sealed record CanvasCommand {
+    public Nomen Nomen { get; init; }
+    internal CanvasAction Action { get; init; }
     public Keys Shortcut { get; init; }
     public Option<IIcon> Icon { get; init; }
-    public Seq<CommandPlace> Places { get; init; }
+    public bool Menu { get; init; }
+    public Option<Func<SelectionResult, bool>> Context { get; init; }
     public Seq<CanvasAllowance> Requires { get; init; }
     public Func<Canvas, bool> Enabled { get; init; } = static _ => true;
     public Func<SelectionResult, bool> EnabledAt { get; init; } = static _ => true;
-    public Option<VerbNoun> Undo { get; init; }
+
+    private CanvasCommand(Nomen nomen, CanvasAction action) => (Nomen, Action) = (nomen, action);
+
+    // --- [KINDS]
+
+    public static CanvasCommand Run(Nomen nomen, Func<Canvas, IO<Unit>> body) => new(nomen, new CanvasAction.Run(body));
+
+    public static CanvasCommand Run(Nomen nomen, Func<Canvas, SelectionResult, IO<Unit>> body) => new(nomen, new CanvasAction.Picked(body));
+
+    public static CanvasCommand Toggle(Nomen nomen, Preference<bool> state) => new(nomen, new CanvasAction.Toggle(state));
+
+    public static CanvasCommand Number(Nomen nomen, Preference<UiNumber> state, GripShape grip = GripShape.Label,
+        Option<Color> gripColour = default, Option<string> format = default, Option<string> iconState = default)
+        => new(nomen, new CanvasAction.Number(state, grip, gripColour, format, iconState));
+
+    public static CanvasCommand Choose<T>(Nomen nomen, Preference<T> state, params Seq<(Nomen Nomen, T Value)> choices) where T : notnull
+        => Choose(nomen, choices.Map(choice => (choice.Nomen, state.Write(choice.Value))).Strict(),
+            new(state.Read.Map(held => fun((int index) => Conversions.Same(held, choices[index].Value))), state.State.Changed));
+
+    public static CanvasCommand Choose(Nomen nomen, Seq<(Nomen Nomen, IO<Unit> Select)> choices, StateReading<Func<int, bool>> chosen)
+        => new(nomen, new CanvasAction.Choice(choices, chosen));
+
+    public static CanvasCommand Group(Nomen nomen, params Seq<CanvasCommand> commands) => new(nomen, new CanvasAction.Group(commands));
 
     // --- [EXECUTION]
 
@@ -38,7 +62,6 @@ public sealed record CanvasCommand(Nomen Nomen, CanvasAction Action) {
         => Requires.ForAll(allowance => allowance.Allowed(canvas.AllowedActions)) && Enabled(canvas)
             && Action switch {
                 CanvasAction.Picked => pick.IsSome,
-                CanvasAction.Edit => canvas.Document is not null,
                 CanvasAction.Run or CanvasAction.Number or CanvasAction.Toggle or CanvasAction.Group or CanvasAction.Choice => true,
             }
             && pick.ForAll(hit => ReferenceEquals(hit.Document, canvas.Document) && EnabledAt(hit) && hit.Kind switch {
@@ -76,12 +99,6 @@ public sealed record CanvasCommand(Nomen Nomen, CanvasAction Action) {
         => Action switch {
             CanvasAction.Run run => run.Body(canvas),
             CanvasAction.Picked picked => IO.lift(pick.ToFin(Fault.Of(RhinoReason.Missing, Nomen.Name))).Bind(hit => picked.Body(canvas, hit)),
-            CanvasAction.Edit edit =>
-                from document in IO.lift(() => Conversions.Required(canvas.Document, subject: Nomen.Name))
-                from edits in edit.Body(canvas)
-                from edited in document.Edit(Undo.IfNone(() => (Nomen.Name, "Objects")), IO.lift(() =>
-                    Fault.Unless(ReferenceEquals(document, canvas.Document) && Available(canvas, pick), RhinoReason.Declined, document.Identity).Map(_ => edits)))
-                select unit,
             CanvasAction.Toggle toggle => toggle.State.Read.Bind(active => toggle.State.Write(!active)),
             CanvasAction.Number number =>
                 from document in IO.lift(() => canvas.Document)
@@ -114,7 +131,17 @@ public sealed record CanvasCommand(Nomen Nomen, CanvasAction Action) {
                 .ShowModal()).OnMainThread >> IO.fail<Unit>(error))).OnMainThread, Nomen.Name));
     }
 
-    // --- [SELECTION]
+    // --- [READY]
+
+    public static Seq<CanvasCommand> Arrangement
+        => ObjectPlacement.Usual.Map(static place => Run(place(SnappingSettings.Default).Nomen, canvas =>
+            from placement in IO.lift(() => place(SnappingSettings.Current))
+            from edited in canvas.Document.Edit((placement.Nomen.Name, "Objects"), DocumentEdit.Arrange(ObjectQuery.Selected(), placement))
+            select unit) with {
+            Menu = true,
+            Requires = [CanvasAllowance.Drag],
+            Enabled = static canvas => canvas.Document is { Objects.SelectedCount: > 0 },
+        }).Strict();
 
     public static Seq<CanvasCommand> Selection
         => toSeq(Enum.GetValues<SelectionMode>()).Map(static mode => {
@@ -124,24 +151,24 @@ public sealed record CanvasCommand(Nomen Nomen, CanvasAction Action) {
                 SelectionMode.Exclude => ("Remove", "Removes from the selection"),
                 SelectionMode.Inverse => ("Toggle", "Toggles in the selection"),
             };
-            return new CanvasCommand(new Nomen($"{verb} Related Objects", $"{info} objects related to the selection"), new CanvasAction.Group(
+            return Group(new Nomen($"{verb} Related Objects", $"{info} objects related to the selection"),
                 (toSeq(Relationship.Items).Map(static relation => (Name: relation.Noun, Relation: relation, Depth: 1)) + Seq(
                     (Name: "All Upstream Objects", Relation: Relationship.Inputs, Depth: int.MaxValue),
                     (Name: "All Downstream Objects", Relation: Relationship.Outputs, Depth: int.MaxValue)))
-                .Map(item => new CanvasCommand(new Nomen($"{verb} {item.Name}", $"{info} the {item.Name} of the selected objects"), new CanvasAction.Run(canvas =>
-                    ObjectQuery.Selected().Related(item.Relation, item.Depth).Select(canvas.Document, mode).Map(unit)))).Strict())) {
-                Places = [new CommandPlace.Menu()],
+                .Map(item => Run(new Nomen($"{verb} {item.Name}", $"{info} the {item.Name} of the selected objects"), canvas =>
+                    ObjectQuery.Selected().Related(item.Relation, item.Depth).Select(canvas.Document, mode).Map(unit))).Strict()) with {
+                Menu = true,
                 Enabled = static canvas => canvas.AllowedActions.AllowObjectSelect && canvas.Document is { Objects.SelectedCount: > 0 },
             };
         }).Strict() + Seq(
-            new CanvasCommand(new Nomen("Select Connected Objects", "Selects both objects connected by this wire"), new CanvasAction.Picked(static (canvas, hit) =>
-                new ObjectQuery(ObjectQuery.Picked(hit).Find(canvas.Document).Map(Connectivity.GetConnectiveId).Strict()).Select(canvas.Document, SelectionMode.Include).Map(unit))) {
-                Places = [new CommandPlace.Context(Pick.Wire)],
+            Run(new Nomen("Select Connected Objects", "Selects both objects connected by this wire"), static (canvas, hit) =>
+                new ObjectQuery(ObjectQuery.Picked(hit).Find(canvas.Document).Map(Connectivity.GetConnectiveId).Strict()).Select(canvas.Document, SelectionMode.Include).Map(unit)) with {
+                Context = Some<Func<SelectionResult, bool>>(static hit => hit.Kind is Pick.Wire),
                 Enabled = static canvas => canvas.AllowedActions.AllowObjectSelect,
             },
-            new CanvasCommand(new Nomen("Find Objects", "Selects the objects whose name, nickname or type matches a wildcard pattern"), new CanvasAction.Run(Searching)) {
+            Run(new Nomen("Find Objects", "Selects the objects whose name, nickname or type matches a wildcard pattern"), Searching) with {
                 Shortcut = Application.Instance.CommonModifier | Keys.F,
-                Places = [new CommandPlace.Menu()],
+                Menu = true,
                 Enabled = static canvas => canvas.AllowedActions.AllowObjectSelect && canvas.Document is not null,
             });
 
@@ -187,20 +214,20 @@ public sealed record CanvasCommand(Nomen Nomen, CanvasAction Action) {
                 from items in radios.MapM(radio => Item(radio, canvas, pick, menu, refresh, Keys.None))
                 select items,
             CanvasAction.Toggle toggle =>
-                from command in Toggle(toggle, canvas, pick, (active, choose) => {
+                from command in Toggled(toggle, canvas, pick, (active, choose) => {
                     CheckCommand check = new() { MenuText = Nomen.Name, ToolTip = Nomen.Info, Checked = active };
                     check.Executed += (_, _) => choose(check.Checked);
                     return check;
                 }, static (check, active) => check.Checked = active, menu.IsSome, Accelerator(menu))
                 from item in Item(command, canvas, pick, menu, refresh, Accelerator(menu))
                 select Seq(item),
-            CanvasAction.Run or CanvasAction.Picked or CanvasAction.Edit or CanvasAction.Number =>
+            CanvasAction.Run or CanvasAction.Picked or CanvasAction.Number =>
                 IO.lift(() => Cmd.Create(Nomen.Name, Nomen.Info, (_, _) => Ran(canvas, pick, () => Effect(canvas, pick), None, Accelerator(menu)), canvas))
                     .Bind(command => Item(command, canvas, pick, menu, refresh, Accelerator(menu)))
                     .Map(static item => Seq(item)),
         };
 
-    internal IO<T> Toggle<T>(CanvasAction.Toggle toggle, Canvas canvas, Option<SelectionResult> pick,
+    internal IO<T> Toggled<T>(CanvasAction.Toggle toggle, Canvas canvas, Option<SelectionResult> pick,
         Func<bool, Action<bool>, T> create, Action<T, bool> show, bool follow = false, Keys accelerator = default) where T : notnull
         => Bound(toggle.Reading, canvas, pick, (active, set) => create(active, value => set(toggle.State.Write(value))), show, follow, accelerator);
 
@@ -247,42 +274,21 @@ public sealed record CanvasCommand(Nomen Nomen, CanvasAction Action) {
     }
 }
 
-public closed record CommandPlace {
-    public sealed record Menu : CommandPlace;
+internal closed record CanvasAction {
+    internal sealed record Run(Func<Canvas, IO<Unit>> Body) : CanvasAction;
 
-    public sealed record Context(Pick Kind) : CommandPlace {
-        public Func<SelectionResult, bool> Shown { get; init; } = static _ => true;
-    }
-}
+    internal sealed record Picked(Func<Canvas, SelectionResult, IO<Unit>> Body) : CanvasAction;
 
-public closed record CanvasAction {
-    public sealed record Run(Func<Canvas, IO<Unit>> Body) : CanvasAction;
-
-    public sealed record Picked(Func<Canvas, SelectionResult, IO<Unit>> Body) : CanvasAction;
-
-    public sealed record Edit(Func<Canvas, IO<Seq<DocumentEdit>>> Body) : CanvasAction;
-
-    public sealed record Toggle(Preference<bool> State) : CanvasAction {
+    internal sealed record Toggle(Preference<bool> State) : CanvasAction {
         internal StateReading<bool> Reading => new(State.Read, State.State.Changed);
     }
 
-    public sealed record Number(Preference<UiNumber> State) : CanvasAction {
-        public GripShape Grip { get; init; } = GripShape.Label;
-        public Option<Color> GripColour { get; init; }
-        public Option<string> Format { get; init; }
-        public Option<string> IconState { get; init; }
+    internal sealed record Number(Preference<UiNumber> State, GripShape Grip, Option<Color> GripColour, Option<string> Format, Option<string> IconState) : CanvasAction {
         internal StateReading<UiNumber> Reading => new(State.Read, State.State.Changed);
         internal IO<Unit> Set(decimal value) => State.Read.Bind(current => State.Write(current.WithValue(value)));
     }
 
-    public sealed record Choice(Seq<(Nomen Nomen, IO<Unit> Select)> Items, StateReading<Func<int, bool>> Checked) : CanvasAction;
+    internal sealed record Choice(Seq<(Nomen Nomen, IO<Unit> Select)> Items, StateReading<Func<int, bool>> Checked) : CanvasAction;
 
-    public sealed record Group(params Seq<CanvasCommand> Commands) : CanvasAction;
-
-    public static CanvasAction Choose<T>(Preference<T> state, Seq<(Nomen Nomen, T Value)> choices) where T : notnull
-        => new Choice(choices.Map(choice => (choice.Nomen, state.Write(choice.Value))).Strict(),
-            new(state.Read.Map(held => fun((int index) => Conversions.Same(held, choices[index].Value))), state.State.Changed));
-
-    public static CanvasAction Choose(Seq<(Nomen Nomen, Preference<bool> State)> choices)
-        => new Group(choices.Map(static choice => new CanvasCommand(choice.Nomen, new Toggle(choice.State))).Strict());
+    internal sealed record Group(Seq<CanvasCommand> Commands) : CanvasAction;
 }

@@ -125,7 +125,7 @@ public sealed record GrasshopperTheme(string Name) {
                     CanvasAppearance.Notify(target);
                     target.ScheduleRedraw();
                 }))).Held((skins.Lit, skins.Dim))
-            from styled in Preview.Traverse(style => CanvasEvents.InDocument(canvas, document => HeldPreview(document, style))).As()
+            from styled in Preview.Traverse(style => canvas.InDocument(document => HeldPreview(document, style))).As()
             select unit).OnMainThread;
 
     public IO<Unit> Scoped(Document document)
