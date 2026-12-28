@@ -83,7 +83,7 @@ public sealed record Shake(
     internal Matrix4x4 At(double seconds, HashSeed seed, PixelExtent extent)
         => WarpPoses.warp_shake_at(new Warp_shake {
             amplitude = Amplitude, rotation = float.Abs((float)Rotation.Radians), zoom = float.Abs(float.Log2(Zoom)), sway = Sway, tremor = Rate, tremble = Tremor,
-            coupling = Coupling, roughness = Roughness, octaves = (uint)Layers, seed = XxHash32.HashToUInt32(MemoryMarshal.AsBytes([seed])),
+            coupling = Coupling, roughness = Roughness, lacunarity = Lacunarity, octaves = (uint)Layers, seed = XxHash32.HashToUInt32(MemoryMarshal.AsBytes([seed])),
         }, seconds, extent.Point(Vector2.One));
 }
 
