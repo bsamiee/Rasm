@@ -121,6 +121,8 @@ public enum ParticleQuantity {
     [Description("Four even draws from 0 to 1 it keeps for life")] Draw = (int)simulation_particle_quantity.draw,
     [Description("Four even draws from 0 to 1 it shares with its parent and that one's other children")] Kin = (int)simulation_particle_quantity.kin,
     [Description("Place of its source in the design, counted from 0")] Source = (int)simulation_particle_quantity.source,
+    [Description("Meters along each axis, the place of its birth. An attraction whose center follows it draws each particle back to where it came from")] Home = (int)simulation_particle_quantity.home,
+    [Description("Color it was born with, linear and premultiplied")] Color = (int)simulation_particle_quantity.color,
 }
 
 public enum FieldChannel {

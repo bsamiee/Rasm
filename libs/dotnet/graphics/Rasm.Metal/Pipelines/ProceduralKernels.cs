@@ -53,6 +53,7 @@ internal static class ProceduralKernels {
             ProceduralField.Weather weather => Storms.Encode(weather, generated.Extent),
             ProceduralField.WetPane pane => Storms.Encode(pane, generated.Extent),
             ProceduralField.GroundWeather ground => Grounds.Encode(ground, generated.Extent),
+            ProceduralField.Sea sea => Waters.Encode(sea, generated.Extent),
             ProceduralField.Slice slice => Atmospheres.Encode(slice, generated.Extent),
             Shading shade => Surfaces.Encode(shade, generated.Extent),
             Matching match => ColorMatching.Encode(match, generated.Extent),
