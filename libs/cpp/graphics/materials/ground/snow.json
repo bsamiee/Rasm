@@ -113,10 +113,10 @@
     "material_thaw": {
         "mild_night": {
             "melt": 0.0082,
-            "ripening": 2.0,
+            "ripening": 1.4,
             "holding": 0.9,
             "wetness": 1.0,
-            "source": "A day at 3 degrees above freezing at 2.74 mm of water a degree, within the 1.6 to 6 of the USDA National Engineering Handbook 630, chapter 11. That clear ice takes nine times as long as the lightest snow is an estimate"
+            "source": "A day at 3 degrees above freezing at 2.74 mm of water a degree, within the 1.6 to 6 of the USDA National Engineering Handbook 630, chapter 11. Water that stands on ice melts it 110 to 170 percent faster than the ice beside it melts, Ryan and others 2025, https://doi.org/10.1038/s41467-025-62503-5, after measurements on Greenland, taken for snow whose pores are full. That clear ice takes nine times as long as the lightest snow is an estimate"
         },
         "warm_spell": { "base": "mild_night", "melt": 0.0329, "source": "The same rate over four such days" },
         "suncups": {
@@ -395,7 +395,7 @@
         "mild_day": {
             "width": 2.5,
             "synonyms": ["a day of thaw", "thaw on the south side first"],
-            "source": "Water that melts by the enhanced temperature index of Pellicciotti and others 2005, which rain and snow on a scene follow too: 0.05 mm an hour for each degree above freezing and 0.0094 for each watt of sunlight a square meter keeps. The sun of a clear day at 28 degrees, as over London early in February, adds 9.8 mm on a face turned to it, so level ground loses the 8.2 mm that 3 degrees melt by the 2.74 mm of the USDA National Engineering Handbook 630, a south slope of 40 degrees 12.7 and a north one 3.6. The light such snow keeps is worked out from those. Without air above freezing the sun melts nothing. What drips from an eave melts 50 mm of water more in a line, which is a choice. Hand the chain as sun the cosine between the face and that sun, by material_facing on a surface laid before the snow, and as eave the distance to a line or to drops",
+            "source": "Water that melts by the enhanced temperature index of Pellicciotti and others 2005, which rain and snow on a scene follow too: 0.05 mm an hour for each degree above freezing and 0.0094 for each watt of sunlight a square meter keeps. The sun of a clear day at 28 degrees, as over London early in February, adds 9.8 mm on a face turned to it, so level ground loses the 8.2 mm that 3 degrees melt by the 2.74 mm of the USDA National Engineering Handbook 630, a south slope of 40 degrees 12.7 and a north one 3.6. The light such snow keeps is worked out from those. Without air above freezing the sun melts nothing. Hollows of wheel ruts lie bare before their crests on Poly Haven Snow 04, CC0, and on two more scans but slightly, studies/evidence/references/concrete-and-ground.md [15]. No picture shows why. That water runs there and soaks the snow is the likely cause, and the depth at which it fills the pores an estimate. For ground that drains none hand the chain as bend the curvature of the ground before the snow, measured within 10 cm, and as gathering 3 cm. What drips from an eave melts 50 mm of water more in a line, which is a choice. Hand the chain as sun the cosine between the face and that sun, by material_facing on a surface laid before the snow, and as eave the distance to a line or to drops",
             "fields": {
                 "today": { "stage": "field_value", "value": 1.0, "least": 0.0, "most": 30.0 },
                 "day": { "stage": "field_value", "value": 0.0, "least": 0.0, "most": 30.0 },
@@ -403,6 +403,9 @@
                 "warmth": { "stage": "field_value", "value": 3.0, "unit": "kelvin_difference", "least": 0.0, "most": 12.0 },
                 "sun": { "stage": "field_value", "value": 0.47, "least": -1.0, "most": 1.0 },
                 "eave": { "stage": "field_value", "value": 1.0, "unit": "meter" },
+                "bend": { "stage": "field_value", "value": 0.0 },
+                "gathering": { "stage": "field_value", "value": 0.0, "unit": "meter", "least": 0.0, "most": 1.0 },
+                "hollow": { "stage": "field_combination", "operation": "product", "first": { "stage": "field_combination", "operation": "sum", "first": "bend", "second": "bend", "second_lane": "y", "share": 1.0 }, "other": -0.005, "share": 1.0 },
                 "wet": { "stage": "field_value", "value": 1.0, "least": 0.0, "most": 1.0 },
                 "lasted": {
                     "stage": "field_combination",
@@ -460,7 +463,7 @@
                     "share": 1.0
                 }
             },
-            "stages": [{ "stage": "material_thaw", "base": "mild_night", "name": "thaw", "melt": { "stage": "field_combination", "operation": "sum", "first": "melted", "second": "dripped", "share": 1.0 }, "wetness": "wet" }]
+            "stages": [{ "stage": "material_thaw", "base": "mild_night", "name": "thaw", "melt": { "stage": "field_combination", "operation": "sum", "first": "melted", "second": "dripped", "share": 1.0 }, "hollow": "hollow", "gathering": "gathering", "wetness": "wet" }]
         },
         "frosty_night": {
             "width": 1.5,
@@ -500,10 +503,22 @@
                         }
                     }
                 },
-                { "chain": "mild_day", "fields": { "today": "today", "day": { "stage": "field_value", "value": 0.6 }, "days": { "stage": "field_value", "value": 0.2 }, "warmth": { "stage": "field_value", "value": 2.0 }, "sun": "sun" } },
+                { "chain": "mild_day", "fields": { "today": "today", "day": { "stage": "field_value", "value": 0.6 }, "days": { "stage": "field_value", "value": 0.2 }, "warmth": { "stage": "field_value", "value": 2.0 }, "sun": "sun", "bend": { "stage": "material_curvature", "radius": 0.1, "surface": "leaves" }, "gathering": { "stage": "field_value", "value": 0.03, "unit": "meter" } } },
                 { "chain": "frosty_night", "fields": { "today": "today", "day": { "stage": "field_value", "value": 0.8 }, "up": "up" } },
-                { "chain": "mild_day", "fields": { "today": "today", "day": { "stage": "field_value", "value": 1.1 }, "days": { "stage": "field_value", "value": 0.9 }, "sun": "sun", "eave": "eave" } },
+                { "chain": "mild_day", "fields": { "today": "today", "day": { "stage": "field_value", "value": 1.1 }, "days": { "stage": "field_value", "value": 0.9 }, "sun": "sun", "eave": "eave", "bend": { "stage": "material_curvature", "radius": 0.1, "surface": "leaves" }, "gathering": { "stage": "field_value", "value": 0.03, "unit": "meter" } } },
                 { "chain": "frosty_night", "fields": { "today": "today", "day": { "stage": "field_value", "value": 2.1 }, "up": "up" } }
+            ]
+        },
+        "thawing_ruts": {
+            "width": 2.5,
+            "synonyms": ["snow melting in wheel ruts", "patchy snow", "bare hollows in snow"],
+            "source": "Snow on ruts in tilled earth after most of a day of thaw, as on Poly Haven Snow 04, CC0: with 20 mm of snow taken off, 0.26 of the lowest fifth of the ground still lies under it and 0.94 of the highest, studies/evidence/references/concrete-and-ground.md [15]. The bed, the depth of the snow and the days are choices",
+            "fields": { "today": { "stage": "field_value", "value": 0.85, "least": 0.0, "most": 30.0 }, "up": { "stage": "field_value", "value": [0.0, 0.0, 1.0, 0.0] } },
+            "stages": [
+                { "stage": "material_bed", "base": "tilled_earth" },
+                { "stage": "material_tracks", "base": "car", "strength": "tilled_loam", "name": "ruts" },
+                { "chain": "snowfall", "fields": { "today": "today", "depth": { "stage": "field_value", "value": 0.1, "unit": "meter" }, "up": "up" } },
+                { "chain": "mild_day", "fields": { "today": "today", "bend": { "stage": "material_curvature", "radius": 0.1, "surface": "ruts" }, "gathering": { "stage": "field_value", "value": 0.03, "unit": "meter" } } }
             ]
         },
         "winter": {
