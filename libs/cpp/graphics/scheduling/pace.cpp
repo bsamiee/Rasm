@@ -16,6 +16,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <expected>
 #include <format>
 #include <iterator>
@@ -209,18 +210,19 @@ extern "C" auto scheduling_clock_remaining(scheduling_clock* clock, scheduling_p
     const auto committed = read(clock->committed);
     const auto progress = std::max(entered, completed);
     const auto longest = lasting(scheduling_pace_most.command / scheduling_pace_least.share);
-    const auto rested = std::clamp(read(clock->next), progress, progress + longest);
+    const auto rested = std::clamp(-read(clock->next), progress, progress + longest);
     const auto since = committed > completed ? std::min(committed, progress) : rested;
     return static_cast<double>(since + lasting(resolved.timeout) - now) / nanoseconds;
 }
 
 extern "C" auto scheduling_clock_enter(scheduling_clock* clock, scheduling_pace pace, std::int64_t now, std::int64_t* claim) noexcept -> double {
-    const auto [command, share, _] = scheduling_pace_resolve(pace);
+    const auto [_, share, timeout] = scheduling_pace_resolve(pace);
     const auto next = read(clock->next);
-    const auto until = now + lasting(command / share);
-    const bool free = share >= scheduling_pace_most.share || (next <= now && exchanged(clock->next, next, until));
+    const auto available = std::abs(next);
+    const auto until = now + lasting(timeout);
+    const bool free = share >= scheduling_pace_most.share || (available <= now && exchanged(clock->next, next, until));
     *claim = free && share < scheduling_pace_most.share ? until : 0;
-    return free ? 0.0 : static_cast<double>(std::max(next - now, std::int64_t{1})) / nanoseconds;
+    return free ? 0.0 : static_cast<double>(std::max(available - now, std::int64_t{1})) / nanoseconds;
 }
 
 extern "C" auto scheduling_clock_commit(scheduling_clock* clock, scheduling_pace pace, std::int64_t now, std::int64_t* claim) noexcept -> std::uint32_t {
@@ -242,7 +244,7 @@ extern "C" auto scheduling_clock_land(scheduling_clock* clock, scheduling_pace p
     const auto counted = std::fmin(seconds, static_cast<double>(scheduling_pace_most.command));
     const auto rest = counted * (1.0 / static_cast<double>(scheduling_pace_resolve(pace).share) - 1.0);
     advance(clock->completed, ended);
-    const auto next = claim == 0 ? 0 : ended + static_cast<std::int64_t>(rest * nanoseconds);
+    const auto next = claim == 0 ? 0 : -ended - static_cast<std::int64_t>(rest * nanoseconds);
     std::atomic_ref{clock->next}.compare_exchange_strong(claim, next, std::memory_order_acq_rel);
     wake(clock->next);
 }
