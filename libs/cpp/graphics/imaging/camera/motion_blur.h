@@ -57,10 +57,7 @@ static inline imaging_motion_tiles imaging_motion_tiled(const packed_float2 span
 }
 
 static inline imaging_motion_tiles imaging_motion_blur_tiles(const imaging_motion_blur blur, const uint32_t width, const uint32_t height) {
-    const packed_float2 middle = {0.5F, 0.5F};
-    const float across = 0.5F * (__builtin_fabsf(blur.shutter.readout.x) + __builtin_fabsf(blur.shutter.readout.y));
-    const packed_float2 span = {imaging_shutter_moment(blur.shutter, blur.light.x, middle) - across, imaging_shutter_moment(blur.shutter, blur.light.y, middle) + across};
-    return imaging_motion_tiled(span, blur.reach * (float)(width < height ? width : height), width, height);
+    return imaging_motion_tiled(imaging_shutter_span(blur.shutter, blur.light), blur.reach * (float)(width < height ? width : height), width, height);
 }
 
 #pragma clang diagnostic pop
@@ -160,8 +157,6 @@ struct Moving_picture {
             return metal::distance(other, own) * metal::abs(when) > apart ? held.over(landed(at, other, when), discontinuity) : held;
         });
     }
-
-    auto seen(const float2 at, const float when) const -> Moved_light { return seen(at, velocity(at).offset, when); }
 
     auto uncovered(const float2 at, const float2 own, const float when) const -> float4 {
 #pragma METAL fp math_mode(safe)

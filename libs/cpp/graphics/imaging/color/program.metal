@@ -31,6 +31,7 @@ INSTANTIATE("halftone", stitchable, color_step, halftone_applied, metal_pixel_al
 INSTANTIATE("opaque", stitchable, color_step, opaque_applied, metal_pixel_alpha_straight);
 INSTANTIATE("reciprocal", stitchable, color_step, reciprocal_applied, metal_pixel_alpha_straight);
 INSTANTIATE("matte", stitchable, color_step, matte_applied, metal_pixel_alpha_straight);
+INSTANTIATE("world_position", stitchable, color_step, world_position_applied, metal_pixel_alpha_straight);
 INSTANTIATE("difference", stitchable, color_step, difference_applied, metal_pixel_alpha_premultiplied);
 
 [[stitchable]] auto unpremultiply(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 { return unpremultiply(color); }
@@ -48,6 +49,19 @@ INSTANTIATE("difference", stitchable, color_step, difference_applied, metal_pixe
 [[kernel]] void image_first_channel(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> input [[texture(1)]]) {
     const uint2 position = grid_position();
     output.write(float4(float3(input.read(position).r), 1.0F), position);
+}
+
+[[kernel]] void depth_meters(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> depth [[texture(1)]], constant shading_camera_depth& coding [[buffer(0)]]) {
+    const uint2 position = grid_position();
+    output.write(float4(float3(shading_camera_depth(coding)(depth.read(position).r)), 1.0F), position);
+}
+
+[[kernel]] void unit_normals(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> sums [[texture(1)]]) {
+    const uint2 position = grid_position();
+    const float3 sum = sums.read(position).rgb;
+    const float3 magnitude = metal::abs(sum);
+    output.write(float4(safe_normalize(sum / metal::max3(magnitude.x, magnitude.y, magnitude.z)), 1.0F), position);
 }
 
 [[kernel]] void signal_color(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Signal_color& parameters [[buffer(0)]]) {

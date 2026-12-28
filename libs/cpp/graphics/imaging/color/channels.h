@@ -1,5 +1,6 @@
 #pragma once
 
+#include "graphics/shading/camera.h"
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
@@ -47,9 +48,15 @@ typedef struct Matte_parameters {
     metal_table_texture table;
 } Matte_parameters;
 
+typedef struct World_position_parameters {
+    shading_camera_pose camera;
+    metal_packed_float4x4 axes MEANING("What turns a place in the world to the axes of the picture");
+} World_position_parameters;
+
 static_assert(sizeof(Channels_parameters) == 24U && alignof(Channels_parameters) == 8U);
 static_assert(sizeof(Difference_parameters) == 56U && alignof(Difference_parameters) == 8U);
 static_assert(sizeof(Matte_parameters) == 8U && alignof(Matte_parameters) == 8U);
+static_assert(sizeof(World_position_parameters) == 200U && alignof(World_position_parameters) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -64,6 +71,11 @@ inline auto channels_applied(const float4 color, const float2 point, const Chann
 inline auto opaque_applied(const float4 color, const float2) -> float4 { return float4(color.rgb, 1.0F); }
 
 inline auto reciprocal_applied(const float4 color, const float2) -> float4 { return float4(float3(1.0F / color.r), 1.0F); }
+
+inline auto world_position_applied(const float4 color, const float2 point, const World_position_parameters parameters) -> float4 {
+    const float3 place = (transform(parameters.axes) * float4(world_point(parameters.camera, point, color.r), 1.0F)).xyz;
+    return is_surface(color.r) && present(place) ? float4(place, 1.0F) : float4(0.0F);
+}
 
 inline auto difference_applied(const float4 color, const float2 point, const Difference_parameters parameters) -> float4 {
     const auto scaled = [&] {
