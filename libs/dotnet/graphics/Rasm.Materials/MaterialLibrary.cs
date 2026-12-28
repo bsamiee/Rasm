@@ -30,7 +30,8 @@ internal sealed unsafe record ShaderSources(Seq<material_shaders> Shaders, Mater
                 from code in MaterialReason.Found(path, IO.liftAsync(environment => File.ReadAllBytesAsync(path, environment.Token)))
                 from listing in IO.liftAsync(environment => File.ReadAllBytesAsync(Path.ChangeExtension(path, ".json"), environment.Token))
                     .Catch(static error => MaterialReason.IsAbsent(error), static _ => IO.pure("{}"u8.ToArray()))
-                select new ShaderSources(held.Shaders.Add(Of(pins.Of<byte>(code), code.Length, pins, listing)), held.Listing.With(MaterialListing.Read(listing)), held.Files.Add(path),
+                let source = shipped.IsEmpty ? Of(null, 0, pins, listing) with { path = pins.Text(path) } : Of(pins.Of<byte>(code), code.Length, pins, listing)
+                select new ShaderSources(held.Shaders.Add(source), held.Listing.With(MaterialListing.Read(listing)), held.Files.Add(path),
                     ContentKeys.Of(nameof(ShaderSources), hash => hash.Integer(held.Digest).Bytes(code).Bytes(listing))));
 }
 
@@ -73,7 +74,7 @@ public unsafe class MaterialLibrary : IDisposable {
     [Description("The one a design belongs to, else the default")]
     public static IO<MaterialLibrary> For(MaterialDesign design) => design.Library.Match(Succ: IO.pure, Fail: static _ => Default);
 
-    [Description("With presets and chains of a caller's own, each from a listing or from a shader library that has one beside it. A stage of their own forms where the library of this system was built with it")]
+    [Description("With presets and chains of a caller's own, each from a listing or from a shader library that has one beside it. The processor opens the native kernel library beside each file, such as plaster.so or libplaster.so for plaster.metallib")]
     public static IO<MaterialLibrary> Open(Seq<string> shaderLibraries = default)
         => Located((from pins in use(static () => new PinnedMemory())
                     from sources in ShaderSources.Read(pins, shaderLibraries)
@@ -128,7 +129,13 @@ public unsafe class MaterialLibrary : IDisposable {
     private static Error Refused(MaterialReason reason, object subject, material_error* error)
         => (nint)error switch {
             0 => Fault.Of(reason, subject),
-            _ => MaterialRefusal.Of(error).IfNone(() => Fault.Of(reason, Text(error->place) switch { "" => subject, var place => place }, inner: Error.New(Text(error->message)))),
+            _ => MaterialRefusal.Of(error).IfNone(() => {
+                string message = Text(error->message);
+                object at = Text(error->place) switch { "" => subject, var place => place };
+                return message.Length > 0 && (reason == MaterialReason.Missing || reason == MaterialReason.Unsupported)
+                    ? Error.New(0, message, Fault.Of(reason, at))
+                    : Fault.Of(reason, at, inner: Error.New(message));
+            }),
         };
 
     [Description("Runs a call that forms or compiles on a thread of its own")]
