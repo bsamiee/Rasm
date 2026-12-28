@@ -1,7 +1,6 @@
 using System.Runtime.InteropServices;
 using MaterialStudio.Delivery;
 using MaterialStudio.Editing;
-using MaterialStudio.Interface;
 using MaterialStudio.Library;
 using MaterialStudio.Surfaces;
 using Rasm.Editing;

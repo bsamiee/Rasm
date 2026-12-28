@@ -20,7 +20,7 @@ using Rasm.Skia.Sessions;
 using Rasm.Skia.Styling;
 using SkiaSharp;
 
-namespace MaterialStudio.Interface;
+namespace MaterialStudio;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

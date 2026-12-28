@@ -1,4 +1,3 @@
-using MaterialStudio.Interface;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
