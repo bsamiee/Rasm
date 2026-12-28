@@ -22,7 +22,18 @@ internal sealed record StyleEdits(string Name) {
 internal sealed record StyleLook(ViewportStyle Settled, ViewportStyle Shown, HashSet<Key> Idle, HashSet<Key> Stated);
 
 internal sealed record StyleVariation(Guid Id, VisualStyle Source, StyleEdits Edits) {
+    private sealed record Limits(StyleEdits Edits, Property<StyleEdits> Field) : IShapeReader<Fin<StyleEdits>> {
+        public Fin<StyleEdits> Read<T>() where T : notnull
+            => Field is Property<StyleEdits, T> field && field.Domain(Edits) is Domain<T>.Measured scale
+                && field.Read(Edits).ToSeq() is [var value] && scale.Nearest(value) is { Refusal.IsSome: true, At: var nearest }
+                ? field.Written(Edits, nearest)
+                : Edits;
+    }
+
     private sealed record Stored(Guid Id, string Source, Guid Basis, bool AsRegistered, StyleEdits Edits) {
+        internal Option<Stored> Bounded => Property.Derived<StyleEdits>().FoldM(Edits, static (edits, field) => field.Open(new Limits(edits, field)))
+            .As().ToOption().Map(edits => this with { Edits = edits });
+
         internal IO<StyleVariation> Open(Seq<VisualStyle> presets)
             => presets.Find(style => string.Equals(style.Name, Source, StringComparison.Ordinal) && style.Basis == Basis).Match(
                 Some: IO.pure,
@@ -154,7 +165,8 @@ internal sealed record StyleVariation(Guid Id, VisualStyle Source, StyleEdits Ed
     // --- [STORAGE]
 
     internal static IO<Seq<StyleVariation>> Read(Guid owner)
-        => StandardStyles.Read.Bind(presets => Held(owner).Bind(held => held.MapM(item => item.Open(presets))));
+        => StandardStyles.Read.Bind(presets => (Held(owner) | @catch(static error => error.Only(RhinoReason.Unreadable), IO.pure(Seq<Stored>())))
+            .Bind(held => held.MapM(item => item.Open(presets))));
 
     internal IO<Unit> Save(Guid owner) {
         StyleVariation clean = Named();
@@ -167,7 +179,7 @@ internal sealed record StyleVariation(Guid Id, VisualStyle Source, StyleEdits Ed
         => Held(owner).Bind(held => Setting(owner).Write(Some(change(held.Filter(style => style.Id != replaced)).Strict())));
 
     private static IO<Seq<Stored>> Held(Guid owner)
-        => (Setting(owner).Read | @catch(static error => error.Only(RhinoReason.Unreadable), static _ => IO.pure(Option<Seq<Stored>>.None))).Map(static held => held.IfNone([]));
+        => Setting(owner).Read.Map(static held => held.IfNone([]).Choose(static item => item.Bounded).Strict());
 
     private static Preference<Option<Seq<Stored>>> Setting(Guid owner)
         => Preference.Stored<Seq<Stored>>(SettingsNode.Of(owner), new Key.Named(nameof(StyleVariation)));
