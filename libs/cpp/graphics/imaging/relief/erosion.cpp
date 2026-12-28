@@ -27,6 +27,7 @@ using graphics::scheduling::Resource;
 using graphics::scheduling::sized;
 using graphics::scheduling::stated;
 using graphics::scheduling::within;
+using graphics::scheduling::within_limits;
 
 namespace {
 
@@ -48,8 +49,7 @@ auto accepted(const imaging_erosion& asked, const scheduling_request& request) -
     return every(sized(request, relief_side),
         within("domain.texel_size.x", double{domain.texel_size.x}, least_normal, greatest_finite),
         within("domain.texel_size.y", double{domain.texel_size.y}, least_normal, greatest_finite),
-        within("process.storm.storms", double{process.storm.storms}, 0.0, greatest_finite),
-        within("process.ground.travel", double{process.ground.travel}, least_normal, greatest_finite));
+        within_limits(asked, process.storm.storms, process.ground.travel));
 }
 
 // --- [PASSES]
