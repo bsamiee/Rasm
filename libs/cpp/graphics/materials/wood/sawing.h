@@ -35,12 +35,9 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(relief) material_sawing {
     float crossing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the boards turned across the others, which shows their ends in the edge of a crossed stack");
     float flipped PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the boards laid with the pith side up, which cup the other way and show the hollow of a split culm");
     float reversed PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the boards laid with their tips the other way");
-    float radius PARAMETER(
-        parameter_unit_meter, 0.0F, 5.0F, "Radius of a stem left round, as a pole or a log, that of the log or culm cut into it, 0 for a flat face. Each fills the width of its unit")
-        USUAL(0.005F, 0.3F);
-    float wall PARAMETER(parameter_unit_meter, 0.0F, 5.0F, "Thickness of the wall it shows around its hollow where it lies split in half with the pith side up, its radius where it is solid")
-        USUAL(0.003F, 0.02F);
-    float bevel PARAMETER(parameter_unit_radian, -1.56F, 1.56F, "Slant of the cut from square at the foot of a round piece, below 0 at its head, 0 where no end shows");
+    float radius PARAMETER(parameter_unit_meter, 0.0F, 5.0F, "Outer radius of the stem fitted to each unit. Zero gives a flat face") USUAL(0.005F, 0.3F);
+    float wall PARAMETER(parameter_unit_meter, 0.0F, 5.0F, "Culm wall thickness. A full radius gives a solid stem") USUAL(0.003F, 0.02F);
+    float bevel PARAMETER(parameter_unit_radian, -1.56F, 1.56F, "Cut angle from square. Positive at the foot, negative at the head, zero hides both ends");
     float bow PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Farthest it strays sideways, over its radius") USUAL(0.0F, 0.2F);
     float bow_length PARAMETER(parameter_unit_meter, 0.01F, 100.0F, "Length over which it strays") USUAL(0.3F, 3.0F);
     float arc PARAMETER(parameter_unit_per_meter, 0.0F, 100.0F, "Curvature of the path the knife takes, 0 slicing flat and 1 over the distance peeling the log");
@@ -148,18 +145,17 @@ struct Wood_cut {
             float visibility;
         };
         const auto arched = [&]() __attribute__((always_inline)) -> Section {
-            constexpr float lowest = 0.05F;
             const float bore = metal::max(radius - wall, 0.0F);
-            const auto reached = [&](const float reach) { return sqrt(max(reach * reach - face[1] * face[1], lowest * lowest * reach * reach)); };
+            const auto chord = [&](const float reach) { return sqrt(max((reach - face[1]) * (reach + face[1]), 0.0F)); };
             const Dual<2> edge = abs(face[1]) - radius;
-            const Dual<2> crown = reached(radius);
-            const Dual<2> bottom = metal::abs(face[1].value) < bore ? -reached(bore) : Dual<2>();
+            const Dual<2> crown = chord(radius);
+            const Dual<2> bottom = -chord(bore);
             const Dual<2> from_end = half_extent.x * drawn + face[0] * (facing.x * metal::copysign(1.0F, bevel));
             const float slant = metal::tan(metal::abs(bevel));
             const auto sheared = [&]() __attribute__((always_inline)) -> Section {
                 const Dual<2> plane = from_end / slant - radius;
                 const Dual<2> opening = length(face[1], plane);
-                const Dual<2> hollow = bore > 0.0F ? shape_coverage(opening - bore) : Dual<2>();
+                const Dual<2> hollow = outline_coverage(opening, 2.0F * bore);
                 const float inset = metal::max(plane.value - bottom.value, 0.0F);
                 const float lost = hollow.value * safe_div(inset * inset, inset * inset + bore * bore);
                 return {mix(min(plane, crown), bottom, hollow), plane.value < 0.0F ? opening - radius : edge, 1.0F - lost};
