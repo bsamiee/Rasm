@@ -172,11 +172,10 @@ struct Terrain {
     const uint first = row * (settings.steps + 1U);
     const viewport_hachure start = starts[row];
     const float2 cell(settings.cell);
-    const float2 extent(texture_extent(heights));
     const float3 light = safe_normalize(float3(settings.light));
     const auto sampled = [&](const float2 point) {
         const auto inside = [&] { return Height_cell::read(heights, uint2(point)).at(point); };
-        return metal::all(point >= 0.0F && point < extent) ? inside() : float3(NAN);
+        return graphics::shading::inside_extent(point, texture_extent(heights)) ? inside() : float3(NAN);
     };
     const float3 top = sampled(float2(start.place));
     const float foot = (metal::isfinite(start.level) ? start.level : top.x) - start.fall;
