@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Globalization;
 using Darkroom.Filmstrips;
 using Darkroom.Grading.Masks;
@@ -48,7 +49,7 @@ internal static class EffectRows {
     private static readonly StyleRole s_open = new();
     private static readonly StyleSheet s_openStyle = new([(s_open, ViewStyle.Unpainted with {
         Shape = new Shape.Rounded(),
-        Fills = Seq<Paint>(new Paint.Solid(PanelInterface.Inked(Fraction.Create(0.10f)))),
+        Fills = Seq<Paint>(PanelInterface.Inked(Fraction.Create(0.10f))),
         Lengths = [(LengthProperty.Inset, Gap.Inset), (LengthProperty.Radius, new StyleLength(4f))],
     })]);
 
@@ -84,7 +85,10 @@ internal static class EffectRows {
         => Row.Of(setting).Sampled(Conversions.Present<(int, Func<Workspace, Option<ItemPicture>>)>(workspace.Picture.Frame.IsSome, (ProofSteps, static stepped =>
             Patch(stepped, stepped.Stack, fine: false, stepped.View.Spot))));
 
-    internal static Seq<Effect> Visible(EffectChain stack) => stack.Effects.Filter(effect => !stack.IsBase(effect)).Rev();
+    [Description("An effect the sliders above the list stand for is a row while it is open, so the first of a kind can be given a place of its own")]
+    private static bool Listed(Workspace workspace, Effect effect) => !workspace.Stack.IsBase(effect) || workspace.View.Open.Exists(id => id == effect.Id);
+
+    internal static Seq<Effect> Visible(Workspace workspace) => workspace.Stack.Effects.Filter(effect => Listed(workspace, effect)).Rev();
 
     internal static Key DifferenceKey(Effect effect) => new Key.Named(nameof(EffectDifference)).Under(PanelInterface.KeyOf(effect.Id));
 
@@ -116,9 +120,9 @@ internal static class EffectRows {
         Property<Workspace, Seq<Key>> opened = Property.Of(static (Workspace workspace) => workspace.View.Open)
             .Mapped(static open => open.Map(PanelInterface.KeyOf), static keys => keys.Traverse(PanelInterface.IdOf).As());
         return new Items<Workspace, Effect>(new Property<Workspace, Seq<Effect>>(new Key.Named(nameof(EffectChain.Effects)), Wording.Write(LocalText.Culture, "Picture.Effects"),
-            static workspace => Some(Visible(workspace.Stack))) {
+            static workspace => Some(Visible(workspace))) {
             Write = Some<Func<Workspace, Seq<Effect>, Fin<Workspace>>>(static (workspace, effects) =>
-                workspace.Stack.Edited(effect => !workspace.Stack.IsBase(effect), effects.Rev()).Map(stack => workspace with { Stack = stack })),
+                workspace.Stack.Edited(effect => Listed(workspace, effect), effects.Rev()).Map(stack => workspace with { Stack = stack })),
         }) {
             Removable = false,
             Identity = Some<Func<Effect, Key>>(static effect => PanelInterface.KeyOf(effect.Id)),

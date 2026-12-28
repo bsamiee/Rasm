@@ -49,7 +49,7 @@ internal static class QueueSession {
         string name = Overlays.CameraName(workspace, Some(entry));
         string time = workspace.Run.Time(entry).Map(ViewRows.Span).IfNone(static () => Wording.Write(LocalText.Culture, "Views.NoTime"));
         return new(PhysicalAxis.Horizontal, new View.Layers {
-            Style = new(StyleRole.Accent) { Rules = new([(StyleRole.Accent, new ViewStyle { Fills = Seq<Paint>(new Paint.Solid(color)) })]) },
+            Style = new(StyleRole.Accent) { Rules = new([(StyleRole.Accent, new ViewStyle { Fills = Seq<Paint>(color) })]) },
             Width = new Sizing.Share(share), Height = Sizing.Fill,
         }) {
             Key = PanelInterface.KeyOf(entry.Id), Align = UnitPoint.Leading,
@@ -61,7 +61,7 @@ internal static class QueueSession {
             Accessibility = new() { Role = AccessibilityRole.Button, Label = name, Help = time },
             Style = new(StyleRole.Well) {
                 Rules = new([(StyleRole.Well, new ViewStyle {
-                Fills = Seq<Paint>(new Paint.Solid(PanelInterface.Inked(Fraction.Create(0.12f)))),
+                Fills = Seq<Paint>(PanelInterface.Inked(Fraction.Create(0.12f))),
                 Strokes = selected ? Seq(new Stroke(new ColorValue.Ink(Ink.Strong))) : Seq<Stroke>(),
             })]),
             },
@@ -120,11 +120,11 @@ internal static class QueueSession {
             PanelLayout.Thumbnails(70f, 48f), results ? Option<Guid>.None : workspace.View.Entry || run.Rendering,
             results ? Toggle : entry => ViewRows.Select(workspace, entry), results ? Some<Func<QueuedRender, IO<Unit>>>(entry => OpenPrint(workspace, entry)) : None);
         bool clear = !selected.IsEmpty && selected.Count == available.Count;
-        View prints = results ? PanelLayout.Section(Wording.Write(LocalText.Culture, "Files.Prints"), [list],
+        View prints = results ? PanelLayout.Section(Wording.Write(LocalText.Culture, "Files.Prints"), [list], [
             PanelLayout.Button(Wording.Write(LocalText.Culture, clear ? "Results.Clear" : "Results.All"),
                 Conversions.Present(!available.IsEmpty, Workspace.Write(workspace.Document, view => view with {
                     LeftOut = clear ? view.LeftOut.Union(available) : view.LeftOut.Except(available),
-                })).ToFin(Wording.Reason(LocalText.Culture, "Refusal.Results.Unfinished")))) : list;
+                })).ToFin(Wording.Reason(LocalText.Culture, "Refusal.Results.Unfinished")))]) : list;
         View heading = new Heading(title) { Summary = summary, Actions = figure.Map<View>(value => new View.Text(value) { Role = results ? TypeRole.Title : TypeRole.Figure }).ToSeq() };
         Seq<View> controls = results ? [
             PanelLayout.Button(selected.IsEmpty ? Wording.Write(LocalText.Culture, "Files.Choose")

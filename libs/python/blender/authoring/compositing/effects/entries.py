@@ -19,7 +19,6 @@ from rasm.compositing.effects.declaration import CompositorEffect, CompositorRec
 from rasm.compositing.effects.graphs import CameraFrame, effect_group, GroupContext
 from rasm.compositing.operations.blending import Blend
 from rasm.datablocks.animation import animate, animated_paths, Animation, clear_animation, copy_animation
-from rasm.datablocks.ids.blocks import copy_id
 from rasm.datablocks.ids.ownership import Ownership, OwnershipTag
 from rasm.datablocks.rna.conditions import Condition
 from rasm.datablocks.rna.structs import BpyStruct
@@ -30,6 +29,7 @@ from rasm.nodes.groups.definitions import NodeGroup
 from rasm.nodes.groups.graphs import End, INPUTS, Link, Node, OUTPUTS
 from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.settings.contents import EditorSettings
+from rasm.nodes.trees.editing import copy_tree
 from rasm.nodes.trees.keys import GroupUser, KeyedTree
 from rasm.nodes.trees.links import endpoints, links_of, socket_at
 from rasm.nodes.trees.reconciliation import reconcile_tree
@@ -225,7 +225,7 @@ class Placed[T, O: GroupUser | bpy.types.CompositorNodeGroup = GroupUser | bpy.t
             if tree.is_editable and not self._shared(tree):
                 return Ok(tree)
             with ExitStack() as rollback:
-                made = copy_id(tree).bind(lambda copy: typed(bpy.types.CompositorNodeTree, tree, copy))
+                made = copy_tree(tree).bind(partial(typed, bpy.types.CompositorNodeTree, tree))
                 owned = made.bind(lambda copy: self.ownership.adopt(self.namespace, copy, source=self.scene, scope=rollback))
                 return commit(owned.bind(lambda copy: write(self.owner, {"node_group": copy}, scope=rollback).map(lambda _: copy)), rollback, scope)
 
@@ -391,10 +391,10 @@ def place_group[R: CompositorRecord](
     attach: Callable[[bpy.types.NodeTree, ExitStack], Outcome[PlacedEffect[R]]],
     /,
     *,
-    shape: Callable[[NodeGroup], NodeGroup] = lambda group: group,
+    define: Callable[..., Outcome[NodeGroup]] = effect_group,
     scope: ExitStack | None = None,
 ) -> Outcome[PlacedEffect[R]]:
-    """Builds a group for an effect, hands it to `attach` for what runs it, and enters the values of the entry."""
+    """Builds a group for an effect by `define`, hands it to `attach` for what runs it, and enters the values of the entry."""
     structure = effect.structure(entry)
 
     def entered(held: PlacedEffect[R]) -> Outcome[PlacedEffect[R]]:
@@ -404,8 +404,8 @@ def place_group[R: CompositorRecord](
     with ExitStack() as rollback:
         placed = (
             group_context(scene, namespace)
-            .bind(lambda context: effect_group(effect, structure, context, scope=rollback))
-            .bind(lambda group: shape(group).install(namespace, source=scene, scope=rollback))
+            .bind(lambda context: define(effect, structure, context, scope=rollback))
+            .bind(lambda group: group.install(namespace, source=scene, scope=rollback))
             .bind(lambda tree: attach(tree, rollback))
             .bind(entered)
         )

@@ -72,13 +72,13 @@ internal static class ObjectState {
 
     private sealed record Bound(Component Owner, Field Field, Port Port, Seq<ParameterBinding> Targets) {
         internal bool Locked => Port.Placement is Placement.Pinned || (Port.Placement is not Placement.Panel
-            && (!Port.Wire.CanInitialize || Targets.Exists(static target => target.Locked || target.Missing)));
+            && (!Port.Codec.CanInitialize || Targets.Exists(static target => target.Locked || target.Missing)));
 
         internal Fin<Option<object>> Value
             => (Port.Placement switch {
                 Placement.Panel or Placement.Pinned => Port.Setting(Owner),
-                Placement.Repeated => Port.Wire.Unpacked(Garden.ITwigFromPears(Targets.Select(static target => target.Data as IPear))),
-                Placement.Wired or Placement.Optional or Placement.Viewport => Port.Wire.Unpacked(Targets[0].Data),
+                Placement.Repeated => Port.Codec.Unpacked(Garden.ITwigFromPears(Targets.Select(static target => target.Data as IPear))),
+                Placement.Wired or Placement.Optional or Placement.Viewport => Port.Codec.Unpacked(Targets[0].Data),
             }).Bind(value => value is null && Field.Side is Grasshopper2.Components.Side.Input && Port.HasDefault ? Port.Setting(Owner) : Fin.Succ(value))
             .Bind(Fin<Option<object>> (value) => (value, Field.Read) switch {
                 (null, _) when Field.Shape is not StateShape.Maybe => Fin.Succ<Option<object>>(None),
@@ -94,7 +94,7 @@ internal static class ObjectState {
                select edits;
 
         private Fin<Seq<DocumentEdit>> Assigned(object? held)
-            => from data in Port.Wire.Packed(Port.Access, held)
+            => from data in Port.Codec.Packed(Port.Access, held)
                let targets = Field.Compact && Port.Placement is Placement.Repeated && Targets.Count != data.LeafCount
                    ? Targets.Filter(static target => target.Data is not null).Strict() : Targets
                from matched in Fault.Unless(Port.Placement is not Placement.Repeated || targets.Count == data.LeafCount,

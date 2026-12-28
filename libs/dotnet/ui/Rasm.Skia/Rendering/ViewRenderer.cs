@@ -114,11 +114,7 @@ public sealed record ViewRenderer {
             float dpi = metadata.RasterDpi > 0f ? metadata.RasterDpi : SKDocument.DefaultRasterDpi;
             using SKDocument? document = SKDocument.CreatePdf(stream, metadata with { RasterDpi = dpi * scale });
             return Optional(document).ToFin(Fault.Of(SkiaReason.Refused, Size)).Bind(owned => {
-                Fin<Unit> PaintPage()
-                    => Optional(owned.BeginPage(Size.Width, Size.Height)).ToFin(Fault.Of(SkiaReason.Refused, Size))
-                        .Bind(page => Drawn(page, cache, resources, scale));
-
-                return Try.lift(PaintPage).Run().BiMap(
+                return Try.lift(Page).Run().BiMap(
                     Succ: _ => {
                         owned.EndPage();
                         owned.Close();
@@ -128,6 +124,8 @@ public sealed record ViewRenderer {
                         owned.Abort();
                         return error;
                     });
+
+                Fin<Unit> Page() => Optional(owned.BeginPage(Size.Width, Size.Height)).ToFin(Fault.Of(SkiaReason.Refused, Size)).Bind(page => Drawn(page, cache, resources, scale));
             });
         });
 

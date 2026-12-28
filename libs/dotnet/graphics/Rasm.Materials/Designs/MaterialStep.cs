@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using Rasm.Editing;
 using Rasm.Editing.Values;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Shading;
 using Rasm.Materials.Maps;
 
@@ -245,13 +246,13 @@ public sealed unsafe class MaterialStep {
 
     private Option<(StepCurve Curve, Seq<double> Extent)> Curved(nint at, MaterialParameter parameter) {
         return parameter switch {
-            MaterialParameter.Response => Some((Curve(Driver(0u, field_lane.x, field_reach.texel), *(field_response*)at, 0, int.Max(1, parameter.Lanes), inUse: true), Seq<double>())),
+            MaterialParameter.Response => Some((Curve(Driver(0u, FieldLane.X, FieldReach.Texel), *(field_response*)at, 0, int.Max(1, parameter.Lanes), inUse: true), Seq<double>())),
             MaterialParameter.Guide => Some(Guided(*(material_guide*)at)),
             MaterialParameter.Valued or MaterialParameter.Part or MaterialParameter.Rows or MaterialParameter.Picture => None,
         };
 
         (StepCurve Curve, Seq<double> Extent) Guided(material_guide guide)
-            => (Curve(Driver(guide.field, guide.lane, field_reach.texel), guide.response, 0, int.Max(1, parameter.Lanes), inUse: guide.field is not 0u), [guide.extent.X, guide.extent.Y]);
+            => (Curve(Driver(guide.field, guide.lane, FieldReach.Texel), guide.response, 0, int.Max(1, parameter.Lanes), inUse: guide.field is not 0u), [guide.extent.X, guide.extent.Y]);
     }
 
     // --- [FOLLOWING]
@@ -288,7 +289,7 @@ public sealed unsafe class MaterialStep {
     private Seq<StepCurve> Answers(Seq<(field_control Control, bool InUse, int First)> over, int lanes)
         => over.Filter(held => held.First <= 0 && held.First + held.Control.lanes >= lanes && (held.Control.lanes == lanes || lanes is 1))
             .Map(held => Curve(
-                Driver(held.Control.field, held.Control.lanes > lanes && held.Control.lane is field_lane.each ? (field_lane)(-held.First) : held.Control.lane, held.Control.reach),
+                Driver(held.Control.field, held.Control.lanes > lanes && held.Control.lane is FieldLane.Each ? (FieldLane)(-held.First) : held.Control.lane, held.Control.reach),
                 held.Control.response, -held.First, lanes, held.InUse)).Strict();
 
     [Description("Fields over the lanes a place names, with the first lane they drive counted from the first it names")]
@@ -307,7 +308,7 @@ public sealed unsafe class MaterialStep {
                 .Map(knot => (At: (double)knot.at, Value: toSeq(Enumerable.Range(first, lanes)).Map(lane => (double)knot.value[lane]).Strict())).Strict(),
             ResponseBlend.Get(response.blend.ToString()), ResponseMeasure.Get(response.measure.ToString()), inUse);
 
-    private Key Driver(uint field, field_lane lane, field_reach reach) => FieldDriver.Of(Counted(_design.Fields, field).Map(static step => step.Key).IfNone(""), lane, reach);
+    private Key Driver(uint field, FieldLane lane, FieldReach reach) => FieldDriver.Of(Counted(_design.Fields, field).Map(static step => step.Key).IfNone(""), lane, reach);
 
     // --- [MEMORY]
 

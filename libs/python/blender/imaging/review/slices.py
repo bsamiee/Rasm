@@ -26,7 +26,7 @@ from rasm.addons.drawing.textures import uploaded
 from rasm.addons.layout.buttons import Button
 from rasm.addons.layout.items import Layout
 from rasm.addons.lifecycle.resources import Resource
-from rasm.addons.operators.modal import Modal, Tick, Travel
+from rasm.addons.operators.modal import Modal, Travel
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.rectangles import HitMap, Rect
@@ -34,7 +34,7 @@ from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.screens.areas import AreaQuery, AreaRef, EditorArea
 from rasm.addons.screens.image_editor import image_rect
 from rasm.addons.settings.attachments import Attachment
-from rasm.addons.theme import CLEAR, display_color
+from rasm.addons.theme import display_color
 from rasm.compositing.effects.catalog import EffectCatalog, SceneEffects
 from rasm.compositing.effects.declaration import EffectScale
 from rasm.compositing.effects.entries import PlacedEffect
@@ -292,7 +292,7 @@ class SliceComparison[K: Hashable]:
             focused, width = self.focus == index, max(0.0, clip.width - 2.0 * margin)
             canvas.clipped(clip, partial(canvas.text, picture.label, (clip.center[0], clip.y + margin), color=ink, anchor=(0.5, 0.0), width=width))
             if index in {self.focus, self.pointed}:
-                frames.append(RoundedRect(rect=clip, fill=CLEAR, edge=accent if focused else display_color(ui.gizmo_primary), edge_width=2.0 if focused else 1.0))
+                frames.append(RoundedRect(rect=clip, edge=accent if focused else display_color(ui.gizmo_primary), edge_width=2.0 if focused else 1.0))
             badge = iface("Pinned") if picture.pinned else str(index + 1)
             across, up = max(unit, canvas.text_size(badge)[0] + 1.5 * margin), unit * 0.85
             if clip.width >= across + margin and clip.height >= up + 2.0 * margin:
@@ -308,7 +308,7 @@ class SliceComparison[K: Hashable]:
             canvas.checkered(bounds)
             for texture, clip in zip(plates, clips, strict=True):
                 canvas.clipped(clip, partial(canvas.image, texture, frame))
-            canvas.gradient(Rect(first.x, first.y, last.right - first.x, min(first.height, 2.0 * unit)), caption_fill, CLEAR)
+            canvas.gradient(Rect(first.x, first.y, last.right - first.x, min(first.height, 2.0 * unit)), caption_fill)
             for index, (picture, clip) in enumerate(zip(visible, clips, strict=True)):
                 captioned(index, picture, clip)
         else:
@@ -438,9 +438,14 @@ class SliceView[K: Hashable](msgspec.Struct, frozen=True, kw_only=True, dict=Tru
             layout.label(text=iface("Hover to expand · Tab or arrows to focus"))
             layout.label(text=iface("{keys}Enter / Click to apply · {pages}Esc / RMB to close").format(keys=keys, pages=pages), translate=False)
 
-        tick = Tick[SliceComparison[K]](interval=1.0 / 60.0, body=lambda _call, session, _elapsed: Ok(Some(session)))
         return Modal[SliceComparison[K]](
-            begin=began, tick=tick, event=lambda call, session, event: Ok((session, session.step(call.context, event))), status=status, release=released, use_cursor_region=True, asks=True
+            begin=began,
+            tick=lambda _call, session, _elapsed: Ok(Some(session)),
+            event=lambda call, session, event: Ok((session, session.step(call.context, event))),
+            status=status,
+            release=released,
+            use_cursor_region=True,
+            asks=True,
         )
 
 

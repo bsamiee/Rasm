@@ -30,7 +30,7 @@ public sealed record MaterialAtlas(
     [Description("Integer texture naming the material of each texel, and the one to form. Omit to form every covered texel")]
     public Option<(SurfaceTexture Names, uint Slot)> Slots { get; init; }
 
-    [Description("Where the surface goes on past the border of each chart, by the rows a MeshAtlas continues with. The water of a storm runs on there with all it carries. Omit to end it at the border")]
+    [Description("Where the surface goes on past the border of each chart, by the rows a MeshAtlas continues with. The water of a storm runs on there with all it carries. Refused without Charts. Omit to end it at the border")]
     public ReadOnlyMemory<imaging_continuation> Continuations { get; init; }
 
     public Option<string> UvMap { get; init; }
@@ -247,8 +247,8 @@ public sealed record MaterialSurroundings {
     [Description("Passes over the heights found from a map of normals. Omit for the usual 8")]
     public Option<Relief_relaxation> Relaxation { get; init; }
 
-    [Description("Areas that become regions")]
-    public Option<material_grouping> Grouping { get; init; }
+    [Description("Areas that become regions: a property of the surface, and what makes one region of it. The channel is a lane of that property")]
+    public Option<(MaterialProperty Property, RegionRule Rule)> Grouping { get; init; }
 
     [Description("Drawn units, which every stage takes as units of its own")]
     public Option<GivenOutline> Outline { get; init; }
@@ -266,7 +266,10 @@ public sealed record MaterialSurroundings {
                 exposure = Pinned(SkyView),
                 weathering = Pinned(Erosion),
                 wash = Pinned(Wash),
-                grouping = Pinned(Grouping),
+                grouping = Pinned(Grouping.Map(static held => new material_grouping {
+                    property = held.Property, lane = (uint)held.Rule.Channel, low = held.Rule.Levels.Low, high = held.Rule.Levels.High, step = float.IsFinite(held.Rule.Step) ? held.Rule.Step : 0f,
+                    diagonal = held.Rule.Diagonal ? 1u : 0u, capacity = (uint)held.Rule.Capacity.IfNone(0),
+                })),
                 outline = Pinned(Outline.Map(held => held.Parameters(library, pins))),
                 finest = (float)Finest.IfNone(UnitsNet.Length.Zero).Meters,
             },
@@ -319,14 +322,14 @@ public closed record MaterialDomain {
                 slots = program.Library.Address(atlas.Slots.Map(static slots => slots.Names), pins), slot = atlas.Slots.Map(static slots => slots.Slot).IfNone(0u),
                 continuations = pins.Of(atlas.Continuations), continuation_count = (nuint)atlas.Continuations.Length,
                 width = (uint)atlas.Positions.Extent.Width, height = (uint)atlas.Positions.Extent.Height,
-                across = WrapMode.Clamp.Code, down = WrapMode.Clamp.Code, padding = atlas.Padding,
+                across = WrapMode.Clamp, down = WrapMode.Clamp, padding = atlas.Padding,
             },
         };
         return stated with { placement = stated.placement with { origin = OriginMeters, turn = Turn } };
 
         static material_domain Closed(Tile tile, material_domain shown) => shown with {
-            across = tile.Edges.Across.Code,
-            down = tile.Edges.Down.Code,
+            across = tile.Edges.Across,
+            down = tile.Edges.Down,
             overlap = tile.Overlap.Map(static overlap => (float)overlap.Meters).IfNone(shown.overlap),
             feather = tile.Feather.Map(static feather => (float)feather.Meters).IfNone(shown.feather),
             stretch = tile.Stretch.IfNone(shown.stretch),

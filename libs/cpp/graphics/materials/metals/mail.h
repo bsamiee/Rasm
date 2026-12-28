@@ -104,8 +104,6 @@ typedef struct ROLE(substance, 0.1F) SUBJECT(pattern) material_mail {
     float irregularity PARAMETER(parameter_unit_one, 0.0F, 0.2F, "Standard deviation of a link closed by hand from a true circle, over its radius") USUAL(0.0F, 0.04F);
     float drift PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Standard deviation of whole rows from their line as the mail hangs") USUAL(0.0F, 0.003F);
     float reach PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Distance over which rows drift") USUAL(0.03F, 0.5F);
-    float worn PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the surface links rubbed off each other where they touch");
-    float rub PARAMETER(parameter_unit_meter, 0.00001F, 0.1F, "Distance from a contact over which that rubbing fades") USUAL(0.0001F, 0.001F);
     float coil PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Length of the wire links are cut from, which gives each its own marks and tone") USUAL(0.0F, 10.0F);
     uint32_t seed SEED("Draw of the links");
 #ifdef __METAL_VERSION__
@@ -120,7 +118,7 @@ typedef struct ROLE(substance, 0.1F) SUBJECT(pattern) material_mail {
     STAGE
 } material_mail;
 
-static_assert(sizeof(material_link) == 112U && sizeof(material_mail) == 240U && alignof(material_mail) == 8U);
+static_assert(sizeof(material_link) == 112U && sizeof(material_mail) == 232U && alignof(material_mail) == 8U);
 
 #ifdef __METAL_VERSION__
 
@@ -426,19 +424,11 @@ inline auto material_mail::rows(const Dual<2> down) const -> Dual<2> {
                     };
                     return index != woven.front >> 1U && within(other, pose, pose.across(), 2.0F * open) ? measured() : before;
                 });
-                const float rubbed = worn * metal::exp(-near.contact * near.contact / (rub * rub));
                 const Surface_location wire = Surface_location::of(Dual_vector<3, 2>{{{own.along, own.offset, Dual<2>()}}});
-                return held.with<&Surface_state::stock,
-                    &Surface_state::element,
-                    &Surface_state::part,
-                    &Surface_state::constituent,
-                    &Surface_state::wear,
-                    &Surface_state::contact,
-                    &Surface_state::local_visibility>(wire,
+                return held.with<&Surface_state::stock, &Surface_state::element, &Surface_state::part, &Surface_state::constituent, &Surface_state::contact, &Surface_state::local_visibility>(wire,
                     own.key,
                     own.link,
                     held.constituent + uint(own.riveted),
-                    metal::max(held.wear, rubbed * seen),
                     metal::min(held.contact, near.contact),
                     held.local_visibility * metal::mix(1.0F, metal::exp(-shaded * near.shade), seen));
             };
@@ -458,7 +448,7 @@ inline auto material_mail::rows(const Dual<2> down) const -> Dual<2> {
         const material_link own = link(index);
         const auto measured = [&]() -> Extent {
             const float2 lean = bearing(leaning(own));
-            const float2 laid = metal::abs(bearing(own.direction));
+            const float2 heading = metal::abs(bearing(own.direction));
             const float2 half_extent = own.extent();
             const float2 flat(half_extent.x, half_extent.y * lean.x + 0.5F * own.wire.thickness * metal::abs(lean.y));
             const float high = half_extent.y * metal::abs(lean.y) + 0.5F * own.wire.thickness * lean.x;
@@ -467,7 +457,7 @@ inline auto material_mail::rows(const Dual<2> down) const -> Dual<2> {
             const float tilted = metal::min(safe_div(lean.y * lean.y, lean.x * lean.x, 4.0F), 4.0F);
             const float round = own.wire.rounding * metal::min(own.wire.thickness / own.wire.width, 1.0F);
             return {
-                .reach = metal::max(before.reach, float2(metal::dot(laid, flat), metal::dot(laid.yx, flat)) + farthest * tolerance),
+                .reach = metal::max(before.reach, float2(metal::dot(heading, flat), metal::dot(heading.yx, flat)) + farthest * tolerance),
                 .levels = float2(metal::min(before.levels.x, own.rise - high), metal::max(before.levels.y, own.rise + high)),
                 .area = before.area + shown,
                 .steep = before.steep + shown * (tilted + round),

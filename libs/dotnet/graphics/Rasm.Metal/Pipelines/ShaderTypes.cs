@@ -53,6 +53,10 @@ public static partial class ShaderTypes {
             };
     }
 
+    extension(Gamut gamut) {
+        [Description("What its light is weighed by")] internal Light_weights Weights => new() { rgb = gamut.Luminance };
+    }
+
     internal static Blending_mode_code Code(this BlendingMode item)
         => item.Map(
             normal: Blending_mode_code.normal, multiply: Blending_mode_code.multiply, screen: Blending_mode_code.screen, overlay: Blending_mode_code.overlay,
@@ -234,7 +238,7 @@ public static partial class ShaderTypes {
             (held, clusters) => held with { clusters = clusters.Places.Parameters(bind), cluster = clusters.Shape.Parameters() });
 
     [Description("A glitch with the fields its blocks follow, each read at the middle of a block in pixels")]
-    internal static Fin<FieldChain<Picture>> Followed(this ProceduralField.DamagedSignal source, PixelExtent extent) {
+    internal static Fin<FieldChain> Followed(this ProceduralField.DamagedSignal source, PixelExtent extent) {
         ReadOnlyMemory<byte> record = MemoryMarshal.AsBytes<imaging_glitch>([new() { glitch = source.Parameters() }]).ToArray();
         return Populations.Followed(new FieldGraph { Extent = new Vector2(extent.Width, extent.Height), Time = (float)source.Blocks.Time }, source.Blocks,
             Field.Offset(static (ref Glitch held) => ref held.blocks)).Lowered(record);
@@ -248,7 +252,7 @@ public static partial class ShaderTypes {
             luma = source.Luma, chroma = source.Chroma, stops = source.Stops, wraps = source.Wraps, fall = source.Fall, grain = source.Grain,
             layout = source.Divided.IsSome ? imaging_glitch_layout.nested : imaging_glitch_layout.scattered, divided = source.Divided.IfNone(0f), speeds = source.Speeds,
             motion = source.Motion.Map(static motion => motion.Field).IfNone(default(motion_field)), carried = source.Motion.Map(static motion => motion.Seconds).IfNone(0f),
-            wrap = source.Wrap.Code,
+            wrap = source.Wrap,
         };
 
     internal static population_style Parameters(this ShapeStyle source, HashSeed seed, float band)

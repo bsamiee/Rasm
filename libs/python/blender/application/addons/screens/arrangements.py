@@ -1,21 +1,22 @@
 """Change which editors a screen shows, and put them back where that is refused or stopped."""
 
 from collections.abc import Callable, Generator, Mapping
+from contextlib import ExitStack
 from functools import partial
+from types import MappingProxyType
 from typing import Literal, Self, TYPE_CHECKING
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some
+from expression import Error, NOTHING, Ok, Option, Some
 import msgspec
 
-from rasm.addons.screens.areas import AreaRef, Edge, EditorArea, open_windows, window_screen
+from rasm.addons.screens.areas import AreaRef, EditorArea, open_windows, window_screen
 from rasm.addons.theme import Metrics
 from rasm.datablocks.operators import OperatorFunction, OperatorValue
-from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.structs import BpyStruct, RnaOwner, struct_at
-from rasm.datablocks.rna.values import Value
+from rasm.datablocks.rna.values import Assignable
+from rasm.datablocks.rna.writes import write
 from rasm.records.faults import accumulated, Fault, Outcome, present, Reason
-from rasm.records.transactions import unwrap
+from rasm.records.transactions import commit, unwrap
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -26,40 +27,24 @@ _FINISHED: frozenset["rna_enums.OperatorReturnItems"] = frozenset({"FINISHED"})
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
+type Edge = Literal["LEFT", "RIGHT", "TOP", "BOTTOM"]
+
 
 class EditorState(msgspec.Struct, frozen=True, kw_only=True):
-    """Settings of an area's editor, or of its region of one type, in the order they depend on each other."""
+    """Settings by data path of an area's editor of the `root` type, or of its region of one type."""
 
+    root: type[bpy.types.Space | bpy.types.Region] = bpy.types.Space
+    values: Mapping[str, Assignable] = MappingProxyType({})
     region: "rna_enums.RegionTypeItems | None" = None
-    values: tuple[tuple[Descriptor[bpy.types.Property], Value | bytes | BpyStruct], ...] = ()
-
-    @classmethod
-    def of(cls, root: type[BpyStruct], values: Mapping[str, Value | bytes | BpyStruct], region: "rna_enums.RegionTypeItems | None" = None) -> Outcome[Self]:
-        """Resolves each setting of a space or region class."""
-        return accumulated(Descriptor.resolve(root, path, bpy.types.Property).map(lambda setting: (setting, value)) for path, value in values.items()).map(
-            lambda pairs: cls(region=region, values=pairs)
-        )
 
     def applied(self, at: EditorArea) -> Outcome[Option[Self]]:
-        """Writes the settings and returns the state they replaced, Nothing where the area has no such editor or region. A refusal undoes the earlier writes."""
-        match self.region:
-            case None:
-                return self._written(at, option.of_optional(at.area.spaces.active))
-            case kind:
-                return at.within(kind).to_option().map(lambda target: self._written(target, target.region)).default_value(Ok(NOTHING))
-
-    def _written(self, at: EditorArea, base: Option[RnaOwner]) -> Outcome[Option[Self]]:
-        changes = list[tuple[RnaOwner, Descriptor[bpy.types.Property], Value | BpyStruct]]()
-        with at.override:
-            for setting, value in self.values:
-                owner = base.filter(lambda held: isinstance(held, setting.root)).bind(lambda held: struct_at(held, setting.owner))
-                match change := owner.map(lambda held: (held, setting.write(held, value))):
-                    case Some((held, Ok(prior))):
-                        changes.extend((held, setting, previous) for previous in prior.to_list())
-                    case _:
-                        failed = change.map(lambda pair: pair[1].map(lambda _: None)).default_value(Ok(None))
-                        return accumulated((failed, *(descriptor.write(held, previous) for held, descriptor, previous in reversed(changes)))).map(lambda _: NOTHING)
-        return Ok(Some(msgspec.structs.replace(self, values=tuple((setting, previous) for _, setting, previous in reversed(changes)))))
+        """Writes the settings and returns the state they replaced, Nothing where the area has no such editor or region. A refusal takes back what was written."""
+        place = at if self.region is None else at.within(self.region).default_value(None)
+        owner = None if place is None else place.area.spaces.active if self.region is None else place.region.to_optional()
+        if place is None or not isinstance(owner, self.root):
+            return Ok(NOTHING)
+        with place.override, ExitStack() as rollback:
+            return commit(write(owner, self.values, scope=rollback), rollback).map(lambda prior: Some(msgspec.structs.replace(self, values=prior)))
 
 
 class EditorPlacement(msgspec.Struct, frozen=True, kw_only=True):

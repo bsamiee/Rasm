@@ -4,6 +4,7 @@ from collections import defaultdict
 from collections.abc import Callable, Generator, Iterable
 from contextlib import contextmanager
 from functools import cached_property, partial
+from itertools import chain
 from pathlib import Path
 from typing import Annotated, Final, TYPE_CHECKING
 
@@ -27,7 +28,7 @@ from rasm.addons.registration.declarations import Declarations
 from rasm.addons.settings.definitions import PropertyCallbacks
 from rasm.blend_files.assets.publishing import AssetMetadata, publish_assets
 from rasm.blend_files.registration import AssetDestination
-from rasm.compositing.color.working_space import group_users, unmanaged, WorkingSpace
+from rasm.compositing.color.working_space import ColorUser, group_users, unmanaged, WorkingSpace
 from rasm.compositing.effects.catalog import EffectCatalog, Offer, SceneEffects
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Entry, FromFile
 from rasm.compositing.effects.entries import is_staged, placed_effects, PlacedEffect, Toward
@@ -58,7 +59,14 @@ if TYPE_CHECKING:
 
 TREE_ICON: Final = Descriptor.of(bpy.types.SpaceNodeEditor, "tree_type", bpy.types.EnumProperty).prop.enum_items[rna_definition(bpy.types.CompositorNodeTree).identifier].icon
 
-LAYER_READS: Final = ((bpy.types.RenderSettings, "film_transparent"), (bpy.types.ViewLayer, "name"), (bpy.types.ViewLayer, "use"), (bpy.types.Object, "lightgroup"), (bpy.types.World, "lightgroup"))
+LAYER_READS: Final = (
+    (bpy.types.ColorManagedSequencerColorspaceSettings, "name"),
+    (bpy.types.RenderSettings, "film_transparent"),
+    (bpy.types.ViewLayer, "name"),
+    (bpy.types.ViewLayer, "use"),
+    (bpy.types.Object, "lightgroup"),
+    (bpy.types.World, "lightgroup"),
+)
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -246,16 +254,23 @@ class EffectCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @cached_property
     def coloring(self) -> WorkingSpace:
         """Handler that converts the colors of effects as the working space of the file changes."""
-        return WorkingSpace(stays=self._unmanaged)
+        return WorkingSpace(users=self._colored)
 
-    def _unmanaged(self, addon: Addon, scene: bpy.types.Scene, user: GroupUser) -> Outcome[frozenset[Identifier]]:
+    def _colored(self, addon: Addon, scene: bpy.types.Scene) -> Outcome[dict[ColorUser, frozenset[Identifier]]]:
+        """Returns everything in a scene that runs a group, stacks nested in a layer among them, with the inputs an effect marks as the same in every working space."""
         effects = self.on(addon, scene)
-        match self.catalog.running(user, effects.namespace):
-            case None:
-                stacks = accumulated(stack.structure() for stack in SceneStacks(effects).entries() if stack.owner == user)
-                return stacks.map(lambda found: frozenset(key for held in found for lead, (_, entry) in held.effects.items() for key in unmanaged(entry.record, lead)))
-            case effect:
-                return PlacedEffect(effect=effect, scene=scene, owner=user, namespace=effects.namespace).structure().map(lambda held: frozenset(unmanaged(held.record)))
+
+        def layered[O: bpy.types.SceneCompositorEffect | bpy.types.CompositorNodeGroup](stack: PlacedStack[O]) -> Outcome[tuple[tuple[ColorUser, frozenset[Identifier]], ...]]:
+            own = stack.structure().map(lambda held: frozenset(key for lead, (_, entry) in held.effects.items() for key in unmanaged(entry.record, lead)))
+            return combined(own, stack.nested().bind(lambda inner: accumulated(map(layered, inner)))).map(lambda keys, rows: ((stack.owner, keys), *chain.from_iterable(rows)))
+
+        def alone(user: GroupUser) -> Outcome[tuple[GroupUser, frozenset[Identifier]]]:
+            effect = self.catalog.running(user, effects.namespace)
+            placed = None if effect is None else PlacedEffect(effect=effect, scene=scene, owner=user, namespace=effects.namespace)
+            return Ok((user, frozenset())) if placed is None else placed.structure().map(lambda held: (user, frozenset(unmanaged(held.record))))
+
+        users = accumulated(alone(user) for user in group_users(scene) if user.node_group is not None)
+        return combined(users, accumulated(map(layered, SceneStacks(effects).entries()))).map(lambda rows, stacks: dict((*rows, *chain.from_iterable(stacks))))
 
     @contextmanager
     def declarations(self, addon: Addon, /) -> Generator[Declarations]:

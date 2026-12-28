@@ -55,7 +55,8 @@ struct Light_moments {
     static auto of(std::span<const std::array<float, 4>> pixels, std::size_t width) -> Light_moments {
         const auto total = [&](auto term) {
             return std::ranges::fold_left(std::views::indices(pixels.size()), 0.0, [&](double sum, std::size_t at) {
-                return sum + double{pixels[at][0]} * term(static_cast<double>(at % width), static_cast<double>(at / width));
+                const auto row = at / width;
+                return sum + double{pixels[at][0]} * term(static_cast<double>(at % width), static_cast<double>(row));
             });
         };
         const auto light = total([](double, double) static { return 1.0; });
@@ -76,7 +77,7 @@ struct Image {
     static constexpr NSUInteger table_width = 16'384U;
 
     test::metal::Compute_harness gpu;
-    MTLSize extent;
+    MTLSize extent{};
 
     auto plane(std::span<const std::array<float, 4>> samples, NSUInteger width, std::source_location source = std::source_location::current()) const -> id<MTLTexture> _Nonnull {
         return checked(width != 0U && !samples.empty() && samples.size() % width == 0U

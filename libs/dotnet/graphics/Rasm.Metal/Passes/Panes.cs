@@ -15,14 +15,10 @@ namespace Rasm.Metal.Passes;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Panes {
-    internal static IO<Unit> Glazed(Target target, ImageFilter.Glazed glazed)
-        => target.Scope.Record(nameof(NativeMethods.effect_layer_plan), pins => Stated(pins, glazed, target.Extent),
-            (effect_layer_role.picture, target.Destination), [(effect_layer_role.layer, target.Source)]);
+    internal static PlannedOperation Stated(ImageFilter.Glazed glazed, Picture input, PixelExtent size)
+        => PlannedOperation.Of(nameof(NativeMethods.effect_layer_plan), pins => Drawing(pins, glazed, size), effect_layer_role.picture, [(effect_layer_role.layer, input)]);
 
-    internal static PlannedOperation Planned(ImageFilter.Glazed glazed)
-        => PlannedOperation.Asked(nameof(NativeMethods.effect_layer_plan), pins => Stated(pins, glazed, glazed.Canvas), glazed.Canvas, effect_layer_role.picture, [effect_layer_role.layer]);
-
-    private static unsafe effect_layer_drawing Stated(PinnedMemory pins, ImageFilter.Glazed glazed, PixelExtent extent) {
+    private static unsafe effect_layer_drawing Drawing(PinnedMemory pins, ImageFilter.Glazed glazed, PixelExtent extent) {
         (Glass pane, PixelExtent canvas) = (glazed.Pane, glazed.Canvas);
         Vector2 size = new(canvas.Width, canvas.Height);
         float thickness = (float)pane.Thickness.Pixels(canvas);
@@ -54,7 +50,7 @@ internal static class Panes {
                 lamps = pins.Of<metal_light>(pane.Lamps.Map(lamp => Atmospheres.Upright(lamp.Placed(Matrix4x4.CreateScale(canvas.ShortSide)))).ToArray()),
             },
             margin = new Vector4(-glazed.Origin.X, -glazed.Origin.Y, glazed.Origin.X + extent.Width - size.X, glazed.Origin.Y + extent.Height - size.Y),
-            pixel = 1f, encoding = ColorEncoding.Linear(glazed.Working).Stored, reads = 64u, across = pane.Across.Code, down = pane.Down.Code,
+            pixel = 1f, encoding = ColorEncoding.Linear(glazed.Working).Stored, reads = 64u, across = pane.Across, down = pane.Down,
         };
     }
 

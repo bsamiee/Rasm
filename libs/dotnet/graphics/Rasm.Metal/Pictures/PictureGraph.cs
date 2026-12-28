@@ -31,6 +31,9 @@ namespace Rasm.Metal.Pictures;
 
 internal enum TargetKind { Written, Drawn }
 
+[Description("How large a picture is that is drawn: as stated, or as the one it is drawn over")]
+internal readonly union WorkSize(PixelExtent, Picture);
+
 internal closed record Work {
     internal TargetKind Target => this is FusedChain or Layers ? TargetKind.Drawn : TargetKind.Written;
 
@@ -38,7 +41,7 @@ internal closed record Work {
     public sealed record Data(PixelSource Source) : Work;
     public sealed record Cached(IMTLTexture Texture) : Work;
     public sealed record FusedChain(Picture Source, Seq<KernelRecord> Steps, Option<(PixelExtent Extent, Point Origin)> Window = default) : Work;
-    public sealed record Layers(Picture Backdrop, Seq<LaidPicture<Picture>> Laid) : Work;
+    public sealed record Layers(Picture Backdrop, Seq<LaidPicture> Laid) : Work;
     public sealed record Kernel(KernelRecord Record, Seq<KernelSource> Reads, Option<PixelExtent> Extent = default) : Work;
     public sealed record Run(KernelRun Stated, KernelRecord Record) : Work;
     public sealed record Planned(KernelRun Stated, KernelPlan Plan) : Work;
@@ -48,6 +51,10 @@ internal closed record Work {
         Func<PictureDigest, Fin<(XxHash128 Digest, Seq<UInt128> Edges)>> Digest,
         Func<CommandScope, Node, IO<Made>> Encode,
         bool Stable = true, bool CacheOutput = true, bool Retain = false) : Work;
+
+    [Description("An operation of the native library, stated once the size it is drawn over is known, and with it the textures of the pictures it reads")]
+    internal static Work Operation<T>(T state, WorkSize over, Func<T, PixelExtent, Func<Picture, Fin<IMTLTexture>>, Fin<PlannedOperation>> stated, bool stable = true)
+        => new Render(hash => hash.Appended((new XxHash128(), []), (state, over)), (scope, node) => scope.Operated(node, over, size => stated(state, size, scope.Stands)), stable);
 
     internal static Work Draw<T>(
         T state, PixelExtent extent, Func<CommandScope, T, MPSImage, IO<Unit>> encode, int channels = 4, bool stable = true)
@@ -157,21 +164,25 @@ internal sealed class PictureGraph {
 
     private sealed record Walk(Seq<(GraphItem Item, bool Expanded)> Stack, ImmutableHashSet<object> Seen);
 
-    private static Seq<GraphItem> Inputs(GraphItem item)
-        => item switch {
-            KernelRun run => (Read(run) + run.Outputs.Bind(static output => output switch {
+    private static Seq<GraphItem> Inputs(GraphItem item) {
+        return item switch {
+            KernelRun run => Made(Read(run) + run.Outputs.Bind(static output => output switch {
                 KernelOutput.Updated updated => Seq(updated.Prior),
                 KernelOutput.Picture picture => picture.Like.Map(static like => (KernelResource)like).ToSeq(),
                 KernelOutput.Volume or KernelOutput.Rows => [],
-            })).Filter(static read => read is Picture or KernelRows.Written or KernelVolume.Written).Map(static read => new GraphItem(read)),
+            })),
             Picture.Kernel kernel => [kernel.Run],
             Picture.Generated { Field: VectorView } => [],
             Picture.Pattern pattern => pattern.Field.Pictures.Map(static read => new GraphItem(read)),
             KernelRows.Written rows => [rows.Run],
             KernelVolume.Written volume => [volume.Run],
-            Picture pass => PictureDigest.Inputs(pass).Map(static read => new GraphItem(read)),
+            Picture pass => Made(PictureDigest.Inputs(pass).Bind(static read => read.Cons(Rowed(read)))),
             KernelResource => [],
         };
+
+        static Seq<GraphItem> Made(Seq<KernelResource> reads)
+            => reads.Filter(static read => read is Picture or KernelRows.Written or KernelVolume.Written).Map(static read => new GraphItem(read));
+    }
 
     private static Seq<KernelResource> Read(KernelRun run)
         => run.Reads + run.Reads.Bind(static read => Rowed(read)) + (run.Work is PixelKernel { Record: var record } ? Handled(record) : []);
@@ -337,7 +348,7 @@ internal sealed class PictureGraph {
                 _ => None,
             };
 
-        static Seq<Picture> Named(Seq<LaidPicture<Picture>> laid) => laid.Bind(static layer => layer.Named + layer.Followed).Strict();
+        static Seq<Picture> Named(Seq<LaidPicture> laid) => laid.Bind(static layer => layer.Named + layer.Followed).Strict();
 
         bool Binds(KernelRecord step) => step.Record.Handles.Exists(handle => handle.Source is Picture pass && Reads(pass));
 
@@ -409,12 +420,16 @@ internal sealed class PictureGraph {
                 PositionalOperation.EdgeSource { Channel: var channel } when channel == EdgeChannel.Color => Walked(positional.Input),
                 var operation => PixelKernels.Positional(operation, positional.Input).Bind(step => Lower(positional, new Work.FusedChain(positional.Input, [step], positional.Window))),
             },
-            Picture.Filtered filtered => Lower(filtered, Filtering.Plan(filtered)),
+            Picture.Filtered filtered => PictureOperations.Plan(filtered).Bind(work => Lower(filtered, work)),
             Picture.Warped warped => WarpMaps.Moved(warped.Input, warped.Warp, warped.Role).Bind(moved => Walked(moved)),
             Picture.Generated { Field: ProceduralField.STMap map } generated =>
                 WarpMaps.Places(map.Warp, new Picture.Frame(), Some(map), Some(generated.Extent)).Bind(places => Walked(places)),
-            Picture.Generated { Field: ProceduralField.DensityLayer layer } generated when layer.Settings.Noise is { Basis: not White } noise =>
-                Sampled(generated, frame => layer with { Frame = frame * layer.Frame }, noise.Basis is Voronoi ? 2 : 1, double.Min(double.Abs(noise.ScaleX), double.Abs(noise.ScaleY))),
+            Picture.Generated { Field: ProceduralField.DensityLayer { Step: > 1 and var step } layer } generated =>
+                from size in PixelExtent.Validated((generated.Extent.Width + step - 1) / step, (generated.Extent.Height + step - 1) / step)
+                from covered in PixelExtent.Validated(size.Width * step, size.Height * step)
+                from laid in Walked(new Picture.Filtered(new Picture.Generated(size, layer with { Frame = Matrix3x2.CreateScale(step) * layer.Frame, Step = 1 }),
+                    new ImageFilter.Scale(generated.Extent, Resampling.BSpline) { Window = Some((covered, Point.Empty)), Apart = true }))
+                select laid,
             Picture.Generated { Field: StreamFrame frame } generated =>
                 from read in Walked(frame.Picture)
                 let known = frame is { Runs: true, Interval.IsSome: true } && _lowered[read].Constant
@@ -423,18 +438,17 @@ internal sealed class PictureGraph {
                 select known && keeps ? Replayed(generated, frame, digest) : digest,
             Picture.Generated generated => Generated(generated).Bind(work => Lower(generated, work)),
             Picture.Pattern pattern => Patterns.Plan(pattern).Bind(work => Lower(pattern, work)),
-            Picture.Convolved convolved => Lower(convolved, Work.Transform(convolved.Input, convolved, static (scope, pass, source, destination) =>
-                scope.Image(pass.Spread).Bind(spread => Filtering.Convolved(scope, spread, pass.Border, source, destination)))),
+            Picture.Convolved convolved => Lower(convolved, PictureOperations.Plan(convolved)),
             Picture.Composited composited => Passes.Layers.Laid(composited).Bind(laid => Lower(composited, new Work.Layers(composited.Backdrop, [laid]))),
             Picture.Masked masked => Selections.Plan(masked).Bind(work => Lower(masked, work)),
             Picture.Measured measured => Lower(measured, Statistics.Plan(measured)),
             Picture.Quantized owner => owner.Scheme switch {
                 QuantizationScheme.Uniform uniform => Lower(owner, Uniform(owner.Input, uniform)),
-                QuantizationScheme.Palettized palette => Lower(owner, Work.Transform(owner.Input, palette, QuantizationKernels.Painted)),
+                QuantizationScheme.Palettized palette => Lower(owner, Work.Transform(owner.Input, (QuantizationScheme)palette, QuantizationKernels.Rounded)),
                 QuantizationScheme.Jpeg { Saves.IsEmpty: true } => Walked(owner.Input),
-                QuantizationScheme.Jpeg history => Lower(owner, Work.Transform(owner.Input, history, Videos.Saved)),
+                QuantizationScheme.Jpeg history => Lower(owner, Work.Operation((owner.Input, History: history), owner.Input, static (held, _, _) => Videos.Saved(held.History, held.Input))),
             },
-            Picture.Sorted sorted => Lower(sorted, Filtering.Plan(sorted)),
+            Picture.Sorted sorted => Lower(sorted, PictureOperations.Plan(sorted)),
             Picture.Denoised denoised => Lower(denoised, Work.Transform(denoised.Input, denoised, DenoisedPicture.Encode,
                 retain: denoised.Filter.Kind is not (DenoiseKind.Albedo or DenoiseKind.Normal))).Map(Separate),
             Picture.Reconstructed view => Lower(view, Work.Transform(view.Input, view, ReconstructedPicture.Encode, static (pass, _) => pass.Extent, stable: false)),
@@ -443,23 +457,21 @@ internal sealed class PictureGraph {
 
     private static Work Uniform(Picture input, QuantizationScheme.Uniform uniform)
         => uniform is { Pattern: DitherPattern.Diffusion, Amount: not 0f }
-            ? Work.Transform(input, uniform, QuantizationKernels.Diffused)
+            ? Work.Transform(input, (QuantizationScheme)uniform, QuantizationKernels.Rounded)
             : new Work.FusedChain(input, Straight(input, [QuantizationKernels.Uniform(uniform)]));
 
     private static Fin<Work> Generated(Picture.Generated generated)
         => (generated.Field switch {
-            ProceduralField.DepthVeil veil => new Work.Kernel(KernelRecord.Of(new Depth_veil { density = veil.Density }).Called(ShaderFunction.ImagingDepthVeil), [veil.Distances]),
-            Reprojection projected => Reprojections.Encode(projected, generated.Extent),
-            Finishing finishing => Restoration.Encode(finishing, generated.Extent),
-            SurfacePicture drawn => Surfaces.Encode(drawn, generated.Extent),
+            ProceduralField.DepthVeil veil => KernelRecord.Dispatch(KernelRecord.Of(new Depth_veil { density = veil.Density }).Called(ShaderFunction.ImagingDepthVeil), veil.Distances),
+            ProceduralField.DepthMeters depth => new Work.FusedChain(depth.Distances, [KernelRecord.Of(new shading_camera_depth { scale = depth.Meters }).Called(ShaderFunction.ImagingDepth)]),
+            ProceduralField.UnitNormals normals => new Work.FusedChain(normals.Sums, [new KernelRecord(ShaderFunction.ImagingNormals)]),
+            Reprojection.Velocity moved => Work.Operation(moved, moved.Depth, static (held, _, _) => AccumulatedPicture.Moved(held)),
+            Finishing.Debanding deband => Restoration.Debanded(deband),
+            Finishing.EncodeGain encode => Restoration.Encoded(encode),
+            Finishing.DecodeGain decode => Restoration.Decoded(decode),
             ProceduralField.SkyView sky => Atmospheres.Encode(sky, generated.Extent),
             ProceduralField.Fog fog => Atmospheres.Encode(fog, generated.Extent),
-            ProceduralField.Volumes volumes => LitVolumes.Encode(volumes, generated.Extent),
             ProceduralField.PaintedFlame flame => LitVolumes.Encode(flame),
-            ProceduralField.Weather weather => Storms.Encode(weather, generated.Extent),
-            ProceduralField.GroundWeather ground => Grounds.Encode(ground, generated.Extent),
-            ProceduralField.Sea sea => Waters.Encode(sea, generated.Extent),
-            ProceduralField.IndirectLight light => Illumination.Encode(light, generated.Extent),
             ProceduralField.Slice slice => Atmospheres.Encode(slice, generated.Extent),
             DrawnIsolines lines => Surfaces.Encode(lines, generated.Extent),
             Matching match => ColorMatching.Encode(match, generated.Extent),
@@ -467,35 +479,14 @@ internal sealed class PictureGraph {
             Tiling tiles => Tilings.Encode(tiles, generated.Extent),
             VectorView view => VectorPicture.Lowered(view),
             ProceduralField.Starfield stars => Starfields.Encode(stars, generated.Extent),
-            ProceduralField.FilmTable film => Films.Table(film, generated.Extent),
             ProceduralField.ScatterSites sites => Work.Draw((sites, generated.Extent), generated.Extent, Populations.Relaxed),
             ProceduralField.PopulationLayer population => Populations.Encode(population, generated.Extent),
-            ProceduralField.SkyProfile profile => Skies.Encode(profile, generated.Extent),
-            ProceduralField.SkyKey sky => Skies.Encode(sky, generated.Extent),
-            ProceduralField.Peaks peaks => Selections.Encode(peaks, generated.Extent),
-            ProceduralField.DepthMeters depth => new Work.FusedChain(depth.Distances, [KernelRecord.Of(new shading_camera_depth { scale = depth.Meters }).Called(ShaderFunction.ImagingDepth)]),
-            ProceduralField.UnitNormals normals => new Work.FusedChain(normals.Sums, [new KernelRecord(ShaderFunction.ImagingNormals)]),
             ProceduralField.ReferencePicture reference => Patterns.Encode(reference),
-            ProceduralField.Flare flare => Work.Draw(flare, generated.Extent, Flares.Drawn),
-            ProceduralField.NoiseMask mask => Patterns.Encode(mask, generated.Extent),
-            ProceduralField.Spread spread => Work.Draw(spread, generated.Extent, Lenses.Spread),
-            ProceduralField.STMap or StreamFrame => Fault.Of(ImagingReason.Unsupported, generated.Field.GetType()),
             ProceduralField.DensityLayer layer => Patterns.Encode(layer, generated.Extent),
             ProceduralField.ColorFieldLayer field => Patterns.Encode(field, generated.Extent),
-            ProceduralField.Bolt bolt => Bolts.Encode(bolt, generated.Extent),
             ProceduralField.DamagedSignal signal => Videos.Damaged(signal, generated.Extent),
+            ProceduralField.STMap or StreamFrame => Fault.Of(ImagingReason.Unsupported, generated.Field.GetType()),
+            var field => Work.Operation(field, generated.Extent, PictureOperations.Stated),
         })
         .Map(work => work is Work.Kernel kernel ? kernel with { Extent = Some(generated.Extent) } : work);
-
-    private Fin<UInt128> Sampled(Picture.Generated pass, Func<Matrix3x2, ProceduralField> field, int spacing = 1, double period = 1d) {
-        PixelExtent extent = pass.Extent;
-        int rate = extent.ShortSide / PixelExtent.Reference.ShortSide;
-        int step = int.Min(rate * spacing, int.CreateSaturating(period * extent.ShortSide / 16d));
-        return rate < 2 || step < 2
-            ? Generated(pass).Bind(work => Lower(pass, work))
-            : PixelExtent.Validated(extent.Width / step, extent.Height / step).Bind(size => {
-                Vector2 scale = extent.Point(Vector2.One) / size.Point(Vector2.One);
-                return Walked(new Picture.Filtered(new Picture.Generated(size, field(Matrix3x2.CreateScale(scale))), new ImageFilter.Scale(extent, Resampling.BSpline) { Apart = true }));
-            });
-    }
 }

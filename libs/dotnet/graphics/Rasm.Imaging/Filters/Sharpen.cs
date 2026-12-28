@@ -19,6 +19,8 @@ public sealed record Sharpen([property: Range(0d, 8d), Usual(0d, 2d)] float Shar
     [Description("Exposure-adjusted luminance contrast at which sharpening stops")]
     public float Ceiling { get; init; } = 0.85f;
 
+    public Option<EffectReach> Reach(EffectContext context) => new EffectReach((int)double.Ceiling(Radius.Pixels(context.Canvas)) + 1);
+
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         float exposure = float.Exp2((float)-context.Exposure);
         return Sharpness is 0f || (float)Radius is 0f

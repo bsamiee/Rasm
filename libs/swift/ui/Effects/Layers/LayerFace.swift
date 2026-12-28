@@ -33,8 +33,6 @@ public import SwiftUI
 }
 
 @DefaultedCodable @MemberwiseInit(.public) public struct LayerFace: Editable, Equatable, Sendable {
-    public static let plain = Self()
-
     public var ribs: LayerRibs = LayerRibs()
     public var swell: effect_layer_swell = effect_layer_swell()
     public var brushing: effect_layer_brushing = effect_layer_brushing()
@@ -48,74 +46,33 @@ public import SwiftUI
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [FIGURES]
-
-extension LayerFace {
-    public static func ribbed(_ pitch: CGFloat, along: CGFloat = 0, depth: CGFloat, corners: [field_section_corner] = LayerRibs.reeded, turned angle: Angle = .zero) -> Self {
-        Self(ribs: LayerRibs(pitch: CGSize(width: pitch, height: along), depth: depth, corners: corners, angle: angle))
-    }
-
-    public static func folded(_ pitch: CGFloat, along: CGFloat = 0, depth: CGFloat, turned angle: Angle = .zero, foldsPerSecond: SIMD2<Double> = .zero) -> Self {
-        var swell = effect_layer_swell()
-        (swell.pitch, swell.depth, swell.angle) = (SIMD2(Float(pitch), Float(along)), Float(depth), Float(angle.radians))
-        return Self(swell: swell, foldsPerSecond: foldsPerSecond)
-    }
-
-    public static func brushed(_ pitch: CGFloat, along: CGFloat, depth: CGFloat, turned angle: Angle = .zero, seed: UInt32 = 0) -> Self {
-        let octaves = metal_octaves_parameters(detail: 1, roughness: 0.5, lacunarity: 2, damping: 0, advection: 0, turn: 0)
-        return Self(brushing: effect_layer_brushing(pitch: SIMD2(Float(pitch), Float(along)), depth: Float(depth), angle: Float(angle.radians), octaves: octaves, seed: seed))
-    }
-
-    public static func embossed(_ source: effect_layer_relief_source = .alpha, depth: CGFloat, softness: CGFloat = 0) -> Self {
-        Self(relief: effect_layer_relief(source: source, depth: Float(depth), softness: Float(softness)))
-    }
-
-    public static func beaded(
-        _ size: CGFloat, share: Float = 0.3, grades: Int = 3, contact: Angle = .degrees(70), evenness: Float = 0.25, flow: CGFloat = 0, bare: Float = 0, life: Double = 0,
-        passing: SIMD2<Float> = SIMD2(0.25, 0.1), seed: UInt32 = 0
-    ) -> Self {
-        let beading = effect_layer_beading(
-            size: Float(size), share: share, grades: UInt32(clamping: grades), contact: Float(contact.radians), evenness: evenness, flow: Float(flow), bare: bare, passing: life > 0 ? passing : .zero,
-            age: 0, lives: 0, round: 0, seed: seed)
-        return Self(beading: beading, livesPerSecond: life > 0 ? 1 / life : 0)
-    }
-}
-
-// --- [RECORDS]
-
 extension LayerFace {
     internal var drivers: EffectDriver { foldsPerSecond != .zero || changesPerSecond != 0 || livesPerSecond != 0 ? .clock : [] }
 
-    internal func record(in frame: EffectFrame, corners offset: Int) -> effect_layer_face {
-        let context = frame.context
-        let unit = Float(frame.points(span))
-        var (moved, brushing, relief, beading) = (swell, brushing, relief, lived(in: context))
-        moved.phase = swell.phase + SIMD2(Float(context.cycle(foldsPerSecond.x)), Float(context.cycle(foldsPerSecond.y)))
-        let change = Float(context.cycle(changesPerSecond))
-        (moved.wide.turn, moved.narrow.turn) = (swell.wide.turn + change, swell.narrow.turn + change)
-        (moved.pitch, moved.depth, moved.wide.reach, moved.narrow.reach) = (unit * swell.pitch, unit * swell.depth, unit * swell.wide.reach, unit * swell.narrow.reach)
-        (brushing.pitch, brushing.depth, relief.depth, relief.softness) = (unit * brushing.pitch, unit * brushing.depth, unit * relief.depth, unit * relief.softness)
-        (beading.size, beading.flow) = (unit * beading.size, unit * beading.flow)
-        return unsafe effect_layer_face(pressing: ribs.record(corners: offset, spanning: unit), swell: moved, brushing: brushing, relief: relief, beading: beading)
-    }
-
-    private func lived(in context: EffectContext) -> effect_layer_beading {
-        let rate = context.paced(livesPerSecond)
+    @unsafe internal func record(in frame: EffectFrame) -> effect_layer_face {
+        let (context, unit) = (frame.context, Float(frame.points(span)))
+        let (change, rate) = (Float(context.cycle(changesPerSecond)), context.paced(livesPerSecond))
         let lives = context.time * rate + Double(beading.age)
         let whole = lives.rounded(.down)
-        var beading = beading
-        beading.age = Float(lives - whole)
-        beading.lives &+= UInt32(truncatingIfNeeded: Int64(exactly: whole) ?? 0)
-        beading.round = context.round(of: rate) ?? beading.round
-        return beading
+        let moved = swell.with { swell in
+            swell.phase += SIMD2(Float(context.cycle(foldsPerSecond.x)), Float(context.cycle(foldsPerSecond.y)))
+            (swell.wide.turn, swell.narrow.turn) = (swell.wide.turn + change, swell.narrow.turn + change)
+            (swell.pitch, swell.depth, swell.wide.reach, swell.narrow.reach) = (unit * swell.pitch, unit * swell.depth, unit * swell.wide.reach, unit * swell.narrow.reach)
+        }
+        let grooved = brushing.with { brushing in (brushing.pitch, brushing.depth) = (unit * brushing.pitch, unit * brushing.depth) }
+        let raised = relief.with { relief in (relief.depth, relief.softness) = (unit * relief.depth, unit * relief.softness) }
+        let strewn = beading.with { beading in
+            (beading.size, beading.flow, beading.age) = (unit * beading.size, unit * beading.flow, Float(lives - whole))
+            (beading.lives, beading.round) = (beading.lives &+ UInt32(truncatingIfNeeded: Int64(exactly: whole) ?? 0), context.round(of: rate) ?? beading.round)
+        }
+        return unsafe effect_layer_face(pressing: ribs.record(spanning: unit), swell: moved, brushing: grooved, relief: raised, beading: strewn)
     }
 }
 
 extension LayerRibs {
-    fileprivate func record(corners offset: Int, spanning unit: Float) -> field_pressing {
-        let rows = unsafe field_section_corner_rows(first: nil, count: UInt32(corners.count), offset: UInt32(offset))
-        return unsafe field_pressing(
-            corners: rows, pitch: unit * SIMD2(Float(pitch.width), Float(pitch.height)), origin: unit * SIMD2(Float(origin.x), Float(origin.y)), turn: Float(angle.radians), depth: unit * Float(depth),
-            fillet: unit * Float(fillet), crossing: crossing, alternation: alternation, skew: Float(skew.radians), path: 0)
+    @unsafe fileprivate func record(spanning unit: Float) -> field_pressing {
+        unsafe field_pressing(
+            corners: field_section_corner_rows(), pitch: unit * SIMD2(Float(pitch.width), Float(pitch.height)), origin: unit * SIMD2(Float(origin.x), Float(origin.y)), turn: Float(angle.radians),
+            depth: unit * Float(depth), fillet: unit * Float(fillet), crossing: crossing, alternation: alternation, skew: Float(skew.radians), path: 0)
     }
 }

@@ -62,32 +62,32 @@ class Piece(msgspec.Struct, frozen=True, kw_only=True):
     subject: str
     drawing: Drawing
 
-    def file(self, frame: Frame, seed: int, /) -> str:
-        """Names a picture by its subject, view or width, light, place and revision, and by a few digits of all its pixels follow from, which tell apart two designs of one name."""
-        content, place = content_hash(Picture, self.drawing.name, frame.columns, frame.rig, seed).hex()[:6], f"place{frame.place}" if frame.place else ""
+    def file(self, frame: Frame, drawn: Path, /) -> str:
+        """Names a picture by its subject, view or width, light, place and revision, and by a few digits of all its pixels follow from, by which it was `drawn` into a cache."""
+        content, place = content_hash(Picture, drawn.parents[1].name, drawn.stem).hex()[:6], f"place{frame.place}" if frame.place else ""
         words = (self.subject.strip("-")[:120], frame.view, frame.setting, frame.light, place, self.drawing.provenance.revision, content)
         return f"{re.sub(r'[^\w+.]+', '-', '-'.join(filter(None, words)))}.png"
 
     async def drawn(self, renderer: workers.Renderer, frames: tuple[Frame, ...], folder: Path, seed: int, /) -> tuple[Outcome[Picture], ...]:
-        """Draws the frames a folder has no picture of, windows of each view and width, and answers for all of them."""
-        files = {frame.match: folder / self.file(frame, seed) for frame in frames}
-        alike = grouped(((frame.view, frame.width), frame) for frame in frames if not files[frame.match].is_file())
+        """Draws frames into a folder, windows of each view and width, and answers for all of them."""
+        alike = grouped(((frame.view, frame.width), frame) for frame in frames)
         windows = tuple(window for group in alike.values() for window in placed(group, seed, bounds=self.drawing.bounds))
 
         def kept(held: Evidence, /) -> Outcome[tuple[Outcome[Picture], ...]]:
-            return copy_files((path, files[frame.match]) for frame, path in held.frames).map(lambda _: tuple(self._picture(frame, files[frame.match], held) for frame in frames))
+            files = {frame.match: (path, folder / self.file(frame, path)) for frame, path in held.frames}
+            return copy_files(files.values()).map(lambda _: tuple(self._picture(frame, files[frame.match][1] if frame.match in files else None, held) for frame in frames))
 
         evidence = await renderer.drawn(self.drawing, windows)
         return (await to_thread.run_sync(evidence.bind, kept)).default_with(lambda faults: (Error(faults),))
 
-    def _picture(self, frame: Frame, file: Path, held: Evidence, /) -> Outcome[Picture]:
+    def _picture(self, frame: Frame, file: Path | None, held: Evidence, /) -> Outcome[Picture]:
         match self.drawing.bounds:
             case None if frame.shot.whole:
                 return Error(Fault.of(Reason.OUTSIDE, self.subject, frame.view, member="views of a stated width, as it has no end"))
             case (across, down) if not frame.shot.whole and frame.width > min(across, down):
                 return Error(Fault.of(Reason.OUTSIDE, self.subject, f"{frame.width:g}", member=f"a width up to {min(across, down):g} m"))
-            case _ if not file.is_file():
-                return Error(Fault.of(Reason.ABSENT, self.subject, "; ".join(held.omitted) or None, member=f"picture {file.name}"))
+            case _ if file is None:
+                return Error(Fault.of(Reason.ABSENT, self.subject, "; ".join(held.omitted) or None, member=f"picture {frame.match}"))
             case bounds:
                 width = frame.shot.whole * bounds[0] if bounds is not None and frame.shot.whole else frame.width
                 named = partial(Picture, subject=self.subject, revision=self.drawing.provenance.revision, file=file, faults=held.faults)
@@ -107,7 +107,7 @@ async def draw(
     machines: Machines | None = None,
     folders: Folders,
 ) -> AsyncGenerator[Outcome[Picture]]:
-    """Draw subjects square on at any width, or as a study views them, and keep each picture that is already there.
+    """Draw subjects square on at any width, or as a study views them. A picture is drawn once for all its pixels follow from.
 
     Without subjects it draws the request the current folder holds and prints the path of each finished window, which is
     how another machine draws.

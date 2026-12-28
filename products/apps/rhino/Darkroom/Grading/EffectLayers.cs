@@ -88,11 +88,11 @@ internal sealed record EffectLayers(Workspace Room, Form<Workspace> Panel) : Vie
         CultureInfo culture = snapshot.Format.Culture;
         string name = Room.LookHeading(culture);
         EffectChain stack = Room.Stack;
-        Seq<Effect> effects = EffectRows.Visible(stack).Strict();
+        Seq<Effect> effects = EffectRows.Visible(Room).Strict();
         PictureTool.Layers tool = Room.View.Held<PictureTool.Layers>().IfNone(static () => new PictureTool.Layers());
         Factor aspect = Room.Picture.Frame.Map(static frame => RenderPicture.Aspect(frame.Extent)).IfNone(Factor.Unit);
         bool light = !context.Theme.Dark;
-        Fin<EffectChain> baseline = EffectChain.Validated(stack.Effects.Filter(stack.IsBase));
+        Fin<EffectChain> baseline = EffectChain.Validated(stack.Effects.Filter(effect => !effects.Exists(listed => listed.Id == effect.Id)));
         Option<PicturePreview> source = baseline.ToOption().Map<PicturePreview>(static grade => new PicturePreview.Chain(grade));
         Key key = new Key.Named(nameof(EffectLayers));
         Seq<Layer> layers = [
@@ -119,7 +119,7 @@ internal sealed record EffectLayers(Workspace Room, Form<Workspace> Panel) : Vie
                 new Flex(PhysicalAxis.Vertical,
                     new Text(name) { Role = TypeRole.Title },
                     new Text(Wording.Write(culture, "Layers.Order", ("count", effects.Count))) { Role = TypeRole.Note }) { Gap = Gap.Inner }.Stretched(PhysicalAxis.Horizontal),
-                Row.Change<Workspace>(Wording.Write(culture, "Pill.Done"), static workspace => workspace.Tooled(None)).Button(snapshot)) {
+                Overlays.Done(culture).Button(snapshot)) {
                 Align = UnitPoint.Center, Gap = Gap.Inner,
             }.Stretched(PhysicalAxis.Horizontal),
             cards) { Gap = Gap.Group }.Grown();
@@ -184,7 +184,7 @@ internal sealed record EffectLayers(Workspace Room, Form<Workspace> Panel) : Vie
                     Style = ElementStyle.Styled(s_dot, ViewStyle.Unpainted with {
                         Shape = new Shape.Capsule(),
                         Strokes = enabled ? [] : Seq(new Stroke(ink)),
-                        Fills = enabled ? Seq<Paint>(new Paint.Solid(ink)) : [],
+                        Fills = enabled ? Seq<Paint>(ink) : [],
                         Lengths = [(LengthProperty.Stroke, new StyleLength { Stems = 1f })],
                     }),
                 },

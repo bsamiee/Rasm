@@ -9,8 +9,7 @@ import PyOpenColorIO
 import pytest
 
 from rasm.lighting_design.rigs.emitters import Area, Emitter, Light, LightRole, Point, Spot, Sun
-from rasm.lighting_design.rigs.placement import Fixture, LUMENS_PER_WATT, PlacedLight, Rig
-from rasm.lighting_design.rigs.presets import Matched, RIGS
+from rasm.lighting_design.rigs.placement import LUMENS_PER_WATT, Matched, PlacedLight, Rig, RIGS
 from rasm.lighting_design.rigs.skies import OvercastSky
 from rasm.rasters.analysis.lighting import Lighting, LightingReading, PaletteEntry
 from rasm.records.faults import Reason
@@ -114,17 +113,17 @@ def test_placed_light_power_overflow_returns_a_fault() -> None:
 def test_lamp_without_a_face_or_a_distance_is_refused() -> None:
     """A panel of no size and a lamp measured at its target both divide by zero."""
     refused(PlacedLight(light=Light(size=0.0), distance=1.0, irradiance=1.0).power, Reason.OUTSIDE)
-    refused(Fixture(role=LightRole.KEY, offset=(0.0, 0.0, 0.0), power=1.0, width=1.0).placed(), Reason.OUTSIDE)
+    refused(PlacedLight.measured(Light(), (0.0, 0.0, 0.0), power=1.0, width=1.0), Reason.OUTSIDE)
 
 
 # --- [FIXTURES]
 
 
 @pytest.mark.parametrize("offset, location, radius, watts_per_pi", [((3.0, -4.0, 12.0), (3.0, 12.0, 4.0), 3.0, 890.0), ((3.0, -4.0, 0.0), (3.0, 0.0, 4.0), 12.0, 845.0)])
-def test_fixture_places_a_measured_disk_at_its_actual_offset_and_power(offset: tuple[float, float, float], location: tuple[float, float, float], radius: float, watts_per_pi: float) -> None:
+def test_measured_disk_stands_at_its_actual_offset_and_power(offset: tuple[float, float, float], location: tuple[float, float, float], radius: float, watts_per_pi: float) -> None:
     """Both disks deliver five watts per square meter, including one with radius exceeding its axial distance."""
     watts = watts_per_pi * math.pi
-    placed = settled(Fixture(role=LightRole.FILL, offset=offset, width=2.0 * radius, power=watts, temperature=4800.0).placed())
+    placed = settled(PlacedLight.measured(Light(role=LightRole.FILL, temperature=4800.0), offset, power=watts, width=2.0 * radius))
     assert placed.light.location(placed.distance) == pytest.approx(location)
     assert placed.light.width(placed.distance) == pytest.approx(2.0 * radius)
     assert placed.irradiance == pytest.approx(5.0)
@@ -133,8 +132,10 @@ def test_fixture_places_a_measured_disk_at_its_actual_offset_and_power(offset: t
 
 def test_measured_rig_states_the_key_in_lux_and_the_rest_in_stops_against_it() -> None:
     """The same lamp at twice the distance falls close to two stops, as its disk spans little of the view."""
-    key = Fixture(role=LightRole.KEY, offset=(0.0, -10.0, 0.0), power=101.0 * math.pi, width=2.0)
-    rig = settled(Rig.measured(key, Fixture(role=LightRole.FILL, offset=(-20.0, 0.0, 0.0), power=101.0 * math.pi, width=2.0)))
+    key, fill = (
+        settled(PlacedLight.measured(Light(role=role), offset, power=101.0 * math.pi, width=2.0)) for role, offset in ((LightRole.KEY, (0.0, -10.0, 0.0)), (LightRole.FILL, (-20.0, 0.0, 0.0)))
+    )
+    rig = Rig.measured(key, fill)
     assert rig.illuminance == pytest.approx(LUMENS_PER_WATT)
     assert [light.stops for light in rig.lights] == pytest.approx([0.0, math.log2(101.0 / 401.0)])
 
@@ -285,7 +286,8 @@ def test_every_preset_rig_places_finite_lights_and_power(ocio_config: PyOpenColo
 def _outdoors(degrees: float, config: PyOpenColorIO.Config, **air: float) -> tuple[float, float]:
     placed = settled(Rig.daylight(math.radians(degrees), **air).place(1.0, config))
     assert placed.sky is not None
-    return LUMENS_PER_WATT * math.sin(math.radians(degrees)) * placed.lights[0].irradiance, LUMENS_PER_WATT * placed.sky.strength
+    assert placed.sky.sky.level is not None
+    return LUMENS_PER_WATT * math.sin(math.radians(degrees)) * placed.lights[0].irradiance, LUMENS_PER_WATT * placed.sky.strength * placed.sky.sky.level
 
 
 @pytest.mark.parametrize("degrees, lux", [(5.0, 1_276.0), (10.0, 6_851.0), (30.0, 41_940.0), (60.0, 86_660.0)])

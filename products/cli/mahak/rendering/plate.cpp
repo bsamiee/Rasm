@@ -2,6 +2,7 @@
 
 #include "graphics/materials/forming.h"
 #include "graphics/materials/loss.h"
+#include "graphics/shading/surfaces/substances.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

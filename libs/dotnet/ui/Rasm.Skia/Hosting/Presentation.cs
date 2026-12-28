@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Numerics;
 using Rasm.Editing;
 using Rasm.Skia.Accessibility;
+using Rasm.Skia.Figures;
 using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
@@ -117,7 +118,7 @@ public sealed record BackdropShape(Backdrop Backdrop, SKRect Frame, Corners Corn
     public Option<Unicolour> Transmission { get; init; }
 
     public Option<SKRect> Visible(SKRect clip)
-        => Some(SKRect.Intersect(Frame, clip)).Filter(static visible => visible is { Width: > 0f, Height: > 0f } && SpatialIndex.Finite(visible));
+        => Some(SKRect.Intersect(Frame, clip)).Filter(static visible => visible is { Width: > 0f, Height: > 0f } && Figure.Placeable(visible));
 
     public Option<SKRect> Sampling(SKRect clip) {
         Option<float> margin = Backdrop switch {
@@ -128,8 +129,8 @@ public sealed record BackdropShape(Backdrop Backdrop, SKRect Frame, Corners Corn
         return from padding in margin
                from visible in Visible(clip)
                let padded = padding is > 0f and < float.PositiveInfinity
-                   && SKRect.Inflate(visible, padding, padding) is var reach && SpatialIndex.Finite(reach) ? reach : visible
+                   && SKRect.Inflate(visible, padding, padding) is var reach && Figure.Placeable(reach) ? reach : visible
                let expanded = FilterEffect.ExpandInput(Backdrop.Effects, padded)
-               select SpatialIndex.Finite(expanded) ? expanded : padded;
+               select Figure.Placeable(expanded) ? expanded : padded;
     }
 }

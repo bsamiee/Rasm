@@ -9,12 +9,11 @@ from typing import Self
 from expression import Error, Ok
 import msgspec
 
-from rasm.bindings.listing import named
 from rasm.mahak.rendering.drawings import Drawing
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.captures import Capture
 from rasm.mahak.subjects.sources import Lookup, Provenance, Stated
-from rasm.records.faults import combined, Fault, keyed, Outcome, Reason
+from rasm.records.faults import combined, Fault, keyed, named, Outcome, Reason
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -63,11 +62,11 @@ class Entry(Stated, frozen=True, kw_only=True):
             except (LookupError, ValueError) as error:
                 return Error(Fault.of(Reason.INVALID, f"variant {name}", error))
 
-        return named(self.variants, name, "the list of variants").bind(stated)
+        return named("the list of variants", name, self.variants).bind(stated)
 
     @classmethod
     def chain(cls, word: str, /) -> "Entry | None":
-        """Reads `satin_copper+material_scratches/ticks`: finished materials by name, and stages, which alone open with `material_`, with a preset."""
+        """Reads `patched_corrugated_roof+material_scratches/ticks`: finished materials by name, and stages, which alone open with `material_`, with a preset."""
         parts = tuple(re.fullmatch(r"(?P<stage>material_\w+|\w+(?=/))(?:/(?P<base>[\w-]+))?|(?P<chain>\w+)", part.strip()) for part in word.split("+"))
         formed = tuple({key: text for key, text in part.groupdict().items() if text} for part in parts if part is not None)
         return cls(formed=formed) if len(formed) == len(parts) else None
@@ -105,7 +104,7 @@ def _placed(held: object, steps: Sequence[str], value: object, /) -> object:
             return {**members, step: _placed(members.get(step, {}), rest, value)}
         case [*rows], [step, *rest]:
             names = {str(row["name"]): nth for nth, row in reversed(tuple(enumerate(rows))) if isinstance(row, Mapping) and "name" in row}
-            nth = names[step] if step in names else int(step)
+            nth = range(len(rows))[int(names.get(step, step))]
             return [*rows[:nth], _placed(rows[nth], rest, value), *rows[nth + 1 :]]
         case _:
             raise ValueError(f"{'.'.join(steps)} goes into a value that holds nothing")

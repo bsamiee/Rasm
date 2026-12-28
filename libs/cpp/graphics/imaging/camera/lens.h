@@ -94,7 +94,7 @@ typedef struct Lens_face {
     float index PARAMETER(parameter_unit_one, 1.0F, 2.5F, "Refractive index behind the face at the helium d line, 1 for air");
     float dispersion PARAMETER(parameter_unit_one, 0.0F, 0.1F, "Reciprocal Abbe number behind the face");
     float extent PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Half width of the glass, or the widest opening of the blades where they sit, 0 where nothing clips");
-    metal_film_layer coating;
+    metal_thin_film coating;
     uint32_t blades MEANING("1 for the place of the blades, which neither bend nor return light");
 } Lens_face;
 

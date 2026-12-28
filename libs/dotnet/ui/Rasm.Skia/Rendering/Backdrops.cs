@@ -1,5 +1,6 @@
 using System.Numerics;
 using MathNet.Numerics;
+using Rasm.Skia.Figures;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Styling;
@@ -128,7 +129,7 @@ internal static class Backdrops {
             && coverage.Contains(mapped);
 
     private static Option<SKShader> Mapped(PaintPass pass, SKImage image, SKRect frame, SKMatrix pane, SKMatrix node) {
-        if (image is not { Width: > 0, Height: > 0 } || !SpatialIndex.Finite(frame) || !ImageRules.FinitePositive(frame.Size)
+        if (image is not { Width: > 0, Height: > 0 } || !Figure.Placeable(frame) || !ImageRules.FinitePositive(frame.Size)
             || !node.TryInvert(out SKMatrix inverse))
             return None;
 
@@ -181,7 +182,7 @@ internal static class Backdrops {
         });
     }
 
-    private static void Lit(SKCanvas canvas, SKRect frame, Lamp lamp, float steepness, SKShader normals) {
+    private static void Lit(SKCanvas canvas, SKRect frame, GlassLamp lamp, float steepness, SKShader normals) {
         float spread = float.Max(MinimumSpread, lamp.Reach / float.Max(1f, lamp.Height));
         using SKRuntimeEffectUniforms uniforms = new(s_lamp) {
             ["lamp"] = new SKPoint3(float.Lerp(frame.Left, frame.Right, (float)lamp.At.X), float.Lerp(frame.Top, frame.Bottom, (float)lamp.At.Y), lamp.Height),

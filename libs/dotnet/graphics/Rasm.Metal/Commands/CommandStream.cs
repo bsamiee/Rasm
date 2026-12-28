@@ -35,7 +35,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
     private IMTLComputeCommandEncoder? _dispatching;
     private Action? _onDrop;
     private IO<Unit>? _copyOutput;
-    private Action<(double GpuStart, double ScheduleStart, double GpuEnd, double ScheduleEnd), Fin<Unit>>? _onComplete;
+    private Action<Fin<Unit>>? _onComplete;
     private Submission _submission;
     private int _closed;
     private int _publishing;
@@ -44,6 +44,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
     private HashMap<WorkKey, double> _work;
     private double _seconds;
     private double _added;
+    private Option<(double Gpu, double Schedule)> _started;
 
     internal CommandResources Resources { get; }
 
@@ -53,7 +54,8 @@ internal sealed class CommandStream : MPSCommandBuffer {
 
     internal CommandPurpose Purpose { get; }
 
-    internal Option<(double GpuStart, double ScheduleStart)> FirstTimes { get; private set; }
+    [Description("Seconds from the first command starting to the last one ending, on the GPU and in the scheduler before it. 0 until all have ended")]
+    internal (double Gpu, double Schedule) Took { get; private set; }
 
     internal CommandStream(
         IMTLCommandBuffer first, CommandResources resources, PipelineCache pipelines, PacedQueue queue, WorkPace pace, CommandPurpose purpose, CancellationToken cancellation)
@@ -73,8 +75,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
 
     // --- [TRANSFERS]
 
-    internal Fin<Unit> Output(Option<IO<Unit>> publishing, Option<IMTLTexture> source, Option<FrameOrder> order,
-        Action<(double GpuStart, double ScheduleStart, double GpuEnd, double ScheduleEnd), Fin<Unit>> completed)
+    internal Fin<Unit> Output(Option<IO<Unit>> publishing, Option<IMTLTexture> source, Option<FrameOrder> order, Action<Fin<Unit>> completed)
         => publishing.Match(Some: static work => Some(work), None: () => source.Bind(texture => order.Bind(static held => held.Textures).Map(textures => (Source: texture, Target: textures.Write.Texture, textures.Region))).Traverse(written => Fault.Unless(
             (written.Target.Width, written.Target.Height) == (written.Source.Width, written.Source.Height) && written.Target.ArrayLength >= written.Source.ArrayLength,
             MetalReason.Mismatch, ((written.Source.Width, written.Source.Height, written.Source.ArrayLength), (written.Target.Width, written.Target.Height, written.Target.ArrayLength)))
@@ -311,10 +312,12 @@ internal sealed class CommandStream : MPSCommandBuffer {
         Fin<Unit> joined = await Joined().RunSafeAsync().ConfigureAwait(false);
         using NSAutoreleasePool pool = new();
         Fin<Unit> outcome = (joined, final).Apply(static (_, _) => unit).As();
+        (double gpu, double schedule) = _started.IfNone((timing.GpuStart, timing.ScheduleStart));
+        Took = (double.Max(timing.GpuEnd - gpu, 0d), double.Max(timing.ScheduleEnd - schedule, 0d));
         _ = Interlocked.Exchange(ref _onDrop, value: null);
         _completion.TrySetResult((
             outcome,
-            Try.lift(() => Interlocked.Exchange(ref _onComplete, value: null)?.Invoke(timing, outcome)).Run(),
+            Try.lift(() => Interlocked.Exchange(ref _onComplete, value: null)?.Invoke(outcome)).Run(),
             Try.lift(() => Resources.Release(published: outcome.IsSucc && _submission is Submission.Submitted)).Run())
             .Apply(static (_, _, _) => unit).As());
     }
@@ -416,8 +419,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
 
     private Fin<Unit> Joined(Seq<Fin<Unit>> results) {
         using NSAutoreleasePool pool = new();
-        Fin<Unit> timing = Try.lift(() => ignore(FirstTimes = FirstTimes ||
-            (_segments is [var first, ..] ? Some((GpuStart: first.Buffer.GpuStartTime, ScheduleStart: first.Buffer.KernelStartTime)) : None))).Run();
+        Fin<Unit> timing = Try.lift(() => ignore(_started = _started || (_segments is [var first, ..] ? Some((Gpu: first.Buffer.GpuStartTime, Schedule: first.Buffer.KernelStartTime)) : None))).Run();
         Seq<Fin<Unit>> released = toSeq(_segments).Map(static segment => Try.lift(segment.Buffer.Dispose).Run()).Strict();
         _segments.Clear();
         return (results.Add(timing) + released).Traverse(identity).As().Map(static _ => unit);

@@ -34,7 +34,7 @@ internal static class StandardLooks {
             }),
         Stack("19344495-2b22-ab52-c776-860a176b138b", "Noon",
             Light(0.34f), Warmth(5650d),
-            Stock(new PrimaryGrade(Contrast: 1.18f, Pivot: 0.22f, Vibrance: 0.11f, Saturation: 0.96f)),
+            Primary(contrast: 1.18f, pivot: 0.22f, vibrance: 0.11f, saturation: 0.96f),
             Stock(new ImageFormation(new ToneMapping.AgXView(AgXLook.MediumHighContrast)))),
         .. Varied(Stack("cb29e07f-e3eb-0a78-f941-f21ba1ec4109", "Film 500T",
             Light(0.2f), Warmth(5700d),
@@ -56,7 +56,7 @@ internal static class StandardLooks {
             Light(0.22f), Warmth(6400d),
             Bloom(share: 0.12f, threshold: 1.34f, reach: 0.21f),
             Stock<Fog>(new Fog.Veil { Color = new Unicolour("#DCE5EA"), Amount = 0.16f }),
-            Stock(new PrimaryGrade(Contrast: 0.88f, Saturation: 0.68f)),
+            Primary(contrast: 0.88f, saturation: 0.68f),
             Stock(new ImageFormation(new ToneMapping.AgXView(AgXLook.MediumLowContrast)))),
             "Clear Mist", static effect => effect switch {
                 Effect<Fog> fog => fog with { Mix = fog.Mix.Value * 0.35f },
@@ -64,28 +64,28 @@ internal static class StandardLooks {
                 _ => effect,
             }),
         Stack("b2bffa9f-a0b7-5c8c-5bc0-d28fe60eeb54", "Cyanotype",
-            Light(0.32f), Stock(new PrimaryGrade(Contrast: 1.04f)),
+            Light(0.32f), Primary(contrast: 1.04f),
             Grain(0.4f, 0f), Stock(new ImageFormation(new ToneMapping.AgXView(AgXLook.MediumLowContrast))),
             Stock(new GradientMapping(PrintRamp(
                 (0f, "#11264A"), (0.055f, "#174572"), (0.22f, "#4282AE"), (0.54f, "#A5C6D4"), (0.87f, "#F3F0E3"), (1f, "#FAF6EB"))),
                 key: "print-toning")),
         Stack("b574fcf9-03c4-0486-9c05-645b347c0bfc", "Newsprint",
-            Light(0.66f), Stock(new PrimaryGrade(Contrast: 1.08f, Saturation: 0f)),
+            Light(0.66f), Primary(contrast: 1.08f, saturation: 0f),
             Stock(new ImageFormation(new ToneMapping.AgXView(AgXLook.MediumLowContrast))),
             Stock(InkPrint.BlackNewsprint)),
         Stack("6051e65d-2f82-f7b3-2aec-13640d1667ea", "Daylight",
-            Warmth(6150d), Stock(new PrimaryGrade(Contrast: 1.04f, Vibrance: 0.06f)), Stock(ImageFormation.Default)),
+            Warmth(6150d), Primary(contrast: 1.04f, vibrance: 0.06f), Stock(ImageFormation.Default)),
         Stack("1778962f-314e-24f4-5abf-60ec9b33fb61", "Overcast",
             Light(0.25f), Warmth(6600d),
             Balance(shadows: new(0.93f, 1.02f, 1.08f, 1.16f), midtones: new(0.99f, 1.02f, 1.01f, 1.04f),
                 highlights: new(1f, 1f, 0.98f, 0.95f), shadowChroma: 0.76f, highlightChroma: 0.9f),
-            Stock(new PrimaryGrade(Contrast: 0.92f, Saturation: 0.87f)),
+            Primary(contrast: 0.92f, saturation: 0.87f),
             Stock(new ImageFormation(new ToneMapping.AgXView(AgXLook.MediumLowContrast)))),
         Stack("6c641190-a8ee-989b-d796-9c138623ff33", "Warm",
             Warmth(7450d),
             Balance(shadows: new(0.96f, 0.98f, 1.04f, 0.96f), midtones: new(1.10f, 1.01f, 0.88f, 1.06f),
                 highlights: new(1.06f, 1.02f, 0.93f, 1f), shadowChroma: 0.85f, highlightChroma: 0.82f),
-            Stock(new PrimaryGrade(Contrast: 1.06f, Vibrance: 0.06f)), Stock(ImageFormation.Default)),
+            Primary(contrast: 1.06f, vibrance: 0.06f), Stock(ImageFormation.Default)),
         Stack("63070256-a98e-1a7d-77ca-3e5cbc8b30ed", "Night",
             Light(-1.2f), Warmth(4900d),
             Balance(shadows: new(0.74f, 0.95f, 1.23f, 0.78f), midtones: new(0.87f, 0.96f, 1.18f, 0.95f),
@@ -94,15 +94,15 @@ internal static class StandardLooks {
             Stock<Vignette>(new Vignette.Outline(Width: 1f, Height: 1f) { Elliptical = true, Highlights = 0.82f }, 0.24f),
             Stock(ImageFormation.Default)),
         Stack("3a075169-cfe0-61d0-1489-1ea2053cbc70", "Monochrome",
-            Stock(new Monochrome(LensFilter.Yellow)), Stock(new PrimaryGrade(Contrast: 1.14f, Pivot: -0.5f)),
+            Stock(new Monochrome(LensFilter.Yellow)), Primary(contrast: 1.14f, pivot: -0.5f),
             Stock(new ImageFormation(new ToneMapping.AgXView(AgXLook.Greyscale)))),
         Stack("784217aa-2281-b391-65ca-505ab5d7c3d2", "Silver Print",
-            Stock(new Monochrome(LensFilter.Orange)), Stock(new PrimaryGrade(Contrast: 1.03f)), Grain(1f, 0f, FilmStock.TriX400),
+            Stock(new Monochrome(LensFilter.Orange)), Primary(contrast: 1.03f), Grain(1f, 0f, FilmStock.TriX400),
             Stock(new ImageFormation(new ToneMapping.FilmPrint(FilmProcess.Silver))),
             Stock(new GradientMapping(PrintRamp(
                 (0f, "#24252A"), (0.16f, "#737374"), (0.58f, "#CCCBBD"), (1f, "#F8F2E3"))), key: "print-toning")),
         Stack("3db15b36-eaae-0e3d-28d2-502a7e51ed8f", "Print",
-            Stock(new PrimaryGrade(Contrast: 1.08f, Saturation: 0.95f)),
+            Primary(contrast: 1.08f, saturation: 0.95f),
             Stock(Vignette.Default, 0.21f), Stock(new ImageFormation(ToneMapping.FilmPrint.Default))),
         Stack("ac1695df-8476-e36f-f573-f3e8fc889543", "Film",
             Balance(shadows: new(1.02f, 0.985f, 0.95f, 1.05f), midtones: new(1.02f, 1.015f, 0.98f, 1f),
@@ -139,6 +139,11 @@ internal static class StandardLooks {
     private static Effect<SceneExposure> Light(float stops) => Stock(new SceneExposure(stops));
 
     private static Effect<WhiteBalance> Warmth(double kelvins) => Stock(new WhiteBalance(new(kelvins)));
+
+    private static Effect<GradingPrimary> Primary(float contrast, float pivot = 0f, float vibrance = 0f, float saturation = 1f)
+        => Stock<GradingPrimary>(new GradingPrimary.Linear {
+            Contrast = GradingRgbm.Unit with { Master = contrast }, Pivot = pivot, Vibrance = vibrance, Saturation = saturation,
+        }, key: "primary-grade");
 
     private static Effect<ColorWheels> Balance(GradingRgbm shadows, GradingRgbm midtones, GradingRgbm highlights, float shadowChroma = 1f, float highlightChroma = 1f)
         => Stock(ColorWheels.Default with {

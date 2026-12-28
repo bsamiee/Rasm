@@ -61,13 +61,13 @@ static inline auto mean_dielectric_fresnel(const float refractive_index) -> floa
 
 struct Film {
     float weight;
-    metal_film_layer layer;
+    metal_thin_film layer;
 
     template <typename Beneath>
     [[gnu::noinline]] auto coated(const float cosine, const float ambient, const thread Beneath& beneath, const thread Seen_bundle& light, const bool split, const float3 bare) const -> float3 {
         const auto changed = [&](const Wavelengths at) {
             const Phasor under = beneath(at);
-            return film_light(cosine, at, layer, under, ambient).reflected - film_light(cosine, at, metal_film_layer{.index = ambient}, under, ambient).reflected;
+            return film_light(cosine, at, layer, under, ambient).reflected - film_light(cosine, at, metal_thin_film{.index = ambient}, under, ambient).reflected;
         };
         const float3 change = split ? light(changed(light.at)) : observed(metal_spectral_quadrature(visible_light), illuminant_d65, changed).reflectance();
         return metal::clamp(bare + weight * change, 0.0F, metal::max(bare, 1.0F));
@@ -85,7 +85,7 @@ struct Conductor {
     float3 reflectance;
     float3 edge;
 
-    template <typename Index, typename Extinction, typename Layer = metal_film_layer>
+    template <typename Index, typename Extinction, typename Layer = metal_thin_film>
     static auto measured(
         const Index index, const Extinction extinction, const Layer film = {.index = 1.0F}, const metal_spectral_quadrature samples = visible_light, const metal_working_gamut gamut = rec709_gamut)
         -> Conductor {

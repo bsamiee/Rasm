@@ -53,6 +53,10 @@ public sealed record Flakes(
     public EffectNeeds Needs
         => Elements.IsEmpty ? EffectNeeds.None : Elements.Timed(Clock) + Clusters.Map(held => held.Places.Timed(Clock)).IfNone(EffectNeeds.None);
 
+    [Description("None where an element follows the picture, which it reads at its own place, however far that lies from the pixel it covers")]
+    public Option<EffectReach> Reach(EffectContext context)
+        => Elements.Alone && Clusters.ForAll(static held => held.Places.Alone) ? new EffectReach(0) : Option<EffectReach>.None;
+
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Elements.IsEmpty ? Option<EffectResult>.None
             : from look in Fault.Unless(Softness is >= 0f and <= 1f && Additivity is >= 0f and <= 1f && Crowding >= 0f, ImagingReason.Range, (Softness, Additivity, Crowding))

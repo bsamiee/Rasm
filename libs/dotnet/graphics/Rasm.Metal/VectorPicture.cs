@@ -525,7 +525,7 @@ internal sealed class VectorRows {
 
     private uint Pictured(VectorPaint.Image image) {
         _images[(uint)_paints.Count] = image.Picture;
-        return Placed(image, Matrix3x2.Identity, new vector_paint { kind = vector_paint_kind.image, across = image.Across.Code, down = image.Down.Code });
+        return Placed(image, Matrix3x2.Identity, new vector_paint { kind = vector_paint_kind.image, across = image.Across, down = image.Down });
     }
 
     [Description("Adds one row, a paint in its frame. A paint pressed flat takes a color where it has one, and is clear otherwise")]
@@ -560,8 +560,8 @@ internal sealed class VectorRows {
             return Placed(gradient, frame, paint with {
                 first = first,
                 count = (uint)_stops.Count - first,
-                across = gradient.Wrap.Code,
-                down = gradient.Wrap.Code,
+                across = gradient.Wrap,
+                down = gradient.Wrap,
                 interpolation = mixed,
             }, stops[^1].Color);
         });

@@ -123,10 +123,10 @@ private:
             const auto side = [&](const uint face) -> Edge_side {
                 const Triangle triangle = Triangle::of(body, placement, face);
                 const uint3 sides(topology.sides[face]);
-                const uint corner = sides.x == place ? 0U : sides.y == place ? 1U : 2U;
-                const uint far = (corner + 1U) % 3U;
+                const int corner = sides.x == place ? 0 : sides.y == place ? 1 : 2;
+                const int far = (corner + 1) % 3;
                 const bool along = metal::all(triangle.points[corner] == start);
-                const auto cosine = [&](const uint at) { return metal::dot(triangle.normals[at], view.toward_eye(triangle.points[at])); };
+                const auto cosine = [&](const int at) { return metal::dot(triangle.normals[at], view.toward_eye(triangle.points[at])); };
                 const float3 heading = triangle.points[far] - triangle.points[corner];
                 return {
                     safe_normalize(triangle.normals[corner] + triangle.normals[far]),
@@ -178,19 +178,19 @@ private:
         return fold(Steps<viewport_most_levels>(lines->levels), 0U, [&](const uint row, const uint rank) {
             const viewport_level level = levels[row];
             const float4 light(level.light);
-            const auto each_corner = [&](const auto value) { return float3(value(0U), value(1U), value(2U)); };
+            const auto each_corner = [&](const auto value) { return float3(value(0), value(1), value(2)); };
             const auto measured = [&] {
                 switch (level.field) {
                 case viewport_field_distance: {
                     const viewport_plane plane = level.cut > 0U ? viewport_plane(section.cut.planes[level.cut - 1U]) : level.plane;
-                    return each_corner([&](const uint corner) { return plane.beyond(triangle.points[corner]); }) + (level.cut > 0U ? section.tolerance : 0.0F);
+                    return each_corner([&](const int corner) { return plane.beyond(triangle.points[corner]); }) + (level.cut > 0U ? section.tolerance : 0.0F);
                 }
                 case viewport_field_facing:
-                    return each_corner([&](const uint corner) { return metal::dot(triangle.normals[corner], view.toward_eye(triangle.points[corner])); });
+                    return each_corner([&](const int corner) { return metal::dot(triangle.normals[corner], view.toward_eye(triangle.points[corner])); });
                 case viewport_field_light:
-                    return each_corner([&](const uint corner) { return metal::dot(triangle.normals[corner], safe_normalize(light.xyz - light.w * triangle.points[corner])); });
+                    return each_corner([&](const int corner) { return metal::dot(triangle.normals[corner], safe_normalize(light.xyz - light.w * triangle.points[corner])); });
                 case viewport_field_attribute:
-                    return topology.attributes != nullptr ? each_corner([&](const uint corner) { return topology.attributes[body.triangles[3U * face + corner]]; }) : float3(NAN);
+                    return topology.attributes != nullptr ? each_corner([&](const int corner) { return topology.attributes[body.triangles[3U * face + uint(corner)]]; }) : float3(NAN);
                 }
             };
             const float3 values = measured();
@@ -252,10 +252,10 @@ struct Drawn_part {
                 const float3 at = metal::mix(first, last, share);
                 return shading::ndc_to_pixel(at.xy / at.z, view.extent);
             };
-            const float2 from = pixel(kept.x);
-            const float2 to = pixel(kept.y);
-            const float wanted = metal::clamp(metal::ceil(metal::distance(from, to) / lines.spacing), 1.0F, float(viewport_most_samples));
-            return {from, to, kept, metal::mix(float2(first.z), float2(last.z), kept), uint(wanted)};
+            const float2 begun = pixel(kept.x);
+            const float2 ended = pixel(kept.y);
+            const float wanted = metal::clamp(metal::ceil(metal::distance(begun, ended) / lines.spacing), 1.0F, float(viewport_most_samples));
+            return {begun, ended, kept, metal::mix(float2(first.z), float2(last.z), kept), uint(wanted)};
         };
         return kept.x < kept.y ? clipped() : Drawn_part{float2(0.0F), float2(0.0F), float2(0.0F), float2(1.0F), 1U};
     }

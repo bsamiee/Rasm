@@ -1,5 +1,5 @@
 public import CoreGraphics
-public import EffectsLayout
+internal import EffectsLayout
 internal import Encoding
 public import Foundation
 internal import MemberwiseInit
@@ -138,7 +138,7 @@ extension LayerMaterial {
 extension Data {
     fileprivate var grid: metal_surface_tile? {
         let size = MemoryLayout<metal_surface_tile>.size
-        let held: metal_surface_tile? = count < size ? nil : withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: metal_surface_tile.self) }
+        let held: metal_surface_tile? = unsafe count < size ? nil : withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: metal_surface_tile.self) }
         return held.flatMap { held in
             let lane = Double(MemoryLayout<UInt32>.size) + Double(MemoryLayout<Float16>.size) * Double(held.columns) * Double(held.rows)
             let isWhole = min(held.columns, held.rows, held.lanes) > 0 && held.lanes <= metal_surface_tile_lanes && min(held.extent.x, held.extent.y) > 0
@@ -149,11 +149,11 @@ extension Data {
     fileprivate mutating func change(_ places: Range<Int>, _ change: (_ place: Int, _ held: Float) -> Float) {
         let (size, stride) = (MemoryLayout<metal_surface_tile>.size, MemoryLayout<Float16>.stride)
         let lanes = grid.map { held in Int(held.lanes) } ?? 0
-        let numbers = withUnsafeBytes { bytes in (0..<lanes).map { lane in unsafe Int(bytes.loadUnaligned(fromByteOffset: size + lane * MemoryLayout<UInt32>.stride, as: UInt32.self)) } }
+        let numbers = unsafe withUnsafeBytes { bytes in (0..<lanes).map { lane in unsafe Int(bytes.loadUnaligned(fromByteOffset: size + lane * MemoryLayout<UInt32>.stride, as: UInt32.self)) } }
         let varying = numbers.enumerated().filter { _, place in places.contains(place) }
         let first = size + lanes * MemoryLayout<UInt32>.stride
         varying.forEach { lane, place in
-            withUnsafeMutableBytes { bytes in
+            unsafe withUnsafeMutableBytes { bytes in
                 Swift.stride(from: first + lane * stride, to: bytes.count, by: lanes * stride).forEach { offset in
                     unsafe bytes.storeBytes(of: Float16(change(place, Float(bytes.loadUnaligned(fromByteOffset: offset, as: Float16.self)))), toByteOffset: offset, as: Float16.self)
                 }

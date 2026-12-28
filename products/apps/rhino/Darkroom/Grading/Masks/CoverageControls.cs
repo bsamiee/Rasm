@@ -62,7 +62,7 @@ internal static class CoverageControls {
                     Labeled = false,
                     Side = RulerSide.Both,
                 }) { Role = WidgetRole.Tick }
-                + ends(along.From, true) + ends(along.To, false);
+                + ends(along.From, arg2: true) + ends(along.To, arg2: false);
         }
 
         Widget Shape(WidgetState<CoverageSource.Shape> shape)
@@ -81,7 +81,7 @@ internal static class CoverageControls {
             }), (Word("Part.Near"), Word("Part.Far")), (at, near) => label(layer.Units.Format(at), near), depth.Far)).IfNone(Widget.Empty);
 
         Widget Light(WidgetState<CoverageSource.Light> light)
-            => light.Value.Channel != EdgeChannel.Luma ? Widget.Empty : LightBar(sheet, Seq(true, false).Choose(first => {
+            => light.Value.Channel != EdgeChannel.Luma ? Widget.Empty : LightBar(sheet, Seq(a: true, b: false).Choose(first => {
                 Bound<double> end = light.Of(new Property<CoverageSource.Light, double>(new Key.Ordinal(first ? 0u : 1u), Word("Pill.Light"),
                     held => Some(first ? held.Levels.Low : held.Levels.High).Filter(float.IsFinite).Map(static level => StopsAt(level))) {
                     Domain = static _ => new Domain<double>.Measured(LightStops),

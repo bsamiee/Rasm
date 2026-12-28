@@ -160,7 +160,8 @@ def _named_stem(name: str, /) -> Outcome[str]:
 
 
 def _written(target: Path, value: msgspec.Struct, *, overwrite: bool = True) -> Outcome[Path]:
-    return RecordFile[msgspec.Struct](path=target, decoder=msgspec.json.Decoder()).write(value, overwrite=overwrite)
+    """Writes a preset with the items of each mapping in the order the record holds them, as that can be the order effects run in."""
+    return RecordFile[msgspec.Struct](path=target, decoder=msgspec.json.Decoder(), encoder=msgspec.json.encode).write(value, overwrite=overwrite)
 
 
 def _lists[T: msgspec.Struct](listed: Listed[msgspec.Struct], preset: Preset[T], /) -> TypeIs[Listed[T]]:

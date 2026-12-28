@@ -106,7 +106,7 @@ inline auto material_electrode::line(const Dual<2> across, const Dual<2> along, 
 
 // --- [CRYSTAL_AND_FILM]
 
-inline auto material_wafer::etched(const Surface_location at, const uint cell) const -> float {
+[[gnu::always_inline]] inline auto material_wafer::etched(const Surface_location at, const uint cell) const -> float {
     constexpr float uneven_bands = 0.8F;
     const material_crystals block{.confluent = 1U, .seed = branch(seed, cell)};
     const auto lying = [&](const float draw) { return metal::saturate(texture + crystal_spread * normal_quantile(draw)); };
@@ -134,7 +134,7 @@ inline auto material_wafer::etched(const Surface_location at, const uint cell) c
 
 inline auto material_wafer::reflected(const float coating, const float etching, const float ambient) const -> float3 {
     constexpr float2 pyramid_cosines(0.57735F, 0.96225F);
-    const metal_film_layer layer{.thickness = coating, .index = film_ior};
+    const metal_thin_film layer{.thickness = coating, .index = film_ior};
     return observed(metal_spectral_quadrature(visible_light), illuminant_d65, [&](const Wavelengths at) {
         const Phasor substrate(absorber.index(at), absorber.extinction(at));
         const auto facet = [&](const float cosine) { return film_light(cosine, at, layer, substrate, ambient).reflected; };
@@ -149,7 +149,7 @@ inline auto material_wafer::reflected(const float coating, const float etching, 
     const bool mounted = modules.size.x > 0.0F;
     const Surface_state panel = recessed(modules.laid(held));
     const Surface_location middle = mounted ? panel.unit.within * wall_axes : held.site;
-    const float2 counts(columns, rows);
+    const float2 counts = float2(columns, rows);
     const float2 pitch = cells.size + cells.joint;
     const float2 field = 0.5F * counts * pitch;
     const float across_middle = metal::copysign(metal::min(metal::abs(middle.point.y), 0.5F * parting), middle.point.y);
@@ -185,7 +185,7 @@ inline auto material_wafer::reflected(const float coating, const float etching, 
 
     const float aged = present ? wear.browning * smootherstep(0.0F, wear.bleached, sheltered) : 0.0F;
     const float3 passed = metal::mix(float3(1.0F), float3(wear.browned) * float3(wear.browned), aged);
-    const auto strung = [&](const Surface_state before, const material_electrode ribbon, const Dual<2> cover, const float3 stained) {
+    const auto strung = [&](const Surface_state before, const material_electrode ribbon, const Dual<2> cover, const float3 stained) __attribute__((always_inline)) {
         const auto conductor = material_constituent{.color = float3(ribbon.color) * passed * stained, .metalness = 1.0F, .roughness = ribbon.roughness}.surface();
         return before.replaced(conductor, cover, material_photovoltaic_constituent_metal).raised(cover * ribbon.rise);
     };

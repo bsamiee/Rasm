@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using System.Numerics;
-using MetalPerformanceShaders;
 using Rasm.ClangSharp;
 using Rasm.Editing.Values;
 using Rasm.Imaging;
@@ -25,12 +24,12 @@ internal static class Patterns {
         imaging_field_picture picture = new() {
             canvas = new imaging_canvas { extent = size, time = (float)pattern.Seconds, shutter = (float)pattern.Shutter },
             window = new Vector4(part.Low.Vector, part.High.Vector.X - part.Low.Vector.X, part.High.Vector.Y - part.Low.Vector.Y),
-            across = pattern.Closed.Across ? metal_wrap_mode_code.periodic : metal_wrap_mode_code.clamp, down = pattern.Closed.Down ? metal_wrap_mode_code.periodic : metal_wrap_mode_code.clamp,
+            across = pattern.Closed.Across ? WrapMode.Periodic : WrapMode.Clamp, down = pattern.Closed.Down ? WrapMode.Periodic : WrapMode.Clamp,
             holds = field_texel.lanes,
         };
         return Fault.Unless(double.IsFinite(pattern.Seconds) && pattern.Shutter is >= 0d and < double.PositiveInfinity, ImagingReason.Range, (pattern.Seconds, pattern.Shutter))
             .Bind(_ => new FieldGraph(pattern.Field) { Extent = size, Time = picture.canvas.time, Shutter = picture.canvas.shutter }.Lowered())
-            .Map(chain => Work.Draw((Picture: picture, Chain: chain), pattern.Extent, Drawn));
+            .Map(chain => Work.Operation((Picture: picture, Chain: chain), pattern.Extent, static (held, _, _) => Stated(held.Picture, held.Chain)));
     }
 
     [Description("Colors that run together from points, by the effect layers take")]
@@ -42,11 +41,6 @@ internal static class Patterns {
            }, new FieldGraph(), DrawnEffect.Inks([.. layer.Points.Map(static point => point.Light)]), layer.Window.Map(held => (extent, held.Extent, held.Origin)),
                [BoundRecord.Stacked(layer.Points.Map(static point => BoundRecord.Of<effect_background_point, KernelSource>(new effect_background_point { position = point.At })))])
            select (Work)new Work.Kernel(drawn, [new Picture.Filtered(KernelRecord.Clear.Opaque, new ImageFilter.Scale(extent, Resampling.Linear))]);
-
-    internal static Work Encode(ProceduralField.NoiseMask mask, PixelExtent extent)
-        => Work.Draw(mask, extent, static (scope, held, destination) => scope.Record(nameof(Planners.imaging_noise_mask_plan), _ => new imaging_noise_mask {
-            domain = held.Domain, frames = (uint)held.Frames, seed = held.Seed, spread = held.Deviation, persistence = held.Persistence,
-        }, (imaging_noise_mask_role.mask, destination)));
 
     [Description("A lit setup, whose lamps stand in a table beside its record")]
     internal static Fin<Work> Encode(ProceduralField.ReferencePicture reference) {
@@ -74,14 +68,14 @@ internal static class Patterns {
             },
             frame = layer.Frame, sun = layer.Sun.Bind(place => look.Sun.Map(sun => new Vector3(place, sun.Distance))).IfNone(Vector3.Zero),
         };
-        return Work.Draw((
+        return Work.Operation((
             Picture: picture, Colors: ColorKernels.Table(layer.Colors.Samples.AsSpan(), layer.Encoding.Transfer),
-            Glow: layer.Glow.Map(ramp => ColorKernels.Table(ramp.Samples.AsSpan(), layer.Encoding.Transfer))), extent, static (scope, held, shown) =>
-                scope.Record(nameof(Planners.imaging_density_plan), _ => new imaging_density { picture = held.Picture }, (imaging_density_role.shown, shown),
+            Glow: layer.Glow.Map(ramp => ColorKernels.Table(ramp.Samples.AsSpan(), layer.Encoding.Transfer))), extent, static (held, _, _) =>
+                PlannedOperation.Of(nameof(Planners.imaging_density_plan), new imaging_density { picture = held.Picture }, imaging_density_role.shown,
                     [(imaging_density_role.colors, held.Colors), (imaging_density_role.glow, held.Glow)]));
     }
 
-    private static unsafe IO<Unit> Drawn(CommandScope scope, (imaging_field_picture Picture, FieldChain<Picture> Chain) held, MPSImage destination)
-        => scope.Record(nameof(Planners.imaging_field_plan), pins => held.Picture with { fields = pins.Of(held.Chain.Bytes) }, (imaging_field_role.picture, destination),
-            held.Chain.Pictures.Map(static (picture, index) => (imaging_field_role.followed + (uint)index, new PlannedSource(picture))));
+    private static unsafe PlannedOperation Stated(imaging_field_picture picture, FieldChain chain)
+        => PlannedOperation.Of(nameof(Planners.imaging_field_plan), pins => picture with { fields = pins.Of(chain.Bytes) }, imaging_field_role.picture,
+            chain.Pictures.Map(static (read, index) => (imaging_field_role.followed + (uint)index, new PlannedSource(read))));
 }

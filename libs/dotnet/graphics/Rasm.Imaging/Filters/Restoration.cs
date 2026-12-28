@@ -369,7 +369,9 @@ public sealed record Cutout : IEffect<Cutout>, IDomains<Cutout> {
            select scene.Match<Picture>(
                Some: behind => lit.Match<Picture>(
                    Some: cutout => new Picture.Filtered(input, settings with {
-                       Part = ForegroundPart.Composed, Scene = Some(behind), Lit = Some((cutout, drawn(settings with { Part = ForegroundPart.Backdrop }))),
+                       Part = ForegroundPart.Composed,
+                       Scene = Some(behind),
+                       Lit = Some((cutout, drawn(settings with { Part = ForegroundPart.Backdrop }))),
                    }),
                    None: () => drawn(settings with { Part = ForegroundPart.Composed, Scene = Some(behind) })),
                None: () => lit.IfNone(() => drawn(settings)));

@@ -118,9 +118,9 @@ public sealed record SceneLighting(SceneSurroundings Surroundings, params Seq<Sc
 
     // --- [STUDIO]
 
-    [Description("A named studio setup around a subject one meter across, its front toward +z and its top toward +y, before the photographer's backdrop unless it states a sky, which is even here. A white card that faces the key sends back a radiance of 1. Cards of the setup hold light back, and what a pale one returns is left out")]
+    [Description("A named studio setup around a subject one meter across, its front toward +z and its top toward +y, under the sky it states, which is even here, and in the dark without one. A white card that faces the key sends back a radiance of 1. Cards of the setup hold light back, and what a pale one returns is left out")]
     public static SceneLighting Of(StudioRig rig)
-        => new(rig.Sky.Level > 0f ? SceneSurroundings.Backdrop.Even(rig.Sky.Light) : new SceneSurroundings.Backdrop(), rig.Lamps.Map(lamp => Of(lamp, Radius * rig.Distance)).Strict()) {
+        => new(SceneSurroundings.Backdrop.Even(rig.Sky.Light), rig.Lamps.Map(lamp => Of(lamp, Radius * rig.Distance)).Strict()) {
             Masks = rig.Cards.Map(static card => {
                 (float distance, float side) = (Radius * card.Distance, card.Distance * float.Tan(0.5f * (float)card.Size.Radians));
                 return LampMask.Aimed(distance * card.Toward, Vector3.Zero, new(side, side / card.Aspect), Vector3.UnitY);
@@ -129,7 +129,7 @@ public sealed record SceneLighting(SceneSurroundings Surroundings, params Seq<Sc
         };
 
     private static SceneLamp Of(StudioLamp lamp, float distance) {
-        float half = 0.5f * (float)lamp.Size.Radians;
+        float half = float.Clamp(0.5f * (float)lamp.Size.Radians, 0.00465f, 1.5f);
         float wide = float.Tan(half);
         float tall = lamp.Emitter is StudioEmitter.Bulb or StudioEmitter.Sun ? wide : wide / lamp.Aspect;
         float seen = lamp.Emitter is StudioEmitter.Rectangle
@@ -137,20 +137,20 @@ public sealed record SceneLighting(SceneSurroundings Surroundings, params Seq<Sc
             : wide * tall / (Slant(wide) * Slant(tall));
         (Vector3 center, Vector3 radiance) = (distance * lamp.Toward, lamp.Light / seen);
         return new SceneLamp(lamp.Emitter switch {
-            StudioEmitter.Disc or StudioEmitter.Rectangle => Faced(),
+            StudioEmitter.Disc or StudioEmitter.Rectangle => Softbox(),
+            StudioEmitter.Bulb when lamp.Coned => Facing(),
             StudioEmitter.Bulb => new EffectLamp.Sphere(center, UnitsNet.Length.FromMeters(distance * float.Sin(half)), radiance),
-            StudioEmitter.Sun => new EffectLamp.Distant(lamp.Toward, radiance) { Radius = lamp.Size / 2 },
+            StudioEmitter.Sun => new EffectLamp.Distant(lamp.Toward, radiance) { Radius = UnitsNet.Angle.FromRadians(half) },
         }) {
             Profile = lamp.Coned ? Some(s_cone((lamp.Beam, lamp.Blend))) : None,
             Emitter = lamp.Temperature.Kelvins > 0d && lamp.Gel.Light == Vector3.One ? Some(new LampEmitter { Spectrum = LampSpectrum.Thermal, Temperature = lamp.Temperature }) : None,
         };
 
-        EffectLamp Faced() {
-            EffectLamp.Face face = EffectLamp.Aimed(center, Vector3.Zero, 2f * distance * new Vector2(wide, tall), radiance, Vector3.UnitY) with {
-                Round = lamp.Emitter is StudioEmitter.Disc,
-                Edge = float.Clamp(lamp.Edge - 1f, -1f, 0.5f),
-                Fade = (1f - lamp.Fade) / (1f + lamp.Fade),
-            };
+        EffectLamp.Face Facing()
+            => EffectLamp.Aimed(center, Vector3.Zero, 2f * distance * new Vector2(wide, tall), radiance, Vector3.UnitY) with { Round = lamp.Emitter is not StudioEmitter.Rectangle };
+
+        EffectLamp Softbox() {
+            EffectLamp.Face face = Facing() with { Edge = float.Clamp(lamp.Edge - 1f, -1f, 0.5f), Fade = (1f - lamp.Fade) / (1f + lamp.Fade) };
             return lamp.Aspect > 1f ? face : face with { Across = face.Up, Up = -face.Across, Fade = -face.Fade };
         }
 

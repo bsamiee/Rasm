@@ -81,12 +81,9 @@ class Log(AbstractContextManager["Log"]):
 
     def acquire(self, stack: ExitStack, /) -> None:
         """Open the log file until the stack closes."""
-        self.write_to(stack, stack.enter_context(closing(self.handler(self.path))), logging.INFO)
-
-    def write_to(self, stack: ExitStack, handler: logging.Handler, level: int, /) -> None:
-        """Send entries at or above a level to the handler until the stack closes."""
+        handler = stack.enter_context(closing(self.handler(self.path)))
         stack.callback(self.logger.setLevel, self.logger.level)
-        self.logger.setLevel(level)
+        self.logger.setLevel(logging.INFO)
         self.logger.addHandler(handler)
         stack.callback(self.logger.removeHandler, handler)
 

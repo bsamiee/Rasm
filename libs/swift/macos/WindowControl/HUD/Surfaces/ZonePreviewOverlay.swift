@@ -2,6 +2,7 @@ internal import Algorithms
 public import AppKit
 public import Desktop
 public import Effects
+internal import EffectsLayout
 public import Foundation
 public import Interface
 internal import MemberwiseInit
@@ -107,7 +108,7 @@ public struct ZonePreviewConfiguration: Codable, Equatable, Sendable {
 
     public init() {}
 
-    public func standardLook(of part: ZonePart) -> [RegionStyle] {
+    public func standardLook(of part: ZonePart) -> [LayerBody] {
         let width = CGFloat(borderWidth)
         switch part {
         case .zone(_, let state):
@@ -116,13 +117,13 @@ public struct ZonePreviewConfiguration: Codable, Equatable, Sendable {
             let (light, gain) = (lighting ?? OverlayLighting(), isActive ? 1 + hdrBoost : 1)
             let glow: [LayerStyle] = isActive && glowRadius > 0 ? [.glow(radius: 3 * CGFloat(glowRadius), opacity: gain)] : []
             let wash: [LayerStyle] = isActive || appearance == .custom ? [.stroke(.wash(toward: light.angle), color: .theme(\.accent), opacity: gain)] : []
-            let paint = RegionStyle(styles: [.shadow(radius: 3 * CGFloat(shadowFeather), offset: .zero, opacity: 1).cutOut] + glow + [.fill(fill, opacity: gain)] + wash)
+            let paint = LayerBody(surface: nil, styles: [.shadow(radius: 3 * CGFloat(shadowFeather), offset: .zero, opacity: 1).cutOut] + glow + [.fill(fill, opacity: gain)] + wash)
             let isGlass = appearance == .glass
             let line = isGlass ? RegionLine.lit(from: light.angle, shade: light.shade(or: 0.35), thickness: width, side: -1) : RegionLine(thickness: width, side: -1)
-            return [paint, RegionStyle(surface: isGlass ? light.glass(thickness: clampedHUDMetric(glassThickness ?? 6), strength: glassRimIntensity) : nil, styles: [.stroke(line, color: edge)])]
+            return [paint, LayerBody(surface: isGlass ? light.glass(thickness: clampedHUDMetric(glassThickness ?? 6), strength: glassRimIntensity) : nil, styles: [.stroke(line, color: edge)])]
         case .drop(_, let isChosen):
             let fill: [LayerStyle] = isChosen ? [.fill(.theme(\.border), opacity: 0.45)] : []
-            return [RegionStyle(styles: fill + [.stroke(RegionLine(thickness: width), color: .theme(\.accent))])]
+            return [LayerBody(surface: nil, styles: fill + [.stroke(RegionLine(thickness: width), color: .theme(\.accent))])]
         }
     }
 
@@ -253,18 +254,18 @@ extension ZonePreviewSnapshot {
         let moved = CGAffineTransform(a: width, b: 0, c: 0, d: height, tx: zone.minX - target.minX * width, ty: zone.minY - target.minY * height).concatenating(still)
         let radii = (configuration.matchesWindowCornerRadii ? windowCornerRadii : nil) ?? configuration.cornerRadii
         let merges = spannedIndices.count > 1
-        let zones = zoneRects.enumerated().map { index, rect -> (index: Int, state: ZonePart.State, region: SurfaceRegion) in
+        let zones = zoneRects.enumerated().map { index, rect -> (index: Int, state: ZonePart.State, region: effect_layer_region) in
             let state: ZonePart.State = spannedIndices.contains(index) ? .spanned : activeIndices.contains(index) ? .active : .resting
             let moves = merges ? state == .spanned : state != .resting
-            return (index, state, SurfaceRegion(rect.applying(moves ? moved : still), radii: radii.rectangle, smoothness: configuration.continuousCorners ? 1 : 0))
+            return (index, state, effect_layer_region(rect.applying(moves ? moved : still), radii: radii.rectangle, smoothness: configuration.continuousCorners ? 1 : 0))
         }
         let (apart, joined) = zones.partitioned { zone in merges && zone.state == .spanned }
-        let single = apart.flatMap { zone in looks.zone(.zone(zone.index, zone.state), configuration).map { style in RegionGroup(zone.region, style: style) } }
+        let single = apart.flatMap { zone in looks.zone(.zone(zone.index, zone.state), configuration).map { layer in RegionGroup(zone.region, layer: layer) } }
         let together = joined.first.map { first in
-            looks.zone(.zone(first.index, .spanned), configuration).map { style in RegionGroup(joined.map(\.region), flow: CGFloat(configuration.mergeDistance), style: style) }
+            looks.zone(.zone(first.index, .spanned), configuration).map { layer in RegionGroup(joined.map(\.region), flow: CGFloat(configuration.mergeDistance), layer: layer) }
         }
         let sides = guide?.sides(inset: CGFloat(configuration.borderWidth) / 2, radii: radii, placed: still).flatMap { side in
-            looks.zone(.drop(side.edge, isChosen: side.isChosen), configuration).map { style in RegionGroup(side.region, style: style) }
+            looks.zone(.drop(side.edge, isChosen: side.isChosen), configuration).map { layer in RegionGroup(side.region, layer: layer) }
         }
         return single + (together ?? []) + (sides ?? [])
     }
@@ -276,7 +277,7 @@ extension ZonePreviewSnapshot {
 }
 
 extension DragDropTarget {
-    func sides(inset: CGFloat, radii: BezelRadii, placed: CGAffineTransform) -> [(edge: Direction?, isChosen: Bool, region: SurfaceRegion)] {
+    func sides(inset: CGFloat, radii: BezelRadii, placed: CGAffineTransform) -> [(edge: Direction?, isChosen: Bool, region: effect_layer_region)] {
         let frame = bounds.applying(placed).insetBy(dx: inset, dy: inset)
         let hole = min(max(2 * centerHalfFraction, 0), 1)
         let outer = radii.rectangle(insetBy: inset)
@@ -286,11 +287,11 @@ extension DragDropTarget {
             case .split(let edge): edge
             }
         let (upright, level) = (Angle.radians(2 * atan2(frame.width, frame.height)), Angle.radians(2 * atan2(frame.height, frame.width)))
-        let arcs: [(Direction, SurfaceRegion.Arc)] = [
-            (.up, .init(middle: .degrees(-90), width: upright)), (.right, .init(middle: .zero, width: level)), (.down, .init(middle: .degrees(90), width: upright)),
-            (.left, .init(middle: .degrees(180), width: level))
+        let arcs: [(Direction, (middle: Angle, width: Angle))] = [
+            (.up, (.degrees(-90), upright)), (.right, (.zero, level)), (.down, (.degrees(90), upright)),
+            (.left, (.degrees(180), level))
         ]
-        let middle = SurfaceRegion(frame.insetBy(dx: frame.width * (1 - hole) / 2, dy: frame.height * (1 - hole) / 2), radii: radii.rectangle(insetBy: inset, scaledBy: hole))
-        return arcs.map { edge, arc in (edge, chosen == edge, SurfaceRegion(frame, radii: outer, hole: hole, arc: arc)) } + [(nil, chosen == nil, middle)]
+        let middle = effect_layer_region(frame.insetBy(dx: frame.width * (1 - hole) / 2, dy: frame.height * (1 - hole) / 2), radii: radii.rectangle(insetBy: inset, scaledBy: hole))
+        return arcs.map { edge, arc in (edge, chosen == edge, effect_layer_region(frame, radii: outer, hole: hole, arc: arc)) } + [(nil, chosen == nil, middle)]
     }
 }

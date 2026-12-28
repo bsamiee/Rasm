@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Drawing;
 using System.IO.Hashing;
 using System.Numerics;
+using System.Numerics.Tensors;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
@@ -172,6 +173,7 @@ public sealed class PixelFrame {
 
     private readonly Vector4[] _pixels;
     private readonly Lazy<UInt128> _digest;
+    private readonly Lazy<bool> _complete;
 
     public Point Origin { get; }
     public PixelExtent Size { get; }
@@ -191,10 +193,14 @@ public sealed class PixelFrame {
             : throw Fault.Of(ImagingReason.Oversize, (size.Width, size.Height)).ToErrorException()) { }
 
     internal PixelFrame(Point origin, PixelExtent size, PixelExtent extent, PixelContent content, Vector4[] pixels, Option<ReadOnlyMemory2D<uint>> uint32Samples = default)
-        => (Origin, Size, Extent, Content, _pixels, UInt32Samples, _digest) = (origin, size, extent, content, pixels, uint32Samples, new Lazy<UInt128>(Digested));
+        => (Origin, Size, Extent, Content, _pixels, UInt32Samples, _digest, _complete) = (origin, size, extent, content, pixels, uint32Samples, new Lazy<UInt128>(Digested),
+            new Lazy<bool>(() => Size == Extent && !TensorPrimitives.IsNaNAny(Block)));
 
     [Description("Digest of the pixels, of where they stand and of what their colors mean, so equal frames have equal digests. Worked out at the first read")]
     public UInt128 Digest => _digest.Value;
+
+    [Description("Whether every pixel of the picture holds a number, as the heights of a scan without holes do. Worked out at the first read")]
+    public bool Complete => _complete.Value;
 
     private UInt128 Digested() {
         XxHash128 digest = new XxHash128().Integer(Origin.X).Integer(Origin.Y).Integer(Size.Width).Integer(Size.Height).Integer(Extent.Width).Integer(Extent.Height);

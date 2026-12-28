@@ -569,8 +569,8 @@ auto encode(id<MTL4CommandBuffer> _Nonnull commands, const Compiled_render& rend
 auto Compute_harness::run(std::span<const Step> steps) const -> std::expected<void, Compute_error> {
     @autoreleasepool {
         State& held = *state_;
-        const auto named = [](std::string name) static {
-            return [name = std::move(name)](Compute_error error) { return Compute_error{.kind = error.kind, .detail = std::format("{}. {}", name, error.detail)}; };
+        const auto named = [](std::string label) static {
+            return [name = std::move(label)](Compute_error error) { return Compute_error{.kind = error.kind, .detail = std::format("{}. {}", name, error.detail)}; };
         };
         const Overloaded resolve{
             [&](Dispatch dispatch) -> std::expected<Command, Compute_error> {

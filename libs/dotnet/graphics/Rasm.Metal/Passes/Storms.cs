@@ -1,15 +1,11 @@
 using System.ComponentModel;
 using System.Numerics;
-using Metal;
-using MetalPerformanceShaders;
 using Rasm.ClangSharp;
-using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Skies;
 using Rasm.Metal.Commands;
-using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
 
 namespace Rasm.Metal.Passes;
@@ -17,38 +13,17 @@ namespace Rasm.Metal.Passes;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Storms {
-    internal static Work Encode(ProceduralField.Weather weather, PixelExtent extent)
-        => Work.Draw(weather, extent, static (scope, held, destination) =>
-            from whole in held.Whole.Traverse(scope.Leveled).As()
-            from drawn in scope.Record(nameof(NativeMethods.effect_precipitation_plan), pins => Falling(held, pins), (effect_precipitation_role.picture, destination), [
-                (effect_precipitation_role.scene, held.Scene), (effect_precipitation_role.depth, held.Depth), (effect_precipitation_role.whole, whole),
-                .. held.Surroundings.Map(static around => (effect_precipitation_role.surroundings, new PlannedSource(around.Radiance))).ToSeq(),
-            ])
-            select drawn);
-
-    [Description("Moves the drops on and shows the scene through them. One on the way to another moves them alone, and one that goes on from what its viewer saw last measures the time since then")]
-    internal static IO<Unit> Shown(CommandScope scope, PaneFrame pane, PixelExtent extent, MPSImage destination, bool keeps)
-        => from whole in pane.Whole.Traverse(scope.Leveled).As()
-           from passed in Streams.Passed(scope, pane, keeps)
-           let elapsed = (float)double.Min(passed, pane.Settings.Step.TotalSeconds)
-           from drawn in scope.Record(nameof(NativeMethods.effect_drops_plan), pins => Struck(pane, elapsed, extent, pins), extent,
-               pane.Passing.IsSome
-                   ? [(effect_drops_role.drops, new PlannedSource(Option<IMTLTexture>.None)), (effect_drops_role.film, new PlannedSource(Option<IMTLTexture>.None))]
-                   : [(effect_drops_role.picture, new PlannedSource(destination))],
-               [(effect_drops_role.scene, pane.Picture), (effect_drops_role.whole, whole), (effect_drops_role.form, pane.Form)],
-               keeps ? Some<object>(nameof(NativeMethods.effect_drops_plan)) : None)
-           select unit;
-
-    internal static PlannedOperation Planned(ProceduralField.Weather weather, PixelExtent size)
-        => PlannedOperation.Asked(nameof(NativeMethods.effect_precipitation_plan), pins => Falling(weather, pins), size, effect_precipitation_role.picture, [
-            .. Seq((effect_precipitation_role.scene, weather.Scene.IsSome), (effect_precipitation_role.depth, weather.Depth.IsSome), (effect_precipitation_role.whole, weather.Whole.IsSome),
-                (effect_precipitation_role.surroundings, weather.Surroundings.IsSome)).Filter(static row => row.Item2).Map(static row => row.Item1),
+    internal static PlannedOperation Stated(ProceduralField.Weather weather)
+        => PlannedOperation.Of(nameof(NativeMethods.effect_precipitation_plan), pins => Falling(weather, pins), effect_precipitation_role.picture, [
+            (effect_precipitation_role.scene, weather.Scene), (effect_precipitation_role.depth, weather.Depth), (effect_precipitation_role.whole, PictureCopies.WithMipmaps(weather.Whole)),
+            .. weather.Surroundings.Map(static around => (effect_precipitation_role.surroundings, new PlannedSource(around.Radiance))).ToSeq(),
         ]);
 
-    internal static PlannedOperation Planned(PaneFrame pane, PixelExtent size)
-        => PlannedOperation.Asked(nameof(NativeMethods.effect_drops_plan), pins => Struck(pane, (float)Streams.Interval(pane), size, pins), size, effect_drops_role.picture, [
-            effect_drops_role.scene, .. pane.Whole.Map(static _ => effect_drops_role.whole).ToSeq(), .. pane.Form.Map(static _ => effect_drops_role.form).ToSeq(),
-        ]);
+    [Description("Moves the drops on and shows the scene through them. One on the way to another moves them alone")]
+    internal static PlannedOperation Stated(PaneFrame pane, PixelExtent size, double elapsed)
+        => PlannedOperation.Of(nameof(NativeMethods.effect_drops_plan), pins => Struck(pane, (float)double.Min(elapsed, pane.Settings.Step.TotalSeconds), size, pins),
+            pane.Passing.IsSome ? Seq(effect_drops_role.drops, effect_drops_role.film) : Seq(effect_drops_role.picture),
+            [(effect_drops_role.scene, pane.Picture), (effect_drops_role.whole, PictureCopies.WithMipmaps(pane.Whole)), (effect_drops_role.form, pane.Form)]);
 
     private static unsafe effect_precipitation_scene Falling(ProceduralField.Weather weather, PinnedMemory pins) {
         return new() {

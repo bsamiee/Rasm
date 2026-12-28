@@ -2,20 +2,28 @@
 
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "regions.h"
 #ifdef __METAL_VERSION__
 #include "graphics/effects/effect.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/shapes.h"
-#include "regions.h"
-#include "tube.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/hash.h"
 #endif
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 extern "C" {
 #endif
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+enum { effect_layer_most_tube_breaks = 256 };
+
 // --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [LINES]
 
 typedef struct SUBJECT(form) periodic_pulse {
     float rise PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a period over which it rises");
@@ -59,9 +67,64 @@ typedef struct SUBJECT(form) effect_layer_line {
     uint32_t reserved[3];
 } effect_layer_line;
 
+// --- [TUBES]
+
+typedef struct SUBJECT(age) effect_layer_tube_break {
+    packed_float2 center MEANING("Points from the corner of the layer");
+    float radius PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points around it in which the gas is dark");
+} effect_layer_tube_break;
+
+typedef struct SUBJECT(light) effect_layer_tube {
+    simd_float4 gas MEANING("Light of the gas where it is deepest, and its opacity there");
+    simd_float4 core MEANING("Light of the hot middle, and its opacity");
+    simd_float4 glass MEANING("Color of the tube, and its opacity at the rim, where it is seen without lit gas");
+    packed_float3 bloom MEANING("Light around the tube, at the tube itself");
+    packed_float3 wall MEANING("Light the wall behind returns, where it is brightest");
+    packed_float2 bloom_reach PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Radius in points of the light around the tube, and radii over which it ends") USUAL(0.0F, 64.0F);
+    packed_float2 wall_reach PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Radius in points of the light on the wall, and radii over which it ends") USUAL(0.0F, 64.0F);
+    packed_float2 wall_offset MEANING("Points right and down from the tube to its light on the wall");
+    float place PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Points from the outline to the middle of the tube, negative inside") USUAL(-16.0F, 16.0F);
+    float width PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points across the tube") USUAL(1.0F, 24.0F);
+    float core_width PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Width of the hot middle over that of the tube");
+    float falloff PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Power of the way of a ray through the gas. 0 for an even band, 1 for clear gas, more for a narrower glow") USUAL(0.0F, 4.0F);
+    float power PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Factor on all light, 0 for a tube that is off") USUAL(0.0F, 4.0F);
+    float flicker PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light that flickers");
+    float flickers MEANING("Flickers since the start");
+    float left PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the bloom left around a break");
+    float glare PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Opacity a unit of light takes on, as an optical depth, for a target that cannot add light. 0 where it can") USUAL(0.0F, 2.0F);
+    effect_layer_shape shape MEANING("Outline the tube follows");
+    uint32_t breaks PARAMETER(parameter_unit_one, 0U, effect_layer_most_tube_breaks, "effect_layer_tube_break rows after its regions");
+    uint32_t seed;
+    uint32_t reserved[2];
+} effect_layer_tube;
+
+// --- [INK]
+
+typedef struct SUBJECT(form) effect_layer_bleed {
+    simd_float4 color;
+    packed_float2 heading MEANING("Unit direction of the fibers of the page, right and down");
+    float fiber PARAMETER(parameter_unit_drawing, 0x1p-10F, INFINITY, "Points from one fiber to the next") USUAL(0.5F, 8.0F);
+    float length PARAMETER(parameter_unit_one, 1.0F, INFINITY, "Times a fiber is longer than that") USUAL(1.0F, 16.0F);
+    float spread PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points the ink runs along the fibers once it is dry") USUAL(0.0F, 8.0F);
+    float stroke PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points across the strokes of the shape, which decide how much ink there is to run") USUAL(0.5F, 32.0F);
+    float share PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Longest run over the width of a stroke") USUAL(0.0F, 1.0F);
+    float age PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the drying time that has passed. The ink runs by its square root, and pools toward the edge as it dries");
+    float density PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Ink laid down");
+    float response PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share by which the page decides how much of the ink stays in a place");
+    float settled PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Ink an even page keeps");
+    float grain PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Ink the hollows of the page keep beyond that, and its hills lose") USUAL(0.0F, 1.0F);
+    float depletion PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Ink the middle of a stroke loses to its edge") USUAL(0.0F, 1.0F);
+    effect_layer_shape shape MEANING("Outline the ink is laid in");
+    uint32_t seed;
+    uint32_t reserved[3];
+} effect_layer_bleed;
+
 static_assert(sizeof(periodic_pulse) == 12U && alignof(periodic_pulse) == 4U);
 static_assert(sizeof(effect_layer_wave) == 64U && alignof(effect_layer_wave) == 4U);
 static_assert(sizeof(effect_layer_line) == 176U && alignof(effect_layer_line) == 4U);
+static_assert(sizeof(effect_layer_tube_break) == 12U && alignof(effect_layer_tube_break) == 4U);
+static_assert(sizeof(effect_layer_tube) == 160U && alignof(effect_layer_tube) == 16U && __builtin_offsetof(effect_layer_tube, place) == 96U && __builtin_offsetof(effect_layer_tube, shape) == 132U);
+static_assert(sizeof(effect_layer_bleed) == 96U && alignof(effect_layer_bleed) == 16U && __builtin_offsetof(effect_layer_bleed, fiber) == 24U && __builtin_offsetof(effect_layer_bleed, shape) == 68U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -78,11 +141,12 @@ MEANING("Number a line takes between the rest of its wave and the crest, as its 
     return ends.x + (ends.y - ends.x) * level;
 }
 
-MEANING("Straight color a share of the way between two premultiplied ones") static inline simd_float4 effect_layer_tone(const simd_float4 first, const simd_float4 last, const float share) {
-    const float alpha = first.w + (last.w - first.w) * share;
-    const float gain = alpha > 0.0F ? 1.0F / alpha : 0.0F;
-    const simd_float4 tone = {gain * (first.x + (last.x - first.x) * share), gain * (first.y + (last.y - first.y) * share), gain * (first.z + (last.z - first.z) * share), alpha};
-    return tone;
+MEANING("Share of its light a tube sheds at a distance in points, for a radius in points and the radii over which it ends") static inline float effect_layer_tube_glow(
+    const float away, const simd_float2 reach) {
+    const float squared = (away / reach.x) * (away / reach.x);
+    const float end = squared / (reach.y * reach.y);
+    const float open = end < 1.0F ? 1.0F - end * end : 0.0F;
+    return reach.x > 0.0F && reach.y > 0.0F ? open * open / (1.0F + squared) : 0.0F;
 }
 
 #ifndef __METAL_VERSION__
@@ -91,11 +155,17 @@ MEANING("Level of a line at a turn of its wave, from its trough to 1 at a crest"
     return wave.trough + (1.0F - wave.trough) * pulse_level(wave.pulse, turns);
 }
 
-MEANING("Color of a line a share of the way from the first of its own premultiplied colors to the last") static inline simd_float4 effect_layer_line_tone(
+MEANING("Straight color of a line a share of the way from the first of its own premultiplied colors to the last") static inline simd_float4 effect_layer_line_tone(
     const simd_float4* const colors, const uint32_t count, const float share) {
     const float place = (share < 0.0F ? 0.0F : share > 1.0F ? 1.0F : share) * STATIC_CAST(float, count - 1U);
     const uint32_t low = STATIC_CAST(uint32_t, place);
-    return effect_layer_tone(colors[low], colors[low + 1U < count ? low + 1U : low], place - STATIC_CAST(float, low));
+    const simd_float4 first = colors[low];
+    const simd_float4 last = colors[low + 1U < count ? low + 1U : low];
+    const float part = place - STATIC_CAST(float, low);
+    const float alpha = first.w + (last.w - first.w) * part;
+    const float gain = alpha > 0.0F ? 1.0F / alpha : 0.0F;
+    const simd_float4 tone = {gain * (first.x + (last.x - first.x) * part), gain * (first.y + (last.y - first.y) * part), gain * (first.z + (last.z - first.z) * part), alpha};
+    return tone;
 }
 
 MEANING("Straight color of a line at a turn of its wave, with its light, as red runs behind green there and blue ahead") static inline simd_float4 effect_layer_line_shown(
@@ -109,48 +179,32 @@ MEANING("Straight color of a line at a turn of its wave, with its light, as red 
     return shown;
 }
 
-static inline float effect_layer_line_reach(const effect_layer_line line) {
-    const float widest = line.width.x > line.width.y ? line.width.x : line.width.y;
+MEANING("Points a line and its light reach from the outline, outward for a side of 1 and inward for -1") static inline float effect_layer_line_reach(const effect_layer_line line, const float side) {
     const float shed = line.glow.z > 0.0F ? line.glow.x * line.glow.y * line.width.y : 0.0F;
-    return line.place + 0.5F * (line.side + 1.0F) * widest + shed;
+    return side * line.place + 0.5F * (1.0F + side * line.side) * __builtin_fmaxf(line.width.x, line.width.y) + shed;
 }
 
-static inline float effect_layer_line_depth(const effect_layer_line line) {
-    const float widest = line.width.x > line.width.y ? line.width.x : line.width.y;
-    const float shed = line.glow.z > 0.0F ? line.glow.x * line.glow.y * line.width.y : 0.0F;
-    return 0.5F * (1.0F - line.side) * widest + shed - line.place;
+static inline float effect_layer_tube_spread(const effect_layer_tube tube) {
+    const float moved = __builtin_fmaxf(__builtin_fabsf(tube.wall_offset.x), __builtin_fabsf(tube.wall_offset.y));
+    return tube.place + 0.5F * tube.width + __builtin_fmaxf(tube.bloom_reach.x * tube.bloom_reach.y, tube.wall_reach.x * tube.wall_reach.y + moved);
 }
+
+static inline float effect_layer_bleed_reach(const effect_layer_bleed bleed) { return __builtin_fminf(bleed.spread, bleed.stroke * bleed.share); }
 #else
-
-// --- [COLORS]
-
-template <typename Row>
-static inline auto line_colors(const thread effect_layer_line& line, const float4 color, const Row row) {
-    return [=, first = line.first_color, count = line.color_count](const float level) -> float4 {
-        const auto mixed = [&] {
-            const uint last = count - 1U;
-            const float place = metal::saturate(level) * float(last);
-            const uint low = uint(place);
-            return effect_layer_tone(row(first + low), row(first + metal::min(low + 1U, last)), place - float(low));
-        };
-        return count > 0U ? mixed() : color;
-    };
-}
 
 // --- [WAVES]
 
 struct Outlined_line {
     const thread effect_layer_line& line;
-    Region_place around;
-    effect_layer_region region;
+    Outline_run around;
     float pixel;
 
-    auto local(const float2 point) const -> float2 { return point - region_middle(region); }
+    auto local(const float2 point) const -> float2 { return point - region_middle(around.region); }
 
     [[gnu::always_inline]] auto turns(const float2 point, const float through) const -> float3 {
         const effect_layer_wave wave = line.wave;
         const float4 stated(line.across);
-        const float4 swept = metal::all(stated.zw > 0.0F) ? stated : region.rectangle;
+        const float4 swept = metal::all(stated.zw > 0.0F) ? stated : around.region.rectangle;
         const float2 inverse = 1.0F / metal::max(swept.zw, pixel);
         const float2 at = local(point);
         const float waves = wave.period > 0.0F ? around.place.count(metal::max(wave.period * line.width.y, pixel)) : wave.turns.y;
@@ -159,7 +213,7 @@ struct Outlined_line {
         const float3 sweep(metal::dot((point - swept.xy) * inverse - 0.5F, heading), heading * inverse);
         const metal::float4x3 places(turn / math_tau, around.place.turns(), sweep, float3(through, around.contour.slope) / metal::max(line.width.y, FLT_EPSILON));
         const auto bent = [&] {
-            const float rate = wave.grain / metal::max(metal::min(region.rectangle.z, region.rectangle.w), pixel);
+            const float rate = wave.grain / metal::max(metal::min(around.region.rectangle.z, around.region.rectangle.w), pixel);
             const float4 noise = perlin_noise<float4>(at * rate + bearing(math_tau * line.phase), 0U);
             return wave.bend * float3(noise.w, noise.xy * rate);
         };
@@ -182,11 +236,11 @@ struct Outlined_line {
     }
 
     [[gnu::always_inline]] auto level(const float2 point, const float3 crested, const float span) const -> float3 {
-        const float2 half_size = 0.5F * region.rectangle.zw;
+        const float2 half_size = 0.5F * around.region.rectangle.zw;
         const float2 at = local(point);
         const float3 raised = metal::mix(float3(line.wave.trough), float3(1.0F), crested);
         const auto cornered = [&] {
-            const float2 kept = metal::min(half_size, metal::max(half_size * line.corner.x, corner_radius(region.radii, at) + line.corner.y * line.width.y));
+            const float2 kept = metal::min(half_size, metal::max(half_size * line.corner.x, corner_radius(around.region.radii, at) + line.corner.y * line.width.y));
             const float2 beyond = half_size - metal::abs(at) - kept;
             return raised * shape_coverage(metal::max(beyond.x, beyond.y), span);
         };
@@ -225,13 +279,22 @@ static inline auto dashed_outline(const Shape_contour contour, const float3 turn
     return resolved > 0.0F ? metal::mix(averaged(), drawn(), resolved) : averaged();
 }
 
-template <typename Ink>
-[[gnu::always_inline]] static inline auto drawn(const thread effect_layer_line& line, const Site at, const Region_place around, const effect_layer_region region, const Ink ink) -> Lit_layer {
+MEANING("Mean way of the rays of a band through a round tube, over that through its middle, to the power of the falloff") static inline auto tube_path(
+    const float distance, const float width, const float band, const float falloff) -> float {
+    constexpr float4 nodes(-0.86113631F, -0.33998104F, 0.33998104F, 0.86113631F);
+    constexpr float4 weights(0.17392742F, 0.32607258F, 0.32607258F, 0.17392742F);
+    const float2 ends = metal::clamp((2.0F * distance + band * float2(-1.0F, 1.0F)) / width, -1.0F, 1.0F);
+    const float4 places = 0.5F * (ends.x + ends.y) + 0.5F * (ends.y - ends.x) * nodes;
+    const float4 depths = metal::powr(metal::max(1.0F - places * places, FLT_MIN), 0.5F * falloff);
+    return width > 0.0F ? 0.5F * (ends.y - ends.x) * width / band * metal::dot(depths, weights) : 0.0F;
+}
+
+[[gnu::always_inline]] static inline auto drawn(const thread effect_layer_line& line, const Site at, const Outline_run around, const float4 plain) -> Lit_layer {
     const float pixel = at.pixel;
-    const float2 point = at.position - at.bounds.xy;
+    const float2 point = at.local();
     const float radius = line.glow.z > 0.0F ? line.glow.x * line.width.y : 0.0F;
     const float from_edge = around.contour.distance - line.place;
-    const Outlined_line outlined{line, around, region, pixel};
+    const Outlined_line outlined{line, around, pixel};
     const auto shown = [&]() -> Lit_layer {
         const float width = outlined.width(point);
         const Shape_contour middle{from_edge - 0.5F * line.side * width, around.contour.slope};
@@ -252,6 +315,7 @@ template <typename Ink>
         const float3 level = outlined.level(point, crest, span);
         const float2 local = outlined.local(point);
         const float3 tone = line.standing > 0.0F ? metal::mix(level, float3(metal::fract(metal::precise::atan2(local.y, local.x) / math_tau)), line.standing) : level;
+        const auto ink = [&](const float share) { return line.color_count > 0U ? unpremultiply(at.blended(line.first_color, line.color_count, share)) : plain; };
         const float4 color = ink(tone.y);
         const float3 paint = line.wave.split != 0.0F ? float3(ink(tone.x).r, color.g, ink(tone.z).b) : color.rgb;
         const float shed = line.glow.z > 0.0F ? line.glow.z * (1.0F - stroke) * effect_layer_tube_glow(away, float2(radius, line.glow.y)) : 0.0F;
@@ -264,6 +328,63 @@ template <typename Ink>
         return {float4(metal::min(lit, matter.rgb), matter.a), metal::max(lit - matter.rgb, 0.0F)};
     };
     return metal::abs(from_edge) <= metal::max(line.width.x, line.width.y) + radius * line.glow.y + pixel ? shown() : Lit_layer{float4(0.0F), float3(0.0F)};
+}
+
+// --- [TUBES]
+
+template <typename Layer>
+[[gnu::always_inline]] static inline auto drawn(const thread effect_layer_tube& tube, const Layer_site<Layer> layer) -> Lit_layer {
+    const Site at = layer;
+    const auto breaks = reinterpret_cast<const device effect_layer_tube_break*>(at.items<effect_layer_region>() + tube.shape.regions);
+    const auto outline = [&](const Site from) { return Layer_mark::of(from, tube.shape).contour; };
+    const Shape_contour contour = outline(at);
+    const float distance = metal::abs(contour.distance - tube.place);
+    const float band = at.pixel * metal::max(metal::length(contour.slope), 0x1p-4F);
+    const float gap = fold(Steps<effect_layer_most_tube_breaks>(tube.breaks), float(INFINITY), [&](const uint index, const float nearest) {
+        const effect_layer_tube_break broken = breaks[index];
+        return metal::min(nearest, metal::distance(at.local(), float2(broken.center)) - broken.radius);
+    });
+    const float open = tube.breaks > 0U ? shape_coverage(-gap, at.pixel) : 1.0F;
+    const float gas = open * tube_path(distance, tube.width, band, tube.falloff);
+    const float core = open * outline_coverage(distance, tube.width * tube.core_width, band);
+    const float rim = outline_coverage(distance, tube.width, band) - tube_path(distance, tube.width, band, 1.0F);
+    const auto returned = [&] { return effect_layer_tube_glow(metal::abs(outline(with<&Site::position>(at, at.position - float2(tube.wall_offset))).distance - tube.place), float2(tube.wall_reach)); };
+    const float wall = tube.wall_reach.x > 0.0F ? returned() : 0.0F;
+    const float bloom = metal::mix(tube.left, 1.0F, open) * effect_layer_tube_glow(metal::max(distance - 0.5F * tube.width, 0.0F), float2(tube.bloom_reach));
+    const auto flickering = [&] {
+        const int tick = int(metal::floor(tube.flickers));
+        const auto draw = [&](const int index) { return unit_draws(int2(index, 0), tube.seed).x; };
+        return metal::mix(1.0F, metal::mix(draw(tick), draw(tick + 1), smootherstep(metal::fract(tube.flickers))), tube.flicker);
+    };
+    const float power = tube.power * (tube.flicker > 0.0F ? flickering() : 1.0F);
+    const float3 light = power * (wall * float3(tube.wall) + bloom * float3(tube.bloom) + gas * float4(tube.gas).rgb + core * float4(tube.core).rgb);
+    const float hidden = metal::saturate((gas * tube.gas.a + core * tube.core.a) * metal::saturate(power));
+    const float glass = (1.0F - hidden) * metal::saturate(rim) * tube.glass.a;
+    const float glare = -expm1(-tube.glare * metal::max3(light.r, light.g, light.b));
+    return {float4(glass * float4(tube.glass).rgb, metal::max(hidden + glass, glare)), light};
+}
+
+// --- [INK]
+
+template <typename Layer>
+[[gnu::always_inline]] static inline auto drawn(const thread effect_layer_bleed& bleed, const Layer_site<Layer> layer) -> Lit_layer {
+    const Site at = layer;
+    const Shape_contour contour = Layer_mark::of(at, bleed.shape).contour;
+    const float width = metal::max(bleed.stroke, at.pixel);
+    const float reach = metal::min(bleed.spread, width * bleed.share) * metal::sqrt(metal::saturate(bleed.age));
+    const auto soaked = [&] {
+        const float2 heading(bleed.heading);
+        const float2 point = at.local() / bleed.fiber;
+        const float2 along(metal::dot(point, heading) / bleed.length, heading.x * point.y - heading.y * point.x);
+        const float footprint = frequency_clamp(at.pixel / bleed.fiber);
+        const float run = 1.0F - metal::abs(perlin_noise<float>(along, bleed.seed)) * footprint;
+        const float hollow = perlin_noise<float>(point, branch(bleed.seed, 1U)) * footprint;
+        const float middle = metal::saturate(-2.0F * contour.distance / width);
+        const float kept = metal::saturate(bleed.settled + bleed.grain * hollow - bleed.depletion * bleed.age * middle);
+        const float steepness = metal::max(metal::length(contour.slope), 0x1p-4F);
+        return premultiply(float4(bleed.color), shape_coverage(contour.distance - reach * run, at.pixel * steepness) * bleed.density * metal::mix(1.0F, kept, bleed.response));
+    };
+    return {contour.distance < reach + at.pixel ? soaked() : float4(0.0F), float3(0.0F)};
 }
 #endif
 

@@ -25,6 +25,8 @@ def look($record): .name | pascal | if test("^\\d") then ($record | bare | [scan
 
 def typed: $types[.] // "\($spaces[.] // error("\(.) stands in a header no RecordHeader row names")).\(bare)";
 
+def bound: if $spaces[.] == $namespace then "\($namespace).\(.)" else "Rasm.Imaging.Shading.\(.)" end;
+
 def escaped: if IN("as", "base", "checked", "event", "fixed", "in", "is", "lock", "new", "object", "operator", "out", "params", "ref", "string") then "@\(.)" else . end;
 
 # --- [UNITS]
@@ -117,7 +119,7 @@ def literal($values; $at): .member as $member | .shape as $shape
 
 def native($look; $prefix): "new() { \([.parameters[] | . as $member | "\($prefix)\(.path)" as $at
     | (if .kind == "part" then select(any($look.values | keys[]; startswith("\($at)."))) | $records[.part] | native($look; "\($at).")
-       else $look.values[$at] // empty | arrays | if $member.kind == "choice" then "(\($types[$member.enumeration] // "Rasm.Imaging.Shading.\($member.enumeration)"))\(.[0])"
+       else $look.values[$at] // empty | arrays | if $member.kind == "choice" then "(\($types[$member.enumeration] // ($member.enumeration | bound)))\(.[0])"
            else map(figure({float32: "f", uint32: "u"}[$member.scalar] // "")) | if length == 1 then .[0] else "new(\(join(", ")))" end end end)
     | "\($member.path | escaped) = \(.)"] | join(", ")) }";
 
@@ -162,7 +164,7 @@ def limits: .member as $member | .shape as $shape
 def credits: [(select(.family != null) | "Family = \(.family | tojson)"), (select(.source != null) | "Source = \(.source | tojson)"), (select(.synonyms != null) | "Synonyms = [\(.synonyms | map(tojson) | join(", "))]")]
     | if . == [] then "" else " { \(join(", ")) }" end;
 
-def looks: . as $record | "Preset<Rasm.Imaging.Shading.\(.name)>" as $preset | "internal static class \(.name | typed | split(".") | last)Presets {",
+def looks: . as $record | "Preset<\(.name | bound)>" as $preset | "internal static class \(.name | bare)Presets {",
     (.presets[] | . as $look | "    internal static \($preset) \(look($record.name)) { get; } = new(\(.name | tojson), \(.title | tojson), \($record | native($look; "")))\(credits);"),
     "",
     "    internal static Seq<\($preset)> All { get; } = [\([.presets[] | look($record.name)] | join(", "))];",
@@ -229,7 +231,7 @@ def filled: . as $member | .path as $path | (.path | pascal) as $name
             else read("source.\($name)") end end;
 
 def stated: . as $record | [properties | select(.follows) | .local = (.name | (.[:1] | ascii_downcase) + .[1:])] as $numbers
-    | "    internal static (\(.name) Record, Seq<FollowedNumber> Follows) Stated(\(["this \(.name | typed) source", (arguments[] | "\(.type) \(.name | escaped)")] | join(", "))) {",
+    | "    internal static (\(.name) Record, Seq<Rasm.Imaging.Patterns.FieldPart.Following> Follows) Stated(\(["this \(.name | typed) source", (arguments[] | "\(.type) \(.name | escaped)")] | join(", "))) {",
       ($numbers[] | (if .shape.form | IN("color", "vector") then .member.lanes else 1 end) as $lanes
           | ({color: "held => new(working.Linear(held).AsVector3(), 0f)", vector: (if $lanes == 4 then "static held => held" else "static held => new(held\([range($lanes; 4) | ", 0f"] | add))" end), quantity: "static held => new((float)held.\(.shape.quantity.to? // ""))", share: "static held => new((float)held)"}[.shape.form] // "static held => new(held)") as $native
           | "        StatedNumber \(.local | escaped) = source.\(.name).Stated(\(.member.offset + 4 * .lane), \($lanes)u, \($native));"),
@@ -261,15 +263,16 @@ def filling: choices as $choices | . as $record | "    internal static \(.name) 
 
 (def authored($name): if has($name) then . else .[$name] = true | reduce ($records[$name].parameters[] | select(given or seeded | not) | .part // empty) as $part (.; authored($part)) end;
     reduce ($records[] | select((.presets // []) != []) | .name) as $name ({}; authored($name))) as $authored
-| [$records[] | select($authored[.name] and $spaces[.name] == $space and $types[.name] == null)] as $listed
+| [$records[] | select($space != $namespace and $authored[.name] and $spaces[.name] == $space and $types[.name] == null)] as $listed
 | def settled($name): if has($name) or $types[$name] != null then . else reduce ($records[$name].parameters[] | select(given or seeded | not) | .part // empty) as $part (.; settled($part)) | . as $firsts
       | .[$name] = ($records[$name] | . as $record | [texts($firsts; .presets[0] // {values: {}} | unrolled($record); "")] | map({key: .name, value: .text}) | from_entries) end;
   def declared: (reduce $listed[].name as $name ({}; settled($name))) as $firsts | ($listed[] | . as $record | choices as $choices | .parameters[] | select(IN(.path; $choices[])) | union($record)),
       ([($listed[] | choices as $choices | .parameters[] | select((IN(.path; $choices[]) or given) | not) | .enumeration // empty), ($types | keys[])] | unique[] | select(typed | startswith("\($space).") and (ltrimstr("\($space).") | contains(".") | not)) | $enumerations[.] // empty | enumeration),
-      ($listed[] | record($firsts)),
-      ($named[] | select(.[2] == "true") | $records[.[0]] // empty | select($spaces[.name] == $space) | looks);
+      ($listed[] | record($firsts));
+  def chosen: ($named[] | select(.[2] == "true") | $records[.[0]] // empty | select($spaces[.name] == $space) | looks);
   def filled(fill): "internal static unsafe class \($space | split(".") | last)Parameters {", ($listed[] | fill), "}";
-  ($form | split(";")) as $forms | ($forms != ["Parameters"]) as $declares | ($forms != ["Records"]) as $fills
-| ([(select($declares) | "System.ComponentModel", "System.ComponentModel.DataAnnotations", (select(references("Rasm.Editing")) | "Rasm.Editing.Properties"), (select(references("Rasm.Imaging")) | "Rasm.Imaging")),
+  ($form | split(";")) as $forms | ($forms != ["Parameters"]) as $declares | ($forms != ["Records"]) as $fills | ($declares or $space == $namespace) as $chooses
+| ([(select($declares) | "System.ComponentModel", "System.ComponentModel.DataAnnotations", (select(references("Rasm.Editing")) | "Rasm.Editing.Properties")),
+      (select($chooses and references("Rasm.Imaging")) | "Rasm.Imaging"),
       (select($fills) | "System.Numerics", "Rasm.ClangSharp", ($usings | split(";")[] | select(. != "")))] | unique[] | "using \(.);"),
-  "", "namespace \(if $declares then $space else $namespace end);", "", (select($declares) | declared), (select($fills) | filled(if [properties | select(.follows)] == [] then filling else stated end))
+  "", "namespace \(if $declares then $space else $namespace end);", "", (select($declares) | declared), (select($chooses) | chosen), (select($fills and $listed != []) | filled(if [properties | select(.follows)] == [] then filling else stated end))

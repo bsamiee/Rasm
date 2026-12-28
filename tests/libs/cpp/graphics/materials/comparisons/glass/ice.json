@@ -1,0 +1,11 @@
+[
+    {
+        "name": "ambientcg-ice-003",
+        "reference": "Ice 003_ambientCG#procedural",
+        "formed": [
+            { "stage": "material_solid", "base": "black_ice" },
+            { "stage": "material_ice_bubbles", "base": "scattered" },
+            { "stage": "material_backing", "base": "lake_water" }
+        ]
+    }
+]

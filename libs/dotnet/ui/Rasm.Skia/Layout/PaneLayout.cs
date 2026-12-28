@@ -1,6 +1,7 @@
 using System.Globalization;
 using Rasm.Editing;
 using Rasm.Editing.Values;
+using Rasm.Skia.Figures;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Panels;
 using Rasm.Skia.Sessions;
@@ -119,7 +120,7 @@ internal static class PaneLayout {
         SKPoint anchor = preferred.Location;
         SKRect reach = SKRect.Inflate(room, margin, margin);
         Seq<SKRect> nearby = occupied.Map(static box => box.Standardized)
-            .Filter(box => SpatialIndex.Finite(box) && box is { Width: > 0f, Height: > 0f } && box.IntersectsWithInclusive(reach)).Strict();
+            .Filter(box => Figure.Placeable(box) && box is { Width: > 0f, Height: > 0f } && box.IntersectsWithInclusive(reach)).Strict();
         return nearby.Exists(preferred.IntersectsWith) ? (margin > 0f ? Shifted(margin) : None) || Shifted(0f) : Some(preferred);
 
         Option<SKRect> Shifted(float gap) {

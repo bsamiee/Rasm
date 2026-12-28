@@ -30,12 +30,12 @@ extern "C" {
 // --- [MASKS]
 
 typedef enum __attribute__((enum_extensibility(closed))) Noise_mask_domain_code : uint32_t {
-    noise_mask_domain_code_uniform,
-    noise_mask_domain_code_triangular,
-    noise_mask_domain_code_normal,
-    noise_mask_domain_code_disc,
-    noise_mask_domain_code_hemisphere,
-    noise_mask_domain_code_sphere
+    noise_mask_domain_code_uniform MEANING("Four numbers from 0 to 1, each as likely as the next"),
+    noise_mask_domain_code_triangular MEANING("Four numbers from -1 to 1, likeliest at 0, as a dither before rounding takes them"),
+    noise_mask_domain_code_normal MEANING("Four numbers spread as a bell around 0, with a standard deviation of 1"),
+    noise_mask_domain_code_disc MEANING("Two points spread evenly over a circle of radius 1"),
+    noise_mask_domain_code_hemisphere MEANING("Direction above a surface, z outward, as likely as a matte surface sends light there"),
+    noise_mask_domain_code_sphere MEANING("Direction to any side, each as likely as the next")
 } Noise_mask_domain_code;
 
 typedef enum __attribute__((enum_extensibility(closed))) Noise_mask_limit : uint32_t {

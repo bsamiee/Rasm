@@ -138,7 +138,7 @@ internal static unsafe class ReconstructedPicture {
         Rectangle filled = frame.Filled.IfNone(default(Rectangle));
         return new() {
             depth = (void*)at(frame.Depth), motion = (void*)at(frame.Motion), exposure = (void*)at(frame.Exposure), reactive = (void*)at(frame.Reactive),
-            view = frame.View, vectors = frame.Vectors, pre_exposure = frame.PreExposure, motion_jittered = frame.MotionJittered.Flag,
+            view = frame.View, vectors = frame.Vectors, pre_exposure = frame.PreExposure, exposed = frame.Exposed.Flag, motion_jittered = frame.MotionJittered.Flag,
             content = new() { x = (uint)filled.X, y = (uint)filled.Y, width = (uint)filled.Width, height = (uint)filled.Height },
         };
     }
@@ -195,7 +195,7 @@ internal static unsafe class ReconstructedPicture {
             })
               from wrapped in scope.Wrap(texture)
               from texel in IO.lift(PixelExtent.Validated(1, 1))
-              from sampled in Filtering.Resized(scope, image, texel)
+              from sampled in PictureOperations.Resized(scope, image, texel)
               from converted in scope.Dispatch(new KernelRecord(ShaderFunction.ImagingPresentCopy), wrapped, [sampled])
               select texture);
 
@@ -212,25 +212,24 @@ internal static unsafe class ReconstructedPicture {
 internal static unsafe class AccumulatedPicture {
     internal static IO<Unit> Encode(CommandScope scope, Picture.Reconstructed pass, ViewReconstruction.Accumulated layer, MPSImage source, MPSImage destination)
         => from extent in IO.lift(destination.Dimensions)
-           from recorded in scope.Record(nameof(Planners.reconstruction_history_plan), _ => Record(layer), extent, [(history_role.picture, destination)], [
+           from recorded in scope.Record(PlannedOperation.Of(nameof(Planners.reconstruction_history_plan), Record(layer), history_role.picture, [
                (history_role.light, source), (history_role.depth, layer.Depth), (history_role.normal, layer.Normal), (history_role.diffuse_albedo, layer.DiffuseAlbedo),
                (history_role.specular_albedo, layer.SpecularAlbedo), (history_role.reflected, layer.Mirrored.Map(static mirrored => mirrored.Light)),
                (history_role.reflections, layer.Mirrored.Bind(static mirrored => mirrored.Distances)), (history_role.roughness, layer.Mirrored.Bind(static mirrored => mirrored.Roughness)),
                .. Moving(layer.Motion),
-           ], keeps: Some(ReconstructedPicture.Layer(pass)))
+           ]).Following(true, ReconstructedPicture.Layer(pass)), extent, destination)
            select unit;
 
     internal static IO<Unit> Refined(CommandScope scope, Picture.Reconstructed pass, ViewReconstruction.Refined view, MPSImage moving, MPSImage destination)
         => from extent in IO.lift(destination.Dimensions)
-           from recorded in scope.Record(nameof(Planners.reconstruction_refinement_plan),
-               _ => new reconstruction_refinement { jitter = view.Jitter, frame = view.Frame, samples = view.Samples, settled = view.Settled }, extent,
-               [(refinement_role.picture, destination)], [(refinement_role.moving, moving), (refinement_role.light, view.Light)], keeps: Some(ReconstructedPicture.Layer(pass)))
+           from recorded in scope.Record(PlannedOperation.Of(nameof(Planners.reconstruction_refinement_plan),
+               new reconstruction_refinement { jitter = view.Jitter, frame = view.Frame, samples = view.Samples, settled = view.Settled },
+               refinement_role.picture, [(refinement_role.moving, moving), (refinement_role.light, view.Light)]).Following(true, ReconstructedPicture.Layer(pass)), extent, destination)
            select unit;
 
-    internal static IO<Unit> Moved(CommandScope scope, Reprojection.Velocity moved, MPSImage depth, MPSImage motion)
-        => scope.Record(nameof(Planners.reconstruction_history_plan),
-            _ => Record(new ViewReconstruction.Accumulated(moved.Depth, new CameraMotion(moved.Current, moved.Previous), NodaTime.Duration.Zero)),
-            (history_role.motion, motion), [(history_role.depth, depth)]);
+    internal static PlannedOperation Moved(Reprojection.Velocity moved)
+        => PlannedOperation.Of(nameof(Planners.reconstruction_history_plan),
+            Record(new ViewReconstruction.Accumulated(moved.Depth, new CameraMotion(moved.Current, moved.Previous), NodaTime.Duration.Zero)), history_role.motion, [(history_role.depth, moved.Depth)]);
 
     // --- [INPUTS]
 

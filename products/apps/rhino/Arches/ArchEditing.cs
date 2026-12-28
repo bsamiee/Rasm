@@ -43,7 +43,7 @@ internal static class ArchEditing {
     internal const string AlongCurve = "Along";
     internal const string Straight = nameof(Straight);
 
-    private static Prompt<Seq<Guid>> Arches(CommandRun run)
+    internal static Prompt<Seq<Guid>> Arches(CommandRun run)
         => Prompt.Of("Select arches", new ObjectRequest(ObjectType.Curve | ObjectType.Brep) {
             Filter = Some<GetObjectGeometryFilter>(static (found, _, _) => ArchState.OwnerOf(found).IsSome), Maximum = None, HoldsPreselectedObjects = run.Mode is RunMode.Scripted,
         }, static picks => IO.lift(() => ArchState.OwnersOf(picks.Choose(static pick => Optional(pick.Object()))).Map(static owner => owner.Id).Strict()));
@@ -195,7 +195,7 @@ internal static class ArchEditing {
         RhinoDoc doc, Tolerances tolerances, Guid id, bool keep, Func<double, string> measured)
         => from owner in IO.lift(() => Conversions.Required(doc.Objects.FindId(id), subject: id)).OnMainThread
            from arch in IO.lift(() => ArchObjects.Definition.State(owner).Bind(held =>
-               Fault.Unless(keep || !WallOpening.CutExists(doc, id, held), ArchReason.OpeningHeld, id).Map(_ => held))).OnMainThread
+               Fault.Unless(keep || WallOpening.Cuts.CutBy(doc, id, held).IsEmpty, ArchReason.OpeningHeld, id).Map(_ => held))).OnMainThread
            from members in IO.lift(() => keep ? Seq<RhinoObject>() : ArchObjects.Definition.ObjectIds(owner)
                .Traverse(piece => Conversions.Required(doc.Objects.FindId(piece), subject: piece).Bind(member =>
                    Fault.Unless(member.IsNormal && !member.IsReference && Optional(doc.Layers.FindIndex(member.Attributes.LayerIndex))
@@ -211,11 +211,13 @@ internal static class ArchEditing {
 
     private static IO<Seq<Guid>> Loosened(RhinoDoc doc, Seq<RhinoObject> source, string name, Seq<GeometryPair> pieces)
         => from placed in ObjectEdits.Add(doc, pieces)
-           from unique in IO.lift(() => Enumerable.Range(1, doc.Groups.Count + 1).Select(index => index is 1 ? name : string.Create(CultureInfo.CurrentCulture, $"{name} {index}"))
-               .First(candidate => doc.Groups.FindName(candidate) is null))
+           from unique in IO.lift(() => Free(name, taken => doc.Groups.FindName(taken) is not null))
            from grouped in Groups.Add(doc, new GroupSpec(unique, new ObjectTarget.Ids(placed)))
            from removed in source.IterM(original => Calls.Accepted(() => doc.Objects.Delete(original, quiet: true, ignoreModes: false)))
            select placed;
+
+    internal static string Free(string name, Func<string, bool> taken)
+        => Enumerable.InfiniteSequence(1, 1).Select(index => index is 1 ? name : string.Create(CultureInfo.InvariantCulture, $"{name} {index}")).First(candidate => !taken(candidate));
 
     private static IO<ObjectAttributes> Numbered(ObjectAttributes source, int number, string volume, Func<ObjectAttributes, Fin<Unit>> described)
         => Scopes.Transfer(source.Duplicate, attributes =>

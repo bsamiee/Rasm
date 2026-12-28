@@ -181,7 +181,7 @@ internal static partial class ViewRendering {
     private static IO<Unit> Delivered(RhinoDoc doc, ViewWork work)
         => when(work.Output.Delivers && work.Output.ExportLut,
             from current in LookLibrary.ReadWithGrade(doc)
-            from request in DeliveryRequest.Of(doc, work.Output with { Targets = [], ExportStMap = false }, current.Looks, current.Grade.ActiveLook, current.Grade.Stack, [], date: work.Date, document: work.Document)
+            from request in DeliveryRequest.Of(doc, work.Output with { Targets = [], ExportStMap = false, Proof = None }, current.Looks, current.Grade.ActiveLook, current.Grade.Stack, [], date: work.Date, document: work.Document)
             from plan in DeliveryPlan.Of(request)
             from published in DeliveryReading.Publish(doc, plan)
             select unit).As();

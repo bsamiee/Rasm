@@ -54,11 +54,11 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(form) material_pile {
     material_carving carving;
     material_hairs hairs;
     material_knot knot MEANING("Knots that tie it to the warps under it");
-    material_guide worn PARAMETER(
-        parameter_unit_meter, 0.0F, 0.3F, "Depth feet have rubbed off from the tips down: the pile, then its knots, until the cloth it stands on lies bare. None leaves it whole");
     float heather_share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the tufts made of a second yarn");
     material_yarn_order rows MEANING("Dyes of that second yarn, row after row");
     material_yarn_dye_rows dyes MEANING("Dyes the rows name");
+    material_guide worn PARAMETER(
+        parameter_unit_meter, 0.0F, 0.3F, "Depth feet have rubbed off from the tips down: the pile, then its knots, until the cloth it stands on lies bare. None leaves it whole");
     float matted PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far feet have pressed the pile to its trodden length and tangled its strands");
     float wet PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Water held between the fibers, which draws the tips of a tuft into points");
     uint32_t seed SEED("Draw of the pile");
@@ -89,7 +89,7 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(form) material_pile {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto material_pile::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_pile::operator()(const Surface_state held) const -> Surface_state {
     const bool walled = ridged();
     const float2 rib = ribs();
     const Pattern_period tile = held.period.on(held.stock);
@@ -112,7 +112,7 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
     const float tallest = peak * (drawn ? metal::max(carving.length, 1.0F) : 1.0F);
     const float2 center = held.stock.point.xy;
 
-    const auto planed = [](const Surface_location there, const Dual<2> field) { return with<&Dual<2>::variance>(plane_field(there, field), field.variance); };
+    const auto planed = [](const Surface_location there, const Dual<2> field) __attribute__((always_inline)) { return with<&Dual<2>::variance>(plane_field(there, field), field.variance); };
     const Dual<2> abraded = planed(held.stock, held.surroundings.worn);
     const bool rubbed = worn.stated() || abraded.value > 0.0F;
 

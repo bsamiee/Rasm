@@ -13,6 +13,7 @@
 #include <iterator>
 #include <limits>
 #include <numeric>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <string>
@@ -84,6 +85,7 @@ struct Reads {
     std::vector<scheduling_constant> constants{};
     std::vector<Handle> handles{};
     std::vector<Reach> reach{};
+    std::optional<Reach> reached{};
 };
 
 struct Kept {
@@ -250,6 +252,7 @@ public:
         stated.constants = reads.constants.data();
         stated.constant_count = reads.constants.size();
         steps_.push_back(copied(own_, stated, std::identity{}));
+        reached_.push_back(reads.reached);
     }
 
     auto bound(std::span<const scheduling_argument> before, Resource resource, scheduling_access access) const -> scheduling_argument {
@@ -513,6 +516,7 @@ private:
             std::ranges::transform(std::views::indices(resources_.size()), std::next(margins.begin()), [&](std::size_t index) {
                 return used(index) && std::ranges::any_of(made_[index], [&](const Plan& made) { return made.reads_picture(resources_[index].role); }) ? whole : 0U;
             });
+            std::uint32_t beside{};
             std::ranges::for_each(
                 std::views::indices(steps_.size()) | std::views::reverse | std::views::filter([&](std::size_t index) { return selection.steps[index] != 0U; }), [&](std::size_t index) {
                     const auto& step = steps_[index];
@@ -522,6 +526,11 @@ private:
                         const bool fills_whole = resource != 0U && resources_[resource - 1U].step == stands_whole;
                         decided = access != scheduling_access_read ? std::max(decided, fills_whole ? whole : margins[resource]) : decided;
                     });
+                    const auto named = reached_[index].transform([&](const Reach& place) {
+                        const auto texels = std::array{place.across, place.down}[axis];
+                        return texels == std::numeric_limits<std::uint16_t>::max() || decided == whole ? whole : decided + texels;
+                    });
+                    beside = std::max(beside, named.value_or(0U));
                     std::ranges::for_each(arguments_of(step) | std::views::filter([&](const scheduling_argument& argument) {
                         return argument.resource != 0U && argument.access == scheduling_access_read && resources_[argument.resource - 1U].step != stands_whole;
                     }),
@@ -534,7 +543,7 @@ private:
                         });
                 });
             auto pictures = std::views::zip(resources_, margins | std::views::drop(1)) | std::views::filter([](const auto& row) static { return framed(std::get<0>(row)); });
-            const auto widest = std::ranges::fold_left(pictures | std::views::values, 0U, std::ranges::max);
+            const auto widest = std::ranges::fold_left(pictures | std::views::values, beside, std::ranges::max);
             return widest == whole ? 0U : widest + 1U;
         };
         const auto aligned = std::ranges::fold_left(std::views::indices(resources_.size()) | std::views::filter(used), 1U, [&](std::uint32_t held, std::size_t index) {
@@ -642,6 +651,7 @@ private:
     std::vector<scheduling_resource> resources_{};
     std::vector<std::vector<Plan>> made_{};
     std::vector<scheduling_pass> steps_{};
+    std::vector<std::optional<Reach>> reached_{};
     Own own_{};
 };
 

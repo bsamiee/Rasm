@@ -1,0 +1,128 @@
+[
+    {
+        "name": "polyhaven-brown-leather",
+        "reference": "Brown Leather_Poly Haven",
+        "width": 0.4,
+        "formed": [
+            { "stage": "material_hide", "base": "cow", "anatomy": { "base": "side", "heading": 1.5708 }, "grain": "pulled", "folds": { "steepness": 0.0 } },
+            { "stage": "material_dye", "base": "logwood", "color": [0.0878, 0.0285, 0.00511], "depth": 1.0, "flexing": 0.68, "absorption": 0.25, "mottling": 0.08, "reach": 0.05 },
+            { "stage": "material_paint", "coats": [{ "name": "finish", "film": { "base": "patent", "thickness": 2e-5, "leveling": 0.0001, "roughness": 0.62 }, "seed": 1 }] }
+        ]
+    },
+    {
+        "name": "substance-calfskin-leather-mariposa-emboss",
+        "reference": "Calfskin Leather Mariposa Emboss_Substance",
+        "width": 0.3,
+        "missing": "The drawing itself, a picture that pressing.plane follows with a depth of 0.0004, which a chain has no words for",
+        "formed": [
+            { "stage": "material_hide", "base": "calf", "body": { "color": [0.84, 0.5, 0.27] } },
+            { "stage": "material_dye", "base": "cognac", "color": [0.803, 0.445, 0.225], "depth": 1.0, "absorption": 0.8, "mottling": 0.08, "reach": 0.05 },
+            { "stage": "material_oiling", "base": "fatliquor" },
+            { "stage": "material_paint", "coats": [{ "name": "finish", "film": { "base": "patent", "thickness": 2e-5, "leveling": 0.0001, "roughness": 0.41 } }] }
+        ]
+    },
+    {
+        "name": "distressed-amber",
+        "reference": "Distressed Leather, Amber_9245_Poliigon",
+        "width": 0.3,
+        "formed": [
+            { "stage": "material_hide", "base": "calf" },
+            { "stage": "material_dye", "base": "cognac", "color": [0.364, 0.063, 0.0281], "depth": 1.0, "penetration": 4e-5, "flexing": 0.7, "absorption": 0.25, "mottling": 0.35, "reach": 0.03 },
+            { "stage": "material_oiling", "base": "currying_oil" },
+            { "stage": "material_abrasion", "base": "worn_folds", "name": "folds" },
+            { "stage": "material_abrasion", "base": "scuffed", "name": "scuffs" }
+        ]
+    },
+    { "name": "ambientcg-leather-030", "reference": "Leather 030_ambientCG#procedural", "width": 0.45, "formed": [{ "stage": "material_hide", "base": "cow" }, { "chain": "milled_finish" }] },
+    {
+        "name": "ambientcg-leather-037",
+        "reference": "Leather 037_ambientCG#scan",
+        "width": 0.15,
+        "formed": [
+            { "stage": "material_hide", "base": "cow", "grain": { "rows": { "pitch": [0.0022, 0.0019], "irregularity": 0.45 }, "steepness": 0.5, "spread": 0.25, "patching": 0.1 } },
+            { "stage": "material_dye", "base": "logwood", "color": [0.139, 0.0423, 0.0244], "depth": 1.0, "absorption": 0.25, "mottling": 0.02, "reach": 0.05 },
+            { "stage": "material_paint", "coats": [{ "name": "finish", "film": { "base": "patent", "thickness": 2e-5, "leveling": 0.0001, "roughness": 0.38 }, "seed": 1 }] }
+        ]
+    },
+    {
+        "name": "polyhaven-leather-red-02",
+        "reference": "Leather Red 02_Poly Haven",
+        "width": 0.6,
+        "formed": [
+            { "stage": "material_hide", "base": "cow", "anatomy": { "base": "side", "heading": 0.1, "stretch": 0.25 }, "grain": { "rows": { "pitch": [0.0086, 0.0066] } }, "folds": { "base": "folded", "steepness": 0.2 } },
+            { "stage": "material_dye", "base": "logwood", "color": [0.0971, 0.0319, 0.0196], "depth": 1.0, "absorption": 0.25, "mottling": 0.08, "reach": 0.05 },
+            { "stage": "material_paint", "coats": [{ "name": "finish", "film": { "base": "patent", "thickness": 2e-5, "leveling": 0.0001, "roughness": 0.48 }, "seed": 1 }] }
+        ]
+    },
+    {
+        "name": "pebble-grain",
+        "reference": "Pebble Grain Leather, Teal_9243_Poliigon",
+        "width": 0.3,
+        "formed": [
+            { "stage": "material_hide", "base": "cow" },
+            { "stage": "material_dye", "base": "logwood", "color": [0.00502, 0.0144, 0.0219], "depth": 1.0, "absorption": 0.25, "mottling": 0.03, "reach": 0.05 },
+            { "stage": "material_paint", "coats": [{ "name": "finish", "film": { "base": "patent", "thickness": 2e-5, "leveling": 0.0001, "roughness": 0.5 }, "seed": 1 }] }
+        ]
+    },
+    {
+        "name": "plain-closeup",
+        "reference": "Plain Leather_Textures",
+        "width": 0.2,
+        "formed": [
+            { "stage": "material_hide", "base": "calf", "folds": { "base": "folded", "steepness": 0.55, "lines": { "spacing": 0.008, "length": 0.05, "turn": 0.9, "spread": 0.8, "share": 0.85, "bands": { "share": 0.75 } } }, "grain": { "base": "calf", "steepness": 0.12 } },
+            { "stage": "material_dye", "base": "cognac", "color": [0.0821, 0.0285, 0.0138], "depth": 1.0, "absorption": 0.25, "mottling": 0.04, "reach": 0.05 },
+            { "stage": "material_oiling", "base": "fatliquor" },
+            { "stage": "material_paint", "coats": [{ "name": "finish", "film": { "base": "patent", "thickness": 2e-5, "leveling": 0.0001, "roughness": 0.37 } }] }
+        ]
+    },
+    {
+        "name": "tanned-worn",
+        "reference": "Worn Tanned Leather, Red Orange_9323_Poliigon",
+        "width": 0.3,
+        "formed": [
+            { "stage": "material_hide", "base": "calf" },
+            { "stage": "material_dye", "base": "walnut", "color": [0.24, 0.0376, 0.0161], "depth": 1.0, "penetration": 4e-5, "flexing": 0.6, "absorption": 0.25, "mottling": 0.45, "reach": 0.04 },
+            { "stage": "material_oiling", "base": "currying_wax", "uptake": 1.125, "burnish": 0.3, "haze": 0.2 },
+            { "stage": "material_abrasion", "base": "worn_strap" }
+        ]
+    },
+    {
+        "name": "wrinkled-top-grade",
+        "reference": "Wrinkled Top Grade Leather, Brown_9247_Poliigon",
+        "width": 0.3,
+        "formed": [
+            { "stage": "material_hide", "base": "calf", "folds": { "steepness": 0.6, "lines": { "attitude": { "strike": 1.5 }, "turn": 0.25, "spacing": 0.01, "length": 0.06, "bands": { "share": 0.45 } } }, "follicles": [{ "base": "cattle", "members": 1, "radius": 6e-5, "groups": { "pitch": [0.0009, 0.0008] } }] },
+            { "stage": "material_dye", "base": "cognac", "color": [0.0142, 0.00302, 0.00202], "depth": 1.0, "absorption": 0.25, "mottling": 0.08, "reach": 0.05 },
+            { "stage": "material_oiling", "base": "fatliquor" },
+            { "stage": "material_paint", "coats": [{ "name": "finish", "film": { "base": "patent", "thickness": 2e-5, "leveling": 0.0001, "roughness": 0.55 } }] }
+        ]
+    },
+    {
+        "name": "flesh-side",
+        "reference": "Leather Back Side_Textures",
+        "width": 0.15,
+        "formed": [
+            {
+                "stage": "material_hide",
+                "base": "calf",
+                "body": { "color": [0.6, 0.6, 0.6], "roughness": 0.75 },
+                "folds": { "steepness": 0.0 },
+                "grain": { "sets": 0 },
+                "follicles": [{ "base": "goat_coarse", "members": 2, "spacing": 0.0004, "radius": 0.00016, "depth": 0.7, "slant": 1.6, "groups": { "pitch": [0.0014, 0.0012], "irregularity": 0.8 } }]
+            },
+            { "stage": "material_buffing", "base": "nubuck", "sanding": 0.15 },
+            { "stage": "material_dye", "base": "cognac", "color": [0.362, 0.365, 0.377], "depth": 1.0, "absorption": 0.0, "mottling": 0.08, "reach": 0.05 },
+            { "stage": "material_oiling", "base": "fatliquor" }
+        ]
+    },
+    {
+        "name": "suede",
+        "reference": "Rough Suede Leather_9257_Poliigon",
+        "width": 0.3,
+        "formed": [
+            { "stage": "material_hide", "base": "calf" },
+            { "stage": "material_buffing", "base": "suede" },
+            { "stage": "material_dye", "base": "walnut", "color": [0.296, 0.107, 0.0745], "depth": 1.0, "absorption": 0.0, "mottling": 0.08, "reach": 0.05 }
+        ]
+    }
+]

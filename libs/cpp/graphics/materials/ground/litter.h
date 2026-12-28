@@ -86,7 +86,7 @@ typedef struct ROLE(wear, 0.5F) SUBJECT(pattern) material_litter {
 struct Fallen_shape {
     Heaped_section lying;
     material_leaf_form form;
-    Surface_location own MEANING("Place on the blade in view here");
+    Dual_vector<2, 2> own MEANING("Place on the blade in view here, along and across from its foot");
     bool under MEANING("Its lower face is in view");
 };
 
@@ -98,9 +98,10 @@ struct Fallen {
 
     auto dryness() const -> float { return 1.0F - moisture; }
 
-    auto years(const material_heap heap, const Heaped piece) const -> float { return age * (1.0F - safe_div(piece.foot, heap.depth)); }
+    [[gnu::always_inline]] auto years(const material_heap heap, const Heaped piece) const -> float { return age * (1.0F - safe_div(piece.foot, heap.depth)); }
 
-    auto laid(const Surface_state beneath, const Surface_state top, const Heaped piece, const material_heap heap, const Heaped_section lying, const float body) const -> Surface_state {
+    [[gnu::always_inline]] auto laid(const Surface_state beneath, const Surface_state top, const Heaped piece, const material_heap heap, const Heaped_section lying, const float body) const
+        -> Surface_state {
         const Dual<2> outline = shape_coverage(lying.edge);
         const Dual<2> area = spread > 0.0F ? Dual<2>(spread) : with<&Dual<2>::value>(outline, metal::min(outline.value, top.surface.opacity)) * seen;
         const Surface_state solid = top.with<&Surface_state::surface, &Surface_state::moisture, &Surface_state::age, &Surface_state::constituent>(
@@ -115,22 +116,20 @@ struct Fallen {
 
 inline auto material_fallen_leaf::behind() const -> float {
     const material_leaf_form form = leaf.form;
-    const float outermost = 0.5F * float(metal::max(form.lobes, 1U) - 1U) * form.spread;
-    return metal::max(form.stalk, form.length * metal::max(-metal::cos(outermost), 0.0F) + 0.5F * form.width * float(outermost > 0.0F));
+    return metal::max(form.stalk, form.length * metal::max(-form.lobe(0.0F).x, 0.0F) + 0.5F * form.width * float(form.lobes > 1U));
 }
 
 inline auto material_fallen_leaf::reach(const float beyond) const -> Heap_reach {
     const material_leaf_form form = leaf.form;
-    const float middle = 0.5F * float(metal::max(form.lobes, 1U) - 1U);
-    const float aside = form.length * metal::sin(metal::min(middle * form.spread, M_PI_2_F));
-    const float lobes = fold(Steps<material_leaf_lobes>(form.lobes), 0.0F, [&](const uint lobe, const float held) {
-        return held + (middle > 0.0F ? metal::powr(form.dwindling, 2.0F * metal::floor(metal::abs(float(lobe) - middle))) : 1.0F);
+    const float2 spread = fold(Steps<material_leaf_lobes>(form.last_lobe() + 1.0F), float2(0.0F), [&](const uint index, const float2 held) {
+        const float2 lobe = form.lobe(float(index));
+        return float2(metal::max(held.x, metal::abs(lobe.y)), held.y + metal::length_squared(lobe));
     });
-    const float area = Blade_profile{form.widest, form.slimness}.mean_width() * form.width * form.length * metal::max(lobes, 1.0F);
-    return {behind() + form.length, form.width + 2.0F * (metal::max3(aside, metal::abs(form.bow), metal::abs(form.stalk_end().y)) + form.tooth), area, form.tooth, beyond};
+    const float area = Blade_profile{form.widest, form.slimness}.mean_width() * form.width * form.length * spread.y;
+    return {behind() + form.length, form.width + 2.0F * (metal::max3(form.length * spread.x, metal::abs(form.bow), metal::abs(form.stalk_end().y)) + form.tooth), area, form.tooth, beyond};
 }
 
-inline auto material_fallen_leaf::rested(const Heaped piece, const Dual<2> along, const Dual<2> across, const float dryness) const -> Fallen_shape {
+[[gnu::always_inline]] inline auto material_fallen_leaf::rested(const Heaped piece, const Dual<2> along, const Dual<2> across, const float dryness) const -> Fallen_shape {
     struct Rolled {
         Dual<2> across MEANING("Meters over the blade itself");
         Dual<2> rise;
@@ -174,14 +173,14 @@ inline auto material_fallen_leaf::rested(const Heaped piece, const Dual<2> along
         .whole = whole,
         .drawn = float2(-piece.heading.y, piece.heading.x) * (lying.drawn * piece.size)
     };
-    return {section, form, Surface_location::of({{{run, lying.across, Dual<2>()}}}), fallen || lying.over};
+    return {section, form, {{{run, lying.across}}}, fallen || lying.over};
 }
 
 inline auto material_fallen_leaf::section(const Heaped piece, const Dual<2> along, const Dual<2> across, const float dryness) const -> Heaped_section {
     return rested(piece, along, across, dryness).lying;
 }
 
-inline auto material_fallen_leaf::over(const Surface_state beneath, const Heaped piece, const Fallen fallen) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_fallen_leaf::over(const Surface_state beneath, const Heaped piece, const Fallen fallen) const -> Surface_state {
     constexpr float damp = 0.005F;
     const Surface_location at = beneath.stock;
     const float dryness = fallen.dryness();
@@ -190,19 +189,19 @@ inline auto material_fallen_leaf::over(const Surface_state beneath, const Heaped
     const float hurried = guided(pace, at.point.xy, at.footprint(), 1.0F);
     const float exposed = hurried * fallen.years(heap, piece) * lognormal(variety, normal_quantile(piece.drawn(2U).x)) * (1.0F + low);
     const auto veins = with<&material_venation::seed>(leaf.veins, branch(leaf.veins.seed, piece.name));
-    const auto own = with<&material_leaf::form, &material_leaf::veins, &material_leaf::beneath, &material_leaf::middle, &material_leaf::direction>(
-        leaf, rest.form, veins, uint(rest.under), float2(0.5F * rest.form.length, 0.0F), 0.0F);
-    const Surface_state formed = own(beneath.with<&Surface_state::stock, &Surface_state::height, &Surface_state::coat, &Surface_state::age>(rest.own, Dual<2>(), Dual<2>(), exposed));
-    const Surface_state top = formed.with<&Surface_state::height, &Surface_state::pores>(formed.height * piece.size, porosity);
+    const auto own = with<&material_leaf::form, &material_leaf::veins, &material_leaf::beneath>(leaf, rest.form, veins, uint(rest.under));
+    const Surface_state top =
+        own.grown(beneath.with<&Surface_state::height, &Surface_state::coat, &Surface_state::age, &Surface_state::part, &Surface_state::pores>(Dual<2>(), Dual<2>(), exposed, 0U, porosity),
+            rest.own,
+            piece.size);
     const float steepness = (lift * lift + curl * curl) * dryness * dryness / 3.0F;
-    const Heaped_section lying =
-        with<&Heaped_section::edge, &Heaped_section::rise>(rest.lying, max(formed.edge * piece.size, rest.lying.edge), fallen.spread > 0.0F ? at.hidden(steepness) : rest.lying.rise);
+    const Heaped_section lying = with<&Heaped_section::edge, &Heaped_section::rise>(rest.lying, max(top.edge, rest.lying.edge), fallen.spread > 0.0F ? at.hidden(steepness) : rest.lying.rise);
     return fallen.laid(beneath, top, piece, heap, lying, leaf.thickness);
 }
 
 // --- [DEBRIS]
 
-inline auto material_debris::over(const Surface_state beneath, const Heaped own, const Fallen fallen) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_debris::over(const Surface_state beneath, const Heaped own, const Fallen fallen) const -> Surface_state {
     constexpr float apart = 10.0F;
     constexpr float thinnest = 0.0002F;
     const Surface_location at = beneath.stock;
@@ -221,7 +220,7 @@ inline auto material_debris::over(const Surface_state beneath, const Heaped own,
 
 // --- [LITTER]
 
-inline auto material_litter::operator()(const Surface_state ground) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_litter::operator()(const Surface_state ground) const -> Surface_state {
     struct Laying {
         Surface_state state;
         float covered;

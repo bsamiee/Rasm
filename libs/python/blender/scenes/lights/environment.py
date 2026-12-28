@@ -4,7 +4,6 @@ from collections.abc import Mapping
 from contextlib import ExitStack
 from enum import Enum
 from functools import reduce
-from itertools import starmap
 import math
 from pathlib import Path
 from types import MappingProxyType
@@ -14,14 +13,16 @@ import bpy
 from mathutils import Color, Matrix
 import msgspec
 import numpy
+from numpy.typing import NDArray
 
 from rasm.addons.settings.definitions import redeclared
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
-from rasm.lighting_design.rigs.placement import PlacedSky
-from rasm.lighting_design.rigs.skies import ClearSky, OvercastSky, PhotographedSky
+from rasm.lighting_design.rigs.emitters import Angle
+from rasm.lighting_design.rigs.placement import LUMENS_PER_WATT, PlacedSky
+from rasm.lighting_design.rigs.skies import CLEAR_HAZE, ClearSky, haze_light, OvercastSky, PhotographedSky
 from rasm.lighting_design.solar import SunPosition
 from rasm.lights.emitters import TEMPERATURE, tinted
 from rasm.nodes.expressions import array_api, values
@@ -37,53 +38,57 @@ from rasm.records.transactions import commit
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-HAZELESS: Final = numpy.array((
-    (-0.8, 0.907, 0.878, 1.367),
-    (2.0, 1.989, 2.675, 3.775),
-    (5.0, 2.764, 4.543, 7.095),
-    (9.0, 3.431, 6.323, 10.974),
-    (14.0, 3.972, 7.725, 14.18),
-    (20.0, 4.431, 8.825, 16.596),
-    (30.0, 5.006, 10.124, 19.351),
-    (45.0, 5.656, 11.547, 22.315),
-    (64.0, 6.219, 12.766, 24.832),
-    (80.0, 6.467, 13.301, 25.936),
+AIR_LIGHT: Final = numpy.array((
+    *((-7.0, 0.002399, 0.01842, 0.08904), (-5.0, 0.01878, 0.04227, 0.1757), (-3.0, 0.1868, 0.1797, 0.448), (-1.5, 0.6177, 0.5646, 0.9806)),
+    *((-0.5, 1.035, 1.037, 1.562), (0.5, 1.452, 1.65, 2.331), (1.5, 1.822, 2.33, 3.263), (3.0, 2.282, 3.344, 4.862)),
+    *((5.0, 2.762, 4.542, 7.095), (8.0, 3.288, 5.945, 10.12), (12.0, 3.778, 7.24, 13.09), (18.0, 4.289, 8.497, 15.89)),
+    *((27.0, 4.845, 9.772, 18.62), (42.0, 5.537, 11.29, 21.8), (62.0, 6.169, 12.66, 24.63), (90.0, 6.505, 13.39, 26.13)),
 ))
 """Light the Sky Texture with multiple scattering puts on a level card over the sea without aerosols, in red, green and blue by the degrees its sun stands above the horizon."""
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 SOLAR_ANGLES: Final = ("sun_elevation", "sun_rotation")
+SUN_NUMBERS: Final = ("sun", "air", "haze")
 
 SKY_FIELDS: Final = MappingProxyType(
     dict.fromkeys(("SINGLE_SCATTERING", "MULTIPLE_SCATTERING"), (*SOLAR_ANGLES, "sun_disc", "sun_size", "sun_intensity", "altitude", "air_density", "aerosol_density", "ozone_density"))
-    | {"PREETHAM": ("sun_direction", "turbidity"), "HOSEK_WILKIE": ("sun_direction", "turbidity", "ground_albedo")}
+    | {"PREETHAM": ("sun_direction", "turbidity"), "HOSEK_WILKIE": ("sun_direction", "turbidity", "ground_albedo"), "CLEAR": (*SOLAR_ANGLES, "sun_disc", "haze", "altitude"), "OVERCAST": ("horizon",)}
 )
+"""What a sky is set by, by the source that shows it."""
 
 SKY: Final = MappingProxyType({
     name: prop
     for name in dict.fromkeys(name for fields in SKY_FIELDS.values() for name in fields)
-    if isinstance(prop := bpy.types.ShaderNodeTexSky.bl_rna.properties[name], bpy.types.FloatProperty | bpy.types.BoolProperty)
+    if isinstance(prop := bpy.types.ShaderNodeTexSky.bl_rna.properties.get(name), bpy.types.FloatProperty | bpy.types.BoolProperty)
 })
 
 
 class Sky(bpy.types.PropertyGroup):
-    """Atmosphere and sun settings declared from the native Sky Texture."""
+    """Atmosphere and sun settings declared from the native Sky Texture, beside those of a measured sky."""
 
     sun_disc: bool
     sun_elevation: float
     sun_rotation: float
     sun_size: float
-    __annotations__ = {name: redeclared(prop) for name, prop in SKY.items()}
+    altitude: float
+    haze: float
+    horizon: float
+    __annotations__ = {name: redeclared(prop) for name, prop in SKY.items()} | {
+        "haze": bpy.props.FloatProperty(name="Haze", description="Optical depth of dust and mist straight up, 0.02 on a high mountain and 0.45 over a city", min=0.0, max=1.5, default=CLEAR_HAZE),
+        "horizon": bpy.props.FloatProperty(name="Horizon", description="Light at the horizon over that overhead", min=0.01, soft_max=1.0, max=100.0, default=OvercastSky().horizon),
+    }
 
 
 class BackdropSource(Enum):
-    """World source of a ray slot beside the Sky Texture types, valued by its label and description."""
+    """World source of a ray slot beside the Sky Texture types, valued by its label, its description and the members of the slot it reads."""
 
-    HDRI = ("HDRI", "Environment image with projection and rotation")
-    COLOR = ("Color", "Scene-linear world color")
-    GRADIENT = ("Gradient", "Vertical camera frame gradient, the background slot alone")
-    IMAGE = ("Image", "Image filling camera frame, the background slot alone")
+    CLEAR = ("Clear Sky", "Clear sky as photometers read it, in watts by the height of its sun, haze and altitude", ("use_sun",))
+    OVERCAST = ("Overcast Sky", "Clouds as photometers read them, in watts", ())
+    HDRI = ("HDRI", "Environment image with projection and rotation", ("projection", "use_sun", "heading", "rotation"))
+    COLOR = ("Color", "Scene-linear world color", ("color",))
+    GRADIENT = ("Gradient", "Vertical camera frame gradient, the background slot alone", ("bottom", "top"))
+    IMAGE = ("Image", "Image filling camera frame, the background slot alone", ("use_alpha",))
 
 
 class RaySlot(Enum):
@@ -109,7 +114,7 @@ class RaySlot(Enum):
 SKY_TYPE: Final = Descriptor.of(bpy.types.ShaderNodeTexSky, "sky_type", bpy.types.EnumProperty).prop
 SUN_SIZE: Final = Descriptor.of(bpy.types.ShaderNodeTexSky, "sun_size", bpy.types.FloatProperty).prop
 
-MODES: Final = enum_items((*SKY_TYPE.enum_items, *((source.name, *source.value) for source in BackdropSource)))
+MODES: Final = enum_items((*SKY_TYPE.enum_items, *((source.name, *source.value[:2]) for source in BackdropSource)))
 
 
 class Backdrop(bpy.types.PropertyGroup):
@@ -133,9 +138,10 @@ class Backdrop(bpy.types.PropertyGroup):
     sky: Annotated[Sky, bpy.props.PointerProperty(type=Sky, name="Sky")]
 
     @property
-    def sky_model(self) -> str:
-        """Native sky model the source renders, Blender's own choice for a source without an atmosphere."""
-        return self.source if self.source in SKY_FIELDS else SKY_TYPE.default
+    def clear_sky(self) -> ClearSky:
+        """Measured sky its settings state."""
+        x, y, z = SunPosition.toward(numpy.asarray(self.sky.sun_rotation), numpy.asarray(self.sky.sun_elevation)).tolist()
+        return ClearSky(sun=Angle.toward(x, z, -y), haze=self.sky.haze, altitude=self.sky.altitude)
 
 
 class Environment(bpy.types.PropertyGroup):
@@ -155,18 +161,14 @@ class Environment(bpy.types.PropertyGroup):
 
 def angular_sky(model: str, /) -> bool:
     """Returns whether this native model uses solar angles and supports a disc."""
-    return "sun_disc" in SKY_FIELDS.get(model, ())
+    return "sun_size" in SKY_FIELDS.get(model, ())
 
 
 def active_slots(environment: Environment) -> tuple[tuple[RaySlot, Backdrop], ...]:
     """Returns lighting and enabled overrides in shading order."""
-    slots = (
-        (RaySlot.LIGHTING, True, environment.lighting),
-        (RaySlot.GLOSSY, environment.use_glossy, environment.glossy),
-        (RaySlot.TRANSMISSION, environment.use_transmission, environment.transmission),
-        (RaySlot.CAMERA, environment.use_camera, environment.camera),
-    )
-    return tuple((slot, backdrop) for slot, shown, backdrop in slots if shown)
+    glossy, transmission = (environment.use_glossy, environment.glossy), (environment.use_transmission, environment.transmission)
+    slots = zip(RaySlot, ((True, environment.lighting), glossy, transmission, (environment.use_camera, environment.camera)), strict=True)
+    return tuple((slot, backdrop) for slot, (shown, backdrop) in slots if shown)
 
 
 def write_environment(world: bpy.types.World, environment: Environment, namespace: str, /, *, scope: ExitStack | None = None) -> Outcome[None]:
@@ -187,50 +189,42 @@ def world_output(surface: Expr, /) -> Expr:
 
 
 def sky_surface(placed: PlacedSky, frame: Matrix, /) -> Expr:
-    """Builds the shader that shows the sky of a placed rig, its light at the horizon carried on below.
+    """Builds the shader that shows the sky of a placed rig in the turn of the rig, the axes of `frame` its right, away from the camera and up."""
+    generated = Expr.of(bpy.types.ShaderNodeTexCoord, socket="Generated", socket_type=bpy.types.NodeSocketVector)
+    light = sky_light(placed.sky, vector_rotate(generated, tuple(frame.to_euler()), None, inverted=True))
+    return background(elementwise("MULTIPLY", light, (*placed.sky.color, 1.0)), placed.strength)
 
-    A clear sky is the Sky Texture without aerosols, whose one lobe is neither as wide nor as narrow as that of measured haze, with the light of the haze added to it.
 
-    Args:
-        placed: Sky with its strength.
-        frame: Turn of the rig, its axes the right, away from the camera and up.
+def sky_light(sky: ClearSky | OvercastSky | PhotographedSky, ray: Expr, /, *, key: str = "sky") -> Expr:
+    """Returns the light a sky shows along a ray to the right, away from the camera and up, in the units of its `level`. Under the horizon it keeps the light it has there, and a picture its own ground.
 
-    Returns:
-        Background that puts the light the rig states on a level card.
+    A clear sky is the Sky Texture without aerosols, whose one lobe is neither as wide nor as narrow as that of measured haze, with the light of the haze added. What changes with its sun stands in nodes of their own under `key`.
     """
-    ray = vector_rotate(Expr.of(bpy.types.ShaderNodeTexCoord, socket="Generated", socket_type=bpy.types.NodeSocketVector), tuple(frame.to_euler()), None, inverted=True)
-    rise = values.math("MAXIMUM", ray["Z"], 0.002)
-    along = vector_math("NORMALIZE", combine_xyz(ray["X"], ray["Y"], rise))
-
-    def shown(light: Input) -> Expr:
-        return Expr.of(bpy.types.ShaderNodeBackground, elementwise("MULTIPLY", light, (*placed.sky.color, 1.0)), placed.strength, socket_type=bpy.types.NodeSocketShader)
-
-    match placed.sky:
-        case OvercastSky(temperature=temperature) as sky:
-            return shown(elementwise("MULTIPLY", tinted((1.0, 1.0, 1.0, 1.0), temperature), sky.gradation(rise, array_api)))
-        case ClearSky(sun=sun, altitude=altitude) as sky:
-            rotation, share = math.pi - sun.azimuth, sky.haze_share
-            toward = vector_math("DOT_PRODUCT", along, tuple(SunPosition.toward(numpy.asarray(rotation), numpy.asarray(sun.elevation)).tolist()))
-            molecules = numpy.array([numpy.interp(math.degrees(sun.elevation), HAZELESS[:, 0], primary) for primary in HAZELESS[:, 1:].T])
-            level, whole = (light / (light @ BT709_RGB_TO_XYZ[1]) for light in (molecules, msgspec.structs.replace(sky, altitude=0.0).light[1]))
-            haze = numpy.maximum(whole - (1.0 - share) * level, 0.0)
-            settings: dict[str, Value] = {"sun_disc": False, "sun_elevation": sun.elevation, "sun_rotation": rotation, "altitude": max(altitude, 0.0), "aerosol_density": 0.0}
-            drawn = (1.0 - share) * math.exp(altitude / 10_300.0) / float(molecules @ BT709_RGB_TO_XYZ[1])
-            return shown(sky_texture({"sky_type": "MULTIPLE_SCATTERING", **settings}, along) * drawn + sky.haze_light(toward, along["Z"], array_api) * (*haze.tolist(), 1.0))
-        case PhotographedSky(brightest=brightest) as sky:
-            picture = _projected(sky, vector_rotate(ray, -sky.turn))
-            return shown((picture if brightest is None else elementwise("MINIMUM", picture, brightest)) * (*sky.balance.tolist(), 1.0))
+    match sky:
+        case OvercastSky(temperature=temperature):
+            return elementwise("MULTIPLY", tinted((1.0, 1.0, 1.0, 1.0), temperature), sky.gradation(values.math("MAXIMUM", ray["Z"], 0.002), array_api))
+        case ClearSky(sun=sun, altitude=altitude):
+            along = vector_math("NORMALIZE", vector_math("MAXIMUM", ray, (-1.0, -1.0, 0.0)))
+            toward, air, haze = (combine_xyz(*numbers.tolist()).keyed(item_key(key, name)) for name, numbers in zip(SUN_NUMBERS, sun_numbers(sky), strict=True))
+            settings: dict[str, Value] = {"sun_disc": False, "sun_elevation": sun.elevation, "sun_rotation": math.pi - sun.azimuth, "altitude": max(altitude, 0.0), "aerosol_density": 0.0}
+            drawn = sky_texture({"sky_type": "MULTIPLE_SCATTERING", **settings}, vector_math("MAXIMUM", along, (-1.0, -1.0, 0.002))).keyed(item_key(key, "source"))
+            return drawn * air + haze * haze_light(vector_math("DOT_PRODUCT", along, toward), along["Z"], array_api)
+        case PhotographedSky(projection=projection, brightest=brightest):
+            seen, path = vector_rotate(ray, -sky.turn), Path(bpy.path.abspath(sky.file))
+            if projection == Equirectangular():
+                picture = pictured(bpy.types.ShaderNodeTexEnvironment, path, seen, {"texture_mapping.rotation": (0.0, 0.0, -math.pi / 2.0)})
+            else:
+                s, t, held = projection.to_image((seen["X"], seen["Z"], -seen["Y"], values.math("ADD", 1.0, 0.0)), array_api)
+                picture = pictured(bpy.types.ShaderNodeTexImage, path, combine_xyz(s, t), {"extension": "EXTEND"}) * held
+            return (picture if brightest is None else elementwise("MINIMUM", picture, brightest)) * (*sky.balance.tolist(), 1.0)
 
 
-def _projected(sky: PhotographedSky, ray: Expr, /) -> Expr:
-    """Reads the picture of a sky along a ray, its axes the right, the way to the middle of the picture and up."""
-    path = Path(bpy.path.abspath(sky.file))
-    match sky.projection:
-        case Equirectangular() as whole if whole == Equirectangular():
-            return pictured(bpy.types.ShaderNodeTexEnvironment, path, ray, {"texture_mapping.rotation": (0.0, 0.0, -math.pi / 2.0)})
-        case projection:
-            s, t, held = projection.to_image((ray["X"], ray["Z"], -ray["Y"], values.math("ADD", 1.0, 0.0)), array_api)
-            return pictured(bpy.types.ShaderNodeTexImage, path, combine_xyz(s, t), {"extension": "EXTEND"}) * held
+def sun_numbers(sky: ClearSky, /) -> NDArray[numpy.float64]:
+    """Returns what a clear sky takes from its sun, as rows of three numbers in the order of `SUN_NUMBERS`: the way to it, and what the Sky Texture and the light of the haze are multiplied by for the lux of the sky."""
+    (right, up, back), light = sky.sun.direction, sky.light[1]
+    air = numpy.exp([numpy.interp(math.degrees(sky.sun.elevation), AIR_LIGHT[:, 0], numpy.log(primary)) for primary in AIR_LIGHT[:, 1:].T])
+    share = (1.0 - sky.haze_share) * sky.level / float(air @ BT709_RGB_TO_XYZ[1])
+    return numpy.stack(((right, -back, up), numpy.full(3, share * math.exp(max(sky.altitude, 0.0) / 10_300.0)), numpy.maximum(light - share * air, 0.0) / sky.haze_level))
 
 
 def sky_texture(settings: Mapping[str, Value], vector: Input = None, /) -> Expr:
@@ -244,16 +238,25 @@ def pictured(kind: type[bpy.types.Node], shown: bpy.types.Image | Path | None, v
     return empty if shown is None else msgspec.structs.replace(image_texture(shown, vector, members=members), kind=kind)
 
 
+def background(color: Input, strength: float, /) -> Expr:
+    """Builds the shader that gives off a color."""
+    return Expr.of(bpy.types.ShaderNodeBackground, color, strength, socket_type=bpy.types.NodeSocketShader)
+
+
 # --- [RAYS]
 
 
 def _ray_slots(environment: Environment, /) -> Expr:
     """Builds the shader of a world from its switched-on ray slots, each source node under its slot key."""
-    window = Expr(kind=bpy.types.ShaderNodeTexCoord, socket="Window", socket_type=bpy.types.NodeSocketVector)
+    generated, window = (Expr(kind=bpy.types.ShaderNodeTexCoord, socket=name, socket_type=bpy.types.NodeSocketVector) for name in ("Generated", "Window"))
 
-    def sourced(key: Identifier, backdrop: Backdrop) -> Input:
-        shown = backdrop.image or (Path(bpy.path.abspath(backdrop.path)) if backdrop.path else None)
+    def sourced(slot: RaySlot, backdrop: Backdrop) -> Input:
+        key, sky, shown = slot.source, backdrop.sky, backdrop.image or (Path(bpy.path.abspath(backdrop.path)) if backdrop.path else None)
         match BackdropSource.__members__.get(backdrop.source):
+            case BackdropSource.CLEAR:
+                return elementwise("MULTIPLY", sky_light(backdrop.clear_sky, generated, key=slot.name.lower()), 1.0 / LUMENS_PER_WATT)
+            case BackdropSource.OVERCAST:
+                return elementwise("MULTIPLY", sky_light(OvercastSky(horizon=sky.horizon), generated), 3760.0 / LUMENS_PER_WATT)
             case BackdropSource.COLOR:
                 return (*backdrop.color[:], 1.0)
             case BackdropSource.HDRI:
@@ -264,26 +267,22 @@ def _ray_slots(environment: Environment, /) -> Expr:
             case BackdropSource.IMAGE:
                 return pictured(bpy.types.ShaderNodeTexImage, shown, window, {}).keyed(key)
             case None:
-                model, sky = backdrop.sky_model, backdrop.sky
                 toward = tuple(SunPosition.toward(numpy.asarray(sky.sun_rotation), numpy.asarray(sky.sun_elevation)).tolist())
-                stated = {field: toward if field == "sun_direction" and not sky.is_property_set(field) else Descriptor(root=Sky, prop=SKY[field]).read(sky) for field in SKY_FIELDS[model]}
-                return sky_texture({"sky_type": model, **stated}).keyed(key)
+                stated = {field: toward if field == "sun_direction" and not sky.is_property_set(field) else Descriptor(root=Sky, prop=SKY[field]).read(sky) for field in SKY_FIELDS[backdrop.source]}
+                return sky_texture({"sky_type": backdrop.source, **stated}).keyed(key)
 
-    def background(source: Input, backdrop: Backdrop) -> Expr:
-        color = tinted(mix(1.0, source, (*backdrop.tint[:], 1.0), blend="MULTIPLY"), backdrop.temperature if backdrop.use_temperature else None)
-        return Expr.of(bpy.types.ShaderNodeBackground, color, backdrop.strength, socket_type=bpy.types.NodeSocketShader)
+    def shaded(source: Input, backdrop: Backdrop) -> Expr:
+        color = mix(1.0, source, (*backdrop.tint[:], 1.0), blend="MULTIPLY")
+        return background(tinted(color, backdrop.temperature if backdrop.use_temperature else None), backdrop.strength)
 
-    def override(slot: RaySlot, backdrop: Backdrop) -> tuple[Input, Input]:
-        source = sourced(slot.source, backdrop)
-        mask = slot.mask * source.at("Alpha", bpy.types.NodeSocketFloat) if backdrop.use_alpha and isinstance(source, Expr) and source.kind is bpy.types.ShaderNodeTexImage else slot.mask
-        return mask, background(source, backdrop)
-
-    def joined_ray(shader: Expr, shown: tuple[Input, Input]) -> Expr:
-        mask, alternate = shown
-        return Expr.of(bpy.types.ShaderNodeMixShader, mask, shader, alternate, socket_type=bpy.types.NodeSocketShader)
+    def joined_ray(shader: Expr, shown: tuple[RaySlot, Backdrop]) -> Expr:
+        slot, backdrop = shown
+        source, mask = sourced(slot, backdrop), slot.mask
+        seen = mask * source.at("Alpha", bpy.types.NodeSocketFloat) if backdrop.use_alpha and isinstance(source, Expr) and source.kind is bpy.types.ShaderNodeTexImage else mask
+        return Expr.of(bpy.types.ShaderNodeMixShader, seen, shader, shaded(source, backdrop), socket_type=bpy.types.NodeSocketShader)
 
     (first, lighting), *overrides = active_slots(environment)
-    return reduce(joined_ray, starmap(override, overrides), background(sourced(first.source, lighting), lighting))
+    return reduce(joined_ray, overrides, shaded(sourced(first, lighting), lighting))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

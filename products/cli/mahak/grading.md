@@ -250,7 +250,7 @@ Views of each medium:
 Pictures of one view, light, setting and place stand beside each other. Pictures without a light can stand beside the other whatever that one says, and those without a view beside any. Where several fit, the one that shares most of these is taken, then the file of the same name (`oak.jpg` on both sides), then the one that agrees in most conditions, then the next in order.
 
 - Drawings take the width, camera, light, thickness, exposure, pixel count and moments of the picture opposite, up to 8192 pixels a side or `--pixels`
-- Drawings beside a picture without a light stand in the first `--light`, else in `overcast`
+- Drawings beside a picture without a light stand in the first light of its view that `--light` allows, `overcast` where it names no view
 - Map sets a little too small for a view are drawn narrower, down to a third of its width
 - Pictures of different widths are cropped to the meters both hold, around the middle
 - Finer pictures are reduced once, in linear light, to the texel size of the coarser. No picture is enlarged
@@ -258,12 +258,15 @@ Pictures of one view, light, setting and place stand beside each other. Pictures
 - Pictures along the plane from a stated distance end where the surface lies four times as far as in their middle, on both sides, as a drawn surface ends there
 - Pairs in which a side states no width stand beside each other as wholes
 - Form, elevation, distance, thickness, exposure, cadence and speed that both sides state must agree, and so must the angles of lamps and sky and how far the thing leans
+- Pictures with a ruled `backdrop` stand beside those with one at the same distance alone
+- Both sides are shown in the black and white of a reference without color, and Color stays open
+- Judges are told what is known of both pictures of a pair, never a guess or a usual value
 
 [EXPOSURE]: Cards of known reflectance settle exposure and color balance of a surface or a sheet. State its rectangle and reflectance in the capture's `card`, with a `file` of its own where it was photographed apart in the same light. Renderers state `white`, the linear value a white surface reads. Where a side leaves it open, the made picture is shown as bright on average as the photograph, a clip by all of its pictures together, and Color stays open. Films, screens, flames and scenes keep their own light.
 
 [THICKNESS]: Substances that pass light are also shown with the light behind them, through a thickness in meters both sides share. Coverage asks for `transmitted` light once the subject states a thickness.
 
-[CLIPS]: References decide the size, cadence and length of a clip. Pictures stand together by their time. Clips of 60 pictures a second give every second one beside a phone clip of 30, and those of 24 cannot stand beside 30. Judges see 17 pictures of a clip, runs of 5 at its start, middle and end with one between each, and only those are drawn. State `slowdown` for slowed film, and name it in `estimated` where nobody knows it. A clip that comes nearer states `width` at its start and `closes` at its end, and its own pictures show how fast it came between them.
+[CLIPS]: References decide the size, cadence and length of a clip. Pictures stand together by their time. Clips of 60 pictures a second give every second one beside a phone clip of 30, and those of 24 cannot stand beside 30. Judges see 17 pictures of a clip, runs of 5 at its start, middle and end with one between each, and only those are drawn. State `slowdown` for slowed film, and name it in `estimated` where nobody knows it. A clip that comes nearer states `width` at its start and `closes` at its end, and its own pictures show how fast it came between them. Without `closes`, one of `approach` ends on a fortieth of its width by even steps, and the lamp of `moving-light` turns once around at an even pace.
 
 ### [04.2]-[COVERAGE]
 
@@ -274,13 +277,14 @@ Attributes are settled once a matched pair shows them and nothing that decides t
 |  [01]   | Width estimated or unknown                            | Relief, Variety, Detail     |
 |  [02]   | Exposure                                              | Color                       |
 |  [03]   | Light                                                 | Relief, Shine, Light within |
-|  [04]   | Lamp angles in a light that has a side                | Relief, Shine               |
+|  [04]   | Lamp angles, or the side of a photographed sky        | Relief, Shine               |
 |  [05]   | Lamp angles a turning light starts from               | Motion                      |
 |  [06]   | Elevation of the camera, or distance of a slanted one | Relief, Shine               |
 |  [07]   | Thickness in transmitted light                        | Light within                |
 |  [08]   | Fewer than 960 pixels a side, or than the reference   | Detail                      |
 |  [09]   | Cadence, slowdown, or a slower clip than the real one | Motion                      |
 
+- References somebody made settle nothing of the real thing beside Beauty, and `approximated` maps Color and Formation as well. `still needs` names what they leave open, so such a grade never passes
 - Conditions that are stated and only guessed stay open as well. Name their fields in the capture, `"estimated": ["width", "rig"]`
 - Color maps show Color and Formation, roughness maps Shine and Formation, and height maps Relief and Formation
 - `--plan` names what the reference leaves open, then the fewest pictures that would settle the rest, before anything is drawn or judged
@@ -334,6 +338,7 @@ Test pairs show as many different samples as both sides hold before one comes ba
 - Records in that list state the white balance of a sky and whether its sun is clipped
 - Suns become lamps of their real width, and the picture keeps clouds and surroundings
 - Sun or glow stands behind the thing at the camera's right, 150° round, and `kloofendal_43d_clear:60` turns it to another side
+- Photographs that name a sky and no side leave Relief and Shine open
 - Drawing machines receive the picture with their job
 
 [SUN]: Outdoor photographs settle Relief and Shine once somebody states where the sun stood.
@@ -347,17 +352,18 @@ Test pairs show as many different samples as both sides hold before one comes ba
 
 - Heights count from the horizon, and sides from behind the camera toward its right: 90 beside it and 180 ahead of it
 - Haze is an optical depth, by default that of a clear day: 0.02 on a high mountain, 0.15 on a summer day, 0.45 over a city
-- Headings are degrees from true north toward east
+- Headings are degrees from true north toward east. A stated `standpoint` means the sun unless the capture names another `light`
 - Compasses of phones stray, so a header lets Mahak draw under the right sun and leaves Relief and Shine open
 - Things lie level unless `#upright` or `"slope": 90` tells that they stand as a wall does
 
-[RIG]: Captures with other lamps state them as `rig`, in lux, stops and radians. Named lights that have a side leave Relief and Shine open without one.
+[RIG]: Captures with other lamps state them as `rig`, in lux, stops and radians, and the picture of a photographed sky in it by a path from the manifest. Named lights that have a side leave Relief and Shine open without one.
 
 ## [05]-[REFERENCES]
 
 Three kinds, each with its use:
 - Photograph: best picture of the real thing at `arm`, `hand`, `loupe` and `microscope`. It sets 10 for all attributes it shows
-- Opponent: strongest map set, procedural set or made film there is. Ours must be wanted over it
+- Opponent: strongest set, render or film somebody made. It shows whether ours is wanted over it and never how the real thing looks, so no grade beside it passes as likeness
+- Measured map set: maps an instrument took of a real surface, `#scan` behind its name. It shows the real thing drawn by Mahak, and ours has to be wanted over it
 - Measurement: spectra, gloss, relief and thickness of the substance. It settles Color, Relief, Shine and Light within
 
 Before a thing is graded once, one agent collects them:
@@ -399,24 +405,26 @@ Without a judge, `mahak` draws what is left to draw and prints how far the textu
 
 [KNOWN]: What a person knows of a picture or of all in a folder stands behind its name after `#`, by commas. A manifest or a map set takes it for what it leaves out.
 
-| [INDEX] | [TYPE]                                             | [SAYS]                                                     |
-| :-----: | :------------------------------------------------- | :--------------------------------------------------------- |
-|  [01]   | `photograph`, `scan`, `render`                     | What it is, where its header names no camera or scanner    |
-|  [02]   | `0.8`, `80cm`, `120mm`, `12in`                     | Length its columns span                                    |
-|  [03]   | `600dpi`                                           | Resolution of a scan                                       |
-|  [04]   | `812,1040,3120,1052=30cm`                          | Length between two pixels, a ruler or a coin in it         |
-|  [05]   | `overcast`, `raking` and every other light         | Its light                                                  |
-|  [06]   | `kloofendal_43d_clear`, `skies/noon.exr`           | Photographed sky it stands under                           |
-|  [07]   | `sun:35:60:0.1`                                    | Sun over it, by height, side and haze                      |
-|  [08]   | `upright`                                          | Thing stands as a wall does                                |
-|  [09]   | `hand`, `loupe` and every other view of the medium | Its view, with the height of the camera that belongs to it |
-|  [10]   | `color`, `roughness`, `height`                     | Map it shows                                               |
-|  [11]   | `pieces`                                           | Each picture of the folder shows a piece of its own        |
+| [INDEX] | [TYPE]                                             | [SAYS]                                                         |
+| :-----: | :------------------------------------------------- | :------------------------------------------------------------- |
+|  [01]   | `photograph`, `scan`, `render`                     | What it is, where its header names no camera or scanner        |
+|  [02]   | `scan`, `approximated`, `procedural`               | How the maps of a set were made: measured, guessed or computed |
+|  [03]   | `0.8`, `80cm`, `120mm`, `12in`                     | Length its columns span                                        |
+|  [04]   | `600dpi`                                           | Resolution of a scan                                           |
+|  [05]   | `812,1040,3120,1052=30cm`                          | Length between two pixels, a ruler or a coin in it             |
+|  [06]   | `overcast`, `raking` and every other light         | Its light                                                      |
+|  [07]   | `kloofendal_43d_clear`, `skies/noon.exr`           | Photographed sky it stands under                               |
+|  [08]   | `sun:35:60:0.1`                                    | Sun over it, by height, side and haze                          |
+|  [09]   | `upright`                                          | Thing stands as a wall does                                    |
+|  [10]   | `hand`, `loupe` and every other view of the medium | Its view, with the height of the camera that belongs to it     |
+|  [11]   | `color`, `roughness`, `height`                     | Map it shows                                                   |
+|  [12]   | `pieces`                                           | Each picture of the folder shows a piece of its own            |
 
 - File names tell the same: `raking-2.jpg` its light, and `hand-raking.jpg` its view and light
 - Cameras estimate a width by lens and focus, which is good for matching and settles nothing
 - Numbered pictures are a clip where `--rate` plays them, and in films, effects and interfaces also without it
-- Pictures of a folder that nothing opens are left out and named. One a manifest names stops its comparison
+- Pictures of a folder that nothing opens are left out and named. One a manifest names stops its comparison, a missing one too
+- Exposures a camera took as a row count as one picture, the metered one, with `pieces` as well
 
 [COMMANDS]:
 - `mahak shots MEDIUM` prints every picture a complete grade needs, each as the entry a manifest takes
@@ -454,7 +462,7 @@ stone-1/
 ```
 
 - The folder opens on another machine: copy or zip it, then run `mahak --study FOLDER` there. What is answered needs no credentials, so whoever is handed a finished study reads the same grade
-- Comparisons are known by their pictures, by what is stated of them and by their settings. Paths and names play no part, so answers hold wherever the pictures lie
+- Comparisons are known by their pictures, by what is stated of them and by their settings. Paths and names play no part, so answers hold wherever the pictures lie. A name counts where the same one stands on both sides or on several pieces, as it decides what stands beside what
 - Where the photographs or the native library are missing, a study goes on from the pictures it holds. A judge's closer look needs the originals
 - Paths below the home folder are kept from there, so a list at the same place on both machines needs no second typing
 - A newer Mahak goes on with the pictures a study has shown, while the photographs and what is stated of them stay the same and a design is of the same `--revision`. Change one of these and it is drawn and asked anew
@@ -524,7 +532,7 @@ Each question goes to a judge that has seen nothing before it, and holds one mat
 2. Preference: one pair at a time. The judge says what shows on each side, which side it wants, which side is real and how soon it could tell. The same pair with its sides swapped is another question
 3. Ratings: one view in one light at a time, a whole with four crops of it. The judge rates both anonymous sides. It cites a picture, says what shows there, marks each defect with its place and severity, and gives the grade last. Null means the pictures do not show the attribute, and it is an answer
 4. One of these questions comes back with its sides exchanged, which shows how far the judge moves on the same pictures
-5. Places a model pointed at in a reduced whole come back at full size on both sides
+5. Places a model pointed at in a reduced whole come back at full size on both sides, once all else is answered
 6. Diagnosis: once every blind answer is in, the judge sees up to five of its own marks at full size, with the sides named and the reference beside them. It returns those the reference bears out, with likely causes, and adds what it only sees now
 
 Pairs with a known answer stand among the others. Two show real pictures alone. Two show a real or made reference beside its own spoiled copy, once on either side, so a judge who always picks left misses one.
@@ -551,9 +559,10 @@ Any other name is a person or an outside agent, who answers by hand in the folde
 - `Save answers` writes `answers.json`. Put it beside the page, or have the judge send it back and put it there
 - Agents answer the numbered folders, each by a fresh session. A folder holds the pictures, `question.txt` and `schema.json`, and takes `answer.json`
 - Name an agent with its model (`reader:gpt-6.3-astra`). A name without a model is a person
-- Give the judge a copy of that folder and nothing else. It names no subject, no side and no other judge, and one folder serves every comparison of the study
+- Give the judge a copy of that folder and nothing else, as the path of a study names its subject. The folder names no subject, no side and no other judge, and serves every comparison of the study
+- Folders of questions stay while a run goes on. Those nobody asks any more and nobody answered go once a run has reached every comparison
 
-The next run of `mahak --study NAME` reads the answers. One out of form is refused by its file and field, stays open and says so on the page. Once all blind questions are answered, the folder holds the diagnosis. The grade stands without it.
+The next run of `mahak --study NAME` reads the answers. One out of form is refused by its file and field, stays open and says so on the page. Once the blind questions of every comparison are answered, the folder holds the diagnosis, as it names the sides. The grade stands without it.
 
 Models are paid by the picture. A run states the questions and pictures each judge still has to answer before it asks, and each judgment keeps the tokens it took. Answers belong to the judge, its model, the question and the exact pictures, so a photograph added later asks nobody twice, and forty samples beside one floor ask about the floor once.
 
@@ -573,8 +582,8 @@ Models are paid by the picture. A run states the questions and pictures each jud
 - Judges who have answered a part of their questions do not count yet
 
 [ASKED_AGAIN]:
-- Another study of the same two things that ended below 9.5 keeps this one from passing. Resume that study, or change the thing
-- Judges who counted in a study stay in it. A grade without one of them names who is gone and cannot pass
+- Another study of the same two things that ended below 9.5 keeps this one from passing, and so does this one with another `--seed`. Resume that study, or change the thing
+- Judges who counted in a study stay in it under their name and model, however often it runs without them. A grade without one of them names who is gone and cannot pass
 
 Counts carry their proof. Each share is printed with the least the true share can be at 95 percent confidence (Clopper and Pearson), over independent specimens. Eight crops of one photograph are one specimen, and so are the answers of three judges to it.
 

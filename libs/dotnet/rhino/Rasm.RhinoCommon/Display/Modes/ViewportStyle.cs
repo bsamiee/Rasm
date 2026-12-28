@@ -64,7 +64,7 @@ public sealed record ViewportStyle : IDomains<ViewportStyle> {
     public static ViewportStyle operator -(ViewportStyle style, ViewportStyle basis) => style.Rebased(basis, s_empty);
 
     public HashSet<Key> Idle() {
-        Seq<(Key Group, Property<ViewportStyle, Option<bool>> Visible)> off = ModeSettings.Switches.Filter(held => held.Visible.Read(this).Flatten() == Some(false)).Strict();
+        Seq<(Key Group, Property<ViewportStyle, Option<bool>> Visible)> off = ModeSettings.Switches.Filter(held => held.Visible.Read(this).Flatten() == Some(value: false)).Strict();
         Seq<Difference<ViewportStyle>> stated = Changes().Rows.Strict();
         HashSet<Key> keys = toHashSet(stated.Map(static row => row.Key));
         return toHashSet(stated.Filter(row => off.Exists(held => row.Key != held.Visible.Key && row.Key.Within(held.Group)) || Overruled(row)).Map(static row => row.Key));

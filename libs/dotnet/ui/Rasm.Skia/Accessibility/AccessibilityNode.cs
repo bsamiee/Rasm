@@ -17,7 +17,7 @@ namespace Rasm.Skia.Accessibility;
 [Description("What assistive technology asks of an element: an action, a command of its menu, a number or a text for its value, a selection in its text, or a change of what its list holds selected")]
 public readonly union AccessibilityAction(InputAction, Key, double, string, TextSelection, SelectionChange);
 
-public sealed record AccessibilityNode(Key Key, AccessibilityProperties Properties, Seq<InputAction> Actions, Phase Phase, SKRect Frame, Seq<AccessibilityNode> Children) {
+public sealed record AccessibilityNode(Key Key, AccessibilityProperties Properties, Seq<InputAction> Actions, ViewPhase Phase, SKRect Frame, Seq<AccessibilityNode> Children) {
     internal Seq<Key> Path {
         get;
         init {

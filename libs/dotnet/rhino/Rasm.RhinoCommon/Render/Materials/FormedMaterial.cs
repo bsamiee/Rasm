@@ -16,7 +16,7 @@ namespace Rasm.RhinoCommon.Render.Materials;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 [Description("Which object wears a design with maps of its own, or which faces of it, and where those maps lie")]
-public sealed record FormedSurface(Guid Design, Guid Owner, Seq<ComponentIndex> Faces) {
+internal sealed record FormedSurface(Guid Design, Guid Owner, Seq<ComponentIndex> Faces) {
     [Description("Mapping channel that holds the place of each face in the maps")]
     public int Channel { get; init; }
 
@@ -31,7 +31,7 @@ public sealed record FormedSurface(Guid Design, Guid Owner, Seq<ComponentIndex> 
 
 [Description("Material of one object, whose maps hold what the building does to it. The design stays in the DesignMaterial it names, so an edit there reaches every object formed from it")]
 [Guid("c1d6a0f4-3b52-4e0c-9a57-7e1f28b4d963")]
-public sealed class FormedMaterial : BakedMaterial<FormedMaterial, FormedSurface>, IDefined<ContentDefinition<FormedSurface>>, IAppearanceContent {
+internal sealed class FormedMaterial : BakedMaterial<FormedMaterial, FormedSurface>, IDefined<ContentDefinition<FormedSurface>>, IAppearanceContent {
     public static ContentDefinition<FormedSurface> Definition { get; } = new(
         "Procedural on One Object", "A procedural material with the shelter, rain and edges of the object that wears it",
         new IconResource.Embedded(typeof(FormedMaterial).Assembly, "material.svg"), new FormedSurface(Guid.Empty, Guid.Empty, [])) {
@@ -53,13 +53,13 @@ public sealed class FormedMaterial : BakedMaterial<FormedMaterial, FormedSurface
     private bool _prepared;
 
     [Description("Every material of a model formed from this design")]
-    public static Seq<FormedMaterial> Of(RhinoDoc doc, Guid design)
+    internal static Seq<FormedMaterial> Of(RhinoDoc doc, Guid design)
         => Contents.Listed<FormedMaterial>(doc).Filter(held => held.Binding.Read().ToOption().Exists(surface => surface.Design == design)).Strict();
 
     // --- [DESIGN]
 
     [Description("The design it takes its look from, or none where the model no longer holds it")]
-    public Option<DesignMaterial> Source => Optional(DocumentOwner ?? DocumentAssoc).Bind(doc => Binding.Read().ToOption().Bind(surface => Contents.Live<DesignMaterial>(doc, surface.Design)));
+    internal Option<DesignMaterial> Source => Optional(DocumentOwner ?? DocumentAssoc).Bind(doc => Binding.Read().ToOption().Bind(surface => Contents.Live<DesignMaterial>(doc, surface.Design)));
 
     [Description("The design as any object can wear it, without what was formed for this one. The copy it keeps answers where the design was purged or left behind in another model")]
     public override Fin<MaterialFinish> Finish
@@ -68,7 +68,7 @@ public sealed class FormedMaterial : BakedMaterial<FormedMaterial, FormedSurface
             None: () => DesignMaterial.Source(this).Bind(held => held.ToFin(Fault.Of(RhinoReason.Missing, nameof(DesignMaterial)))));
 
     [Description("The design to edit. Where the model lost it, the copy kept here takes its place again, for every object that was formed from it")]
-    public IO<DesignMaterial> Restored(RhinoDoc doc)
+    internal IO<DesignMaterial> Restored(RhinoDoc doc)
         => Source.Match(Some: IO.pure, None: () => (
             from finish in IO.lift(() => Finish)
             from surface in IO.lift(Binding.Read)
@@ -78,9 +78,19 @@ public sealed class FormedMaterial : BakedMaterial<FormedMaterial, FormedSurface
             from attached in Commits.Commit(doc, Name, Contents.Attach(doc, design))
             select design).Bracket().OnMainThread);
 
-    public Option<Guid> Follows => Binding.Read().Map(static surface => surface.Design).ToOption();
+    public Option<Guid> Follows => Source.Map(static design => design.Id);
 
     // --- [APPEARANCE]
+
+    [Description("A material of its own for an object, with the maps formed for it and a copy of the design")]
+    internal static IO<FormedMaterial> Create(RhinoDoc doc, FormedSurface surface, MaterialFinish finish, MaterialBake bake, string name)
+        => Scopes.Transfer(Contents.Create(doc, new ContentSource.Type(typeof(FormedMaterial).GUID), Some(name)), content =>
+            from material in IO.lift(() => Conversions.Cast<FormedMaterial>(content, surface.Owner))
+            from written in material.Write(surface, finish, bake)
+            select material).OnMainThread;
+
+    internal IO<Unit> Write(FormedSurface surface, MaterialFinish finish, MaterialBake bake)
+        => Binding.Change(_ => surface) >> Contents.Edit(this, DesignMaterial.Remember(finish)) >> Kept(bake);
 
     private protected override Fin<MaterialFinish> Worn(FormedSurface state)
         => Finish.Map(finish => finish with { MappingChannel = state.Channel, MappedScale = 1d, Across = 0d, Up = 0d, Rotation = 0d });
@@ -98,26 +108,4 @@ public sealed class FormedMaterial : BakedMaterial<FormedMaterial, FormedSurface
         => IO.lift(() => Written(Shown, state, simulation, generation))
             >> when(IO.lift(() => generation is RenderTexture.TextureGeneration.Allow && Shown.Exists(static bake => !bake.IsAvailable) && !Interlocked.Exchange(ref _prepared, value: true)),
                 IO.lift(() => ignore(Session.StartAsync(Prepare())))).As();
-}
-
-[Description("A design with the maps formed for one object, ready to assign")]
-internal sealed record FormedAppearance(FormedSurface Surface, MaterialFinish Finish, MaterialBake Bake) : MaterialAppearance {
-    public override string Title => Finish.Title;
-
-    public override Option<UnitsNet.Length> Repeat => None;
-
-    public override MaterialAppearance Mapped(int channel, Option<UnitsNet.Length> width) => this with { Surface = Surface with { Channel = channel } };
-
-    public override IO<RenderMaterial> Create(RhinoDoc doc, Option<string> name = default)
-        => Scopes.Transfer(Contents.Create(doc, new ContentSource.Type(typeof(FormedMaterial).GUID), name || Some(Title)), content =>
-            from material in IO.lift(() => Conversions.Cast<FormedMaterial>(content, this))
-            from written in Write(material)
-            select (RenderMaterial)material).OnMainThread;
-
-    public override IO<Unit> Write(RenderMaterial material)
-        => (from held in IO.lift(() => Conversions.Cast<FormedMaterial>(material, material.Id))
-            from stated in held.Binding.Change(_ => Surface)
-            from remembered in Contents.Edit(held, DesignMaterial.Remember(Finish))
-            from kept in held.Kept(Bake)
-            select kept).OnMainThread;
 }

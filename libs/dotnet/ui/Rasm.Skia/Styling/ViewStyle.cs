@@ -72,17 +72,17 @@ public sealed partial class StyleState {
     internal bool Inherited { get; private init; }
 }
 
-public sealed record Phase(StyleState Tone, HashSet<StyleState> Marks) {
+public sealed record ViewPhase(StyleState Tone, HashSet<StyleState> Marks) {
     private static readonly Seq<StyleState> s_ranked = [.. StyleState.Items];
     private static readonly Seq<StyleState> s_tones = s_ranked.Filter(static state => state.Tone).Rev().Strict();
 
-    public static Phase Of(HashSet<StyleState> states) => new(s_tones.Find(states.Contains).IfNone(StyleState.Rest), states.Filter(static state => !state.Tone));
+    public static ViewPhase Of(HashSet<StyleState> states) => new(s_tones.Find(states.Contains).IfNone(StyleState.Rest), states.Filter(static state => !state.Tone));
 
     internal Seq<StyleState> Matching => s_ranked.Filter(Has);
 
     public bool Has(StyleState state) => Tone == state || Marks.Contains(state);
 
-    internal Phase With(StyleState state) => state.Tone ? this with { Tone = state } : this with { Marks = Marks.TryAdd(state) };
+    internal ViewPhase With(StyleState state) => state.Tone ? this with { Tone = state } : this with { Marks = Marks.TryAdd(state) };
 }
 
 public sealed record ViewStyle : Monoid<ViewStyle> {
@@ -91,7 +91,7 @@ public sealed record ViewStyle : Monoid<ViewStyle> {
     public static ViewStyle Unpainted { get; } = new() { Fills = Seq<Paint>(), Strokes = Seq<Stroke>() };
 
     public static ViewStyle Contrasting(ColorValue fill)
-        => new() { Fills = Seq<Paint>(new Paint.Solid(fill)), Text = new ColorValue.Contrasting(fill, [new ColorValue.Ground(), new ColorValue.Ink(Ink.Strong)]) };
+        => new() { Fills = Seq<Paint>(fill), Text = new ColorValue.Contrasting(fill, [new ColorValue.Ground(), new ColorValue.Ink(Ink.Strong)]) };
 
     public Option<bool> Clips { get; init; }
     public Option<bool> StacksReversed { get; init; }
@@ -117,7 +117,7 @@ public sealed record ViewStyle : Monoid<ViewStyle> {
     public HashMap<StyleState, ViewStyle> States { get; init; }
     public HashMap<StyleRole, ViewStyle> Within { get; init; }
 
-    internal (ViewStyle Style, HashSet<StyleState> Matched) For(Phase phase) {
+    internal (ViewStyle Style, HashSet<StyleState> Matched) For(ViewPhase phase) {
         Seq<StyleState> matching = phase.Matching.Strict();
         return States.IsEmpty || matching.IsEmpty ? (this, []) : SuperEnumerable.TraverseBreadthFirst(
             (Row: this, State: Option<StyleState>.None),

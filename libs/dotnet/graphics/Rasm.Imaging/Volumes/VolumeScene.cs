@@ -17,10 +17,8 @@ namespace Rasm.Imaging.Volumes;
 
 [Description("Cells of a volume on the graphics card, with the unit, box and edges they are read by, as a solver gives them. Its box lies in the world")]
 public sealed record VolumeGrid(KernelVolume Cells, field_picture Reading) {
-    [Description("Whether its cells are written again after the moment they serve, as those of a solver are. What follows them is then solved once")]
-    public bool Rewritten { get; init; }
-
-    [Description("A volume of the caller's own by the first corner of its box and its size in meters, its numbers taken as they stand. Without a size it lies over the whole of what reads it")]
+    [Description("A volume of the caller's own by the first corner of its box and its size in meters, its numbers taken as they stand. Without a size it lies over the whole of what reads it. "
+        + "Lent with a digest, its texture stays as it is, and a solver that follows it can go back in time")]
     public static VolumeGrid Of(KernelVolume cells, Vector3 corner = default, Vector3 size = default)
         => new(cells, new field_picture {
             picture = new field_picture_slot { form = field_picture_form.volume }, sampling = field_sampling.linear, place = new field_placement { basis = field_basis.site, origin = corner }, extent = size,
@@ -55,9 +53,10 @@ public sealed partial record Volume {
     [Description("Number of the volume its color comes from, in place of the tint")]
     public Option<int> Color { get; init; }
 
-    [Description("This matter as solved volumes give it, each by its number, in the box they were solved in and as dense as they say")]
+    [Description("This matter as solved volumes give it, each by its number, in the box they were solved in and as dense as they say. A flame gives up its own form for theirs")]
     public Volume Solved(int density, Option<int> temperature = default, Option<int> burning = default, Option<int> color = default)
         => this with {
+            Form = VolumeForm.Filled,
             Density = density,
             Temperature = temperature,
             Burning = burning,
@@ -68,7 +67,12 @@ public sealed partial record Volume {
             SizeZ = UnitsNet.Length.Zero,
         };
 
-    internal bool Moves => (Wind != Vector3.Zero || Noise.Evolution is not 0f) && Variation > 0f || (Form is VolumeForm.Flame && this is not { Rise: 0f, Turnover: 0f });
+    private Seq<int> Grids => Seq(Density, Temperature, Burning, Color).Somes();
+
+    [Description("Whether every volume it is read from is among so many given with the picture")]
+    internal bool Given(int volumes) => Grids.ForAll(number => number > 0 && number <= volumes);
+
+    internal bool Moves => !Grids.IsEmpty || ((Wind != Vector3.Zero || Noise.Evolution is not 0f) && Variation > 0f) || (Form is VolumeForm.Flame && this is not { Rise: 0f, Turnover: 0f });
 }
 
 // --- [SCENE]
@@ -104,14 +108,24 @@ public sealed record VolumeScene : IEffect<VolumeScene> {
 
     public EffectNeeds Needs => (Volumes.Exists(static volume => volume.Moves) ? Clock.Needs : EffectNeeds.None) with { OptionalGuides = [PlaneRole.Depth] };
 
+    [Description("Light is gathered along the ray of each pixel, so a window reads its own pixels and those a coarser grid is laid back from. Hot air that bends what stands behind it reads all of the picture")]
+    public Option<EffectReach> Reach(EffectContext context)
+        => from reads in context.Reads
+           from camera in context.View.ToOption()
+           from reach in reads(Lit(new Picture.Frame(), camera, context.Guide(PlaneRole.Depth), context)).ToOption()
+           select reach;
+
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => context.View.Map(camera => Some<EffectResult>(Seen(input, camera, context.Guide(PlaneRole.Depth), context)));
 
     [Description("A picture seen through the scene by a camera")]
     internal Picture Seen(Picture input, Camera camera, Option<Picture> depth, EffectContext context)
-        => context.Field(new ProceduralField.Volumes(this, camera, Clock.At(context).Time.TotalSeconds, context.Stream) {
+        => context.Field(Lit(input, camera, depth, context)).Converted(s_light, context.Encoding);
+
+    private ProceduralField.Volumes Lit(Picture input, Camera camera, Option<Picture> depth, EffectContext context)
+        => new(this, camera, Clock.At(context).Time.TotalSeconds, context.Stream) {
             Scene = Some(input.Converted(context.Encoding, s_light)), Depth = depth, Grids = context.Volumes,
-        }).Converted(s_light, context.Encoding);
+        };
 
     private static VolumeScene Burning(Volume flame, double white) => new() { Volumes = [flame], White = UnitsNet.Luminance.FromCandelasPerSquareMeter(white) };
 

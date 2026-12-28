@@ -88,7 +88,7 @@ public sealed class EtoTextInput : IDisposable {
         } else {
             _marked = false;
             _ending = editable.Filter(static session => session.IsComposing);
-            _ending.Iter(session => ignore(UiThread.Post(() => Ended(session))));
+            _ending.Iter(session => EtoPaneHost.Main.Post(() => Ended(session)));
             args.Handled = _ending.IsSome;
         }
     }
@@ -136,46 +136,46 @@ public static class EtoInput {
 
     extension(KeyEventArgs args) {
         public Option<(KeyEquivalent Key, KeyModifiers Modifiers)> Stroke
-            => (args.Key switch {
-                >= Keys.A and <= Keys.Z => Some<KeyEquivalent>((char)('a' + (args.Key - Keys.A))),
-                >= Keys.D0 and <= Keys.D9 => Some<KeyEquivalent>((char)('0' + (args.Key - Keys.D0))),
-                >= Keys.Keypad0 and <= Keys.Keypad9 => Some<KeyEquivalent>(ConsoleKey.NumPad0 + (args.Key - Keys.Keypad0)),
-                >= Keys.F1 and <= Keys.F12 => Some<KeyEquivalent>(ConsoleKey.F1 + (args.Key - Keys.F1)),
-                >= Keys.F13 and <= Keys.F24 => Some<KeyEquivalent>(ConsoleKey.F13 + (args.Key - Keys.F13)),
-                Keys.ContextMenu => Some<KeyEquivalent>(ConsoleKey.Applications),
-                Keys.Tab => Some<KeyEquivalent>(ConsoleKey.Tab),
-                Keys.Enter => Some<KeyEquivalent>(ConsoleKey.Enter),
-                Keys.Escape => Some<KeyEquivalent>(ConsoleKey.Escape),
-                Keys.Space => Some<KeyEquivalent>(ConsoleKey.Spacebar),
-                Keys.Backspace => Some<KeyEquivalent>(ConsoleKey.Backspace),
-                Keys.Delete => Some<KeyEquivalent>(ConsoleKey.Delete),
-                Keys.Insert => Some<KeyEquivalent>(ConsoleKey.Insert),
-                Keys.Home => Some<KeyEquivalent>(ConsoleKey.Home),
-                Keys.End => Some<KeyEquivalent>(ConsoleKey.End),
-                Keys.PageUp => Some<KeyEquivalent>(ConsoleKey.PageUp),
-                Keys.PageDown => Some<KeyEquivalent>(ConsoleKey.PageDown),
-                Keys.Left => Some<KeyEquivalent>(ConsoleKey.LeftArrow),
-                Keys.Right => Some<KeyEquivalent>(ConsoleKey.RightArrow),
-                Keys.Up => Some<KeyEquivalent>(ConsoleKey.UpArrow),
-                Keys.Down => Some<KeyEquivalent>(ConsoleKey.DownArrow),
-                Keys.Minus => Some<KeyEquivalent>('-'),
-                Keys.Subtract => Some<KeyEquivalent>(ConsoleKey.Subtract),
-                Keys.Add => Some<KeyEquivalent>(ConsoleKey.Add),
-                Keys.Multiply => Some<KeyEquivalent>(ConsoleKey.Multiply),
-                Keys.Equal => Some<KeyEquivalent>('='),
-                Keys.Comma => Some<KeyEquivalent>(','),
-                Keys.Period => Some<KeyEquivalent>('.'),
-                Keys.Decimal => Some<KeyEquivalent>(ConsoleKey.Decimal),
-                Keys.Semicolon => Some<KeyEquivalent>(';'),
-                Keys.Slash => Some<KeyEquivalent>('/'),
-                Keys.Divide => Some<KeyEquivalent>(ConsoleKey.Divide),
-                Keys.Grave => Some<KeyEquivalent>('`'),
-                Keys.LeftBracket => Some<KeyEquivalent>('['),
-                Keys.Backslash => Some<KeyEquivalent>('\\'),
-                Keys.RightBracket => Some<KeyEquivalent>(']'),
-                Keys.Quote => Some<KeyEquivalent>('\''),
-                _ => None,
-            }).Map(key => (key, args.Modifiers.KeyModifiers));
+            => Some<KeyEquivalent>(args.Key switch {
+                >= Keys.A and <= Keys.Z => (char)('a' + (args.Key - Keys.A)),
+                >= Keys.D0 and <= Keys.D9 => (char)('0' + (args.Key - Keys.D0)),
+                >= Keys.Keypad0 and <= Keys.Keypad9 => ConsoleKey.NumPad0 + (args.Key - Keys.Keypad0),
+                >= Keys.F1 and <= Keys.F12 => ConsoleKey.F1 + (args.Key - Keys.F1),
+                >= Keys.F13 and <= Keys.F24 => ConsoleKey.F13 + (args.Key - Keys.F13),
+                Keys.ContextMenu => ConsoleKey.Applications,
+                Keys.Tab => ConsoleKey.Tab,
+                Keys.Enter => ConsoleKey.Enter,
+                Keys.Escape => ConsoleKey.Escape,
+                Keys.Space => ConsoleKey.Spacebar,
+                Keys.Backspace => ConsoleKey.Backspace,
+                Keys.Delete => ConsoleKey.Delete,
+                Keys.Insert => ConsoleKey.Insert,
+                Keys.Home => ConsoleKey.Home,
+                Keys.End => ConsoleKey.End,
+                Keys.PageUp => ConsoleKey.PageUp,
+                Keys.PageDown => ConsoleKey.PageDown,
+                Keys.Left => ConsoleKey.LeftArrow,
+                Keys.Right => ConsoleKey.RightArrow,
+                Keys.Up => ConsoleKey.UpArrow,
+                Keys.Down => ConsoleKey.DownArrow,
+                Keys.Minus => '-',
+                Keys.Subtract => ConsoleKey.Subtract,
+                Keys.Add => ConsoleKey.Add,
+                Keys.Multiply => ConsoleKey.Multiply,
+                Keys.Equal => '=',
+                Keys.Comma => ',',
+                Keys.Period => '.',
+                Keys.Decimal => ConsoleKey.Decimal,
+                Keys.Semicolon => ';',
+                Keys.Slash => '/',
+                Keys.Divide => ConsoleKey.Divide,
+                Keys.Grave => '`',
+                Keys.LeftBracket => '[',
+                Keys.Backslash => '\\',
+                Keys.RightBracket => ']',
+                Keys.Quote => '\'',
+                _ => default,
+            }).Filter(static key => key.Value is not null).Map(key => (key, args.Modifiers.KeyModifiers));
     }
 
     extension(MouseButtons buttons) {

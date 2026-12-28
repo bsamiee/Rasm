@@ -22,7 +22,7 @@ from rasm.datablocks.rna.values import length_scale
 from rasm.materials.baking.objects import ObjectBake
 from rasm.materials.baking.surfaces import install_maps, ShownMaps
 from rasm.materials.designs.definitions import LIBRARY
-from rasm.materials.designs.live import copied_material, LIVE, wearers
+from rasm.materials.designs.live import copied_material, draft_of, LIVE, wearers, worn_designs
 from rasm.materials.designs.materials import active_item, MaterialDesign
 from rasm.materials.designs.trees import NAMESPACE
 from rasm.records.faults import combined, completed, Fault, keyed, Outcome
@@ -86,13 +86,9 @@ def receiving_maps(layout: bpy.types.UILayout, context: bpy.types.Context, holde
         layout.prop_search(holder, "uv_map", data, "uv_layers")
 
 
-def _designed(material: bpy.types.Material | None, /) -> bool:
-    return material is not None and MaterialDesign.of(material).map(lambda design: design.design_tree is not None).default_value(value=False)
-
-
 def _read(addon: Addon, item: bpy.types.Object, chosen: Callable[[bpy.types.Material], bool] | None = None, /) -> Outcome[ObjectBake]:
     """Reads an object with everything it wears, or with the materials chosen, and opens the shader library where a design needs it."""
-    library: Outcome[MaterialLibrary | None] = LIBRARY[addon]() if any(_designed(slot.material) for slot in item.material_slots) else Ok(None)
+    library: Outcome[MaterialLibrary | None] = LIBRARY[addon]() if worn_designs(item) else Ok(None)
     return library.bind(lambda held: ObjectBake.of(bpy.context, item, held, slots=chosen))
 
 
@@ -111,19 +107,18 @@ def bake_materials(call: Call[BakeChoices]) -> Generator[float, None, Outcome[Op
     draft, active, stale = form.draft, form.use_active_slot or form.advance, form.use_wearers
 
     def advanced(design: MaterialDesign, /) -> Outcome[None]:
-        width = LIBRARY[call.addon]().bind(lambda library: design.repeating(library, unit)).map(lambda held: held.width / unit)
+        width = LIBRARY[call.addon]().bind(design.repeating).map(lambda held: held.width / unit)
         return width.map(lambda shift: setattr(design, "origin", (design.origin[0] + shift, *design.origin[1:])))
 
     def charts(item: bpy.types.Object, /) -> tuple[str | None, ...]:
         """UV maps the designs of an object ask for, a bake for each, or `None` for one of its shader nodes."""
-        worn = dict.fromkeys(slot.material for slot in item.material_slots if slot.material is not None and (not active or slot.material == item.active_material))
-        designs = tuple(design for material in worn if _designed(material) for design in MaterialDesign.of(material).to_option().to_list())
-        nodes = not stale and (not designs or (item.active_material is not None and not _designed(item.active_material)))
+        designs = tuple(design for design in worn_designs(item) if not active or design.material == item.active_material)
+        nodes = not stale and (not designs or (item.active_material is not None and MaterialDesign.held(item.active_material) is None))
         return (None,) if nodes else tuple(dict.fromkeys(design.uv_map for design in designs))
 
     def chosen(item: bpy.types.Object, uv_map: str | None, material: bpy.types.Material, /) -> bool:
-        asked = MaterialDesign.of(material).map(lambda design: design.uv_map).default_value("") if _designed(material) else None
-        return asked == uv_map and (not active or material == item.active_material)
+        design = MaterialDesign.held(material)
+        return (None if design is None else design.uv_map) == uv_map and (not active or material == item.active_material)
 
     def shown(items: tuple[bpy.types.Object, ...], /) -> Generator[float, None, Outcome[OperatorResult]]:
         answers, parts = list[Outcome[OperatorResult]](), tuple((item, uv_map) for item in items for uv_map in charts(item))
@@ -135,7 +130,7 @@ def bake_materials(call: Call[BakeChoices]) -> Generator[float, None, Outcome[Op
 
     def baked(whole: ObjectBake, /) -> Generator[float, None, Outcome[OperatorResult]]:
         bake, item = whole.draft if draft else whole, whole.unwrapped.receiver
-        identity = bake.identity().default_value("")
+        identity = whole.identity().map(draft_of if draft else str).default_value("")
         if stale and live.shows(item) == identity:
             return Ok(Finished())
         shown = yield from bake.show()

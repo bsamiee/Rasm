@@ -8,6 +8,7 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <functional>
 #include <iterator>
 #include <limits>
@@ -19,6 +20,8 @@
 #include <vector>
 
 #include "drawings.hpp"
+#include "graphics/scheduling/limits.hpp"
+#include "graphics/scheduling/plan.h"
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/vectors.h"
@@ -54,7 +57,51 @@ MEANING("Seed of a path with these curves. One that states none keeps the draws 
 
 inline auto met(simd_double2 one, simd_double2 other) -> bool { return std::is_eq(one.x <=> other.x) && std::is_eq(one.y <=> other.y); }
 
+// --- [CURVES]
+
+inline auto cubic(simd_float2 start, simd_float2 start_control, simd_float2 end_control, simd_float2 end, float weight = 1) -> vector_curve {
+    return {.start = start, .start_control = start_control, .end_control = end_control, .end = end, .weight = weight};
+}
+
+inline auto line(simd_float2 start, simd_float2 end) -> vector_curve { return cubic(start, start + (end - start) / 3.0F, end + (start - end) / 3.0F, end); }
+
+MEANING("Conic drawn toward a control point, a parabola at a weight of 1") inline auto conic(simd_float2 start, simd_float2 control, simd_float2 end, float weight = 1) -> vector_curve {
+    const auto share = 1 / (1 + 2 * weight);
+    return cubic(start, share * start + 2 * weight * share * control, share * end + 2 * weight * share * control, end, (1 + 2 * weight) / 3);
+}
+
 // --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [ROWS]
+
+class Rows_writer {
+public:
+    Rows_writer(std::span<std::byte> room [[clang::lifetimebound]], std::size_t header, std::size_t alignment = 1U)
+        : room_{room}, used_{header}, alignment_{alignment} {}
+
+    template <std::ranges::contiguous_range Rows>
+    MEANING("Puts rows after those before them and returns their place, empty where there is no room") auto store(const Rows& rows) -> std::span<std::byte> {
+        const auto bytes = std::as_bytes(std::span{rows});
+        const auto place = used_ + bytes.size() <= room_.size() ? room_.subspan(used_, bytes.size()) : std::span<std::byte>{};
+        std::ranges::copy(bytes.first(place.size()), place.begin());
+        used_ += (bytes.size() + alignment_ - 1U) / alignment_ * alignment_;
+        return place;
+    }
+
+    auto fits() const -> bool { return used_ <= room_.size(); }
+
+    auto used() const -> std::size_t { return used_; }
+
+    auto finish(const auto& header) const -> std::size_t {
+        std::ranges::copy(std::as_bytes(std::span{&header, 1UZ}).first(fits() ? sizeof(header) : 0UZ), room_.begin());
+        return used_;
+    }
+
+private:
+    std::span<std::byte> room_;
+    std::size_t used_;
+    std::size_t alignment_;
+};
 
 // --- [PLACES]
 
@@ -176,12 +223,9 @@ struct Path_record {
     std::vector<vector_pen_sample> samples{};
 
     auto write(std::span<std::byte> room) const -> std::size_t {
-        auto used = sizeof(vector_paths);
+        Rows_writer writer{room, sizeof(vector_paths)};
         const auto store = [&]<typename Item>(const std::vector<Item>& items, const Item* _Nullable& held, std::size_t& count) {
-            const auto bytes = std::as_bytes(std::span{items});
-            const auto place = used + bytes.size() <= room.size() ? room.subspan(used, bytes.size()) : std::span<std::byte>{};
-            used += bytes.size();
-            std::ranges::copy(bytes.first(place.size()), place.begin());
+            const auto place = writer.store(items);
             held = place.empty() ? nullptr : static_cast<const Item*>(__builtin_assume_aligned(place.data(), alignof(Item)));
             count = items.size();
         };
@@ -191,8 +235,20 @@ struct Path_record {
         store(weights, record.weights, record.weight_count);
         store(samples, record.samples, record.sample_count);
         store(verbs, record.verbs, record.verb_count);
-        std::ranges::copy(std::as_bytes(std::span{&record, 1UZ}).first(used <= room.size() ? sizeof(record) : 0UZ), room.begin());
-        return used;
+        return writer.finish(record);
+    }
+};
+
+struct Outline_tree {
+    std::vector<field_tree_leaf> leaves{};
+    float seam{};
+
+    auto write(std::span<std::byte> room) const -> std::size_t {
+        const auto count = static_cast<std::uint32_t>(leaves.size());
+        const auto needed = field_outline_tree_size(count);
+        std::ranges::for_each(std::views::repeat(room.data(), needed <= room.size() ? 1 : 0),
+            [&](std::byte* into) { field_outline_tree_write(leaves.data(), count, seam, static_cast<field_tree*>(__builtin_assume_aligned(into, alignof(field_tree)))); });
+        return needed;
     }
 };
 
@@ -215,6 +271,10 @@ struct Quadratic {
     }
 
     auto reversed() const -> Quadratic { return {.start = end, .control = control, .end = start}; }
+
+    auto leaving() const -> simd_double2 { return (met(start, control) ? end : control) - start; }
+
+    auto arriving() const -> simd_double2 { return end - (met(control, end) ? start : control); }
 
     auto low() const -> simd_double2 { return simd_min(start, end); }
 
@@ -266,7 +326,7 @@ struct Cubic {
 
     auto placed(const Projective& space) const -> Cubic {
         auto made = *this;
-        std::ranges::for_each(std::views::zip(made.controls, made.weights), [&](const auto& row) {
+        std::ranges::for_each(std::views::zip(made.controls, made.weights), [&](auto row) {
             auto& [control, weight] = row;
             const auto at = space.seen(control);
             control = at.xy / at.z;
@@ -339,6 +399,12 @@ struct Outlined_paths {
 
 inline auto packed(simd_double2 at) -> packed_float2 { return {static_cast<float>(at.x), static_cast<float>(at.y)}; }
 
+MEANING("Refuses verbs that do not draw the curves they state") inline auto traceable(const vector_paths& paths, float flatness = 0) -> std::expected<void, scheduling_refusal> {
+    const auto curves = vector_paths_outline(paths, nullptr, nullptr, nullptr).curve_count;
+    return scheduling::every(
+        scheduling::within("paths.verbs", curves, paths.verb_count > 0U ? 1U : 0U, std::uint32_t{vector_curve_limit}), scheduling::within("flatness", flatness, 0, scheduling::greatest_finite));
+}
+
 inline auto totals(std::span<const double> values) -> std::vector<double> {
     std::vector<double> sums(values.size() + 1U);
     std::partial_sum(values.begin(), values.end(), std::next(sums.begin()));
@@ -357,7 +423,7 @@ inline auto outlined(const vector_paths& paths) -> Outlined_paths {
 
 inline auto closed_pieces(std::span<const vector_curve> contour, double flatness) -> std::vector<Quadratic> {
     auto closed = contour | std::ranges::to<std::vector>();
-    std::ranges::for_each(contour | std::views::take(1), [&](const vector_curve& first) { closed.push_back(vector_line(contour.back().end, first.start)); });
+    std::ranges::for_each(contour | std::views::take(1), [&](const vector_curve& first) { closed.push_back(line(contour.back().end, first.start)); });
     return closed
            | std::views::transform([flatness](const vector_curve& curve) { return Cubic::of(curve).flattened(flatness); })
            | std::views::join

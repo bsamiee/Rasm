@@ -12,6 +12,7 @@ namespace Rasm.Imaging.Color.Grading;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+[DefaultProperty(nameof(Master))]
 public sealed record GradingRgbm(float Red, float Green, float Blue, float Master) {
     public static GradingRgbm Zero { get; } = new(0f, 0f, 0f, 0f);
     public static GradingRgbm Unit { get; } = new(1f, 1f, 1f, 1f);
@@ -31,13 +32,13 @@ public closed record GradingPrimary : IEffect<GradingPrimary> {
     public sealed record Linear : GradingPrimary, IDomains<Linear> {
         public static Seq<DomainRule<Linear>> Domains { get; } = GradingRgbm.Within<Linear>(Scale.Free.Within(-10d, 10d), static state => state.Exposure)
             + GradingRgbm.Within<Linear>(Scale.Free.Within(-1d, 1d) with { Usual = Some((-0.2d, 0.2d)) }, static state => state.Offset, static state => state.Lift)
-            + GradingRgbm.Within<Linear>(Scale.Free.Within(LowerBound, 4d), static state => state.Contrast);
+            + GradingRgbm.Within<Linear>(Scale.Free.Within(LowerBound, 4d) with { Usual = Some((0.5d, 2d)) }, static state => state.Contrast);
 
         public GradingRgbm Exposure { get; init; } = GradingRgbm.Zero;
         public GradingRgbm Offset { get; init; } = GradingRgbm.Zero;
         [Description("Light added to black, which fades out toward 1")] public GradingRgbm Lift { get; init; } = GradingRgbm.Zero;
         public GradingRgbm Contrast { get; init; } = GradingRgbm.Unit;
-        [Description("Stops from middle gray where contrast turns")] public float Pivot { get; init; }
+        [Description("Stops from middle gray where contrast turns")][Range(-7f, 7f)] public float Pivot { get; init; }
     }
 
     [Description("A logarithmic signal, where brightness counts in printer points")]
@@ -152,26 +153,6 @@ public sealed record ColorWheels(GradingRgbm Global, GradingRgbm Shadows, Gradin
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => this is { ShadowSaturation: 1f, MidtoneSaturation: 1f, HighlightSaturation: 1f } && Seq(Global, Shadows, Midtones, Highlights).ForAll(static wheel => wheel.Product() == Vector3.One)
             ? Option<EffectResult>.None : EffectResult.Graded(input, new ColorTransform.Wheels(this, context.Working));
-}
-
-public sealed record PrimaryGrade(
-    [property: Range(0.01f, 4f), Usual(0.5d, 2d)] float Contrast = 1f,
-    [property: Description("Stops from middle gray where contrast turns")][property: Range(-7f, 7f)] float Pivot = 0f,
-    [property: Range(-1f, 1f)] float Vibrance = 0f,
-    [property: Range(0f, 4f)] float Saturation = 1f,
-    [property: Description("Scene light that becomes black")][property: Range(-1f, 1f), Usual(-0.2d, 0.2d)] float Black = 0f,
-    [property: Description("Stops from black to scene light that becomes white")][property: Range(-8f, 8f)] float White = 0f) : IEffect<PrimaryGrade> {
-    public static PrimaryGrade Default { get; } = new();
-
-    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => EffectResult.Graded(input, new GradingPrimary.Linear {
-            Offset = GradingRgbm.Zero with { Master = -Black },
-            Exposure = GradingRgbm.Zero with { Master = -White },
-            Contrast = GradingRgbm.Unit with { Master = Contrast },
-            Pivot = Pivot,
-            Vibrance = Vibrance,
-            Saturation = Saturation,
-        }.Graded(context.Working));
 }
 
 public sealed record SceneExposure([property: Range(-SceneExposure.Reach, SceneExposure.Reach), Usual(-4d, 4d)] float Stops = 0f) : IEffect<SceneExposure> {

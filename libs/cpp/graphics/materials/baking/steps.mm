@@ -3,11 +3,15 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <concepts>
+#include <cstddef>
 #include <iterator>
 #include <limits>
 #include <ranges>
 
 #include "data/outcomes/borrowed.hpp"
+#include "graphics/materials/library.hpp"
+#include "graphics/scheduling/plan.h"
 
 using graphics::scheduling::Argument;
 using graphics::scheduling::Bound;
@@ -30,15 +34,34 @@ namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto work_of(const std::vector<Forming_task>& tasks) -> double { return std::ranges::fold_left(tasks | std::views::transform(&Forming_task::work), 0.0, std::plus{}); }
+// --- [ROLES]
 
-auto each_of(const std::vector<Forming_task>& tasks, std::function<void()> Forming_task::* act) -> void {
-    std::ranges::for_each(tasks | std::views::filter([=](const Forming_task& task) { return static_cast<bool>(task.*act); }), [=](const Forming_task& task) { (task.*act)(); });
+auto roles_of(std::ranges::input_range auto roles) -> std::uint64_t {
+    return std::ranges::fold_left(roles, std::uint64_t{}, [](std::uint64_t held, std::uint32_t role) static { return held | std::uint64_t{1U} << role; });
+}
+
+auto held_roles(const std::map<std::uint32_t, id<MTLResource> _Nullable>& given) -> std::uint64_t {
+    return roles_of(given | std::views::filter([](const auto& entry) static { return entry.second != nil; }) | std::views::keys);
+}
+
+auto request_over(MTLSize extent, std::uint64_t held, std::uint64_t wanted) -> scheduling_request {
+    return {.width = static_cast<std::uint32_t>(extent.width), .height = static_cast<std::uint32_t>(extent.height), .held = held, .wanted = wanted};
+}
+
+// --- [TASKS]
+
+template <std::predicate Remains, std::invocable Advance>
+auto repeated(Remains remains, Advance advance) -> std::expected<void, Failure> {
+    std::expected<void, Failure> outcome{};
+    while (outcome && std::invoke(remains)) {
+        outcome = std::invoke(advance);
+    }
+    return outcome;
 }
 
 }
 
-// --- [RECORDING]
+// --- [PASSES]
 
 auto Recorder::pass(Kernel kernel, const Tile& tile, std::vector<id<MTLTexture> _Nullable> textures, const std::map<std::size_t, id<MTLBuffer> _Nullable>& buffers, const Material_region& constants)
     -> Pass {
@@ -60,123 +83,139 @@ auto Recorder::enqueue(const Pass& pass) -> void {
 
 auto Recorder::run(Operation operation, MTLSize extent, const std::map<std::uint32_t, id<MTLResource> _Nullable>& given, const std::map<std::uint32_t, id<MTLResource> _Nullable>& wanted) -> Planned {
     constexpr auto most_roles = std::numeric_limits<std::uint64_t>::digits;
-    const auto roles = [](std::uint64_t held, const auto& entry) static { return held | std::uint64_t{1U} << entry.first; };
     Planned made{.bound = std::vector<Bound>(most_roles)};
     std::ranges::for_each(std::views::concat(given, wanted), [&](const auto& entry) { made.bound[entry.first].resource = entry.second; });
-    operation.request = {
-        .width = static_cast<std::uint32_t>(extent.width),
-        .height = static_cast<std::uint32_t>(extent.height),
-        .held = std::ranges::fold_left(given | std::views::filter([](const auto& entry) static { return entry.second != nil; }), std::uint64_t{}, roles),
-        .wanted = std::ranges::fold_left(wanted, std::uint64_t{}, roles),
-    };
+    operation.request = request_over(extent, held_roles(given), roles_of(wanted | std::views::keys));
     operation.resources = made.bound;
     storing.outcome = storing.outcome.and_then([&] { return queue->steps(std::span{&operation, 1UZ}); }).and_then([&](const Recording& recording) { return send(recording.steps); });
     return made;
 }
 
-auto Recorder::dispatch(std::string kernel, MTLSize grid, std::vector<id<MTLTexture> _Nullable> textures, std::vector<Argument> arguments, double weight, MTLSize origin) -> void {
-    arguments.insert(arguments.end(), std::ranges::contains(arguments, 1U, &Argument::slot) ? 0U : 1U, Argument{.slot = 1U, .value = bytes(domain.relief)});
-    enqueue({.kernel = {.name = std::move(kernel)}, .grid = grid, .origin = origin, .textures = std::move(textures), .arguments = std::move(arguments), .weight = weight});
+auto Recorder::footprint(
+    Operation operation, MTLSize extent, const std::map<std::uint32_t, id<MTLResource> _Nullable>& given, std::initializer_list<std::uint32_t> later, std::initializer_list<std::uint32_t> wanted)
+    -> Held_bytes {
+    const auto request = request_over(extent, held_roles(given) | roles_of(later), roles_of(wanted));
+    const auto written = [&](std::span<std::max_align_t> room) { return operation.planner(operation.record, &request, room.data(), room.size_bytes(), nullptr); };
+    std::vector<std::max_align_t> storage(written({}) / sizeof(std::max_align_t) + 1U);
+    const auto plan = written(storage) > 0U ? *static_cast<const scheduling_plan*>(__builtin_assume_aligned(storage.data(), alignof(scheduling_plan))) : scheduling_plan{};
+    const auto resources = data::outcomes::borrowed(plan.resources, plan.resource_count);
+    const auto passes = data::outcomes::borrowed(plan.passes, plan.pass_count);
+    std::vector<std::pair<std::size_t, std::size_t>> alive(resources.size() + 1U, std::pair{passes.size(), 0UZ});
+    std::ranges::for_each(std::views::enumerate(passes), [&](const auto& entry) {
+        const auto& [index, pass] = entry;
+        const auto at = static_cast<std::size_t>(index);
+        std::ranges::for_each(data::outcomes::borrowed(pass.arguments, pass.argument_count), [&](const scheduling_argument& argument) {
+            auto& [first, last] = alive[argument.resource];
+            first = std::min(first, at);
+            last = std::max(last, at);
+        });
+    });
+    const auto size_of = [&](std::size_t index) {
+        const auto& content = resources[index];
+        const auto levels = (1.0 - std::ldexp(1.0, -2 * static_cast<int>(std::max(content.levels, 1U)))) * 4.0 / 3.0;
+        const auto texels = static_cast<double>(content.extent[0]) * content.extent[1] * std::max(content.extent[2], 1U) * levels;
+        return static_cast<double>(content.bytes) + texels * static_cast<double>(texel_bytes(static_cast<MTLPixelFormat>(content.format)));
+    };
+    const auto summed = [&](auto counts) { return std::ranges::fold_left(std::views::indices(resources.size()) | std::views::filter(counts) | std::views::transform(size_of), 0.0, std::plus{}); };
+    const auto scratch = [&](std::size_t at) {
+        return summed([&](std::size_t index) { return resources[index].source == scheduling_source_scratch && alive[index + 1U].first <= at && at <= alive[index + 1U].second; });
+    };
+    return {
+        .kept = summed([&](std::size_t index) { return resources[index].source == scheduling_source_caller && ((request.wanted & ~request.held) >> resources[index].role & 1U) != 0U; }),
+        .working = std::ranges::fold_left(std::views::indices(passes.size()) | std::views::transform(scratch), 0.0, std::ranges::max)
+    };
 }
 
 auto Recorder::image(MTLPixelFormat format, MTLSize extent) -> id<MTLTexture> { return storing.image({.format = format, .extent = extent}); }
 
-auto Recorder::image(MTLPixelFormat format, Texels size) -> id<MTLTexture> { return image(format, MTLSizeMake(static_cast<std::size_t>(size.x), static_cast<std::size_t>(size.y), 1U)); }
+auto Recorder::wait(bool reads) -> void {
+    const auto ended = [&]() -> std::expected<void, Failure> {
+        return land    ? land()
+               : reads ? failure(Cause::unsupported, "a step reads what an earlier one measured, and nothing comes back from a command the caller still holds. Do it without a command buffer first")
+                       : std::expected<void, Failure>{};
+    };
+    storing.outcome = storing.outcome.and_then(ended);
+}
 
 // --- [TASKS]
 
-auto Forming_queue::clear() -> void {
-    tasks_.clear();
-    queued_ = done_ = 0.0;
+auto Recorder::clear() -> void {
+    tasks.clear();
+    queued = done = 0.0;
 }
 
-auto Forming_queue::add(std::vector<Forming_task> tasks) -> void {
-    queued_ += work_of(tasks);
-    tasks_.insert(tasks_.begin(), std::make_move_iterator(tasks.begin()), std::make_move_iterator(tasks.end()));
-}
-
-auto Forming_queue::restart(std::vector<Forming_task> tasks) -> void {
+auto Recorder::restart(std::vector<Task> next) -> void {
     clear();
-    add(std::move(tasks));
+    add(std::move(next));
 }
 
-// --- [ADVANCING]
-
-auto Forming_queue::tell(const Progress& progress, double work, double most) const -> void {
-    const auto share = tasks_.empty() ? most : std::min(most, (done_ + work) / std::max(queued_, 1.0));
-    std::ranges::for_each(data::outcomes::borrowed(progress.share), [&](double& into) { std::atomic_ref{into}.store(share, std::memory_order_relaxed); });
+auto Recorder::add(std::vector<Task> next) -> void {
+    queued += std::ranges::fold_left(next | std::views::transform(&Task::work), 0.0, std::plus{});
+    tasks.insert(tasks.begin(), std::make_move_iterator(next.begin()), std::make_move_iterator(next.end()));
 }
 
-auto Forming_queue::batch(const Program& program, double piece, const Progress& progress) -> std::expected<void, Failure> {
-    std::vector<Forming_task> taken{};
-    double work{};
-    const auto run = [&] {
-        const auto& task = taken.emplace_back(std::move(tasks_.front()));
-        tasks_.pop_front();
-        queued_ -= task.expands ? task.work : 0.0;
-        task.run();
-        work += task.expands ? 0.0 : task.work;
-        tell(progress, work, std::nextafter(1.0, 0.0));
-        return recorder_.storing.outcome;
-    };
-    const auto take = [&] -> std::expected<void, Failure> { return stopped(data::outcomes::borrowed(progress.cancelled)) ? failure(Cause::cancelled, "the caller stopped the work") : run(); };
-    const auto ready = [&] { return !tasks_.empty() && work < piece && !tasks_.front().alone && (taken.empty() || !tasks_.front().waits); };
-    const auto form = [&](Schedule& schedule) {
-        recorder_.send = [&schedule](std::span<const Step> steps) { return schedule.run(steps); };
-        return repeated(ready, take);
-    };
-    const auto settle = [&] {
-        each_of(taken, &Forming_task::settled);
-        owner_.settle();
-        done_ += std::exchange(work, 0.0);
-        tell(progress, 0.0, 1.0);
-    };
-    const auto restore = [&] {
-        each_of(taken, &Forming_task::undone);
-        auto again = taken | std::views::filter([](const Forming_task& task) static { return !task.expands; }) | std::ranges::to<std::vector>();
-        owner_.stop();
-        tasks_.insert(tasks_.begin(), std::make_move_iterator(again.begin()), std::make_move_iterator(again.end()));
-    };
-    auto outcome = program.library->queue->submit(form, {.pace = pace_, .retained = program.backing, .cancelled = progress.cancelled});
-    outcome ? settle() : outcome.error().cause == Cause::cancelled ? restore() : owner_.forget();
-    return outcome;
-}
-
-auto Forming_queue::lone(const Progress& progress) -> std::expected<void, Failure> {
-    const auto task = std::move(tasks_.front());
-    tasks_.pop_front();
-    const auto outcome = task.alone({.parts = progress.parts != 0U ? 1U : 0U, .cancelled = progress.cancelled, .share = nullptr});
-    const auto passed = [&](bool whole) {
-        std::ranges::for_each(whole ? std::nullopt : std::optional{task}, [this](const Forming_task& again) { tasks_.push_front(again); });
-        done_ += whole ? task.work : 0.0;
-        tell(progress, 0.0, 1.0);
-    };
-    const auto refused = [&](const Failure& cause) { cause.cause == Cause::cancelled ? tasks_.push_front(task) : owner_.forget(); };
-    outcome ? passed(*outcome) : refused(outcome.error());
-    return outcome.transform([](bool) static {});
-}
-
-auto Forming_queue::advance(const Program& program, double piece, Progress progress) -> std::expected<void, Failure> {
+auto Recorder::advance(double most, id<NSObject> _Nullable backing, Progress progress) -> std::expected<void, Failure> {
     std::uint32_t parts{};
-    return repeated([&] { return !tasks_.empty() && (progress.parts == 0U || parts < progress.parts); },
-        [&] { return (tasks_.front().alone ? lone(progress) : batch(program, piece, progress)).transform([&] { ++parts; }); });
+    return repeated([&] { return !tasks.empty() && (progress.parts == 0U || parts < progress.parts); }, [&] { return batch(most, backing, progress).transform([&] { ++parts; }); });
 }
 
-auto Forming_queue::gather() -> std::expected<bool, Failure> {
-    bool lasting{};
-    const auto run = [&] {
-        const auto task = std::move(tasks_.front());
-        tasks_.pop_front();
-        task.run();
-        lasting = lasting || task.lasts;
-        return recorder_.storing.outcome;
+auto Recorder::batch(double most, id<NSObject> _Nullable backing, const Progress& progress) -> std::expected<void, Failure> {
+    std::vector<Task> taken{};
+    double work{};
+    const auto tell = [&](double limit) {
+        const auto share = tasks.empty() ? limit : std::min(limit, (done + work) / std::max(queued, 1.0));
+        std::ranges::for_each(data::outcomes::borrowed(progress.share), [&](double& into) { std::atomic_ref{into}.store(share, std::memory_order_relaxed); });
+    };
+    const auto each_of = [&](std::function<void()> Task::* act) {
+        std::ranges::for_each(taken | std::views::filter([=](const Task& task) { return static_cast<bool>(task.*act); }), [=](const Task& task) { (task.*act)(); });
     };
     const auto take = [&]() -> std::expected<void, Failure> {
-        const bool reads = tasks_.front().waits || tasks_.front().alone;
-        return reads ? failure(Cause::unsupported, "a step reads what an earlier one measured, and nothing comes back from a command the caller still holds. Do it without a command buffer first")
-                     : run();
+        const auto& task = taken.emplace_back(std::move(tasks.front()));
+        tasks.pop_front();
+        queued -= task.expands ? task.work : 0.0;
+        task.run();
+        work += task.expands ? 0.0 : task.work;
+        tell(std::nextafter(1.0, 0.0));
+        return storing.outcome;
     };
-    return repeated([this] { return !tasks_.empty(); }, take).transform([&] { return lasting; });
+    const auto form = [&](Schedule& schedule) {
+        send = [&schedule](std::span<const Step> steps) { return schedule.run(steps); };
+        land = [&schedule] { return schedule.wait(); };
+        return repeated(
+            [&] { return !tasks.empty() && work < most; }, [&] { return stopped(data::outcomes::borrowed(progress.cancelled)) ? failure(Cause::cancelled, "the caller stopped the work") : take(); });
+    };
+    const auto settle = [&] {
+        each_of(&Task::settled);
+        done += std::exchange(work, 0.0);
+        tell(1.0);
+    };
+    const auto restore = [&](const Failure& refusal) -> std::expected<void, Failure> {
+        const bool cancelled = refusal.cause == Cause::cancelled;
+        std::erase_if(taken, [=](const Task&) { return !cancelled; });
+        each_of(&Task::undone);
+        auto again = taken | std::views::filter([](const Task& task) static { return !task.expands; }) | std::ranges::to<std::vector>();
+        storing.outcome = cancelled ? std::expected<void, Failure>{} : storing.outcome;
+        tasks.insert(tasks.begin(), std::make_move_iterator(again.begin()), std::make_move_iterator(again.end()));
+        return std::unexpected{refusal};
+    };
+    return queue->submit(form, {.pace = pace, .retained = backing, .cancelled = progress.cancelled}).transform(settle).or_else(restore);
+}
+
+auto Recorder::gather() -> std::expected<Gathered, Failure> {
+    Gathered made{};
+    const auto take = [&] {
+        const auto task = std::move(tasks.front());
+        tasks.pop_front();
+        task.run();
+        made.prepares = made.prepares || task.undone;
+        return storing.outcome;
+    };
+    land = nullptr;
+    send = [&](std::span<const Step> steps) -> std::expected<void, Failure> {
+        made.steps.append_range(steps);
+        return {};
+    };
+    return repeated([this] { return !tasks.empty(); }, take).transform([&] { return std::move(made); });
 }
 
 }

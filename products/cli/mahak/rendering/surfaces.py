@@ -185,9 +185,9 @@ def thinned(maps: MaterialMaps, /) -> MaterialMaps:
 
 
 def settled(maps: MaterialMaps, /) -> MaterialMaps:
-    """States the clean face of the same matter by one texel, every property at its median."""
-    middle = {name: numpy.median(plane, (0, 1), keepdims=True).astype(numpy.float32) for name, plane in maps.varying.items()}
-    return msgspec.structs.replace(maps, values={**maps.values, **middle}, shape=None)
+    """States the clean flat face of the same matter by one texel, every property at its median."""
+    middle = {name: numpy.median(plane, (0, 1), keepdims=True).astype(numpy.float32) for name, plane in maps.values.items() if name not in {"geometry_normal", "geometry_coat_normal"}}
+    return msgspec.structs.replace(maps, values=middle, shape=None)
 
 
 def crossed(maps: MaterialMaps, /) -> tuple[Plane, Plane, Plane]:

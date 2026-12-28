@@ -1,4 +1,4 @@
-"""Application handlers, message bus subscriptions and timers an add-on declares."""
+"""Application handlers and message bus subscriptions an add-on declares."""
 
 from collections.abc import Callable, Generator
 from contextlib import contextmanager, ExitStack
@@ -7,12 +7,12 @@ import inspect
 from typing import Never, TYPE_CHECKING, TypeGuard
 
 import bpy
-from expression import identity, Ok
+from expression import Ok
 from expression.extra.result import catch
 import msgspec
 
 from rasm.addons.addon import Addon
-from rasm.addons.registration.lifetimes import Handlers, timed
+from rasm.addons.registration.lifetimes import Handlers
 from rasm.addons.settings.definitions import group_targets, property_definitions
 from rasm.datablocks.errors import BlenderReason, bpy_call
 from rasm.datablocks.evaluation.updates import subscribe_rna
@@ -109,31 +109,12 @@ class Subscription(msgspec.Struct, frozen=True):
             yield watched(self.owner) if isinstance(self.owner, type) else self.owner.bound(addon).bind(lambda held: watched(held.form))
 
 
-class Timer(msgspec.Struct, frozen=True):
-    """Work on Blender's main loop, returning the seconds to its next call or `None` to stop."""
-
-    body: Callable[[], Outcome[float | None]]
-    first_interval: float = 0.0
-    persistent: bool = True
-
-    @contextmanager
-    def held(self, addon: Addon, /) -> Generator[Outcome[None]]:
-        """Run the timer until it stops or the scope exits."""
-
-        def tick() -> float | None:
-            return addon.log.to_option(bpy_call(type(self).__name__, self.body).bind(identity)).default_value(None)
-
-        with ExitStack() as stack:
-            timed(stack, tick, self.first_interval, persistent=self.persistent)
-            yield Ok(None)
-
-
 class Startup(msgspec.Struct, frozen=True, eq=False):
     """Work run once the add-on is enabled and again after every file load."""
 
     body: Callable[[], Outcome[None]]
 
-    def declarations(self, _addon: Addon, /) -> tuple[Handler, Timer]:
+    def declarations(self, addon: Addon, /) -> tuple[Handler]:
         """Pair a `load_post` handler with a first pass of the main loop, which a load arriving earlier replaces."""
         pending = iter((self.body,))
 
@@ -141,10 +122,8 @@ class Startup(msgspec.Struct, frozen=True, eq=False):
             next(pending, None)
             return self.body()
 
-        def started() -> Outcome[None]:
-            return next((body() for body in pending), Ok(None))
-
-        return Handler(bpy.app.handlers.load_post, reloaded), Timer(started)
+        addon.scheduler.repeat(lambda: next((body() for body in pending), Ok(None)))
+        return (Handler(bpy.app.handlers.load_post, reloaded),)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -165,4 +144,4 @@ def _takes_objects(body: object, /) -> TypeGuard[Callable[[*tuple[object, ...]],
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Handler", "Startup", "Subscription", "Timer"]
+__all__ = ["Handler", "Startup", "Subscription"]

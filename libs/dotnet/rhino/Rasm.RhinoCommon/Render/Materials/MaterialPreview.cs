@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -11,13 +12,10 @@ namespace Rasm.RhinoCommon.Render.Materials;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed class LaidSurfaces(Seq<ReachedSurface> rows, HashMap<Guid, TexturePlacement> mappings) {
-    public Seq<ReachedSurface> Rows { get; } = rows;
-    public HashMap<Guid, TexturePlacement> Mappings { get; } = mappings;
-}
-
+[Description("Draws an appearance on surfaces of a model without an edit, as a graphics processor can")]
 public interface ISurfacePainter {
-    IO<Seq<ReachedSurface>> Paint(MaterialAppearance appearance, LaidSurfaces surfaces);
+    [Description("Answers the surfaces it can't draw. A mapping lays the appearance on every surface of the object it is listed under")]
+    IO<Seq<ReachedSurface>> Paint(MaterialAppearance appearance, Seq<ReachedSurface> surfaces, HashMap<Guid, TexturePlacement> mappings);
 
     IO<Unit> Clear { get; }
 }
@@ -25,7 +23,8 @@ public interface ISurfacePainter {
 public sealed class MaterialPreview {
     private sealed record Request(MaterialAppearance Appearance, MaterialTarget Target, Option<MaterialPlacement> Placement);
 
-    private sealed record Laying((MaterialTarget Target, Option<MaterialPlacement> Placement, Option<UnitsNet.Length> Repeat) Asked, LaidSurfaces Surfaces);
+    private sealed record Laying(
+        (MaterialTarget Target, Option<MaterialPlacement> Placement, Option<UnitsNet.Length> Repeat) Asked, Seq<ReachedSurface> Surfaces, HashMap<Guid, TexturePlacement> Mappings);
 
     private sealed record Dressing(HashSet<Guid> Covered, Option<ViewConduit> Conduit);
 
@@ -41,9 +40,9 @@ public sealed class MaterialPreview {
 
     private MaterialPreview(RhinoDoc document, EnvIO scope, Option<ISurfacePainter> painter) => (_document, _scope, _painter) = (document, scope, painter);
 
-    public static IO<MaterialPreview> Open(RhinoDoc document, Option<Func<RhinoDoc, IO<ISurfacePainter>>> painter = default)
+    public static IO<MaterialPreview> Open(RhinoDoc document, Option<IO<ISurfacePainter>> painter = default)
         => from scope in IO.env
-           from painting in painter.Traverse(open => open(document)).As()
+           from painting in painter.Traverse(identity).As()
            let preview = new MaterialPreview(document, scope, painting)
            from followed in HostEvent.Of(preview._requested).Within(preview.Follow)
            from split in HostEvent.Of(preview._side).Within(_ => preview._painter.IsSome
@@ -96,30 +95,30 @@ public sealed class MaterialPreview {
            from stated in content.Match(Some: static stored => stored.Appearance, None: () => IO.pure(request.Appearance))
            let placement = request.Placement.Map(static place => place.OnMesh())
            let shown = placement.Map(place => place.Applied(stated, channel: 1)).IfNone(stated)
-           from surfaces in Laid(request.Target, placement, shown.Repeat)
-           from left in Painted(request, shown, surfaces)
-           let covered = toHashSet(surfaces.Rows.Bind(static row => row.Placed.Path))
+           from laid in Laid(request.Target, placement, shown.Repeat)
+           from left in Painted(request, shown, laid)
+           let covered = toHashSet(laid.Surfaces.Bind(static row => row.Placed.Path))
            from drawn in left.IsEmpty
                ? Replaced(request, IO.pure(new Dressing(covered, None)))
                : content.Match(Some: stored => stored.Simulated(_document, shown), None: () => shown.Simulated(_document))
-                   .IterM(stage => stage.Bind(surface => Replaced(request, Dressed(left, surfaces.Mappings, surface).Map(conduit => new Dressing(covered, Some(conduit))))))
+                   .IterM(stage => stage.Bind(surface => Replaced(request, Dressed(left, laid.Mappings, surface).Map(conduit => new Dressing(covered, Some(conduit))))))
            select unit;
 
-    private IO<LaidSurfaces> Laid(MaterialTarget target, Option<MaterialPlacement> placement, Option<UnitsNet.Length> repeat) {
+    private IO<Laying> Laid(MaterialTarget target, Option<MaterialPlacement> placement, Option<UnitsNet.Length> repeat) {
         (MaterialTarget, Option<MaterialPlacement>, Option<UnitsNet.Length>) asked = (target, placement, repeat);
         return IO.lift(() => _laid.Value.Map(static held => held.Value).Filter(held => held.Asked == asked)).Bind(held => held.Match(
             Some: IO.pure,
             None: () => Scopes.Replace(_laid,
                 from rows in target.Reached(_document)
                 from mappings in placement.Traverse(place => target.Laid(_document, place, repeat, channel: 1)).As().Map(static found => found.IfNone(HashMap<Guid, TexturePlacement>()))
-                select new Laying(asked, new LaidSurfaces(rows, mappings))))).Map(static held => held.Surfaces).Scoped(Some(_scope)).OnMainThread;
+                select new Laying(asked, rows, mappings)))).Scoped(Some(_scope)).OnMainThread;
     }
 
-    private IO<Seq<ReachedSurface>> Painted(Request request, MaterialAppearance appearance, LaidSurfaces surfaces)
+    private IO<Seq<ReachedSurface>> Painted(Request request, MaterialAppearance appearance, Laying laid)
         => IO.lift(() => (_requested.Value == Some(request), _side.Value.IsSome)).Bind(state => state switch {
             (false, _) => IO.pure(Seq<ReachedSurface>()),
-            (true, false) => _painter.Match(Some: painter => painter.Paint(appearance, surfaces), None: () => IO.pure(surfaces.Rows)),
-            (true, true) => _painter.Traverse(static painter => painter.Clear).As().Map(_ => surfaces.Rows),
+            (true, false) => _painter.Match(Some: painter => painter.Paint(appearance, laid.Surfaces, laid.Mappings), None: () => IO.pure(laid.Surfaces)),
+            (true, true) => _painter.Traverse(static painter => painter.Clear).As().Map(_ => laid.Surfaces),
         }).OnMainThread;
 
     private IO<Unit> Replaced(Request request, IO<Dressing> dressed)

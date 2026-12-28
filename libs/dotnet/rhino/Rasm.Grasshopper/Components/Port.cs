@@ -33,7 +33,7 @@ public abstract record Port {
     internal Option<string> Prefix { get; init; }
     public required Access Access { get; init; }
     public required Requirement Requirement { get => Access is Access.Item && HasDefault ? Requirement.MayBeMissing : field; init; }
-    public required Wire Wire { get; init; }
+    public required PortCodec Codec { get; init; }
     public abstract Type ValueType { get; }
     public AccessVariability Variability { get; init; } = AccessVariability.None;
     public Placement Placement { get; init; } = new Placement.Wired();
@@ -52,9 +52,9 @@ public abstract record Port {
 
     internal Name Origin { get => field == Name.Empty ? Key : field; init; } = Name.Empty;
 
-    public static Port<T> Of<T>(Side side, Name key, Access access = Access.Item, Wire<T>? wire = null) where T : notnull
+    public static Port<T> Of<T>(Side side, Name key, Access access = Access.Item, PortCodec<T>? codec = null) where T : notnull
         => new Slot(key, StateShape.Worded(key.Label)).Leaf<T>(access, (side, access) is (Side.Input, Access.Item) ? Requirement.MustExist : Requirement.MayBeMissing,
-            wire ?? Wire.For<T>(side).IfNone(static () => new Wire<T>()));
+            codec ?? PortCodec.For<T>(side).IfNone(static () => new PortCodec<T>()));
 
     public static Port<T> Panel<T>(Name key, T initial, string category = "") where T : notnull
         => Of<T>(Side.Input, key) with { Default = Some(initial), Placement = new Placement.Panel(category) };
@@ -63,7 +63,7 @@ public abstract record Port {
         => Placement switch {
             Placement.Pinned { Pin: var pin } => [pin],
             Placement.Panel => [],
-            Placement.Wired or Placement.Optional or Placement.Repeated or Placement.Viewport => Wire.Pins,
+            Placement.Wired or Placement.Optional or Placement.Repeated or Placement.Viewport => Codec.Pins,
         };
 
     internal abstract bool HasDefault { get; }
@@ -133,7 +133,7 @@ public sealed record Port<T> : Port where T : notnull {
     internal override bool HasDefault => Default.IsSome;
 
     internal override string Explained
-        => Wire.Explained(string.Join(Environment.NewLine, Conversions.Present(Nomen.Info).ToSeq() + (Default || WhenEmpty).Map(static value => $"{DerivedDefaults<T>.Named(value)} when empty.").ToSeq()));
+        => Codec.Explained(string.Join(Environment.NewLine, Conversions.Present(Nomen.Info).ToSeq() + (Default || WhenEmpty).Map(static value => $"{DerivedDefaults<T>.Named(value)} when empty.").ToSeq()));
 
     internal override Port RepeatedItem(int index)
         => this with {
@@ -171,13 +171,13 @@ public sealed record Port<T> : Port where T : notnull {
         => (Placement switch {
             Placement.Panel or Placement.Pinned => Setting(at.Owner, at),
             Placement.Repeated => at.Layout.Repeated(Key)
-                .Traverse(index => Wire.Read(at, index, this, Access.Item).Bind(held => held switch {
+                .Traverse(index => Codec.Read(at, index, this, Access.Item).Bind(held => held switch {
                     Pear<T> pear => Fin.Succ<Pear<T>?>(pear),
                     null => Default.Map(static value => Garden.Pear(value)).ValueUnsafe(),
                     _ => Fault.Of(RhinoReason.Mismatched, (Key, index)),
                 }))
                 .As().Map(static object? (pears) => Garden.TwigFromPears(pears)),
-            Placement.Wired or Placement.Optional or Placement.Viewport => at.Layout.Located(this, Side.Input).Bind(index => Wire.Read(at, index, this)),
+            Placement.Wired or Placement.Optional or Placement.Viewport => at.Layout.Located(this, Side.Input).Bind(index => Codec.Read(at, index, this)),
         }).Bind(value => Checked(at, value ?? Default.Map(static object (item) => Garden.Pear(item)).ValueUnsafe())).Bind(value => (Placement, value) switch {
             (Placement.Viewport, Pear<T> pear) => at.Widgets.Find(Key.ToString()).ToFin(Fault.Of(RhinoReason.Missing, Key))
                 .Bind(instances => Conversions.Cast<WidgetInstances<T>>(instances, Key))
@@ -206,7 +206,7 @@ public sealed record Port<T> : Port where T : notnull {
                                                from stored in Session.Run(owner.Revise(Saved, fallback, _ => Fin.Succ(entered), ("Set", Nomen.Name), gesture))
                                                select entered;
         T Changed(Fin<T> offered, Guid gesture) => offered.Bind(value => Write(value, gesture)).IfFail(error => Session.Failed(error).Return(Read()));
-        Seq<Preset<T>> presets = Wire is Wire<T> { Presets.IsEmpty: false } typed
+        Seq<Preset<T>> presets = Codec is PortCodec<T> { Presets.IsEmpty: false } typed
             ? typed.Presets
             : TypeDefinition.Declared<T>().Map(static defined => defined.Presets).IfNone(DerivedDefaults<T>.Presets);
         return (Read() switch {

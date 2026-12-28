@@ -2,6 +2,7 @@ internal import Algorithms
 public import CoreGraphics
 internal import EffectsLayout
 internal import Encoding
+internal import Rendering
 public import SwiftUI
 internal import Vector
 internal import simd
@@ -9,22 +10,24 @@ internal import simd
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct PathOutline: Equatable, Sendable {
-    private struct Part: Sendable {
+    private struct Part {
         let bounds: CGRect
         let sides: [effect_layer_side]
+
+        var edge: LayerEdge { LayerEdge(source: .regions, regions: [effect_layer_region(bounds).with { region in region.sides = UInt32(sides.count) }], sides: sides) }
     }
 
     public let path: Path
     public let size: CGSize?
     public var growth: EffectLength
-    private let parts: [Part]
+    private let drawn: LayerEdge
 
     public init(_ path: Path, drawnIn size: CGSize? = nil, growth: EffectLength = 0) {
         let outline = path.cgPath.normalized(using: .winding)
         let extent = Float(max(path.boundingRect.width, path.boundingRect.height))
-        let drawings = sequence(first: extent / 2048) { held in 2 * held }.prefix(8).lazy.map { tolerance in Self.parts(of: outline, within: tolerance) }
-        (self.path, self.size, self.growth) = (path, size, growth)
-        parts = extent.isFinite && extent > 0 ? drawings.first { parts in parts.reduce(0) { count, part in count + part.sides.count } <= Int(effect_layer_most_sides) } ?? [] : []
+        let drawings = sequence(first: extent / 2048) { held in 2 * held }.prefix(8).lazy.map { tolerance in Self.edge(of: outline, within: tolerance) }
+        let fitting = extent.isFinite && extent > 0 ? drawings.first { edge in edge.sides.count <= Int(effect_layer_most_sides) } : nil
+        (self.path, self.size, self.growth, drawn) = (path, size, growth, fitting ?? LayerEdge(source: .regions))
     }
 
     public static func == (left: Self, right: Self) -> Bool { left.path == right.path && left.size == right.size && left.growth == right.growth }
@@ -55,23 +58,16 @@ extension PathOutline: Codable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension PathOutline {
-    internal func edges(in frame: EffectFrame) -> [LayerEdge] {
+    internal func edge(in frame: EffectFrame) -> LayerEdge {
         let layer = frame.bounds.size
         let scale = size.map { drawn in min(layer.width / drawn.width, layer.height / drawn.height) } ?? 1
-        let shift = size.map { drawn in CGPoint(x: (layer.width - scale * drawn.width) / 2, y: (layer.height - scale * drawn.height) / 2) } ?? .zero
-        let placed = CGAffineTransform(a: scale, b: 0, c: 0, d: scale, tx: shift.x, ty: shift.y)
-        let place = SIMD2(Float(shift.x), Float(shift.y))
-        return !scale.isFinite || scale <= 0
-            ? []
-            : parts.map { part in
-                var region = SurfaceRegion(part.bounds.applying(placed)).record(isRTL: false)
-                (region.growth, region.sides) = (Float(frame.points(growth)), UInt32(part.sides.count))
-                let sides = part.sides.map { side in effect_layer_side(corner: side.corner * Float(scale) + place, bulge: side.bulge, opens: side.opens) }
-                return LayerEdge(source: .regions, regions: [region], sides: sides)
-            }
+        let shift = size.map { drawn in SIMD2(Float(layer.width - scale * drawn.width), Float(layer.height - scale * drawn.height)) / 2 } ?? .zero
+        var edge = scale.isFinite && scale > 0 ? drawn.placed(scaledBy: Float(scale), movedBy: shift) : LayerEdge(source: .regions)
+        edge.regions = edge.regions.map { region in region.with { region in region.growth = Float(frame.points(growth)) } }
+        return edge
     }
 
-    private static func parts(of outline: CGPath, within tolerance: Float) -> [Part] {
+    private static func edge(of outline: CGPath, within tolerance: Float) -> LayerEdge {
         VectorSegment.contours(of: outline, closingOpenSubpaths: true).compactMap { contour -> Part? in
             let bends = contour.flatMap { segment in segment.quadratics(within: tolerance) }
             let corners = bends.flatMap { bend in arcs(bend.p0, bend.p1, bend.p2) }
@@ -83,10 +79,10 @@ extension PathOutline {
                 let closed = corners + [(corner: first.corner, bulge: 0)]
                 return Part(bounds: bounds, sides: closed.enumerated().map { index, side in effect_layer_side(corner: side.corner, bulge: side.bulge, opens: index == 0 ? 1 : 0) })
             }
-        }.reduce([]) { held, part in
+        }.reduce([Part]()) { held, part in
             let (apart, met) = held.partitioned { other in other.bounds.intersects(part.bounds) }
             return apart + [met.reduce(part) { joined, other in Part(bounds: joined.bounds.union(other.bounds), sides: joined.sides + other.sides) }]
-        }
+        }.map(\.edge).joined(source: .regions)
     }
 
     private static func arcs(_ start: SIMD2<Float>, _ control: SIMD2<Float>, _ end: SIMD2<Float>, depth: Int = 6) -> [(corner: SIMD2<Float>, bulge: Float)] {
@@ -101,8 +97,7 @@ extension PathOutline {
             let middle = (first + second) / 2
             return arcs(start, first, middle, depth: depth - 1) + arcs(middle, second, end, depth: depth - 1)
         default:
-            let inner = far * start + span * control + near * end
-            let joint = inner / (near + far + span)
+            let joint = (far * start + span * control + near * end) / (near + far + span)
             return [(start, turned(leaving, joint - start)), (joint, turned(chord, end - joint))]
         }
     }

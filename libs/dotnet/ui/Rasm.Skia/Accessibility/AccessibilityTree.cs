@@ -115,7 +115,7 @@ internal sealed class AccessibilityProjection(PaneTree tree, HashSet<Seq<Key>> o
         AccessibilityProperties described = collapsedFace.Map(child => own.Combine(child.View.Accessibility) with {
             Role = child.View.Accessibility.Role == Some(AccessibilityRole.MenuButton) ? child.View.Accessibility.Role : own.Role,
         }).IfNone(own);
-        Phase phase = collapsedFace.Map(child => Phase.Of(
+        ViewPhase phase = collapsedFace.Map(child => ViewPhase.Of(
             layout.Style.Phase.Marks.TryAdd(layout.Style.Phase.Tone).Union(child.Style.Phase.Marks).TryAdd(child.Style.Phase.Tone)))
             .IfNone(layout.Style.Phase);
         AccessibilityProperties merged = described.Combine(scope.Inherited);
@@ -202,7 +202,7 @@ internal sealed class AccessibilityProjection(PaneTree tree, HashSet<Seq<Key>> o
             let span = text.Written.Spans[head]
             let role = span.Role.Exists(static held => held.Is(StyleRole.Link)) ? AccessibilityRole.Link : AccessibilityRole.Button
             let masked = secret || Masked(text, head)
-            let phase = Phase.Of(layout.Style.Phase.Marks.Remove(StyleState.Focused).TryAdd(layout.Style.Phase.Tone)
+            let phase = ViewPhase.Of(layout.Style.Phase.Marks.Remove(StyleState.Focused).TryAdd(layout.Style.Phase.Tone)
                 .Union(span.States).Union(tree.Pass.Live.Find(owner.Path).IfNone([])))
             let label = masked ? None : Optional(string.Concat(text.Written.Spans.Skip(head).TakeWhile(held => held.Interaction == span.Interaction).Map(static held => held.Text)).TrimOrNullify())
             select new AccessibilityNode(new Key.Path(owner.Path), new() { Role = role, Label = label, Secret = masked },
@@ -291,7 +291,7 @@ internal sealed class AccessibilityProjection(PaneTree tree, HashSet<Seq<Key>> o
                       select (grid.Along, tick.Value)).GroupBy(static line => line.Along, static line => line.Value)
             .Select(static lines => (lines.Key, toSeq(lines.Distinct()).Strict())));
 
-    private static (AccessibilityProperties Properties, bool Navigable) Text(LayoutNode layout, Phase phase, Option<InteractionOwner> control, AccessibilityProperties stated, bool secret) {
+    private static (AccessibilityProperties Properties, bool Navigable) Text(LayoutNode layout, ViewPhase phase, Option<InteractionOwner> control, AccessibilityProperties stated, bool secret) {
         Option<Interaction.Enter> entry = control.Bind(static owner => owner.Interaction is Interaction.Enter enter ? Some(enter) : None);
         Option<Interaction.Select> selectable = control.Bind(static owner => owner.Interaction is Interaction.Select select ? Some(select) : None);
         bool navigable = entry.IsSome || selectable.IsSome || stated.Selection.IsSome;

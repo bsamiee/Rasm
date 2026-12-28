@@ -122,7 +122,7 @@
 
     <ItemGroup Label="Rhino for Unix" Condition="'$(TargetPlatformIdentifier)' == ''">
         <Compile Include="$(MSBuildThisFileDirectory)Unix.cs" Link="Host/Unix.cs" />
-        <NativeLibrary Include="rasm-background" Inserted="true" AddressSanitizerRuntimeSidecar=".asan-runtime" />
+        <NativeLibrary Include="rasm-background" RuntimeIdentifiers="$(MacOSRuntimeIdentifier)" Inserted="true" AddressSanitizerRuntimeSidecar=".asan-runtime" />
         <_RhinoMacAssembly Include="$(RhinoMacAssemblies)/System.Drawing.Common.dll" />
         <Reference Include="@(_RhinoMacAssembly)" ExternallyResolved="true" Private="false" />
         <NxExternalPath Include="@(_RhinoMacAssembly)" />
@@ -254,7 +254,7 @@
 
     <Target Name="ResolveRhinoAddressSanitizerRuntime" Condition="'$(_IsHostTargetFramework)' == 'true' and '$(TargetPlatformIdentifier)' == '' and '$(Configuration)' == 'xcode-asan'">
         <ItemGroup>
-            <_RhinoAddressSanitizerSidecar Include="@(NativeAsset->WithMetadataValue('RuntimeIdentifier', '$(_NativeRuntimeIdentifier)')->WithMetadataValue('Preset', '$(NativePreset)')->HasMetadata('AddressSanitizerRuntimeSidecar')->'%(FullPath)%(AddressSanitizerRuntimeSidecar)')" />
+            <_RhinoAddressSanitizerSidecar Include="@(NativeAsset->HasMetadata('AddressSanitizerRuntimeSidecar')->'%(FullPath)%(AddressSanitizerRuntimeSidecar)')" />
         </ItemGroup>
         <Error Condition="'@(_RhinoAddressSanitizerSidecar->Count())' != '1' or !Exists('@(_RhinoAddressSanitizerSidecar)')" Text="Build the xcode-asan Rhino background library before running $(MSBuildProjectName); its compiler must publish the AddressSanitizer runtime at '@(_RhinoAddressSanitizerSidecar)'." />
         <ReadLinesFromFile File="@(_RhinoAddressSanitizerSidecar)">
@@ -285,7 +285,7 @@
             <_CheckerLibrary Include="$(_XcodeDeveloperDirectory)/usr/lib/libMainThreadChecker.dylib" />
         </ItemGroup>
         <ItemGroup Condition="'$(TargetPlatformIdentifier)' == '' and $([MSBuild]::IsOSPlatform(`OSX`))">
-            <_InsertedLibrary Include="@(_RhinoAddressSanitizerRuntime);@(_CheckerLibrary);@(NativeAsset->WithMetadataValue('Inserted', 'true')->'$(TargetDir)%(Filename)%(Extension)'->Distinct())" />
+            <_InsertedLibrary Include="@(_RhinoAddressSanitizerRuntime);@(_CheckerLibrary);@(NativeAsset->WithMetadataValue('Inserted', 'true')->'$(TargetDir)%(Filename)%(Extension)')" />
             <RuntimeEnvironmentVariable Include="DYLD_INSERT_LIBRARIES" Value="@(_InsertedLibrary, ':')" Condition="'@(_InsertedLibrary)' != ''" />
             <RuntimeEnvironmentVariable Include="DYLD_FALLBACK_LIBRARY_PATH;DYLD_FALLBACK_FRAMEWORK_PATH" Value="$(_RhinoFrameworks)" />
         </ItemGroup>

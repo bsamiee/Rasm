@@ -113,6 +113,13 @@ public sealed record CommandItem<TAction>(CommandPresentation Presentation) wher
            from marked in Marked.Traverse(rule => rule.Holds(document)).As()
            select (enabled, marked);
 
+    [Description("The same item over another kind of action, as a node of Rhino's Object Manager runs one on the nodes selected")]
+    public CommandItem<TOut> Map<TOut>(Func<TAction, TOut> change) where TOut : notnull
+        => new(Presentation) {
+            Action = Action.Map(change), Alternate = Alternate.Map(press => press.Map(change)), Groups = Groups.Map(group => group.Map(item => item.Map(change)).Strict()).Strict(),
+            Exclusive = Exclusive, Link = Link, Flyout = Flyout, Enabled = Enabled, Marked = Marked,
+        };
+
     [Description("What a left and a right click run where a platform is reached")]
     public (Option<CommandItem<TAction>> Left, Option<CommandItem<TAction>> Right) Clicks(Func<HostPlatforms, bool> reached) {
         bool Runs(CommandItem<TAction> press) => reached(Presentation.Platforms) && reached(press.Presentation.Platforms) && press.Action.IsSome;

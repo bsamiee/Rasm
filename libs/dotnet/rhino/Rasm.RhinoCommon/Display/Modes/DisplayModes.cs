@@ -177,11 +177,11 @@ public static class DisplayModes {
            select renewed;
 
     private static IO<bool> KeepsPipeline(Guid mode)
-        => With(mode, static held => IO.lift(() => held.IsTechnical)).Bind(technical => technical ? IO.pure(true)
+        => With(mode, static held => IO.lift(() => held.IsTechnical)).Bind(technical => technical ? IO.pure(value: true)
             : (from concept in Concept
                from table in ModeStore.Existing(mode)
                select mode == concept || table.Bind(static rows => rows.Id(ModeKey.DerivedFrom)) == Some(concept))
-                | @catch(static error => error.Only(RhinoReason.Missing) || error.Only(RhinoReason.Unsupported), static _ => IO.pure(false)));
+                | @catch(static error => error.Only(RhinoReason.Missing) || error.Only(RhinoReason.Unsupported), static _ => IO.pure(value: false)));
 
     // --- [FILES]
 

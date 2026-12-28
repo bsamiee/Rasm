@@ -14,7 +14,7 @@ from numpy.typing import NDArray
 
 from rasm.materials.baking.positions import uv_densities
 from rasm.materials.interchange.trees import float_values
-from rasm.materials.interchange.values import Receiver
+from rasm.materials.interchange.values import Receiver, texture_box
 from rasm.records.iterables import grouped
 from rasm.textures.errors import MaterialXError
 
@@ -186,9 +186,7 @@ def drawn_charts(prim: object, meshes: tuple[bpy.types.Mesh, ...], /, *, renamed
     charts = {uv.name: name for mesh in meshes for uv in mesh.uv_layers for name in (primvar(uv.name),) if name in names}
     primary = {"st"} if renamed else {name for chart, name in charts.items() if chart in active} or (names if len(names) == 1 else {""})
     densities = {charts[chart]: density for mesh in meshes for chart, density in uv_densities(mesh).items() if chart in charts}
-    spans = ((numpy.asarray(mesh.texspace_location, numpy.float64), numpy.asarray(mesh.texspace_size, numpy.float64)) for mesh in meshes)
-    bounds = _only({(float_values(center - size), float_values(2.0 * size)) for center, size in spans}, None)
-    return Receiver(charts={name: name for name in names} | charts, primary=_only(set(primary), ""), densities=densities, bounds=bounds)
+    return Receiver(charts={name: name for name in names} | charts, primary=_only(set(primary), ""), densities=densities, bounds=_only(set(map(texture_box, meshes)), None))
 
 
 # --- [TANGENTS]

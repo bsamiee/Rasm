@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Globalization;
 using System.Numerics;
 using Darkroom.Filmstrips;
@@ -10,6 +11,7 @@ using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Effects;
+using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Frames;
@@ -20,6 +22,7 @@ using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Figures;
+using Rasm.Skia.Input;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
@@ -58,20 +61,20 @@ internal static class Overlays {
     private static readonly ElementStyle s_backdrop = new(s_veil) {
         Rules = new([(s_veil, new ViewStyle {
             Backdrop = new Backdrop.Blur(new StyleLength(40f)) { Saturation = 1.3d },
-            Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Ground { Alpha = Fraction.Create(0.8f) })),
+            Fills = Seq<Paint>(new ColorValue.Ground { Alpha = Fraction.Create(0.8f) }),
             Lengths = [(LengthProperty.Inset, new StyleLength(34f))],
         })]),
     };
     private static readonly ColorValue s_ink = new ColorValue.Ink(Ink.Strong);
     private static readonly ViewStyle s_pointed = new() {
-        Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Ground { Alpha = Fraction.Create(0.83f) })),
+        Fills = Seq<Paint>(new ColorValue.Ground { Alpha = Fraction.Create(0.83f) }),
         Opacity = Fraction.MaxValue,
     };
     private static readonly ViewStyle s_focused = new() { Strokes = Seq(new Stroke(s_ink)) };
     internal static Backdrop.Blur Glass { get; } = new(Gap.Group);
     internal static ViewStyle Frost { get; } = ViewStyle.Unpainted with {
         Backdrop = Glass,
-        Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Ground())),
+        Fills = Seq<Paint>(new ColorValue.Ground()),
         Text = s_ink,
     };
     private static readonly ViewStyle s_active = ViewStyle.Contrasting(s_ink);
@@ -81,12 +84,12 @@ internal static class Overlays {
     };
     private static readonly StyleSheet s_buttons = new([
         (s_tile, ViewStyle.Unpainted with {
-            Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Ground { Alpha = Fraction.Create(0.575f) })),
+            Fills = Seq<Paint>(new ColorValue.Ground { Alpha = Fraction.Create(0.575f) }),
             Text = s_ink,
             Lengths = [(LengthProperty.Radius, new StyleLength(4f)), (LengthProperty.Stroke, new StyleLength(1f))],
             States = [
                 (StyleState.Hovered, s_pointed),
-                (StyleState.Pressed, new ViewStyle { Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Ground())) }),
+                (StyleState.Pressed, new ViewStyle { Fills = Seq<Paint>(new ColorValue.Ground()) }),
                 (StyleState.Chosen, s_pointed with { Strokes = Seq(new Stroke(PanelInterface.Inked(Fraction.Create(0.42f)))) }),
                 (StyleState.Focused, s_focused),
             ],
@@ -230,13 +233,13 @@ internal static class Overlays {
     [Description("The loupe over the place that is held, while the pointer is on a control or a control is dragged")]
     public static Pane<Workspace> HeldLoupe { get; } = new(nameof(HeldLoupe), new Place.Floating(UnitPoint.Center) { Overlaps = true },
         static (workspace, state, session, theme) =>
-            from away in guard(session.Spot.Bind(workspace.Picture.Projected).IsNone, unit).ToOption()
+            from away in Conversions.Present(session.Spot.Bind(workspace.Picture.Projected).IsNone, unit)
             from staged in Staged(workspace, session, theme, workspace.View.Spot)
             from lens in Lens(workspace, session, workspace.View.Spot, state.Format.Culture)
             let apart = theme.Points(Gap.Group) + LensSide / 2f
             let right = staged.At.X + apart + LensSide / 2f <= staged.Bounds.Right
             let below = staged.At.Y + apart + LensSide / 2f <= staged.Bounds.Bottom
-            select new View.Plotted(PlotPlane.Cartesian.Unit,
+            select (View)new View.Plotted(PlotPlane.Cartesian.Unit,
                 Ring(s_focusHalo, staged.Bounds, staged.At, theme.Control / 4f), Ring(s_focusLine, staged.Bounds, staged.At, theme.Control / 4f),
                 new Positioned(Shared(staged.Bounds, staged.At + new Vector2(right ? apart : -apart, below ? apart : -apart)), new View.Layers(lens) { BoxSizing = s_lens }) { Align = UnitPoint.Center }) {
                 Style = s_focus,
@@ -273,7 +276,8 @@ internal static class Overlays {
                 .Map(job => Wording.Write(culture, "Run.RowFrame", ("current", int.Min(job.Job.Saved + 1, current.Frames)), ("total", current.Frames))),
             _ when session.Tool == PanelInterface.Picture && workspace.ShowsModel(session) => Some(Wording.Write(culture, "Strip.Model")),
             _ when SceneLighting.HasOlderPicture(workspace) => Some(Wording.Write(culture, "SceneLight.RenderEarlier")),
-            _ => None,
+            _ => workspace.Chosen.Filter(_ => session.Tool == PanelInterface.Picture).Bind(entry => entry.Look.Bind(workspace.Looks.FindStack)
+                .Map(look => Wording.Write(culture, "Picture.OwnLook", ("view", entry.Label), ("look", look.DisplayName(culture))))),
         };
 
     private static View.Text GradeRefusal(Workspace workspace, Error error, CultureInfo culture)
@@ -309,12 +313,14 @@ internal static class Overlays {
 
     private static Option<View> Lens(Workspace workspace, SessionView session, UnitPoint center, CultureInfo culture)
         => workspace.Picture.Frame.Map(frame => workspace.StackFor(session).Match<View>(
-            Succ: stack => workspace.Shown(session, stack) is var kind && (workspace.View.ViewportComparison.IsSome || workspace.View.CornerHeld || workspace.ShowsModel(session)
-                || kind is PictureKind.Keyed { Against: CompareSide.Model }
-                || (session.Tool == PanelInterface.Picture && !workspace.View.Plain && (workspace.View.Proof.Exists(static proof => proof is PicturePreview.Layer { Mode: LayerProof.Difference })
-                    || workspace.View.Tool.Exists(static tool => tool is PictureTool.Strip or PictureTool.Part or PictureTool.Vary))))
-                ? new View.Text(Wording.Write(culture, "Rail.LoupeSingle")) { Role = TypeRole.Body, Style = StyleRole.Caption }
-                : Magnified(workspace, frame, kind, center),
+            Succ: stack => {
+                PictureKind kind = workspace.Shown(session, stack);
+                return workspace.View.ViewportComparison.IsSome || workspace.View.CornerHeld || workspace.ShowsModel(session) || kind is PictureKind.Keyed { Against: CompareSide.Model }
+                    || (session.Tool == PanelInterface.Picture && !workspace.View.Plain && (workspace.View.Proof.Exists(static proof => proof is PicturePreview.Layer { Mode: LayerProof.Difference })
+                        || workspace.View.Tool.Exists(static tool => tool is PictureTool.Strip or PictureTool.Part or PictureTool.Vary)))
+                    ? new View.Text(Wording.Write(culture, "Rail.LoupeSingle")) { Role = TypeRole.Body, Style = StyleRole.Caption }
+                    : Magnified(workspace, frame, kind, center);
+            },
             Fail: error => GradeRefusal(workspace, error, culture)));
 
     private static View.Layers Magnified(Workspace workspace, GradedFrame frame, PictureKind kind, UnitPoint center) {
@@ -364,7 +370,7 @@ internal static class Overlays {
     }
 
     [Description("How the picture is looked at and what opens over it, stated once for the keyboard, the search and a macro")]
-    internal static Seq<Row<Workspace>> Commands { get; } = [
+    internal static Seq<Row<Workspace>> Commands => [
         Row.Of(static (Workspace workspace) => workspace.View.Plain).Styled(keys: Some<Shortcut>(new Shortcut.Held('\\') { Modifiers = KeyModifiers.None })),
         Row.Of(static (Workspace workspace) => workspace.View.Loupe).Styled(keys: Some<Shortcut>(new Shortcut.Held('z') { Modifiers = KeyModifiers.Option })),
         Row.Of<Workspace, Fraction>("Across", static workspace => Some(workspace.View.Spot.X), static (workspace, share) => At(workspace, new UnitPoint(share, workspace.View.Spot.Y))),
@@ -373,12 +379,13 @@ internal static class Overlays {
         Light.Row, Compare.Row, Levels.Row, Layers.Row, Frame.Row, .. Filmstrip.Commands, Done(LocalText.Culture) with { Shown = static workspace => workspace.View.Tool.IsSome },
     ];
 
-    [Description("Moves the held place by one pixel, with Shift by all the loupe shows")]
-    internal static Seq<Row<Workspace>> Steps { get; } = Seq((ConsoleKey.LeftArrow, -Vector2.UnitX), (ConsoleKey.RightArrow, Vector2.UnitX), (ConsoleKey.UpArrow, -Vector2.UnitY), (ConsoleKey.DownArrow, Vector2.UnitY))
-        .Bind(static way => Seq((KeyModifiers.Option, 1f), (KeyModifiers.Option | KeyModifiers.Shift, RenderPicture.LoupeSide)).Map<Row<Workspace>>(step =>
-            Row.Change<Workspace>($"{nameof(Steps)}.{way.Item1}.{step.Item2}", workspace => workspace.Picture.RequiredFrame.Map(frame =>
-                At(workspace, UnitPoint.Clamped(workspace.View.Spot.Vector + step.Item2 * way.Item2 / new Vector2(frame.Extent.Width, frame.Extent.Height)))))
-                .Styled(keys: Some<Shortcut>(new Shortcut.Pressed(way.Item1) { Modifiers = step.Item1 })) with { Shown = static workspace => workspace.View.Loupe })).Strict();
+    [Description("Moves the held place by a pixel, or with Shift by all the loupe shows")]
+    internal static Seq<Row<Workspace>> Steps => Seq((ConsoleKey.LeftArrow, "Rail.StepLeft", -Vector2.UnitX), (ConsoleKey.RightArrow, "Rail.StepRight", Vector2.UnitX),
+            (ConsoleKey.UpArrow, "Rail.StepUp", -Vector2.UnitY), (ConsoleKey.DownArrow, "Rail.StepDown", Vector2.UnitY))
+        .Bind(static way => Seq((KeyModifiers.Option, 1), (KeyModifiers.Option | KeyModifiers.Shift, RenderPicture.LoupeSide)).Map<Row<Workspace>>(step =>
+            Row.Change<Workspace>(Wording.Write(LocalText.Culture, way.Item2, ("count", step.Item2)), workspace => workspace.Picture.RequiredFrame.Map(frame =>
+                At(workspace, UnitPoint.Clamped(workspace.View.Spot.Vector + step.Item2 * way.Item3 / new Vector2(frame.Extent.Width, frame.Extent.Height)))))
+                .Styled(keys: Some<Shortcut>(new Shortcut.Pressed(way.Item1) { Modifiers = step.Item1 })) with { Shown = static workspace => workspace.View.Loupe }));
 
     internal static Workspace At(Workspace workspace, UnitPoint place) => workspace with { View = workspace.View with { Spot = place } };
 

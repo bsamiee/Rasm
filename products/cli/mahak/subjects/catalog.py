@@ -5,19 +5,19 @@ import copy
 from functools import partial
 from itertools import chain, starmap
 from pathlib import Path
+import re
 from typing import Final
 
 from expression import Error, Ok
 from expression.extra.result import catch
 import msgspec
 
-from rasm.bindings.listing import named
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.captures import Capture, captured, MANIFEST, pictured, pictures
 from rasm.mahak.subjects.designs import Design, Entry
-from rasm.mahak.subjects.maps import mapped
+from rasm.mahak.subjects.maps import mapped, SUPPLIED
 from rasm.mahak.subjects.sources import Lookup, Place, Provenance, spelled, Subject
-from rasm.records.faults import Fault, Faults, Outcome, Reason
+from rasm.records.faults import Fault, Faults, named, Outcome, Reason
 from rasm.records.files import read_bytes
 from rasm.records.iterables import grouped
 from rasm.records.structs import layered
@@ -47,7 +47,7 @@ class Catalog(Lookup, frozen=True, kw_only=True):
         name, said = _parted(self.folder, word)
         match self.found(name), Entry.chain(word):
             case Ok(path), _:
-                return self.read(Place.of(path, said))
+                return self.read(Place.of(path, said.removeprefix("#")))
             case Error((Fault(reason=Reason.ABSENT),)), Entry() as chained if self.presets:
                 return (self.entered(chained, word, Place(path=self.folder, word=word)),)
             case Error((Fault(reason=Reason.ABSENT, cause=None) as lost,)), chained:
@@ -70,14 +70,15 @@ class Catalog(Lookup, frozen=True, kw_only=True):
 
     def listed(self, place: Place, /) -> tuple[Outcome[Subject], ...]:
         """Recognizes a folder with a list or a manifest in it, or a file that is no picture."""
-        alone = place.path.is_file() and not pictures(place.files)
-        files = place.files if alone else tuple(filter(Path.is_file, (place.path / name for name in (LIST, MANIFEST))))
-        return self.entries(read_bytes(files[0]), copy.replace(place, path=files[0])) if files else ()
+        documents = (path for path in (place.path, place.path / LIST, place.path / MANIFEST) if path.is_file() and not pictures((path,)))
+        return next((self.entries(read_bytes(path), copy.replace(place, path=path)) for path in documents), ())
 
     def nested(self, place: Place, /) -> tuple[Outcome[Subject], ...]:
-        """Takes a folder nothing else recognizes for the only one in it, or for the lists below it."""
+        """Takes a folder nothing else recognizes for the lists in it, else for the only folder in it, else for the documents below it."""
         folders, kinds = tuple(filter(Path.is_dir, place.files)), sorted({file.suffix.lower() for file in place.files} - {""})
-        inner = folders if len(folders) == 1 else sorted(place.path.rglob(LIST)) or sorted(place.path.rglob("*.json"))
+        documents = tuple(file for file in sorted(place.path.rglob("*.json")) if file.name != SUPPLIED)
+        lists, beside = tuple(file for file in documents if file.name == LIST), tuple(file for file in documents if file.parent == place.path)
+        inner = lists or beside or (folders if len(folders) == 1 else documents)
         has = (folders, f"Each folder in it is a word of its own: {', '.join(map(spelled, folders))}"), (kinds, f"It has {', '.join(kinds)}")
         nothing = Fault.of(Reason.ABSENT, place.path, next((text for held, text in has if held), None), member="picture, clip, map set, manifest or list this reads")
         return tuple(chain.from_iterable(self.read(Place.of(path, place.said)) for path in inner)) or (Error(nothing),)
@@ -93,18 +94,24 @@ class Catalog(Lookup, frozen=True, kw_only=True):
             return catch(msgspec.json.Decoder(tuple[Entry, ...] | Entry).decode, exception=msgspec.DecodeError)(raw).map_error(partial(Fault.of, Reason.INVALID, path))
 
         def only(name: str, rows: tuple[Entry, ...], /) -> Outcome[Subject]:
-            row, *others = rows
-            if others:
-                return Error(Fault.of(Reason.INVALID, path, f"{len(rows)} rows are named {name}"))
-            called = copy.replace(place, word=f"{spelled(path)}#{place.said or name}", said=said)
-            return near.entered(copy.replace(row, families=row.families | {title}), f"{title}/{name}", called).map_error(partial(owned, f"{title}/{name}"))
+            match rows:
+                case (Entry(candidate="", captures=(), stages=()),):
+                    return Error(Fault.of(Reason.UNMET, f"{title}/{name}", member="either a candidate, captures or the stages of a design"))
+                case (row,):
+                    called = copy.replace(place, word=f"{spelled(path)}#{place.said or name}", said=said)
+                    return near.entered(copy.replace(row, families=row.families | {title}), f"{title}/{name}", called).map_error(partial(owned, f"{title}/{name}"))
+                case several:
+                    return Error(Fault.of(Reason.INVALID, path, f"{len(several)} rows are named {name}"))
 
         def read(held: tuple[Entry, ...] | Entry, /) -> tuple[Outcome[Subject], ...]:
-            if isinstance(held, Entry):
-                return (near.entered(held, held.name or title, place),)
-            rows = grouped((row.name or Path(row.candidate.partition("#")[0]).stem or f"{at}", row) for at, row in enumerate(held, 1))
-            asked = (named(rows, chosen, path).bind(partial(only, chosen)),) if chosen else tuple(starmap(only, rows.items()))
-            return asked if rows else (Error(Fault.of(Reason.ABSENT, path, member="row")),)
+            match held:
+                case Entry():
+                    return (near.entered(held, held.name or title, place),)
+                case ():
+                    return (Error(Fault.of(Reason.ABSENT, path, member="row")),)
+                case several:
+                    rows = grouped((row.name or Path(row.candidate.partition("#")[0]).stem or f"{at}", row) for at, row in enumerate(several, 1))
+                    return (named(path, chosen, rows).bind(partial(only, chosen)),) if chosen else tuple(starmap(only, rows.items()))
 
         return content.bind(decoded).map(read).default_with(lambda faults: (Error(faults),))
 
@@ -114,7 +121,7 @@ class Catalog(Lookup, frozen=True, kw_only=True):
         match entry:
             case Entry(candidate="", stages=()):
                 origin, variant = Capture(provenance=layered(entry.provenance, Provenance(specimen=entry.name))), ""
-                found = captured(near, place, tuple(row.over(origin) for row in entry.captures or (Capture(),)))
+                found = captured(near, place, tuple(layered(row, origin) for row in entry.captures or (Capture(),)))
             case Entry(candidate="", captures=()):
                 own = entry.variant(variant) if variant else Ok(entry)
                 designs = own.map(lambda held: Entry(formed=held.formed, weathered=held.weathered, fields=held.fields, chains=held.chains, variants=held.variants, source=held.source))
@@ -130,16 +137,22 @@ class Catalog(Lookup, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _parted(folder: Path, word: str, /) -> tuple[str, str]:
-    name, _, said = word.partition("#")
-    return (word, "") if (folder / Path(word).expanduser()).exists() else (name, said)
+def _there(path: Path, /) -> bool:
+    """Whether something lies at a path. No file has a name as long as a design in JSON, which the system refuses to look up."""
+    return catch(Path.exists, exception=OSError)(path).default_value(value=False)
+
+
+def _parted(folder: Path, word: str, mark: str = "#", /) -> tuple[str, str]:
+    """Parts the name in a word from the rest: at the last mark a path ends before, as a file can hold one in its name, else at the first."""
+    ends = tuple((word[: found.start()], word[found.start() :]) for found in re.finditer(rf"{mark}|\Z", word))
+    return next((parts for parts in reversed(ends) if _there(folder / Path(parts[0]).expanduser())), ends[0])
 
 
 def lasting(word: str, /) -> str:
-    """Spells a word that names a file so that it names it from any folder, with what stands behind it."""
-    name, said = _parted(Path(), word)
+    """Spells a word that names a file so that it names it from any folder, with what stands behind it or, as in `noon.exr:60`, the side a sky is turned to."""
+    name, rest = _parted(Path(), word, r"#|:(?=-?\d{1,3}\Z)")
     path = Path(name).expanduser()
-    return "#".join(filter(None, (spelled(path.resolve()), said))) if path.exists() else word
+    return f"{spelled(path.resolve())}{rest}" if _there(path) else word
 
 
 def owned(name: str, faults: Faults, /) -> Faults:

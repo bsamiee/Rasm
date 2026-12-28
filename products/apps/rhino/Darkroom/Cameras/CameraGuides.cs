@@ -36,7 +36,7 @@ internal static class CameraGuides {
                 from valid in CameraRail.Through(vertices, points.Smooth, points.Closed)
                 select workspace with {
                     Queue = workspace.Queue.Replaced(held with { Series = Some(drawn.Series.With(drawn.Path.Redrawn(points))) }),
-                    View = workspace.View with { PinnedPrints = [], PinnedGrade = None },
+                    View = workspace.View with { Pinned = None },
                 }),
         };
     }
@@ -48,7 +48,7 @@ internal static class CameraGuides {
            select Vertices(entry.Id, held.Target).In(state);
 
     internal static Widget RailHandles(WidgetState<Workspace> state, QueuedRender entry, bool guides) {
-        return Monoid.combine(Seq(false, true).Choose(target => Drawn(entry, target).Map(drawn => Draw(drawn.Points, target))));
+        return Monoid.combine(Seq(a: false, b: true).Choose(target => Drawn(entry, target).Map(drawn => Draw(drawn.Points, target))));
 
         Widget Draw(CameraPath.FromPoints path, bool target) {
             Bound<Seq<Point3d>> vertices = state.Of(Vertices(entry.Id, target));

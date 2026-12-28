@@ -111,7 +111,7 @@ internal static class Filmstrip {
     private static readonly ViewStyle s_lit = ViewStyle.Unpainted with {
         Opacity = Fraction.MaxValue,
         Text = new ColorValue.Ink(Ink.Strong),
-        Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Ink(Ink.Strong) { Alpha = Fraction.Create(0.14f) })),
+        Fills = Seq<Paint>(new ColorValue.Ink(Ink.Strong) { Alpha = Fraction.Create(0.14f) }),
     };
     private static readonly StyleSheet s_film = new([
             (s_surface, ViewStyle.Unpainted with {
@@ -218,6 +218,8 @@ internal static class Filmstrip {
 
     // --- [COMMANDS]
 
+    internal static Seq<Row<Workspace>> Commands => [Lay(new StripSource.Looks()), Styles, Every];
+
     private static Seq<Command<Workspace>> Modes(StripSource picture, bool views = false)
         => Seq<(StripContent Mode, string Icon)>((new StripContent.Bands(picture), picture is StripSource.Strengths ? "Steps" : "Looks"), (new StripContent.Views(), "Views"))
             .Map<Command<Workspace>>(row => Row.Change<Workspace>(Label(row.Mode), held => {
@@ -284,6 +286,8 @@ internal static class Filmstrip {
 
         Seq<Command<Option<Looks.Look.Stack>>> Actions(Looks.Look.Stack held) => [
                     Row.Run<Option<Looks.Look.Stack>>(Wording.Write(culture, "Strip.Apply"), _ => ChooseLook(workspace, held)),
+                    .. workspace.Chosen.Map(entry => Row.Run<Option<Looks.Look.Stack>>(Wording.Write(culture, "Strip.ThisView", ("view", entry.Label)),
+                        _ => ViewRows.Dressed(workspace, entry.Id, Some(held)))).ToSeq(),
                     Row.Run<Option<Looks.Look.Stack>>(Wording.Write(culture, "Strip.CompareSteps"), _ => TestStrip.Open(workspace, new StripSource.LookSettings(held.Id))),
                     Row.Run<Option<Looks.Look.Stack>>(Wording.Write(culture, "Strip.Compare"), _ => TestStrip.Open(workspace, new StripSource.Looks(), Some(held.Id))),
                     Row.Run<Option<Looks.Look.Stack>>(Wording.Write(culture, "Strip.All"), _ => EffectGallery.ApplyLook(workspace, held)

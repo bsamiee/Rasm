@@ -13,6 +13,7 @@ using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Video;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render;
@@ -264,6 +265,9 @@ internal closed record OutputTarget {
                from metadata in Metadata(print.Document, Some(camera), Some(resolution))
                from written in Write(print, stack, resolution.Paper(print.Camera.Pixels).Map(static paper => paper.Width), metadata, stream)
                select written));
+
+    internal IO<Unit> Encoded(RenderedView print, EffectChain stack, Stream stream, Option<PrintResolution> resolution = default)
+        => IO.lift(Encoder(print, stack, resolution)).Bind(file => file.Encode(stream));
 
     internal static IO<PrintResolution> Resolution(RhinoDoc doc) => RenderSettingsSource.Read(doc, static settings => IO.lift(() => PrintResolution.Of(settings)));
 

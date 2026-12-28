@@ -196,7 +196,7 @@ inline auto material_glass_forming::guide(const Surface_location at) const -> St
     return radius > 0.0F ? spun() : straight_guide(at, direction);
 }
 
-inline auto material_glass_forming::operator()(const Surface_location at, const Pattern_period period) const -> Dual<2> {
+[[gnu::always_inline]] inline auto material_glass_forming::operator()(const Surface_location at, const Pattern_period period) const -> Dual<2> {
     const Strand_guide path = guide(at);
     const auto middle = [&] {
         const auto torn = [&] {
@@ -228,7 +228,7 @@ inline auto material_glass_forming::operator()(const Surface_location at, const 
 
 // --- [IMPRESSED_FIGURES]
 
-inline auto material_glass_roller::operator()(const Surface_location at, const Pattern_period period) const -> Dual<2> {
+[[gnu::always_inline]] inline auto material_glass_roller::operator()(const Surface_location at, const Pattern_period period) const -> Dual<2> {
     const auto filled_in = with<&field_pressing::depth, &field_pressing::fillet>(figure, figure.depth * (1.0F - chill), figure.fillet + 0.25F * chill * figure.pitch.x);
     const Dual<2> engraved = filled_in(at, period, figure.corners.first);
     const auto printed = [&] {
@@ -240,7 +240,7 @@ inline auto material_glass_roller::operator()(const Surface_location at, const P
     return girth > 0.0F && joint != 0.0F ? engraved + printed() : engraved;
 }
 
-inline auto material_glass_trails::operator()(const Surface_location at, const Pattern_period period) const -> Dual<2> {
+[[gnu::always_inline]] inline auto material_glass_trails::operator()(const Surface_location at, const Pattern_period period) const -> Dual<2> {
     const auto laid = [&] {
         const Surface_location swayed = sway > 0.0F ? at.moved(float3(bearing(threads.orientation + M_PI_2_F), 0.0F), undulation(at, float3(reach), threads.seed) * sway) : at;
         const Strand_guide path = straight_guide(swayed, 0.0F, period);

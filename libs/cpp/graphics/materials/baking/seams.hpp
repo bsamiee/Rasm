@@ -33,11 +33,10 @@ struct Seams {
     static constexpr auto least_side = 2U * (2U + clearance);
 
     explicit Seams(Stages& formed)
-        : recorder{formed.recorder}, stages{formed} {}
+        : stages{formed} {}
 
     Seams(const Seams&) = delete;
 
-    Recorder& recorder;
     Stages& stages;
     std::array<Tile_seam, 2U> cuts{};
     bool found{};
@@ -50,7 +49,7 @@ struct Seams {
 
     auto find(std::uint32_t axis, metal_grid_origin cut) -> void;
 
-    auto form(const Tile& tile, std::size_t count) -> id<MTLBuffer>;
+    MEANING("One surface of the program over a tile, closed along the cuts it reaches") auto form(const Tile& tile, std::size_t count) -> id<MTLBuffer>;
 
     auto stays(const Program& earlier, std::size_t unchanged) const -> bool;
 

@@ -68,7 +68,7 @@ internal static class BaseAdjustments {
     private static readonly Property<Workspace, double> s_kelvin = Base<WhiteBalance, double>(Property.Of(static (WhiteBalance balance) => balance.White.Cct,
         static (balance, kelvin) => balance with { White = new Wacton.Unicolour.Temperature(kelvin, balance.White.Duv) }), "Picture.Warmth").Scaled(static scale => scale with { Step = 1d });
 
-    internal static Property<Workspace, float> Contrast { get; } = Base(static (PrimaryGrade state) => state.Contrast, "Picture.Contrast")
+    internal static Property<Workspace, float> Contrast { get; } = Primary(static grade => grade.Contrast.Master, "Picture.Contrast")
         .Scaled(static scale => scale with { Notation = Scale.Percent.Notation, Step = Scale.Percent.Step });
 
     internal static Seq<Property<Workspace>> Main { get; } = [Light, s_kelvin, Contrast];
@@ -78,8 +78,8 @@ internal static class BaseAdjustments {
         Base(static (ToneZones grade) => grade.Shadows.Master, "Picture.Shadows"),
         Base<WhiteBalance, double>(Property.Of(static (WhiteBalance balance) => balance.White.Duv,
             static (balance, duv) => balance with { White = new Wacton.Unicolour.Temperature(balance.White.Cct, duv) }), "Picture.Tint"),
-        .. Seq<Expression<Func<PrimaryGrade, float>>>(static grade => grade.Pivot, static grade => grade.Vibrance, static grade => grade.Saturation,
-            static grade => grade.Black, static grade => grade.White).Map(Property<Workspace> (member) => Base(member)),
+        .. Seq<Expression<Func<GradingPrimary.Linear, float>>>(static grade => grade.Pivot, static grade => grade.Vibrance, static grade => grade.Saturation,
+            static grade => grade.Offset.Master, static grade => grade.Lift.Master).Map(Property<Workspace> (member) => Primary(member)),
     ];
 
     internal static Property<Workspace, float> Haze { get; } = Prepared(
@@ -101,8 +101,12 @@ internal static class BaseAdjustments {
     private static Property<Workspace, TValue> Base<T, TValue>(Expression<Func<T, TValue>> member, Option<string> name = default) where T : class, IEffect<T> where TValue : notnull
         => Base(Property.Of(member), name);
 
+    private static Property<Workspace, float> Primary(Expression<Func<GradingPrimary.Linear, float>> member, Option<string> name = default)
+        => Base(Property.Of(member).Under<GradingPrimary>(static grade => grade is GradingPrimary.Linear light ? Some(light) : None, static (_, light) => light), name);
+
     private static Property<Workspace, TValue> Base<T, TValue>(Property<T, TValue> setting, Option<string> name) where T : class, IEffect<T> where TValue : notnull {
-        Property<Workspace, TValue> member = Prepared(Effect.Setting(setting), static effect => effect is Effect<T> { Plain: true }, Basis<T>());
+        Effect basis = Basis<T>();
+        Property<Workspace, TValue> member = Prepared(Effect.Setting(setting), effect => effect.Plain && effect.Kind == basis.Kind, basis);
         return member with { Name = name.Map(static key => Wording.Write(LocalText.Culture, key)).IfNone(member.Name) };
     }
 
@@ -197,9 +201,7 @@ internal static class BaseAdjustments {
                 Width = Some<Scalar>(3.4d), Halo = Some<WidgetPaint>(s_casing), HaloWidth = 2.4d, Transition = s_motion,
                 States = HashMap((WidgetStyleState.Pressed, new WidgetStyle { Width = Some<Scalar>(5d) })),
             }))));
-        Widget spotPick = ViewportHandles.PickSurface(workspace, frame, new Key.Named(nameof(WorkspaceView.Spot)), nameof(WorkspaceView.Spot), static (current, point)
-            => current with { View = current.View with { Spot = point } });
-        return spotPick + instruments + (Widget)center
+        return ViewportHandles.Placed(workspace, frame) + instruments + (Widget)center
             + sample.Filter(static read => read.SceneRgb.IsSome)
                 .Map(read => Reading(workspace, format, plane, read, mix, (1d - hovered) * (1d - pressed), white)).IfNone(Widget.Empty);
     }

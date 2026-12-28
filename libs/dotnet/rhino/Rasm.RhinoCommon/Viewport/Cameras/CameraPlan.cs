@@ -141,7 +141,7 @@ public sealed record CameraPlan(CameraView Plan, Size Extent, params Seq<(Key Ke
             : placed.Bind(Direction);
         Seq<View> traces = Traces.Map<View>(trace => Linework(trace.Points.Map(point => At(drawn, point)).Strict(), trace.Aim ? 0.42f : 0.76f, trace.Aim ? s_dash : []));
         Seq<View> keyed = marks.Map<View>(row => Inked(new Figure.Points([row.At]) { Marker = Some(s_diamond) }, row.Key, row.Key, s_mark,
-            Pointed(timing) with { Fills = Seq<Paint>(new Paint.Solid(Gray(0.58f))) },
+            Pointed(timing) with { Fills = Seq<Paint>(Gray(0.58f)) },
             Behaving(row.Key, marks.Filter(peer => Near(peer.At, row.At)).Map(static peer => peer.Key))));
         Seq<View> cameras = Grouped(placed, static camera => Vector2.Round(camera.Position / 2f), (camera, _) =>
             Inked(new Figure.Points([camera.Position]) { Marker = Some(s_ring) }, camera.Key, camera.Key, s_camera, Pointed(timing),

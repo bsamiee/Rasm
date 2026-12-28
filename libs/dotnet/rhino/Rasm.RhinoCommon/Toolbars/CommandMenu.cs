@@ -17,6 +17,7 @@ using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.Traversals;
 using Rhino;
+using Rhino.UI;
 using SuperLinq;
 
 namespace Rasm.RhinoCommon.Toolbars;
@@ -67,6 +68,10 @@ public sealed record CommandMenu<TAction>(
                 .Within(_ => menu.Release, Delivery.Posted).Scoped(Some(menu.Scope))
              >> IO.lift(() => menu.Value.Show(owner, at.IfNone(() => owner.PointFromScreen(Mouse.Position)))))
             | @catch(error => IO.fail<Unit>(error).Ensuring(menu.Release))).OnMainThread;
+
+    [Description("Opens the menu at the pointer, over the views of a document its items then act on")]
+    public IO<Unit> PopUp(RhinoDoc doc)
+        => Calls.Of(() => RhinoEtoApp.MainWindowForDocument(doc)).Bind(window => (this with { Document = Some(doc.RuntimeSerialNumber) }).PopUp(window)).OnMainThread;
 
     public IO<Unit> Attach(Control owner)
         => (from menu in Create
@@ -167,7 +172,26 @@ public sealed record CommandMenu<TAction>(
 
 internal sealed record MenuRows<TState>(StateSource<TState> Source, TState State) : CommandReader<TState, CommandItem<IO<Unit>>> where TState : notnull {
     private sealed record Fields(MenuRows<TState> Owner) : FieldReader<TState, Option<CommandItem<IO<Unit>>>> {
-        public override Option<CommandItem<IO<Unit>>> Read<T>(Field<TState, T> field) => Owner.Choices(field);
+        public override Option<CommandItem<IO<Unit>>> Read<T>(Field<TState, T> field) {
+            (StateSource<TState> source, TState now) = (Owner.Source, Owner.State);
+            Property<TState, T> member = field.Member;
+            Domain<T> domain = member.Domain(now);
+            return member.Write.Bind(Option<CommandItem<IO<Unit>>> (_) => (PromptOptions.Offered(domain).Strict(), domain) switch {
+                ([var cleared, var set], _) when typeof(T) == typeof(bool) => new CommandItem<IO<Unit>>(Presented(field), source.Read.Bind(targets => Written(targets.Exists(Is(set)) ? cleared : set))) { Marked = Owner.Holds(Is(set)) },
+                ( { IsEmpty: false } items, _) => new CommandItem<IO<Unit>>(Presented(field)) {
+                    Exclusive = true,
+                    Groups = [items.Map(item => new CommandItem<IO<Unit>>(field.Face(now, item).Name, Written(item)) { Marked = Owner.Holds(Is(item)) })],
+                },
+                (_, Domain<T>.Measured or Domain<T>.Text or Domain<T>.File) => new CommandItem<IO<Unit>>(Presented(field), new DocumentSource.Modeless().Use(doc =>
+                    Prompt.FromPanel(doc, Prompt.Of(member.Name, new ValueRequest<T>(domain) { Default = member.Read(now) }).Ask(doc)).Bind(value => Written(value)))),
+                _ => None,
+            });
+
+            Func<TState, bool> Is(T value) => state => member.Read(state).Exists(held => EqualityComparer<T>.Default.Equals(held, value));
+
+            IO<Unit> Written(T value)
+                => source.Write(new Commit<TState>(member.Written(now, value).Map(next => member.Said(next, new QuantityFormat(LocalText.Culture))).IfFail(member.Name), state => member.Written(state, value)));
+        }
 
         public override Option<CommandItem<IO<Unit>>> Read<T>(Items<TState, T> items) => None;
     }
@@ -186,26 +210,6 @@ internal sealed record MenuRows<TState>(StateSource<TState> Source, TState State
             Field<TState> field => field.Read(new Fields(this)),
             Display<TState> => None,
         };
-
-    private Option<CommandItem<IO<Unit>>> Choices<T>(Field<TState, T> field) where T : notnull {
-        Property<TState, T> member = field.Member;
-        Domain<T> domain = member.Domain(State);
-        return member.Write.Bind(Option<CommandItem<IO<Unit>>> (_) => (PromptOptions.Offered(domain).Strict(), domain) switch {
-            ([var cleared, var set], _) when typeof(T) == typeof(bool) => new CommandItem<IO<Unit>>(Presented(field), Source.Read.Bind(targets => Written(targets.Exists(Is(set)) ? cleared : set))) { Marked = Holds(Is(set)) },
-            ( { IsEmpty: false } items, _) => new CommandItem<IO<Unit>>(Presented(field)) {
-                Exclusive = true,
-                Groups = [items.Map(item => new CommandItem<IO<Unit>>(field.Face(State, item).Name, Written(item)) { Marked = Holds(Is(item)) })],
-            },
-            (_, Domain<T>.Measured or Domain<T>.Text or Domain<T>.File) => new CommandItem<IO<Unit>>(Presented(field), new DocumentSource.Modeless().Use(doc =>
-                Prompt.FromPanel(doc, Prompt.Of(member.Name, new ValueRequest<T>(domain) { Default = member.Read(State) }).Ask(doc)).Bind(value => Written(value)))),
-            _ => None,
-        });
-
-        Func<TState, bool> Is(T value) => state => member.Read(state).Exists(held => EqualityComparer<T>.Default.Equals(held, value));
-
-        IO<Unit> Written(T value)
-            => Source.Write(new Commit<TState>(member.Written(State, value).Map(next => member.Said(next, new QuantityFormat(LocalText.Culture))).IfFail(member.Name), state => member.Written(state, value)));
-    }
 
     // --- [COMMANDS]
 

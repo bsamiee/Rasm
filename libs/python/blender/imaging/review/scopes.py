@@ -33,7 +33,7 @@ from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.screens.image_editor import draw_masks, image_editors, shown_image
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.settings.definitions import property_definitions
-from rasm.addons.theme import CLEAR, Color, display_color, Spacing
+from rasm.addons.theme import Color, display_color, Spacing
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.writes import write
@@ -111,7 +111,7 @@ class LoupeState(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         self.texture.filter_mode(self.zoom < LoupeZoom.X1)
         canvas.checkered(frame)
         canvas.clipped(frame, partial(canvas.image, self.texture, Rect(x - across * width, y - up * height, width, height), encoding=self.encoding))
-        canvas.boxes(RoundedRect(rect=frame, fill=CLEAR, edge=ink, edge_width=1.5))
+        canvas.boxes(RoundedRect(rect=frame, edge=ink, edge_width=1.5))
         canvas.draw(RETICLE, within=Rect(x, y, arm, arm), color=ink)
         canvas.text(self.zoom.caption, (x, frame.y - metrics.spaced(Spacing.BOX)), color=ink, anchor=(0.5, 1.0))
 

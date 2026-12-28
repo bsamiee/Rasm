@@ -15,29 +15,23 @@ namespace Rasm.Imaging.Painting;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[SmartEnum]
-public sealed partial class RowRelief {
-    [Description("Height of the surface, in red")] public static readonly RowRelief Height = new();
-    [Description("Normal map of the surface")] public static readonly RowRelief Normal = new();
-}
-
 [Description("A drawing in layers of strokes that cross, run along what is drawn and swell with the dark")]
 public sealed record HatchedDrawing(
-    [property: Description("Layers of strokes, each laid by a pen or cut by a knife. Their spacings count in times that of the first")] Seq<Hatch_layer> Layers)
+    [property: Description("Layers of strokes, each laid by a pen or cut by a knife. Their spacings count in times that of the first")] Seq<HatchLayer> Layers)
     : IEffect<HatchedDrawing>, IDomains<HatchedDrawing> {
     // --- [HANDS]
 
-    public static HatchedDrawing Default { get; } = new([hatch_layer_engraved, hatch_layer_engraved_crossing]);
+    public static HatchedDrawing Default { get; } = new([HatchLayer.Engraved, HatchLayer.EngravedCrossing]);
     public static HatchedDrawing AlongForm { get; } = Default with { Form = Some(new FormGuides()), Toning = 1f };
     [Description("Engraving after Hendrick Goltzius. Where the second family of lines breaks off toward the light, dots stand in the lozenges between the two")]
     public static HatchedDrawing DotAndLozenge { get; } = AlongForm with {
-        Layers = [hatch_layer_engraved, hatch_layer_engraved_crossing with { marks = hatch_layer_engraved_crossing.marks with { breaking = 0.7f }, counted = 1u }, hatch_layer_engraved_dots],
+        Layers = [HatchLayer.Engraved, HatchLayer.EngravedCrossing with { Marks = HatchLayer.EngravedCrossing.Marks with { Breaking = 0.7f }, Counted = 1 }, HatchLayer.EngravedDots],
     };
-    public static HatchedDrawing Pen { get; } = AlongForm with { Layers = [hatch_layer_pen, hatch_layer_pen with { marks = hatch_layer_pen.marks with { onset = 0.25f }, angle = 0.9f }] };
-    public static HatchedDrawing Sketch { get; } = AlongForm with { Layers = [hatch_layer_sketched] };
-    public static HatchedDrawing Dots { get; } = AlongForm with { Layers = [hatch_layer_dotted] };
-    public static HatchedDrawing WoodEngraving { get; } = AlongForm with { Layers = [hatch_layer_cut] };
-    public static HatchedDrawing CutLines { get; } = AlongForm with { Layers = [hatch_layer_engraved, hatch_layer_cut] };
+    public static HatchedDrawing Pen { get; } = AlongForm with { Layers = [HatchLayer.Pen, HatchLayer.Pen with { Marks = HatchLayer.Pen.Marks with { Onset = 0.25f }, Angle = Angle.FromRadians(0.9d) }] };
+    public static HatchedDrawing Sketch { get; } = AlongForm with { Layers = [HatchLayer.Sketched] };
+    public static HatchedDrawing Dots { get; } = AlongForm with { Layers = [HatchLayer.Dotted] };
+    public static HatchedDrawing WoodEngraving { get; } = AlongForm with { Layers = [HatchLayer.Cut] };
+    public static HatchedDrawing CutLines { get; } = AlongForm with { Layers = [HatchLayer.Engraved, HatchLayer.Cut] };
 
     public static Seq<DomainRule<HatchedDrawing>> Domains { get; } = [
         DomainRule.Of(static (HatchedDrawing state) => state.Map, static _ => EffectFiles.Picture),
@@ -69,7 +63,7 @@ public sealed record HatchedDrawing(
     [Description("Picture of a surface whose relief moves the rows")]
     public Option<string> Map { get; init; }
 
-    public RowRelief Relief { get; init; } = RowRelief.Height;
+    public HatchRelief Relief { get; init; } = HatchRelief.Height;
 
     [Description("Pixels a row moves for a full slope of that surface")]
     public float Bend { get; init; } = 1f;
@@ -83,9 +77,9 @@ public sealed record HatchedDrawing(
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         ColorEncoding light = new(context.Working, new Transfer.Linear());
         Picture seen = input.Converted(context.Encoding, light);
-        float scale = (float)Spacing.Pixels(context.Canvas) / Layers.Head.Map(static layer => layer.spacing).IfNone(1f);
-        Seq<Hatch_layer> laid = Layers.Map(layer => layer with { spacing = float.Max(1f, scale * layer.spacing) }).Strict();
-        float closest = laid.Fold(float.PositiveInfinity, static (held, layer) => float.Min(held, layer.spacing));
+        float scale = (float)Spacing.Pixels(context.Canvas) / Layers.Head.Map(static layer => layer.Spacing).IfNone(1f);
+        Seq<HatchLayer> laid = Layers.Map(layer => layer with { Spacing = float.Max(1f, scale * layer.Spacing) }).Strict();
+        float closest = laid.Fold(float.PositiveInfinity, static (held, layer) => float.Min(held, layer.Spacing));
         return from valid in Fault.Unless(
                    Layers.Count is >= 1 and <= hatch_most_layers && float.IsNormal(scale) && scale > 0f && float.IsFinite(closest) && float.IsFinite(Bend), ImagingReason.Range,
                    (Layers.Count, Spacing, Bend))
@@ -93,7 +87,7 @@ public sealed record HatchedDrawing(
                from lead in Form.Traverse(guides => guides.Led(seen, light, 0.5f * closest, context)).As()
                let drawn = new Picture.Filtered(seen, new ImageFilter.Hatched(laid, context.Working.Linear(Ink), context.Working.Linear(Paper), context.Working) {
                    Hand = Hand, Lead = lead.IfNone(static () => new FormLead()), Following = Form.IsSome ? Following : 0f, Smoothing = 0.5d * closest, Contrast = Contrast, Toning = Toning, Seed = uint.CreateTruncating(Seed),
-                   Relief = map.Map(frame => (Relief.Map(height: Hatch_relief.height, normal: Hatch_relief.normal), Picture.Of(frame), Bend)),
+                   Relief = map.Map(frame => (Relief, Picture.Of(frame), Bend)),
                })
                select Some<EffectResult>(drawn.Converted(light, context.Encoding));
     }

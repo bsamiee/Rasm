@@ -151,16 +151,24 @@ public unsafe class MaterialLibrary : IDisposable {
     internal virtual int LargestSide => MaterialTypes.pixel_maximum_texture_side;
 
     [Description("Texture its programs read or fill, and the CPU writes in place. It holds whatever was there before. Three lanes lie in four")]
-    public IO<SurfaceTexture> Texture(PixelExtent extent, int lanes = 4, texture_scalar scalar = texture_scalar.float32) => IO.lift(() => Allocated(extent, lanes, scalar, mapped: true));
+    public IO<SurfaceTexture> Texture(PixelExtent extent, int lanes = 4, TextureScalar scalar = TextureScalar.Float32) => IO.lift(() => Allocated(extent, lanes, scalar, mapped: true));
 
     [Description("Texture filled from a picture, colors in linear Rec. 709 and apart from their alpha, values as they are")]
     public IO<SurfaceTexture> Texture(PixelFrame picture) => IO.lift(() => Filled(picture, picture.Content.Encoding.Map(static _ => ColorEncoding.LinearSrgb)));
 
-    internal virtual Fin<SurfaceTexture> Allocated(PixelExtent extent, int lanes, texture_scalar scalar, bool mapped)
+    internal virtual Fin<SurfaceTexture> Allocated(PixelExtent extent, int lanes, TextureScalar scalar, bool mapped)
         => MemoryTexture.Of(extent, lanes is 3 ? 4 : lanes, scalar).Map<SurfaceTexture>(static made => made);
 
     internal virtual Fin<SurfaceTexture> Filled(PixelFrame picture, Option<ColorEncoding> straight)
-        => from texture in Allocated(picture.Extent, 4, texture_scalar.float32, mapped: true)
+        => picture.Content is PixelContent.Values { Whole: true }
+            ? from numbers in picture.UInt32Samples.ToFin(Fault.Of(ImagingReason.Missing, nameof(PixelFrame.UInt32Samples)))
+              from texture in Allocated(picture.Extent, 1, TextureScalar.Uint32, mapped: true)
+              let copied = fun(() => numbers.Span.CopyTo(texture.Texels<uint>()))()
+              select texture
+            : Colored(picture, straight);
+
+    private Fin<SurfaceTexture> Colored(PixelFrame picture, Option<ColorEncoding> straight)
+        => from texture in Allocated(picture.Extent, 4, TextureScalar.Float32, mapped: true)
            from filled in picture.Read(straight.IsSome ? AlphaConvention.Straight : AlphaConvention.Associated, (top, rows) => {
                int height = rows.Length / picture.Extent.Width;
                rows.AsSpan2D(height, picture.Extent.Width).CopyTo(texture.Texels<Vector4>()[top..(top + height), ..]);

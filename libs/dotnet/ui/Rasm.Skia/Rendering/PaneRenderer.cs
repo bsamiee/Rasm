@@ -61,18 +61,8 @@ public sealed class PaneRenderer(PaintDevice device, SKImageInfo target, SKSurfa
     private Fin<ResourceLease> Retaining(Func<ResourceLease, Fin<Unit>> draw) {
         lock (_drawGate) {
             _cache.RequireLive();
-            return Try.lift(Drawn).Run();
-        }
-
-        ResourceLease Drawn() {
             ResourceLease lease = new();
-            try {
-                draw(lease).ThrowIfFail();
-                return lease;
-            } catch {
-                lease.Dispose();
-                throw;
-            }
+            return Try.lift(() => draw(lease)).Run().BiMap(Succ: _ => lease, Fail: error => lease.Using(_ => error));
         }
     }
 
@@ -138,7 +128,7 @@ public sealed class PaneRenderer(PaintDevice device, SKImageInfo target, SKSurfa
     }
 
     private static void Clipped(SKCanvas canvas, SKMatrix device, Seq<SKRect> damage) {
-        Seq<SKRect> ready = damage.Filter(static rect => ImageRules.FinitePositive(rect.Size) && SpatialIndex.Finite(rect));
+        Seq<SKRect> ready = damage.Filter(static rect => ImageRules.FinitePositive(rect.Size) && Figure.Placeable(rect));
         if (device is not { SkewX: 0f, SkewY: 0f, Persp0: 0f, Persp1: 0f, Persp2: 1f }) {
             using SKPath path = Outline.Built(builder => ready.Iter(rect => builder.AddRect(rect)));
             canvas.ClipPath(path);
@@ -148,7 +138,7 @@ public sealed class PaneRenderer(PaintDevice device, SKImageInfo target, SKSurfa
         using SKRegion region = new();
         SKRectI clip = canvas.DeviceClipBounds;
         region.SetRects([.. ready.Map(device.MapRect)
-            .Map(rect => SpatialIndex.Finite(rect)
+            .Map(rect => Figure.Placeable(rect)
                 ? SKRectI.Ceiling(SKRect.Intersect(rect, clip), outwards: true)
                 : clip)
             .Filter(static rect => rect is { Width: > 0, Height: > 0 })]);
@@ -391,7 +381,7 @@ public sealed class PaneRenderer(PaintDevice device, SKImageInfo target, SKSurfa
     }
 
     private static Unit Pictured(SKCanvas canvas, PaintPass pass, LayoutNode layout, PaintContext context, View.Image image, SKImage source, SKRect target) {
-        if (!ImageRules.FinitePositive(target.Size) || !SpatialIndex.Finite(target))
+        if (!ImageRules.FinitePositive(target.Size) || !Figure.Placeable(target))
             return unit;
 
         SKRect crop = image.Rules.SourceCrop(image.Source.Info.Size, source.Info.Size);

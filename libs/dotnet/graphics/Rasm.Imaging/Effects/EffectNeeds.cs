@@ -52,6 +52,9 @@ public sealed record EffectNeeds {
     public Seq<string> Luts { get; init; }
     public Seq<string> Clips { get; init; }
     public bool Subject { get; init; }
+
+    [Description("Whether it follows regions found in the picture")]
+    public bool Regions { get; init; }
     public bool Time { get; init; }
 
     [Description("Whether it reads frames of the shot other than the one drawn, or what those before it have left")]
@@ -97,6 +100,7 @@ public sealed record EffectNeeds {
                 Luts = (left.Luts + right.Luts).Distinct(),
                 Clips = (left.Clips + right.Clips).Distinct(),
                 Subject = left.Subject || right.Subject,
+                Regions = left.Regions || right.Regions,
                 Time = left.Time || right.Time,
                 Shot = left.Shot || right.Shot,
             };

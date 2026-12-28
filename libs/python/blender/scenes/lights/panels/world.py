@@ -1,6 +1,6 @@
 """The sun and the environment of a scene in panels: their settings, the day in words, and the commands that place, follow and remove them."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Mapping
 from contextlib import ExitStack
 import datetime
 from enum import auto
@@ -37,7 +37,7 @@ from rasm.datablocks.rna.writes import write
 from rasm.lighting_design.solar import Daylight, Polar, Site, SolarDay, Study, SunPosition
 from rasm.lights.clouds import cloud_density, CLOUD_MATERIAL, CLOUD_MESH, CLOUD_OBJECT, CloudLayer, place_cloud_layer
 from rasm.lights.emitters import effective_worlds
-from rasm.lights.environment import active_slots, Backdrop, BackdropSource, Environment, RaySlot, SKY_FIELDS, SOLAR_ANGLES, SUN_SIZE, write_environment
+from rasm.lights.environment import active_slots, Backdrop, BackdropSource, Environment, RaySlot, SKY_FIELDS, SOLAR_ANGLES, SUN_NUMBERS, SUN_SIZE, write_environment
 from rasm.lights.sun import clear_solar_keys, editable_world_trees, place_sun, remove_sun, SolarStudy, SUN, SUN_DATA, SUN_OBJECTS, SunFollower, SunPathStyle
 from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.trees.editing import emptied, tree_of
@@ -70,7 +70,7 @@ class SunSetup(bpy.types.PropertyGroup):
     longitude: Annotated[float, bpy.props.FloatProperty(name="Longitude", description="Angle east of Greenwich", subtype="ANGLE", min=-math.pi, max=math.pi)]
     altitude: Annotated[float, bpy.props.FloatProperty(name="Altitude (m)", description="Observer elevation above sea level")]
     delta_t: Annotated[float, bpy.props.FloatProperty(name="Delta T (s)", description="Terrestrial time minus UT1")]
-    north: Annotated[float, bpy.props.FloatProperty(name="North", description="True north counterclockwise from +Y", subtype="ANGLE", min=-math.pi, max=math.pi)]
+    north: Annotated[float, bpy.props.FloatProperty(name="North", description="True north clockwise from +Y", subtype="ANGLE", min=-math.pi, max=math.pi)]
     zone: Annotated[
         str,
         bpy.props.StringProperty(
@@ -193,18 +193,22 @@ def scene_followers(scene: bpy.types.Scene, addon: Addon) -> Outcome[tuple[SunFo
     """Finds the skies and images that follow the sun in the worlds of a scene, and clears the keys of nodes that no longer do."""
     editable = editable_world_trees(scene)
 
-    def follower(slot: RaySlot, backdrop: Backdrop, source: bpy.types.Node) -> tuple[SunFollower, ...]:
-        match source:
-            case bpy.types.ShaderNodeTexSky() if backdrop.sky_model == source.sky_type:
-                return (SunFollower(node=source, lights=slot is RaySlot.LIGHTING),)
-            case bpy.types.ShaderNodeTexEnvironment() if backdrop.source == BackdropSource.HDRI.name:
-                return (SunFollower(node=source, heading=backdrop.heading, lights=slot is RaySlot.LIGHTING),)
+    def follower(owned: Mapping[str, bpy.types.Node], slot: RaySlot, backdrop: Backdrop) -> tuple[SunFollower, ...]:
+        lights = slot is RaySlot.LIGHTING
+        match owned.get(slot.source), backdrop.source:
+            case bpy.types.ShaderNodeTexSky() as source, BackdropSource.CLEAR.name:
+                numbers = {name: node for name in SUN_NUMBERS if (node := owned.get(item_key(slot.name.lower(), name))) is not None}
+                return (SunFollower(node=source, lights=lights and backdrop.sky.sun_disc, measured=backdrop.clear_sky, numbers=numbers),)
+            case bpy.types.ShaderNodeTexSky(sky_type=model) as source, str(stated) if model == stated:
+                return (SunFollower(node=source, lights=lights),)
+            case bpy.types.ShaderNodeTexEnvironment() as source, BackdropSource.HDRI.name:
+                return (SunFollower(node=source, heading=backdrop.heading, lights=lights),)
             case _:
                 return ()
 
     def following(tree: bpy.types.NodeTree, environment: Environment) -> tuple[SunFollower, ...]:
         owned = KeyedTree.of(tree, addon.manifest.id).nodes
-        return tuple(held for slot, backdrop in active_slots(environment) if backdrop.use_sun and (source := owned.get(slot.source)) is not None for held in follower(slot, backdrop, source))
+        return tuple(held for slot, backdrop in active_slots(environment) if backdrop.use_sun for held in follower(owned, slot, backdrop))
 
     def read(tree: bpy.types.NodeTree) -> Outcome[tuple[SunFollower, ...]]:
         stated: Outcome[tuple[SunFollower, ...]] = (
@@ -212,7 +216,7 @@ def scene_followers(scene: bpy.types.Scene, addon: Addon) -> Outcome[tuple[SunFo
         )
 
         def release(held: tuple[SunFollower, ...]) -> Outcome[tuple[SunFollower, ...]]:
-            active = frozenset(item.node for item in held)
+            active = frozenset(node for item in held for node in item.nodes)
             former = (node for node in tree.nodes if node not in active and OwnershipTag.read(addon.manifest.id, node).is_some())
             return clear_solar_keys(former if tree in editable else ()).map(lambda _: held)
 
@@ -291,25 +295,24 @@ def backdrop_panel(member: DataPath, /) -> Panel:
 def _draw_backdrop(layout: bpy.types.UILayout, _context: bpy.types.Context, holder: BpyStruct, _addon: Addon, /) -> None:
     if not isinstance(holder, Backdrop):
         return
-    seq.iter(lambda member: layout.prop(holder, member))(("source", "strength", "tint", "use_temperature", *(("temperature",) if holder.use_temperature else ())))
-    match BackdropSource.__members__.get(holder.source):
-        case BackdropSource.COLOR:
-            layout.prop(holder, "color")
-        case BackdropSource.GRADIENT:
-            seq.iter(lambda member: layout.prop(holder, member))(("bottom", "top"))
-        case BackdropSource.HDRI | BackdropSource.IMAGE as source:
-            layout.template_ID(holder, "image", open="image.open")
-            if holder.image is None:
-                layout.template_filepath(holder, "path")
-            fields = ("projection", "use_sun", "heading" if holder.use_sun else "rotation") if source is BackdropSource.HDRI else ("use_alpha",)
-            seq.iter(lambda member: layout.prop(holder, member))(fields)
-        case None:
-            layout.prop(holder, "use_sun")
-            pose = frozenset((*SOLAR_ANGLES, "sun_direction"))
-            disc = frozenset(name for name, reachable in (("sun_size", holder.use_sun), ("sun_intensity", False)) if not holder.sky.sun_disc and not reachable)
-            hidden = disc | (pose if holder.use_sun else frozenset())
-            fields = SKY_FIELDS[holder.sky_model]
-            seq.iter(lambda member: layout.prop(holder.sky, member))(member for member in fields if member not in hidden)
+    source, sky = BackdropSource.__members__.get(holder.source), holder.sky
+    hidden = frozenset((
+        *((*SOLAR_ANGLES, "sun_direction", "rotation") if holder.use_sun else ("heading",)),
+        *(() if holder.use_temperature else ("temperature",)),
+        *(() if sky.sun_disc else ("sun_intensity", *(() if holder.use_sun else ("sun_size",)))),
+        *(("sun_disc",) if source is BackdropSource.CLEAR and not holder.use_sun else ()),
+    ))
+
+    def draw(struct: BpyStruct, members: Iterable[str]) -> None:
+        seq.iter(lambda member: layout.prop(struct, member))(member for member in members if member not in hidden)
+
+    draw(holder, ("source", "strength", "tint", "use_temperature", "temperature"))
+    if source in {BackdropSource.HDRI, BackdropSource.IMAGE}:
+        layout.template_ID(holder, "image", open="image.open")
+        if holder.image is None:
+            layout.template_filepath(holder, "path")
+    draw(holder, ("use_sun",) if source is None else source.value[2])
+    draw(sky, SKY_FIELDS.get(holder.source, ()))
 
 
 # --- [COMMANDS]

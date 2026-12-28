@@ -237,7 +237,7 @@ struct Floating_paint {
     return gaps.count > 0U ? combed() : path.waypoints.count > 1U ? traced() : pull > 0.0F ? breathed() : above;
 }
 
-inline auto material_marbling::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_marbling::operator()(const Surface_state held) const -> Surface_state {
     constexpr float covering = 4.0F;
     constexpr float spent = 1.0F / 256.0F;
 

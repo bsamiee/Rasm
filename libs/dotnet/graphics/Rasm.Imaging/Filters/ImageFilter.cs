@@ -263,13 +263,13 @@ public closed record ImageFilter {
         [Description("Directions the lines join along, as Printing.Form measures them. Those of the picture itself without them")] public Option<Picture> Form { get; init; }
     }
     public sealed record EdgeMatte(PositionalOperation.ThresholdMatte Matte, [property: Description("Pixels each way over which the slope of light is measured")] float Reach = 1f) : ImageFilter;
-    public sealed record Hatched(Seq<Hatch_layer> Layers, Vector4 Ink, Vector4 Paper, Gamut Working) : ImageFilter {
+    public sealed record Hatched(Seq<HatchLayer> Layers, Vector4 Ink, Vector4 Paper, Gamut Working) : ImageFilter {
         [Description("Direction of the hand")] public Angle Hand { get; init; } = Angle.FromDegrees(45d);
         [Description("Share in which strokes turn along the form")][Range(0f, 1f)] public float Following { get; init; } = 1f;
         [Description("What the rows follow, stop at and move with")] public FormLead Lead { get; init; } = new();
         [Description("Pixels over which the form of the picture is averaged")] public double Smoothing { get; init; } = 1.5d;
         [Description("Share in which widths are set so that all layers together leave as much ink as the picture is dark")][Range(0f, 1f)] public float Toning { get; init; }
-        [Description("Relief that moves the rows, and the pixels they move for its full slope")] public Option<(Hatch_relief Kind, Picture Picture, float Bend)> Relief { get; init; }
+        [Description("Relief that moves the rows, and the pixels they move for its full slope")] public Option<(HatchRelief Kind, Picture Picture, float Bend)> Relief { get; init; }
         [Description("Least step of lightness or color taken for an outline where none is supplied, 0 to find none")][Range(0f, 1f)] public float Contrast { get; init; }
         [Description("Form the rows of each layer follow in place of the shared one, then its share of the tone in red and of its widths in green")]
         public Seq<(Option<Picture> Form, Option<Picture> Area)> Grounds { get; init; }
@@ -299,6 +299,12 @@ public closed record ImageFilter {
     public sealed record ReliefMap(ReliefGrid Grid, ReliefMeasure Measure) : ImageFilter {
         public ReliefSource Source { get; init; } = new ReliefSource.Heights();
         public Option<ReliefMesh> Mesh { get; init; }
+    }
+    [Description("A texture painted on a mesh, carried past the borders of its charts, so a smaller copy, a filter or a far view meets no gap there. Where the surface goes on in another chart its texels come from that one, turned as the surface is")]
+    public sealed record Padded(ReliefMesh Mesh, [property: Description("Texels past a chart that are filled")][property: Range(0, 32768), Usual(2, 32)] int Reach = 16) : ImageFilter {
+        [Description("Plane the texture holds. Normals and motion turn with the surface, and identifiers are taken whole. None for colors and numbers")] public Option<PlaneRole> Role { get; init; }
+        [Description("The same texture on the tile the surface goes on in, the positions there, and where its corner lies in texels of this one. A model over more tiles takes one padding for each, with a reach of 0 after the first")]
+        public Option<(Picture Painted, Picture Positions, Vector2 Corner)> Tile { get; init; }
     }
     [Description("Lines along the marks of other pictures, the first over the others. They lie on a paper or on a picture in linear light, as large as the filtered one")]
     public sealed record Outlines(params Seq<ContourLine> Lines) : ImageFilter {

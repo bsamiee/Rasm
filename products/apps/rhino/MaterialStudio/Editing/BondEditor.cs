@@ -1,7 +1,10 @@
 using System.Globalization;
+using System.Numerics;
+using MaterialStudio.Library;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Materials;
 using Rasm.Materials.Designs;
@@ -14,15 +17,115 @@ using Rasm.RhinoCommon.Render.Materials;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
-using Rasm.Skia;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
-using Rasm.Skia.Styling;
+using Rasm.Skia.Controls.Images;
+using SkiaSharp;
 using Wacton.Unicolour;
 
 namespace MaterialStudio.Editing;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+internal sealed record UnitLayout(MaterialDesign Design, MaterialControl<material_units> Units) {
+    private const double Smallest = 0.004;
+    private const float Lengths = 4f;
+    private const float Weight = 1f / 96f;
+
+    private static readonly SKColor s_ink = new(0x80, 0x80, 0x80);
+    private static readonly Seq<MaterialPreset<material_bond>> s_bonds = toSeq(MaterialListing.Current.Presets<material_bond>().OrderBy(Interlocks)).Strict();
+
+    private readonly MaterialControl<material_bond> _bond = Units.Control(static (ref material_units units) => ref units.bond);
+
+    internal static Func<MaterialDesign, Seq<UnitLayout>> Of { get; } = memo<MaterialDesign, Seq<UnitLayout>>(static design =>
+        design.Controls<material_units>().Map(units => new UnitLayout(design, units)).Filter(static layout => layout.Numbers is ( > 0d, > 0d, _, _)).Strict());
+
+    internal bool IsTurned => Units.Read(Design).Exists(static units => units.angle != 0f);
+
+    // --- [SIZES]
+
+    private Option<material_division> Outer => _bond.Rows(static (ref material_bond bond) => ref bond.divisions).In<material_division>(Design).Head.Map(static outer => outer.Row);
+
+    private Option<int> Bed
+        => Outer.Bind(outer => Drawing.Match(Some: drawing => drawing.Read(Design).Map(static drawn => drawn.bed), None: () => outer.joint)).Map(static joint => int.Max(0, (int)joint - 1));
+
+    internal Field<MaterialDesign, double> Length => Sized("Length", Smallest, Units.Control(static (ref material_units units) => ref units.size.X));
+
+    internal Field<MaterialDesign, double> Height => Sized("Height", Smallest, Units.Control(static (ref material_units units) => ref units.size.Y));
+
+    internal Field<MaterialDesign, double> Beside => Jointed("Upright joint", Bed.Map(static _ => 0), static (ref material_units units) => ref units.joint.X);
+
+    internal Field<MaterialDesign, double> Above => Jointed("Bed joint", Bed, static (ref material_units units) => ref units.joint.Y);
+
+    internal (double Length, double Height, double Beside, double Above) Numbers {
+        get {
+            return (Read(Length), Read(Height), Read(Beside), Read(Above));
+
+            double Read(Field<MaterialDesign, double> field) => field.Member.Read(Design).IfNone(0d);
+        }
+    }
+
+    private Field<MaterialDesign, double> Jointed(string name, Option<int> row, MaterialMember<material_units, float> gap)
+        => Sized(name, 0d, row.Map(entry => _bond.Rows(static (ref material_bond bond) => ref bond.joints).Row<material_joint_width>($"[{entry}]").Control(static (ref material_joint_width joint) => ref joint.width))
+            .Filter(own => own.Read(Design).Exists(static width => width > 0f)).IfNone(() => Units.Control(gap)));
+
+    private Field<MaterialDesign, double> Sized(string name, double least, MaterialControl<float> control) {
+        Option<Field<MaterialDesign>> listed = control.Field(Design);
+        return Row.Of(control.Property.Mapped(static held => (double)held, static meters => (float)meters,
+            Some<Func<MaterialDesign, Domain<double>>>(design => new Domain<double>.Measured(listed.Bind(field => field.Property.Measure(design)).IfNone(Scale.Length).Above(least))))) with {
+            Name = name,
+            Key = new Key.Named(name).Under(Units.Property.Key),
+            Help = listed.Bind(static field => field.Help),
+        };
+    }
+
+    // --- [DRAWINGS]
+
+    internal Option<MaterialControl<material_bond_drawing>> Drawing
+        => Outer.Filter(static outer => outer.drawing > 0u).Map(outer => _bond.Rows(static (ref material_bond bond) => ref bond.drawings).Row<material_bond_drawing>($"[{outer.drawing - 1u}]"));
+
+    internal float Proportion(material_bond_drawing drawing) {
+        (double length, double height, double beside, double above) = Numbers;
+        double breadth = Units.Read(Design).Map(static held => (double)held.breadth).Filter(static depth => depth > 0d).IfNone((length - beside) / 2d);
+        Vector3 unit = new((float)length, (float)height, (float)breadth);
+        return (Vector3.Dot(drawing.across, unit) + (float)beside) / (Vector3.Dot(drawing.rise, unit) + (float)above);
+    }
+
+    // --- [BONDS]
+
+    internal Seq<Field<MaterialDesign, double>> Sizes => [Length, Height, Beside, Above];
+
+    internal Field<MaterialDesign, MaterialPreset<material_bond>> Pattern {
+        get {
+            (double Length, double Height, double Beside, double Above) numbers = Numbers;
+            Field<MaterialDesign, MaterialPreset<material_bond>> preset = _bond.Preset;
+            return (preset with {
+                Member = preset.Member with { Domain = static _ => new Domain<MaterialPreset<material_bond>>.Offered(s_bonds) },
+                Name = "Pattern",
+                Face = (design, bond) => (preset.Face(design, bond) with { Section = Interlocks(bond) ? "Patterns" : "Bonds" })
+                    .Styled(picture: Some<ItemPicture>(new ItemPicture.Live((bond.Name, numbers), size => Drawn(bond, size)))),
+                Help = "Each is drawn at the size and joints of this material. Rest on one to see it on the wall. A new bond lets go of kept bricks.",
+            }).Styled(arrangement: Some<Arrangement>(MaterialGallery.Tiles));
+        }
+    }
+
+    private static bool Interlocks(MaterialPreset<material_bond> bond) => bond.Value.divisions.count is 0u;
+
+    private IO<SKImage> Drawn(MaterialPreset<material_bond> bond, SKSizeI size)
+        => (from held in IO.lift(Units.Read(Design).ToFin(Fault.Of(RhinoReason.Missing, nameof(material_units))))
+            let unit = held.size.X + held.joint.X
+            let scale = size.Width / (Lengths * unit)
+            from plain in IO.lift(() => MaterialDesign.Of(nameof(material_units), new material_units { size = held.size, breadth = held.breadth, joint = held.joint }))
+            from layout in IO.lift(Of(plain).Head.ToFin(Fault.Of(RhinoReason.Missing, nameof(material_units))))
+            from laid in IO.lift(() => plain.Edit(layout._bond.Set(bond)))
+            from read in MaterialPieces.Of(laid, new LayoutRequest(new LayoutFace(new(-unit, -unit, 0f), new((Lengths + 1f) * unit, size.Height / scale + unit, 0f))))
+            from surface in Scopes.Acquired(Calls.Of(() => SKSurface.Create(new SKImageInfo(size.Width, size.Height))))
+            from outlines in Scopes.Acquired(Calls.Of(() => SKPath.ParseSvgPathData(read.Drawing().Transformed(new(scale, 0f, 0f, -scale, 0f, size.Height)).To())))
+            from pen in use(() => new SKPaint { Color = s_ink, IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = Weight * size.Width })
+            from stroked in IO.lift(() => surface.Canvas.DrawPath(outlines, pen))
+            from image in Calls.Of(() => surface.Snapshot())
+            select image).Bracket();
+}
 
 internal sealed record DrawnBond(CellGrid<string> Squares, CellPen<string> Pen);
 
@@ -46,7 +149,7 @@ internal static class BondEditor {
 
     private static readonly StateScope<StudioState, MaterialDesign> s_bonded = new(static state => state.Finish.Map(static finish => finish.Design)) {
         Write = Some<Func<StudioState, MaterialDesign, Fin<StudioState>>>(static (state, design) => StudioState.Designed.Written(state, design)
-            .Map(next => state.IsDraft ? next : next with { Laid = next.Laid.Map(static held => held with { Overrides = held.Overrides with { Units = [] } }).Strict() })),
+            .Map(next => state.IsDraft ? next : next.With(static (_, own) => own with { Units = [] }, everywhere: true))),
     };
 
     private static Seq<UnitLayout> Layouts(StudioState state) => state.Finish.ToSeq().Bind(static finish => UnitLayout.Of(finish.Design));
@@ -89,7 +192,7 @@ internal static class BondEditor {
         Content = static (snapshot, _) => snapshot.Committed.Head.ToSeq().Bind(static state => (Layouts(state) switch {
             [var only] => Rows(only),
             var several => several.Map(static Row<StudioState> (layout) => new Group<StudioState>(Rows(layout)) { Name = layout.Units.Property.Name, Key = layout.Units.Property.Key }),
-        }) + state.Unformed.Map(static Row<StudioState> (told) => Row.Show<StudioState>(nameof(StudioState.Unformed), _ => new View.Text(told) { Role = TypeRole.Note })).ToSeq()),
+        }).Add(StudioTools.Note(nameof(StudioState.Unformed), static state => state.Unformed))),
     };
 
     // --- [WALL]
@@ -99,18 +202,18 @@ internal static class BondEditor {
         Seq<SurfaceTarget> walls = !studio.Bench.Original && !studio.Bench.Laying.Picks && !Layouts(studio).IsEmpty
             && state.Session.Shows(StudioTools.Edit)
                 ? studio.Selected.Filter(static row => row.Block.IsNone).Map(static row => row.Target).Strict() : [];
-        return walls.IsEmpty ? Widget.Empty : Widget.Deferred(walls, new SurfaceTool(
+        return walls.IsEmpty ? Widget.Empty : studio.Picking(walls, new SurfaceTool(
                 hit => hit.Piece.Within.IsEmpty && walls.Exists(wall => Covers(wall, hit)),
                 (hit, _) => studio.Bring(bench => bench with { Picked = Some(new PickedUnit(hit)) })) {
             Tooltip = static _ => Some("Click to drag its sides and joints"),
-        }.Hold(studio.Document, studio.Bring(static bench => bench with { Picked = None })).Map(static _ => Widget.Empty), requiredForPresentation: false)
+        }, static bench => bench with { Picked = None })
             + (from picked in studio.Bench.Picked.Filter(picked => walls.Exists(wall => Covers(wall, picked.Hit)))
                from finish in studio.Held.Finish
                select picked.Seen.Bind(seen => UnitLayout.Of(seen.Finish.Design).Last.Map(layout => Sided(state, layout, seen.Wall, seen.Unit))).IfNone(Widget.Empty)
                    + (state.Held || picked.Seen.Exists(seen => seen.Finish == finish) ? Widget.Empty
-                       : Widget.Deferred((finish, picked.Hit), picked.Read(studio, finish).Bind(seen => studio.Bring(bench => bench with {
+                       : studio.Brought((finish, picked.Hit), picked.Read(studio, finish), (bench, seen) => bench with {
                            Picked = bench.Picked.Map(held => held.Hit == picked.Hit ? held with { Seen = seen } : held),
-                       })).Map(static _ => Widget.Empty), requiredForPresentation: false))).IfNone(Widget.Empty);
+                       }))).IfNone(Widget.Empty);
 
         static bool Covers(SurfaceTarget wall, FaceHit hit) => wall.Object == hit.Object.Id && (!wall.Face.IsSet || wall.Face == hit.Face);
     }

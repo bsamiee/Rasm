@@ -17,14 +17,12 @@ import numpy
 from numpy.typing import NDArray
 
 from rasm.bindings.library import Progress
-from rasm.bindings.listing import named
 from rasm.bindings.metal import Texture, Volume
 from rasm.bindings.values import Records
-from rasm.records.faults import accumulated, combined, converted_value, Fault, Faults, keyed, Outcome, Reason
+from rasm.records.faults import accumulated, combined, converted_value, Fault, Faults, keyed, named, Outcome, Reason
 from rasm.records.fields import Count, NonNegative, Positive
 from rasm.records.files import read_bytes
-from rasm.solvers.library import SolverLibrary
-from rasm.solvers.simulations import Frame, solver_kinds
+from rasm.solvers.simulations import Frame, solver_kinds, SolverLibrary
 from rasm.solvers.timelines import Follows, Settings, Timeline
 from rasm.visual_effects.library import EffectLibrary
 from rasm.visual_effects.operations import Catalog, Operation, Result, Stream
@@ -223,7 +221,7 @@ class Scene(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             inputs = keyed((role, _supplied(value, f"{place}.inputs.{role}")) for role, value in layer.inputs.items())
             match layer.record:
                 case {"layer": str(name)}:
-                    stated = named(before, name, place).map(lambda earlier: earlier.record)
+                    stated = named(place, name, before).map(lambda earlier: earlier.record)
                 case own:
                     stated = Ok(own)
             return combined(stated.bind(lambda record: _members(record, place)), inputs).map(lambda record, inputs: msgspec.structs.replace(layer, record=record, inputs=inputs))
@@ -311,7 +309,7 @@ class Playback:
 
         def drawn(frame: Frame | None, /) -> Outcome[Mapping[str, Texture]]:
             fields = keyed((held, self._field(frame, held)) for held in wanted if isinstance(held, SolverField))
-            pictures = keyed((held, named(supplied or {}, held.supplied, "pictures handed over")) for held in wanted if isinstance(held, Supplied))
+            pictures = keyed((held, named("pictures handed over", held.supplied, supplied or {})) for held in wanted if isinstance(held, Supplied))
             streams = Ok(self._streams) if self._streams and time >= self._time else accumulated(self.effects.create_stream() for _ in self.scene.layers)
             return combined(fields, pictures, streams).map(partial(self._operations, time)).bind(self._draw(pace, progress))
 
@@ -333,7 +331,7 @@ class Playback:
 
         def read(path: Path, /) -> Outcome[Texture]:
             held = self._pictures.get(path)
-            return self.read(path).bind(self.effects.native.queue.upload) if held is None else Ok(held)
+            return self.read(path).bind(self.effects.queue.upload) if held is None else Ok(held)
 
         def kept(layers: tuple[Layer, ...], /) -> Iterator[LayerOutput]:
             stated = tuple(LayerOutput(layer=layer.name, output=role) for layer in layers[:-1] for role in layer.outputs)
@@ -345,7 +343,7 @@ class Playback:
             return self._follow(scene)
 
         pictures = keyed((path, read(path)) for path in scene.files)
-        targets = keyed((output, self.effects.native.queue.create((rows, columns, 4))) for output in kept(scene.layers))
+        targets = keyed((output, self.effects.queue.create((rows, columns, 4))) for output in kept(scene.layers))
         return combined(pictures, targets).bind(changed)
 
     # --- [STEPS]
@@ -380,7 +378,7 @@ class Playback:
         timeline = self._timeline
         if frame is None or timeline is None:
             return Error(Fault.of(Reason.ABSENT, "scene", member=held.solver))
-        return named(timeline.solvers, held.solver, "solvers").bind(lambda solver: frame.field(solver, held.field))
+        return named("solvers", held.solver, timeline.solvers).bind(lambda solver: frame.field(solver, held.field))
 
     def _operations(self, time: float, fields: Mapping[SolverField, Volume], pictures: Mapping[Supplied, Texture], streams: tuple[Stream, ...], /) -> tuple[Operation, ...]:
         """States the layers at a time, each over the one before."""
@@ -518,7 +516,7 @@ def _checked(scene: Scene, /) -> Outcome[object]:
     solving = scene.solving
     kinds = {} if solving is None else solver_kinds(solving)
     library = "library of solvers" if solving is None else "solvers"
-    makers = accumulated(named(kinds, str(records.get("kind")), library).map(lambda maker, name=name: (name, maker)) for name, records in scene.solvers.items())
+    makers = accumulated(named(library, str(records.get("kind")), kinds).map(lambda maker, name=name: (name, maker)) for name, records in scene.solvers.items())
 
     def blank(reference: Reference, /) -> object:
         match reference:
@@ -532,18 +530,18 @@ def _checked(scene: Scene, /) -> Outcome[object]:
     def offered(layer: Layer, output: str, place: str, /) -> Outcome[object]:
         """Finds an output among those of a layer's operation, whose own check tells of one that does not exist."""
         roles = scene.catalog.roles(layer.operation)
-        return named(roles, output, place) if roles else Ok(None)
+        return named(place, output, roles) if roles else Ok(None)
 
     def referred(reference: Reference, place: str, layers: Mapping[str, Layer], /) -> Outcome[object]:
         match reference:
             case File(file=file):
                 return Ok(file) if (scene.folder / file).is_file() else Error(Fault.of(Reason.ABSENT, scene.folder.absolute(), member=file))
             case SolverField(solver=solver, field=field):
-                return named(scene.solvers, solver, place).bind(lambda records: named(_quantities(solving, str(records["kind"])), field, solver))
+                return named(place, solver, scene.solvers).bind(lambda records: named(solver, field, _quantities(solving, str(records["kind"]))))
             case Follows(solver=solver):
-                return named(scene.solvers, solver, place)
+                return named(place, solver, scene.solvers)
             case LayerOutput(layer=layer, output=output):
-                return named(layers, layer, place).bind(lambda held: offered(held, output, place))
+                return named(place, layer, layers).bind(lambda held: offered(held, output, place))
             case Supplied(supplied=supplied):
                 return Ok(supplied)
 

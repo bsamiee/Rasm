@@ -17,7 +17,7 @@ public sealed record Scrubber(PlotPlane.Track Plane, Bound<float> Playhead) : Vi
     public Option<Interaction.Navigate> Navigation { get; init; }
     public Seq<View> Ground { get; init; }
     public Seq<float> Detents { get; init; }
-    public Option<Seq<Guide>> Guides { get; init; }
+    public Option<Seq<AxisGuide>> Guides { get; init; }
 
     public static Seq<View> Needle(Option<Bound<float>> playhead, PhysicalAxis along)
         => playhead.Bind(static head => head.Value).Filter(float.IsFinite)
@@ -33,11 +33,7 @@ public sealed record Scrubber(PlotPlane.Track Plane, Bound<float> Playhead) : Vi
             ? new Interaction.Drag<float>(Playhead with { Value = Playhead.Value || Playhead.Default || Some(Placed(display.From)) }, Grips.Of<float>(
                 at => Grips.Numbered([along.With(Plane.Center, at)]),
                 (_, grip, modifiers) => Placed(along.Of(grip.At), modifiers.StepSize != StepSize.Fine)) with {
-                Adjusted = Some((float current, Key _, Adjustment change) => Some(change switch {
-                    Adjustment.Step step => domain.StepBy(current, step.Count, step.StepSize, display, bounds, step.StepSize != StepSize.Fine),
-                    Adjustment.End end => domain.EndOf(current, end.Sign, display, bounds),
-                    Adjustment.Number number => Placed(number.Value),
-                })),
+                Adjusted = Some((float current, Key _, Adjustment change) => Some(domain.Adjusted(current, change, display, bounds))),
             }) { Detents = Detents.Map(at => along.With(Plane.Center, at)).Strict() }.Drawn(Plane, needle)
             : new Layers(needle);
         return new Plotted(Plane, Ground.Add(track.Grown()).Map<Positioned>(static view => view)) {

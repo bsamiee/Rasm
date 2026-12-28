@@ -100,7 +100,7 @@ internal static class Placement {
            select (held, bond, finish, layout.Above.Member);
 
     private static IO<Fin<LaidBond>> Bonded(StudioState state, MaterialFinish finish)
-        => +(MaterialBake.InBackground(LaidBond.Read(finish, state.Units.Length)).Map(static bond => Fin.Succ(bond)) | @catch(static error => IO.pure(Fin.Fail<LaidBond>(error))));
+        => +(LaidBond.Read(finish, state.Units.Length).OffMainThread.Map(static bond => Fin.Succ(bond)) | @catch(static error => IO.pure(Fin.Fail<LaidBond>(error))));
 
     private static Option<MaterialFinish> Worn(StudioState state)
         => state.Selected.Head.Bind(static row => row.Material).Bind(id => state.Materials.Find(entry => entry.Id == id)).Bind(static entry => entry.Finish)
@@ -127,7 +127,7 @@ internal static class Placement {
                    : SettingOut.Read(state.Document, state.Units, bare).Bind(found => found.Traverse(Started).As()).Map(found => found.IfNone(new LaidSurface([], [], bare.Count)))
                select worn.Choose(static row => row.Read).Fold(started.IfNone(LaidSurface.Empty) + usual + new LaidSurface([], [], unworn.Count(static surface => !surface.Placed.Within.IsEmpty)), static (held, next) => held + next);
 
-        IO<LaidSurface> Started(SettingOut held) => MaterialBake.InBackground(LaidBond.Read(finish, held.Units)).Map(bond => held.Placed(finish, bond));
+        IO<LaidSurface> Started(SettingOut held) => LaidBond.Read(finish, held.Units).OffMainThread.Map(bond => held.Placed(finish, bond));
     }
 
     internal static IO<LaidRun> Laid(StudioState state, MaterialFinish finish, Seq<ReachedSurface> reached, Option<UnitsNet.Length> detail = default)
@@ -219,9 +219,7 @@ internal static class Placement {
             },
             Row.Run<StudioState>("Ground Plane", static state => state.Assign(state.Shown, new MaterialTarget.Ground())),
             Row.Run<StudioState>("Displace Object Mesh", static state => state.Finish.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialFinish)))
-                .Map(finish => state.Stored.Traverse(entry => entry.Content(state.Document)).As().Bind(held => held.Bind(static content => Optional(content as DesignMaterial)).Match(
-                        Some: static design => design.Baked(), None: () => MaterialBake.Of(finish, Some(state.Document))))
-                    .Bind(bake => bake.Displace(state.Document, finish, state.Selected.Map(static row => row.Target.Object).Distinct().Strict())))) with {
+                .Map(finish => finish.Displace(state.Document, state.Selected.Map(static row => row.Target.Object).Distinct().Strict()))) with {
                 Shown = static state => state.Finish.Exists(static finish => !finish.Displacement) && !state.Selected.IsEmpty
                     && state.Selected.ForAll(static row => !row.Target.Face.IsSet),
                 Help = "Apply the height map to whole objects, in every display mode.",
@@ -275,10 +273,10 @@ internal static class Placement {
     }
 
     private static IO<Widget> Cuts(StudioState state, SettingOut held, MaterialFinish finish, LaidBond bond, bool dragged)
-        => from run in MaterialBake.InBackground(held.Laid(finish, bond))
+        => from run in held.Laid(finish, bond).OffMainThread
            from starts in dragged ? IO.pure(Seq<(string Name, double Along, double Narrowest, int Bought)>())
                : held.Counted.Filter(count => count.At with { Along = held.Along } == held.At(finish)).Map(static count => IO.pure(count.Starts))
-                   .IfNone(() => MaterialBake.InBackground(held.Starts(finish, bond)))
+                   .IfNone(() => held.Starts(finish, bond).OffMainThread)
            from kept in unless(dragged, Set(state, now => now with { Counted = Some(new LaidCount(held.At(finish), run, starts)) })).As()
            select Shaded(state, held, run);
 

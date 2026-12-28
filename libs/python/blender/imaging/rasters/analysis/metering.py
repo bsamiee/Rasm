@@ -12,7 +12,7 @@ import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 
-from rasm.rasters.color.colorimetry import srgb_eotf
+from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, srgb_eotf, xyz_to_oklab
 from rasm.rasters.color.colour_science import colour
 from rasm.rasters.color.processors import basis, GRAY, WorkingSpace
 from rasm.rasters.files.buffers import applied, by_rows, unassociated
@@ -217,6 +217,19 @@ def card_white(codes: NDArray[numpy.uint8], reflectance: float, /) -> tuple[floa
     return (red, green, blue) if levels.min() > 2.0 and levels.max() < 253.0 else None
 
 
+def gray_tint(codes: NDArray[numpy.uint8], /, *, limit: float = 0.001) -> tuple[float, float, float] | None:
+    """Returns the linear Rec.709 a gray of luminance 1 has in a picture that holds no color, from its eight-bit sRGB codes, None for one that holds some.
+
+    Such a picture is one tint times its light: 95 of 100 pixels lie within `limit` of it in Oklab. Color photographs of a
+    substance with a single hue, as copper or white marble, start at 0.002, so an uneven tint counts as color.
+    """
+    light = srgb_eotf(codes.reshape(-1, 3) / 255.0)
+    luminance = light @ BT709_RGB_TO_XYZ[1]
+    red, green, blue = ((light.mean(0) + 1e-6) / (luminance.mean() + 1e-6)).round(4).tolist()
+    apart = xyz_to_oklab(light @ BT709_RGB_TO_XYZ.T) - xyz_to_oklab(numpy.outer(luminance, (red, green, blue)) @ BT709_RGB_TO_XYZ.T)
+    return (red, green, blue) if numpy.percentile(numpy.hypot(apart[:, 1], apart[:, 2]), 95.0) <= limit else None
+
+
 def pq_peak(color: NDArray[numpy.float32], covered: NDArray[numpy.bool], /) -> Option[float]:
     """Returns the covered percentile of the largest straight PQ channel, in cd/m²."""
     codes = color.max(axis=-1)
@@ -231,4 +244,4 @@ def _sampled[D: (numpy.float32, numpy.float64)](values: NDArray[D], /) -> Option
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Extent", "Meter", "Samples", "TileTones", "card_white", "neutral_levels", "pq_peak"]
+__all__ = ["Extent", "Meter", "Samples", "TileTones", "card_white", "gray_tint", "neutral_levels", "pq_peak"]

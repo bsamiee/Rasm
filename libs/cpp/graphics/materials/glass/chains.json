@@ -239,7 +239,7 @@
         },
         "black_lake_ice": {
             "synonyms": ["black ice", "congelation ice"],
-            "source": "Deep water color estimated. Bubbles of congelation ice, Paajarvi, The Cryosphere 17, 2045 (2023)",
+            "source": "Deep water color estimated, a pale plate beside a dark one chosen. Bubbles of congelation ice, Paajarvi, The Cryosphere 17, 2045 (2023)",
             "width": 0.5,
             "stages": [
                 { "stage": "material_solid", "base": "black_ice" },
@@ -247,7 +247,7 @@
                 { "stage": "material_backing", "base": "lake_water" }
             ]
         },
-        "skated_lake_ice": { "synonyms": ["natural ice rink"], "source": "Lake ice as black_lake_ice. Cuts are chosen for touring blades", "width": 0.5, "stages": [{ "chain": "black_lake_ice" }, { "stage": "material_scratches", "base": "skates" }] },
+        "skated_lake_ice": { "synonyms": ["natural ice rink"], "source": "Lake ice as black_lake_ice, its plates of unlike shades chosen with the cuts, which are those of touring blades", "width": 0.5, "stages": [{ "chain": "black_lake_ice" }, { "stage": "material_scratches", "base": "skates" }] },
         "twice_skated_lake_ice": {
             "synonyms": ["lake ice on the second day"],
             "source": "Lake ice as black_lake_ice under two days of touring blades. The older cuts are chosen lower, wider and half filled with hoar",

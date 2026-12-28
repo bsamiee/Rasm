@@ -16,16 +16,16 @@
 typedef struct ROLE(finish, 0.3F) SUBJECT(light) material_metal_leaf {
     metal_conductor metal MEANING("Measured index and extinction of the metal by wavelength");
     material_tarnish tarnish MEANING("Film the metal grows in air");
+    float thickness PARAMETER(parameter_unit_micrometer, 0.0F, 10.0F, "Mean thickness of a leaf, 0 for none") USUAL(0.05F, 0.6F);
     material_units leaves MEANING("Part of each leaf the next ones leave bare, its breaks tearing the leaf along its laps");
     material_strands wrinkles MEANING("Creases left where the leaf settled");
     material_application burnishing MEANING("Strokes of the stone or cloth that pressed the leaf, its burnish bringing it from the roughness of the ground to that of the stone");
+    float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness the stone leaves") USUAL(0.03F, 0.2F);
     material_fracture_network tears MEANING("Cracks that opened as the leaf stretched over its ground, more of them where it lets go fast");
     material_detachment loss MEANING("Misses the gilder left and places rubbed through to the ground");
     packed_float2 lap PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Narrowest and widest strip a leaf lays over the ones before it") USUAL(0.002F, 0.012F);
-    float thickness PARAMETER(parameter_unit_micrometer, 0.0F, 10.0F, "Mean thickness of a leaf, 0 for none") USUAL(0.05F, 0.6F);
-    float stray PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Standard deviation of the logarithm of that thickness between leaves") USUAL(0.0F, 0.5F);
-    float pinholes PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the ground that shows through pores of one leaf of that thickness, 2 leaves leaving its square") USUAL(0.0F, 0.1F);
-    float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness the stone leaves") USUAL(0.03F, 0.2F);
+    float stray PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Standard deviation of the logarithm of their thickness between leaves") USUAL(0.0F, 0.5F);
+    float pinholes PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the ground that shows through pores of one leaf of mean thickness, 2 leaves leaving its square") USUAL(0.0F, 0.1F);
     STAGE
 } material_metal_leaf;
 

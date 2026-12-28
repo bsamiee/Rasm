@@ -2,9 +2,5 @@
 Name: VectorLayout
 Enumerators:
     - { Name: vector_none, SwiftName: vector_shape.absentIndex }
-    - { Name: vector_pixel_steps, SwiftName: vector_view.pixelSteps }
 Functions:
-    - { Name: vector_cubic, SwiftName: 'vector_curve.init(from:startControl:endControl:to:)' }
-    - { Name: vector_quadratic, SwiftName: 'vector_curve.init(from:control:to:)' }
-    - { Name: vector_line, SwiftName: 'vector_curve.init(from:to:)' }
     - { Name: vector_length_in_pixels, SwiftName: 'vector_length_unit.pixelLength(of:self:in:)' }

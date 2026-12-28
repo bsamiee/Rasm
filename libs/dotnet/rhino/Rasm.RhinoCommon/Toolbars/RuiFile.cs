@@ -14,15 +14,7 @@ namespace Rasm.RhinoCommon.Toolbars;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[SmartEnum<string>(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
-[KeyMemberEqualityComparer<ComparerAccessors.StringOrdinal, string>]
-[KeyMemberComparer<ComparerAccessors.StringOrdinal, string>]
-public sealed partial class DockSide {
-    public static readonly DockSide Top = new(nameof(Top));
-    public static readonly DockSide Left = new(nameof(Left));
-    public static readonly DockSide Right = new(nameof(Right));
-    public static readonly DockSide Bottom = new(nameof(Bottom));
-}
+public enum DockSide { Top, Left, Right, Bottom }
 
 [SmartEnum<string>(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 [KeyMemberEqualityComparer<ComparerAccessors.StringOrdinal, string>]

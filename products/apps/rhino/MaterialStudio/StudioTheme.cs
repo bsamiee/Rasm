@@ -16,7 +16,7 @@ internal static class StudioTheme {
         Text = s_ink,
         Lengths = [(LengthProperty.Radius, Gap.Inset), (LengthProperty.Inset, Gap.Cell)],
         States = [
-            (StyleState.Hovered, new ViewStyle { Fills = Seq<Paint>(new Paint.Solid(s_ink with { Alpha = Fraction.Create(0.12f) })) }),
+            (StyleState.Hovered, new ViewStyle { Fills = Seq<Paint>(s_ink with { Alpha = Fraction.Create(0.12f) }) }),
             (StyleState.Chosen, s_chosen), (StyleState.Primary, s_chosen),
             (StyleState.Pressed, s_chosen), (StyleState.Focused, new ViewStyle { Strokes = Seq(new Stroke(s_ink)) }),
         ],
@@ -27,7 +27,7 @@ internal static class StudioTheme {
     private static readonly StyleSheet s_rules = new([
         (Bar, ViewStyle.Unpainted with {
             Backdrop = s_frost,
-            Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Ground())),
+            Fills = Seq<Paint>(new ColorValue.Ground()),
             Text = s_ink,
             Lengths = [(LengthProperty.Gap, Gap.Inner), (LengthProperty.Inset, Gap.Cell), (LengthProperty.Radius, Gap.Group)],
             Within = [

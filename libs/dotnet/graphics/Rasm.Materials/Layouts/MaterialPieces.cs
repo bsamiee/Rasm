@@ -60,6 +60,12 @@ public sealed record LayoutRing {
     [Description("Kind its voussoirs are, as a glaze or a kiln finds it")]
     public Option<LayoutEntry> Kind { get; init; }
 
+    [Description("Kind its key is, where an odd count leaves one. Omit for that of the others")]
+    public Option<LayoutEntry> Key { get; init; }
+
+    [Description("Kind its first and last voussoir are. Omit for that of the others")]
+    public Option<LayoutEntry> Springers { get; init; }
+
     [Description("Joint between its voussoirs, by its place among the joints of the bond, from 1. Omit for that of the wall")]
     public Option<int> Joint { get; init; }
 
@@ -67,8 +73,11 @@ public sealed record LayoutRing {
         get {
             return new() {
                 crown = Meters(Crown), springing = Meters(Springing), unit = Meters(Width),
-                voussoirs = (uint)Voussoirs.IfNone(0), kind = Kind.Map(static kind => kind.Number).IfNone(0u), joint = (uint)Joint.IfNone(0),
+                voussoirs = (uint)Voussoirs.IfNone(0), joint = (uint)Joint.IfNone(0),
+                kind = Number(Kind), key = Number(Key), springers = Number(Springers),
             };
+
+            static uint Number(Option<LayoutEntry> entry) => entry.Map(static held => held.Number).IfNone(0u);
 
             static float Meters(Option<UnitsNet.Length> length) => length.Map(static held => (float)held.Meters).IfNone(0f);
         }
@@ -88,6 +97,9 @@ public closed record LayoutFilling {
 public sealed record LayoutZone(
     [property: Description("Curve of the soffit on the wall, in meters with y up. An open one runs from the left springing to the right")] ArcChain Soffit,
     [property: Description("Rings on the soffit, from the inside out")] params Seq<LayoutRing> Rings) {
+    [Description("Depth below the middle of its springing line that every bed aims at, as in a flat arch: 0.866 of the span for skewbacks of 60 degrees. Omit for beds square to the soffit")]
+    public Option<UnitsNet.Length> Aim { get; init; }
+
     [Description("Omit to let the wall run on inside the soffit")]
     public Option<LayoutFilling> Inside { get; init; }
 
@@ -109,6 +121,7 @@ public sealed record LayoutZone(
             rings = new() { first = pins.Of<material_ring>(rings), count = (uint)rings.Length },
             place = new((float)middle.Real, (float)middle.Imaginary), span = (float)Complex.Abs(across), turn = (float)across.Phase,
             jamb = (float)jamb, closed = soffit.IsClosed ? 1u : 0u, panel = turn.IsSome ? 1u : 0u,
+            aim = Aim.Map(depth => (float)(depth.Meters / Complex.Abs(across))).IfNone(0f),
         };
     }
 }

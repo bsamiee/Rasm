@@ -62,7 +62,7 @@ public sealed record Observation(Key Key, ObservationFace Face) {
 
     internal Option<SKRect> Box
         => (Bounds.Map(static box => box.Standardized) || Traced.Map(static figure => (Across: figure.Extent(PhysicalAxis.Horizontal), Up: figure.Extent(PhysicalAxis.Vertical)))
-                .Map(static held => new SKRect(held.Across.Low, held.Up.Low, held.Across.High, held.Up.High))).Filter(SpatialIndex.Finite)
+                .Map(static held => new SKRect(held.Across.Low, held.Up.Low, held.Across.High, held.Up.High))).Filter(Figure.Placeable)
             || At.Filter(Figure.Placeable).Map(static at => new SKRect(at.X, at.Y, at.X, at.Y));
 
     internal Option<Vector2> Center => At.Filter(Figure.Placeable) || Box.Map(static box => new Vector2(box.MidX, box.MidY));
@@ -146,9 +146,6 @@ public sealed record Series {
     private static Series Of<T>(string name, T inputs, Func<T, PlotFrame, Fin<Marks>> place, Seq<Vector2> points = default, bool measured = true) where T : notnull
         => new(name, new Placement<T>(inputs, place) { Points = points, Measured = measured });
 
-    private static Samples Read<T>(IEnumerable<T> values) where T : INumberBase<T>
-        => Samples.Immutable(values is ImmutableArray<float> held ? held : [.. values.Select(static value => float.CreateSaturating(value))]);
-
     // --- [CONTENT]
 
     public Option<Error> Failure => Marks is Content<Marks>.Failed failed ? Some(failed.Error) : None;
@@ -171,21 +168,19 @@ public sealed record Series {
 
     // --- [VALUES]
 
-    public static Series Line<T>(string name, params IEnumerable<T> values) where T : INumberBase<T> => new(name, new Figure.Curve(Read(values)));
+    public static Series Line<T>(string name, params IEnumerable<T> values) where T : INumberBase<T> => new(name, new Figure.Curve(Samples.Of(values)));
 
     public static Series Bars<T>(string name, params IEnumerable<(string Category, T Value)> values) where T : INumberBase<T> {
         Seq<(string Category, T Value)> rows = toSeq(values).Strict();
         return Of(name, Axis.Band.Validated(rows.Map(static row => row.Category), s_padding)
-            .Map(bands => new Series(name, new Figure.Bars(Read(rows.Map(static row => row.Value)))) { X = bands }));
+            .Map(bands => new Series(name, new Figure.Bars(Samples.Of(rows.Map(static row => row.Value)))) { X = bands }));
     }
 
     public static Series Boxes<T>(string name, params IEnumerable<(string Category, IEnumerable<T> Values)> groups) where T : INumberBase<T> {
         Seq<(string Category, IEnumerable<T> Values)> rows = toSeq(groups).Strict();
         return Of(name, from bands in Axis.Band.Validated(rows.Map(static row => row.Category), s_padding)
-                        from boxes in rows.Map(static (row, index) => (row.Category, row.Values, Index: index)).Traverse(static row => FiveNumberSummary.Of(Read(row.Values))
-                            .Map(summary => new Observation(new Key.Named(row.Category), new Figure.Box(row.Index, summary)) {
-                                Name = row.Category, At = new Vector2(row.Index, summary.Median),
-                            })).As()
+                        from boxes in rows.Map(static (row, index) => (row.Category, row.Values, Index: index)).Traverse(static row => Figure.Box.Of(row.Index, Samples.Of(row.Values))
+                            .Map(box => new Observation(new Key.Named(row.Category), box) { Name = row.Category, At = new Vector2(row.Index, box.Median) })).As()
                         select new Series(name, boxes) { X = bands });
     }
 
@@ -193,7 +188,7 @@ public sealed record Series {
 
     public static Series Histogram<T>(string name, IEnumerable<T> values, Option<Scale> scale = default, Option<Seq<float>> edges = default, Option<Samples> weights = default)
         where T : INumberBase<T>
-        => Of(name, Charts.Histogram.Of(Read(values), scale, edges, weights).Map(binned => new Series(name, binned.Figure) {
+        => Of(name, Charts.Histogram.Of(Samples.Of(values), scale, edges, weights).Map(binned => new Series(name, binned.Figure) {
             Binned = binned,
             X = scale.Match<AxisFit>(Some: static held => held, None: static () => default),
         }));
@@ -208,7 +203,7 @@ public sealed record Series {
         return Of(name, from _ in Fault.Unless(order >= 0 && placed.Map(static point => point.X).Distinct().Skip(order).Any(), ChartReason.Range, (order, points.Count))
                         from domain in DataExtent.Of([.. placed.Map(static point => point.X)]).Range.ToFin(Fault.Of(ChartReason.Empty, points.Count))
                         let fit = Fit.PolynomialFunc([.. placed.Map(point => Centered(domain, point.X))], [.. placed.Map(static point => (double)point.Y)], order)
-                        select new Series(name, new Figure.Graph(domain, at => (float)fit(Centered(domain, at)))));
+                        select new Series(name, new Figure.Curve(domain, at => (float)fit(Centered(domain, at)))));
 
         static double Centered(AxisRange domain, float at) => 2d * ((double)at - domain.From) / ((double)domain.To - domain.From) - 1d;
     }
@@ -228,7 +223,7 @@ public sealed record Series {
 
     [Description("Areas of a field above each level, or its lines, which stop at the border and take the pen of index contours at major levels. Loops below the least extent in points are left out")]
     public static Series Contours(string name, Figure.Field field, Option<Seq<Tick>> levels = default, bool lines = false, float least = 0f)
-        => Of(name, (field, levels: levels.IfNone(() => field.Intensity.IfNone(() => new Axis.Continuous(field.Values.Extent.Rounded)).Ticks(0.4f)), lines, least),
+        => Of(name, (field, levels: levels.IfNone(() => field.Intensity.IfNone(() => Axis.Over(Scale.Free)(field.Values.Extent).IfFail(AxisRange.Unit)).Ticks(0.4f)), lines, least),
             static (held, frame) => (Marks)Distributions.Contours(frame, held.field, held.levels, held.lines, held.least));
 
     public static Series Triangulation(string name, Seq<Vector2> sites, Option<TriangulationPart> part = default)

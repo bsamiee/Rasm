@@ -139,19 +139,17 @@ public static class Appearances {
 
     extension<TRow>(TRow styled) where TRow : Row {
         public TRow Styled(Option<Icon> icon = default, Option<Shortcut> keys = default, Option<Arrangement> arrangement = default, Option<ControlKind> control = default,
-            Func<FieldRow, FieldRow>? row = null) {
-            DrawnAppearance held = DrawnAppearance.Of(styled.Appearance);
-            return styled with {
-                Appearance = held with {
-                    Icon = icon.IsSome ? Some(icon) : held.Icon,
-                    Keys = keys || held.Keys,
-                    Arrangement = arrangement || held.Arrangement,
-                    Kind = control || held.Kind,
-                    Drawing = control.IsSome ? None : held.Drawing,
-                    Rows = held.Rows + Optional(row).ToSeq(),
-                },
-            };
-        }
+            Func<FieldRow, FieldRow>? row = null)
+            => styled.Restyled(held => held with {
+                Icon = icon.IsSome ? Some(icon) : held.Icon,
+                Keys = keys || held.Keys,
+                Arrangement = arrangement || held.Arrangement,
+                Kind = control || held.Kind,
+                Drawing = control.IsSome ? None : held.Drawing,
+                Rows = held.Rows + Optional(row).ToSeq(),
+            });
+
+        private TRow Restyled(Func<DrawnAppearance, DrawnAppearance> change) => styled with { Appearance = change(DrawnAppearance.Of(styled.Appearance)) };
     }
 
     extension<TState, T>(Field<TState, T> row) where TState : notnull where T : notnull {
@@ -159,33 +157,25 @@ public static class Appearances {
             => DrawnAppearance.Of(row.Appearance).Drawing.Bind(static draw => draw is Func<Bound<T>, View> own ? Some(own) : None);
 
         public Field<TState, T> Drawn(Func<Bound<T>, View> draw)
-            => row with { Appearance = DrawnAppearance.Of(row.Appearance) with { Kind = None, Drawing = Some<Delegate>(draw) } };
+            => row.Restyled(held => held with { Kind = None, Drawing = Some<Delegate>(draw) });
     }
 
     extension<TRow, TState>(TRow row) where TRow : Field<TState> where TState : notnull {
         public TRow Sampled(Option<(int Count, Func<TState, Option<ItemPicture>> Picture)> samples)
-            => row with {
-                Appearance = DrawnAppearance.Of(row.Appearance) with {
-                    Samples = samples.Map<(int Count, StateProjection<ItemPicture> Picture)>(static held => (held.Count, new StateProjection<TState, ItemPicture>(held.Picture))),
-                },
-            };
+            => row.Restyled(held => held with {
+                Samples = samples.Map<(int Count, StateProjection<ItemPicture> Picture)>(static stated => (stated.Count, new StateProjection<TState, ItemPicture>(stated.Picture))),
+            });
     }
 
     extension<TRow, TState>(TRow row) where TRow : Row<TState> where TState : notnull {
         public TRow Faced(Func<TState, View> face)
-            => row with { Appearance = DrawnAppearance.Of(row.Appearance) with { Face = Some<StateProjection<View>>(new StateProjection<TState, View>(state => Some(face(state)))) } };
+            => row.Restyled(held => held with { Face = Some<StateProjection<View>>(new StateProjection<TState, View>(state => Some(face(state)))) });
     }
 
     extension<TState, T>(Items<TState, T> row) where TState : notnull where T : notnull {
         [Description("Changes the list the row shows, as the space its tiles cover, what it hands to a drag and what it takes from one")]
-        public Items<TState, T> Styled(Func<TState, CollectionView<T>, CollectionView<T>> list) {
-            DrawnAppearance held = DrawnAppearance.Of(row.Appearance);
-            return row with {
-                Appearance = held with {
-                    Lists = held.Lists.Add(new StateProjection<TState, Delegate>(state => Some<Delegate>((CollectionView<T> made) => list(state, made)))),
-                },
-            };
-        }
+        public Items<TState, T> Styled(Func<TState, CollectionView<T>, CollectionView<T>> list)
+            => row.Restyled(held => held with { Lists = held.Lists.Add(new StateProjection<TState, Delegate>(state => Some<Delegate>((CollectionView<T> made) => list(state, made)))) });
     }
 
     // --- [ITEMS]
@@ -199,11 +189,7 @@ public static class Appearances {
             Option<Func<(View Caption, Option<View> Picture, Option<View> Toggle, Option<View> Value), View>> presentation = default) {
             DrawnAppearance held = DrawnAppearance.Of(item.Appearance);
             return item with {
-                Appearance = held with {
-                    Icon = icon.IsSome ? Some(icon) : held.Icon,
-                    Picture = picture || held.Picture,
-                    Presentation = presentation || held.Presentation,
-                },
+                Appearance = held with { Icon = icon.IsSome ? Some(icon) : held.Icon, Picture = picture || held.Picture, Presentation = presentation || held.Presentation },
             };
         }
     }

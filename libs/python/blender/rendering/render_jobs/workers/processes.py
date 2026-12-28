@@ -20,6 +20,7 @@ from tempfile import TemporaryDirectory
 import threading
 from time import monotonic
 from typing import Final, IO
+import zlib
 
 from expression import Error
 from expression.collections import seq
@@ -271,7 +272,7 @@ def run_with_files(
             if child.stdin is not None:
                 _send(child.stdin, files)
             return completed(_results(child.stdout, folder, received) if child.stdout is not None else ()).map(lambda _: None)
-        except (OSError, tarfile.TarError) as error:
+        except (OSError, EOFError, tarfile.TarError, zlib.error) as error:
             if catch(child.wait, exception=subprocess.TimeoutExpired)(timeout=1.0).is_error():
                 child.kill()
             return Error(Fault.of(Reason.FAILED, shlex.join(program), error))

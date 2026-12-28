@@ -217,10 +217,10 @@ struct Crossing {
     static auto of(const metal::float3x3 corners, const float3 heights, const bool3 above) -> Crossing {
 #pragma METAL fp math_mode(safe)
 #pragma METAL fp contract(off)
-        const auto side = [](const bool3 edges) { return edges.x ? 0U : edges.y ? 1U : 2U; };
-        const auto point = [&](const uint high, const uint low) { return corners[high] + (corners[low] - corners[high]) * metal::saturate(heights[high] / (heights[high] - heights[low])); };
-        const uint2 met(side(above && !above.yzx), side(!above && above.yzx));
-        return {point(met.x, (met.x + 1U) % 3U), point((met.y + 1U) % 3U, met.y), met};
+        const auto side = [](const bool3 edges) { return edges.x ? 0 : edges.y ? 1 : 2; };
+        const auto point = [&](const int high, const int low) { return corners[high] + (corners[low] - corners[high]) * metal::saturate(heights[high] / (heights[high] - heights[low])); };
+        const int2 met(side(above && !above.yzx), side(!above && above.yzx));
+        return {point(met.x, (met.x + 1) % 3), point((met.y + 1) % 3, met.y), uint2(met)};
     }
 };
 

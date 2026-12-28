@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Darkroom.Output.Formats;
 using Darkroom.Output.Proofs;
 using Darkroom.Pictures;
@@ -53,7 +54,8 @@ internal sealed class FileProgress<T>(DeliveryReading delivery, Seq<T> files) wh
         => failure.Bind(error => FileRows.Recovery<TItem>(workspace, error)).ToSeq()
             + (selected || Written.Head).Filter(static file => file.Receipt.IsSome
                 && file.Identity is not FileIdentity.Companion { Export: OutputExport.Lut }).Map(file => (Command<TItem>)Row.Run<TItem>(
-                Wording.Write(LocalText.Culture, "Files.Open"), _ => OutputProof.Open(workspace, plan, file))).ToSeq()
+                Wording.Write(LocalText.Culture, "Files.Open"), _ => file.Identity is FileIdentity.Companion { Export: OutputExport.Proof }
+                    ? FileViewer.Open(file.Destination) : OutputProof.Open(workspace, plan, file))).ToSeq()
             + Conversions.Present<Command<TItem>>(!Written.IsEmpty, Row.Run<TItem>(Wording.Write(LocalText.Culture, "Files.ShowInFinder"),
                 _ => FileViewer.Reveal(Written.Map(static file => file.Destination)))).ToSeq();
 
@@ -100,7 +102,7 @@ internal static class FileRows {
             PanelLayout.Line(Wording.Write(LocalText.Culture, "Files.Look"), PanelLayout.Button(LookName(workspace), FinishingPanel.Page(workspace, PanelInterface.Picture))),
             .. files.Targets.Map((target, index) => Format(workspace, target, index, busy, form.State.Format)),
             .. PanelLayout.Settings(files, [Property.Of(static (OutputCapture held) => held.Stem).Mapped(static stem => stem is Stem.DocumentName ? "" : stem.ToValue(), Stem.Validated,
-                    Some<Func<OutputCapture, Domain<string>>>(_ => new Domain<string>.Text(new TextRules { Placeholder = start }))), OutputCapture.Numbers],
+                    Some<Func<OutputCapture, Domain<string>>>(_ => new Domain<string>.Text(new TextRules { Placeholder = start }))), OutputCapture.Numbers, Property.Of(static (OutputCapture held) => held.Proof)],
                 new Key.Named(nameof(OutputCapture)), Wording.Catalog.Scoped("Files.Setting"), form.State.Format,
                 Conversions.Present<Func<string, Func<OutputCapture, Fin<OutputCapture>>, IO<Unit>>>(!busy, (label, change) => Change(workspace, label, change))),
             Clause("Files.Name", files.Naming, s_naming.Map(static preset => preset.Fields),
@@ -131,7 +133,7 @@ internal static class FileRows {
             .. plan.Filter(_ => !prints.IsEmpty).Map(current => ProofRows.Listed(workspace, current, form)).ToSeq(),
             .. delivery.Failure.Filter(_ => delivery.Refused.IsEmpty).Map(error => PanelLayout.Line(error.Message,
                 IsFolderFailure(error) ? PanelLayout.Button(Wording.Write(LocalText.Culture, "Files.ChangeFolder"), Browse(workspace)) : new View.Layers())).ToSeq(),
-        ], Some<View>(new View.Text(count) { Role = TypeRole.Note }));
+        ], [new View.Text(count) { Role = TypeRole.Note }]);
         string verb = (delivery.Failure.IsSome, selected) switch {
             (true, _) => Wording.Write(LocalText.Culture, "Files.Retry"),
             (_, 0) => Wording.Write(LocalText.Culture, "Files.Deliver"),
@@ -251,6 +253,13 @@ internal static class FileRows {
 }
 
 internal static class CompanionRows {
+    [Description("One kind of file beside the pictures: whether it is written, what it is and what shows it")]
+    private sealed record Companion(Bound<bool> Toggle, Seq<PlannedFile.Auxiliary> Files, string Suffix, string Detail) {
+        internal Option<string> Missing { get; init; }
+        internal Option<ItemPicture> Picture { get; init; }
+        internal Seq<Command<Bound<bool>>> Actions { get; init; }
+    }
+
     private static readonly Field<Bound<bool>, bool> s_included = new Field<Bound<bool>, bool>(new Property<Bound<bool>, bool>(new Key.Named(nameof(OutputExport)), nameof(OutputExport),
         static option => option.Value) {
         Write = Some<Func<Bound<bool>, bool, Fin<Bound<bool>>>>(static (option, on) => option with { Value = Some(on) }),
@@ -258,32 +267,18 @@ internal static class CompanionRows {
 
     internal static View Body(Workspace workspace, Form<Workspace> form) {
         bool editable = workspace.Delivery.Active.IsNone;
-        Option<DeliveryPlan> plan = workspace.Delivery.Plan;
-        (Bound<bool> Toggle, bool Table)[] options = [
-            (Property.Of(static (Workspace state) => state.Queue.Output.ExportLut).In(form.State) with {
-                Name = Wording.Write(LocalText.Culture, "Files.Lut", ("look", FileRows.LookName(workspace))), Settable = editable,
-            }, true),
-            (Property.Of(static (Workspace state) => state.Queue.Output.ExportStMap).In(form.State) with {
-                Name = Wording.Write(LocalText.Culture, "Files.LensMap"), Settable = editable,
-            }, false),
-        ];
-        Seq<PlannedFile.Auxiliary> files = plan.Map(static held => toSeq(held.Files.OfType<PlannedFile.Auxiliary>()).Strict()).IfNone([]);
-        HashMap<Key, (bool Table, Seq<PlannedFile.Auxiliary> Files, FileProgress<PlannedFile.Auxiliary> Status)> families = toHashMap(options.Select(option => {
-            Seq<PlannedFile.Auxiliary> candidates = files.Filter(file => (file.Export is OutputExport.Lut) == option.Table).Strict();
-            return (option.Toggle.Key, (option.Table, candidates, new FileProgress<PlannedFile.Auxiliary>(workspace.Delivery, candidates)));
-        }));
-        Seq<Bound<bool>> toggles = toSeq(options).Map(static option => option.Toggle);
+        Seq<Companion> companions = Kinds(workspace, form, editable);
+        Seq<Bound<bool>> toggles = companions.Map(static row => row.Toggle).Strict();
+        HashMap<Key, (Companion Kind, FileProgress<PlannedFile.Auxiliary> Status)> rows = toHashMap(companions.Map(row =>
+            (row.Toggle.Key, (row, new FileProgress<PlannedFile.Auxiliary>(workspace.Delivery, row.Files)))));
         Key key = new Key.Named(nameof(OutputExport));
         string title = Wording.Write(LocalText.Culture, "Files.Include");
-        Selection selection = new Selection.One(toggles.Find(option => families[option.Key].Status.Writing).Map(static option => option.Key));
+        Selection selection = new Selection.One(toggles.Find(option => rows[option.Key].Status.Writing).Map(static option => option.Key));
         return PanelLayout.Section(title, [new CollectionView<Bound<bool>>(new Bound<Seq<Bound<bool>>>(key, title, Some(toggles),
             edit => edit.Phase == EditPhase.Commit
                 ? IO.lift(edit.Change(toggles)).Bind(next => next.Filter(option => !toggles.Exists(held => held.Key == option.Key && held.Value == option.Value))
                     .MapM(static option => option.Write(EditPhase.Commit, option.Value.Exists(static on => on))).Map(unit))
-                : unitIO) { Settable = editable }, option => {
-                (bool Table, Seq<PlannedFile.Auxiliary> Files, FileProgress<PlannedFile.Auxiliary> Status) family = families[option.Key];
-                return Face(workspace, plan, option, family.Table, family.Files, family.Status);
-            }, static option => option.Key) {
+                : unitIO) { Settable = editable }, option => Face(workspace, option, rows[option.Key].Kind, rows[option.Key].Status), static option => option.Key) {
             Arrangement = PanelLayout.Thumbnails(54f, 36f),
             Chosen = Some(new Bound<Selection>(key, title, Some(selection), static _ => unitIO)),
             Ordered = false, Removable = false,
@@ -291,32 +286,48 @@ internal static class CompanionRows {
         }]);
     }
 
-    private static Item<Bound<bool>> Face(Workspace workspace, Option<DeliveryPlan> plan, Bound<bool> option, bool table,
-        Seq<PlannedFile.Auxiliary> files, FileProgress<PlannedFile.Auxiliary> status) {
+    private static Seq<Companion> Kinds(Workspace workspace, Form<Workspace> form, bool editable) {
+        Option<DeliveryPlan> plan = workspace.Delivery.Plan;
+        Seq<string> excluded = workspace.Picture.LutOmitted.Map(static effect => effect.Kind.Name).Distinct().Strict();
+        Seq<PlannedFile.Auxiliary> maps = Planned<OutputExport.StMap>();
+        Property<Workspace, bool> proofed = Property.Of(static (Workspace state) => state.Queue.Output.Proof)
+            .Mapped(static proof => proof.IsSome, static on => Fin.Succ(Conversions.Present(on, new ProofPaper())));
+        return [
+            new(Toggle(Property.Of(static (Workspace state) => state.Queue.Output.ExportLut), Wording.Write(LocalText.Culture, "Files.Lut", ("look", FileRows.LookName(workspace)))),
+                Planned<OutputExport.Lut>(), LutFormat.Cube.Extension,
+                excluded.IsEmpty ? Wording.Write(LocalText.Culture, "Files.LutPointColor") : Wording.LutOmitted(excluded, LocalText.Culture)) {
+                Picture = workspace.Picture.Frame.Map<ItemPicture>(_ => new ItemPicture.Live(
+                    (nameof(OutputExport.Lut), workspace.Picture.SourceId, workspace.Picture.Revision, workspace.Stack, workspace.Picture.LutOmitted),
+                    size => RenderPicture.Frame(workspace, EffectChain.Validated(toSeq(workspace.Stack.Effects.Except(workspace.Picture.LutOmitted))), size))),
+            },
+            new(Toggle(Property.Of(static (Workspace state) => state.Queue.Output.ExportStMap), Wording.Write(LocalText.Culture, "Files.LensMap")),
+                maps, OutputTarget.Exr.Suffix.To(), Wording.Write(LocalText.Culture, "Files.Coordinates")) {
+                Missing = plan.Filter(static held => held.Unmapped > 0).Map(static held => Wording.Write(LocalText.Culture, "Files.MapUnavailable", ("count", held.Unmapped))),
+                Picture = from held in plan from first in maps.Head select (ItemPicture)new ItemPicture.Drawn(ProofImages.CoordinatePreview(held, first)),
+                Actions = (from held in plan
+                           from first in maps.Head
+                           where maps.ForAll(static file => file.Receipt.IsNone)
+                           select (Command<Bound<bool>>)Row.Run<Bound<bool>>(Wording.Write(LocalText.Culture, "Files.Proof.Inspect"),
+                               _ => OutputProof.Select(workspace, held, first))).ToSeq(),
+            },
+            new(Toggle(proofed, Wording.Write(LocalText.Culture, "ProofSheet.Title")), Planned<OutputExport.Proof>(), ".pdf", Wording.Write(LocalText.Culture, "ProofSheet.Detail")),
+        ];
+
+        Bound<bool> Toggle(Property<Workspace, bool> setting, string name) => setting.In(form.State) with { Name = name, Settable = editable };
+
+        Seq<PlannedFile.Auxiliary> Planned<T>() where T : OutputExport
+            => plan.Map(static held => toSeq(held.Files.OfType<PlannedFile.Auxiliary>()).Filter(static file => file.Export is T).Strict()).IfNone([]);
+    }
+
+    private static Item<Bound<bool>> Face(Workspace workspace, Bound<bool> option, Companion kind, FileProgress<PlannedFile.Auxiliary> status) {
         Option<Error> error = status.Failure.Map(static failure => failure.Error);
-        Seq<string> excluded = table ? workspace.Picture.LutOmitted.Map(static effect => effect.Kind.Name).Distinct().Strict() : [];
-        string detail = table ? excluded.IsEmpty ? Wording.Write(LocalText.Culture, "Files.LutPointColor") : Wording.LutOmitted(excluded, LocalText.Culture)
-            : Wording.Write(LocalText.Culture, "Files.Coordinates");
-        Option<string> unavailable = plan.Filter(held => !table && held.Unmapped > 0).Map(held => Wording.Write(LocalText.Culture, "Files.MapUnavailable", ("count", held.Unmapped)));
-        Option<ItemPicture> picture = table
-            ? workspace.Picture.Frame.Map<ItemPicture>(_ => new ItemPicture.Live((option.Key, workspace.Picture.SourceId, workspace.Picture.Revision, workspace.Stack, workspace.Picture.LutOmitted),
-                size => RenderPicture.Frame(workspace, EffectChain.Validated(toSeq(workspace.Stack.Effects.Except(workspace.Picture.LutOmitted))), size)))
-            : from held in plan
-              from first in files.Head
-              select (ItemPicture)new ItemPicture.Drawn(ProofImages.CoordinatePreview(held, first));
         return new Item<Bound<bool>>(option.Name) {
             Omitted = !option.Value.Exists(static on => on),
             On = Some(s_included with { Name = option.Name }),
-            Reading = Some(status.Count > 1 ? Wording.Write(LocalText.Culture, "Files.Count", ("count", status.Count))
-                : table ? LutFormat.Cube.Extension : OutputTarget.Exr.Suffix.To()),
-            Note = Some(string.Join(" · ", status.Reading.ToSeq().Add(detail) + unavailable.ToSeq() + error.Map(static failure => failure.Message).ToSeq())),
+            Reading = Some(status.Count > 1 ? Wording.Write(LocalText.Culture, "Files.Count", ("count", status.Count)) : kind.Suffix),
+            Note = Some(string.Join(" · ", status.Reading.ToSeq().Add(kind.Detail) + kind.Missing.ToSeq() + error.Map(static failure => failure.Message).ToSeq())),
             Progress = status.Indicator(error),
-            Actions = plan.Map(held => status.Actions<Bound<bool>>(workspace, held, error)).IfNone([])
-                + (from held in plan
-                   from first in files.Head
-                   where !table && status.Written.IsEmpty
-                   select (Command<Bound<bool>>)Row.Run<Bound<bool>>(Wording.Write(LocalText.Culture, "Files.Proof.Inspect"),
-                       _ => OutputProof.Select(workspace, held, first))).ToSeq(),
-        }.Styled(picture: picture);
+            Actions = workspace.Delivery.Plan.Map(held => status.Actions<Bound<bool>>(workspace, held, error)).IfNone([]) + kind.Actions,
+        }.Styled(picture: kind.Picture);
     }
 }

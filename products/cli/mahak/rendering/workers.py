@@ -1,21 +1,23 @@
 """Drawing windows of a surface: here or on another machine, each window by a Blender of its own and once for all that asks for it."""
 
 import ast
-from collections import ChainMap
 from collections.abc import Iterable, Iterator, Mapping
+import copy
 from functools import cache, partial
 from importlib.util import find_spec
 from itertools import batched, chain
 import os
 from pathlib import Path
-import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import sysconfig
+import tarfile
 import tempfile
 import threading
 from typing import Final, Self
+import zlib
 
 from anyio import CapacityLimiter, to_thread
 from expression import Error, Ok
@@ -24,6 +26,7 @@ import msgspec
 from rasm.mahak.rendering.drawings import Drawing, Files, Job, jobs, Report
 from rasm.mahak.subjects.sources import Evidence
 from rasm.mahak.tasks import gathered
+from rasm.mahak.views.frames import Factor, Frame
 from rasm.mahak.views.lights import skies
 from rasm.mahak.views.windows import Window
 from rasm.records.faults import accumulated, combined, completed, Fault, Faults, Outcome, present, Reason
@@ -43,17 +46,10 @@ OUT: Final = "out"
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class Worker(msgspec.Struct, frozen=True, kw_only=True):
-    """What draws somewhere: the drawing code by its content, and the build of Blender it starts."""
-
-    code: str
-    blender: str
-
-
 class Renderer(msgspec.Struct, frozen=True, kw_only=True):
-    """A place to draw, with the folder drawn windows are kept in by all they follow from.
+    """A place to draw, with the folder pictures are kept in by all they follow from.
 
-    `program` draws the request of the folder it starts in, up to `most` windows in one, by the `words` that run a shell line on another machine (`ssh studio`) or on this one without any.
+    `program` draws the request of the folder it starts in, up to `most` windows in one, by the `words` that run a shell line on another machine (`ssh studio`) or on this one without any. `blender` is the build it answered with.
     """
 
     program: tuple[str, ...]
@@ -61,7 +57,7 @@ class Renderer(msgspec.Struct, frozen=True, kw_only=True):
     most: int
     limiter: CapacityLimiter
     folder: Path
-    worker: Worker | None = None
+    blender: str = ""
 
     @classmethod
     async def open(cls, words: tuple[str, ...], workers: int, folder: Path, blender: Path | None = None, /) -> Outcome[Self]:
@@ -69,59 +65,84 @@ class Renderer(msgspec.Struct, frozen=True, kw_only=True):
         here = str(Path(sys.executable).with_name("mahak")), "draw", *(() if blender is None else ("--blender", str(blender)))
         program, most, side = (("mahak", "draw"), 6, workers) if words else (here, 1024, 1)
         asked = cls(program=program, words=words, most=most, limiter=CapacityLimiter(side), folder=folder)
-        return (await make_folder(folder / "views").abind(lambda _: asked.sent({}, {}))).map(lambda answer: msgspec.structs.replace(asked, worker=answer[0]))
+        return (await make_folder(folder).abind(lambda _: asked.sent({}, {}, {}))).map(lambda build: msgspec.structs.replace(asked, blender=build))
 
     async def drawn(self, drawing: Drawing, windows: tuple[Window, ...], /) -> Outcome[Evidence]:
-        """Draws the windows no earlier run drew, asking again for what is left while each try brings a window and once more after one that brings none.
+        """Draws the pictures no earlier run drew, asking again for the windows that are left while each try brings one and once more after one that brings none.
 
         Returns:
             Every picture with what drawing it found, or a fault where the surface was never formed.
         """
-        folders = {self.folder / "views" / content_hash(Job, drawing.name, window, self.worker).hex(): window for window in windows}
-        lacking = {folder: window for folder, window in folders.items() if not (folder / REPORT).is_file()}
+        arrived = dict[Path, Report]()
 
-        async def tried(files: Files, work: Mapping[Path, Files], /, *, spare: bool) -> Outcome[tuple[tuple[Worker, Mapping[Path, Report]], ...]]:
-            sent = accumulated(await gathered(*(self.sent(files, dict(batch)) for batch in batched(work.items(), self.most))))
-            left = {folder: held for folder, held in work.items() if not (folder / REPORT).is_file()}
+        def named(window: Window, /) -> Iterator[tuple[Path, Window, Frame]]:
+            """Names each picture by the ground it lies on and by all else its pixels follow from, whatever is drawn or said with it."""
+            ground = self.folder / "views" / content_hash(Window, drawing.name, copy.replace(window, frames=()), drawing_code(), self.blender).hex()
+            for frame in window.frames:
+                yield ground / content_hash(Frame, shown(frame)).hex(), window, frame
+
+        def lacking() -> Outcome[Mapping[Path, Window]]:
+            def asked(held: Mapping[Path, tuple[Path, Report]], /) -> dict[Path, Window]:
+                left = grouped((place.parent, (place.name, window, frame)) for place, window, frame in pictures if place not in held)
+                windows = ((ground, rows[0][1], {name: copy.replace(shown(frame), source=name) for name, _, frame in rows}) for ground, rows in left.items())
+                work = {ground / content_hash(Job, ground.name, tuple(frames)).hex(): copy.replace(window, frames=tuple(frames.values())) for ground, window, frames in windows}
+                return {folder: window for folder, window in work.items() if not (folder / REPORT).is_file()}
+
+            return kept(place.parent for place, _, _ in pictures).map(asked)
+
+        async def tried(files: Files, work: Mapping[Path, Files], /, *, spare: bool = True) -> Outcome[tuple[str, ...]]:
+            sent = accumulated(await gathered(*(self.sent(files, dict(batch), arrived) for batch in batched(work.items(), self.most))))
+            left = {folder: held for folder, held in work.items() if folder not in arrived}
             brought = len(left) < len(work)
             return await tried(files, left, spare=brought) if sent.is_error() and (spare or brought) else sent
 
         def ready(scratch: Path, /) -> Outcome[tuple[Files, Mapping[Path, Files]]]:
-            shown = skies((frame.rig for window in lacking.values() for frame in window.frames), self.folder)
-            return combined(shown, jobs(drawing, lacking, scratch)).map(lambda pictures, work: ({**drawing.files, **pictures}, work))
+            def stated(windows: Mapping[Path, Window], /) -> Outcome[tuple[Files, Mapping[Path, Files]]]:
+                seen = skies((frame.rig for window in windows.values() for frame in window.frames), self.folder)
+                return combined(seen, jobs(drawing, windows, scratch)).map(lambda skies, work: ({**drawing.files, **skies}, work))
 
+            return lacking().bind(stated)
+
+        def found() -> Outcome[Evidence]:
+            refused = {folder.parent: report for folder, report in arrived.items() if report.refused}
+            return kept(place.parent for place, _, _ in pictures).map(lambda held: evidence(drawing, pictures, held, refused))
+
+        pictures = tuple(chain.from_iterable(map(named, windows)))
         with tempfile.TemporaryDirectory() as scratch:
             work = await to_thread.run_sync(ready, Path(scratch))
-            arrived = await work.abind(lambda held: tried(*held, spare=True))
-        return await to_thread.run_sync(lambda: arrived.bind(lambda answers: evidence(drawing, folders, ChainMap(*(dict(reports) for _, reports in answers)))))
+            done = await work.abind(lambda held: tried(*held))
+        return await to_thread.run_sync(lambda: done.bind(lambda _: found()))
 
-    async def sent(self, files: Files, work: Mapping[Path, Files], /) -> Outcome[tuple[Worker, Mapping[Path, Report]]]:
-        """Draws windows that share the files of their surface, and keeps each as it is done. A drawing given up ends its machine with it."""
+    async def sent(self, files: Files, work: Mapping[Path, Files], arrived: dict[Path, Report], /) -> Outcome[str]:
+        """Draws windows that share the files of their surface, keeps each as it is done, and answers with the build of Blender that drew them. A drawing given up ends its machine with it."""
         asked = {f"jobs/{folder.name}/{name}": content for folder, held in work.items() for name, content in held.items()}
         request, stopped = {REQUEST: msgspec.json.encode(drawing_code()), **files, **asked}, threading.Event()
-        workers, reports = list[Worker](), dict[Path, Report]()
+        builds, folders = list[str](), {folder.name: folder for folder in work}
 
         def received(_name: str, path: Path, /) -> Outcome[object]:
             if path.name == WORKER:
-                return RecordFile(path=path, decoder=msgspec.json.Decoder(Worker)).read().map(workers.append)
-            target = self.folder / "views" / path.name
-            return kept(path, target).map(lambda report: reports.update({target: report}))
+                return RecordFile(path=path, decoder=msgspec.json.Decoder(str)).read().map(builds.append)
+            return present("the request", path.name, folders.get(path.name)).bind(lambda target: stored(path, target).map(lambda report: arrived.update({target: report})))
 
         def told(faults: Faults, /) -> Faults:
-            """Says what the machine printed in place of the script it was sent."""
-            match faults[0].cause:
-                case subprocess.CalledProcessError(cmd=(*_, str(script)), returncode=status, output=printed):
-                    said = str(printed or "").replace(shlex.quote(script), "the drawing script").replace(script, "the drawing script")
-                    return Fault.of(Reason.FAILED, f"drawing on {' '.join(self.words) or 'this machine'}", refusal(said) or f"It printed nothing and ended with status {status}")
+            """Says where drawing ended and what the machine printed, without the script it was sent."""
+            match faults[0]:
+                case Fault(cause=subprocess.CalledProcessError(cmd=(*_, str(script)), returncode=status, output=printed)):
+                    said = refusal(status, str(printed or "").replace(script, "the drawing script"))
+                case Fault(cause=ConnectionError() | EOFError() | tarfile.TarError() | zlib.error() as cut):
+                    said = f"The connection was lost before all of a window had arrived. {cut}"
+                case Fault(reason=Reason.FAILED, cause=OSError() as refused):
+                    said = str(refused)
                 case _:
                     return faults
+            return Fault.of(Reason.FAILED, f"drawing on {' '.join(self.words) or 'this machine'}", said)
 
         exchanged = partial(run_with_files, self.program, request, received, command=self.words, scratch=self.folder, stopped=stopped)
         try:
             done = await to_thread.run_sync(exchanged, abandon_on_cancel=True, limiter=self.limiter)
         finally:
             stopped.set()
-        return done.map_error(told).bind(lambda _: present("the drawing machine", "answer", next(iter(workers), None))).map(lambda worker: (worker, reports))
+        return done.map_error(told).bind(lambda _: present("the drawing machine", "answer", next(iter(builds), None)))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -142,19 +163,19 @@ def answered(folder: Path, program: str, /) -> Outcome[None]:
     script, out = folder / "build.sh", folder / OUT
     add = f"import site; site.addsitedir({sysconfig.get_path('purelib')!r})"
 
-    def finished(name: str, content: msgspec.Struct, place: Path, /) -> None:
+    def finished(name: str, content: Report | str, place: Path, /) -> None:
         place.write_bytes(msgspec.json.encode(content))
         sys.stdout.write(f"\n{OUT}/{name}\n")
         sys.stdout.flush()
 
     def drawn(build: bytes, _: bytes, /) -> None:
         out.mkdir()
-        finished(WORKER, Worker(code=drawing_code(), blender=build.decode().strip()), out / WORKER)
+        finished(WORKER, build.decode().strip(), out / WORKER)
         for job in sorted((folder / "jobs").glob("*")):
             target = out / job.name
             target.mkdir()
-            said = ran(program, "--background", "--factory-startup", "--python-exit-code", "1", "--python-expr", add, "--python", SCENE, "--", job, target)
-            lost = Report(refused=(said.map(refusal).map_error(lambda faults: faults[0].message).merge(),))
+            said = ran(program, "--background", "--factory-startup", "--console-crash-handler", "--python-exit-code", "1", "--python-expr", add, "--python", SCENE, "--", job, target)
+            lost = Report(refused=(said.map(lambda printed: refusal(0, printed.decode(errors="replace"))).map_error(lambda faults: faults[0].message).merge(),))
             finished(job.name, RecordFile(path=target / REPORT, decoder=msgspec.json.Decoder(Report)).read().default_value(lost), target / REPORT)
 
     return combined(ran(program, "--version"), ran("bash", script, folder) if script.is_file() else Ok(b"")).map(drawn)
@@ -166,14 +187,16 @@ def ran(*command: str | Path, folder: Path | None = None) -> Outcome[bytes]:
         done = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, cwd=folder, check=False)
     except OSError as error:
         return Error(Fault.of(Reason.FAILED, Path(command[0]).name, error))
-    refused = f"It ended with status {done.returncode}. {refusal(done.stdout + done.stderr)}"
-    return Ok(done.stdout) if done.returncode == 0 else Error(Fault.of(Reason.FAILED, Path(command[0]).name, refused))
+    return Ok(done.stdout) if done.returncode == 0 else Error(Fault.of(Reason.FAILED, Path(command[0]).name, refusal(done.returncode, (done.stdout + done.stderr).decode(errors="replace"))))
 
 
-def refusal(printed: str | bytes, /) -> str:
-    """Tells why a tool refused by what it printed, lines that name an error before the last ones and few enough for a machine's own report."""
-    lines = (printed if isinstance(printed, str) else printed.decode(errors="replace")).strip().splitlines()
-    return "\n".join(dict.fromkeys((*[line for line in lines if "error" in line.casefold()][:8], *lines[-8:])))[:2000]
+def refusal(status: int, printed: str, /) -> str:
+    """Says how a tool ended and why by what it printed: lines that name an error, the last ones, and all of the report a crash of Blender leaves. A shell adds 128 to the signal that ended a program, where Python takes it below 0."""
+    lines, number = printed.strip().splitlines(), -status if status < 0 else status - 128
+    crash = lines.index("# backtrace") if "# backtrace" in lines else len(lines)
+    told = dict.fromkeys((*[line for line in lines[:crash] if "error" in line.casefold()][:8], *lines[:crash][-8:], *lines[crash:]))
+    ending = f"was ended by {signal.Signals(number).name}, {signal.strsignal(number)}" if number in signal.valid_signals() else f"ended with status {status}"
+    return "\n".join((f"It {ending}{'.' if told else ' and printed nothing.'}", *filter(None, told)))[:8000]
 
 
 def found(blender: Path | None, /) -> Outcome[str]:
@@ -185,8 +208,8 @@ def found(blender: Path | None, /) -> Outcome[str]:
 
 @cache
 def drawing_code() -> str:
-    """Identifies the code a window is drawn by, the scene and every module of this namespace it reaches."""
-    namespace = f"{__name__.partition('.')[0]}."
+    """Identifies the code a window is drawn by, the scene and every module of this namespace it reaches, without the strings that only explain it."""
+    namespace, explained = f"{__name__.partition('.')[0]}.", (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
 
     def named(node: ast.AST, /) -> tuple[str, ...]:
         match node:
@@ -208,17 +231,29 @@ def drawing_code() -> str:
         names = chain.from_iterable(map(named, ast.walk(ast.parse(file.read_bytes()))))
         return chain.from_iterable(located(name) for name in names if name.startswith(namespace))
 
-    return content_hash(Worker, *sorted(file.read_bytes() for file in reachable((SCENE,), imported))).hex()
+    def told(file: Path, /) -> str:
+        tree = ast.parse(file.read_bytes())
+        for node in ast.walk(tree):
+            if isinstance(node, explained):
+                node.body = [held for held in node.body if not (isinstance(held, ast.Expr) and isinstance(held.value, ast.Constant))]
+        return ast.dump(tree)
+
+    return content_hash(Renderer, *sorted(map(told, reachable((SCENE,), imported)))).hex()
 
 
 # --- [EVIDENCE]
 
 
-def kept(source: Path, target: Path, /) -> Outcome[Report]:
+def shown(frame: Frame, /) -> Frame:
+    """Keeps of a frame what its pixels follow from, without where it comes from and how sure anyone is of it."""
+    return copy.replace(frame, source="", content="", specimen="", unknown=frozenset[Factor](), estimated=frozenset[Factor]())
+
+
+def stored(source: Path, target: Path, /) -> Outcome[Report]:
     """Keeps a drawn window and answers its report. A refused one stays out, so the next run asks for it again."""
 
     def moved(report: Report, /) -> Outcome[Report]:
-        match Ok(target) if report.refused else move(source, target):
+        match Ok(target) if report.refused else make_folder(target.parent).bind(lambda _: move(source, target)):
             case Error((Fault(cause=FileExistsError()),)):
                 return Ok(report)
             case outcome:
@@ -227,30 +262,38 @@ def kept(source: Path, target: Path, /) -> Outcome[Report]:
     return RecordFile(path=source / REPORT, decoder=msgspec.json.Decoder(Report)).read().bind(moved)
 
 
-def evidence(drawing: Drawing, folders: Mapping[Path, Window], arrived: Mapping[Path, Report], /) -> Outcome[Evidence]:
-    """States the pictures of drawn windows with what drawing each found, and names what is missing."""
+def kept(grounds: Iterable[Path], /) -> Outcome[Mapping[Path, tuple[Path, Report]]]:
+    """Finds the pictures every run drew on some grounds, each by the ground and its name, with its file and what was found with it."""
+
+    def read(path: Path, /) -> Outcome[tuple[tuple[Path, tuple[Path, Report]], ...]]:
+        report = RecordFile(path=path, decoder=msgspec.json.Decoder(Report)).read()
+        return report.map(lambda found: tuple((path.parent.with_name(name), (path.with_name(f"{name}.png"), found)) for name in found.pictures))
+
+    return completed(read(path) for ground in dict.fromkeys(grounds) for path in ground.glob(f"*/{REPORT}")).map(lambda rows: dict(chain.from_iterable(rows)))
+
+
+def evidence(drawing: Drawing, pictures: Iterable[tuple[Path, Window, Frame]], held: Mapping[Path, tuple[Path, Report]], refused: Mapping[Path, Report], /) -> Evidence:
+    """States the pictures of drawn windows with what drawing each found, and names those that are missing once for each reason."""
 
     def listed(values: Iterable[str], /) -> str:
         return ", ".join(sorted(dict.fromkeys(filter(None, values))))
 
-    def told(reports: tuple[Report, ...], /) -> Evidence:
-        rows = tuple((window, frame, folder / frame.file, report) for (folder, window), report in zip(folders.items(), reports, strict=True) for frame in window.frames)
-        missing = ((frame.match, " ".join(report.refused)) for _, frame, _, report in rows if frame.file not in report.pictures)
-        origin, settings = drawing.provenance, grouped(chain.from_iterable(report.settings.items() for report in reports))
-        earlier = {"source renderer": origin.renderer, "source transform": origin.output_transform}
-        return Evidence(
-            frames=tuple((drawing.shown(window, frame, report.pictures[frame.file]), file) for window, frame, file, report in rows if frame.file in report.pictures),
-            identity=drawing.name,
-            provenance=msgspec.structs.replace(
-                origin,
-                renderer=listed(report.renderer for report in reports),
-                output_transform=listed(report.output_transform for report in reports),
-                settings={**origin.settings, **{name: listed(values) for name, values in settings.items()}, **{name: value for name, value in earlier.items() if value}},
-            ),
-            faults=tuple(dict.fromkeys(chain.from_iterable(report.faults for report in reports))),
-            omitted=(*(f"{match} was refused. {said}" if said else f"{match} was not drawn" for match, said in missing), *(f"unused map {file.name}" for file in drawing.unused)),
-            motion={name: max(shares) for name, shares in grouped(chain.from_iterable(report.motion.items() for report in reports)).items()},
-        )
-
-    read = (Ok(arrived[folder]) if folder in arrived else RecordFile(path=folder / REPORT, decoder=msgspec.json.Decoder(Report)).read() for folder in folders)
-    return completed(read).map(told)
+    rows = tuple((place, window, frame, held.get(place)) for place, window, frame in pictures)
+    drawn = tuple((window, frame, place.name, *found) for place, window, frame, found in rows if found is not None)
+    reports = tuple(report for *_, report in drawn)
+    missing = grouped((" ".join(refused[place.parent].refused) if place.parent in refused else "", frame.match) for place, _, frame, found in rows if found is None)
+    origin, settings = drawing.provenance, grouped(chain.from_iterable(report.settings.items() for report in reports))
+    earlier = {"source renderer": origin.renderer, "source transform": origin.output_transform}
+    return Evidence(
+        frames=tuple((drawing.shown(window, frame, report.pictures[name]), file) for window, frame, name, file, report in drawn),
+        identity=drawing.name,
+        provenance=msgspec.structs.replace(
+            origin,
+            renderer=listed(report.renderer for report in reports),
+            output_transform=listed(report.output_transform for report in reports),
+            settings={**origin.settings, **{name: listed(values) for name, values in settings.items()}, **{name: value for name, value in earlier.items() if value}},
+        ),
+        faults=tuple(dict.fromkeys(chain.from_iterable(report.faults for report in reports))),
+        omitted=(*(f"{', '.join(matches)}: {f'refused. {said}' if said else 'not drawn'}" for said, matches in missing.items()), *(f"unused map {file.name}" for file in drawing.unused)),
+        motion={name: max(shares) for name, shares in grouped(chain.from_iterable(report.motion.items() for report in reports)).items()},
+    )

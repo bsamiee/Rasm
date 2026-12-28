@@ -67,8 +67,8 @@ class RoundedRect(msgspec.Struct, frozen=True, kw_only=True):
     """Box with an outline in interface pixels and corners rounded in device pixels, its fill fading to `top` when that is given."""
 
     rect: Rect
-    fill: Color
     edge: Color
+    fill: Color = CLEAR
     radius: float = 0.0
     edge_width: float = 1.0
     top: Color | None = None
@@ -130,6 +130,15 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def theme(self) -> Theme:
         """Colors the user's theme gives this region."""
         return Theme(space=self.space.type, region=self.region.type, preferences=self.metrics.preferences)
+
+    @property
+    def hdr(self) -> bool:
+        """Whether the window shows colors above white under the view of the scene drawn, that of the render in an Image Editor."""
+        window, scene = bpy.context.window, getattr(self.space, "render_scene", None) or bpy.context.scene
+        try:
+            return bool(window is not None and window.support_hdr_color and scene is not None and scene.view_settings.is_hdr and gpu.capabilities.hdr_support_get())
+        except SystemError:
+            return False
 
     @cached_property
     def _shadow(self) -> Shadow | None:
@@ -226,8 +235,8 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             shaded(_CHECKER, rect, blend="ALPHA", firstColor=style.secondary, secondColor=style.primary, cellSize=float(style.cell))
 
     @staticmethod
-    def gradient(rect: Rect, bottom: Color, top: Color) -> None:
-        """Draws a vertical fade between two colors."""
+    def gradient(rect: Rect, bottom: Color, top: Color = CLEAR) -> None:
+        """Draws a vertical fade between two colors, or out to nothing."""
         shaded(_GRADIENT, rect, blend="ALPHA_PREMULT", lowColor=bottom, highColor=top)
 
     # --- [IMAGES]

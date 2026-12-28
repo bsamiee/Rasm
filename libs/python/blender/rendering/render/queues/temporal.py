@@ -29,7 +29,7 @@ from rasm.render.execution.replay import COLOR_PASS, LayerPasses, MOTION_PASS, P
 from rasm.render.paths.templates import OutputPath, ScenePaths
 from rasm.render.queues.plans import JobScope, Plan, ranged, scene_of
 from rasm.render.resolution.framing import Framing
-from rasm.render.view_layers.selection import layer_of, rendered_layers
+from rasm.render.view_layers.selection import layer_of, rendered_layers, rendered_objects
 from rasm.render_jobs.outputs import NumberKey
 from rasm.render_jobs.queues.jobs import Frames, JobCamera
 
@@ -174,7 +174,7 @@ def simulation_caches(scene: bpy.types.Scene, layers: Iterable[bpy.types.ViewLay
             case _:
                 return ()
 
-    objects = dict.fromkeys(obj for layer in layers for obj in layer.objects if not obj.hide_render)
+    objects = dict.fromkeys(obj for layer in layers for obj in rendered_objects(layer))
     return accumulated(
         chain(
             (baked(scene, world.point_cache) for world in option.of_optional(scene.rigidbody_world).to_list() if world.enabled),

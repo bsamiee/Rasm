@@ -261,12 +261,22 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
     [Description("Draws what is chosen from the graph of a chain, and reads what it measures in the same pass")]
     public IO<(TextureLease Picture, T Value)> Run<T>(
         Func<EffectGraph, Fin<(Picture Output, Reading<T> Reading)>> choose, EffectChain stack, PixelExtent size,
-        MTLPixelFormat format = MTLPixelFormat.RGBA16Float, Option<Rectangle> crop = default, EffectNeeds? needs = null, Option<Rectangle> window = default)
-        => Stable(frame => from extent in IO.lift(window.Match(Some: area => Cropped(Extent, area), None: () => crop.IsSome ? Extent : size))
-                           from graph in Graph(frame, Grading with { Stack = stack }, extent, needs, window)
+        MTLPixelFormat format = MTLPixelFormat.RGBA16Float, Option<Rectangle> crop = default, EffectNeeds? needs = null)
+        => Stable(frame => from extent in IO.pure(crop.IsSome ? Extent : size)
+                           from graph in Graph(frame, Grading with { Stack = stack }, extent, needs)
                            from chosen in IO.lift(choose(graph))
                            from ran in Targeted(frame, chosen.Output, extent, size, chosen.Reading, format, crop)
                            select ran);
+
+    [Description("A part of the graded frame at any size, drawn from its own pixels as it is in the whole frame and in a saved one")]
+    public IO<TextureLease> Part(EffectChain stack, Rectangle area, PixelExtent size, ColorEncoding output)
+        => from view in IO.lift(() => Rendered)
+           from drawn in (Grading with { Stack = stack }).Streams(view with { Window = Some(area) }, graph =>
+               Fin.Succ((Seq((graph.Root.Converted(graph.Context.Encoding, output), output)), unit)))
+           from pixels in drawn.Pictures[0].Cut()
+           from scaled in _renderer.Rendered(StackRun.Scaled(Picture.Of(pixels.Rebased()), pixels.Size, size, Resampling.Lanczos))
+           from lease in IO.lift(_renderer.Textures.Leased(scaled))
+           select lease;
 
     internal IO<(EffectGraph Graph, FramePixels Pixels)> Prepared(StackRun run, Option<PixelExtent> size)
         => Stable(frame => from target in IO.pure(size.Map(Extent.Fitted).IfNone(Extent))
@@ -362,11 +372,11 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
 
     // --- [GRAPHS]
 
-    private IO<EffectGraph> Graph(Exposure frame, StackRun run, PixelExtent size, EffectNeeds? needs = null, Option<Rectangle> window = default)
+    private IO<EffectGraph> Graph(Exposure frame, StackRun run, PixelExtent size, EffectNeeds? needs = null)
         => (run.Cleans
                ? Cleaned.Map(static frame => frame.Map(Picture.Of))
                : IO.pure(Option<Picture>.None))
-           .Bind(scene => (run with { OwnerIds = Some(frame.Source.RenderIds) }).Graph(Extent, size, frame.Source.Roles, ForegroundMask.Read(frame.Source.Light), needs, window, scene));
+           .Bind(scene => (run with { OwnerIds = Some(frame.Source.RenderIds) }).Graph(Extent, size, frame.Source.Roles, ForegroundMask.Read(frame.Source.Light), needs, scene));
 
     private IO<Option<PixelFrame>> Cleaned => IO.liftAsync(caller => _clean.GetValueAsync(caller.Token));
 

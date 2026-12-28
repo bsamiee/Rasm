@@ -272,7 +272,7 @@ public static class PictureHandles {
         public Widget Depths(Bound<(UnitsNet.Length Near, UnitsNet.Length Far)> span, (string Near, string Far) names, Func<UnitsNet.Length, bool, string> label, Option<UnitsNet.Length> farthest = default) {
             double reached = span.Value.Map(ends => Quantities.As(ends.Near > ends.Far ? ends.Near : ends.Far, camera.Unit)).Filter(double.IsFinite).IfNone(0d);
             double most = double.Max(reached + Quantities.As(UnitsNet.Length.FromMeters(1d), camera.Unit), farthest.Map(far => Quantities.As(far, camera.Unit)).IfNone(camera.Window.Far));
-            return Monoid.combine((span.Value.Exists(static ends => ends.Near != ends.Far) ? Seq(true, false) : Seq(true)).Map(near => (Widget)camera.DepthHandle(
+            return Monoid.combine((span.Value.Exists(static ends => ends.Near != ends.Far) ? Seq(a: true, b: false) : Seq(value: true)).Map(near => (Widget)camera.DepthHandle(
                 span.Focused(ends => Optional(near ? ends.Near : ends.Far).Filter(static at => double.IsFinite(at.Meters.ToDouble())), (ends, value) => near ? (value, ends.Far) : (ends.Near, value)) with {
                     Key = new Key.Named(near ? nameof(names.Near) : nameof(names.Far)).Under(span.Key),
                     Name = near ? names.Near : names.Far,

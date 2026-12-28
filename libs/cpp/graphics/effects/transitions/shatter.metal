@@ -286,46 +286,42 @@ struct Contact {
     moved[index] = effect_transition_shard_pose{pose.position, packed_float3(met.velocity * float3(1.0F, 1.0F, landed ? -settings.bounce : 1.0F)), packed_float3(met.spin), pose.attitude};
 }
 
-[[kernel]] void effect_shatter_geometry(device effect_transition_shard_geometry* const geometry [[buffer(0)]],
+[[kernel]] void effect_shatter_tiles(device uint* const tiles [[buffer(0)]],
     const device effect_transition_shard_pose* const poses [[buffer(1)]],
     const device effect_transition_shard* const shards [[buffer(2)]],
     const device effect_transition_scene& scene [[buffer(3)]],
-    constant effect_transition_shard_grid& grid [[buffer(4)]]) {
-    const uint index = grid_index().x;
-    const device effect_transition_shard& shard = shards[index];
+    const device effect_transition_shatter& settings [[buffer(4)]],
+    constant effect_transition_shard_grid& grid [[buffer(5)]]) {
+    constexpr uint lanes = effect_transition_limit_lanes;
+    constexpr float tile_side = float(effect_transition_limit_tile);
+    const uint3 index = grid_index();
     const effect_transition_timing& timing = scene.timing;
     const float3 times = channel_times(timing);
     const float open = exposed_reach(timing);
     const float2 exposed(metal::max(metal::min3(times.x, times.y, times.z) - open, 0.0F), metal::min(metal::max3(times.x, times.y, times.z) + open, 1.0F));
-    const float2 moments = (exposed - timing.progress) * timing.seconds;
-    const Solid_bounds bounds = Shard_instance::at(shards, poses, index, scene, grid.stand, moments).bounds();
-    geometry[index].sphere = float4(bounds.center, shard.radius > 0.0F ? bounds.radius : 0.0F);
-    geometry[index].sweep = bounds.sweep;
-    each(Steps<effect_transition_limit_corners>(shard.corners), [&](const uint corner) {
-        const float2 from = shard.outline[corner];
-        const float2 along = safe_normalize(float2(shard.outline[corner + 1U < shard.corners ? corner + 1U : 0U]) - from);
-        const float2 outward(along.y, -along.x);
-        geometry[index].edges[corner] = float4(outward, metal::dot(outward, from), float(shard.cracked >> corner & 1U));
+    const float side = short_side(scene);
+    const float unit = side / metal::min(grid.extent.x, grid.extent.y);
+    const float perspective = scene.camera.perspective / side;
+    const float wall = pane_wall(scene, settings);
+    const float scale = 1.0F - perspective * wall;
+    const float2 low = (float2(index.xy) * tile_side - grid.origin - 0.5F * grid.extent) * unit;
+    const float4 edges(-low, low + tile_side * unit);
+    const float4 slants = metal::sqrt(1.0F + perspective * perspective * edges * edges);
+    const float spread = 0.5F * M_SQRT2_F * tile_side * unit * scale;
+    const Lamp lamp = Lamp::of(scene.light);
+    const Ray falling{float3((low + 0.5F * tile_side * unit) * scale, wall), lamp.direction};
+    const auto reaches = [&](const Solid_bounds bounds) {
+        const float nearing = 1.0F - perspective * bounds.center.z;
+        const bool seen = bounds.center.z + bounds.radius > wall && nearing + perspective * bounds.radius > 0.0F
+                          && metal::all(edges * nearing + float4(bounds.center.xy, -bounds.center.xy) >= -slants * bounds.radius);
+        const Bounds_pass pass = bounds.passed(falling);
+        return seen || (lamp.depth > 0.0F && pass.along + pass.radius + spread > 0.0F && lamp.reached(pass, scale * unit) >= -spread * (1.0F + lamp.radius));
+    };
+    const uint first = lanes * index.z;
+    const uint held = fold(Steps<lanes>(metal::subsat(grid.count, first)), 0U, [&](const uint bit, const uint mask) {
+        const uint number = first + bit;
+        const auto near = [&] { return reaches(Shard_instance::at(shards, poses, number, scene, grid.stand, (exposed - timing.progress) * timing.seconds).bounds()); };
+        return shards[number].radius > 0.0F && near() ? mask | (1U << bit) : mask;
     });
-}
-
-[[kernel]] void effect_shatter_tiles(device uint* const tiles [[buffer(0)]],
-    const device effect_transition_shard_geometry* const geometry [[buffer(1)]],
-    const device effect_transition_scene& scene [[buffer(2)]],
-    const device effect_transition_shatter& settings [[buffer(3)]],
-    constant effect_transition_shard_grid& grid [[buffer(4)]]) {
-    constexpr uint tile_side = effect_transition_limit_tile;
-    const uint3 index = grid_index();
-    const uint2 tile = index.xy;
-    const float2 first_pixel = float2(tile * tile_side) - grid.origin;
-    const Shard_window window = Shard_window::of(scene, settings, grid.extent, first_pixel, first_pixel + float(tile_side));
-    const Shard_tile_masks lists = Shard_tile_masks::of(scene, grid);
-    const uint first = Shard_tile_masks::bits * index.z;
-    const uint2 masks = fold(Steps<Shard_tile_masks::bits>(metal::subsat(grid.count, first)), uint2(0U), [&](const uint bit, const uint2 held) {
-        const device effect_transition_shard_geometry& piece = geometry[first + bit];
-        return piece.sphere.w > 0.0F ? held | (window.rays(piece, bool2(true, lists.shadows)) << bit) : held;
-    });
-    const uint word = lists.start(tile) + index.z;
-    tiles[word] = masks.x;
-    lists.shadows ? void(tiles[word + lists.words] = masks.y) : void();
+    tiles[(index.y * grid.across + index.x) * ((grid.count + lanes - 1U) / lanes) + index.z] = held;
 }

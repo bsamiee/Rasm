@@ -84,7 +84,10 @@ public closed record HostView {
 
     public sealed record Page : HostView {
         public OptionsDialogPage.PageType Kind { get; init; }
-        public CommitMode Commit { get; init; }
+
+        [Description("On Windows a change shows at once and Cancel takes it back. A Mac's settings have no Cancel, so there it stays")]
+        public CommitMode Commit { get; init; } = OperatingSystem.IsMacOS() ? CommitMode.Immediate : CommitMode.Revertible;
+
         public bool NavigationBold { get; init; }
         public Option<System.Drawing.Color> NavigationColor { get; init; }
         public Seq<Page> SubPages { get; init; }

@@ -53,7 +53,7 @@ internal import SwiftUI
         record.opacity = isSolid ? .one : strength * SIMD2(Float(opacity.lowerBound), Float(opacity.upperBound))
         (record.knee, record.detail, record.softening, record.spread) = (Float(knee), Float(detail), softening, Float(spread))
         (record.measure, record.level, record.history) = (measured.kind, Float(measured.level), Float(measured.history))
-        (record.feather, record.source, record.flow, record.regions) = (Float(frame.points(feather)), edge.source, Float(edge.flow), UInt32(edge.regions.count))
+        (record.feather, record.shape) = (Float(frame.points(feather)), edge.shape)
         let ratio = contrast.promoted(for: Contrast.Preference(context.contrast)).wcag21 ?? 1
         let shown = [edge.picture, measured.picture].shared
         let held = record.held

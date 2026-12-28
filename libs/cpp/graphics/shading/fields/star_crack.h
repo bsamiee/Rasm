@@ -134,7 +134,7 @@ struct Crack_sector {
     float apex MEANING("Meters from the blow to the fork it opens at, infinite where its path takes one that never came");
     uint path;
 
-    static auto between(const thread Radial_crack& low, const thread Radial_crack& high, const uint star) -> Crack_sector {
+    [[gnu::always_inline]] static auto between(const thread Radial_crack& low, const thread Radial_crack& high, const uint star) -> Crack_sector {
         return {low, high, branch(low.key, 2U), star, 0.5F * (low.line + high.line), 0.0F, 0U};
     }
 };
@@ -173,7 +173,7 @@ struct Crack_place {
     auto spacing() const -> float { return breadth.x * breadth.y / (breadth.x + breadth.y); }
 
     auto nearest() const -> Nearest_crack {
-        const auto nearer = [&](const Nearest_crack held, const Radial_crack crack, const Dual<2> away, const float side) {
+        const auto nearer = [&](const Nearest_crack held, const Radial_crack& crack, const Dual<2> away, const float side) {
             return crack.open(radius.value) && away.value < held.distance.value ? Nearest_crack{away, crack.key, side} : held;
         };
         return nearer(nearer({min(inner, outer), shard, 0.0F}, sector.low, low, -1.0F), sector.high, high, 1.0F);
@@ -226,7 +226,7 @@ template <typename Side>
     const float2 climb(metal::tan(metal::min(fork_angle, widest)), metal::tan(metal::max(fork_angle - widest, 0.0F)));
     return fold(Steps<field_star_crack_forks>(apart > 0.0F ? forks : 0U), whole, [&](const uint level, const Crack_sector held) -> Crack_sector {
         const Dual<2> gap = held.high.turn - held.low.turn;
-        const auto forked = [&](const Radial_crack crack, const float hand) -> Fork {
+        const auto forked = [&](const Radial_crack crack, const float hand) __attribute__((always_inline)) -> Fork {
             const uint4 words = pcg(uint4(crack.key, level, 3U, 0U));
             const float4 draw = unit_draws(words);
             const float from = apart * metal::exp2(float(level) + draw.x - 0.5F);
@@ -246,7 +246,7 @@ template <typename Side>
         const Fork left = forked(held.low, 1.0F);
         const Fork right = forked(held.high, -1.0F);
         const Fork_side taken = side(level, left.branch, right.branch);
-        const auto beside = [&](const Radial_crack low, const Radial_crack high, const Radial_crack branched) {
+        const auto beside = [&](const Radial_crack& low, const Radial_crack& high, const Radial_crack& branched) __attribute__((always_inline)) {
             return Crack_sector{low, high, branch(branched.key, 2U), held.star, held.middle, metal::max(held.apex, branched.from), held.path | uint(taken) << (2U * level)};
         };
         switch (taken) {

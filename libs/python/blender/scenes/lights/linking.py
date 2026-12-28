@@ -35,19 +35,9 @@ type Linked = bpy.types.Object | bpy.types.Collection
 def link_light(
     light: bpy.types.Object, link: Descriptor, members: Iterable[Linked] | Mapping[Linked, str], owner: bpy.types.Object, namespace: str, /, *, replace: bool = False, scope: ExitStack | None = None
 ) -> Outcome[bpy.types.Collection]:
-    """Limits a light, or its shadows, to some objects.
+    """Returns the collection that limits a lamp or a mesh that emits to some members, `RECEIVERS` for what it lights and `BLOCKERS` for what casts its shadows, the one it already had included.
 
-    Args:
-        light: Object that emits, a lamp or a mesh.
-        link: `RECEIVERS` for what it lights, `BLOCKERS` for what casts its shadows.
-        members: Objects and collections, included unless each states `INCLUDE` or `EXCLUDE` for itself.
-        owner: Object the collection is made for. Lights of one owner share it.
-        namespace: Name the collection is stored under.
-        replace: Whether members of the owner's collection that are not named leave it.
-        scope: Takes the change back when it closes.
-
-    Returns:
-        Collection the light holds, the one it already had included.
+    Members are included unless each states `INCLUDE` or `EXCLUDE` for itself. Lights of one owner share a collection, and `replace` has the members nobody names leave it. The scope takes the change back when it closes.
     """
     slot, ownership = light.light_linking, LINK_SETS[link]
     states = dict(members) if isinstance(members, Mapping) else dict.fromkeys(members, LINK_STATE.prop.default)

@@ -7,6 +7,7 @@ using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
 using Rasm.Materials.Maps;
@@ -53,6 +54,14 @@ internal sealed record MaterialValue<T>(Func<T, Seq<double>> Lanes, Func<Seq<dou
 
     // --- [EDITS]
 
+    [Description("The design without what its author set there, where its presets give the value wanted")]
+    internal Option<MaterialDesign> Unset(MaterialDesign design, string step, string path, T wanted)
+        => from now in design.Step(step)
+           where now.Standard(path).Bind(lanes => Of(lanes)) == Some(wanted)
+           from back in design.Edit(MaterialEdit.Remove(MaterialPath.Joined(step, path))).ToOption()
+           where back.Step(step).Bind(held => In(held, path)) == Some(new Driven<T>(wanted))
+           select back;
+
     internal MaterialEdit Set(string place, T value) => Counts ? MaterialEdit.Json(place, () => Json(value)) : MaterialEdit.Set(place, Lanes(value));
 
     internal MaterialEdit Set(string place, Driven<T> value)
@@ -62,7 +71,7 @@ internal sealed record MaterialValue<T>(Func<T, Seq<double>> Lanes, Func<Seq<dou
             ]),
             None: () => MaterialEdit.Json(place, () => Json(value.Value)));
 
-    internal Seq<(string Key, Option<JsonNode> Value)> Followed(Option<(string Field, Option<field_lane> Lane, field_reach Reach)> driver, Response<T> response)
+    internal Seq<(string Key, Option<JsonNode> Value)> Followed(Option<(string Field, Option<FieldLane> Lane, FieldReach Reach)> driver, Response<T> response)
         => [
             ("field", MaterialEdit.Text(driver.Map(static held => held.Field).Filter(static field => field.Length > 0 && !field.Contains('.', StringComparison.Ordinal)))),
             ("lane", MaterialEdit.Text(driver.Bind(static held => held.Lane).Map(static lane => lane.ToString()))),
@@ -110,8 +119,22 @@ public sealed class MaterialControl<T> where T : unmanaged {
     public Property<MaterialDesign, T> Property
         => new(MaterialPath.KeyOf(Step, _path.IfFail("")), (_name || _listing.Record(typeof(T).Name).Map(static record => record.Title)).IfNone(typeof(T).Name), Read) {
             Section = [Step],
+            Default = Some<Func<MaterialDesign, Option<T>>>(Standard),
             Write = Some<Func<MaterialDesign, T, Fin<MaterialDesign>>>((design, value) =>
-                design.Edit(Read(design).Filter(_ => _value.IsNone).Match(Some: held => Between(held, value), None: () => Set(value)))),
+                (from held in Held(design)
+                 from own in _value
+                 where own.In(held.Step, held.Path).Exists(static driven => driven.Followed.IsEmpty)
+                 from back in own.Unset(design, Step, held.Path, value)
+                 select back).Match(
+                    Some: static back => Fin.Succ(back),
+                    None: () => design.Edit(Read(design).Filter(_ => _value.IsNone).Match(Some: held => Between(held, value), None: () => Set(value))))),
+        };
+
+    [Description("The presets a part can start from, and the one it stands on")]
+    public Field<MaterialDesign, MaterialPreset<T>> Preset
+        => Row.Of<MaterialDesign, MaterialPreset<T>>("Preset", Base, (design, preset) => design.Edit(Set(preset)), _ => new Domain<MaterialPreset<T>>.Offered(_listing.Presets<T>()),
+            MaterialPath.KeyOf(Step, MaterialPath.Joined(_path.IfFail(""), "base"))) with {
+            Face = static (_, preset) => new Item<MaterialPreset<T>>(preset.Title) { Section = preset.Family, Note = preset.Source, Terms = preset.Synonyms },
         };
 
     internal MaterialControl(MaterialListing listing, string step, Fin<string> path, Option<string> name = default, Option<MaterialValue<T>> value = default)
@@ -142,6 +165,10 @@ public sealed class MaterialControl<T> where T : unmanaged {
 
     [Description("The control as an editor shows it, in the unit a person reads")]
     public Option<Field<MaterialDesign>> Field(MaterialDesign design) => Held(design).Bind(static held => MaterialEditor.Field(held.Step, held.Path));
+
+    [Description("Every control of a part or entry as an editor shows it, to follow what is measured too")]
+    public Seq<Row<MaterialDesign>> Fields(MaterialDesign design, params Seq<MeasuredProperty> measures)
+        => (from held in Held(design) from record in _listing.Record(typeof(T).Name) select MaterialEditor.Fields(design, held.Step, record, held.Path, measures)).IfNone([]);
 
     private Option<(MaterialStep Step, string Path)> Held(MaterialDesign design) => from path in _path.ToOption() from step in design.Step(Step) select (step, path);
 
@@ -187,7 +214,7 @@ public sealed class MaterialControl<T> where T : unmanaged {
     public MaterialEdit Follow(string field, params ReadOnlySpan<(double At, T Value)> knots)
         => Follow(field, new Response<T>(toSeq(knots.ToArray()).Map(static knot => new Knot<T>(knot.At, knot.Value)).Strict()));
 
-    public MaterialEdit Follow(string field, Response<T> response, Option<field_lane> lane = default, field_reach reach = default)
+    public MaterialEdit Follow(string field, Response<T> response, Option<FieldLane> lane = default, FieldReach reach = default)
         => Driving((place, held) => MaterialEdit.Stated(place, held.Followed(Some((field, lane, reach)), response)));
 
     [Description("Goes back to the number and keeps the field and its points")]
@@ -252,18 +279,36 @@ public sealed class MaterialRows {
 
     // --- [WEIGHTS]
 
-    [Description("Weight each entry has among the others, none for a list without weights")]
-    public Option<Shares> Weights(MaterialDesign design)
-        => from weight in Weight.ToOption()
-           from path in _path.ToOption()
-           from step in design.Step(Step)
-           from shares in Shares.Of(toSeq(Range(0, step.Count(path))).Choose(index => step.Lanes($"{path}[{index}].{weight}")).Choose(static lanes => lanes.Head).Strict()).ToOption()
-           select shares;
+    [Description("Weight each entry has among the others, and what the presets give. No value for a list without weights")]
+    public Property<MaterialDesign, Shares> Weights {
+        get {
+            return new(Key, Titled, design => Weighed(design, static (step, place) => step.Lanes(place))) {
+                Section = [Step],
+                Default = Some<Func<MaterialDesign, Option<Shares>>>(Standard),
+                Write = Some<Func<MaterialDesign, Shares, Fin<MaterialDesign>>>((design, shares) => design.Edit(Standard(design).Map(static usual => usual.Weights) == Some(shares.Weights) ? Unweigh(shares.Rows.Count) : Weigh(shares))),
+            };
+
+            Option<Shares> Standard(MaterialDesign design) => Weighed(design, static (step, place) => step.Standard(place));
+
+            MaterialEdit Unweigh(int count)
+                => Weighing(static (place, _) => MaterialEdit.Remove(place), toSeq(Enumerable.Repeat(0d, count)));
+
+            Option<Shares> Weighed(MaterialDesign design, Func<MaterialStep, string, Option<Seq<double>>> read)
+                => from weight in Weight.ToOption()
+                   from path in _path.ToOption()
+                   from step in design.Step(Step)
+                   from weights in toSeq(Range(0, step.Count(path))).Traverse(index => read(step, $"{path}[{index}].{weight}").Bind(static lanes => lanes.Head)).As()
+                   from shares in Shares.Of(weights).ToOption()
+                   select shares;
+        }
+    }
 
     [Description("Sets the weight of every entry as one edit")]
-    public MaterialEdit Weigh(Shares shares)
+    public MaterialEdit Weigh(Shares shares) => Weighing(static (place, weight) => MaterialEdit.Set(place, weight), shares.Weights);
+
+    private MaterialEdit Weighing(Func<string, double, MaterialEdit> edit, Seq<double> weights)
         => (from weight in Weight from place in Place select (Weight: weight, Place: place)).Match(
-            Succ: held => shares.Weights.Map((weight, index) => MaterialEdit.Set($"{held.Place}[{index}].{held.Weight}", weight)).Fold(MaterialEdit.Empty, static (edits, edit) => edits + edit),
+            Succ: held => weights.Map((weight, index) => edit($"{held.Place}[{index}].{held.Weight}", weight)).Fold(MaterialEdit.Empty, static (edits, next) => edits + next),
             Fail: MaterialEdit.Failed);
 
     [Description("Member that weighs an entry among the others")]
@@ -399,12 +444,12 @@ internal static class MaterialValue {
 
 [Description("Key an editor knows a field by, with the lane of it a control reads and where it reads")]
 internal static class FieldDriver {
-    internal static Key Of(string field, field_lane lane, field_reach reach) => new Key.Path([new Key.Named(field), new Key.Ordinal((uint)lane), new Key.Ordinal((uint)reach)]);
+    internal static Key Of(string field, FieldLane lane, FieldReach reach) => new Key.Path([new Key.Named(field), new Key.Ordinal((uint)lane), new Key.Ordinal((uint)reach)]);
 
-    internal static Option<(string Field, Option<field_lane> Lane, field_reach Reach)> Read(Key driver)
+    internal static Option<(string Field, Option<FieldLane> Lane, FieldReach Reach)> Read(Key driver)
         => driver switch {
-            Key.Path { Segments: [Key.Named { Name: var field }, Key.Ordinal { Index: var lane }, Key.Ordinal { Index: var reach }] } => Some((field, Some((field_lane)lane), (field_reach)reach)),
-            Key.Named { Name: var field } => Some((field, Option<field_lane>.None, field_reach.texel)),
+            Key.Path { Segments: [Key.Named { Name: var field }, Key.Ordinal { Index: var lane }, Key.Ordinal { Index: var reach }] } => Some((field, Some((FieldLane)lane), (FieldReach)reach)),
+            Key.Named { Name: var field } => Some((field, Option<FieldLane>.None, FieldReach.Texel)),
             _ => None,
         };
 }

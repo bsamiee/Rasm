@@ -5,14 +5,13 @@
 
 #include <algorithm>
 #include <array>
-#include <concepts>
+#include <compare>
 #include <cstddef>
 #include <cstdint>
 #include <map>
 #include <optional>
 #include <ranges>
 #include <span>
-#include <utility>
 #include <vector>
 
 #include "domain.hpp"
@@ -59,17 +58,22 @@ struct Field_reading {
     std::size_t entry;
 };
 
+enum class Formed_map : std::uint8_t { relief, matter, bed, grains, falls, stance, sources, taken, divided };
+
+struct Formed_plane {
+    MTLPixelFormat format;
+    std::vector<material_lane> lanes;
+    id<MTLTexture> _Nullable texture{};
+};
+
 struct Relief_forming {
-    id<MTLTexture> _Nullable heights;
-    id<MTLTexture> _Nullable relief;
-    id<MTLTexture> _Nullable taken;
-    id<MTLTexture> _Nullable divided;
-    id<MTLTexture> _Nullable matter;
-    id<MTLTexture> _Nullable bed;
-    id<MTLTexture> _Nullable grains;
-    id<MTLTexture> _Nullable falls;
-    id<MTLTexture> _Nullable stance;
-    id<MTLTexture> _Nullable sources;
+    id<MTLTexture> _Nullable heights{};
+    std::map<Formed_map, Formed_plane> planes{};
+
+    auto texture(Formed_map map) const -> id<MTLTexture> _Nullable {
+        const auto found = planes.find(map);
+        return found != planes.end() ? found->second.texture : nil;
+    }
 };
 
 // --- [REQUESTS]
@@ -126,12 +130,13 @@ struct Wanted_measures {
 };
 
 struct Surveys {
-    Surveys(Recorder& into, const Environment& around)
-        : recorder{into}, environment{around} {}
+    Surveys(Recorder& into, const Domain& over, const Environment& around)
+        : recorder{into}, domain{over}, environment{around} {}
 
     Surveys(const Surveys&) = delete;
 
     Recorder& recorder;
+    const Domain& domain;
     const Environment& environment;
     Wanted_measures wanted{};
     float span{};
@@ -141,17 +146,9 @@ struct Surveys {
     std::vector<std::vector<Field_reading>> readings{};
     std::map<std::size_t, Relief_forming> forming{};
     const Surveys* _Nullable storms{};
-    bool measured{};
     std::vector<std::vector<std::size_t>> nodes{};
 
     auto plan(const Program& program, const Evaluations& evaluations, std::span<const Forming_plan> formings) -> void;
-
-    auto inherit(std::vector<Relief_survey> earlier, std::predicate<const Relief_survey&> auto stays) -> void {
-        std::ranges::for_each(held | std::views::filter(stays), [&](Relief_survey& survey) {
-            const auto found = std::ranges::find_if(earlier, [&](const Relief_survey& known) { return known.answers(survey); });
-            std::ranges::for_each(found != earlier.end() ? std::optional{std::move(*found)} : std::nullopt, [&](Relief_survey& known) { survey = std::move(known); });
-        });
-    }
 
     auto ask(Wanted_measures more) -> void;
 
@@ -173,11 +170,7 @@ struct Surveys {
 
     auto begin(std::size_t index, const Window& over) -> void;
 
-    auto planes_of(std::size_t index) const -> std::vector<material_plane>;
-
     auto finish(std::size_t index, const Window& over, const Window& need) -> void;
-
-    auto release(std::size_t index) -> void { forming.erase(index); }
 
     auto at(std::optional<std::size_t> index) const -> std::optional<const Relief_survey&> {
         return index.transform([this](std::size_t place) -> const Relief_survey& { return held[place]; });
@@ -204,8 +197,6 @@ struct Surveys {
     }
 
 private:
-    auto measure(imaging_relief asked, const Window& over, const Window& need, id<MTLTexture> levels, imaging_relief_role role) const -> id<MTLTexture>;
-
     struct Support;
 
     auto support_of(const Relief_survey& survey) const -> Support;

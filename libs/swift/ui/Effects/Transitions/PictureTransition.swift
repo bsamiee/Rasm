@@ -263,11 +263,6 @@ extension effect_transition_container: SheetGeometry, LayerGeometry {
     internal static var member: WritableKeyPath<effect_transition, Self> & Sendable { \.container }
 }
 
-extension effect_transition_morph: SheetGeometry {
-    public static let code = effect_transition_geometry.morph
-    internal static var member: WritableKeyPath<effect_transition, Self> & Sendable { \.morph }
-}
-
 extension effect_transition_shatter: SheetGeometry {
     public static let code = effect_transition_geometry.shatter
     internal static var member: WritableKeyPath<effect_transition, Self> & Sendable { \.shatter }
@@ -310,6 +305,7 @@ nonisolated extension Transition where Self == PictureTransition<FlatGeometry> {
     public static var pixelate: Self { Self(preset: .pixelate) }
     public static var glitch: Self { Self(preset: .glitch) }
     public static var depth: Self { Self(preset: .depth) }
+    public static var motionMorph: Self { Self(preset: .motionMorph) }
 }
 
 nonisolated extension Transition where Self == PictureTransition<effect_transition_prisms> {
@@ -336,8 +332,6 @@ nonisolated extension Transition where Self == PictureTransition<effect_transiti
 nonisolated extension Transition where Self == PictureTransition<effect_transition_melt> { public static var meltingPaint: Self { Self(preset: .meltingPaint) } }
 
 nonisolated extension Transition where Self == PictureTransition<effect_transition_genie> { public static var dock: Self { Self(preset: .dock) } }
-
-extension RenderedTransition where Self == PictureTransition<effect_transition_morph> { public static var motionMorph: Self { Self(preset: .motionMorph) } }
 
 extension RenderedTransition where Self == PictureTransition<effect_transition_shatter> {
     public static var breakingPane: Self { Self(preset: .breakingPane) }

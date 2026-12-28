@@ -9,12 +9,10 @@ import bpy
 from expression import Error, Ok
 from mathutils import Euler, Vector
 import msgspec
-import numpy
 
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.blocks import build_id, copy_id
 from rasm.datablocks.rna.enums import enum_items
-from rasm.datablocks.rna.values import length_scale
 from rasm.materials.baking.positions import SurfaceDomain
 from rasm.materials.baking.surfaces import BakeSettings, PlacedDesign
 from rasm.materials.designs.sources import Receiver
@@ -84,6 +82,12 @@ class MaterialDesign(bpy.types.PropertyGroup):
         return Ok(held) if isinstance(held, MaterialDesign) else Error(Fault.of(Reason.ABSENT, material, "No enabled extension offers material designs", member=ATTRIBUTE))
 
     @classmethod
+    def held(cls, material: bpy.types.Material | None, /) -> "MaterialDesign | None":
+        """The design of a material that has one, none for any other."""
+        found = None if material is None else cls.of(material).to_option().to_optional()
+        return found if found is not None and found.design_tree is not None else None
+
+    @classmethod
     def active(cls, context: bpy.types.Context, /) -> Outcome["MaterialDesign"]:
         """Reads the design of the material an editor shows, or of the active object's material."""
         shown = getattr(context, "material", None)
@@ -116,15 +120,7 @@ class MaterialDesign(bpy.types.PropertyGroup):
 
     @classmethod
     def place(
-        cls,
-        context: bpy.types.Context,
-        receiver: bpy.types.Object,
-        design: Design | DesignTree,
-        /,
-        *,
-        name: str | None = None,
-        like: bpy.types.Material | None = None,
-        slots: tuple[int, ...] | None = None,
+        cls, receiver: bpy.types.Object, design: Design | DesignTree, /, *, name: str | None = None, like: bpy.types.Material | None = None, slots: tuple[int, ...] | None = None
     ) -> Outcome["MaterialDesign"]:
         """Gives slots of an object, the active one where none are chosen, a new material that holds a design, one `like` another keeping its shading and bake settings.
 
@@ -147,10 +143,10 @@ class MaterialDesign(bpy.types.PropertyGroup):
                 tree = Ok(design)
             else:
                 title = name or ("Material" if design.substance is None else design.substance.name)
-                tree = DesignTree.new(title, length_scale(context.scene), scope).bind(lambda made: made.place(design).map(lambda _: made))
+                tree = DesignTree.new(title, scope).bind(lambda made: made.place(design).map(lambda _: made))
             return commit(tree.bind(worn), scope)
 
-    def vary(self, context: bpy.types.Context, receiver: bpy.types.Object, /) -> Outcome["MaterialDesign"]:
+    def vary(self, receiver: bpy.types.Object, /) -> Outcome["MaterialDesign"]:
         """Gives an object a material of its own that lays this design, in every slot that wears this one, so that the object alone can change.
 
         The named fields of the design stand open on the new one, and further stages go behind it. Everything nobody changes
@@ -163,10 +159,10 @@ class MaterialDesign(bpy.types.PropertyGroup):
 
         def over(shared: DesignTree, tree: DesignTree, /) -> Outcome[MaterialDesign]:
             tree.lay(shared)
-            return MaterialDesign.place(context, receiver, tree, like=self.material, slots=slots or None)
+            return MaterialDesign.place(receiver, tree, like=self.material, slots=slots or None)
 
         with ExitStack() as scope:
-            return commit(self.required.bind(lambda shared: DesignTree.new(f"{shared.name} {receiver.name}", length_scale(context.scene), scope).bind(partial(over, shared))), scope)
+            return commit(self.required.bind(lambda shared: DesignTree.new(f"{shared.name} {receiver.name}", scope).bind(partial(over, shared))), scope)
 
     # --- [BAKING]
 
@@ -198,13 +194,13 @@ class MaterialDesign(bpy.types.PropertyGroup):
 
         return formed
 
-    def repeating(self, library: MaterialLibrary, unit: float, /) -> Outcome[Design]:
+    def repeating(self, library: MaterialLibrary, /) -> Outcome[Design]:
         """Reads the design as it lies on a plane that repeats, where a control that follows a painted attribute keeps its own value."""
-        return self.required.bind(lambda tree: tree.design(library, Receiver(frame=numpy.diag((unit, unit, unit, 1.0)), unit=unit)))
+        return self.required.bind(lambda tree: tree.design(library, Receiver.plane()))
 
     def tile(self, library: MaterialLibrary, unit: float, /, *, texels: int) -> Outcome[Raster]:
         """Lays the design over a plane that repeats."""
-        return self.repeating(library, unit).bind(Design.program).bind(lambda program: program.raster(Tile(texels), **self.lay(unit)))
+        return self.repeating(library).bind(Design.program).bind(lambda program: program.raster(Tile(texels), **self.lay(unit)))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -213,11 +209,6 @@ class MaterialDesign(bpy.types.PropertyGroup):
 def active_item(context: bpy.types.Context, /) -> Outcome[bpy.types.Object]:
     """The active object of a context, or a fault."""
     return present(context, "active object", context.active_object)
-
-
-def is_shared(material: bpy.types.Material, item: bpy.types.Object | None, /) -> bool:
-    """Whether other objects show a material too, on their own slots or on a mesh they share."""
-    return material.users - material.use_fake_user > 1 or (item is not None and item.data is not None and item.data.users > 1)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

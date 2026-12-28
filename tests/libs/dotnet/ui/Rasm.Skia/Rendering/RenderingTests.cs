@@ -158,7 +158,7 @@ public sealed class RenderingTests(RasterFixture raster) {
         SKImageInfo info = raster.Format.WithSize(new SKSizeI(64, 40));
         SKRect bounds = SKRect.Create(64f, 40f);
         View view = new View.Layers {
-            Style = RasterFixture.Styled(ViewStyle.Unpainted with { Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Fixed(Css.Red))) }),
+            Style = RasterFixture.Styled(ViewStyle.Unpainted with { Fills = Seq<Paint>(new ColorValue.Fixed(Css.Red)) }),
         }.Grown();
         Painting painting = Assert.Single(raster.Still(view, bounds).Panes).Painting;
         using SKSurface target = Snapshots.Raster(info);
@@ -216,7 +216,7 @@ public sealed class RenderingTests(RasterFixture raster) {
     public void ARecordedPictureCanBeReopenedAfterTheCaptureCacheIsGone() {
         SKRect bounds = SKRect.Create(96f, 50f);
         View view = new View.Layers {
-            Style = RasterFixture.Styled(ViewStyle.Unpainted with { Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Fixed(Css.Red))) }),
+            Style = RasterFixture.Styled(ViewStyle.Unpainted with { Fills = Seq<Paint>(new ColorValue.Fixed(Css.Red)) }),
             Width = RasterFixture.Fixed(78f), Height = Sizing.Fill,
         };
         using SKPicture recorded = raster.Still(new View.Layers(view) { Align = UnitPoint.Trailing, Style = RasterFixture.Styled(ViewStyle.Unpainted) }.Grown(), bounds).Picture(raster.Format).Run();

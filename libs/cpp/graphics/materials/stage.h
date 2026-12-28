@@ -392,7 +392,7 @@ struct Surface_state {
         const shading::Sheet light = shading::grain_light(grains.base.rgb, shading::grains_behind(hidden.value));
         return replaced(shading::lying_on(surface, grains, light), hidden, constituent, open)
             .with<&Surface_state::surroundings, &Surface_state::coat, &Surface_state::deposit>(
-                surroundings.settled(depth.without_unresolved_variance(), grains.base.rgb), coat + depth, metal::max(deposit, hidden.value));
+                surroundings.settled(depth.without_unresolved_variance(), grains.base.rgb), coat + depth, deposit + (1.0F - deposit) * hidden.value);
     }
 };
 

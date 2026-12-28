@@ -11,6 +11,7 @@ using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.RhinoCommon.Viewport.Pages;
+using Rasm.Skia.Layout;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
@@ -71,7 +72,7 @@ public sealed class PageTests(Fixtures fixtures) {
         RhinoHost.PointsClose(new Point3d(0, 20, 0), (await RhinoHost.RunAsync(bounds)).Min, 1e-6);
 
         IO<Seq<Guid>> Aligned(params Seq<Guid> details)
-            => Details.Arrange(doc, new BoundingBox(0, 0, 0, 297, 210, 0), new FrameArrangement.Align(details, PaperAxis.Horizontal, FrameAlignment.Start));
+            => Details.Arrange(doc, new BoundingBox(0, 0, 0, 297, 210, 0), new FrameArrangement.Align(details, PhysicalAxis.Horizontal, FrameAlignment.Start));
     }
 
     [Theory]

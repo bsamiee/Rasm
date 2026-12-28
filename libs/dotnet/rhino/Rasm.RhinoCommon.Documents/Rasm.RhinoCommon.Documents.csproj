@@ -6,6 +6,7 @@
         <Version>0.1.0</Version>
         <Description>Rhino documents, files, sessions, and edits as typed effects</Description>
         <InterfaceLibrary>rasm-rhino</InterfaceLibrary>
+        <NativeRuntimeIdentifiers>$(MacOSRuntimeIdentifier)</NativeRuntimeIdentifiers> <!-- Rhino elsewhere runs without it -->
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->

@@ -165,19 +165,12 @@ internal static class CameraNavigation {
     private static IO<Unit> Presented(RhinoDoc doc, QueuedRender entry, int frame, bool showViewport, bool record = true)
         => from shown in when(showViewport, entry.Camera(doc, frame).Bind(camera =>
                camera.Write(doc, ViewportTarget.Active, record: record).Map(unit))).As()
-           from selected in Workspace.Write(doc, view => view with {
-               Entry = Some(entry.Id),
-               Moment = frame,
-               CameraFrame = Some((entry.Id, frame)),
-               ShowViewport = showViewport,
-               PinnedPrints = view.Entry == Some(entry.Id) ? view.PinnedPrints : [],
-               PinnedGrade = view.PinnedGrade.Filter(_ => view.Entry == Some(entry.Id)),
-           })
+           from selected in Workspace.Write(doc, view => view.At(entry.Id, frame, atFrame: true) with { ShowViewport = showViewport })
            select unit;
 
     internal static IO<Unit> Retimed(RhinoDoc doc, QueuedRender before, AnimationSeries after)
         => when(before.Series.ForAll(prior => prior.Sequence != after.Sequence || prior.Opening != after.Opening),
-            Navigate(doc, Workspace.ViewOf(doc).Read.Bind(current => current.Head.Bind(view => view.CameraFrame.Filter(frame => frame.Entry == before.Id && view.Entry == Some(before.Id))
+            Navigate(doc, Workspace.ViewOf(doc).Read.Bind(current => current.Head.Bind(view => view.CameraFrame.Filter(frame => frame.Entry == before.Id)
                               .Map(held => {
                                   int next = Schedule(before.Series).Find(cue => cue.Frame == held.Frame)
                                       .Bind(prior => Schedule(Some(after)).Find(cue => cue.Cue.Occurrence == prior.Cue.Occurrence))

@@ -21,7 +21,7 @@ extern "C" {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #ifdef __cplusplus
-#define COSTS(taps, reads) enum : uint32_t { least_taps = taps, visits = reads, slabs = 0U };
+#define COSTS(taps, reads) enum : uint32_t { least_taps = taps, visits = reads };
 #else
 #define COSTS(taps, reads)
 #endif
@@ -46,8 +46,8 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_transition_role 
     effect_transition_role_first MEANING("Picture that leaves, stored as the frame says"),
     effect_transition_role_second MEANING("Picture that arrives"),
     effect_transition_role_motion
-    MEANING("Motion a morph follows and a flow can, as the scene says of it: a clip's flow, a renderer's vectors, a fluid or a stroke. One picture of it serves both ways"),
-    effect_transition_role_returning MEANING("Motion read by the second picture, where a morph has one of its own back to the first"),
+    MEANING("Motion the flow carries places along, as the scene says of it: a clip's flow, a renderer's vectors, a fluid or a stroke. One picture of it serves both ways"),
+    effect_transition_role_returning MEANING("Motion read by the second picture, where it has one of its own back to the first"),
     effect_transition_role_first_depth MEANING("Depth of the first picture from 0 at its nearest point to 1, in red, for the parallax"),
     effect_transition_role_second_depth,
     effect_transition_role_guide MEANING("Moment each place changes, in red, where the guide of the wipe reads a picture"),
@@ -172,7 +172,9 @@ typedef struct SUBJECT(motion) effect_transition_flow {
     float eddy PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Size of an eddy. 0 for one pixel") USUAL(0.02F, 1.0F);
     float gradient PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Travel up the light of the pictures") USUAL(0.0F, 0.1F);
     float gradient_width PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance over which that light is compared") USUAL(0.0F, 0.05F);
-    float carried PARAMETER(parameter_unit_one, -64.0F, 64.0F, "Share of the motion between the pictures a place is carried along") USUAL(0.0F, 2.0F);
+    float carried PARAMETER(parameter_unit_one, -64.0F, 64.0F, "Share of the motion between the pictures a place is carried along. 1 morphs one into the other") USUAL(0.0F, 2.0F);
+    float consistency PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Disagreement of the motions there and back at which trust in them ends, in frames. 0 to trust any") USUAL(0.0F, 0.1F);
+    float longest PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Longest motion followed, in frames. 0 for any");
     float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn of the travel by eddies, by light and by motion") USUAL(-3.1415927F, 3.1415927F);
     float turn PARAMETER(parameter_unit_radian, -64.0F, 64.0F, "Turn at the eye of the vortex");
     float radius PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Radius of the vortex");
@@ -229,7 +231,6 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_transition_geome
     effect_transition_geometry_melt,
     effect_transition_geometry_genie,
     effect_transition_geometry_container,
-    effect_transition_geometry_morph,
     effect_transition_geometry_shatter
 } effect_transition_geometry;
 
@@ -243,13 +244,12 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_transition_edge 
 typedef struct SUBJECT(form) effect_transition_prisms {
     simd_float4 ground COLOR("Wall and floor behind the prisms, linear, clear at alpha 0");
     simd_float2 count PARAMETER(parameter_unit_one, 0.0F, effect_transition_limit_prisms, "Prisms across and down, in rows that follow the angle. 0 down for square ones");
-    simd_float2 extent SUPPLIED("Size of the drawing surface used to place the prism delays");
     float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Heading each prism turns toward") USUAL(-3.1415927F, 3.1415927F);
     float turn PARAMETER(parameter_unit_radian, 0.1F, 3.1415927F, "Angle between the pictures: a quarter turn is a cube, a half turn a card");
     float lift PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Rise toward the eye halfway") USUAL(0.0F, 1.0F);
     float recede PARAMETER(parameter_unit_meter, 0.0F, 400.0F, "Retreat from the eye halfway") USUAL(0.0F, 2.0F);
     float mirror PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of light the floor returns straight on") USUAL(0.0F, 0.2F);
-    uint32_t reserved[3];
+    uint32_t reserved;
     COSTS(4U, 384U)
 } effect_transition_prisms;
 
@@ -305,13 +305,6 @@ typedef struct SUBJECT(form) effect_transition_container {
     COSTS(1U, 2U)
 } effect_transition_container;
 
-typedef struct SUBJECT(motion) effect_transition_morph {
-    float consistency PARAMETER(parameter_unit_one, 0.0001F, 1.0F, "Disagreement of the motions there and back at which trust ends, in frames");
-    float strength PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the motion followed");
-    float longest PARAMETER(parameter_unit_one, 0.0001F, 1.0F, "Longest motion followed, in frames");
-    COSTS(1U, 15U)
-} effect_transition_morph;
-
 typedef struct SUBJECT(motion) effect_transition_shatter {
     field_star_crack cracks
         MEANING("How the pane cracks about the place it is struck, from the middle of the frame. Every crack runs to the edge. With no number of them stated, the energy decides it");
@@ -351,7 +344,6 @@ typedef struct __attribute__((swift_attr("BitwiseCopyable"))) effect_transition 
         effect_transition_melt melt;
         effect_transition_genie genie;
         effect_transition_container container;
-        effect_transition_morph morph;
         effect_transition_shatter shatter;
     };
 } effect_transition;
@@ -362,24 +354,23 @@ static_assert(sizeof(effect_transition_dissolve) == 16U && alignof(effect_transi
 static_assert(sizeof(effect_transition_camera) == 128U && alignof(effect_transition_camera) == 16U);
 static_assert(sizeof(effect_transition_wipe) == 112U && alignof(effect_transition_wipe) == 8U);
 static_assert(sizeof(effect_transition_front) == 64U && alignof(effect_transition_front) == 16U);
-static_assert(sizeof(effect_transition_flow) == 64U && alignof(effect_transition_flow) == 8U);
+static_assert(sizeof(effect_transition_flow) == 72U && alignof(effect_transition_flow) == 8U);
 static_assert(sizeof(effect_transition_stock) == 64U && alignof(effect_transition_stock) == 16U);
 static_assert(sizeof(effect_transition_light) == 48U && alignof(effect_transition_light) == 16U);
-static_assert(sizeof(effect_transition_scene) == 896U && alignof(effect_transition_scene) == 16U);
-static_assert(sizeof(effect_transition_prisms) == 64U && alignof(effect_transition_prisms) == 16U);
+static_assert(sizeof(effect_transition_scene) == 912U && alignof(effect_transition_scene) == 16U);
+static_assert(sizeof(effect_transition_prisms) == 48U && alignof(effect_transition_prisms) == 16U);
 static_assert(sizeof(effect_transition_panels) == 16U && alignof(effect_transition_panels) == 4U);
 static_assert(sizeof(effect_transition_page) == 16U && alignof(effect_transition_page) == 8U);
 static_assert(sizeof(effect_transition_curtain) == 24U && alignof(effect_transition_curtain) == 4U);
 static_assert(sizeof(effect_transition_melt) == 12U && alignof(effect_transition_melt) == 4U);
 static_assert(sizeof(effect_transition_genie) == 40U && alignof(effect_transition_genie) == 4U);
 static_assert(sizeof(effect_transition_container) == 64U && alignof(effect_transition_container) == 16U);
-static_assert(sizeof(effect_transition_morph) == 12U && alignof(effect_transition_morph) == 4U);
 static_assert(sizeof(effect_transition_shatter) == 132U && alignof(effect_transition_shatter) == 4U);
-static_assert(sizeof(effect_transition) == 1056U && alignof(effect_transition) == 16U && __builtin_offsetof(effect_transition, prisms) == 912U);
+static_assert(sizeof(effect_transition) == 1072U && alignof(effect_transition) == 16U && __builtin_offsetof(effect_transition, prisms) == 928U);
 
 #undef COSTS
 
-// --- [SHARED]
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline float effect_transition_stepped(const float share, const uint32_t steps) {
     const float scaled = share * STATIC_CAST(float, steps);
@@ -387,14 +378,7 @@ static inline float effect_transition_stepped(const float share, const uint32_t 
     return steps > 0U ? STATIC_CAST(float, passed + (scaled > STATIC_CAST(float, passed) ? 1U : 0U)) / STATIC_CAST(float, steps) : share;
 }
 
-static inline simd_float2 effect_transition_counted(const simd_float2 count, const simd_float2 extent) {
-    const simd_float2 squared = {count.x, STATIC_CAST(float, STATIC_CAST(uint32_t, count.x* extent.y / extent.x + 0.5F))};
-    return count.y > 0.0F ? count : squared;
-}
-
 #ifndef __METAL_VERSION__
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 MEANING("Farthest a place of the finished picture reads from itself, right and down, in the unit of the extent") static inline packed_float2 effect_transition_reach(
     const effect_transition* _Nonnull transition, const packed_float2 extent) {
@@ -447,7 +431,6 @@ effect_transition_footprint(const effect_transition* _Nonnull transition, const 
     case effect_transition_geometry_page:
     case effect_transition_geometry_curtain:
     case effect_transition_geometry_melt:
-    case effect_transition_geometry_morph:
     case effect_transition_geometry_shatter:
         return 1.0F;
     }

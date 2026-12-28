@@ -1,7 +1,7 @@
 """Outputs of a MaterialX node graph rendered in texture space with Metal, from a copy of the document prepared for it."""
 
 from collections import Counter
-from collections.abc import Callable, Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from ctypes import c_float
 from functools import cache, partial
 from importlib import import_module
@@ -52,7 +52,7 @@ from rasm.rasters.files.multilayer import Multilayer, Pass, PassRole
 from rasm.records.faults import accumulated, completed, Fault, Outcome, Reason
 from rasm.textures.errors import TextureReason
 from rasm.textures.materialx.documents import data_library, read_document, resolved_filename, search_path
-from rasm.textures.materialx.networks import component_count
+from rasm.textures.materialx.networks import component_count, is_connected
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -216,12 +216,13 @@ def chart_outputs(document: Document, names: Collection[str] = (), /) -> Outcome
         names: What to show, everything where none is named.
 
     Returns:
-        Passes with the outputs `bake_outputs` takes, and each value left out as it follows a mesh.
+        Passes with the outputs `bake_outputs` takes, and each value left out as it follows a mesh or reads another UV map
+        than the chart. The chart is the default map where any of them reads it, else the first one named.
     """
     scopes = (document, *(graph for graph in document.getNodeGraphs() if graph.getDocument() is document and graph.getNodeDef() is None))
 
     def is_shown(port: PortElement, /) -> bool:
-        return _connected(port) and component_count(port.getType()) > 0 and port.getType() not in {"boolean", "integer"}
+        return is_connected(port) and component_count(port.getType()) > 0 and port.getType() not in {"boolean", "integer"}
 
     def decoded(port: Input, /) -> Input:
         node = port.getConnectedNode()
@@ -251,9 +252,17 @@ def chart_outputs(document: Document, names: Collection[str] = (), /) -> Outcome
         return output
 
     outputs = {label: placed(label, port) for label, (held, port) in labels.items() if not names or not held.union((label,)).isdisjoint(names)}
-    left = tuple(
-        fault for label, output in outputs.items() if _follows_mesh(output) for fault in Fault.of(TextureReason.OMITTED, "A flat chart", "It follows the shape or a property of a mesh", member=label)
-    )
+    reads = {label: dict.fromkeys(_read_of_mesh(output)) for label, output in outputs.items()}
+    charts = dict.fromkeys(name for held in reads.values() if None not in held for name in held)
+    chart = "" if "" in charts else next(iter(charts), "")
+
+    def refused(held: Collection[str | None], /) -> str | None:
+        if None in held:
+            return "It follows the shape or a property of a mesh"
+        others = [name for name in held if name and name != chart]
+        return f"It reads another UV map, {', '.join(others)}, where this chart is {chart or 'the default one'}" if others else None
+
+    left = tuple(fault for label, held in reads.items() if (cause := refused(held)) is not None for fault in Fault.of(TextureReason.OMITTED, "A flat chart", cause, member=label))
     shown = {_pass(label, output): output.getNamePath() for label, output in outputs.items() if label not in {fault.member for fault in left}}
     match left:
         case (first, *rest) if not shown:
@@ -267,22 +276,29 @@ def _pass(label: str, output: Output, /) -> Pass:
     return Pass(layer=label, channels=tuple(channels), role=PassRole.COLOR if output.isColorType() else PassRole.DATA)
 
 
-def _is_chart(node: Node, /) -> bool:
-    """Whether a node reads UV coordinates, by number or by the name of their map."""
-    return node.getCategory() == "texcoord" or (node.getType() == "vector2" and node.getCategory() in {"geompropvalue", "UsdPrimvarReader"})
+def _chart(node: Node, /) -> str | None:
+    """Names the UV map a node reads, blank for the default one, which USD calls `st`, and nothing for a node that reads none."""
+    stated = {"texcoord": "index", "geompropvalue": "geomprop", "UsdPrimvarReader": "varname"}.get(node.getCategory())
+    if stated is None or (node.getCategory() != "texcoord" and node.getType() != "vector2"):
+        return None
+    port = node.getInput(stated)
+    name = "" if port is None else option.of_optional(port.getInterfaceInput()).default_value(port).getValueString()
+    return "" if name in {"0", "st"} else name
 
 
-def _follows_mesh(output: Output, /) -> bool:
-    """Whether a value reads more of a mesh than its UV coordinates, stated or by the default of an input left open."""
-
-    def follows(node: Node, /) -> bool:
-        if _is_chart(node) or (definition := node.getNodeDef()) is None:
-            return False
-        body, opened = definition.getImplementation(), (port for port in definition.getActiveInputs() if node.getActiveInput(port.getName()) is None)
-        implied = any(port.getDefaultGeomPropString() not in {"", "UV0"} for port in opened)
-        return implied or definition.getNodeGroup() == "geometric" or (isinstance(body, NodeGraph) and any(map(_follows_mesh, body.getActiveOutputs())))
-
-    return any(map(follows, reachable_nodes((output,))))
+def _read_of_mesh(output: Output, /) -> Iterator[str | None]:
+    """Names each UV map a value reads, and gives `None` for anything else of a mesh, stated or by the default of an input left open."""
+    for node in reachable_nodes((output,)):
+        if (chart := _chart(node)) is not None:
+            yield chart
+        elif (definition := node.getNodeDef()) is not None:
+            opened = (port.getDefaultGeomPropString() for port in definition.getActiveInputs() if node.getActiveInput(port.getName()) is None)
+            yield from ("" if name == "UV0" else None for name in opened if name)
+            if definition.getNodeGroup() == "geometric":
+                yield None
+            if isinstance(body := definition.getImplementation(), NodeGraph):
+                for inner in body.getActiveOutputs():
+                    yield from _read_of_mesh(inner)
 
 
 def _capture(
@@ -400,10 +416,6 @@ def read_texture(path: Path, layer: str, width: int, encoding: str | None, targe
     return opened(path, decoded, straight=True)
 
 
-def _connected(port: PortElement, /) -> bool:
-    return bool(port.getNodeName() or port.getNodeGraphString() or port.getOutputString())
-
-
 def limited_octaves(nodes: Iterable[Node], context: GenContext, /) -> Outcome[None]:
     """Adds up the octaves of fractal noise one pixel evaluates, twice in noise of 2 or 4 lanes, against what one GPU command finishes in time.
 
@@ -413,7 +425,7 @@ def limited_octaves(nodes: Iterable[Node], context: GenContext, /) -> Outcome[No
 
     def counted(node: Node, port: Input, /) -> Outcome[tuple[int, str]]:
         place, held = f"{node.getActiveSourceUri()}:{node.getNamePath()}", option.of_optional(port.getInterfaceInput()).default_value(port)
-        if isinstance(count := held.getValue(), int) and not _connected(held):
+        if isinstance(count := held.getValue(), int) and not is_connected(held):
             return Ok((max(count, 0) * (2 - context.getTypeDesc(node.getType()).getSize() % 2), place))
         return Error(Fault.of(Reason.OUTSIDE, place, held.getNodeName() or held.getNodeGraphString() or held.getValueString(), member="a constant count of octaves"))
 
@@ -441,7 +453,7 @@ def expand_graph(source: Document, library: Document, context: GenContext, paths
         node.removeAttribute(node.NODE_DEF_ATTRIBUTE)
         node.setCategory("texcoord")
 
-    seq.iter(charted)(tuple(node for node in source.traverseTree() if isinstance(node, Node) and _is_chart(node)))
+    seq.iter(charted)(tuple(node for node in source.traverseTree() if isinstance(node, Node) and _chart(node) is not None))
 
     def anchored(port: Input) -> None:
         if port.getType() == FILENAME_TYPE_STRING and port.getValueString():
@@ -516,7 +528,7 @@ def bind_texture_node(node: Node, context: GenContext, register: Callable[[Path,
     default = ports.get("default")
     if not files or default is None:
         return Ok(None)
-    if any(map(_connected, files.values())):
+    if any(map(is_connected, files.values())):
         return Error(Fault.of(Reason.OUTSIDE, place, member="static texture filenames"))
     if not any(file.getValueString() for file in files.values()):
         node.addInput("in", node.getType()).copyContentFrom(node.getActiveInput("default") or default)
@@ -526,13 +538,13 @@ def bind_texture_node(node: Node, context: GenContext, register: Callable[[Path,
         return Ok(None)
     samplers = {name: ports[name] for name in ("uaddressmode", "vaddressmode", "filtertype", "layer") if name in ports}
     settings, width = {name: port.getValueString() for name, port in samplers.items()}, context.getTypeDesc(node.getType()).getSize()
-    if any(map(_connected, samplers.values())):
+    if any(map(is_connected, samplers.values())):
         return Error(Fault.of(Reason.OUTSIDE, place, member="static texture address and filter modes"))
     if settings.get("filtertype") == "cubic":
         return Error(Fault.of(Reason.OUTSIDE, place, "cubic", member="Metal texture filters"))
     if "constant" in {settings.get("uaddressmode"), settings.get("vaddressmode")}:
         colors = tuple(numpy.asarray(default.getValue(), dtype=numpy.float32).ravel())
-        if _connected(default) or not any(colors == (level,) * min(width, 3) + (1.0,) * max(width - 3, 0) for level in (0.0, 1.0)):
+        if is_connected(default) or not any(colors == (level,) * min(width, 3) + (1.0,) * max(width - 3, 0) for level in (0.0, 1.0)):
             return Error(Fault.of(Reason.OUTSIDE, place, default.getValueString(), member="opaque black or white Metal border"))
         samplers["default"] = default
     for name, port in samplers.items():

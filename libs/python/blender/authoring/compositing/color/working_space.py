@@ -42,6 +42,8 @@ class Unmanaged(msgspec.Struct, frozen=True):
 
 type SceneColor = Annotated[tuple[float, float, float, float], bpy.types.NodeSocketColor]
 type DisplayColor = Annotated[SceneColor, Unmanaged]
+type ColorUser = GroupUser | bpy.types.CompositorNodeGroup
+type Recolored = tuple[bool, tuple[tuple[BpyStruct, Animation], ...]]
 
 
 @dataclass(slots=True)
@@ -52,9 +54,13 @@ class PreviousSpace:
 
 
 class WorkingSpace(msgspec.Struct, frozen=True, kw_only=True, eq=False):
-    """Keeps the colors that effects of scenes and strips hold in the file's working colorspace. `stays` names the inputs of a group whose numbers it leaves."""
+    """Keeps the colors that effects of scenes and strips hold in the file's working colorspace.
 
-    stays: Callable[[Addon, bpy.types.Scene, GroupUser], Outcome[frozenset[Identifier]]]
+    `users` returns everything in a scene that gives a group its inputs, each with the keys of those whose numbers stay. Blender converts the colors on a node
+    itself, but neither their keyframes nor a color ramp, and those that stay as well. On a node the first two are converted here, and the last get their numbers back.
+    """
+
+    users: Callable[[Addon, bpy.types.Scene], Outcome[Mapping[ColorUser, frozenset[Identifier]]]]
     previous: Resource[PreviousSpace] = msgspec.field(default_factory=lambda: Resource(made=lambda _addon: nullcontext(PreviousSpace())))
 
     @contextmanager
@@ -70,28 +76,32 @@ class WorkingSpace(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             target = bpy.data.colorspace.working_space
             processor = cache(partial(space_processor, PyOpenColorIO.GetCurrentConfig()))
 
-            keyed: set[tuple[int, int, str]] = set()
+            done: set[object] = set()
 
-            def entered(
-                scene: bpy.types.Scene, cpu: PyOpenColorIO.CPUProcessor, rollback: ExitStack, user: GroupUser, group: bpy.types.NodeTree
-            ) -> Outcome[tuple[bool, tuple[tuple[BpyStruct, Animation], ...]]]:
-                keys = KeyedTree.of(group, addon.manifest.id)
-                shown = (socket for socket in interface_sockets(group) if isinstance(socket, bpy.types.NodeTreeInterfaceSocketColor) or keys.closures.get(socket.identifier) in ColorRamp.closures)
-                colors = tuple(socket.identifier for socket in shown if keys.bound(user, socket.identifier).is_ok())
-
-                def turned(kept: frozenset[str]) -> Outcome[tuple[bool, tuple[tuple[BpyStruct, Animation], ...]]]:
-                    names = tuple(name for name in colors if name not in kept)
-                    found = accumulated(keys.value(user, name).bind(partial(recolor, cpu)).map(lambda value, name=name: (name, value)) for name in names)
-                    curves = accumulated(keys.bound(user, name).bind(partial(recolored_keyframes, scene, cpu, keyed)) for name in names)
+            def entered(forward: PyOpenColorIO.CPUProcessor, back: PyOpenColorIO.CPUProcessor, rollback: ExitStack, user: ColorUser, kept: frozenset[Identifier]) -> Outcome[Recolored]:
+                def turned(keys: KeyedTree) -> Outcome[Recolored]:
+                    stays, given = frozenset(map(keys.native, kept)), partial(filter, lambda name: keys.bound(user, name).is_ok())
+                    colors = tuple(given(socket.identifier for socket in interface_sockets(keys.tree) if isinstance(socket, bpy.types.NodeTreeInterfaceSocketColor)))
+                    ramps = given(name for name, kind in keys.closures.items() if kind in ColorRamp.closures and name not in stays)
+                    moving, staying = tuple(name for name in colors if name not in stays), tuple(name for name in colors if name in stays)
+                    turns = dict.fromkeys(ramps, forward) | (dict.fromkeys(staying, back) if isinstance(user, bpy.types.Node) else dict.fromkeys(moving, forward))
+                    found = accumulated(keys.value(user, name).bind(partial(recolor, cpu)).map(lambda value, name=name: (name, value)) for name, cpu in turns.items())
+                    curves = accumulated(keys.bound(user, name).bind(partial(recolored_keyframes, forward, done)) for name in moving)
                     return combined(found, curves).bind(lambda values, rows: keys.write(user, dict(values), scope=rollback).map(lambda wrote: (wrote, tuple(chain.from_iterable(rows)))))
 
-                return self.stays(addon, scene, user).map(lambda names: frozenset(map(keys.native, names))).bind(turned)
+                return KeyedTree.used_by(user, addon.manifest.id).bind(turned)
 
             def each(scene: bpy.types.Scene, source: str) -> Outcome[bool]:
                 if source == target:
                     return Ok(False)
+
+                def written(forward: PyOpenColorIO.CPUProcessor, back: PyOpenColorIO.CPUProcessor, users: Mapping[ColorUser, frozenset[Identifier]]) -> Outcome[tuple[Recolored, ...]]:
+                    fresh = {user: kept for user, kept in users.items() if user not in done}
+                    done.update(fresh)
+                    return completed(entered(forward, back, rollback, user, kept) for user, kept in fresh.items())
+
                 with ExitStack() as rollback:
-                    writes = processor(source, target).bind(lambda cpu: completed(entered(scene, cpu, rollback, user, group) for user in group_users(scene) if (group := user.node_group) is not None))
+                    writes = combined(processor(source, target), processor(target, source), self.users(addon, scene)).bind(written)
                     changed = writes.bind(lambda rows: animate(chain.from_iterable(curves for _, curves in rows)).map(lambda moved: moved or any(wrote for wrote, _ in rows)))
                     return commit(changed.bind(lambda any_changed: stamp.write(scene, target).map(lambda _: any_changed)), rollback)
 
@@ -169,16 +179,17 @@ def recolor(cpu: PyOpenColorIO.CPUProcessor, value: object, /) -> Outcome[ColorR
             return converted_value(tuple[float, ...], cpu, value).bind(turned)
 
 
-def recolored_keyframes(scene: bpy.types.Scene, cpu: PyOpenColorIO.CPUProcessor, done: set[tuple[int, int, str]], holder: BpyStruct, /) -> Outcome[tuple[tuple[BpyStruct, Animation], ...]]:
+def recolored_keyframes(cpu: PyOpenColorIO.CPUProcessor, done: set[object], holder: BpyStruct, /) -> Outcome[tuple[tuple[BpyStruct, Animation], ...]]:
     """Returns the keyframes of a color converted, on every channel wherever one has a key, as each channel then depends on all three.
 
     Easing and handles stay with their keys. A driver computes its own numbers and stays. `done` holds what an action several scenes share had converted already.
     """
-    data = scene.animation_data
+    owner, member = holder.id_data, "default_value" if isinstance(holder, bpy.types.NodeSocket) else "value"
+    data = owner.animation_data if isinstance(owner, bpy.types.Scene | bpy.types.NodeTree) else None
     bag = None if data is None else anim_utils.animdata_get_channelbag_for_assigned_slot(data)
     if data is None or data.action is None or bag is None:
         return Ok(())
-    path = holder.path_from_id("value")
+    path = holder.path_from_id(member)
     curves = tuple(curve for curve in bag.fcurves if curve.data_path == path and curve.array_index < 3)
     place = data.action.session_uid, data.action_slot_handle, path
     if not curves or place in done:
@@ -189,9 +200,9 @@ def recolored_keyframes(scene: bpy.types.Scene, cpu: PyOpenColorIO.CPUProcessor,
     def turned(rows: NDArray[numpy.float64]) -> tuple[tuple[BpyStruct, Animation], ...]:
         colors = numpy.ascontiguousarray(rows[:, :3], dtype=numpy.float32)
         cpu.applyRGB(colors)
-        return tuple((holder, Animation(path=f"value[{channel}]", source=Keyframes(frames=frames.tolist(), values=colors[:, channel].tolist()))) for channel in range(3))
+        return tuple((holder, Animation(path=f"{member}[{channel}]", source=Keyframes(frames=frames.tolist(), values=colors[:, channel].tolist()))) for channel in range(3))
 
-    return sample(holder, "value", frames).map(turned)
+    return sample(holder, member, frames).map(turned)
 
 
 def unmanaged(held: object, /, *path: object, annotation: object = None) -> Iterator[Identifier]:

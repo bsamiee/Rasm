@@ -15,6 +15,7 @@ using Rasm.Imaging.Masks;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Reconstruction;
+using Rasm.Imaging.Relief;
 using Rasm.Imaging.Shading;
 using Rasm.Imaging.Skies;
 using Rasm.Imaging.Volumes;
@@ -73,6 +74,9 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
 
     [Description("Seas on the graphics card that settings name by number, counted from 1")]
     public Seq<SeaRelief> Seas { get; init; }
+
+    [Description("Regions found in the picture, as the stones of a wall, which CoverageSource.Regions follows")]
+    public Option<RegionMap> Regions { get; init; }
 
     [Description("Light around the scene past the edges of the picture, which water, rain and wet ground mirror: the map a rendered scene is lit by, with the turn that leads from the world to it. A photographic studio without it")]
     public Option<(KernelVolume Radiance, metal_environment Environment)> Surroundings { get; init; }
@@ -196,7 +200,11 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     [Description("This context once the picture has moved. Planes of the scene lie where the picture shows them, for the effects that read them next")]
     internal EffectContext Moved(Warp warp) {
         Warp plain = warp with { Softened = None, Fringe = None, Dispersion = 0f, Earlier = [] };
-        return this with { Guides = Guides.Map((role, plane) => plane.Through(plain, role)), Subject = Subject.Map(plane => plane.Through(plain, PlaneRole.Mask)) };
+        return this with {
+            Guides = Guides.Map((role, plane) => plane.Through(plain, role)),
+            Subject = Subject.Map(plane => plane.Through(plain, PlaneRole.Mask)),
+            Regions = Regions.Filter(held => Window.IsNone && held.Extent == Extent).Map(held => held.Moved(plain)),
+        };
     }
 
     [Description("Names what holds for every frame of a shot at any size: the colors and the files its effects read")]
@@ -233,6 +241,20 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
 
     [Description("Pictures of numbers a step makes of all of the picture at its full size. They are drawn part by part once, at the first window that reads them, and stand whole beside each. None where the picture is not drawn in windows")]
     internal Option<Seq<Picture>> Gathered(EffectSweep sweep) => Swept(Key(Number), sweep);
+
+    [Description("Light of all of the picture beside a window and the depth of its scene, for what mirrors them. They are made of its own pixels at half its size, or at the first smaller one a window can hold, so a mirrored front stays sharp. Where nothing is drawn ahead they come from the overview. None where the picture is not drawn in windows")]
+    internal Fin<(Option<Picture> Light, Option<Picture> Depth)> Mirrored(ColorEncoding light) {
+        int times = 1 << Enumerable.Range(1, 31).First(halvings => (long)(Canvas.Width >> halvings) * (Canvas.Height >> halvings) <= WindowedPicture.DrawnPixels
+            && int.Max(Canvas.Width, Canvas.Height) >> halvings <= (int)ShadingTypes.grid_longest_side);
+        return Window.Bind(_ => Gathered(new EffectSweep(times, Guide(PlaneRole.Depth).IsSome ? 2 : 1, new EffectReach(2 * times, times), Reduced))).Match(
+            Some: static drawn => Fin.Succ((drawn.Head, drawn.At(1))),
+            None: () => Surveyed().Map(whole => (whole.Map(held => held.Input.Converted(held.Context.Encoding, light)), whole.Bind(static held => held.Context.Guide(PlaneRole.Depth)))));
+
+        Fin<Seq<Picture>> Reduced(Picture picture, EffectContext found)
+            => PixelExtent.Validated((found.Extent.Width + times - 1) / times, (found.Extent.Height + times - 1) / times).Map(size =>
+                Seq<Picture>(new Picture.Filtered(picture.Converted(found.Encoding, light), new ImageFilter.Scale(size, Resampling.Linear)))
+                    + found.Guide(PlaneRole.Depth).Map(Picture (depth) => new Picture.Filtered(depth, new ImageFilter.Scale(size, Resampling.Nearest))).ToSeq());
+    }
 
     // --- [VARIATION]
 

@@ -16,6 +16,7 @@ from rasm.datablocks.rna.structs import rna_definition
 from rasm.datablocks.rna.values import Value
 from rasm.materials.surfaces.inputs import arithmetic, lanes, ports, product, unit_factor
 from rasm.materials.surfaces.normals import geometry_normal, tangent_normal
+from rasm.nodes.expressions.simplification import simplified
 from rasm.nodes.expressions.values import broadcast, combine_color, Expr, Input, vector_math, vector_rotate
 from rasm.nodes.interfaces.sockets import NodeInput
 from rasm.textures.materials.mixtures import LIGHT, TERMS
@@ -135,20 +136,18 @@ def principled_openpbr(native: Mapping[str, Input], /) -> dict[str, Input]:
     terms = {socket: term for term, socket in PRINCIPLED_INPUTS.items()}
     shared = {terms.get(name, openpbr_term(name)): term for name, term in native.items() if term is not None and name not in {"Anisotropic Rotation", "Subsurface IOR"}}
     level, index, metallic, clear = (read(name) for name in ("Specular IOR Level", "IOR", "Metallic", "Transmission Weight"))
-    stretch, thickness, radius = product(read("Anisotropic"), 0.9), product(read("Thin Film Thickness"), 0.001), read("Subsurface Radius")
+    stretch, radius, color = product(read("Anisotropic"), 0.9), read("Subsurface Radius"), read("Base Color")
     return {
         **shared,
         **_reflectance(level, index, plain=metallic == 0.0 or clear != 0.0),
         "specular_roughness": product(read("Roughness"), stretch_gain(stretch)),
         "specular_roughness_anisotropy": stretch,
-        "transmission_color": read("Base Color") if native.get("Thin Wall") is True else _root(read("Base Color")),
-        "subsurface_color": read("Base Color"),
+        "transmission_color": color if native.get("Thin Wall") is True else simplified(combine_color(*(arithmetic("POWER", lane, 0.5) for lane in lanes(color)))),
+        "subsurface_color": color,
         **_reach(radius, read("Subsurface Scale")),
         "coat_darkening": 0.0,
         "geometry_coat_normal": option.of_optional(native.get("Coat Normal")).default_value(native.get("Normal")),
-        "thin_film_weight": float(thickness > 0.0) if isinstance(thickness, int | float) else 1.0,
-        "thin_film_thickness": thickness,
-        "thin_film_ior": read("Thin Film IOR"),
+        **_filmed({name: read(name) for name in ("Thin Film Thickness", "Thin Film IOR")}),
     }
 
 
@@ -159,15 +158,6 @@ def _reach(radius: Input, scale: Input, /) -> dict[str, Input]:
             return {"subsurface_radius": product(scale, longest), "subsurface_radius_scale": (red / longest, green / longest, blue / longest)}
         case _:
             return {}
-
-
-def _root(color: Input, /) -> Input:
-    """Square root of a color, its alpha at 1."""
-    match color:
-        case (int() | float() as red, int() | float() as green, int() | float() as blue, *_):
-            return red**0.5, green**0.5, blue**0.5, 1.0
-        case _:
-            return combine_color(*(arithmetic("POWER", lane, 0.5) for lane in lanes(color)))
 
 
 def _reflectance(level: Input, index: Input, /, *, plain: bool) -> dict[str, Input]:
@@ -273,11 +263,7 @@ def _widths(native: Mapping[str, Input], /, *, crossed: bool = False) -> dict[st
 def _filmed(native: Mapping[str, Input], /) -> dict[str, Input]:
     """States a film that is there wherever its thickness in nanometers is above 0."""
     thickness = product(native.get("Thin Film Thickness", 0.0), 0.001)
-    return {
-        "thin_film_weight": float(thickness > 0.0) if isinstance(thickness, int | float) else arithmetic("GREATER_THAN", thickness, 0.0),
-        "thin_film_thickness": thickness,
-        "thin_film_ior": native.get("Thin Film IOR"),
-    }
+    return {"thin_film_weight": arithmetic("GREATER_THAN", thickness, 0.0), "thin_film_thickness": thickness, "thin_film_ior": native.get("Thin Film IOR")}
 
 
 def conductor_colors(ior: Input, extinction: Input, /) -> tuple[Input, Input]:

@@ -33,16 +33,16 @@ public sealed class ChartTests(ViewFixture ui) : IClassFixture<ViewFixture> {
             float total = above + below;
             Figure.Bars first = Assert.IsType<Figure.Bars>(description.Series[0].Figure);
             Figure.Bars second = Assert.IsType<Figure.Bars>(description.Series[1].Figure);
-            Expect.Close([above / total, -below / total], first.Values.Values.Span, 1e-6f);
-            Expect.Close([-below / total, above / total], second.Values.Values.Span, 1e-6f);
-            Expect.Close([0f, 0f], Assert.IsType<Samples>(second.Floor.Value).Values.Span, 1e-6f);
+            Expect.Close([above / total, -below / total], first.Values.Items.AsSpan(), 1e-6f);
+            Expect.Close([-below / total, above / total], second.Values.Items.AsSpan(), 1e-6f);
+            Expect.Close([0f, 0f], second.Floor.Items.AsSpan(), 1e-6f);
         }, iter: 16, threads: 1);
 
     [Fact]
     public void AccessibleAxesSkipUntitledGuidesAndKeepTheFirstTitleOnEachAxis() {
         Chart chart = new(new Series("Reading", new Figure.Path([Vector2.Zero, Vector2.One]))) {
             Plane = PlotPlane.Cartesian.Unit,
-            Guides = Some<Seq<Guide>>([
+            Guides = Some<Seq<AxisGuide>>([
                 new(PhysicalAxis.Vertical),
                 new(PhysicalAxis.Horizontal) { Title = "Time" },
                 new(PhysicalAxis.Vertical) { Edge = Fraction.MinValue, Title = "Temperature" },
@@ -77,7 +77,7 @@ public sealed class ChartTests(ViewFixture ui) : IClassFixture<ViewFixture> {
         Atom<Seq<Edit<PlotPlane>>> navigation = Atom(Seq<Edit<PlotPlane>>());
         Chart chart = new(new Series("Reading", new Figure.Path([Vector2.Zero, Vector2.One]))) {
             Plane = fitted,
-            Guides = Some(Seq<Guide>()),
+            Guides = Some(Seq<AxisGuide>()),
             Tools = [
                 new Interaction.Navigate(new Bound<PlotPlane>(new Key.Ordinal(1), "Viewport", Some<PlotPlane>(plane), Observe(navigation)) { Settable = true }),
                 new Interaction.Drag<UnitPoint>(new Bound<UnitPoint>(new Key.Ordinal(2), "Point", Some(UnitPoint.Center), Observe(positions)) { Settable = true }, Grips.Point),
@@ -106,7 +106,7 @@ public sealed class ChartTests(ViewFixture ui) : IClassFixture<ViewFixture> {
         Atom<Seq<Edit<PlotPlane>>> brushes = Atom(Seq<Edit<PlotPlane>>());
         Chart chart = new(new Series("Trend", new Figure.Path([Vector2.Zero, Vector2.One]))) {
             Plane = world,
-            Guides = Some(Seq<Guide>()),
+            Guides = Some(Seq<AxisGuide>()),
             Tools = [
                 new Interaction.Navigate(new Bound<PlotPlane>(new Key.Ordinal(1), "View", Some<PlotPlane>(world), Observe(views)) { Settable = true }),
                 new Brush(new Bound<PlotPlane>(new Key.Ordinal(2), "Brush", Some<PlotPlane>(brush), Observe(brushes)) { Settable = true }),

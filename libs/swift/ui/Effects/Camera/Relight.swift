@@ -39,7 +39,7 @@ public import Rendering
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
         let measures: [relighting_role: any MTLTexture] = try graph.textures(
-            laying: [.depth: depth.holding(.data), .normals: normals?.holding(.data), .albedo: albedo, .light: light, .hidden: hidden?.holding(.data), .open: open?.holding(.data), .bounced: bounced],
+            of: [.depth: depth.holding(.data), .normals: normals?.holding(.data), .albedo: albedo, .light: light, .hidden: hidden?.holding(.data), .open: open?.holding(.data), .bounced: bounced],
             over: textures, in: frame)
         let view = try camera.view(of: source)
         let record = record.held.with { record in record.view = view }

@@ -5,6 +5,7 @@ internal import Foundation
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
+internal import SchedulingLayout
 internal import ShadingLayout
 internal import VectorLayout
 public import simd
@@ -78,7 +79,7 @@ extension GlyphField {
     ) throws(RenderingError) { try self.init(Self.shaped(in: lines, source: source, color: color, rasterScale: rasterScale, rasterColorSpace: rasterColorSpace), color: color, on: device) }
 
     private init(_ shaped: [Shaped], color: SIMD4<Float>, on device: any MTLDevice) throws(RenderingError) {
-        let drawn = shaped.filter { glyph in glyph.shape.outline?.contours.isEmpty != true }
+        let drawn = shaped.filter { glyph in glyph.shape.outline?.path.verbs.isEmpty != true }
         let (shapes, bitmaps) = (Array(drawn.compactMap(\.shape.outline).uniqued()), drawn.compactMap(\.shape.bitmap))
         let places = Dictionary(uniqueKeysWithValues: zip(shapes, UInt32.zero...))
         let firsts = bitmaps.reductions(0) { offset, bitmap in offset + bitmap.pixels.count }
@@ -116,16 +117,22 @@ extension GlyphField {
     }
 
     private static func written(_ outlines: [GlyphOutline], on device: any MTLDevice) throws(RenderingError) -> any MTLBuffer {
-        let drawn = outlines.flatMap(\.contours)
-        let curves = drawn.joined().map(\.curve)
-        let firsts = drawn.reductions(UInt32.zero) { first, contour in first + UInt32(contour.count) }
-        let contours = zip(drawn, firsts).map { contour, first in vector_contour(first_curve: first, curve_count: UInt32(contour.count), closed: 1) }
-        let counts = outlines.map { outline in UInt32(outline.contours.count) }
-        let tolerance = outlines.lazy.map(\.cubicTolerance).min() ?? 1
-        let count = UInt32(outlines.count)
-        let size = unsafe vector_glyph_set_write(curves, contours, counts, count, tolerance, nil, 0)
-        let set = try device.buffer(of: UInt8.self, count: max(size, 1), options: .storageModeShared, label: "GlyphSet")
-        unsafe vector_glyph_set_write(curves, contours, counts, count, tolerance, set.contents(), size)
+        let arena = RecordArena()
+        defer { withExtendedLifetime(arena) {} }
+        let flatness = outlines.lazy.map(\.cubicTolerance).min() ?? 1
+        func write(into storage: UnsafeMutableRawPointer?, _ size: Int) throws(RenderingError) -> Int {
+            var refusal = unsafe scheduling_refusal()
+            let written = unsafe withUnsafePointer(to: VectorPath.lent(outlines.map(\.path), by: arena)) { paths in
+                unsafe vector_glyph_set_write(paths, flatness, storage, size, &refusal)
+            }
+            switch written {
+            case 0: throw unsafe RenderingError(refusal)
+            default: return written
+            }
+        }
+        let size = try unsafe write(into: nil, 0)
+        let set = try device.buffer(of: UInt8.self, count: size, options: .storageModeShared, label: "GlyphSet")
+        _ = try unsafe write(into: set.contents(), size)
         return set
     }
 }

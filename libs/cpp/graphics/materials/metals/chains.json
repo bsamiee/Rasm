@@ -290,7 +290,8 @@
                 { "stage": "material_alloy", "base": "iron" },
                 { "stage": "material_metal_finish", "base": "belt_180" },
                 { "stage": "material_metal_finish", "base": "hatching" },
-                { "stage": "material_corrosion", "base": "layered_rust", "climate": "indoor", "age": 60.0, "rubbing": 5e-6, "hollow": 5e-5 },
+                { "stage": "material_corrosion", "base": "layered_rust", "climate": "indoor", "age": 60.0 },
+                { "stage": "material_abrasion", "base": "handled", "years": 2.5 },
                 {
                     "stage": "material_mounting",
                     "base": "hammered_wire",

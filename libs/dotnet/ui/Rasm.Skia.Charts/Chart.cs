@@ -49,9 +49,9 @@ public sealed partial class Stacking {
 
     private static Fin<Seq<Series>> Summed(Seq<Series> series, bool normalized)
         => from layers in series.Traverse(static held => held.Plotted.Bind(static figure => figure switch {
-            Figure.Curve curve => Some(new Layer(curve.Domain, curve.Samples, (lower, upper) => curve with { Samples = upper, Fill = curve.Fill.Map(_ => (Floor)lower) })),
+            Figure.Curve curve => Some(new Layer(curve.Domain, curve.Samples, (lower, upper) => curve with { Samples = upper, Fill = curve.Fill.Map(_ => lower) })),
             Figure.Bars bars => Some(new Layer(bars.Domain, bars.Values, (lower, upper) => bars with { Values = upper, Floor = lower })),
-            Figure.Path or Figure.Region or Figure.Graph or Figure.Grid or Figure.Points or Figure.Box or Figure.Field or Figure.Label => None,
+            Figure.Path or Figure.Region or Figure.Grid or Figure.Points or Figure.Box or Figure.Field or Figure.Label => None,
         }).ToFin(Fault.Of(ChartReason.Unstackable, held.Name))).As()
            from _ in Fault.Unless(layers.ForAll(layer => layer.Domain == layers[0].Domain && layer.Values.Items.Length == layers[0].Values.Items.Length), ChartReason.Uneven,
                layers.Map(static layer => (layer.Domain, layer.Values.Items.Length)))
@@ -64,8 +64,8 @@ public sealed partial class Stacking {
                 [.. held.Above.Zip(layer.Values.Items, static (level, value) => level + double.Max(0d, Finite(value)))],
                 [.. held.Below.Zip(layer.Values.Items, static (level, value) => level + double.Min(0d, Finite(value)))])), (layer, held) => {
                     double[] lower = [.. layer.Values.Items.Select((value, at) => (value < 0f ? held.Below : held.Above)[at])];
-                    return layer.Rebuilt(Samples.Immutable([.. lower.Select((level, at) => (float)(level / shares[at]))]),
-                        Samples.Immutable([.. lower.Select((level, at) => (float)((level + layer.Values.Items[at]) / shares[at]))]));
+                    return layer.Rebuilt(Samples.Of(lower.Select((level, at) => level / shares[at])),
+                        Samples.Of(lower.Select((level, at) => (level + layer.Values.Items[at]) / shares[at])));
                 }).Strict();
 
         static double Finite(float value) => float.IsFinite(value) ? value : 0d;
@@ -106,7 +106,7 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
     public Option<PlotPlane> Plane { get; init; }
     public AxisFit X { get; init; }
     public AxisFit Y { get; init; }
-    public Option<Seq<Guide>> Guides { get; init; }
+    public Option<Seq<AxisGuide>> Guides { get; init; }
     public Stacking Stacking { get; init; } = Stacking.Overlap;
 
     // --- [PANELS]
@@ -197,6 +197,6 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
 
     internal static View Refused(Error error) => new Text(error.Message) { Role = TypeRole.Note, Style = ElementStyle.None with { States = [StyleState.Refused] } };
 
-    public Fin<Seq<(Series Series, string Summary, Option<FiveNumberSummary> Distribution, Seq<TabularDatum> Rows)>> Table(QuantityFormat format, Option<SKSize> room = default)
+    public Fin<Seq<(Series Series, string Summary, Option<Figure.Box> Distribution, Seq<(DataPoint Datum, Option<Key> Key, string Formatted)> Rows)>> Table(QuantityFormat format, Option<SKSize> room = default)
         => Fit.Map(fit => new ChartDrawing(this, format, fit.Plane, fit.Series, room.IfNone(static () => new SKSize(1024f, 1024f))).Table);
 }

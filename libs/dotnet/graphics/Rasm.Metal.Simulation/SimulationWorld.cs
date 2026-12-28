@@ -19,7 +19,7 @@ namespace Rasm.Metal.Simulation;
 public sealed unsafe class SimulationWorld : IDisposable {
     private delegate scheduling_status CreateCall(simulation_world* world, void* scene, void** made, void** error);
 
-    private readonly Lock _gate = new();
+    private readonly SemaphoreSlim _turn = new(1);
     private readonly NativeResource _world;
     private readonly SimulationLibrary _library;
     private readonly MetalRenderer _renderer;
@@ -106,13 +106,14 @@ public sealed unsafe class SimulationWorld : IDisposable {
     [Description("Last whole frame, which any thread may take while the next is solved")]
     public Option<SimulationFrame> Latest => _world.Retained(Reached);
 
-    [Description("Brings every solver to the frame nearest to a time, earlier or later, and hands out that frame. Cancelled, the world stands where it stood")]
+    [Description("Brings every solver to the frame nearest to a time, earlier or later, and hands out that frame. One call runs at a time and the others wait for it. Cancelled, the world stands where it stood")]
     public IO<SimulationFrame> Advance(NodaTime.Duration time, Option<IProgress<double>> progress = default)
-        => IO.liftAsync(environment => Task.Run(() => NativeCall.Watched(progress.ValueUnsafe(), (cancelled, share) => _world.Retained(world => {
-            lock (_gate)
-                return SimulationLibrary.Called(error => NativeMethods.simulation_world_advance((simulation_world*)world, time.TotalSeconds, _library.Pace, cancelled, share, error), time)
-                    .Bind(_ => Reached(world).ToFin(Fault.Of(MetalReason.Missing, time)));
-        }), environment.Token), CancellationToken.None)).Bind(static outcome => IO.lift(outcome));
+        => (from turn in use(IO.liftAsync(environment => _turn.WaitAsync(environment.Token).ToUnit()), _ => _turn.Release())
+            from outcome in IO.liftAsync(environment => Task.Run(() => NativeCall.Watched(progress.ValueUnsafe(), (cancelled, share) => _world.Retained(world =>
+                SimulationLibrary.Called(error => NativeMethods.simulation_world_advance((simulation_world*)world, time.TotalSeconds, _library.Pace, cancelled, share, error), time)
+                    .Bind(_ => Reached(world).ToFin(Fault.Of(MetalReason.Missing, time)))), environment.Token), CancellationToken.None))
+            from frame in IO.lift(outcome)
+            select frame).Bracket();
 
     private Option<SimulationFrame> Reached(nint world)
         => (nint)NativeMethods.simulation_world_frame_read((simulation_world*)world) switch {
@@ -201,16 +202,16 @@ public sealed unsafe class SimulationFrame : IDisposable {
 
     [Description("A quantity of a flow with its unit and its place in the scene, for the volumes of an effect, a kernel of the caller's own or another solver")]
     public IO<VolumeGrid> Volume(Solver<FluidScene> flow, FluidQuantity quantity)
-        => Grid(flow, quantity, (solver, frame, grid, error) => NativeMethods.simulation_fluid_field_read((simulation_fluid*)solver, frame, (simulation_quantity)quantity, grid, error));
+        => Grid(flow, quantity, (solver, frame, grid, error) => NativeMethods.simulation_fluid_field_read((simulation_fluid*)solver, frame, quantity, grid, error));
 
     public IO<VolumeGrid> Volume(Solver<WaveScene> waves, WaveQuantity quantity)
-        => Grid(waves, quantity, (solver, frame, grid, error) => NativeMethods.simulation_waves_field_read((simulation_waves*)solver, frame, (simulation_wave_quantity)quantity, grid, error));
+        => Grid(waves, quantity, (solver, frame, grid, error) => NativeMethods.simulation_waves_field_read((simulation_waves*)solver, frame, quantity, grid, error));
 
     public IO<VolumeGrid> Volume(Solver<ReactionScene> growth, ReactionQuantity quantity)
-        => Grid(growth, quantity, (solver, frame, grid, error) => NativeMethods.simulation_reaction_field_read((simulation_reaction*)solver, frame, (simulation_reaction_quantity)quantity, grid, error));
+        => Grid(growth, quantity, (solver, frame, grid, error) => NativeMethods.simulation_reaction_field_read((simulation_reaction*)solver, frame, quantity, grid, error));
 
     private IO<VolumeGrid> Grid<TScene>(Solver<TScene> solver, object quantity, ReadCall<field_picture> call)
-        => Of(solver, quantity, call, held => Lent(held.picture.texture, quantity).Map(cells => new VolumeGrid(cells, held) { Rewritten = true }));
+        => Of(solver, quantity, call, held => Lent(held.picture.texture, quantity).Map(cells => new VolumeGrid(cells, held)));
 
     // --- [PICTURES]
 

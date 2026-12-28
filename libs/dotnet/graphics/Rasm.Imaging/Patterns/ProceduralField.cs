@@ -39,14 +39,16 @@ public closed record ProceduralField {
 
     // --- [NOISE]
 
-    public sealed record NoiseMask(int Frames = 1, Noise_mask_domain_code Domain = Noise_mask_domain_code.uniform, uint Seed = 0u) : ProceduralField {
+    public sealed record NoiseMask(int Frames = 1, NoiseMaskDomain Domain = NoiseMaskDomain.Uniform, uint Seed = 0u) : ProceduralField {
         public float Deviation { get; init; } = 1.9f;
         public float Persistence { get; init; } = 1.9f;
     }
 
     [Description("Matter a noise forms, with its colors worked out and the place of a sun behind it in its own lengths")]
     public sealed record DensityLayer(
-        NoiseTexture Settings, double Time, Matrix3x2 Frame, HashSeed Seed, RampTable Colors, Option<RampTable> Glow, ColorEncoding Encoding, Option<Vector2> Sun) : ProceduralField;
+        NoiseTexture Settings, double Time, Matrix3x2 Frame, HashSeed Seed, RampTable Colors, Option<RampTable> Glow, ColorEncoding Encoding, Option<Vector2> Sun) : ProceduralField {
+        [Description("Pixels from one place that is drawn to the next, counted from the first. What lies between is laid back smooth")] public int Step { get; init; } = 1;
+    }
 
     // --- [GUIDES]
 

@@ -145,9 +145,9 @@ internal static class ToneScope {
                 }),
             ],
         }),
-        (s_density, ViewStyle.Unpainted with { Fills = Seq<Paint>(new Paint.Solid(PanelInterface.Inked(Fraction.Create(0.52f)))) }),
+        (s_density, ViewStyle.Unpainted with { Fills = Seq<Paint>(PanelInterface.Inked(Fraction.Create(0.52f))) }),
         (s_channel, ViewStyle.Unpainted with { Strokes = Seq(new Stroke(new ColorValue.Data())), Lengths = [(LengthProperty.Stroke, new StyleLength { Stems = 1.5f })] }),
-        (s_signal, ViewStyle.Unpainted with { Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Data())) }),
+        (s_signal, ViewStyle.Unpainted with { Fills = Seq<Paint>(new ColorValue.Data()) }),
         (s_sourceLine, Line(0.81f, 1f)),
         (s_reference, Line(0.44f, 0.85f)),
         (s_white, Line(0.38f, 0.85f) with {
@@ -170,7 +170,7 @@ internal static class ToneScope {
     internal static Seq<Row<Workspace>> Rows(Workspace workspace, SKSize size)
         => [
             Row.Choose<Workspace, ScopeKind>(Wording.Write(LocalText.Culture, "Strip.Scope"), static _ => toSeq(ScopeKind.Items),
-                static (state, scope) => state with { View = state.View with { Scope = scope, ScopeColumn = None } })
+                static (state, scope) => state with { View = state.View with { Scope = scope, Tool = Some<PictureTool>(new PictureTool.Stops()) } })
                 .Styled(icon: Overlays.IconFor("Levels")) with {
                 Name = None,
                 Help = workspace.View.Scope.Title(LocalText.Culture),
@@ -182,7 +182,7 @@ internal static class ToneScope {
                 }.Styled(arrangement: new Arrangement.Frames()).Drawn(exposure => Expanded(workspace, levels, exposure, size)),
                 None: () => Row.Show<Workspace>(workspace.View.Scope.Title(LocalText.Culture),
                     _ => Status(workspace.Picture, LocalText.Culture) with { Width = PanelInterface.Fixed(size.Width), Height = PanelInterface.Fixed(size.Height) })),
-            Row.Change(Wording.Write(LocalText.Culture, "Pill.Done"), static (Workspace state) => state.Tooled(None)),
+            Overlays.Done(LocalText.Culture),
         ];
 
     internal static Seq<View> ClippingRows(PictureReading picture, CultureInfo culture, bool compact = false)
@@ -235,7 +235,7 @@ internal static class ToneScope {
         Scale light = exposure.Domain.Measure.IfNone(CoverageControls.LightStops);
         return new Chart(rows.Map(static row => row.Series)) {
             Plane = plane,
-            Guides = Some(Seq(new Guide(PhysicalAxis.Horizontal) {
+            Guides = Some(Seq(new AxisGuide(PhysicalAxis.Horizontal) {
                 Ticks = toSeq(Range(int.CreateChecked(stops.Low), int.CreateChecked(stops.Span) + 1))
                     .Filter(static stop => stop is not 0).Map(static stop => new Tick(stop, stop % ScopeKind.ContourInterval is 0)),
                 Format = Some<Func<float, string>>(at => exposure.Format.Write(s_stops, at)),
@@ -264,7 +264,7 @@ internal static class ToneScope {
 
         Figure Filled(Samples counts)
             => compact ? new Figure.Bars(centers, counts) { MinimumPixels = Factor.Clamped(1.4f) }
-                : new Figure.Curve(centers, counts) { Fill = Some<Floor>(0f), Interpolation = Interpolation.Monotone };
+                : new Figure.Curve(centers, counts) { Fill = Some<Samples>(0f), Interpolation = Interpolation.Monotone };
 
         Series Lined(string name, ToneHistogram counts) => new(name, new Figure.Curve(centers, counts.Visible) { Interpolation = Interpolation.Monotone }) { Keys = s_bins };
 
@@ -332,7 +332,7 @@ internal static class ToneScope {
         };
         ColorValue ink = signal.Color.Filter(_ => scope is VideoScope.Waveform).IfNone(() => PanelInterface.Inked(Fraction.Create(0.74f)));
         PlotChannel channel = new(new Key.Named(signal.Caption).Under(s_field), PhysicalAxis.Horizontal);
-        Option<LinkedCursor> linked = from selected in workspace.View.ScopeColumn.Filter(static cell => cell.FromPicture)
+        Option<LinkedCursor> linked = from selected in workspace.View.Held<PictureTool.Stops>().Bind(static stops => stops.Cell).Filter(static cell => cell.FromPicture)
                                       where selected.Signal == signal
                                       from cell in WaveformAt(levels, signal, held => held.At(workspace.View.Spot, signal.Key))
                                       let place = new Vector2((cell.Index % plot.Columns + 0.5f) / plot.Columns, (cell.Index / plot.Columns + 0.5f) / plot.Rows)
@@ -346,17 +346,15 @@ internal static class ToneScope {
             PlotStyle = new(s_plot) { Rules = s_styles },
             Legend = None,
             Pointed = Conversions.Present<Func<Option<Nearest>, IO<Unit>>>(scope is VideoScope.Waveform, nearest =>
-                Workspace.Write(workspace.Document, view => view.Scope.Signal == Some(signal) && view.Held<PictureTool.Stops>().IsSome
-                    ? view with {
-                        ScopeColumn = nearest.Bind(point => point.Data.Find(s_field)).Bind(sample => Waveform(signal, plot, cells, sample.Index))
-                            .Filter(static cell => cell.Count > 0f) || view.ScopeColumn.Filter(static cell => cell.FromPicture)
-                    }
-                    : view)),
+                Workspace.Write(workspace.Document, view => view.Held<PictureTool.Stops>().Filter(_ => view.Scope.Signal == Some(signal)).Map(stops => view with {
+                    Tool = Some<PictureTool>(new PictureTool.Stops(nearest.Bind(point => point.Data.Find(s_field)).Bind(sample => Waveform(signal, plot, cells, sample.Index))
+                        .Filter(static cell => cell.Count > 0f) || stops.Cell.Filter(static cell => cell.FromPicture))),
+                }).IfNone(view))),
             Readout = Some<Func<PlotPlane, Nearest, View>>((plane, nearest) =>
                 nearest.Data.Find(s_field).Map(sample => Reading(plane, sample.Index, sample.Value)).IfNone(View.Empty)),
         };
 
-        Guide Guided(PhysicalAxis along, string title) => new(along) {
+        AxisGuide Guided(PhysicalAxis along, string title) => new(along) {
             Title = Words(title),
             References = scope is VideoScope.Vectorscope ? [new ReferenceLine(0f) { Role = s_reference, Label = "" }] : [],
         };

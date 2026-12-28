@@ -15,7 +15,6 @@ if TYPE_CHECKING:
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Factor = Annotated[Input[float], bpy.types.NodeSocketFloatFactor]
 type Ior = Annotated[Input[float], msgspec.Meta(ge=1.0, le=3.0)]
 type Color = Annotated[Input, bpy.types.NodeSocketColor]
 

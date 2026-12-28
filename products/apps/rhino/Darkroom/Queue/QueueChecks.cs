@@ -25,8 +25,8 @@ namespace Darkroom.Queue;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class QueueChecks {
-    private static readonly Seq<RenderCheck> s_perView = [RenderCheck.ViewExists, RenderCheck.OverscanPossible, RenderCheck.SizeValid, RenderCheck.Memory, RenderCheck.SurroundingsFound];
-    private static readonly Seq<RenderCheck> s_renderer = [RenderCheck.RendererInstalled, RenderCheck.RhinoIdle, RenderCheck.GpuAvailable];
+    [Description("What only the Mac that renders can answer, so a folder of jobs is not asked it")]
+    private static readonly Seq<RenderCheck> s_machine = [RenderCheck.RendererInstalled, RenderCheck.RhinoIdle, RenderCheck.GpuAvailable, RenderCheck.Memory, RenderCheck.AutoSaveOff];
 
     // --- [FINDINGS]
 
@@ -35,13 +35,10 @@ internal static class QueueChecks {
 
     internal static IO<(Seq<RenderFinding> Findings, long RequiredBytes)> Measured(
         QueuePlan plan, ViewSet set, QueueTarget target, QueueSettings settings, params Seq<RenderCheck> without)
-        => from found in plan.Checked.Check(Some(Global(set, target, without))).OnMainThread
-           from renderer in target is QueueTarget.JobFile ? IO.pure(Seq<RenderFinding>())
-               : (plan.Checked with { Jobs = plan.Checked.Jobs.Take(1) }).Check(Some(Except(s_renderer, without))).OnMainThread
-           from viewed in plan.Entries.MapM(row => Viewed(plan, row, target, without))
-           let shared = found.Map(finding => finding with { Jobs = finding.Jobs.Map(at => plan.Entries[at].Index).Strict() })
-           let separated = (viewed.Flatten() + shared).Partition(IsMissingAsset)
-           let rows = plan.Refusals + separated.Second + renderer.Map(static finding => finding with { Jobs = [] })
+        => from found in plan.Checked.Check(Some(Checks(set, target, without))).OnMainThread
+           from drawn in plan.Entries.MapM(row => Drawn(plan, row))
+           let separated = (found.Map(finding => Listed(plan, finding)) + drawn.Flatten()).Partition(IsMissingAsset)
+           let rows = plan.Refusals + separated.Second
            let passing = plan.Without(Refused(rows))
            from assets in Assets(passing, separated.First)
            let repeated = Repeated(passing.Without(Refused(assets)), set)
@@ -69,10 +66,9 @@ internal static class QueueChecks {
             Jobs = [index], Remedy = TurnOff(doc, entry),
         };
 
-    private static Seq<RenderCheck> Global(ViewSet set, QueueTarget target, Seq<RenderCheck> without)
+    private static Seq<RenderCheck> Checks(ViewSet set, QueueTarget target, Seq<RenderCheck> without)
         => [
-            .. Except(RenderCheck.Standard, without + s_perView + s_renderer + Seq(RenderCheck.Space)
-                + Conversions.Present(target is QueueTarget.JobFile, RenderCheck.AutoSaveOff).ToSeq()),
+            .. RenderCheck.Standard.Filter(check => check != RenderCheck.Space && !(target is QueueTarget.JobFile ? without + s_machine : without).Exists(held => held == check)),
             new RenderCheck(plan => IO.lift(() => Conversions.Present(set.Entries.IsEmpty,
                 new RenderFinding(Fault.Of(FinishingReason.NoActiveEntries, plan.Document.Name), Refuses: true)).ToSeq()).OnMainThread),
             .. target switch {
@@ -90,21 +86,22 @@ internal static class QueueChecks {
                 Required = requiredKeptBytes,
             })));
 
-    private static IO<Seq<RenderFinding>> Viewed(QueuePlan plan, QueuePlan.PlannedView row, QueueTarget target, Seq<RenderCheck> without) {
-        RhinoDoc doc = plan.Checked.Document;
-        Seq<RenderFinding> Refused(Error error) => [Refusal(doc, row.Entry, row.Index, error)];
-        return from findings in QueuePlan.Recover(new RenderPlan(doc, [row.Job.Job])
-                       .Check(Some(Except(s_perView, target is QueueTarget.JobFile ? without.Add(RenderCheck.Memory) : without))).OnMainThread
-                   .Map(found => found.Map(finding => finding with { Jobs = [row.Index], Remedy = finding.Remedy || Some(TurnOff(doc, row.Entry)) })), Refused)
-               from drawn in QueuePlan.Recover(
-                   from size in plan.Extent(row)
-                   from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
-                   from run in GradeEffect.Run(Some(doc), row.Grade)
-                   from drawable in run.Drawable(extent)
-                   select Seq<RenderFinding>(), Refused)
-               from read in row.Grade.Needs.Shot && row.Entry.Series.IsSome ? QueuePlan.Recover(Unrendered(row), Refused) : IO.pure(Seq<RenderFinding>())
-               select findings + drawn + read;
-    }
+    [Description("A finding by the places its views have in the list. One about all of several views is about the run")]
+    private static RenderFinding Listed(QueuePlan plan, RenderFinding finding)
+        => finding.Jobs.Map(at => plan.Entries[at]).Strict() switch {
+            [var only] => finding with { Jobs = [only.Index], Remedy = finding.Remedy || Some(TurnOff(plan.Checked.Document, only.Entry)) },
+            var rows => finding with { Jobs = rows.Count == plan.Entries.Count ? [] : rows.Map(static row => row.Index).Strict() },
+        };
+
+    [Description("Whether the look of a view can be drawn at its size, and which frames it reads that nobody has rendered")]
+    private static IO<Seq<RenderFinding>> Drawn(QueuePlan plan, QueuePlan.PlannedView row)
+        => QueuePlan.Recover(
+            from size in plan.Extent(row)
+            from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
+            from run in GradeEffect.Run(Some(plan.Checked.Document), row.Grade)
+            from drawable in run.Drawable(extent)
+            from read in row.Grade.Needs.Shot && row.Entry.Series.IsSome ? Unrendered(row) : IO.pure(Seq<RenderFinding>())
+            select read, error => [Refusal(plan.Checked.Document, row.Entry, row.Index, error)]);
 
     private static IO<Seq<RenderFinding>> Unrendered(QueuePlan.PlannedView row)
         => KeptFrames.Index(row.Entry.Id).Map(kept => {
@@ -114,8 +111,6 @@ internal static class QueueChecks {
             return (absent.Head, absent.Last).Apply((first, last) => new RenderFinding(
                 Fault.Of(FinishingReason.Unrendered, (row.Entry.Label, first + 1, last + 1))) { Jobs = [row.Index] }).As().ToSeq();
         });
-
-    private static Seq<RenderCheck> Except(Seq<RenderCheck> checks, Seq<RenderCheck> without) => checks.Filter(check => !without.Exists(held => held == check));
 
     private static (string Caption, IO<Unit> Run) TurnOff(RhinoDoc doc, QueuedRender entry)
         => (Wording.Write(LocalText.Culture, "Check.TurnOff"),

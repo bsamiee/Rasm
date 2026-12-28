@@ -180,8 +180,8 @@ internal static class DerivedConversions {
 
     private sealed record Accepting<T>(string Explanation, Func<object, Fin<T>> Made) : IShapeReader<Option<Conversion>> where T : notnull {
         public Option<Conversion> Read<TValue>() where TValue : notnull
-            => Wire.For<TValue>(Side.Input).Filter(static wire => wire.Pins.IsEmpty)
-                    .Map(wire => StateShape.Of(wire.Host).Read(new Routed<T>(Explanation, value => wire.Decoded(value).Bind(Made))))
+            => PortCodec.For<TValue>(Side.Input).Filter(static codec => codec.Pins.IsEmpty)
+                    .Map(codec => StateShape.Of(codec.Host).Read(new Routed<T>(Explanation, value => codec.Decoded(value).Bind(Made))))
                 || ShapeArchive.Keyed(typeof(TValue)).Map(form => form.Shape.Read(new Routed<T>(Explanation, key => form.FromKey(key).Bind(Made))))
                 || (Slot.Argument(typeof(TValue), typeof(Twig<>)).Map(static item => StateShape.Of(item))
                         || (StateShape.Of<TValue>() is StateShape.Sequence sequence ? Some(sequence.Element) : None))
@@ -194,7 +194,7 @@ internal static class DerivedConversions {
 
     private sealed record Collected<TValue, T>(string Explanation, Func<object, Fin<T>> Made) : IShapeReader<Option<Conversion>> where TValue : notnull where T : notnull {
         public Option<Conversion> Read<TItem>() where TItem : notnull
-            => Wire.For<TItem>(Side.Input).Filter(static wire => wire.Carrier.IsNone)
+            => PortCodec.For<TItem>(Side.Input).Filter(static codec => codec.Carrier.IsNone)
                 .Bind(static _ => typeof(TValue) == typeof(Twig<TItem>)
                     ? Some<Func<Twig<TItem>, object>>(static branch => branch)
                     : StateShape.Collection<TValue, TItem>().Bind(static form => form.Made)

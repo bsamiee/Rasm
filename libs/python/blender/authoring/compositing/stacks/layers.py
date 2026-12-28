@@ -6,6 +6,7 @@ from typing import Final, final, Self
 import bpy
 from expression import Error, Ok
 import msgspec
+import numpy
 
 from rasm.compositing.color.working_space import SceneColor
 from rasm.compositing.effects.catalog import EffectCatalog
@@ -367,10 +368,10 @@ def effects_key(layer: StackLayer, /) -> Identifier:
     return item_key(layer.key, "effects")
 
 
-def structure(stack: LayerStack, catalog: EffectCatalog, /) -> Outcome[LayerStack]:
+def structure(stack: LayerStack, catalog: EffectCatalog, /, *, inner: bool = True) -> Outcome[LayerStack]:
     """Returns a stack with every control at its default, which leaves the layers, effects and masks with their keys, names and sources, and each source node with its settings.
 
-    An effect that only shows something in the viewport is refused, as a layer runs in a final render as well.
+    An effect that only shows something in the viewport is refused, as a layer runs in a final render as well. A stack nested in it keeps its values unless `inner`.
     """
 
     def source(held: Source) -> Outcome[Source]:
@@ -379,8 +380,8 @@ def structure(stack: LayerStack, catalog: EffectCatalog, /) -> Outcome[LayerStac
                 return Ok(msgspec.structs.replace(held, recombination=LightGroups(groups=tuple(LightGroup(name=group.name, key=group.key) for group in groups))))
             case Recombined():
                 return Ok(msgspec.structs.replace(held, recombination=Lobes()))
-            case NestedStack(stack=inner):
-                return structure(inner, catalog).map(lambda shape: msgspec.structs.replace(held, stack=shape))
+            case NestedStack(stack=nested) if inner:
+                return structure(nested, catalog).map(lambda shape: msgspec.structs.replace(held, stack=shape))
             case _:
                 return Ok(held)
 
@@ -466,6 +467,34 @@ def filled(stack: LayerStack, held: Mapping[Identifier, Value | EditorSettings],
         )
 
     return accumulated(map(decoded, stack.layers)).map(lambda layers: msgspec.structs.replace(stack, _layers=layers)) if stack.layers else Ok(stack)
+
+
+def stored(content: LayerStack | StackLayer | Entry, /, *, keyed: bool = False) -> object:
+    """Returns the values of a stack, a layer or an effect as Blender stores them, so that two which show the same compare equal.
+
+    Numbers are in single precision and what an entry leaves open is filled in. A nested stack goes without its name, as that is another one where a scene has its name already. The keys a stack gives count where `keyed`.
+    """
+
+    def entered(entry: Entry) -> Entry:
+        return msgspec.structs.replace(entry, blend=entry.blend or Blend(), enables=frozenset(Enabled) if entry.enables is None else entry.enables)
+
+    def layered(layer: StackLayer) -> StackLayer:
+        source = msgspec.structs.replace(layer.source, name="") if isinstance(layer.source, NestedStack) else layer.source
+        return msgspec.structs.replace(layer, source=source, _effects=tuple(map(entered, layer.effects)))
+
+    def plain(value: object) -> object:
+        match value:
+            case float():
+                return float(numpy.float32(value))
+            case dict():
+                return {name: plain(held) for name, held in value.items() if keyed or name != "key"}
+            case list() | tuple():
+                return tuple(map(plain, value))
+            case _:
+                return value
+
+    whole = content if isinstance(content, LayerStack) else LayerStack((content if isinstance(content, StackLayer) else StackLayer("", _effects=(content,)),))
+    return plain(msgspec.to_builtins(whole.edited(layered), order="deterministic"))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

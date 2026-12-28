@@ -8,7 +8,6 @@ using System.Text.Json;
 using BitFaster.Caching;
 using Foundation;
 using Metal;
-using Rasm.ClangSharp;
 using Rasm.Imaging.Color;
 using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
@@ -86,13 +85,11 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
         internal PacedQueue Paced { get; } = new();
         internal PipelineCache Pipelines { get; }
         internal TexturePool Textures { get; }
-        internal MpsKernelCache MpsKernels { get; }
 
         internal SharedDevice(IMTLDevice device) {
             Queue = Optional(device.CreateCommandQueue()).ToFin(Fault.Of(MetalReason.Refused, device.Name)).ThrowIfFail();
             Pipelines = new PipelineCache(device);
             Textures = new TexturePool(device);
-            MpsKernels = new MpsKernelCache(device);
             _nativeQueue = new HeldResource<IMTL4CommandQueue>(() => Optional(device.CreateMTL4CommandQueue()).ToFin(Fault.Of(MetalReason.Refused, device.Name)));
         }
 
@@ -101,7 +98,7 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
 
         public void Dispose() {
             using NSAutoreleasePool pool = new();
-            _ = (toSeq(_opened.Values) + Seq<IDisposable>(_nativeQueue, MpsKernels, Pipelines, Textures, Queue))
+            _ = (toSeq(_opened.Values) + Seq<IDisposable>(_nativeQueue, Pipelines, Textures, Queue))
                 .Map(static owned => Try.lift(owned.Dispose).Run()).Strict().Traverse(identity).As().ThrowIfFail();
         }
     }
@@ -153,12 +150,11 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
     [Description("Compiled pipelines of the graphics library this renderer draws with. State a file a product ships through With, on top of these")]
     public PipelineFiles Pipelines { get; }
 
-    internal MpsKernelCache MpsKernels => _shared.MpsKernels;
     internal Fin<IDenoiser> Denoiser => _denoiser.Value;
 
     public Fin<EffectReach> Reach(GuidePrefilter prefilter) => Denoiser.Bind(held => held.Reach(prefilter));
 
-    public Fin<EffectReach> Reach(PictureStep step, PixelExtent whole) => Filtering.Reach(step, whole);
+    public Fin<EffectReach> Reach(PictureStep step, PixelExtent whole) => PictureOperations.Reach(step, whole);
 
     private MetalRenderer(
         IMTLDevice device, Lifetime<SharedDevice> shared, GpuSupport support, WorkPace pace, PipelineFiles pipelines, Option<Func<IMTLDevice, Fin<IDenoiser>>> denoising) {
@@ -390,10 +386,8 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
         => from readable in IO.lift(() => Fault.Unless(texture.Supports(Device, MTLTextureUsage.ShaderRead), ImagingReason.Unsupported,
                (texture.Label, texture.TextureType, texture.StorageMode, texture.Usage)))
            from held in IO.lift(() => TextureLease.Lent(texture))
-           from digest in Measured(new KernelRun(new KernelPlan(KernelRecord.Shaders, BundledNativeLibrary.Export(nameof(Planners.imaging_measurement_plan)), held.Shape.Extent,
-               PlannedRun.Pinned(static pins => new imaging_measurement { rows = pins.Of<Imaging_measured>(new Imaging_measured[1]), row_count = 1 })) {
-               Reads = [((uint)imaging_measurement_role.picture, new KernelVolume.Held(held))], Writes = [(uint)imaging_measurement_role.digest],
-           }, KernelOutput.Rows.Of<UInt128>(1)).Rows().Read<UInt128>(), WorkPace.Frame)
+           from digest in Measured(PlannedOperation.Of(nameof(Planners.imaging_measurement_plan), static pins => new imaging_measurement { rows = pins.Of<Imaging_measured>(new Imaging_measured[1]), row_count = 1 },
+               imaging_measurement_role.digest, [(imaging_measurement_role.picture, new KernelVolume.Held(held))]).Run(held.Shape.Extent, version: None, KernelOutput.Rows.Of<UInt128>(1)).Rows().Read<UInt128>(), WorkPace.Frame)
            select digest.Span[0];
 
     // --- [READ_BACKS]

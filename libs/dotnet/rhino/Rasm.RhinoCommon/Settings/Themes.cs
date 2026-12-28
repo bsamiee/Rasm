@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using System.Linq.Expressions;
 using System.Reflection;
-using System.Runtime.CompilerServices;
 using Eto.Drawing;
 using MathNet.Numerics;
 using MathNet.Numerics.RootFinding;
@@ -184,9 +183,6 @@ public sealed record RhinoTheme(string Name) {
 
     private static Preference<Option<string>> Stored(SettingsNode node) => Preference.Stored<string>(node with { Hidden = true }, new Key.Named(nameof(RhinoTheme)));
 
-    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod)]
-    private static extern System.Drawing.Color? GetPaintColorHook([UnsafeAccessorType("Rhino.UI.ThemeSettings, Rhino.UI")] object? owner, PaintColor paintColor);
-
     // --- [LISTING]
 
     private static readonly Atom<Seq<(object Owner, Seq<RhinoTheme> Themes)>> s_listed = Atom(Seq<(object Owner, Seq<RhinoTheme> Themes)>());
@@ -268,7 +264,7 @@ public sealed record RhinoTheme(string Name) {
         => (from live in IO.lift(() => toHashMap(Live(Settings)))
             let bound = toHashMap(toSeq(live.Keys).Choose(key => Colors(key).Map(binding => (key, binding))))
             from hooked in Calls.Scoped(() => toHashSet(toSeq(bound.Keys).Choose(static key =>
-                key is ThemeKey.Paint { Member: var member } && GetPaintColorHook(owner: null, member) is not null ? Some(member) : None)))
+                key is ThemeKey.Paint { Member: var member } && ThemeSettings.GetPaintColorHook(member) is not null ? Some(member) : None)))
             from solved in IO.lift(Solved(bound, live, hooked, dark))
             select solved).OnMainThread;
 

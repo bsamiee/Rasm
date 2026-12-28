@@ -65,13 +65,21 @@ public sealed record CellEditor<T>(Bound<CellGrid<T>> Value, Bound<CellPen<T>> P
     [Description("Whether the tools stand above the drawing. Several drawings with one pen show them once")]
     public bool Tools { get; init; } = true;
 
+    [Description("The plane of the whole drawing: columns across, rows down, one unit a square")]
+    public Option<PlotPlane> Fit
+        => Value.Value.Map<PlotPlane>(grid => new PlotPlane.Cartesian(Counted(0f, grid.Columns), Counted(int.Max(1, grid.Rows), 0f)) {
+            FrameAspect = Factor.Validated((float)((double)grid.Columns * (float)Aspect / int.Max(1, grid.Rows))).ToOption(),
+        });
+
+    private static Axis.Continuous Counted(float from, float to) => new(new AxisRange(from, to), Scale.Count.Notation);
+
     public override View Build(BuildContext context)
-        => Value.Value.Filter(static grid => grid.Rows > 0).Map(grid => {
-            View drawn = Drawn(grid, context);
-            return Tools && Value.Settable ? new Flex(PhysicalAxis.Vertical, Bar(context.Format.Culture), drawn) {
-                Gap = Gap.Row, Width = Sizing.Fill,
-            } : drawn;
-        }).IfNone(Bound.Blank).Showing(Value);
+        => (from grid in Value.Value
+            from fit in Fit
+            where grid.Rows > 0
+            let drawn = Drawn(grid, fit, context)
+            select Tools && Value.Settable ? new Flex(PhysicalAxis.Vertical, Bar(context.Format.Culture), drawn) { Gap = Gap.Row, Width = Sizing.Fill } : drawn)
+            .IfNone(Bound.Blank).Showing(Value);
 
     // --- [TOOLS]
 
@@ -121,8 +129,7 @@ public sealed record CellEditor<T>(Bound<CellGrid<T>> Value, Bound<CellPen<T>> P
 
     // --- [CANVAS]
 
-    private View Drawn(CellGrid<T> grid, BuildContext context) {
-        PlotPlane fit = CellEditor.Plane(grid, Aspect);
+    private View Drawn(CellGrid<T> grid, PlotPlane fit, BuildContext context) {
         PlotPlane plane = Navigation.Bind(static navigate => navigate.Plane.Value).IfNone(fit);
         Option<CellPen<T>> pen = Pen.Value.Filter(_ => Value.Settable);
         ImageSource cells = context.Remembered(new CellColors(grid, Color, Ground, context.Theme.Over(context.Tier, None).Inked(Ink.Strong)), CellColors.Drawn);
@@ -185,18 +192,5 @@ public sealed record CellEditor<T>(Bound<CellGrid<T>> Value, Bound<CellPen<T>> P
 
         private Option<Unicolour> Of(T kind)
             => Color.Match(Some: color => color(kind), None: () => EqualityComparer<T>.Default.Equals(kind, Ground) ? None : Some(Ink));
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public static class CellEditor {
-    [Description("The plane of a drawing: columns across, rows down, one unit a square")]
-    public static PlotPlane Plane<T>(CellGrid<T> grid, Factor aspect) where T : notnull {
-        return new PlotPlane.Cartesian(Counted(0f, grid.Columns), Counted(int.Max(1, grid.Rows), 0f)) {
-            FrameAspect = Factor.Validated((float)((double)grid.Columns * (float)aspect / int.Max(1, grid.Rows))).ToOption(),
-        };
-
-        static Axis Counted(float from, float to) => new Axis.Continuous(new AxisRange(from, to), Scale.Count.Notation);
     }
 }

@@ -4,7 +4,6 @@ using BitFaster.Caching.Lru;
 using MathNet.Numerics;
 using Rasm.Masonry;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Modeling.Intersections;
@@ -50,26 +49,21 @@ internal static class WallFit {
 
     public static Fin<GeometryBase> Material(RhinoObject found)
         => Fault.Unless(!found.IsDeleted && found is not ArchBrepObject && ArchObjects.Definition.OwnerOf(found).IsNone, RhinoReason.Unsupported, found.ObjectType)
-            .Bind(_ => Closed(CutWall.Of(found).Map(static cut => cut.Whole).IfNone(() => found.Geometry)));
-
-    private static Fin<GeometryBase> Closed(GeometryBase wall)
-        => Fault.Unless(wall is Brep { IsSolid: true, IsValid: true } or Extrusion { IsSolid: true, IsValid: true }, RhinoReason.Unsupported, wall.ObjectType).Map(_ => wall);
-
-    public static IO<Interior.Solid> Solid(GeometryBase wall)
-        => IO.lift(() => Closed(wall)).Bind(static shape => shape switch {
-            Extrusion extrusion => Scopes.Acquired(Calls.Of(() => extrusion.ToBrep(splitKinkyFaces: true))),
-            _ => IO.lift(() => Conversions.Cast<Brep>(shape, shape.ObjectType)),
-        }).Bind(static brep => IO.lift(() => Interior.Solid.Validated(brep)));
+            .Bind(_ => WallOpening.Cuts.Whole(found).IfNone(() => found.Geometry) switch {
+                (Brep { IsSolid: true, IsValid: true } or Extrusion { IsSolid: true, IsValid: true }) and var wall => Fin.Succ(wall),
+                var other => Fault.Of(RhinoReason.Unsupported, other.ObjectType),
+            });
 
     private static Option<Tolerances> Units(RhinoObject found)
         => Optional(found.Document).Bind(static doc => Tolerances.Validated(
             doc.ModelAbsoluteTolerance, doc.ModelRelativeTolerance, doc.ModelAngleToleranceRadians).ToOption());
 
-    private static Option<T> Read<T>(RhinoObject found, Func<Interior.Solid, Option<T>> read) where T : notnull
-        => Material(found).ToOption().Bind(shape => {
-            using Brep? made = (shape as Extrusion)?.ToBrep(splitKinkyFaces: true);
-            return Optional(made ?? shape as Brep).Bind(static solid => Interior.Solid.Validated(solid).ToOption()).Bind(read);
-        });
+    private static Option<T> Read<T>(RhinoObject found, Func<Interior.Solid, Option<T>> read) where T : notnull => Material(found).ToOption().Bind(shape => Read(shape, read));
+
+    private static Option<T> Read<T>(GeometryBase wall, Func<Interior.Solid, Option<T>> read) where T : notnull {
+        using Brep? made = (wall as Extrusion)?.ToBrep(splitKinkyFaces: true);
+        return Optional(made ?? wall as Brep).Bind(static solid => Interior.Solid.Validated(solid).ToOption()).Bind(read);
+    }
 
     public static Option<(RhinoObject Object, double Depth)> At(FaceHit hit)
         => from tolerances in hit.Plane.Filter(static face => double.Abs(face.ZAxis.Z) < Vector3d.CrossProduct(Vector3d.ZAxis, face.ZAxis).Length)
@@ -97,8 +91,7 @@ internal static class WallFit {
             (source.RuntimeSerialNumber, arch with { Wall = None, Walls = [] }, tolerances),
             key => Read(source, wall => Around(wall, key.Arch, key.Tolerances))));
 
-    internal static Option<ArchWall> Around(Brep wall, Arch arch, Tolerances tolerances)
-        => Interior.Solid.Validated(wall).ToOption().Bind(solid => Around(solid, arch, tolerances));
+    internal static Option<ArchWall> Around(GeometryBase wall, Arch arch, Tolerances tolerances) => Read(wall, solid => Around(solid, arch, tolerances));
 
     private static Option<ArchWall> Around(Interior.Solid wall, Arch arch, Tolerances tolerances) {
         Seq<Option<ArchWall>> bays = arch.Bays.ToOption()

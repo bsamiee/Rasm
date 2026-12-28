@@ -61,7 +61,7 @@ internal sealed class ToolbarLayout(Guid id, ToolbarDefinition toolbar, HostPlat
             document.Text("text", container.Presentation.Caption),
             new XElement("dock_bar_info",
                 new XAttribute("visible", container.Visible),
-                new XAttribute("dock_location", container.Side.Key),
+                new XAttribute("dock_location", container.Side.ToString()),
                 new XAttribute("floating", container.Floating),
                 container.FloatingBounds.ToSeq().Bind(static frame => Seq(
                     new XAttribute("float_point", Position(frame)),

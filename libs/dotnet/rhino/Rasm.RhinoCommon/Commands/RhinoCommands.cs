@@ -1,3 +1,5 @@
+using System.ComponentModel;
+using Microsoft.VisualStudio.Threading;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -22,6 +24,9 @@ public sealed record PromptState(string Text, string Default, Seq<PromptOption> 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class RhinoCommands {
+    private static readonly AsyncSemaphore s_gate = new(1);
+    private static readonly System.Threading.AsyncLocal<int> s_depth = new();
+
     // --- [ACTIVITY]
 
     public static DocumentEvent<CommandEventArgs> Began { get; } =
@@ -63,12 +68,12 @@ public static class RhinoCommands {
 
     public static IO<Unit> RunProxyCommand(RhinoDoc doc, IO<Unit> body)
         => IO.lift(Command.InCommand).Bind(running => running ? body
-            : CommandInvocation.Serialized(IO.lift(Command.InCommand).Bind(begun => begun ? body : ExecuteProxy(doc, body)))).OnMainThread;
+            : Serialized(IO.lift(Command.InCommand).Bind(begun => begun ? body : ExecuteProxy(doc, body)))).OnMainThread;
 
     private static IO<Unit> ExecuteProxy(RhinoDoc doc, IO<Unit> body)
-        => CommandInvocation.OpenDocument(doc).Bind(open => IO.lift(Fin<Unit> (EnvIO environment) => {
+        => OpenDocument(doc).Bind(open => IO.lift(Fin<Unit> (EnvIO environment) => {
             Fin<Unit> answer = Fault.Of(RhinoReason.Unfinished, open.RuntimeSerialNumber);
-            return CommandInvocation.Guarded(() => {
+            return Guarded(() => {
                 Command.RunProxyCommand((_, _, _) => {
                     answer = Session.Run(body.Scoped(Some(environment)));
                     return answer.ToResult().IfFail(Result.Failure);
@@ -76,4 +81,63 @@ public static class RhinoCommands {
                 return answer;
             }, open.RuntimeSerialNumber).Bind(static result => result);
         }));
+
+    // --- [MACROS]
+
+    internal static IO<Unit> RunFromMenu(RhinoDoc open, string text)
+        => IO.lift(() => Fault.Unless(open.RuntimeSerialNumber == RhinoDoc.ActiveDoc?.RuntimeSerialNumber, RhinoReason.Mismatched, open.RuntimeSerialNumber)
+            .Bind(_ => Guarded(() => RhinoApp.RunMenuScript(text), text))
+            .Bind(accepted => Fault.Unless(accepted, RhinoReason.Declined, text))).OnMainThread;
+
+    [Description("Runs a macro and answers with the result of its last command. One that still waits, for a person or for the command it was started from, is Unfinished")]
+    internal static IO<Result> Completed(RhinoDoc doc, Macro macro, Option<string> display, bool echo)
+        => IO.lift(() => macro.Text).Bind(text => Serialized(OpenDocument(doc).Bind(open => {
+            uint serial = open.RuntimeSerialNumber;
+            Option<Guid> target = Conversions.Present(Command.LookupCommandId(macro.Chain[^1].Command, searchForEnglishName: true));
+            return (from seen in atomIO(Option<Result>.None)
+                    from ended in Ended.In(open).Subscribe(args => ignore(seen.Swap(held => target == Some(args.CommandId) ? Some(args.CommandResult) : held)))
+                    from submitted in Submitted(open, macro, text, display, echo)
+                    from result in IO.lift(() => (submitted || seen.Value).ToFin(Fault.Of(target.IsSome ? RhinoReason.Unfinished : RhinoReason.Unknown, macro.Command)))
+                    from alive in IO.lift(() => Fault.Unless(RhinoDoc.Live(serial).IsSome, RhinoReason.Unavailable, serial))
+                    select result).Bracket()
+                .MapFail(error => RhinoDoc.Live(serial).IsSome ? error : Fault.Of(RhinoReason.Unavailable, serial, inner: error));
+        })));
+
+    private static IO<Option<Result>> Submitted(RhinoDoc open, Macro macro, string text, Option<string> display, bool echo)
+        => macro.Steps.IsEmpty && macro.Then.IsNone && macro.Entry != MacroEntry.Nested && display.IsNone && !echo
+            && Conversions.Present(Command.LookupCommandId(macro.Command, searchForEnglishName: true)).Exists(id =>
+                !Command.InCommand() || (macro.Entry != MacroEntry.Cancelling && Command.GetCommandStyle(id).HasFlag(Style.Transparent)))
+            ? IO.lift(() => Guarded(() => RhinoApp.ExecuteCommand(open, (macro.Scripted ? "_-" : "_") + macro.Command), macro.Command)).Map(Some)
+            : Calls.Script(open, text, echo, display).Map(static _ => Option<Result>.None);
+
+    internal static IO<RhinoDoc> OpenDocument(RhinoDoc doc, bool includeHeadless = false)
+        => IO.lift(() => {
+            uint serial = doc.RuntimeSerialNumber;
+            return from open in Conversions.Present(serial).Bind(static id => Optional(RhinoDoc.FromRuntimeSerialNumber(id)))
+                       .ToFin(Fault.Of(RhinoReason.Missing, serial))
+                   from live in Fault.Unless(!open.IsClosing, RhinoReason.Unavailable, serial)
+                   from interactive in Fault.Unless(includeHeadless || !open.IsHeadless, RhinoReason.Unsupported, serial)
+                   select open;
+        }).OnMainThread;
+
+    internal static Fin<T> Guarded<T>(Func<T> call, object subject)
+        => Try.lift(call).Run().MapFail(error => error.HasException<ApplicationException>() ? Fault.Of(RhinoReason.Unavailable, subject, inner: error) : error);
+
+    internal static IO<T> Serialized<T>(IO<T> work)
+        => IO.lift(static () => s_depth.Value > 0).Bind(nested => nested
+            ? Nested(work)
+            : Scopes.Acquired(IO.liftAsync(static environment => s_gate.EnterAsync(environment.Token)))
+                .Bind(_ => Nested(work.OnMainThread))
+                .Bracket()).OnMainThread;
+
+    private static IO<T> Nested<T>(IO<T> work)
+        => IO.liftVAsync(async environment => {
+            int prior = s_depth.Value;
+            s_depth.Value = prior + 1;
+            try {
+                return await work.RunAsync(environment).ConfigureAwait(false);
+            } finally {
+                s_depth.Value = prior;
+            }
+        });
 }

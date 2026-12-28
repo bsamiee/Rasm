@@ -106,7 +106,7 @@ public sealed record WidgetLink<TState, T>(Property<TState, T> Property) : Widge
             Code = Property.Name,
             Access = Access.Tree,
             Requirement = Requirement.MayBeMissing,
-            Wire = new Wire<T>(),
+            Codec = new PortCodec<T>(),
             Placement = new Placement.Optional(seat.Caption),
         };
     }
@@ -137,7 +137,7 @@ public sealed record WidgetLink<TState, T>(Property<TState, T> Property) : Widge
            }).As()
            from stored in binding.Parameter.IsNone
                ? edits.Head.ToFin(Fault.Of(RhinoReason.Missing, Key)).Bind(edit => port.Stored(owner, edit.Held))
-               : edits.Traverse(edit => port.Wire.Packed(binding.Access, edit.Held)
+               : edits.Traverse(edit => port.Codec.Packed(binding.Access, edit.Held)
                        .Map(data => (edit.Site, Data: data, Leaf: 0, Preserve: edit.Held is not (IPear or ITwig or ITree)))).As()
                    .Bind(packed => binding.Written(packed, s_compact, gesture))
            select stored;

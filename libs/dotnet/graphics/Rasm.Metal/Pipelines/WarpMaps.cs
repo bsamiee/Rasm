@@ -66,7 +66,7 @@ internal static class WarpMaps {
                .Map(static steps => s_moment.Followed(steps))).As()
            from record in BoundRecord.Of<Warp_sampling, KernelResource>(bind => new Warp_sampling {
                softened = warp.Softened.Map<metal_table_texture>(picture => bind(picture)).IfNone(default(metal_table_texture)),
-               sampling = warp.Sampler.Sampling.Code, reach = warp.Sampler.Sampling.Reach, overshoot = 0.75f, across = warp.Sampler.Across.Code, down = warp.Sampler.Down.Code,
+               sampling = warp.Sampler.Sampling, reach = warp.Sampler.Sampling.Reach, overshoot = 0.75f, across = warp.Sampler.Across, down = warp.Sampler.Down,
                share = warp.Share.Value, feather = warp.Seam, dispersion = warp.Dispersion, axis = warp.Fringe.Map(static lens => lens.Axis).IfNone(Vector2.Zero),
                fringe = warp.Fringe.Map(static lens => lens.Amount).IfNone(0f), fringe_power = warp.Fringe.Map(static lens => lens.Power).IfNone(0f), taps = (uint)warp.Taps,
                shutter = warp.Shutter.Parameters(), moments = (uint)warp.Moments.Count, frames = (uint)warp.Earlier.Count + 1u,
@@ -126,7 +126,12 @@ internal static class WarpMaps {
                 across = map.Border.Map(static border => Edge(border.Across)).IfNone(warp_edge.open), down = map.Border.Map(static border => Edge(border.Down)).IfNone(warp_edge.open),
             };
 
-        static warp_edge Edge(WrapMode mode) => mode.Map(black: warp_edge.black, clamp: warp_edge.clamp, periodic: warp_edge.periodic, mirror: warp_edge.mirror);
+        static warp_edge Edge(WrapMode mode) => mode switch {
+            WrapMode.Black => warp_edge.black,
+            WrapMode.Clamp => warp_edge.clamp,
+            WrapMode.Periodic => warp_edge.periodic,
+            WrapMode.Mirror => warp_edge.mirror,
+        };
 
         static Fin<BoundRecord<KernelResource>> Record<T>(T record) where T : unmanaged => BoundRecord.Of<T, KernelResource>(record);
 
@@ -136,7 +141,7 @@ internal static class WarpMaps {
 
         Fin<BoundRecord<KernelResource>> Read(Picture plane, warp_reading reading, Matrix4x4 gain, float carried = 0f)
             => BoundRecord.Of<Warp_picture, KernelResource>(bind => new Warp_picture {
-                map = Of(warp_map_code.picture), reading = reading, plane = bind(plane), gain = gain, sampling = Sampling.Linear.Code, reach = Sampling.Linear.Reach, carried = carried,
+                map = Of(warp_map_code.picture), reading = reading, plane = bind(plane), gain = gain, sampling = Sampling.Linear, reach = Sampling.Linear.Reach, carried = carried,
             });
     }
 
@@ -150,8 +155,8 @@ internal static class WarpMaps {
 
     internal static Picture Brushwork(Seq<LiquifyStroke> strokes, Picture input) => new Picture.Filtered(input, new ImageFilter.Brushwork(strokes));
 
-    internal static unsafe IO<Unit> Brushed(Target target, Seq<LiquifyStroke> strokes)
-        => target.Scope.Record(nameof(Planners.imaging_warp_strokes_plan), pins => new Warp_brushing {
+    internal static unsafe PlannedOperation Brushed(Seq<LiquifyStroke> strokes)
+        => PlannedOperation.Of(nameof(Planners.imaging_warp_strokes_plan), pins => new Warp_brushing {
             work = new Warp_brushwork { count = (uint)strokes.Count }, strokes = pins.Of<Warp_stroke>(strokes.Map(Stroke).ToArray()),
-        }, (warp_strokes_role.offsets, target.Destination));
+        }, warp_strokes_role.offsets);
 }

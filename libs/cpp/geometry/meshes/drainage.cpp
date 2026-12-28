@@ -283,7 +283,8 @@ struct Drainage {
 
     auto channel_end(std::uint32_t body, std::uint32_t edge, bool lower) const -> std::uint32_t {
         const bool falls = shape(body).along(edge).dot(courses[body].up) < 0.0F;
-        return shape(body).edges().edges[edge].ends[falls == lower ? 1U : 0U];
+        const auto& [ends, faces] = shape(body).edges().edges[edge];
+        return falls == lower ? ends[1] : ends[0];
     }
 
     auto channel_slot(std::uint32_t body, std::uint32_t edge, const Eigen::Vector3f& place) const -> std::uint32_t {

@@ -1,4 +1,7 @@
+using System.Collections.Generic;
 using System.ComponentModel;
+using System.Diagnostics;
+using System.Reflection.Emit;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
@@ -9,6 +12,8 @@ using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Notices;
+using Rasm.RhinoCommon.UI.Views;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Collections;
 using Rhino.Commands;
@@ -24,7 +29,7 @@ namespace Rasm.RhinoCommon.Commands;
 
 public sealed record CommandDefinition {
     public CommandDefinition(string englishName, Func<CommandRun, IO<Unit>> body)
-        : this(englishName, (CommandBody owner) => CommandHosts.Create<DocumentHost>(owner, body)) { }
+        : this(englishName, (CommandBody owner) => Hosted<DocumentHost>(owner, body)) { }
 
     private CommandDefinition(string englishName, Func<CommandBody, Command> host) => (EnglishName, Host) = (englishName, host);
 
@@ -63,19 +68,23 @@ public sealed record CommandDefinition {
     [Description("Command that selects what the filter accepts. Rhino asks for the parts of an object only after the filter refused the whole")]
     public static CommandDefinition Selecting(
         string englishName, Func<RhinoObject, bool> filter, Func<RhinoObject, Seq<ComponentIndex>>? parts = null, Action<SelCommand>? configure = null)
-        => new(englishName, (CommandBody owner) => CommandHosts.Create<SelectionHost>(owner, filter, parts ?? (static _ => []))) {
+        => new(englishName, (CommandBody owner) => Hosted<SelectionHost>(owner, filter, parts ?? (static _ => []))) {
             Configure = Optional(configure).Map<Action<Command>>(static apply => command => apply((SelCommand)command)),
         };
 
     [Description("Command that moves or copies what the person selects, grips included, by the transform its body answers")]
     public static CommandDefinition Transforming(string englishName, string prompt, Func<CommandRun, TransformObjectList, IO<(Transform Xform, bool Copy)>> body,
         ObjectType filter = ObjectType.AnyObject, bool autoHistory = true, bool resetGripsOnCopy = false)
-        => new(englishName, (CommandBody owner) => CommandHosts.Create<TransformationHost>(owner, prompt, body, filter, autoHistory, resetGripsOnCopy));
+        => new(englishName, (CommandBody owner) => Hosted<TransformationHost>(owner, prompt, body, filter, autoHistory, resetGripsOnCopy));
 
     [Description("States the options the command's own prompts offer, so a macro that names another one is refused")]
     public CommandDefinition Offering<TState>(params Seq<Property<TState>> properties) where TState : notnull => Offering(properties.Map(static Row<TState> (property) => Row.Of(property)));
 
     public CommandDefinition Offering<TState>(params Seq<Row<TState>> rows) where TState : notnull => this with { Options = new CommandOptions<TState>(rows, None, None) };
+
+    private static Command Hosted<THost>(CommandBody body, params Seq<object> bound) where THost : Command
+        => (Command)Activator.CreateInstance(HostTypes.Derived<THost>(body.Definition.EnglishName,
+            new CustomAttributeBuilder(typeof(CommandStyleAttribute).GetConstructors()[0], [body.Definition.Style]), [body, .. bound]))!;
 
     // --- [BUTTONS]
 
@@ -212,7 +221,7 @@ internal sealed record CommandOptions<TState>(Seq<Row<TState>> Rows, Option<TSta
 
     private Option<Preference<TState>> Settings { get; init; }
 
-    internal Seq<Property<TState>> Properties => Listed.Choose(static row => row is Field<TState> field ? Some(field.Property) : None).Strict();
+    internal Seq<Property<TState>> Properties => Listed.Choose(static row => row is Field<TState> shown ? Some(shown.Property) : None).Strict();
 
     private Seq<Row<TState>> Listed => Rows.Bind(static row => row.Preorder());
 
@@ -273,4 +282,97 @@ internal sealed record CommandOptions<TState>(Seq<Row<TState>> Rows, Option<TSta
         => (from settings in Settings from rule in Ready select (Settings: settings, Rule: rule)).Match(
             Some: held => prompt.Bind(answer => held.Settings.Read.Bind(state => IO.lift(held.Rule(state))).Map(_ => answer)),
             None: () => prompt);
+}
+
+internal sealed record CommandBody(CommandDefinition Definition, HostSession Owner, Guid Id) {
+    public string LocalName => Conversions.Present(Localization.LocalizeCommandName(Definition.EnglishName, Owner.Assembly)).IfNone(Definition.EnglishName);
+
+    public string HelpUrl(int localeId, bool embeddedBrowser, bool searchLocalHelp)
+        => Conversions.Unset(ViewCatalog.Topic(Definition.Help((localeId, embeddedBrowser, searchLocalHelp)))
+                .Bind(topic => Conversions.Present(RhinoHelp.GetHelpUrl(topic, localeId, embeddedBrowser, searchLocalHelp)))
+            || Owner.Product.ToOption().Bind(static id => Conversions.Present(PlugIn.GetPlugInInfo(id)?.WebSite)));
+
+    public bool Replay(ReplayHistoryData data, Func<ReplayHistoryData, bool> inherited)
+        => Owner.Run(Definition.History.Map(history => history.Replay(data).Map(static _ => true)).IfNone(() => IO.lift(() => inherited(data))), Definition.EnglishName)
+            .IfFail(alternative: false);
+
+    public Result Run(Command command, RhinoDoc doc, RunMode mode, Func<CommandRun, IO<Unit>> body)
+        => Answered(doc, Definition.Allowed.Bind(_ => body(new CommandRun(doc, mode, command))).ToResult(), Result.Failure);
+
+    public bool Allows(RhinoDoc doc) => Answered(doc, Definition.Allowed.Map(static _ => true), refused: false);
+
+    private T Answered<T>(RhinoDoc doc, IO<T> work, T refused)
+        => Owner.Run(work | @catch(static error => error.IsExpected && !error.IsCancellation, error =>
+            from told in (error is ManyErrors many ? many.Errors : Seq(error)).IterM(each => Notice.Tell(Definition.Refusal(doc, each)))
+            from traced in IO.lift(() => Activity.Current.Failed(error))
+            select refused), Definition.EnglishName).IfFail(refused);
+}
+
+internal abstract class DocumentHost(CommandBody body, Func<CommandRun, IO<Unit>> run) : Command {
+    public sealed override Guid Id => body.Id;
+
+    public sealed override string EnglishName => body.Definition.EnglishName;
+
+    public sealed override string LocalName => body.LocalName;
+
+    protected sealed override string GetHelpUrl(int localeId, bool forEmbeddedBrowser, bool searchLocalHelp) => body.HelpUrl(localeId, forEmbeddedBrowser, searchLocalHelp);
+
+    protected sealed override bool ReplayHistory(ReplayHistoryData replayData) => body.Replay(replayData, base.ReplayHistory);
+
+    protected sealed override Result RunCommand(RhinoDoc doc, RunMode mode) => body.Run(this, doc, mode, run);
+}
+
+internal abstract class SelectionHost(CommandBody body, Func<RhinoObject, bool> filter, Func<RhinoObject, Seq<ComponentIndex>> parts) : SelCommand {
+    private bool _allowed;
+
+    [Description("Rhino asks for one object after another and never runs the command itself, so its rule is asked once as it begins")]
+    internal IO<Unit> Beginning
+        => RhinoCommands.Began.Choose(args => args.CommandId == Id ? Optional(args.Document) : None).Within(doc => IO.lift(() => { _allowed = body.Allows(doc); }));
+
+    public sealed override Guid Id => body.Id;
+
+    public sealed override string EnglishName => body.Definition.EnglishName;
+
+    public sealed override string LocalName => body.LocalName;
+
+    protected sealed override string GetHelpUrl(int localeId, bool forEmbeddedBrowser, bool searchLocalHelp) => body.HelpUrl(localeId, forEmbeddedBrowser, searchLocalHelp);
+
+    protected sealed override bool ReplayHistory(ReplayHistoryData replayData) => body.Replay(replayData, base.ReplayHistory);
+
+    protected sealed override bool SelFilter(RhinoObject rhObj) => _allowed && filter(rhObj);
+
+    protected sealed override bool SelSubObjectFilter(RhinoObject rhObj, List<ComponentIndex> indicesToSelect) {
+        Seq<ComponentIndex> chosen = _allowed ? parts(rhObj).Choose(Conversions.Present).Strict() : [];
+        indicesToSelect.AddRange(chosen);
+        return !chosen.IsEmpty;
+    }
+}
+
+internal abstract class TransformationHost(CommandBody body, string prompt, Func<CommandRun, TransformObjectList, IO<(Transform Xform, bool Copy)>> move,
+    ObjectType filter, bool autoHistory, bool resetGripsOnCopy) : TransformCommand {
+    public sealed override Guid Id => body.Id;
+
+    public sealed override string EnglishName => body.Definition.EnglishName;
+
+    public sealed override string LocalName => body.LocalName;
+
+    protected sealed override string GetHelpUrl(int localeId, bool forEmbeddedBrowser, bool searchLocalHelp) => body.HelpUrl(localeId, forEmbeddedBrowser, searchLocalHelp);
+
+    protected sealed override bool ReplayHistory(ReplayHistoryData replayData) => body.Replay(replayData, base.ReplayHistory);
+
+    protected sealed override Result RunCommand(RhinoDoc doc, RunMode mode) => body.Run(this, doc, mode, Transformed);
+
+    private IO<Unit> Transformed(CommandRun run)
+        => (from list in use(static () => new TransformObjectList())
+            from selected in IO.lift(() => {
+                string shown = LocalText.Of(prompt).Local;
+                return (filter is ObjectType.AnyObject ? SelectObjects(shown, list) : SelectObjects(shown, filter, list))
+                    .ToFin(prompt)
+                    .Bind(_ => Fault.Unless(list.Count > 0, RhinoReason.Nothing, prompt));
+            })
+            from moved in move(run, list)
+            from applied in IO.lift(() => Fault.Unless(moved.Xform.IsValid, RhinoReason.Invalid, moved.Xform))
+                >> IO.lift(() => TransformObjects(list, moved.Xform, moved.Copy, autoHistory))
+                >> IO.lift(() => moved.Copy && resetGripsOnCopy && list.GripCount > 0).Bind(reset => when(reset, IO.lift(() => ResetGrips(list))).As())
+            select unit).Bracket().OnMainThread;
 }

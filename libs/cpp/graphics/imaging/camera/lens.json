@@ -1,5 +1,5 @@
 {
-    "metal_film_layer": {
+    "metal_thin_film": {
         "magnesium_fluoride": { "title": "Magnesium fluoride", "source": "A quarter of a wave of green, computed", "thickness": 0.1, "index": 1.38, "dispersion": 0.009433962 },
         "amber": { "title": "Amber", "source": "The same film tuned to blue, so amber comes back. Computed", "thickness": 0.085, "index": 1.38, "dispersion": 0.009433962 },
         "blue": { "title": "Blue", "source": "The same film tuned to red, so blue comes back. Computed", "thickness": 0.13, "index": 1.38, "dispersion": 0.009433962 },

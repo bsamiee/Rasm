@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -28,7 +27,6 @@ using scheduling::as_role;
 using scheduling::buffer;
 using scheduling::memory;
 using scheduling::Plan;
-using scheduling::plane;
 using scheduling::Reads;
 using scheduling::Record;
 using scheduling::Resource;
@@ -73,16 +71,12 @@ struct Breakage {
 // --- [COST]
 
 template <typename Geometry>
-auto taps(const effect_transition_scene& scene) -> std::uint32_t {
-    return std::clamp<std::uint32_t>(scene.frame.taps, Geometry::least_taps, effect_transition_limit_taps);
-}
-
-template <typename Geometry>
 auto weight(const effect_transition_scene& scene) -> float {
     const std::array delays{scene.timing.delay.x, scene.timing.delay.y, scene.timing.delay.z};
     const auto channels = std::ranges::max(delays) > std::ranges::min(delays) ? 3U : 1U;
     const auto fronted = scene.front_count > 0U ? static_cast<float>(effect_transition_scene::visits) / static_cast<float>(Geometry::visits) : 0.0F;
-    return (1.0F + fronted) * static_cast<float>(channels * taps<Geometry>(scene)) / static_cast<float>(Geometry::least_taps);
+    const auto taps = std::clamp<std::uint32_t>(scene.frame.taps, Geometry::least_taps, effect_transition_limit_taps);
+    return (1.0F + fronted) * static_cast<float>(channels * taps) / static_cast<float>(Geometry::least_taps);
 }
 
 auto marched(const effect_transition_camera& camera) -> float {
@@ -92,14 +86,7 @@ auto marched(const effect_transition_camera& camera) -> float {
 
 // --- [SHEETS]
 
-auto turned(const effect_transition& transition, const scheduling_request& request) -> effect_transition_prisms {
-    auto prisms = transition.prisms;
-    prisms.extent = Window::of(transition.scene.frame, request).extent;
-    prisms.count = effect_transition_counted(prisms.count, prisms.extent);
-    return prisms;
-}
-
-auto sheet(const effect_transition& transition, const scheduling_request& request) -> Sheet {
+auto sheet(const effect_transition& transition) -> Sheet {
     const auto& scene = transition.scene;
     const auto stated = [&]<typename Geometry>(
                             const char* function, const Geometry& geometry) { return Sheet{.function = function, .weight = weight<Geometry>(scene), .records = {Record{scene}, Record{geometry}}}; };
@@ -107,7 +94,7 @@ auto sheet(const effect_transition& transition, const scheduling_request& reques
     case effect_transition_geometry_flat:
         return {.function = "effect_transition_flat", .weight = weight<effect_transition_scene>(scene) * marched(scene.camera), .records = {Record{scene}}};
     case effect_transition_geometry_prisms:
-        return stated("effect_prism_picture", turned(transition, request));
+        return stated("effect_transition_prisms", transition.prisms);
     case effect_transition_geometry_panels:
         return stated("effect_transition_panels", transition.panels);
     case effect_transition_geometry_page:
@@ -120,8 +107,6 @@ auto sheet(const effect_transition& transition, const scheduling_request& reques
         return stated("effect_transition_genie", transition.genie);
     case effect_transition_geometry_container:
         return stated("effect_transition_container", transition.container);
-    case effect_transition_geometry_morph:
-        return stated("effect_transition_morph", transition.morph);
     case effect_transition_geometry_shatter:
         return stated("effect_shatter_picture", transition.shatter);
     }
@@ -230,36 +215,19 @@ auto shattered(Plan& plan, const Breakage& breakage, scheduling_pass pass, Reads
     const auto down = (plan.picture(scheduling_format_any).extent[1] + effect_transition_limit_tile - 1U) / effect_transition_limit_tile;
     const auto& scene = reads.records[0];
     const Record moment{stand_at(breakage, struck)};
-    const auto geometry = plan.run(
-        over_shards("effect_shatter_geometry", breakage), buffer(std::uint64_t{grid.count} * sizeof(effect_transition_shard_geometry)), {.resources = {standing, pieces}, .records = {scene, moment}});
-    const auto listed = std::uint64_t{grid.across} * down * words * (still.light.shadow > 0.0F ? 2U : 1U);
     const auto tiles = plan.run({.function = "effect_shatter_tiles", .grid = {grid.across, down, words}, .cut = scheduling_axis_flags_all},
-        buffer(listed * sizeof(std::uint32_t)),
-        {.resources = {geometry}, .records = {scene, Record{settings}, moment}});
+        buffer(std::uint64_t{grid.across} * down * words * sizeof(std::uint32_t)),
+        {.resources = {standing, pieces}, .records = {scene, Record{settings}, moment}});
     std::vector<scheduling_argument> arguments{};
     const auto bind = [&](scheduling_access access) { return [&, access](Resource resource) { arguments.push_back(plan.bound(arguments, resource, access)); }; };
     bind(scheduling_access_written)(plan.result(effect_transition_role_picture, plan.picture(scheduling_format_any)));
     std::ranges::for_each(reads.resources, bind(scheduling_access_read));
-    std::ranges::for_each(std::array{pieces, standing, tiles, geometry}, bind(scheduling_access_read));
+    std::ranges::for_each(std::array{pieces, standing, tiles}, bind(scheduling_access_read));
     arguments.push_back(memory(0U, std::uint64_t{grid.count} * sizeof(effect_transition_shard_layer)));
     plan.add(pass, std::move(arguments), {.records = {scene, Record{settings}, moment}});
 }
 
 // --- [PLAN]
-
-auto delays(Plan& plan, const effect_transition& transition, const scheduling_request& request, const Reads& reads) -> std::vector<Resource> {
-    const auto& timing = transition.scene.timing;
-    const auto prisms = turned(transition, request);
-    const auto counted = [](float count) static { return static_cast<std::uint32_t>(std::clamp(count, 1.0F, static_cast<float>(effect_transition_limit_prisms))); };
-    const auto waited = timing.stagger > 0.0F && timing.progress > 0.0F && timing.progress < 1.0F;
-    return {waited ? plan.run({.function = "effect_prism_delays"}, standing_whole(plane(scheduling_format_r32_float, counted(prisms.count.x), counted(prisms.count.y))), reads) : Resource::none};
-}
-
-auto grouped(const scheduling_request& request, std::uint32_t taps) -> scheduling_pass {
-    const auto lanes = std::uint32_t{effect_transition_limit_lanes};
-    const auto block = lanes / std::bit_ceil(std::min(taps, lanes));
-    return {.grid = {(request.width + block - 1U) / block, request.height, 1U}, .unit = scheduling_unit_groups, .group = {lanes, 1U, 1U}, .cut = scheduling_axis_flags_all};
-}
 
 auto planned(const effect_transition& transition, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     const auto& scene = transition.scene;
@@ -267,7 +235,7 @@ auto planned(const effect_transition& transition, const scheduling_request& requ
     const auto checked = shatters ? broken(transition, request) : std::expected<Breakage, scheduling_refusal>{};
     return checked.transform([&](const Breakage& breakage) {
         Plan plan{request, effect_transition_role_picture};
-        const auto drawn = sheet(transition, request);
+        const auto drawn = sheet(transition);
         const auto image = plan.picture(scheduling_format_any);
         Reads reads{
             .resources = std::views::iota(std::uint32_t{effect_transition_role_first}, std::uint32_t{effect_transition_role_shards}) | std::views::transform([&](std::uint32_t role) {
@@ -278,15 +246,12 @@ auto planned(const effect_transition& transition, const scheduling_request& requ
         plan.output({.function = "effect_transition_arrival"},
             as_role(effect_transition_role_arrival, plan.picture(scheduling_format_rgba32_float)),
             {.resources = reads.resources, .records = {Record{scene}}});
-        const auto turns = transition.geometry == effect_transition_geometry_prisms;
-        auto pass = turns ? grouped(request, taps<effect_transition_prisms>(scene)) : shatters ? grouped(request, effect_transition_limit_lanes) : scheduling_pass{};
+        constexpr auto lanes = std::uint32_t{effect_transition_limit_lanes};
+        const auto whole = scheduling_pass{.grid = {request.width, request.height, 1U}, .unit = scheduling_unit_groups, .group = {lanes, 1U, 1U}, .cut = scheduling_axis_flags_all};
+        auto pass = shatters ? whole : scheduling_pass{};
         pass.function = drawn.function;
         pass.weight = drawn.weight;
-        const auto draw = [&] {
-            reads.resources.append_range(turns ? delays(plan, transition, request, reads) : std::vector<Resource>{});
-            plan.output(pass, as_role(effect_transition_role_picture, image), reads);
-        };
-        shatters ? shattered(plan, breakage, pass, std::move(reads)) : draw();
+        shatters ? shattered(plan, breakage, pass, std::move(reads)) : plan.output(pass, as_role(effect_transition_role_picture, image), reads);
         return plan;
     });
 }

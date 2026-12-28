@@ -106,14 +106,17 @@ public closed record ViewReconstruction {
         [Description("Whether motion also holds the change of jitter")]
         public bool MotionJittered { get; init; }
 
-        [Description("Part of the pictures the renderer filled, all of them when unset")]
+        [Description("Part of the pictures the renderer filled, all of them when unset. It has the shape of the result, to within a pixel")]
         public Option<Rectangle> Filled { get; init; }
 
         [Description("Factor the picture was already multiplied by")]
         public float PreExposure { get; init; } = 1f;
 
-        [Description("Factor to multiply the picture by, measured in each frame when unset")]
+        [Description("Factor to multiply the picture by. Without one it is measured in each frame that isn't exposed yet")]
         public Option<Picture> Exposure { get; init; }
+
+        [Description("Whether the picture already stands at its exposure, so none is measured")]
+        public bool Exposed { get; init; }
 
         [Description("Share of its history each pixel gives up, 1 where no vector follows what it shows")]
         public Option<Picture> Reactive { get; init; }

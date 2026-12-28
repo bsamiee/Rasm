@@ -7,6 +7,7 @@
 #include <expected>
 #include <iterator>
 #include <ranges>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -40,7 +41,7 @@ inline auto passes_on(const imaging_error_diffusion& errors) -> std::expected<vo
 inline auto diffusion_reach(const imaging_error_diffusion& spread) -> std::array<std::uint32_t, 2> {
     constexpr std::uint32_t front = diffusion_front_rows;
     const auto rows = std::ranges::fold_left(std::views::indices(static_cast<std::uint32_t>(palette_limit_weights)), 1U, [&](std::uint32_t held, std::uint32_t tap) {
-        return spread.weights[tap] > 0.0F ? tap / spread.columns + 1U : held;
+        return std::span{spread.weights}[tap] > 0.0F ? tap / spread.columns + 1U : held;
     });
     return {front * (diffusion_front_run / 2U + spread.columns) + 2U * diffusion_front_line, front + rows};
 }
@@ -57,13 +58,13 @@ inline auto diffuse(scheduling::Plan& plan, const imaging_dither& dither, const 
     const auto laid = spread.clustering > 0.0F ? plan.scratch(carried) : Resource::none;
     const auto run = [&](std::uint32_t number, Resource output, Resource standing) {
         std::vector arguments{plan.bound({}, output, scheduling_access_updated)};
+        arguments.push_back(plan.bound(arguments, errors, scheduling_access_updated));
         const auto reads = [&](Resource resource, std::uint32_t texel, std::uint32_t plane) {
             auto argument = plan.bound(arguments, resource, scheduling_access_read);
             std::ranges::transform(reach, std::ranges::begin(argument.reach), [&](std::uint32_t pixels) { return static_cast<std::uint16_t>(from.plane == 0U ? pixels / texel + 2U : 0U); });
             argument.plane = plane;
             arguments.push_back(argument);
         };
-        arguments.push_back(plan.bound(arguments, errors, scheduling_access_updated));
         reads(from.scene, 1U, from.plane);
         reads(from.palette, 1U, 0U);
         reads(standing, front, 0U);

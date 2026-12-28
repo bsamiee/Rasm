@@ -20,24 +20,7 @@ namespace Rasm.RhinoCommon.Render;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[SmartEnum<string>]
-public sealed partial class AnimationQuality {
-    public static readonly AnimationQuality Draft = new(nameof(Draft), "preview", renderFull: false, renderPreview: false);
-    public static readonly AnimationQuality RenderedPreview = new(nameof(RenderedPreview), "full", renderFull: false, renderPreview: true);
-    public static readonly AnimationQuality Rendered = new(nameof(Rendered), "full", renderFull: true, renderPreview: false);
-
-    internal string CaptureMethod { get; }
-
-    internal bool RenderFull { get; }
-
-    internal bool RenderPreview { get; }
-
-    internal static Fin<AnimationQuality> Read(AnimationProperties properties) {
-        (bool full, bool preview) = (properties.RenderFull, properties.RenderPreview);
-        return toSeq(Items).Find(quality => (quality.RenderFull, quality.RenderPreview) == (full, preview))
-            .ToFin(Fault.Of(RhinoReason.Missing, (typeof(AnimationQuality), full, preview)));
-    }
-}
+public enum AnimationQuality { Draft, RenderedPreview, Rendered }
 
 [method: JsonConstructor]
 public sealed record CameraCue(Guid Occurrence, Guid View) {
@@ -245,7 +228,7 @@ public sealed record AnimationSequence(AnimationKind Kind, int Frames) : IDomain
         => (from held in use(Calls.Of(() => doc.AnimationProperties))
             from capture in IO.lift(Conversions.Known(held.CaptureType))
             from found in IO.lift(asKind.ForAll(kind => kind == capture) ? AnimationKind.Read(held) : Option<AnimationKind>.None)
-            from sequence in IO.lift(found.Traverse(kind => (Saved(held), AnimationQuality.Read(held)).Apply((output, quality) => new AnimationSequence(kind, held.FrameCount) {
+            from sequence in IO.lift(found.Traverse(kind => (Saved(held), Drawn(held)).Apply((output, quality) => new AnimationSequence(kind, held.FrameCount) {
                 ViewportName = Conversions.Present(held.ViewportName), DisplayMode = Conversions.Present(held.DisplayMode), Output = output, Quality = quality,
             }).As()).As())
             select sequence).Bracket().OnMainThread;
@@ -254,6 +237,14 @@ public sealed record AnimationSequence(AnimationKind Kind, int Frames) : IDomain
         => Conversions.Present(held.FolderName).Traverse(folder => (FolderPath.From(folder), NamePart.From(held.AnimationName), FileExtension.Named(held.FileExtension))
             .Apply(static (place, name, extension) => place[name, extension]).As()).As();
 
+    private static Fin<AnimationQuality> Drawn(AnimationProperties held)
+        => (held.RenderFull, held.RenderPreview) switch {
+            (false, false) => AnimationQuality.Draft,
+            (false, true) => AnimationQuality.RenderedPreview,
+            (true, false) => AnimationQuality.Rendered,
+            (true, true) => Fault.Of(RhinoReason.Unsupported, nameof(AnimationQuality)),
+        };
+
     public IO<Unit> Write(RhinoDoc doc)
         => (from valid in IO.lift(Fault.Unless(Frames is > 0 && Frames <= System.Array.MaxLength, RhinoReason.OutOfRange, Frames))
             from native in IO.lift(NativeKind())
@@ -261,7 +252,8 @@ public sealed record AnimationSequence(AnimationKind Kind, int Frames) : IDomain
             from held in use(Calls.Of(() => doc.AnimationProperties))
             from written in IO.lift(() => {
                 (held.FrameCount, held.ViewportName, held.DisplayMode) = (Frames, Conversions.Unset(ViewportName), Conversions.Unset(DisplayMode));
-                (held.CaptureMethod, held.RenderFull, held.RenderPreview) = (Quality.CaptureMethod, Quality.RenderFull, Quality.RenderPreview);
+                (held.CaptureMethod, held.RenderFull, held.RenderPreview) = (
+                    Quality is AnimationQuality.Draft ? "preview" : "full", Quality is AnimationQuality.Rendered, Quality is AnimationQuality.RenderedPreview);
                 (held.FolderName, held.FileExtension, held.AnimationName) = Output
                     .Map(static output => (output.Folder.To(), output.Extension.Map(static held => held.Name).IfNone(""), Path.GetFileNameWithoutExtension(output.To()))).IfNone(("", "", ""));
                 (held.CaptureType, held.CameraPathId, held.TargetPathId) = native;

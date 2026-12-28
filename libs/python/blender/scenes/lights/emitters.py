@@ -129,17 +129,7 @@ def light_group(name: str, /) -> str:
 
 
 def write_light(light: bpy.types.Light, placement: PlacedLight, namespace: str, /, *, scope: ExitStack | None = None) -> Outcome[None]:
-    """Makes a Blender light the placed lamp, whatever kind it was, its stops as the light's exposure.
-
-    Args:
-        light: Light to write.
-        placement: Lamp with its meters from the target and the light it brings there.
-        namespace: Name the nodes that shape its beam are stored under.
-        scope: Takes the node changes back when it closes.
-
-    Returns:
-        Nothing, or what Blender refused.
-    """
+    """Makes a Blender light the placed lamp, whatever kind it was, its stops as the light's exposure. The namespace holds the nodes that shape its beam, and the scope takes them back when it closes."""
     lamp, (kind, values) = placement.light, _light_values(placement.light, placement.light.width(placement.distance))
 
     def set_power(power: float) -> Outcome[None]:
@@ -199,19 +189,9 @@ def _face_strength(panel: Area, /) -> Expr:
 def write_panel(
     item: bpy.types.Object, width: float, aspect: float, surface: Input, ownership: Ownership[bpy.types.Material], namespace: str, /, *, scope: ExitStack | None = None
 ) -> Outcome[bpy.types.Material]:
-    """Makes a mesh object a flat rectangle that faces -Z, as Blender's lights do, and shows one surface: a flag, a bounce or a light made of a mesh.
+    """Returns the material of a mesh object made a flat rectangle that faces -Z, as Blender's lights do, and shows one shader: a flag, a bounce or a light made of a mesh.
 
-    Args:
-        item: Mesh object to write.
-        width: Width in the object's own units.
-        aspect: Width over height.
-        surface: Shader its material ends in.
-        ownership: Purpose the material is found by again.
-        namespace: Name the material and its nodes are stored under.
-        scope: Takes the material back when it closes.
-
-    Returns:
-        Material the object now shows.
+    `width` is in the object's own units and `aspect` that width over the height. The ownership finds the material again, and the scope takes it back when it closes.
     """
     half = width / 2.0
     corners = numpy.array((half, half / aspect, 0.0)) * ((-1, -1, 0), (-1, 1, 0), (1, 1, 0), (1, -1, 0))

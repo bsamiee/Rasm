@@ -5,6 +5,7 @@ using System.Windows.Automation.Provider;
 using System.Windows.Automation.Text;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Hosting;
+using Rasm.Traversals;
 using Rasm.Typography;
 using SkiaSharp;
 
@@ -135,60 +136,24 @@ internal sealed class WpfTextRange(WpfElementPeer owner, int start, int end,
         _affinity = _start == _end ? affinity : None;
     }
 
-    private static (int Start, int End) Enclosing(NavigableText text, TextUnit unit, int origin, CaretAffinity lineAffinity = CaretAffinity.Leading) {
-        int length = text.Length;
-        return unit switch {
+    private static (int Start, int End) Enclosing(NavigableText text, TextUnit unit, int origin, CaretAffinity affinity = CaretAffinity.Leading)
+        => unit switch {
             TextUnit.Character => text.Character(origin, previousAtEnd: true),
-            TextUnit.Word or TextUnit.Format => text.Geometry.Map(geometry => geometry.WordRange(origin)).IfNone((0, length)),
-            TextUnit.Line => text.Geometry.Map(geometry => geometry.VisualLines.At(geometry.CaretAt(origin, lineAffinity).Line)
-                .Map(static line => (line.Start, line.End)).IfNone(() => geometry.LineRange(origin, lineAffinity))).IfNone((0, length)),
-            TextUnit.Paragraph or TextUnit.Page or TextUnit.Document => (0, length),
+            TextUnit.Word or TextUnit.Format => text.Geometry.Map(geometry => geometry.WordRange(origin)).IfNone((0, text.Length)),
+            TextUnit.Line => text.Geometry.Map(geometry => geometry.LineRange(origin, affinity)).IfNone((0, text.Length)),
+            TextUnit.Paragraph or TextUnit.Page or TextUnit.Document => (0, text.Length),
         };
-    }
 
     private static (int Next, int Moved) Step(NavigableText text, TextUnit unit, int count, int origin, bool wholeRange = false) {
-        int length = text.Length;
-        return (unit, count) switch {
-            (_, 0) => (origin, 0),
-            (TextUnit.Character, _) => StepByEdges([.. text.Graphemes], origin, count, wholeRange),
-            (TextUnit.Line, _) => text.Geometry.Match(
-                Some: geometry => geometry.VisualLines.IsEmpty
-                    ? StepBoundaries(offset => geometry.LineRange(offset), length, origin, count, wholeRange)
-                    : StepByEdges([.. geometry.VisualLines.Map(static line => line.Start).Add(length).Distinct()], origin, count, wholeRange),
-                None: Document),
-            (TextUnit.Word or TextUnit.Format, _) => text.Geometry.Match(
-                Some: geometry => StepBoundaries(geometry.WordRange, length, origin, count, wholeRange),
-                None: Document),
-            (TextUnit.Paragraph or TextUnit.Page or TextUnit.Document, _) => Document(),
+        Seq<int> edges = unit switch {
+            TextUnit.Character => text.Graphemes,
+            TextUnit.Word or TextUnit.Format when text.Geometry.IsSome => text.Words,
+            TextUnit.Line => 0.Cons(text.Geometry.ToSeq().Bind(static geometry => geometry.VisualLines.Map(static line => line.Start))).Add(text.Length).Distinct().Strict(),
+            TextUnit.Word or TextUnit.Format or TextUnit.Paragraph or TextUnit.Page or TextUnit.Document => Seq(0, text.Length).Distinct().Strict(),
         };
-
-        (int Next, int Moved) Document() {
-            int next = wholeRange ? origin : count > 0 ? length : 0;
-            return (next, int.Sign(next - origin));
-        }
-    }
-
-    private static (int Next, int Moved) StepByEdges(int[] edges, int origin, int count, bool wholeRange) {
-        int lower = System.Array.BinarySearch(edges, origin) switch {
-            < 0 and var after => int.Max(0, ~after - 1),
-            var exact => exact,
-        };
-        int startIndex = count < 0 && edges[lower] != origin ? lower + 1 : lower;
-        int limit = int.Max(0, edges.Length - (wholeRange ? 2 : 1));
-        int target = (int)long.Clamp((long)startIndex + count, 0, limit);
-        return (edges[target], target - startIndex);
-    }
-
-    private static (int Next, int Moved) StepBoundaries(Func<int, (int Start, int End)> bounds, int length, int origin, int count, bool wholeRange) {
-        int direction = int.Sign(count);
-        long steps = long.Abs(count);
-        return LanguageExt.List.unfold((Next: origin, Moved: 0), held => {
-            (int low, int high) = bounds(int.Clamp(held.Next + int.Min(direction, 0), 0, length));
-            int next = direction > 0
-                ? int.Clamp(high, held.Next, length)
-                : int.Clamp(low, 0, held.Next);
-            (int Next, int Moved) updated = (next, held.Moved + direction);
-            return next != held.Next && (!wholeRange || next < length) && long.Abs(held.Moved) < steps ? Some((updated, updated)) : None;
-        }).Prepend((origin, 0)).Last();
+        int lower = int.Max(0, edges.AsSpan().UpperBound(origin) - 1);
+        int start = count < 0 && edges[lower] != origin ? lower + 1 : lower;
+        int target = (int)long.Clamp((long)start + count, 0, int.Max(0, edges.Count - (wholeRange ? 2 : 1)));
+        return count is 0 ? (origin, 0) : (edges[target], target - start);
     }
 }

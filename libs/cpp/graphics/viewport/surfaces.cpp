@@ -26,6 +26,7 @@
 #include "graphics/shading/fields/strokes.h"
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/vectors.h"
+#include "graphics/shading/visibility.h"
 #include "marks.h"
 #include "measures.h"
 #include "model.h"
@@ -56,13 +57,13 @@ using scheduling::within_limits;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Kernel {
-    const char* function;
-    std::uint32_t result;
+    const char* function{};
+    std::uint32_t result{};
     float weight{1};
 };
 
 struct Picture {
-    std::uint32_t role;
+    std::uint32_t role{};
     bool required{};
     bool any_size{};
 };
@@ -142,7 +143,7 @@ auto planned(const viewport_toning& toning, const scheduling_request& request) -
         within("table.colors", table.colors, 0.0, toning.colors != nullptr ? 0xFFFFFFF : 0.0),
         within_limits(toning))
         .transform([&] {
-            const auto colors = borrowed(static_cast<const float*>(static_cast<const void*>(toning.colors)), 4UZ * table.colors);
+            const auto colors = borrowed(static_cast<const float*>(__builtin_assume_aligned(toning.colors, alignof(float))), 4UZ * table.colors);
             return drawn(request,
                 {.function = "viewport_toned", .result = viewport_tone_role_picture},
                 {{.role = viewport_tone_role_table, .any_size = true}, {.role = viewport_tone_role_color}, {.role = viewport_tone_role_measure}, {.role = viewport_tone_role_tint}},
@@ -172,7 +173,7 @@ auto numbered(double count) -> std::int32_t {
     return static_cast<std::int32_t>(static_cast<std::uint32_t>(count - (std::floor(count / turn) * turn)));
 }
 
-auto nearest(simd_double3 place) -> packed_float3 { return {static_cast<float>(place.x), static_cast<float>(place.y), static_cast<float>(place.z)}; }
+auto nearest(simd_double3 place) -> packed_float3 { return {.x = static_cast<float>(place.x), .y = static_cast<float>(place.y), .z = static_cast<float>(place.z)}; }
 
 auto seated(const viewport_sheet& sheet, simd_double3 scene, bool solid) -> Seat {
     const auto across = place_of(sheet.across);
@@ -247,7 +248,7 @@ auto planned(const viewport_marking& marking, const scheduling_request& request)
     const auto& stated = marking.marks;
     const auto rows = borrowed(marking.rows, stated.count);
     const auto sheets = borrowed(marking.sheets, marking.sheet_count);
-    const auto fewest = stated.paper == viewport_paper_screen ? 0.0 : stated.paper == viewport_paper_cut ? 2.0 : 1.0;
+    const auto fewest = stated.paper == viewport_paper_screen ? 0.0 : 1.0 + (stated.paper == viewport_paper_cut ? 1.0 : 0.0);
     return every(flat("marks.camera.camera.lens", stated.camera), within_limits(marking), within("sheet_count", sheets.size(), fewest, 1.0 + double{viewport_section_most_planes}))
         .and_then([&] {
             return each_row(rows, [](const viewport_mark& mark, std::uint32_t row) static {

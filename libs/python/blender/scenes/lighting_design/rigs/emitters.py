@@ -42,8 +42,7 @@ class Spot(Case, frozen=True, kw_only=True):
 class Area(Case, frozen=True, kw_only=True):
     """Flat panel facing the target, `aspect` its width over its height and `spread` the angle Cycles opens its grid to.
 
-    `edge` is the light at its rim over that in the middle, 0.5 for a softbox behind one cloth, and `fade` the light at the
-    upper end of its longer side, or at the lamp's own right, over that at the other. Neither changes its power.
+    `edge` is the light at its rim over that in the middle, 0.5 for a softbox behind one cloth, and `fade` the light at the upper end of its longer side, or at the lamp's own right, over that at the other. Neither changes its power.
     """
 
     shape: Literal["ELLIPSE", "RECTANGLE"] = "ELLIPSE"
@@ -64,8 +63,8 @@ class Area(Case, frozen=True, kw_only=True):
         """Returns the watts that put one watt per square meter on a card a meter away, `half` the panel's half width in meters, through the falloff of Cycles' grid."""
         area, norm = (math.pi, numpy.hypot) if self.shape == "ELLIPSE" else (4.0, numpy.maximum)
         corner, limit = math.atan(1.0 / self.aspect), self.spread / 2.0
-        starts, spans = numpy.array((0.0, corner)), numpy.array((corner, math.pi / 2.0 - corner))
-        turns = starts[:, None] + spans[:, None] * PLACES
+        spans = numpy.array((corner, math.pi / 2.0 - corner))
+        turns = numpy.array(((0.0,), (corner,))) + spans[:, None] * PLACES
         x, y = numpy.cos(turns), self.aspect * numpy.sin(turns)
         edges = numpy.minimum(numpy.arctan(half / norm(x, y)), limit)
         angles = edges[..., None] * PLACES
@@ -101,6 +100,11 @@ class Angle(msgspec.Struct, frozen=True, kw_only=True):
         """Unit vector away from the target over right, up, and back toward the camera."""
         level = math.cos(self.elevation)
         return level * math.sin(self.azimuth), math.sin(self.elevation), level * math.cos(self.azimuth)
+
+    @classmethod
+    def toward(cls, right: float, up: float, back: float, /) -> Self:
+        """Returns the angle something stands at, seen from the target."""
+        return cls(azimuth=math.atan2(right, back), elevation=math.atan2(up, math.hypot(right, back)))
 
     def location(self, distance: float, /) -> tuple[float, float, float]:
         """Returns the meters to the target's right, up, and back at a distance."""

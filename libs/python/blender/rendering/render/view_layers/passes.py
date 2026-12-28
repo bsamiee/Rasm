@@ -31,7 +31,7 @@ from rasm.records.fields import Identifier
 from rasm.records.iterables import reachable
 from rasm.records.names import label
 from rasm.records.transactions import commit
-from rasm.render.view_layers.selection import layer_of, rendered_layers
+from rasm.render.view_layers.selection import layer_of, rendered_layers, rendered_objects
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -306,26 +306,27 @@ def add_used_passes(scene: bpy.types.Scene, /, *, layers: Iterable[bpy.types.Vie
             )
 
         def update(layer: bpy.types.ViewLayer) -> Outcome[None]:
-            def lightgroups(_: object) -> Outcome[None]:
-                prior = frozenset(group.name for group in layer.lightgroups)
-                result = call_operator(bpy.ops.scene.view_layer_add_used_lightgroups, {}, override=bpy.context.temp_override(scene=scene, view_layer=layer))
-                for group in layer.lightgroups:
-                    if group.name not in prior:
-                        rollback.callback(layer.lightgroups.remove, group)
-                return result.map(lambda _: None)
-
             return (
                 accumulated(map(shader_passes, nested(_shader_trees(scene, layer), muted=False)))
                 .bind(lambda groups: accumulated(register(layer, name, kind) for name, kind in dict(chain.from_iterable(groups)).items()))
-                .bind(lightgroups)
+                .bind(lambda _: add_used_lightgroups(scene, layer, scope=rollback))
+                .map(lambda _: None)
             )
 
         return commit(accumulated(map(update, rendered_layers(scene) if layers is None else dict.fromkeys(layers))).map(lambda _: None), rollback, scope)
 
 
+def add_used_lightgroups(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, /, *, scope: ExitStack | None = None) -> Outcome[tuple[str, ...]]:
+    """Adds the light groups that lights and world use to a view layer, and returns the names of all it then has. The scope removes the added ones when it closes."""
+    prior = frozenset(group.name for group in layer.lightgroups)
+    result = call_operator(bpy.ops.scene.view_layer_add_used_lightgroups, {}, override=bpy.context.temp_override(scene=scene, view_layer=layer))
+    if scope is not None:
+        seq.iter(partial(scope.callback, layer.lightgroups.remove))(tuple(group for group in layer.lightgroups if group.name not in prior))
+    return result.map(lambda _: tuple(layer.lightgroups.keys()))
+
+
 def _shader_trees(scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> Iterable[bpy.types.ShaderNodeTree]:
     paint = layer.material_override
-    branches = reachable((layer.layer_collection,), lambda branch: (child for child in branch.children if not child.exclude and not child.collection.hide_render))
 
     def children(block: bpy.types.Object | bpy.types.Collection) -> Iterable[bpy.types.Object | bpy.types.Collection]:
         match block:
@@ -340,20 +341,14 @@ def _shader_trees(scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> Iterabl
     materials = (
         (paint,)
         if paint is not None
-        else dict.fromkeys(
-            slot.material
-            for block in reachable(tuple(item for branch in branches for item in branch.collection.objects if not item.hide_render), children)
-            if isinstance(block, bpy.types.Object)
-            for slot in block.material_slots
-            if slot.material is not None
-        )
+        else dict.fromkeys(slot.material for block in reachable(rendered_objects(layer), children) if isinstance(block, bpy.types.Object) for slot in block.material_slots if slot.material is not None)
     )
     return (tree for owner in (*materials, layer.world_override or scene.world) if owner is not None and isinstance(tree := owner.node_tree, bpy.types.ShaderNodeTree))
 
 
 def named_entities(layer: bpy.types.ViewLayer, entity: CryptomatteKind) -> tuple[tuple[str, bpy.types.Object | bpy.types.Material, tuple[float, float, float]], ...]:
     """Returns name, block, and scene-linear color per Cryptomatte name of a layer in name order."""
-    shown = (item for item in layer.objects if not item.hide_render and item.data is not None)
+    shown = (item for item in rendered_objects(layer) if item.data is not None)
 
     blocks: dict[str, bpy.types.Object | bpy.types.Material]
     match entity:
@@ -383,4 +378,4 @@ def located_matte(scene: bpy.types.Scene, matte: Matte, layer: str | None = None
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["CryptomatteKind", "Derived", "Family", "PassFlags", "PassRequest", "add_used_passes", "denoising_guides", "enable_passes"]
+__all__ = ["CryptomatteKind", "Derived", "Family", "PassFlags", "PassRequest", "add_used_lightgroups", "add_used_passes", "denoising_guides", "enable_passes"]

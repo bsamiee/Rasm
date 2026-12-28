@@ -16,7 +16,6 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/camera.h"
-#include "graphics/shading/kernel.h"
 #include "graphics/shading/vectors.h"
 #include "plans.h"
 #include "view.h"
@@ -57,7 +56,7 @@ auto overhead(const viewport_plane& plane) -> shading_camera_view {
 }
 
 auto ceilings_over(Plan& plan, const viewport_terrain_view& view, const scheduling_resource& stored) -> Resource {
-    auto peaks = plane(scheduling_format_r32_float, view.columns, view.rows);
+    const auto peaks = plane(scheduling_format_r32_float, view.columns, view.rows);
     const auto highest = [&](Plan& made) { return made.run({.function = "viewport_terrain_ceiling"}, peaks, {.resources = {made.required(viewport_terrain_role_heights, stored)}}); };
     auto levels = peaks;
     levels.levels = static_cast<std::uint32_t>(std::bit_width(std::max(view.columns, view.rows)));
@@ -115,7 +114,7 @@ auto planned(const viewport_terrain_view& view, const scheduling_request& reques
         const auto sum = plan.picture(scheduling_format_rg32_float);
         const auto earlier = std::ranges::fold_left(
             std::views::indices(rounds - 1U), plan.supplied(viewport_terrain_role_before), [&](Resource before, std::uint32_t round) { return shone(before, round, {scheduling_resource{}, sum}); });
-        shone(earlier, rounds - 1U, {as_role(viewport_terrain_role_exposure, sum), as_role(viewport_terrain_role_total, sum)});
+        plan.deliver(viewport_terrain_role_total, shone(earlier, rounds - 1U, {as_role(viewport_terrain_role_exposure, sum), sum}));
         return plan;
     });
 }

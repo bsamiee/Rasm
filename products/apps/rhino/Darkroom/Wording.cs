@@ -227,6 +227,7 @@ internal static class Wording {
             CoverageSource.Sky => Either("Where.Ground", "Where.Sky"),
             CoverageSource.Peaks => Either("Where.OutsideHighlights", "Where.Highlights"),
             CoverageSource.Dust => Either("Where.BesideDust", "Where.Dust"),
+            CoverageSource.Regions => Either("Where.BesideRegions", "Where.Regions"),
         };
 
         string Either(string inverted, string plain) => Write(culture, layer.Inverted ? inverted : plain);
@@ -260,7 +261,7 @@ internal static class Wording {
         => coverage.Layers switch {
             [] or [{ Inverted: false, Source: CoverageSource.Objects or CoverageSource.Materials or CoverageSource.Image }, ..] => "Undo.Effect.WhereOn",
             [{ Source: CoverageSource.Light or CoverageSource.Color or CoverageSource.Shape or CoverageSource.Facing or CoverageSource.Subject or CoverageSource.Sky }, ..]
-                or [{ Inverted: false, Source: CoverageSource.Peaks or CoverageSource.Dust }, ..] => "Undo.Effect.WhereOn",
+                or [{ Inverted: false, Source: CoverageSource.Peaks or CoverageSource.Dust or CoverageSource.Regions }, ..] => "Undo.Effect.WhereOn",
             _ => "Undo.Effect.Where",
         };
 

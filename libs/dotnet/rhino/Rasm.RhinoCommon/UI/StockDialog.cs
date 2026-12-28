@@ -3,7 +3,6 @@ using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
-using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Files;
@@ -11,7 +10,6 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Settings;
-using Rasm.RhinoCommon.Toolbars;
 using Rasm.RhinoCommon.UI.Views;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.Storage.Files;
@@ -21,7 +19,6 @@ using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.UI.Controls;
 using Rhino.UI.Forms;
-using SuperLinq;
 using Wacton.Unicolour;
 using static Rhino.UI.Dialogs;
 using static Rhino.UI.EtoExtensions;
@@ -52,19 +49,6 @@ public static class StockDialog {
     public static IO<Unit> About(bool forced = false) => Asked(IO.lift(() => ShowAboutDialog(forced)));
 
     public static IO<Unit> Sun(Rhino.Render.Sun sun) => Asked(Answered(() => Conversions.Present(ShowSunDialog(sun), unit)));
-
-    public static IO<Unit> Menu(Seq<Seq<CommandItem<IO<Unit>>>> items, System.Drawing.Point at, Option<RhinoDoc> doc = default)
-        => Asked(
-            from rows in toSeq(SuperEnumerable.TraverseDepthFirst(new MenuEntry<IO<Unit>>(default, default, None, MenuEntry.Projected(Guid.Empty, items)), static entry => entry.Children))
-                .Tail.Filter(static entry => entry.Children.IsEmpty).MapM(entry => entry.Item.Match(
-                    Some: item => item.Read(doc).Map(state => (
-                        item.Presentation.Text,
-                        Mode: (state.Marked.IfNone(noneValue: false) ? 2 : 0) + (state.Enabled ? 0 : 1),
-                        Run: item.Action.Filter(_ => state.Enabled))),
-                    None: static () => IO.pure((Text: "", Mode: 0, Run: Option<IO<Unit>>.None))))
-            from chosen in Answered(() => rows.At(ShowContextMenu(rows.Map(static row => row.Text), at, rows.Map(static row => row.Mode))).Bind(static row => row.Run))
-            from ran in chosen
-            select unit);
 
     // --- [FILES]
 

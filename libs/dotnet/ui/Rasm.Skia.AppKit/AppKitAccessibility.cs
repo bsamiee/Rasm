@@ -69,7 +69,7 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement, IAXChart {
         AccessibilityRequired = properties.Required;
         AccessibilityEnabled = node.Enabled;
         AccessibilityHidden = node.VisibleFrame.IsNone;
-        AccessibilityModal = AppKitAccessibilityTree.Modal(node);
+        AccessibilityModal = node.Role == AccessibilityRole.Dialog;
 
         bool expanded = properties.Expanded.Exists(identity);
         AccessibilityExpanded = expanded;
@@ -116,29 +116,22 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement, IAXChart {
 
     public override CGRect AccessibilityFrame => Current.Map(static held => held.Tree.Screened(held.Node.Frame)).IfNone(CGRect.Empty);
 
-    public override NSObject? AccessibilityMinValue {
-        get => Node.Bind(static node => node.Properties.Range).Map<NSObject>(static range => NSNumber.FromDouble(range.Min)).ValueUnsafe();
-        set => base.AccessibilityMinValue = value;
-    }
+    public override NSObject? AccessibilityMinValue => Ranged(static range => range.Min);
 
-    public override NSObject? AccessibilityMaxValue {
-        get => Node.Bind(static node => node.Properties.Range).Map<NSObject>(static range => NSNumber.FromDouble(range.Max)).ValueUnsafe();
-        set => base.AccessibilityMaxValue = value;
-    }
+    public override NSObject? AccessibilityMaxValue => Ranged(static range => range.Max);
 
-    public override string? AccessibilityValueDescription {
-        get => Words.ValueUnsafe();
-        set => base.AccessibilityValueDescription = value;
-    }
+    public override string? AccessibilityValueDescription => Words.ValueUnsafe();
+
+    private NSNumber? Ranged(Func<AccessibilityRange, double> read) => Node.Bind(static node => node.Properties.Range).Map(range => NSNumber.FromDouble(read(range))).ValueUnsafe();
 
     private Option<string> Words
         => Current.Filter(static held => !held.Node.Properties.Secret)
             .Bind(static held => held.Node.Text(held.Tree.Entering).Spoken(held.Tree.Tree.Format));
 
     public override NSObject? AccessibilityValue {
-        get => Node.Bind(node => AppKitAccessibilityTree.Checkable(node)
-            ? Some<NSObject>(NSNumber.FromInt32(node.Checked.Map(static on => on ? 1 : 0).IfNone(2)))
-            : node.Properties.Range.Map<NSObject>(static range => NSNumber.FromDouble(range.Value)) || Words.Map<NSObject>(static value => new NSString(value))).ValueUnsafe();
+        get => Node.Filter(static node => node.Role.Toggleable || node.Role == AccessibilityRole.Radio || node.Role == AccessibilityRole.Tab)
+                .Map<NSObject>(static node => NSNumber.FromInt32(node.Checked.Map(static on => on ? 1 : 0).IfNone(2))).ValueUnsafe()
+            ?? Ranged(static range => range.Value) ?? Words.Map<NSObject>(static value => new NSString(value)).ValueUnsafe();
         set => ignore(value switch {
             NSNumber { DoubleValue: var number } => Sent(number),
             NSString content => Edited(text => text.Assign(content.ToString())),
@@ -174,17 +167,14 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement, IAXChart {
         Option<AXNumericDataAxisDescriptor> across = axes.Find(static held => held.Along == PhysicalAxis.Horizontal).Map(static held => held.Axis);
         Option<AXNumericDataAxisDescriptor> up = axes.Find(static held => held.Along == PhysicalAxis.Vertical).Map(static held => held.Axis);
         return new(chart.Title, chart.Summary.ValueUnsafe(), across.IfNone(static () => new AXNumericDataAxisDescriptor("", 0d, 1d, [], static _ => new NSString())), up.ValueUnsafe(),
-            [.. chart.Series.Map(series => new AXDataSeriesDescriptor(series.Label, series.Figure is Figure.Path or Figure.Curve or Figure.Graph,
-                [.. series.Figure.Tabular(series.Plane, format).Map(static datum => new AXDataPoint(AXDataPointValue.CreateValueWithNumber(datum.Value.X),
-                    AXDataPointValue.CreateValueWithNumber(datum.Value.Y), additionalValues: null, datum.Formatted))]))]);
+            [.. chart.Series.Map(series => new AXDataSeriesDescriptor(series.Label, series.Figure.Continuous,
+                [.. series.Figure.Tabular(series.Plane, format).Map(static row => new AXDataPoint(AXDataPointValue.CreateValueWithNumber(row.Datum.Value.X),
+                    AXDataPointValue.CreateValueWithNumber(row.Datum.Value.Y), additionalValues: null, row.Formatted))]))]);
     }
 
     // --- [TEXT]
 
-    public override nint AccessibilityNumberOfCharacters {
-        get => Text.Map(static text => (nint)text.Length).IfNone(0);
-        set => base.AccessibilityNumberOfCharacters = value;
-    }
+    public override nint AccessibilityNumberOfCharacters => Text.Map(static text => (nint)text.Length).IfNone(0);
 
     public override string? AccessibilitySelectedText {
         get => Text.Filter(static text => text.Navigable).Bind(static text =>
@@ -198,11 +188,9 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement, IAXChart {
         set => ignore(value is [var single] && Selected(single.RangeValue));
     }
 
-    public override nint AccessibilityInsertionPointLineNumber {
-        get => Text.Bind(static text => text.Session.Bind(static session => session.Geometry.Map(geometry =>
-            (nint)geometry.CaretAt(session.Selection.Focus, session.Selection.Affinity).Line))).IfNone(0);
-        set => base.AccessibilityInsertionPointLineNumber = value;
-    }
+    public override nint AccessibilityInsertionPointLineNumber => Text.Bind(static text => text.Session.Map(static session => Line(session, session.Selection.Focus))).IfNone(0);
+
+    private static nint Line(TextSession session, int offset) => session.Geometry.Map(geometry => (nint)geometry.CaretAt(offset, session.AffinityAt(offset)).Line).IfNone(0);
 
     public override NSRange AccessibilitySelectedTextRange {
         get => Text.Map(static text => CocoaRange(text.SelectedRange)).IfNone(default(NSRange));
@@ -211,15 +199,10 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement, IAXChart {
 
     private bool Selected(NSRange range) => Edited(text => text.Select(ClampedRange(text.Length, range)));
 
-    public override NSRange AccessibilityVisibleCharacterRange {
-        get => Text.Bind(static text => {
-            Seq<(int Start, int End)> visible = text.VisibleRanges;
-            return from first in visible.Head
-                   from last in visible.Last
-                   select CocoaRange((first.Start, last.End));
-        }).IfNone(default(NSRange));
-        set => base.AccessibilityVisibleCharacterRange = value;
-    }
+    public override NSRange AccessibilityVisibleCharacterRange
+        => Text.Bind(static text => from first in text.VisibleRanges.Head
+                                    from last in text.VisibleRanges.Last
+                                    select CocoaRange((first.Start, last.End))).IfNone(default(NSRange));
 
     public override string? GetAccessibilityString(NSRange range)
         => Text.Bind(static text => text.Content).Map(content => {
@@ -240,8 +223,7 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement, IAXChart {
         }).IfNone(CGRect.Empty);
 
     public override nint GetAccessibilityLine(nint index)
-        => Text.Bind(text => text.Session.Bind(session => session.Geometry.Map(geometry =>
-            (nint)geometry.CaretAt((int)nint.Clamp(index, 0, session.Selection.Length), session.AffinityAt(int.CreateSaturating(index))).Line))).IfNone(0);
+        => Text.Bind(text => text.Session.Map(session => Line(session, (int)nint.Clamp(index, 0, session.Selection.Length)))).IfNone(0);
 
     public override NSRange GetAccessibilityRangeForLine(nint line)
         => line is >= 0 and <= int.MaxValue
@@ -254,7 +236,7 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement, IAXChart {
     public override NSRange GetAccessibilityRange(CGPoint point)
         => (from held in Current
             let text = held.Node.Text(held.Tree.Entering)
-            from local in held.Tree.LocalFromScreen(point)
+            from local in held.Tree.Located(point)
             from index in text.Geometry.Bind(geometry => geometry.CharacterAt(local))
             select CocoaRange(text.Character(index))).IfNone(default(NSRange));
 
@@ -360,18 +342,13 @@ internal sealed class AppKitAccessibilityTree(NSView pane, Func<InputEvent, bool
     }
 
     internal Option<NSObject> HitTest(CGPoint point)
-        => LocalFromScreen(point).Bind(local => Tree.HitTest(local, eligible: node => _elements.Control(node)
+        => Located(point).Bind(local => Tree.HitTest(local, eligible: node => _elements.Control(node)
             .ForAll(view => !view.IsHiddenOrHasHiddenAncestor && view.Bounds.Contains(view.ConvertPointFromView(new CGPoint(local.X, local.Y), pane)))))
             .Bind(Element).Map(element => element is NSView view ? view.GetAccessibilityHitTest(point) ?? view : element);
 
-    internal Option<SKPoint> LocalFromScreen(CGPoint point)
-        => Optional(pane.Window).Map(window => {
-            CGPoint local = pane.ConvertPointFromView(window.ConvertPointFromScreen(point), aView: null);
-            return new SKPoint((float)local.X, (float)local.Y);
-        });
+    internal Option<SKPoint> Located(CGPoint point) => pane.Located(point);
 
-    internal CGRect Screened(SKRect frame) => pane.Window is null
-        ? CGRect.Empty : NSAccessibility.GetFrameInView(pane, new CGRect(frame.Left, frame.Top, frame.Width, frame.Height));
+    internal CGRect Screened(SKRect frame) => pane.Screened(frame).IfNone(CGRect.Empty);
 
     internal Unit Clear() => Published(AccessibilityTree.Empty, [], None, []);
 
@@ -416,10 +393,6 @@ internal sealed class AppKitAccessibilityTree(NSView pane, Func<InputEvent, bool
             row: (NSAccessibilityRoles.RowRole, NSAccessibilitySubroles.TableRowSubrole),
             grid: (NSAccessibilityRoles.TableRole, None),
             menu: (NSAccessibilityRoles.MenuRole, None));
-
-    internal static bool Checkable(AccessibilityNode node) => node.Role.Toggleable || node.Role == AccessibilityRole.Radio || node.Role == AccessibilityRole.Tab;
-
-    internal static bool Modal(AccessibilityNode node) => node.Role == AccessibilityRole.Dialog;
 
     internal static Seq<AccessibilityNode> Rows(AccessibilityNode node) => node.HasGrid ? node.GridRows : node.Role == AccessibilityRole.Tree ? node.Items : [];
 

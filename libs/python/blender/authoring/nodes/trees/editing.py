@@ -11,7 +11,9 @@ from expression import Error, Ok, Option, Some
 from expression.collections import seq
 from expression.extra.result import catch
 
+from rasm.datablocks.animation import copy_animation
 from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.ids.blocks import build_id, copy_id
 from rasm.datablocks.ids.references import embedded_ids
 from rasm.datablocks.rna.structs import owning_id, rna_definition, struct_at
 from rasm.datablocks.rna.writes import write
@@ -151,6 +153,11 @@ def new_group[T: bpy.types.NodeTree](kind: type[T], name: str, /) -> Outcome[T]:
     return made.map_error(partial(Fault.of, BlenderReason.REFUSED, bpy.data.node_groups)).bind(partial(typed, kind, name))
 
 
+def copy_tree[T: bpy.types.NodeTree](tree: T, /, *, scope: ExitStack | None = None) -> Outcome[T]:
+    """Copies a node tree with keyframes and drivers of its own. Blender leaves a copy on the action of the first tree, and a node removed from either takes its keyframes from both."""
+    return build_id(copy_id(tree), lambda copy: copy_animation(tree, copy).map(lambda _: copy), scope)
+
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["active_output", "emptied", "group_tree", "new_group", "new_group_node", "new_node", "remove_item", "select_node", "set_group_tree", "tree_of"]
+__all__ = ["active_output", "copy_tree", "emptied", "group_tree", "new_group", "new_group_node", "new_node", "remove_item", "select_node", "set_group_tree", "tree_of"]

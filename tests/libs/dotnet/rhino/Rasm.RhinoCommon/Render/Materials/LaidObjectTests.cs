@@ -1,5 +1,3 @@
-using Rasm.Imaging.Pixels;
-using Rasm.Materials.Maps;
 using Rasm.Materials.Meshes;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Host;
@@ -28,19 +26,13 @@ public sealed class LaidObjectTests {
                 held.Paint("repair", new SurfaceStroke(Guid.NewGuid(), [new StrokePoint(new Point3d(2d, -9d, 1d), -Vector3d.YAxis, 0.2, 1d)])))
             from measured in Scopes.Acquired(measurement.Measure(doc, placed.Map(static row => new ReachedSurface(row, [])).Strict()))
             from laid in LaidObject.Of(doc, DesignMaterial.Definition.Default, measured[0], measurement.Measures.Reach)
-            from extent in IO.lift(laid.Extent(side: 1))
-            from charts in IO.lift(static () => Atom(Seq<LaidDomain>()))
-            from formed in laid.Formed(extent, chart => charts.SwapIO(held => held.Add(chart)).Bind(static _ => IO.lift(MaterialMaps.Of(MaterialValues.Empty))))
-            from compared in IO.lift(() => Assert.All(Assert.Single(charts.Value, chart => Faces(measured[0].Mesh, chart, formed.Extent)).Instance.Strokes["repair"],
+            from compared in IO.lift(() => Assert.All(laid.Stroked(Front(measured[0].Mesh))["repair"],
                 static point => Assert.Equal((0f, -1f), (float.Round(point.position.Z, 4), float.Round(point.facing.Z, 4)))))
             select unit).Bracket()));
 
-        static bool Faces(Mesh wall, LaidDomain chart, PixelExtent extent) {
-            MeshFace face = wall.Faces.First(face => {
-                Point2d middle = (new Point2d(wall.TextureCoordinates[face.A]) + new Point2d(wall.TextureCoordinates[face.B]) + new Point2d(wall.TextureCoordinates[face.C])) / 3d;
-                return chart.Window.Contains((int)(middle.X * extent.Width), (int)((1d - middle.Y) * extent.Height));
-            });
-            return new Plane(wall.Vertices.Point3dAt(face.A), wall.Vertices.Point3dAt(face.B), wall.Vertices.Point3dAt(face.C)).Normal * -Vector3d.YAxis > 0.5;
+        static int[] Front(Mesh wall) {
+            Point3d[] corners = [.. wall.Faces.ToIntArray(asTriangles: true).Select(wall.Vertices.Point3dAt)];
+            return [.. Enumerable.Range(0, corners.Length / 3).Where(face => new Plane(corners[3 * face], corners[(3 * face) + 1], corners[(3 * face) + 2]).Normal * -Vector3d.YAxis > 0.5)];
         }
     }
 }

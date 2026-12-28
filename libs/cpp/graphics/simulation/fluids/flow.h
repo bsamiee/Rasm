@@ -63,7 +63,11 @@ static_assert(sizeof(simulation_fluid_parameters) == 68U && alignof(simulation_f
 
 #pragma clang assume_nonnull begin
 
-typedef enum __attribute__((enum_extensibility(closed))) simulation_solver : uint32_t { simulation_solver_automatic, simulation_solver_multigrid, simulation_solver_transform } simulation_solver;
+typedef enum __attribute__((enum_extensibility(closed))) simulation_solver : uint32_t {
+    simulation_solver_automatic MEANING("The transform where no wall stands in the flow and all of it is about as heavy, multigrid elsewhere"),
+    simulation_solver_multigrid MEANING("Cycles over ever coarser grids, for any walls and any mix of heavy and light matter"),
+    simulation_solver_transform MEANING("Exact, for a box without walls. It moves hot and cold matter alike")
+} simulation_solver;
 
 typedef enum __attribute__((enum_extensibility(closed))) simulation_quantity : uint32_t {
     simulation_quantity_velocity MEANING("Three lanes in m/s, each on the lower face of a cell along its axis"),
@@ -79,7 +83,7 @@ typedef enum __attribute__((enum_extensibility(closed))) simulation_quantity : u
     simulation_quantity_openness MEANING("Share of each cell no wall fills, in a flow that has held bodies"),
     simulation_quantity_vorticity MEANING("Twice the rate at which the flow turns about each axis, then its length, in 1/s, in a flow that tracks it"),
     simulation_quantity_divergence MEANING("Volume that leaves each volume in a second, in 1/s, in a flow that tracks it"),
-    simulation_quantity_motion MEANING("Velocity at the middle of each cell, in m/s, in a flow that tracks it. simulation_fluid_motion_read gives it as a picture where the flow is one cell deep")
+    simulation_quantity_motion MEANING("Velocity at the middle of each cell, in m/s, in a flow that tracks it")
 } simulation_quantity;
 
 enum { simulation_quantity_count = simulation_quantity_motion + 1 };

@@ -72,7 +72,7 @@ internal sealed record Inlet(Seq<Port> Ports, Func<Solving, Fin<object?>> Read) 
 
     private static Inlet Indexed(Slot slot) {
         Port<int> port = slot.Leaf<int>(Access.Twig, Requirement.MustExist,
-            new Wire<int> { Source = Some<Func<Port, Parameter<int>>>(static held => new IntegerParameter(held.Nomen, held.Access) { IsIndex = true }) });
+            new PortCodec<int> { Source = Some<Func<Port, Parameter<int>>>(static held => new IntegerParameter(held.Nomen, held.Access) { IsIndex = true }) });
         return new([port], at => {
             Port bound = at.Ports.Bound(Side.Input, port);
             return from index in at.Layout.Located(bound, Side.Input)
@@ -117,8 +117,8 @@ internal sealed record Inlet(Seq<Port> Ports, Func<Solving, Fin<object?>> Read) 
 
     private sealed class Input(Slot slot) : IShapeReader<Inlet> {
         public Inlet Read<T>() where T : notnull
-            => Wire.For<T>(Side.Input).Match(
-                Some: wire => Item<T>(slot, wire),
+            => PortCodec.For<T>(Side.Input).Match(
+                Some: codec => Item<T>(slot, codec),
                 None: () => slot.Holds(typeof(T)) ? Failed(slot.Repeated(typeof(T)))
                     : Slot.Element(typeof(T)).Map(inner => inner.Read(new Carried(slot, typeof(T)))).IfNone(() => StateShape.Of<T>() switch {
                         StateShape.Sequence { Element: var element } => element.Read(new Collection<T>(slot)),
@@ -131,39 +131,39 @@ internal sealed record Inlet(Seq<Port> Ports, Func<Solving, Fin<object?>> Read) 
                     }));
     }
 
-    private static Inlet Item<T>(Slot slot, Wire wire) where T : notnull
-        => Single<T>(slot, wire, Access.Item, Requirement.MustExist,
+    private static Inlet Item<T>(Slot slot, PortCodec codec) where T : notnull
+        => Single<T>(slot, codec, Access.Item, Requirement.MustExist,
             static held => Conversions.Cast<Pear<T>>(held, typeof(T)).Map(static object? (pear) => pear.Item));
 
     private static Inlet Supplied(Slot slot, Inlet inlet, Option<object> absent = default)
         => slot.Vacant
             ? inlet with {
                 Read = at => inlet.Ports.Map(port => at.Ports.Bound(Side.Input, port)).Strict() switch {
-                    var ports => (ports.ForAll(static port => port.IsSettled) ? Fin.Succ(true)
+                    var ports => (ports.ForAll(static port => port.IsSettled) ? Fin.Succ(value: true)
                             : ports.Traverse(port => port.Arrives(at)).As().Map(static held => held.Exists(static arrived => arrived)))
                         .Bind(supplied => supplied ? inlet.Read(at) : Fin.Succ<object?>(absent.ValueUnsafe())),
                 },
             }
             : inlet;
 
-    private static Inlet Single<T>(Slot slot, Wire wire, Access access, Requirement requirement, Func<object?, Fin<object?>> shape) where T : notnull {
-        Port<T> port = slot.Leaf<T>(access, requirement, wire);
+    private static Inlet Single<T>(Slot slot, PortCodec codec, Access access, Requirement requirement, Func<object?, Fin<object?>> shape) where T : notnull {
+        Port<T> port = slot.Leaf<T>(access, requirement, codec);
         return new([port], at => at.Ports.Bound(Side.Input, port).Read(at).Bind(shape)) { Project = shape };
     }
 
     private sealed class Carried(Slot slot, Type carrier) : IShapeReader<Inlet> {
         public Inlet Read<T>() where T : notnull
-            => Wire.For<T>(Side.Input).Map(wire => carrier switch {
-                var type when type == typeof(Option<T>) => Single<T>(slot, wire, Access.Item, Requirement.MayBeMissing,
+            => PortCodec.For<T>(Side.Input).Map(codec => carrier switch {
+                var type when type == typeof(Option<T>) => Single<T>(slot, codec, Access.Item, Requirement.MayBeMissing,
                     static Fin<object?> (held) => Optional(held as Pear<T>).Map(static pear => pear.Item)),
-                var type when type.GetGenericTypeDefinition() == typeof(Tagged<,>) => StateShape.Of(type.GenericTypeArguments[1]).Read(new Tagging<T>(slot, wire)),
-                _ => Single<T>(slot, wire, Slot.AccessOf<T>(carrier), carrier == typeof(Pear<T>) ? Requirement.MustExist : Requirement.MayBeMissing, static Fin<object?> (value) => value),
+                var type when type.GetGenericTypeDefinition() == typeof(Tagged<,>) => StateShape.Of(type.GenericTypeArguments[1]).Read(new Tagging<T>(slot, codec)),
+                _ => Single<T>(slot, codec, Slot.AccessOf<T>(carrier), carrier == typeof(Pear<T>) ? Requirement.MustExist : Requirement.MayBeMissing, static Fin<object?> (value) => value),
             }).IfNone(() => Failed(slot.Missing(typeof(T))));
     }
 
-    private sealed class Tagging<TItem>(Slot slot, Wire wire) : IShapeReader<Inlet> where TItem : notnull {
+    private sealed class Tagging<TItem>(Slot slot, PortCodec codec) : IShapeReader<Inlet> where TItem : notnull {
         public Inlet Read<T>() where T : notnull
-            => Single<TItem>(slot, wire, Access.Item, Requirement.MustExist, static held => Conversions.Cast<Pear<TItem>>(held, typeof(TItem))
+            => Single<TItem>(slot, codec, Access.Item, Requirement.MustExist, static held => Conversions.Cast<Pear<TItem>>(held, typeof(TItem))
                 .Bind(static pear => Tagged.Of<TItem, T>(pear)).Map(static object? (tagged) => tagged));
     }
 
@@ -171,10 +171,10 @@ internal sealed record Inlet(Seq<Port> Ports, Func<Solving, Fin<object?>> Read) 
 
     private sealed class Collection<TCollection>(Slot slot, bool optional = false) : IShapeReader<Inlet> where TCollection : notnull {
         public Inlet Read<T>() where T : notnull
-            => Wire.For<T>(Side.Input).Match(
-                Some: wire => optional
-                    ? Items<T, Option<T>>(wire, static twig => toSeq(twig.Pears).Map(static pear => Optional(pear).Map(static item => item.Item)).Strict())
-                    : Items<T, T>(wire, static twig => toSeq(twig.NonNullItems).Strict()),
+            => PortCodec.For<T>(Side.Input).Match(
+                Some: codec => optional
+                    ? Items<T, Option<T>>(codec, static twig => toSeq(twig.Pears).Map(static pear => Optional(pear).Map(static item => item.Item)).Strict())
+                    : Items<T, T>(codec, static twig => toSeq(twig.NonNullItems).Strict()),
                 None: () => (optional, StateShape.Of<T>()) switch {
                     (false, StateShape.Sequence { Element: var inner }) => inner.Read(new Branches(slot, typeof(TCollection), column: false)),
                     (false, StateShape.Maybe { Inner: var inner }) when Slot.Argument(typeof(T), typeof(Option<>)).IsSome => inner.Read(new Collection<TCollection>(slot, optional: true)),
@@ -183,20 +183,20 @@ internal sealed record Inlet(Seq<Port> Ports, Func<Solving, Fin<object?>> Read) 
                         => Failed(slot.Missing(typeof(TCollection))),
                 });
 
-        private Inlet Items<T, TItem>(Wire wire, Func<Twig<T>, Seq<TItem>> items) where T : notnull where TItem : notnull
+        private Inlet Items<T, TItem>(PortCodec codec, Func<Twig<T>, Seq<TItem>> items) where T : notnull where TItem : notnull
             => (typeof(TCollection) == typeof(Seq<TItem>)
                     ? Some<Func<Seq<TItem>, object>>(static values => values)
                     : StateShape.Collection<TCollection, TItem>().Bind(static form => form.Made)
                         .Map(static make => new Func<Seq<TItem>, object>(values => make(values))))
-                .Map(make => Single<T>(slot, wire, Access.Twig, Requirement.MayBeMissing, held => Conversions.Cast<Twig<T>>(held, slot.Key)
+                .Map(make => Single<T>(slot, codec, Access.Twig, Requirement.MayBeMissing, held => Conversions.Cast<Twig<T>>(held, slot.Key)
                     .Map(object? (twig) => make(items(twig)))))
                 .IfNone(() => Failed(slot.Missing(typeof(TCollection))));
     }
 
     private sealed class Column(Slot slot) : IShapeReader<Inlet> {
         public Inlet Read<T>() where T : notnull
-            => Wire.For<T>(Side.Input).Match(
-                Some: wire => Single<T>(slot, wire, Access.Twig, Requirement.MayBeMissing, static held => Conversions.Cast<Twig<T>>(held, typeof(T))
+            => PortCodec.For<T>(Side.Input).Match(
+                Some: codec => Single<T>(slot, codec, Access.Twig, Requirement.MayBeMissing, static held => Conversions.Cast<Twig<T>>(held, typeof(T))
                     .Map(static object? (twig) => toSeq(twig.Pears).Map(static object? (pear) => pear is null ? null : pear.Item).Strict())),
                 None: () => StateShape.Of<T>() is StateShape.Sequence sequence
                     ? sequence.Element.Read(new Branches(slot, typeof(T), column: true)) : Failed(slot.Missing(typeof(T))));
@@ -204,8 +204,8 @@ internal sealed record Inlet(Seq<Port> Ports, Func<Solving, Fin<object?>> Read) 
 
     private sealed class Branches(Slot slot, Type carrier, bool column) : IShapeReader<Inlet> {
         public Inlet Read<T>() where T : notnull
-            => Wire.For<T>(Side.Input).Filter(_ => carrier == (column ? typeof(Seq<T>) : typeof(Seq<Seq<T>>)))
-                .Map(wire => Single<T>(slot, wire, Access.Tree, Requirement.MayBeMissing, held => Conversions.Cast<Tree<T>>(held, typeof(T))
+            => PortCodec.For<T>(Side.Input).Filter(_ => carrier == (column ? typeof(Seq<T>) : typeof(Seq<Seq<T>>)))
+                .Map(codec => Single<T>(slot, codec, Access.Tree, Requirement.MayBeMissing, held => Conversions.Cast<Tree<T>>(held, typeof(T))
                     .Map(static tree => toSeq(tree.AllTwigs).Map(static twig => toSeq(twig.NonNullItems).Strict()).Strict())
                     .Map(object? (rows) => column ? rows.Map(static object? (row) => row).Strict() : rows)))
                 .IfNone(() => Failed(slot.Missing(carrier)));

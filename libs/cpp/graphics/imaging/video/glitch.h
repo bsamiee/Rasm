@@ -47,13 +47,16 @@ typedef struct SUBJECT(age) Glitch {
     imaging_glitch_layout layout;
     float divided PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of nested blocks that divide in four again, down to the finest level");
     packed_float2 shift PARAMETER(parameter_unit_short_side, 0.0F, 16.0F, "Farthest a block moves its picture across and down") USUAL(0.0F, 0.2F);
-    packed_float2 freeze MEANING("Share of its picture a block replaces across and down by the line through its center, 1 along both leaving one color");
-    packed_float2 speeds
-        MEANING("Short sides the picture of motion moves in a second where its blocks start to break, and the faster ones where all of them do. 0 for both breaks blocks wherever they fall");
-    packed_float2 heading MEANING("Unit vector lines run along and slide in, 1 across and 0 down for the lines of a screen");
+    packed_float2 freeze PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its picture a block replaces across and down by the line through its center, 1 along both leaving one color");
+    packed_float2 speeds PARAMETER(parameter_unit_per_second,
+        0.0F,
+        __FLT_MAX__,
+        "Short sides the picture of motion moves in a second where its blocks start to break, and the faster ones where all of them do. 0 for both breaks blocks wherever they fall") USUAL(0.0F, 2.0F);
+    packed_float2 heading PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Unit vector lines run along and slide in, 1 across and 0 down for the lines of a screen");
     packed_float2 split PARAMETER(parameter_unit_short_side, -16.0F, 16.0F, "Offset between the color channels, right and down") USUAL(-0.05F, 0.05F);
-    packed_float3 lean MEANING("Share of the split red, green and blue take, against its direction when negative");
-    packed_float3 follow MEANING("Share of a block's movement red, green and blue take");
+    packed_float3 lean PARAMETER(parameter_unit_one, -16.0F, 16.0F, "Share of the split red, green and blue take, against its direction when negative") LANES("red", "green", "blue")
+        USUAL(-1.5F, 1.5F);
+    packed_float3 follow PARAMETER(parameter_unit_one, -16.0F, 16.0F, "Share of a block's movement red, green and blue take") LANES("red", "green", "blue") USUAL(0.0F, 1.0F);
     Light_weights light MEANING("Shares of red, green and blue in the luma a bend tells from color");
     float aspect PARAMETER(parameter_unit_one, 0.001F, 1000.0F, "Width of a block over its height") USUAL(0.25F, 8.0F);
     float snap PARAMETER(parameter_unit_short_side, 0.0F, 1.0F, "Grid blocks and lines move on, taken to whole pixels, so a picture torn twice stays as sharp. 0 for none") USUAL(0.0F, 0.02F);
@@ -68,8 +71,8 @@ typedef struct SUBJECT(age) Glitch {
     float joint PARAMETER(parameter_unit_short_side, 0.0F, 1.0F, "Height over which a strip passes into the next by a slanted step, 0 for a clean cut") USUAL(0.0F, 0.01F);
     float jitter PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share by which the split varies from one held frame to the next");
     float smear PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the split its channels streak along");
-    float luma MEANING("Share of the bend luma takes inside a block");
-    float chroma MEANING("Share of the bend color differences take inside a block");
+    float luma PARAMETER(parameter_unit_one, -16.0F, 16.0F, "Share of the bend luma takes inside a block") USUAL(0.0F, 1.0F);
+    float chroma PARAMETER(parameter_unit_one, -16.0F, 16.0F, "Share of the bend color differences take inside a block") USUAL(0.0F, 1.0F);
     float stops PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Range of the bend's exponent in stops");
     float wraps PARAMETER(parameter_unit_one, 0.0F, 64.0F, "Times the luma of a block runs through its range, which turns form into contour stripes. 0 leaves it") USUAL(0.0F, 16.0F);
     float fall PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of each run spent coming back down, 0 to drop at once and 0.5 to mirror");

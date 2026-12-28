@@ -24,7 +24,7 @@ namespace Rasm.RhinoCommon.UI.Panes;
 
 internal sealed class ViewportPaneHost : IPaneHost {
     private readonly ConditionalWeakTable<object, Task<Fin<Unit>>> _pending = [];
-    private readonly IOverlayHost _docked;
+    private readonly OverlayHost _docked;
     private readonly Option<RhinoDoc> _doc;
     private readonly Option<ViewportArea> _area;
     private readonly bool _readsDepth;
@@ -34,14 +34,14 @@ internal sealed class ViewportPaneHost : IPaneHost {
     private Presentation _overlaid = Presentation.Empty;
     private Option<uint> _pointedView;
 
-    private ViewportPaneHost(IOverlayHost docked, Option<RhinoDoc> doc, Option<ViewportArea> area, bool readsDepth)
+    private ViewportPaneHost(OverlayHost docked, Option<RhinoDoc> doc, Option<ViewportArea> area, bool readsDepth)
         => (_docked, _doc, _area, _readsDepth) = (docked, doc, area, readsDepth);
 
     internal IO<Unit> Presented { private get; set; } = unitIO;
 
     // --- [LIFECYCLE]
 
-    internal static IO<ViewportPaneHost> Open(IOverlayHost docked, Option<RhinoDoc> doc, Option<ViewportArea> area = default, bool readsDepth = false)
+    internal static IO<ViewportPaneHost> Open(OverlayHost docked, Option<RhinoDoc> doc, Option<ViewportArea> area = default, bool readsDepth = false)
         => Scopes.Transfer(() => new ViewportPaneHost(docked, doc, area, readsDepth), static host => host.Watches.Scoped(Optional(host._scope)).Map(_ => host));
 
     private IO<Unit> Watches

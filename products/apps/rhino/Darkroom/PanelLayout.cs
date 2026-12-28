@@ -38,7 +38,7 @@ internal static class PanelLayout {
             Strokes = Seq(new Stroke(PanelInterface.Inked(Fraction.Create(0.31f)))),
             Lengths = [(LengthProperty.Extent, new StyleLength(34f)), (LengthProperty.Radius, new StyleLength(5f))],
             States = [(StyleState.Hovered, new ViewStyle { Strokes = Seq(new Stroke(s_ink)) }),
-                (StyleState.Pressed, new ViewStyle { Fills = Seq<Paint>(new Paint.Solid(PanelInterface.Inked(Fraction.Create(0.145f)))) })],
+                (StyleState.Pressed, new ViewStyle { Fills = Seq<Paint>(PanelInterface.Inked(Fraction.Create(0.145f))) })],
         };
         View body = new View.Flex(axis, title.Cons(wide ? sections.Map(static section => section.BoxSizing.Width is Sizing.Fixed ? section
             : new View.Scroll(PhysicalAxis.Vertical, section.Stretched(PhysicalAxis.Horizontal)) {
@@ -84,9 +84,22 @@ internal static class PanelLayout {
         };
     }
 
-    internal static View Section(string caption, Seq<View> rows, Option<View> reading = default)
-        => new Disclosure(new Heading(caption) { Role = TypeRole.Heading, Actions = reading.ToSeq() },
-            () => new View.Flex(PhysicalAxis.Vertical, rows) { Gap = new StyleLength(0f) }.Stretched(PhysicalAxis.Horizontal)) { Divided = true };
+    internal static View Section(string caption, Seq<View> rows, Seq<View> actions = default, Option<string> summary = default, StyleLength? gap = null)
+        => new Disclosure(new Heading(caption) { Role = TypeRole.Heading, Along = PhysicalAxis.Horizontal, Summary = summary, Actions = actions },
+            () => new View.Flex(PhysicalAxis.Vertical, rows) { Gap = gap ?? new StyleLength(0f) }.Stretched(PhysicalAxis.Horizontal)) { Divided = true };
+
+    [Description("Two parts of a page under a heading, beside each other where they fit, over actions that stay in sight")]
+    internal static View Columns(Option<View> heading, View first, View second, Seq<View> actions, PhysicalAxis axis) {
+        Sizing half = Sizing.Fill with { Min = new StyleLength { Controls = 7f } };
+        View narrow = Column([.. heading.ToSeq(), first, second], Sizing.Fill);
+        View wide = new View.Flex(PhysicalAxis.Vertical, [.. heading.ToSeq(),
+            new View.Flex(PhysicalAxis.Horizontal, Column([first], half), Column([second], half)) { Gap = Gap.Group }.Grown()]) { Gap = Gap.Group }.Grown();
+        return new View.Flex(PhysicalAxis.Vertical, axis == PhysicalAxis.Vertical ? narrow : new View.Fitted(wide, narrow).Grown(), Rule,
+            new View.Flex(PhysicalAxis.Horizontal, actions) { Align = UnitPoint.Center, Gap = Gap.Float, Width = Sizing.Fill }) { Gap = Gap.Row }.Grown();
+
+        static View Column(Seq<View> children, Sizing width)
+            => new View.Scroll(PhysicalAxis.Vertical, new View.Flex(PhysicalAxis.Vertical, children) { Gap = Gap.Group }) { Width = width, Height = Sizing.Fill };
+    }
 
     internal static View Rule { get; } = PanelInterface.Rule(PhysicalAxis.Horizontal);
 

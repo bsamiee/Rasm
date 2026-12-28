@@ -88,6 +88,7 @@ class EffectCatalog(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Effects on offer in processing order, with the groups that keep an end of the stack.
 
     `closing` is the effect that forms the picture for a display. Phases before the one that holds it work on scene-linear light, and no edit moves their effects behind it.
+    Effects that rank behind it read display color, so a scene that runs one of them has it as well.
     """
 
     phases: tuple[Phase, ...]
@@ -120,6 +121,19 @@ class EffectCatalog(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def exclusive[R: CompositorRecord](self, effect: CompositorEffect[R], /) -> bool:
         """Whether a stack holds one effect of this rank at a time."""
         return self._ranks[effect.kind][2]
+
+    def forms(self, entries: Iterable[Entry], /) -> bool:
+        """Whether one of these forms the picture for a display."""
+        return self.closing is not None and any(type(entry.record) is self.closing.record for entry in entries)
+
+    def reads_display(self, kind: Identifier, /) -> bool:
+        """Whether effects of a kind read display color, as those do that rank behind the one that forms the picture for a display."""
+        return self.closing is not None and kind in self.keyed and self.rank(self.keyed[kind]) > self.rank(self.closing)
+
+    def unformed(self, kinds: Iterable[Identifier], /) -> bool:
+        """Whether effects of these kinds read display color with none among them that forms the picture."""
+        held = frozenset(kinds)
+        return self.closing is not None and self.closing.kind not in held and any(map(self.reads_display, held))
 
     @cached_property
     def form(self) -> TypeForm[CompositorRecord]:
@@ -295,25 +309,28 @@ class EffectSequence[O: bpy.types.Scene | bpy.types.Strip](msgspec.Struct, froze
         """Puts an effect at its place in the processing order, and makes it the active one of a scene.
 
         Where its rank takes one effect at a time, the one there changes to the entry. An effect of another kind goes, and
-        leaves its position, flags, blend, masks and the keyframes on them, unless the entry states its own.
+        leaves its position, flags, blend, masks and the keyframes on them, unless the entry states its own. In a scene, one that
+        reads display color brings the effect that forms the picture for a display with it, as `SceneEffects.settle` does.
 
         Returns:
             The effect in place, or a fault that leaves what runs the effects as it was.
         """
 
-        def placed(effect: CompositorEffect[R]) -> Outcome[PlacedEffect[R]]:
+        def placed(effect: CompositorEffect[R], rollback: ExitStack) -> Outcome[PlacedEffect[R]]:
             rivals = (held for held in self._slotted if self.catalog.exclusive(effect) and self.catalog.rank(held.effect) == self.catalog.rank(effect))
             rival = next(rivals, None)
             if rival is None:
                 index = self.catalog.position(self._order, effect)
                 order = (*self._order[:index], effect.kind, *self._order[index:])
-                return self.catalog.check_order(order, effect.title).bind(lambda _: self._added(effect, entry, index, name, scope))
+                return self.catalog.check_order(order, effect.title).bind(lambda _: self._added(effect, entry, index, name, rollback))
             if rival.effect.kind == effect.kind:
                 same = self._held(effect, rival.owner)
                 return same.write(entry, scope=scope).map(lambda _: same)
             return self._replaced(rival, effect, entry, name, scope)
 
-        return self.catalog.find(type(entry.record)).bind(placed).bind(lambda held: self.settle(scope=scope).map(lambda _: held))
+        with ExitStack() as rollback:
+            made = self.catalog.find(type(entry.record)).bind(lambda effect: placed(effect, rollback))
+            return commit(made.bind(lambda held: self.settle(scope=rollback).map(lambda _: held)), rollback, scope)
 
     def _replaced[R: CompositorRecord](self, rival: PlacedEffect, effect: CompositorEffect[R], entry: Entry[R], name: str | None, scope: ExitStack | None, /) -> Outcome[PlacedEffect[R]]:
         def inherited(prior: Entry) -> Entry[R]:
@@ -379,7 +396,11 @@ class EffectSequence[O: bpy.types.Scene | bpy.types.Strip](msgspec.Struct, froze
 
     def remove(self, name: str, /) -> Outcome[None]:
         """Removes an effect with its keyframes, drivers and group, and gives back the settings it held."""
-        return self._slot(name).bind(self._dropped).bind(lambda _: self.settle()).map(lambda _: None)
+        return self.clear((name,)).map(lambda _: None)
+
+    def clear(self, names: Iterable[str], /) -> Outcome[bool]:
+        """Removes the effects of these names together and then settles what stays, answering whether anything changed."""
+        return accumulated(self._slot(name).bind(self._dropped) for name in names).bind(lambda gone: self.settle().map(lambda settled: settled or bool(gone)))
 
     def _dropped(self, held: PlacedEffect, /) -> Outcome[None]:
         return held.group.bind(lambda tree: self._removed(held).bind(lambda _: Ok(None) if tree.users else remove_ids((tree,)).map(lambda _: None)))
@@ -454,9 +475,8 @@ class SceneEffects(EffectSequence[bpy.types.Scene], frozen=True, dict=True):
                 for name in requested
             )
             with keeping_active(self.scene), ExitStack() as rollback:
-                return commit(
-                    names.bind(lambda _: completed(self._brought(name, entry, rollback) for name, entry in requested.items())).bind(lambda _: self._arranged(desired, rollback)), rollback, scope
-                ).bind(lambda _: self.settle(scope=scope).map(lambda _: True))
+                brought = names.bind(lambda _: completed(self._brought(name, entry, rollback) for name, entry in requested.items()))
+                return commit(brought.bind(lambda _: self._arranged(desired, rollback)).bind(lambda _: self.settle(scope=rollback)), rollback, scope).map(lambda _: True)
 
         return self.read().bind(offered)
 
@@ -485,9 +505,38 @@ class SceneEffects(EffectSequence[bpy.types.Scene], frozen=True, dict=True):
 
     @override
     def settle(self, *, scope: ExitStack | None = None) -> Outcome[bool]:
-        """Brings the settings effects hold on the scene and on the cameras to what the ones in use need."""
-        used = self.catalog.used(self.scene, self.namespace) if self.scene.is_editable else ()
-        return hold_settings(self.scene, self.namespace, (effect.holds for effect in used), scope=scope)
+        """Brings the settings effects hold on the scene and on the cameras to what the ones in use need.
+
+        Where one of them reads display color and nothing forms the picture, the effect that does comes in ahead of it. It starts from the view of the scene, so the picture looks as it did.
+
+        Returns:
+            Whether anything changed, or a fault that leaves the scene as it was.
+        """
+        closing = self.catalog.closing
+
+        def held(within: ExitStack | None) -> Outcome[bool]:
+            used = self.catalog.used(self.scene, self.namespace) if self.scene.is_editable else ()
+            return hold_settings(self.scene, self.namespace, (effect.holds for effect in used), scope=within)
+
+        if closing is None or not self.scene.is_editable or not self.catalog.unformed(placed.effect.kind for placed in self.entries()):
+            return held(scope)
+        with keeping_active(self.scene), ExitStack() as rollback:
+            viewed = held(rollback).bind(lambda _: closing.seeded(self.scene))
+            formed = viewed.bind(lambda record: self._added(closing, Entry(record), self.catalog.position(self._order, closing), None, rollback))
+            return commit(formed.bind(lambda _: held(rollback)), rollback, scope).map(lambda _: True)
+
+    @override
+    def remove(self, name: str, /) -> Outcome[None]:
+        """Removes an effect with its keyframes, drivers and group, and gives back the settings it held.
+
+        Returns:
+            Nothing, or a fault, as for the one effect that forms the picture for a display while others read it there.
+        """
+        kinds = {held.owner.name: held.effect.kind for held in self.entries()}
+        staying = {other: kind for other, kind in kinds.items() if other != name}
+        readers = ", ".join(other for other, kind in staying.items() if self.catalog.reads_display(kind))
+        needed = self.catalog.unformed(staying.values()) and not self.catalog.unformed(kinds.values())
+        return Error(Fault.of(BlenderReason.REFUSED, name, f"{readers} read the picture it forms")) if needed else super().remove(name)
 
     @override
     def repair(self) -> Outcome[bool]:

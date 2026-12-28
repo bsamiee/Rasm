@@ -11,7 +11,7 @@ from typing import Final, Literal
 import bpy
 from expression import Error, Ok
 from expression.collections import seq
-from MaterialX.PyMaterialXCore import createDocument, Document, Node
+from MaterialX.PyMaterialXCore import createDocument, Document, MATERIAL_TYPE_STRING, Node, PortElement, SURFACE_MATERIAL_NODE_STRING, ValueElement
 from MaterialX.PyMaterialXFormat import writeToXmlString
 import msgspec
 from msgspec import Struct
@@ -24,11 +24,12 @@ from rasm.datablocks.rna.values import length_scale
 from rasm.image_data.color import working_space
 from rasm.image_data.images import image_colorspace, read_image
 from rasm.image_data.pixels import read_pixels
+from rasm.image_data.settings import ImageSettings
 from rasm.materials.baking.cycles import Bake, bake_maps
 from rasm.materials.baking.positions import uv_densities
 from rasm.materials.interchange.closures import read_closure, shader_writer
 from rasm.materials.interchange.trees import float_values, live_tree, LiveTree
-from rasm.materials.interchange.values import Frame, InexpressibleError, Receiver, Scene, value_reader, value_writer
+from rasm.materials.interchange.values import Frame, InexpressibleError, Receiver, Scene, texture_box, value_reader, value_writer
 from rasm.materials.slots import assign_material
 from rasm.materials.surfaces.closures import mix_shader
 from rasm.materials.surfaces.fields import REFERENCE_WHITE
@@ -49,6 +50,7 @@ from rasm.records.transactions import commit
 from rasm.textures.errors import MaterialXError, TextureReason
 from rasm.textures.materials.profiles import Delivery
 from rasm.textures.materialx.documents import data_library, read_document
+from rasm.textures.materialx.networks import Network
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -176,7 +178,7 @@ def material_document(name: str, live: LiveTree, frame: Frame, /, *, method: str
     document = createDocument()
     document.setDataLibrary(data_library())
     document.setColorSpace("lin_rec709")
-    worn = document.addMaterialNode(document.createValidChildName(name))
+    worn = Network(document).placed(SURFACE_MATERIAL_NODE_STRING, name, "material", MATERIAL_TYPE_STRING)
     value, kept = value_writer(document, live, frame)
     shader, terminals = shader_writer(document, live, frame, value, kept), live.terminals
     if "Displacement" in terminals:
@@ -189,7 +191,7 @@ def material_document(name: str, live: LiveTree, frame: Frame, /, *, method: str
         try:
             made = shader(terminal, held)
         except InexpressibleError as cause:
-            frame.told(name, f"its {terminal.lower()}", str(cause), reason=TextureReason.OMITTED)
+            frame.told(name, f"its {terminal.lower()}", str(cause), TextureReason.OMITTED)
         else:
             owner = document.addNode("volumematerial", f"{worn.getName()}_volume", "material") if terminal == "Volume" else worn
             owner.setConnectedNode(f"{terminal.lower()}shader", made)
@@ -214,10 +216,8 @@ def _worn(context: bpy.types.Context, wearer: bpy.types.Object | None, /) -> Rec
     if not isinstance(held, bpy.types.Mesh):
         return Receiver(world_scale=scale)
     charts = {layer.name: "" if layer.active_render is True else layer.name for layer in held.uv_layers}
-    source = wearer.data if isinstance(wearer.data, bpy.types.Mesh) else held
-    size, center = (numpy.asarray(lanes, dtype=numpy.float64) for lanes in (source.texspace_size, source.texspace_location))
     densities = {charts[name]: density / scale for name, density in uv_densities(held).items()}
-    return Receiver(world_scale=scale, charts=charts, densities=densities, bounds=(float_values(center - size), float_values(2.0 * size)))
+    return Receiver(world_scale=scale, charts=charts, densities=densities, bounds=texture_box(wearer.data if isinstance(wearer.data, bpy.types.Mesh) else held))
 
 
 # --- [IMAGES]
@@ -275,17 +275,20 @@ def import_materialx(
     """
     worn, meters = _worn(context, receiver), length_scale(context.scene)
 
+    def titled(node: Node, /) -> str:
+        return node.getAttribute(ValueElement.UI_NAME_ATTRIBUTE) or node.getName()
+
     def selected(document: Document, /) -> Outcome[Node]:
-        materials = tuple(node for node in document.getMaterialNodes() if node.getCategory() == "surfacematerial") or tuple(document.getMaterialNodes())
-        match tuple(node for node in materials if material_path is None or material_path.lstrip("/") in {node.getNamePath(), f"MaterialX/Materials/{node.getName()}"}):
+        materials = tuple(node for node in document.getMaterialNodes() if node.getCategory() == SURFACE_MATERIAL_NODE_STRING) or tuple(document.getMaterialNodes())
+        match tuple(node for node in materials if material_path is None or material_path.lstrip("/") in {titled(node), node.getNamePath(), f"MaterialX/Materials/{node.getName()}"}):
             case (node,):
                 return Ok(node)
             case found:
-                return Error(Fault.of(Reason.OUTSIDE, path, tuple(node.getNamePath() for node in found or materials), member=material_path or "one MaterialX material"))
+                return Error(Fault.of(Reason.OUTSIDE, path, tuple(map(titled, found or materials)), member=material_path or "one MaterialX material"))
 
     def planned(node: Node, /) -> Outcome[tuple[str, MaterialPlan]]:
-        scene = Scene(meters_per_unit=meters, white_luminance=white_luminance, receiver=worn, load=lambda file, settings: FileImage(path=file, settings=settings))
-        return material_plan(node.getDocument(), node, scene).map(lambda plan: (node.getName(), plan))
+        scene = Scene(meters_per_unit=meters, white_luminance=white_luminance, receiver=worn, load=image_file)
+        return material_plan(node.getDocument(), node, scene).map(lambda plan: (titled(node), plan))
 
     def installed(named: tuple[str, MaterialPlan], /) -> Outcome[ImportedMaterial]:
         name, plan = named
@@ -301,6 +304,15 @@ def import_materialx(
     return bpy_call(path, read_document, path).bind(selected).bind(planned).bind(installed)
 
 
+def image_file(path: str, settings: ImageSettings, /) -> FileImage:
+    """Declares the image at a path, or of every tile that is there, refusing one that is gone so that it costs its own input alone."""
+    file = Path(path)
+    tiles = file.name.replace("<UDIM>", "1[0-9][0-9][0-9]").replace("<UVTILE>", "u*_v*")
+    if not file.is_file() and not any(file.parent.glob(tiles)):
+        raise MaterialXError(path, "The image is missing")
+    return FileImage(path=path, settings=settings)
+
+
 def material_plan(document: Document, material: Node, scene: Scene, /) -> Outcome[MaterialPlan]:
     """Reads what a material of a document shows.
 
@@ -310,28 +322,26 @@ def material_plan(document: Document, material: Node, scene: Scene, /) -> Outcom
     losses, read = scene.losses, value_reader(document, scene, read_closure)
     filling = document.getNode(f"{material.getName()}_volume")
 
-    def terminal(name: str, owner: Node, /) -> Input:
-        port = owner.getActiveInput(name)
-        if port is None or not (port.getNodeName() or port.hasNodeGraphString() or port.hasOutputString()):
-            return None
+    def shown(name: str, port: PortElement | None, /) -> Input:
+        """Reads what a port of the material shows, nothing where Blender cannot hold it."""
         try:
-            return read(port).term
+            return None if port is None else read(port).term
         except MaterialXError as cause:
-            scene.told(material.getNamePath(), f"its {name.removesuffix('shader')}", str(cause), reason=TextureReason.OMITTED)
+            scene.told(material.getNamePath(), f"its {name}", str(cause), TextureReason.OMITTED)
             return None
 
-    front, back, height = (terminal(f"{name}shader", material) for name in ("surface", "backsurface", "displacement"))
+    front, back, height = (shown(name, material.getActiveInput(f"{name}shader")) for name in ("surface", "backsurface", "displacement"))
     facing = Expr.of(bpy.types.ShaderNodeNewGeometry, socket="Backfacing", socket_type=bpy.types.NodeSocketFloat)
     terms = {
         "surface": mix_shader(facing, front, back) if isinstance(front, Expr) and isinstance(back, Expr) else front,
         "displacement": height,
-        "volume": terminal("volumeshader", material if filling is None else filling),
+        "volume": shown("volume", (material if filling is None else filling).getActiveInput("volumeshader")),
     }
     if not any(isinstance(term, Expr) for term in terms.values()):
         return Error((losses[0], *losses[1:]) if losses else Fault.of(Reason.ABSENT, material.getNamePath(), member="shader"))
     method = None if height is None else converted_value(Method, material.getNamePath(), material.getAttribute("blender_displacement_method")).default_value("DISPLACEMENT")
-    thickness = product(read(port).term, 1.0 / scene.meters_per_unit) if (port := document.getOutput(THICKNESS)) is not None else None
-    return Ok(MaterialPlan({**terms, "thickness": thickness}, method, tuple(dict.fromkeys(losses))))
+    thickness = shown("thickness", document.getOutput(THICKNESS))
+    return Ok(MaterialPlan({**terms, "thickness": None if thickness is None else product(thickness, 1.0 / scene.meters_per_unit)}, method, tuple(dict.fromkeys(losses))))
 
 
 def install_material(material: bpy.types.Material, plan: MaterialPlan, namespace: str, /) -> Outcome[bpy.types.Material]:

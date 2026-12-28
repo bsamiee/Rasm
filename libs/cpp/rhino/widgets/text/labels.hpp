@@ -72,9 +72,9 @@ struct Panel_footprint {
     ON_BoundingBox box;
     std::array<double, 4> corners;
     rhino_handle list;
+    std::uint32_t part;
     std::optional<ON_Plane> plane;
     double farthest;
-    std::uint32_t part;
 
     auto overlaps(ON_BoundingBox other) const -> bool;
 

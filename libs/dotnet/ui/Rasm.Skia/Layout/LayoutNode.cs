@@ -42,7 +42,7 @@ internal sealed partial class NodeTrait {
     public static readonly NodeTrait LivePicture = new(1u << 13, static layout => layout.View is Controls.Images.LivePicture);
     public static readonly NodeTrait Opening = new(1u << 14, static layout => layout.View is View.Opening || !layout.View.Behavior.Menu.IsEmpty);
     public static readonly NodeTrait Realigning = new(1u << 15, static layout => layout.View is View.Plotted plot && layout.Style.Transition.IsNone
-        && plot.Plane.Dimensions.Exists(static dimension => dimension.Axis is Axis.Aligned) && Tweens.Timed(layout).Move.Animates);
+        && plot.Plane.Dimensions.Exists(static dimension => !dimension.Axis.Stops.IsEmpty) && Tweens.Timed(layout).Move.Animates);
 
     [UseDelegateFromConstructor]
     internal partial bool Marks(LayoutNode layout);

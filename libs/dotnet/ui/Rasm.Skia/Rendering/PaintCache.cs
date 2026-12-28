@@ -84,7 +84,7 @@ internal sealed class PaintCache(PaintDevice device, SKImageInfo target, SKSurfa
     // --- [LAYERS]
 
     internal void Enter(SKCanvas canvas, SKRect hint, SKPaint? paint, bool filtered) {
-        bool bounded = SpatialIndex.Finite(hint) && ImageRules.FinitePositive(hint.Size);
+        bool bounded = Figure.Placeable(hint) && ImageRules.FinitePositive(hint.Size);
         if (Precision is SKCanvasSaveLayerRecFlags.None) {
             _ = bounded ? canvas.SaveLayer(hint, paint) : canvas.SaveLayer(paint);
             return;
@@ -92,7 +92,7 @@ internal sealed class PaintCache(PaintDevice device, SKImageInfo target, SKSurfa
 
         if (bounded && !filtered && canvas.TotalMatrix is { Persp0: 0f, Persp1: 0f, Persp2: 1f } device) {
             SKRect mapped = device.MapRect(hint);
-            if (SpatialIndex.Finite(mapped)) {
+            if (Figure.Placeable(mapped)) {
                 SKMatrix44 matrix = canvas.TotalMatrix44;
                 canvas.ResetMatrix();
                 canvas.ClipRect(SKRect.Inflate(mapped, 1f, 1f));

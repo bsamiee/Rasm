@@ -6,6 +6,7 @@ using CsCheck;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Video;
 using Rasm.Testing;
 using Xunit;
 

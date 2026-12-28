@@ -7,6 +7,7 @@ using CommunityToolkit.HighPerformance;
 using Microsoft.Win32.SafeHandles;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Video;
 using Rasm.Storage.Digests;
 using Rasm.Storage.Files;
 using Rasm.Traversals;

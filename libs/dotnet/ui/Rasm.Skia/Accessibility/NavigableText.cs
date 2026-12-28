@@ -52,6 +52,8 @@ public sealed class NavigableText(AccessibilityNode node, Option<TextSession> en
 
     public Seq<int> Graphemes => Content.Map(static content => TextBoundaries.Graphemes(content)).IfNone([0]);
 
+    public Seq<int> Words => Content.Map(TextBoundaries.Words).IfNone([0]);
+
     public (int Start, int End) Character(int offset, bool previousAtEnd = false) {
         Seq<int> edges = Graphemes;
         int index = int.Clamp(edges.AsSpan().UpperBound(offset) - 1, 0, int.Max(0, edges.Count - (previousAtEnd ? 2 : 1)));

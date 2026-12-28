@@ -22,5 +22,5 @@ internal abstract class MaterialStudioPlugIn : IDefined<PlugInDefinition> {
     };
 
     [SupportedOSPlatform("macos")]
-    private static DesignForming Metal => new MaterialForming(TimeProvider.System);
+    private static DesignForming Metal => new MetalDesignForming(TimeProvider.System);
 }

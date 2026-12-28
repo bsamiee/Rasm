@@ -57,19 +57,18 @@ struct Film_quadrature {
 };
 
 struct Film_light {
-    float temperature;
-    const constant Film_spectrum* measured = nullptr;
+    lamp_emitter lamp;
 
-    static auto of(const constant Film_lamp& lamp, const float balance) -> Film_light {
-        return {lamp.temperature > 0.0F ? lamp.temperature : balance, lamp.spectrum.count > 0U ? &lamp.spectrum : nullptr};
+    static auto of(const lamp_emitter stated, const float balance) -> Film_light {
+        constexpr float daylight = 4000.0F;
+        const float temperature = stated.temperature > 0.0F ? stated.temperature : balance;
+        const auto body = temperature < daylight ? lamp_spectrum_thermal : lamp_spectrum_daylight;
+        return {with<&lamp_emitter::spectrum, &lamp_emitter::temperature>(stated, stated.spectrum == lamp_spectrum_color ? body : stated.spectrum, temperature)};
     }
 
     auto operator()(const float wavelength) const -> float {
-        constexpr float daylight = 4000.0F;
-        const Wavelengths at{wavelength, 0.0F};
-        return measured != nullptr      ? metal::max(Film_quadrature::covered(*measured, wavelength), 0.0F)
-               : temperature < daylight ? metal_thermal_emitter{temperature, INFINITY, 0.0F}(at).x
-                                        : metal_daylight{temperature, 1.0F}(at).x;
+        constexpr float4 places(-0.375F, -0.125F, 0.125F, 0.375F);
+        return metal::dot(lamp(Wavelengths{wavelength + cie_1931_observer.interval * places, 0.0F}), float4(0.25F));
     }
 };
 
@@ -279,7 +278,7 @@ struct Film_pipeline {
     // --- [EXPOSURE]
 
     [[gnu::always_inline]] auto metered() const -> Film_metering {
-        const Film_light balanced{negative.stock->balance};
+        const Film_light balanced = Film_light::of({}, negative.stock->balance);
         const Film_light given = scene();
         const float4 gray = Film_quadrature::integrate(float4(0.0F), [&](const uint sample) {
             const float at = Film_quadrature::wavelength(sample);

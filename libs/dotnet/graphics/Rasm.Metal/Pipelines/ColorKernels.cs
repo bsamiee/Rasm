@@ -56,13 +56,10 @@ internal static class ColorKernels {
                 offset = cdl.Offset, power = Directed(cdl.Inverted, cdl.Power),
                 saturation = Directed(cdl.Inverted, new Vector3(cdl.Saturation)).X, luma = ColorTransform.Cdl.Luma,
             })),
-            ColorTransform.FixedFunction { Style: var style } fitted when style == FixedFunctionStyle.AcesFitted => [Rational(new Tone_curve_rational_parameters {
-                tone_curve = Toned(fitted.Inverted), exposure = 0.6f, white = 1f, ceiling = 1f,
-                numerator = new Vector2(2.51f, 0.03f), denominator = new Vector3(2.43f, 0.59f, 0.14f),
-            })],
             ColorTransform.FixedFunction { Style: var style, Inverted: var inverted } => [
                 style.Map(
-                    acesFitted: new KernelRecord(ShaderFunction.ImagingToneCurveRational), pbrNeutral: KernelRecord.Of(Toned(inverted)).Called(ShaderFunction.ImagingToneCurveNeutral),
+                    acesFitted: KernelRecord.Of(Stated(ToneCurveRationalPresets.AcesFitted, Toned(inverted))).Called(ShaderFunction.ImagingToneCurveRational),
+                    pbrNeutral: KernelRecord.Of(Toned(inverted)).Called(ShaderFunction.ImagingToneCurveNeutral),
                     gamutCheck: new KernelRecord(ShaderFunction.ImagingGamutCheck), negativeDesaturation: new KernelRecord(ShaderFunction.ImagingNegativeDesaturation)),
             ],
             ColorTransform.Transfer { Function: Transfer.Linear } => [],
@@ -89,7 +86,7 @@ internal static class ColorKernels {
                 source = fit.Source.Parameters(), target = fit.Target.Parameters(), onset = fit.Onset, peak = fit.Peak, inverted = fit.Inverted.Flag,
             }).Called(ShaderFunction.ImagingGamutFit)],
             ColorTransform.SelectiveColor selective => Call(KernelRecord.Of(bind => new Selective_color_parameters {
-                families = selective.Inks.Hues.IsEmpty ? default : bind(Knotted(Families(selective.Inks.Hues))),
+                families = selective.Inks.Hues.IsEmpty ? default : bind(Families(selective.Inks.Hues)),
                 whites = Ink(selective.Inks.Whites), neutrals = Ink(selective.Inks.Neutrals), blacks = Ink(selective.Inks.Blacks),
                 luminance = selective.Working.Luminance, middle = Metering.MiddleGray, reach = selective.Inks.Reach, response = selective.Response, monochrome = selective.Monochrome,
             })),
@@ -184,11 +181,11 @@ internal static class ColorKernels {
 
     private static Ink_change Ink(InkChange change) => new() { ink = change.Ink, black = change.Black };
 
-    [Description("Density each channel gains by hue. A family holds its ink with a slope of 0, and those of a turn before and after lead across its ends")]
-    private static Seq<(Arr<Vector3> Knots, Option<float> Period)> Families(Seq<(float Center, InkChange Change)> hues) {
-        Seq<(float Center, Vector3 Density)> around = toSeq(Seq(-1f, 0f, 1f).Bind(turn => hues.Map(hue => (Center: hue.Center + turn, Density: hue.Change.Ink + new Vector3(hue.Change.Black))))
-            .OrderBy(static hue => hue.Center)).Strict();
-        return Seq(0, 1, 2).Map(channel => (toArray(around.Map(hue => new Vector3(hue.Center, hue.Density[channel], 0f))), Some(0f)));
+    [Description("Density each channel gains by hue. A turn before and after the stated one closes the curves")]
+    private static Fin<PixelFrame> Families(Seq<(float Center, InkChange Change)> hues) {
+        Seq<(float Center, InkChange Change)> ordered = toSeq(hues.OrderBy(static hue => hue.Center)).Strict();
+        Seq<(float Center, Vector3 Density)> around = Seq(-1f, 0f, 1f).Bind(turn => ordered.Map(hue => (hue.Center + turn, hue.Change.Ink + new Vector3(hue.Change.Black)))).Strict();
+        return Knotted(Seq(0, 1, 2).Map<(Arr<Vector3> Knots, Option<float> Period)>(channel => ([.. around.Map(family => new Vector3(family.Center, family.Density[channel], 0f))], Some(0f))));
     }
 
     private static unsafe (Aces_rendering Rendering, Picture Tables) Rendered((float Peak, Gamut Limit) display) {
@@ -215,7 +212,7 @@ internal static class ColorKernels {
         KernelRecord graded = KernelRecord.Of(new Imaging_selective_grade {
             turn = range.Shift, chroma = range.Saturation, density = range.Density, stops = float.Log2(range.Gain), tint = range.Tint,
             space = range.Perceived ? Imaging_hue_space.perceived : Imaging_hue_space.hexagonal, shown = range.Isolated ? Imaging_selective_view.isolated : Imaging_selective_view.graded,
-            fields = (!windows.IsEmpty).Flag, light = new Light_weights { rgb = range.Working.Luminance }, style = range.Style.Parameters(),
+            fields = (!windows.IsEmpty).Flag, light = range.Working.Weights, style = range.Style.Parameters(),
         }).Called(ShaderFunction.ImagingSelectiveGrade);
         return graded with {
             Record = Selections.Chain(input, windows, metal_pixel_alpha.premultiplied, record: graded.Record.Bytes).ThrowIfFail().Behind(graded.Record.Handles, static picture => (KernelSource)picture),
@@ -237,16 +234,13 @@ internal static class ColorKernels {
                 (metal_table_texture statistic, float white) = Leveled(drago.White, curve.Working, pass, bind);
                 return new Tone_curve_logarithmic_parameters { statistic = statistic, tone_curve = tone with { peak = drago.Scale }, white = white, bias = drago.Bias };
             }).Called(ShaderFunction.ImagingToneCurveLogarithmic),
-            (ToneCurveShape.Reinhard reinhard, var tone, var pass) => Rational(new Tone_curve_rational_parameters {
-                tone_curve = tone with { mirrored = true.Flag }, exposure = 1f, role = Tone_curve_white.bent, ceiling = float.MaxValue, numerator = Vector2.UnitY, denominator = new Vector3(0f, 1f, 1f),
-            }, reinhard.White, curve.Working, pass),
-            (ToneCurveShape.Hable hable, var tone, var pass) => Rational(new Tone_curve_rational_parameters {
-                tone_curve = tone, exposure = 1f, role = Tone_curve_white.scaled, ceiling = float.MaxValue,
-                numerator = new Vector2(hable.A * (1f - hable.E / hable.F), hable.B * (hable.C - hable.E / hable.F)), denominator = new Vector3(hable.A, hable.B, hable.D * hable.F),
-            }, hable.White, curve.Working, pass),
+            (ToneCurveShape.Reinhard reinhard, var tone, var pass) => Rational(Stated(ToneCurveRationalPresets.Reinhard, tone), reinhard.White, curve.Working, pass),
+            (ToneCurveShape.Hable hable, var tone, var pass) => Rational(
+                ToneTypes.tone_curve_hable(tone, hable.A, hable.B, hable.C, hable.D, hable.E, hable.F, white: 1f), hable.White, curve.Working, pass),
         };
 
-    private static KernelRecord Rational(Tone_curve_rational_parameters curve) => KernelRecord.Of(curve).Called(ShaderFunction.ImagingToneCurveRational);
+    private static Tone_curve_rational_parameters Stated(Preset<Tone_curve_rational_parameters> look, Tone_curve_parameters tone)
+        => look.Value with { tone_curve = tone with { mirrored = look.Value.tone_curve.mirrored } };
 
     private static KernelRecord Rational(Tone_curve_rational_parameters curve, WhiteLevel level, Gamut working, Picture input)
         => KernelRecord.Of(bind => {

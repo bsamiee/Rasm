@@ -78,7 +78,7 @@ public closed record FaceCurve : IOperation<Surface, Shapes<Curve>> {
 
         public unsafe IO<Seq<(Point2d At, double Parameter, Option<int> Node)>> Solved(Surface surface)
             => Prepared(surface, 0d, solve => Native.Rows<rhino_surface_node, (Point2d At, double Parameter, Option<int> Node)>(this,
-                static row => (new Point2d(row.uv.X, row.uv.Y), row.parameter, Conversions.Present(row.node)), samples => solve(*samples, null), surface));
+                static row => (new Point2d(row.uv.X, row.uv.Y), row.parameter, Conversions.Present(row.node)), samples => solve(*samples, curve: null), surface));
 
         internal unsafe IO<Curve> Created(Surface surface, double tolerance)
             => Prepared(surface, tolerance, solve => Native.Geometry<Curve>(this, made => solve(default, (ON_Geometry**)made), surface));

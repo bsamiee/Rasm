@@ -27,31 +27,12 @@ namespace Rasm.RhinoCommon.Render.Materials;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("What of an object forms at once: one flat or smoothly curved piece, or every piece where the water of a storm runs on from one to the next. Each piece lies upright")]
-public sealed record LaidDomain(
-    [property: Description("Changes when anything that forms the window does, and never because of a piece that forms apart")] UInt128 Identity,
-    [property: Description("Texels that form together, in the picture of the whole")] Rectangle Area,
-    [property: Description("Those of them to keep")] Rectangle Window,
-    [property: Description("""
-        Writes every texel in memory it is given, row by row from the top left and as large as the area. First the point of the material in meters, x along its courses, y down and z into the wall.
-        W is the share of the texel a piece covers, and below 0 where the surface goes on past its border. Then the number of the piece, its top bit set where the material lies mirrored on it.
-        Answers where the surface goes on past each piece, and nothing for one that forms apart
-        """)]
-    Func<Func<Span2D<Vector4>>, Func<Span2D<uint>>, IO<ReadOnlyMemory<imaging_continuation>>> Write,
-    [property: Description("What was measured on the object, in the texels and at the radii it was measured in, and in meters of the material. Rain is a share of what the same face takes in the open")]
-    Seq<MeasuredPlane> Known) {
-    [Description("What the object states for itself, its strokes as the window sees them. One round a corner lies behind it at its true distance")]
-    public MaterialInstance Instance { get; init; } = new();
-
-    [Description("Pieces a person drew on it, which take the place of the units the design lays")]
-    public Option<GivenOutline> Outline { get; init; }
-}
-
 [Description("A measured object with the place of every spot of it in a material, as a finish lies on it")]
-public sealed record LaidObject {
+internal sealed record LaidObject {
     private const int Largest = 1 << 14;
     private const int Margin = 3;
 
+    [Description("What forms at once: one flat or smoothly curved piece, or every piece where the water of a storm runs on from one to the next. Of the texels that form together the window is kept")]
     private sealed record Part(Rectangle Area, Rectangle Window, HashMap<string, Seq<field_waypoint>> Strokes, Seq<(VectorPath Outline, Seq<string> Words)> Pieces) {
         internal bool IsBare => Strokes.IsEmpty && Pieces.IsEmpty;
     }
@@ -64,36 +45,28 @@ public sealed record LaidObject {
     private readonly ImmutableArray<Vector2> _places;
     private readonly ImmutableArray<bool> _mirrored;
 
-    public MeasuredObject Measured { get; }
+    internal MeasuredObject Measured { get; }
 
     [Description("The finish it was laid with, each image of its design where this machine has it")]
-    public MaterialFinish Finish { get; }
+    internal MaterialFinish Finish { get; }
 
-    public MaterialOverrides Overrides { get; }
-
-    [Description("Stands for the object, what surrounds it, how the finish lies on it and what a person left on it. Equal on every machine that opens the model, as it holds what the model stores and nothing computed of it")]
-    public UInt128 Digest => Among(Measured.Among);
-
-    [Description("Digests it had before edits around it that moved no measured value, whose maps are still its own")]
-    public Seq<UInt128> Earlier => Measured.Earlier.Map(Among);
+    private MaterialOverrides Overrides { get; }
 
     [Description("Changes when a face takes another place in the maps")]
-    public UInt128 Sheet { get; }
+    internal UInt128 Sheet { get; }
 
     private LaidObject(MeasuredObject measured, MaterialFinish finish, MaterialOverrides overrides, UInt128 placement, float reach, double meters, ImmutableArray<Vector2> places) {
         MeshBody body = SurfaceMeasurement.Body(measured.Mesh, Transform.Identity, meters);
         (Measured, Finish, Overrides, _reach, _meters, _body, _places) = (measured, finish, overrides, reach, meters, body, places);
-        _stated = ContentKeys.Of(nameof(Overrides), hash => hash.Number(measured.Surface.Texel.Meters.ToDouble()).Number(finish.Scale).Single(reach));
-        _lying = ContentKeys.Of(nameof(MaterialFinish), hash => Seq(finish.Formed.Meters.ToDouble(), finish.Scale, finish.MappedScale, finish.Across, finish.Up, finish.Rotation, meters)
+        _stated = ContentKeys.Of("Overrides", hash => hash.Number(measured.Surface.Texel.Meters.ToDouble()).Number(finish.Scale).Single(reach));
+        _lying = ContentKeys.Of("MaterialFinish", hash => Seq(finish.Formed.Meters.ToDouble(), finish.Scale, finish.MappedScale, finish.Across, finish.Up, finish.Rotation, meters)
             .Fold(hash.Integer(overrides.Digest).Integer(placement).Flag(finish.IsMapped), static (rows, number) => rows.Number(number)));
         ReadOnlyMemory<Vector2> sheet = body.Coordinates.Corners;
         _mirrored = [.. Enumerable.Range(0, places.Length / 3).Select(face => Turn(places.AsSpan(), face) * Turn(sheet.Span, face) > 0f)];
         Point3d middle = measured.Mesh.GetBoundingBox(accurate: false).Center;
-        Sheet = ContentKeys.Of(nameof(Sheet), hash => hash.Number(middle.X).Number(middle.Y).Number(middle.Z).Bytes(MemoryMarshal.AsBytes(body.Positions.Span))
+        Sheet = ContentKeys.Of("Sheet", hash => hash.Number(middle.X).Number(middle.Y).Number(middle.Z).Bytes(MemoryMarshal.AsBytes(body.Positions.Span))
             .Bytes(MemoryMarshal.AsBytes(body.Coordinates.Values.Span)).Bytes(MemoryMarshal.AsBytes(body.Triangles.Span)));
     }
-
-    private UInt128 Among(UInt128 surroundings) => ContentKeys.Of(nameof(LaidObject), hash => hash.Integer(_lying).Integer(surroundings));
 
     private static float Turn(ReadOnlySpan<Vector2> corners, int face)
         => Vector2.Cross(corners[(3 * face) + 1] - corners[3 * face], corners[(3 * face) + 2] - corners[3 * face]);
@@ -101,7 +74,7 @@ public sealed record LaidObject {
     // --- [LAYING]
 
     [Description("The reach is that of the measuring. A distance to something farther away counts as that far")]
-    public static IO<LaidObject> Of(RhinoDoc doc, MaterialFinish finish, MeasuredObject measured, UnitsNet.Length reach)
+    internal static IO<LaidObject> Of(RhinoDoc doc, MaterialFinish finish, MeasuredObject measured, UnitsNet.Length reach)
         => from units in DocumentUnits.Read(doc)
            from design in DesignMaterial.Resolve(finish.Design, doc)
            from stated in new ObjectTarget.At(Seq(measured.Path)).Placed(doc).Bind(MaterialOverrides.Read)
@@ -118,7 +91,7 @@ public sealed record LaidObject {
     // --- [CHARTS]
 
     [Description("Largest picture with no side longer than this, at the size it was measured or larger. A texel keeps it from getting finer than that width on the object")]
-    public Fin<PixelExtent> Extent(int side, Option<UnitsNet.Length> texel = default) {
+    internal Fin<PixelExtent> Extent(int side, Option<UnitsNet.Length> texel = default) {
         PixelExtent measured = Measured.Surface.Coverage.Extent;
         int finest = int.Max(1, int.Min(side, Largest) / int.Max(measured.Width, measured.Height));
         int finer = texel.Map(width => int.Clamp(int.CreateSaturating(double.Ceiling((Measured.Surface.Texel.Meters / width.Meters).ToDouble() - 1e-6d)), 1, finest)).IfNone(finest);
@@ -126,17 +99,36 @@ public sealed record LaidObject {
     }
 
     [Description("Width of one texel in the material, for a picture of this size")]
-    public UnitsNet.Length Texel(PixelExtent extent)
+    private UnitsNet.Length Texel(PixelExtent extent)
         => UnitsNet.Length.FromMeters(Quantities.Exact(Measured.Surface.Texel.Meters.ToDouble() * Measured.Surface.Coverage.Extent.Width / (extent.Width * Finish.Scale)));
 
     [Description("""
-        Forms every chart by itself and lays them side by side, so one that did not change can be answered from an earlier forming. A storm joins all charts, whose water then runs from one to the next.
+        Maps of the finish on this object among what stands around it, at the sizes Extent gives. The number stands for the design, how it lies, what a person left on the object and what surrounds it.
+        It is equal on every machine that opens the model, as it holds what the model stores and nothing computed of it
+        """)]
+    internal IO<FinishMaps> Source {
+        get {
+            return Finish.Design.Identity.Map(design => new FinishMaps(Among(design, Measured.Among), (extent, properties) => Formed(design, extent, properties)) {
+                Earlier = Measured.Earlier.Map(surroundings => Among(design, surroundings)).Strict(),
+            });
+
+            UInt128 Among(UInt128 design, UInt128 surroundings)
+                => ContentKeys.Of("LaidObject", hash => hash.Integer(design).Integer(ContentKeys.Of("LaidObject", laid => laid.Integer(_lying).Integer(surroundings))));
+        }
+    }
+
+    [Description("""
+        Forms every chart by itself and lays them side by side, so one that did not change is read back from an earlier forming on this machine. A storm joins all charts, whose water then runs from one to the next.
         A chart with strokes or a drawing of its own forms once more with all others around it, as what lies on it would show on each that takes the same part of the material
         """)]
-    public IO<MaterialMaps> Formed(PixelExtent extent, Func<LaidDomain, IO<MaterialMaps>> form) {
+    private IO<MaterialMaps> Formed(UInt128 design, PixelExtent extent, Seq<MaterialProperty> properties) {
         PixelExtent measured = Measured.Surface.Coverage.Extent;
         int finer = extent.Width / measured.Width;
         return (from whole in IO.lift(Fault.Unless(finer > 0 && (extent.Width, extent.Height) == (finer * measured.Width, finer * measured.Height), RhinoReason.Mismatched, (extent, measured)))
+                from forming in IO.lift(static () => DesignMaterial.Forming)
+                from library in forming.Library(Finish.Design)
+                from files in IO.lift(static () => MaterialBake.Files)
+                from program in use(library.Compile(Finish.Design))
                 from shapes in Scopes.Acquired(MeshShape.Prepared([_body]), static made => IO.lift(() => made.Iter(static shape => shape.Dispose())))
                 from coarse in Scopes.Acquired(shapes[0].Atlas(new Size(measured.Width, measured.Height), Margin))
                 from fine in Scopes.Acquired(shapes[0].Atlas(new Size(extent.Width, extent.Height), finer * Margin))
@@ -145,17 +137,33 @@ public sealed record LaidObject {
                 from stated in IO.lift(() => Parts(Windows(read.Charts, measured), measured))
                 from parts in stated.MapM(part =>
                     from around in IO.lift(known.Traverse(plane => plane.Values.Cut(part.Area).Map(values => plane with { Values = values.Rebased() })).As())
-                    from identity in Identity(coarse, finer, part, around)
-                    from maps in form(new LaidDomain(identity, Finer(part.Area), Finer(part.Window), (points, charts) => Written(fine, finer, part.Area, points, charts), around) {
-                        Instance = MaterialInstance.Of(Overrides.On(new LayoutWall())) with { Strokes = part.Strokes },
-                        Outline = Conversions.Present(!part.Pieces.IsEmpty, part.Pieces).Map<GivenOutline>(pieces => GivenOutline.Drawing.Of(Finish.Design, pieces, Overrides.Seed.To())),
-                    })
+                    from piece in Identity(coarse, finer, part, around)
+                    from maps in files.Maps(
+                        ContentKeys.Of("LaidDomain", hash => hash.Integer(design).Integer(library.Digest).Integer(piece).Rows(properties, static (rows, property) => rows.Integer((int)property))),
+                        stream => Raster(program, fine, finer, part, around, Texel(extent)).Bind(raster => raster.Archive(stream, properties, files.Format,
+                            window: Finer(part.Window with { X = part.Window.X - part.Area.X, Y = part.Window.Y - part.Area.Y }))).Bracket())
                     select (Finer(part.Window), maps))
                 from laid in IO.lift(() => MaterialMaps.Laid(extent, new MapPlacement.Unwrapped(Pitch: Some(Texel(extent))), parts))
                 select laid).Bracket();
 
         Rectangle Finer(Rectangle area) => new(finer * area.X, finer * area.Y, finer * area.Width, finer * area.Height);
     }
+
+    [Description("A bake of one part, which lasts as long as the scope that asks")]
+    private IO<MaterialRaster> Raster(MaterialProgram program, MeshAtlas atlas, int finer, Part part, Seq<MeasuredPlane> known, UnitsNet.Length pitch)
+        => from extent in IO.lift(PixelExtent.Validated(finer * part.Area.Width, finer * part.Area.Height))
+           from points in use(program.Library.Texture(extent))
+           from charts in use(program.Library.Texture(extent, lanes: 1, TextureScalar.Uint32))
+           from onward in Written(atlas, finer, part.Area, points.Texels<Vector4>, charts.Texels<uint>)
+           from supplies in known.MapM(plane => use(program.Library.Texture(plane.Values)).Map(texture => new MaterialSupply(texture, plane)))
+           from raster in use(program.Raster(new MaterialDomain.Object(new MaterialAtlas(points, pitch) { Charts = Some(charts), Continuations = onward }) {
+               Instance = MaterialInstance.Of(Overrides.On(new LayoutWall())) with { Strokes = part.Strokes },
+               Surroundings = new() {
+                   Supplies = supplies,
+                   Outline = Conversions.Present(!part.Pieces.IsEmpty, part.Pieces).Map<GivenOutline>(pieces => GivenOutline.Drawing.Of(Finish.Design, pieces, Overrides.Seed.To())),
+               },
+           }))
+           select raster;
 
     private bool Joins => Finish.Design.Steps.Exists(static step => step.Record<material_weathering>().IsSome);
 
@@ -170,7 +178,7 @@ public sealed record LaidObject {
         => from points in IO.lift(() => new Vector4[part.Area.Width * part.Area.Height])
            from charts in IO.lift(() => new uint[points.Length])
            from onward in Written(atlas, 1, part.Area, () => new Span2D<Vector4>(points, part.Area.Height, part.Area.Width), () => new Span2D<uint>(charts, part.Area.Height, part.Area.Width))
-           select ContentKeys.Of(nameof(LaidDomain), hash => hash.Integer(_stated).Integer((part.IsBare ? Overrides with { Strokes = [], Drawings = [] } : Overrides).Digest)
+           select ContentKeys.Of("LaidDomain", hash => hash.Integer(_stated).Integer((part.IsBare ? Overrides with { Strokes = [], Drawings = [] } : Overrides).Digest)
                .Bytes(MemoryMarshal.AsBytes<int>([
                    finer, part.Area.Width, part.Area.Height, part.Window.X - part.Area.X, part.Window.Y - part.Area.Y, part.Window.Width, part.Window.Height,
                ])).Bytes(MemoryMarshal.AsBytes(points.AsSpan())).Bytes(MemoryMarshal.AsBytes(onward.Span))
@@ -194,7 +202,7 @@ public sealed record LaidObject {
     // --- [STROKES]
 
     [Description("Strokes as these faces see them. A field whose strokes all lie on sides that look another way has none here, and one that shows keeps them all, as each is known by its number")]
-    private HashMap<string, Seq<field_waypoint>> Stroked(int[] faces)
+    internal HashMap<string, Seq<field_waypoint>> Stroked(int[] faces)
         => Overrides.Strokes.IsEmpty ? [] : Overrides.Painted(Placing(faces)).Filter(static points =>
             points.Exists(static point => point.facing == Vector3.Zero || point.facing.Z < -1f / 1024f));
 
@@ -255,6 +263,11 @@ public sealed record LaidObject {
         => SurfaceMeasures.Reads(Finish.Design).Traverse(property => Fault.Unless(Measured.Surface.Planes.Exists(plane => plane.Property == property), RhinoReason.Missing, property).Map(_ => property)).As()
             .Map(read => (Measured.Surface with { Planes = Measured.Surface.Planes.Filter(plane => read.Exists(property => property == plane.Property)).Strict() }).Given(Finish.Scale, _reach));
 
+    [Description("""
+        Writes every texel of the textures, row by row from the top left. First the point of the material in meters, x along its courses, y down and z into the wall.
+        W is the share of the texel a piece covers, and below 0 where the surface goes on past its border. Then the number of the piece, its top bit set where the material lies mirrored on it.
+        Answers where the surface goes on past each piece, and nothing for one that forms apart
+        """)]
     private IO<ReadOnlyMemory<imaging_continuation>> Written(MeshAtlas atlas, int finer, Rectangle area, Func<Span2D<Vector4>> points, Func<Span2D<uint>> charts) {
         const int Band = 1 << 22;
         int width = finer * area.Width;

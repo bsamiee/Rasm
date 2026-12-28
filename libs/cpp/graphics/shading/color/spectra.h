@@ -107,6 +107,8 @@ struct Band_spectrum {
     template <typename Spectrum>
     static auto sampled(const Spectrum& spectrum) -> Band_spectrum;
 
+    auto operator()(const Wavelengths at) const -> float4;
+
     auto color(const Band_spectrum light = 1.0F) const -> float3;
 
     auto metamerism() const -> float4;
@@ -297,7 +299,7 @@ typedef struct SUBJECT(light) metal_conductor {
 
 // --- [INTERFERENCE]
 
-typedef struct SUBJECT(light) metal_film_layer {
+typedef struct SUBJECT(light) metal_thin_film {
     float thickness PARAMETER(parameter_unit_micrometer, 0.0F, 100.0F, "Thickness of the layer") USUAL(0.02F, 1.5F);
     float index PARAMETER(parameter_unit_one, 1.0F, 5.0F, "Refractive index at the helium d line");
     float dispersion PARAMETER(parameter_unit_one, 0.0F, 0.2F, "Reciprocal Abbe number");
@@ -305,7 +307,7 @@ typedef struct SUBJECT(light) metal_film_layer {
 #ifdef __METAL_VERSION__
     auto medium(const Wavelengths at) const -> Phasor;
 #endif
-} metal_film_layer;
+} metal_thin_film;
 
 typedef struct SUBJECT(light) metal_grating {
     float period PARAMETER(parameter_unit_micrometer, 0.3F, 1000.0F, "Distance between grooves");
@@ -333,7 +335,7 @@ static_assert(sizeof(metal_thermal_emitter) == 12U && sizeof(metal_daylight) == 
 static_assert(sizeof(metal_sampled_spectrum) == 72U && sizeof(metal_refractive_index) == 40U);
 static_assert(sizeof(metal_dye) == 16U && sizeof(metal_dielectric) == 112U && sizeof(metal_conductor) == 168U);
 static_assert(sizeof(shading_air_light) == 140U && alignof(shading_air_light) == 4U);
-static_assert(sizeof(metal_film_layer) == 16U && sizeof(metal_grating) == 12U);
+static_assert(sizeof(metal_thin_film) == 16U && sizeof(metal_grating) == 12U);
 static_assert(sizeof(fluorescence) == 24U && sizeof(lamp_emitter) == 80U && alignof(lamp_emitter) == 4U);
 static_assert(sizeof(lamp_rendering) == 84U && sizeof(lamp_source) == 164U && sizeof(Viewing_lamp) == 84U && alignof(lamp_source) == 4U);
 
@@ -815,6 +817,11 @@ inline auto Band_spectrum::sampled(const Spectrum& spectrum) -> Band_spectrum {
     return {read(float4(0.0F, 1.0F, 2.0F, 3.0F)), read(float4(4.0F, 5.0F, 6.0F, 7.0F))};
 }
 
+inline auto Band_spectrum::operator()(const Wavelengths at) const -> float4 {
+    const metal::array<float, metal_spectral_bands> readings{{shorter.x, shorter.y, shorter.z, shorter.w, longer.x, longer.y, longer.z, longer.w}};
+    return spectral_curve(&readings[0], metal_spectral_bands, float2(band_places), at);
+}
+
 inline auto Band_spectrum::color(const Band_spectrum light) const -> float3 {
     constexpr metal::float4x3 blue(
         float3(0.05303F, -0.050277F, 0.384256F), float3(0.006044F, -0.032267F, 0.564804F), float3(-0.150413F, 0.125373F, 0.167023F), float3(-0.261892F, 0.373144F, -0.017521F));
@@ -908,7 +915,7 @@ static inline auto refracted(const float3 direction, const float3 normal, const 
 
 // --- [INTERFERENCE]
 
-inline auto metal_film_layer::medium(const Wavelengths at) const -> Phasor { return {refractive_index(index, dispersion)(at), float4(extinction)}; }
+inline auto metal_thin_film::medium(const Wavelengths at) const -> Phasor { return {refractive_index(index, dispersion)(at), float4(extinction)}; }
 
 template <typename Index, typename Extinction>
 struct Measured_layer {

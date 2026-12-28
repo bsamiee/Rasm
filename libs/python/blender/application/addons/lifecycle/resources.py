@@ -31,64 +31,56 @@ class Resource[T]:
     renewed: Callable[[T], T] | None = None
     file_scoped: bool = False
     prerequisites: "Declarations" = ()
-    _readers: dict[Addon, Callable[[], Option[T]]] = field(default_factory=dict, init=False)
+    _values: dict[Addon, T] = field(default_factory=dict, init=False)
+    _makers: dict[Addon, Callable[[], None]] = field(default_factory=dict, init=False)
+
+    @staticmethod
+    def cache[K: Hashable, V](limit: float, size: Callable[[V], float] | None = None, /) -> "Resource[LRUCache[K, V]]":
+        """Return a cache for values computed from the open file, dropping the least recently read once their sizes pass the limit.
+
+        Each value counts as one unless `size` measures it. A value above the whole limit raises `ValueError` when stored.
+        """
+        return Resource(made=lambda _addon: nullcontext(LRUCache[K, V](limit, getsizeof=size)), file_scoped=True)
 
     # --- [ACCESS]
 
     def __getitem__(self, addon: Addon, /) -> T:
         """Return the current value or raise KeyError outside its lifetime."""
-        match self.get(addon):
-            case Some(value):
-                return value
-            case _:
-                raise KeyError(addon)
+        if addon not in self._values and (make := self._makers.get(addon)) is not None:
+            make()
+        return self._values[addon]
 
     def get(self, addon: Addon, /) -> Option[T]:
         """Return the add-on's value, Nothing outside its lifetime."""
-        read = self._readers.get(addon)
-        return read() if read is not None else NOTHING
+        return Some(self[addon]) if addon in self._makers else NOTHING
 
     # --- [LIFECYCLE]
 
     @contextmanager
     def held(self, addon: Addon, /) -> Generator[Outcome[None]]:
         """Make the value and release it when the add-on is disabled or, where file scoped, the file changes."""
-        value: Option[T] = NOTHING
-
-        def releasing(*_: object) -> None:
-            nonlocal value
-            self._readers.pop(addon, None)
-            value = NOTHING
-            content.close()
-
-        def acquire(*_: object) -> None:
-            nonlocal value
-            self._readers.pop(addon, None)
-            try:
-                if value.is_none() and (not self.file_scoped or hasattr(bpy.data, "filepath")):
-                    value = Some(content.enter_context(self.made(addon)))
-            finally:
-                self._readers[addon] = read
-
-        def read() -> Option[T]:
-            if value.is_none():
-                acquire()
-            return value
-
+        values = self._values
         with ExitStack() as stack:
             content = stack.enter_context(ExitStack())
-            stack.callback(self._readers.pop, addon, None)
-            acquire()
+
+            def released(*_: object) -> None:
+                values.pop(addon, None)
+                content.close()
+
+            def make(*_: object) -> None:
+                if addon not in values:
+                    values[addon] = content.enter_context(self.made(addon))
+
+            stack.callback(values.pop, addon, None)
+            stack.callback(self._makers.pop, addon, None)
+            if not self.file_scoped or hasattr(bpy.data, "filepath"):
+                make()
+            self._makers[addon] = make
             if self.file_scoped:
-                addon.listeners.attached(stack, reported_listener(addon, self, releasing), *FILE_CHANGING)
-                addon.listeners.attached(stack, reported_listener(addon, self, acquire), *FILE_CHANGED)
+                addon.listeners.attached(stack, reported_listener(addon, self, released), *FILE_CHANGING)
+                addon.listeners.attached(stack, reported_listener(addon, self, make), *FILE_CHANGED)
             elif (renew := self.renewed) is not None:
-
-                def refreshed(*_: object) -> None:
-                    nonlocal value
-                    value = value.map(renew)
-
-                addon.listeners.attached(stack, reported_listener(addon, self, refreshed), bpy.app.handlers.load_post)
+                addon.listeners.attached(stack, reported_listener(addon, self, lambda *_: values.update({addon: renew(values[addon])})), bpy.app.handlers.load_post)
             yield Ok(None)
 
     def declarations(self, addon: Addon, /) -> "Declarations":
@@ -96,17 +88,6 @@ class Resource[T]:
         return (self.held(addon),)
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def bounded_cache[K: Hashable, V](limit: float, size: Callable[[V], float] | None = None, /) -> Resource[LRUCache[K, V]]:
-    """Return a cache for values computed from the open file, dropping the least recently read once their sizes pass the limit.
-
-    Each value counts as one unless `size` measures it. A value above the whole limit raises `ValueError` when stored.
-    """
-    return Resource(made=lambda _addon: nullcontext(LRUCache[K, V](limit, getsizeof=size)), file_scoped=True)
-
-
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Resource", "bounded_cache"]
+__all__ = ["Resource"]

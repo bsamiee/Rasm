@@ -4,7 +4,7 @@ from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
 from contextlib import AbstractContextManager, contextmanager
 import graphlib
 from inspect import get_annotations
-from types import FunctionType, MappingProxyType, prepare_class
+from types import FunctionType, MappingProxyType
 from typing import Final, get_args, Literal, Never, ReadOnly, TypedDict, TypeGuard, TypeIs
 
 import bpy
@@ -107,15 +107,7 @@ def redeclared(prop: bpy.types.FloatProperty | bpy.types.IntProperty | bpy.types
 
 def annotated_subclass[T](form: type[T], name: str, annotations: Mapping[str, object], /) -> type[T]:
     """Return a subclass with annotations of its own, in the module of the class it derives from."""
-    bases = (form,)
-    factory, namespace, keywords = prepare_class(name, bases)
-    namespace.update(__module__=form.__module__, __annotations__=dict(annotations))
-    derived: object = factory(name, bases, namespace, **keywords)
-    match derived:
-        case type() if issubclass(derived, form):
-            return derived
-        case _:
-            raise TypeError(derived)
+    return type(name, (form,), {"__module__": form.__module__, "__annotations__": dict(annotations)})
 
 
 def group_target(definition: bpy.props._PropertyDeferred, /) -> type[bpy.types.PropertyGroup] | None:

@@ -275,6 +275,9 @@ public sealed record Scatter(
 
     public bool IsEmpty => Density.Value is 0f || (float)Size.Value is 0f || ExpectedCount.Exists(static count => count <= 0);
 
+    [Description("Whether its elements follow nothing of a picture, so each stands the same in every part of one")]
+    internal bool Alone => Size.Follows.IsNone && Density.Follows.IsNone && Brightness.Follows.IsNone && Attraction is 0f && Alignment is 0f;
+
     public EffectNeeds Needs
         => Size.Needs + Density.Needs + Brightness.Needs + Attractor.Filter(_ => Attraction is not 0f).Map(static pull => pull.Needs).IfNone(EffectNeeds.None)
             + (Alignment > 0f ? new EffectNeeds { Guides = Stream.ToSeq() } : EffectNeeds.None);

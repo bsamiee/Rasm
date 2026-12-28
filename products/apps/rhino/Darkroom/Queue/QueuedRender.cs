@@ -178,6 +178,9 @@ internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) {
     public Option<string> LookName(LookLibrary looks, Option<Guid> activeLook, EffectChain documentStack)
         => (Look.Bind(looks.FindStack) || activeLook.Bind(looks.FindStack) || looks.Matching(documentStack)).Map(static look => look.Name);
 
+    [Description("What a proof is headed by: the view and its look")]
+    internal Seq<string> Caption(LookLibrary looks, Option<Guid> activeLook, EffectChain documentStack) => [Label, .. LookName(looks, activeLook, documentStack).ToSeq()];
+
     [Description("This view once more in each proportion, with its longest side, its look and every setting")]
     internal Seq<QueuedRender> InFormats(System.Drawing.Size pixels, params Seq<FrameRatio> ratios) {
         System.Drawing.Size stated = Size.Pixels.IfNone(pixels);

@@ -1,7 +1,7 @@
 """Declare gizmos over an extension's settings, Blender's operators and computed values."""
 
-from collections.abc import Callable, Generator, Mapping, Sequence
-from contextlib import contextmanager, nullcontext
+from collections.abc import Callable, Mapping, Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass
 from functools import cache, partial
 from itertools import batched, pairwise, starmap
@@ -21,7 +21,8 @@ from rasm.addons.layout.properties import DataPath, Finder
 from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.modal import Press, Travel
-from rasm.addons.registration.classes import Interface
+from rasm.addons.operators.operator import Flags
+from rasm.addons.registration.classes import Interface, native_class
 from rasm.addons.registration.declarations import Declaration, Declarations, declared_by, Keyed
 from rasm.addons.theme import display_color, Metrics, Shade, Theme
 from rasm.datablocks.errors import bpy_call
@@ -121,12 +122,9 @@ class GizmoShape(Keyed, frozen=True, kw_only=True):
     def declarations(self, addon: Addon, /) -> Declarations:
         """Acquires the gizmo class."""
         batch = cache(partial(bpy.types.Gizmo.new_custom_shape, self.primitive, self.vertices))
-        shape, reports = self, addon.log
+        shape, reports, start = self, addon.log, self.drag
 
         class Shaped(bpy.types.Gizmo):
-            bl_idname = addon.name(bpy.types.Gizmo, shape.key)
-            bl_target_properties = tuple({"id": target, "type": "FLOAT", "array_length": length} for target, length in shape.targets.items())
-
             @override
             def draw(self, context: bpy.types.Context) -> None:
                 self.draw_custom_shape(batch())
@@ -141,10 +139,6 @@ class GizmoShape(Keyed, frozen=True, kw_only=True):
                 margin = max(metrics.line(self.line_width) / 2, metrics.margin / 2)
                 return 0 if location is not None and shape.picked(self.matrix_world, mathutils.Vector(location), margin) else -1
 
-        if self.drag is None:
-            return (Shaped,)
-        start = partial(self.drag, addon)
-
         class Dragged(Shaped):
             __slots__ = ("gesture",)
 
@@ -155,8 +149,8 @@ class GizmoShape(Keyed, frozen=True, kw_only=True):
                 self.gesture = None
 
             @override
-            def invoke(self, context: bpy.types.Context, event: bpy.types.Event) -> set["rna_enums.OperatorReturnItems"]:
-                match reports.to_option(start(context, self)).default_value(NOTHING):
+            def invoke(self, context: bpy.types.Context, event: bpy.types.Event) -> Flags:
+                match NOTHING if start is None else reports.to_option(start(addon, context, self)).default_value(NOTHING):
                     case Some(drag):
                         self.gesture = drag, Press.at(event), frozenset(), _DATA.get(addon)
                         status = self.modal(context, event, None)
@@ -167,7 +161,7 @@ class GizmoShape(Keyed, frozen=True, kw_only=True):
                         return {"CANCELLED"}
 
             @override
-            def modal(self, context: bpy.types.Context, event: bpy.types.Event, tweak: set[Literal["PRECISE", "SNAP"]] | None) -> set["rna_enums.OperatorReturnItems"]:
+            def modal(self, context: bpy.types.Context, event: bpy.types.Event, tweak: set[Literal["PRECISE", "SNAP"]] | None) -> Flags:
                 tweaks = frozenset(tweak or ())
                 match self.gesture:
                     case (_, _, _, data) if data != _DATA.get(addon):
@@ -188,7 +182,8 @@ class GizmoShape(Keyed, frozen=True, kw_only=True):
                 if cancel is True and gesture is not None:
                     reports.faults(gesture[0].cancel())
 
-        return (_DATA, Dragged)
+        targets = tuple({"id": target, "type": "FLOAT", "array_length": length} for target, length in self.targets.items())
+        return _DATA, native_class(Shaped if start is None else Dragged, addon.name(bpy.types.Gizmo, self.key), bl_target_properties=targets)
 
 
 # --- [GIZMOS]
@@ -304,18 +299,8 @@ class GizmoGroup[S](Keyed, frozen=True, kw_only=True):
         def read(context: bpy.types.Context) -> Option[S]:
             return addon.log.to_option(group.read(addon, context)).default_value(NOTHING)
 
-        class NativeGroup(bpy.types.GizmoGroup):
-            bl_idname = addon.name(bpy.types.GizmoGroup, group.key)
-            bl_label = label(group.key)
-            bl_space_type = group.space
-            bl_region_type = group.region
-
+        class Drawn(bpy.types.GizmoGroup):
             _live: dict[int, _LiveGizmo[S]]
-
-            @override
-            @classmethod
-            def poll(cls, context: bpy.types.Context) -> bool:
-                return group.condition is None or group.condition.holds(context)
 
             @override
             def setup(self, context: bpy.types.Context) -> None:
@@ -338,28 +323,17 @@ class GizmoGroup[S](Keyed, frozen=True, kw_only=True):
                 if (held := self._live.get(gizmo.as_pointer())) is not None:
                     held.invoked(addon, context, read(context))
 
-        NativeGroup.bl_options = set(self.options)
-        if keymap is None:
-            return (NativeGroup,)
-
-        class Keymapped(NativeGroup):
-            @override
-            @classmethod
-            def setup_keymap(cls, keyconfig: bpy.types.KeyConfig) -> bpy.types.KeyMap:
-                return keyconfig.keymaps.new(keymap[0], space_type=keymap[1], region_type=keymap[2])
-
-        return (Keymapped,)
-
-    @contextmanager
-    def ensured(self, addon: Addon, /) -> Generator[Outcome[None]]:
-        """Shows a group without `PERSISTENT` in every region of its type for the scope."""
-        name = addon.name(bpy.types.GizmoGroup, self.key)
-        added = bpy_call(name, bpy.types.WindowManager.gizmo_group_type_ensure, name)
-        try:
-            yield added
-        finally:
-            if added.is_ok():
-                bpy.types.WindowManager.gizmo_group_type_unlink_delayed(name)
+        native = native_class(
+            Drawn,
+            addon.name(bpy.types.GizmoGroup, self.key),
+            condition=self.condition,
+            bl_label=label(self.key),
+            bl_space_type=self.space,
+            bl_region_type=self.region,
+            bl_options=set(self.options),
+            setup_keymap=None if keymap is None else classmethod(lambda _cls, config: config.keymaps.new(keymap[0], space_type=keymap[1], region_type=keymap[2])),
+        )
+        return (native,)
 
 
 @dataclass(slots=True, kw_only=True)

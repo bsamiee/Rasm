@@ -285,6 +285,9 @@ public sealed class KernelRun(KernelWork work, params Seq<KernelOutput> outputs)
 
     public Picture Picture(int output = 0) => new Picture.Kernel(this, output);
 
+    [Description("A picture of numbers, which nothing takes for a color")]
+    public Picture Values(int output = 0, bool whole = false) => new Picture.Kernel(this, output) { Stated = new PixelContent.Values { Whole = whole } };
+
     public KernelVolume Volume(int output = 0) => new KernelVolume.Written(this, output);
 
     public KernelRows Rows(int output = 0) {

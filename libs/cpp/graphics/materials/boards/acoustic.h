@@ -64,7 +64,7 @@ inline auto material_acoustic_tile::operator()(const Surface_state held) const -
     const auto framed = [&] { return tile.with<&Surface_state::surface, &Surface_state::stock, &Surface_state::constituent>(frame(), held.site, 1U).raised(rail_rise); };
     const auto faced = [&] {
         const bool replaced = metal::all(fittings > 0.0F) && fitted();
-        const Surface_state face = replaced ? covered() : punched(tile >> body >> wool >> fissures >> pinholes);
+        const Surface_state face = replaced ? covered() : punched(pinholes.settled(fissures.settled(tile >> body >> wool)));
         return open.value > 0.0F ? blended(face, framed(), open) : face;
     };
     return pierced(open.value < 1.0F ? faced() : framed());

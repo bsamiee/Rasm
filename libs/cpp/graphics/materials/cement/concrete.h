@@ -42,6 +42,7 @@ typedef struct ROLE(substance, 1.5F) SUBJECT(form) material_concrete {
     material_matrix matrix MEANING("Hardened paste at half its weight of water with four fifths of the cement set, its skin what the form closed over the sand, as smooth as its lining, its relief "
                                    "that of the face a tear leaves");
     material_cement cement;
+    uint32_t seed SEED("Draw of the batches");
     material_batch_rows batches MEANING("Mixes the lifts or sheets were cast from, one gray where none is stated");
     material_aggregate aggregate MEANING("Stone and sand in the mix");
     material_exposure exposure MEANING("Paste missing from between the stones, as deep as water washed it out over a retarder or as it never reached where nobody vibrated the pour, what fell out "
@@ -50,7 +51,6 @@ typedef struct ROLE(substance, 1.5F) SUBJECT(form) material_concrete {
     material_lifts lifts;
     material_formwork form MEANING("Contact with the form, which is the surface beneath");
     material_ties ties;
-    uint32_t seed SEED("Draw of the batches");
     STAGE
 } material_concrete;
 

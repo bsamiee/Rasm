@@ -3,7 +3,7 @@
 from collections.abc import Iterator
 from itertools import chain
 import math
-from typing import Final, Self
+from typing import Self
 
 import bpy
 from mathutils import Vector
@@ -16,10 +16,6 @@ from rasm.mahak.rendering.bodies import Box
 from rasm.mahak.views.frames import Frame
 from rasm.mahak.views.windows import Window
 from rasm.records.transactions import unwrap
-
-# --- [VALUES] ---------------------------------------------------------------------------
-
-SMALLEST: Final = 64
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -82,7 +78,7 @@ class Camera(msgspec.Struct, frozen=True, kw_only=True):
         return numpy.asarray(((normal * sight).sum(-1) > 0.0) & (size > 0.02 * size.max()), numpy.bool)
 
     def parts(self, faced: NDArray[numpy.bool], points: NDArray[numpy.float64], most: float, margin: tuple[int, int], /) -> Iterator[tuple[Box, Box]]:
-        """Divides the picture until each part sees at most half of `most` cells, or is `SMALLEST` pixels wide and high.
+        """Divides the picture until each part sees at most half of `most` cells, or is 64 pixels wide and high.
 
         Yields:
             Columns and rows of a part in pixels, and of the cells it takes at full texels: those `faced` it sees at `points`, and as many of a `margin` around them as `most` allows.
@@ -108,12 +104,10 @@ class Camera(msgspec.Struct, frozen=True, kw_only=True):
             return columns, rows
 
         def halves(part: Box, /) -> Iterator[tuple[Box, Box]]:
-            (left, right), (top, bottom) = part
-            x, y = (left + right) // 2, (top + bottom) // 2
-            if right - left > SMALLEST:
-                yield ((left, x), (top, bottom)), ((x, right), (top, bottom))
-            if bottom - top > SMALLEST:
-                yield ((left, right), (top, y)), ((left, right), (y, bottom))
+            across, down = part
+            (left, right), (upper, lower) = (((first, (first + last) // 2), ((first + last) // 2, last)) for first, last in part)
+            sides = ((left, down), (right, down)), ((across, upper), (across, lower))
+            return (pair for pair, (first, last) in zip(sides, part, strict=True) if last - first > 64)
 
         def divided(part: Box, /) -> Iterator[tuple[Box, Box]]:
             box = cells(part)

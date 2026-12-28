@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Runtime.Versioning;
 using System.Windows;
 using System.Windows.Automation;
@@ -32,22 +33,20 @@ internal sealed class WpfElementPeer(WpfAccessibility.Surface surface, Key path)
 
     // --- [CHANGES]
 
-    internal Unit Revised(AccessibilityNode prior, bool placementChanged) {
+    [Description("Raises what WPF compares by itself: the name, the item status, whether the element is enabled and in view, and its children")]
+    internal void Revised(AccessibilityNode prior, bool placementChanged) {
         AccessibilityNode next = Node;
         bool childrenChanged = placementChanged || !AccessibilityNode.SameElements(prior.Children, next.Children);
-        bool geometryChanged = prior.Frame != next.Frame || prior.VisibleFrame != next.VisibleFrame;
         if (childrenChanged) ResetChildrenCache();
-        if (childrenChanged || geometryChanged) InvalidatePeer();
-        return unit;
+        if (childrenChanged || prior.Frame != next.Frame || prior.VisibleFrame != next.VisibleFrame) InvalidatePeer();
     }
 
-    internal Unit Changed(AccessibilityNode prior, QuantityFormat priorFormat, AccessibilityChangeKind details) {
+    internal void Changed(AccessibilityNode prior, QuantityFormat priorFormat, AccessibilityChangeKind details) {
+        InvalidatePeer();
         Option<TextSession> entering = _surface.Entering;
         QuantityFormat format = _surface.Tree.Format;
         const AccessibilityChangeKind Words = AccessibilityChangeKind.Value | AccessibilityChangeKind.Text | AccessibilityChangeKind.Range | AccessibilityChangeKind.Live;
-        ChangedProperty(AccessibilityChangeKind.Label | AccessibilityChangeKind.Value | AccessibilityChangeKind.Live, AutomationElementIdentifiers.NameProperty, held => held.Name(entering).ValueUnsafe());
         ChangedProperty(AccessibilityChangeKind.Help | AccessibilityChangeKind.Validation, AutomationElementIdentifiers.HelpTextProperty, static held => held.Properties.Description.ValueUnsafe());
-        ChangedProperty(AccessibilityChangeKind.Validation | AccessibilityChangeKind.Live, AutomationElementIdentifiers.ItemStatusProperty, static held => held.Properties.Status.ValueUnsafe());
         ChangedProperty(AccessibilityChangeKind.Validation, AutomationElementIdentifiers.IsRequiredForFormProperty, static held => held.Properties.Required);
         if (!Node.Properties.Secret && !prior.Properties.Secret) {
             ChangedProperty(Words, ValuePatternIdentifiers.ValueProperty,
@@ -71,7 +70,6 @@ internal sealed class WpfElementPeer(WpfAccessibility.Surface surface, Key path)
         }
 
         ChangedProperty(AccessibilityChangeKind.Expanded, ExpandCollapsePatternIdentifiers.ExpandCollapseStateProperty, static held => Expansion(held));
-        ChangedProperty(AccessibilityChangeKind.Enabled, AutomationElementIdentifiers.IsEnabledProperty, static held => held.Enabled);
         ChangedProperty(AccessibilityChangeKind.Grid, GridPatternIdentifiers.RowCountProperty, static held => held.GridCount(PhysicalAxis.Vertical));
         ChangedProperty(AccessibilityChangeKind.Grid, GridPatternIdentifiers.ColumnCountProperty, static held => held.GridCount(PhysicalAxis.Horizontal));
         if (Node.SelectsItems)
@@ -80,7 +78,6 @@ internal sealed class WpfElementPeer(WpfAccessibility.Surface surface, Key path)
         Raised(details.HasFlag(AccessibilityChangeKind.Text) && Readable, AutomationEvents.TextPatternOnTextChanged);
         Raised(details.HasFlag(AccessibilityChangeKind.Selection) && Readable, AutomationEvents.TextPatternOnTextSelectionChanged);
         Raised(details.HasFlag(AccessibilityChangeKind.Selection) && Node.SelectsItems, AutomationEvents.SelectionPatternOnInvalidated);
-        return unit;
 
         void Raised(bool raises, AutomationEvents raised) {
             if (raises && ListenerExists(raised)) RaiseAutomationEvent(raised);
@@ -310,43 +307,32 @@ internal sealed class WpfElementPeer(WpfAccessibility.Surface surface, Key path)
     double IScrollProvider.VerticalViewSize => Viewed(PhysicalAxis.Vertical);
 
     void IScrollProvider.Scroll(ScrollAmount horizontalAmount, ScrollAmount verticalAmount) {
-        RequireEnabled();
-        PhysicalAxis axis = Node.Properties.Orientation.Filter(along => Along(along).IsSome)
-            .IfNone(static () => throw new InvalidOperationException(nameof(IScrollProvider.Scroll)));
-        if (axis.Map(horizontal: verticalAmount, vertical: horizontalAmount) is not ScrollAmount.NoAmount)
-            throw new InvalidOperationException(nameof(IScrollProvider.Scroll));
-        ScrollAmount amount = axis.Map(horizontal: horizontalAmount, vertical: verticalAmount);
-        if (axis == PhysicalAxis.Horizontal && amount is ScrollAmount.LargeIncrement or ScrollAmount.LargeDecrement) {
-            Along(axis).Bind(range => range.LargeStep.Map(step =>
-                double.Clamp(range.Value + (amount is ScrollAmount.LargeIncrement ? step : -step), range.Min, range.Max)))
-                .Iter(value => ignore(Node.Act(value).Exists(Send)));
-            return;
-        }
-
-        Option<InputAction> action = amount switch {
-            ScrollAmount.SmallIncrement => Some(axis.Map(horizontal: InputAction.Right, vertical: InputAction.Down)),
-            ScrollAmount.LargeIncrement => Some(InputAction.PageDown),
-            ScrollAmount.SmallDecrement => Some(axis.Map(horizontal: InputAction.Left, vertical: InputAction.Up)),
-            ScrollAmount.LargeDecrement => Some(InputAction.PageUp),
-            ScrollAmount.NoAmount => Option<InputAction>.None,
+        (AccessibilityRange range, ScrollAmount amount) = Scrolled(horizontalAmount, verticalAmount, ScrollAmount.NoAmount, nameof(IScrollProvider.Scroll));
+        Option<double> travel = amount switch {
+            ScrollAmount.SmallIncrement => range.SmallStep,
+            ScrollAmount.LargeIncrement => range.LargeStep,
+            ScrollAmount.SmallDecrement => range.SmallStep.Map(static step => -step),
+            ScrollAmount.LargeDecrement => range.LargeStep.Map(static step => -step),
+            ScrollAmount.NoAmount => None,
         };
-        ignore(action.Bind(act => Node.Act(act)).Exists(Send));
+        ignore(travel.Bind(by => Node.Act(double.Clamp(range.Value + by, range.Min, range.Max))).Exists(Send));
     }
 
     void IScrollProvider.SetScrollPercent(double horizontalPercent, double verticalPercent) {
-        RequireEnabled();
         if (!ScrollPercent(horizontalPercent)) throw new ArgumentOutOfRangeException(nameof(horizontalPercent));
         if (!ScrollPercent(verticalPercent)) throw new ArgumentOutOfRangeException(nameof(verticalPercent));
-        PhysicalAxis axis = Node.Properties.Orientation.Filter(along => Along(along).IsSome)
-            .IfNone(static () => throw new InvalidOperationException(nameof(IScrollProvider.SetScrollPercent)));
-        if (axis.Map(horizontal: verticalPercent, vertical: horizontalPercent) != ScrollPatternIdentifiers.NoScroll)
-            throw new InvalidOperationException(nameof(IScrollProvider.SetScrollPercent));
-
-        double wanted = axis.Map(horizontal: horizontalPercent, vertical: verticalPercent);
-        if (wanted != ScrollPatternIdentifiers.NoScroll)
-            ignore(Along(axis).Bind(range => Node.Act(double.Lerp(range.Min, range.Max, wanted / 100d))).Exists(Send));
+        (AccessibilityRange range, double wanted) = Scrolled(horizontalPercent, verticalPercent, ScrollPatternIdentifiers.NoScroll, nameof(IScrollProvider.SetScrollPercent));
+        ignore(wanted != ScrollPatternIdentifiers.NoScroll && Node.Act(double.Lerp(range.Min, range.Max, wanted / 100d)).Exists(Send));
 
         static bool ScrollPercent(double percent) => percent is ScrollPatternIdentifiers.NoScroll or (>= 0d and <= 100d);
+    }
+
+    private (AccessibilityRange Range, T Amount) Scrolled<T>(T horizontal, T vertical, T none, string operation) where T : struct {
+        RequireEnabled();
+        return (from axis in Node.Properties.Orientation
+                from range in Range
+                where Equals(axis.Map(horizontal: vertical, vertical: horizontal), none)
+                select (range, axis.Map(horizontal: horizontal, vertical: vertical))).IfNone(() => throw new InvalidOperationException(operation));
     }
 
     void IScrollItemProvider.ScrollIntoView() => ShowText();

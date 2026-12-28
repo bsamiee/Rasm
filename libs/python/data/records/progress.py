@@ -2,17 +2,23 @@
 
 from collections import deque
 from collections.abc import Callable, Generator
+from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import closing
+from contextvars import copy_context
+from threading import Event
 
 from expression import Error, Ok
+from expression.collections import seq
 
 from rasm.records.faults import Outcome
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def portion[T](steps: Generator[float, None, T], /, *, start: float, share: float) -> Generator[float, None, T]:
+def portion[T](steps: Generator[float, None, T], /, *, start: float, share: float, stopped: Callable[[T], object] | None = None) -> Generator[float, None, T]:
     """Runs one operation inside a longer one that has done `start` of its work, of which the operation is `share`.
+
+    `stopped` takes what an operation closed before its end leaves, where it returns anything then.
 
     Returns:
         What the operation returns.
@@ -22,8 +28,12 @@ def portion[T](steps: Generator[float, None, T], /, *, start: float, share: floa
     """
     answer = list[T]()
     with closing(_answering(steps, answer)) as running:
-        for done in running:
-            yield start + share * done
+        try:
+            for done in running:
+                yield start + share * done
+        finally:
+            if stopped is not None and not answer and (left := steps.close()) is not None:
+                stopped(left)
     return answer[0]
 
 
@@ -56,6 +66,41 @@ def chained[A, B](steps: Generator[float, None, Outcome[A]], then: Callable[[A],
     return (yield from continued(first, lambda value: portion(then(value), start=share, share=1.0 - share)))
 
 
+def threaded[T](steps: Generator[float, None, T], /, *, stopped: Callable[[T], object] | None = None, interval: float = 1 / 60) -> Generator[float, None, T]:
+    """Runs an operation on a thread of its own, so an interface that takes these steps goes on through one of the operation that lasts seconds.
+
+    The operation may touch nothing that belongs to the thread it is asked from, as the data of a host does.
+    Closing waits for the step it is in, and hands `stopped` what it leaves.
+
+    Returns:
+        What the operation returns.
+
+    Yields:
+        Share of the operation done, after waiting at most `interval` seconds for its end.
+    """
+    answer, shares, halted, ended = list[T](), [0.0], Event(), False
+
+    def taken() -> None:
+        for share in _answering(steps, answer):
+            shares[0] = share
+            if halted.is_set():
+                answer.extend(left for left in (steps.close(),) if left is not None)
+                return
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        running = pool.submit(copy_context().run, taken)
+        try:
+            while not wait((running,), interval).done:
+                yield shares[0]
+            ended = True
+        finally:
+            halted.set()
+            running.result()
+            if stopped is not None and not ended:
+                seq.iter(stopped)(answer)
+    return answer[0]
+
+
 def run_steps[T](steps: Generator[float, None, T], /) -> T:
     """Runs an operation to its end without stopping between its steps."""
     answer = list[T]()
@@ -70,4 +115,4 @@ def _answering[T](steps: Generator[float, None, T], answer: list[T], /) -> Gener
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["chained", "continued", "portion", "run_steps"]
+__all__ = ["chained", "continued", "portion", "run_steps", "threaded"]

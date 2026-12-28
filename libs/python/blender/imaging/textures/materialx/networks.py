@@ -2,19 +2,28 @@
 
 from collections.abc import Callable, Mapping
 from types import MappingProxyType
-from typing import Final
 
 from expression import Error, Ok, option, Some
-from MaterialX.PyMaterialXCore import Document, FILENAME_TYPE_STRING, GraphElement, Input, InterfaceElement, Node, NodeDef, NodeGraph, Output, PortElement, STRING_TYPE_STRING
+from MaterialX.PyMaterialXCore import (
+    Document,
+    FILENAME_TYPE_STRING,
+    GraphElement,
+    Input,
+    InterfaceElement,
+    MATERIAL_TYPE_STRING,
+    Node,
+    NodeDef,
+    NodeGraph,
+    Output,
+    PortElement,
+    STRING_TYPE_STRING,
+    ValueElement,
+)
 import msgspec
 import numpy
 
 from rasm.records.faults import Outcome
 from rasm.textures.errors import MaterialXError
-
-# --- [VALUES] ---------------------------------------------------------------------------
-
-_TEXT: Final = frozenset((FILENAME_TYPE_STRING, STRING_TYPE_STRING))
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -45,11 +54,17 @@ class Network(msgspec.Struct, frozen=True):
     def node(self, category: str, kind: str, /, name: str = "", **inputs: Operand | None) -> Node:
         """Adds a node of a standard category returning `kind`, its overload chosen by what it reads. An input given `None` keeps its default."""
         stated = {port: value for port, value in inputs.items() if value is not None}
-        definition = self.definition(category, kind, stated)
-        node = self.graph.addNode(category, self.graph.createValidChildName(name or category), kind)
+        definition, node = self.definition(category, kind, stated), self.placed(category, name, category, kind)
         for port in definition.getActiveInputs():
             if (value := stated.get(port.getName())) is not None:
                 self.connect(node, port, value)
+        return node
+
+    def placed(self, category: str, name: str, usual: str, kind: str, /) -> Node:
+        """Adds a bare node. A name MaterialX cannot spell stays as the one programs show, over a usual one."""
+        node = self.graph.addNode(category, self.graph.createValidChildName(name if name and name.isascii() else usual), kind)
+        if not name.isascii() or (kind == MATERIAL_TYPE_STRING and name != node.getName()):
+            node.setAttribute(ValueElement.UI_NAME_ATTRIBUTE, name)
         return node
 
     def definition(self, category: str, kind: str, inputs: Mapping[str, Operand] = MappingProxyType({}), /) -> NodeDef:
@@ -117,7 +132,7 @@ def _text(value: float | str | tuple[float, ...], /) -> str:
 def _accepts(definition: NodeDef, inputs: Mapping[str, Operand], /) -> bool:
     ports = {port.getName(): port.getType() for port in definition.getActiveInputs()}
     shapes = ((ports.get(name, ""), _shape(value)) for name, value in inputs.items())
-    return all(kind == shape or (kind in _TEXT if shape == 0 else component_count(kind) == shape) for kind, shape in shapes)
+    return all(kind == shape or (kind in {FILENAME_TYPE_STRING, STRING_TYPE_STRING} if shape == 0 else component_count(kind) == shape) for kind, shape in shapes)
 
 
 def _shape(value: Operand, /) -> str | int:
@@ -147,6 +162,11 @@ def unwrap[T](subject: object, outcome: Outcome[T], /) -> T:
             raise MaterialXError(subject, faults)
 
 
+def is_connected(port: PortElement, /) -> bool:
+    """Whether a node or a graph feeds a port."""
+    return bool(port.getNodeName() or port.getNodeGraphString() or port.getOutputString())
+
+
 def component_count(kind: str, /) -> int:
     """Counts the numeric components of a MaterialX type, zero for a shader or text type."""
     return int(kind[-1]) if kind[:-1] in {"color", "vector"} else int(kind in {"float", "integer", "boolean"})
@@ -165,7 +185,7 @@ def selected_output(definition: InterfaceElement, name: str, /) -> Output:
 
 def graph_values[T](
     scope: Document | NodeGraph,
-    operation: Callable[[Node, NodeDef, Output, Callable[[Input], T]], T],
+    operation: Callable[[Node, NodeDef, Output, Callable[[str], T]], T],
     literal: Callable[[PortElement], T],
     /,
     *,
@@ -176,7 +196,7 @@ def graph_values[T](
 
     Args:
         scope: Document or implementation graph holding the nodes.
-        operation: Evaluates an output of a placed node from its definition and a reader of its inputs.
+        operation: Evaluates an output of a placed node from its definition and a reader of its inputs by name.
         literal: Reads a value authored on an unconnected port.
         interface: Reads an input of the placed node that `scope` implements.
         connection: Applies a receiving port's metadata to its value, leaving the shared upstream output unchanged.
@@ -191,7 +211,7 @@ def graph_values[T](
         selected = selected_output(definition, output)
         key = path, selected.getName()
         if key not in values:
-            values[key] = operation(node, definition, selected, lambda port: resolve(node.getActiveInput(port.getName()) or port, ancestors))
+            values[key] = operation(node, definition, selected, lambda name: resolve(Network.port(node, name), ancestors))
         return values[key]
 
     def source(port: PortElement, lineage: frozenset[str], /) -> T:
@@ -230,4 +250,4 @@ def graph_values[T](
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Network", "Stated", "component_count", "graph_values", "selected_output", "unwrap"]
+__all__ = ["Network", "Stated", "component_count", "graph_values", "is_connected", "selected_output", "unwrap"]

@@ -37,7 +37,7 @@ internal static class WpfAccessibility {
                 bool replaced = prior.Controls != held.Next.Controls;
                 Optional(UIElementAutomationPeer.FromElement(this)).Filter(_ => replaced || !AccessibilityNode.SameElements(prior.Tree.Roots, tree.Roots))
                     .Iter(static peer => peer.ResetChildrenCache());
-                held.Next.Peers.Iter((key, peer) => prior.Current(key, peer).Iter(node => ignore(peer.Revised(node, replaced))));
+                held.Next.Peers.Iter((key, peer) => prior.Current(key, peer).Iter(node => peer.Revised(node, replaced)));
             });
 
             return notices.Iter(notice => ignore(Posted(notice, prior)));
@@ -91,17 +91,13 @@ internal static class WpfAccessibility {
                     static peer => peer.RaiseAutomationEvent(AutomationEvents.AutomationFocusChanged)),
             };
 
-        private Unit Changed(Option<Key> element, AccessibilityChangeKind details, AccessibilityPeers<WpfElementPeer, Control> prior) {
-            element.Iter(key => ignore(from path in Tree.Find(key).Map(static node => node.FullPath)
-                                       from peer in _elements.Peers.Find(path)
-                                       from node in prior.Tree.FindByPath(path)
-                                       select peer.Changed(node, prior.Tree.Format, details)));
-            return (details & (AccessibilityChangeKind.Structure | AccessibilityChangeKind.Role)) is not AccessibilityChangeKind.None
-                ? Raised(element, AutomationEvents.StructureChanged, static peer => {
-                    peer.InvalidatePeer();
-                    peer.RaiseAutomationEvent(AutomationEvents.StructureChanged);
-                }) : details.HasFlag(AccessibilityChangeKind.Geometry) ? Optional(UIElementAutomationPeer.FromElement(this)).Iter(static peer => peer.InvalidatePeer()) : unit;
-        }
+        private Unit Changed(Option<Key> element, AccessibilityChangeKind details, AccessibilityPeers<WpfElementPeer, Control> prior)
+            => element.Match(
+                Some: key => (from path in Tree.Find(key).Map(static node => node.FullPath)
+                              from peer in _elements.Peers.Find(path)
+                              from node in prior.Tree.FindByPath(path)
+                              select (peer, node)).Iter(held => held.peer.Changed(held.node, prior.Tree.Format, details)),
+                None: () => Optional(UIElementAutomationPeer.FromElement(this)).Iter(static peer => peer.InvalidatePeer()));
 
         private Unit Raised(Option<Key> element, AutomationEvents raised, Action<AutomationPeer> raise)
             => AutomationPeer.ListenerExists(raised) switch {

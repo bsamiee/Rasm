@@ -136,6 +136,9 @@ public closed class Picture : KernelResource {
     public sealed class Kernel(KernelRun run, int output = 0) : Picture {
         public KernelRun Run { get; } = run;
         public int Output { get; } = output;
+
+        [Description("What its numbers are. Colors times their alpha where the kernel says nothing")]
+        public PixelContent Stated { get; init; } = s_colors;
     }
 
     private static readonly PixelContent s_values = new PixelContent.Values();
@@ -167,7 +170,7 @@ public closed class Picture : KernelResource {
 
     public PixelContent Content
         => this switch {
-            Frame or Kernel or Measured { Measurement: Measurement.Scope or Measurement.Histogram } => s_colors,
+            Frame or Measured { Measurement: Measurement.Scope or Measurement.Histogram } => s_colors,
             Measured => s_values,
             Guide guide => guide.Role.IsColor ? s_colors : s_values,
             Image image => image.Source switch {
@@ -201,6 +204,7 @@ public closed class Picture : KernelResource {
                 or ProceduralField.NoiseMask or ProceduralField.DamagedSignal { Moves: true }
                 or ProceduralField.FilmTable or Filters.Finishing.EncodeGain or Depth.Reprojection.Flow or Depth.Reprojection.Velocity or Depth.Reprojection.Joined or Depth.SurfacePicture { Counts: true } ? s_values : s_colors,
             Pattern pattern => pattern.Stated,
+            Kernel kernel => kernel.Stated,
             Filtered { Filter: ImageFilter.ReliefMap { Measure: ReliefMeasure.Carried { Load: var load } } } => load.Content.WithAlpha(AlphaConvention.Associated),
             Filtered { Filter: ImageFilter.ReliefMap or ImageFilter.Defocused { Gives.IsSome: true } or ImageFilter.Captured { Measures: true } or ImageFilter.Stippled { Places: true } or ImageFilter.Burned { Heats: true } or ImageFilter.Defects or ImageFilter.Repair { Measures: true } or ImageFilter.Painted { Surface: true } or ImageFilter.Brushwork } => s_values,
             Masked => s_values,

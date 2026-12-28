@@ -1,0 +1,105 @@
+[
+    {
+        "name": "ambientcg-onyx-015",
+        "reference": "Onyx 015_ambientCG#procedural",
+        "formed": [
+            { "stage": "material_rock", "base": "onyx" },
+            { "stage": "material_abrasion", "base": "polished" }
+        ]
+    },
+    {
+        "name": "emerald-green",
+        "reference": "Onyx Polished Marble Slab, Emerald Green_13123_Poliigon",
+        "width": 2.5,
+        "formed": [
+            {
+                "stage": "material_rock",
+                "base": "cipollino",
+                "slabs": { "turn": 1.05 },
+                "minerals": { "calcite": { "body": { "color": [0.27, 0.29, 0.19], "free_path": [0.0003, 0.0003, 0.0002] } }, "chlorite": { "body": { "color": [0.1, 0.135, 0.055] } }, "epidote": { "body": { "color": [0.25, 0.085, 0.02] } }, "muscovite": { "body": { "color": [0.16, 0.19, 0.105] } } },
+                "strata": { "schist": { "content": [0.42, 0.02, 0.3] } },
+                "layering": { "laminae": { "thickness": 0.003 }, "folds": { "major": { "amplitude": 0.05, "wavelength": 0.4 }, "crenulation": { "amplitude": 0.06, "wavelength": 1.2 } } },
+                "partings": [{ "name": "seams", "seam": { "thickness": 0.0022, "occupancy": 0.03, "reach": 0.12, "swelling": 2.5 }, "mineral": "epidote" }]
+            },
+            { "stage": "material_abrasion", "base": "polished" }
+        ]
+    },
+    {
+        "name": "red-amber",
+        "reference": "Onyx Polished Stone, Red Amber_13160_Poliigon",
+        "width": 2.5,
+        "formed": [
+            { "stage": "material_rock", "base": "onyx_amber", "slabs": { "turn": 1.78 } },
+            { "stage": "material_abrasion", "base": "polished" }
+        ]
+    },
+    {
+        "name": "red-swirl",
+        "reference": "Polished Red Onyx Stone, Amber_13161_Poliigon",
+        "width": 2.5,
+        "formed": [
+            {
+                "stage": "material_rock",
+                "base": "onyx_amber",
+                "slabs": { "turn": 0.9 },
+                "minerals": {
+                    "clear": { "body": { "color": [0.68, 0.52, 0.41], "free_path": [0.006, 0.0048, 0.0042], "roughness": 0.05 } },
+                    "amber": { "body": { "color": [0.42, 0.12, 0.015], "free_path": [0.005, 0.004, 0.0035], "roughness": 0.04 }, "gathering": 0.583, "laminae": { "contrast": 1.6, "coherence": 0.2 } },
+                    "iron": { "body": { "color": [0.14, 0.022, 0.005], "free_path": [0.002, 0.0016, 0.0014], "roughness": 0.05 }, "gathering": -0.333, "laminae": { "contrast": 2.2, "coherence": 0.2 } },
+                    "milk": { "body": { "color": [0.58, 0.4, 0.26], "roughness": 0.07 }, "gathering": -1.0, "laminae": { "contrast": 2.4, "coherence": 0.2 } }
+                },
+                "mottle": { "contrast": 0.696 },
+                "layering": { "folds": { "swell": { "amplitude": 0.16, "wavelength": 0.24, "hinge": 0.26, "persistence": 0.2, "vergence": 0.8, "cuspation": 0.15 } } },
+                "veins": { "healed": { "width": 0, "fractures": { "network": { "aperture": 0 } } } }
+            },
+            { "stage": "material_abrasion", "base": "polished" }
+        ]
+    },
+    {
+        "name": "quartzite-black-gold",
+        "reference": "Exotic Quartzite Polished Stone, Black And Gold_13118_Poliigon",
+        "width": 2.5,
+        "formed": [
+            {
+                "stage": "material_rock",
+                "base": "palissandro",
+                "slabs": { "turn": 0.5 },
+                "minerals": {
+                    "dolomite": { "body": { "color": [0.64, 0.6, 0.53], "roughness": 0.12 } },
+                    "phlogopite": { "body": { "color": [0.055, 0.062, 0.072] }, "gathering": 1.0 },
+                    "ankerite": { "body": { "color": [0.2, 0.21, 0.22], "roughness": 0.13 }, "gathering": -1.0 },
+                    "graphite": { "body": { "color": [0.72, 0.5, 0.2], "free_path": [0.0003, 0.0002, 0.0001], "roughness": 0.24 }, "gathering": -0.667, "laminae": { "contrast": 2.8, "coherence": 0.36 } }
+                },
+                "mottle": { "contrast": 0.87 },
+                "strata": { "cream": { "content": [0.5, 0.18, 0.12] }, "tan": { "content": [0.5, 0.18, 0.12] }, "brown": { "content": [0.5, 0.18, 0.12] }, "blue": { "content": [0.5, 0.18, 0.12] } },
+                "veins": { "fault": { "width": 0, "fractures": { "network": { "aperture": 0 } } } },
+                "inclusions": {
+                    "knots": {
+                        "bodies": {
+                            "grading": {
+                                "sieves": [
+                                    { "opening": 0.342, "passing": 1.0 },
+                                    { "opening": 0.0427, "passing": 0.0 }
+                                ]
+                            },
+                            "shape": { "flatness": 0.53, "raggedness": 0.133 },
+                            "volume": 0.0117,
+                            "film": 0.09,
+                            "clustering": { "reach": [3.4, 3.4, 3.4] }
+                        }
+                    }
+                }
+            },
+            { "stage": "material_abrasion", "base": "polished" }
+        ]
+    },
+    {
+        "name": "quartzite-honed-banded",
+        "reference": "Quartzite Honed Banded Stone_13184_Poliigon",
+        "width": 0.3,
+        "formed": [
+            { "stage": "material_rock", "base": "quartzite_banded" },
+            { "stage": "material_abrasion", "base": "honed" }
+        ]
+    }
+]

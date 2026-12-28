@@ -26,7 +26,7 @@ from rasm.addons.drawing.overlays import Overlay
 from rasm.addons.icons import Icon, PREVIEWS
 from rasm.addons.layout.buttons import Button, JobProgress
 from rasm.addons.layout.forms import properties
-from rasm.addons.layout.items import Label, Layout, separator
+from rasm.addons.layout.items import Label, Layout
 from rasm.addons.layout.properties import DataPath, icon_view, Property
 from rasm.addons.lifecycle.callbacks import Subscription
 from rasm.addons.lifecycle.resources import Resource
@@ -588,7 +588,7 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 Property(DataPath(self.browsing, "shown"), draw=icon_view),
                 Label(self.described),
                 *properties(self.browsing, "difference"),
-                *(Layout(separator("LINE"), Layout.grid(*map(Button, group), align=True)) for group in self.commands),
+                *(Layout(Layout.separator("LINE"), Layout.grid(*map(Button, group), align=True)) for group in self.commands),
                 Panel(key="versions", title="Versions", items=(*versions, Layout(self.draw_versions, prerequisites=(VERSIONS, self.opening))), default_closed=True),
             ),
             default_closed=True,

@@ -14,6 +14,7 @@ import msgspec
 from rasm.mahak.rubric.attributes import Attribute
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.views.frames import Factor, Frame, spanned
+from rasm.mahak.views.shots import Channel
 from rasm.rasters.files.clips import Clip
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.fields import Name, NonNegative, Positive
@@ -30,18 +31,26 @@ if TYPE_CHECKING:
 
 
 class Route(FieldEnum):
-    """How a thing reached its pictures, whether an instrument recorded a real one, and what the ledger needs stated. Mahak itself renders maps and what a processor forms."""
+    """How a thing reached its pictures: whether an instrument recorded a real one, what of a real one it settles as a reference, and what the ledger needs stated.
 
-    PICTURE = "picture", False, ()
-    PHOTOGRAPH = "photograph", True, ("producer", "output_transform")
-    SCAN = "scan", True, ("producer", "output_transform")
-    MAPS = "maps", False, ("producer",)
-    RENDER = "render", False, ("renderer", "output_transform")
-    CPU = "cpu", False, ("producer", "revision")
-    GPU = "gpu", False, ("producer", "revision", "renderer", "output_transform")
-    EXCHANGE = "exchange", False, ("producer", "revision", "renderer", "output_transform")
+    `picture` is anything nobody tells more of. `maps` were measured on a real surface, `approximated` ones guessed from a
+    photograph and `procedural` ones computed. A thing somebody made shows whether ours is wanted over it, and never how the
+    real one looks. Mahak renders maps and what a processor forms.
+    """
+
+    PICTURE = "picture", False, tuple(Attribute), ()
+    PHOTOGRAPH = "photograph", True, tuple(Attribute), ("producer", "output_transform")
+    SCAN = "scan", True, tuple(Attribute), ("producer", "output_transform")
+    MAPS = "maps", False, tuple(Attribute), ("producer",)
+    APPROXIMATED = "approximated", False, (*Channel.COLOR.attributes, Attribute.BEAUTY), ("producer",)
+    PROCEDURAL = "procedural", False, (Attribute.BEAUTY,), ("producer",)
+    RENDER = "render", False, (Attribute.BEAUTY,), ("renderer", "output_transform")
+    CPU = "cpu", False, (Attribute.BEAUTY,), ("producer", "revision")
+    GPU = "gpu", False, (Attribute.BEAUTY,), ("producer", "revision", "renderer", "output_transform")
+    EXCHANGE = "exchange", False, (Attribute.BEAUTY,), ("producer", "revision", "renderer", "output_transform")
 
     recorded: bool
+    settles: tuple[Attribute, ...]
     needs: tuple[str, ...]
 
 
@@ -58,11 +67,15 @@ class Provenance(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, 
     settings: Mapping[str, str] = {}
 
     @property
-    def lacking(self) -> tuple[str, ...]:
-        """What the ledger still needs to identify the source."""
-        unsaid = " and ".join(f"`{name}`" for name in self.route.needs if not getattr(self, name).strip())
-        texts = (self.route is Route.PICTURE, "origin, as `#photograph`, `#scan` or `#render` behind its name says it"), (unsaid, f"{unsaid}, as the `provenance` of a captures.json does")
-        return tuple(text for lacks, text in texts if lacks)
+    def lacking(self) -> str:
+        """What the ledger still needs to identify the source, empty once it has all."""
+        match self.route, tuple(f"`{name}`" for name in self.route.needs if not getattr(self, name).strip()):
+            case Route.PICTURE, _:
+                return f"origin, as `#photograph`, `#scan`, `#render`, `#{Route.APPROXIMATED}` or `#{Route.PROCEDURAL}` behind its name says it"
+            case _, ():
+                return ""
+            case _, unsaid:
+                return f"{' and '.join(unsaid)}, as the `provenance` of its captures.json or source.json does"
 
     @classmethod
     def agreed(cls, *found: Self) -> Self:
@@ -93,11 +106,12 @@ class Source(Protocol):
 
 
 class Evidence(msgspec.Struct, frozen=True, kw_only=True):
-    """The pictures of one source with their files, captured or drawn, and what reading or drawing them found."""
+    """The pictures of one source with their files, captured or drawn, and what reading or drawing them found. `said` holds the content of each captured file, the specimen it shows and all that is stated of it, before anything is worked out from that."""
 
     frames: tuple[tuple[Frame, Path], ...]
     identity: str
     provenance: Provenance
+    said: tuple[tuple[str, str, object], ...] = ()
     faults: tuple[str, ...] = ()
     omitted: tuple[str, ...] = ()
     motion: Mapping[str, float] = {}
@@ -118,7 +132,7 @@ class Evidence(msgspec.Struct, frozen=True, kw_only=True):
         filmed = first.suffix.lower() in Clip.suffixes
         kind = "clip" if filmed and self.provenance.route is Route.PICTURE else self.provenance.route
         scanned = f" ({settings['resolution']} if a scanner wrote it)" if "resolution" in settings else ""
-        views = ", ".join(dict.fromkeys("/".join(frame.names) for frame in held if frame.view is not None))
+        views = ", ".join(dict.fromkeys("/".join(frame.names) for frame in held if frame.names))
         grounds = (
             (sum(Factor.WIDTH in frame.unknown for frame in held if medium.scaled), f"of unknown width{scanned}"),
             (sum(Factor.WIDTH in frame.estimated for frame in held), "estimated from the focus distance"),
@@ -211,7 +225,7 @@ class Lookup(msgspec.Struct, frozen=True, kw_only=True):
                 close = get_close_matches(sought.relative_to(near).parts[0], dict.fromkeys(chain((entry.name for entry in near.iterdir()), _titles(self.library))))
                 return Error(Fault.of(Reason.ABSENT, near, f"Close: {', '.join(close)}" if close else None, member=name))
             case several:
-                return Error(Fault.of(Reason.INVALID, name, several))
+                return Error(Fault.of(Reason.INVALID, name, f"It names {', '.join(map(str, several))}"))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

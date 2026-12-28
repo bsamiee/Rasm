@@ -9,11 +9,10 @@ from expression import Error, Ok
 import msgspec
 import numpy
 
-from rasm.bindings.listing import named
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.views.shots import View
 from rasm.rasters.color.colorimetry import blackbody, BT709_XYZ_TO_RGB
-from rasm.records.faults import accumulated, converted_value, Fault, keyed, Outcome, Reason
+from rasm.records.faults import accumulated, converted_value, Fault, keyed, named, Outcome, Reason
 from rasm.records.fields import Count, Finite, Name, NonNegative, Positive, Unit
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -290,7 +289,7 @@ def filled(value: object, supplies: Mapping[str, Outcome[object]], place: str, c
     """Puts what a take decides and the light of each lamp in their places in a scene. Layers are named by the clip they draw for."""
     match value:
         case {"take": str(name)}:
-            return named(supplies, name, place).bind(lambda supply: supply)
+            return named(place, name, supplies).bind(lambda supply: supply)
         case {"lamp": stated}:
             return converted_value(Distant | Panel | Spot, place, stated).map(lambda lamp: lamp.light)
         case {"layer": str(name)}:

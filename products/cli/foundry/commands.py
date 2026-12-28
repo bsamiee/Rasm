@@ -79,7 +79,7 @@ async def publish(declaration: Path, destination: Path, /, *names: str, output: 
 
     async def released(project: Project, /) -> Outcome[tuple[Report, ...]]:
         async def written(families: tuple[tuple[Built, ...], ...], /) -> Outcome[tuple[Report, ...]]:
-            faces = await amap(partial(to_process.run_sync, project.publish, destination), (done for family in families for done in family))
+            faces = await amap(partial(to_process.run_sync, project.publish, destination), (*family for family in families))
             return accumulated(faces).map(lambda held: tuple(done.reported("published") for done in held))
 
         return await accumulated(await amap(project.check, project.families)).abind(written)

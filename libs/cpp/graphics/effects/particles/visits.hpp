@@ -2,12 +2,12 @@
 
 #include <algorithm>
 #include <cmath>
+#include <concepts>
 #include <cstdint>
 #include <expected>
 #include <limits>
 #include <numbers>
 #include <ranges>
-#include <type_traits>
 
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
@@ -34,9 +34,6 @@ struct Population_controls {
     scheduling::Control_name clusters;
     scheduling::Control_name members;
 };
-
-template <typename Count>
-concept Counts_visits = std::is_invocable_r_v<Visits, const Count&, const metal_population_parameters&>;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -100,7 +97,8 @@ auto visited(const metal_population_parameters& population, const shading::Large
 
 // --- [REFUSALS]
 
-auto within_visits(const metal_population_parameters& population, float most, const Population_controls& controls, const Counts_visits auto& count) -> std::expected<void, scheduling_refusal> {
+auto within_visits(const metal_population_parameters& population, float most, const Population_controls& controls, const std::invocable<const metal_population_parameters&> auto& count)
+    -> std::expected<void, scheduling_refusal> {
     const auto found = count(population);
     const auto factor = [&](float Visits::* part, const auto& changed) {
         const auto counted = [&](double times) {

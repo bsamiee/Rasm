@@ -70,7 +70,7 @@ static inline auto view_site(const Site site, const half4 color, const thread ef
 
 template <typename Effect, bool Varied>
 [[stitchable]] half4 effect_view(const float2 position,
-    const decltype(view_input(effect_site<Effect>(metal::declval<Layer_site<View_layer>>(), 0, 0, 0, 0))) input,
+    const decltype(view_input(effect_site<Effect>(metal::declval<Layer_site<View_layer>>()))) input,
     const float4 bounds,
     const device void* const record,
     const int size,

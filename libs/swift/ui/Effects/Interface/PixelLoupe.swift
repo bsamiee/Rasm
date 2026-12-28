@@ -64,7 +64,7 @@ extension PixelLoupe.Lens {
         func record(after first: Int) -> effect_loupe_lens {
             effect_loupe_lens(
                 center: SIMD2(Float(center.x), Float(center.y)), anchor: SIMD2(Float(anchor.x), Float(anchor.y)), marked: SIMD2<Float>(marked), zoom: Float(zoom), bezel: Float(bezel),
-                source: edge.source, flow: Float(edge.flow), first_region: UInt32(first), regions: UInt32(edge.regions.count))
+                shape: edge.shape, first_region: UInt32(first))
         }
     }
 
@@ -81,7 +81,7 @@ extension PixelLoupe.Lens {
         let shrunk = (1 - 1 / max(1, zoom)) / 2
         let margin = 2.5 * frame.context.pixelLength
         return Placed(
-            edge: edge.offset(by: moved), center: looked, anchor: CGPoint(x: shown.midX, y: shown.midY), zoom: zoom, bezel: frame.points(bezel), marked: marked,
+            edge: edge.placed(movedBy: SIMD2(Float(moved.width), Float(moved.height))), center: looked, anchor: CGPoint(x: shown.midX, y: shown.midY), zoom: zoom, bezel: frame.points(bezel), marked: marked,
             reach: CGSize(width: abs(looked.x - shown.midX) + shown.width * shrunk + margin, height: abs(looked.y - shown.midY) + shown.height * shrunk + margin),
             spread: CGSize(width: max(0, -shown.minX, shown.maxX - size.width), height: max(0, -shown.minY, shown.maxY - size.height)))
     }

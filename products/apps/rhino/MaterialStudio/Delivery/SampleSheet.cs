@@ -91,13 +91,13 @@ internal sealed record JointSection(UnitsNet.Length Width, Seq<(double Across, d
 
     internal double Depth => Points.Map(static point => point.Height).Max(double.NegativeInfinity) - Points[Points.Count / 2].Height;
 
-    internal static IO<Option<JointSection>> Read(IO<FinishMaps> formed, MaterialFinish finish, Seq<LayoutJoint> joints) {
+    internal static IO<Option<JointSection>> Read(RhinoDoc doc, MaterialFinish finish, Option<DesignMaterial> last, Seq<LayoutJoint> joints) {
         int texels = int.Clamp((int)BitOperations.RoundUpToPowerOf2((uint)double.Ceiling((finish.Width / s_detail).ToDouble())), Coarsest, Finest);
         return toSeq(joints.Filter(static joint => joint.Width > 0d).OrderByDescending(static joint => double.Abs(joint.Line.End.Real - joint.Line.Start.Real) - double.Abs(joint.Line.End.Imaginary - joint.Line.Start.Imaginary))).Head
-            .Traverse(joint => from source in formed
-                               from extent in IO.lift(PixelExtent.Validated(texels, texels))
-                               from maps in MaterialBake.InBackground(source.Read(extent, [MaterialProperty.CoatHeight]))
-                               select Of(joint, maps, maps.Pitch.Map(pitch => pitch * maps.Extent.Width).IfNone(finish.Formed).Meters.ToDouble(), finish.Scale)).As()
+            .Traverse(joint => last.Match(
+                    Some: static held => held.Maps(MaterialProperty.CoatHeight),
+                    None: () => finish.Maps(texels, [MaterialProperty.CoatHeight], Some(doc)))
+                .Map(maps => Of(joint, maps, maps.Pitch.Map(pitch => pitch * maps.Extent.Width).IfNone(finish.Formed).Meters.ToDouble(), finish.Scale))).As()
             .Map(static read => read.Filter(static section => section.Points.Count > Steps));
     }
 
@@ -206,7 +206,7 @@ internal static class SampleSheet {
             Some: held => Marks(state, finish, sheet, Some(held)),
             None: () => IO.fail<Seq<PageMark>>(error)))));
 
-    private static IO<Seq<PageMark>> Marks(StudioState state, MaterialFinish finish, Sheet sheet, Option<MaterialBake> last) {
+    private static IO<Seq<PageMark>> Marks(StudioState state, MaterialFinish finish, Sheet sheet, Option<DesignMaterial> last) {
         DeliverySettings asked = state.Bench.Delivery;
         AgedDesign aged = AgedDesign.Of(finish.Design);
         SampleLayout layout = new(sheet.DrawingSpace.Inset(UnitsNet.Length.FromMillimeters(5)), last.IsNone && !aged.Controls.IsEmpty);
@@ -215,11 +215,11 @@ internal static class SampleSheet {
                let listed = bond.Bind(static read => read.ToOption())
                from wall in state.Finish.Filter(_ => listed.IsSome && !state.Selected.IsEmpty).Traverse(worn => new MaterialTarget.Surfaces(state.Targets).Reached(state.Document)
                    .Bind(reached => Placement.Laid(state, worn, reached))).As()
-               from section in JointSection.Read(last.Match(Some: static held => IO.pure(MaterialFiles.Formerly(held)), None: () => finish.Maps(Some(state.Document))), finish, listed.Map(static held => held.Joints).IfNone([]))
+               from section in JointSection.Read(state.Document, finish, last, listed.Map(static held => held.Joints).IfNone([]))
                from font in IO.lift(() => state.Document.DimStyles.Current.Font).OnMainThread
                let lettered = fun((string said, UnitsNet.Length x, UnitsNet.Length top) => Text(font, said, x, top, SampleLayout.Lettering))
-               from sample in Picture(finish, finish.Design, asked, layout.Sample, last)
-               from states in layout.Ages.Zip(years).MapM(row => IO.lift(aged.After(row.Second)).Bind(design => Picture(finish, design, asked, row.First)))
+               from sample in Picture(state.Document, finish, asked, layout.Sample, last)
+               from states in layout.Ages.Zip(years).MapM(row => IO.lift(aged.After(row.Second)).Bind(design => Picture(state.Document, finish with { Design = design }, asked, row.First)))
                from texts in IO.lift((
                    Seq(Text(font, state.Title, layout.Field.Left, layout.Field.Top, SampleLayout.Lettering * 2),
                        lettered(Heading(state, finish, asked, aged, last.IsSome), layout.Field.Left, layout.Field.Top - SampleLayout.Leading * 2),
@@ -235,7 +235,7 @@ internal static class SampleSheet {
 
     private static IO<Option<Fin<MaterialPieces>>> Repeat(MaterialFinish finish)
         => finish.Design.Controls<material_units>().IsEmpty ? IO.pure(Option<Fin<MaterialPieces>>.None)
-            : +(MaterialBake.InBackground(MaterialPieces.Of(finish.Design, new LayoutRequest { Tile = Some((finish.Formed, finish.Formed)) })).Map(static read => Some(Fin.Succ(read)))
+            : +(MaterialPieces.Of(finish.Design, new LayoutRequest { Tile = Some((finish.Formed, finish.Formed)) }).OffMainThread.Map(static read => Some(Fin.Succ(read)))
                 | @catch(static error => !error.IsCancellation, static error => IO.pure(Some(Fin.Fail<MaterialPieces>(error)))));
 
     private static string Heading(StudioState state, MaterialFinish finish, DeliverySettings asked, AgedDesign aged, bool last)
@@ -250,30 +250,29 @@ internal static class SampleSheet {
 
     // --- [PICTURES]
 
-    private static IO<PageMark> Picture(MaterialFinish finish, MaterialDesign design, DeliverySettings asked, SheetBounds at, Option<MaterialBake> last = default) {
+    private static IO<PageMark> Picture(RhinoDoc doc, MaterialFinish finish, DeliverySettings asked, SheetBounds at, Option<DesignMaterial> last = default) {
         double density = double.Min(asked.Density, Widest / UnitsNet.UnitMath.Max(at.Width, at.Height).Inches.ToDouble());
         UnitsNet.Length width = asked.Printed.ToModel(at.Width) / Quantities.Exact(finish.Scale);
         return from extent in IO.lift(PixelExtent.Validated(Dots(at.Width), Dots(at.Height)))
-               from light in last.Match(Some: held => Laid(held, width, extent), None: () =>
-                   from forming in IO.lift(static () => DesignMaterial.Forming)
-                   from drawn in forming.Picture(design, new DesignPicture(width, extent) { Orthographic = true, Margin = 0.05f, Samples = Some(Samples) })
-                   from lit in IO.lift(drawn.ToFin(Errors.Cancelled))
-                   select lit)
+               from light in last.Match(
+                   Some: held => Laid(held, width, extent),
+                   None: () => new DesignPicture(width, extent) { Orthographic = true, Margin = 0.05f, Samples = Some(Samples) }.Draw(finish.Design, Some(doc)))
                from shown in IO.lift(() => light.Straight.Converted(ColorEncoding.Srgb))
                from stream in use(static () => new MemoryStream())
-               from written in MaterialBake.InBackground(new PictureFile.Raster(shown, ImageFormat.Png, OutputDepth.UInt8) { Alpha = false }.Write(FileMetadata.Empty, stream))
+               from written in new PictureFile.Raster(shown, ImageFormat.Png, OutputDepth.UInt8) { Alpha = false }.Write(FileMetadata.Empty, stream).OffMainThread
                from bitmap in use(() => new Bitmap(new MemoryStream(stream.ToArray())))
                select (PageMark)new PageMark.Image(bitmap, (at.Left, at.Bottom), (at.Width, at.Height));
 
         int Dots(UnitsNet.Length length) => int.Max(1, (int)double.Round(length.Inches.ToDouble() * density));
     }
 
-    private static IO<PixelFrame> Laid(MaterialBake bake, UnitsNet.Length width, PixelExtent extent)
-        => from maps in bake.Maps(MaterialProperty.Base)
-           from colors in MaterialBake.InBackground(IO.lift(() => maps.Evaluate(new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.LinearSrgb), MaterialProperty.Base, [], static (_, color) => color with { W = 1f })))
+    private static IO<PixelFrame> Laid(DesignMaterial formed, UnitsNet.Length width, PixelExtent extent)
+        => from maps in formed.Maps(MaterialProperty.Base)
+           from pitch in IO.lift(maps.Pitch.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialMaps.Pitch))))
+           from colors in IO.lift(() => maps.Evaluate(new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.LinearSrgb), MaterialProperty.Base, [], static (_, color) => color with { W = 1f })).OffMainThread
            from blank in IO.lift(() => PixelFrame.Row(new Vector4[extent.Width * extent.Height], colors.Content, extent.Width))
-           let step = width.Meters.ToDouble() / bake.Width * colors.Extent.Width / extent.Width
-           from laid in MaterialBake.InBackground(IO.lift(() => blank.Sampled(colors.Content, Repeated(colors, extent, step))))
+           let step = width.Meters.ToDouble() / (pitch.Meters.ToDouble() * extent.Width)
+           from laid in IO.lift(() => blank.Sampled(colors.Content, Repeated(colors, extent, step))).OffMainThread
            select laid;
 
     private static Func<int, Vector4> Repeated(PixelFrame picture, PixelExtent extent, double step) {
@@ -393,7 +392,7 @@ internal static class SampleSheet {
     }
 
     private static Seq<(string Entry, string Name, double Share)> Mix(MaterialDesign design)
-        => Blend.Of(design).Bind(blend => blend.Lots.Weights(design).ToSeq().Bind(shares => blend.Names.Zip(shares.Rows, static (name, share) => (name.Entry, name.Title, share.Part))))
+        => Blend.Of(design).Bind(blend => blend.Lots.Weights.Read(design).ToSeq().Bind(shares => blend.Names.Zip(shares.Rows, static (name, share) => (name.Entry, name.Title, share.Part))))
             .Filter(static lot => lot.Part is > 0d and < 1d).Strict();
 
     private static Seq<string> Sources(MaterialDesign design)
