@@ -2,6 +2,7 @@ using System.Buffers;
 using System.ComponentModel;
 using System.Numerics;
 using Rasm.ClangSharp;
+using Rasm.Traversals;
 using static Rasm.Geometry.Meshes.MeshCalls;
 
 namespace Rasm.Geometry.Meshes;
@@ -31,7 +32,7 @@ public sealed unsafe class MeshScene : IDisposable {
 
     public static IO<MeshScene> Of(Seq<MeshPlacement> placements, Option<IProgress<double>> progress = default)
         => (from token in cancelToken
-            from shapes in placements.TraverseM(static placed => placed.Shape.Held).As()
+            from shapes in placements.MapM(static placed => placed.Shape.Held)
             let origin = placements.Head.Map(static placed => placed.Origin).IfNone(default((double X, double Y, double Z)))
             from scene in IO.lift(() => {
                 mesh_placement[] stated = Rows(placements.Map((placed, index) => new mesh_placement {

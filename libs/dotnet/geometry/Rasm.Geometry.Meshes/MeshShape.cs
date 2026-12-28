@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Rasm.ClangSharp;
+using Rasm.Traversals;
 using static Rasm.Geometry.Meshes.MeshCalls;
 
 namespace Rasm.Geometry.Meshes;
@@ -31,8 +32,8 @@ public sealed unsafe class MeshShape : IDisposable {
     public static IO<Seq<MeshShape>> Prepared(Seq<MeshBody> bodies, Option<IProgress<double>> progress = default)
         => (from loaded in Loaded
             from token in cancelToken
-            from pinned in bodies.Map(static (body, index) => (Body: body, Index: index)).TraverseM(static row => use(IO.lift(row.Body.Pin()
-                .MapFail(error => Fault.Contextualize(error, MeshReason.Invalid, nameof(MeshBody), row.Index))))).As()
+            from pinned in bodies.Map(static (body, index) => (Body: body, Index: index)).MapM(static row => use(IO.lift(row.Body.Pin()
+                .MapFail(error => Fault.Contextualize(error, MeshReason.Invalid, nameof(MeshBody), row.Index)))))
             from shapes in IO.lift(() => {
                 mesh_body[] stated = Rows(pinned.Map(static mesh => mesh.Body));
                 nint[] made = Rows<nint>(stated.Length);
