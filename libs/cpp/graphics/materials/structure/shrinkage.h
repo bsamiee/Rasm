@@ -117,8 +117,9 @@ template <typename Older>
 [[gnu::always_inline]] inline auto material_shrinkage::broken(const thread Surface_state& held, const Dual<2>& pressed) const -> Surface_state {
     const Surface_piece plate = held.pieces.finest();
     const Dual<2> brittle = saturate(pressed * (1.0F - drying * held.moisture.field()));
-    return with<&material_shrinkage::depth>(*this, plate.key != 0U && metal::isfinite(plate.depth) ? plate.depth : depth).parted(
-        held, brittle, [](const Surface_state left, const Fractured&) { return left; });
+    return with<&material_shrinkage::depth>(*this, plate.key != 0U && metal::isfinite(plate.depth) ? plate.depth : depth).parted(held, brittle, [](const Surface_state left, const Fractured&) {
+        return left;
+    });
 }
 
 [[gnu::always_inline]] inline auto material_shrinkage::lost(const Surface_state held) const -> Surface_loss {

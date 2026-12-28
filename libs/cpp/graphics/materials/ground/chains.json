@@ -4,7 +4,10 @@
             "width": 2.0,
             "synonyms": ["wind ripples", "desert sand ripples"],
             "source": "studies/evidence/masonry/ground.md [01]: ripples 60 to 135 mm apart and 0.04 of that high",
-            "stages": [{ "stage": "material_bed", "base": "sand" }, { "stage": "material_crests", "base": "wind_ripples", "direction": 1.5708 }]
+            "stages": [
+                { "stage": "material_bed", "base": "sand" },
+                { "stage": "material_crests", "base": "wind_ripples", "direction": 1.5708 }
+            ]
         },
         "trodden_sand": {
             "width": 2.0,
@@ -20,11 +23,7 @@
             "width": 2.0,
             "synonyms": ["old footprints in sand", "half filled footprints"],
             "source": "studies/evidence/masonry/ground.md [01]: play sand takes a heel 41 mm deep, and ripples stand 0.04 of their distance high. How deep the wind moved the sand is a choice",
-            "stages": [
-                { "chain": "rippled_sand" },
-                { "stage": "material_tracks", "base": "bare_feet", "strength": "dry_sand" },
-                { "stage": "material_crests", "base": "wind_ripples", "depth": 0.01, "hiding": 20000.0, "seed": 17 }
-            ]
+            "stages": [{ "chain": "rippled_sand" }, { "stage": "material_tracks", "base": "bare_feet", "strength": "dry_sand" }, { "stage": "material_crests", "base": "wind_ripples", "depth": 0.01, "hiding": 20000.0, "seed": 17 }]
         },
         "sand_dunes": {
             "width": 12.0,
@@ -46,18 +45,32 @@
                 { "stage": "material_crests", "base": "wind_ripples", "wavelength": 0.12, "depth": 0.012, "hiding": 20000.0, "seed": 114 }
             ]
         },
-        "tidal_flat": { "width": 1.4, "synonyms": ["wave ripples", "wet beach ripples"], "source": "studies/evidence/masonry/ground.md [01]: ripples under short waves", "stages": [{ "stage": "material_bed", "base": "coastal_sand" }, { "stage": "material_crests", "base": "wave_ripples", "direction": 0.3 }] },
+        "tidal_flat": {
+            "width": 1.4,
+            "synonyms": ["wave ripples", "wet beach ripples"],
+            "source": "studies/evidence/masonry/ground.md [01]: ripples under short waves",
+            "stages": [
+                { "stage": "material_bed", "base": "coastal_sand" },
+                { "stage": "material_crests", "base": "wave_ripples", "direction": 0.3 }
+            ]
+        },
         "raked_gravel_garden": {
             "width": 2.0,
             "synonyms": ["zen garden", "karesansui", "raked gravel"],
             "source": "studies/evidence/masonry/ground.md [01]: a rake of 12 teeth 63 mm apart in 40 mm of gravel",
-            "stages": [{ "stage": "material_bed", "base": "garden_gravel" }, { "stage": "material_crests", "base": "raked_gravel", "direction": 1.5708 }]
+            "stages": [
+                { "stage": "material_bed", "base": "garden_gravel" },
+                { "stage": "material_crests", "base": "raked_gravel", "direction": 1.5708 }
+            ]
         },
         "ploughed_field": {
             "width": 3.0,
             "synonyms": ["furrows", "tilled field"],
             "source": "studies/evidence/masonry/ground.md [02]: random roughness 15 mm after a row cultivator",
-            "stages": [{ "stage": "material_bed", "base": "tilled_earth" }, { "stage": "material_crests", "base": "furrows", "direction": 1.5708 }]
+            "stages": [
+                { "stage": "material_bed", "base": "tilled_earth" },
+                { "stage": "material_crests", "base": "furrows", "direction": 1.5708 }
+            ]
         },
         "washboard_road": {
             "width": 6.0,
@@ -73,7 +86,11 @@
             "width": 1.2,
             "synonyms": ["cracked mud", "mud cracks"],
             "source": "studies/evidence/masonry/ground.md [02]: the first cracks lie 2.9 h^(2/3) apart. The thin skin of each plate split again",
-            "stages": [{ "stage": "material_bed", "base": "silt" }, { "stage": "material_shrinkage", "base": "mud" }, { "stage": "material_shrinkage", "base": "skin" }]
+            "stages": [
+                { "stage": "material_bed", "base": "silt" },
+                { "stage": "material_shrinkage", "base": "mud" },
+                { "stage": "material_shrinkage", "base": "skin" }
+            ]
         },
         "curled_silt": {
             "width": 0.6,
@@ -116,7 +133,15 @@
                 { "stage": "material_shrinkage", "base": "skin", "drying": 0.4 }
             ]
         },
-        "salt_flat": { "width": 3.0, "synonyms": ["salt polygons", "salt pan"], "source": "studies/evidence/masonry/ground.md [02]: Badwater P4, polygons 0.58 m wide with ridges 28 mm high", "stages": [{ "stage": "material_bed", "base": "salt_crust" }, { "stage": "material_fractures", "base": "salt_ridges" }] },
+        "salt_flat": {
+            "width": 3.0,
+            "synonyms": ["salt polygons", "salt pan"],
+            "source": "studies/evidence/masonry/ground.md [02]: Badwater P4, polygons 0.58 m wide with ridges 28 mm high",
+            "stages": [
+                { "stage": "material_bed", "base": "salt_crust" },
+                { "stage": "material_fractures", "base": "salt_ridges" }
+            ]
+        },
         "driven_dry_lake": { "width": 2.4, "synonyms": ["tire tracks on a playa", "broken mud crust"], "source": "studies/evidence/masonry/ground.md [02]: playa plates 25 to 450 mm wide", "stages": [{ "chain": "dried_mud" }, { "stage": "material_tracks", "base": "car", "strength": "clay" }] },
         "trodden_clay": {
             "width": 2.0,
@@ -132,7 +157,10 @@
             "width": 2.0,
             "synonyms": ["cattle tracks", "pugged field"],
             "source": "studies/evidence/masonry/ground.md [02]: cows at 220 kPa sink 38 mm into wet clay loam",
-            "stages": [{ "stage": "material_bed", "base": "pasture_soil" }, { "stage": "material_tracks", "base": "cattle", "strength": "clay" }]
+            "stages": [
+                { "stage": "material_bed", "base": "pasture_soil" },
+                { "stage": "material_tracks", "base": "cattle", "strength": "clay" }
+            ]
         },
         "repaired_farm_track": {
             "width": 4.0,
@@ -155,14 +183,32 @@
             "stages": [
                 { "stage": "material_bed", "base": "ochre_clay" },
                 { "stage": "material_tracks", "base": "car", "wetness": 0.7, "strength": "clay" },
-                { "stage": "material_layer", "name": "gravel", "share": { "field": "wheels", "knots": [[0.1, 1.0], [0.5, 0.0]], "blend": "linear" }, "thickness": 0.012, "leveling": 0.5, "blend": 0.004, "with": [{ "stage": "material_bed", "base": "crushed_stone" }] }
+                {
+                    "stage": "material_layer",
+                    "name": "gravel",
+                    "share": {
+                        "field": "wheels",
+                        "knots": [
+                            [0.1, 1.0],
+                            [0.5, 0.0]
+                        ],
+                        "blend": "linear"
+                    },
+                    "thickness": 0.012,
+                    "leveling": 0.5,
+                    "blend": 0.004,
+                    "with": [{ "stage": "material_bed", "base": "crushed_stone" }]
+                }
             ]
         },
         "worn_asphalt": {
             "width": 2.0,
             "synonyms": ["old asphalt", "weathered road"],
             "source": "studies/evidence/masonry/ground.md [04]: weathered asphalt turns back 0.1 to 0.15 of the light where a new one does 0.05 to 0.1",
-            "stages": [{ "stage": "material_bed", "base": "old_asphalt" }, { "stage": "material_abrasion", "base": "weathered_binder" }]
+            "stages": [
+                { "stage": "material_bed", "base": "old_asphalt" },
+                { "stage": "material_abrasion", "base": "weathered_binder" }
+            ]
         },
         "cracked_asphalt": { "width": 2.0, "synonyms": ["cracked road"], "source": "studies/evidence/masonry/ground.md [04]: a crack up to 6 mm wide rates as low, to 19 as moderate", "stages": [{ "chain": "worn_asphalt" }, { "stage": "material_fractures", "base": "load_cracks" }] },
         "alligator_cracked_asphalt": { "width": 2.0, "synonyms": ["fatigue cracking", "crocodile cracking"], "source": "studies/evidence/masonry/ground.md [04]: many-sided pieces with a longest side under 300 mm", "stages": [{ "chain": "worn_asphalt" }, { "stage": "material_fractures", "base": "alligator_cracks" }] },
@@ -176,7 +222,18 @@
             "stages": [
                 { "stage": "material_bed", "base": "stone_mastic_asphalt" },
                 { "stage": "material_abrasion", "base": "weathered_binder" },
-                { "stage": "material_abrasion", "base": "driven", "load": { "field": "wheels", "knots": [[0.0, 0.1], [1.0, 1.0]], "blend": "linear" } }
+                {
+                    "stage": "material_abrasion",
+                    "base": "driven",
+                    "load": {
+                        "field": "wheels",
+                        "knots": [
+                            [0.0, 0.1],
+                            [1.0, 1.0]
+                        ],
+                        "blend": "linear"
+                    }
+                }
             ]
         },
         "flushed_road": {
@@ -185,8 +242,35 @@
             "source": "Assumed: binder rose to the top of the gaps where the most wheels ran, and kept its black skin there",
             "fields": { "wheels": { "stage": "material_wheel_paths", "base": "road_wheels" } },
             "stages": [
-                { "stage": "material_bed", "base": "old_asphalt", "stones": { "exposure": { "recess": { "field": "wheels", "knots": [[0.0, 0.0013], [1.0, 0.0001]], "blend": "linear" } }, "stripping": 0.0 } },
-                { "stage": "material_abrasion", "base": "weathered_binder", "load": { "field": "wheels", "knots": [[0.0, 1.0], [1.0, 0.1]], "blend": "linear" } }
+                {
+                    "stage": "material_bed",
+                    "base": "old_asphalt",
+                    "stones": {
+                        "exposure": {
+                            "recess": {
+                                "field": "wheels",
+                                "knots": [
+                                    [0.0, 0.0013],
+                                    [1.0, 0.0001]
+                                ],
+                                "blend": "linear"
+                            }
+                        },
+                        "stripping": 0.0
+                    }
+                },
+                {
+                    "stage": "material_abrasion",
+                    "base": "weathered_binder",
+                    "load": {
+                        "field": "wheels",
+                        "knots": [
+                            [0.0, 1.0],
+                            [1.0, 0.1]
+                        ],
+                        "blend": "linear"
+                    }
+                }
             ]
         },
         "rutted_asphalt": { "width": 4.0, "synonyms": ["rutted road", "wheel ruts"], "source": "studies/evidence/masonry/ground.md [04]: ruts past 12 mm rate as severe", "stages": [{ "chain": "worn_asphalt" }, { "stage": "material_tracks", "base": "road_wheels", "passes": 3000000.0 }] },
@@ -195,10 +279,7 @@
             "synonyms": ["potholes", "broken asphalt"],
             "source": "studies/evidence/masonry/ground.md [04]: moderate potholes are 25 to 50 mm deep and at least 150 mm wide",
             "fields": { "holes": { "stage": "material_patches", "share": 0.04, "size": 0.9, "hurst": 0.8, "seed": 4 } },
-            "stages": [
-                { "chain": "alligator_cracked_asphalt" },
-                { "stage": "material_layer", "name": "base", "share": { "field": "holes" }, "thickness": -0.035, "leveling": 1.0, "blend": 0.0, "with": [{ "stage": "material_bed", "base": "compacted_gravel" }] }
-            ]
+            "stages": [{ "chain": "alligator_cracked_asphalt" }, { "stage": "material_layer", "name": "base", "share": { "field": "holes" }, "thickness": -0.035, "leveling": 1.0, "blend": 0.0, "with": [{ "stage": "material_bed", "base": "compacted_gravel" }] }]
         },
         "mended_road": {
             "width": 4.0,
@@ -223,17 +304,56 @@
             "stages": [
                 { "chain": "polished_road", "fields": { "wheels": "wheels" } },
                 { "stage": "material_fractures", "base": "sealed_cracks" },
-                { "stage": "material_layer", "name": "trench", "share": { "field": "trench", "knots": [[-0.001, 1.0], [0.001, 0.0]], "blend": "linear" }, "thickness": 0.004, "leveling": 1.0, "blend": 0.0, "with": [{ "stage": "material_bed", "base": "new_asphalt" }] },
-                { "stage": "material_layer", "name": "overband", "share": { "field": "trench", "knots": [[-0.051, 0.0], [-0.049, 1.0], [0.049, 1.0], [0.051, 0.0]], "blend": "linear" }, "thickness": 0.003, "leveling": 0.3, "blend": 0.0, "with": [{ "stage": "material_matrix", "body": "crack_sealant" }] },
+                {
+                    "stage": "material_layer",
+                    "name": "trench",
+                    "share": {
+                        "field": "trench",
+                        "knots": [
+                            [-0.001, 1.0],
+                            [0.001, 0.0]
+                        ],
+                        "blend": "linear"
+                    },
+                    "thickness": 0.004,
+                    "leveling": 1.0,
+                    "blend": 0.0,
+                    "with": [{ "stage": "material_bed", "base": "new_asphalt" }]
+                },
+                {
+                    "stage": "material_layer",
+                    "name": "overband",
+                    "share": {
+                        "field": "trench",
+                        "knots": [
+                            [-0.051, 0.0],
+                            [-0.049, 1.0],
+                            [0.049, 1.0],
+                            [0.051, 0.0]
+                        ],
+                        "blend": "linear"
+                    },
+                    "thickness": 0.003,
+                    "leveling": 0.3,
+                    "blend": 0.0,
+                    "with": [{ "stage": "material_matrix", "body": "crack_sealant" }]
+                },
                 {
                     "stage": "material_layer",
                     "name": "line",
-                    "share": { "field": "line", "knots": [[-0.001, 1.0], [0.001, 0.0]], "blend": "linear" },
+                    "share": {
+                        "field": "line",
+                        "knots": [
+                            [-0.001, 1.0],
+                            [0.001, 0.0]
+                        ],
+                        "blend": "linear"
+                    },
                     "thickness": 0.0023,
                     "leveling": 0.5,
                     "blend": 0.0,
                     "with": [
-                        { "stage": "material_matrix", "body": "thermoplastic", "pitch": 0.004, "relief": 5e-05, "hurst": 0.8, "seed": 5 },
+                        { "stage": "material_matrix", "body": "thermoplastic", "pitch": 0.004, "relief": 5e-5, "hurst": 0.8, "seed": 5 },
                         { "stage": "material_beads", "base": "road" }
                     ]
                 }
