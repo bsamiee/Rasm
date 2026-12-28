@@ -407,7 +407,7 @@ let layouts: [Target] = [
             "analysis/differences.metal", "analysis/light_rigs.json", "analysis/lighting.metal", "analysis/measurement.metal", "analysis/motion_layers.metal", "analysis/optical_flow.metal",
             "analysis/overlays.metal", "analysis/pyramids.metal", "analysis/reference_lighting.json", "analysis/reference_lighting.metal", "analysis/sorting.metal", "analysis/stripes.metal",
             "analysis/structure_tensor.metal", "camera/bloom.metal", "camera/defocus.metal", "camera/exposure.json", "camera/flares.json", "camera/flares.metal", "camera/glare.metal",
-            "camera/lens.metal", "camera/motion_blur.metal", "camera/point_spread.metal", "camera/sensors.json", "camera/sensors.metal", "camera/vignetting.metal", "color/blue_noise.metal",
+            "camera/lens.json", "camera/lens.metal", "camera/motion_blur.metal", "camera/point_spread.metal", "camera/sensors.json", "camera/sensors.metal", "camera/vignetting.metal", "color/blue_noise.metal",
             "color/chroma_subsampling.metal", "color/dither.metal", "color/gain_maps.metal", "color/layers.metal", "color/matching.metal", "color/program.metal", "film/burn.json", "film/burn.metal",
             "film/damage.json", "film/damage.metal", "film/emulsions.json", "film/emulsions.metal", "film/frame.json", "film/grain.metal", "film/light_leaks.json", "film/light_leaks.metal",
             "film/stocks.json", "filters/antialiasing.metal", "filters/blur.metal", "filters/convolution.metal", "filters/debanding.metal", "filters/deconvolution.metal",

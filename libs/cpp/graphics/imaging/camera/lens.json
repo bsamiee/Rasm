@@ -1,0 +1,52 @@
+{
+    "metal_film_layer": {
+        "magnesium_fluoride": { "title": "Magnesium fluoride", "source": "A quarter of a wave of green, computed", "thickness": 0.1, "index": 1.38, "dispersion": 0.009433962 },
+        "amber": { "title": "Amber", "source": "The same film tuned to blue, so amber comes back. Computed", "thickness": 0.085, "index": 1.38, "dispersion": 0.009433962 },
+        "blue": { "title": "Blue", "source": "The same film tuned to red, so blue comes back. Computed", "thickness": 0.13, "index": 1.38, "dispersion": 0.009433962 },
+        "bare": { "title": "Bare", "source": "No film", "thickness": 0, "index": 1 }
+    },
+    "Lens_focus": {
+        "normal": { "title": "Normal lens", "source": "Estimated", "focal_length": 0.05, "f_number": 2.8, "sensor_height": 0.024, "distance": 3 },
+        "double_gauss": { "title": "Double Gauss at f/5", "source": "The size of the prescription of that name", "focal_length": 0.0995, "f_number": 5, "sensor_height": 0.0496, "distance": 1.0e9 },
+        "triplet": { "title": "Triplet at f/5", "source": "The size of the prescription of that name", "focal_length": 0.05, "f_number": 5, "sensor_height": 0.024, "distance": 1.0e9 }
+    },
+    "Lens_pupil": {
+        "seven_blades": { "title": "Seven blades", "source": "Estimated", "iris": { "blades": 7, "roundness": 0.35, "squeeze": 1, "circumradius": 1.0461085 }, "barrel": 0.35 },
+        "round": { "title": "Round", "source": "No blades", "iris": { "blades": 6, "roundness": 1, "squeeze": 1, "circumradius": 1 } },
+        "anamorphic": { "title": "Anamorphic", "source": "Estimated", "iris": { "blades": 15, "roundness": 0.85, "squeeze": 2, "circumradius": 1.0022271 }, "barrel": 0.45 }
+    },
+    "Lens_prescription": {
+        "double_gauss": {
+            "title": "Double Gauss",
+            "source": "Six elements, 99.5 mm. Probably the sample Double Gauss 28 degree field of OpticStudio, with radii not yet compared. Coatings and sensor estimated",
+            "faces": [
+                { "curvature": 18.4662, "thickness": 0.008747, "index": 1.60738, "dispersion": 0.01765225, "extent": 0.029225, "coating": "magnesium_fluoride" },
+                { "curvature": 6.556431, "thickness": 0.0005, "index": 1.0, "extent": 0.028141, "coating": "amber" },
+                { "curvature": 27.81564, "thickness": 0.014, "index": 1.62041, "dispersion": 0.01657825, "extent": 0.024296, "coating": "blue" },
+                { "thickness": 0.003777, "index": 1.60342, "dispersion": 0.02629503, "extent": 0.021297, "coating": "bare" },
+                { "curvature": 44.90346, "thickness": 0.014253, "index": 1.0, "extent": 0.014919, "coating": "magnesium_fluoride" },
+                { "thickness": 0.012428, "index": 1.0, "extent": 0.010229, "coating": "bare", "blades": 1 },
+                { "curvature": -38.93323, "thickness": 0.003777, "index": 1.60342, "dispersion": 0.02629503, "extent": 0.013188, "coating": "amber" },
+                { "thickness": 0.010834, "index": 1.62041, "dispersion": 0.01657825, "extent": 0.016468, "coating": "bare" },
+                { "curvature": -27.04164, "thickness": 0.0005, "index": 1.0, "extent": 0.01893, "coating": "blue" },
+                { "curvature": 5.091209, "thickness": 0.006858, "index": 1.62041, "dispersion": 0.01657825, "extent": 0.021311, "coating": "magnesium_fluoride" },
+                { "curvature": -14.89248, "thickness": 0.057315, "index": 1.0, "extent": 0.021646, "coating": "amber" },
+                { "index": 1.58, "coating": "bare" }
+            ]
+        },
+        "triplet": {
+            "title": "Triplet",
+            "source": "Three elements of Cooke, 50 mm, https://docs.optiland.org/gallery/basic_lenses/Cooke_Triplet.html. Coatings and sensor estimated",
+            "faces": [
+                { "curvature": 45.42648, "thickness": 0.00325896, "index": 1.62041, "dispersion": 0.01657825, "extent": 0.0095, "coating": "amber" },
+                { "curvature": -2.294839, "thickness": 0.00600755, "index": 1.0, "extent": 0.0095, "coating": "magnesium_fluoride" },
+                { "curvature": -45.01812, "thickness": 0.00099997, "index": 1.62004, "dispersion": 0.02749519, "extent": 0.005, "coating": "bare" },
+                { "curvature": 49.2807, "index": 1.0, "extent": 0.005, "coating": "bare" },
+                { "thickness": 0.00475041, "index": 1.0, "extent": 0.005, "coating": "bare", "blades": 1 },
+                { "curvature": 12.54963, "thickness": 0.00295208, "index": 1.62041, "dispersion": 0.01657825, "extent": 0.0075, "coating": "blue" },
+                { "curvature": -54.36162, "thickness": 0.04220778, "index": 1.0, "extent": 0.0075, "coating": "magnesium_fluoride" },
+                { "index": 1.58, "coating": "bare" }
+            ]
+        }
+    }
+}
