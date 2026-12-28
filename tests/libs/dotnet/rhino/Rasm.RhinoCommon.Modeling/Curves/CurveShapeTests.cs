@@ -5,13 +5,13 @@ namespace Rasm.RhinoCommon.Modeling.Tests.Curves;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class RecognizedCurveTests {
+public sealed class CurveShapeTests {
     [Fact]
     public async Task RecognizingAnArcPreservesItsOpenSweepWhenRebuilt() {
         using ArcCurve curve = new(new Arc(new Circle(new Point3d(4, 7, -2), 9d), Math.PI / 3d));
 
-        RecognizedCurve shape = Assert.Single(RecognizedCurve.Of(ModelGrid.Model, curve).ToSeq());
-        using Curve lowered = await RhinoHost.RunAsync(Assert.Single(shape.ToCurve().ToSeq()));
+        CurveShape shape = CurveShape.Of(ModelGrid.Model, curve).ThrowIfFail();
+        using Curve lowered = await RhinoHost.RunAsync(new CurveForm.Placed(shape).Run(ModelGrid.Model, Plane.WorldXY));
 
         Assert.Equal(Math.PI / 3d, Assert.IsType<Arc>(shape.Value).Angle, ModelGrid.Model.Angle);
         Assert.Equal(3d * Math.PI, lowered.GetLength(), ModelGrid.Model.Absolute);

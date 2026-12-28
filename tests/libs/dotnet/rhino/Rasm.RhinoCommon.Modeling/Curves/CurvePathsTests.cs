@@ -21,15 +21,15 @@ public sealed class CurvePathsTests {
 
         Assert.True(path.Closed);
         Assert.Equal(path.Start, path.Segments[^1].End);
-        Assert.Equal<Type>([typeof(VectorSegment.Line), typeof(VectorSegment.Arc), typeof(VectorSegment.Line), typeof(VectorSegment.Line)], path.Segments.Map(static segment => segment.GetType()));
-        VectorSegment.Arc turned = Assert.IsType<VectorSegment.Arc>(path.Segments[1]);
+        Assert.Equal<Type>([typeof(VectorSegment.Line), typeof(VectorSegment.Arc), typeof(VectorSegment.Arc), typeof(VectorSegment.Line), typeof(VectorSegment.Line)], path.Segments.Map(static segment => segment.GetType()));
+        VectorSegment.Arc turned = Assert.IsType<VectorSegment.Arc>(path.Segments[2]);
         Assert.Equal(up > 0, turned.Sweep);
         Assert.Equal(1d, turned.RadiusX, ModelGrid.Model.Absolute);
         Assert.Equal(2d * up, turned.End.Imaginary, ModelGrid.Model.Absolute);
     }
 
     [Fact]
-    public async Task ACircleIsTwoArcsThatGoTheWayItWasDrawn() {
+    public async Task ACircleIsArcsThatGoTheWayItWasDrawn() {
         using ArcCurve circle = new(new Circle(new Plane(new Point3d(3, 0, 0), -Vector3d.ZAxis), 2d));
 
         VectorSubpath path = await RhinoHost.RunAsync(circle.Subpath(ModelGrid.Model, Plane.WorldXY));
