@@ -261,7 +261,7 @@ public static class Property {
                     Lazy<Domain<TOwner>> fallback = new(() => Shape switch {
                         StateShape.Value { Notation: var quantity } => Measured(Measuring.Match(Some: member => member.Measured(quantity), None: () => quantity.Map(Scale.Of))),
                         StateShape.Choice { Items: var items } => new Domain<TOwner>.Offered(toSeq(items.Map(static item => item.Item).OfType<TOwner>())),
-                        StateShape.Cases { Instances: var instances } => new Domain<TOwner>.Offered(toSeq(instances.OfType<TOwner>())),
+                        StateShape.Cases cases => Offered<TOwner>(cases),
                         StateShape.Maybe { Inner: StateShape.Value { Notation: var quantity } } => Measured(Measuring.Bind(member => member.Measured(quantity))),
                         StateShape.Record or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe => Measured(Measuring.Bind(static member => member.Measured(None))),
                     });
@@ -315,6 +315,11 @@ public static class Property {
                 static (_, value) => value is TState held ? held : Fault.Of(EditingReason.Unfit, typeof(TState)))).Strict();
     }
 
+    private static Domain<T>.Offered Offered<T>(StateShape.Cases cases) where T : notnull
+        => new(toSeq(cases.Instances.OfType<T>())) {
+            Open = cases.HasPayloads || cases.Typed.Exists(static shape => !shape.Stored.IsEmpty || !shape.Parameters.IsEmpty),
+        };
+
     // --- [OPTIONS]
 
     extension<TState, T>(Property<TState, Option<T>> property) where TState : notnull where T : notnull {
@@ -331,7 +336,7 @@ public static class Property {
         public Property<TState, T> Chosen
             => new Property<Alternatives<T>, T>(new Key.Path([]), "", static held => Some(held.Value)) {
                 Write = Some<Func<Alternatives<T>, T, Fin<Alternatives<T>>>>(static (held, value) => held.With(value)),
-                Domain = static _ => StateShape.Of<T>() is StateShape.Cases { Instances: var seeds } ? new Domain<T>.Offered(toSeq(seeds.OfType<T>())) : new Domain<T>.Any(),
+                Domain = static _ => StateShape.Of<T>() is StateShape.Cases cases ? Offered<T>(cases) : new Domain<T>.Any(),
             }.Under(property) with { Default = property.Default.Map<Func<TState, Option<T>>>(static rest => state => rest(state).Map(static held => held.Value)) };
     }
 
