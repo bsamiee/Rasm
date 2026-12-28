@@ -111,7 +111,7 @@ static inline auto slant(const float index, const float cosine) -> float { retur
 static inline auto slant(const float index) -> float { return slant(metal::max(index, 1.0F), Visible_facets::at(0.0F).cosine); }
 
 MEANING("Thickness of a film inside the body, whose index it has, 0 for one on its face") static inline auto inner_film(const shading_surface_properties& surface) -> float {
-    return surface.film_thickness * float(surface.film_weight > 0.0F && metal::abs(surface.film_ior - surface.ior) < 0.01F);
+    return surface.film_thickness * float(surface.film_weight > 0.0F && surface.film_on_coat < 1.0F && metal::abs(surface.film_ior - surface.ior) < 0.01F);
 }
 
 struct Interface {
@@ -135,7 +135,7 @@ struct Interface {
         const float amplitude = metal::copysign(metal::sqrt(metal::min(surface.specular.a * shading_surface_index_reflect(ratio), strongest)), ratio - 1.0F);
         const float weighted = (1.0F + amplitude) / (1.0F - amplitude);
         const float inner = context.ior * metal::mix(metal::max(weighted, 1.0F / weighted), weighted, metal::max(surface.transmission.a, float(within)));
-        const Film film{surface.film_weight * float(inner_film(surface) == 0.0F), {.thickness = surface.film_thickness, .index = surface.film_ior}};
+        const Film film{surface.film_weight * (1.0F - surface.film_on_coat) * float(inner_film(surface) <= 0.0F), {.thickness = surface.film_thickness, .index = surface.film_ior}};
         return Interface{
             .beneath = metal::select(inner, context.ior, within),
             .ambient = metal::select(context.ior, inner, within),
@@ -954,8 +954,9 @@ Bsdf(Lobes, metal::float3x3, float) -> Bsdf<Lobes>;
 
 [[gnu::always_inline]] static inline auto layered(
     const shading_surface_properties surface, const metal::float3x3 frame, const metal::float3x3 coat_frame, const float3 base_detail = float3(0.0F), const float3 coat_detail = float3(0.0F)) {
+    const Film film{surface.film_weight * surface.film_on_coat, {.thickness = surface.film_thickness, .index = surface.film_ior}};
     const Layer<Lacquer> coat{
-        .lobe = {Microfacets::rough(surface.coat_roughness, surface.coat_anisotropy, coat_detail), {.beneath = surface.coat_ior}},
+        .lobe = {Microfacets::rough(surface.coat_roughness, surface.coat_anisotropy, coat_detail), {.beneath = surface.coat_ior, .film = film}},
         .frame = coat_frame,
         .weight = surface.coat.a,
         .darkening = surface.coat_darkening,

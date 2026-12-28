@@ -54,7 +54,7 @@ typedef struct shading_surface_properties {
         1.0F,
         "Share of the haze that comes back from inside the body, taken from the light the body returns. It stays under a coat, as the flash of figured wood, satin or nacre does. The rest stands on "
         "the face");
-    float reserved;
+    float film_on_coat PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the interference film on the coat, the rest on the body");
     simd_float2 haze_lean PARAMETER(parameter_unit_one,
         -1.0F,
         1.0F,
@@ -437,6 +437,7 @@ struct Highlight {
             .fuzz_lean = fuzzed.mean(first.fuzz_lean, second.fuzz_lean),
             .metamerism = colored.mean(first.metamerism, second.metamerism),
             .haze_within = within,
+            .film_on_coat = filmed.mean(first.film_on_coat, second.film_on_coat),
             .haze_lean = leaning.mean(first.haze_lean, second.haze_lean),
         };
     };

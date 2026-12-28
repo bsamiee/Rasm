@@ -71,6 +71,7 @@
     SURFACE(fuzz_lean, 78U, 2, fuzz_lean, TRANSFORM(gradient)) \
     SURFACE(metamerism, 80U, 4, metamerism,) \
     SURFACE(haze_within, 84U, 1, haze_within,) \
+    SURFACE(thin_film_on_coat, 85U, 1, film_on_coat,) \
     SURFACE(haze_lean, 86U, 2, haze_lean, TRANSFORM(gradient))
 
 #define MATERIAL_PROPERTIES(HELD, AROUND, SEEN) \

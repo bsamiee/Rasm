@@ -42,9 +42,17 @@ typedef struct SUBJECT(age) material_foam {
 #endif
 } material_foam;
 
+typedef struct SUBJECT(age) material_slick {
+    material_patches lenses MEANING("Lenses of oil, stretched along the runoff where water moves. Without a spacing the oil covers the liquid");
+    float thickness PARAMETER(parameter_unit_micrometer, 0.0F, 100.0F, "Thickness of the interference film on the liquid, 0 for none") USUAL(0.1F, 1.0F);
+    float spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Fraction by which a lens thickens toward its middle and thins at its edge");
+    float ior PARAMETER(parameter_unit_one, 1.0F, 5.0F, "Refractive index of the film");
+} material_slick;
+
 typedef struct ROLE(wear, 1.0F) SUBJECT(age) material_liquid {
     material_constituent body;
     material_foam foam;
+    material_slick oil;
     float level PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Height the liquid stands at over the same zero as the ground, adding to what flowed there");
     float film PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Film left on ground above that level") USUAL(0.0F, 0.0002F);
     material_roughness waves MEANING("Waves on it where it stands deep enough, none for a still one") PER_SURFACE;
@@ -270,7 +278,18 @@ struct material_run::Course {
     };
     const Surface_state soaked = damp.value > 0.0F ? imbibed() : held;
     const auto poured = [&]() __attribute__((always_inline)) {
-        const auto liquid = body.over(soaked.surface, depth.value, roughness);
+        const auto clear = body.over(soaked.surface, depth.value, roughness);
+        const auto floating = [&]() __attribute__((always_inline)) {
+            const float2 flow(held.surroundings.runoff[0].value, held.surroundings.runoff[1].value);
+            const float direction = metal::dot(flow, flow) > 0.0F ? metal::precise::atan2(flow.y, flow.x) : oil.lenses.direction;
+            const auto lenses = with<&material_patches::direction>(oil.lenses, direction);
+            const Dual<2> level_here = lenses.size > 0.0F ? lenses.level(held.site) : Dual<2>();
+            const float share = lenses.size > 0.0F ? lenses.covered(level_here).value : 1.0F;
+            const float width = oil.thickness * (1.0F + oil.spread * metal::precise::tanh(level_here.value));
+            return with<&shading_surface_properties::film_thickness, &shading_surface_properties::film_ior, &shading_surface_properties::film_weight, &shading_surface_properties::film_on_coat>(
+                clear, width, oil.ior, share, 1.0F);
+        };
+        const auto liquid = oil.thickness > 0.0F && oil.ior > 1.0F ? floating() : clear;
         const Dual<2> still = water.value > 0.0F ? max(held.coat, level) + water : Dual<2>(level);
         const Dual<2> top = max(still + meniscus + swell, held.coat + film);
         const float cover = metal::max(float(coating > 0.0F), shape_coverage(-depth).value);
