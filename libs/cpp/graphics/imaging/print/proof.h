@@ -28,7 +28,6 @@ typedef enum __attribute__((enum_extensibility(closed))) print_role : uint32_t {
     print_role_artwork MEANING("Channels drawn for plates of their own, four to a plane, over the same size"),
     print_role_toner MEANING("Finished copy, as imaging_scan_role_picture holds it, over the same size. What is dark in it lies on the sheet as the toner of the first plate, and no plate prints"),
     print_role_bends MEANING("Shifts the rows of a screen follow, meters across in red and down in green, over the same size"),
-    print_role_form MEANING("Directions the rows of a screen follow in place of those these pictures show, as imaging_structure_plan measures them, over the same size"),
     print_role_tooth MEANING("Height of the bare stock over the sheet, meters, or the prepared picture its tooth repeats"),
     print_role_mark MEANING("Picture whose dark parts print first in every cell, in place of the drawn mark"),
     print_role_labels MEANING("Name of each plate, one plane a plate"),
@@ -59,6 +58,7 @@ typedef enum __attribute__((enum_extensibility(closed))) print_role : uint32_t {
     print_role_normals MEANING("Normal map that leads where neither says anything. The picture leads where none of these does"),
     print_role_outlines MEANING("Red on the near side of an outline and green on its far side, as the outlines kernels write them, and both on a drawn line. No row of a screen passes"),
     print_role_motion MEANING("Motion that carries the rows of the frame before"),
+    print_role_form MEANING("Directions the rows of a screen follow in place of those these pictures show, as imaging_structure_plan measures them, over the same size"),
     print_role_emission
     MEANING("Light its fluorescent inks give off under the lamp, which print_role_reflectance holds too, then the mean wavelength of what excites them, um. A renderer with lamps of "
             "its own takes it off that color and adds it by their light at that wavelength"),

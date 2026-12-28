@@ -17,8 +17,6 @@
 #include "graphics/imaging/analysis/sorting.hpp"
 #include "graphics/imaging/analysis/stripes.h"
 #include "graphics/imaging/analysis/stripes.hpp"
-#include "graphics/imaging/analysis/structure_tensor.h"
-#include "graphics/imaging/analysis/structure_tensor.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/color/spectra.h"
@@ -253,32 +251,23 @@ auto one_plane(const Plan& plan, Resource written, std::uint32_t into, Resource 
 
 auto rows_along_form(Plan& plan, const Shop& shop, Resource picture, Resource tones) -> std::vector<Resource> {
     const auto& proof = shop.proof;
-    const auto content = plane(scheduling_format_any, proof.columns, proof.rows);
     const auto follows = [](const Print_plate& plate) static { return plate.screen.layout == screen_layout_form && plate.screen.ruling > 0.0F; };
-    const auto stated = [&](std::size_t index) {
-        auto rows = screen_stripes(shop.job.plates[index].screen, shop.job.process.size.x / static_cast<float>(proof.columns), static_cast<std::uint32_t>(index % 4U));
-        rows.slack = proof.slack;
-        rows.interval = proof.interval;
-        return rows;
+    const auto ruled = [&](std::size_t index) {
+        return screen_stripes(shop.job.plates[index].screen, shop.job.process.size.x / static_cast<float>(proof.columns), static_cast<std::uint32_t>(index % 4U));
     };
     const float closest = std::ranges::fold_left(std::views::indices(shop.job.plates.size()) | std::views::filter([&](std::size_t index) { return follows(shop.job.plates[index]); }),
         std::numeric_limits<float>::infinity(),
-        [&](float held, std::size_t index) { return std::min(held, stated(index).spacing); });
-    const auto outlines = plan.supplied(print_role_outlines, content);
-    const auto motion = plan.supplied(print_role_motion, content);
-    const auto measured = [&] {
-        return form(plan,
-            {{.picture = plan.supplied(print_role_strokes, content), .source = structure_source_vectors},
-                {.picture = plan.supplied(print_role_positions, content), .source = structure_source_positions},
-                {.picture = plan.supplied(print_role_normals, content)},
-                {.picture = picture}},
-            plane(scheduling_format_rgba32_float, proof.columns, proof.rows),
-            {.deviation = 0.5F * closest, .faint = imaging_structure_faint},
-            outlines);
+        [&](float held, std::size_t index) { return std::min(held, ruled(index).spacing); });
+    const auto stated = [&](std::size_t index) {
+        auto rows = ruled(index);
+        rows.course.smoothing = 0.5F * closest / static_cast<float>(std::min(proof.columns, proof.rows));
+        rows.course.slack = proof.slack;
+        rows.course.interval = proof.interval;
+        rows.course.motion = proof.motion;
+        return rows;
     };
+    const auto lead = std::isfinite(closest) ? led(plan, stated(0U), print_role_strokes, picture, proof.columns, proof.rows) : Rows_lead{};
     const bool lasts = proof.slack > 0.0F && proof.interval > 0.0F;
-    const auto held = plan.supplied(print_role_form, content);
-    const auto directions = held == Resource::none && std::isfinite(closest) ? measured() : held;
     const auto toned = [&](std::size_t index) {
         const auto tone = plan.scratch(plane(scheduling_format_rgba16_float, proof.columns, proof.rows));
         plan.add({.function = "imaging_present_copy", .grid = {proof.columns, proof.rows, 1U}, .cut = scheduling_axis_flags_all},
@@ -292,13 +281,8 @@ auto rows_along_form(Plan& plan, const Shop& shop, Resource picture, Resource to
             const auto rows = stated(index);
             const bool crowded = std::abs(rows.crowding.x) + std::abs(rows.crowding.y) > 0.0F;
             const auto first = std::to_underlying(print_role_rows) + (2U * field);
-            const auto pairs = lasts ? std::optional{Stripe_pairs{.stripes = first, .waves = first + 1U}} : std::nullopt;
-            const auto row = stripes(plan,
-                rows,
-                Stripe_grid::over(proof.columns, proof.rows, rows),
-                directions,
-                crowded ? toned(index) : Resource::none,
-                {.outlines = outlines, .motion = motion, .field = proof.motion, .pairs = pairs});
+            const auto pairs = lasts ? std::optional{Stripe_pairs{.first = first, .stripes = first, .waves = first + 1U}} : std::nullopt;
+            const auto row = stripes(plan, rows, Stripe_grid::over(proof.columns, proof.rows, rows), lead, crowded ? toned(index) : Resource::none, pairs);
             return Solved_stripes{.stripes = plan.delivered(first, row.stripes), .waves = plan.delivered(first + 1U, row.waves)};
         };
         return plate != shop.job.plates.end() ? laid() : Solved_stripes{};

@@ -431,7 +431,7 @@ let layouts: [Target] = [
             "filters/downsampling.metal", "filters/edges.metal", "filters/guided.metal", "filters/local_tone.metal", "filters/morphology.metal", "filters/neural_network.metal",
             "filters/repair.metal", "filters/restoration.metal", "masks/foreground.metal", "masks/keying.metal", "masks/selection.metal", "masks/sky_segmentation.metal",
             "painting/glyphs.json", "painting/glyphs.metal", "painting/hatching.metal", "painting/kuwahara.json", "painting/kuwahara.metal", "painting/mosaics.json", "painting/mosaics.metal",
-            "painting/paint.json", "painting/paint.metal", "painting/stippling.json", "painting/stippling.metal", "patterns/density.metal", "patterns/noise.metal",
+            "painting/paint.json", "painting/paint.metal", "painting/sites.metal", "painting/stippling.json", "painting/stippling.metal", "patterns/density.metal", "patterns/noise.metal",
             "patterns/ramps.metal", "patterns/shapes.metal", "presentation.metal", "print/copying.json", "print/copying.metal", "print/halftones.json", "print/halftones.metal", "print/inks.json",
             "print/inks.metal", "print/paper.json", "print/paper.metal", "print/processes.json", "print/processes.metal", "print/proof.json", "relief/erosion.metal",
             "relief/heights.metal", "relief/outlines.metal", "relief/regions.metal", "relief/sky_view.metal", "relief/transport.metal", "relighting.metal", "video/codecs.json", "video/codecs.metal",

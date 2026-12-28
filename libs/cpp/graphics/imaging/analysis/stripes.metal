@@ -1,5 +1,6 @@
 #include <metal_stdlib>
 
+#include "graphics/imaging/filters/distance_transform.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/motion.h"
 #include "graphics/shading/numerics/iteration.h"
@@ -175,6 +176,72 @@ struct Stripe_solution {
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
+// --- [OUTLINES]
+
+[[kernel]] void imaging_stripe_outlines(metal::texture2d<float, metal::access::write> outlines [[texture(0)]],
+    metal::texture2d<float, metal::access::read> drawn [[texture(1)]],
+    metal::texture2d<float, metal::access::read> picture [[texture(2)]],
+    const constant Stripes& record [[buffer(0)]]) {
+    constexpr float step_of_slope = 0.934F;
+    constexpr float reach = 0.75F;
+    const uint2 position = grid_position();
+    const auto found = [&] {
+        const float2 rate = float2(texture_extent(picture)) / float2(texture_extent(outlines));
+        const auto changed = [&](const float2 place) {
+            const Texture_slopes held = texture_slopes(picture, rate * place, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp);
+            const float3 lightening = metal::powr(metal::max(held.value.rgb, 0x1p-10F), -2.0F / 3.0F) / 3.0F;
+            return metal::float2x3(lightening * held.slope[0].rgb, lightening * held.slope[1].rgb);
+        };
+        const float2 place = shading::sample_position(position);
+        const metal::float2x3 own = changed(place);
+        const float2 along = Orientation::of(structure_tensor(own[0], own[1])).along;
+        const float2 turned(-along.y, along.x);
+        const float2 across = metal::copysign(1.0F, metal::dot(own * turned, float3(1.0F))) * turned;
+        const float apart = metal::max(0.5F / rate.x, 1.0F);
+        const auto climb = [&](const metal::float2x3 change) { return metal::length(change * across); };
+        const float3 climbs(climb(changed(place - apart * across)), climb(own), climb(changed(place + apart * across)));
+        const float bend = climbs.x - 2.0F * climbs.y + climbs.z;
+        const float peak = bend < 0.0F ? 0.5F * apart * (climbs.x - climbs.z) / bend : INFINITY;
+        return step_of_slope * climbs.y >= record.course.contrast && metal::abs(peak) <= reach ? float4(1.0F, 1.0F, (2.0F + peak) * across) : float4(0.0F);
+    };
+    outlines.write(metal::is_null_texture(drawn) ? found() : float4(drawn.read(position).xy, 0.0F, 0.0F), position);
+}
+
+[[kernel]] void imaging_stripe_contours(metal::texture2d<float, metal::access::write> contours [[texture(0)]],
+    metal::texture2d<float, metal::access::read> outlines [[texture(1)]],
+    const device packed_ushort2* storage [[buffer(0)]],
+    constant imaging_distance_transform& settings [[buffer(1)]]) {
+    const uint2 position = grid_position();
+    const Nearest_sites nearest{storage, texture_extent(outlines), settings};
+    const float2 place = shading::sample_position(position);
+    const int2 near = nearest(position, 0U);
+    const int2 far = nearest(position, 1U);
+    const auto middle = [](const int2 site) { return float2(site) + 0.5F; };
+    const bool beyond = near.x < 0 || (far.x >= 0 && metal::distance_squared(place, middle(far)) > metal::distance_squared(place, middle(near)));
+    const int2 site = beyond ? far : near;
+    const auto lined = [&] {
+        const float2 found = outlines.read(uint2(site)).zw;
+        const float2 way = safe_normalize(place - middle(site));
+        const auto sided = [&] {
+            const bool apart = metal::any(near != far);
+            return float4(middle(site) + (apart ? 0.5F : 0.0F) * way, metal::any(way != 0.0F) ? (apart && !beyond ? -way : way) : float2(1.0F, 0.0F));
+        };
+        const auto peaked = [&] { return float4(middle(site) + (metal::length(found) - 2.0F) * metal::normalize(found), metal::normalize(found)); };
+        return metal::any(found != 0.0F) ? peaked() : sided();
+    };
+    contours.write(site.x >= 0 ? lined() : float4(0.0F), position);
+}
+
+[[kernel]] void imaging_stripe_borders(
+    metal::texture2d<float, metal::access::write> directions [[texture(0)]], metal::texture2d<float, metal::access::read> lines [[texture(1)]], const constant Stripes& record [[buffer(0)]]) {
+    const uint2 position = grid_position();
+    const Contours::Line line = Contours::over(lines, float2(texture_extent(directions))).nearest(shading::sample_position(position));
+    const float beside = metal::saturate(1.0F + record.course.bordering - line.distance() / record.spacing);
+    directions.write(float4(metal::mix(float3(0.5F, 0.0F, 0.5F), structure_along(float2(line.across.y, -line.across.x)), beside), beside), position);
+}
+
+// --- [ROWS]
+
 [[kernel]] void imaging_stripe_waves(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float> directions [[texture(1)]],
     metal::texture2d<float> tone [[texture(2)]],
@@ -189,10 +256,10 @@ struct Stripe_solution {
     const float4 found = metal::is_null_texture(directions) ? float4(0.0F) : directions.sample(picture_uv, at / extent);
     const float2 turn = Orientation::doubled(found.xyz);
     const float coherence = metal::length(turn);
-    const auto trusted = [&](const float shown) { return record.following * metal::smoothstep(0.05F, 0.4F, shown); };
+    const auto trusted = [&](const float shown) { return record.course.following * metal::smoothstep(0.05F, 0.4F, shown); };
     const float share = trusted(coherence);
-    const float2 form = Orientation::of(metal::mix(bearing(2.0F * record.hand), safe_div(turn, float2(coherence)), share)).along;
-    const float2 facing = rotation(record.angle) * metal::copysign(1.0F, metal::dot(form, bearing(record.hand))) * form;
+    const float2 form = Orientation::of(metal::mix(bearing(2.0F * record.course.hand), safe_div(turn, float2(coherence)), share)).along;
+    const float2 facing = rotation(record.angle) * metal::copysign(1.0F, metal::dot(form, bearing(record.course.hand))) * form;
     const float darkness = metal::is_null_texture(tone) ? record.middle : metal::saturate(record.ground + metal::dot(float4(record.tone), tone.sample(picture_uv, at / extent)));
     const float2 closer = metal::clamp(metal::powr(float2(metal::max(darkness / record.middle, FLT_MIN)), float2(record.crowding)), float2(1.0F / record.reach), float2(record.reach)) / record.spacing;
     const bool4 links(closed(float2(1.0F, 0.0F)), closed(float2(-1.0F, 0.0F)), closed(float2(0.0F, 1.0F)), closed(float2(0.0F, -1.0F)));
@@ -204,8 +271,7 @@ struct Stripe_solution {
     metal::texture2d<float> motion [[texture(2)]],
     metal::texture2d<float, metal::access::read> last_stripes [[texture(3)]],
     metal::texture2d<float, metal::access::read> last_waves [[texture(4)]],
-    const constant Stripes& record [[buffer(0)]],
-    const constant motion_field& field [[buffer(1)]]) {
+    const constant Stripes& record [[buffer(0)]]) {
     struct Kept {
         float2 from;
         float2 phases;
@@ -218,8 +284,9 @@ struct Stripe_solution {
     const float2 extent = float2(size);
     const float2 at = shading::sample_position(position);
     const Stripe_wave own = Stripe_wave::of(waves.read(position), record.stagger);
+    const motion_field field = record.course.motion;
     const auto movement = shading::Motion_reader::over(motion, field, extent);
-    const float seconds = field.span < 0.0F ? field.span : -record.interval;
+    const float seconds = field.span < 0.0F ? field.span : -record.course.interval;
     const auto kept = [&](const float2 place) {
         const shading::Motion moved = movement(place, seconds);
         const float2 from = place + moved.offset;
@@ -250,7 +317,7 @@ struct Stripe_solution {
         const float2 right = strain(int2(1, 0));
         const float2 down = strain(int2(0, 1));
         const float strayed = metal::max(metal::length(float2(right.x, down.x)) / metal::length(own.across), metal::length(float2(right.y, down.y)) / metal::length(own.along));
-        return here.trust * (1.0F - metal::smoothstep(0.5F, 1.0F, strayed / metal::max(record.slack, FLT_MIN)));
+        return here.trust * (1.0F - metal::smoothstep(0.5F, 1.0F, strayed / metal::max(record.course.slack, FLT_MIN)));
     };
     output.write(float4(here.phases, here.sense, here.trust > 0.0F && !uncovered() ? held() : 0.0F), position);
 }

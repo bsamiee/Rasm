@@ -156,15 +156,12 @@ static inline Stripes screen_stripes(const Print_screen screen, const float texe
         .pitch = 1.0F / screen.lattice.aspect,
         .stagger = screen.lattice.stagger,
         .angle = screen.angle,
-        .hand = 0.0F,
-        .following = 1.0F,
         .crowding = screen.crowding,
         .middle = 0.5F,
         .reach = 4.0F,
         .tone = {lane == 0U ? 1.0F : 0.0F, lane == 1U ? 1.0F : 0.0F, lane == 2U ? 1.0F : 0.0F, lane == 3U ? 1.0F : 0.0F},
         .ground = 0.0F,
-        .slack = 0.0F,
-        .interval = 0.0F,
+        .course = {.following = 1.0F, .faint = imaging_structure_faint},
         .level = 0U
     };
     return rows;

@@ -56,6 +56,19 @@ inline auto form(scheduling::Plan& plan, std::initializer_list<Form_guide> guide
     return form(plan, guides, content, imaging_structure{.deviation = deviation, .faint = imaging_structure_faint});
 }
 
+inline auto guided(scheduling::Plan& plan, std::uint32_t guides, scheduling::Resource picture, const scheduling_resource& content, const imaging_structure& structure, scheduling::Resource outlines)
+    -> scheduling::Resource {
+    const auto supplied = [&](imaging_guide guide) { return plan.supplied(guides + guide, scheduling::plane(scheduling_format_any, content.extent[0], content.extent[1])); };
+    return form(plan,
+        {{.picture = supplied(imaging_guide_strokes), .source = structure_source_vectors},
+            {.picture = supplied(imaging_guide_positions), .source = structure_source_positions},
+            {.picture = supplied(imaging_guide_normals)},
+            {.picture = picture}},
+        content,
+        structure,
+        outlines);
+}
+
 }
 
 #pragma clang assume_nonnull end

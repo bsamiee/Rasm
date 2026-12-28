@@ -12,19 +12,30 @@ extension imaging_structure {
     }
 }
 
-extension imaging_stripe_field {
+extension imaging_course: NativeRecord {
+    public static func form(hand: Float = 0, following: Float = 1, smoothing: Float = 0.006, contrast: Float = 0) -> Self {
+        Self(hand: hand, following: following, bordering: 0, smoothing: smoothing, faint: imaging_structure_faint, contrast: contrast, slack: 0.5, interval: 0, motion: motion_field())
+    }
+}
+
+extension [imaging_guide: any MTLTexture] {
+    internal func roles<Role: RawRepresentable<UInt32> & Hashable>(from first: Role) -> [Role: any MTLTexture] {
+        Dictionary(uniqueKeysWithValues: compactMap { guide, picture in Role(rawValue: first.rawValue + guide.rawValue).map { role in (role, picture) } })
+    }
+}
+
+extension Stripes {
     public func solved(
-        over size: SIMD2<Int>, following form: (any MTLTexture)? = nil, tone: (any MTLTexture)? = nil, outlines: (any MTLTexture)? = nil, motion: (any MTLTexture)? = nil,
-        stream: Pass.Plan.Stream? = nil, into surface: (SIMD2<Int>) throws(RenderingError) -> any MTLTexture
+        over size: SIMD2<Int>, led guides: [imaging_guide: any MTLTexture] = [:], tone: (any MTLTexture)? = nil, stream: Pass.Plan.Stream? = nil,
+        into surface: (SIMD2<Int>) throws(RenderingError) -> any MTLTexture
     ) throws(RenderingError) -> (stripes: any MTLTexture, waves: any MTLTexture, pass: Pass) {
-        let closest = imaging_stripes_crowded(rows)
-        func side(_ whole: Int) -> Int { Int(imaging_stripes_side(UInt32(whole), rows.spacing, closest)) }
+        let closest = imaging_stripes_crowded(self)
+        func side(_ whole: Int) -> Int { Int(imaging_stripes_side(UInt32(whole), spacing, closest)) }
         let grid = SIMD2(side(size.x), side(size.y))
         let (stripes, waves) = (try surface(grid), try surface(grid))
-        let reading: [imaging_stripes_role: (any MTLTexture)?] = [.form: form, .tone: tone, .outlines: outlines, .motion: motion]
+        let reading = guides.roles(from: imaging_stripes_role.guides).merging(tone.map { [.tone: $0] } ?? [:]) { guide, _ in guide }
         let plan = Pass.Plan(
-            imaging_stripes_plan, self, size: size, reading: reading.mapValues { picture in picture.map { .texture($0) } }, writing: [.stripes: .texture(stripes), .waves: .texture(waves)],
-            stream: stream, library: .imaging)
+            imaging_stripes_plan, self, size: size, reading: reading.mapValues { .texture($0) }, writing: [.stripes: .texture(stripes), .waves: .texture(waves)], stream: stream, library: .imaging)
         return (stripes, waves, .plan(plan))
     }
 }

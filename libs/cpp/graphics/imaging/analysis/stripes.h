@@ -3,11 +3,11 @@
 #include "graphics/shading/motion.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "structure_tensor.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/fields/strokes.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/textures.h"
-#include "structure_tensor.h"
 #else
 #include "graphics/scheduling/plan.h"
 
@@ -22,17 +22,15 @@ enum { stripes_constant_stage = 0, stripes_rounds = 2, stripes_most_texels = 1 <
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum __attribute__((enum_extensibility(closed))) imaging_stripes_role : uint32_t {
-    imaging_stripes_role_form MEANING("Directions the rows follow, as imaging_structure_plan measures them. Straight rows where absent"),
-    imaging_stripes_role_tone MEANING("Picture whose darkness moves rows and marks closer"),
-    imaging_stripes_role_outlines MEANING("Red on the near side of an outline and green on its far side, as the outlines kernels write them, and both on a drawn line. No row passes"),
-    imaging_stripes_role_motion MEANING("Motion that carries the rows of the frame before"),
+typedef enum __attribute__((enum_extensibility(open))) imaging_stripes_role : uint32_t {
     imaging_stripes_role_stripes
     MEANING("Rows and marks counted at each texel, whole at the middle of a row and of a mark. Blue holds what the corner shared with the right, lower and lower right texels does: 1 "
             "where a row begins, -1 where one ends, 0.5 where directions turn too far to count and 2 where an outline passes. Alpha is the mean of the row wave nearby"),
     imaging_stripes_role_waves
     MEANING("Rows a texel to the right and down, marks a texel along the row, and in alpha the trust in the direction, plus 2, 4, 8 and 16 where an outline lies on the way to "
-            "the right, left, lower and upper texel")
+            "the right, left, lower and upper texel"),
+    imaging_stripes_role_tone MEANING("Picture whose darkness moves rows and marks closer"),
+    imaging_stripes_role_guides MEANING("What the rows follow, a role for each imaging_guide in its order. Straight rows where all are absent")
 } imaging_stripes_role;
 
 typedef enum Stripes_stage : uint32_t {
@@ -43,31 +41,39 @@ typedef enum Stripes_stage : uint32_t {
     stripes_stage_mean MEANING("Ends the mean of the row wave along y, from the finished phases and the turned waves")
 } Stripes_stage;
 
+typedef struct SUBJECT(pattern) imaging_course {
+    float hand PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Direction the form is taken to have where nothing shows it");
+    float following PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share in which rows turn along the form. 0 lays them straight");
+    float bordering PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Rows that run along an outline before the rest lie along the hand. 0 lets every row follow the form") USUAL(0.0F, 5.0F);
+    float smoothing PARAMETER(parameter_unit_short_side, 0.0F, 1.0F, "Size of the detail that neither rows nor outlines follow") USUAL(0.001F, 0.02F);
+    float faint PARAMETER(parameter_unit_one,
+        0.0F,
+        1.0F,
+        "Change for each pixel below which a place shows no direction of its own and takes the one around it. A drawn stroke this many times stronger reaches as many times farther")
+        USUAL(0.003F, 0.03F);
+    float contrast PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Least step of lightness or color, 1 from black to white, taken for an outline where none is supplied. 0 finds none") USUAL(0.03F, 0.2F);
+    float slack PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its distance a row can stray as it moves with the picture before it is laid again. 0 lays every frame from nothing")
+        USUAL(0.3F, 0.6F);
+    float interval SUPPLIED("Seconds since the frame before");
+    motion_field motion SUPPLIED("What the picture of motion holds");
+} imaging_course;
+
 typedef struct Stripes {
-    float spacing PARAMETER(parameter_unit_one, 1.0F, 4096.0F, "Distance between rows in texels of the solved picture") USUAL(4.0F, 6.0F);
+    float spacing PARAMETER(parameter_unit_one, 1.0F, 4096.0F, "Distance between rows in pixels of the picture, and in texels of the solved one for the passes that write it");
     float pitch PARAMETER(parameter_unit_one, 0.05F, 256.0F, "Distance between marks along a row, in spacings");
     float stagger PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Shift of each row along the last, in marks");
     float angle PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Direction of the rows from the form, 0 along it and a quarter turn around it");
-    float hand PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Direction the form is taken to have where nothing shows it");
-    float following PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share in which rows turn along the form");
     packed_float2 crowding MEANING("Share of the tone rows and marks take by moving closer, 0 for an even distance and 1 along a row for dots of one size that slide");
     float middle PARAMETER(parameter_unit_one, 0.01F, 1.0F, "Darkness at which rows and marks lie at their stated distance");
     float reach PARAMETER(parameter_unit_one, 1.0F, 16.0F, "Most times that distance shrinks or grows");
     packed_float4 tone MEANING("Weights of the four lanes of the tone picture whose sum with the ground is its darkness");
     float ground MEANING("Darkness where all four are 0");
-    float slack PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its distance a row can stray as it moves with the picture before it is laid again. 0 lays every frame from nothing")
-        USUAL(0.3F, 0.6F);
-    float interval PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Seconds since the frame before");
+    imaging_course course;
     uint32_t level MEANING("Halvings of the picture this pass solves");
 } Stripes;
 
-typedef struct imaging_stripe_field {
-    Stripes rows MEANING("Its spacing is in pixels of the picture");
-    motion_field motion;
-} imaging_stripe_field;
-
-static_assert(sizeof(Stripes) == 72U && alignof(Stripes) == 4U);
-static_assert(sizeof(imaging_stripe_field) == 104U && alignof(imaging_stripe_field) == 4U);
+static_assert(sizeof(imaging_course) == 64U && alignof(imaging_course) == 4U && __builtin_offsetof(imaging_course, motion) == 32U);
+static_assert(sizeof(Stripes) == 120U && alignof(Stripes) == 4U && __builtin_offsetof(Stripes, course) == 52U);
 
 #ifndef __METAL_VERSION__
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -94,8 +100,7 @@ MEANING("Times closer than their spacing the rows crowd in the darkest places") 
 
 #pragma clang diagnostic pop
 
-[[gnu::nothrow]] size_t imaging_stripes_plan(
-    const imaging_stripe_field* _Nonnull field, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] size_t imaging_stripes_plan(const Stripes* _Nonnull rows, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #ifdef __cplusplus
 }
@@ -144,6 +149,53 @@ struct Phase_mean {
     auto phases() const -> float2 { return weight > 0.0F ? first + metal::precise::atan2(turns.zw, turns.xy) / math_tau : float2(0.0F); }
 
     auto sense() const -> float { return metal::copysign(1.0F, senses); }
+};
+
+struct Contours {
+    metal::texture2d<float, metal::access::read> lines;
+    float2 scale;
+
+    struct Line {
+        float2 way;
+        float2 across;
+
+        auto distance() const -> float { return metal::length(way); }
+    };
+
+    static auto over(const metal::texture2d<float, metal::access::read> lines, const float2 extent) -> Contours {
+        return {lines, metal::is_null_texture(lines) ? float2(1.0F) : extent / float2(texture_extent(lines))};
+    }
+
+    auto bound() const -> bool { return !metal::is_null_texture(lines); }
+
+    auto nearest(const float2 place) const -> Line {
+        constexpr float reach = 0.75F;
+        const float4 line = clamped(lines, int2(metal::floor(place)));
+        const float2 from = place - line.xy;
+        const float beside = metal::max(metal::abs(wedge(line.zw, from)) - reach, 0.0F);
+        return {metal::any(line.zw != 0.0F) ? float2(metal::dot(from, line.zw), beside) : float2(INFINITY), line.zw};
+    }
+
+    auto part(const float2 from, const float2 to) const -> bool {
+        struct Walk {
+            float at;
+            bool crossed;
+        };
+
+        const auto met = [&] {
+            const float2 way = (to - from) / scale;
+            const float length = metal::length(way);
+            const float2 course = safe_normalize(way);
+            const auto stepped = [&](const uint, const Walk held) {
+                const Line line = nearest(from / scale + held.at * course);
+                const float next = metal::min(held.at + metal::max(line.distance(), 1.0F), length);
+                const float passed = line.way.x + (next - held.at) * metal::dot(course, line.across);
+                return Walk{next, line.way.y < 1.0F && line.way.x * passed < 0.0F};
+            };
+            return fold(Steps<64U>(), Walk{0.0F, false}, stepped, [&](const Walk held) { return !held.crossed && held.at < length; }).crossed;
+        };
+        return bound() && met();
+    }
 };
 
 struct Solved_rows {
