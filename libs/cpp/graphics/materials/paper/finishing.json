@@ -8,9 +8,9 @@
         "machine": { "plane": -6e-6, "give": 3e-6, "pressure": 0.3, "polish": 0.1 },
         "super": { "plane": -2e-5, "give": 1e-6, "pressure": 0.85, "polish": 0.4, "closing": 0.12 },
         "plate": { "plane": -0.0002, "give": 4e-6, "pressure": 0.95, "polish": 0.35 },
-        "linen_plate": { "engraving": { "pitch": [0.0007, 0.0007], "depth": 2.5e-5, "crown": 1.0, "shoulder": 0.5, "fillet": 5e-5, "corners": 1.0, "weave": 1.0 }, "plane": -2e-5, "give": 3e-6, "pressure": 0.9, "polish": 0.25 },
+        "linen_plate": { "engraving": { "base": "basket", "pitch": [0.0007, 0.0007], "depth": 2.5e-5, "fillet": 5e-5 }, "plane": -2e-5, "give": 3e-6, "pressure": 0.9, "polish": 0.25 },
         "chintz": { "plane": 4e-5, "give": 5e-6, "pressure": 1.0, "polish": 0.7, "closing": 0.1 },
-        "schreiner": { "engraving": { "pitch": [0.0001, 0.0], "turn": 0.4, "depth": 8e-6, "crown": 1.0, "facet": 1.0, "fillet": 5e-6 }, "plane": 1e-5, "give": 3e-6, "pressure": 1.0, "polish": 0.45 },
+        "schreiner": { "engraving": { "base": "prismatic", "pitch": [0.0001, 0.0], "turn": 0.4, "depth": 8e-6, "fillet": 5e-6 }, "plane": 1e-5, "give": 3e-6, "pressure": 1.0, "polish": 0.45 },
         "moire": { "plane": 2e-5, "give": 1e-5, "pressure": 0.9, "polish": 0.5, "rib": 0.0005, "across": 1.5708, "skew": 0.02, "stretch": 0.01, "stray": 0.0012, "reach": 0.06, "seed": 2 }
     }
 }
