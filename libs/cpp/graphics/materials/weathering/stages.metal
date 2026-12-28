@@ -9,14 +9,9 @@
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-// --- [HANDLING]
-
 MATERIAL_STAGE(material_fingerprints);
 MATERIAL_STAGE(material_dust);
 MATERIAL_LOSS(material_wiping);
-
-// --- [ENVIRONMENTAL_EXPOSURE]
-
 MATERIAL_LOSS(material_weathering);
 MATERIAL_STAGE(material_eaves);
 MATERIAL_STAGE(material_fading);

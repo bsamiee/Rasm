@@ -343,8 +343,8 @@ inline auto material_growing_years::vigor(const material_needs needs, const Dual
 
 [[gnu::always_inline]] inline auto material_cover::laid(const Surface_state held, const Arrival arrival, const uint name, const Territory territory) const -> Surface_state {
     const Front front = with<&Front::seam>(arrival.front, min(arrival.front.seam, territory.seam));
-    const material_lobes::Margin margins = lobes(front, branch(fronts.seed, 7U));
-    const material_lobes::Margin body = with<&material_lobes::Margin::covered>(margins, margins.covered * territory.share);
+    const material_lobes::Margin body = lobes(front, branch(fronts.seed, 7U));
+    const Dual<2> covered = body.covered * territory.share;
     const Dual<2> since = max(front.age, 0.0F);
     const Dual<2> progress = building > 0.0F ? saturating_growth(since * arrival.vigor, building) * (1.0F / building) : Dual<2>(1.0F);
     const Dual<2> edge = width > 0.0F ? saturate(1.0F - max(front.depth, 0.0F) * (1.0F / width)) : Dual<2>();
@@ -360,13 +360,13 @@ inline auto material_growing_years::vigor(const material_needs needs, const Dual
     const Grown_crust skin = thickness > 0.0F ? crust(fronts, held, since, even, 1.0F) : Grown_crust{even, 0.0F};
     const material_deposit toned = (hem > 0.0F ? matter.hemmed(margin, shape_coverage(body.inside - hem).value) : matter).parted(skin.seen);
     const Deposit seen = skin.layer.worn(held.surroundings.worn);
-    const Surface_state eaten = etching > 0.0F ? held.raised(min(since, fallen_by) * body.covered * -etching) : held;
-    const Surface_state beside = stained(eaten, matter, front.beyond(bleed) * (1.0F - body.covered) * territory.share * stain);
-    const float opened = body.covered.value <= 0.5F ? INFINITY : left.value < 0.5F ? since.value - fallen_by : seen.hiding(matter) > 0.5F ? since.value : INFINITY;
+    const Surface_state eaten = etching > 0.0F ? held.raised(min(since, fallen_by) * covered * -etching) : held;
+    const Surface_state beside = stained(eaten, matter, front.beyond(bleed) * (1.0F - covered) * territory.share * stain);
+    const float opened = covered.value <= 0.5F ? INFINITY : left.value < 0.5F ? since.value - fallen_by : seen.hiding(matter) > 0.5F ? since.value : INFINITY;
     const Surface_state grown =
-        seen.laid(beside, toned, body.covered, name).with<&Surface_state::moisture, &Surface_state::age>(max(held.moisture.field(), soaking * progress * body.covered), metal::min(held.age, opened));
+        seen.laid(beside, toned, covered, name).with<&Surface_state::moisture, &Surface_state::age>(max(held.moisture.field(), soaking * progress * covered), metal::min(held.age, opened));
     const auto shed = [&] {
-        const Dual<2> fallen = max((1.0F - left) * body.covered * remains - held.surroundings.worn, 0.0F);
+        const Dual<2> fallen = max((1.0F - left) * covered * remains - held.surroundings.worn, 0.0F);
         return grown.strewn(fallen, matter.face(matter.dried), -expm1(fallen * -matter.scattering), matter.porosity);
     };
     return remains > 0.0F ? shed() : grown;
