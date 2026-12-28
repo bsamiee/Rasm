@@ -20,21 +20,22 @@ extension ScriptingDictionary {
 
         public var cacheDirectory: URL? = Self.applicationCaches
         public var replyDeadline: Duration? = nil
-        public var fallbackDefinition: @Sendable (Installation) -> URL? = { _ in nil }
+        public var fallbackDefinition: @Sendable (Installation) -> [URL] = { _ in [] }
     }
 }
 
 private struct DefinitionSources: Hashable, Sendable {
     private enum Source {
-        case running(RunningApplication, within: Duration?, cache: URL?)
+        case running(RunningApplication, cache: URL?)
         case file(URL)
         case bundle(URL)
 
-        func read() async throws(ApplicationError) -> ScriptingDictionary? {
+        func read(by deadline: ContinuousClock.Instant?, prompting: Bool = false) async throws(ApplicationError) -> ScriptingDictionary? {
+            try ApplicationError.checkCancellation()
             switch self {
-            case .running(let application, _, _) where !application.isAlive: return nil
-            case .running(let application, let deadline, let cache):
-                let data = try await ScriptingDictionary.definition(of: application, within: deadline)
+            case .running(let application, _) where !application.isAlive: return nil
+            case .running(let application, let cache):
+                let data = try await ScriptingDictionary.definition(of: application, by: deadline, prompting: prompting)
                 let dictionary = try ScriptingDictionary(definition: data)
                 do throws(FileError) { try cache?.writeAtomically(data, durability: .atomic) } catch {
                     Logger(label: String(reflecting: ScriptingDictionary.Discovery.self)).error("cache write failed", error: error)
@@ -49,51 +50,75 @@ private struct DefinitionSources: Hashable, Sendable {
     let installation: Installation
     private let resources: [URL]
     private let cache: URL?
-    private let fallback: URL?
     private let modified: [Duration?]
     private let running: RunningApplication?
-    private let deadline: Duration?
 
-    init(of installation: Installation, running: RunningApplication?, _ discovery: ScriptingDictionary.Discovery) throws(ApplicationError) {
+    init(of installation: Installation, running: RunningApplication?, cacheDirectory: URL?) {
         let bundle = Bundle(url: installation.url)
         self.installation = installation
         resources = [
             installation.scriptingDefinitionFile.flatMap { name in bundle?.url(forResource: name, withExtension: URL(filePath: name).pathExtension.isEmpty ? "sdef" : nil) },
             installation.executableName.flatMap { name in bundle?.url(forResource: name, withExtension: "sdef") }
         ].compactMap(\.self)
-        cache = discovery.cacheDirectory.flatMap { directory in
+        cache = cacheDirectory.flatMap { directory in
             installation.build.map { build in
                 let fingerprint = SHA256.hash(bytes: "\(installation.url.absoluteString)\n\(build)".utf8Span.span.bytes)
                 return directory.appending(component: fingerprint.hexEncodedString()).appendingPathExtension("sdef")
             }
         }
-        fallback = discovery.fallbackDefinition(installation)
-        modified = try (resources + [cache, fallback].compactMap(\.self)).map { file throws(ApplicationError) -> Duration? in
-            try ApplicationError.catching { try file.ifPresent { try Duration(file.filePath.stat().st_mtim) } }
-        }
+        modified = (resources + [cache].compactMap(\.self)).map(Self.modification)
         self.running = running
-        deadline = discovery.replyDeadline
     }
 
-    func read() async throws(ApplicationError) -> ScriptingDictionary {
+    static func modification(_ file: URL) -> Duration? { try? Duration(file.filePath.stat().st_mtim) }
+
+    func read(
+        by deadline: ContinuousClock.Instant?, prompting: Bool, fallback: () async throws(ApplicationError) -> ScriptingDictionary?
+    ) async throws(ApplicationError) -> (dictionary: ScriptingDictionary, primary: Bool) {
+        let receiver = running.map { Source.running($0, cache: cache) }
         let declared = [Source.bundle(installation.url)] + resources.map(Source.file)
-        let live = [running.map { Source.running($0, within: deadline, cache: cache) }, cache.map(Source.file), fallback.map(Source.file)].compactMap(\.self)
+        let live = [receiver, cache.map(Source.file)].compactMap(\.self)
         let sources = installation.scriptingDefinitionIsDynamic ? live + declared : declared + live
-        var dictionary = try await Self.read(sources[...])
+        var (dictionary, primary): (ScriptingDictionary, Bool) =
+            switch await Result(catching: { () async throws(ApplicationError) in try await Self.read(sources[...], by: deadline) }) {
+            case .success(let dictionary): (dictionary, true)
+            case .failure(.cancelled): throw .cancelled
+            case .failure(.deadlineExpired): throw .deadlineExpired
+            case .failure(let failure): try await Self.recover(failure, with: fallback, prompting: prompting ? receiver : nil, by: deadline)
+            }
         dictionary.isDynamic = installation.scriptingDefinitionIsDynamic
-        return dictionary
+        return (dictionary, primary)
     }
 
-    private static func read(_ sources: ArraySlice<Source>, refused: ApplicationError? = nil) async throws(ApplicationError) -> ScriptingDictionary {
+    private static func recover(
+        _ failure: ApplicationError, with fallback: () async throws(ApplicationError) -> ScriptingDictionary?, prompting receiver: Source?, by deadline: ContinuousClock.Instant?
+    ) async throws(ApplicationError) -> (ScriptingDictionary, Bool) {
+        let alternative = await Result(catching: fallback)
+        return switch (alternative, failure, receiver) {
+        case (.success(let dictionary?), _, _): (dictionary, false)
+        case (.failure(.cancelled), _, _): throw .cancelled
+        case (.failure(.deadlineExpired), _, _): throw .deadlineExpired
+        case (_, .notPermitted(let status), let receiver?) where status.code == OSStatus(errAEEventWouldRequireUserConsent):
+            (try await receiver.read(by: deadline, prompting: true) ?? { () throws(ApplicationError) in throw .notRunning }(), true)
+        case (.success(nil), _, _): throw failure
+        case (.failure(let fallback), .undeclared, _): throw fallback
+        case (.failure(let fallback), _, _): throw ApplicationError([failure, fallback]) ?? failure
+        }
+    }
+
+    private static func read(
+        _ sources: ArraySlice<Source>, by deadline: ContinuousClock.Instant?, refused: ApplicationError? = nil
+    ) async throws(ApplicationError) -> ScriptingDictionary {
         switch sources.first {
         case nil: throw refused ?? ApplicationError.undeclared
         case let source?:
-            switch await Result(catching: source.read) {
+            switch await Result(catching: { () async throws(ApplicationError) in try await source.read(by: deadline) }) {
             case .success(let dictionary?): dictionary
-            case .success(nil): try await read(sources.dropFirst(), refused: refused)
-            case .failure(let failure) where failure.is(\.cancelled): throw failure
-            case .failure(let failure) where failure[case: \.osa] == AppleEventStatus(OSStatus(resNotFound)): try await read(sources.dropFirst(), refused: refused)
-            case .failure(let failure): try await read(sources.dropFirst(), refused: refused ?? failure)
+            case .success(nil): try await read(sources.dropFirst(), by: deadline, refused: refused)
+            case .failure(.cancelled): throw .cancelled
+            case .failure(.deadlineExpired): throw .deadlineExpired
+            case .failure(let failure) where failure[case: \.osa] == AppleEventStatus(OSStatus(resNotFound)): try await read(sources.dropFirst(), by: deadline, refused: refused)
+            case .failure(let failure): try await read(sources.dropFirst(), by: deadline, refused: refused ?? failure)
             }
         }
     }
@@ -103,13 +128,20 @@ public final class ScriptingDictionaries: Sendable {
     private enum Key: Hashable, Sendable {
         case installation(DefinitionSources)
         case process(ProcessInstance)
+        case file(URL, Duration)
+    }
+
+    private struct Request: Hashable, Sendable {
+        let key: Key
+        let prompting: Bool
+        let deadline: ContinuousClock.Instant?
     }
 
     public static let shared = ScriptingDictionaries()
 
     private let discovery: ScriptingDictionary.Discovery
     private let kept: Mutex<BoundedCache<Key, ScriptingDictionary>>
-    private let readings = SharedTasks<Key, ScriptingDictionary, ApplicationError>()
+    private let readings = SharedTasks<Request, ScriptingDictionary, ApplicationError>()
 
     public init(_ discovery: ScriptingDictionary.Discovery = .init(), capacity: Int = 64) {
         self.discovery = discovery
@@ -120,37 +152,79 @@ public final class ScriptingDictionaries: Sendable {
 
     @concurrent public func dictionary(of installation: Installation) async throws(ApplicationError) -> ScriptingDictionary {
         let newest = try await installation.runningInstances.max { first, second in (first.process.started, first.process.pid) < (second.process.started, second.process.pid) }
-        let sources = try DefinitionSources(of: installation, running: newest, discovery)
-        return installation.scriptingDefinitionIsDynamic
-            ? try await readings.value(for: .installation(sources)) { () async throws(ApplicationError) in try await sources.read() } : try await dictionary(for: .installation(sources), sources.read)
+        let sources = DefinitionSources(of: installation, running: newest, cacheDirectory: discovery.cacheDirectory)
+        return try await dictionary(for: Request(key: .installation(sources), prompting: false, deadline: nil)) { sources }
     }
 
-    @concurrent public func dictionary(of application: RunningApplication, refreshing: Bool = false) async throws(ApplicationError) -> ScriptingDictionary {
-        try await dictionary(for: .process(application.process), refreshing: refreshing) { [discovery] () async throws(ApplicationError) in
-            try await DefinitionSources(of: application.installation, running: application, discovery).read()
+    @concurrent public func dictionary(
+        of application: RunningApplication, refreshing: Bool = false, prompting: Bool = false, by deadline: ContinuousClock.Instant? = nil
+    ) async throws(ApplicationError) -> ScriptingDictionary {
+        guard application.isAlive else { throw .notRunning }
+        return try await dictionary(for: Request(key: .process(application.process), prompting: prompting, deadline: deadline), refreshing: refreshing) { [discovery] () throws(ApplicationError) in
+            let installation = try application.installation
+            return DefinitionSources(of: installation, running: application, cacheDirectory: installation.scriptingDefinitionIsDynamic ? nil : discovery.cacheDirectory)
         }
     }
 
     private func dictionary(
-        for key: Key, refreshing: Bool = false, _ read: @escaping @Sendable () async throws(ApplicationError) -> ScriptingDictionary
+        for request: Request, refreshing: Bool = false, _ resolve: @escaping @Sendable () throws(ApplicationError) -> DefinitionSources
     ) async throws(ApplicationError) -> ScriptingDictionary {
-        switch refreshing ? nil : kept.withLock({ held in held[key] }) {
-        case let known?: return known
-        case nil:
-            let dictionary = try await readings.value(for: key, read)
-            kept.withLock { held in held[key] = dictionary }
-            return dictionary
+        try ApplicationError.checkCancellation()
+        return try await NSAppleEventDescriptor.withDeadline(request.deadline) { [self] () async throws(ApplicationError) in
+            switch refreshing ? nil : kept.withLock({ held in held[request.key] }) {
+            case let known?: return known
+            case nil:
+                return try await readings.value(for: request) { () async throws(ApplicationError) in
+                    let sources = try resolve()
+                    let limit = self.discovery.replyDeadline.map { limit in ContinuousClock.now.advanced(by: limit) }
+                    let deadline = [request.deadline, limit].compactMap(\.self).min()
+                    let (dictionary, primary) = try await sources.read(by: deadline, prompting: request.prompting) { () async throws(ApplicationError) in
+                        try await self.fallback(of: sources.installation, refreshing: refreshing)
+                    }
+                    switch primary && !dictionary.isDynamic {
+                    case true: self.kept.withLock { held in held[request.key] = dictionary }
+                    case false: ()
+                    }
+                    return dictionary
+                }
+            }
+        }
+    }
+
+    private func fallback(of installation: Installation, refreshing: Bool) async throws(ApplicationError) -> ScriptingDictionary? {
+        let files = try await blocking { [discovery] () throws(ApplicationError) in discovery.fallbackDefinition(installation) }
+        return try readFallback(files[...], refreshing: refreshing)
+    }
+
+    private func readFallback(
+        _ files: ArraySlice<URL>, refreshing: Bool, refused: ApplicationError? = nil
+    ) throws(ApplicationError) -> ScriptingDictionary? {
+        try ApplicationError.checkCancellation()
+        switch files.first {
+        case nil: return try refused.map { failure throws(ApplicationError) in throw failure }
+        case let file?:
+            let key = DefinitionSources.modification(file).map { modified in Key.file(file, modified) }
+            let known = refreshing || installationIsDynamic(refused: refused) ? nil : key.flatMap { key in kept.withLock { $0[key] } }
+            switch Result(catching: { () throws(ApplicationError) in try known ?? ScriptingDictionary(ifPresent: file) }) {
+            case .success(let current?):
+                key.map { key in kept.withLock { $0[key] = current } }
+                return current
+            case .success(nil): return try readFallback(files.dropFirst(), refreshing: refreshing, refused: refused)
+            case .failure(let failure): return try readFallback(files.dropFirst(), refreshing: refreshing, refused: refused ?? failure)
+            }
         }
     }
 
     // --- [COMMANDS]
 
     public func command(
-        _ query: ScriptingDictionary.Command.Query, taking arguments: Set<String> = [], of application: RunningApplication, by deadline: ContinuousClock.Instant? = nil
+        _ query: ScriptingDictionary.Command.Query, taking arguments: Set<String> = [], of application: RunningApplication, prompting: Bool = false, by deadline: ContinuousClock.Instant? = nil
     ) async throws(ApplicationError) -> (dictionary: ScriptingDictionary, command: ScriptingDictionary.Command) {
         try ApplicationError.checkCancellation()
         return try await NSAppleEventDescriptor.withDeadline(deadline) { () async throws(ApplicationError) in
-            try await Self.command(query, taking: arguments) { refreshing throws(ApplicationError) in try await self.dictionary(of: application, refreshing: refreshing) }
+            try await Self.command(query, taking: arguments) { refreshing throws(ApplicationError) in
+                try await self.dictionary(of: application, refreshing: refreshing, prompting: prompting, by: deadline)
+            }
         }
     }
 

@@ -134,20 +134,25 @@ extension TerminationStatus {
         }
     }
 
-    static func pending(for child: ProcessIdentifier, waiting: Bool) async throws(Errno) -> Self? {
-        let pid = child.value
-        switch try unreaped(pid, options: WNOHANG) {
-        case nil where waiting:
-            let source = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .global(qos: .utility))
-            let exited = Deferred<Void, Never>()
-            source.setEventHandler { exited.resolve() }
+    static func pendingNow(for child: ProcessIdentifier) throws(Errno) -> Self? { try unreaped(child.value, options: WNOHANG) }
+
+    static func pending(for child: ProcessIdentifier) async throws(Errno) -> Self {
+        switch try pendingNow(for: child) {
+        case let status?: return status
+        case nil:
+            let source = DispatchSource.makeProcessSource(identifier: child.value, eventMask: .exit, queue: .global(qos: .utility))
+            let exited = Deferred<Self, Errno>()
+            source.setEventHandler {
+                exited.resolve(with: Result { () throws(Errno) in
+                    switch try unreaped(child.value) {
+                    case let status?: status
+                    case nil: throw .noChildProcess
+                    }
+                })
+            }
             source.activate()
             defer { source.cancel() }
-            return switch await exited.outcome() {
-            case .success?: try unreaped(pid)
-            case nil: throw .canceled
-            }
-        case let status: return status
+            return try await (exited.outcome() ?? .failure(.canceled)).get()
         }
     }
 }

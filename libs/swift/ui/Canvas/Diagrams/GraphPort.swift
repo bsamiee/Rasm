@@ -100,7 +100,7 @@ public struct GraphPortGeometry: Equatable, Hashable, Sendable {
 
 private struct GraphPortAnchorKey<ID: Hashable>: PreferenceKey, Sendable {
     enum Entry {
-        case location(Anchor<CGPoint>, Edge)
+        case location(Anchor<CGPoint>, Edge, CGVector?)
         case duplicate
     }
 
@@ -172,9 +172,9 @@ public struct GraphPortView<ID: Hashable & Sendable, Kind: Hashable & Sendable, 
                 isDragging = transition.phase == .active
                 onDrag?(transition)
             }
-        ).pointerStyle(pointerStyle).anchorPreference(key: GraphPortAnchorKey<ID>.self, value: .center) { anchor in [port.id: .location(anchor, port.edge.physical(in: layoutDirection))] }.onKeyPress(
-            .escape
-        ) {
+        ).pointerStyle(pointerStyle).anchorPreference(key: GraphPortAnchorKey<ID>.self, value: .center) { anchor in
+            [port.id: .location(anchor, port.edge.physical(in: layoutDirection), port.tangent)]
+        }.onKeyPress(.escape) {
             switch pending {
             case let pending? where pending.wrappedValue != nil:
                 pending.wrappedValue = nil
@@ -236,7 +236,7 @@ public enum GraphPortLayout: Sendable {
             let count = group.count
             return group.enumerated().map { index, port in
                 switch overrides[port.id] {
-                case let measured?: return (port.id, GraphPortGeometry(center: measured.center, edge: measured.edge, tangent: port.tangent))
+                case let measured?: return (port.id, port.tangent.map { GraphPortGeometry(center: measured.center, edge: measured.edge, tangent: $0) } ?? measured)
                 case nil:
                     let fraction = port.offsetFraction ?? (CGFloat(index + 1) / CGFloat(count + 1))
                     let point: CGPoint =
@@ -261,7 +261,7 @@ extension View {
                 connections(
                     ports.compactMapValues { entry in
                         switch entry {
-                        case .location(let anchor, let edge): GraphPortGeometry(center: space[anchor], edge: edge)
+                        case .location(let anchor, let edge, let tangent): GraphPortGeometry(center: space[anchor], edge: edge, tangent: tangent)
                         case .duplicate: nil
                         }
                     })

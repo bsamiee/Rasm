@@ -513,9 +513,9 @@ extension Element {
     ) async throws(AccessibilityError) -> [(name: NSAccessibility.Attribute, observation: Result<AttributeValue<Element>, AccessibilityError>)] {
         try await reading(priority: priority, timeout: timeout, file: file, line: line) { raw throws(AccessibilityError) in
             let reply = try raw.attributes(names, retryingOmissions: retryingOmissions, until: ProcessRequests.deadline).answered()
-            return reply.ordered.map { name, observation in
+            return reply.ordered.map { name, _ in
                 let result = Result { () throws(AccessibilityError) -> AttributeValue<Element> in
-                    let value = try observation.requiredValue(process: process?.pid)
+                    let value = try reply.requiredValue(name)
                     return try client.bind(value)
                 }
                 return (name, result.mapError { $0.located(file: file, line: line) })

@@ -13,6 +13,7 @@
     },
     "exports": {
         "./action": "./action.ts",
+        "./application/apple-event": "./application/apple-event.ts",
         "./application/catalog.node": "./application/catalog.node.ts",
         "./application/installation": "./application/installation.ts",
         "./application/instance": "./application/instance.ts",

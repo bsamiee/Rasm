@@ -9,14 +9,23 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct InspectorView: View {
+public struct InspectorWindow: Scene {
+    public init() {}
+
+    public var body: some Scene {
+        Window("Interface Inspector", id: "inspector") { InspectorView().frame(minWidth: 740, minHeight: 460) }.defaultSize(width: 1120, height: 700).commands {
+            InspectorCommands()
+            HierarchyCommands()
+        }
+    }
+}
+
+private struct InspectorView: View {
     @Environment(\.scenePhase) private var phase
     @State private var inspection = Inspection()
     @State private var applicationQuery = ""
     @State private var treeQuery = ""
     @State private var showsDetails = true
-
-    public init() {}
 
     private var applications: [RunningApplication] {
         inspection.applications.filter { application in
@@ -25,11 +34,11 @@ public struct InspectorView: View {
         }
     }
 
-    public var body: some View {
+    var body: some View {
         NavigationSplitView {
             sidebar.navigationSplitViewColumnWidth(min: 190, ideal: 238, max: 340)
         } detail: {
-            tree.inspector(isPresented: $showsDetails) { ElementDetails(inspection: inspection).id(inspection.selection).inspectorColumnWidth(min: 280, ideal: 346, max: 520) }
+            tree.inspector(isPresented: $showsDetails) { ElementDetails(inspection: inspection).inspectorColumnWidth(min: 280, ideal: 346, max: 520) }
         }.toolbar {
             ToolbarItemGroup {
                 let unavailable = inspection.host == nil || !inspection.allowed
@@ -37,9 +46,9 @@ public struct InspectorView: View {
                 Button("Pick Focus", systemImage: "scope") {
                     treeQuery = ""
                     inspection.focus()
-                }.disabled(unavailable || inspection.busy || inspection.followsFocus).help("Select the focused element in the chosen app")
+                }.disabled(unavailable || inspection.busy).help("Select the focused element in the chosen app")
                 Toggle(isOn: $inspection.followsFocus) { Label("Follow Focus", systemImage: "viewfinder") }.toggleStyle(.button).disabled(unavailable || inspection.busy && !inspection.followsFocus)
-                    .help("Follow focus changes in the chosen app without activating it")
+                    .help("Follow the chosen app’s focus until you read an element’s details")
                 Button("Pick Pointer", systemImage: "cursorarrow.rays") {
                     treeQuery = ""
                     inspection.pick()
@@ -52,7 +61,7 @@ public struct InspectorView: View {
             }
         }.task { await inspection.run() }.task(id: inspection.followedProcess) { [process = inspection.followedProcess] in await inspection.followFocus(process) }.task(id: inspection.selection) {
             [token = inspection.selection] in await inspection.followSelection(token)
-        }.task(id: inspection.selection) { [token = inspection.selection] in await inspection.followSelection(token, scope: .window) }.task(id: inspection.exitTarget) {
+        }.task(id: inspection.exitTarget) {
             [target = inspection.exitTarget] in await inspection.followExit(target)
         }.task(id: inspection.highlightID) { [token = inspection.highlightID] in await inspection.updateHighlight(token) }.onDisappear(perform: inspection.close).onChange(of: phase) { _, phase in
             switch phase {
@@ -65,9 +74,9 @@ public struct InspectorView: View {
             inspection.visibilityChanged()
         }.onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in inspection.displayChanged() }.onReceive(
             NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.activeSpaceDidChangeNotification)
-        ) { _ in inspection.displayChanged(space: true) }.onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didHideApplicationNotification)) { _ in
-            inspection.visibilityChanged()
-        }.onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didUnhideApplicationNotification)) { _ in inspection.visibilityChanged() }
+        ) { _ in inspection.displayChanged() }.onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didHideApplicationNotification), perform: inspection.applicationVisibilityChanged)
+            .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didUnhideApplicationNotification), perform: inspection.applicationVisibilityChanged)
+            .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didActivateApplicationNotification), perform: inspection.applicationVisibilityChanged)
     }
 
     // --- [APPLICATIONS]
@@ -144,7 +153,7 @@ public struct InspectorView: View {
                 switch inspection.pickInterval {
                 case let interval?:
                     Label("Move the pointer over a control", systemImage: "cursorarrow.rays")
-                    Text(timerInterval: interval).monospacedDigit().fixedSize()
+                    Text(timerInterval: interval).monospacedDigit().fixedSize().accessibilityHidden(true)
                 case nil:
                     ProgressView().controlSize(.small)
                     Text("Reading accessibility data")

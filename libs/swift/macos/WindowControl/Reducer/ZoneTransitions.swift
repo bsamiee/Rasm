@@ -110,7 +110,7 @@ extension DesktopState {
     mutating func beginZoneEditing(_ surface: ZoneSurfaceKey) -> [DesktopEffect] {
         display(uuid: surface.displayUUID).map { display in
             let teardown = exitInteractionMode()
-            interactionMode = .zoneEditing(ZoneEditState(surface: surface, displayID: display.id, displayBounds: display.bounds, layout: zones.layout(for: surface)))
+            interactionMode = .zoneEditing(ZoneEditState(surface: surface, displayID: display.id, displayBounds: display.usableBounds, layout: zones.layout(for: surface)))
             return teardown
         } ?? []
     }
@@ -121,7 +121,9 @@ extension DesktopState {
         managedSurfaces = managed
         let changed = displays != next
         let renumbered = displays.filter { prior in next[id: prior.id]?.uuid != prior.uuid }.compactMap { prior in next[uuid: prior.uuid].map { display in (display.id, prior) } }
-        let previous = displays.keyed(by: \.id).merging(renumbered) { _, prior in prior }
+        let previous = displays.keyed(by: \.id)
+        let priorWindows = windows
+        let priorStash = stash
         switch renumbered.isEmpty {
         case true: ()
         case false:
@@ -144,9 +146,11 @@ extension DesktopState {
                 let anchor = stashed?.displayID ?? window.displayID
                 let source = display(id: anchor) ?? fallback
                 let target = stashed.flatMap { entry in displays.outermost(toward: entry.edge, from: source.id) } ?? source
-                return switch (needsRelocation(from: anchor, to: target, after: previous), stashed) {
+                let prior = previous[priorStash[id: window.id]?.displayID ?? priorWindows[window.id]?.displayID ?? anchor]
+                let relocated = prior.map { $0.uuid != target.uuid || $0.bounds != target.bounds || $0.usableBounds != target.usableBounds } ?? (anchor != target.id)
+                return switch (relocated, stashed) {
                 case (true, let stashed?): reanchor(stashed, on: target)
-                case (true, nil): relocate(window, to: target, after: previous)
+                case (true, nil): relocate(window, to: target, from: prior)
                 case (false, _): nil
                 }
             }
@@ -157,13 +161,13 @@ extension DesktopState {
         return unstashed + repositioned + activated.effects + reconcileVisibleWorkspaces(excluding: activated.surface)
     }
 
-    private mutating func relocate(_ window: WindowSnapshot, to display: Display, after previous: [Display.ID: Display]) -> FrameWriteRequest? {
+    private mutating func relocate(_ window: WindowSnapshot, to display: Display, from prior: Display?) -> FrameWriteRequest? {
         let fitted: CGRect? =
-            switch (zoneFrame(on: display, selecting: { _ in rememberedZones(for: window, on: surfaceKey(for: display)) }), previous[window.displayID]) {
+            switch (zoneFrame(on: display, selecting: { _ in rememberedZones(for: window, on: surfaceKey(for: display)) }), prior) {
             case (let zoned?, _): zoned.frame
             case (nil, let prior?) where prior.bounds != display.bounds || prior.usableBounds != display.usableBounds:
                 WindowPlacement(.proportional(from: prior.usableBounds), in: display.usableBounds, current: window.frame, minimumSize: policy.minimumWindowSize)?.frame
-            case (nil, _) where !previous.values.contains(where: { prior in prior.uuid == display.uuid }) || !display.bounds.intersects(window.frame):
+            case (nil, _) where prior?.uuid != display.uuid || !display.bounds.intersects(window.frame):
                 window.frame.clamped(to: display.usableBounds, minSize: policy.minimumWindowSize)
             case (nil, _): nil
             }
@@ -175,9 +179,5 @@ extension DesktopState {
         stash[id: stashed.id]?.displayID = display.id
         stash[id: stashed.id]?.restoredFrame = restored
         return park(stashed.id, animates: false)
-    }
-
-    private func needsRelocation(from id: Display.ID, to target: Display, after previous: [Display.ID: Display]) -> Bool {
-        previous[id].map { prior in prior.uuid != target.uuid || prior.bounds != target.bounds || prior.usableBounds != target.usableBounds } ?? (id != target.id)
     }
 }

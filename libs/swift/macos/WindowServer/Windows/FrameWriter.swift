@@ -74,7 +74,7 @@ public enum FrameWriteMode: Sendable {
         switch self {
         case .failure(let error):
             error.errors.contains { cause in
-                switch cause {
+                switch cause.cause {
                 case .unansweredMayHaveRun, .recoveryPending: true
                 default: false
                 }
@@ -87,8 +87,8 @@ public enum FrameWriteMode: Sendable {
         switch self {
         case .applied(let frame): return frame
         case .failure(let error):
-            return error.errors.reversed().lazy.prefix { $0 != .unansweredMayHaveRun }.firstNonNil { cause in
-                switch cause {
+            return error.errors.reversed().lazy.prefix { $0.cause != .unansweredMayHaveRun }.firstNonNil { cause in
+                switch cause.cause {
                 case .readBack(.rect(let frame)?): frame
                 default: nil
                 }
@@ -192,8 +192,6 @@ package struct ApplicationAssistance: Hashable, Sendable {
     @Init(.internal, default: { await MainActor.run { NSWorkspace.shared.isVoiceOverEnabled || NSWorkspace.shared.isSwitchControlEnabled } }, escaping: true) private let isAssistiveTechnologyActive:
         @Sendable () async -> Bool
 
-    @MainActor private static func localWindow(_ id: CGWindowID) -> NSWindow? { NSApp?.window(withWindowNumber: Int(id)) }
-
     // --- [BATCH]
 
     package func invalidate(windowID: CGWindowID) {
@@ -268,36 +266,22 @@ package struct ApplicationAssistance: Hashable, Sendable {
         _ ordered: [FrameWriteRequest], turn: UUID, through access: WindowAccess, policy: FrameWritePolicy, from frames: [CGWindowID: CGRect], motion: FrameMotion, displays: [Display]?,
         clock: some Clock<Duration>, refused: FrameWriteReport, onSettled: (FrameWriteReport) -> Void
     ) async -> FrameWriteReport {
-        let own = getpid()
         let owners = Dictionary(uniqueKeysWithValues: Set(ordered.lazy.map(\.pid)).map { pid in (pid, Result { () throws(WindowServerError) in try access.incumbent(for: pid) }) })
-        let (remote, local): ([FrameWriteRequest], [FrameWriteRequest]) =
-            switch access.target {
-            case nil where owners[own] != nil: await MainActor.run { ordered.partitioned { request in request.pid == own && Self.localWindow(request.windowID) != nil } }
-            default: (ordered, [])
-            }
         let areas: [Display] =
             switch displays {
             case let given?: given
-            case nil where remote.contains(where: { request in request.mode ?? policy.mode == .automatic }): await Display.screens()
+            case nil where ordered.contains(where: { request in request.mode ?? policy.mode == .automatic }): await Display.screens()
             case nil: []
             }
         let batch = Batch(turn: turn, policy: policy, displays: areas, accessor: access)
         return await withTaskGroup(of: FrameWriteReport.self) { group in
-            Dictionary(grouping: remote, by: \.pid).forEach { pid, requests in
+            Dictionary(grouping: ordered, by: \.pid).forEach { pid, requests in
                 group.addTask { [self] in
                     switch owners[pid] ?? .success(access) {
                     case .failure(let error): return FrameWriteReport(outcomes: failures(requests, in: batch, error))
                     case .success(let resolved):
                         return await write(requests, of: pid, in: Batch(turn: turn, policy: policy, displays: areas, accessor: resolved), from: frames, motion: motion, clock: clock)
                     }
-                }
-            }
-            switch local.first {
-            case nil: break
-            case .some:
-                group.addTask { [self] in
-                    await FrameWriteReport(
-                        outcomes: settle(local, from: frames, motion: motion, clock: clock) { [self] requests, previous in await place(requests, in: batch, isLanding: previous == nil) })
                 }
             }
             switch refused.outcomes.first {
@@ -478,7 +462,7 @@ package struct ApplicationAssistance: Hashable, Sendable {
         }
         return outcomes.merging(samples) { previous, current in
             switch (previous, current) {
-            case (.failure(.unansweredMayHaveRun), .applied): current
+            case (.failure(let reply), .applied) where reply.cause == .unansweredMayHaveRun: current
             case (.failure(let reply), .applied(let frame)): .failure(reply.adding([.readBack(.rect(frame))]))
             case (.failure(let reply), .failure(let read)): .failure(reply.adding([read]))
             default: current
@@ -501,13 +485,16 @@ package struct ApplicationAssistance: Hashable, Sendable {
 
     private func place(_ request: FrameWriteRequest, asideIn batch: Batch) async throws(WindowServerError) -> CGRect {
         let (target, offset) = (request.targetFrame, -batch.policy.dockRetryOffset)
-        let refusal = try await batch.accessor.perform(pid: request.pid, call: .action) { [self] () throws(WindowServerError) -> WindowServerError? in
-            try send(.position(target.offsetBy(dx: offset, dy: offset).origin), to: request, in: batch)
-            do throws(WindowServerError) {
-                try send(.size(target.size), to: request, in: batch)
-                return nil
-            } catch where !error.errors.contains(.unansweredMayHaveRun) { return error }
-        }
+        let refusal: WindowServerError?
+        do throws(WindowServerError) {
+            refusal = try await batch.accessor.perform(pid: request.pid, call: .action) { [self] () throws(WindowServerError) -> WindowServerError? in
+                try send(.position(target.offsetBy(dx: offset, dy: offset).origin), to: request, in: batch)
+                do throws(WindowServerError) {
+                    try send(.size(target.size), to: request, in: batch)
+                    return nil
+                } catch where error.cause != .unansweredMayHaveRun { return error }
+            }
+        } catch where error.cause == .unansweredMayHaveRun { throw .recoveryPending([error]) }
         let restored: Result<CGRect, WindowServerError> = await withTaskCancellationShield { [self] in
             do throws(WindowServerError) {
                 return try await batch.accessor.perform(pid: request.pid, ignoringCircuit: true, call: .action) { [self] () throws(WindowServerError) in
@@ -519,7 +506,7 @@ package struct ApplicationAssistance: Hashable, Sendable {
                         }
                     }
                 }
-            } catch where error.errors.contains(.unansweredMayHaveRun) { return .failure(error) } catch { return .failure(.recoveryPending(error.errors)) }
+            } catch where error.cause == .unansweredMayHaveRun { return .failure(error) } catch { return .failure(.recoveryPending(error.errors)) }
         }
         return switch (refusal, restored) {
         case (nil, _): try restored.get()
@@ -550,22 +537,25 @@ package struct ApplicationAssistance: Hashable, Sendable {
         defer { retire(turn, targeting: targets) }
         let batch = try Batch(turn: turn, policy: .init(), displays: [], accessor: accessor.incumbent(for: pid))
         let request = FrameWriteRequest(windowID: windowID, pid: pid, targetFrame: target)
-        var submitted = false
-        do throws(WindowServerError) { return try place(request, in: batch) { submitted = true } } catch .unansweredMayHaveRun {
-            do throws(WindowServerError) { return try withTaskCancellationShield { () throws(WindowServerError) in try observed(request, in: batch) } } catch {
-                throw WindowServerError.unansweredMayHaveRun.adding([error])
+        do throws(WindowServerError) { return try place(request, in: batch) } catch where FrameWriteOutcome.failure(error).needsReadBack {
+            let failure = error
+            let observation = withTaskCancellationShield { Result { () throws(WindowServerError) in try observed(request, in: batch) } }
+            return switch observation {
+            case .success(let frame) where failure.cause == .unansweredMayHaveRun: frame
+            case .success(let frame): throw failure.adding([.readBack(.rect(frame))])
+            case .failure(let error): throw failure.adding([error])
             }
-        } catch where submitted { throw WindowServerError.unansweredMayHaveRun.adding([error]) }
+        }
     }
 
     private func send(_ action: WindowAccess.Action, to request: FrameWriteRequest, in batch: Batch) throws(WindowServerError) {
         try requireCurrent(request, in: batch)
-        do throws(WindowServerError) { try batch.accessor.send(action, request.windowID, request.pid) } catch .accessibility(let status) where status.code == .cannotComplete {
+        do throws(WindowServerError) { try batch.accessor.send(action, request.windowID, request.pid) } catch where error.cause[case: \.accessibility]?.code == .cannotComplete {
             throw .unansweredMayHaveRun
         }
     }
 
-    private func place(_ request: FrameWriteRequest, in batch: Batch, steppingFrom previous: CGRect? = nil, submitted: () -> Void = {}) throws(WindowServerError) -> CGRect {
+    private func place(_ request: FrameWriteRequest, in batch: Batch, steppingFrom previous: CGRect? = nil) throws(WindowServerError) -> CGRect {
         let mode = request.mode ?? batch.policy.mode
         let current =
             switch (previous, mode) {
@@ -573,34 +563,21 @@ package struct ApplicationAssistance: Hashable, Sendable {
             default: previous
             }
         let actions = mode.actions(from: current, to: request.targetFrame, in: batch.displays, tolerance: batch.policy.readBackTolerance, isLanding: previous == nil)
-        let refusal = actions.firstNonNil { action -> WindowServerError? in
+        let refusal = actions.enumerated().firstNonNil { index, action -> WindowServerError? in
             do throws(WindowServerError) {
                 try send(action, to: request, in: batch)
-                submitted()
                 return nil
-            } catch { return error }
+            } catch {
+                return switch index {
+                case 0: error
+                default: .recoveryPending([error])
+                }
+            }
         }
         return switch (refusal, previous) {
         case (let failure?, _): throw failure
         case (nil, .some): request.targetFrame
         case (nil, nil): try confirm(request, in: batch)
-        }
-    }
-
-    @MainActor private func place(_ requests: [FrameWriteRequest], in batch: Batch, isLanding: Bool) -> [CGWindowID: FrameWriteOutcome] {
-        let coordinates = CGAffineTransform.quartzToAppKit
-        return outcomes(of: requests, in: batch) { request throws(WindowServerError) in
-            try requireCurrent(request, in: batch)
-            switch Self.localWindow(request.windowID) {
-            case nil: throw WindowServerError.absent
-            case let window?:
-                window.setFrame(request.targetFrame.applying(coordinates), display: true, animate: false)
-                return try settle(window.frame.applying(coordinates), for: request, in: batch, verifying: isLanding && batch.policy.verifiesReadBack) { frame throws(WindowServerError) in
-                    try self.requireCurrent(request, in: batch)
-                    window.setFrameOrigin(frame.applying(coordinates).origin)
-                    return window.frame.applying(coordinates)
-                }
-            }
         }
     }
 
@@ -687,9 +664,7 @@ package struct ApplicationAssistance: Hashable, Sendable {
                 case false: return false
                 }
             }
-        } catch .unansweredMayHaveRun { return true } catch .unanswered, .notOpen { return false } catch .accessibility(let status)
-            where status.code == .attributeUnsupported || status.code == .notImplemented
-        { return false }
+        } catch where error.cause == .unansweredMayHaveRun { return true } catch where error.cause == .unanswered || error.cause == .notOpen || error.isAbsent { return false }
     }
 
     private func resume(_ process: ApplicationAssistance, in batch: Batch) async -> WindowServerError? {
@@ -701,13 +676,13 @@ package struct ApplicationAssistance: Hashable, Sendable {
                 }
             }
             return nil
-        } catch .noSuchProcess { return nil } catch { return error }
+        } catch where error.cause == .noSuchProcess { return nil } catch { return error }
     }
 
     private static func switchOn(_ pid: pid_t, through accessor: WindowAccess) async throws(WindowServerError) {
         do throws(WindowServerError) {
             try await accessor.perform(pid: pid, ignoringCircuit: true, call: .action) { () throws(WindowServerError) in try accessor.setEnhancedUserInterface(true, pid) }
-        } catch where error == .unansweredMayHaveRun || error == .unanswered || error == .accessibility(.init(.cannotComplete)) {
+        } catch where error.cause == .unansweredMayHaveRun || error.cause == .unanswered || error.cause == .accessibility(.init(.cannotComplete)) {
             let read = await Result { () async throws(WindowServerError) in
                 try await accessor.perform(pid: pid, ignoringCircuit: true) { () throws(WindowServerError) in try accessor.enhancedUserInterface(pid) }
             }

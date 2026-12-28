@@ -143,7 +143,7 @@ public enum ImageTransition: Sendable {
 
         public func draw(in stage: TransitionStage) -> TransitionDraw {
             let lag = positive(highlightWeight) / (1 + positive(highlightWeight))
-            return TransitionDraw { (record: inout shader_order_transition) in
+            return TransitionDraw(reach: stage.reach(samplingLight: lag > 0)) { (record: inout shader_order_transition) in
                 record.order.coverage = Coverage.light(1...1, softness: 1).record(at: stage.context.time)
                 record.order.influence = lag > 0 ? 1 : 0
                 record.trailing.duration = 1 - lag
@@ -287,7 +287,8 @@ public enum ImageTransition: Sendable {
 
         public func draw(in stage: TransitionStage) -> TransitionDraw {
             let refraction = positive(edge?.refraction ?? 0)
-            return TransitionDraw(reach: SIMD2(repeating: Double(refraction)), order: map) { (record: inout shader_order_transition) in
+            let reach = stage.reach(samplingLight: map.shape?.needsLight == true, refraction: refraction)
+            return TransitionDraw(reach: reach, order: map) { (record: inout shader_order_transition) in
                 record.frame.seed = map.seed
                 record.order = stage.record(of: map)
                 record.order.inverted = inverted ? 1 : 0
@@ -399,10 +400,11 @@ public enum ImageTransition: Sendable {
 
         public func draw(in stage: TransitionStage) -> TransitionDraw {
             let spread = 1 + positive(stagger)
-            return TransitionDraw(order: order) { (record: inout shader_order_transition) in
+            let cell = max(Float(stage.context.pixelLength), positive(cellSize))
+            return TransitionDraw(reach: stage.reach(samplingLight: order.shape?.needsLight == true, cell: cell), order: order) { (record: inout shader_order_transition) in
                 record.frame.seed = order.seed
                 record.order = stage.record(of: order)
-                record.order.cell = max(Float(stage.context.pixelLength), positive(cellSize)) / stage.side
+                record.order.cell = cell / stage.side
                 record.order.cell_corners = 4
                 record.order.cell_angle = .pi / 4
                 record.order.growth = -1 / spread

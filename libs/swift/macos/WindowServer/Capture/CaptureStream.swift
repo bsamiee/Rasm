@@ -7,6 +7,7 @@ internal import Dispatch
 internal import Encoding
 internal import Foundation
 internal import MemberwiseInit
+internal import Processes
 @unsafe @preconcurrency public import ScreenCaptureKit
 internal import Synchronization
 
@@ -177,13 +178,16 @@ final class CaptureStreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, SCR
 extension CaptureService {
     public static func stream<Value>(
         _ windowID: CGWindowID, configuration: SCStreamConfiguration? = nil, recording: CaptureStream.Recording? = nil, turns: CaptureTurns = .shared,
-        sound: (@Sendable (CMSampleBuffer, SCStreamOutputType) -> Void)? = nil, prepare: (SCStream) throws(any Error) -> Void = { _ in },
+        ownerPID: pid_t? = nil, sound: (@Sendable (CMSampleBuffer, SCStreamOutputType) -> Void)? = nil, prepare: (SCStream) throws(any Error) -> Void = { _ in },
         consume: (CaptureStream) async throws(WindowServerError) -> Value
     ) async throws(WindowServerError) -> Value {
-        switch try await turns.shareableContent().windows.first(where: { window in window.windowID == windowID }) {
-        case let window?:
+        let owner = try ownerPID.map { pid throws(WindowServerError) in try WindowServerError.catching { try ProcessInstance(of: pid) } }
+        let windows = try await turns.shareableContent().windows
+        switch (owner?.hasExited, windows.first(where: { window in window.windowID == windowID && (ownerPID.map { window.owningApplication?.processID == $0 } ?? true) })) {
+        case (true?, _): throw .noSuchProcess
+        case (_, let window?):
             try await stream(SCContentFilter(desktopIndependentWindow: window), configuration: configuration, recording: recording, turns: turns, sound: sound, prepare: prepare, consume: consume)
-        case nil: throw .absent
+        case (_, nil): throw .absent
         }
     }
 
@@ -251,6 +255,8 @@ extension StreamedWindowFrame.Scope {
         let origin = filter.includedDisplays.first?.frame.origin ?? filter.contentRect.origin
         self =
             switch (filter.style, filter.includedWindows.first) {
+            case (.window, let window?) where sourceRect.isFiniteNonEmpty:
+                .window(window.windowID, initialBounds: sourceRect.offsetBy(dx: window.frame.minX, dy: window.frame.minY).intersection(window.frame))
             case (.window, let window?): .window(window.windowID, initialBounds: window.frame)
             default: .region(sourceRect.isFiniteNonEmpty ? sourceRect.offsetBy(dx: origin.x, dy: origin.y) : filter.contentRect)
             }

@@ -217,7 +217,7 @@ public enum MediaEffect: Sendable {
         public var generations: Int = 1
         public var dropouts: Varying? = nil
 
-        public var drivers: EffectDriver { EffectDriver.clock.union(losses.follows?.drivers ?? []) }
+        public var drivers: EffectDriver { EffectDriver.clock.union(losses.modulation?.drivers ?? []) }
 
         public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs.path, rhs.path) && (lhs.generations, lhs.dropouts) == (rhs.generations, rhs.dropouts) }
 
@@ -227,7 +227,7 @@ public enum MediaEffect: Sendable {
         public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
             let shown = path.advanced(by: context.time)
             let record = shader_tape_static(dropouts: losses.record(at: context.time), path: shown)
-            return EffectDraw(MediaFunction.tape, record, payload: Data(elements: [UInt32(copies)]), images: [losses.follows?.picture(in: size)?.image], reach: size)
+            return EffectDraw(MediaFunction.tape, record, payload: Data(elements: [UInt32(copies)]), images: [losses.modulation?.picture(in: size)?.image], reach: size)
         }
 
         public func encode(
@@ -236,7 +236,7 @@ public enum MediaEffect: Sendable {
             let lost = losses.record(at: context.time, textured: image != nil)
             var shown = path.advanced(by: context.time)
             shown.tape.dropouts = lost.value
-            let coverage = try lost.mask(over: source, image: image, context: context, into: &graph).map { (texture: $0, least: lost.least) }
+            let coverage = try lost.mask(over: source, image: image, context: context, session: session, into: &graph).map { (texture: $0, least: lost.least) }
             try EffectLibrary.filter(Self.self, source: source, destination: destination, context: context, session: session, into: &graph) { [shown] input, output, _ throws(RenderingError) in
                 try shown.passes(from: input, into: output, generations: copies, dropoutCoverage: coverage)
             }
@@ -424,7 +424,7 @@ public enum MediaEffect: Sendable {
 
         public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
             let record = record(shortSide: size.shortSide, pixel: Float(context.pixelLength))
-            return EffectDraw(MediaFunction.mosaic, record, colors: [context.resolveRGBA(grout)], reach: .square(record.block))
+            return EffectDraw(MediaFunction.mosaic, record, colors: [context.resolveRGBA(grout)], reach: size.cellReach(record.block))
         }
 
         public func encode(
@@ -457,7 +457,7 @@ public enum MediaEffect: Sendable {
         public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
             let record = shader_glyph_mosaic(pitch: pitch(shortSide: size.shortSide, pixel: Float(context.pixelLength)), follow: unit(followEdges), tinted: foregroundTint == nil ? 0 : 1)
             let atlas = MediaEffect.glyphs.map { Image(decorative: $0, scale: 1) }
-            return EffectDraw(MediaFunction.glyphs, record, colors: colors(in: context), images: [atlas], reach: .square(1.5 * record.pitch))
+            return EffectDraw(MediaFunction.glyphs, record, colors: colors(in: context), images: [atlas], reach: size.cellReach(record.pitch, follow: record.follow))
         }
 
         public func encode(
@@ -477,7 +477,7 @@ public enum MediaEffect: Sendable {
             }
             let palette = try GeneratedLayer.table(colors(in: context), in: context, for: source.pixelFormat, on: atlas.device)
             let settings = Glyph_tiles(
-                luminance: .init(Gamut.sRGB.luminanceWeights), coloring: foregroundTint == nil ? .glyph_coloring_code_input : .glyph_coloring_code_text, saturation: 0, jitter: 0,
+                luminance: .init(context.destination.gamut.luminanceWeights), coloring: foregroundTint == nil ? .glyph_coloring_code_input : .glyph_coloring_code_text, saturation: 0, jitter: 0,
                 side: UInt32(atlas.height), seed: .init(seed: 0, period: 0, stream: Glyph_tiles.self), alignment: .init())
             let effect = try ImageMosaic.glyphs(
                 atlas: atlas, glyphCount: atlas.width / atlas.height, cell: SIMD2(repeating: pitch(shortSide: Float(min(source.width, source.height)), pixel: 1)), colors: palette, settings: settings,
@@ -530,7 +530,16 @@ public enum MediaEffect: Sendable {
 
 private func unit(_ value: CGFloat) -> Float { Float(min(max(value, 0), 1)) }
 
-extension CGSize { fileprivate var shortSide: Float { Float(max(1, min(width, height))) } }
+extension CGSize {
+    fileprivate var shortSide: Float { Float(max(1, min(width, height))) }
+
+    fileprivate func cellReach(_ spacing: Float, follow: Float = 0) -> CGSize {
+        let size = SIMD2(Float(width), Float(height))
+        let cells = pointwiseMax((size / spacing).rounded(.toNearestOrEven), .one)
+        let reach = size / cells * (follow > 0 ? 1.5 : 1)
+        return CGSize(width: CGFloat(reach.x), height: CGFloat(reach.y))
+    }
+}
 
 extension EffectContext {
     fileprivate func period(_ rate: Double) -> UInt32 {

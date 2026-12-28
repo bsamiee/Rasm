@@ -316,13 +316,8 @@ extension ApplicationSession {
                 let ended: Result<ActionStep.StepOutcome, AutomationError> =
                     switch (reason, finished) {
                     case (.system(.noSuchProcess), .success(let outcome)):
-                        .success(
-                            outcome.with { evidence in
-                                evidence.proof = .exit
-                                evidence.tried.append(ActionStep.StepOutcome.Attempt(route: evidence.route?.kind ?? .accessibility, failure: reason))
-                            })
-                    case (.system(.noSuchProcess), .failure(let failure)) where failure != .cancelled:
-                        .success(ActionStep.StepOutcome(proof: .exit, tried: [reason, failure].map { failure in ActionStep.StepOutcome.Attempt(route: .accessibility, failure: failure) }))
+                        .success(outcome.with { $0.proof = .exit })
+                    case (.system(.noSuchProcess), .failure(let failure)) where failure != .cancelled: .failure(reason.adding([failure]))
                     case (.cancelled, let result?) where result[case: \.failure] != .cancelled: result
                     default: .failure(reason)
                     }

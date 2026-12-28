@@ -9,6 +9,7 @@ internal import NIOCore
 internal import NIOFoundationEssentialsCompat
 internal import NIOPosix
 public import Subprocess
+internal import Synchronization
 internal import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -45,7 +46,8 @@ internal import System
             let channel: NIOAsyncChannel<ByteBuffer, ByteBuffer>
             do {
                 let path = try url.localPath
-                channel = try await ClientBootstrap(group: .singletonMultiThreadedEventLoopGroup).connect(unixDomainSocketPath: path.string, channelInitializer: NIOAsyncChannel.wrapping)
+                channel = try await ClientBootstrap(group: .singletonMultiThreadedEventLoopGroup).channelOption(.allowRemoteHalfClosure, value: true).connect(
+                    unixDomainSocketPath: path.string, channelInitializer: NIOAsyncChannel.wrapping)
             } catch { throw JSONRPCError(connecting: url, error) }
             return try await channel.withPeer(wire, body)
         case .process(let configuration, let grace, let limit, let report):
@@ -96,10 +98,71 @@ internal import System
 }
 
 struct Peer: Sendable {
-    let messages: any AsyncSequence<Data, any Error> & Sendable
-    let outgoing = AsyncChannel<(message: Data, whenTaken: @Sendable () -> Void)>()
-    let departure = Deferred<Void, Never>()
+    fileprivate let messages: any AsyncSequence<Data, any Error> & Sendable
+    fileprivate let outgoing = AsyncChannel<@Sendable () -> Data?>()
+    fileprivate let departure = Deferred<Void, JSONRPCError>()
+    fileprivate let outputEnd = Deferred<Void, JSONRPCError>()
     var processIdentifier: ProcessIdentifier?
+
+    func offer(_ message: Data) async -> Bool {
+        let pending = Mutex<Data?>(message)
+        await outgoing.send { pending.withLock { $0.take() } }
+        return switch (Task.isCancelled, outputEnd.isResolved) {
+        case (false, false): true
+        default: pending.withLock { $0.take() == nil }
+        }
+    }
+
+    func send(_ message: Data?, whenTaken: @escaping @Sendable () -> Void = {}) async {
+        switch message {
+        case let message? where !Task.isCancelled:
+            await outgoing.send {
+                whenTaken()
+                return message
+            }
+        default: return
+        }
+    }
+
+    func finish(throwing error: JSONRPCError? = nil) {
+        outputEnd.resolve(with: error.map(Result.failure) ?? .success(()))
+        outgoing.finish()
+    }
+
+    func receive(
+        on clock: any Clock<Duration>, grace: Duration, onDrop: @escaping @Sendable (JSONRPCError) -> Void = { _ in }, onEnd: @escaping @Sendable () -> Void = {},
+        _ receive: @escaping @Sendable (Data) async throws(any Error) -> (@Sendable () async -> Void)?
+    ) async throws(JSONRPCError) {
+        let inputEnd = Deferred<Void, Never>()
+        try await Task.race(
+            { () async throws(JSONRPCError) in
+                try await JSONRPCError.catching {
+                    try await withThrowingDiscardingTaskGroup { calls in
+                        try await messages.forEach { message in
+                            try Task.checkCancellation()
+                            _ = try await receive(message).map { operation in calls.addTask(operation: operation) }
+                        }
+                        try Task.checkCancellation()
+                        onEnd()
+                        switch calls.isEmpty {
+                        case true: ()
+                        case false: inputEnd.resolve()
+                        }
+                    }
+                }
+            },
+            against: {
+                switch await inputEnd.outcome() {
+                case nil: return nil
+                case .success?:
+                    do throws(JSONRPCError) {
+                        try await clock.expiring(after: grace, departure.value)
+                        onDrop(.closed)
+                    } catch .cancelled { return nil } catch { onDrop(error) }
+                    return .success(())
+                }
+            })
+    }
 }
 
 struct Wire: Sendable {
@@ -117,7 +180,13 @@ struct Wire: Sendable {
     }
 
     func messages(in bytes: some AsyncSequence<ByteBuffer, any Error> & Sendable) -> some AsyncSequence<Data, any Error> & Sendable {
-        bytes.decode(using: FrameDecoder(dialect.framing, limit: maxMessageBytes)).filter { message in message.readableBytes > 0 }.map { message in Data(buffer: message) }
+        bytes.decode(using: FrameDecoder(dialect.framing, limit: maxMessageBytes)).compactMap { message throws(any Error) -> Data? in
+            try Task.checkCancellation()
+            return switch (dialect.framing, message.readableBytes) {
+            case (.lines, 0): nil
+            default: Data(buffer: message)
+            }
+        }
     }
 
     func exchange<Value: Sendable>(
@@ -127,19 +196,19 @@ struct Wire: Sendable {
         return try await Task.race(
             { () async throws(JSONRPCError) in
                 let outcome = await Result { () async throws(JSONRPCError) in try await body(peer) }
-                peer.outgoing.finish()
+                peer.finish()
                 let value = try outcome.get()
                 _ = await written.outcome()
                 return value
             },
             against: {
                 do throws(JSONRPCError) {
-                    try await peer.outgoing.forEach { outgoing async throws(JSONRPCError) in
-                        outgoing.whenTaken()
-                        try await clock.expiring(after: timeout) { () async throws(JSONRPCError) in try await JSONRPCError.catching { try await write(outgoing.message) } }
+                    try await peer.outgoing.compactMap { take in take() }.forEach { message async throws(JSONRPCError) in
+                        try await clock.expiring(after: timeout) { () async throws(JSONRPCError) in try await JSONRPCError.catching { try await write(message) } }
                     }
+                    try await peer.outputEnd.value()
                 } catch {
-                    peer.outgoing.finish()
+                    peer.finish(throwing: error)
                     return .failure(error)
                 }
                 written.resolve()
@@ -202,7 +271,8 @@ private func openStandardStreams() async throws(any Error) -> (channel: NIOAsync
         _ = (input.relinquish(), output.relinquish())
         return (channel, nil)
     default:
-        let writeFile = { @Sendable (frame: ByteBuffer) throws(any Error) in _ = try System::FileDescriptor.standardOutput.writeAll(frame.readableBytesView) }
+        let file = consume output
+        let writeFile = { @Sendable (frame: ByteBuffer) throws(any Error) in _ = try file.descriptor.writeAll(frame.readableBytesView) }
         let channel = try await bootstrap.takingOwnershipOfDescriptor(input: input.descriptor.rawValue, channelInitializer: NIOAsyncChannel<ByteBuffer, ByteBuffer>.wrapping)
         _ = input.relinquish()
         return (channel, writeFile)

@@ -49,6 +49,7 @@ public struct SessionPolicy: Sendable {
     public var walkBudget = 4000
     public var lineageLimit = 256
     public var maxProjectedAttributes = 64
+    public var maximumTextRangeLength = 65_536
     public var menuWalkDepth = 2
     public var windowFrameMatchTolerance: CGFloat = 2
     public var geometryDebounce: Duration = .milliseconds(50)

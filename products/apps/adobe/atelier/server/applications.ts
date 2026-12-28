@@ -1,6 +1,7 @@
 import { AdobeInstallation } from '@rasm/adobe-installation/installation';
 import { Target } from '@rasm/automation-tools/target';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
+import type { Instance } from '@rasm/macos-automation/application/instance';
 import { UxpPeer } from '@rasm/uxp/peer';
 import { Array, Config, Effect, type FileSystem, Option, type Path, Predicate, Record } from 'effect';
 import { McpSchema } from 'effect/ai';
@@ -23,14 +24,19 @@ const Applications = {
     }),
     route: Effect.gen(function* () {
         const [{ currentOption }, { byBundle }] = yield* Effect.all([Target, ApplicationCatalog]);
-        return Effect.fnUntraced(function* <Offer extends { readonly peer: { readonly application: UxpPeer['application'] } }>(offers: Array.NonEmptyReadonlyArray<Offer>) {
-            const [target, catalog] = yield* Effect.all([currentOption, byBundle]);
+        return Effect.fnUntraced(function* <Offer extends { readonly peer: { readonly application: UxpPeer['application']; readonly instance?: Instance['instance'] } }>(offers: Array.NonEmptyReadonlyArray<Offer>) {
+            const target = yield* currentOption;
             return yield* Effect.fromOption(
-                Option.flatMap(target, ({ application }) => Array.findFirst(offers, ({ peer }) => UxpPeer.runsIn(application)(peer))),
-                () => {
-                    const names = Array.dedupe(offers.map(({ peer: { application } }) => (Predicate.isString(application) ? application : Option.match(Record.get(catalog, application.href), { onNone: () => application.href, onSome: ({ name }) => name }))));
-                    return McpSchema.InvalidParams.make({ message: `target runs no plugin serving this call, served in ${disjunction.format(names)}` });
-                },
+                Option.flatMap(target, ({ application, instance }) => Array.findFirst(offers, ({ peer }) => (peer.instance === undefined || peer.instance === instance) && UxpPeer.runsIn(application)(peer))),
+                () => undefined,
+            ).pipe(
+                Effect.catch(() => Effect.flatMap(byBundle, (catalog) => {
+                    const names = Array.dedupe(offers.map(({ peer: { application, instance } }) => {
+                        const name = Predicate.isString(application) ? application : catalog[application.href]?.name ?? application.href;
+                        return instance === undefined ? name : `${name} (${instance})`;
+                    }));
+                    return Effect.fail(McpSchema.InvalidParams.make({ message: `Select a process serving this call in ${disjunction.format(names)}` }));
+                })),
             );
         });
     }),

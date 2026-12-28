@@ -16,6 +16,8 @@ internal import SwiftUI
 @MemberwiseInit(.public) public struct RadialMenuSlotDescriptor: Codable, Hashable, Sendable {
     public var systemImage: String
     public var title: String
+
+    @MainActor fileprivate var icon: RadialIcon? { NSImage(systemSymbolName: systemImage, accessibilityDescription: nil).map { _ in .symbol(systemImage) } }
 }
 
 @DefaultedCodable @MemberwiseInit(.public) public struct RadialMenuConfiguration: Equatable, Sendable {
@@ -112,7 +114,9 @@ internal import SwiftUI
             appeared = time
             let current = label.flatMap { label in label.selection == selection && label.slot == state.currentSlot ? label : nil } ?? describe(selection, in: state.currentSlot)
             label = current
-            let slots = configuration.labels == .hidden ? [:] : commands.filter { slot, _ in slot < state.slotCount }.mapValues { command in RadialIcon(command) }
+            let slots = commands.filter { slot, _ in configuration.labels != .hidden && (0..<state.slotCount).contains(slot) }.mapKeyedValues { slot, command in
+                configuration.slots[slot]?.icon ?? RadialIcon(command)
+            }
             model.menu = RadialMenuOverlayView(
                 state: state, metrics: metrics, selected: selection != nil, title: current.title, icon: current.icon, slots: slots, configuration: configuration, appeared: time, accent: accent,
                 actionDiameter: metrics.commitRadius * 2, onTap: canAdvance ? onTap : nil)
@@ -131,9 +135,8 @@ internal import SwiftUI
 
     private func describe(_ selection: WindowCommand?, in slot: Int?) -> (selection: WindowCommand?, slot: Int?, title: String, icon: RadialIcon) {
         let authored = selection.flatMap { _ in slot.map { slot in configuration.slots[slot] } ?? configuration.center }
-        let icon = authored.flatMap { authored in NSImage(systemSymbolName: authored.systemImage, accessibilityDescription: nil).map { _ in RadialIcon.symbol(authored.systemImage) } }
         let title = authored?.title ?? selection.map { command in String(localized: command.title) } ?? String(localized: "No Window Action", bundle: .module)
-        return (selection, slot, title, icon ?? RadialIcon(selection))
+        return (selection, slot, title, authored?.icon ?? RadialIcon(selection))
     }
 
     private func place(at origin: CGPoint, metrics: RadialMetrics, canAdvance: Bool) {
@@ -230,17 +233,18 @@ struct RadialMenuOverlayView: View {
     }
 
     private var ring: some View {
-        let radius: CGFloat = CGFloat(metrics.outerRadius) - configuration.thickness / 2
+        let thickness = min(CGFloat(metrics.outerRadius), configuration.thickness)
+        let radius = CGFloat(metrics.outerRadius) - thickness / 2
         return ZStack {
             ForEach(slots.keys.sorted(), id: \.self) { slot in
                 let angle = metrics.sector(at: slot, count: state.slotCount).angle * (.pi / 180)
-                slots[slot].map { icon in symbol(icon, side: configuration.thickness * configuration.glyphScaleRatio) }?.foregroundStyle(
+                slots[slot].map { icon in symbol(icon, side: thickness) }?.foregroundStyle(
                     selected && state.currentSlot == slot ? theme.colors.primary : theme.colors.secondary
                 ).offset(x: sin(angle) * radius, y: -cos(angle) * radius)
             }
             selected && configuration.labels == .symbolsAndTitle
                 ? Text(title).font(theme.typography.caption.weight(.medium)).foregroundStyle(theme.colors.primary).lineLimit(1).minimumScaleFactor(0.7).frame(
-                    maxWidth: 2 * radius - configuration.thickness
+                    maxWidth: 2 * radius - thickness
                 ).offset(y: actionDiameter / 2 + theme.spacing.xs) : nil
         }
     }

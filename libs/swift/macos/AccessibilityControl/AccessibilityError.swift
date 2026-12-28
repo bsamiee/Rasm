@@ -92,7 +92,12 @@ public enum AccessibilityCall: Sendable {
             }
     }
 
-    public var cause: Self { self[case: \.at]?.cause ?? self }
+    public var cause: Self {
+        switch self {
+        case .at(_, _, let inner): inner.cause
+        default: self
+        }
+    }
 
     public var isAbsent: Bool {
         switch cause {
@@ -109,7 +114,12 @@ public enum AccessibilityCall: Sendable {
         }
     }
 
-    package func located(file: StaticString, line: UInt) -> Self { .at(file: file.description, line: line, cause: cause) }
+    package func located(file: StaticString, line: UInt) -> Self {
+        switch self {
+        case .at: self
+        default: .at(file: file.description, line: line, cause: self)
+        }
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -7,7 +7,7 @@ const optional = <S extends Schema.Constraint>(schema: S) => Schema.OptionFromOp
 const namedCode = { name: Schema.String, code: Schema.String };
 const Term = Schema.Struct({ ...namedCode, respondsTo: Schema.String.pipe(Schema.Array, Schema.optionalKey) });
 const typedValue = { types: Schema.Array(Schema.String), list: Schema.Boolean };
-const Command = Schema.Struct({ ...namedCode, parameters: Schema.Array(Schema.Struct({ ...namedCode, ...typedValue, enumerators: Schema.Array(Term) })), result: Schema.optionalKey(Schema.Struct(typedValue)) });
+const Command = Schema.Struct({ ...namedCode, parameters: Schema.Array(Schema.Struct({ ...namedCode, ...typedValue, isOptional: Schema.optionalKey(Schema.Boolean), enumerators: Schema.Array(Term) })), result: Schema.optionalKey(Schema.Struct(typedValue)) });
 class Installation extends Schema.Opaque<Installation>()(
     Schema.Struct({
         url: Schema.URL,
@@ -22,11 +22,11 @@ class Installation extends Schema.Opaque<Installation>()(
         multipleInstancesProhibited: optional(Schema.Boolean),
         quarantine: optional(Schema.Struct({ type: Schema.optionalKey(Schema.String), agentName: Schema.optionalKey(Schema.String), timeStamp: Schema.optionalKey(Schema.DateTimeUtcFromString) })),
         claim: optional(Schema.Struct({ prefixes: Schema.Array(Schema.String), server: Schema.String, scope: Schema.String })),
-        appIntents: Schema.Struct({ identifier: Schema.String, title: Schema.optionalKey(Schema.String), openAppWhenRun: Schema.Boolean, parameters: Schema.Array(Schema.Struct({ name: Schema.String, isOptional: Schema.Boolean })) }).pipe(Schema.Array, optional),
+        appIntents: Schema.Struct({ identifier: Schema.String, title: Schema.optionalKey(Schema.String), openAppWhenRun: Schema.optionalKey(Schema.Boolean), supportedModes: Schema.Literals(['background', 'immediate', 'deferred', 'dynamic']).pipe(Schema.Array, Schema.optionalKey), parameters: Schema.Array(Schema.Struct({ name: Schema.String, isOptional: Schema.Boolean })) }).pipe(Schema.Array, optional),
         unreadable: AutomationError.Json.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([])), Schema.withConstructorDefault(Effect.succeed([]))),
     }),
 ) {
-    static readonly ScriptingDictionary = Schema.Struct({ ...Struct.Record(['suite', 'class', 'record-type', 'value-type', 'enumeration'], Schema.Array(Term)), command: Schema.Array(Command), ...Struct.Record(['script', 'open'], optional(Command)) });
+    static readonly ScriptingDictionary = Schema.Struct({ ...Struct.Record(['suite', 'class', 'record-type', 'value-type', 'enumeration'], Schema.Array(Term)), command: Schema.Array(Command), scriptCandidates: Schema.Array(Command).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])), Schema.withConstructorDefault(Effect.succeed([]))), ...Struct.Record(['script', 'open'], optional(Command)) });
     static readonly Listing = Schema.Struct({ installations: Schema.Array(Installation), unreadable: Schema.Array(AutomationError.Json) });
 }
 

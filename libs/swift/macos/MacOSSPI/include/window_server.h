@@ -175,6 +175,7 @@ SPI_WEAK_SYMBOL(CGError, sls_new_window, SLSNewWindow, int32_t connection, int32
 SPI_WEAK_SYMBOL(void, sls_release_window, SLSReleaseWindow, int32_t connection, CGWindowID window);
 SPI_WEAK_SYMBOL(CGError, sls_get_window_owner, SLSGetWindowOwner, int32_t connection, CGWindowID window, int32_t* owner);
 SPI_WEAK_SYMBOL(CGError, sls_get_window_alpha, SLSGetWindowAlpha, int32_t connection, CGWindowID window, float* alpha);
+SPI_WEAK_SYMBOL(CGError, sls_get_window_opacity, SLSGetWindowOpacity, int32_t connection, CGWindowID window, bool* opaque);
 SPI_WEAK_SYMBOL(CGError, sls_set_window_opacity, SLSSetWindowOpacity, int32_t connection, CGWindowID window, bool opaque);
 SPI_WEAK_SYMBOL(CGError, sls_set_window_tags, SLSSetWindowTags, int32_t connection, CGWindowID window, const uint64_t* tags, int32_t bits);
 SPI_WEAK_SYMBOL(CGError, sls_set_window_property, SLSSetWindowProperty, int32_t connection, CGWindowID window, CFStringRef property, CFTypeRef value);
@@ -260,7 +261,7 @@ SPI_WEAK_SYMBOL(CF_RETURNS_RETAINED CFStringRef _Nullable, sls_copy_managed_disp
     skylight_space_backend backend);
 [[gnu::nothrow]] CGError skylight_managed_space_move_windows(
     int32_t connection, uint64_t space_id, const CGWindowID* __counted_by(count) _Nullable CF_NOESCAPE window_ids, size_t count, bool permits_direct);
-[[gnu::nothrow]] bool skylight_display_space_set(int32_t connection, CFStringRef display_uuid, uint64_t space_id);
+[[gnu::nothrow]] CGError skylight_display_space_set(int32_t connection, CFStringRef display_uuid, uint64_t space_id);
 [[gnu::nothrow]] bool skylight_spaces_visibility_set(int32_t connection, const uint64_t* __counted_by(count) _Nullable CF_NOESCAPE space_ids, size_t count, bool visible);
 [[gnu::nothrow]] CFArrayRef _Nullable skylight_window_spaces_copy(
     int32_t connection, const CGWindowID* __counted_by(count) _Nullable CF_NOESCAPE window_ids, size_t count, uint32_t options, skylight_space_backend backend) CF_RETURNS_RETAINED;

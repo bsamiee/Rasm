@@ -8,6 +8,7 @@ internal import Foundation
 internal import Host
 internal import IdentifiedCollections
 internal import Keyboard
+internal import Processes
 internal import Tagged
 internal import WindowServer
 internal import os
@@ -34,7 +35,8 @@ extension WindowServerSession {
                 let pid = application.processIdentifier
                 return application.activationPolicy == .regular && pid != process
                     ? SwitcherApplication(
-                        pid: pid, name: application.localizedName ?? "", bundleID: application.bundleIdentifier ?? "", isHidden: application.isHidden, launchDate: application.launchDate) : nil
+                        pid: pid, name: application.localizedName ?? "", bundleID: application.bundleIdentifier ?? "", isHidden: application.isHidden, launchDate: application.launchDate,
+                        process: try? RunningApplication(application).process) : nil
             }.sorted { lhs, rhs in lhs.pid < rhs.pid }
             return .applicationsObserved(available)
         }
@@ -100,7 +102,7 @@ extension WindowServerSession {
 
     func snapshot(of record: WindowRecord, in state: DesktopState, rank: Int? = nil, identity: WindowIdentity? = nil) -> WindowSnapshot? {
         let application: (name: String?, bundleID: String?, isHidden: Bool) =
-            switch state.applications.first(where: { listed in listed.pid == record.ownerPID }) {
+            switch state.applications.first(where: { listed in listed.pid == record.ownerPID && (identity?.process == nil || listed.process == identity?.process) && listed.process?.hasExited != true }) {
             case let listed?: (listed.name, listed.bundleID, listed.isHidden)
             case nil:
                 NSRunningApplication(processIdentifier: record.ownerPID).map { running in (running.localizedName ?? record.metadata?.ownerName, running.bundleIdentifier, running.isHidden) } ?? (

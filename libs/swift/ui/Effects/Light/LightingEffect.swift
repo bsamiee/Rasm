@@ -353,7 +353,6 @@ public enum LightingEffect: Sendable {
 
         private func record(pixels: SIMD2<Float>, spectra: Flare_spectra, context: EffectContext) -> Flare_layer {
             let origin = appearance.followsPointer ? context.interaction.location(resting: lightOrigin) : lightOrigin
-            let direction = appearance.barDirection.radians
             let side = max(1, pixels.min())
             var record = Flare_layer()
             record.lens.pupil = Lens_pupil(iris: iris.record, axial_color: appearance.fringe, spherical: 0, barrel: 0, swirl: 0)
@@ -361,7 +360,7 @@ public enum LightingEffect: Sendable {
             record.streaks = .field(octaves: 1)
             record.field = metal_seed_parameters(seed: Int32(bitPattern: seed), period: 0, stream: Self.self)
             record.draws = metal_seed_parameters(seed: Int32(bitPattern: seed), period: 0, stream: Flare_layer.self)
-            record.frame = metal_packed_float3x2(rows: (SIMD2(1 / side, 0), SIMD2(0, 1 / side), -pixels / (2 * side)))
+            record.frame = GeneratedLayer.centered(in: pixels).frame
             record.spectra = spectra
             let gain = { (stage: FlareAppearance.Stage) in max(0, stage.gain) * Float(max(0, intensity)) }
             (record.hotspot_gain, record.hotspot_size, record.hotspot_band) = (
@@ -371,7 +370,7 @@ public enum LightingEffect: Sendable {
             (record.starburst_density, record.starburst_sharpness) = (max(0, appearance.starburstDensity), max(0, appearance.starburstSharpness))
             record.shimmer = Float(context.time) * appearance.shimmerRate
             (record.bar_gain, record.bar_length, record.bar_thickness) = (gain(appearance.bar), Float(max(0, streakScale)), Float(max(0, barWidth)) * side)
-            (record.bar_turn, record.bar_falloff) = (SIMD2(Float(cos(direction)), Float(sin(direction))), Float(max(0, barFalloff)))
+            (record.bar_turn, record.bar_falloff) = (appearance.barDirection.direction, Float(max(0, barFalloff)))
             (record.ring_gain, record.ring_radius, record.ring_width) = (gain(appearance.ring), Float(max(0, ringRadius)), Float(max(0, ringWidth)))
             (record.ring_band, record.ring_magnification) = (max(1, 0.25 * Float(max(0, ringWidth)) * side), appearance.ringMagnification)
             (record.ghost_gain, record.ghost_size, record.ghost_softness) = (gain(appearance.ghosts), Float(max(0, ghostRadius)) * side, Float(max(0, ghostSoftness)))
@@ -473,8 +472,7 @@ public enum LightingEffect: Sendable {
         public var authoredColors: Set<Color> { .stated(color) }
 
         public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
-            let record = EffectsLayout.shader_rim_light(
-                facing: SIMD2(Float(cos(angle.radians)), Float(sin(angle.radians))), width: Float(min(max(width, context.pixelLength), 16)), intensity: Float(max(0, intensity)))
+            let record = EffectsLayout.shader_rim_light(facing: angle.direction, width: Float(min(max(width, context.pixelLength), 16)), intensity: Float(max(0, intensity)))
             return EffectDraw(LightFunction.rimLight, record, colors: [context.resolveColor(color, fallback: \.primaryInk)], reach: .square(record.width))
         }
     }
@@ -637,8 +635,13 @@ public enum LightingEffect: Sendable {
                     try allocator.texture(width: source.width, height: source.height, pixelFormat: .r16Float, label: "Light.Coverage")
                 }
             }
-        try coverage.map { baked throws(RenderingError) in try EffectDraw(CoverageFunction.coverage, shape).encode(source: source, destination: baked, context: context, into: &graph, image: mask) }
-        let settings = Glare_source(bright: selection.bright, opacity: opacity, encoding: context.destination.stored(in: source.pixelFormat).displayEncoding)
+        let color = context.destination.stored(in: source.pixelFormat)
+        try coverage.map { baked throws(RenderingError) in
+            let picture = try shader_varying(coverage: shape, value: 1, least: 0).picture(mask, session: session, into: &graph)
+            try EffectDraw(CoverageFunction.coverage, shape).encode(
+                source: shape.kind == .light ? source : nil, destination: baked, context: context.withTime(context.time, destination: color), into: &graph, image: picture)
+        }
+        let settings = Glare_source(bright: selection.bright, opacity: opacity, encoding: color.displayEncoding)
         try EffectLibrary.encode(ImageOptics.glareSource(source, into: selected, settings: settings, coverage: coverage), into: &graph)
         return selected
     }

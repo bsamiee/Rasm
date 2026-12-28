@@ -124,7 +124,7 @@ extension AXUIElement {
     }
 
     fileprivate func searchAnswer(_ attribute: NSAccessibility.ParameterizedAttribute, passing parameter: CFTypeRef) throws(AccessibilityError) -> CFTypeRef {
-        switch answer(to: attribute, passing: parameter) {
+        switch try answer(to: attribute, passing: parameter) {
         case (.success, let value?) where CFGetTypeID(value) != CFNullGetTypeID(): value
         case (.success, .some): throw .null
         case (.success, nil): throw .missing

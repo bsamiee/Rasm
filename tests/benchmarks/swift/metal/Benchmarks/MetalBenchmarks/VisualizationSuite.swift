@@ -334,7 +334,7 @@ internal enum VisualizationSuite {
             let full = try await prepareOnGPU(on: output.device, label: "Spectrogram") { graph throws(RenderingError) in
                 try (0..<ring.texture.width).reduce(ring) { current, index throws(RenderingError) in
                     let appended = try current.appending(columns[index % columns.count], encoding: .decibels)
-                    try graph.encode([appended.pass], bundle: EffectLibrary.bundle)
+                    try graph.encode(appended.pass)
                     return appended.next
                 }
             }

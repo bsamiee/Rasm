@@ -28,7 +28,7 @@ extension Overlay {
         @ObservationIgnored private(set) var confirmation: Task<Void, Never>?
         @ObservationIgnored fileprivate var answer: (any Sendable)?
         @ObservationIgnored private var onEnd: (@MainActor (EndReason) -> Void)?
-        @ObservationIgnored private let shown = Deferred<Bool, Never>()
+        @ObservationIgnored let shown = Deferred<Bool, Never>()
         @ObservationIgnored private let end = Deferred<EndReason, Never>()
 
         init(_ overlay: Overlay, controller: OverlayController, onEnd: (@MainActor (EndReason) -> Void)? = nil) {
@@ -84,14 +84,13 @@ extension Overlay {
             }
             phase = next
             switch next {
-            case .presented: shown.resolve(true)
             case .dismissing(let reason): onEnd.take()?(reason)
             case .finished(let reason):
                 content.update { EmptyView() }
                 shown.resolve(false)
                 end.resolve(reason)
                 onEnd.take()?(reason)
-            case .queued, .presenting, .confirmingClose: break
+            case .queued, .presenting, .presented, .confirmingClose: break
             }
         }
     }

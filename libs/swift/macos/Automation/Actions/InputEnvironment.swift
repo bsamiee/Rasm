@@ -5,6 +5,7 @@ internal import CoreGraphics
 internal import Desktop
 internal import Keyboard
 internal import OrderedCollections
+internal import Privacy
 internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -22,6 +23,10 @@ extension ActionStep {
 
         func timeline(for inputs: [Input<Sample>], clickState: Int64, using held: CGEventSourceStateID?) async throws(AutomationError) -> sending InputTimeline {
             try await LoginSession.require()
+            switch CGPreflightPostEventAccess() {
+            case false: throw .privacy(Permission.postEvent.missing ?? .denied(.postEvent, to: nil))
+            case true: break
+            }
             let timing = policy.inputTiming
             let source: CGEventSource =
                 switch CGEventSource(stateID: held ?? .privateState) {

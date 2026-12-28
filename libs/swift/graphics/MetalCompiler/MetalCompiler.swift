@@ -68,8 +68,10 @@ private struct SharedObject: Codable, Sendable {
     static func restore(from folder: URL, source: String, inputs: [String: Data], to file: URL) -> Set<String>? {
         let hit = folder.versions.lazy.compactMap { url -> (URL, Self)? in
             let record = try? PropertyListDecoder().decode(Self.self, from: Data(contentsOf: url, options: .mappedIfSafe))
-            return record.flatMap { stored in stored.files[source] != nil && stored.files.allSatisfy { inputs[$0.key] == $0.value } ? (url, stored) : nil }
-        }.first
+            return record.map { (url, $0) }
+        }.first { _, stored in
+            stored.files[source] != nil && stored.files.allSatisfy { inputs[$0.key] == $0.value }
+        }
         return hit.flatMap { url, record in
             try? {
                 try record.air.write(to: file)
@@ -165,9 +167,10 @@ extension URL {
             (setting: "MTL_MATH_FP32_FUNCTIONS", flag: "-fmetal-math-fp32-functions", values: ["PRECISE", "FAST"])
         ].compactMap { option in environment[option.setting].flatMap { option.values.contains($0) ? "\(option.flag)=\($0.lowercased())" : nil } }
         let optimization = environment["MTL_OPTIMIZATION_LEVEL"] == "s" ? ["-Os"] : []
-        let base = portableOptions(options + math + optimization)
+        let common = portableOptions(options)
+        let base = common + math + optimization
         let compile = base + debug
-        let link = portableOptions(options + recordSources)
+        let link = common + recordSources
         let settings = (configuration + module).map(portablePath)
         let shaderKeys = sources.map(portablePath)
         let stamp = portablePath(layout)
@@ -201,17 +204,19 @@ extension URL {
         let store = (baseDirectory.map { URL(filePath: $0, directoryHint: .isDirectory) } ?? fallbackDirectory).appending(component: "metal-air", directoryHint: .isDirectory).resolvedURL
         let excluded = [URL(filePath: toolchain[4], directoryHint: .isDirectory).resolvedURL, store.appending(component: "pcm", directoryHint: .isDirectory)].map(\.directoryPrefix)
         let dependencyOptions = ["-MP", "-MT", "shader"]
-        let (unchanged, scannedModule): (Set<String>, [String]?)
-        switch (inventory.isSubset(of: previous?.headers ?? []), candidates.isEmpty) {
+        let shaders = candidates.filter { $0 != stamp }
+        let (stale, scannedModule): ([String], [String]?)
+        switch (inventory.isSubset(of: previous?.headers ?? []), shaders.isEmpty) {
         case (false, false):
             let moduleFlags = try await textureModule(in: store, metal: metal, identity: identity, options: base, inputs: inputs)
-            let report = try await metal.run(compile + prefixMap + moduleFlags + ["-M", "-MG"] + dependencyOptions + candidates)
+            let report = try await metal.run(compile + prefixMap + moduleFlags + ["-M", "-MG"] + dependencyOptions + shaders)
             let entries = report.split(separator: /(?m)^shader:/).map { dependencies($0, excluding: excluded) }
-            let matching = zip(candidates, entries).compactMap { source, headers in reusable[source]?.headers == headers ? source : nil }
-            (unchanged, scannedModule) = (entries.count == candidates.count ? Set(matching) : [], moduleFlags)
-        default: (unchanged, scannedModule) = (Set(candidates), nil)
+            let outdated = shaders.enumerated().lazy.filter { index, source in entries.count != shaders.count || reusable[source]?.headers != entries[index] }
+            (stale, scannedModule) = (outdated.map(\.element), moduleFlags)
+        default: (stale, scannedModule) = ([], nil)
         }
 
+        let unchanged = Set(candidates).subtracting(stale)
         let pending = cache.appending(component: UUID().uuidString, directoryHint: .isDirectory)
         try CompilerError.catching { try manager.createDirectory(at: pending, withIntermediateDirectories: false) }
         defer { _ = try? manager.removeItem(at: pending) }

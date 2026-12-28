@@ -72,9 +72,14 @@ public struct SeriesReadings<Position: Plottable & Sendable>: ChartReadings, ~Se
     public func reading(of position: Position.PrimitivePlottable, in locale: Locale) -> ChartReading? {
         let text = SeriesText(positions: dimensions.positions, values: dimensions.values, domain: data.positions, locale: locale, calendar: calendar)
         let names = data.names
-        let entries = data.readings[position]?.map { observation in ChartReading.Entry(name: names[observation.series], text: text.value(observation.value)) }
-        let missing = ChartReading.Entry(text: LocalizedStringResource("Missing", bundle: .module).resolved(in: locale))
-        return data.supplied.contains(position) ? ChartReading(heading: text.heading(position), entries: entries ?? [missing]) : nil
+        let readings = (data.readings[position] ?? []).map { observation in ChartReading.Entry(name: names[observation.series], text: text.value(observation.value)) }
+        let missing = LocalizedStringResource("Missing", bundle: .module).resolved(in: locale)
+        let entries = readings + (data.missingSeries[position] ?? []).map { index in ChartReading.Entry(name: data.series[index].name, text: missing) }
+        return switch entries {
+        case [] where !data.supplied.contains(position): nil
+        case []: ChartReading(heading: text.heading(position), entries: [.init(text: missing)])
+        default: ChartReading(heading: text.heading(position), entries: entries)
+        }
     }
 
     public func marks(of position: Position.PrimitivePlottable, in proxy: ChartProxy) -> [(coordinate: CGFloat, style: AnyShapeStyle)] {
@@ -274,17 +279,17 @@ private struct SeriesValueScale: ViewModifier {
 
 extension ChartData {
     func spoken(as text: SeriesText<Position>, style: SeriesPlotStyle, columns: Int) -> (axis: ChartSpeech.Axis, series: [ChartSpeech.Series]) {
-        let span = [positions.first, positions.last].compactMap { end in end.flatMap(offset(of:)) }
-        let isNumeric = !style.isVertical && !Self.isCategorical && span.count == 2 && span.allSatisfy(\.isFinite)
+        let domain = offsetRange
+        let numeric = style.isVertical || Self.isCategorical ? nil : domain
         let axis: ChartSpeech.Axis =
-            switch isNumeric {
-            case true: .numeric(range: span[0]...span[1]) { offset in position(at: offset).map(text.position) ?? text.value(offset) }
-            case false: .categorical((style.isVertical ? supplied : positions).map(text.position))
+            switch numeric {
+            case let range?: .numeric(range: range) { offset in position(at: offset).map(text.position) ?? text.value(offset) }
+            case nil: .categorical((style.isVertical ? supplied : positions).map(text.position))
             }
-        func place(_ position: Position.PrimitivePlottable, at offset: Double) -> ChartSpeech.Place { isNumeric ? .number(offset) : .category(text.position(position)) }
-        let spoken = series.lazy.filter { !$0.observations.isEmpty }.map { item in
+        func place(_ position: Position.PrimitivePlottable, at offset: Double) -> ChartSpeech.Place { numeric == nil ? .category(text.position(position)) : .number(offset) }
+        let spoken = series.lazy.filter { !$0.observations.isEmpty || !$0.gaps.isEmpty }.map { item in
             let width = max(1, columns)
-            let kept = style.isLine ? item.thinned(in: nil, columns: width, neighbors: 0).map { item.observations[$0] } : item.observations
+            let kept = style.isLine ? item.thinned(Array(item.observations.indices), over: domain, columns: width, preservingRuns: true).map { item.observations[$0] } : item.observations
             let runs = kept.chunked(on: \.run)
             let continuous = style.isLine && runs.contains { $0.1.count > 1 } && runs.dropLast().allSatisfy { item.gaps[$0.0] != nil }
             let missing = item.gaps.values.reduce(0) { count, gap in count + gap.count }

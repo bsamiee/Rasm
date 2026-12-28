@@ -59,17 +59,7 @@ public actor WindowController: Service {
             latest.withLock { current in current = next }
             let desktop = TapContext.Desktop(next)
             let affectedTap = TapContext.Desktop(oldValue) == desktop ? nil : tap
-            affectedTap?.update { context in
-                let previous = exchange(&context.desktop, with: desktop)
-                switch previous.creationRanks {
-                case desktop.creationRanks: ()
-                default:
-                    context.windows.removeAll { window in
-                        let id = WindowSnapshot.ID(rawValue: window.id)
-                        return previous.creationRanks[id] != desktop.creationRanks[id]
-                    }
-                }
-            }
+            affectedTap?.update { context in context.desktop = desktop }
             tap?.followPointer(next.readsPointer)
             state.workspacePlacementUpdates(since: oldValue).forEach(placements.yield)
             publish()
@@ -107,7 +97,7 @@ public actor WindowController: Service {
     private var isOnConsole = true
     private var ready: Deferred<Void, WindowControlError>?
     private var multitouch: MultitouchRecognizer?
-    private var focusObservation: (pid: pid_t, task: Task<Void, Never>)?
+    private var focusObservation: (pid: pid_t, process: ProcessInstance?, task: Task<Void, Never>)?
     private var settingsLoaded = false
     private var timers: [DesktopTimer: Task<Void, Never>] = [:]
 
@@ -490,6 +480,10 @@ public actor WindowController: Service {
         let id = WindowSnapshot.ID(rawValue: record.id)
         switch state.windows[id] {
         case let window? where window.matches(record) && window.process?.hasExited != true:
+            switch state.interactionMode {
+            case .dragging(let drag) where drag.windowID == id: _ = try await apply(.interactionCancelled)
+            default: ()
+            }
             switch id {
             case _ where state.managed[id]?.isParked == true:
                 try await perform(.unparkWindow(windowID: id, targetSpaceID: window.spaceID), in: state)
@@ -721,27 +715,16 @@ public actor WindowController: Service {
     private func watched(
         _ ids: [CGWindowID]? = nil, in session: WindowServerSession, reading fields: WindowRecord.Fields = .standard, pending: WorkspacePlacementPlan? = nil
     ) async -> IdentifiedArrayOf<WindowRecord>? {
+        let subscribed = windowWatch?.subscribed
         do throws(WindowServerError) {
             let candidates =
                 switch ids {
                 case let ids?: try session.connection.windows(.ids(ids), reading: fields)
                 case nil: try session.observationRecords(in: state, pending: pending)
                 }
-            let records: IdentifiedArrayOf<WindowRecord>
-            switch windowWatch {
-            case let active? where active.subscribed?.isSuperset(of: candidates.ids) != true:
-                guard watch(managedWindowIDs.union(candidates.ids)) else { return nil }
-                let current = try session.connection.windows(.ids(Array(candidates.ids)), reading: fields)
-                records = current.filter { live in candidates[id: live.id]?.sameOwner(as: live) == true }
-                switch records.count {
-                case candidates.count: ()
-                default: active.retry.yield()
-                }
-            default: records = candidates
-            }
             switch (ids, pending) {
             case (nil, nil):
-                let missing = managedWindowIDs.subtracting(records.ids)
+                let missing = managedWindowIDs.subtracting(candidates.ids)
                 let listed = try session.connection.windows(.ids(missing.sorted()), reading: [])
                 let gone = missing.filter { id in listed[id: id].flatMap { record in state.previousWindow(for: record) } == nil }
                 switch gone {
@@ -750,10 +733,21 @@ public actor WindowController: Service {
                     gone.forEach(session.connection.frameWriter.invalidate(windowID:))
                     await apply(observations: gone.sorted().map { id in .windowServer(.window(id, .destroyed)) })
                 }
-            case (let requested?, _) where requested.contains(where: { records[id: $0] == nil }): windowWatch?.retry.yield()
+            case (let requested?, _) where requested.contains(where: { candidates[id: $0] == nil }): windowWatch?.retry.yield()
             default: ()
             }
-            return records
+            switch windowWatch {
+            case let active? where subscribed?.isSuperset(of: candidates.ids) != true || active.subscribed?.isSuperset(of: candidates.ids) != true:
+                guard watch(managedWindowIDs.union(candidates.ids)) else { return nil }
+                let current = try session.connection.windows(.ids(Array(candidates.ids)), reading: fields)
+                let records: IdentifiedArrayOf<WindowRecord> = current.filter { live in candidates[id: live.id]?.sameOwner(as: live) == true }
+                switch records.count {
+                case candidates.count: ()
+                default: active.retry.yield()
+                }
+                return records
+            default: return candidates
+            }
         } catch {
             windowWatch?.retry.yield()
             return nil
@@ -821,11 +815,15 @@ public actor WindowController: Service {
         case .windowServer(.window(let id, .destroyed)):
             let pid = state.windows[.init(rawValue: id)]?.pid
             await apply(observations: [event])
-            switch pid {
-            case let pid?:
-                let remaining = state.windows.values.filter { window in window.pid == pid }.map(\.id.rawValue).sorted()
-                await apply(observations: windowObservations(remaining, in: session, reading: .standard))
-            case nil: ()
+            let remaining = state.windows.values.filter { window in window.pid == pid }.map(\.id.rawValue).sorted()
+            let replacement = Result { () throws(WindowServerError) in try session.connection.window(id: id, reading: []) }
+            switch replacement {
+            case .success(.some):
+                await apply(observations: windowObservations(remaining + [id], in: session, reading: .standard))
+                refreshDragTargets(in: session)
+            case .failure: windowWatch?.retry.yield()
+            case .success(nil) where !remaining.isEmpty: await apply(observations: windowObservations(remaining, in: session, reading: .standard))
+            case .success(nil): ()
             }
         case .windowServer(.window(let id, .hidden)):
             tap?.update { context in context.replace(id, with: nil) }
@@ -841,7 +839,7 @@ public actor WindowController: Service {
             refreshDragTargets(in: session)
         case .windowServer(.window(let id, .moved)), .windowServer(.window(let id, .resized)):
             switch await watched([id], in: session, reading: [.spaces])?[id: id] {
-            case let record? where state.previousWindow(for: record) == nil:
+            case let record? where state.previousWindow(for: record) == nil || state.windows[.init(rawValue: id)]?.process?.hasExited == true:
                 await apply(observations: windowObservations([id], in: session) + [event])
                 refreshDragTargets(in: session)
             case let record?:
@@ -860,16 +858,15 @@ public actor WindowController: Service {
                 }
             await apply(observations: observations)
             refreshDragTargets(in: session)
-        case .windowServer(.window(let id, .shown)), .windowServer(.window(let id, .created)):
+        case .windowServer(.window(let id, .shown)), .windowServer(.window(let id, .created)), .windowServer(.window(let id, .titleChanged)):
             await apply(observations: windowObservations([id], in: session) + [event])
             refreshDragTargets(in: session)
-        case .windowServer(.window(let id, .titleChanged)): await apply(observations: windowObservations([id], in: session) + [event])
         default: await apply(observations: [event])
         }
     }
 
     private func observeFrontmost(_ pid: pid_t?, in session: WindowServerSession) async {
-        let observing = pid != nil && focusObservation?.pid == pid && state.frontmostPID == pid
+        let observing = pid != nil && focusObservation?.pid == pid && state.frontmostPID == pid && focusObservation?.process?.hasExited != true
         switch (observing, state.focusedWindowID) {
         case (true, .some): return
         case (true, nil): break
@@ -880,7 +877,7 @@ public actor WindowController: Service {
             await apply(observations: [.frontmostChanged(pid)])
             focusObservation = pid.map { pid in
                 (
-                    pid,
+                    pid, try? ProcessInstance(of: pid),
                     Task { [weak self, logger] in
                         do throws(WindowServerError) {
                             let changes = try await session.connection.focusedWindowChanges(of: pid)
@@ -892,6 +889,7 @@ public actor WindowController: Service {
             }
         }
         await apply(observations: windowObservations(in: session))
+        refreshDragTargets(in: session)
     }
 
     private func finishFocusObservation(of pid: pid_t) {
@@ -905,15 +903,29 @@ public actor WindowController: Service {
         await observe {
             let focused: CGWindowID?
             switch change {
-            case _ where state.frontmostPID != pid || Task.isCancelled, .failure(.cancelled): return
+            case _ where state.frontmostPID != pid || focusObservation?.process?.hasExited == true || Task.isCancelled, .failure(.cancelled): return
             case .success(let id): focused = id
             case .failure: focused = await session.readFocus(of: pid)
             }
             let id = focused.map(WindowSnapshot.ID.init(rawValue:))
+            guard !Task.isCancelled, focusObservation?.process?.hasExited != true else { return }
             switch id {
-            case _ where Task.isCancelled: return
-            case let id? where state.windows[id]?.pid != pid || state.pendingWorkspacePlacement?.expectsProcess(pid) == true: await apply(observations: windowObservations([id.rawValue], in: session))
-            default: ()
+            case let id?:
+                guard let live = try? session.connection.window(id: id.rawValue, reading: []), live.ownerPID == pid else {
+                    windowWatch?.retry.yield()
+                    return
+                }
+                switch state.windows[id] {
+                case let previous? where previous.matches(live) && previous.process?.hasExited != true && state.pendingWorkspacePlacement?.expectsProcess(pid) != true: ()
+                default:
+                    await apply(observations: windowObservations([id.rawValue], in: session))
+                    refreshDragTargets(in: session)
+                }
+                guard state.windows[id]?.matches(live) == true, state.windows[id]?.process?.hasExited != true else {
+                    await apply(observations: [.focusObserved(nil)])
+                    return
+                }
+            case nil: ()
             }
             await apply(observations: [.focusObserved(id)])
         }
@@ -1033,13 +1045,8 @@ public actor WindowController: Service {
         case (.workspacePlacementExpired(let revision), let session?, let placement?) where placement.revision == revision && placement.hasPending:
             await apply(observations: windowObservations(in: session, pending: placement))
             event = received
-        case (.windowObserved(let window), _, let placement?) where placement.expectsProcess(window.pid):
-            let process: ProcessInstance? =
-                switch Result(catching: { () throws(Errno) in try ProcessInstance(of: window.pid) }) {
-                case .success(let instance): instance
-                case .failure: nil
-                }
-            event = .windowObserved(window.with { current in current.process = process })
+        case (.windowObserved(let window), _, let placement?) where window.process == nil && placement.expectsProcess(window.pid):
+            event = .windowObserved(window.with { current in current.process = try? ProcessInstance(of: window.pid) })
         default: event = received
         }
         var next = state
@@ -1146,9 +1153,8 @@ public actor WindowController: Service {
             default: nil
             }
         }
-        let interaction = next.overlays
         let unshown = await WindowControlError.failure { () async throws(WindowControlError) in
-            try await show(DesktopOverlays(panel: interaction.panel, preview: interaction.preview, border: shown.border, navigation: shown.navigation), in: next)
+            try await show(next.interactionOverlays(retaining: shown), in: next)
         }
         failures += [unshown].compactMap(\.self)
         var focusAccepted = false
@@ -1357,10 +1363,11 @@ public actor WindowController: Service {
         let front = state.frontmostPID
         let candidate = await session?.connection.hoverCandidate(target, from: front)
         await observe {
+            guard !Task.isCancelled, state.windows[target.id]?.creationRank == target.creationRank else { return }
             let settled = state.hover.window == target.id && state.hover.spaces == state.activeSpaceByDisplay && state.frontmostPID == front
             let reached =
                 switch state.windows[target.id] {
-                case let live? where settled && live.creationRank == target.creationRank && state.isProjectedVisible(live) && live.process?.hasExited != true:
+                case let live? where settled && state.managed[target.id]?.isParked != true && state.isProjectedVisible(live) && live.process?.hasExited != true:
                     effects != nil || candidate.flatMap { record in session?.connection.pointerWindow(live).map { hit in record.sameOwner(as: hit.record) } } == true
                 default: false
                 }
@@ -1440,7 +1447,9 @@ public actor WindowController: Service {
 
 extension DesktopState {
     fileprivate func acceptsDragTarget(_ window: WindowRecord) -> Bool {
-        window.ownerPID != ownPID && window.acceptsPointerInput && !window.tags.contains(.fullscreen) && window.matches(visibleSpaces: activeSpaceByDisplay.values)
+        let id = WindowSnapshot.ID(rawValue: window.id)
+        return windows[id]?.matches(window) == true && managed[id]?.isParked != true && window.ownerPID != ownPID && window.acceptsPointerInput && !window.tags.contains(.fullscreen)
+            && window.matches(visibleSpaces: activeSpaceByDisplay.values)
     }
 }
 

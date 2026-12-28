@@ -44,13 +44,9 @@ extension ServerConnection {
 
     public func frameCapabilities(of window: WindowRecord) async throws(WindowServerError) -> WindowFrameCapabilities {
         let target = try currentWindow(matching: window)
-        switch target.ownerPID {
-        case getpid() where await MainActor.run(body: { NSApp?.window(withWindowNumber: Int(target.id)) != nil }): return WindowFrameCapabilities(canMove: true, canResize: true)
-        default:
-            let access = try windowAccess.incumbent(for: target.ownerPID)
-            return try await access.perform(pid: target.ownerPID) { () throws(WindowServerError) in
-                try WindowFrameCapabilities(canMove: access.isSettable(.position, target.id, target.ownerPID), canResize: access.isSettable(.size, target.id, target.ownerPID))
-            }
+        let access = try windowAccess.incumbent(for: target.ownerPID)
+        return try await access.perform(pid: target.ownerPID) { () throws(WindowServerError) in
+            try WindowFrameCapabilities(canMove: access.isSettable(.position, target.id, target.ownerPID), canResize: access.isSettable(.size, target.id, target.ownerPID))
         }
     }
 

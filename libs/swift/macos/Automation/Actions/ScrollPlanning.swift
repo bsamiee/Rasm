@@ -300,7 +300,7 @@ extension ActionStep.ScrollArea {
         let answer = try await AutomationError.catching {
             try await area.access(priority: .high, call: .action) { raw throws(AccessibilityError) in
                 _ = try target.receiver()
-                return raw.answer(to: .scrollToShowDescendant, passing: target.element, call: .action).answer
+                return try raw.answer(to: .scrollToShowDescendant, passing: target.element, call: .action).answer
             }
         }
         let tried: [ActionStep.StepOutcome.Attempt] =

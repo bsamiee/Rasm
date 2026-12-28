@@ -171,12 +171,21 @@ public struct Varying: Equatable, Sendable, ExpressibleByFloatLiteral, Expressib
 
     public init(integerLiteral value: Int) { self.init(Double(value)) }
 
+    internal var modulation: Coverage? {
+        switch value {
+        case 0: nil
+        case _ where least.isFinite && least >= 1: nil
+        default: follows
+        }
+    }
+
     internal func record(at time: Double, scale: Double = 1, textured: Bool = false) -> shader_varying {
         let held = least.isFinite ? min(max(least, -1), 1) : 0
         let projected = Float(value * scale)
         let magnitude = projected.isFinite ? projected : 0
         let white = Coverage.whole.record(at: time)
         return switch follows?.record(at: time) {
+        case _ where magnitude == 0 || held == 1: shader_varying(coverage: white, value: magnitude, least: 1)
         case nil where textured: shader_varying(coverage: .init(shape: .zero, kind: .stretched, inverted: 0, radius: 0, feather: 0, seed: 0), value: magnitude, least: Float(held))
         case let shape? where shape.kind == .constant:
             {
@@ -190,15 +199,27 @@ public struct Varying: Equatable, Sendable, ExpressibleByFloatLiteral, Expressib
 }
 
 extension shader_varying {
-    internal func mask(over source: any MTLTexture, image: (any MTLTexture)?, context: EffectContext, into graph: inout PassGraph) throws(RenderingError) -> (any MTLTexture)? {
+    internal func picture(_ image: (any MTLTexture)?, session: ComputeEffectSession, into graph: inout PassGraph) throws(RenderingError) -> (any MTLTexture)? {
+        switch coverage.kind {
+        case .stretched, .contained, .covering:
+            try RenderingError.require(image != nil, .requiredInput)
+            return try image.map { texture throws(RenderingError) in
+                try Coverage.Raster(texture).mask(fit: nil, over: texture, session: session.instance(ObjectIdentifier(Self.self)), into: &graph).texture
+            }
+        default: return nil
+        }
+    }
+
+    internal func mask(
+        over source: any MTLTexture, image: (any MTLTexture)?, context: EffectContext, session: ComputeEffectSession, into graph: inout PassGraph
+    ) throws(RenderingError) -> (any MTLTexture)? {
         switch coverage.kind {
         case .constant: return nil
-        case _ where least == 1 || value == 0: return nil
         default:
-            try RenderingError.require(image != nil || ![shader_coverage_kind.stretched, .contained, .covering].contains(coverage.kind), .requiredInput)
+            let input = try picture(image, session: session, into: &graph)
             let field = try graph.effectTexture(like: source, format: .r16Float, label: "Effects.Coverage")
             let working = context.withTime(context.time, destination: context.destination.stored(in: source.pixelFormat))
-            try EffectDraw(CoverageFunction.coverage, coverage).encode(source: source, destination: field, context: working, into: &graph, image: image)
+            try EffectDraw(CoverageFunction.coverage, coverage).encode(source: source, destination: field, context: working, into: &graph, image: input)
             return field
         }
     }
@@ -532,9 +553,8 @@ extension Coverage.Raster {
     }
 
     internal func record(fit override: Coverage.ImageFit? = nil) throws(RenderingError) -> shader_blur_raster {
-        try RenderingError.require(
-            texture.pixelFormat.isBlurColor || [.r8Unorm, .r16Unorm, .r16Float, .r32Float, .rg8Unorm, .rg16Unorm, .rg16Float, .rg32Float, .a8Unorm].contains(texture.pixelFormat),
-            .pixelFormat(texture.pixelFormat))
+        let format = texture.pixelFormat
+        try RenderingError.require(format.isBlurColor || format.defaultCoverageChannel == .red || format == .a8Unorm, .pixelFormat(format))
         let bounds = CGRect(x: 0, y: 0, width: texture.width, height: texture.height)
         try RenderingError.require(pixelExtent.width > 0 && pixelExtent.height > 0 && pixelExtent.integral == pixelExtent && bounds.contains(pixelExtent), .region)
         let feather: Float =

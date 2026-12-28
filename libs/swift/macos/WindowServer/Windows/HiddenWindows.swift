@@ -88,7 +88,7 @@ struct HiddenWindows: Sendable {
             case .nothing: return nil
             case .silence:
                 scanned = number
-                return .success(nil)
+                return .failure(.unanswered)
             }
         }
         return Walk(first: first, found: found, next: next, scanned: scanned, match: match ?? .success(nil))

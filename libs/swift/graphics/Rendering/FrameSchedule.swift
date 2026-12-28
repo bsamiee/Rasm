@@ -210,9 +210,9 @@ final class FrameSchedule: Sendable {
             access.record(fault, following: known, for: self, overdue: held.overdue, at: now)
             return (fault.map { _ in exchange(&held.waiting, with: []) } ?? [], retired)
         }
+        retired.forEach { $0.frame.retire() }
         refused.forEach { $0.resolve(with: .failure(.ringFaulted(id))) }
         retired.forEach { frame, outcome in
-            frame.retire()
             frame.answer?(outcome)
             release(frame.slot)
         }

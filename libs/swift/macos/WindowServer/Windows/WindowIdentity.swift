@@ -276,6 +276,7 @@ final class ProcessWindows: Sendable {
     // --- [HIDDEN_WINDOWS]
 
     private func hidden(_ id: CGWindowID, during lookup: UUID) throws(AccessibilityError) -> AXUIElement? {
+        let fields: [UInt8] = [process.pid, 0, 0x636F_636F].flatMap { field in unsafe withUnsafeBytes(of: field, Array.init) }
         let (search, started) = (policy.hiddenWindowSearch, worker.currentInstant())
         let deadline = started.advanced(by: search.duration)
         func allowance() throws(AccessibilityError) -> Duration {
@@ -288,7 +289,8 @@ final class ProcessWindows: Sendable {
         func probe(_ number: UInt64, _ found: [CGWindowID: UInt64]) throws(AccessibilityError) -> HiddenWindows.Answer {
             try AccessibilityError.checkCancellation()
             _ = try allowance()
-            switch remote(number) {
+            let identifier: [UInt8] = unsafe withUnsafeBytes(of: number, Array.init)
+            switch try unsafe _AXUIElementCreateWithRemoteToken.required(or: .absent)(Data(fields + identifier) as CFData)?.takeRetainedValue() {
             case let element? where (element.actualProcess ?? element.process) == process.pid:
                 switch try worker.timed(element, timeout: allowance()).drawingWindow {
                 case (.cannotComplete, _): throw .unanswered
@@ -336,12 +338,6 @@ final class ProcessWindows: Sendable {
             }
         }
         return try walked.match.get()?.element
-    }
-
-    private func remote(_ number: UInt64) -> AXUIElement? {
-        let fields: [UInt8] = [process.pid, 0, 0x636F_636F].flatMap { field in unsafe withUnsafeBytes(of: field, Array.init) }
-        let identifier: [UInt8] = unsafe withUnsafeBytes(of: number, Array.init)
-        return unsafe _AXUIElementCreateWithRemoteToken?(Data(fields + identifier) as CFData)?.takeRetainedValue()
     }
 
     fileprivate func inspect(_ desired: Set<CGWindowID>) throws(AccessibilityError) -> WindowReads {

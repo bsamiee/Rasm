@@ -528,19 +528,23 @@ public enum GlyphVisualization: Sendable {
         }
         let most = rows.lazy.map { glyph in glyph.reduce(0) { sum, row in sum + row.count } }.max() ?? 0
         try RenderingError.require(most <= Int(shader_most_glyph_entries), .capacity(most, limit: Int(shader_most_glyph_entries)))
-        let entries = rows.flatMap(\.self)
-        let spans = try RasterVisualization.spans(entries)
-        let device = target.device
-        let arguments = Pass.bindings(buffers: [
-            .buffer(try device.buffer(copying: placement.span, label: "GlyphInstances")), .buffer(try device.buffer(copying: outlined.flatMap(\.self).span, label: "GlyphCurves")),
-            .buffer(try device.buffer(copying: spans.span, label: "GlyphBands")), .buffer(try device.buffer(copying: entries.flatMap(\.self).span, label: "GlyphBandEntries")),
-            .value(shader_glyph_drawing(step: clipStep, embolden: bold, softness: softness, bands: UInt32(count), reserved: 0)),
-            .buffer(try device.buffer(copying: active.flatMap { $0.0.bitmap?.pixels ?? [] }.span, label: "GlyphBitmapPixels"))
-        ])
-        return Pass.render(into: target, load: load) {
-            .draw(
-                .functions(vertex: "glyph_vertex", fragment: "glyph_fragment", library: .bundle(EffectLibrary.bundle), blendModes: [.premultipliedAlpha]),
-                .primitives(.triangleStrip, vertexCount: 4, instances: active.count), sharedBindings: arguments)
+        switch placement.count {
+        case 0: return .render(into: target, load: load)
+        case let copies:
+            let entries = rows.flatMap(\.self)
+            let spans = try RasterVisualization.spans(entries)
+            let device = target.device
+            let arguments = Pass.bindings(buffers: [
+                .buffer(try device.buffer(copying: placement.span, label: "GlyphInstances")), .buffer(try device.buffer(copying: outlined.flatMap(\.self).span, label: "GlyphCurves")),
+                .buffer(try device.buffer(copying: spans.span, label: "GlyphBands")), .buffer(try device.buffer(copying: entries.flatMap(\.self).span, label: "GlyphBandEntries")),
+                .value(shader_glyph_drawing(step: clipStep, embolden: bold, softness: softness, bands: UInt32(count), reserved: 0)),
+                .buffer(try device.buffer(copying: active.flatMap { $0.0.bitmap?.pixels ?? [] }.span, label: "GlyphBitmapPixels"))
+            ])
+            return Pass.render(into: target, load: load) {
+                .draw(
+                    .functions(vertex: "glyph_vertex", fragment: "glyph_fragment", library: .bundle(EffectLibrary.bundle), blendModes: [.premultipliedAlpha]),
+                    .primitives(.triangleStrip, vertexCount: 4, instances: copies), sharedBindings: arguments)
+            }
         }
     }
 

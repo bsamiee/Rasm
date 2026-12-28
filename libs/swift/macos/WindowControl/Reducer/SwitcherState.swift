@@ -4,6 +4,7 @@ internal import Desktop
 internal import Foundation
 internal import MemberwiseInit
 internal import OrderedCollections
+internal import Processes
 internal import Search
 internal import Tagged
 
@@ -51,6 +52,7 @@ struct SwitcherApplication: Equatable, Sendable {
     let bundleID: String
     let isHidden: Bool
     var launchDate: Date?
+    var process: ProcessInstance?
 }
 
 @CasePathable @dynamicMemberLookup enum SwitcherCandidate: Identifiable, Equatable, Sendable {
@@ -61,7 +63,7 @@ struct SwitcherApplication: Equatable, Sendable {
 
     enum Target: Hashable, Sendable {
         case window(WindowSnapshot.ID, pid: pid_t, creationRank: Int)
-        case application(pid_t, launchDate: Date?)
+        case application(pid_t, started: Date?)
     }
 
     case window(WindowSnapshot)
@@ -77,13 +79,13 @@ struct SwitcherApplication: Equatable, Sendable {
     var target: Target {
         switch self {
         case .window(let window): .window(window.id, pid: window.pid, creationRank: window.creationRank)
-        case .application(let app): .application(app.pid, launchDate: app.launchDate)
+        case .application(let app): .application(app.pid, started: app.process?.startDate ?? app.launchDate)
         }
     }
 
     var owner: SwitcherApplication {
         switch self {
-        case .window(let window): SwitcherApplication(pid: window.pid, name: window.appName, bundleID: window.bundleID, isHidden: window.isHidden)
+        case .window(let window): SwitcherApplication(pid: window.pid, name: window.appName, bundleID: window.bundleID, isHidden: window.isHidden, process: window.process)
         case .application(let app): app
         }
     }

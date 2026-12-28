@@ -84,26 +84,27 @@ public enum OpticsEffect: Sendable {
                 swirl: Float(swirl.radians))
         }
 
-        public var drivers: EffectDriver { circleOfConfusion.follows?.drivers ?? [] }
+        public var drivers: EffectDriver { circleOfConfusion.modulation?.drivers ?? [] }
 
         public func draw(in size: CGSize, context: EffectContext, budget: EffectBudget) -> EffectDraw {
             let record = shader_bokeh_blur(
                 radius: circleOfConfusion.record(at: context.time, scale: size.shortSide), pupil: pupil, highlights: Float(min(max(0, highlightBoost), 16)),
                 taps: Float(min(budget.maxBlurTaps + 5, Int(shader_blur_most_taps))))
-            return EffectDraw(OpticsFunction.bokeh, record, images: [circleOfConfusion.follows?.picture(in: size)?.image], reach: .square(abs(record.radius.value) * record.pupil.iris.maximumRadius))
+            return EffectDraw(OpticsFunction.bokeh, record, images: [circleOfConfusion.modulation?.picture(in: size)?.image], reach: .square(abs(record.radius.value) * record.pupil.iris.maximumRadius))
         }
 
         public func encode(
             source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget _: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
         ) throws(RenderingError) {
             let (record, maximum) = try OpticsEffect.radius(circleOfConfusion, source: source, image: image, context: context)
+            let field = try record.picture(image, session: session, into: &graph)
             let settings = Defocus_gather(
                 pupil: pupil, channel_scale: SIMD4(repeating: 1), limit: maximum, highlights: Float(min(max(0, highlightBoost), 16)), depth: .init(), border: .clamp, reserved: 0)
             try EffectLibrary.filter(Self.self, source: source, destination: destination, context: context, session: session, into: &graph) { input, output, graph throws(RenderingError) in
                 let coverage = try OpticsEffect.radii(like: source, session: session, in: graph)
                 let encoding = context.destination.stored(in: source.pixelFormat).displayEncoding
                 let frame = shader_effect_frame(pixel: Float(context.pixelLength), encoding: encoding, size: Int32(MemoryLayout<shader_varying>.size))
-                let radii = EffectLibrary.pass("bokeh_radius", textures: [coverage, source, image], buffers: [.value(frame), .value(record)])
+                let radii = EffectLibrary.pass("bokeh_radius", textures: [coverage, source, field], buffers: [.value(frame), .value(record)])
                 let levels = try DefocusLevels(settings, width: input.width, height: input.height, isUniform: record.coverage.kind == .constant, signedRadii: false) {
                     descriptor throws(RenderingError) in try graph.texture(descriptor, label: "Bokeh.Level")
                 }
@@ -147,7 +148,7 @@ public enum OpticsEffect: Sendable {
         public var sharpness: CGFloat = 8
         public var eccentricity: CGFloat = 1
 
-        public var drivers: EffectDriver { radius.follows?.drivers ?? [] }
+        public var drivers: EffectDriver { radius.modulation?.drivers ?? [] }
 
         private func settings(_ field: shader_varying, shortSide: Double) -> shader_kuwahara {
             shader_kuwahara(radius: field, sharpness: Float(min(max(sharpness, 1), 16)), eccentricity: Float(min(max(0, eccentricity), 2)), uniformity: Float(max(0, uniformity) * shortSide / 3))
@@ -157,14 +158,14 @@ public enum OpticsEffect: Sendable {
             let record = settings(radius.record(at: context.time, scale: size.shortSide), shortSide: size.shortSide)
             let support = abs(record.radius.value) * (1 + record.eccentricity)
             let tensor = Float(context.pixelLength) + Float(3).squareRoot() * record.uniformity
-            return EffectDraw(OpticsFunction.kuwahara, record, images: [radius.follows?.picture(in: size)?.image], reach: .square(max(support, tensor)))
+            return EffectDraw(OpticsFunction.kuwahara, record, images: [radius.modulation?.picture(in: size)?.image], reach: .square(max(support, tensor)))
         }
 
         public func encode(
             source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget _: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
         ) throws(RenderingError) {
             let (record, maximum) = try OpticsEffect.radius(radius, source: source, image: image, context: context)
-            let field = try record.mask(over: source, image: image, context: context, into: &graph)
+            let field = try record.mask(over: source, image: image, context: context, session: session, into: &graph)
             try EffectLibrary.filter(Self.self, source: source, destination: destination, context: context, session: session, into: &graph) { input, output, _ throws(RenderingError) in
                 let filter = settings(record, shortSide: Double(min(source.width, source.height)))
                 return try ImageKuwahara.sectors(radius: maximum, uniformity: filter.uniformity, sharpness: filter.sharpness, eccentricity: filter.eccentricity, coverage: field, least: record.least)
@@ -311,7 +312,6 @@ public enum OpticsEffect: Sendable {
         let record = radius.record(at: context.time, scale: Double(min(source.width, source.height)) * Double(pixel), textured: image != nil)
         let maximum = abs(record.value) / pixel
         try RenderingError.require(maximum.isFinite && maximum < Float(source.device.maximumTexture2DExtent), .parameters)
-        try RenderingError.require(radius.follows?.readsPicture != true || image != nil, .requiredInput)
         return (record, maximum)
     }
 

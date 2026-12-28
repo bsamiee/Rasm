@@ -85,6 +85,7 @@ public import simd
 
     private func growth(clipFromWorld: simd_float4x4, camera: SIMD3<Float>, time: Double) throws(RenderingError) -> (record: shader_ground_cover, species: [shader_ground_species]) {
         let weighted = species.filter { $0.weight > 0 }
+        try RenderingError.require(UInt32(exactly: weighted.count) != nil, .capacity(weighted.count, limit: Int(UInt32.max)))
         let weights = weighted.reductions(0.0) { sum, plant in sum + Double(plant.weight) }.dropFirst()
         let wavelength = gusts.wavelength ?? max(clumpSize, species.lazy.map(\.height.upperBound).max() ?? 0)
         let moment = time.truncatingRemainder(dividingBy: 1_024)

@@ -342,7 +342,7 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         case answered(ReadBack)
         case uncertain(ReadBack)
         case pressing(element: Element, action: NSAccessibility.Action, readBack: ReadBack?, expectation: PressExpectation)
-        case posting(route: InputRoute, inputs: [Input<Sample>], readBack: ReadBack)
+        case posting(window: CGWindowID, inputs: [Input<Sample>], readBack: ReadBack)
         case opening(action: NSAccessibility.Action)
     }
 
@@ -351,6 +351,7 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         var plan: ExecutionPlan
         var tried: [StepOutcome.Attempt] = []
         var focus: (element: Element, selection: Selection?, prepared: Bool)?
+        var needsPromotion = false
         var frame: CGRect?
         var restored: AutomationError?
 

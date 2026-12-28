@@ -78,6 +78,7 @@ public struct ChartData<Position: Plottable & Sendable>: ExpressibleByArrayLiter
     private(set) var supplied: OrderedSet<Position.PrimitivePlottable> = []
     private(set) var positions: OrderedSet<Position.PrimitivePlottable> = []
     private(set) var readings: [Position.PrimitivePlottable: [Observation]] = [:]
+    private(set) var missingSeries: [Position.PrimitivePlottable: [Int]] = [:]
     private(set) var extremes: (min: Observation, max: Observation)?
     private(set) var smallestStep: Double?
     private var lastRun = 0
@@ -101,6 +102,13 @@ public struct ChartData<Position: Plottable & Sendable>: ExpressibleByArrayLiter
     var extent: ClosedRange<Position.PrimitivePlottable>? {
         switch (Self.isCategorical, positions.first, positions.last) {
         case (false, let first?, let last?) where first < last: first...last
+        default: nil
+        }
+    }
+
+    var offsetRange: ClosedRange<Double>? {
+        switch (positions.first.flatMap(offset(of:)), positions.last.flatMap(offset(of:))) {
+        case (let first?, let last?) where first.isFinite && last.isFinite: first...last
         default: nil
         }
     }
@@ -146,6 +154,7 @@ public struct ChartData<Position: Plottable & Sendable>: ExpressibleByArrayLiter
             case (let position?, .some, nil):
                 let previous = series[index].observations.last?.run
                 series[index].gaps[previous, default: []].append(position)
+                missingSeries[position, default: []].append(index)
                 series[index].currentRun = nil
             default: series[index].currentRun = nil
             }
@@ -243,8 +252,10 @@ extension ChartData {
 
     func lineMarks(in visible: ClosedRange<Double>?, columns: Int, neighbors: Int = 1, marksExtremes: Bool = false) -> LineMarks {
         let notable = (marksExtremes ? [extremes?.min, extremes?.max] : []).compactMap(\.self).filter { mark in visible?.contains(mark.offset) != false }
+        let domain = visible ?? offsetRange
         let marks = series.map { series in
-            let kept = series.thinned(in: visible, columns: max(1, columns), neighbors: neighbors)
+            let candidates = visible.map { series.indices(in: $0, neighbors: neighbors) } ?? Array(series.observations.indices)
+            let kept = series.thinned(candidates, over: domain, columns: max(1, columns), preservingRuns: false)
             let runs = kept.chunked { earlier, later in series.observations[earlier].run == series.observations[later].run }
             let (isolated, connected) = runs.partitioned { run in run.count > 1 }
             let lines = connected.joined().map { series.observations[$0] }
@@ -266,32 +277,33 @@ extension ChartData {
 }
 
 extension ChartData.Series {
-    func thinned(in visible: ClosedRange<Double>?, columns: Int, neighbors: Int) -> [Int] {
-        let candidates = visible.map { visible in indices(in: visible, neighbors: neighbors) } ?? Array(observations.indices)
-        switch (observations.first, observations.last) {
-        case (let first?, let last?) where columns < (candidates.count + 3) / 4:
-            let lower = visible?.lowerBound ?? min(first.offset, last.offset)
-            let width = (visible?.upperBound ?? max(first.offset, last.offset)) - lower
-            func column(of place: Int, _ index: Int) -> Int {
-                switch (rises || falls) && width > 0 {
-                case true: Int(min(Double(columns), max(-1, ((observations[index].offset - lower) / width * Double(columns)).rounded(.down))))
-                case false: place * columns / candidates.count
-                }
+    func thinned(_ candidates: [Int], over domain: ClosedRange<Double>?, columns: Int, preservingRuns: Bool) -> [Int] {
+        switch candidates.count {
+        case let count where columns < (count + 3) / 4:
+            let lower = domain?.lowerBound ?? 0
+            let width = (domain?.upperBound ?? lower) - lower
+            func column(_ index: Int) -> Int {
+                let fraction = width > 0 && width.isFinite ? (observations[index].offset - lower) / width : 0
+                return Int(min(Double(columns), max(-1, (fraction * Double(columns)).rounded(.down))))
             }
-            let buckets = candidates.enumerated().chunked { earlier, later in
-                let sameRun = observations[earlier.element].run == observations[later.element].run
-                return sameRun && column(of: earlier.offset, earlier.element) == column(of: later.offset, later.element)
-            }
-            return buckets.flatMap { held in
-                let indices = held.lazy.map(\.element)
+            func representatives(_ indices: ArraySlice<Int>) -> [Int] {
                 let ends = indices.minAndMax { lhs, rhs in observations[lhs].value < observations[rhs].value }
                 return Set([indices.first, ends?.min, ends?.max, indices.last].compacted()).sorted()
             }
+            let ordered = rises || falls
+            let buckets: [ArraySlice<Int>] =
+                switch ordered {
+                case true: candidates.chunked(on: column).map(\.1)
+                case false: Dictionary(grouping: candidates, by: column).values.map { $0[...] }
+                }
+            let runs = buckets.flatMap { bucket in bucket.chunked(on: { observations[$0].run }).flatMap { _, run in representatives(run) } }
+            let kept = preservingRuns || runs.count <= 4 * (columns + 1) ? runs : buckets.flatMap(representatives)
+            return ordered ? kept : kept.sorted()
         default: return candidates
         }
     }
 
-    private func indices(in visible: ClosedRange<Double>, neighbors: Int) -> [Int] {
+    fileprivate func indices(in visible: ClosedRange<Double>, neighbors: Int) -> [Int] {
         let offsets = observations.lazy.map(\.offset)
         func nearby(_ first: Int, _ last: Int) -> [Int] { Array((first - neighbors..<last + neighbors).clamped(to: observations.indices)) }
         return switch (rises, falls) {

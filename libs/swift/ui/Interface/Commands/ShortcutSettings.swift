@@ -69,7 +69,14 @@ extension CommandShortcut {
             case .special(let special): ShortcutDisplayFormatter.equivalents.first { equivalent in equivalent.value == special }?.key
             case .character(let character): KeyEquivalent(character)
             case .code(let code) where Key.keypad.contains(code): nil
-            case .code(let code): KeyboardLayout.current(from: .asciiCapable)?.legend(for: code)?.lowercased().first.map { KeyEquivalent($0) }
+            case .code(let code):
+                KeyboardLayout.current(from: .asciiCapable).flatMap { layout in
+                    let legend = layout.legend(for: code)?.lowercased()
+                    return switch legend?.first {
+                    case let key? where legend?.count == 1 && (try? KeyChord(.character(key), chord.modifiers).shortcut(on: [layout]).chord) == chord: KeyEquivalent(key)
+                    default: nil
+                    }
+                }
             }
         switch key {
         case let key? where modifiers.modifiers == chord.modifiers: self = .key(key, modifiers: modifiers)

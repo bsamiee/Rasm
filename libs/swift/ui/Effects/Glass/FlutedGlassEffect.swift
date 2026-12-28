@@ -37,6 +37,7 @@ public import SwiftUI
             glass: body.record, across: angle.direction, contrast: SIMD2(textContrast.lowerBound, textContrast.upperBound), crown: min(max(crown, 0), 1), pitch: Float(max(pitch, context.pixelLength)),
             phase: Float(phase.truncatingRemainder(dividingBy: 1)), legibility: min(max(preservesText, 0), 1), cross_blur: max(0, crossBlur), valley: min(max(valleyTransmittance, 0), 1),
             shoulder: min(max(shoulder, 0), 1))
-        return body.draw(GlassFunction.fluted, record, reach: body.reach(minimum: record.legibility > 0 ? Float(context.pixelLength) : 0))
+        let reach = body.reach(minimum: record.legibility > 0 ? Float(context.pixelLength) : 0) { shift in hypot(shift, body.record.frost * record.cross_blur) }
+        return body.draw(GlassFunction.fluted, record, reach: reach)
     }
 }

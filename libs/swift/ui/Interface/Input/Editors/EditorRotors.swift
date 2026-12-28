@@ -1,6 +1,7 @@
 private import Algorithms
 internal import AppKit
 internal import Foundation
+private import OrderedCollections
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -64,23 +65,17 @@ struct EditorLandmark: Hashable, Sendable {
 
 extension [EditorLandmark] {
     func next(after location: Int?, length: Int? = nil, label: String? = nil, forward: Bool, naming filter: String, text: (Element) -> String) -> Element? {
-        let stops = uniqued()
-        let eligible: ArraySlice<Element>
-        switch location {
-        case let offset? where offset != NSNotFound:
-            let start = stops.partitioningIndex { $0.range.location >= offset }
-            let end = stops[start...].partitioningIndex { $0.range.location > offset }
-            let current = stops[start..<end].firstIndex { $0.range.length == length && $0.label == label }
-            eligible = switch forward {
-            case true: stops[(current.map(stops.index(after:)) ?? end)...]
-            case false: stops[..<(current ?? start)]
-            }
-        case .some, nil: eligible = stops[...]
-        }
+        let stops = OrderedSet(self)
+        let offset = location ?? NSNotFound
+        let current = length.flatMap { stops.firstIndex(of: Element(range: NSRange(location: offset, length: $0), label: label)) }
         func matches(_ stop: Element) -> Bool { filter.isEmpty || text(stop).localizedStandardContains(filter) }
-        return switch forward {
-        case true: eligible.first(where: matches)
-        case false: eligible.last(where: matches)
+        switch forward {
+        case true:
+            let start = current.map(stops.index(after:)) ?? stops.partitioningIndex { offset == NSNotFound || $0.range.location > offset }
+            return stops[start...].first(where: matches)
+        case false:
+            let end = current ?? stops.partitioningIndex { $0.range.location >= offset }
+            return stops[..<end].last(where: matches)
         }
     }
 }

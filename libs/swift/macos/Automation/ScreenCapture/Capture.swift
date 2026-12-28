@@ -129,7 +129,7 @@ extension ApplicationSession {
             let readsPixels = recognizeText || nameControls
             let captureSide = readsPixels ? nil : longestSide
             let (shots, activation, restored) = try await withCaptureSource(source) {
-                let targets = await capturePlan(source, showing: hasOpenMenus()).map { entry in entry.map { plan in (plan, nameControls ? namelessPictures(in: plan.windows) : nil) } }
+                let targets = await capturePlan(source, showing: true).map { entry in entry.map { plan in (plan, nameControls ? namelessPictures(in: plan.windows) : nil) } }
                 return await targets.concurrentMap { entry in
                     await Result { () async throws(AutomationError) in
                         let (plan, pictures) = try entry.get()
@@ -171,7 +171,7 @@ extension ApplicationSession {
 
     func still(_ source: Capture.Source) async throws(AutomationError) -> CGImage {
         try await Capture.granted { () async throws(AutomationError) in
-            let plan = try (await capturePlan(source, showing: hasOpenMenus()).first ?? .failure(.absent)).get()
+            let plan = try (await capturePlan(source, showing: false).first ?? .failure(.absent)).get()
             return try await plan.capture(longestSide: nil).image
         }
     }

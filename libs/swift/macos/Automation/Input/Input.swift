@@ -16,6 +16,8 @@ internal import simd
     case text(String)
     case modifiers
 
+    var isKeyboard: Bool { key != nil || text != nil || self == .modifiers }
+
     var description: String {
         switch self {
         case .button(.left): "left button"

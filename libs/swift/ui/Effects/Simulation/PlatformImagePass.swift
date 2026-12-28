@@ -50,15 +50,17 @@ public enum PlatformImagePass: Sendable {
     ) throws(RenderingError) {
         let reactive: any MTLTexture =
             switch frame.reactiveMask {
-            case let reactive? where !frame.motionIncludesJitter && frame.motionScale == SIMD2(repeating: 1) && frame.motion.width == frame.color.width && frame.motion.height == frame.color.height:
-                reactive
+            case let reactive? where !frame.motionIncludesJitter && frame.motionScale == .one: reactive
             default: throw .unmet(.parameters)
             }
         try frame.color.requireExtent(of: [frame.motion, reactive])
         try frameInputs(
             depth: frame.depth, objectIDs: objectIDs, motion: frame.motion, reactive: reactive, camera: camera, previous: previous, previousFromCurrent: previousFromCurrent, reactivity: reactivity,
             into: &graph, currentJitterPixels: frame.jitter)
-        try graph.encode(frame, using: upscaler)
+        let projected = TemporalUpscaler.Frame(
+            color: frame.color, depth: frame.depth, motion: frame.motion, into: frame.output, at: frame.time, previousTime: frame.previousTime, jitter: frame.jitter,
+            depthReversed: camera.order == .reversed, reactiveMask: reactive, exposure: frame.exposure, preExposure: frame.preExposure, inputRegion: frame.inputRegion)
+        try graph.encode(projected, using: upscaler)
     }
 
     public static func bounceLight(

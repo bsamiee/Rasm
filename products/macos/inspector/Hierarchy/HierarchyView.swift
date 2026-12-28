@@ -8,17 +8,37 @@ internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+struct HierarchyCommands: Commands {
+    @FocusedValue(\.hierarchy) private var hierarchy
+
+    var body: some Commands {
+        CommandMenu("Hierarchy") {
+            Button("Find in Loaded Elements") { hierarchy?.find() }.keyboardShortcut("f").disabled(hierarchy == nil)
+            Button("Reload Branch") { hierarchy?.inspection.reload() }.keyboardShortcut("r").disabled(hierarchy?.inspection.canReload != true)
+        }
+    }
+
+    struct Actions {
+        let inspection: Inspection
+        let find: @MainActor () -> Void
+    }
+}
+
 struct HierarchyView: View {
     let inspection: Inspection
     @Binding var treeQuery: String
     @Environment(\.layoutDirection) private var layoutDirection
+    @FocusState private var searchFocused: Bool
+    @AccessibilityFocusState(for: .voiceOver) private var spokenRow: Inspection.Row.ID?
 
     private var query: String { treeQuery.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
-        treeHeader
-        Divider()
-        hierarchy
+        VStack(spacing: 0) {
+            treeHeader
+            Divider()
+            hierarchy
+        }.focusedSceneValue(\.hierarchy, HierarchyCommands.Actions(inspection: inspection) { searchFocused = true })
     }
 
     private var treeHeader: some View {
@@ -26,18 +46,16 @@ struct HierarchyView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
                     let process = inspection.host ?? inspection.root?.element.process
-                    Text(inspection.application?.displayName ?? process.map { "PID \($0.pid)" } ?? "System scope").font(.headline).lineLimit(1)
+                    Text(inspection.application?.displayName ?? process.map { "PID \($0.pid)" } ?? "System scope").font(.headline).lineLimit(1).accessibilityAddTraits(.isHeader)
                     let count = inspection.outline.rows.count
                     Text("\(count) loaded").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("Reload Branch", systemImage: "arrow.clockwise", action: inspection.reload).labelStyle(.iconOnly).help("Capture this branch again").disabled(
-                    inspection.selected == nil || inspection.busy || inspection.removed
-                ).keyboardShortcut("r", modifiers: .command)
+                Button("Reload Branch", systemImage: "arrow.clockwise", action: inspection.reload).labelStyle(.iconOnly).help("Capture this branch again").disabled(!inspection.canReload)
             }
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
-                TextField("Find in loaded elements", text: $treeQuery).textFieldStyle(.plain)
+                TextField("Find in loaded elements", text: $treeQuery).textFieldStyle(.plain).focused($searchFocused)
             }.padding(7).background(.quaternary, in: .rect(cornerRadius: 7))
         }.padding(12)
     }
@@ -120,6 +138,14 @@ struct HierarchyView: View {
             }
         let metadata = [link, labels?.summary].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: " · ")
         let tooltip = [entry.item.location, labels?.heading, metadata].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: "\n")
+        let level = entry.depth + 1
+        let disclosureState =
+            switch (entry.isBranch, opened) {
+            case (true, true): "Level \(level), expanded"
+            case (true, false): "Level \(level), collapsed"
+            default: "Level \(level)"
+            }
+        let spoken = [labels?.heading ?? entry.item.location, metadata].filter { !$0.isEmpty }.joined(separator: ", ")
         return HStack(spacing: 6) {
             disclosure(entry, opened: opened, canExpand: !removed)
             VStack(alignment: .leading, spacing: 2) {
@@ -128,7 +154,7 @@ struct HierarchyView: View {
                 case "": EmptyView()
                 default: Text(metadata).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
-            }
+            }.accessibilityHidden(true)
             Spacer(minLength: 0)
             status.map { Text($0).font(.caption).foregroundStyle(.secondary) }
             switch capture?.childCount {
@@ -148,6 +174,13 @@ struct HierarchyView: View {
             default: EmptyView()
             }
         }.padding(.leading, min(CGFloat(entry.depth) * 14, 84)).padding(.vertical, 2).contentShape(.rect).help(tooltip)
+            .accessibilityElement(children: .contain).accessibilityLabel(spoken).accessibilityValue(disclosureState).accessibilityFocused($spokenRow, equals: entry.id)
+            .task(id: inspection.directedSelection) { [id = entry.id] in
+                switch (inspection.directedSelection, inspection.selected) {
+                case (inspection.selection?, id?) where !Task.isCancelled: spokenRow = id
+                default: return
+                }
+            }
     }
 
     @ViewBuilder private func disclosure(_ entry: Outline<Inspection.Row>.Row, opened: Bool, canExpand: Bool) -> some View {
@@ -155,7 +188,7 @@ struct HierarchyView: View {
         case (let ancestor?, _):
             Button {
                 treeQuery = ""
-                inspection.select(ancestor)
+                inspection.select(ancestor, directed: true)
             } label: {
                 Image(systemName: "arrow.turn.up.left").font(.caption2).foregroundStyle(.secondary).frame(width: 16, height: 18)
             }.buttonStyle(.plain).accessibilityLabel("Go to ancestor")
@@ -175,7 +208,7 @@ struct HierarchyView: View {
     }
 
     private func navigate(_ press: KeyPress) -> KeyPress.Result {
-        let plain = press.heldModifiers.isEmpty && NSTextInputContext.current?.client.hasMarkedText() != true
+        let plain = !searchFocused && press.heldModifiers.isEmpty && NSTextInputContext.current?.client.hasMarkedText() != true
         let delta: RovingDelta =
             switch (press.key, layoutDirection) {
             case (.rightArrow, .leftToRight), (.leftArrow, .rightToLeft): .right
@@ -197,6 +230,10 @@ struct HierarchyView: View {
         }
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension FocusedValues { @Entry var hierarchy: HierarchyCommands.Actions? }
 
 extension ElementSnapshot where Reference == Element {
     var heading: String? {

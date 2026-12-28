@@ -15,6 +15,7 @@ public import System
 @CasePathable @DomainError public enum WindowServerError: AggregateError, CancellableError, ClassifyingError, Equatable {
     case privacy(PrivacyError)
     case accessibility(AccessibilityStatus)
+    case accessibilityResponse(AccessibilityError)
     case windowServer(GraphicsStatus)
     case system(Errno)
     case foundation(NSError)
@@ -55,14 +56,12 @@ extension WindowServerError {
     public init(_ error: AccessibilityError) {
         self =
             switch error {
-            case .at(_, _, let cause): Self(cause)
+            case .at, .missing, .null, .malformed, .incomplete, .unsupported: .accessibilityResponse(error)
             case .privacy(let cause): .privacy(cause)
             case .accessibility(let status): .accessibility(status)
             case .system(let code): .system(code)
             case .foundation(let cause): .foundation(cause)
-            case .absent, .missing, .null: .absent
-            case .malformed, .incomplete: .foundation(error as NSError)
-            case .unsupported: .accessibility(.init(.notImplemented))
+            case .absent: .absent
             case .invalidValue(let value): .invalidValue(value)
             case .unanswered: .unanswered
             case .unansweredMayHaveRun: .unansweredMayHaveRun
@@ -83,14 +82,26 @@ extension WindowServerError {
 }
 
 extension WindowServerError {
-    package var isUnanswered: Bool {
+    public var cause: Self {
         switch self {
-        case .unanswered, .unansweredMayHaveRun, .unresponsive, .circuitOpen: true
-        case .privacy, .accessibility, .windowServer, .system, .foundation, .rendering, .absent, .invalidValue, .notOpen, .refused, .readBack, .recoveryPending, .aggregate, .noSuchProcess,
-            .noBackingStore, .cancelled:
-            false
+        case .accessibilityResponse(let error) where error.cause != error: Self(error.cause)
+        default: self
         }
     }
 
-    package var isAbsent: Bool { self[case: \.accessibility]?.code.isAbsent == true }
+    package var isUnanswered: Bool {
+        switch cause {
+        case .unanswered, .unansweredMayHaveRun, .unresponsive, .circuitOpen: true
+        default: false
+        }
+    }
+
+    package var isAbsent: Bool {
+        switch self {
+        case .absent: true
+        case .accessibility(let status): status.code.isAbsent
+        case .accessibilityResponse(let error): error.isAbsent
+        default: false
+        }
+    }
 }

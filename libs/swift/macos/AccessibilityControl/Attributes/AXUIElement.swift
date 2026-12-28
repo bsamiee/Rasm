@@ -340,10 +340,8 @@ extension AXUIElement {
         }
     }
 
-    package func attributeNames(until deadline: ContinuousClock.Instant? = nil) throws(AccessibilityError) -> [NSAccessibility.Attribute] { try attributeNameReply(until: deadline).get() }
-
-    func attributeNameReply(until deadline: ContinuousClock.Instant?) throws(AccessibilityError) -> Result<[NSAccessibility.Attribute], AccessibilityError> {
-        try copyNames(until: deadline) { list in unsafe AXUIElementCopyAttributeNames(self, &list) }
+    package func attributeNames(until deadline: ContinuousClock.Instant? = nil) throws(AccessibilityError) -> [NSAccessibility.Attribute] {
+        try copyNames(until: deadline) { list in unsafe AXUIElementCopyAttributeNames(self, &list) }.get()
     }
 
     package func parameterizedAttributes() throws(AccessibilityError) -> Set<NSAccessibility.ParameterizedAttribute> { try parameterizedAttributes(until: ProcessRequests.deadline) }
@@ -373,12 +371,12 @@ extension AXUIElement {
 
     // --- [PARAMETERIZED_ATTRIBUTES]
 
-    package func answer(to attribute: NSAccessibility.ParameterizedAttribute, passing parameter: CFTypeRef, call: AccessibilityCall = .read) -> (answer: AXError, value: CFTypeRef?) {
-        read(nil, call: call) { value in unsafe AXUIElementCopyParameterizedAttributeValue(self, attribute.rawValue as CFString, parameter, &value) }
+    package func answer(to attribute: NSAccessibility.ParameterizedAttribute, passing parameter: CFTypeRef, call: AccessibilityCall = .read) throws(AccessibilityError) -> (answer: AXError, value: CFTypeRef?) {
+        try readOutcome(nil, call: call) { value in unsafe AXUIElementCopyParameterizedAttributeValue(self, attribute.rawValue as CFString, parameter, &value) }
     }
 
     package func value(_ attribute: NSAccessibility.ParameterizedAttribute, passing parameter: CFTypeRef, call: AccessibilityCall = .read) throws(AccessibilityError) -> CFTypeRef? {
-        let (answer, value) = answer(to: attribute, passing: parameter, call: call)
+        let (answer, value) = try answer(to: attribute, passing: parameter, call: call)
         return try answer.answered(value, process: process, call: call)
     }
 

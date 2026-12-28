@@ -121,10 +121,10 @@ struct WindowServerSession: Sendable {
             }
         }
         func currentPID(_ pid: pid_t) throws(WindowServerError) -> pid_t {
-            switch (effect, desktop.applications.first { $0.pid == pid }?.launchDate) {
+            switch (effect, desktop.applications.first { $0.pid == pid }) {
             case (.performSystemCommand(let id, _, _), _): try window(id, of: pid).ownerPID
-            case (_, let launch?) where NSRunningApplication(processIdentifier: pid)?.launchDate != launch: throw .noSuchProcess
-            default: pid
+            case (_, let app?) where app.process?.hasExited != true && (app.launchDate == nil || NSRunningApplication(processIdentifier: pid)?.launchDate == app.launchDate): pid
+            default: throw .noSuchProcess
             }
         }
         try await WindowControlError.catching { [clock] in
@@ -197,7 +197,16 @@ struct WindowServerSession: Sendable {
 
     func write(_ requests: [FrameWriteRequest], in desktop: DesktopState, motion: WindowMotion, policy: FrameWritePolicy) async -> (report: FrameWriteReport, failures: [WindowServerError]) {
         @Sendable func apply(motion: FrameMotion, onSettled: (FrameWriteReport) async -> Void = { _ in }) async -> FrameWriteReport {
-            await connection.setFrames(requests, motion: motion, policy: policy, in: desktop.displays, clock: self.clock, onSettled: onSettled)
+            let (retired, live) = requests.partitioned { request in
+                let owner = desktop.windows[.init(rawValue: request.windowID)]
+                return owner?.pid == request.pid && owner?.process?.hasExited != true
+            }
+            let report = await connection.setFrames(live, motion: motion, policy: policy, in: desktop.displays, clock: self.clock, onSettled: onSettled)
+            guard !retired.isEmpty else { return report }
+            let failures = Dictionary(retired.map { ($0.windowID, FrameWriteOutcome.failure(.noSuchProcess)) }, uniquingKeysWith: { _, last in last })
+            await onSettled(FrameWriteReport(outcomes: failures))
+            let outcomes = report.outcomes.merging(failures) { _, refusal in refusal }
+            return FrameWriteReport(outcomes: outcomes, restorationFailures: report.restorationFailures)
         }
         let eased: FrameMotion =
             switch motion {
@@ -251,7 +260,7 @@ struct WindowServerSession: Sendable {
     // --- [OVERLAYS]
 
     func show(_ overlays: DesktopOverlays, in desktop: DesktopState) async {
-        await hud.show(overlays, policy: desktop.policy, on: connection, activeDisplay: desktop.activeDisplay) { display in await accent(desktop.settings.overlays.accent, on: display) }
+        await hud.show(overlays, in: desktop, on: connection) { display in await accent(desktop.settings.overlays.accent, on: display) }
     }
 
     func presentSwitcherActivationFailure(_ failure: WindowControlError, session: UInt64, on displayID: Display.ID?, settings: WindowSettings) async {

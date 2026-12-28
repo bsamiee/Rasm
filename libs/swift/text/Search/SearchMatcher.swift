@@ -116,11 +116,16 @@ public struct SearchMatcher: Sendable {
     }
 
     private func nearestPhrase(in title: String, starts: (String) -> [String.Index]) -> Hit? {
-        isEmpty
-            ? Hit(.title)
-            : title.ranges(ofFolded: phrase).map { range in (range: range, tier: tier(of: range, in: title, starts: starts)) }.min { first, second in first.tier.rawValue < second.tier.rawValue }.map {
-                nearest in Hit(nearest.tier, title: RangeSet(nearest.range))
+        switch isEmpty {
+        case true: Hit(.title)
+        case false:
+            title.firstRange(of: phrase).flatMap { first in
+                let occurrences = sequence(first: first) { range in title[range.lowerBound...].dropFirst().firstRange(of: phrase) }
+                return occurrences.map { range in (range: range, tier: tier(of: range, in: title, starts: starts)) }.min { left, right in left.tier.rawValue < right.tier.rawValue }.map { nearest in
+                    Hit(nearest.tier, title: RangeSet(nearest.range))
+                }
             }
+        }
     }
 
     private func tier(of range: Range<String.Index>, in title: String, starts: (String) -> [String.Index]) -> Tier {
@@ -133,8 +138,7 @@ public struct SearchMatcher: Sendable {
     }
 
     private func phrase(beside candidate: FoldedCandidate) -> Hit? {
-        func first(in text: String) -> Range<String.Index>? { text.ranges(ofFolded: phrase).first { _ in true } }
-        return candidate.keywords.firstNonNil(first).map { _ in Hit(.keywords) } ?? first(in: candidate.subtitle).map { Hit(.subtitle, subtitle: RangeSet($0)) }
+        candidate.keywords.firstNonNil { $0.firstRange(of: phrase) }.map { _ in Hit(.keywords) } ?? candidate.subtitle.firstRange(of: phrase).map { Hit(.subtitle, subtitle: RangeSet($0)) }
     }
 
     private func spread(over candidate: FoldedCandidate, starts: (String) -> [String.Index]) -> Hit? {

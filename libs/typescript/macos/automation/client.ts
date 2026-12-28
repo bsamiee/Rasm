@@ -19,12 +19,7 @@ type Launched = typeof AutomationRpcs.LaunchEvent.cases.launched.Type;
 
 const decodeEvent = Schema.decodeEffect(Schema.toCodecJson(AutomationRpcs.Event));
 const isOpenError = Schema.is(Socket.SocketOpenError);
-const readOnly = <A>(ref: SubscriptionRef.SubscriptionRef<A>) => ({ get: SubscriptionRef.get(ref), changes: SubscriptionRef.changes(ref) });
-const awaitFirst = <A>(ref: SubscriptionRef.SubscriptionRef<A>, placeholder: A) =>
-    SubscriptionRef.changes(ref).pipe(
-        Stream.dropWhile((current) => current === placeholder),
-        Stream.runHead,
-    );
+const afterFirst = <A>(ref: SubscriptionRef.SubscriptionRef<A>, placeholder: A) => SubscriptionRef.changes(ref).pipe(Stream.dropWhile((current) => current === placeholder));
 const connectClient = Effect.fnUntraced(function* <R>(name: string, connect: (onConnect: Effect.Effect<void>) => Effect.Effect<RpcClient.FromGroup<typeof AutomationRpcs, RpcClientError.RpcClientError>, never, R>) {
     const placeholders = { installed: Installation.Listing.make({ installations: [], unreadable: [] }), instances: new Instances({ entries: [] }) };
     const [connectionCount, installed, instances, session, events, observations] = yield* Effect.all([
@@ -61,12 +56,14 @@ const connectClient = Effect.fnUntraced(function* <R>(name: string, connect: (on
         Effect.forkScoped,
     );
     const ended = eventFiber.pipe(Fiber.join, Effect.andThen(Effect.never));
-    yield* awaitFirst(installed, placeholders.installed).pipe(Effect.andThen(awaitFirst(instances, placeholders.instances)), Effect.raceFirst(ended));
-    const follow = (instance: Instance['instance']) =>
-        instances.pipe(
-            SubscriptionRef.changes,
-            Stream.map((current) => current.get(instance)),
-        );
+    yield* afterFirst(connectionCount, 0).pipe(Stream.runHead, Effect.raceFirst(ended));
+    const inventory = <A>(ref: SubscriptionRef.SubscriptionRef<A>, placeholder: A) => {
+        const changes = afterFirst(ref, placeholder);
+        const get = Effect.flatMap(SubscriptionRef.get(ref), (current) => current === placeholder ? changes.pipe(Stream.runHead, Effect.andThen(SubscriptionRef.get(ref)), Effect.raceFirst(Effect.orDie(ended))) : Effect.succeed(current));
+        return { get, changes };
+    };
+    const running = inventory(instances, placeholders.instances);
+    const follow = (instance: Instance['instance']) => running.changes.pipe(Stream.map((current) => current.get(instance)));
     return {
         ...client,
         intern: ({ instance, locators }: Parameters<typeof client.intern>[0]) => (Array.isReadonlyArrayEmpty(locators) ? Effect.succeed([]) : client.intern({ instance, locators })).pipe(Effect.map((refs) => HashMap.fromIterable(Array.zip(locators, refs)))),
@@ -74,11 +71,18 @@ const connectClient = Effect.fnUntraced(function* <R>(name: string, connect: (on
             const { launched, failed, ...launchFacts } = yield* client.launch(payload).pipe(
                 Stream.tap(AutomationRpcs.LaunchEvent.matchOrElse({ launched: onLaunched }, () => Effect.void)),
                 Stream.runFold(
-                    () => ({ launched: Option.none<Launched>(), state: Option.none<Instance['state']>(), opened: Option.none<Schema.Json>(), failed: Chunk.empty<AutomationError>() }),
+                    () => ({
+                        launched: Option.none<Launched>(),
+                        state: Option.none<Instance['state']>(),
+                        opened: Option.none<typeof AutomationRpcs.LaunchEvent.cases.opened.Type.reply>(),
+                        activation: Option.none<typeof AutomationRpcs.LaunchEvent.cases.activated.Type.activation>(),
+                        failed: Chunk.empty<AutomationError>(),
+                    }),
                     (outcome, event) =>
                         AutomationRpcs.LaunchEvent.match(event, {
                             launched: (launchedEvent) => ({ ...outcome, launched: Option.some(launchedEvent) }),
                             state: ({ state }) => ({ ...outcome, state: Option.some(state) }),
+                            activated: ({ activation }) => ({ ...outcome, activation: Option.some(activation) }),
                             opened: ({ reply }) => ({ ...outcome, opened: Option.some(reply) }),
                             failed: ({ failure }) => ({ ...outcome, failed: Chunk.append(outcome.failed, failure) }),
                         }),
@@ -101,8 +105,8 @@ const connectClient = Effect.fnUntraced(function* <R>(name: string, connect: (on
             );
             return { ...launchedEvent, ...launchFacts, failed: failures };
         }),
-        installed: readOnly(installed),
-        instances: readOnly(instances),
+        installed: inventory(installed, placeholders.installed),
+        instances: running,
         follow,
         awaitExit: (instance: Instance['instance']) => follow(instance).pipe(Stream.dropWhile(Option.isNone), Stream.filter(Predicate.not(Option.exists(Instance.isRunning))), Stream.runHead, Effect.asVoid),
         events: Stream.fromPubSub(events),
@@ -127,7 +131,7 @@ class AutomationClient extends Context.Service<AutomationClient>()('@rasm/macos-
     static readonly layer = (...args: Parameters<typeof make>) => Layer.effect(AutomationClient, make(...args));
     static readonly layerHandlers = Layer.effect(
         AutomationClient,
-        connectClient('handlers', () => RpcTest.makeClient(AutomationRpcs, { spanPrefix: 'AutomationClient' })),
+        connectClient('handlers', (onConnect) => RpcTest.makeClient(AutomationRpcs, { spanPrefix: 'AutomationClient' }).pipe(Effect.tap(() => onConnect))),
     );
 }
 
