@@ -766,7 +766,7 @@ struct Oscillators {
     [[gnu::always_inline]] static auto resting(const Raster_clock clock, const Video_receiver receiver, const float before) -> Oscillators {
         const uint last = clock.fields() - 1U;
         const float lines = float(clock.field_lines(last));
-        const uint turned = 2U * uint(int(receiver.horizontal_slip * 0x1p31F)) * (uint(clock.order(0U)) - clock.signal.standard.raster.lines);
+        const uint turned = 4U * uint(int(receiver.horizontal_slip * 0x1p30F)) * (uint(clock.order(0U)) - clock.signal.standard.raster.lines);
         return {float(int(turned)) * 0x1p-32F, lines - 1.0F, lines, last, float2(sync_level, 0.0F), clock.burst(), before, false};
     }
 
