@@ -48,7 +48,7 @@ class Cells(msgspec.Struct, frozen=True, kw_only=True):
 class Pixelate(CompositorRecord, frozen=True, kw_only=True):
     """Reduces the picture to blocks or cells of one color, measured over the frame."""
 
-    size: Annotated[Input[float], msgspec.Meta(ge=1e-6, description="Width of a block or cell over greater frame side", extra={"usual": (0.002, 0.05)})] = 0.01
+    width: Annotated[Input[float], msgspec.Meta(ge=1e-6, description="Width of a block or cell over greater frame side", extra={"usual": (0.002, 0.05)})] = 0.01
     structure: Input[PixelStructure] = PixelStructure.BLOCKS
     cells: Cells = Cells()
     pattern: RandomPattern = RandomPattern(hold=0)
@@ -59,10 +59,10 @@ class Pixelate(CompositorRecord, frozen=True, kw_only=True):
         frame, middle = inputs.space, inputs.space.extent * 0.5
         shuffled = vector_math("FLOOR", self.pattern.offset(stream(Pixelate)))
         texture = Voronoi(voronoi_dimensions="2D", distance=self.cells.metric, scale=1.0, randomness=self.cells.irregularity, exponent=self.cells.exponent)
-        site = texture.node((frame.point - middle) / self.size + shuffled, socket="Position")
-        at = vector_math("MULTIPLY_ADD", site - shuffled, self.size, middle) / frame.extent
+        site = texture.node((frame.point - middle) / self.width + shuffled, socket="Position")
+        at = vector_math("MULTIPLY_ADD", site - shuffled, self.width, middle) / frame.extent
         cells = uv_mapped(inputs.color, frame.sampled(at), extension=("Extend", "Extend"))
-        return Ok(menu_switch(self.structure, {PixelStructure.BLOCKS: block_mean(frame, inputs.color, self.size), PixelStructure.CELLS: cells}))
+        return Ok(menu_switch(self.structure, {PixelStructure.BLOCKS: block_mean(frame, inputs.color, self.width), PixelStructure.CELLS: cells}))
 
     requested = PassRequest(precise=True)
 

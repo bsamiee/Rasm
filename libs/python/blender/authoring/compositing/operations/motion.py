@@ -59,15 +59,20 @@ class RandomPattern(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class Clock(msgspec.Struct, frozen=True, kw_only=True):
-    """Speed of a moving pattern, and how many frames it holds still between changes."""
+    """Speed of a moving pattern, and how many frames it holds still between changes. A speed changes within a shot by keys on the offset, as time counts from the first frame."""
 
     speed: Annotated[Input[NonNegative], msgspec.Meta(description="Clock units per second, still at 0")] = 1.0
+    offset: Annotated[Input[float], msgspec.Meta(description="Clock units added, whose keyframes speed a pattern up or slow it down without a jump")] = 0.0
     hold: Annotated[Input[Count], msgspec.Meta(description="Scene frames each clock value holds")] = 1
+
+    def seconds(self) -> Expr:
+        """Seconds at the frame being composited, held for the frames of the hold, read inside a graph."""
+        frame = frame_number()
+        return frame.at("Seconds") * (math("MULTIPLY", math("FLOOR", frame / self.hold), self.hold) / frame)
 
     def time(self) -> Expr:
         """Clock units at the frame being composited, read inside a graph."""
-        frame = frame_number()
-        return frame.at("Seconds") * (held_frame(frame, self.hold) / frame) * self.speed
+        return math("MULTIPLY_ADD", self.seconds(), self.speed, self.offset)
 
     def held(self, frame: float) -> float:
         """Returns scene `frame` held to the first frame of its hold, from a clock holding values."""
@@ -76,7 +81,7 @@ class Clock(msgspec.Struct, frozen=True, kw_only=True):
 
     def clock(self, frame: float, rate_fps: float) -> float:
         """Returns clock units at held scene `frame` under `rate_fps` scene frames per second, from a clock holding values."""
-        return self.elapsed(self.held(frame), rate_fps)
+        return self.elapsed(self.held(frame), rate_fps) + stated(self.offset)
 
     def elapsed(self, frames: float, rate_fps: float) -> float:
         """Returns clock units that pass in `frames` under `rate_fps` scene frames per second, from a clock holding values."""
@@ -187,10 +192,6 @@ def rate(scene: bpy.types.Scene) -> float:
 def frame_number() -> Expr:
     """Reads the frame being composited, a whole number."""
     return Expr(kind=bpy.types.CompositorNodeSceneTime, socket="Frame")
-
-
-def held_frame(frame: Input[float], hold: Input[float], /) -> Expr:
-    return math("MULTIPLY", math("FLOOR", math("DIVIDE", frame, hold)), hold)
 
 
 # --- [NOISE]

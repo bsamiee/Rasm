@@ -243,7 +243,7 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
     def __post_init__(self) -> None:
         """Reads the interface from the record unless one is stated, the key of the main control from its field path, and the range it usually covers from its field."""
         if self.interface is FROM_RECORD and self.default is not None:
-            msgspec.structs.force_setattr(self, "interface", Interface.from_record(self.default))
+            msgspec.structs.force_setattr(self, "interface", controlled(self.default))
         if isinstance(self.main, tuple):
             msgspec.structs.force_setattr(self, "main", item_key(*self.main))
         if self.usual is None and self.default is not None:
@@ -301,8 +301,8 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
 
     def interface_of(self, entry: Entry[CompositorRecord], /) -> Interface:
         """Inputs of the group an entry needs: its controls, the hidden inputs, and the blend where the result mixes."""
-        shared = FROM_RECORD if self.default is None else Interface.from_record(self.default)
-        shown = Interface.from_record(entry.record) if self.interface == shared else self.interface
+        shared = FROM_RECORD if self.default is None else controlled(self.default)
+        shown = controlled(entry.record) if self.interface == shared else self.interface
         mixing = () if self.mix is Mix.REPLACE else (InterfacePanel.of(item_key(Entry.blend), Blend() if entry.blend is None else entry.blend),)
         return msgspec.structs.replace(shown, inputs=(*shown.inputs, *self.hidden), panels=(*shown.panels, *mixing))
 
@@ -353,6 +353,14 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def controlled(record: CompositorRecord, /) -> Interface:
+    """Returns the sockets and panels of a record's controls, those it takes over from a base effect after its own."""
+    held = Interface.from_record(record)
+    taken = frozenset(name for base in type(record).__mro__[1:] if issubclass(base, CompositorRecord) for name in base.__struct_fields__)
+    inputs, panels = sorted(held.inputs, key=lambda socket: socket.key in taken), sorted(held.panels, key=lambda panel: panel.key in taken)
+    return msgspec.structs.replace(held, inputs=tuple(inputs), panels=tuple(panels))
 
 
 def stated[T](control: T | Expr, /) -> T:

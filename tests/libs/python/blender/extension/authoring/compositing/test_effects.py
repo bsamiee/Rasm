@@ -22,7 +22,7 @@ from rasm.blender_host.compositing import PreviewSampler
 from rasm.blender_host.pixels import assert_pixels_close
 from rasm.blender_host.scenes import assign
 from rasm.compositing.color.grading import Contrast, Gain, LiftGammaGain, Linear, Log, Shift, Strength, Zone
-from rasm.compositing.color.tone_curves import Hable, Logarithmic, Reinhard, Sigmoid
+from rasm.compositing.color.tone_curves import Drago, Hable, Reinhard, Sigmoid
 from rasm.compositing.color.transforms import from_ycc, st2084, ycc
 from rasm.compositing.effects.camera.flares import lens_flare, LensFlare, LightSource, SourceKind
 from rasm.compositing.effects.camera.glare import Streaks, streaks
@@ -324,7 +324,7 @@ def test_a_scanned_grain_varies_the_light_and_keeps_its_mean(shown: Shown, tmp_p
     [
         pytest.param(ToneCurve(curve=Curve.SIGMOID, sigmoid=Sigmoid(contrast=2.5)), 0.18, 0.18, id="sigmoid"),
         pytest.param(ToneCurve(curve=Curve.PIECEWISE_POWER), 4.054409, 1.0, id="piecewise-power"),
-        pytest.param(ToneCurve(curve=Curve.LOGARITHMIC, logarithmic=Logarithmic(white=4.0)), 16.0, 1.0, id="logarithmic"),
+        pytest.param(ToneCurve(curve=Curve.LOGARITHMIC, logarithmic=Drago(white=4.0)), 16.0, 1.0, id="logarithmic"),
         pytest.param(ToneCurve(curve=Curve.REINHARD, reinhard=Reinhard(white=4.0)), 16.0, 1.0, id="reinhard"),
         pytest.param(ToneCurve(curve=Curve.HABLE, hable=Hable(white=2.0)), 4.0, 1.0, id="hable"),
     ],

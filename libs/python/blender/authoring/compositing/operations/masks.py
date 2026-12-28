@@ -12,7 +12,7 @@ import PyOpenColorIO
 
 from rasm.compositing.color.transforms import converted_color, hsy, logarithmic, straight
 from rasm.compositing.operations.coordinates import dimensions, FrameSpace, uv_mapped
-from rasm.compositing.operations.shapes import Bounded, box, coverage, ellipse
+from rasm.compositing.operations.shapes import box, coverage, ellipse, Region
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.nodes.expressions.conditions import menu_switch, switch
 from rasm.nodes.expressions.values import clamp, combine_xyz, Expr, Input, math, vector_math
@@ -64,11 +64,11 @@ class MaskShape(msgspec.Struct, frozen=True, kw_only=True):
     roundness: Annotated[Input[Unit], msgspec.Meta(description="Corner radius of a box over its shorter half side")] = 0.0
     feather: Annotated[Input[NonNegative], msgspec.Meta(description="Width of the fade across the outline over greater frame side", extra={"usual": (0.0, 0.5)})] = 0.0
 
-    def region(self, frame: FrameSpace, /) -> Bounded:
+    def region(self, frame: FrameSpace, /) -> Region:
         """Area over the frame, inside a graph."""
         local, sides = frame.about(self.center, self.rotation), vector_math("SCALE", self.size, 2.0)
         areas = {MaskOutline.BOX: box(local, sides["X"], sides["Y"], self.roundness), MaskOutline.ELLIPSE: ellipse(local, sides["X"], sides["Y"])}
-        return Bounded.of(menu_switch(self.outline, {outline: area.packed for outline, area in areas.items()}))
+        return Region.of(menu_switch(self.outline, {outline: area.packed for outline, area in areas.items()}))
 
     def coverage(self, frame: FrameSpace, /) -> Expr:
         """Coverage from 1 inside to 0 outside, one half on the outline, inside a graph. A shape narrower than its fade is weaker, as under a blur."""

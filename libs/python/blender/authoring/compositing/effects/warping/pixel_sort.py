@@ -37,11 +37,11 @@ class StreakDirection(DescribedEnum):
 class PixelSort(CompositorRecord, frozen=True, kw_only=True):
     """Draws a range of tones out into streaks along one direction."""
 
-    length: Annotated[Input[Unit], msgspec.Meta(description="Longest streak as a share of the frame", extra={"usual": (0.05, 0.6)})] = 0.3
+    amplitude: Annotated[Input[Unit], msgspec.Meta(description="Longest streak over greater frame side", extra={"usual": (0.05, 0.6)})] = 0.3
     direction: Input[StreakDirection] = StreakDirection.RIGHT
     low: Annotated[Input[Unit], msgspec.Meta(description="Darkest tone that streaks. Above the brightest, the tones outside the range streak instead")] = 0.0
     high: Annotated[Input[Unit], msgspec.Meta(description="Brightest tone that streaks")] = 0.3
-    softness: Annotated[Input[NonNegative], msgspec.Meta(description="Blur along the streaks before tones are chosen, over greater frame side")] = 0.01
+    blur: Annotated[Input[NonNegative], msgspec.Meta(description="Blur along the streaks before tones are chosen, over greater frame side")] = 0.01
     falloff: Annotated[Input[NonNegative], msgspec.Meta(description="Distance the streaks fade in and out over, over greater frame side")] = 0.04
     scatter: Annotated[Input[Unit], msgspec.Meta(description="Raggedness of the streaks' ends")] = 0.2
     clump: Annotated[Input[float], NodeInput(node=Noise.kind, input="Roughness")] = 0.5
@@ -65,7 +65,7 @@ class PixelSort(CompositorRecord, frozen=True, kw_only=True):
         def along(image: Expr, reach: Input[float]) -> Expr:
             return blurred(image, frame.pixel_size(vector_math("SCALE", axis, reach)), socket_type=bpy.types.NodeSocketFloat)
 
-        soft = along(tone, self.softness)
+        soft = along(tone, self.blur)
         above, below = 1.0 - (soft < self.low), 1.0 - (soft > self.high)
         chosen = mix(math("GREATER_THAN", self.low, self.high), above * below, math("MAXIMUM", above, below))
 
@@ -78,7 +78,7 @@ class PixelSort(CompositorRecord, frozen=True, kw_only=True):
         position = vector_math("DOT_PRODUCT", frame.fraction, axis)
         fade = MapRange(from_min=self.edge_fade, from_max=0.0, to_min=1.0, to_max=0.0).node(math("MINIMUM", position, 1.0 - position))
         weight = math("MULTIPLY", block_mean(frame, along(chosen, self.falloff) * ends * strands, chunk), fade)
-        shift = frame.pixel_size(vector_math("SCALE", vector_math("SCALE", heading, self.length), weight))
+        shift = frame.pixel_size(vector_math("SCALE", vector_math("SCALE", heading, self.amplitude), weight))
         drawn = Expr(
             kind=bpy.types.CompositorNodeDisplace,
             inputs=(("Image", source), ("Displacement", shift), ("Extension X", "Extend"), ("Extension Y", "Extend")),
