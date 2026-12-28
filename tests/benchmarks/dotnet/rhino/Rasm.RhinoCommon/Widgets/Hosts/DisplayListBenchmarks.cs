@@ -98,7 +98,6 @@ public class DisplayListBenchmarks {
             rhino_display_event moved = new() {
                 kind = rhino_display_event_kind.moved,
                 values = &value,
-                value_count = 1u,
                 held = component,
                 parts = &component,
                 part_count = 1u,
