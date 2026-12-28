@@ -74,7 +74,9 @@ public import SwiftUI
         let driven = flakes?.scatter.members(at: \effect_layer_finish.flakes) ?? []
         var draw =
             switch unsafe (finish(over: record, in: frame), surface) {
-            case (let finish?, _): unsafe EffectDraw(finish, members: driven, payload: rows, colors: lowered.colors, picture: picture, reach: reach, spread: spread, refusal: refusal)
+            case (let finish?, _):
+                unsafe EffectDraw(
+                    finish, members: driven, payload: rows, colors: lowered.colors, picture: picture, reach: reach, spread: spread, refusal: refusal ?? frame.refusal(of: finish, by: effect_layer_finish_fits))
             case (nil, nil): unsafe EffectDraw(effect_layer_styles(body: record), payload: rows, colors: lowered.colors, picture: picture, reach: reach, spread: spread, refusal: refusal)
             case (nil, .some): unsafe EffectDraw(record, payload: rows, colors: lowered.colors, picture: picture, reach: reach, spread: spread, refusal: refusal)
             }

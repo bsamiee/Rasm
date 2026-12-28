@@ -33,6 +33,7 @@
 #include "section.h"
 #include "shapes.h"
 #include "values.h"
+#include "visits.hpp"
 
 #pragma clang assume_nonnull begin
 
@@ -480,6 +481,16 @@ auto earliest(auto faults) -> std::optional<Refused> {
     return std::ranges::fold_left(faults, std::optional<Refused>{}, [](const std::optional<Refused>& held, const std::optional<Refused>& next) { return held ? held : next; });
 }
 
+auto overflows(const Planned& plan) -> bool {
+    const auto scatter = [&] { return loaded<field_scatter>(plan.record.data()).elements; };
+    const auto wider = [](const metal_scatter_parameters& elements) static {
+        return graphics::shading::least_spacing(elements, [](const graphics::shading::Element_seen& element) static { return graphics::shading::Element_reach{.radius = element.size, .swept = 0.0F}; })
+               > double{elements.spacing};
+    };
+    const bool stated = std::ranges::none_of(plan.own, [](const Followed& found) static { return found.control.offset == offsetof(field_scatter, elements.spacing); });
+    return plan.type == field_kind_scatter && stated && wider(scatter());
+}
+
 auto planned(const field_graph& graph, const std::vector<Planned>& before, std::size_t index) -> Planned {
     const field_node& node = borrowed(graph.fields, graph.field_count)[index];
     const field_type& type = type_of(graph, node.type);
@@ -537,7 +548,8 @@ auto planned(const field_graph& graph, const std::vector<Planned>& before, std::
     const bool even = varying.empty() && plan.own.empty() && type.constant != nullptr && type.constant(plan.record.data(), given.data(), &value) != 0U;
     const bool surfaced = std::ranges::contains(borrowed(type.members, type.member_count), field_member_kind_surface, &field_member::kind);
     plan.constant = even ? std::optional{lanes_of(value)} : std::nullopt;
-    plan.fault = earliest(plan.own | std::views::transform(fault_of));
+    plan.fault =
+        earliest(plan.own | std::views::transform(fault_of)).or_else([&] { return overflows(plan) ? std::optional{Refused{.cause = field_refusal_visits, .field = index + 1UZ}} : std::nullopt; });
     plan.source = type.derived != 0U && !varying.empty() && std::ranges::all_of(varying, std::bind_front(std::equal_to{}, varying.front())) ? varying.front() : index;
     plan.pieces = !even && (in_piece || surfaced || std::ranges::any_of(plan.reads, [&](std::size_t field) { return before[field].pieces; }));
     return plan;

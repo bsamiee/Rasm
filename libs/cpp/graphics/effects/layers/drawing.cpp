@@ -32,6 +32,7 @@
 #include "graphics/shading/fields/control.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/section.h"
+#include "graphics/shading/fields/visits.hpp"
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/surfaces/tile.h"
 #include "graphics/shading/textures.h"
@@ -394,11 +395,28 @@ auto carried(const effect_layer& layer) -> std::expected<void, scheduling_refusa
         });
 }
 
+auto flaked(const effect_layer_finish& finish, float side, scheduling::Control_name layers, scheduling::Control_name spacing) -> std::expected<void, scheduling_refusal> {
+    const auto& flakes = finish.flakes;
+    const auto pixel = 1.0F / std::max(side, 1.0F);
+    const auto walked = [&] {
+        const auto reach = [&finish, pixel](const shading::Element_seen& flake) {
+            return shading::Element_reach{.radius = effect_layer_flake_reach(finish.flake, std::max(flake.size, std::numbers::sqrt2_v<float> * pixel), flake.cell, pixel), .swept = 0.0F};
+        };
+        return every(within(layers, flakes.layers, 0.0, shading::most_layers(flakes)), within(spacing, flakes.spacing, shading::least_spacing(flakes, reach), greatest_finite));
+    };
+    return finish.flake.strength > 0.0F ? walked() : std::expected<void, scheduling_refusal>{};
+}
+
 auto carried(const effect_layer_drawing& drawing, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     const auto rows = Rows::of(drawing.layer);
     const auto measures = measures_opacity(drawing, rows);
+    const auto& margin = drawing.margin;
+    const auto side = [&] {
+        return std::min(static_cast<float>(request.width) - ((margin.x + margin.z) / drawing.pixel), static_cast<float>(request.height) - ((margin.y + margin.w) / drawing.pixel));
+    };
     return carried(drawing.layer)
         .and_then([&] { return within_limits(drawing, drawing.pixel, drawing.reads); })
+        .and_then([&] { return finished(drawing) ? flaked(*drawing.finish, side(), "finish.flakes.layers", "finish.flakes.spacing") : std::expected<void, scheduling_refusal>{}; })
         .and_then([&] { return supplies(request, effect_layer_role_layer, "layer", measures); })
         .and_then([&] { return supplies(request, effect_layer_role_beside, "beside", reads_outline(drawing, rows) || reads_relief(drawing)); })
         .and_then(
@@ -584,6 +602,11 @@ auto planned(const effect_layer_sheet& sheet, const scheduling_request& request)
 extern "C" auto effect_layer_body_reach(const effect_layer_body* body) noexcept -> float {
     const auto mirrored = body->light.surroundings.x > 0.0F ? body->light.surroundings.y + (effect_layer_style_deviations * mirrored_deviation(*body)) : 0.0F;
     return std::max({passes(*body) ? crossing_of(*body).reach() : 0.0F, mirrored, body->front.relief.softness, body->back.relief.softness});
+}
+
+extern "C" auto effect_layer_finish_fits(const effect_layer_finish* finish, std::uint32_t width, std::uint32_t height, scheduling_refusal* refusal) noexcept -> bool {
+    const auto side = static_cast<float>(std::min(width, height));
+    return scheduling::answered(scheduling::sized({.width = width, .height = height}).and_then([&] { return flaked(*finish, side, "flakes.layers", "flakes.spacing"); }), refusal);
 }
 
 extern "C" auto effect_layer_plan(const effect_layer_drawing* drawing, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {

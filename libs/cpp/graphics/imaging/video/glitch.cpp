@@ -1,5 +1,6 @@
 #include "glitch.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -8,6 +9,7 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/fields/scatter.h"
+#include "graphics/shading/fields/visits.hpp"
 
 namespace graphics::imaging {
 
@@ -16,6 +18,7 @@ namespace {
 using scheduling::any_size;
 using scheduling::chain_of;
 using scheduling::every;
+using scheduling::greatest_finite;
 using scheduling::Plan;
 using scheduling::Record;
 using scheduling::Resource;
@@ -24,18 +27,29 @@ using scheduling::within;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto accepted(const imaging_glitch& asked) -> std::expected<void, scheduling_refusal> {
+auto fitted(const Glitch& glitch, std::uint32_t width, std::uint32_t height) -> std::expected<void, scheduling_refusal> {
+    const auto& blocks = glitch.blocks;
+    const auto pixel = 1.0F / (std::min(glitch.aspect, 1.0F) * static_cast<float>(std::min(width, height)));
+    const auto walked = [&] {
+        const auto reach = [pixel](const shading::Element_seen& block) { return shading::Element_reach{.radius = block.size + (0.5F * pixel), .swept = 0.0F}; };
+        return every(within("blocks.layers", blocks.layers, 0.0, shading::most_layers(blocks)), within("blocks.spacing", blocks.spacing, shading::least_spacing(blocks, reach), greatest_finite));
+    };
+    return glitch.layout == imaging_glitch_layout_scattered && imaging_glitch_breaks(glitch) ? walked() : std::expected<void, scheduling_refusal>{};
+}
+
+auto accepted(const imaging_glitch& asked, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     constexpr double most_pictures = std::numeric_limits<std::uint64_t>::digits - imaging_glitch_role_followed;
     const auto& glitch = asked.glitch;
     return every(within("fields", chain_of(asked.fields).pictures, 0.0, most_pictures),
         within("aspect", glitch.aspect, 0.001F, 1000.0F),
         within("blocks.levels", glitch.blocks.levels, 0U, metal_scatter_levels),
         within("stops", glitch.stops, 0.0F, 16.0F),
-        within("smear", glitch.smear, 0.0F, 1.0F));
+        within("smear", glitch.smear, 0.0F, 1.0F))
+        .and_then([&] { return fitted(glitch, request.width, request.height); });
 }
 
 auto planned(const imaging_glitch& asked, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return accepted(asked).transform([&] {
+    return accepted(asked, request).transform([&] {
         Plan plan{request, imaging_glitch_role_torn};
         const auto any = plan.picture(scheduling_format_any);
         const auto wanted = [&](imaging_glitch_role role, const scheduling_resource& content) { return plan.wants(role) ? plan.result(role, content) : Resource::none; };
@@ -56,6 +70,10 @@ auto planned(const imaging_glitch& asked, const scheduling_request& request) -> 
 
 extern "C" auto imaging_glitch_plan(const imaging_glitch* glitch, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
     return scheduling::stated([&] { return planned(*glitch, *request); }, storage, size, refusal);
+}
+
+extern "C" auto imaging_glitch_fits(const Glitch* glitch, std::uint32_t width, std::uint32_t height, scheduling_refusal* refusal) noexcept -> bool {
+    return scheduling::answered(scheduling::sized({.width = width, .height = height}).and_then([&] { return fitted(*glitch, width, height); }), refusal);
 }
 
 }

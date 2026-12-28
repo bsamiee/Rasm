@@ -770,6 +770,11 @@ inline constexpr auto chain_of = [](const void* _Nullable fields) static {
     return Field_chain{.bytes = std::move(bytes), .pictures = header.pictures, .form = constant(field_form_constant, form)};
 };
 
+inline auto answered(const std::expected<void, scheduling_refusal>& found, scheduling_refusal* _Nullable refusal) noexcept -> bool {
+    std::ranges::fill(data::outcomes::borrowed(refusal, found ? 0UZ : 1UZ), found ? scheduling_refusal{} : found.error());
+    return found.has_value();
+}
+
 template <std::invocable Operation>
     requires Written_result<std::invoke_result_t<Operation>>
 auto stated(Operation operation, void* _Nullable storage, std::size_t size, scheduling_refusal* _Nullable refusal) noexcept -> std::size_t {
