@@ -49,7 +49,7 @@ public sealed record MapDisplacement(
 
     public EffectNeeds Needs
         => (Reading == MapReading.Motion || Reading == MapReading.Delay, Source.IsSome) switch {
-            (true, _) => Clip.Fold(new EffectNeeds { Time = true, Shot = Reading == MapReading.Delay && Clip.IsNone }, static (needs, clip) => needs + new EffectNeeds { Clips = [clip.Path] })
+            (true, _) => Clip.Fold(new EffectNeeds { Time = true, Shot = Reading == MapReading.Delay && Clip.IsNone }, static (needs, clip) => needs + new EffectNeeds { Clips = [clip.Source] })
                 + (Reading == MapReading.Delay ? Field.Needs : EffectNeeds.None),
             (false, true) => new() { Images = Source.ToSeq() },
             (false, false) => Field.Needs,
@@ -79,7 +79,7 @@ public sealed record MapDisplacement(
 
             Fin<Picture> Before(NodaTime.Duration time)
                 => Clip.Match(
-                    Some: clip => context.Clip(clip).Bind(held => clip.At(context with { Time = time }, held).ToFin(Fault.Of(ImagingReason.NoSamples, (clip.Path, time)))
+                    Some: clip => context.Clip(clip).Bind(held => clip.At(context with { Time = time }, held).ToFin(Fault.Of(ImagingReason.NoSamples, (clip.Source, time)))
                         .Map(shown => held.Covering(shown.Index, context.Extent))),
                     None: () => context.At(time).Map(static held => held.Input));
         }

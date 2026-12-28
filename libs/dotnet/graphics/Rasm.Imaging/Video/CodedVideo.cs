@@ -117,7 +117,7 @@ public sealed partial record CodedVideo : IEffect<CodedVideo> {
 
     public bool Idle => Saves == Some(0) && Coded.IsNone;
 
-    public EffectNeeds Needs => Saves.IsSome ? EffectNeeds.None : new() { Time = true, Shot = true, Clips = Clip.Map(static clip => clip.Path).ToSeq() };
+    public EffectNeeds Needs => Saves.IsSome ? EffectNeeds.None : new() { Time = true, Shot = true, Clips = Clip.Map(static clip => clip.Source).ToSeq() };
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         Transfer encoding = context.Codes;

@@ -175,7 +175,7 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
 
     [Description("Pictures of a clip in the light of this one, at the rate the clip states")]
     public Fin<PictureSequence> Clip(Clip clip)
-        => Clips.Find(clip.Path).ToFin(Fault.Of(ImagingReason.Missing, clip.Path))
+        => Clips.Find(clip.Source).ToFin(Fault.Of(ImagingReason.Missing, clip.Source))
             .Map(held => held with { Rate = clip.Rate.IfNone(held.Rate), Picture = index => Lit(held.Picture(index)) });
 
     private Picture Lit(Picture picture) => picture.Content.Encoding.Fold(picture, (source, stated) => source.Converted(stated, ColorEncoding.Linear(Working)));

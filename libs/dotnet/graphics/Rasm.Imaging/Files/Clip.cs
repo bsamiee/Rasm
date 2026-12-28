@@ -16,11 +16,11 @@ namespace Rasm.Imaging.Files;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 [Description("A movie, or numbered pictures beside each other, with a time of its own")]
-public sealed partial record Clip([property: Description("The movie, or any one of the numbered pictures")] string Path) : IDomains<Clip> {
+public sealed partial record Clip([property: Description("The movie, or any one of the numbered pictures")] string Source) : IDomains<Clip> {
     internal const double PicturesPerSecond = 24d;
 
     public static Seq<DomainRule<Clip>> Domains { get; } = [
-        DomainRule.Of(static (Clip state) => state.Path, static _ => EffectFiles.Picture with { Kinds = EffectFiles.Picture.Kinds.Add(("Movie", Movies)) }),
+        DomainRule.Of(static (Clip state) => state.Source, static _ => EffectFiles.Picture with { Kinds = EffectFiles.Picture.Kinds.Add(("Movie", Movies)) }),
     ];
 
     [Description("Time of the clip where the shot starts, and seconds of it that pass for each second of the shot. Below 0 it runs back")]
@@ -62,7 +62,7 @@ public sealed partial record Clip([property: Description("The movie, or any one 
     // --- [READING]
 
     [Description("What the movie states beside its pictures, its light levels among it, or what the first of numbered pictures does")]
-    public IO<FileMetadata> Metadata() => Open(Path).Map(static held => held.Metadata);
+    public IO<FileMetadata> Metadata() => Open(Source).Map(static held => held.Metadata);
 
     [GeneratedRegex(@"^(?<name>.*?)(?<number>\d+)$", RegexOptions.CultureInvariant)]
     private static partial Regex Numbering { get; }
@@ -71,7 +71,7 @@ public sealed partial record Clip([property: Description("The movie, or any one 
 
     [Description("Opens the clip in light of the sRGB primaries, unbounded. A picture of it is read once it is drawn")]
     internal static IO<PictureSequence> Open(string path)
-        => OperatingSystem.IsMacOSVersionAtLeast(26) && Movies.Exists(extension => extension.Equals(System.IO.Path.GetExtension(path), StringComparison.OrdinalIgnoreCase))
+        => OperatingSystem.IsMacOSVersionAtLeast(26) && Movies.Exists(extension => extension.Equals(Path.GetExtension(path), StringComparison.OrdinalIgnoreCase))
             ? AppleMovies.Open(path)
             : from files in IO.lift(() => Numbered(path))
               from first in PictureFile.Open(files[0], static image => image.Pixels(new()).Map(pixels => (pixels.Extent, image.Metadata)))
@@ -86,12 +86,12 @@ public sealed partial record Clip([property: Description("The movie, or any one 
 
     [Description("Files of one numbering from its first number to its last. A number left out shows the picture before it")]
     private static ImmutableArray<string> Numbered(string path) {
-        return Numbering.Match(System.IO.Path.GetFileNameWithoutExtension(path)) is { Success: true } parts && System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(path)) is { } folder
-            ? Filled(toSeq(Directory.EnumerateFiles(folder, $"*{System.IO.Path.GetExtension(path)}")).Choose(file => Number(file, parts.Groups["name"].Value)).OrderBy(static row => row.Number).ToArray())
+        return Numbering.Match(Path.GetFileNameWithoutExtension(path)) is { Success: true } parts && Path.GetDirectoryName(Path.GetFullPath(path)) is { } folder
+            ? Filled(toSeq(Directory.EnumerateFiles(folder, $"*{Path.GetExtension(path)}")).Choose(file => Number(file, parts.Groups["name"].Value)).OrderBy(static row => row.Number).ToArray())
             : [path];
 
         static Option<(string File, int Number)> Number(string file, string name)
-            => Numbering.Match(System.IO.Path.GetFileNameWithoutExtension(file)) is { Success: true } found && found.Groups["name"].Value == name
+            => Numbering.Match(Path.GetFileNameWithoutExtension(file)) is { Success: true } found && found.Groups["name"].Value == name
                 && int.TryParse(found.Groups["number"].ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out int number) ? Some((file, number)) : None;
 
         static ImmutableArray<string> Filled((string File, int Number)[] rows)

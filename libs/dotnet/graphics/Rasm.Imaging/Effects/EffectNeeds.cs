@@ -72,7 +72,7 @@ public sealed record EffectNeeds {
             CoverageLayer layer => layer.Source.Needs,
             CoverageSource source => source.Needs,
             Scatter scatter => scatter.Needs,
-            Clip clip => new EffectNeeds { Clips = [clip.Path] } + clip.Clock.Needs,
+            Clip clip => new EffectNeeds { Clips = [clip.Source] } + clip.Clock.Needs,
             _ when ancestors.Contains(state) => None,
             _ => Read(StateShape.Of(state.GetType()), state, ancestors.Add(state)),
         };
