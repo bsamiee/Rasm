@@ -47,17 +47,6 @@ static_assert(sizeof(metal_distant_light) == 24U && sizeof(metal_dome_light) == 
 #ifdef __METAL_VERSION__
 namespace shading {
 
-template <int N>
-static inline auto absorbed_moments(const metal::vec<float, N> depth, const metal::vec<float, N> transmission, const metal::vec<float, N> entering) -> float2 {
-    constexpr float shallowest = 0.05F;
-    const metal::vec<float, N> survived = exprel(-depth, transmission) - transmission;
-    const auto moment = [&](const float order, const metal::vec<float, N> thick) {
-        const metal::vec<float, N> shallow = depth * (1.0F / (order + 1.0F) - depth * (1.0F / (order + 2.0F) - 0.5F * depth / (order + 3.0F)));
-        return channel_mean(entering * metal::select(thick, shallow, depth < shallowest));
-    };
-    return float2(moment(1.0F, survived), moment(2.0F, 2.0F * survived / metal::max(depth, FLT_MIN) - transmission));
-}
-
 struct Ray_interval {
     float first;
     float last;
@@ -127,6 +116,16 @@ template <int N = 3>
 struct Traversal {
     Transported<N> light = Transported<N>::clear();
     metal::vec<float, N> depth = metal::vec<float, N>(0.0F);
+
+    static auto absorbed_moments(const metal::vec<float, N> depth, const metal::vec<float, N> transmission, const metal::vec<float, N> entering) -> float2 {
+        constexpr float shallowest = 0.05F;
+        const metal::vec<float, N> survived = exprel(-depth, transmission) - transmission;
+        const auto moment = [&](const float order, const metal::vec<float, N> thick) {
+            const metal::vec<float, N> shallow = depth * (1.0F / (order + 1.0F) - depth * (1.0F / (order + 2.0F) - 0.5F * depth / (order + 3.0F)));
+            return channel_mean(entering * metal::select(thick, shallow, depth < shallowest));
+        };
+        return float2(moment(1.0F, survived), moment(2.0F, 2.0F * survived / metal::max(depth, FLT_MIN) - transmission));
+    }
 
     template <typename Source>
     auto through(const Medium<N> medium, const float first, const float place, const float width, const float draw, const Source& source) const -> Traversal {

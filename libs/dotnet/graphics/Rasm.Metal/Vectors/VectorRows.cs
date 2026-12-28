@@ -183,7 +183,7 @@ internal sealed class VectorRows {
     }
 
     private static float Share(MaskKey key, LevelRange levels, float value) {
-        float read = key.Stops ? float.Log2(float.Max(value, 0x1p - 24f)) : value;
+        float read = key.Stops ? float.Log2(float.Max(value, float.ScaleB(1f, -24))) : value;
         float within = Risen(read - levels.Low) * Risen(levels.High - read);
         return key.Outside ? 1f - within : within;
 
@@ -368,7 +368,7 @@ internal sealed class VectorRows {
                 kind = vector_paint_kind.radial, focus = Point((disc.FocalPoint.IfNone(disc.Center) - disc.Center) / disc.Radius), focus_radius = (float)(disc.FocalRadius / disc.Radius),
             }),
             VectorPaint.Conic turn => (Matrix3x2.CreateScale(1f, turn.Sweep.Radians < 0d ? -1f : 1f) * Framed(turn.Center, Complex.FromPolarCoordinates(1d, (double)turn.Start.Radians)),
-                new vector_paint { kind = vector_paint_kind.conic, sweep = float.Clamp(float.Abs((float)turn.Sweep.Revolutions), 0x1p - 20f, 1f) }),
+                new vector_paint { kind = vector_paint_kind.conic, sweep = float.Clamp(float.Abs((float)turn.Sweep.Revolutions), float.ScaleB(1f, -20), 1f) }),
         };
         return ramp.Dense(space).Filter(static stops => !stops.IsEmpty).ToFin(Fault.Of(ImagingReason.NoSamples, ramp)).Map(stops => {
             uint first = (uint)_stops.Count;

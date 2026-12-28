@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using Metal;
 using Rasm.ClangSharp;
+using Rasm.Imaging;
 using UnitsNet;
 
 namespace Rasm.Metal.Simulation;

@@ -3,6 +3,7 @@ using System.Numerics;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
+using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Pixels;
@@ -204,19 +205,14 @@ public sealed record Shapes(ShapePrimitive First, ShapeStyle Style, int Seed = 0
     public static Shapes Confetti { get; } = Default with {
         First = Default.First with { Kind = ShapeKind.Box, Height = ShortSideLength.Create(0.13f), Roundness = 0.12f },
         Style = Default.Style with { Fill = new Unicolour(ColourSpace.Rgb, 0.97d, 0.72d, 0.33d, 0.58d), OutlineWidth = None },
-        Copies = new Scatter(ShortSideLength.Create(0.11f), ShortSideLength.Create(0.012f)) { Density = 0.6f, Levels = 3, Sizes = Distribution.PerLevel(0.65f, 3), Lights = Distribution.PerLevel(-0.36f, 3), LightByRank = -1f, Evenness = 0.2f },
-        CopyTurn = Angle.FromDegrees(60d),
-        CopySpread = Fraction.Clamped(0.45f),
+        Copies = new Scatter(ShortSideLength.Create(0.11f), ShortSideLength.Create(0.0089f)) {
+            Density = 0.6f, Levels = 3, Sizes = Distribution.PerLevel(0.65f, 3), Lights = Distribution.PerLevel(-0.36f, 3), LightByRank = -1f, Evenness = 0.2f,
+            SizeVariation = 0.43f, Attitude = new() { Spread = new Vector3(float.Pi / 3f, 0f, 0f) },
+        },
     };
 
     public Option<ShapeJoin> Join { get; init; }
     public Option<Scatter> Copies { get; init; }
-
-    [Description("Maximum rotation to either side of each copy's nominal angle")]
-    public Angle CopyTurn { get; init; }
-
-    [Description("Share by which a draw can shrink each copy")]
-    public Fraction CopySpread { get; init; }
 
     [Description("Thickness of a copy over its width, the least a tilted one narrows to")]
     public Fraction CopyThinness { get; init; } = Fraction.Clamped(0.04f);
@@ -235,14 +231,11 @@ public sealed record Shapes(ShapePrimitive First, ShapeStyle Style, int Seed = 0
         Vector2 center = DistanceField.Point(context.Canvas, First.Placement.Center);
         float radius = float.Max(First.Reach(context.Canvas, center), Join.Map(join => join.Second.Reach(context.Canvas, center)).IfNone(0f))
             + Join.Bind(static join => join.Smoothing).Share;
-        float band = Style.Band(context.Canvas);
-        float rim = float.Abs(Style.OutlineOffset.Share) + Style.OutlineWidth.Share + Style.Roughness.Share + band * 0.5f;
-        return from valid in Fault.Unless(float.IsFinite(radius) && radius > 0f && float.IsFinite((float)CopyTurn.Radians), ImagingReason.Range, (radius, CopyTurn))
-               from elements in context.Scattered(input, copies, Clock.At(context).Held)
-               let pixel = 1d / context.Canvas.ShortSide
-               from limit in Fault.Unless(elements.Fits(size => double.Max(size, pixel) + rim), ImagingReason.Range, (copies.Size.Value, rim, copies.Spacing, copies.Levels))
-               select context.Field(new ProceduralField.ShapeCopies(
-                   Style, new DistanceField.Placed(field, -center, Angle.Zero), elements, radius, (float)CopyTurn.Radians, (float)CopySpread, (float)CopyThinness,
-                   band, context.Seeded(Seed), context.Encoding));
+        return from valid in Fault.Unless(float.IsFinite(radius) && radius > 0f, ImagingReason.Range, radius)
+               from elements in context.Scattered(input, copies with { Seed = copies.Seed ^ Seed }, Clock.At(context).Held)
+               from fill in RampTable.From([Style.Fill.Map(color => context.Working.Linear(color)).IfNone(Vector4.Zero)])
+               select context.Drawn(new ProceduralField.PopulationLayer(new PointPopulation(elements), fill) {
+                   Outline = Some(((DistanceField)new DistanceField.Placed(field, -center, Angle.Zero), radius)), Style = Some((Style, Style.Band(context.Canvas))), Ink = context.Working.Linear(Style.Outline), Thinness = (float)CopyThinness,
+               });
     }
 }

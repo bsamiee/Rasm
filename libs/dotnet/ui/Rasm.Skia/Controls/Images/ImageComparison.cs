@@ -187,19 +187,19 @@ public sealed record ImageComparison(params Seq<ComparedPicture> Pictures) : Vie
     // --- [PIECES]
 
     private View Beside(Seq<(Key Key, View View)> panes, Option<Factor> aspect)
-        => Arranged(panes, TrackPartition.Equal(panes.Count)) with {
+        => Tiled(panes, TrackPartition.Equal(panes.Count)) with {
             BoxSizing = Framed(aspect.Map(held => Factor.Clamped(Shown.Along.Map(horizontal: (float)held * panes.Count, vertical: (float)held / panes.Count)))),
         };
 
     private View Sliced(Seq<(Key Key, ComparedPicture Picture)> pictures, TrackPartition partition, bool mirrors, Func<ComparedPicture, View> place)
-        => Arranged(pictures.Zip(partition.Spans).Map(held => {
+        => Tiled(pictures.Zip(partition.Spans).Map(held => {
             (float start, float end) = held.Second;
             View slice = ImageView.Projected(place(held.First.Picture), Shown.Along.Spanned(ImageRegistration.Unit,
                 mirrors && Shown.Along == PhysicalAxis.Horizontal ? 1f - end : start, end - start)).IfNone(Empty);
             return (held.First.Key, (View)new Layers(slice.Grown().Cons(Captioned([held.First.Picture.Name]))));
         }), partition).Grown();
 
-    private View Arranged(Seq<(Key Key, View View)> pieces, TrackPartition partition) {
+    private View Tiled(Seq<(Key Key, View View)> pieces, TrackPartition partition) {
         Option<Interaction.Choose> choice = Choice || Chosen.Map(chosen => new Interaction.Choose(pieces.Map(static piece => piece.Key).Strict(), chosen));
         HashSet<Key> offered = choice.Map(static choose => toHashSet(choose.Keys)).IfNone([]);
         return choice.Match(Some: choose => choose.Drawn(Row), None: () => Row(static (view, _) => view));

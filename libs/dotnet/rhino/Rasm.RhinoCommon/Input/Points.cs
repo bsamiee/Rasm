@@ -206,12 +206,12 @@ public sealed record PointPick(Point3d Point, LengthUnit Unit, Option<ViewFrame>
         IO<PointPick> Pick(Point3d point, Option<System.Drawing.Point> client, bool gotDefault, Option<RhinoViewport> viewport)
             => from touched in gotDefault ? IO.pure(Option<ObjRef>.None) : Scopes.Acquired(Calls.Maybe(() => getter.PointOnObject())).Scoped(Some(scope))
                from snap in gotDefault ? IO.pure(Option<PointSnap>.None) : PointSnap.Read(getter, point, Some(touched))
-               let tolerance = Viewports.SpaceIn(viewport) == Space.Page ? doc.PageAbsoluteTolerance : doc.ModelAbsoluteTolerance
+               from tolerance in Tolerances.Read(doc, Viewports.SpaceIn(viewport)).Map(static held => held.Absolute)
                let view = viewport.Map(ViewFrame.Of)
                from face in (from port in viewport from at in client from accepts in faces select (Port: port, At: at, Accepts: accepts)).Match(
                    Some: sample => last.Filter(move => client == Some(move.WindowPoint) && point.IsValid && move.Resolved.DistanceToSquared(point) <= tolerance * tolerance
                            && view.Exists(frame => frame.Viewport == move.View.Viewport) && move.Snap == snap)
-                       .Match(Some: move => IO.pure(move.Face), None: () => PickFace(doc, sample.Port, sample.At, point, tolerance, snap,
+                       .Match(Some: move => IO.pure(move.Face), None: () => PickFace(doc, sample.Port, sample.At, point, snap,
                            guide.Constraint.IsNone && !getter.NumberPreview(out _), sample.Accepts)),
                    None: () => IO.lift(() => touched.Bind(reference => FaceHit.Of(reference, point, tolerance))
                        .Bind(hit => hit.Landed(point, tolerance)).Filter(hit => faces.ForAll(accepts => accepts(hit)))))
@@ -227,15 +227,17 @@ public sealed record PointPick(Point3d Point, LengthUnit Unit, Option<ViewFrame>
     internal static Option<System.Drawing.Point> Client(System.Drawing.Point window)
         => Conversions.Present(window.X != RhinoMath.UnsetIntIndex && window.Y != RhinoMath.UnsetIntIndex, window);
 
-    internal static IO<Option<FaceHit>> PickFace(RhinoDoc doc, RhinoViewport viewport, System.Drawing.Point at, Point3d point, double tolerance,
+    internal static IO<Option<FaceHit>> PickFace(RhinoDoc doc, RhinoViewport viewport, System.Drawing.Point at, Point3d point,
         Option<PointSnap> snap, bool project, Func<FaceHit, bool> accept)
-        => IO.lift(() => snap.Bind(static held => held.On).Filter(reference => reference.Document == doc.RuntimeSerialNumber).Bind(source => {
-            using ObjRef reference = new(doc, source.ObjectId, source.Component);
-            return FaceHit.Of(reference, point, tolerance).Bind(hit => hit.Landed(point, tolerance)).Filter(accept);
-        })).Bind(found => found.Match(Some: hit => IO.pure(Some(hit)), None: () => {
-            bool unconstrained = project && snap.IsNone && UnderPointer(viewport, at, point);
-            return Picks.Face(viewport, at, hit => (unconstrained ? Some(hit) : hit.Landed(point, tolerance)).Filter(accept));
-        }));
+        => from tolerance in Tolerances.Read(doc, Viewports.SpaceIn(viewport)).Map(static held => held.Absolute)
+           from snapped in IO.lift(() => snap.Bind(static held => held.On).Filter(reference => reference.Document == doc.RuntimeSerialNumber).Bind(source => {
+               using ObjRef reference = new(doc, source.ObjectId, source.Component);
+               return FaceHit.Of(reference, point, tolerance).Bind(hit => hit.Landed(point, tolerance)).Filter(accept);
+           }))
+           let unconstrained = project && snap.IsNone && UnderPointer(viewport, at, point)
+           from face in snapped.IsSome ? IO.pure(snapped)
+               : Picks.Face(viewport, at, hit => (unconstrained ? Some(hit) : hit.Landed(point, tolerance)).Filter(accept))
+           select face;
 
     private static bool UnderPointer(RhinoViewport viewport, System.Drawing.Point at, Point3d point)
         => Viewports.Project(viewport, point).Exists(sample =>
@@ -311,7 +313,7 @@ public sealed record PointRequest : Request<PointPick> {
                from snap in PointSnap.Read(getter, args.Point)
                from sample in PointMove.Of(args, snap)
                from face in Faces.Match(Some: accepts => PointPick.PickFace(doc, args.Viewport, args.WindowPoint, args.Point,
-                       sample.View.Space == Space.Page ? doc.PageAbsoluteTolerance : doc.ModelAbsoluteTolerance, snap, Guide.Constraint.IsNone && sample.Typed.IsNone, accepts),
+                       snap, Guide.Constraint.IsNone && sample.Typed.IsNone, accepts),
                    None: static () => IO.pure(Option<FaceHit>.None))
                let landed = sample.On(face)
                select landed with { Frame = Guide.Frame(getter, Some(args.Viewport), landed.At) })

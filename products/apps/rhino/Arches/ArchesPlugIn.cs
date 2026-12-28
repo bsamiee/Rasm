@@ -47,7 +47,7 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
             ArchSnap.Load,
             DocumentEvents.Each(static doc => ArchObjects.Definition.Observe(doc) >> RetainLooks(doc) >> WallOpening.Follow(doc)),
             IO.lift(static () => ArchWidget.Definition).Bind(static widget => widget.Show(new WidgetSource<ArchState>.Following(
-                ArchState.OwnerOf,
+                ArchState.OwnersOf,
                 static (doc, id) => new WidgetSource<ArchState>.State(ArchState.Selected(doc, Some(id)), new WidgetHost.Overlay { Document = Some(doc), Owner = Some(id) }) {
                     Presence = IO.pure(WidgetPresence.Shown with { Waits = true }),
                     InspectionKey = Some(Eto.Forms.Keys.Control),

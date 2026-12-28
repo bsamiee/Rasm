@@ -68,12 +68,15 @@ internal sealed unsafe class SimulationLibrary : IDisposable {
             .. settings.ShaderLibraries.Map(path => new scheduling_shaders { path = pins.Text(path) }),
         ];
         scheduling_shaders* first = pins.Of<scheduling_shaders>(sources);
-        sbyte* archives = (sbyte*)settings.Archives.Map(path => (nint)pins.Text(path)).IfNone(0);
-        scheduling_memory memory = new() { room = (delegate* unmanaged[Cdecl]<void*, ulong, ulong>)room.Function, context = (void*)room.Context };
+        scheduling_opening opening = new() {
+            archives = (sbyte*)settings.Archives.Map(path => (nint)pins.Text(path)).IfNone(0),
+            memory = new scheduling_memory { room = (delegate* unmanaged[Cdecl]<void*, ulong, ulong>)room.Function, context = (void*)room.Context },
+        };
+        scheduling_opening* stated = &opening;
         simulation_library* made = null;
         simulation_library** opened = &made;
         return NativeMethods.simulation_interface_verify(NativeMethods.InterfaceDigest).Answered(null, typeof(NativeMethods))
-            .Bind(_ => Called(error => NativeMethods.simulation_library_open(Pointer(queue), first, (nuint)sources.Length, archives, memory, opened, error), device))
+            .Bind(_ => Called(error => NativeMethods.simulation_library_open(Pointer(queue), first, (nuint)sources.Length, stated, opened, error), device))
             .Map(_ => new SimulationLibrary(*opened, settings.Pace.Parameters));
     }
 

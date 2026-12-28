@@ -66,7 +66,7 @@ public sealed record LightRays(
     [Description("Where a picture sheds light")] public Coverage From { get; init; } = Coverage.Whole;
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
-    public EffectNeeds Needs => Strength is 0f ? EffectNeeds.None : Source.Needs + From.Needs + (Jitter is 0f ? EffectNeeds.None : Clock.Needs);
+    public EffectNeeds Needs => Strength is 0f ? EffectNeeds.None : Source.Needs + From.Needs + (Jitter is 0f ? EffectNeeds.None : Clock.Reseeding);
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Strength is 0f ? Option<EffectResult>.None
@@ -76,7 +76,7 @@ public sealed record LightRays(
                     context.Light(new ProceduralField.Rays(
                         source.Anchor, Glare.Bright(input, Threshold, Softness, masks), source.Depth, Tint, context.Encoding,
                         (float)Size.Pixels(context.Canvas), Jitter, Falloff, Samples, Strength,
-                        context.Seeded(Seed, BitConverter.SingleToUInt32Bits((float)Clock.At(context).Held.TotalSeconds)))))).As());
+                        context.Seeded(Seed, Clock.At(context).Period))))).As());
 }
 
 public sealed record LensFlare(

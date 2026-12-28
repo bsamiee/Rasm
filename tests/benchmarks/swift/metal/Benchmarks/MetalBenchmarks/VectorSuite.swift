@@ -71,7 +71,7 @@ private func sampleLines(_ count: Int, resolution: Resolution, frame: Int) -> [V
         case 1: VectorLine(points, stroke: VectorStroke(width: 8), color: SIMD4(0.18, 0.14, 0.12, 0.9), medium: charcoal, lean: SIMD2(0.2, -0.15), shown: frame == 0 ? 0.75 : 1)
         default:
             VectorLine(
-                points, stroke: VectorStroke(width: 8, style: VectorStrokeStyle(arrow: SIMD2(6, 4), arrowLean: 0.5)), color: SIMD4(0.95, 0.6, 0.2, 0.9),
+                points, stroke: VectorStroke(width: 8, style: VectorStrokeStyle(end: vector_end(cap: .round, arrow: SIMD2(6, 4), arrowLean: 0.5))), color: SIMD4(0.95, 0.6, 0.2, 0.9),
                 pulses: .init(color: SIMD4(1, 0.95, 0.6, 1), spacing: 32, length: 10, passed: Double(frame) * 24))
         }
     }

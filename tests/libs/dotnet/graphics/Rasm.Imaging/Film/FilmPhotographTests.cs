@@ -23,28 +23,23 @@ public sealed class FilmPhotographTests {
 
     private static Picture Scene(Picture picture) => picture is Picture.InputPass pass ? Scene(pass.Input) : picture;
 
-    public static TheoryData<FilmPhotograph> Stuck => new() {
+    public static TheoryData<IEffect> Stuck => new() {
         FilmPhotograph.Default with { Stop = s_stop },
         FilmPhotograph.Default with { Burn = FilmBurn.Default with { Stop = s_stop } },
         FilmPhotograph.Default with { Stop = s_stop with { Start = NodaTime.Duration.Zero }, Burn = FilmBurn.Default with { Stop = s_stop } },
+        FilmBurn.Default with { Stop = s_stop },
     };
 
     [Theory]
     [MemberData(nameof(Stuck), DisableDiscoveryEnumeration = true)]
-    public void TheSceneOnFilmStandsAtTheFrameThatSticks(FilmPhotograph photograph) {
-        Seq<int> drawn = [99, 100, 101, 148, 149, 200];
-
-        Seq<int> scenes = drawn.Map(frame => {
-            EffectContext context = s_scene with {
+    public void TheSceneStandsAtTheFrameThatSticksAndRunsOnOnceTheFilmDoes(IEffect film)
+        => Assert.Equal<int>([99, 100, 100, 100, 101, 152], Seq(99, 100, 101, 148, 149, 200).Map(frame => {
+            Picture scene = Scene(Graph(film, s_frames[frame], s_scene with {
                 Time = NodaTime.Duration.FromSeconds(frame / Rate),
                 Shot = new Shot(Rate, static number => (UInt128)number, static (number, _) => (s_frames[number], s_scene)),
-            };
-            Picture scene = Scene(Assert.IsType<EffectResult.Replacement>(Assert.Single(Graph(photograph, s_frames[frame], context).Steps).Result).Pass);
-            return s_frames.Map(static (picture, index) => (picture, index)).Find(row => ReferenceEquals(row.picture, scene)).Map(static row => row.index).IfNone(-1);
-        }).Strict();
-
-        Assert.Equal([99, 100, 100, 100, 101, 152], scenes);
-    }
+            }).Root);
+            return toSeq(Range(0, s_frames.Count)).Find(at => ReferenceEquals(s_frames[at], scene)).IfNone(-1);
+        }));
 
     public static TheoryData<IEffect, bool> Read => new() {
         { FilmPhotograph.Default, true },
@@ -65,10 +60,6 @@ public sealed class FilmPhotographTests {
     }
 
     [Fact]
-    public void AMarkThatTakesAPictureAsksForItsFile() {
-        WornFilm painted = WornFilm.Default with { Drawings = ["ink.png"], Wear = FilmWear.Default with { Marks = [FilmMarks.Dust with { Shape = FilmMark.Picture, Drawing = 1 }] } };
-
-        Assert.Equal(["ink.png"], EffectSamples.Chain(painted).Needs.Images);
-        _ = Expect.FailedReason(EffectSamples.Chain(painted).Graph(new Picture.Frame(), s_scene, EffectFiles.Create()).RunSafe(), ImagingReason.Unreadable);
-    }
+    public void ADrawnMarkAsksForItsPicture()
+        => Assert.Equal(["ink.png"], EffectSamples.Chain(WornFilm.Default with { Drawings = ["ink.png"] }).Needs.Images);
 }

@@ -63,7 +63,7 @@ public sealed record Flakes(
               }).As()
               from colors in context.Ramp(Colors)
               from placed in context.Populated(input, Elements, Clusters, Clock.At(context).Held)
-              select Some(context.Layer(new ProceduralField.PopulationLayer(
-                  placed, context.Frame(Placement), context.Shares(Placement), colors, context.Encoding, outline.Map(static held => held.Field),
-                  outline.Map(static held => held.Radius).IfNone(1f), Softness, (float)Thinness, Additivity, Crowding)));
+              select Some<EffectResult>(new EffectResult.Layer(context.Drawn(new ProceduralField.PopulationLayer(placed, colors) {
+                  Center = DistanceField.Point(context.Canvas, Placement.Center), Turn = Placement.Rotation, Outline = outline, Softness = Softness, Thinness = (float)Thinness, Additivity = Additivity, Crowding = Crowding,
+              })));
 }

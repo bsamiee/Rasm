@@ -381,14 +381,27 @@
         "quick": { "base": "even", "source": "studies/evidence/masonry/clay.md, reduction_core: dark cores of an iron clay whose carbon had no time to burn out. Depth of the rim is an estimate", "heart": 0.95, "rind": 0.009 }
     },
     "material_lot": {
-        "red": { "source": "Shares are estimates, near the 0.6, 0.27 and 0.13 of a red wall with brown patches, studies/evidence/masonry/clay.md, wall_lots", "name": "red", "share": 0.68 },
-        "salmon": { "name": "salmon", "share": 0.2 },
-        "brown": { "name": "brown", "share": 0.09 },
-        "burnt": { "name": "burnt", "share": 0.03 },
+        "red": { "source": "Shares are estimates, near the 0.6, 0.27 and 0.13 of a red wall with brown patches, studies/evidence/masonry/clay.md, wall_lots", "name": "red", "share": 0.68, "gathered": 0.45 },
+        "salmon": { "name": "salmon", "share": 0.2, "gathered": 0.45 },
+        "brown": { "name": "brown", "share": 0.09, "gathered": 0.45 },
+        "burnt": { "name": "burnt", "share": 0.03, "gathered": 0.3 },
         "run": { "source": "A tunnel kiln delivers one lot", "name": "run", "share": 1.0 }
     },
+    "material_gathering": { "packs": { "source": "28 walls: the next brick is alike by 0.1 to 0.3, the brick a course up not at all, studies/evidence/masonry/clay.md, wall_neighbors", "pack": [0.5, 0.075], "likeness": 0.45 } },
     "material_units": {
-        "brick": { "source": "BS 3921, a face of 215 by 65 mm in joints of 10 mm", "bond": "running", "joints": ["perpend", "bed", "collar", "tight"], "tolerance": "molded", "edge": "handled", "size": [0.215, 0.065], "cut": [1.0, 1.0, 1.0], "turns": 2, "lots": ["red", "salmon", "brown", "burnt"], "seed": 5 },
+        "brick": {
+            "source": "BS 3921, a face of 215 by 65 mm in joints of 10 mm",
+            "bond": "running",
+            "joints": ["perpend", "bed", "collar", "tight"],
+            "tolerance": "molded",
+            "edge": "handled",
+            "size": [0.215, 0.065],
+            "cut": [1.0, 1.0, 1.0],
+            "turns": 2,
+            "lots": ["red", "salmon", "brown", "burnt"],
+            "gathering": "packs",
+            "seed": 5
+        },
         "machined_brick": { "base": "brick", "source": "The same size cut from a stiff column", "tolerance": "machined", "edge": "crisp", "lots": ["run"] },
         "modular_brick": { "base": "machined_brick", "source": "https://www.gobrick.com, Technical Note 10: 7 5/8 by 2 1/4 in with joints of 3/8 in", "size": [0.194, 0.057], "joints": { "perpend": { "width": 0.0095 }, "bed": { "width": 0.0095 } } },
         "waal_brick": { "base": "brick", "source": "The Dutch waalformaat, 210 by 50 mm. Joints are an estimate", "size": [0.21, 0.05], "joints": { "perpend": { "width": 0.012 }, "bed": { "width": 0.012 } } }
@@ -426,7 +439,7 @@
         "reclaimed": {
             "base": "handmade",
             "source": "Bricks of several demolished walls mixed in one lot. Shares are estimates",
-            "units": { "bond": "running", "tolerance": "salvaged", "edge": "worn", "lots": { "red": { "share": 0.4 }, "salmon": { "share": 0.35 }, "brown": { "share": 0.18 } } },
+            "units": { "bond": "running", "tolerance": "salvaged", "edge": "worn", "lots": { "red": { "share": 0.4 }, "salmon": { "share": 0.35 }, "brown": { "share": 0.18 } }, "gathering": { "pack": [0.0, 0.0] } },
             "kiln": { "lots": { "red": { "stray": 0.15 }, "salmon": { "stray": 0.12 } } }
         },
         "tumbled": { "base": "molded", "source": "New bricks turned in a drum until their edges broke. Estimates", "units": { "tolerance": "salvaged", "edge": "worn" }, "kiln": "clamp" },
@@ -464,8 +477,8 @@
         },
         "printed_tile": { "base": "encaustic", "source": "White slip printed into the face, under 1 mm deep and worn off early, Norton 1976, groups 2 and 5. Estimates", "units": { "size": [0.145, 0.145] }, "figures": { "white": { "motif": { "wander": 0.0006 }, "depth": 0.0004, "gape": 0.0 } } },
         "slipped": { "base": "molded", "source": "White slip over a red body, which shows where an arris chipped. Thickness is an estimate", "clays": ["red", "pipe"], "figures": [{ "name": "slip", "clay": "pipe", "rise": 0.0003 }] },
-        "barrel_tile": { "base": "handmade", "units": { "base": "barrel_tiles", "lots": ["red", "salmon", "brown", "burnt"] } },
-        "plain_tile": { "base": "molded", "units": { "base": "plain_tiles", "lots": ["red", "salmon", "brown", "burnt"] }, "kiln": "clamp" },
+        "barrel_tile": { "base": "handmade", "units": { "base": "barrel_tiles", "lots": ["red", "salmon", "brown", "burnt"], "gathering": "packs" } },
+        "plain_tile": { "base": "molded", "units": { "base": "plain_tiles", "lots": ["red", "salmon", "brown", "burnt"], "gathering": "packs" }, "kiln": "clamp" },
         "pantile": { "base": "plain_tile", "units": "pantiles", "clays": { "red": { "body": { "matrix": { "skin": "die" } } } }, "formings": ["extruded"], "kiln": "even" }
     },
     "chains": {
@@ -590,7 +603,7 @@
         "clinker_hexagon_paving": {
             "width": 2.0,
             "stages": [
-                { "stage": "material_fired_clay", "base": "clinker", "units": { "base": "hexagon_pavers", "lots": ["red", "salmon", "brown", "burnt"] } },
+                { "stage": "material_fired_clay", "base": "clinker", "units": { "base": "hexagon_pavers", "lots": ["red", "salmon", "brown", "burnt"], "gathering": "packs" } },
                 { "stage": "material_pointing", "base": "sanded" }
             ]
         },
@@ -598,7 +611,7 @@
             "width": 3.0,
             "synonyms": ["segmental arc paving"],
             "stages": [
-                { "stage": "material_fired_clay", "base": "clinker", "units": { "base": "fan_setts", "lots": ["red", "salmon", "brown", "burnt"] } },
+                { "stage": "material_fired_clay", "base": "clinker", "units": { "base": "fan_setts", "lots": ["red", "salmon", "brown", "burnt"], "gathering": "packs" } },
                 { "stage": "material_pointing", "base": "sanded" }
             ]
         },

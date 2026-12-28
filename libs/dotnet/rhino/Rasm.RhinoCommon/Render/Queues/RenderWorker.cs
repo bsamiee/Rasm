@@ -198,10 +198,10 @@ internal sealed class JobTurn(RenderWorker worker, Store store, Lease<JsonElemen
             None: () => Rendering.Bind(session => session.Match(Some: Apply, None: () => pause ? Hold(None) : unitIO))));
 
         IO<Unit> Apply(RenderSession session) => session.State.Bind(state => (pause, state) switch {
-            (false, { Status: RenderStatus.Paused }) => session.SetPaused(paused: false),
+            (false, { Status: RenderStatus.Paused }) => session.Control(SessionControl.Resume).Map(unit),
             (false, _) or (true, { Status: RenderStatus.Paused }) => unitIO,
-            (true, { Status: RenderStatus.Rendering, CanPause: true }) => session.SetPaused(paused: true),
-            (true, { Status: RenderStatus.Rendering or RenderStatus.Initializing or RenderStatus.Waiting or RenderStatus.Quiescent }) => Hold(Some(session.Stop)),
+            (true, { Status: RenderStatus.Rendering, CanPause: true }) => session.Control(SessionControl.Pause).Map(unit),
+            (true, { Status: RenderStatus.Rendering or RenderStatus.Initializing or RenderStatus.Waiting or RenderStatus.Quiescent }) => Hold(Some(session.Control(SessionControl.Stop).Map(unit))),
             (true, _) => Hold(None),
         });
     }

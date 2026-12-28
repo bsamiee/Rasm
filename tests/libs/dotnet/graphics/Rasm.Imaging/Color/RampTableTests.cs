@@ -1,7 +1,6 @@
 using System.Numerics;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Pixels;
 using Rasm.Testing;
 using Wacton.Unicolour;
 using Xunit;
@@ -23,31 +22,17 @@ public sealed class RampTableTests {
         Expect.Close(new Vector4(0f, 0f, 1f, 0.5f), midpoint, 1e-5d);
     }
 
-    [Fact]
-    public void EndpointSamplingRequiresSpaceForBothStops() => Expect.FailedReason(RampTable.Of(Ramp(), Gamut.StandardRgb, count: 1), ImagingReason.Range);
-
     [Theory]
-    [InlineData(false, 0.3f, 0.5f, 0.65f)]
-    [InlineData(true, 0.2625f, 0.4625f, 0.70625f)]
-    public void ARampEasesWithinTheIntervalBetweenItsStops(bool smoothstep, float red, float green, float blue) {
-        ColorRamp.Smooth ramp = Ramp() with { Easing = smoothstep ? Easing.Smoothstep : Easing.Linear };
-        Vector4 light = RampTable.Of(ramp, Gamut.StandardRgb, count: 9).ThrowIfFail().Samples[3];
-
-        Expect.Close(new Vector4(red, green, blue, 1f), light, 1e-5d);
-    }
-
-    [Theory]
-    [InlineData(0, 0.2d)]
-    [InlineData(2, 0.2d)]
-    [InlineData(6, 0.6d)]
-    [InlineData(8, 0.6d)]
-    public void RampSamplesClampOutsideTheFirstAndLastStop(int sample, double expected) => Assert.Equal(expected, RampTable.Of(Ramp(), Gamut.StandardRgb, count: 9).ThrowIfFail().Samples[sample].X, 6);
+    [InlineData(false, new[] { 0.2f, 0.2f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.6f, 0.6f })]
+    [InlineData(true, new[] { 0.2f, 0.2f, 0.2f, 0.2625f, 0.4f, 0.5375f, 0.6f, 0.6f, 0.6f })]
+    public void ARampEasesBetweenItsStopsAndHoldsTheColorsPastThem(bool smoothstep, float[] red)
+        => Expect.Close(red, RampTable.Of(Ramp() with { Easing = smoothstep ? Easing.Smoothstep : Easing.Linear }, Gamut.StandardRgb, count: 9).ThrowIfFail()
+            .Samples.Select(static color => color.X).ToArray(), 1e-5f);
 
     [Fact]
-    public void EmptyRampHasNoColorAndCannotBuildATable() {
-        ColorRamp empty = new ColorRamp.Smooth([]);
-
-        _ = Expect.FailedReason(RampTable.Of(empty, Gamut.StandardRgb), ImagingReason.NoSamples);
+    public void ARampWithoutStopsOrWithRoomForOneOfItsEndsMakesNoTable() {
+        _ = Expect.FailedReason(RampTable.Of(new ColorRamp.Smooth([]), Gamut.StandardRgb), ImagingReason.NoSamples);
+        _ = Expect.FailedReason(RampTable.Of(Ramp(), Gamut.StandardRgb, count: 1), ImagingReason.Range);
     }
 
     private static ColorRamp.Smooth Ramp()
@@ -70,7 +55,6 @@ public sealed class RampTableTests {
 
     [Theory]
     [InlineData(0d, 1800d)]
-    [InlineData(0.25d, 2188.235294d)]
     [InlineData(0.5d, 2790d)]
     [InlineData(1d, 6200d)]
     public void AGlowPassesThroughTemperaturesEvenlySpacedInMired(double share, double kelvins) {

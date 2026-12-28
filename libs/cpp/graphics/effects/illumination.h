@@ -44,7 +44,7 @@ struct Illumination {
 
     auto edge(const float2 slope) const -> float { return metal::mix(held.shade, 1.0F, metal::saturate(metal::dot(slope, float2(held.bearing)))); }
 
-    auto room(const float3 direction, const float spread) const -> float3 { return shading::studio_radiance(held.studio, float3(direction.x, direction.z, -direction.y), spread); }
+    auto room(const float3 direction, const float spread) const -> float3 { return shading::Studio{held.studio}.radiance(float3(direction.x, direction.z, -direction.y), M_PI_F * spread * spread); }
 
     auto reflected(const float3 normal, const float index, const float slope_variance, const float3 view = float3(0.0F, 0.0F, 1.0F)) const -> float3 {
         const metal::float3x3 frame = shading::basis(normal);

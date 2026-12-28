@@ -16,7 +16,7 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_sprite_shape : u
     effect_sprite_shape_disc MEANING("Round, fading toward its rim over the softness"),
     effect_sprite_shape_sphere MEANING("Round and lit from one side, with a surface that bulges toward the eye"),
     effect_sprite_shape_sheet MEANING("The whole piece between its half axes, as paper or a grain of a picture"),
-    effect_sprite_shape_gaussian MEANING("Bell whose half axes reach three deviations"),
+    effect_sprite_shape_gaussian MEANING("Bell whose half axes are three deviations long, drawn as far as the support"),
     effect_sprite_shape_picture MEANING("One of the caller's pictures over the piece, its colors premultiplied"),
     effect_sprite_shape_outline MEANING("One of the caller's pictures of distance to an outline, in half axes and negative inside. Crisp at any size")
 } effect_sprite_shape;
@@ -56,6 +56,7 @@ typedef struct SUBJECT(form) effect_sprites {
     float finished PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of light from behind at which a pixel is done") USUAL(0.0F, 0.01F);
     float contact PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Distance before a surface over which a sprite fades into it. 0 for a sharp cut") USUAL(0.0F, 0.5F);
     float fill PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light on a sphere that comes from every side") USUAL(0.1F, 0.6F);
+    float support PARAMETER(parameter_unit_one, 1.0F, 8.0F, "Deviations at which a bell ends. A longer one ends more softly and meets more pixels") USUAL(3.0F, 4.0F);
     packed_float3 sun SUPPLIED("Unit direction from a sphere to its light: right, up and toward the eye");
     shading_camera_view view SUPPLIED("Camera the sprites were placed by, and how the depth already drawn is stored");
     effect_froxels froxels SUPPLIED("How the slices of the volumes the sprites stand in are cut");
@@ -90,12 +91,12 @@ typedef struct effect_sprite_grid {
 } effect_sprite_grid;
 
 static_assert(sizeof(effect_sprite) == 80U && alignof(effect_sprite) == 4U && __builtin_offsetof(effect_sprite, light) == 64U);
-static_assert(sizeof(effect_sprites) == 212U && alignof(effect_sprites) == 4U && __builtin_offsetof(effect_sprites, view) == 44U);
+static_assert(sizeof(effect_sprites) == 216U && alignof(effect_sprites) == 4U && __builtin_offsetof(effect_sprites, view) == 48U);
 static_assert(sizeof(effect_sprite_grid) == 68U && alignof(effect_sprite_grid) == 4U);
 
 // --- [PRESETS]
 
-PRESET effect_sprites effect_sprites_standard = {.tiles = 8U, .rounds = 16U, .taps = 8U, .finished = 0x1p-9F, .fill = 0.3F, .sun = {0.0F, 0.0F, 1.0F}};
+PRESET effect_sprites effect_sprites_standard = {.tiles = 8U, .rounds = 16U, .taps = 8U, .finished = 0x1p-9F, .fill = 0.3F, .support = 3.0F, .sun = {0.0F, 0.0F, 1.0F}};
 
 #ifndef __METAL_VERSION__
 

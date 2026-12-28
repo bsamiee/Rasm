@@ -1,6 +1,5 @@
 using CsCheck;
 using Rasm.Imaging.Patterns;
-using Rasm.Testing;
 using Xunit;
 
 namespace Rasm.Imaging.Tests.Patterns;

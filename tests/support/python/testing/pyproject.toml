@@ -3,7 +3,7 @@
 [project]
 name              = "rasm-testing"
 version           = "0.1.0"
-description       = "Shared pytest fixtures, assertions, and benchmark oracles"
+description       = "Shared pytest fixtures, assertions and benchmark measurements"
 classifiers       = ["Private :: Do Not Upload"]
 import-names      = ["rasm.testing"]
 import-namespaces = ["rasm"]

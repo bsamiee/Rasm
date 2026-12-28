@@ -147,7 +147,7 @@ internal sealed class SessionPanes<TState>(
             => declared.Arranged(state).Map(arranged => Kept(new PaneContent(Slots.Tools, Placed(arranged.Place), Tier.Panel, new ToolPanel<TState>(declared with {
                 Tools = declared.Tools.Map(tool => current.Exists(shown => shown.Key == tool.Key) ? tool with { Groups = compose(tool).Strict() } : tool),
             }, snapshot, Bounded(new Key.Named(nameof(SessionLayout.Tool)), Some(layout.Tool), static (next, tool) => next with { Tool = tool })) {
-                Arranged = arranged,
+                Layout = arranged,
                 Query = Some(query),
             }) {
                 Width = arranged.Width,

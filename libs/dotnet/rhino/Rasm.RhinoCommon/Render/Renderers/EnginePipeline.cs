@@ -38,17 +38,17 @@ internal sealed class EnginePipeline : RenderPipeline {
                 _endingThread = Environment.CurrentManagedThreadId;
                 try {
                     return Finished(window, outcome.Match(
-                        Succ: static _ => rhino_render_outcome.completed,
-                        Fail: static error => error.Is(Errors.Cancelled) ? rhino_render_outcome.canceled : rhino_render_outcome.failed));
+                        Succ: static _ => rhino_render_session_command.complete,
+                        Fail: static error => error.Is(Errors.Cancelled) ? rhino_render_session_command.cancel : rhino_render_session_command.fail));
                 } finally {
                     (_endingThread, _running) = (0, false);
                 }
             });
 
-        private static Fin<Unit> Finished(RenderWindow window, rhino_render_outcome outcome)
+        private static Fin<Unit> Finished(RenderWindow window, rhino_render_session_command ending)
             => Native.Available
-                ? Native.Value<Unit>(window.SessionId, _ => HostNative.rhino_render_window_finish(window.SessionId, outcome), window)
-                : Try.lift(() => window.EndAsyncRender(outcome is rhino_render_outcome.failed
+                ? RenderSession.Command(window.SessionId, ending)
+                : Try.lift(() => window.EndAsyncRender(ending is rhino_render_session_command.fail
                     ? RenderWindow.RenderSuccessCode.Failed : RenderWindow.RenderSuccessCode.Completed)).Run();
 
         public override void StopRendering()

@@ -174,15 +174,11 @@ public static class Appearance {
 
     // --- [INDICATORS]
 
-    public static Preference<bool> SurfaceIndicators { get; } =
-        Preference.Of(IO.lift(static () => Indicators(None)).OnMainThread, static shown => IO.lift(() => Indicators(Some(shown))).OnMainThread.Map(static _ => unit));
+    public static Preference<bool> SurfaceIndicators { get; } = Preference.Of(
+        IO.lift(static () => ViewAids().Map(static held => held.uv_indicators)).OnMainThread, static shown => IO.lift(() => ViewAids(shown)).OnMainThread.Map(static _ => unit));
 
-    private static unsafe Fin<bool> Indicators(Option<bool> shown) => Native.Value<bool>(nameof(SurfaceIndicators), prior => Shown(shown, prior));
-
-    private static unsafe rhino_status Shown(Option<bool> shown, bool* prior) {
-        fixed (bool* wanted = shown.ToSeq().AsSpan())
-            return HostNative.rhino_uv_indicators_set(wanted, prior);
-    }
+    internal static unsafe Fin<rhino_view_aids> ViewAids(Option<bool> surfaceIndicators = default)
+        => Native.Value<rhino_view_aids>(nameof(ViewAids), prior => Native.Sent(surfaceIndicators, shown => HostNative.rhino_view_aids_exchange(shown, prior)));
 
     // --- [ICONS]
 

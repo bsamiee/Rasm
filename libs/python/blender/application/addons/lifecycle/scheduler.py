@@ -4,7 +4,8 @@ from collections.abc import Callable, Generator, Iterable
 from contextlib import AbstractContextManager, contextmanager, ExitStack, nullcontext
 from dataclasses import dataclass, field
 from functools import partial
-from itertools import accumulate, chain
+from itertools import accumulate, count
+import math
 from threading import current_thread, Event, Lock, main_thread
 from time import monotonic
 from typing import override, Protocol, runtime_checkable, Self, TYPE_CHECKING
@@ -109,9 +110,9 @@ def host_blocked(jobs: "Iterable[rna_enums.WmJobTypeItems]" = ("RENDER", "RENDER
 
 
 class Scheduler(AbstractContextManager["Scheduler"]):
-    """Owns a main-loop queue in the GUI and bounded synchronous work in background, refused while the operation that reached it locks the interface."""
+    """Owns a main-loop queue in the GUI and synchronous work in background, refused while the operation that reached it locks the interface."""
 
-    __slots__ = ("_background", "_backoff", "_blocked", "_listeners", "_lock", "_max_seconds", "_max_steps", "_min_interval", "_on_fault", "_queue", "_repeating", "_scope")
+    __slots__ = ("_background", "_backoff", "_blocked", "_listeners", "_lock", "_max_seconds", "_min_interval", "_on_fault", "_queue", "_repeating", "_scope")
 
     def __init__(
         self,
@@ -122,13 +123,12 @@ class Scheduler(AbstractContextManager["Scheduler"]):
         blocked: Callable[[], bool] = host_blocked,
         min_interval: float = 1 / 60,
         backoff: float = 0.05,
-        max_background_steps: int = 256,
-        max_background_seconds: float = 30.0,
+        max_background_seconds: float = math.inf,
     ) -> None:
-        """Sets native readiness, timer intervals, and background work bounds."""
+        """Sets native readiness and timer intervals, and the seconds after which background work still unfinished is refused, never by default."""
         self._on_fault, self._blocked, self._background = on_fault, blocked, bpy.app.background
         self._min_interval, self._backoff = max(min_interval, 0), max(backoff, 0)
-        self._max_steps, self._max_seconds = max_background_steps, max_background_seconds
+        self._max_seconds = max_background_seconds
         self._listeners, self._scope, self._lock = listeners or EventListeners(), ExitStack(), Lock()
         self._queue: list[WorkStep] | None = [] if self._background else None
         self._repeating: dict[Callable[[], Outcome[float | None]], Callable[[], float | None]] | None = None
@@ -213,14 +213,14 @@ class Scheduler(AbstractContextManager["Scheduler"]):
 
     def _drain(self, request: WorkStep, queue: list[WorkStep], /) -> Outcome[None]:
         deadline, pause = monotonic() + self._max_seconds, Event().wait
-        periods = (deadline - monotonic() for _ in range(self._max_steps))
+        periods = (deadline - monotonic() for _ in count())
 
         def advanced(answer: Outcome[Option[WorkStep]], remaining: float) -> Outcome[Option[WorkStep]]:
             match answer:
                 case Ok(Some(work)):
                     active = self._queue is queue
                     if not active or remaining <= 0 or _interface_locked():
-                        return _refused(work, BlenderReason.LOCKED if active else BlenderReason.CANCELLED, "headless work bounds or file lifetime")
+                        return _refused(work, BlenderReason.LOCKED if active else BlenderReason.CANCELLED, "time for headless work or file lifetime")
                     if self._blocked():
                         pause(min(self._backoff, remaining))
                         return answer
@@ -229,7 +229,7 @@ class Scheduler(AbstractContextManager["Scheduler"]):
                     return answer
 
         initial: Outcome[Option[WorkStep]] = Ok(Some(request))
-        answers: Iterable[Outcome[Option[WorkStep]]] = accumulate(chain(periods, (0.0,)), advanced, initial=initial)
+        answers: Iterable[Outcome[Option[WorkStep]]] = accumulate(periods, advanced, initial=initial)
         return next(answer for answer in answers if answer.to_option().bind(lambda work: work).is_none()).map(lambda _: None)
 
     def repeat(self, step: Callable[[], Outcome[float | None]], /, *, after: float = 0.0, persistent: bool = True) -> None:

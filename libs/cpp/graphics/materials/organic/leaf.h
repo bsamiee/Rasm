@@ -485,7 +485,7 @@ inline auto material_leaf_change::passed(const Surface_location at, const Leaf_n
     const float taken = answered(course, age, share);
     const auto turned = [&] {
         const float drawn = flaming > 0.0F ? flaming * veins.resolved * normal_quantile(unit_draws(veins.interval, field, 7U).x) : 0.0F;
-        const float stray = drawn + (mottling * mottle > 0.0F ? mottling * rough(at, mottle, brownian, field).value : 0.0F);
+        const float stray = drawn + (mottling * mottle > 0.0F ? mottling * rough(at, patch_wavelength * mottle, brownian, field).value : 0.0F);
         const float late = held_back * metal::exp(-safe_div(veins.veins.nearest.value, guard, INFINITY));
         const float distance = from[uint(origin)];
         const float order = spread ? normal_survival(inward * distance * distance + stray - late) : distance / (reach * metal::exp2(stray)) * (1.0F + late);

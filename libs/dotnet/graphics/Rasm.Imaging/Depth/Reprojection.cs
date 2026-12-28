@@ -43,6 +43,9 @@ public closed record Reprojection : ProceduralField {
 
         [Description("Meters between surfaces that hide one another")]
         public float Discontinuity { get; init; } = 1f;
+
+        [Description("Noise between the moments, another draw of it for another frame")]
+        public HashSeed Seed { get; init; }
     }
 
     [Description("Pixels from each point to its place under the previous camera, trust from 0 to 1, and the change of distance in meters")]

@@ -94,8 +94,8 @@ typedef struct SUBJECT(pattern) effect_background_ornament {
 typedef struct SUBJECT(light) effect_background_studio {
     effect_background_grain grain;
     effect_background_mixing mixing;
-    packed_float2 pool MEANING("Share of the bounds the light on the floor sits at");
-    float horizon MEANING("Share of the height at which wall and floor meet");
+    packed_float2 pool PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Share of the bounds the light on the floor sits at") LANES("across", "down") USUAL(0.0F, 1.0F);
+    float horizon PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Share of the height at which wall and floor meet") USUAL(0.0F, 1.0F);
     float curve PARAMETER(parameter_unit_one, 0.0001F, INFINITY, "Share of the height over which the sweep turns") USUAL(0.02F, 0.5F);
     float radius PARAMETER(parameter_unit_one, 0.0001F, INFINITY, "Radius of that light as a share of the height") USUAL(0.1F, 1.5F);
     float contact PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Depth of the shadow under the subject");
@@ -105,18 +105,18 @@ typedef struct SUBJECT(light) effect_background_studio {
 } effect_background_studio;
 
 typedef struct SUBJECT(pattern) effect_background_curtains {
-    float altitude MEANING("Share of the height at which the first curtain ends");
+    float altitude PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Share of the height at which the first curtain ends") USUAL(0.0F, 1.0F);
     float height PARAMETER(parameter_unit_one, 0.0001F, INFINITY, "Share of the height over which a curtain fades upward") USUAL(0.02F, 0.6F);
     float folds PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Folds across the width") USUAL(0.5F, 12.0F);
     float intensity PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Light of the curtains") USUAL(0.0F, 2.0F);
     float phase PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a loop of the motion");
     uint32_t seed;
-    packed_float2 hem MEANING("Where the lower edge starts and where it is whole, as shares of the height");
+    packed_float2 hem PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Where the lower edge starts and where it is whole, as shares of the height") LANES("start", "whole") USUAL(0.0F, 1.0F);
     float spacing PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Share of the height between curtains") USUAL(0.0F, 0.3F);
     float noise PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Depth of the folds as a share of the height") USUAL(0.0F, 0.5F);
     float ripple PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Depth of the wave along the lower edge") USUAL(0.0F, 0.1F);
     float ripple_rate PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Those waves across the width") USUAL(0.0F, 6.0F);
-    float drift MEANING("How much faster each curtain folds than the one before it");
+    float drift PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "How much faster each curtain folds than the one before it") USUAL(0.0F, 1.0F);
     float flow PARAMETER(parameter_unit_one, 0.0F, INFINITY, "How far the folds change over a loop") USUAL(0.0F, 3.0F);
     float attenuation PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Light each curtain loses to those before it") USUAL(0.0F, 2.0F);
     float rays PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Rays in a fold") USUAL(0.0F, 20.0F);
@@ -136,7 +136,7 @@ typedef struct SUBJECT(pattern) effect_background_silk {
     effect_background_grain grain;
     effect_background_mixing mixing;
     uint32_t colors PARAMETER(parameter_unit_one, 1, effect_background_most_colors, "Colors from the trough of a fold to its crest, evenly spaced and as sharp as they are stated");
-    packed_float4 lamp MEANING("Direction toward the lamp, and half the angle it covers in radians");
+    packed_float4 lamp PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Direction toward the lamp, and half the angle it covers in radians") LANES("across", "down", "toward", "half angle");
     float scale PARAMETER(parameter_unit_one, 0.0001F, INFINITY, "Radians of folds across the height") USUAL(1.0F, 40.0F);
     float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Direction the threads run");
     float folds PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Depth of the folds the lamp sees") USUAL(0.0F, 1.0F);
@@ -155,21 +155,22 @@ typedef struct SUBJECT(pattern) effect_background_silk {
 
 typedef struct SUBJECT(pattern) effect_background_strands {
     float spread PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Share of the height the strands cover") USUAL(0.0F, 1.0F);
-    float amplitude MEANING("Share of the height a strand swings");
+    float amplitude PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Share of the height a strand swings") USUAL(0.0F, 0.5F);
     float width PARAMETER(parameter_unit_one, 0.0001F, INFINITY, "Share of the height of a strand") USUAL(0.0005F, 0.02F);
-    float center MEANING("Share of the height the middle strand sits at");
+    float center PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Share of the height the middle strand sits at") USUAL(0.0F, 1.0F);
     float intensity PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Light of the strands") USUAL(0.0F, 2.0F);
     float phase PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a loop of the motion");
     uint32_t strands PARAMETER(parameter_unit_one, 1, effect_background_most_strands, "Strands beside each other");
     uint32_t seed;
-    float sway MEANING("Swing of the wave that runs along the strands, as a share of the amplitude");
+    float sway PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Swing of the wave that runs along the strands, as a share of the amplitude") USUAL(0.0F, 1.0F);
     float ripple PARAMETER(parameter_unit_radian, 0.0F, INFINITY, "Turn of that wave across the width") USUAL(0.0F, 20.0F);
     float stagger PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn of it between neighboring strands") USUAL(0.0F, 3.2F);
     float core PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Light inside a strand") USUAL(0.0F, 2.0F);
     float halo PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Light around a strand") USUAL(0.0F, 1.0F);
     float halo_width PARAMETER(parameter_unit_one, 0.0001F, INFINITY, "Reach of that light in widths of a strand") USUAL(1.0F, 20.0F);
-    packed_float2 first MEANING("Bends of the first strand across the width, and how far they change over a loop");
-    packed_float2 last MEANING("The same for the last strand");
+    packed_float2 first PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Bends of the first strand across the width, and how far they change over a loop") LANES("bends", "change")
+        USUAL(0.0F, 6.0F);
+    packed_float2 last PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "The same for the last strand") LANES("bends", "change") USUAL(0.0F, 6.0F);
 } effect_background_strands;
 
 typedef struct SUBJECT(pattern) effect_background_ridges {
@@ -177,11 +178,11 @@ typedef struct SUBJECT(pattern) effect_background_ridges {
     float haze PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Optical depth of the air to the farthest ridge") USUAL(0.0F, 4.0F);
     float frequency PARAMETER(parameter_unit_one, 0.0001F, INFINITY, "Peaks across the width") USUAL(0.5F, 8.0F);
     float sun PARAMETER(parameter_unit_one, 0.0F, INFINITY, "How fast a slope darkens downward, per height") USUAL(0.0F, 2.0F);
-    float travel MEANING("Widths the view has moved. It never repeats, so the host does not wrap it");
+    float travel PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Widths the view has moved. It never repeats, so the host does not wrap it");
     uint32_t layers PARAMETER(parameter_unit_one, 1, effect_background_most_ridges, "Ridges behind each other");
     uint32_t seed;
-    float horizon MEANING("Share of the height the nearest ridge stands at");
-    float rise MEANING("Share of the height the farthest ridge stands above it");
+    float horizon PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Share of the height the nearest ridge stands at") USUAL(0.0F, 1.0F);
+    float rise PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Share of the height the farthest ridge stands above it") USUAL(0.0F, 0.6F);
     float relief PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Share of the height of a peak") USUAL(0.0F, 0.6F);
     float parallax PARAMETER(parameter_unit_one, 0.0F, INFINITY, "How much slower and finer the farthest ridge is") USUAL(0.0F, 8.0F);
     float shade PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Darkness at the foot of a slope");
