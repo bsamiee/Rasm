@@ -61,8 +61,8 @@ internal sealed record Outlet(Seq<Port> Ports, Func<EnvIO, object?, Fin<Iteratio
             };
 
         private Outlet Emitted<T>() where T : notnull
-            => Wire.For<T>(Side.Output).Match(
-                Some: wire => Single<T>(slot, wire, Access.Item, static Fin<object?> (held) => held),
+            => PortCodec.For<T>(Side.Output).Match(
+                Some: codec => Single<T>(slot, codec, Access.Item, static Fin<object?> (held) => held),
                 None: () => slot.Holds(typeof(T)) ? Failed(slot.Repeated(typeof(T)))
                     : typeof(T).IsAssignableTo(typeof(Shapes)) ? Shaping<T>(slot, StateShape.Of<T>())
                     : Slot.Element(typeof(T)).Map(inner => inner.Read(new Carried(slot, typeof(T)))).IfNone(() => StateShape.Of<T>() switch {
@@ -104,22 +104,22 @@ internal sealed record Outlet(Seq<Port> Ports, Func<EnvIO, object?, Fin<Iteratio
 
     private sealed class Carried(Slot slot, Type carrier) : IShapeReader<Outlet> {
         public Outlet Read<T>() where T : notnull
-            => Wire.For<T>(Side.Output).Map(wire => carrier switch {
-                var type when type == typeof(Option<T>) => Single<T>(slot, wire, Access.Item, static held => Conversions.Cast<Option<T>>(held, typeof(T))
+            => PortCodec.For<T>(Side.Output).Map(codec => carrier switch {
+                var type when type == typeof(Option<T>) => Single<T>(slot, codec, Access.Item, static held => Conversions.Cast<Option<T>>(held, typeof(T))
                     .Map(static option => option.Match(Some: static object? (value) => value, None: static () => null))),
-                var type when type.GetGenericTypeDefinition() == typeof(Tagged<,>) => StateShape.Of(type.GenericTypeArguments[1]).Read(new Untagging<T>(slot, wire)),
-                _ => Single<T>(slot, wire, Slot.AccessOf<T>(carrier), static Fin<object?> (value) => value),
+                var type when type.GetGenericTypeDefinition() == typeof(Tagged<,>) => StateShape.Of(type.GenericTypeArguments[1]).Read(new Untagging<T>(slot, codec)),
+                _ => Single<T>(slot, codec, Slot.AccessOf<T>(carrier), static Fin<object?> (value) => value),
             }).IfNone(() => Failed(slot.Missing(typeof(T))));
     }
 
-    private sealed class Untagging<TItem>(Slot slot, Wire wire) : IShapeReader<Outlet> where TItem : notnull {
+    private sealed class Untagging<TItem>(Slot slot, PortCodec codec) : IShapeReader<Outlet> where TItem : notnull {
         public Outlet Read<T>() where T : notnull
-            => Single<TItem>(slot, wire, Access.Item, static held => Conversions.Cast<Tagged<TItem, T>>(held, typeof(TItem))
+            => Single<TItem>(slot, codec, Access.Item, static held => Conversions.Cast<Tagged<TItem, T>>(held, typeof(TItem))
                 .Bind(static tagged => tagged.ToPear()).Map(static object? (pear) => pear));
     }
 
-    private static Outlet Single<T>(Slot slot, Wire wire, Access access, Func<object?, Fin<object?>> shape) where T : notnull {
-        Port<T> port = (slot with { Fallback = None }).Leaf<T>(access, Requirement.MayBeMissing, wire);
+    private static Outlet Single<T>(Slot slot, PortCodec codec, Access access, Func<object?, Fin<object?>> shape) where T : notnull {
+        Port<T> port = (slot with { Fallback = None }).Leaf<T>(access, Requirement.MayBeMissing, codec);
         return new([port], (_, value) => shape(value).Map(held => new IterationResult(at => at.Assigned(port, held)))) { Project = shape };
     }
 
@@ -134,8 +134,8 @@ internal sealed record Outlet(Seq<Port> Ports, Func<EnvIO, object?, Fin<Iteratio
 
     private sealed class Items(Slot slot, Type carrier, bool optional = false) : IShapeReader<Outlet> {
         public Outlet Read<T>() where T : notnull
-            => Wire.For<T>(Side.Output).Match(
-                Some: wire => Single<T>(slot, wire, Access.Twig, held => optional
+            => PortCodec.For<T>(Side.Output).Match(
+                Some: codec => Single<T>(slot, codec, Access.Twig, held => optional
                     ? Conversions.Cast<IEnumerable<Option<T>>>(held, carrier).Map(static object? (items) => items)
                     : Conversions.Cast<IEnumerable<T>>(held, carrier).Map(static object? (items) => items)),
                 None: () => (optional, StateShape.Of<T>()) switch {
@@ -148,14 +148,14 @@ internal sealed record Outlet(Seq<Port> Ports, Func<EnvIO, object?, Fin<Iteratio
 
     private sealed class Branches(Slot slot) : IShapeReader<Outlet> {
         public Outlet Read<T>() where T : notnull
-            => Wire.For<T>(Side.Output).Map(wire => Single<T>(slot, wire, Access.Tree, static held => Conversions.Cast<IEnumerable>(held, typeof(T))
+            => PortCodec.For<T>(Side.Output).Map(codec => Single<T>(slot, codec, Access.Tree, static held => Conversions.Cast<IEnumerable>(held, typeof(T))
                 .Map(static object? (rows) => Garden.TreeFromTwigs(rows.Cast<IEnumerable<T>>().Select(static row => Garden.TwigFromList(row))))))
                 .IfNone(() => Failed(slot.Missing(typeof(T))));
     }
 
     private sealed class Column(Slot slot) : IShapeReader<Outlet> {
         public Outlet Read<T>() where T : notnull
-            => Wire.For<T>(Side.Output).Map(wire => Single<T>(slot, wire, Access.Twig, static held => Conversions.Cast<Seq<Option<object>>>(held, typeof(T))
+            => PortCodec.For<T>(Side.Output).Map(codec => Single<T>(slot, codec, Access.Twig, static held => Conversions.Cast<Seq<Option<object>>>(held, typeof(T))
                 .Bind(static cells => cells.Traverse(static cell => cell.Traverse(static value => Conversions.Cast<T>(value)).As()).As())
                 .Map(static object? (items) => items))).IfNone(() => StateShape.Of<T>() is StateShape.Sequence sequence
                     ? Celled(sequence.Element.Read(new Branches(slot)), typeof(T))
@@ -167,8 +167,8 @@ internal sealed record Outlet(Seq<Port> Ports, Func<EnvIO, object?, Fin<Iteratio
 
     private sealed class Failures(Slot slot) : IShapeReader<Outlet> {
         public Outlet Read<T>() where T : notnull
-            => Wire.For<T>(Side.Output).Map(wire => {
-                Port<T> port = slot.Leaf<T>(Access.Twig, Requirement.MayBeMissing, wire);
+            => PortCodec.For<T>(Side.Output).Map(codec => {
+                Port<T> port = slot.Leaf<T>(Access.Twig, Requirement.MayBeMissing, codec);
                 return new Outlet([port], (_, value) =>
                     from source in Conversions.Cast<IEnumerable<Fin<T>>>(value, port.Key)
                     let results = toSeq(source).Strict()
@@ -229,7 +229,7 @@ internal sealed record Outlet(Seq<Port> Ports, Func<EnvIO, object?, Fin<Iteratio
     }
 
     private static Outlet Shaping<T>(Slot slot, StateShape shape) where T : notnull {
-        Port<GeometryBase> port = slot.Under(typeof(Shapes), nameof(Shapes.Geometry)).Leaf<GeometryBase>(Access.Twig, Requirement.MayBeMissing, new Wire<GeometryBase>());
+        Port<GeometryBase> port = slot.Under(typeof(Shapes), nameof(Shapes.Geometry)).Leaf<GeometryBase>(Access.Twig, Requirement.MayBeMissing, new PortCodec<GeometryBase>());
         Outlet named = Members(slot.Within(typeof(T)), shape is StateShape.Record { Source: PolyType.Abstractions.IObjectTypeShape source, Members: var declared }
             && Slot.Argument(typeof(T), typeof(Batch<>)).IsNone
             ? toSeq(source.Properties)

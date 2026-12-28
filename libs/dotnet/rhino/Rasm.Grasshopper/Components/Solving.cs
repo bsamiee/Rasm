@@ -204,7 +204,7 @@ public sealed class Solving : IProgress<double> {
 
     internal Fin<Unit> Assigned(Port port, object? value) {
         Port bound = Ports.Bound(Side.Output, port);
-        return Layout.Located(bound, Side.Output).Bind(index => bound.Wire.Write(this, index, bound, value));
+        return Layout.Located(bound, Side.Output).Bind(index => bound.Codec.Write(this, index, bound, value));
     }
 
     public IO<Unit> Show(Preview preview)

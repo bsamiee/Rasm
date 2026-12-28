@@ -67,9 +67,9 @@ internal sealed record Slot(Option<Name> Key = default, Option<string> Title = d
             Range = range || member.Range,
         };
 
-    internal Port<T> Leaf<T>(Access access, Requirement requirement, Wire wire) where T : notnull {
+    internal Port<T> Leaf<T>(Access access, Requirement requirement, PortCodec codec) where T : notnull {
         Option<T> stated = Fallback.Bind(static held => held switch { T value => Some(value), Option<T> option => option, _ => None });
-        Option<T> fallback = stated.Filter(_ => !wire.CanInitialize || Fallback.Exists(static held => held is T));
+        Option<T> fallback = stated.Filter(_ => !codec.CanInitialize || Fallback.Exists(static held => held is T));
         Name key = Named(typeof(T));
         return new() {
             Key = key,
@@ -78,10 +78,10 @@ internal sealed record Slot(Option<Name> Key = default, Option<string> Title = d
                 Help.IfNone(() => Naming.Format<T>(GrammarNumber.Singular, GrammarArticle.None, GrammarCasing.Upper))),
             Access = access,
             Requirement = Vacant ? Requirement.MayBeMissing : requirement,
-            Wire = wire,
+            Codec = codec,
             Default = fallback.Filter(_ => !Vacant),
             WhenEmpty = stated.Filter(_ => Vacant),
-            Initial = Fallback.Filter(_ => !Vacant && wire.CanInitialize).Bind(held => Wire<T>.Carried(access, held)),
+            Initial = Fallback.Filter(_ => !Vacant && codec.CanInitialize).Bind(held => PortCodec<T>.Carried(access, held)),
             Hint = Range.Bind(range => Port.Bounds(range.Low, range.High, fallback)),
             MemberPaths = Path.IsEmpty ? [] : [Path],
         };
@@ -106,14 +106,14 @@ internal sealed record Slot(Option<Name> Key = default, Option<string> Title = d
     internal static Access AccessOf<T>(Type container) where T : notnull
         => container == typeof(Tree<T>) ? Access.Tree : container == typeof(Twig<T>) ? Access.Twig : Access.Item;
 
-    internal static Wire<T> Selected<T>() where T : notnull {
+    internal static PortCodec<T> Selected<T>() where T : notnull {
         Seq<Preset<T>> presets = DerivedDefaults<T>.Presets;
-        return Wire.Choices(presets.Map(static preset => (preset.Name, preset.Info))).Map(
+        return PortCodec.Choices(presets.Map(static preset => (preset.Name, preset.Info))).Map(
             index => Conversions.Within(index, presets.Count).Map(_ => presets[index].Value),
             value => DerivedConversions.Placed(presets, value)) with { Presets = presets };
     }
 
-    internal static Wire<int> Chooser(StateShape.Cases cases) => Wire.Choices(cases.Variants.Map(static variant => (variant.Identifier, variant.Name)));
+    internal static PortCodec<int> Chooser(StateShape.Cases cases) => PortCodec.Choices(cases.Variants.Map(static variant => (variant.Identifier, variant.Name)));
 
     internal static Option<object> Instance(StateShape.Cases cases, int index)
         => Conversions.Present(cases.Variants[index].Shape is StateShape.Record { Members.IsEmpty: true } or StateShape.Value, cases.Instances)

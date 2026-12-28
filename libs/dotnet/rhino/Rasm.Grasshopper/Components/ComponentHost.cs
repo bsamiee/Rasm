@@ -48,7 +48,7 @@ internal sealed class ComponentHost {
         _kept = definition.Keeps(ports) ? Some(new KeptIterations(owner)) : None;
         _selections = Atom(owner.Parameters is null ? HashMap<GrasshopperIO.Name, int>() : Selections);
         _widgets = new(() => toHashMap(ports.Widgets.Map(seat => (seat.Id, seat.Widget.Shown(owner, seat, _pose)))
-            + (ports.HasPreview || ports.Outputs.Exists(static port => TypeAssistantServer.FindByType(port.Wire.Item) is IModelParts { Shades: true })
+            + (ports.HasPreview || ports.Outputs.Exists(static port => TypeAssistantServer.FindByType(port.Codec.Item) is IModelParts { Shades: true })
                 ? Seq<(string, WidgetInstances)>((GrasshopperIO.Name.Empty.ToString(), new SolvedPreview(owner))) : [])));
         _ = created && owner.Parameters is not null ? Initialized() : unit;
         _ = owner is ModularComponent { ModularInputs: not null } modular ? ParameterLayout.Remembered(modular) : unit;
@@ -66,7 +66,7 @@ internal sealed class ComponentHost {
         Owner.Threading = _definition.Threading;
         Owner.IconMode = _definition.IconMode;
         Seq<IParameter> parameters = [.. Owner.Parameters.Inputs, .. Owner.Parameters.Outputs];
-        return _definition.Mixing.Applied(Owner, key => parameters.Find(parameter => Wire.Keyed(parameter) == key)
+        return _definition.Mixing.Applied(Owner, key => parameters.Find(parameter => PortCodec.Keyed(parameter) == key)
             .Map(static parameter => parameter.InstanceId).IfNone(Guid.Empty));
     }
 
@@ -89,7 +89,7 @@ internal sealed class ComponentHost {
     private Unit UpdatedSelections(HashMap<GrasshopperIO.Name, int> selections) => ignore(_selections.Swap(_ => selections));
 
     private Seq<(GrasshopperIO.Name Key, AbstractParameter Input, IParameter<int> Typed)> Choosers
-        => Ports.CaseChoosers.IsEmpty ? [] : toSeq(Owner.Parameters.Inputs).Choose(parameter => (Wire.Keyed(parameter), parameter) switch {
+        => Ports.CaseChoosers.IsEmpty ? [] : toSeq(Owner.Parameters.Inputs).Choose(parameter => (PortCodec.Keyed(parameter), parameter) switch {
             (var key, IParameter<int> typed and AbstractParameter input) when Ports.CaseChoosers.Contains(key) && Editable(typed)
                 => Some((key, input, typed)),
             _ => None,
@@ -108,7 +108,7 @@ internal sealed class ComponentHost {
     private Unit Revealed(ModularComponent owner, HashMap<GrasshopperIO.Name, int> previous, HashMap<GrasshopperIO.Name, int> choices, Option<ActionList> group) {
         ModularList inputs = owner.ModularInputs;
         ActionList actions = group.IfNone(static () => ActionList.Empty);
-        _ = toSeq(inputs.AllParameters).Choose((index, parameter) => Ports.CaseInputs.Find(Wire.Keyed(parameter))
+        _ = toSeq(inputs.AllParameters).Choose((index, parameter) => Ports.CaseInputs.Find(PortCodec.Keyed(parameter))
                 .Filter(branches => branches.Exists(branch => branch.Exists(row => choices.Find(row.Chooser) != previous.Find(row.Chooser))))
                 .Bind(branches => Visible(branches, choices))
                 .Filter(shown => shown != inputs.IsVisible(index))

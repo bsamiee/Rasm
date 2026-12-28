@@ -58,7 +58,7 @@ internal sealed record ParameterBinding(Option<IParameter> Parameter, Access Acc
            from coincident in Fault.Unless(covered.ForAll(held => Coincides(actual, held.GetCoverage(coverage))), RhinoReason.Mismatched, port.Key)
            select Of(parameter, coverage.Access,
                covered.Map(held => coverage.Access is Access.Tree ? FirstSite : new Site(held.Paths[coverage.TwigIndex], int.Max(0, coverage.ItemIndex)))
-                   || Conversions.Present(tree.ForAll(static held => held.PathCount is 0), FirstSite), locked: !port.Wire.CanInitialize) with {
+                   || Conversions.Present(tree.ForAll(static held => held.PathCount is 0), FirstSite), locked: !port.Codec.CanInitialize) with {
                Meta = Optional((actual as IPear)?.Meta),
            };
 

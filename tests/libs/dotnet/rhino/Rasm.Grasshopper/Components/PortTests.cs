@@ -292,7 +292,7 @@ public sealed class PortTests {
     public Task AnEmptySocketOfARecordCaseNamesTheDefaultThatAppliesOnceTheCaseIsSupplied()
         => RhinoHost.RunAsync((
             from graph in Definition.With<Fading>()
-            let inputs = toHashMap(toSeq(graph.Component.Parameters.Inputs).Map(static input => (Wire.Keyed(input).Label, input)))
+            let inputs = toHashMap(toSeq(graph.Component.Parameters.Inputs).Map(static input => (PortCodec.Keyed(input).Label, input)))
             from filled in graph.Document.Edit(("Fill", "Edge"), DocumentEdit.SetData(inputs["fade_Beside_Edge"],
                 Garden.TreeFromList<Curve>([new LineCurve(Point3d.Origin, new Point3d(1, 0, 0))])))
             from faded in Definition.Solved<double>(graph)

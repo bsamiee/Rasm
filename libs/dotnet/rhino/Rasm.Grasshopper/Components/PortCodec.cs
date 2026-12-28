@@ -19,15 +19,15 @@ namespace Rasm.Grasshopper.Components;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public abstract record Wire {
+public abstract record PortCodec {
     private protected static readonly Guid s_genericIoId = ObjectProxies.StandardParameterIoId(typeof(object));
 
     internal const string KeyName = "Port.Key";
 
     internal Seq<Guid> Pins { get; init; }
-    internal Option<Wire> Carrier { get; init; }
+    internal Option<PortCodec> Carrier { get; init; }
     public abstract Type Item { get; }
-    internal Wire Storage => Carrier.Map(static wire => wire.Storage).IfNone(this);
+    internal PortCodec Storage => Carrier.Map(static codec => codec.Storage).IfNone(this);
     public Type Host => Storage.Item;
     public bool CanInitialize { get; internal init; } = true;
     public bool CanWrite { get; internal init; } = true;
@@ -57,11 +57,11 @@ public abstract record Wire {
 
     // --- [STANDARDS]
 
-    public static Option<Wire<T>> For<T>(Side side) where T : notnull
-        => TypeDefinition.Declared<T>().IsSome || IsStandard(typeof(T)) ? Some(new Wire<T>())
-            : HostValues.For(side, typeof(T)).Bind(static held => Optional(held as Wire<T>));
+    public static Option<PortCodec<T>> For<T>(Side side) where T : notnull
+        => TypeDefinition.Declared<T>().IsSome || IsStandard(typeof(T)) ? Some(new PortCodec<T>())
+            : HostValues.For(side, typeof(T)).Bind(static held => Optional(held as PortCodec<T>));
 
-    public static Wire<int> Choices(params Seq<(string Name, string Info)> options)
+    public static PortCodec<int> Choices(params Seq<(string Name, string Info)> options)
         => new() { Indexed = true, Presets = options.Map(static (choice, index) => new Preset<int>(choice.Name, choice.Info, index)).Strict() };
 
     internal static Guid StandardIoId(Type type)
@@ -86,7 +86,7 @@ public abstract record Wire {
     internal static bool Repeats(Name candidate, Name key) => candidate.IsIndexed && string.Equals(candidate.Label, key.Label, StringComparison.Ordinal);
 }
 
-public sealed record Wire<T> : Wire where T : notnull {
+public sealed record PortCodec<T> : PortCodec where T : notnull {
     internal bool Indexed { get; init; }
     public Option<Func<Port, Parameter<T>>> Source { get; init; }
     public Seq<Preset<T>> Presets { get; init; }
@@ -128,20 +128,20 @@ public sealed record Wire<T> : Wire where T : notnull {
             : Carrier.IsNone ? tree
             : tree.MapPears((_, pear) => Encoded(context, pear), cancellationToken);
 
-    public Wire<TValue> ReadAs<TValue>(Func<T, Fin<TValue>> read) where TValue : notnull
+    public PortCodec<TValue> ReadAs<TValue>(Func<T, Fin<TValue>> read) where TValue : notnull
         => Mapped((_, value) => read(value), static (_, _) => Fault.Of(RhinoReason.Unwritable, typeof(TValue)), canInitialize: false) with { CanWrite = false };
 
-    public Wire<TValue> Map<TValue>(Func<T, Fin<TValue>> read, Func<TValue, Fin<T>> write) where TValue : notnull
+    public PortCodec<TValue> Map<TValue>(Func<T, Fin<TValue>> read, Func<TValue, Fin<T>> write) where TValue : notnull
         => Mapped((_, value) => read(value), (_, value) => write(value), CanInitialize);
 
-    public Wire<TValue> Map<TValue>(Func<Solving, T, Fin<TValue>> read, Func<Solving, TValue, Fin<T>> write) where TValue : notnull
+    public PortCodec<TValue> Map<TValue>(Func<Solving, T, Fin<TValue>> read, Func<Solving, TValue, Fin<T>> write) where TValue : notnull
         => Mapped(
             (context, value) => context.Match(Some: at => read(at, value), None: static () => Fault.Of(RhinoReason.Unavailable, typeof(TValue))),
             (context, value) => context.Match(Some: at => write(at, value), None: static () => Fault.Of(RhinoReason.Unavailable, typeof(TValue))), canInitialize: false);
 
-    private Wire<TValue> Mapped<TValue>(Func<Option<Solving>, T, Fin<TValue>> read, Func<Option<Solving>, TValue, Fin<T>> write, bool canInitialize) where TValue : notnull
+    private PortCodec<TValue> Mapped<TValue>(Func<Option<Solving>, T, Fin<TValue>> read, Func<Option<Solving>, TValue, Fin<T>> write, bool canInitialize) where TValue : notnull
         => new() {
-            Pins = Pins, Carrier = Some<Wire>(this), CanInitialize = canInitialize, CanWrite = CanWrite,
+            Pins = Pins, Carrier = Some<PortCodec>(this), CanInitialize = canInitialize, CanWrite = CanWrite,
             Decode = (at, held) => Decode(at, held).Bind(value => read(at, value)),
             Encode = (at, value) => write(at, value).Bind(written => Encode(at, written)),
         };

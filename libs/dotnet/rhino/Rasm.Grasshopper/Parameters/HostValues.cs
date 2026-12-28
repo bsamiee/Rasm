@@ -20,14 +20,14 @@ namespace Rasm.Grasshopper.Parameters;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class HostValues {
-    private static readonly HashMap<Type, Wire> s_wires = toHashMap(Seq<Wire>(
-        new Wire<Grasshopper2.Types.Shapes.Region>().Map(
+    private static readonly HashMap<Type, PortCodec> s_codecs = toHashMap(Seq<PortCodec>(
+        new PortCodec<Grasshopper2.Types.Shapes.Region>().Map(
             static region => Fault.Unless(region.OuterCount is 1, RhinoReason.Mismatched, region.OuterCount).Bind(_ => ReadRegion(region, 0)),
             static planar => CheckedRegion(Grasshopper2.Types.Shapes.Region.CreateFromCurves(planar.Boundary, [.. planar.Holes]), 1, planar.Holes.Count)),
-        new Wire<Transform>().Map(
+        new PortCodec<Transform>().Map(
             static value => Decomposition.Of(value, RhinoMath.ZeroTolerance),
             static value => Matrix(value.Composed)),
-        new Wire<Cage>().Map(
+        new PortCodec<Cage>().Map(
             static cage => ControlNet.Bezier([cage.UCount - 1, cage.VCount - 1, cage.WCount - 1], toSeq(
                 from w in Enumerable.Range(0, cage.WCount)
                 from v in Enumerable.Range(0, cage.VCount)
@@ -39,19 +39,19 @@ internal static class HostValues {
                        from v in Enumerable.Range(0, net.Axes[1].Count)
                        select Enumerable.Range(0, net.Axes[2].Count).Select(w => net[u, v, w].ToPoint3d()).ToArray(),
                 ]))),
-        new Wire<Grasshopper2.Types.Numeric.Angle>().Map<UnitsNet.Angle>(
+        new PortCodec<Grasshopper2.Types.Numeric.Angle>().Map<UnitsNet.Angle>(
             static angle => UnitsNet.Angle.FromRadians(Quantities.Exact(angle.Radians)),
             static angle => Grasshopper2.Types.Numeric.Angle.FromRadians(angle.Radians.ToDouble())),
-        new Wire<Transform>().Map(
+        new PortCodec<Transform>().Map(
             static transform => transform is { IsValid: true, IsRotation: true } ? Conversions.Turn(transform) : Fault.Of(RhinoReason.Mismatched, transform),
             static rotation => rotation is { IsValid: true, IsZero: false } && rotation.GetRotation(out Transform transform)
                 ? Matrix(transform) : Fault.Of(RhinoReason.Mismatched, rotation)),
-        new Wire<Colour>().Map<Unicolour>(static colour => ToUnicolour(colour), static colour => ToColour(colour)),
-        new Wire<Colour>().Map<Color>(static colour => colour.ToEto(), static color => Colour.FromEto(color)),
-        new Wire<Colour>().Map<System.Drawing.Color>(
+        new PortCodec<Colour>().Map<Unicolour>(static colour => ToUnicolour(colour), static colour => ToColour(colour)),
+        new PortCodec<Colour>().Map<Color>(static colour => colour.ToEto(), static color => Colour.FromEto(color)),
+        new PortCodec<Colour>().Map<System.Drawing.Color>(
             static colour => System.Drawing.Color.FromArgb(colour.ToEto().ToArgb()),
             static color => Colour.FromGdi(color)),
-        new Wire<Grasshopper2.Types.Shapes.Region> { Pins = [AbsoluteTolerancePin.Id] }.Map(
+        new PortCodec<Grasshopper2.Types.Shapes.Region> { Pins = [AbsoluteTolerancePin.Id] }.Map(
             static (_, region) => ReadSubject(region),
             static (at, planar) => at.Tolerance.Bind(tolerance => WriteRegion(planar, tolerance.Absolute))),
         Recognized(static (surface, tolerance) => Conversions.Present(surface.TryGetFiniteCylinder(out Cylinder cylinder, tolerance), cylinder), static cylinder => cylinder.ToRevSurface()),
@@ -60,21 +60,21 @@ internal static class HostValues {
         Quantity(1, UnitsNet.Length.FromMeters, static length => length.Meters),
         Quantity(2, UnitsNet.Area.FromSquareMeters, static area => area.SquareMeters),
         Quantity(3, UnitsNet.Volume.FromCubicMeters, static volume => volume.CubicMeters),
-        new Wire<Function>().ReadAs(static function => Fin.Succ(function.Y)),
-        new Wire<Function>().ReadAs<Law>(static function => new Law(function.Y)),
-        new Wire<Field>().ReadAs(static field => Capable(field, FieldType.Scalar).Map(static held => new Func<Point3d, double>(held.ScalarAt))),
-        new Wire<Field>().ReadAs(static field => Capable(field, FieldType.Vector).Map(static held => new Func<Point3d, Vector3d>(held.VectorAt))),
-        new Wire<Field>().ReadAs(static field => Capable(field, FieldType.Scalar)
+        new PortCodec<Function>().ReadAs(static function => Fin.Succ(function.Y)),
+        new PortCodec<Function>().ReadAs<Law>(static function => new Law(function.Y)),
+        new PortCodec<Field>().ReadAs(static field => Capable(field, FieldType.Scalar).Map(static held => new Func<Point3d, double>(held.ScalarAt))),
+        new PortCodec<Field>().ReadAs(static field => Capable(field, FieldType.Vector).Map(static held => new Func<Point3d, Vector3d>(held.VectorAt))),
+        new PortCodec<Field>().ReadAs(static field => Capable(field, FieldType.Scalar)
             .Map(static Geometry.ScalarField (held) => new Geometry.ScalarField.Function(point => held.ScalarAt(point.ToPoint3d()), None))),
-        new Wire<Deform>().ReadAs(static deform => Morphed(deform)),
-        new Wire<Deform>().ReadAs(static deform => Morphed(deform).Map(static morph => new Func<Point3d, Point3d>(morph.MorphPoint))),
-        new Wire<Deform>().ReadAs(static deform => Morphed(deform)
+        new PortCodec<Deform>().ReadAs(static deform => Morphed(deform)),
+        new PortCodec<Deform>().ReadAs(static deform => Morphed(deform).Map(static morph => new Func<Point3d, Point3d>(morph.MorphPoint))),
+        new PortCodec<Deform>().ReadAs(static deform => Morphed(deform)
             .Map(static RhinoCommon.Modeling.Deformation.Morph (morph) => new RhinoCommon.Modeling.Deformation.Morph.Host(morph))))
-        .Map(static wire => (wire.Item, wire)));
+        .Map(static codec => (codec.Item, codec)));
 
-    internal static Option<Wire> For(Side side, Type value) => s_wires.Find(value).Filter(wire => side is Side.Input || wire.CanWrite);
+    internal static Option<PortCodec> For(Side side, Type value) => s_codecs.Find(value).Filter(codec => side is Side.Input || codec.CanWrite);
 
-    internal static Option<Wire> Paired(Type value) => s_wires.Find(value).Filter(static wire => wire.CanInitialize && wire.CanWrite);
+    internal static Option<PortCodec> Paired(Type value) => s_codecs.Find(value).Filter(static codec => codec.CanInitialize && codec.CanWrite);
 
     internal static Unicolour ToUnicolour(Colour colour) => Oklab(colour.WithSpace(Grasshopper2.Types.Colour.Space.Oklab));
 
@@ -82,13 +82,13 @@ internal static class HostValues {
 
     private static Unicolour Oklab(Colour oklab) => new(ColourSpace.Oklab, oklab[0], oklab[1], oklab[2], oklab.Alpha);
 
-    private static Wire<TPrimitive> Recognized<TPrimitive>(Func<Surface, double, Option<TPrimitive>> read, Func<TPrimitive, Surface?> write) where TPrimitive : notnull
-        => new Wire<Surface> { Pins = [AbsoluteTolerancePin.Id] }.Map<TPrimitive>(
+    private static PortCodec<TPrimitive> Recognized<TPrimitive>(Func<Surface, double, Option<TPrimitive>> read, Func<TPrimitive, Surface?> write) where TPrimitive : notnull
+        => new PortCodec<Surface> { Pins = [AbsoluteTolerancePin.Id] }.Map<TPrimitive>(
             (at, surface) => at.Tolerance.Bind(tolerance => read(surface, tolerance.Absolute).ToFin(Fault.Of(RhinoReason.Mismatched, (surface.GetType(), typeof(TPrimitive))))),
             (_, primitive) => Optional(write(primitive)).ToFin(Fault.Of(RhinoReason.Invalid, primitive)));
 
-    private static Wire<TQuantity> Quantity<TQuantity>(int power, Func<UnitsNet.QuantityValue, TQuantity> made, Func<TQuantity, UnitsNet.QuantityValue> based) where TQuantity : notnull
-        => new Wire<double> { Pins = [UnitSystemPin.Id] }.Map(
+    private static PortCodec<TQuantity> Quantity<TQuantity>(int power, Func<UnitsNet.QuantityValue, TQuantity> made, Func<TQuantity, UnitsNet.QuantityValue> based) where TQuantity : notnull
+        => new PortCodec<double> { Pins = [UnitSystemPin.Id] }.Map(
             (at, number) => from valid in Fault.Unless(RhinoMath.IsValidDouble(number), RhinoReason.Invalid, number)
                             from unit in at.Length
                             from factor in Factor(unit, LengthUnit.Meters, power)

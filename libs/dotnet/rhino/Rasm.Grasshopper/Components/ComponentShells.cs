@@ -162,7 +162,7 @@ internal sealed class VariableHost<TDefinition> : Component, ICustomIoId, IPinCu
     private Seq<(Port Port, Placement.Repeated Repeat, Seq<int> Indices, int Start)> Groups {
         get {
             ILookup<string, int> indices = toSeq(Parameters.Inputs)
-                .Map(static (parameter, index) => (Key: Wire.Keyed(parameter), Index: index))
+                .Map(static (parameter, index) => (Key: PortCodec.Keyed(parameter), Index: index))
                 .Where(static row => row.Key.IsIndexed)
                 .ToLookup(static row => row.Key.Label, static row => row.Index, StringComparer.Ordinal);
             Seq<int> starts = toSeq(s_ports.Parameters.Map(port => port.Placement is Placement.Repeated ? indices[port.Key.Label].Count() : 1)
@@ -177,7 +177,7 @@ internal sealed class VariableHost<TDefinition> : Component, ICustomIoId, IPinCu
         => Groups.Find(group => group.Indices.Count < group.Repeat.Maximum && (group.Indices.IsEmpty
                 ? index == group.Start
                 : group.Indices.Exists(at => index == at || index == at + 1)))
-            .Map(group => Vacant(group.Port, group.Indices.Select(at => Wire.Keyed(Parameters.Input(at))).ToFrozenSet()));
+            .Map(group => Vacant(group.Port, group.Indices.Select(at => PortCodec.Keyed(Parameters.Input(at))).ToFrozenSet()));
 
     private static Port Vacant(Port port, FrozenSet<Name> keys)
         => port.RepeatedItem(Enumerable.Range(0, keys.Count + 1).First(number => !keys.Contains(port.Key.WithIndex(number))));
