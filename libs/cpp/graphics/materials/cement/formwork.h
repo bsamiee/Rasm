@@ -43,9 +43,8 @@ typedef struct ROLE(finish, 3.0F) SUBJECT(joints) material_lifts {
     auto spacings() const -> metal::array<Pattern_steps, 1> { return {{{float2(0.0F, height), float2(0.0F), 0.0F}}}; }
 
     auto laid(const Surface_location at, const Pattern_period period = {}) const -> struct Lift;
-
-    auto operator()(const Surface_state held) const -> Surface_state;
 #endif
+    STAGE
 } material_lifts;
 
 typedef struct SUBJECT(pattern) material_ties {
