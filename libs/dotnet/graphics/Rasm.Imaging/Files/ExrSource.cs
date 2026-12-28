@@ -210,7 +210,7 @@ public sealed class ExrSource {
                 from reader in use(IO.lift(() => _idle.TryTake(out ExrReader? held) ? IO.pure(held) : _bytes.Reader()).Flatten(), _idle.Add)
                 from bytes in use(() => MemoryOwner<byte>.Allocate(longest))
                 select (Reader: reader, Bytes: bytes),
-                (held, block) => _bytes.Decode(held.Reader, block, channel => sources.Any(lanes => ReferenceEquals(lanes.Source, channel) && !lanes.Pixels.IsEmpty), held.Bytes.Memory).Match(
+                (held, block) => _bytes.Decode(held.Reader, block, channel => sources.Any(lanes => string.Equals(lanes.Source.Name, channel.Name, StringComparison.Ordinal) && (!lanes.Pixels.IsEmpty || !lanes.Integers.IsEmpty)), held.Bytes.Memory).Match(
                     Succ: Fin<Unit> (_) => {
                         Paint(block.Region, wanted, held.Bytes.Span, sources, absent);
                         return unit;
