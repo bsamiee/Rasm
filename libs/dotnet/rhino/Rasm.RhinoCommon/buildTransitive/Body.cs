@@ -37,7 +37,7 @@ internal sealed class Body(string path, AssemblyLoadContext host, HashSet<string
 
     private static Assembly Open() {
         Assembly shell = typeof(Body).Assembly;
-        string file = shell.GetCustomAttributes<AssemblyMetadataAttribute>().Single(attribute => attribute.Key == nameof(Body)).Value!;
+        string file = shell.GetCustomAttributes<AssemblyMetadataAttribute>().Single(attribute => attribute.Key is nameof(Body)).Value!;
         string path = Path.GetFullPath(file, Path.GetDirectoryName(shell.Location)!);
         HashSet<string> shared = new(StringComparer.OrdinalIgnoreCase);
         foreach (Assembly assembly in shell.GetExportedTypes().Select(type => type.BaseType!.Assembly).Append(typeof(Rhino.PlugIns.PlugIn).Assembly).Append(typeof(object).Assembly).Distinct()) {
@@ -52,7 +52,7 @@ internal sealed class Body(string path, AssemblyLoadContext host, HashSet<string
     protected override Assembly? Load(AssemblyName assemblyName) {
         if (assemblyName.Name is not { } name) return null;
         if (shared.Contains(name)) return host.LoadFromAssemblyName(assemblyName);
-        if (_owner != null && _owner != this && _objectiveC.Contains(name)) return _owner.LoadFromAssemblyName(assemblyName);
+        if (_owner is { } owner && owner != this && _objectiveC.Contains(name)) return owner.LoadFromAssemblyName(assemblyName);
         string file = _resolver.ResolveAssemblyToPath(assemblyName) ?? Path.Join(_directory, assemblyName.CultureName, name + ".dll");
         if (File.Exists(file)) return LoadFromAssemblyPath(file);
         if (assemblyName.CultureName is { Length: > 0 } || name.EndsWith(".resources", StringComparison.OrdinalIgnoreCase)
@@ -67,12 +67,12 @@ internal sealed class Body(string path, AssemblyLoadContext host, HashSet<string
     protected override nint LoadUnmanagedDll(string unmanagedDllName) {
         if (_resolver.ResolveUnmanagedDllToPath(unmanagedDllName) is { } resolved) return LoadUnmanagedDllFromPath(resolved);
         if (Path.IsPathRooted(unmanagedDllName)) return File.Exists(unmanagedDllName) ? LoadUnmanagedDllFromPath(unmanagedDllName) : 0;
-        if (Path.GetFileName(unmanagedDllName) != unmanagedDllName) return 0;
-        string platform = OperatingSystem.IsMacOS() ? "osx" : OperatingSystem.IsWindows() ? "win" : "linux";
-        string extension = platform switch { "osx" => ".dylib", "win" => ".dll", _ => ".so" };
-        string[] stems = platform == "win" || unmanagedDllName.StartsWith("lib", StringComparison.Ordinal) ? [unmanagedDllName] : [unmanagedDllName, "lib" + unmanagedDllName];
-        string[] systems = [RuntimeInformation.RuntimeIdentifier, $"{platform}-{RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant()}", platform];
-        var directories = systems.Distinct().Select(system => Path.Join(_directory, "runtimes", system, "native")).Append(_directory);
+        if (!unmanagedDllName.Equals(Path.GetFileName(unmanagedDllName), StringComparison.Ordinal)) return 0;
+        string system = RuntimeInformation.RuntimeIdentifier;
+        string platform = system.Split('-')[0];
+        (string prefix, string extension) = platform switch { "osx" => ("lib", ".dylib"), "win" => ("", ".dll"), _ => ("lib", ".so") };
+        string[] stems = unmanagedDllName.StartsWith(prefix, StringComparison.Ordinal) ? [unmanagedDllName] : [unmanagedDllName, prefix + unmanagedDllName];
+        var directories = new[] { system, platform }.Select(held => Path.Join(_directory, "runtimes", held, "native")).Append(_directory);
         var files = from directory in directories
                     from stem in stems
                     from name in new[] { stem, stem + extension }
@@ -96,15 +96,15 @@ internal sealed class Body(string path, AssemblyLoadContext host, HashSet<string
                 [.. metadata.AssemblyReferences.Select(handle => metadata.GetString(metadata.GetAssemblyReference(handle).Name))]);
             foreach (CustomAttributeHandle handle in assembly.GetCustomAttributes()) {
                 CustomAttribute attribute = metadata.GetCustomAttribute(handle);
-                if (attribute.Constructor.Kind != HandleKind.MemberReference) continue;
+                if (attribute.Constructor.Kind is not HandleKind.MemberReference) continue;
                 EntityHandle parent = metadata.GetMemberReference((MemberReferenceHandle)attribute.Constructor).Parent;
-                if (parent.Kind != HandleKind.TypeReference || !metadata.StringComparer.Equals(metadata.GetTypeReference((TypeReferenceHandle)parent).Name, nameof(AssemblyMetadataAttribute))) continue;
+                if (parent.Kind is not HandleKind.TypeReference || !metadata.StringComparer.Equals(metadata.GetTypeReference((TypeReferenceHandle)parent).Name, nameof(AssemblyMetadataAttribute))) continue;
                 BlobReader reader = metadata.GetBlobReader(attribute.Value);
-                if (reader.ReadUInt16() == 1 && reader.ReadSerializedString() == "ObjectiveCClasses" && bool.TryParse(reader.ReadSerializedString(), out bool registered) && registered)
+                if (reader.ReadUInt16() is 1 && reader.ReadSerializedString() is "ObjectiveCClasses" && bool.TryParse(reader.ReadSerializedString(), out bool registered) && registered)
                     registrations.Add(name);
             }
         }
-        if (registrations.Count == 0) return;
+        if (registrations.Count is 0) return;
         Stack<string> pending = new(registrations);
         while (pending.TryPop(out string? name)) {
             if (!graph.TryGetValue(name, out var module) || !_objectiveC.Add(name)) continue;
@@ -112,7 +112,7 @@ internal sealed class Body(string path, AssemblyLoadContext host, HashSet<string
         }
         Guid[] modules = [.. _objectiveC.Order(StringComparer.OrdinalIgnoreCase).Select(name => graph[name].Id)];
         AppDomain domain = AppDomain.CurrentDomain;
-        lock (domain) {
+        lock (Default) {
             _owner = registrations.Select(domain.GetData).OfType<(Guid[] Modules, AssemblyLoadContext Owner)>()
                 .Select(entry => entry.Modules.SequenceEqual(modules) ? entry.Owner
                     : throw new FileLoadException($"{Name} and {entry.Owner.Name} require incompatible Objective-C dependencies. Install matching plug-in builds."))
