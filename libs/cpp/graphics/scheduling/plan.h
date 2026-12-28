@@ -216,8 +216,7 @@ struct scheduling_plan {
 typedef struct scheduling_request {
     uint32_t width MEANING("Pixels of the finished picture");
     uint32_t height;
-    uint32_t restarted MEANING("1 where no frame before this one is kept, as at a cut or after a pair changed its identity");
-    uint32_t reserved;
+    uint64_t kept MEANING("Pairs whose state from the frame before exists, a bit for each pair number. 0 at a cut. A pair whose identity changed has none");
     uint64_t held MEANING("Roles the caller has filled, a bit for each value of the operation's enumeration. Work that only leads to them is left out");
     uint64_t wanted MEANING("Roles the caller reads, a bit each, and only their work is stated. 0 for the finished picture");
 } scheduling_request;
