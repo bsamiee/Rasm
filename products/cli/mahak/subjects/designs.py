@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping
 from itertools import chain
+from pathlib import Path
 
 from expression import Ok
 import msgspec
@@ -9,8 +10,8 @@ import msgspec
 from rasm.mahak.rendering.drawings import Drawing
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.captures import Capture
-from rasm.mahak.subjects.sources import Provenance, Route, Stated
-from rasm.records.faults import combined, Outcome
+from rasm.mahak.subjects.sources import Lookup, Provenance, Route, Stated
+from rasm.records.faults import combined, keyed, Outcome
 from rasm.records.hashes import ContentHash
 from rasm.textures.materials.designs import Design
 from rasm.textures.materials.listing import stated
@@ -31,6 +32,7 @@ class Material(msgspec.Struct, frozen=True):
     """A material the library read with its fields, pictures and choice of variant."""
 
     design: Design
+    lookup: Lookup
 
     @property
     def stages(self) -> tuple[Mapping[str, object], ...]:
@@ -52,20 +54,24 @@ class Material(msgspec.Struct, frozen=True):
     def shown(self, subject: str, /) -> Outcome[Mapping[str, Drawing]]:
         """Names a drawing by the design, the library and every picture, rebasing the paths for the worker."""
         design, native = self.design, self.design.library.native
-        pictures = dict.fromkeys(design.folder / image.path for image in design.images if image.path)
-        paths = {path: f"pictures/{number}{path.suffix}" for number, path in enumerate(pictures)}
-        edits = {image.place: {"path": paths[design.folder / image.path]} for image in design.images if image.path}
+        names = dict.fromkeys(image.path for image in design.images if image.path)
 
-        def drawn(identity: ContentHash, revision: ContentHash, sent: Design, /) -> Mapping[str, Drawing]:
-            files = {file.name: file for file in native.files[0].parent.iterdir()}
-            origin = Provenance(
-                route=Route.CPU if native.queue is None else Route.GPU,
-                producer=native.files[0].name,
-                revision=revision.hex(),
-                specimen=subject,
-                input=design.text,
-                settings={"design": identity.hex()},
-            )
-            return {"": Drawing(name=identity.hex(), provenance=origin, files={**files, "design.json": sent.text.encode(), **{name: path for path, name in paths.items()}})}
+        def packed(pictures: Mapping[str, Path], /) -> Outcome[Mapping[str, Drawing]]:
+            paths = {path: f"pictures/{number}{path.suffix}" for number, path in enumerate(dict.fromkeys(pictures.values()))}
+            edits = {image.place: {"path": paths[pictures[image.path]]} for image in design.images if image.path}
 
-        return combined(design.identity(), native.identity, design.edited(edits) if edits else Ok(design)).map(drawn)
+            def drawn(identity: ContentHash, revision: ContentHash, sent: Design, /) -> Mapping[str, Drawing]:
+                files = {file.name: file for file in native.files[0].parent.iterdir()}
+                origin = Provenance(
+                    route=Route.CPU if native.queue is None else Route.GPU,
+                    producer=native.files[0].name,
+                    revision=revision.hex(),
+                    specimen=subject,
+                    input=design.text,
+                    settings={"design": identity.hex()},
+                )
+                return {"": Drawing(name=identity.hex(), provenance=origin, files={**files, "design.json": sent.text.encode(), **{name: path for path, name in paths.items()}})}
+
+            return combined(design.identity(files=pictures), native.identity, design.edited(edits) if edits else Ok(design)).map(drawn)
+
+        return keyed((name, self.lookup.found(name)) for name in names).bind(packed)

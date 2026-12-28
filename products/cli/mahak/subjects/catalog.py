@@ -163,7 +163,7 @@ class Catalog(Lookup, frozen=True, kw_only=True):
         """Reads and selects a design by the same library that forms it."""
         design = self.materials().bind(lambda library: Design.read(library, document, folder=self.folder))
         chosen = design.bind(lambda held: held.edited({"": Variant(place.said)})) if place.said else design
-        return chosen.map(lambda held: Subject(word=place.word, source=Material(held), medium=Medium.MATERIAL))
+        return chosen.map(lambda held: Subject(word=place.word, source=Material(held, self), medium=Medium.MATERIAL))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
