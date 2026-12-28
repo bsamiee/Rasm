@@ -15,7 +15,8 @@ GitHub Actions applies cloud changes and publishes releases. Run checks and suit
 - Use `nx dry-run <project>` for a local preview
 - Runner labels come from repository variable `CI_RUNNERS`, which the infrastructure stack writes from the pinned Forge plan
 - When GitHub retires a label the variable holds, run `nx deploy @rasm/infra` locally
-- Infrastructure applies before the apps, which read its outputs. Apps still deploy after a failed infrastructure step, and read the outputs of its last success
+- Infrastructure applies before the apps, which read its outputs
+- Apps still deploy after a failed infrastructure step, and read the outputs of its last success
 - Tailscale repeats a webhook event for 24 hours, so a path that moves loses none while its app deploys
 - `NX_ENABLED_PLUGINS` limits the graph to the plugins whose tools shell `deploy` holds
 - Google workload identity uses environment `deploy`
