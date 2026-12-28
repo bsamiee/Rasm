@@ -94,20 +94,20 @@ public static class MaterialEditor {
         private Row<MaterialDesign> Shared
             => new Group<MaterialDesign>(toSeq(Design.Fields.Filter(static field => field.Name.IsSome).OrderByDescending(static field => field.Record<field_value>().IsSome)).Map<Row<MaterialDesign>>(Stage)) {
                 Name = "Shared", Key = new Key.Named("fields"),
-                Actions = [Adding("Add field", static role => role is material_role.field, static (name, record, preset) => MaterialEdit.Field(name, record, preset))],
+                Actions = [Adding("Add field", static role => role is MaterialRole.Field, static (name, record, preset) => MaterialEdit.Field(name, record, preset))],
             };
 
         private Group<MaterialDesign> Listed(StageList list, string name)
             => new(Laid(list.Place)) {
                 Name = name, Key = new Key.Named(list.Place),
-                Actions = [Adding("Add stage", static role => role is not material_role.field and not material_role.part, (stage, record, preset) => MaterialEdit.Add(stage, record, preset, list))],
+                Actions = [Adding("Add stage", static role => role is not MaterialRole.Field and not MaterialRole.Part, (stage, record, preset) => MaterialEdit.Add(stage, record, preset, list))],
             };
 
         private Seq<Row<MaterialDesign>> Laid(string list)
             => toSeq(Design.Steps.Filter(step => step.Place.StartsWith($"{list}[", StringComparison.Ordinal) && step.Place.IndexOf(']', list.Length) == step.Place.Length - 1)
                 .DistinctBy(static step => step.Place)).Map<Row<MaterialDesign>>(Stage);
 
-        private static Command<MaterialDesign> Adding(string name, Func<material_role, bool> fits, Func<string, MaterialRecord, Option<MaterialPreset>, MaterialEdit> added)
+        private static Command<MaterialDesign> Adding(string name, Func<MaterialRole, bool> fits, Func<string, MaterialRecord, Option<MaterialPreset>, MaterialEdit> added)
             => Row.Choose<MaterialDesign, (MaterialRecord Record, Option<MaterialPreset> Preset)>(name,
                 held => held.Library.Map(static library => library.Listing.Records).IfFail([]).Filter(record => record.Role.Exists(fits))
                     .Bind(static record => record.Presets.IsEmpty ? Seq((record, Option<MaterialPreset>.None)) : record.Presets.Map(preset => (record, Some(preset)))),

@@ -131,7 +131,7 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
 
     [Description("Width one repeat spans to show the material, as its last substance asks")]
     public UnitsNet.Length Width
-        => (Steps.Filter(static step => step.Stage.Role == Some(material_role.substance)).Last || Steps.Last).Map(static step => step.Stage.Width).Filter(static width => width > 0f)
+        => (Steps.Filter(static step => step.Stage.Role == Some(MaterialRole.Substance)).Last || Steps.Last).Map(static step => step.Stage.Width).Filter(static width => width > 0f)
             .Map(static width => UnitsNet.Length.FromMeters(width)).IfNone(UnitsNet.Length.FromMeters(1d));
 
     private MaterialDesign(string text, Fin<Held> bound) => (_text, Bound) = (text, bound);
