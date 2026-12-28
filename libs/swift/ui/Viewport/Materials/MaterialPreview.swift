@@ -11,88 +11,138 @@ public import SwiftUI
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct MaterialPreview: View {
+    public enum Form: Hashable, Sendable {
+        case tile
+        case sphere
+        case cube
+
+        fileprivate func shape(of surface: MaterialSurface, spanning meters: Float) -> MaterialScene.Shape {
+            switch self {
+            case .tile:
+                var shape = MaterialScene.Shape(surface, as: .plane)
+                shape.thickness = 0.06 * meters
+                return shape
+            case .sphere: return MaterialScene.Shape(surface, as: .sphere)
+            case .cube: return MaterialScene.Shape(surface, as: .cube)
+            }
+        }
+    }
+
     private struct Request: Equatable, Sendable {
         let program: ObjectIdentifier
         let studio: ObjectIdentifier?
-        let views: material_view_flags
+        let form: Form
+        let framing: MaterialViewport.Framing
         let meters: Float
-        let pixels: Int
-    }
-
-    private struct Picture: Equatable, Sendable {
-        let texture: any MTLTexture
-
-        static func == (lhs: Self, rhs: Self) -> Bool { lhs.texture === rhs.texture }
+        let width: Int
+        let height: Int
+        let quality: MaterialViewport.Quality
     }
 
     @Environment(\.displayScale) private var scale
-    @Environment(\.theme) private var theme
-    @State private var displayed: (request: Request, result: Result<Picture, RenderingError>)?
+    @State private var viewport = MaterialViewport()
+    @State private var held: CameraPose?
+    @State private var picture: MaterialViewport.Picture?
+    @State private var failure: (request: Request, error: RenderingError)?
+    @GestureState private var turn = SIMD2<Double>.zero
+    @GestureState private var magnification: CGFloat = 1
     private let program: MaterialProgram
-    private let studio: Studio?
-    private let views: material_view_flags
+    private let form: Form
+    private let views: [material_view]
     private let meters: Float
-    private let maximum: Int
+    private let studio: Studio?
+    private let quality: MaterialViewport.Quality
 
-    public init(_ program: MaterialProgram, spanning meters: Float? = nil, views: material_view_flags = .whole, by studio: Studio? = nil, maximumPixels: Int? = nil) {
+    public init(
+        _ program: MaterialProgram, as form: Form = .tile, spanning meters: Float? = nil, seen views: [material_view] = [.face], by studio: Studio? = nil,
+        quality: MaterialViewport.Quality = MaterialViewport.Quality()
+    ) {
         self.program = program
-        self.studio = studio
+        self.form = form
         self.views = views
-        let width = meters ?? program.width
-        self.meters = width.isFinite ? width : 0
-        maximum = maximumPixels ?? Int.max
+        self.meters = meters ?? program.width
+        self.studio = studio
+        self.quality = quality
     }
 
     public var body: some View {
-        let columns = CGFloat(max(1, views.rawValue.nonzeroBitCount))
         GeometryReader { geometry in
-            let side = min(geometry.size.width / columns, geometry.size.height) * scale
-            let pixels = min(maximum, Int(exactly: side.rounded(.up)) ?? 0)
-            let request = Request(program: ObjectIdentifier(program), studio: studio.map(ObjectIdentifier.init), views: views, meters: meters, pixels: pixels)
-            ZStack {
-                switch displayed?.result {
-                case .success(let picture): surface(picture)
-                case .failure(let error): MaterialFailure(error: error)
-                case nil: EmptyView()
+            let request = request(filling: geometry.size)
+            ZStack(alignment: .bottom) {
+                picture.map(surface)
+                switch (failure, picture) {
+                case (let failure?, _): MaterialFailure(error: failure.error, isBrief: picture != nil)
+                case (nil, nil): ProgressView { Text("Rendering material", bundle: .module) }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                case (nil, .some): EmptyView()
                 }
-                switch displayed?.request == request {
-                case false: ProgressView { Text("Rendering material", bundle: .module) }
-                case true: EmptyView()
-                }
-            }.frame(maxWidth: .infinity, maxHeight: .infinity).task(id: request) {
-                switch displayed {
-                case (let prior, .failure(let error))? where prior == request && error.refusesResubmission: return
+            }.frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(.rect).gesture(orbit(over: geometry.size.height), isEnabled: views.count == 1).onTapGesture(count: 2) {
+                held = nil
+            }.task(id: request) {
+                switch failure {
+                case (let prior, let error)? where prior == request && error.refusesResubmission: return
                 default: await draw(request)
                 }
             }
-        }.aspectRatio(columns, contentMode: .fit)
+        }.aspectRatio(CGFloat(max(1, views.count)), contentMode: .fit)
     }
+
+    // --- [CAMERA]
+
+    private var pose: CameraPose? {
+        let reach = SIMD3(repeating: Double(meters) / 2)
+        return held ?? CameraPose(eye: SIMD3(0, 0, 1), target: .zero, up: SIMD3(0, 1, 0))?.fitted(to: BoundingBox(minimum: -reach, maximum: reach), aspect: 1)
+    }
+
+    private func orbit(over height: CGFloat) -> some Gesture {
+        let drag = DragGesture().updating($turn) { value, turn, _ in turn = angles(value.translation, over: height) }
+            .onEnded { value in held = moved(by: angles(value.translation, over: height), magnified: 1) }
+        let pinch = MagnifyGesture().updating($magnification) { value, magnification, _ in magnification = value.magnification }
+            .onEnded { value in held = moved(by: .zero, magnified: value.magnification) }
+        return drag.simultaneously(with: pinch)
+    }
+
+    private func angles(_ translation: CGSize, over height: CGFloat) -> SIMD2<Double> { SIMD2(translation.width, translation.height) / max(1, height) * .pi }
+
+    private func moved(by angles: SIMD2<Double>, magnified magnification: CGFloat) -> CameraPose? {
+        pose?.orbited(by: angles, vertical: SIMD3(0, 1, 0)).dollied(by: 1 / max(magnification, 0.01))
+    }
+
+    private func request(filling size: CGSize) -> Request {
+        let isMoving = turn != .zero || magnification != 1
+        let framing: MaterialViewport.Framing =
+            switch isMoving ? moved(by: turn, magnified: magnification) : held {
+            case let pose? where views.count == 1: .pose(pose)
+            case nil, .some: .views(views)
+            }
+        return Request(
+            program: ObjectIdentifier(program), studio: studio.map(ObjectIdentifier.init), form: form, framing: framing, meters: meters, width: Int((size.width * scale).rounded()),
+            height: Int((size.height * scale).rounded()), quality: quality)
+    }
+
+    // --- [DRAWING]
 
     private func draw(_ request: Request) async {
-        do { try await Task.sleep(for: .seconds(theme.motion.micro.duration)) } catch { return }
-        let result = await Result { () async throws(RenderingError) in
-            try RenderingError.require(request.meters > 0 && request.pixels > 0, .parameters)
-            var sheet = material_sheet.quick
-            sheet.views = request.views
-            sheet.size = request.meters
-            sheet.texels = min(sheet.texels, UInt32(clamping: request.pixels))
-            sheet.cells = min(sheet.cells, sheet.texels)
-            return Picture(texture: try await program.preview(sheet, by: studio, pixels: request.pixels))
-        }
-        switch Task.isCancelled {
-        case true: return
-        case false: displayed = (request, result)
+        switch request.width > 0 && request.height > 0 {
+        case false: return
+        case true:
+            let shape = request.form.shape(of: .program(program, extent: SIMD2(repeating: request.meters)), spanning: request.meters)
+            do {
+                try await viewport.draw([shape], request.framing, by: studio, width: request.width, height: request.height, quality: request.quality) { @MainActor drawn in
+                    (picture, failure) = (drawn, nil)
+                }
+            } catch {
+                failure = error == .cancelled ? failure : (request, error)
+            }
         }
     }
 
-    private func surface(_ picture: Picture) -> some View {
-        let presentation: MetalSurfaceProgram<Picture> = .background(
+    private func surface(_ picture: MaterialViewport.Picture) -> some View {
+        let program: MetalSurfaceProgram<MaterialViewport.Picture> = .background(
             .passes { frame, picture, context, _ throws(RenderingError) in
                 let color = ImagePresentation.ColorMapping(from: metal_pixel_encoding(space: .extendedLinearSRGB), to: metal_pixel_encoding(space: context.destination))
                 return try ImagePresentation(blend: .disabled).passes(picture.texture, into: frame.target, color: color)
             })
-        let content = MetalSurfaceContent(state: picture, program: presentation, cadence: .demand, device: picture.texture.device)
-        return MetalSurface(content).fallback { status in
+        return MetalSurface(MetalSurfaceContent(state: picture, program: program, cadence: .demand, device: picture.texture.device)).fallback { status in
             switch status {
             case .faulted(let error), .unavailable(let error): MaterialFailure(error: error)
             case .idle, .preparing, .active, .paused: EmptyView()
@@ -102,14 +152,20 @@ public struct MaterialPreview: View {
 }
 
 struct MaterialFailure: View {
+    @Environment(\.theme) private var theme
     let error: RenderingError
+    var isBrief = false
 
     var body: some View {
-        let description: Text =
-            switch error {
-            case .renderFailed(let failure?), .renderStalled(let failure): Text([failure.localizedFailureReason, failure.localizedDescription].compactMap(\.self).joined(separator: "\n"))
-            default: Text(error.localizedDescription)
-            }
-        ContentUnavailableView(LocalizedStringResource("Material preview unavailable", bundle: .module), systemImage: "exclamationmark.triangle", description: description)
+        let refusal = error.materialRefusal
+        let description = [refusal?.place, refusal?.message ?? error.localizedDescription].compactMap(\.self).joined(separator: "\n")
+        switch isBrief {
+        case true:
+            Label { Text(verbatim: description).textSelection(.enabled) } icon: { Image(systemName: "exclamationmark.triangle") }.padding(theme.spacing.sm).background(
+                .regularMaterial, in: .rect(cornerRadius: theme.radii.control)
+            ).padding(theme.spacing.sm)
+        case false:
+            ContentUnavailableView(LocalizedStringResource("Material preview unavailable", bundle: .module), systemImage: "exclamationmark.triangle", description: Text(verbatim: description))
+        }
     }
 }

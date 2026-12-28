@@ -3,7 +3,7 @@
 #ifdef __METAL_VERSION__
 #include "graphics/shading/surfaces/lit_surface.h"
 #include "graphics/shading/textures.h"
-#include "lighting.h"
+#include "paths.h"
 #include "texel.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------

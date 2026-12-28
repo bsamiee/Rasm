@@ -24,7 +24,7 @@
 #include "metal/compute_harness.hpp"
 
 extern "C" {
-#include "graphics/materials/preview.h"
+#include "graphics/materials/interface.h"
 }
 
 namespace material {
@@ -59,25 +59,27 @@ struct Bench {
     test::metal::Compute_harness gpu = checked(test::metal::Compute_harness::open({}));
     test::material::Library library = checked(test::material::Library::open());
 
-    auto studio(material_lighting lighting) const -> std::unique_ptr<material_studio, std::constant_wrapper<material_studio_destroy>> {
-        lighting.turn = {0, 0, 0, 1};
-        lighting.gain = {.x = 1, .y = 1, .z = 1};
-        lighting.size = 1;
-        lighting.side = 128;
-        lighting.filtered_side = 64;
-        return made<material_studio, material_studio_destroy>([&](auto value, auto error) { return material_studio_create(&library.handle(), &lighting, value, error); });
+    auto lighting(material_light_rig rig) const -> std::unique_ptr<material_lighting, std::constant_wrapper<material_lighting_destroy>> {
+        rig.gain = {.x = 1, .y = 1, .z = 1};
+        rig.size = 1;
+        rig.side = 128;
+        rig.filtered_side = 64;
+        return made<material_lighting, material_lighting_destroy>([&](auto value, auto error) { return material_lighting_create(&library.handle(), &rig, value, error); });
+    }
+
+    auto scene(std::span<const material_shape> shapes) const -> std::unique_ptr<material_scene, std::constant_wrapper<material_scene_destroy>> {
+        return made<material_scene, material_scene_destroy>([&](auto value, auto error) { return material_scene_create(&library.handle(), shapes.data(), shapes.size(), value, error); });
     }
 
     auto texture(NSUInteger width) const -> id<MTLTexture> {
         return checked(gpu.texture(MTLSizeMake(width, side, 1U), MTLPixelFormatRGBA32Float, MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite));
     }
 
-    auto lit(const material_shape& shape, const material_studio& studio, const material_shot& shot) const -> std::vector<std::array<float, 4>> {
+    auto lit(const material_shape& shape, const material_lighting& room, const material_shot& shot) const -> std::vector<std::array<float, 4>> {
         const auto gathered = texture(side);
-        const material_body body{.shapes = &shape, .shape_count = 1U};
-        const auto scene = made<material_scene, material_scene_destroy>([&](auto value, auto error) { return material_scene_create(&library.handle(), &body, value, error); });
-        const material_picture picture{.radiance = (__bridge void*)gathered, .normals = nullptr, .diffuse = nullptr, .specular = nullptr, .depths = nullptr, .motions = nullptr, .roughness = nullptr};
-        const auto given = test::material::answer([&](const material_error** error) { return material_scene_light(scene.get(), &studio, &shot, &picture, scheduling_pace_shared, error); });
+        const auto standing = scene(std::span{&shape, 1U});
+        const material_picture picture{.radiance = (__bridge void*)gathered};
+        const auto given = test::material::answer([&](const material_error** error) { return material_scene_render(standing.get(), &room, &shot, 1U, &picture, scheduling_pace_shared, error); });
         INFO(given.message);
         REQUIRE(given.status == material_status_done);
         return checked(gpu.read_texture<std::array<float, 4>>(gathered));
@@ -99,32 +101,26 @@ auto changed(auto change) -> material_texel {
 }
 
 auto shot_from(simd_float3 eye, float reach, std::uint32_t samples) -> material_shot {
-    const auto forward = -simd_normalize(eye);
-    const auto guide = std::abs(forward.z) < 0.99F ? simd_float3{0, 0, 1} : simd_float3{0, 1, 0};
-    const auto across = simd_normalize(simd_cross(forward, guide));
-    const auto up = simd_cross(across, forward);
-    const auto stored = [](simd_float3 value) static { return packed_float3{.x = value.x, .y = value.y, .z = value.z}; };
-    const material_camera camera{
-        .eye = stored(eye), .perspective = 0, .forward = stored(forward), .nearest = 0.01F, .across = stored(reach * across), .farthest = 100, .up = stored(reach * up), .reserved = 0
+    const auto back = simd_normalize(eye);
+    const auto guide = std::abs(back.z) < 0.99F ? simd_float3{0, 0, 1} : simd_float3{0, 1, 0};
+    const auto right = simd_normalize(simd_cross(guide, back));
+    const auto row = [](simd_float3 axis, float weight) static { return packed_float4{axis.x, axis.y, axis.z, weight}; };
+    auto shot = material_shot_quick;
+    shot.view.camera = {
+        .view_to_world = {.rows = {row(right, 0), row(simd_cross(back, right), 0), row(back, 0), row(eye, 1)}},
+        .lens = {.kind = metal_projection_code_orthographic, .upright = 1, .size = {2 * reach, 2 * reach}}
     };
-    constexpr auto unset = std::numeric_limits<float>::quiet_NaN();
-    return {
-        .camera = camera,
-        .previous = camera,
-        .jitter = {unset, unset},
-        .frame = 0,
-        .samples = samples,
-        .bounces = 24,
-        .scatterings = 32,
-        .seed = 3,
-        .brightest = std::numeric_limits<float>::infinity(),
-        .white_luminance = 1,
-        .exterior_ior = 1
-    };
+    shot.samples = samples;
+    shot.bounces = 24;
+    shot.seed = 3;
+    shot.brightest = std::numeric_limits<float>::infinity();
+    return shot;
 }
 
-auto shape_of(material_form form, const material_texel& texel, float side) -> material_shape {
-    return {.maps = {.uniform_texel = texel, .extent = {side, side}}, .relief = {.form = form, .columns = 130, .rows = 130, .size = {side, side}, .thickness = 0.1F * side, .rounding = 0.2F}};
+auto surface_of(const material_texel& texel) -> material_surface { return {.texel = texel}; }
+
+auto shape_of(material_form form, const material_surface& surface [[clang::lifetimebound]], float side) -> material_shape {
+    return {.surfaces = &surface, .surface_count = 1, .form = form, .cells = 128, .size = {side, side}, .thickness = 0.1F * side, .rounding = 0.2F};
 }
 
 auto mean_where(std::span<const std::array<float, 4>> pixels, auto chosen) -> float {
@@ -139,8 +135,8 @@ auto mean_where(std::span<const std::array<float, 4>> pixels, auto chosen) -> fl
 
 TEST_CASE("A body that absorbs nothing vanishes in uniform light, whatever it is made of", "[gpu][materials][lighting]") {
     const Bench bench;
-    const auto room =
-        bench.studio({.backdrop = {.sky = {.x = 1, .y = 1, .z = 1}, .ground = 1, .horizon = {}, .horizon_height = 0, .softbox = {}, .softbox_side = 0, .horizon_width = 0.1F, .softbox_width = 0.1F}});
+    const auto room = bench.lighting(
+        {.backdrop = {.sky = {.x = 1, .y = 1, .z = 1}, .ground = 1, .horizon = {}, .horizon_height = 0, .softbox = {}, .softbox_side = 0, .horizon_width = 0.1F, .softbox_width = 0.1F}});
     const std::array substances{
         Substance{.name = "diffuse", .texel = neutral()},
         Substance{.name = "rough diffuse", .texel = changed([](auto& surface) { surface.diffuse_roughness = 1; })},
@@ -170,7 +166,8 @@ TEST_CASE("A body that absorbs nothing vanishes in uniform light, whatever it is
     std::ranges::for_each(std::array{material_form_sphere, material_form_cube}, [&](material_form form) {
         std::ranges::for_each(substances, [&](const Substance& substance) {
             CAPTURE(form, substance.name);
-            const auto seen = bench.lit(shape_of(form, substance.texel, 1), *room, shot_from(simd_float3{1.1F, -1.7F, 1.2F}, 0.12F, 64));
+            const auto surface = surface_of(substance.texel);
+            const auto seen = bench.lit(shape_of(form, surface, 1), *room, shot_from(simd_float3{1.1F, -1.7F, 1.2F}, 0.12F, 64));
             CHECK_THAT(mean_where(seen, [](const std::array<float, 4>& pixel) static { return pixel[3] > 0.5F; }), WithinAbs(1.0, 0.02));
         });
     });
@@ -179,11 +176,12 @@ TEST_CASE("A body that absorbs nothing vanishes in uniform light, whatever it is
 TEST_CASE("A slope that falls to the right turns its light side to a lamp on the right", "[gpu][materials][lighting]") {
     const Bench bench;
     const metal_light lamp{.shape = metal_light_shape_distant, .center = {.x = 1, .y = 0, .z = 1}, .angular_radius = 0.02F, .radiance = {.x = 1, .y = 1, .z = 1}};
-    const auto room = bench.studio({.lights = &lamp, .light_count = 1, .backdrop = {.horizon_width = 0.1F, .softbox_width = 0.1F}});
+    const auto room = bench.lighting({.lights = &lamp, .light_count = 1, .backdrop = {.horizon_width = 0.1F, .softbox_width = 0.1F}});
     const auto lit = [&](float across, float down) {
         auto texel = changed([](auto& surface) { surface.specular.w = 0; });
         texel.slope = texel.coat_slope = packed_float2{across, down};
-        return mean_where(bench.lit(shape_of(material_form_plane, texel, 1), *room, shot_from(simd_float3{0, 0, 1}, 0.01F, 16)), [](const std::array<float, 4>&) static { return true; });
+        const auto surface = surface_of(texel);
+        return mean_where(bench.lit(shape_of(material_form_plane, surface, 1), *room, shot_from(simd_float3{0, 0, 1}, 0.01F, 16)), [](const std::array<float, 4>&) static { return true; });
     };
     const auto expected = [flat = lit(0, 0)](float across, float down) { return flat * (1 - across) / std::sqrt(1 + (across * across) + (down * down)); };
     CHECK_THAT(lit(-0.3F, 0), WithinRel(expected(-0.3F, 0), 0.02F));
@@ -203,37 +201,52 @@ TEST_CASE("A softbox over a matte plane gives the light its size, distance and r
         .up = {.x = 0, .y = -half, .z = 0},
         .radiance = {.x = radiance, .y = radiance, .z = radiance}
     };
-    const auto room = bench.studio({.lights = &softbox, .light_count = 1, .backdrop = {.horizon_width = 0.1F, .softbox_width = 0.1F}});
-    const auto matte = changed([](auto& surface) { surface.specular.w = 0; });
+    const auto room = bench.lighting({.lights = &softbox, .light_count = 1, .backdrop = {.horizon_width = 0.1F, .softbox_width = 0.1F}});
+    const auto matte = surface_of(changed([](auto& surface) { surface.specular.w = 0; }));
     const auto seen = bench.lit(shape_of(material_form_plane, matte, 1), *room, shot_from(simd_float3{0, 0, 1}, 0.01F, 256));
     const float slope = half / std::hypot(half, distance);
     const float form = 4 * std::numbers::inv_pi_v<float> * slope * std::atan(slope);
     CHECK_THAT(mean_where(seen, [](const std::array<float, 4>&) static { return true; }), WithinRel(radiance * form, 0.02F));
 }
 
-TEST_CASE("A preview shows every view of a formed material, and refuses a picture of another size", "[gpu][materials][lighting]") {
+TEST_CASE("Every method shows a formed material from every side, and refuses a picture its shots cannot share", "[gpu][materials][lighting]") {
+    constexpr std::array views{material_view_face, material_view_grazing, material_view_close, material_view_corner};
     const Bench bench;
     const auto& stage = bench.library.stages().front();
     REQUIRE(stage.preset_count > 0);
     const auto program = checked(bench.library.program(std::array{test::material::node_of(stage, stage.presets[0])}));
-    const material_sheet_layer layer{.program = program.get(), .center = {}, .turn = {}};
-    auto sheet = material_sheet_quick;
-    sheet.texels = 256;
-    sheet.cells = 128;
-    sheet.shot.samples = 8;
-    const auto preview = [&](id<MTLTexture> picture) {
-        return test::material::answer([&](const material_error** error) { return material_sheet_preview(&layer, 1, &sheet, nullptr, (__bridge void*)picture, error); }).status;
+    const material_surface surface{.program = program.get(), .texels = 256};
+    const material_shape shape{.surfaces = &surface, .surface_count = 1, .cells = 128};
+    const auto scene = bench.scene(std::span{&shape, 1U});
+    const auto render = [&](material_method method, id<MTLTexture> radiance) {
+        const auto shots = views | std::views::transform([&](material_view view) {
+            auto shot = material_scene_shot_read(scene.get(), view, 1);
+            shot.method = method;
+            shot.samples = 8;
+            return shot;
+        }) | std::ranges::to<std::vector>();
+        const material_picture picture{.radiance = (__bridge void*)radiance};
+        return test::material::answer([&](const material_error** error) { return material_scene_render(scene.get(), nullptr, shots.data(), shots.size(), &picture, scheduling_pace_shared, error); });
     };
-    const auto picture = bench.texture(4 * Bench::side);
-    REQUIRE(preview(picture) == material_status_done);
-    const auto seen = checked(bench.gpu.read_texture<std::array<float, 4>>(picture));
-    CHECK(std::ranges::all_of(seen | std::views::join, [](float value) static { return std::isfinite(value); }));
-    std::ranges::for_each(std::views::indices(4UZ), [&](std::size_t view) {
-        CAPTURE(view);
-        const auto covered = std::ranges::count_if(std::views::indices(seen.size()), [&](std::size_t at) { return at % (4 * Bench::side) / Bench::side == view && seen[at][3] > 0.5F; });
-        CHECK(covered > std::ptrdiff_t{Bench::side * Bench::side / 4});
+    std::ranges::for_each(std::array{material_method_shaded, material_method_traced, material_method_denoised}, [&](material_method method) {
+        CAPTURE(method);
+        const auto picture = bench.texture(views.size() * Bench::side);
+        const auto [status, message] = render(method, picture);
+        INFO(message);
+        REQUIRE(status == (method == material_method_shaded || material_method_supports(&bench.library.handle(), method) ? material_status_done : material_status_unsupported));
+        const auto seen = checked(bench.gpu.read_texture<std::array<float, 4>>(picture));
+        CHECK(std::ranges::all_of(seen | std::views::join, [](float value) static { return std::isfinite(value); }));
+        CHECK(material_scene_samples_read(scene.get(), (__bridge void*)picture) == (status == material_status_done ? 8U : 0U));
+        std::ranges::for_each(std::views::indices(status == material_status_done ? views.size() : 0U), [&](std::size_t view) {
+            CAPTURE(view);
+            const auto covered = std::ranges::count_if(std::views::indices(seen.size()), [&](std::size_t at) {
+                const auto& pixel = seen[at];
+                return at % (views.size() * Bench::side) / Bench::side == view && pixel[0] + pixel[1] + pixel[2] > 0;
+            });
+            CHECK(covered > std::ptrdiff_t{Bench::side * Bench::side / 8});
+        });
+        CHECK(render(method, bench.texture(views.size() * Bench::side + 1U)).status == material_status_invalid);
     });
-    CHECK(preview(bench.texture(Bench::side)) == material_status_invalid);
 }
 
 }
