@@ -21,7 +21,7 @@ def test_gpu_compositor_matches_cpu_compositor(
 ) -> None:
     """A placed stack sampled on the GPU compositor matches the same stack on the CPU compositor within float tolerance, both moving the plate."""
     exposure = extension.module("effects.grade.exposure")
-    first = place_effect(camera_scene, exposure.exposure, values={exposure.STOPS.key: stops})
+    first = place_effect(camera_scene, exposure.exposure, values={"stops": stops})
     effects = (extension.module("effects.formation.tone").neutral, extension.module("effects.formation.display").view_transform) if formation else ()
     entries = (first, *(place_effect(camera_scene, effect) for effect in effects))
     plate = synthetic_hdr_grid(48, 80, channels=3, seed=1187)
