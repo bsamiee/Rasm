@@ -318,11 +318,10 @@ MEANING("Corners of an outline with half of each joint taken off its sides") tem
     const auto placed = [&](const uint index, const float2 near) { return laid.zone(index, wall, float2(0.0F), near, grid); };
     const auto cut = [&](const material_zone zone) { return zone.cut({float3(middle, 0.0F), float3(0.0F), float3(0.0F)}, grid.pitch); };
     each(Steps<field_rows_limit>(count), [&](const uint index) {
-        const Placed_zone nearest = placed(index, middle);
-        const material_zone zone = nearest.zone();
-        const Zone_cut own = cut(zone);
-        const bool stands = zone.sides() > 0U;
-        each(Steps<field_rows_limit>(stands ? zone.rings.count : 0U), [&](const uint ring) {
+        const bool stands = placed(index, middle).first.sides() > 0U;
+        const auto ringed = [&](const Placed_zone nearest, const uint ring) {
+            const material_zone zone = nearest.zone();
+            const Zone_cut own = cut(zone);
             const material_ring row = zone.rings.first[ring];
             const uint voussoirs = own.rings.voussoirs(ring, own.at.turned);
             const float2 joint(laid.bond.between(row.joint, laid.joint).width);
@@ -343,6 +342,14 @@ MEANING("Corners of an outline with half of each joint taken off its sides") tem
                                           : void();
             };
             each(Steps<4096U>(voussoirs), [&](const uint voussoir) { each(Steps<64U>(own.rings.bricks(ring, voussoir)), [&](const uint brick) { listed(voussoir, brick); }); });
+        };
+        const auto cornered = [&](const uint corner) { return placed(index, frame.low + (float2(frame.square) + float2(uint2(corner, corner >> 1U) & 1U)) * frame.cell); };
+        each(Steps<4U>(stands ? 4U : 0U), [&](const uint corner) {
+            const Placed_zone nearest = cornered(corner);
+            const float2 place(nearest.zone().place);
+            const auto alike = [&](const uint earlier, const bool held) { return held || metal::all(float2(cornered(earlier).zone().place) == place); };
+            const bool met = fold(Steps<4U>(corner), false, alike);
+            each(Steps<field_rows_limit>(met ? 0U : nearest.first.rings.count), [&](const uint ring) { ringed(nearest, ring); });
         });
         const float2 period_of = index < shared ? grid.tile.period : float2(0.0F);
         const auto lined = [&](const uint copy) {
