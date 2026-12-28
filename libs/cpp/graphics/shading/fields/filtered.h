@@ -901,12 +901,9 @@ static inline auto curl(const Field<Body> potential) {
 // --- [LEVELS_OF_A_NORMAL_FIELD]
 
 static inline auto positive_share(const Dual<2> field, const float blend = 0.0F) -> Dual<2> {
-    const float width = metal::sqrt(field.variance + (metal::length_squared(field.slope) + blend * blend) / 12.0F + FLT_MIN);
-    const float standard = field.value / width;
-    const float area = normal_survival(-standard);
-    const float density = normal_density(standard);
-    const Dual<2> deviation(width, field.curvature * (field.slope / (12.0F * width)));
-    return density > 0.0F ? (field / deviation).mapped(area, density, -standard * density) : Dual<2>(area);
+    const float power = field.variance + (metal::length_squared(field.slope) + blend * blend) / 12.0F + FLT_MIN;
+    const Normal_excess above = Normal_excess::of(field.value, metal::sqrt(power));
+    return above.bend > 0.0F ? field.mapped(above.share, above.bend, -field.value * above.bend / power) : Dual<2>(above.share);
 }
 
 static inline auto positive_part(const Dual<2> field) -> Dual<2> {
@@ -924,10 +921,8 @@ static inline auto positive_part(const Dual<2> field) -> Dual<2> {
 
 static inline auto patches(const Dual<2> field, const Dual<2> share, const float blend = 0.0F) -> Dual<2> {
     const auto bordered = [&] {
-        const float quantile = normal_quantile(metal::clamp(share.value, FLT_EPSILON, 1.0F - FLT_EPSILON));
-        const float rate = 1.0F / normal_density(quantile);
-        const Dual<2> lifted = share.mapped(quantile, rate, quantile * rate * rate) * metal::sqrt(1.0F + blend * blend / 12.0F);
-        return positive_share(field + lifted, blend);
+        const Dual<2> quantile = normal_quantile(with<&Dual<2>::value>(share, metal::clamp(share.value, FLT_EPSILON, 1.0F - FLT_EPSILON)));
+        return positive_share(field + quantile * metal::sqrt(1.0F + blend * blend / 12.0F), blend);
     };
     return share.value <= 0.0F ? Dual<2>() : share.value >= 1.0F ? Dual<2>(1.0F) : bordered();
 }

@@ -12,6 +12,7 @@
 #include "graphics/shading/fields/boolean_model.h"
 #include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/section.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/special_functions.h"
@@ -339,7 +340,10 @@ inline auto material_detachment::sheets(const Layer_loss& gone) const -> Dual<2>
 
 inline auto material_detachment::profile(const Layer_loss& gone, const Dual<2> thickness, const Dual<2> rim) const -> Dual<2> {
     const Dual<2> inside = sheeted() ? rim : min(rim, gone.inside);
-    const auto rolled = [&] { return thickness * sqrt(domed(inside / (edge * thickness))); };
+    const auto rolled = [&] {
+        const Dual<2> across = 1.0F - inside / (edge * thickness.value);
+        return thickness * crowned(2.0F, true).averaged(across.value, Blur::of(across.slope, across.variance)).applied(across);
+    };
     const Dual<2> standing = edge * thickness.value > 0.0F && metal::isfinite(inside.value) ? rolled() : thickness;
     return sheeted() ? standing - min(sheets(gone), thickness) : standing;
 }

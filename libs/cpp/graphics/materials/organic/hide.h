@@ -143,7 +143,6 @@ struct Follicle_relief {
             const auto parted = [&]() __attribute__((always_inline)) -> Crease_relief {
                 const auto bowed = [&](const Dual<2>& place, const uint axis) { return place + undulation(skin.at, float3(1.5F * narrow), branch(seed, 2U + axis)) * (grain.bend * narrow); };
                 const Skin_place bent = grain.bend > 0.0F ? skin.drawn(bowed(skin.along, 0U), bowed(skin.across, 1U)) : skin;
-                const metal::float2x3 steps = reciprocal_steps(bent.at);
                 const auto members = grain.rows.around(bent, seed, scale, grain.turn + grain.crossing * float(order));
                 const auto run = [&](const Row_member own) {
                     const float2 lines(float(own.site.y), metal::floor(float(own.site.x) + grain.rows.stagger * float(own.site.y)));
@@ -153,12 +152,13 @@ struct Follicle_relief {
                 };
                 const auto levels = collected<row_neighbors>([&](const uint index) __attribute__((always_inline)) { return length_squared(members[index].apart(bent)); });
                 const uint home = least_of(levels);
+                const float2 center = members[home].apart(bent).value();
                 const int2 own = run(members[home]);
                 const Row_borders borders = unrolled<0, int(row_neighbors)>(Row_borders::of(grain.rounding), [&](const int index, const Row_borders before) {
                     const int2 next = run(members[uint(index)]);
                     const auto opened = [&] {
                         const float draw = unit_draws(pcg(uint4(as_type<uint2>(next + own), seed, 1U))).x;
-                        const Dual<2> distance = meters_to(levels[uint(index)] - levels[home], steps);
+                        const Dual<2> distance = safe_div(levels[uint(index)] - levels[home], 2.0F * metal::distance(center, members[uint(index)].apart(bent).value()));
                         return before.met(max(distance, FLT_EPSILON * narrow), lognormal(grain.spread, normal_quantile(draw)));
                     };
                     return metal::any(next != own) ? opened() : before;

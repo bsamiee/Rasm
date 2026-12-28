@@ -71,7 +71,7 @@ struct Layer_section {
 
     MEANING("Area and mean thickness above the cut, including relief smaller than a pixel") [[gnu::noinline]] static auto remaining(const Dual<2> height) -> Layer_section {
         const Dual<2> seen = height.without_unresolved_variance();
-        const Dual<2> width = length(length(gradient(seen)), Dual<2>(metal::sqrt(12.0F * height.variance)));
+        const float width = metal::sqrt(metal::length_squared(seen.slope) + 12.0F * height.variance);
         const auto partial = [&] {
             const Dual<2> position = seen / width + 0.5F;
             const float t = position.value;
@@ -81,7 +81,7 @@ struct Layer_section {
             return Layer_section{smoothstep(0.0F, 1.0F, position), {mean.value, mean.slope, mean.curvature, height.variance * t, height.slope_covariance}};
         };
         const Layer_section whole = height.value > 0.0F ? Layer_section{1.0F, height} : Layer_section{};
-        return metal::abs(height.value) < 0.5F * width.value ? partial() : whole;
+        return metal::abs(height.value) < 0.5F * width ? partial() : whole;
     }
 
     MEANING("The same with a share of it cut down to a floor") auto grooved(const Dual<2> gap, const Layer_section& floor) const -> Layer_section {
