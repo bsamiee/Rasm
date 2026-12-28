@@ -6,6 +6,7 @@ using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
+using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Input;
@@ -35,9 +36,8 @@ public static class PictureHandles {
 
         public Point3d PointAt(UnitPoint point) => sheet.PointAt((float)point.X, 1d - (float)point.Y);
 
-        private ScalarPoint Placed(Bound<UnitPoint> across, Bound<UnitPoint> down) => sheet.Placed(across.Number(), down.Number(1));
-
-        private ScalarPoint Placed(Scalar across, Scalar down) => ScalarPoint.On(sheet.Plane, sheet.X.T0 + across * sheet.Width, sheet.Y.T1 - down * sheet.Height);
+        private ScalarPoint Placed(Bound<UnitPoint> across, Bound<UnitPoint> down)
+            => ScalarPoint.On(sheet.Plane, sheet.X.T0 + across.Number() * sheet.Width, sheet.Y.T1 - down.Number(1) * sheet.Height);
 
         public Option<UnitPoint> CoordinatesAt(Point3d point)
             => sheet.HasArea && sheet.Plane.ClosestParameter(point, out double x, out double y)
@@ -149,60 +149,106 @@ public static class PictureHandles {
         public Widget Divider<TState>(WidgetState<TState> state, Bound<UnitLine> seam, (string First, string Second) names, WidgetPaint? ink = null, WidgetPaint? shade = null)
             where TState : notnull
             => seam.Value.Map(held => {
-                bool upright = held.IsUpright;
-                float lean = (Along(held.To) - Along(held.From)) / 2f;
-                double margin = float.Abs(lean);
-                Bound<double> middle = seam.Focused(line => Some((double)Along(line.At(Fraction.Half))),
-                    (line, to) => line.Shifted(((float)to - Along(line.At(Fraction.Half))) * (upright ? Vector2.UnitX : Vector2.UnitY))).Within(margin, 1d - margin);
-                double control = state.Theme.Map(static theme => theme.Control).IfNone(28f);
-                double inset = state.Theme.Map(static theme => theme.Points(Gap.Cell)).IfNone(5f);
-                double text = state.Theme.Map(static theme => theme.Typed(TypeRole.Label).Size).IfNone(12f);
-                WidgetStyle strokes = new() {
-                    Stroke = Some(ink ?? s_ink), Halo = Some(shade ?? new WidgetPaint.Hsv(0d, 0d, 0d, 0.72d)), HaloWidth = 1.5d, Width = Some<Scalar>(1.25d), OccludedOpacity = 1d, Reveal = WidgetReveal.Always,
-                };
-                PartInput input = Handles.Along(middle, new LineCurve(Track(margin), Track(1d - margin))).Grip.Input;
-                WidgetPart grip = new(new Primitive.Grip(ScalarPoint.Origin)) {
-                    Frame = new PartFrame.Facing(Place(middle.Number(), 0.5d)), Input = input, Role = WidgetRole.Handle,
+                (Vector2 axis, Vector2 run) = (held.IsUpright ? Vector2.UnitX : Vector2.UnitY, held.To.Vector - held.From.Vector);
+                double margin = float.Abs(Vector2.Dot(run, axis)) / 2f;
+                Bound<double> middle = seam.Focused(line => Some((double)Along(line)), (line, to) => line.Shifted(((float)to - Along(line)) * axis)).Within(margin, 1d - margin);
+                Vector2d toward = new(run.X * sheet.Width, -run.Y * sheet.Height);
+                Vector2 center = held.At(Fraction.Half).Vector;
+                return toward.Unitize()
+                    ? sheet.Seam(state, held.IsUpright ? (middle.Number(), center.Y) : (center.X, middle.Number()), (toward.X, toward.Y),
+                        Handles.Along(middle, new LineCurve(Track(margin), Track(1d - margin))).Grip.Input, None, names, ink, shade)
+                    : Widget.Empty;
+
+                float Along(UnitLine line) => Vector2.Dot(line.At(Fraction.Half).Vector, axis);
+
+                Point3d Track(double at) => held.IsUpright ? sheet.PointAt(at, 0.5d) : sheet.PointAt(0.5d, 1d - at);
+            }).IfNone(Widget.Empty);
+
+        [Description("Draws, moves and turns a line across a view, naming the side a look draws on first. It catches on the middle of the view and where it stands upright or level")]
+        public Widget Divider<TState>(WidgetState<TState> state, Bound<ViewLine> line, (string First, string Second) names, WidgetPaint? ink = null, WidgetPaint? shade = null)
+            where TState : notnull {
+            Bound<UnitPoint> through = line.Focused(
+                static held => Some(UnitPoint.Clamped(new Vector2((float)held.Through.X, (float)held.Through.Y))),
+                static (held, at) => held with { Through = new Point2d((float)at.X, (float)at.Y) }) with { Key = new Key.Named(nameof(ViewLine.Through)).Under(line.Key) };
+            Bound<double> turn = line.Focused(
+                static held => Some(held.Turn.Radians.ToDouble()),
+                static (held, radians) => held with { Turn = UnitsNet.Angle.FromRadians(Quantities.Exact(radians)) },
+                Some<Domain<double>>(new Domain<double>.Measured(Scale.Angle.Above(-double.Pi) with {
+                    Curve = new ScaleCurve.Periodic(double.Tau),
+                    Landmarks = Seq(-2d, -1d, 0d, 1d).Map(static quarter => new Landmark(quarter * double.Pi / 2d, string.Empty)).Strict(),
+                }))) with { Key = new Key.Named(nameof(ViewLine.Turn)).Under(line.Key) };
+            Scalar unit = 1d;
+            PartInput moved = new PartInput.Hold(sheet.Dragged(through, [sheet.Center]) with {
+                SnapCurves = Seq(sheet.Plane.XAxis, sheet.Plane.YAxis)
+                    .Map(axis => new SnapCurve(new Rail(new Primitive.Path(sheet.Center, sheet.Center + axis), 0d, 1d)) { Extent = CurveExtent.Infinite }).Strict(),
+            });
+            return sheet.HasArea && line.Value.IsSome
+                ? sheet.Seam(state, (through.Number(), through.Number(1)), (unit.Sine(turn.Number()), -unit.Cosine(turn.Number())), moved, turn, names, ink, shade)
+                : Widget.Empty;
+        }
+
+        private Widget Seam<TState>(WidgetState<TState> state, (Scalar X, Scalar Y) at, (Scalar X, Scalar Y) toward, PartInput moved, Option<Bound<double>> turn,
+            (string First, string Second) names, WidgetPaint? ink, WidgetPaint? shade) where TState : notnull {
+            double control = state.Theme.Map(static theme => theme.Control).IfNone(28f);
+            double inset = state.Theme.Map(static theme => theme.Points(Gap.Cell)).IfNone(5f);
+            double text = state.Theme.Map(static theme => theme.Typed(TypeRole.Label).Size).IfNone(12f);
+            WidgetStyle strokes = new() {
+                Stroke = Some(ink ?? s_ink), Halo = Some(shade ?? new WidgetPaint.Hsv(0d, 0d, 0d, 0.72d)), HaloWidth = 1.5d, Width = Some<Scalar>(1.25d), OccludedOpacity = 1d, Reveal = WidgetReveal.Always,
+            };
+            (Scalar x, Scalar y) = (at.X * sheet.Width, (1d - at.Y) * sheet.Height);
+            WidgetPart grip = Gripped(Place(0d, 0d), moved, control);
+            Scalar point = new Scalar.PointAt(grip);
+            Scalar clear = (control + inset) * point;
+            (Scalar behind, Scalar ahead) = (Leaves(-1d), Leaves(1d));
+            return new WidgetPart(new Primitive.Path(Place(-behind, 0d), Place(ahead, 0d))) { Input = moved, Style = strokes with { PickboxRadius = control / 4d } }
+                + grip + new WidgetPart(Arrow(inset * point), Arrow(-inset * point)) { Style = strokes with { HaloWidth = 0d } }
+                + turn.Map(angle => (Widget)(Gripped(Place(ahead - clear, 0d), new PartInput.Hold(new Motion.Rotate(angle, sheet.Plane) { Origin = Place(0d, 0d), Ruled = false }), control / 2d) with {
+                    Readout = Some<Readout>(angle),
+                })).IfNone(Widget.Empty)
+                + Named(names.First, 1d) + Named(names.Second, -1d);
+
+            WidgetPart Gripped(ScalarPoint place, PartInput input, double size)
+                => new(new Primitive.Grip(ScalarPoint.Origin)) {
+                    Frame = new PartFrame.Facing(place), Input = input, Role = WidgetRole.Handle,
                     Style = strokes with {
                         Fill = strokes.Halo,
-                        Extent = Some<Scalar>(control),
-                        PickboxRadius = control / 2d,
+                        Extent = Some<Scalar>(size),
+                        PickboxRadius = size / 2d,
                         States = HashMap(
-                            (WidgetStyleState.Hover, new WidgetStyle { Extent = Some<Scalar>(control), Width = Some<Scalar>(1.8d) }),
-                            (WidgetStyleState.Pressed, new WidgetStyle { Extent = Some<Scalar>(control), Stroke = strokes.Stroke, Fill = strokes.Halo })),
+                            (WidgetStyleState.Hover, new WidgetStyle { Extent = Some<Scalar>(size), Width = Some<Scalar>(1.8d) }),
+                            (WidgetStyleState.Pressed, new WidgetStyle { Extent = Some<Scalar>(size), Stroke = strokes.Stroke, Fill = strokes.Halo })),
                     },
                 };
-                Scalar point = new Scalar.PointAt(grip);
-                return new WidgetPart(new Primitive.Path(Place(middle.Number() - lean, Beside(held.From)), Place(middle.Number() + lean, Beside(held.To)))) {
-                    Input = input, Style = strokes with { PickboxRadius = control / 4d },
-                } + grip + new WidgetPart(Arrow(-inset), Arrow(inset)) { Frame = grip.Frame, Style = strokes with { HaloWidth = 0d } } + Named(names.First, -1d) + Named(names.Second, 1d);
 
-                float Along(UnitPoint at) => (float)(upright ? at.X : at.Y);
+            (Scalar X, Scalar Y) Local(Scalar along, Scalar left) => (x + along * toward.X - left * toward.Y, y + along * toward.Y + left * toward.X);
 
-                float Beside(UnitPoint at) => (float)(upright ? at.Y : at.X);
+            ScalarPoint Place(Scalar along, Scalar left) {
+                (Scalar across, Scalar up) = Local(along, left);
+                return ScalarPoint.On(sheet.Plane, sheet.X.T0 + across, sheet.Y.T0 + up);
+            }
 
-                Point3d Track(double at) => upright ? sheet.PointAt(at, 0.5d) : sheet.PointAt(0.5d, 1d - at);
+            Scalar Leaves(double way) => Leaving(x, way * toward.X, sheet.Width).Min(Leaving(y, way * toward.Y, sheet.Height));
 
-                ScalarPoint Place(Scalar along, Scalar beside) => upright ? sheet.Placed(along, beside) : sheet.Placed(beside, along);
+            Primitive.Path Arrow(Scalar by) => new(Place(by, by), Place(0d, 2d * by), Place(-by, by));
 
-                Primitive.Path Arrow(double by) => new(Tip(by, inset), Tip(2d * by, 0d), Tip(by, -inset));
+            WidgetPart Named(string name, double side) {
+                WidgetStyle style = new() {
+                    Fill = Some(WidgetPaint.Transparent), Ink = strokes.Stroke, Halo = strokes.Halo, HaloWidth = 1.5d,
+                    FontSize = Some<Scalar>(text), Weight = Font.FontWeight.Semibold, OccludedOpacity = 1d,
+                };
+                (Scalar wide, Scalar high) = (state.Width(name, text, style) * point / 2d, text * point / 2d);
+                (Scalar level, Scalar upright) = (toward.X.Max(-toward.X), toward.Y.Max(-toward.Y));
+                Scalar along = clear + level * wide + upright * high - behind;
+                Scalar left = side * (inset * point + upright * wide + level * high);
+                (Scalar across, Scalar up) = Local(along, left);
+                return new WidgetPart(new Primitive.Label(name, Place(along, left))) {
+                    Role = WidgetRole.Label, Style = style,
+                    Shown = Some((across > wide) * (across < sheet.Width - wide) * (up > high) * (up < sheet.Height - high)),
+                };
+            }
 
-                ScalarPoint Tip(double along, double beside) => upright ? new(along, beside, 0d) : new(beside, along, 0d);
-
-                WidgetPart Named(string name, double side) {
-                    WidgetStyle style = new() {
-                        Fill = Some(WidgetPaint.Transparent), Ink = strokes.Stroke, Halo = strokes.Halo, HaloWidth = 1.5d,
-                        FontSize = Some<Scalar>(text), Weight = Font.FontWeight.Semibold, OccludedOpacity = 1d,
-                    };
-                    (double length, double depth) = upright ? (sheet.Height, sheet.Width) : (sheet.Width, sheet.Height);
-                    Scalar share = (control + inset) * point / length;
-                    Scalar edge = middle.Number() - lean + 2d * lean * share + side * (upright ? inset : inset + text) * point / depth;
-                    Scalar end = upright ? edge + side * state.Width(name, text, style) * point / depth : edge;
-                    return new WidgetPart(new Primitive.Label(name, Place(edge, Beside(held.From) + float.Sign(Beside(held.To) - Beside(held.From)) * share)) {
-                        Places = [new LabelPlace(Vector2d.Zero) { Horizontal = upright && side < 0d ? TextHorizontalAlignment.Right : TextHorizontalAlignment.Left }],
-                    }) { Role = WidgetRole.Label, Style = style, Shown = Some((end > 0d) * (end < 1d)) };
-                }
-            }).IfNone(Widget.Empty);
+            static Scalar Leaving(Scalar from, Scalar run, double end) => (-from / run).Max((end - from) / run);
+        }
 
         public Widget Contour(PixelExtent extent, DistanceField.Placed boundary, WidgetStyle? style = null, Option<UnitRect> clip = default) {
             Rectangle3d region = clip.Map(area => sheet.Cropped(area)).IfNone(sheet);
