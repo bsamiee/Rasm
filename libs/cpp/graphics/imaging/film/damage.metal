@@ -12,7 +12,7 @@
     static_cast<void>(worker.lane == 0U ? (metal::atomic_store_explicit(&count, 0U, metal::memory_order_relaxed), 0U) : 0U);
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     each(Steps<film_damage_limit_populations>(marked.marking.marks), [&](const uint order) {
-        const Film_population held = marked.population(order, middle, half_box);
+        const Nearby_marks held = marked.nearby(order, middle, half_box);
         each_share<budget>(held.count, worker, [&](const uint step) {
             const Film_candidate near = marked.candidate(held, step);
             const uint slot = near.kept ? metal::atomic_fetch_add_explicit(&count, 1U, metal::memory_order_relaxed) : film_damage_limit_listed;
