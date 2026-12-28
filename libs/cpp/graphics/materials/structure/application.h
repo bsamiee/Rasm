@@ -164,10 +164,18 @@ static inline auto shape_stipple(const Dual<2> standard, const float peaking) ->
 [[gnu::always_inline]] inline auto material_application::marked(const Strand_guide along, const float leveling, const uint key) const -> Application_sample {
     const auto dabbed = [&] {
         const Surface_location run = along.location();
-        const float scale = metal::max(safe_div(leveling, run.footprint()), 1.0F);
+        const float level = safe_div(leveling, run.footprint(), 1.0F);
         const float3 pitch(stipple[0], stipple[1], metal::min(stipple[0], stipple[1]));
-        const Dual<2> lumps = ruggedness(Surface_location{run.point, run.dx * scale, run.dy * scale}, pitch, persistence, branch(seed, key));
-        return shape_stipple((scale > 1.0F ? lumps.without_unresolved_variance() : lumps).pulled_back(metal::float2x2(1.0F / scale)), peaking) * relief;
+        const auto lumps_over = [&](const float wide) {
+            return ruggedness(Surface_location{run.point, run.dx * wide, run.dy * wide}, pitch, persistence, branch(seed, key)).pulled_back(metal::float2x2(1.0F / wide));
+        };
+        const auto flowed = [&]() -> Dual<2> {
+            const Dual<2> laid_down = lumps_over(1.0F);
+            const Dual<2> lost = lumps_over(level);
+            return with<&Dual<2>::variance, &Dual<2>::slope_covariance>(laid_down, metal::max(laid_down.variance - lost.variance, 0.0F), laid_down.slope_covariance - lost.slope_covariance);
+        };
+        const Dual<2> lumps = leveling <= 0.0F ? lumps_over(1.0F) : level > 1.0F ? lumps_over(level).without_unresolved_variance() : flowed();
+        return shape_stipple(lumps, peaking) * relief;
     };
     const auto drawn = [&] { return with<&material_strands::seed>(marks, branch(marks.seed, key)).relief<material_strand_visits / 2U>(along); };
     const Dual<2> grooves = marks.active() ? drawn() : Dual<2>();
