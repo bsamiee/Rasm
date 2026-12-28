@@ -308,8 +308,8 @@ static inline auto laid_on(const Sheet_face face, const Fastened held) -> Sheet_
 // --- [RIPS]
 
 template <typename Rip, typename Path>
-static inline auto ripped(
-    const Rip rip, const uint row, const Path path, const float2 point, const float2 grain, const float fastened_by, const float fiber, const float texel, const uint field) -> Rip_place {
+static inline auto ripped(const Rip rip, const uint row, const Path path, const float2 point, const float2 grain, const float fastened_by, const float fiber, const float texel, const uint field)
+    -> Rip_place {
     const float4 whole = path.read(uint2(rip_table_steps + rip_table_runs, row));
     const auto searched = [&](const uint run, const Polyline_nearest held) {
         const float4 bound = path.read(uint2(rip_table_steps + run, row));
