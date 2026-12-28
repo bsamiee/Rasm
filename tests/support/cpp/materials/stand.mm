@@ -545,7 +545,7 @@ auto show_all(std::span<const std::string> words) -> std::expected<void, Compute
 
 }
 
-// --- [ENTRY_POINT] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 auto main(int count, char** const words) -> int {
     const auto run = [&] {

@@ -32,7 +32,7 @@ using scheduling::Record;
 using scheduling::Resource;
 using scheduling::within;
 
-// --- [REFUSALS] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto carried(const imaging_hatching_work& work, std::span<const Hatch_layer> layers, bool moves) -> std::expected<void, scheduling_refusal> {
     return every(within("layer_count", work.layer_count, 0.0, hatch_most_layers),
@@ -46,7 +46,7 @@ auto carried(const imaging_hatching_work& work, std::span<const Hatch_layer> lay
         });
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [LINES]
 
 auto ruled(const imaging_hatching_work& work, const Hatch_layer& layer) -> Stripes {
     const auto& light = work.hatching.luminance;
@@ -121,7 +121,7 @@ auto planned(const imaging_hatching_work& work, const scheduling_request& reques
 
 }
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [PLAN]
 
 extern "C" auto imaging_hatching_plan(const imaging_hatching_work* work, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
     return graphics::scheduling::stated([&] { return graphics::imaging::planned(*work, *request); }, storage, size, refusal);

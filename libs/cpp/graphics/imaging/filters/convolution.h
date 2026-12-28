@@ -162,7 +162,7 @@ namespace convolution {
 
 static inline auto weighed(const float3 weight) -> float4 { return float4(weight, (weight.r + weight.g + weight.b) / 3.0F); }
 
-// --- [SHADER_TYPES] --------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Laid {
     imaging_convolution record;
