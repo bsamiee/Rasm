@@ -420,7 +420,7 @@ inline auto selective_color_applied(const float3 color, const Selective_color_pa
     const float3 light = metal::max(color, 0.0F);
     const float high = metal::max3(light.r, light.g, light.b);
     const float low = metal::min3(light.r, light.g, light.b);
-    const float purity = high > 0.0F ? 1.0F - low / high : 0.0F;
+    const float purity = 1.0F - safe_div(low, high, 1.0F);
     const float stops = (light_stops(metal::dot(light, float3(parameters.luminance))) - metal::log2(parameters.middle)) / parameters.reach;
     const auto density = [](const Ink_change change) { return float3(change.ink) + change.black; };
     const float2 ends = metal::smoothstep(0.0F, 1.0F, float2(stops, -stops));
@@ -479,7 +479,7 @@ inline auto primary_applied(const float3 color, const Primary_parameters paramet
     const float3 rgb = parameters.preserve_hue == 0.0F ? bent : preserve_hue(color, bent, parameters.preserve_hue);
     const float high = metal::max3(rgb.r, rgb.g, rgb.b);
     const float low = metal::max(metal::min3(rgb.r, rgb.g, rgb.b), 0.0F);
-    const float spread = high > 0.0F ? 1.0F - low / high : 1.0F;
+    const float spread = 1.0F - safe_div(low, high);
     const float muted = metal::select(spread * spread * 0.5F, (1.0F - spread) * (1.0F - spread), parameters.vibrance > 0.0F);
     const float chroma = parameters.saturation * (1.0F + parameters.vibrance * muted);
     return metal::clamp(metal::mix(float3(metal::dot(float3(parameters.luminance), rgb)), rgb, chroma), parameters.clamp_black, parameters.clamp_white);

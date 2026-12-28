@@ -25,7 +25,7 @@ typedef struct SUBJECT(color) Color_match {
     float limit PARAMETER(parameter_unit_one, 1e-3F, 4.0F, "Greatest change of any color as an Oklab distance, approached smoothly") USUAL(0.05F, 0.5F);
     float neutral_protection PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the color change kept off grays");
     float neutral_reach PARAMETER(parameter_unit_one, 1e-3F, 1.0F, "Oklab chroma at which a color stops counting as gray") USUAL(0.01F, 0.1F);
-    packed_float3 protected_color PARAMETER(parameter_unit_one, -0.5F, 1.0F, "Oklab color to leave alone, such as skin");
+    packed_float3 protected_color PARAMETER(parameter_unit_one, -0.5F, 1.0F, "Oklab color to leave alone, such as skin") LANES("lightness", "a", "b");
     float protected_reach PARAMETER(parameter_unit_one, 1e-3F, 1.0F, "Oklab distance over which that color is left alone") USUAL(0.02F, 0.3F);
     float protection PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the change kept off that color");
 } Color_match;

@@ -482,7 +482,7 @@ inline auto eetf_applied(const float3 color, const Eetf_parameters parameters) -
     const float power = floor > 0.25F ? 1.0F / floor : 4.0F;
     const float gain = 1.0F / (1.0F + safe_div(floor, peak) * metal::powr(1.0F - peak, power));
     const float3 code = metal::saturate(safe_div(signal.encoded(mirrored ? metal::abs(color) : color) - black, float3(ceiling)));
-    const float3 t = start < 1.0F ? metal::saturate((code - start) / (1.0F - start)) : float3(0.0F);
+    const float3 t = linearstep(float3(start), float3(1.0F), code);
     const float3 rolled = metal::mix(float3(start), float3(peak), metal::smoothstep(0.0F, 1.0F, t)) + (1.0F - start) * t * (1.0F - t) * (1.0F - t);
     const float3 knee = metal::select(code, rolled, code > start);
     const float3 toe = metal::fast::powr(metal::max(1.0F - knee, 0.0F), power);
