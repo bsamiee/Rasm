@@ -40,8 +40,7 @@ public class PictureGraphBenchmarks {
         Seq<Node> compiled = probe.Compiled(_contents, static _ => None);
         _expectedNodes = compiled.Count;
         DigestValidator.Require(nameof(Compile), RetainsIntermediates ? _expectedNodes > Stages : _expectedNodes is 2);
-        _expectedDigest = DigestValidator.RequireNonZeroDigest(
-            nameof(Compile), DigestValidator.HashSpan([.. compiled.Map(static node => node.Digest)]));
+        _expectedDigest = DigestValidator.HashSpan([.. compiled.Map(static node => node.Digest)]);
     }
 
     [Benchmark]

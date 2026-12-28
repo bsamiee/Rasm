@@ -110,6 +110,17 @@ public sealed class ParametricCurveTests {
         });
 
     [Fact]
+    public void AnOffsetFormulaAcceleratesByTheThirdDerivativeOfTheCurveItFollows()
+        => Gen.Double[0.1d, 1.9d].Select(Gen.Double[-0.5d, 0.5d]).Sample(static (at, distance) => {
+            ParametricCurve chain = new ParametricCurve.Function(
+                t => new(t, DDScalar1<double>.Cosh(t), DDScalar1<double>.Zero), ParameterSpan.Validated(0d, 2d).ThrowIfFail());
+            (double sech, double tanh) = (1d / double.Cosh(at), double.Tanh(at));
+
+            Close(new(2d * distance * sech * sech * tanh, double.Cosh(at) + distance * sech * (tanh * tanh - sech * sech), 0d),
+                ParametricCurve.Offset.Validated(chain, distance).ThrowIfFail().Evaluate(at).Acceleration, 1e-8);
+        });
+
+    [Fact]
     public void ACuspCannotBeOffsetAsOneCurve()
         => Expect.FailedReason(ParametricCurve.Offset.Validated(ParametricCurve.Trochoid.Validated(Roll.Line, (2, 1), 1d, 1d).ThrowIfFail(), 0.1d), GeometryReason.Shape);
 

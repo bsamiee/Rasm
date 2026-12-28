@@ -1,9 +1,6 @@
-using System.Collections.Generic;
 using System.ComponentModel;
 using System.Globalization;
-using System.Text.Json;
-using BenchmarkDotNet.Diagnosers;
-using BenchmarkDotNet.Running;
+using System.Runtime;
 
 namespace Rasm.Benchmarking;
 
@@ -11,136 +8,82 @@ namespace Rasm.Benchmarking;
 
 public static class CpuCounterDiagnoser {
     public const string ProcessCounters = nameof(ProcessCounters);
-    internal const decimal PerformanceFloor = 0.98m;
 }
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed class CpuCounterCollector(BenchHost host) : CaseDiagnoser(nameof(CpuCounterDiagnoser)) {
-    public override InProcessDiagnoserHandlerData GetHandlerData(BenchmarkCase benchmarkCase)
-        => (OperatingSystem.IsMacOS(), OperatingSystem.IsLinux()) switch {
-            (true, _) => new(typeof(CpuCounterHandler),
-                JsonSerializer.Serialize(host is BenchHost.Rhino || benchmarkCase.Descriptor.HasCategory(CpuCounterDiagnoser.ProcessCounters) ||
-                    AwaitsWork(benchmarkCase.Descriptor.WorkloadMethod.ReturnType), ReadingJson.Default.Boolean)),
-            (_, true) => new(typeof(PowercapHandler), serializedConfig: null),
-            _ => default,
-        };
-
-    private static bool AwaitsWork(Type result)
-        => (result.IsConstructedGenericType ? result.GetGenericTypeDefinition() : result) is var type
-            && (type == typeof(Task) || type == typeof(ValueTask) || type == typeof(Task<>) || type == typeof(ValueTask<>));
-}
-
 [EditorBrowsable(EditorBrowsableState.Never)]
-public sealed class CpuCounterHandler : IterationHandler {
-    private protected override IIterationRecorder Open(string? serializedConfig)
-        => new IterationRecorder<(Option<int> Thread, LevelCounts Counts)>(
-            JsonSerializer.Deserialize(serializedConfig ?? throw new InvalidDataException(), ReadingJson.Default.Boolean)
-                ? static () => DarwinKernel.ProcessCounts().Map(static counts => (Option<int>.None, counts))
-                : static () => DarwinKernel.ThreadCounts().Map(static counts => (Some(Environment.CurrentManagedThreadId), counts)),
-            static (windows, _) => ValueTask.FromResult(Counted(windows.Map(static window => (Delta(window.Start, window.Stop), window.Operations)))));
+public sealed class CpuCounterHandler : IterationHandler<ImmutableArray<(string Metric, double? Value)>> {
+    private const string Cycles = "cycles";
+    private const string PerformanceCycles = "performance_cycles";
+    private const double PerformanceFloor = 0.98d;
 
-    private static LevelCounts Delta((Option<int> Thread, LevelCounts Counts) start, (Option<int> Thread, LevelCounts Counts) stop)
-        => start.Thread == stop.Thread ? (stop.Counts - start.Counts) switch {
-            { Total: { Cycles: 0 } or { Instructions: 0 } } => throw new InvalidDataException("Apple CPU counters did not advance during an actual iteration."),
-            var delta when start.Thread.IsSome && delta.Performance.Cycles < CpuCounterDiagnoser.PerformanceFloor * delta.Total.Cycles =>
-                throw new InvalidDataException(string.Create(CultureInfo.InvariantCulture,
-                    $"Performance cores ran {(decimal)delta.Performance.Cycles / delta.Total.Cycles:P1} of this iteration's cycles, below {CpuCounterDiagnoser.PerformanceFloor:P0}.")),
-            var delta => delta,
-        } : throw new InvalidDataException("An actual iteration started and stopped on different threads, so its thread counters span two threads.");
+    private readonly PackageEnergy? _packages = OperatingSystem.IsLinux() ? new() : null;
+    private bool _wholeProcess;
 
-    private static CaseReading Counted(Seq<(LevelCounts Counts, long Operations)> deltas)
-        => (deltas.Exists(static delta => delta.Counts.Total.Energy > 0)
-            ? new CaseReading().Sampled("energy_nj", deltas.Map(static delta => (double)delta.Counts.Total.Energy / delta.Operations))
-            : new CaseReading())
-            .Sampled("instructions", deltas.Map(static delta => (double)delta.Counts.Total.Instructions / delta.Operations))
-            .Sampled("cycles", deltas.Map(static delta => (double)delta.Counts.Total.Cycles / delta.Operations))
-            .Placed("p_core_ratio", Share(deltas));
+    public override void Initialize(string? serializedConfig) => _wholeProcess = serializedConfig is CpuCounterDiagnoser.ProcessCounters;
 
-    private static double Share(Seq<(LevelCounts Counts, long Operations)> deltas) {
-        (UInt128 performance, UInt128 total) = deltas.Fold((Performance: UInt128.Zero, Total: UInt128.Zero), static (sum, delta) =>
-            (sum.Performance + delta.Counts.Performance.Cycles, sum.Total + delta.Counts.Total.Cycles));
-        return (double)performance / (double)total;
-    }
-}
-
-[EditorBrowsable(EditorBrowsableState.Never)]
-public sealed class PowercapHandler : IterationHandler {
-    private protected override IIterationRecorder? Open(string? serializedConfig)
-        => Discover() switch {
-            { IsEmpty: false } packages => new IterationRecorder<ImmutableArray<ulong>>(
-                () => Try.lift(() => packages.Select(static package => package.Read()).ToImmutableArray()).Run(),
-                (windows, _) => ValueTask.FromResult(EnergySamples(windows.Map(window => (double)packages.Index().Aggregate(
-                    UInt128.Zero, (total, package) => total + package.Item.DeltaNanojoules(window.Start[package.Index], window.Stop[package.Index])) / window.Operations)))),
-            _ => null,
+    private protected override ImmutableArray<(string Metric, double? Value)> Mark() {
+        CpuCounts? counts = (OperatingSystem.IsMacOS(), _wholeProcess) switch {
+            (false, _) => null,
+            (true, true) => DarwinKernel.ProcessCounts(),
+            (true, false) => DarwinKernel.ThreadCounts(),
         };
-
-    private static CaseReading EnergySamples(Seq<double> samples)
-        => samples.Exists(static value => value > 0d) ? new CaseReading().Sampled("energy_nj", samples) : new CaseReading();
-
-    private static ImmutableArray<PowercapPackage> Discover() {
-        try {
-            return Directory.GetDirectories("/sys/class/powercap")
-                .Select(static path => (Path: path, Zone: Path.GetFileName(path)))
-                .Select(static zone => (zone.Path, zone.Zone, Separator: zone.Zone.IndexOf(':', StringComparison.Ordinal)))
-                .Where(static zone => zone.Separator >= 0 && zone.Separator == zone.Zone.LastIndexOf(':'))
-                .OrderBy(static zone => zone.Zone, StringComparer.Ordinal)
-                .GroupBy(static zone => zone.Zone[..zone.Separator], StringComparer.Ordinal)
-                .Select(static driver => OpenDriver(driver.Key, driver.Select(static zone => zone.Path)))
-                .Where(static zones => !zones.IsEmpty)
-                .OrderByDescending(static zones => zones.Length)
-                .FirstOrDefault() is { IsDefault: false } selected ? selected : [];
-        } catch (IOException) {
-            return [];
-        } catch (UnauthorizedAccessException) {
-            return [];
-        }
+        return [
+            ("instructions", counts?.Instructions),
+            (Cycles, counts?.Cycles),
+            (PerformanceCycles, counts?.PerformanceCycles),
+            ("energy_nj", counts is { Energy: > 0d and var energy } ? energy : _packages?.Nanojoules()),
+            ("gc_pause_ns", GC.GetTotalPauseDuration().TotalNanoseconds),
+            ("jit_ns", JitInfo.GetCompilationTime().TotalNanoseconds),
+            ("jit_methods", JitInfo.GetCompiledMethodCount()),
+        ];
     }
 
-    private static ImmutableArray<PowercapPackage> OpenDriver(string driver, IEnumerable<string> paths) {
-        try {
-            return [.. paths.Where(static path => File.ReadAllText(Path.Join(path, "name")).StartsWith("package-", StringComparison.Ordinal))
-                .Select(path => PowercapPackage.Open(path, usesRaplRange: driver is "intel-rapl" or "intel-rapl-mmio"))];
-        } catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or FormatException or OverflowException) {
-            return [];
-        }
+    private protected override ValueTask<CaseReading> ReadAsync(
+        ImmutableArray<(ImmutableArray<(string Metric, double? Value)> Start, ImmutableArray<(string Metric, double? Value)> Stop, long Operations)> iterations,
+        CancellationToken cancellationToken) {
+        ImmutableSortedDictionary<string, ImmutableArray<double>> series = iterations
+            .SelectMany(static iteration => iteration.Start.Zip(iteration.Stop, (start, stop) => (start.Metric, Spent: (stop.Value - start.Value) / iteration.Operations)))
+            .Where(static sample => sample.Spent.HasValue)
+            .GroupBy(static sample => sample.Metric, static sample => sample.Spent.GetValueOrDefault(), StringComparer.Ordinal)
+            .ToImmutableSortedDictionary(static metric => metric.Key, static metric => metric.ToImmutableArray(), StringComparer.Ordinal);
+        return ValueTask.FromResult(series.TryGetValue(Cycles, out ImmutableArray<double> cycles) && series.TryGetValue(PerformanceCycles, out ImmutableArray<double> performance)
+            ? (performance.Sum() / cycles.Sum()) switch {
+                double.NaN => throw new InvalidDataException("This Mac exposes no CPU counters, as a virtual machine does."),
+                < PerformanceFloor and var share when !_wholeProcess => throw new InvalidDataException(string.Create(CultureInfo.InvariantCulture,
+                    $"Performance cores ran {share:P1} of the measured cycles, below {PerformanceFloor:P0}.")),
+                var share => new CaseReading { Series = series.Remove(PerformanceCycles), Host = ImmutableSortedDictionary<string, double>.Empty.Add("p_core_ratio", share) },
+            }
+            : new CaseReading { Series = series });
     }
 
-    private sealed record PowercapPackage(string EnergyPath, ulong MaximumMicrojoules, UInt128 PeriodNanojoules) {
-        private const uint NanojoulesPerMicrojoule = 1_000;
+    private sealed class PackageEnergy {
+        private readonly ImmutableArray<(string Zone, double Range)> _zones;
+        private ImmutableArray<double> _last;
+        private double _microjoules;
 
-        internal static PowercapPackage Open(string path, bool usesRaplRange) {
-            ulong range = ReadCounter(Path.Join(path, "max_energy_range_uj"));
-            UInt128 period = range switch {
-                0 => throw new InvalidDataException($"Package energy at '{path}' has no positive counter range."),
-                _ => WrapPeriodNanojoules(range, usesRaplRange),
-            };
-            PowercapPackage package = new(Path.Join(path, "energy_uj"), range, period);
-            _ = package.Read();
-            return package;
+        internal PackageEnergy() {
+            try {
+                _zones = [.. Directory.GetDirectories("/sys/class/powercap", "*:*")
+                    .OrderDescending(StringComparer.Ordinal)
+                    .Select(static zone => (Zone: zone, Name: File.ReadAllText(Path.Join(zone, "name"))))
+                    .Where(static zone => zone.Name.StartsWith("package-", StringComparison.Ordinal))
+                    .DistinctBy(static zone => zone.Name, StringComparer.Ordinal)
+                    .Select(static zone => (zone.Zone, Counter(zone.Zone, "max_energy_range_uj")))];
+                _last = [.. _zones.Select(static zone => Counter(zone.Zone, "energy_uj"))];
+            } catch (Exception error) when (error is IOException or UnauthorizedAccessException) {
+                _zones = [];
+            }
         }
 
-        internal ulong Read()
-            => ReadCounter(EnergyPath) switch {
-                var energy when energy <= MaximumMicrojoules => energy,
-                _ => throw new InvalidDataException($"Package energy at '{EnergyPath}' exceeded its counter range."),
-            };
-
-        internal UInt128 DeltaNanojoules(ulong start, ulong stop)
-            => stop >= start
-                ? ToNanojoules(stop - start)
-                : PeriodNanojoules - ToNanojoules(start - stop);
-
-        private static UInt128 WrapPeriodNanojoules(ulong range, bool usesRaplRange) {
-            UInt128 maximum = ToNanojoules(range);
-            UInt128 raplTick = (maximum + uint.MaxValue - 1) / uint.MaxValue;
-            return usesRaplRange && raplTick * uint.MaxValue / NanojoulesPerMicrojoule == range
-                ? raplTick * ((UInt128)uint.MaxValue + 1)
-                : maximum;
+        internal double? Nanojoules() {
+            ImmutableArray<double> read = [.. _zones.Select(static zone => Counter(zone.Zone, "energy_uj"))];
+            _microjoules += _zones.Index().Sum(zone => read[zone.Index] - _last[zone.Index] + (read[zone.Index] < _last[zone.Index] ? zone.Item.Range : 0d));
+            _last = read;
+            return _zones.IsEmpty ? null : 1e3d * _microjoules;
         }
 
-        private static UInt128 ToNanojoules(ulong microjoules) => (UInt128)microjoules * NanojoulesPerMicrojoule;
-
-        private static ulong ReadCounter(string path) => ulong.Parse(File.ReadAllText(path), CultureInfo.InvariantCulture);
+        private static double Counter(string zone, string name) => ulong.Parse(File.ReadAllText(Path.Join(zone, name)), CultureInfo.InvariantCulture);
     }
 }

@@ -20,6 +20,19 @@ public sealed record VectorSubpath(Complex Start, Seq<VectorSegment> Segments, b
     [Description("One curve in the plane z = 0 through every segment and the closing line")]
     public Fin<ParametricCurve.Joined> Curve()
         => Spans.Traverse(static span => span.Segment.Curve(span.Start)).As().Bind(static pieces => ParametricCurve.Joined.Validated(pieces, double.MaxValue));
+
+    [Description("Lines, quadratics, cubics and arcs of ellipses as the curve has them, and cubics no further from it than the tolerance elsewhere")]
+    public static Fin<VectorSubpath> Of(ParametricCurve curve, double tolerance)
+        => from samples in curve.Sample(tolerance)
+           let height = samples.Max(static at => double.Abs(at.Position.Z))
+           from flat in Fault.Unless(height <= tolerance, GeometryReason.Shape, height)
+           from segments in CurveSegments.Of(curve, tolerance)
+           select Ended(samples[0].Position.Planar, segments, Complex.Abs((samples[^1].Position - samples[0].Position).Planar) <= tolerance);
+
+    public static VectorSubpath Of(ArcChain chain) => Ended(chain.Start, CurveSegments.Of(chain), chain.IsClosed);
+
+    private static VectorSubpath Ended(Complex start, Seq<VectorSegment> segments, bool closed)
+        => new(start, closed ? segments.Init.Add(segments[^1] with { End = start }).Strict() : segments, closed);
 }
 
 public sealed partial record VectorPath(params Seq<VectorSubpath> Subpaths) : DomainType<VectorPath, string> {

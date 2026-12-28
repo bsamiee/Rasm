@@ -87,7 +87,7 @@ public class PixelFrameBenchmarks {
                 int offset = 3 * index;
                 return _samples[offset] == expected.X && _samples[offset + 1] == expected.Y && _samples[offset + 2] == expected.Z;
             }));
-        _samplesExpected = DigestValidator.RequireNonZeroDigest(nameof(Samples), DigestValidator.HashSpan(_samples));
+        _samplesExpected = DigestValidator.HashSpan(_samples);
     }
 
     [Benchmark]

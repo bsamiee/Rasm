@@ -273,11 +273,27 @@ public closed record ParametricCurve {
             double at = double.CreateChecked(parameter);
             Vector3D<DDScalar1<double>> jet = Formula(DDScalar1<double>.Variables(at));
             T step = parameter - T.CreateChecked(at);
+            Vector3D<double> third = typeof(T) == typeof(double) || typeof(T) == typeof(DScalar1<double>) || typeof(T) == typeof(DDScalar1<double>) ? default : Third(at);
             return typeof(T) == typeof(double)
                 ? new(T.CreateChecked(jet.X.Value), T.CreateChecked(jet.Y.Value), T.CreateChecked(jet.Z.Value))
-                : new(Lifted(jet.X), Lifted(jet.Y), Lifted(jet.Z));
+                : new(Lifted(jet.X, third.X), Lifted(jet.Y, third.Y), Lifted(jet.Z, third.Z));
 
-            T Lifted(DDScalar1<double> value) => T.CreateChecked(value.Value) + step * (T.CreateChecked(value.G(0)) + step * T.CreateChecked(value.H(0, 0) / 2d));
+            T Lifted(DDScalar1<double> value, double cubic) => T.CreateChecked(value.Value)
+                + step * (T.CreateChecked(value.G(0)) + step * (T.CreateChecked(value.H(0, 0) / 2d) + step * T.CreateChecked(cubic / 6d)));
+        }
+
+        private Vector3D<double> Third(double at) {
+            int panel = int.Clamp(Joins.Count(join => join <= at) - 1, 0, Joins.Count - 2);
+            (double start, double end, double inset) = (Joins[panel], Joins[panel + 1], Beside * (Joins[panel + 1] - Joins[panel]));
+            double reach = double.Min(1e-5d * Domain.Length, (end - start) / 4d);
+            double before = double.Clamp(at - reach, start + inset, end - reach);
+            double after = double.Clamp(at + reach, start + reach, end - inset);
+            return (Bend(after) - Bend(before)) / (after - before);
+
+            Vector3D<double> Bend(double station) {
+                Vector3D<DDScalar1<double>> jet = Formula(DDScalar1<double>.Variables(station));
+                return new(jet.X.H(0, 0), jet.Y.H(0, 0), jet.Z.H(0, 0));
+            }
         }
     }
 
@@ -330,7 +346,7 @@ public closed record ParametricCurve {
                    .Choose(static pair => (pair.Second - pair.First).IsNonZero ? Some(pair.Second) : None)).Strict()
                from enough in Fault.Unless(distinct.Count >= 2, GeometryReason.Count, distinct.Count)
                from axis in KnotVector.Clamped(1, distinct.Zip(distinct.Tail).Scan(0d, static (at, pair) => at + (pair.Second - pair.First).Norm).Strict())
-               from net in ControlNet.Validated([axis], distinct.Map(static point => ControlNet.Homogeneous(point)).Strict())
+               from net in ControlNet.Of([axis], distinct)
                select new Spline(net);
 
         public static Fin<Spline> Hermite(Seq<(Vector3D<double> Point, Vector3D<double> In, Vector3D<double> Out)> stations, Seq<double> parameters = default)
@@ -342,7 +358,7 @@ public closed record ParametricCurve {
                from axis in KnotVector.Clamped(3, at, multiplicity: 3)
                let controls = held.Zip(held.Tail).Map((span, index) => Seq(
                    span.First.Point + (at[index + 1] - at[index]) / 3d * span.First.Out, span.Second.Point - (at[index + 1] - at[index]) / 3d * span.Second.In, span.Second.Point)).Flatten()
-               from net in ControlNet.Validated([axis], held[0].Point.Cons(controls).Map(static point => ControlNet.Homogeneous(point)).Strict())
+               from net in ControlNet.Of([axis], held[0].Point.Cons(controls))
                select new Spline(net);
 
         public static Fin<Spline> KochanekBartels(Seq<Vector3D<double>> points, double tension, double continuity, double bias,
@@ -473,18 +489,18 @@ public closed record ParametricCurve {
         public override Vector3D<T> At<T>(T parameter) => Map.Apply(Curve.At(parameter));
     }
 
-    public sealed record Portion : ParametricCurve {
+    public sealed record Trimmed : ParametricCurve {
         public ParametricCurve Curve { get; }
 
         public bool Reversed { get; }
 
-        private Portion(ParametricCurve curve, ParameterSpan domain, bool reversed)
+        private Trimmed(ParametricCurve curve, ParameterSpan domain, bool reversed)
             : base(domain, reversed ? curve.Joins.Rev().Map(join => domain.Start + (domain.End - join)) : curve.Joins) => (Curve, Reversed) = (curve, reversed);
 
         [MethodShape]
-        public static Fin<Portion> Validated(ParametricCurve curve, ParameterSpan domain, bool reversed = false)
+        public static Fin<Trimmed> Validated(ParametricCurve curve, ParameterSpan domain, bool reversed = false)
             => Fault.Unless(curve.Domain.Contains(domain.Start) && curve.Domain.Contains(domain.End), GeometryReason.OutOfRange, domain)
-                .Map(_ => new Portion(curve, domain, reversed));
+                .Map(_ => new Trimmed(curve, domain, reversed));
 
         public override Vector3D<T> At<T>(T parameter)
             => Curve.At(Reversed ? T.CreateChecked(Domain.Start) + (T.CreateChecked(Domain.End) - parameter) : parameter);
@@ -533,7 +549,7 @@ public closed record ParametricCurve {
 
     public Fin<Joined> Symmetric(Vector3D<double> through, Vector3D<double> normal, double tolerance)
         => from mirror in AffineMap.FromReflection(through, normal)
-           from opposite in Portion.Validated(new Transformed(this, mirror), Domain, reversed: true)
+           from opposite in Trimmed.Validated(new Transformed(this, mirror), Domain, reversed: true)
            from whole in Joined.Validated([this, opposite], tolerance)
            select whole;
 

@@ -35,23 +35,21 @@ public sealed class RhinoHost : IAsyncLifetime, INotifyTestLifecycleAsync {
             None: static () => unit));
 
     public async ValueTask InitializeAsync() {
-        _ = await RhinoProcess.Boot.RunAsync(TestContext.Current.CancellationToken).ConfigureAwait(false);
+        _ = await RhinoProcess.BootAsync(TestContext.Current.CancellationToken).ConfigureAwait(false);
         Diagnose($"Rhino is licensed in {RhinoPlatform.Mode} mode.");
     }
 
     public async ValueTask DisposeAsync()
-        => _ = await when(RhinoProcess.Booted, s_abandoned.Value.IsSome
-                ? RhinoProcess.StopRequested >> Usable
-                : RhinoProcess.Finished(unitIO, "after the last test", Diagnose)).As()
+        => _ = await (s_abandoned.Value.IsSome ? RhinoProcess.StopRequested >> Usable : RhinoProcess.Finished("after the last test", Diagnose))
             .RunAsync(CancellationToken.None).ConfigureAwait(false);
 
     public async ValueTask OnTestStartingAsync(IXunitTest test)
-        => _ = await (Usable >> RhinoFaults.Current.Checked($"before {test.TestDisplayName}", Diagnose)).RunAsync(TestContext.Current.CancellationToken).ConfigureAwait(false);
+        => _ = await (Usable >> RhinoFaults.Checked($"before {test.TestDisplayName}", Diagnose)).RunAsync(TestContext.Current.CancellationToken).ConfigureAwait(false);
 
     public async ValueTask OnTestFinishedAsync(IXunitTest test)
         => _ = await (MayStillBeRunning(test, TestContext.Current.CancellationToken)
                 ? IO.lift(() => ignore(s_abandoned.Swap(held => held | Some(test.TestDisplayName))))
-                : RhinoFaults.Current.Checked($"during {test.TestDisplayName}", static line => TestContext.Current.TestOutputHelper?.Write(line)))
+                : RhinoFaults.Checked($"during {test.TestDisplayName}", static line => TestContext.Current.TestOutputHelper?.Write(line)))
             .RunAsync(CancellationToken.None).ConfigureAwait(false);
 
     private static void Diagnose(string line) => TestContext.Current.SendDiagnosticMessage(line);
@@ -88,7 +86,7 @@ public sealed class RhinoHost : IAsyncLifetime, INotifyTestLifecycleAsync {
             .Transferring(static doc => IO.lift(() => {
                 uint serial = doc.RuntimeSerialNumber;
                 return OwnedFixture(doc, result =>
-                    when(IO.lift(() => result is TestResult.Failed || RhinoFaults.Current.Pending), Attached(serial)).As()
+                    when(IO.lift(() => result is TestResult.Failed || RhinoFaults.Pending), Attached(serial)).As()
                         .Ensuring(WithLiveDocument(serial, _ => RhinoProcess.Closed(doc)).Map(unit)));
             }), static doc => RhinoProcess.Closed(doc).OnMainThread).OnMainThread;
 
@@ -135,8 +133,6 @@ public sealed class RhinoHost : IAsyncLifetime, INotifyTestLifecycleAsync {
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 internal static partial class RhinoProcess {
-    internal const string HostKind = "test";
-
-    private static partial Task<int> RunAsync(string[] args, string launchDirectory)
+    private static partial Task<int> RunAsync(string[] args)
         => TestPlatformTestFramework.RunAsync(args, static (builder, arguments) => builder.AddSelfRegisteredExtensions(arguments));
 }

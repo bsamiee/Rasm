@@ -4,7 +4,6 @@ using System.Runtime.CompilerServices;
 using System.Runtime.Loader;
 using System.Windows.Interop;
 using System.Windows.Threading;
-using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
 using Rhino.Runtime.InProcess;
 using RhinoInside;
@@ -14,9 +13,7 @@ namespace Rasm.RhinoCommon.Host;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static partial class RhinoPlatform {
-    internal static partial Option<string> AlertLog => None;
-
-    internal static partial Action? Prepare(string application) {
+    internal static partial void Prepare(string application) {
         Resolver.Initialize(new FileInfo(application) switch {
             { Exists: false } => throw new FileNotFoundException("Rhino core DLL is missing.", application),
             { DirectoryName: { } parent } => parent,
@@ -24,7 +21,6 @@ internal static partial class RhinoPlatform {
         });
         Func<AssemblyName, string?> path = PlugInAssemblyPath(Resolver.RhinoSystemDirectory);
         AssemblyLoadContext.Default.Resolving += Resolve;
-        return () => AssemblyLoadContext.Default.Resolving -= Resolve;
 
         Assembly? Resolve(AssemblyLoadContext context, AssemblyName name) => path(name) is { } found ? context.LoadFromAssemblyPath(found) : null;
     }
@@ -85,18 +81,15 @@ internal static partial class RhinoPlatform {
         }
     }
 
-    internal static partial HostProfile Profile(DirectoryInfo home, string hostKind) {
+    internal static partial string[] Enter(DirectoryInfo home) {
         string temporary = home.CreateSubdirectory("Temp").FullName;
-        Seq<(string Name, string Value)> variables = [
-            ("HOME", home.FullName), ("USERPROFILE", home.FullName), ("TEMP", temporary), ("TMP", temporary),
-            ("APPDATA", home.CreateSubdirectory(Path.Join("AppData", "Roaming")).FullName),
-            ("LOCALAPPDATA", home.CreateSubdirectory(Path.Join("AppData", "Local")).FullName),
-        ];
-        Seq<IO<Unit>> reset = variables.Map(static item => Set(item.Name, Environment.GetEnvironmentVariable(item.Name))).Strict();
-        return new(["/notemplate", $"/scheme={hostKind}-{home.Name}"],
-            Calls.Each(variables.Map(static item => Set(item.Name, item.Value))).Map(unit), Calls.Each(reset).Map(unit));
-
-        static IO<Unit> Set(string name, string? value) => IO.lift(() => Environment.SetEnvironmentVariable(name, value));
+        Environment.SetEnvironmentVariable("HOME", home.FullName);
+        Environment.SetEnvironmentVariable("USERPROFILE", home.FullName);
+        Environment.SetEnvironmentVariable("TEMP", temporary);
+        Environment.SetEnvironmentVariable("TMP", temporary);
+        Environment.SetEnvironmentVariable("APPDATA", home.CreateSubdirectory(Path.Join("AppData", "Roaming")).FullName);
+        Environment.SetEnvironmentVariable("LOCALAPPDATA", home.CreateSubdirectory(Path.Join("AppData", "Local")).FullName);
+        return ["/notemplate", $"/scheme={home.Name}"];
     }
 
     internal static partial void RequestWindowedLicense() { }
@@ -104,7 +97,7 @@ internal static partial class RhinoPlatform {
     internal static partial void EndHostedProcess(int status) { }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    internal static partial void Pump(RhinoCore core, Task work, string hostKind) {
+    internal static partial void Pump(RhinoCore core, Task work) {
         _ = unless(work.IsCompleted, IO.lift(Dispatch)).As().Run();
 
         void Dispatch() {
@@ -125,13 +118,13 @@ internal static partial class RhinoPlatform {
             }
 
             _ = guard<Error>(work.IsCompleted, () => Error.New(new InvalidOperationException(
-                $"The Rhino dispatcher exited before the {hostKind} run completed."))).ToFin().ThrowIfFail();
+                "The Rhino dispatcher exited before the run completed."))).ToFin().ThrowIfFail();
 
             void ProcessIdle() {
                 invoking = true;
                 wake.Stop();
                 wake.IsEnabled = Try.lift(core.DoIdle).Run().IfFail(static error => {
-                    RhinoFaults.Current.Reported($"{nameof(RhinoCore)}.{nameof(RhinoCore.DoIdle)}", error.ToException());
+                    RhinoFaults.Reported($"{nameof(RhinoCore)}.{nameof(RhinoCore.DoIdle)}", error.ToException());
                     return false;
                 }) && !work.IsCompleted && frame.Continue;
                 invoking = false;
@@ -141,20 +134,20 @@ internal static partial class RhinoPlatform {
 
     internal static partial RhinoDoc? Untitled() => RhinoDoc.Create(modelTemplateFileName: null);
 
-    internal static partial void Close(uint serial, string hostKind) {
+    internal static partial void Close(uint serial) {
         uint? active = RhinoDoc.ActiveDoc?.RuntimeSerialNumber;
         _ = Optional(RhinoDoc.FromRuntimeSerialNumber(serial)).Filter(static current => !current.IsClosing).Iter(Replace);
 
         void Replace(RhinoDoc current) {
             _ = guard<Error>(active == serial, () => Error.New(new InvalidOperationException(
-                $"Rhino cannot replace viewed {hostKind} document {serial} while the active document is {active?.ToString(CultureInfo.InvariantCulture) ?? "missing"}."))).ToFin().ThrowIfFail();
+                $"Rhino cannot replace viewed document {serial} while the active document is {active?.ToString(CultureInfo.InvariantCulture) ?? "missing"}."))).ToFin().ThrowIfFail();
 
             bool modified = current.Modified;
             current.Modified = false;
             try {
-                _ = Untitled() ?? throw new InvalidOperationException($"Rhino could not create the replacement {hostKind} document for {serial}.");
+                _ = Untitled() ?? throw new InvalidOperationException($"Rhino could not create the replacement document for {serial}.");
                 _ = guard<Error>(RhinoDoc.FromRuntimeSerialNumber(serial) is null, () => Error.New(new InvalidOperationException(
-                    $"Rhino did not close the replaced viewed {hostKind} document {serial}."))).ToFin().ThrowIfFail();
+                    $"Rhino did not close the replaced viewed document {serial}."))).ToFin().ThrowIfFail();
             } catch {
                 _ = Optional(RhinoDoc.FromRuntimeSerialNumber(serial)).Filter(remaining => modified && !remaining.IsClosing)
                     .Iter(static remaining => remaining.Modified = true);
