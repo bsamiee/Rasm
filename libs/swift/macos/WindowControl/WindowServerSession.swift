@@ -11,6 +11,7 @@ internal import Encoding
 internal import Files
 internal import Foundation
 internal import IdentifiedCollections
+internal import Imaging
 internal import Privacy
 internal import Processes
 internal import Rendering

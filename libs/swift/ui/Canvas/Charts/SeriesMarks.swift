@@ -308,7 +308,12 @@ extension SeriesMarks {
     }
 
     private func line(through runs: [[SIMD2<Double>]], stroke: StrokeStyle, color: EffectColor, on device: any MTLDevice) throws(RenderingError) -> SeriesLayer.Line {
-        let parted = runs.adjacentPairs().flatMap { former, next in zip(former.suffix(1), next.prefix(1)).map { end, start in SIMD2((end.x + start.x) / 2, .nan) } + next }
+        let parted = runs.adjacentPairs().flatMap { former, next -> [SIMD2<Double>] in
+            switch (former.last, next.first) {
+            case (let end?, let start?): [SIMD2<Double>((end.x + start.x) / 2, .nan)] + next
+            default: next
+            }
+        }
         let points = (runs.first ?? []) + parted
         let dashes = (stroke.dash.count.isMultiple(of: 2) ? stroke.dash : stroke.dash + stroke.dash).map { length in Float(length) }
         return SeriesLayer.Line(

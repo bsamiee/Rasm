@@ -7,6 +7,7 @@ internal import Interface
 internal import MemberwiseInit
 internal import Rendering
 internal import SwiftUI
+internal import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

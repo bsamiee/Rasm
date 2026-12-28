@@ -163,7 +163,8 @@ struct SolverCourse: Sendable {
         owed = again ? owed : reached == nil ? 0 : backlog
         (self.time, taken) = again ? (max(self.time, time), taken) : (time, 0)
         (self.clock, self.stage, self.aim, self.screen) = (clock, stage, aim, screen)
-        search?.isTurn = again && search?.isTurn == true
+        let isTurn = again && search?.isTurn == true
+        search?.isTurn = isTurn
     }
 
     mutating func way(to time: Double, needed isNeeded: Bool = false, remembering past: (@Sendable (SimulationStep) -> Pass.Plan.Past?)? = nil) -> Way? {

@@ -40,7 +40,7 @@ extension DesktopState {
 
     private mutating func beginRadial(at cursor: CGPoint) -> [DesktopEffect] {
         display(containing: cursor).map { (display: Display) -> [DesktopEffect] in
-            let size = settings.overlays.radial.canvasSize(for: policy.radialMetrics, pixelScale: display.scale)
+            let size = settings.overlays.radial.canvasSize(for: policy.radialMetrics, pixelLength: 1 / display.scale)
             let origin = policy.lockRadialMenuToCenter ? display.center : policy.radialMetrics.origin(for: cursor, in: display.bounds, fitting: size)
             return exitInteractionMode() + showRadial(RadialState(origin: origin, slotCount: policy.radialSlotCount, pointer: cursor))
         } ?? []

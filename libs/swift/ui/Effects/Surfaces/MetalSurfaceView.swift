@@ -318,9 +318,9 @@ public final class MetalSurfaceView<State: Equatable & Sendable>: NSView {
     }
 
     private func take(_ result: Result<Renderer, RenderingError>, for key: PreparationKey) {
-        let isWanted = !Task.isCancelled && preparation?.key == key
-        preparation?.result = isWanted ? result : preparation?.result
-        (isWanted ? self : nil)?.reconcile()
+        let waiting = !Task.isCancelled && preparation?.key == key ? self : nil
+        waiting?.preparation?.result = result
+        waiting?.reconcile()
     }
 
     // --- [EVENTS]

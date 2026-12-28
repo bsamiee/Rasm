@@ -40,7 +40,7 @@ public enum FocusBorderStyle: String, CaseIterable, Codable, Sendable {
         case .aurora: (.aurora, 0.25, SIMD4(0.45, 0, 0, 0), SIMD4(0.45, 0, 0, 0.55))
         case .sheen: (.sheen, 0.5, first, second)
         case .ring: (.ring, 0, second, first)
-        case .glow: (.glow, 0, SIMD4(0.65, 0, 0.35, 0), SIMD4(0.65, 0, 0.35, 0))
+        case .glow: (.glowPreset, 0, SIMD4(0.65, 0, 0.35, 0), SIMD4(0.65, 0, 0.35, 0))
         case .dashed: (.dashed, 0, first, first)
         case .breathingGlow: (.breathing, 0.5, first, SIMD4(0.35, 0, 0.65, 0))
         case .cornerBrackets: (.brackets, 0, first, first)
@@ -412,7 +412,7 @@ extension FocusBorderConfiguration {
             let light: SIMD3<Double> = parts.reduce(.zero) { sum, part in sum + part }
             return PerceptualColor(gamut: .displayP3, linear: light, alpha: primary.alpha, headroom: primary.headroom)
         }
-        let halo =
+        let halo: CGFloat =
             switch (glowRadius, look.line.glow.z > 0) {
             case (let radius?, _): max(0, radius)
             case (nil, true): thickness * haloThicknessMultiplier

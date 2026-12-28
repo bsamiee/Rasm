@@ -1,3 +1,4 @@
+internal import Color
 public import Foundation
 internal import Imaging
 internal import Interface

@@ -312,9 +312,9 @@ let exported: [(target: Target, suite: Suite?)] = [
         library(
             "WindowControl", "libs/swift/macos/WindowControl",
             [
-                "AccessibilityControl", "Applications", "Color", "Concurrency", "Containers", "Desktop", "Effects", "EffectsLayout", "Encoding", "Files", "Host", "Interface", "JSONRPC", "Keyboard",
-                "ParametersLayout", "Pointer", "Privacy", "Processes", "Rendering", "Search", "ShadingLayout", "Trackpad", "WindowServer", "Algorithms", "AsyncAlgorithms", "CasePaths",
-                "CasePathsCore", "Clocks", "IdentifiedCollections", "Logging", "MemberwiseInit", "OrderedCollections", "ServiceLifecycle", "Tagged"
+                "AccessibilityControl", "Applications", "Color", "Concurrency", "Containers", "Desktop", "Effects", "EffectsLayout", "Encoding", "Files", "Host", "Imaging", "Interface", "JSONRPC",
+                "Keyboard", "ParametersLayout", "Pointer", "Privacy", "Processes", "Rendering", "Search", "ShadingLayout", "Trackpad", "WindowServer", "Algorithms", "AsyncAlgorithms",
+                "CasePaths", "CasePathsCore", "Clocks", "IdentifiedCollections", "Logging", "MemberwiseInit", "OrderedCollections", "ServiceLifecycle", "Tagged"
             ], swift: resourceSwiftSettings),
         Suite(
             [
@@ -390,8 +390,8 @@ let exported: [(target: Target, suite: Suite?)] = [
         library(
             "Canvas", "libs/swift/ui/Canvas",
             [
-                "Color", "ColorUI", "Desktop", "Effects", "Imaging", "Interface", "Pointer", "Rendering", "Vector", "VectorLayout", "Algorithms", "CasePaths", "HeapModule", "MemberwiseInit",
-                "OrderedCollections", "Tagged"
+                "Color", "ColorUI", "Concurrency", "Desktop", "Effects", "Imaging", "Interface", "Pointer", "Rendering", "ShadingLayout", "Vector", "VectorLayout", "Algorithms", "CasePaths",
+                "HeapModule", "MemberwiseInit", "OrderedCollections", "Tagged"
             ], swift: resourceSwiftSettings), Suite(["Effects", "Interface", "Pointer", "Algorithms", "OrderedCollections"], metal: [])
     ), (library("ColorUI", "libs/swift/ui/Color", ["Color"]), nil),
     (
@@ -420,7 +420,7 @@ let exported: [(target: Target, suite: Suite?)] = [
     ),
     (
         library(
-            "MaterialsUI", "libs/swift/ui/Materials", ["Effects", "Imaging", "ImagingLayout", "Interface", "Materials", "MaterialsLayout", "Rendering", "ShadingLayout", "OrderedCollections"],
+            "MaterialsUI", "libs/swift/ui/Materials", ["Color", "Effects", "Imaging", "ImagingLayout", "Interface", "Materials", "MaterialsLayout", "Rendering", "ShadingLayout", "OrderedCollections"],
             swift: resourceSwiftSettings), nil
     ),
     (
