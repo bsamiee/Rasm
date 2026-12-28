@@ -19,7 +19,7 @@ from rasm.rasters.analysis.metering import Reach
 from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, BT709_XYZ_TO_RGB
 from rasm.rasters.color.processors import color_space, GRAY, hdr, matrix, processor, WorkingSpace, xyz
 from rasm.rasters.errors import RasterReason
-from rasm.rasters.files.buffers import applied, checked, pixels
+from rasm.rasters.files.buffers import applied, by_rows, checked, pixels
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.fields import NonNegative
 from rasm.records.structs import ArrayRecord
@@ -105,7 +105,7 @@ class Comparison(ArrayRecord, frozen=True, kw_only=True, eq=False):
     measures: Mapping[Metric, float]
     difference: NDArray[numpy.float32]
     perceptual: NDArray[numpy.float32]
-    structural: Option[NDArray[numpy.float64]]
+    structural: Option[NDArray[numpy.float32]]
 
     @classmethod
     def of(cls, reference: NDArray[numpy.float32], test: NDArray[numpy.float32], config: PyOpenColorIO.Config, colorspace: WorkingSpace | str, *, data_range: float) -> Outcome["Comparison"]:
@@ -121,11 +121,11 @@ class Comparison(ArrayRecord, frozen=True, kw_only=True, eq=False):
 
         @numpy.errstate(divide="ignore", invalid="ignore")
         def measured(signal: OpenImageIO.CompareResults, difference: NDArray[numpy.float32], flip: NDArray[numpy.float32]) -> Comparison:
-            ref_rgb, tst_rgb = reference[..., :3], test[..., :3]
-            normalized = nrmse(ref_rgb, tst_rgb)
+            signal_level = numpy.sqrt(numpy.einsum("ijk,ijk->", reference[..., :3], reference[..., :3], dtype=numpy.float64) / (3 * height * width))
+            normalized = float(signal.rms_error / signal_level)
             side = min(cls.structural_window, height, width)
             window = side - 1 + side % 2
-            structural = Some(box_ssim(ref_rgb, tst_rgb, data_range=data_range, win_size=window)) if window >= 3 else NOTHING
+            structural = Some(box_ssim(reference[..., :3], test[..., :3], data_range=data_range, win_size=window)) if window >= 3 else NOTHING
             measures = {
                 Metric.MEAN_ERROR: signal.meanerror,
                 Metric.RMS_ERROR: signal.rms_error,
@@ -133,28 +133,16 @@ class Comparison(ArrayRecord, frozen=True, kw_only=True, eq=False):
                 Metric.PSNR: 20.0 * (math.log10(data_range) - math.log10(signal.rms_error)) if signal.rms_error > 0.0 else math.inf,
                 **({Metric.NRMSE: normalized} if math.isfinite(normalized) else {}),
                 Metric.FLIP: float(flip.mean(dtype=numpy.float64)),
-                **dict(structural.map(lambda answer: (Metric.SSIM, float(answer[0]))).to_list()),
+                **dict(structural.map(lambda answer: (Metric.SSIM, answer[0])).to_list()),
             }
             return cls(measures=MappingProxyType(measures), difference=difference, perceptual=flip, structural=structural.map(lambda answer: answer[1]))
-
-        def perceptual(space: PyOpenColorIO.ColorSpace) -> Outcome[NDArray[numpy.float32]]:
-            high_range = space.getReferenceSpaceType() == PyOpenColorIO.REFERENCE_SPACE_SCENE or hdr(space)
-            return (
-                xyz(config, space.getName())
-                .map(lambda transform: PyOpenColorIO.GroupTransform([transform, matrix(BT709_XYZ_TO_RGB)]))
-                .bind(partial(processor, config))
-                .bind(partial(flipped, reference, test, high_range=high_range))
-            )
 
         return combined(
             Ok(OpenImageIO.ImageBufAlgo.compare(first, second, math.inf, math.inf)).filter_with(
                 lambda result: not result.error, lambda _: Fault.of(Reason.FAILED, f"comparison of {reference.shape} planes", OpenImageIO.geterror())
             ),
             checked(OpenImageIO.ImageBufAlgo.absdiff(first, second)).bind(pixels),
-            color_space(config, colorspace)
-            .map_error(lambda _: Fault.of(Reason.ABSENT, config.getName() or config, member=colorspace))
-            .filter_with(lambda space: not space.isData(), lambda space: Fault.of(Reason.INVALID, space.getName(), member="RGB colorspace"))
-            .bind(perceptual),
+            perceptual_difference(reference, test, config, colorspace),
         ).map(measured)
 
     def severity(self, bars: Iterable[Threshold]) -> Severity:
@@ -165,48 +153,70 @@ class Comparison(ArrayRecord, frozen=True, kw_only=True, eq=False):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def nrmse(reference: NDArray[numpy.float32], test: NDArray[numpy.float32]) -> float:
-    """Computes Euclidean-normalized root-mean-square error between equal-shape planes."""
-    diff = test.astype(numpy.float64) - reference.astype(numpy.float64)
-    return float(numpy.sqrt(numpy.mean(diff * diff, dtype=numpy.float64)) / numpy.sqrt(numpy.mean(reference.astype(numpy.float64) ** 2, dtype=numpy.float64)))
+def perceptual_difference(
+    reference: NDArray[numpy.float32], test: NDArray[numpy.float32], config: PyOpenColorIO.Config, colorspace: WorkingSpace | str, /, *, pixels_per_degree: float = 0.0
+) -> Outcome[NDArray[numpy.float32]]:
+    """Measures how visible the change from `reference` to `test` is in each pixel, by FLIP over equal RGB or associated RGBA planes.
+
+    Scene-linear and HDR display colors compare over the exposures their peak spans. `pixels_per_degree`
+    is the viewer's, OpenImageIO's own for a desktop display at zero.
+
+    Returns:
+        `(height, width, 1)` differences from 0 to 1, or shape, color space and processing faults.
+    """
+    if test.shape != reference.shape or reference.ndim != 3 or reference.shape[2] not in {3, 4} or not reference.size:
+        return Error(Fault.of(Reason.OUTSIDE, perceptual_difference, test.shape, member=f"nonempty RGB or RGBA planes of the reference shape {reference.shape}"))
+
+    def flipped(built: PyOpenColorIO.Processor, *, high_range: bool) -> Outcome[NDArray[numpy.float32]]:
+        cpu = built.getDefaultCPUProcessor()
+        first, second = (numpy.ascontiguousarray((plane if cpu.isNoOp() else applied(cpu, plane))[..., :3], dtype=numpy.float32) for plane in (reference, test))
+        luminance = numpy.asarray(BT709_RGB_TO_XYZ[1], dtype=numpy.float32)
+        peak = max(float(numpy.nanmax(plane @ luminance, initial=GRAY)) for plane in (first, second)) if high_range else GRAY
+        buffers = OpenImageIO.ImageBuf(first), OpenImageIO.ImageBuf(second)
+        return checked(OpenImageIO.ImageBufAlgo.FLIP_diff(*buffers, hdr=int(high_range), maxluminance=peak, medianluminance=GRAY, ppd=pixels_per_degree)).bind(pixels)
+
+    def compared(space: PyOpenColorIO.ColorSpace) -> Outcome[NDArray[numpy.float32]]:
+        high_range = space.getReferenceSpaceType() == PyOpenColorIO.REFERENCE_SPACE_SCENE or hdr(space)
+        to_rec709 = xyz(config, space.getName()).map(lambda transform: PyOpenColorIO.GroupTransform([transform, matrix(BT709_XYZ_TO_RGB)]))
+        return to_rec709.bind(partial(processor, config)).bind(partial(flipped, high_range=high_range))
+
+    return (
+        color_space(config, colorspace)
+        .map_error(lambda _: Fault.of(Reason.ABSENT, config.getName() or config, member=colorspace))
+        .filter_with(lambda space: not space.isData(), lambda space: Fault.of(Reason.INVALID, space.getName(), member="RGB colorspace"))
+        .bind(compared)
+    )
 
 
-def box_ssim(reference: NDArray[numpy.float32], test: NDArray[numpy.float32], *, data_range: float, win_size: int) -> tuple[float, NDArray[numpy.float64]]:
-    """Computes exact box-window SSIM matching `skimage.metrics.structural_similarity(use_sample_covariance=True)` per channel via `scipy.ndimage.uniform_filter`."""
-    c1 = (0.01 * data_range) ** 2
-    c2 = (0.03 * data_range) ** 2
-    area = win_size * win_size
-    cov_norm = area / (area - 1.0)
-    pad = (win_size - 1) // 2
+def box_ssim(reference: NDArray[numpy.float32], test: NDArray[numpy.float32], *, data_range: float, win_size: int) -> tuple[float, NDArray[numpy.float32]]:
+    """Computes box-window SSIM with sample covariance, as `skimage.metrics.structural_similarity` does, over a plane or each of its channels.
 
-    def measured(first: NDArray[numpy.float32], second: NDArray[numpy.float32]) -> NDArray[numpy.float64]:
-        x, y = first.astype(numpy.float64), second.astype(numpy.float64)
-        mean_x, mean_y = uniform_filter(x, size=win_size), uniform_filter(y, size=win_size)
+    Rows measure in bands with the window's own margin around them, so memory stays near the size of the map.
+
+    Returns:
+        Mean over whole windows, and the map.
+    """
+    c1, c2 = (0.01 * data_range) ** 2, (0.03 * data_range) ** 2
+    margin, sample = win_size // 2, win_size**2 / (win_size**2 - 1.0)
+    size, height = (win_size, win_size, *(1,) * (reference.ndim - 2)), len(reference)
+    ssim = numpy.empty(reference.shape, dtype=numpy.float32)
+    sums = numpy.zeros(height)
+
+    def measure(rows: "slice[int, int, None]") -> None:
+        first, last = max(rows.start - 2 * margin, 0), min(rows.stop + 2 * margin, height)
+        x, y = reference[first:last].astype(numpy.float64), test[first:last].astype(numpy.float64)
+        mean_x, mean_y = uniform_filter(x, size), uniform_filter(y, size)
         square_x, square_y, product = mean_x * mean_x, mean_y * mean_y, mean_x * mean_y
-        variance = cov_norm * (uniform_filter(x * x, size=win_size) + uniform_filter(y * y, size=win_size) - square_x - square_y)
-        covariance = cov_norm * (uniform_filter(x * y, size=win_size) - product)
-        return ((2.0 * product + c1) * (2.0 * covariance + c2)) / ((square_x + square_y + c1) * (variance + c2))
+        variance = sample * (uniform_filter(x * x, size) + uniform_filter(y * y, size) - square_x - square_y)
+        covariance = sample * (uniform_filter(x * y, size) - product)
+        held = (((2.0 * product + c1) * (2.0 * covariance + c2)) / ((square_x + square_y + c1) * (variance + c2)))[rows.start - first : rows.stop - first]
+        ssim[rows], sums[rows] = held, held[:, margin : held.shape[1] - margin].reshape(len(held), -1).sum(axis=1)
 
-    if reference.ndim == 3:
-        ssim_map = numpy.empty(reference.shape, dtype=numpy.float64)
-        for first, second, destination in zip(numpy.moveaxis(reference, -1, 0), numpy.moveaxis(test, -1, 0), numpy.moveaxis(ssim_map, -1, 0), strict=True):
-            destination[...] = measured(first, second)
-    else:
-        ssim_map = measured(reference, test)
-    cropped = ssim_map[pad:-pad, pad:-pad] if pad > 0 else ssim_map
-    return float(cropped.mean()), ssim_map
-
-
-def flipped(reference: NDArray[numpy.float32], test: NDArray[numpy.float32], built: PyOpenColorIO.Processor, /, *, high_range: bool) -> Outcome[NDArray[numpy.float32]]:
-    """Measures both planes directly in float32 linear Rec.709 with OpenImageIO FLIP and exposure limits from the observed HDR peak."""
-    cpu = built.getDefaultCPUProcessor()
-    is_noop = cpu.isNoOp()
-    first, second = (numpy.ascontiguousarray((plane if is_noop else applied(cpu, plane))[..., :3], dtype=numpy.float32) for plane in (reference, test))
-    luminance = numpy.asarray(BT709_RGB_TO_XYZ[1], dtype=numpy.float32)
-    peak = max(float(numpy.nanmax(plane @ luminance, initial=GRAY)) for plane in (first, second)) if high_range else GRAY
-    return checked(OpenImageIO.ImageBufAlgo.FLIP_diff(OpenImageIO.ImageBuf(first), OpenImageIO.ImageBuf(second), hdr=int(high_range), maxluminance=peak, medianluminance=GRAY)).bind(pixels)
+    by_rows(measure, height, 8 * math.prod(reference.shape[1:]))
+    whole = sums[margin : height - margin]
+    return float(whole.sum() / (whole.size * math.prod(reference.shape[2:]) * (reference.shape[1] - 2 * margin))), ssim
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Comparison", "DifferencePlate", "Metric", "Severity", "Threshold", "box_ssim", "nrmse"]
+__all__ = ["Comparison", "DifferencePlate", "Metric", "Severity", "Threshold", "box_ssim", "perceptual_difference"]
