@@ -51,8 +51,7 @@ INSTANTIATE_NAMED_VIEW("unchanged", Unchanged);
 INSTANTIATE_NAMED_EFFECT("image_unchanged", Unchanged);
 
 #define INSTANTIATE_STEP_VIEW(name) INSTANTIATE_NAMED_VIEW(#name, Color_view<name##_applied>)
-#define INSTANTIATE_CURVE_VIEW(name, parameters) INSTANTIATE_NAMED_VIEW(#name, Color_view<tone_curve_applied<name##_shown, name##_restored, parameters>>)
-#define INSTANTIATE_TONE_VIEW(name, parameters) INSTANTIATE_NAMED_VIEW("range_" #name, Color_view<range_applied, tone_curve_applied<name##_shown, name##_restored, parameters>>)
+#define INSTANTIATE_CURVE_VIEW(name, parameters) INSTANTIATE_NAMED_VIEW(#name, Color_view<tone_curve_applied<parameters>>)
 
 INSTANTIATE_STEP_VIEW(affine);
 INSTANTIATE_STEP_VIEW(range);
@@ -70,20 +69,22 @@ INSTANTIATE_STEP_VIEW(hue_range);
 INSTANTIATE_STEP_VIEW(hue_weight);
 INSTANTIATE_STEP_VIEW(wheels);
 INSTANTIATE_STEP_VIEW(eetf);
+INSTANTIATE_STEP_VIEW(pbr_neutral);
 INSTANTIATE_STEP_VIEW(night_sight);
 INSTANTIATE_CURVE_VIEW(tone_curve_sigmoid, Tone_curve_sigmoid_parameters);
 INSTANTIATE_CURVE_VIEW(tone_curve_segmented, Tone_curve_segmented_parameters);
 INSTANTIATE_CURVE_VIEW(tone_curve_logarithmic, Tone_curve_logarithmic_parameters);
 INSTANTIATE_CURVE_VIEW(tone_curve_rational, Tone_curve_rational_parameters);
-INSTANTIATE_CURVE_VIEW(pbr_neutral, Tone_curve_parameters);
 INSTANTIATE_NAMED_VIEW("cube", Color_view<cube_from<Table_texels>>);
 INSTANTIATE_NAMED_VIEW("primary_gamut_compression", Color_view<primary_applied, gamut_compression_applied>);
 INSTANTIATE_NAMED_VIEW("rgb_curve", Color_view<rgb_curve_from<Table_texels>>);
 INSTANTIATE_NAMED_VIEW("ramp", Color_view<ramp_from<Table_texels>>);
 INSTANTIATE_NAMED_VIEW("film", Color_view<film_from>);
 INSTANTIATE_NAMED_VIEW("range_eetf", Color_view<range_applied, eetf_applied>);
-INSTANTIATE_TONE_VIEW(pbr_neutral, Tone_curve_parameters);
-INSTANTIATE_TONE_VIEW(tone_curve_rational, Tone_curve_rational_parameters);
+INSTANTIATE_NAMED_VIEW("range_pbr_neutral", Color_view<range_applied, pbr_neutral_applied>);
+INSTANTIATE_NAMED_VIEW("range_tone_curve_rational", Color_view<range_applied, tone_curve_applied<Tone_curve_rational_parameters>>);
+INSTANTIATE_NAMED_VIEW("pbr_neutral_range", Color_view<pbr_neutral_applied, range_applied>);
+INSTANTIATE_NAMED_VIEW("tone_curve_rational_range", Color_view<tone_curve_applied<Tone_curve_rational_parameters>, range_applied>);
 INSTANTIATE_NAMED_VIEW("channels", Layer_view<channels_applied>);
 INSTANTIATE_NAMED_VIEW("color_fill", Layer_view<color_fill_applied>);
 INSTANTIATE_NAMED_VIEW("chroma_key", Layer_view<chroma_key_applied>);

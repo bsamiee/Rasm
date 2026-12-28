@@ -100,9 +100,9 @@ internal static class ColorKernels {
             ColorTransform.Eetf eetf => Call(Parameters.Of(new Eetf_parameters {
                 source = (float)eetf.Source.Nits, peak = (float)eetf.Peak.Nits, black = eetf.Black, knee_offset = eetf.KneeOffset, signal = eetf.Signal.Range.Parameters(),
             })),
-            ColorTransform.PbrNeutral neutral => Call(Parameters.Of(new Tone_curve_parameters { inverted = neutral.Inverted.Flag })),
+            ColorTransform.PbrNeutral neutral => Call(Parameters.Of(Toned(neutral.Inverted))),
             ColorTransform.AcesFitted fitted => [Rational(new Tone_curve_rational_parameters {
-                tone_curve = new Tone_curve_parameters { inverted = fitted.Inverted.Flag }, exposure = 0.6f, white = 1f, ceiling = 1f,
+                tone_curve = Toned(fitted.Inverted), exposure = 0.6f, white = 1f, ceiling = 1f,
                 numerator = new Vector2(2.51f, 0.03f), denominator = new Vector3(2.43f, 0.59f, 0.14f),
             })],
             ColorTransform.NegativeDesaturation or ColorTransform.GamutCheck => Call(Parameters.NoArguments),
@@ -213,17 +213,21 @@ internal static class ColorKernels {
 
     private static Vector3 Wheel(GradingRgbm wheel) => new Vector3(wheel.Red, wheel.Green, wheel.Blue) * wheel.Master;
 
+    private static Tone_curve_parameters Toned(bool inverted, float preserveHue = 0f)
+        => new() { preserve_hue = preserveHue, peak = 1f, middle_gray = Metering.MiddleGray, inverted = inverted.Flag };
+
     private static KernelDispatch Shaped(ColorTransform.ToneCurve curve, PixelPass input)
-        => (curve.Shape, new Tone_curve_parameters { preserve_hue = curve.PreserveHue, inverted = curve.Inverted.Flag }, input) switch {
-            (ToneCurveShape.Sigmoid sigmoid, var tone, _) => Parameters.Of(sigmoid.Parameters(tone, Metering.MiddleGray, Metering.MiddleGray)).Called("tone_curve_sigmoid"),
+        => (curve.Shape, Toned(curve.Inverted, curve.PreserveHue), input) switch {
+            (ToneCurveShape.Sigmoid sigmoid, var tone, _) => Parameters.Of(new Tone_curve_sigmoid_parameters {
+                tone_curve = tone with { peak = sigmoid.White }, offset = sigmoid.Offset, exponent = sigmoid.Exponent, skew = sigmoid.Skew, shown_gray = Metering.MiddleGray,
+            }).Called("tone_curve_sigmoid"),
             (ToneCurveShape.Peak peak, var tone, _) => Parameters.Of(new Tone_curve_sigmoid_parameters {
-                tone_curve = tone, white = peak.White, exponent = peak.Contrast * peak.White / (peak.White - peak.ShownGray), skew = 1f,
-                middle_gray = Metering.MiddleGray, shown_gray = peak.ShownGray,
+                tone_curve = tone with { peak = peak.White }, exponent = peak.Contrast * peak.White / (peak.White - peak.ShownGray), skew = 1f, shown_gray = peak.ShownGray,
             }).Called("tone_curve_sigmoid"),
             (ToneCurveShape.Segmented segmented, var tone, _) => Parameters.Of(segmented.Parameters(tone)).Called("tone_curve_segmented"),
             (ToneCurveShape.Drago drago, var tone, var pass) => Parameters.Of(bind => {
                 (metal_table_texture statistic, float white) = Leveled(drago.White, pass, bind);
-                return new Tone_curve_logarithmic_parameters { statistic = statistic, tone_curve = tone, white = white, bias = drago.Bias, scale = drago.Scale };
+                return new Tone_curve_logarithmic_parameters { statistic = statistic, tone_curve = tone with { peak = drago.Scale }, white = white, bias = drago.Bias };
             }).Called("tone_curve_logarithmic"),
             (ToneCurveShape.Reinhard, var tone, _) => Rational(Reinhard(tone) with { white = float.PositiveInfinity }),
             (ToneCurveShape.ReinhardExtended extended, var tone, var pass) => Rational(Reinhard(tone), extended.White, pass),
@@ -234,7 +238,7 @@ internal static class ColorKernels {
         };
 
     private static Tone_curve_rational_parameters Reinhard(Tone_curve_parameters tone)
-        => new() { tone_curve = tone, exposure = 1f, role = Tone_curve_white.bent, ceiling = float.MaxValue, numerator = Vector2.UnitY, denominator = new Vector3(0f, 1f, 1f), mirrored = true.Flag };
+        => new() { tone_curve = tone with { mirrored = true.Flag }, exposure = 1f, role = Tone_curve_white.bent, ceiling = float.MaxValue, numerator = Vector2.UnitY, denominator = new Vector3(0f, 1f, 1f) };
 
     private static KernelDispatch Rational(Tone_curve_rational_parameters curve) => Parameters.Of(curve).Called("tone_curve_rational");
 

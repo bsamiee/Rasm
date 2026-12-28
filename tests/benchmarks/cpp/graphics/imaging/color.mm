@@ -81,7 +81,7 @@ auto grade_chain(const Compute_harness& harness, const benchmark::State& state) 
             step("unpremultiply"),
             step("primary", default_primary),
             step("gamut_compression", default_gamut),
-            step("tone_curve_rational", tone_curve_aces_fitted({})),
+            step("tone_curve_rational", tone_curve_aces_fitted({.peak = 1.0F, .middle_gray = 0.18F})),
             step("transfer_gamma", default_gamma),
             step("premultiply")
         },

@@ -116,7 +116,9 @@ extension Transfer_log_parameters {
 extension Tone_curve_parameters {
     public static let standard = Self(preserveHue: 1)
 
-    public init(preserveHue: Float, isInverted: Bool = false) { self.init(preserve_hue: preserveHue, inverted: isInverted ? 1 : 0) }
+    public init(preserveHue: Float, peak: Float = 1, middleGray: Float = 0.18, isMirrored: Bool = false, isInverted: Bool = false) {
+        self.init(preserve_hue: preserveHue, peak: peak, middle_gray: middleGray, mirrored: isMirrored ? 1 : 0, inverted: isInverted ? 1 : 0)
+    }
 }
 
 extension Tone_curve_sigmoid_parameters {
@@ -124,7 +126,7 @@ extension Tone_curve_sigmoid_parameters {
 
     public init(contrast: Float, peak: Float, middleGray: Float = 0.18, shownGray: Float = 0.18, preserveHue: Float = 1) {
         self.init(
-            tone_curve: .init(preserveHue: preserveHue), white: peak, offset: 0, exponent: contrast * peak / (peak - shownGray), skew: 1, middle_gray: middleGray, shown_gray: shownGray)
+            tone_curve: .init(preserveHue: preserveHue, peak: peak, middleGray: middleGray), offset: 0, exponent: contrast * peak / (peak - shownGray), skew: 1, shown_gray: shownGray)
     }
 
     public init(contrast: Float, skew: Float = 0, black: Float = 0.000152, white: Float = 1, middleGray: Float = 0.18, preserveHue: Float = 1) {
@@ -136,7 +138,8 @@ extension Tone_curve_sigmoid_parameters {
         let fog: Double = pow(floor / target, 1 / paper)
         let compression: Double = log1p(-fog) - log1p(-response)
         let shift: Double = log(gray / floor) / slope + compression / film
-        self.init(tone_curve: .init(preserveHue: preserveHue), white: white, offset: black > 0 ? Float(gray / expm1(shift)) : 0, exponent: Float(film), skew: Float(paper), middle_gray: middleGray,
+        self.init(
+            tone_curve: .init(preserveHue: preserveHue, peak: white, middleGray: middleGray), offset: black > 0 ? Float(gray / expm1(shift)) : 0, exponent: Float(film), skew: Float(paper),
             shown_gray: middleGray)
     }
 }
@@ -158,11 +161,11 @@ extension Tone_curve_segmented_parameters {
     }
 }
 
-extension Tone_curve_logarithmic_parameters { public static let standard = Self(statistic: .init(), tone_curve: .standard, white: 11.2, bias: 0.85, scale: 1) }
+extension Tone_curve_logarithmic_parameters { public static let standard = Self(statistic: .init(), tone_curve: .standard, white: 11.2, bias: 0.85) }
 
 extension Tone_curve_rational_parameters {
-    public static let reinhard = tone_curve_reinhard(.standard, .infinity)
-    public static let reinhardExtended = tone_curve_reinhard(.standard, 11.2)
+    public static let reinhard = tone_curve_reinhard(.init(preserveHue: 1, isMirrored: true), .infinity)
+    public static let reinhardExtended = tone_curve_reinhard(.init(preserveHue: 1, isMirrored: true), 11.2)
     public static let hable = tone_curve_hable(.standard, 0.15, 0.5, 0.1, 0.2, 0.02, 0.3, 11.2)
     public static let acesFitted = tone_curve_aces_fitted(.standard)
 }

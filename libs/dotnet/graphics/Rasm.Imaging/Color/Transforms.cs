@@ -307,9 +307,9 @@ public closed record ColorTransform {
             Aces aces => aces with { Inverted = !aces.Inverted },
             AcesFitted fitted => fitted with { Inverted = !fitted.Inverted },
             PbrNeutral neutral => neutral with { Inverted = !neutral.Inverted },
-            ToneCurve { Shape: not ToneCurveShape.Drago and not ToneCurveShape.Segmented } curve when curve.PreserveHue is 0f => curve with { Inverted = !curve.Inverted },
+            ToneCurve curve => curve with { Inverted = !curve.Inverted },
             Sequence sequence => sequence.Steps.Rev().Traverse(static step => step.Inverse()).As().Map(Of),
-            Cube or GamutCheck or Primary or Tone or RgbCurve or HueCurve or HueRange or HueWeight or Moves or SelectiveColor or Wheels or Ramp or ToneCurve or Eetf or NegativeDesaturation
+            Cube or GamutCheck or Primary or Tone or RgbCurve or HueCurve or HueRange or HueWeight or Moves or SelectiveColor or Wheels or Ramp or Eetf or NegativeDesaturation
                 or Photoreceptor or Film => Fault.Of(ImagingReason.NoInverse, this),
         };
 

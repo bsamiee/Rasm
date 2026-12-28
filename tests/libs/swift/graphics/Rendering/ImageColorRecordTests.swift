@@ -26,7 +26,7 @@ struct ImageColorRecordTests {
 
     @Test func keepsMiddleGrayOnASigmoidCurve() {
         let curve = Tone_curve_sigmoid_parameters(contrast: 1.5)
-        let (gray, white, offset) = (Double(curve.middle_gray), Double(curve.white), Double(curve.offset))
+        let (gray, white, offset) = (Double(curve.tone_curve.middle_gray), Double(curve.tone_curve.peak), Double(curve.offset))
         func mapped(_ light: Double) -> Double {
             let film: Double = pow((light + offset) / (gray + offset), Double(curve.exponent))
             let paper: Double = pow(gray / white, 1 / Double(curve.skew))
