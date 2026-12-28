@@ -50,7 +50,7 @@ public sealed class StudioTests(Fixtures fixtures) {
                 (MaterialAppearance appearance, MaterialTarget target, _) = Assert.Single(hovering.Previewed);
                 Assert.Equal(tile.Appearance, appearance);
                 Assert.Equal(SurfaceTarget.Whole(wall.Id), Assert.Single(Assert.IsType<MaterialTarget.Surfaces>(target).Rows));
-                Assert.Equal(wall.Id, Assert.Single(hovering.Reached).Object.Id);
+                Assert.Equal(wall.Id, Assert.Single(hovering.Reached).Placed.Object.Id);
                 Assert.Empty(rested.Previewed);
                 Assert.False(doc.Modified);
                 Assert.Equal(materials, doc.RenderMaterials.Select(static row => row.Id));

@@ -73,21 +73,6 @@ public abstract record MaterialPlacement(TextureMappingType Shape) {
         _ => appearance.Mapped(channel, Width || appearance.Repeat),
     };
 
-    internal IO<Option<TexturePlacement>> Mapping(Option<UnitsNet.Length> width, LengthUnit units, int channel) {
-        Interval span = new(0d, (Width || width).Map(length => Quantities.As(length, units)).IfNone(1d));
-        return Shape switch {
-            TextureMappingType.None => IO.pure(Option<TexturePlacement>.None),
-            TextureMappingType.SurfaceParameters => Created(channel, TextureMapping.CreateSurfaceParameterMapping),
-            TextureMappingType.PlaneMapping => Created(channel, () => TextureMapping.CreatePlaneMapping(Frame, span, span, span)),
-            TextureMappingType.BoxMapping => Created(channel, () => TextureMapping.CreateBoxMapping(Frame, span, span, span, capped: true)),
-            TextureMappingType.OcsMapping => Created(ObjectAttributes.OCSMappingChannelId, () => TextureMapping.CreateOcsMapping(Frame)),
-            _ => IO.fail<Option<TexturePlacement>>(Fault.Of(RhinoReason.Unsupported, Shape)),
-        };
-
-        static IO<Option<TexturePlacement>> Created(int at, Func<TextureMapping> create, [CallerArgumentExpression(nameof(create))] string expression = "")
-            => Scopes.Acquired(Calls.Of(create, expression)).Map(mapping => Some(new TexturePlacement(at, mapping)));
-    }
-
     public abstract IO<Seq<TexturePlacement>> Laid(RhinoDoc doc, Option<UnitsNet.Length> repeat, int channel, Seq<(GeometryBase Shape, Transform Motion)> shapes);
 
     protected static Fin<Seq<Option<Transform>>> Locals(Seq<(GeometryBase Shape, Transform Motion)> shapes)
