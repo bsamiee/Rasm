@@ -489,6 +489,13 @@ static inline field_waypoint field_branch_waypoint(const field_branch_station st
 extern "C" {
 #endif
 
+[[gnu::nothrow]] MEANING("Draw from -1 to 1 that one use makes of one node of a row, and that changes with the drift") float field_branch_draw(
+    const field_branch_bends* _Nonnull bends, uint32_t row, uint32_t node, uint32_t use);
+
+[[gnu::nothrow]] MEANING(
+    "Unit direction that turns off a heading by an angle, to a side the second angle picks around it. On the sheet the bends keep to, the sign of the first picks the side") packed_float3
+    field_branch_turned(const field_branch_bends* _Nonnull bends, packed_float3 heading, float turn, float around);
+
 [[gnu::nothrow]] MEANING("Puts the bends of every piece between its two ends, which stay where they are. Gives the rows that takes, and writes them where capacity holds that many") size_t
     field_branches_bend(const field_branch_station* _Nullable stations, size_t count, const field_branch_bends* _Nonnull bends, field_branch_station* _Nullable bent, size_t capacity);
 
