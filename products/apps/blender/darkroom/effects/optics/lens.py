@@ -34,6 +34,7 @@ from rasm.nodes.expressions import array_api
 from rasm.nodes.expressions.conditions import menu_switch, switch, where
 from rasm.nodes.expressions.textures import MapRange
 from rasm.nodes.expressions.values import combine_color, Component, Expr, Input, math, mix, set_alpha, vector_math
+from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.interfaces.menus import MenuItem
 from rasm.nodes.interfaces.sockets import Fixed
 from rasm.rasters.arithmetic import ARRAYS
@@ -154,14 +155,15 @@ class LensDistortion(CompositorRecord, frozen=True, kw_only=True):
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
         """Samples the picture through the lens map or its inverse."""
         frame = inputs.space
-        lens = Radial.fitted(self.distortion, self.fit, shorter(frame.extent), array_api, aspect=1.0)
+        distortion, fit = (inputs.input(item_key(field)) for field in (LensDistortion.distortion, LensDistortion.fit))
+        lens = Radial.fitted(distortion, fit, shorter(frame.extent), array_api, aspect=1.0)
         positions = menu_switch(self.direction, {DistortionDirection.DISTORT: lens_mapped(frame, lens.to_rectilinear), DistortionDirection.UNDISTORT: lens_mapped(frame, lens.to_lens)})
         return Ok(extended(inputs.color, frame.covered(positions), self.extension, clipped=False))
 
     def st_map(self, camera: Raster) -> Outcome[StMap]:
         """Source position of every pixel of a camera frame, for a compositor that warps by ST map, refused while a control is an expression."""
         match self:
-            case LensDistortion(distortion=int() | float() as distortion, fit=bool() as fit, extension=Border() as extension):
+            case LensDistortion(distortion=int() | float() as distortion, fit=bool(fit), extension=Border(extension)):
                 pass
             case _:
                 return Error(Fault.of(Reason.OUTSIDE, LensDistortion, self, member="stated values"))

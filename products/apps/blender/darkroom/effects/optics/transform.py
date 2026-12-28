@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from functools import reduce
 from math import log2, pi, radians
 from operator import mul
-from typing import Annotated, Final, override
+from typing import Annotated, Final, override, TypeIs
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, Some
@@ -65,8 +65,8 @@ class CornerPin(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def quad(self) -> Option[Quad]:
         """The four stated points while the pin is on."""
-        match self.use, self.top_left, self.top_right, self.bottom_right, self.bottom_left:
-            case True, tuple() as top_left, tuple() as top_right, tuple() as bottom_right, tuple() as bottom_left:
+        match tuple(filter(stated_point, (self.top_left, self.top_right, self.bottom_right, self.bottom_left))):
+            case (top_left, top_right, bottom_right, bottom_left) if self.use is True:
                 return Some(Quad(corners=(top_left, top_right, bottom_right, bottom_left)))
             case _:
                 return NOTHING
@@ -178,6 +178,11 @@ class Transform(CompositorRecord, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+def stated_point(corner: object, /) -> TypeIs[tuple[float, float]]:
+    """Whether a corner holds two numbers, as an entry's own value does, and no expression of a graph."""
+    return isinstance(corner, tuple)
+
+
 def corner_pin_of(addon: Addon, entry: CompositorOwner, /) -> Outcome[Option[Quad]]:
     """Reads the pinned corners an entry holds, none while its pin is off."""
     return captured(addon, entry).map(valued).bind(lambda values: decode_controls(CornerPin(), values, Transform.corner_pin)).map(lambda pin: pin.quad)
@@ -204,8 +209,9 @@ def checked(addon: Addon, scene: bpy.types.Scene, entry: Option[bpy.types.SceneC
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-FIXED: Final = (item_key(Transform.extension), item_key(Transform.corner_pin))
-POSES: Final = ShutterPoses(sockets=tuple(socket for socket in Interface.from_record(Transform()).socket_items("INPUT") if not socket.key.startswith(FIXED)))
+POSES: Final = ShutterPoses(
+    sockets=tuple(socket for socket in Interface.from_record(Transform()).socket_items("INPUT") if not socket.key.startswith((item_key(Transform.extension), item_key(Transform.corner_pin))))
+)
 transform: Final = CompositorEffect(
     Transform,
     category="Transform",

@@ -3,7 +3,7 @@
 from collections.abc import Callable
 from functools import partial
 from itertools import chain, pairwise
-from math import cos, exp2, floor, pi, sin, tau
+from math import cos, exp2, floor, pi, sin, sqrt, tau
 from typing import Annotated, Final, override
 
 from expression import Ok, Option, Some
@@ -279,12 +279,12 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
     ) -> Outcome[NDArray[numpy.float64]]:
         held, rate, (opening, closing), scintillation_time = timing
         height, width = shape
-        corner = (bounds.left, bounds.bottom)
+        corner = numpy.array((bounds.left, bounds.bottom), dtype=numpy.float64)
         step = ((bounds.right - bounds.left) / width, (bounds.top - bounds.bottom) / height)
         speed, heading = self.clock.speed / rate, self.heading
         aperture = radii + self.defocus * numpy.abs(scales - self.focal)
         centers = rest + held * heading * speed * scales[:, None]
-        extent = aperture * max(1.0, 1.0 / self.squeeze) + scales * (speed * max(abs(opening), abs(closing))) + 2.0**0.5 * (self.turbulence * scales * reach)
+        extent = aperture * max(1.0, 1.0 / self.squeeze) + scales * (speed * max(abs(opening), abs(closing))) + sqrt(2.0) * self.turbulence * reach * scales
         nearer = overlapping_supports(centers, extent)
         squeeze = (self.squeeze, 1.0)
         channels = numpy.array(fringed(numpy.asarray(self.fringe), ARRAYS))

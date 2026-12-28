@@ -52,9 +52,6 @@ from rasm.records.hashes import content_hash
 
 KERNELS: Final = Ownership(kind=bpy.types.Image, key="pupil_kernel", persistence=Persistence.USED)
 DIRT_FIELDS: Final = Ownership(kind=bpy.types.Image, key="lens_dirt", persistence=Persistence.USED)
-RING_SEGMENTS: Final = 64
-RING_VERTICES: Final = tuple((cos(tau * step / RING_SEGMENTS), sin(tau * step / RING_SEGMENTS)) for step in range(RING_SEGMENTS + 1))
-ACTIVE_NODE_GIZMO: Final = Equals(descriptor=Descriptor(root=bpy.types.SpaceImageEditor, prop=rna_definition(bpy.types.SpaceImageEditor).properties["show_gizmo_active_node"]), accepted=(True,))
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -152,7 +149,7 @@ class ApertureDiffraction(StagedEffect, frozen=True, kw_only=True):
 
     strength: Annotated[Input[NonNegative], msgspec.Meta(description="Light of the stars as a multiple of the highlights", extra={"usual": (0.0, 2.0)})] = 1.0
     recovery: Annotated[Input[NonNegative], msgspec.Meta(description="Stops clipped highlights regain before they spread")] = 0.0
-    highlights: Highlights = Highlights(threshold=1.0, smoothness=0.25)
+    highlights: Highlights = Highlights(smoothness=0.25)
     pupil: Annotated[Pupil, Fixed, msgspec.Meta(description="Iris that diffracts")] = Pupil()
 
     @override
@@ -185,7 +182,7 @@ class Streaks(CompositorRecord, frozen=True, kw_only=True):
     length: Annotated[Input[Unit], msgspec.Meta(description="Reach of each arm over greater frame side", extra={"usual": (0.05, 0.8)})] = 0.4
     angle: Annotated[Input[float], msgspec.Meta(description="Counterclockwise turn of the first line from horizontal", extra={"unit": "rad"})] = 0.0
     color: Annotated[Input[tuple[float, float, float, float]], bpy.types.NodeSocketColor, msgspec.Meta(description="Scene-linear color multiplying the streaks")] = (0.25, 0.5, 1.0, 1.0)
-    highlights: Highlights = Highlights(threshold=1.0, smoothness=0.25)
+    highlights: Highlights = Highlights(smoothness=0.25)
 
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
@@ -213,7 +210,7 @@ class Ghosts(CompositorRecord, frozen=True, kw_only=True):
         stops=(ColorStop(position=0.0, color=(0.55, 0.35, 1.0)), ColorStop(position=0.5, color=(0.3, 1.0, 0.75)), ColorStop(position=1.0, color=(1.0, 0.6, 0.3)))
     )
     iris: Iris = Iris()
-    highlights: Highlights = Highlights(threshold=1.0, smoothness=0.25)
+    highlights: Highlights = Highlights(smoothness=0.25)
 
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
@@ -316,20 +313,27 @@ def drag_bloom_ring(addon: Addon, _gizmo: bpy.types.Gizmo, context: bpy.types.Co
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-BLOOM_RING: Final = GizmoGroup(
-    key="bloom_ring",
-    space="IMAGE_EDITOR",
-    gizmos=(
-        Gizmo(
-            kind=GizmoShape(key="bloom_ring", primitive="LINE_STRIP", vertices=RING_VERTICES, drag=drag_bloom_ring),
-            matrix=place_bloom_ring,
-            properties={"use_draw_scale": False, "use_draw_modal": True},
+bloom: Final = CompositorEffect(
+    Bloom,
+    category="Camera & Lens",
+    synonyms=("glow", "glare", "soft light", "diffusion", "pro-mist", "lens dirt"),
+    registers=(
+        DIRT_FIELDS,
+        GizmoGroup(
+            key="bloom_ring",
+            space="IMAGE_EDITOR",
+            gizmos=(
+                Gizmo(
+                    kind=GizmoShape(key="bloom_ring", primitive="LINE_STRIP", vertices=tuple((cos(tau * step / 64), sin(tau * step / 64)) for step in range(65)), drag=drag_bloom_ring),
+                    matrix=place_bloom_ring,
+                    properties={"use_draw_scale": False, "use_draw_modal": True},
+                ),
+            ),
+            read=read_bloom_ring,
+            condition=Equals(descriptor=Descriptor(root=bpy.types.SpaceImageEditor, prop=rna_definition(bpy.types.SpaceImageEditor).properties["show_gizmo_active_node"]), accepted=(True,)),
         ),
     ),
-    read=read_bloom_ring,
-    condition=ACTIVE_NODE_GIZMO,
 )
-bloom: Final = CompositorEffect(Bloom, category="Camera & Lens", synonyms=("glow", "glare", "soft light", "diffusion", "pro-mist", "lens dirt"), registers=(DIRT_FIELDS, BLOOM_RING))
 glare: Final = CompositorEffect(Glare, category="Camera & Lens", synonyms=("glare", "veiling", "fog glow", "scatter", "wash", "haze", "diffraction"), registers=(KERNELS,))
 aperture_diffraction: Final = CompositorEffect(
     ApertureDiffraction, category="Camera & Lens", synonyms=("starburst", "sunstar", "star glare", "diffraction spikes", "iris", "glare"), registers=(KERNELS,)

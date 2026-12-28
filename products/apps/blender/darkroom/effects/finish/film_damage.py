@@ -14,7 +14,6 @@ from rasm.compositing.effects.installation import CompositorEffect, precise
 from rasm.compositing.effects.records import EffectScale, Mix, Prepared, Stage, StagedEffect
 from rasm.compositing.operations.motion import Clock
 from rasm.nodes.expressions.textures import Noise, Voronoi
-from rasm.nodes.expressions.values import Input
 from rasm.nodes.geometry.attributes import named_attribute, POSITION
 from rasm.nodes.geometry.evaluation import evaluate_fields
 from rasm.nodes.interfaces.sockets import PanelToggle
@@ -31,8 +30,6 @@ from rasm.records.hashes import content_hash
 from ..planes import PLANES, sampled_plane
 
 # --- [TYPES] ----------------------------------------------------------------------------
-
-type Field = Callable[[NDArray[numpy.float64]], Outcome[NDArray[numpy.float64]]]
 
 
 class Dust(msgspec.Struct, frozen=True, kw_only=True):
@@ -157,7 +154,7 @@ class FilmDamage(StagedEffect, frozen=True, kw_only=True):
     hairs: Hairs = Hairs()
     weave: Weave = Weave()
     gate: Gate = Gate()
-    seed: Input[Seed] = 0
+    seed: Seed = 0
     clock: Clock = Clock(speed=24.0)
 
     @override
@@ -176,7 +173,7 @@ class FilmDamage(StagedEffect, frozen=True, kw_only=True):
             address = partial(content_hash, type(part), part, raster, extent, seed, *state)
             return sampled_plane(stage.addon, address, partial(sample, part)).map(Some) if part.use else Ok(NOTHING)
 
-        def averaged(field: Field) -> Outcome[NDArray[numpy.float64]]:
+        def averaged(field: Callable[[NDArray[numpy.float64]], Outcome[NDArray[numpy.float64]]]) -> Outcome[NDArray[numpy.float64]]:
             return accumulated(footprints(field, raster, precision)).map(lambda planes: numpy.stack(planes, dtype=numpy.float64))
 
         def marked(plane: NDArray[numpy.float32], *marks: Option[NDArray[numpy.float64]]) -> NDArray[numpy.float32]:
