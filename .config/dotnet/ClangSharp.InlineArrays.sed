@@ -1,3 +1,4 @@
+s/ \? 1 : 0 \? / ? /g
 /partial struct _[A-Za-z0-9_]+_e__FixedBuffer$/ {
 N
 N

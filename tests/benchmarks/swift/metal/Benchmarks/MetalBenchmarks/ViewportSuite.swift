@@ -8,18 +8,6 @@ internal import simd
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private enum MeshDraw: String, CaseIterable, Sendable {
-    case xray
-    case layeredTransparency
-
-    func pass(_ mesh: ViewportGeometryBuffer<ViewportMeshVertex>, camera: Camera, behind depth: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> Pass {
-        switch self {
-        case .xray: try mesh.xray(density: 0.45, rimExponent: 2.2, minimumDensity: 0.1, depthBias: 0.02, behind: depth, camera: camera, into: target, load: .clear)
-        case .layeredTransparency: try mesh.layeredTransparency(tint: SIMD4(0.75, 0.88, 1, 0.5), depthBias: 0.02, behind: depth, camera: camera, into: target, load: .clear)
-        }
-    }
-}
-
 private let splatCounts: [(count: Int, degree: ViewportGaussian.Harmonics.Degree)] = [(4_096, .linear), (16_384, .cubic)]
 
 extension Resolution {
@@ -276,19 +264,6 @@ internal enum ViewportSuite {
                         surface: ViewportSurfaces(worldPosition: positions[frame], worldNormal: normals[frame]), shade: surfaces.natural[frame], angles: angles, scalar: scalars[frame], labels: labels,
                         sphere: sphere, ramp: ramp, colors: colors, contours: contours, camera: camera, plane: plane, rotation: Float(frame) * 0.4)
                     try graph.encode(pass.passes(view, surfaces.output))
-                }
-            }
-        }
-
-        MeshDraw.allCases.forEach { mode in
-            [512, 4_096].forEach { triangles in
-                registerMetalWorkload("Viewport.\(mode.rawValue)", tags: ["triangles": "\(triangles)", "resolution": resolution.label]) { () async throws(RenderingError) in
-                    let output = try resolution.output()
-                    let mesh = try makeMeshVertices(triangles: triangles, device: output.device)
-                    let (cameras, _, depth) = try await resolution.geometry(on: output.device, shift: 0.1)
-                    return WorkloadDescriptor(label: "Viewport.\(mode.rawValue)", outputTexture: output, inputs: [depth, mesh.buffer]) { frame, graph throws(RenderingError) in
-                        try graph.encode(mode.pass(mesh, camera: cameras[frame], behind: depth, into: output))
-                    }
                 }
             }
         }

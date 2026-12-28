@@ -12,5 +12,6 @@ let benchmarks: @Sendable () -> Void = {
     SimulationSuite.register()
     TransitionsSuite.register()
     ViewportSuite.register()
+    ModelSuite.register()
     VisualizationSuite.register()
 }

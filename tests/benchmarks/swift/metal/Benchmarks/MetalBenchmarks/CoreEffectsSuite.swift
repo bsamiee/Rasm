@@ -53,7 +53,7 @@ private let bodies: KeyValuePairs<[String: String], LayerBody> = [
     ["variant": "clearGlass", "frost": "0", "lamps": "4"]: clearGlass(lamps: 4), ["variant": "clearGlass", "frost": "12", "lamps": "2"]: clearGlass(frost: 12),
     ["variant": "liquidLens"]: .liquidLens, ["variant": "enclosureBevel"]: .enclosureBevel, ["variant": "reliefSurface"]: .reliefSurface, ["variant": "flutedGlass"]: .flutedGlass,
     ["variant": "organicLiquidGlass"]: .organicLiquidGlass, ["variant": "orbitingDrops"]: .orbitingDrops, ["variant": "volumetricJelly"]: .volumetricJelly,
-    ["variant": "metallicCoat"]: .metallicCoat, ["variant": "glowing"]: .glowing, ["variant": "rimLight"]: .rimLight, ["variant": "backlitIconTile"]: .backlitIconTile
+    ["variant": "metallicCoat"]: .metallicCoat, ["variant": "glowing"]: .glowing, ["variant": "rimLight"]: .rimLight, ["variant": "backlitIconTile"]: .backlitIconTile, ["variant": "glitter"]: .glitter
 ]
 
 private let liquids: KeyValuePairs<String, any DrawnEffect> = ["droplets": LiquidDynamicsEffect.Droplets(), "waterCaustics": LiquidDynamicsEffect.Caustics()]
@@ -94,11 +94,9 @@ private func warmCube() throws(RenderingError) -> ColorCube {
         })
 }
 
-private let foils: KeyValuePairs<String, shader_foil_relief> = ["flat": .flat, "etched": .etched, "liquid": .liquid, "crackedIce": .crackedIce, "spiral": .spiral, "sunburst": .sunburst]
+private let foils: KeyValuePairs<String, effect_foil_relief> = ["flat": .flat, "etched": .etched, "liquid": .liquid, "crackedIce": .crackedIce, "spiral": .spiral, "sunburst": .sunburst]
 
-private let finishCatalog: KeyValuePairs<[String: String], any DrawnEffect> = [
-    ["variant": "glitter"]: SurfaceFinishEffect.Glitter(), ["variant": "specularSweep"]: SurfaceFinishEffect.SpecularSweep(), ["variant": "pointGlare"]: SurfaceFinishEffect.PointGlare()
-]
+private let marks: KeyValuePairs<String, any DrawnEffect> = ["specularSweep": SpecularSweep(), "pointGlare": PointGlare()]
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -137,9 +135,9 @@ internal enum CoreEffectsSuite {
 
         registerEffect("ColorGradeEffect.encode", tags: ["variant": "colorLUT", "lattice": "\(lutSize)"]) { _ throws(RenderingError) in try ColorGradeEffect.Cube(cube: warmCube()) }
 
-        foils.forEach { name, relief in registerEffect("SurfaceFinishEffect.encode", tags: ["variant": "foil", "pattern": name]) { _ in SurfaceFinishEffect.Foil(relief: relief, stars: .foilStars) } }
+        foils.forEach { name, relief in registerEffect("LayerBody.encode", tags: ["variant": "foil", "relief": name]) { _ in LayerBody.foil(relief) } }
 
-        finishCatalog.forEach { tags, finish in registerEffect("SurfaceFinishEffect.encode", tags: tags) { _ in finish } }
+        marks.forEach { name, mark in registerEffect("\(name).encode", tags: [:]) { _ in mark } }
 
         [64, 1_024].forEach { count in
             registerMetalWorkload("Pass.vector", tags: ["paths": "\(count)", "resolution": resolution.label]) { () async throws(RenderingError) in

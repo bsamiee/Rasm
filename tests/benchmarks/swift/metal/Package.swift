@@ -28,7 +28,7 @@ let package = Package(
                 .product(name: "Benchmark", package: "benchmark"), .product(name: "BenchmarkSupport", package: "BenchmarkSupport"), .product(name: "ChartsLayout", package: workspaceIdentity),
                 .product(name: "Effects", package: workspaceIdentity), .product(name: "EffectsLayout", package: workspaceIdentity), .product(name: "Fixtures", package: workspaceIdentity),
                 .product(name: "ReconstructionLayout", package: workspaceIdentity), .product(name: "Rendering", package: workspaceIdentity),
-                .product(name: "ShadingLayout", package: workspaceIdentity), .product(name: "VectorLayout", package: workspaceIdentity), .product(name: "ViewportLayout", package: workspaceIdentity)
+                .product(name: "ShadingLayout", package: workspaceIdentity), .product(name: "VectorLayout", package: workspaceIdentity), .product(name: "Viewport", package: workspaceIdentity), .product(name: "ViewportLayout", package: workspaceIdentity)
             ], path: "Benchmarks/MetalBenchmarks",
             swiftSettings: [
                 .defaults,
