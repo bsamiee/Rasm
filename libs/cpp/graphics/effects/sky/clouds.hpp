@@ -79,7 +79,7 @@ struct Cloud_frame {
     float ground;
 };
 
-static_assert(sizeof(Cloud_row) == 760U && alignof(Cloud_row) == 8U && __builtin_offsetof(Cloud_row, places) == 672U && __builtin_offsetof(Cloud_row, scale) == 720U);
+static_assert(sizeof(Cloud_row) == 856U && alignof(Cloud_row) == 8U && __builtin_offsetof(Cloud_row, places) == 768U && __builtin_offsetof(Cloud_row, scale) == 816U);
 static_assert(sizeof(Cloud_march) == 28U && sizeof(Cloud_shade) == 64U && sizeof(Cloud_frame) == sizeof(effect_sky_lens) + 104U);
 
 #ifdef __METAL_VERSION__
@@ -595,7 +595,7 @@ static inline auto uneven_base(const device Cloud_row& row, const float2 place, 
     const float half_depth = 0.5F * here.depth * age.fullness;
     const float2 carried = float2(row.deck.lean) * (point.y - low) + float2(row.deck.center);
     const float3 place = (point - float3(carried.x, low, carried.y)) / body.scale;
-    const Density_sample found = body.density(float4(body.upright != 0U ? place : place.xzy, 0.0F), metal::float2x2(width / body.scale));
+    const Density_sample found = body.density(body.upright != 0U ? place : place.xzy, metal::float2x2(width / body.scale));
     const float level = found.density * found.kept * metal::saturate(here.coverage * here.share);
     const Cloud_traits traits{
         .base = low - row.deck.base_spread,

@@ -144,9 +144,8 @@ typedef struct SUBJECT(form) Warp_waves {
 
 typedef struct Warp_turbulence {
     Warp_map map;
-    metal_noise_source_parameters source;
+    field_noise noise MEANING("In short sides from the middle of the picture, up along the second axis. It stands still, and its origin moves it");
     packed_float2 amount MEANING("Farthest the noise moves a point, in short sides right and down");
-    metal_seed_parameters seed;
 } Warp_turbulence;
 
 typedef struct SUBJECT(form) Warp_edges {
@@ -188,7 +187,7 @@ typedef struct Warp_face {
 
 static_assert(sizeof(Warp_map) == 20U && alignof(Warp_map) == 4U && sizeof(Warp_rows) == 24U);
 static_assert(sizeof(Warp_homography) == 84U && sizeof(Warp_lens) == 180U && sizeof(Warp_picture) == 120U && sizeof(Warp_motion) == 72U && sizeof(Warp_polar) == 88U);
-static_assert(sizeof(Warp_waves) == 96U && sizeof(Warp_turbulence) == 168U && sizeof(Warp_edges) == 32U);
+static_assert(sizeof(Warp_waves) == 96U && sizeof(Warp_turbulence) == 208U && sizeof(Warp_edges) == 32U);
 static_assert(sizeof(Warp_ripple) == 32U && sizeof(Warp_pole) == 24U && sizeof(Warp_face) == 128U);
 static_assert(__builtin_offsetof(Warp_picture, plane) == 24U && __builtin_offsetof(Warp_picture, farthest) == 96U && __builtin_offsetof(Warp_motion, field) == 32U);
 
@@ -507,16 +506,12 @@ static inline auto warp_moved(const Warp_waves waves, const float2 at, const flo
 [[gnu::always_inline]] static inline auto warp_moved(const Warp_turbulence turbulence, const float2 at, const float2 extent) -> Warp_point {
     const float side = metal::min(extent.x, extent.y);
     const float2 offset = (at - 0.5F * extent) / side;
-    const auto source = turbulence.source;
-    const uint field = seeded(turbulence.seed);
-    const bool centered = source.basis == metal_noise_basis_code_perlin && source.perlin.fractal == metal_fractal_code_fbm;
-    const bool uniform = source.basis == metal_noise_basis_code_magic || (source.basis == metal_noise_basis_code_wave && source.distortion == 0.0F);
-    const auto pair = [&](const uint lane) { return noise_pair(source, float4(offset.x, -offset.y, 0.0F, 0.0F), uint2(branch(field, lane), branch(field, lane + 2U))); };
-    const auto level = [&] {
-        const float2 first = pair(0U);
-        return centered ? 2.0F * first - 1.0F : first - pair(1U);
-    };
-    return {uniform ? at : at + side * float2(turbulence.amount) * metal::clamp(level(), -1.0F, 1.0F), 1.0F, 0.0F};
+    const field_noise noise = turbulence.noise;
+    const Field_site place(Surface_location{float3(offset.x, -offset.y, 0.0F), float3(0.0F), float3(0.0F)});
+    const auto pair = [&](const uint draw) { return lanes_of<2, float>([&](const int axis) { return with<&field_noise::seed>(noise, branch(noise.seed, draw + uint(axis))).share(place).value; }); };
+    const float2 first = pair(0U);
+    const float2 level = noise.swing() > 0.0F ? 2.0F * first - 1.0F : first - pair(2U);
+    return {at + side * float2(turbulence.amount) * metal::clamp(level, -1.0F, 1.0F), 1.0F, 0.0F};
 }
 
 static inline auto warp_moved(const Warp_edges edges, const float2 at, const float2 extent) -> Warp_point {

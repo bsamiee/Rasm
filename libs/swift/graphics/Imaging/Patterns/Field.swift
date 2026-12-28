@@ -7,16 +7,16 @@ internal import ShadingLayout
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension imaging_density_picture {
-    public func passes(coloring colors: ImageColorTable, glow: ImageColorTable? = nil, cover: (any MTLTexture)? = nil, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
-        let sources = [matter.noise.scale_x, matter.noise.scale_y] + (matter.bend_reach == 0 ? [] : [matter.bend.scale_x, matter.bend.scale_y])
+    public func passes(coloring colors: ImageColorTable, glow: ImageColorTable? = nil, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
+        let lengths = ([matter.noise] + (matter.bend_reach == 0 ? [] : [matter.bend])).flatMap { noise in [noise.wavelength.x, noise.wavelength.y, noise.wavelength.z] }
         let parameters = [
             paint.extinction.x, paint.extinction.y, paint.extinction.z, paint.shadow, paint.level, matter.bend_reach, matter.contrast, matter.bank, matter.threshold_offset, matter.lean.x,
-            matter.lean.y, sun.x, sun.y, sun.z, self.cover.value, self.cover.least
+            matter.lean.y, sun.x, sun.y, sun.z
         ]
         try RenderingError.require(
-            colors.texture.height == 1 && glow?.texture.height ?? 1 == 1 && sources.allSatisfy { $0.isFinite && $0 > 0 } && parameters.allSatisfy(\.isFinite) && matter.contrast >= 0
-                && [paint.absorbed, paint.lit, paint.risen].allSatisfy((0...1).contains) && matter.bank >= 0, .parameters)
-        return [try ImageGPU.pass(self, function: "imaging_density", into: target, attaching: [(\.paint.colors, colors.texture), (\.paint.glow, glow?.texture), (\.cover.coverage, cover)])]
+            colors.texture.height == 1 && glow?.texture.height ?? 1 == 1 && lengths.allSatisfy { $0.isFinite && $0 >= 0 } && parameters.allSatisfy(\.isFinite) && matter.contrast >= 0
+                && [paint.absorbed, paint.lit, paint.risen, cover].allSatisfy((0...1).contains) && matter.bank >= 0, .parameters)
+        return [try ImageGPU.pass(self, function: "imaging_density", into: target, attaching: [(\.paint.colors, colors.texture), (\.paint.glow, glow?.texture)])]
     }
 }
 

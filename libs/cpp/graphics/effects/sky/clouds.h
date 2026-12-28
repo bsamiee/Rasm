@@ -211,10 +211,10 @@ typedef struct SUBJECT(form) effect_cloud_deck {
 
 static_assert(
     sizeof(effect_cloud_station) == 16U && sizeof(effect_cloud_ink) == 16U && sizeof(effect_cloud_updrafts) == 56U && sizeof(effect_cloud_sheet) == 52U && sizeof(effect_cloud_streaks) == 64U);
-static_assert(sizeof(effect_cloud_volume) == 28U && sizeof(effect_cloud_noise) == 336U && sizeof(effect_cloud_edge) == 52U && sizeof(effect_cloud_matter) == 80U && sizeof(effect_cloud_life) == 20U);
+static_assert(sizeof(effect_cloud_volume) == 28U && sizeof(effect_cloud_noise) == 428U && sizeof(effect_cloud_edge) == 52U && sizeof(effect_cloud_matter) == 80U && sizeof(effect_cloud_life) == 20U);
 static_assert(
     sizeof(effect_cloud_paint) == 120U && alignof(effect_cloud_paint) == 8U && __builtin_offsetof(effect_cloud_paint, inks) == 72U && __builtin_offsetof(effect_cloud_paint, blended) == 104U);
-static_assert(sizeof(effect_cloud_deck) == 664U && alignof(effect_cloud_deck) == 8U && __builtin_offsetof(effect_cloud_deck, edge) == 360U && __builtin_offsetof(effect_cloud_deck, paint) == 512U);
+static_assert(sizeof(effect_cloud_deck) == 760U && alignof(effect_cloud_deck) == 8U && __builtin_offsetof(effect_cloud_deck, edge) == 452U && __builtin_offsetof(effect_cloud_deck, paint) == 608U);
 
 #ifndef __METAL_VERSION__
 

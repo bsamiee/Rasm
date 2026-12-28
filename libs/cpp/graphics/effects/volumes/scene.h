@@ -85,9 +85,9 @@ typedef struct SUBJECT(light) effect_volume {
     float base PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Height up to which the density stays full") SUBJECT(form);
     float falloff PARAMETER(parameter_unit_per_meter, 0.0F, INFINITY, "Thinning above that height. The inverse is the rise that divides density by e") USUAL(0.0F, 0.5F) SUBJECT(form);
     float variation PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Swing of the density around its mean by the noise") USUAL(0.0F, 2.0F) SUBJECT(variation);
-    metal_noise_source_parameters noise SUBJECT(variation);
+    field_noise noise MEANING("In meters from the first corner of the box") SUBJECT(variation);
     packed_float3 drift SUPPLIED("Way the noise has travelled through the box in meters, as wind carries it") SUBJECT(motion);
-    float turnover SUPPLIED("Place of the noise along its fourth dimension, which turns it over in time") SUBJECT(motion);
+    float turnover SUPPLIED("Seconds for which the noise has turned over, at its own evolution") SUBJECT(motion);
     packed_float3 shear PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Way the noise has travelled further for each meter above the base, which leans and lengthens its strands") SUBJECT(motion);
     packed_float3 along PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Unit direction its strands run in") SUBJECT(variation);
     float stretch PARAMETER(parameter_unit_one, 1.0F, 64.0F, "Length of a strand over its width, 1 for round billows") USUAL(1.0F, 20.0F) SUBJECT(variation);
@@ -97,7 +97,6 @@ typedef struct SUBJECT(light) effect_volume {
         parameter_unit_meter, 0.0F, INFINITY, "Thickness of the thin sheets its matter folds into, as smoke from a wick does. A sheet draws a bright line where it turns edge-on. 0 for billows")
         USUAL(0.0F, 0.01F) SUBJECT(variation);
     uint32_t layers PARAMETER(parameter_unit_one, 1, effect_volume_most_layers, "Sheets that lie side by side across one swing of the noise") USUAL(1, 6) SUBJECT(variation);
-    metal_seed_parameters seed SUBJECT(variation);
     uint32_t noise_cells PARAMETER(parameter_unit_one, 1, effect_volume_most_noise_cells, "Cells along the longest side that hold the noise") USUAL(64, 256) SUBJECT(quality);
     metal_medium_parameters medium SUBJECT(light);
     packed_float3 tint COLOR("Color of the smoke or dye") SUBJECT(color);
@@ -144,9 +143,9 @@ typedef struct SUBJECT(light) effect_volume_view {
 } effect_volume_view;
 
 static_assert(sizeof(effect_volume_role) == 4U && sizeof(effect_volume_form) == 4U && +effect_volume_role_shade + +effect_volume_most_shades <= 64);
-static_assert(sizeof(effect_volume) == 1024U && alignof(effect_volume) == 8U);
-static_assert(__builtin_offsetof(effect_volume, form) == 512U && __builtin_offsetof(effect_volume, noise) == 576U && __builtin_offsetof(effect_volume, medium) == 776U
-              && __builtin_offsetof(effect_volume, flame) == 916U);
+static_assert(sizeof(effect_volume) == 1064U && alignof(effect_volume) == 8U);
+static_assert(__builtin_offsetof(effect_volume, form) == 512U && __builtin_offsetof(effect_volume, noise) == 576U && __builtin_offsetof(effect_volume, medium) == 816U
+              && __builtin_offsetof(effect_volume, flame) == 956U);
 static_assert(sizeof(effect_volume_shade) == 168U && alignof(effect_volume_shade) == 4U);
 static_assert(
     sizeof(effect_volume_view) == 308U && alignof(effect_volume_view) == 4U && __builtin_offsetof(effect_volume_view, contact) == 212U && __builtin_offsetof(effect_volume_view, seed) == 292U);

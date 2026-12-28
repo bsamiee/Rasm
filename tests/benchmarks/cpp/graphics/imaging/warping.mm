@@ -70,7 +70,7 @@ auto maps_of(Chain chain, Extent extent, float phase) -> std::vector<std::byte> 
     case Chain::reduction:
         return placed(5.0F, 4.0F * phase, 3.0F * phase);
     case Chain::turbulence:
-        return record_bytes(Warp_turbulence{.map = map_of(warp_map_code_turbulence), .source = default_noise(), .amount = {0.05F * phase, 0.05F * phase}, .seed = default_seed(0U)});
+        return record_bytes(Warp_turbulence{.map = map_of(warp_map_code_turbulence), .noise = default_noise(), .amount = {0.05F * phase, 0.05F * phase}});
     case Chain::panorama: {
         const float half_angle = (phase - 1.0F) * std::numbers::pi_v<float> / 36.0F;
         return concat_records(std::array{

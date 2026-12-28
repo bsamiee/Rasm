@@ -41,9 +41,10 @@ constexpr metal_octaves_parameters single_octave{.detail = 0, .roughness = 0.5F,
 
 auto unjittered_voronoi(const shading_noise_input& item) -> double {
     constexpr std::array places{1UZ, 3UZ, 9UZ, 27UZ, 81UZ};
-    const auto rank = std::size_t(item.source.dimensions);
-    const auto exponent = double(item.source.voronoi.exponent);
-    const double reach = 0.5 + (0.5 * double(item.source.voronoi.randomness));
+    const auto rank =
+        std::size_t(std::ranges::count_if(std::array{item.noise.wavelength.x, item.noise.wavelength.y, item.noise.wavelength.z, item.noise.evolution}, [](float rate) static { return rate > 0; }));
+    const auto exponent = double(item.noise.voronoi.exponent);
+    const double reach = 0.5 + (0.5 * double(item.noise.voronoi.randomness));
     const std::array point{double(item.point.x), double(item.point.y), double(item.point.z), double(item.point.w)};
     const auto axes = std::views::indices(rank);
     const auto power_mean = [&](std::size_t neighbor) {
@@ -52,7 +53,7 @@ auto unjittered_voronoi(const shading_noise_input& item) -> double {
                    ? std::ranges::max(gaps)
                    : std::pow(std::ranges::fold_left(gaps | std::views::transform([exponent](double gap) { return std::pow(gap, exponent); }), 0.0, std::plus{}) / double(rank), 1.0 / exponent);
     };
-    const auto feature = item.source.voronoi.feature;
+    const auto feature = item.noise.voronoi.feature;
     switch (feature) {
     case metal_voronoi_feature_code_f1:
     case metal_voronoi_feature_code_f2: {
@@ -160,25 +161,27 @@ auto differentiated(const std::invocable<const Realised&> auto& form, std::span<
 constexpr auto noise_input =
     [](int rank, metal_noise_basis_code basis, metal_octaves_parameters octaves, metal_perlin_parameters perlin, metal_voronoi_parameters voronoi, std::array<float, 4> point) static {
         return shading_noise_input{
-            .source =
-                {.scale_x = 1,
-                    .scale_y = 1,
-                    .drift_x = 0,
-                    .drift_y = 0,
-                    .evolution = 0,
-                    .octaves = octaves,
+            .noise =
+                {.place = {},
+                    .wavelength = {.x = 1, .y = rank > 1 ? 1.0F : 0.0F, .z = rank > 2 ? 1.0F : 0.0F},
+                    .drift = {},
+                    .evolution = rank > 3 ? 1.0F : 0.0F,
+                    .period = 0,
+                    .clock = 0,
+                    .seed = 0x9E3779B9U,
                     .distortion = 0,
                     .stages = 0,
-                    .dimensions = rank,
                     .basis = basis,
+                    .octaves = octaves,
                     .perlin = perlin,
                     .voronoi = voronoi,
+                    .drawn = 0,
                     .gabor = {.frequency = 2.25F, .anisotropy = 0.25F, .orientation = 0.6F},
+                    .impulses = 8,
                     .magic = {.depth = 1},
                     .wave = {.type = metal_wave_type_code_bands, .profile = metal_wave_profile_code_sine, .phase = 0, .detail_scale = 1},
                     .shard = {.sharpness = 8, .count = 2}},
             .point = std::bit_cast<packed_float4>(point),
-            .field = 0x9E3779B9U,
             .footprint = 0
         };
     };
@@ -199,10 +202,9 @@ TEST_CASE_METHOD(shading::Probes, "Scale and drift move every pattern, and a pix
             const auto [x, y, z, w] = placed(at);
             auto input = noise_input(
                 rank, basis, single_octave, {}, {.feature = metal_voronoi_feature_code_f1, .exponent = 2, .randomness = 1, .smoothness = 0}, {(x * scale) + drift, (y * scale) - drift, z * scale, w});
-            input.source.scale_x = input.source.scale_y = scale;
-            input.source.drift_x = drift;
-            input.source.drift_y = -drift;
-            input.source.magic.depth = 0;
+            input.noise.wavelength = {.x = scale * input.noise.wavelength.x, .y = scale * input.noise.wavelength.y, .z = scale * input.noise.wavelength.z};
+            input.noise.place.origin = {.x = drift, .y = -drift, .z = 0};
+            input.noise.magic.depth = 0;
             input.footprint = footprint;
             return input;
         }) | std::ranges::to<std::vector>();
@@ -242,7 +244,8 @@ TEST_CASE_METHOD(shading::Probes, "One octave of each terrain is its closed form
         return probe<float>("noise_probe", inputs.size(), inputs);
     };
     const auto levels = sampled({.fractal = metal_fractal_code_fbm, .offset = 0, .gain = 0});
-    const auto expected = levels | std::views::transform([&](float value) { return terrain((2.0 * double(value)) - 1.0, double(offset)); });
+    constexpr double swing = 0.14;
+    const auto expected = levels | std::views::transform([&](float value) { return 0.5 + (swing * terrain((double(value) - 0.5) / swing, double(offset))); });
     CHECK_THAT(sampled({.fractal = kind, .offset = offset, .gain = 2}), Catch::Matchers::RangeEquals(expected, test::Tolerance{.absolute = 2e-6, .relative = 2e-6}));
 }
 
@@ -392,7 +395,7 @@ TEST_CASE_METHOD(shading::Probes, "Unjittered Voronoi distances and cell radii f
     const auto result = probe<float>("noise_probe", inputs.size(), inputs);
     std::ranges::for_each(std::views::zip(inputs, result), [](const auto& entry) static {
         const auto [input, actual] = entry;
-        CAPTURE(input.source.dimensions, input.source.voronoi.feature, input.source.voronoi.exponent);
+        CAPTURE(input.noise.wavelength.z, input.noise.evolution, input.noise.voronoi.feature, input.noise.voronoi.exponent);
         CHECK_THAT(double(actual), WithinAbs(unjittered_voronoi(input), 1e-4));
     });
 }

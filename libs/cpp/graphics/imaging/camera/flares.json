@@ -5,7 +5,7 @@
             "source": "Estimated, a glow, a star, a streak, a halo and seven ghosts",
             "flare": {
                 "lens": { "pupil": { "iris": { "blades": 6, "rotation": 1.0471976, "roundness": 0.0, "squeeze": 1.0 }, "axial_color": 0.055 } },
-                "dust": { "scale_x": 1.0, "scale_y": 1.0, "octaves": { "roughness": 0.5, "lacunarity": 2.0 }, "dimensions": 3, "basis": "perlin", "perlin": { "fractal": "fbm", "gain": 1.0 } },
+                "dust": { "wavelength": [1.0, 1.0, 1.0], "basis": "perlin", "octaves": { "roughness": 0.5, "lacunarity": 2.0 }, "perlin": { "fractal": "fbm", "gain": 1.0 } },
                 "reflected": 1.0
             },
             "elements": [

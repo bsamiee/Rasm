@@ -174,8 +174,7 @@ extension Warp {
 
         public func maps(in frame: EffectFrame) -> [WarpMap] {
             let record = Warp_turbulence(
-                map: .init(), source: noise.layout(cell: cell, rise: rise, evolution: evolution, time: frame.context.time), amount: amount,
-                seed: metal_seed_parameters(seed: seed, draw: 0, stream: Warp_turbulence.self))
+                map: .init(), noise: noise.layout(cell: cell, rise: rise, evolution: evolution, time: frame.context.time, seed: UInt32(bitPattern: seed)), amount: amount)
             return [WarpMap(record)]
         }
     }

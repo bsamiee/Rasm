@@ -70,9 +70,8 @@ typedef struct shading_mix_input {
 } shading_mix_input;
 
 typedef struct shading_noise_input {
-    metal_noise_source_parameters source;
+    field_noise noise;
     packed_float4 point;
-    uint32_t field;
     float footprint;
 } shading_noise_input;
 
@@ -353,8 +352,10 @@ static_assert(sizeof(shading_film_input) == 144 && sizeof(shading_lamp_input) ==
 }
 
 [[kernel]] void noise_probe(device float* output [[buffer(0)]], const device shading_noise_input* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
-    const auto item = inputs[index];
-    output[index] = noise_sample<float>(item.source, float4(item.point), item.field, item.footprint);
+    const shading_noise_input item = inputs[index];
+    const float4 point(item.point);
+    const Surface_location place{point.xyz, float3(item.footprint, 0.0F, 0.0F), float3(0.0F, item.footprint, 0.0F)};
+    output[index] = item.noise.share(Field_site(place, point.w)).value;
 }
 
 // --- [MEDIA]

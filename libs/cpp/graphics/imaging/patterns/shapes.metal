@@ -1,7 +1,7 @@
 #include <metal_stdlib>
 
-#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/parameter.h"
@@ -120,7 +120,7 @@ auto box_distance_squared(const float2 point, const float4 box) -> float { retur
     const Shape_sample<float> field{sampled.x, sampled.y};
     const auto frame = transform(parameters.frame);
     const float2 point = frame * float3(shading::sample_position(position), 1.0F);
-    const float2 coverage = shape_coverages(parameters, field, point, seeded(parameters.seed), noise_footprint(frame));
+    const float2 coverage = shape_coverages(parameters, field, point, noise_footprint(frame));
     const float4 fill = colors.get_width() > 1U ? colors.read(uint2(1U, 0U)) : float4(0.0F);
     output.write(shape_paint(coverage, fill, colors.read(uint2(0U))), position);
 }
