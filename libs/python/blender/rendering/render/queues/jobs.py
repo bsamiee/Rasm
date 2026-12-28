@@ -4,15 +4,16 @@ from contextlib import ExitStack
 import datetime
 from functools import partial
 from hashlib import file_digest
-from itertools import starmap
+from itertools import combinations, starmap
 from pathlib import Path
 
 import bpy
-from expression import Ok
+from expression import Error, Ok
 from expression.extra.result import catch
 import msgspec
 
-from rasm.blend_files.session import save_blend
+from rasm.blend_files.session import BlendFile, save_blend
+from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.structs import struct_at
 from rasm.datablocks.rna.writes import write
@@ -23,7 +24,8 @@ from rasm.records.hashes import content_hash
 from rasm.records.transactions import unwrap
 from rasm.render.capture.frames import source_file
 from rasm.render.execution.engines import samples
-from rasm.render.paths.images import frame_file
+from rasm.render.files.written import native_files, node_files, Written
+from rasm.render.paths.images import frame_file, written_out
 from rasm.render.queues.plans import JobScope, Plan, ranged, scene_of
 from rasm.render.resolution.regions import Framing
 from rasm.render.view_layers.passes import PassFlags
@@ -54,25 +56,26 @@ def render_queue(scopes: tuple[JobScope, ...], folder: Path, /, *, namespace: st
         namespace: Prefix of the custom properties a `render` call of the same scenes uses.
 
     Returns:
-        A queue ready to submit, or the faults of a scope, a path or a file. A queue that could not be saved whole leaves nothing behind.
+        A queue ready to submit, or the faults of a scope, a path, a file, or two jobs that would write the same one. A queue that could not be saved whole leaves nothing behind.
     """
-    plan = Plan(moment=datetime.datetime.now(datetime.UTC), scopes=scopes)
+    plan, source = Plan(moment=datetime.datetime.now(datetime.UTC), scopes=scopes), BlendFile.current().path
     saved = folder.absolute() / "snapshots" / content_hash(Plan, plan).hex()
     staging = saved.with_name(f".{saved.name}")
 
-    def job(part: int, scope: JobScope) -> Outcome[Job]:
-        def made(scene: bpy.types.Scene) -> Outcome[Job]:
+    def job(part: int, scope: JobScope) -> Outcome[tuple[Job, frozenset[str]]]:
+        def made(scene: bpy.types.Scene) -> Outcome[tuple[Job, frozenset[str]]]:
             with ExitStack() as held:
                 file = staging / job_name(part, scope)
-                return combined(hold_scope(held, scene, scope), _absolute_paths(held, scene)).bind(
-                    lambda _, output: save_job(scene, scope, file, saved / file.name, output, source=bpy.data.filepath, namespace=namespace, held=held)
+                output = combined(hold_scope(held, scene, scope), hold_paths(held, scene, source)).bind(lambda *_: frame_file(scene.render, scene.frame_start))
+                return output.map(lambda path: JobOutput(root=str(path.parent), templates={Output.PREVIEW: scene.render.filepath})).bind(
+                    lambda where: save_job(scene, scope, file, saved / file.name, where, source=bpy.data.filepath, namespace=namespace, held=held)
                 )
 
         return scene_of(scope.scene).bind(made)
 
     with ExitStack() as rollback:
         rollback.callback(remove_folder, staging)
-        return accumulated(starmap(job, enumerate(scopes))).bind(lambda jobs: move(staging, saved).map(lambda _: RenderQueue(jobs=jobs, blender=bpy.app.version_string, extension="")))
+        return accumulated(starmap(job, enumerate(scopes))).bind(apart).bind(lambda jobs: move(staging, saved).map(lambda _: RenderQueue(jobs=jobs, blender=bpy.app.version_string, extension="")))
 
 
 def job_name(part: int, scope: JobScope, /) -> str:
@@ -104,7 +107,28 @@ def hold_scope(held: ExitStack, scene: bpy.types.Scene, scope: JobScope, /) -> O
     return values.bind(filmed).bind(layered).bind(timed).map(lambda _: None)
 
 
-def save_job(scene: bpy.types.Scene, scope: JobScope, file: Path, published: Path, output: JobOutput, /, *, source: str, namespace: str, held: ExitStack | None = None) -> Outcome[Job]:
+def hold_paths(held: ExitStack, scene: bpy.types.Scene, source: Path | None, /) -> Outcome[None]:
+    """Has a scene and the File Output nodes of its effects write where they do from the file it is in, as a job renders from another one, until the scope unwinds."""
+    trees = nested(effect.node_group for effect in scene.compositor_effects if effect.node_group is not None)
+    nodes = (node for tree in trees if tree.is_editable for node in tree.nodes if isinstance(node, bpy.types.CompositorNodeOutputFile))
+    routed = accumulated(write(node, {"directory": written_out(node.directory, source), "file_name": written_out(node.file_name, source)}, scope=held) for node in nodes)
+    return combined(write(scene.render, {"filepath": written_out(scene.render.filepath, source)}, scope=held), routed).map(lambda *_: None)
+
+
+def apart(jobs: tuple[tuple[Job, frozenset[str]], ...], /) -> Outcome[tuple[Job, ...]]:
+    """Returns the jobs without the files each writes, or a fault for every file that two of them would write over each other."""
+    clashes = (
+        Error(Fault.of(BlenderReason.TAKEN, path, member=Path(one.file).stem))
+        for (one, files), (other, more) in combinations(jobs, 2)
+        if one.whole_output or other.whole_output or not frozenset(one.frames.numbers).isdisjoint(other.frames.numbers)
+        for path in sorted(files & more)
+    )
+    return accumulated(clashes).map(lambda _: tuple(job for job, _ in jobs))
+
+
+def save_job(
+    scene: bpy.types.Scene, scope: JobScope, file: Path, published: Path, output: JobOutput, /, *, source: str, namespace: str, held: ExitStack | None = None
+) -> Outcome[tuple[Job, frozenset[str]]]:
     """Saves the open file as that of a job and describes what it renders.
 
     Args:
@@ -118,7 +142,7 @@ def save_job(scene: bpy.types.Scene, scope: JobScope, file: Path, published: Pat
         held: Scope that takes the name off the scene again, `None` to leave it.
 
     Returns:
-        The job, or the faults of the file.
+        The job with the files it writes, those of its current frame, or the faults of a path or the file.
     """
     render, layers, origin = scene.render, used(scene), source_file(namespace)
     counts = tuple(count for layer in layers for count in samples(scene, layer).to_list())
@@ -153,18 +177,18 @@ def save_job(scene: bpy.types.Scene, scope: JobScope, file: Path, published: Pat
         .write(scene, source)
         .bind(lambda _: save_blend(file, copy=True, compress=True))
         .bind(lambda written: catch(_digest, exception=OSError)(written).map_error(partial(Fault.of, Reason.UNREADABLE, written)))
-        .map(described)
+        .bind(lambda digest: _files(scene, namespace).map(lambda files: (described(digest), files)))
     )
 
 
-def _absolute_paths(held: ExitStack, scene: bpy.types.Scene, /) -> Outcome[JobOutput]:
-    """Spells the paths a scene writes from the root, as its copy is saved in another folder."""
-    render = scene.render
-    trees = nested(effect.node_group for effect in scene.compositor_effects if effect.node_group is not None)
-    nodes = (node for tree in trees if tree.is_editable for node in tree.nodes if isinstance(node, bpy.types.CompositorNodeOutputFile))
-    routed = accumulated(write(node, {"directory": bpy.path.abspath(node.directory)}, scope=held) for node in nodes)
-    own = write(render, {"filepath": bpy.path.abspath(render.filepath)}, scope=held)
-    return combined(own, routed).bind(lambda *_: frame_file(render, scene.frame_start)).map(lambda path: JobOutput(root=str(path.parent), templates={Output.PREVIEW: render.filepath}))
+def _files(scene: bpy.types.Scene, namespace: str, /) -> Outcome[frozenset[str]]:
+    """Returns the files of the current frame: those of the File Output nodes, and the scene's own picture where none of them holds the delivery."""
+
+    def beside(nodes: tuple[Written, ...]) -> Outcome[frozenset[str]]:
+        own = scene.render.save_output and (scene.render.is_movie_format or all(file.output is None for file in nodes))
+        return (native_files(scene, animation=True) if own else Ok(())).map(lambda held: frozenset(file.path for file in (*nodes, *held)))
+
+    return node_files(scene, namespace, animation=True).bind(beside)
 
 
 def _digest(path: Path, /) -> bytes:

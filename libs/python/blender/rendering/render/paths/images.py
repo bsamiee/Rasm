@@ -92,6 +92,15 @@ def image_path(
         return Error(Fault.of(Reason.INVALID, base, error))
 
 
+def written_out(text: str, source: Path | None, /) -> str:
+    """Returns a path template with what it takes from the open file written out, `//`, `{blend_name}` and `{blend_dir}`, so a copy saved elsewhere names the same place."""
+    if source is None:
+        return bpy.path.abspath(text)
+    held = {key: os.fsdecode(bpy.path.template_escape(value)) for key, value in _file_variables(str(source)).items()}
+    spelled = re.sub(r"\{\{|\}\}|\{(\w+?)(?:_lib)?\}", lambda token: held.get(token[1] or "", token[0]), text)
+    return bpy.path.abspath(spelled, start=held["blend_dir"])
+
+
 def file_output_path(
     scene: bpy.types.Scene,
     node: bpy.types.CompositorNodeOutputFile,
@@ -173,14 +182,7 @@ def _template_variables(scene: bpy.types.Scene, node: bpy.types.CompositorNodeOu
         NATIVE[TextKey.SCENE]: _sanitize_filename(scene.name),
         **({NATIVE[TextKey.CAMERA]: _sanitize_filename(scene.camera.name)} if scene.camera is not None else {}),
         **({"node_name": _sanitize_filename(node.name)} if node is not None else {}),
-        **{
-            key: value
-            for suffix, file in (("", global_file), ("_lib", library_file))
-            for key, value in (
-                (f"{NATIVE[TextKey.FILE]}{suffix}", _path_bytes(ntpath.splitext(ntpath.basename(file))[0]) if file else bpy.app.translations.pgettext_data("Unsaved")),
-                (f"blend_dir{suffix}", _path_bytes(f"{Path(file).parent}{os.sep}") if file else "./"),
-            )
-        },
+        **{f"{key}{suffix}": value for suffix, file in (("", global_file), ("_lib", library_file)) for key, value in _file_variables(file).items()},
         **(
             {variable.name: value for variable in reversed(tuple(project.variables)) for value in _template_variable_value(variable).to_list()}
             | {PROJECT_ROOT: _path_bytes(project.root_path), "project_name": _sanitize_filename(project.name)}
@@ -188,6 +190,12 @@ def _template_variables(scene: bpy.types.Scene, node: bpy.types.CompositorNodeOu
             else {}
         ),
     }
+
+
+def _file_variables(file: str) -> dict[str, str]:
+    if not file:
+        return {NATIVE[TextKey.FILE]: bpy.app.translations.pgettext_data("Unsaved"), "blend_dir": "./"}
+    return {NATIVE[TextKey.FILE]: _path_bytes(ntpath.splitext(ntpath.basename(file))[0]), "blend_dir": _path_bytes(f"{Path(file).parent}{os.sep}")}
 
 
 def _template_variable_value(variable: bpy.types.ProjectVariable) -> Option[str | int | float]:

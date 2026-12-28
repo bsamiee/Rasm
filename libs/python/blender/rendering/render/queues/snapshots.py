@@ -21,7 +21,7 @@ from rasm.records.files import move, RecordFile
 from rasm.records.locks import with_lock
 from rasm.render.capture.results import RENDERS
 from rasm.render.paths.templates import OutputPath, ScenePaths
-from rasm.render.queues.jobs import hold_scope, job_name, JobOutput, save_job
+from rasm.render.queues.jobs import apart, hold_paths, hold_scope, job_name, JobOutput, save_job
 from rasm.render.queues.plans import JobScope, Plan, PLAN_DECODER, reserved, scene_of
 from rasm.render.queues.progress import no_trailing, PrepareArguments, Refused
 from rasm.render.queues.queue import Dispatcher
@@ -56,7 +56,7 @@ def prepared(dispatcher: Dispatcher, arguments: PrepareArguments, trailing: tupl
 
     def planned(plan: Plan) -> Outcome[tuple[Job, ...]]:
         return reserved(plan, dispatcher.addon, source=source).bind(
-            lambda held: accumulated(snapshot_job(dispatcher, capture, source, staging, held.moment.astimezone().date(), part, scope) for part, scope in enumerate(held.scopes))
+            lambda held: accumulated(snapshot_job(dispatcher, capture, source, staging, held.moment.astimezone().date(), part, scope) for part, scope in enumerate(held.scopes)).bind(apart)
         )
 
     def sent(jobs: tuple[Job, ...]) -> Outcome[tuple[Path, ...]]:
@@ -94,12 +94,12 @@ def prepared(dispatcher: Dispatcher, arguments: PrepareArguments, trailing: tupl
     return with_lock(host.files.queue(arguments.plan).lease(host.machine), held, timeout=datetime.timedelta())
 
 
-def snapshot_job(dispatcher: Dispatcher, capture: Path, source: Path, staging: Path, day: datetime.date, part: int, scope: JobScope, /) -> Outcome[Job]:
+def snapshot_job(dispatcher: Dispatcher, capture: Path, source: Path, staging: Path, day: datetime.date, part: int, scope: JobScope, /) -> Outcome[tuple[Job, frozenset[str]]]:
     """Opens the captured file, sets up what the job renders and where it writes, and saves the job's file."""
     addon, file = dispatcher.addon, staging / job_name(part, scope)
 
-    def opened(scene: bpy.types.Scene) -> Outcome[Job]:
-        def routed(placed: OutputPath, active: bpy.types.ViewLayer) -> Outcome[Job]:
+    def opened(scene: bpy.types.Scene) -> Outcome[tuple[Job, frozenset[str]]]:
+        def routed(placed: OutputPath, active: bpy.types.ViewLayer) -> Outcome[tuple[Job, frozenset[str]]]:
             if scope.raw_source is not None:
                 scope_effect_outputs(dispatcher, scene)
             prepares = dispatcher.render.prepares(addon, scene).bind(lambda required: Ok(True) if required else RENDERS[addon].finishes_animation(scene))
@@ -116,7 +116,7 @@ def snapshot_job(dispatcher: Dispatcher, capture: Path, source: Path, staging: P
                 )
             )
 
-        def located(active: bpy.types.ViewLayer) -> Outcome[Job]:
+        def located(active: bpy.types.ViewLayer) -> Outcome[tuple[Job, frozenset[str]]]:
             with bpy.context.temp_override(view_layer=active):
                 return (
                     FrameSize
@@ -127,7 +127,12 @@ def snapshot_job(dispatcher: Dispatcher, capture: Path, source: Path, staging: P
                 )
 
         with ExitStack() as held, bpy.context.temp_override(scene=scene):
-            return hold_scope(held, scene, scope).bind(lambda _: layer_of(scene, scope.layer) if scope.layer is not None else context_member(bpy.context, bpy.types.ViewLayer)).bind(located)
+            return (
+                hold_scope(held, scene, scope)
+                .bind(lambda _: hold_paths(held, scene, source))
+                .bind(lambda _: layer_of(scene, scope.layer) if scope.layer is not None else context_member(bpy.context, bpy.types.ViewLayer))
+                .bind(located)
+            )
 
     return call_operator(bpy.ops.wm.open_mainfile, {"filepath": str(capture)}).bind(lambda _: scene_of(scope.scene)).bind(opened)
 
