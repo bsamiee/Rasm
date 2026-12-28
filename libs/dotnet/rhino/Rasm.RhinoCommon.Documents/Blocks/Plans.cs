@@ -1,4 +1,5 @@
 using Rasm.Storage.Files;
+using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Tables;
@@ -39,11 +40,14 @@ public closed record PlannedMember {
             from expected in Scopes.Retained(defaults, EditStage.InPlace<ObjectAttributes>().Apply(defaults, Attributes))
             from actual in use(() => stored.Attributes.Duplicate())
             from matched in IO.lift(() => {
+                Vector3d offset = Point3d.Origin - origin;
+                bool recorded = expected.SharedDictionary.ForAll(wanted => actual.SharedDictionary.Exists(held =>
+                    held.Dictionary.Covers(wanted.Dictionary) && TransformsClose(Transform.Translation(offset) * wanted.Transform, held.Transform, tolerance)));
+                _ = Seq(expected, actual).Iter(static held => held.SharedDictionary.Iter(records => held.UserData.Remove(records)));
                 (expected.ObjectId, actual.ObjectId) = (Guid.Empty, Guid.Empty);
-                if (!ComponentContent.Same(expected, actual))
+                if (!recorded || !ComponentContent.Same(expected, actual))
                     return false;
 
-                Vector3d offset = Point3d.Origin - origin;
                 using GeometryBase? translated = this is Shape source && origin != Point3d.Origin ? source.Geometry.DuplicateShallow() : null;
                 return (this, stored.Geometry) switch {
                     (Instance instance, InstanceReferenceGeometry reference) => doc.InstanceDefinitions.Find(instance.Definition)?.Id == reference.ParentIdefId

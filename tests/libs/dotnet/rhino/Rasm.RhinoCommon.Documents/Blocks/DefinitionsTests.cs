@@ -56,6 +56,32 @@ public sealed class DefinitionsTests {
         Assert.Equal(painted, held.ThrowIfFail());
     }
 
+    [Fact]
+    public async Task MembersAreKnownByTheirFirstIdThroughAnEditAMoveAndARefusedEdit() {
+        using Point first = new(Point3d.Origin);
+        using Point second = new(new Point3d(2, 3, 5));
+        (Guid[] original, Guid[] unchanged, Guid[] present, Guid[] known) = await RhinoHost.RunAsync(RhinoHost.Headless(doc => {
+            IO<Unit> Renamed(Guid id, string name) => Definitions.EditMembers(doc, id, _ => [
+                Step.Set<ObjectAttributes, string>(static held => held.Name, static (held, next) => held.Name = next, name),
+            ]);
+            Guid[] Ids(Guid id) => [.. Assert.IsType<InstanceDefinition>(doc.InstanceDefinitions.FindId(id)).GetObjects().Select(static member => member.Id)];
+            return from definition in Definitions.Add(doc, new DefinitionMetadata("Panel"), Point3d.Origin, [new GeometryPair(first, None), new GeometryPair(second, None)])
+                   let original = Ids(definition)
+                   from idle in Definitions.EditMembers(doc, definition, static _ => [])
+                   let unchanged = Ids(definition)
+                   from refused in Commits.Commit(doc, "Outer", Commits.Write(doc, Renamed(definition, "Refused") >> IO.fail<Unit>(Errors.Closed)).Try().Run().As())
+                   from moved in Definitions.MoveBasePoint(doc, definition, new Point3d(1, 1, 1))
+                   from renamed in Renamed(definition, "Kept")
+                   let present = Ids(definition)
+                   from names in IO.lift(() => PlacedRecord.Names(Assert.IsType<InstanceDefinition>(doc.InstanceDefinitions.FindId(definition))))
+                   select (original, unchanged, present, present.Select(id => names[id]).ToArray());
+        }));
+
+        Assert.Equal(original, unchanged);
+        Assert.Empty(present.Intersect(original));
+        Assert.Equal(original, known);
+    }
+
     // --- [REFUSALS]
 
     [Theory]

@@ -1,5 +1,6 @@
 using System.Globalization;
 using CsCheck;
+using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Objects;
@@ -141,5 +142,25 @@ public sealed class PlansTests {
 
         Assert.Equal(purge, kept);
         Assert.Equal(childId, restored);
+    }
+
+    [Fact]
+    public async Task APlanSeesAChangedRecordAndLeavesABlockAloneForRecordsOthersKeepThere() {
+        using Point mark = new(new Point3d(2, 3, 5));
+        DictionaryCodec<int> count = DictionaryCodec.Json<int>("Count", 1);
+        DictionaryCodec<int> foreign = DictionaryCodec.Json<int>("Survey", 1);
+        PlannedDefinition Planned(int value) => new PlannedDefinition.Embedded(new DefinitionMetadata("Panel"), new Point3d(1, 1, 1),
+            [new PlannedMember.Shape(mark) { Attributes = [count.Save<ObjectAttributes>(value)] }]);
+        (int settled, int changed, int held) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+            from made in Plans.Reconcile(doc, [Planned(17)])
+            let definition = Assert.Single(made.Created).Id
+            from kept in Definitions.EditMembers(doc, definition, _ => [foreign.Save<ObjectAttributes>(5)])
+            from settled in Plans.Plan(doc, [Planned(17)])
+            from changed in Plans.Plan(doc, [Planned(18)])
+            from written in Plans.Reconcile(doc, [Planned(18)])
+            let member = Assert.Single(Assert.IsType<InstanceDefinition>(doc.InstanceDefinitions.FindId(definition)).GetObjects())
+            select (settled.Count, changed.Count, Assert.Single(count.Read(member).ThrowIfFail().ToSeq()))));
+
+        Assert.Equal((0, 1, 18), (settled, changed, held));
     }
 }

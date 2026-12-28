@@ -3,6 +3,7 @@ using System.Drawing;
 using System.Runtime.CompilerServices;
 using QuikGraph;
 using Rasm.Storage.Files;
+using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Files;
@@ -129,6 +130,9 @@ public sealed record DefinitionGraph {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Definitions {
+    private static readonly EditStage<ObjectAttributes> s_dress = new(
+        Copy: static held => Calls.Of(held.Duplicate), Unchanged: ComponentContent.Same, Commit: static (_, staged) => IO.pure(staged));
+
     [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "IsDrawing")]
     private static extern bool IsClippingDrawing([UnsafeAccessorType("Rhino.Geometry.ClippingDrawingTags, RhinoCommon")] object? owner, InstanceDefinitionGeometry instanceDefinition);
 
@@ -270,13 +274,22 @@ public static class Definitions {
         return EditTransaction.Recorded(Described(doc, index, metadata), _ => Described(doc, index, prior));
     }
 
+    internal static IO<Seq<ObjectAttributes>> Named(InstanceDefinition row, Seq<ObjectAttributes> attributes)
+        => IO.lift(() => PlacedRecord.Names(row)).Bind(names => attributes.MapM(held => names.TryGetValue(held.ObjectId, out Guid first)
+            ? Scopes.Retained(held, s_dress.Apply(held, [PlacedRecord.Name.Save<ObjectAttributes>(first)]))
+            : IO.pure(held)));
+
+    private static IO<Unit> Replaced(RhinoDoc doc, InstanceDefinition row, Seq<GeometryBase> geometry, Seq<ObjectAttributes> attributes)
+        => Named(row, attributes).Bind(named => Reshaped(doc, row, Calls.Accepted(() => doc.InstanceDefinitions.ModifyGeometry(row.Index, geometry, named))));
+
     private static IO<T> Reshaped<T>(RhinoDoc doc, InstanceDefinition row, IO<T> write) {
         int index = row.Index;
         Seq<RhinoObject> parts = Conversions.Rows(row.GetObjects());
         return EditTransaction.Recorded(
             from geometry in Scopes.Acquired(Scopes.Transfer(parts.Map(static part => Calls.Copied(part.Geometry))))
             from attributes in Scopes.Acquired(Scopes.Transfer(parts.Map(static part => Calls.Of(part.Attributes.Duplicate))))
-            select (Geometry: geometry, Attributes: attributes),
+            from named in Named(row, attributes)
+            select (Geometry: geometry, Attributes: named),
             write,
             (prior, _) => Calls.Accepted(() => doc.InstanceDefinitions.ModifyGeometry(index, prior.Geometry, prior.Attributes)));
     }
@@ -322,8 +335,7 @@ public static class Definitions {
 
     public static IO<Unit> ModifyGeometry(RhinoDoc doc, Guid definition, Seq<GeometryPair> members)
         => Edit(doc, definition, local => IO.lift(Fault.Unless(!members.IsEmpty, RhinoReason.Missing, definition))
-            >> GeometryPair.WithAttributes(doc.CreateDefaultAttributes, members, (geometry, attributes) =>
-                Reshaped(doc, local, Calls.Accepted(() => doc.InstanceDefinitions.ModifyGeometry(local.Index, geometry, attributes)))));
+            >> GeometryPair.WithAttributes(doc.CreateDefaultAttributes, members, (geometry, attributes) => Replaced(doc, local, geometry, attributes)));
 
     public static IO<Unit> EditMembers(
         RhinoDoc doc, Guid definition, Func<RhinoObject, Seq<Step<ObjectAttributes>>> editAttributes, Option<Func<RhinoObject, Seq<Step<GeometryBase>>>> editGeometry = default)
@@ -331,12 +343,10 @@ public static class Definitions {
             from parts in IO.lift(() => Conversions.Rows(local.GetObjects()).Map(static part => (Object: part, part.Geometry, part.Attributes)).Strict())
             from geometry in parts.MapM(part => Scopes.Retained(part.Geometry, (EditStage.Geometry<GeometryBase>() with { Unchanged = ComponentContent.Same })
                 .Apply(part.Geometry, editGeometry.Map(steps => steps(part.Object)).IfNone([]))))
-            from attributes in parts.MapM(part => Scopes.Retained(part.Attributes, new EditStage<ObjectAttributes>(
-                    Copy: static held => Calls.Of(held.Duplicate), Unchanged: ComponentContent.Same, Commit: static (_, staged) => IO.pure(staged))
-                .Apply(part.Attributes, editAttributes(part.Object))))
+            from attributes in parts.MapM(part => Scopes.Retained(part.Attributes, s_dress.Apply(part.Attributes, editAttributes(part.Object))))
             let kept = parts.Zip(geometry).ForAll(static row => ReferenceEquals(row.First.Geometry, row.Second))
                 && parts.Zip(attributes).ForAll(static row => ReferenceEquals(row.First.Attributes, row.Second))
-            from written in unless(kept, Reshaped(doc, local, Calls.Accepted(() => doc.InstanceDefinitions.ModifyGeometry(local.Index, geometry, attributes)))).As()
+            from written in unless(kept, Replaced(doc, local, geometry, attributes)).As()
             select written);
 
     public static IO<Unit> Move(RhinoDoc doc, Guid definition, Plane insertion, bool keepPlaced = true, bool updateNested = true)
@@ -348,6 +358,8 @@ public static class Definitions {
                 Fault.Unless(instance.InstanceXform.TryGetInverse(out Transform inverse), RhinoReason.Declined, instance.Id, index)
                     .Map(_ => (instance.Id, instance.Attributes, Compensation: instance.InstanceXform * origin * inverse))))
             from containers in keepPlaced && updateNested ? Containers(doc, definition) : IO.pure(Seq<Guid>())
+            from names in IO.lift(() => PlacedRecord.Names(local))
+            from named in EditMembers(doc, definition, member => [PlacedRecord.Name.Save<ObjectAttributes>(names[member.Id])])
             from moved in Reshaped(doc, local, Calls.Accepted(() => doc.InstanceDefinitions.ModifyInsertionPlane(local.Index, insertion)))
             from compensated in moves.IterM(move => use(move.Attributes.Duplicate).Bind(held => Compensated(doc, move.Id, move.Compensation, held)).Bracket())
             from nested in containers.IterM(container => EditMembers(doc, container, static _ => [], Some<Func<RhinoObject, Seq<Step<GeometryBase>>>>(part =>
