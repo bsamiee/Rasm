@@ -13,16 +13,15 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
-#include <new>
 #include <numbers>
 #include <optional>
 #include <ranges>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "atlas.hpp"
 #include "graphics/shading/primitives.h"
-#include "refinement.hpp"
 #include "scene.hpp"
 #include "topology.hpp"
 

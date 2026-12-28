@@ -7,7 +7,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <limits>
 #include <numbers>
 #include <optional>
@@ -16,7 +15,6 @@
 
 #include "atlas.hpp"
 #include "graphics/shading/primitives.h"
-#include "refinement.hpp"
 #include "scene.hpp"
 #include "topology.hpp"
 
@@ -125,16 +123,10 @@ auto shelters(const Cell_reach& cell, const Placed& body, const Eigen::AlignedBo
 
 auto changed(const mesh_atlas& atlas, const Scene& before, const Scene& after, std::uint32_t body, const mesh_openness& asked) -> std::vector<mesh_window> {
     const auto& now = after.bodies[body];
-    const auto& then = before.bodies[body];
+    const bool still = now.stands_as(before.bodies[body]);
     const auto others = moved(before, after);
-    const bool still = (now.turn - then.turn).isZero(0.0F) && (now.origin - then.origin).isZero(0.0F);
-    const auto& cells = atlas.reached();
-    const auto reached = [&](std::size_t index) {
-        return cells[index]
-            .transform([&](const Cell_reach& cell) { return !still || std::ranges::any_of(others, [&](const Eigen::AlignedBox3f& other) { return shelters(cell, now, other, asked); }); })
-            .value_or(false);
-    };
-    return atlas.windows(std::views::indices(cells.size()) | std::views::filter(reached) | std::ranges::to<std::vector>());
+    return atlas.windows(
+        [&](std::size_t, const Cell_reach& cell) { return !still || std::ranges::any_of(others, [&](const Eigen::AlignedBox3f& other) { return shelters(cell, now, other, asked); }); });
 }
 
 auto valid(const mesh_openness& asked) -> bool {

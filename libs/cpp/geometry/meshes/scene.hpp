@@ -15,7 +15,6 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
-#include <expected>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -57,6 +56,11 @@ struct Hit {
     float distance;
 };
 
+struct Rates {
+    Eigen::Matrix<float, 3, 2> scaled;
+    float determinant;
+};
+
 struct Charts;
 struct Clusters;
 
@@ -83,6 +87,8 @@ struct Shape {
     auto face(std::uint32_t triangle) const -> Eigen::Vector3f;
     auto corner_normal(std::uint32_t triangle, std::size_t corner) const -> Eigen::Vector3f;
     auto normal(std::uint32_t triangle, const Eigen::Vector3f& weights) const -> Eigen::Vector3f;
+    auto mapped(std::uint32_t triangle) const -> Eigen::Matrix<float, 2, 3>;
+    auto rates(std::uint32_t triangle, const Eigen::Matrix<float, 2, 3>& plane) const -> Rates;
     auto texture_axes(std::uint32_t triangle, const Eigen::Vector3f& out) const -> Eigen::Matrix3f;
 
     auto slot(std::uint32_t triangle) const -> std::uint32_t { return slots.empty() ? 0U : slots[triangle]; }
@@ -107,6 +113,8 @@ struct Placed {
     auto corners(std::uint32_t triangle) const -> Eigen::Matrix3f { return (turn * shape->corners(triangle)).colwise() + origin; }
 
     auto face(std::uint32_t triangle) const -> Eigen::Vector3f { return turn * shape->face(triangle); }
+
+    auto stands_as(const Placed& other) const -> bool { return shape == other.shape && (turn - other.turn).isZero(0.0F) && (origin - other.origin).isZero(0.0F); }
 
     auto bounds() const -> Eigen::AlignedBox3f;
 };
@@ -240,10 +248,27 @@ auto each(std::size_t count, std::size_t grain, const Progress& progress, const 
     return context.is_group_execution_cancelled() ? mesh_status_cancelled : mesh_status_done;
 }
 
-template <typename Result, std::invocable<const Surface_point&> Measure>
+template <typename Result, std::invocable<const Surface_point&, const mesh_site&> Measure>
 auto measured(const Scene& scene, std::optional<std::span<const mesh_site>> sites, std::optional<std::span<Result>> results, const Result& elsewhere, const Measure& measure) -> mesh_status {
-    return sites && results ? each(sites->size(), sites_per_task, Progress{}, [&](std::size_t index) { (*results)[index] = scene.at((*sites)[index]).transform(measure).value_or(elsewhere); })
-                            : mesh_status_invalid;
+    const auto read = [&](std::size_t index) {
+        const auto& site = (*sites)[index];
+        (*results)[index] = scene.at(site).transform([&](const Surface_point& point) { return std::invoke(measure, point, site); }).value_or(elsewhere);
+    };
+    return sites && results ? each(sites->size(), sites_per_task, Progress{}, read) : mesh_status_invalid;
+}
+
+inline auto query_at(const Eigen::Vector3f& point, float radius) -> RTCPointQuery { return {.x = point.x(), .y = point.y(), .z = point.z(), .time = 0.0F, .radius = radius}; }
+
+inline auto search(RTCScene _Nonnull tree, RTCPointQuery& query, RTCPointQueryFunction _Nonnull visit, void* _Nonnull asked) -> void {
+    RTCPointQueryContext context;
+    rtcInitPointQueryContext(&context);
+    rtcPointQuery(tree, &query, &context, visit, asked);
+}
+
+inline auto narrowed(RTCPointQuery& query, float radius) -> bool {
+    const bool shrunk = radius < query.radius;
+    query.radius = radius;
+    return shrunk;
 }
 
 // --- [NUMBERS]

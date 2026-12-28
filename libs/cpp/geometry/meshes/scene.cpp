@@ -83,7 +83,7 @@ private:
 
 struct Standing {
     const Shape* _Nonnull shape;
-    std::array<std::uint32_t, 12> frame;
+    std::array<float, 12> frame;
 
     auto operator<=>(const Standing&) const = default;
 };
@@ -413,65 +413,34 @@ auto opened(std::span<const mesh_placement> placements, const Progress& progress
 }
 
 auto stand_of(const Placed& body) -> Stand {
-    const auto bits = [](float lane) static { return std::bit_cast<std::uint32_t>(lane + 0.0F); };
-    const auto& turn = body.turn;
-    return {
-        .standing =
-            {.shape = body.shape.get(),
-                .frame =
-                    {bits(turn(0, 0)),
-                        bits(turn(1, 0)),
-                        bits(turn(2, 0)),
-                        bits(turn(0, 1)),
-                        bits(turn(1, 1)),
-                        bits(turn(2, 1)),
-                        bits(turn(0, 2)),
-                        bits(turn(1, 2)),
-                        bits(turn(2, 2)),
-                        bits(body.origin.x()),
-                        bits(body.origin.y()),
-                        bits(body.origin.z())}},
-        .bounds = body.bounds()
-    };
+    Stand made{.standing = {.shape = body.shape.get(), .frame = {}}, .bounds = body.bounds()};
+    Eigen::Map<Eigen::Matrix<float, 3, 4>>{made.standing.frame.data()} << body.turn, body.origin;
+    return made;
 }
 
 // --- [SITES]
 
 auto nearest_weights(const Eigen::Matrix3f& corners, const Eigen::Vector3f& point) -> Eigen::Vector3f {
-    const auto along = [&](int from, int to) -> Eigen::Vector3f {
-        const Eigen::Vector3f side = corners.col(to) - corners.col(from);
-        const float length = side.squaredNorm();
-        const float share = length > 0.0F ? std::clamp(side.dot(point - corners.col(from)) / length, 0.0F, 1.0F) : 0.0F;
-        return (1.0F - share) * Eigen::Vector3f::Unit(from) + share * Eigen::Vector3f::Unit(to);
-    };
-    const std::array sides{along(0, 1), along(1, 2), along(2, 0)};
-    const auto away = [&](const Eigen::Vector3f& weights) { return (corners * weights - point).squaredNorm(); };
     const Eigen::Vector3f face = (corners.col(1) - corners.col(0)).cross(corners.col(2) - corners.col(0));
     const float doubled = face.squaredNorm();
     const auto part = [&](int from, int to) { return (corners.col(to) - corners.col(from)).cross(point - corners.col(from)).dot(face); };
     const Eigen::Vector3f within{part(1, 2), part(2, 0), part(0, 1)};
-    return doubled > 0.0F && within.minCoeff() >= 0.0F ? Eigen::Vector3f{within / within.sum()} : *std::ranges::min_element(sides, {}, away);
+    return doubled > 0.0F && within.minCoeff() >= 0.0F ? Eigen::Vector3f{within / within.sum()} : nearest_on_rim<3>(corners, point);
 }
 
 auto each_triangle(RTCPointQueryFunctionArguments* arguments) -> bool {
-    auto& search = *static_cast<Search*>(arguments->userPtr);
-    const float radius = search.visit.get()(search.body, arguments->primID, arguments->query->radius);
-    const bool shrunk = radius < arguments->query->radius;
-    arguments->query->radius = radius;
-    return shrunk;
+    const auto& asked = *static_cast<const Search*>(arguments->userPtr);
+    return narrowed(*arguments->query, asked.visit.get()(asked.body, arguments->primID, arguments->query->radius));
 }
 
 auto each_body(RTCPointQueryFunctionArguments* arguments) -> bool {
-    auto& search = *static_cast<Search*>(arguments->userPtr);
-    const auto& body = search.scene.get().bodies[arguments->primID];
-    const Eigen::Vector3f point = body.inside({arguments->query->x, arguments->query->y, arguments->query->z});
-    RTCPointQuery query{.x = point.x(), .y = point.y(), .z = point.z(), .time = 0.0F, .radius = arguments->query->radius};
-    RTCPointQueryContext context;
-    rtcInitPointQueryContext(&context);
-    search.body = arguments->primID;
-    const bool shrunk = rtcPointQuery(body.shape->tree.get(), &query, &context, each_triangle, &search);
-    arguments->query->radius = query.radius;
-    return shrunk;
+    auto& asked = *static_cast<Search*>(arguments->userPtr);
+    const auto& place = *arguments->query;
+    const auto& body = asked.scene.get().bodies[arguments->primID];
+    asked.body = arguments->primID;
+    auto within = query_at(body.inside({place.x, place.y, place.z}), place.radius);
+    search(body.shape->tree.get(), within, each_triangle, &asked);
+    return narrowed(*arguments->query, within.radius);
 }
 
 }
@@ -499,19 +468,28 @@ auto Shape::normal(std::uint32_t triangle, const Eigen::Vector3f& weights) const
     return normals.empty() || smooth.isZero() ? Eigen::Vector3f{face(triangle).stableNormalized()} : Eigen::Vector3f{smooth.stableNormalized()};
 }
 
+auto Shape::mapped(std::uint32_t triangle) const -> Eigen::Matrix<float, 2, 3> {
+    const auto held = std::span{coordinates}.subspan(3UZ * triangle).first<3>();
+    Eigen::Matrix<float, 2, 3> places;
+    places << held[0], held[1], held[2];
+    return places;
+}
+
+auto Shape::rates(std::uint32_t triangle, const Eigen::Matrix<float, 2, 3>& plane) const -> Rates {
+    const Eigen::Matrix3f places = corners(triangle);
+    const Eigen::Vector2f first = plane.col(1) - plane.col(0);
+    const Eigen::Vector2f second = plane.col(2) - plane.col(0);
+    Eigen::Matrix2f adjugate;
+    adjugate << second.y(), -second.x(), -first.y(), first.x();
+    return {.scaled = (places.rightCols<2>().colwise() - places.col(0)) * adjugate, .determinant = first.x() * second.y() - second.x() * first.y()};
+}
+
 auto Shape::texture_axes(std::uint32_t triangle, const Eigen::Vector3f& out) const -> Eigen::Matrix3f {
     const auto textured = [&] -> Eigen::Matrix3f {
-        const Eigen::Matrix3f places = corners(triangle);
-        const auto held = std::span{coordinates}.subspan(3UZ * triangle).first<3>();
-        Eigen::Matrix<float, 3, 2> sides;
-        sides << places.col(1) - places.col(0), places.col(2) - places.col(0);
-        Eigen::Matrix2f steps;
-        steps << held[1] - held[0], held[2] - held[0];
-        Eigen::Matrix2f adjugate;
-        adjugate << steps(1, 1), -steps(0, 1), -steps(1, 0), steps(0, 0);
-        const Eigen::Matrix<float, 3, 2> rates = std::copysign(1.0F, steps.determinant()) * sides * adjugate;
-        const Eigen::Vector3f right = (rates.col(0) - out * out.dot(rates.col(0))).stableNormalized();
-        const Eigen::Vector3f rising = rates.col(1) - out * out.dot(rates.col(1));
+        const auto [scaled, determinant] = rates(triangle, mapped(triangle));
+        const Eigen::Matrix<float, 3, 2> ways = std::copysign(1.0F, determinant) * scaled;
+        const Eigen::Vector3f right = (ways.col(0) - out * out.dot(ways.col(0))).stableNormalized();
+        const Eigen::Vector3f rising = ways.col(1) - out * out.dot(ways.col(1));
         Eigen::Matrix3f made;
         made << right.transpose(), (rising - right * right.dot(rising)).stableNormalized().transpose(), out.transpose();
         return made;
@@ -603,11 +581,9 @@ auto Scene::blocked(const Eigen::Vector3f& origin, const Eigen::Vector3f& direct
 }
 
 auto Scene::near(const Eigen::Vector3f& point, float reach, const std::function<float(std::uint32_t, std::uint32_t, float)>& visit) const -> void {
-    Search search{.scene = *this, .visit = visit, .body = absent};
-    RTCPointQuery query{.x = point.x(), .y = point.y(), .z = point.z(), .time = 0.0F, .radius = reach};
-    RTCPointQueryContext context;
-    rtcInitPointQueryContext(&context);
-    rtcPointQuery(tree.get(), &query, &context, each_body, &search);
+    Search asked{.scene = *this, .visit = visit, .body = absent};
+    auto query = query_at(point, reach);
+    search(tree.get(), query, each_body, &asked);
 }
 
 auto Scene::nearest(const Eigen::Vector3f& point, std::uint32_t body, std::uint32_t except, float reach) const -> std::optional<Hit> {
@@ -763,17 +739,10 @@ extern "C" mesh_status mesh_sites_read(const mesh_scene* scene,
 extern "C" mesh_status mesh_sites_face(const mesh_scene* scene, const mesh_site* _Nullable sites, size_t count, packed_float3 up, packed_float4* _Nullable facings) noexcept {
     return geometry::meshes::boundary([&] {
         const Eigen::Vector3f above = geometry::meshes::vector_of(up).stableNormalized();
-        const auto rows = elements(sites, count);
-        const auto results = elements(facings, count);
-        const auto face = [&](std::size_t index) {
-            const auto& site = (*rows)[index];
-            (*results)[index] = scene->held->at(site)
-                                    .transform([&](const geometry::meshes::Surface_point& point) {
-                                        const Eigen::Vector3f risen = point.axes(mesh_space_raster) * above;
-                                        return packed_float4{-risen.x(), -risen.y(), risen.z(), site.coverage};
-                                    })
-                                    .value_or(packed_float4{0.0F, 1.0F, 0.0F, 0.0F});
+        const auto face = [&](const geometry::meshes::Surface_point& point, const mesh_site& site) {
+            const Eigen::Vector3f risen = point.axes(mesh_space_raster) * above;
+            return packed_float4{-risen.x(), -risen.y(), risen.z(), site.coverage};
         };
-        return rows && results && !above.isZero() ? geometry::meshes::each(count, geometry::meshes::sites_per_task, geometry::meshes::Progress{}, face) : mesh_status_invalid;
+        return !above.isZero() ? geometry::meshes::measured(*scene->held, elements(sites, count), elements(facings, count), packed_float4{0.0F, 1.0F, 0.0F, 0.0F}, face) : mesh_status_invalid;
     });
 }

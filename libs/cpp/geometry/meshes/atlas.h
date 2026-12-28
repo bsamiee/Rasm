@@ -46,21 +46,21 @@ typedef struct mesh_atlas mesh_atlas;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::nothrow]] MEANING("Lower left corners of the texture tiles the mapping of a material slot covers, by rising v and then u. Count gives how many there are, also past the capacity") mesh_status
-    mesh_shape_tiles_read(const mesh_shape* shape, uint32_t slot, packed_float2* _Nullable corners, size_t capacity, size_t* count);
+mesh_shape_tiles_read(const mesh_shape* shape, uint32_t slot, packed_float2* _Nullable corners, size_t capacity, size_t* count);
 
-[[gnu::nothrow]] MEANING("Lays one texture tile over the charts of a shape and gives the meters a texel spans on the median of the covered area") mesh_status
-    mesh_atlas_create(const mesh_shape* shape, const mesh_raster* raster, float* _Nullable pitch, mesh_atlas* _Nullable* _Nonnull atlas);
+[[gnu::nothrow]] MEANING("Lays one texture tile over the charts of a shape and gives the meters a texel spans on the median of the covered area") mesh_status mesh_atlas_create(
+    const mesh_shape* shape, const mesh_raster* raster, float* _Nullable pitch, mesh_atlas* _Nullable* _Nonnull atlas);
 
-[[gnu::nothrow]] MEANING(
-    "Site on one placement of the shape under each texel from the top row, and the number of its chart from 1, 0 where no chart lies. A texel whose center lies past a border takes "
-    "the site the surface goes on at, with a coverage of -1 where no chart covers any of it. A chart keeps its number in every tile. Where charts lie over each other the first shows") mesh_status
-    mesh_atlas_sites_read(const mesh_atlas* atlas, const mesh_window* window, uint32_t body, mesh_site* _Nullable sites, uint32_t* _Nullable charts);
+[[gnu::nothrow]]
+MEANING("Site on one placement of the shape under each texel from the top row, and the number of its chart from 1, 0 where no chart lies. A texel whose center lies past a border takes "
+        "the site the surface goes on at, with a coverage of -1 where no chart covers any of it. A chart keeps its number in every tile. Where charts lie over each other the first shows") mesh_status
+mesh_atlas_sites_read(const mesh_atlas* atlas, const mesh_window* window, uint32_t body, mesh_site* _Nullable sites, uint32_t* _Nullable charts);
 
-[[gnu::nothrow]] MEANING(
-    "Texel that holds the surface where it goes on past the border of each chart, walked straight over the mesh, a row for each texel within reach whose center lies past one. Texels "
-    "where nothing goes on have none. Mutual holds a bit for each of the 8 neighbors of that texel, from the upper left along the rows, that the texel there leads back to, 0 for one "
-    "of another tile, so matter passed between such a pair is neither made nor lost. Count gives how many rows there are, also past the capacity") mesh_status
-    mesh_atlas_continue(const mesh_atlas* atlas, const mesh_window* window, mesh_continuation* _Nullable continuations, uint32_t* _Nullable mutual, size_t capacity, size_t* count);
+[[gnu::nothrow]]
+MEANING("Texel that holds the surface where it goes on past the border of each chart, walked straight over the mesh, a row for each texel within reach whose center lies past one. Texels "
+        "where nothing goes on have none. Mutual holds a bit for each of the 8 neighbors of that texel, from the upper left along the rows, that the texel there leads back to, 0 for one "
+        "of another tile, so matter passed between such a pair is neither made nor lost. Count gives how many rows there are, also past the capacity") mesh_status
+mesh_atlas_continue(const mesh_atlas* atlas, const mesh_window* window, mesh_continuation* _Nullable continuations, uint32_t* _Nullable mutual, size_t capacity, size_t* count);
 
 [[gnu::nothrow]] void mesh_atlas_destroy(mesh_atlas* _Nullable atlas);
 

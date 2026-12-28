@@ -9,7 +9,8 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <functional>
+#include <iterator>
+#include <limits>
 #include <numbers>
 #include <numeric>
 #include <optional>
@@ -44,6 +45,17 @@ struct Meeting {
     float swept;
 };
 
+struct Exit {
+    float length;
+    std::uint32_t side;
+    Eigen::Vector3f weights;
+};
+
+struct Passage {
+    std::optional<Entry> at;
+    std::uint32_t left;
+};
+
 struct Sliver {
     std::uint32_t triangle;
     std::uint32_t left;
@@ -61,6 +73,45 @@ auto halves_of(const Shape& shape) -> std::vector<Half_edge> {
     });
     oneapi::tbb::parallel_sort(halves);
     return halves;
+}
+
+// --- [CROSSINGS]
+
+auto inward(const Shape& shape, std::uint32_t triangle, std::uint32_t side) -> Eigen::Vector3f {
+    const Eigen::Matrix3f corners = shape.corners(triangle);
+    const Eigen::Vector3f along = (corners.col((side + 1U) % 3U) - corners.col(side)).stableNormalized();
+    const Eigen::Vector3f opposite = corners.col((side + 2U) % 3U) - corners.col(side);
+    return (opposite - along * along.dot(opposite)).stableNormalized();
+}
+
+auto rates(const Shape& shape, std::uint32_t triangle, const Eigen::Vector3f& heading) -> Eigen::Vector3f {
+    const Eigen::Matrix3f corners = shape.corners(triangle);
+    const auto rate = [&](std::uint32_t corner) {
+        const auto side = (corner + 1U) % 3U;
+        const Eigen::Vector3f within = inward(shape, triangle, side);
+        const float height = within.dot(corners.col(corner) - corners.col(side));
+        return height > 0.0F ? within.dot(heading) / height : 0.0F;
+    };
+    return {rate(0U), rate(1U), rate(2U)};
+}
+
+auto leaving(const Shape& shape, std::uint32_t triangle, const Eigen::Vector3f& weights, const Eigen::Vector3f& heading, float most) -> Exit {
+    const Eigen::Vector3f change = rates(shape, triangle, heading);
+    const auto until = [&](std::uint32_t corner) { return change[corner] < 0.0F ? std::max(0.0F, weights[corner]) / -change[corner] : std::numeric_limits<float>::infinity(); };
+    const auto first = std::ranges::min(std::views::indices(3U), {}, until);
+    const float length = std::min(until(first), most);
+    Eigen::Vector3f reached = (weights + length * change).cwiseMax(0.0F);
+    reached[first] = until(first) <= most ? 0.0F : reached[first];
+    return {.length = length, .side = until(first) <= most ? (first + 1U) % 3U : absent, .weights = reached / reached.sum()};
+}
+
+auto carried(const Shape& shape, std::uint32_t from, const Eigen::Vector3f& weights, std::uint32_t to) -> Eigen::Vector3f {
+    const auto share = [&](std::size_t corner) {
+        const auto point = shape.triangles[to][corner];
+        return std::ranges::fold_left(
+            std::views::indices(3UZ), 0.0F, [&](float held, std::size_t index) { return held + (shape.triangles[from][index] == point ? weights[static_cast<Eigen::Index>(index)] : 0.0F); });
+    };
+    return {share(0UZ), share(1UZ), share(2UZ)};
 }
 
 // --- [PAIRS]
@@ -121,18 +172,13 @@ auto free_edge(const Shape& shape, const Topology& made, const Half_edge& half) 
 auto shared_edge(const Shape& shape, const Topology& made, const Half_edge& first, const Half_edge& second) -> Edge {
     const Eigen::Vector3f here = edge_normal(shape, made, first);
     const Eigen::Vector3f there = edge_normal(shape, made, second);
-    const Eigen::Vector3f start = shape.points[first.ends[0]];
-    const Eigen::Vector3f along = (shape.points[first.ends[1]] - start).stableNormalized();
-    const auto inward = [&](const Half_edge& half) -> Eigen::Vector3f {
-        const Eigen::Vector3f inside = shape.points[shape.triangles[half.triangle][(half.corner + 2U) % 3U]] - start;
-        return inside - along * along.dot(inside);
-    };
+    const Eigen::Vector3f spread = inward(shape, second.triangle, second.corner) - inward(shape, first.triangle, first.corner);
     const float angle = std::atan2(here.cross(there).norm(), here.dot(there));
     return {
         .ends = first.ends,
         .faces = {first.triangle, second.triangle},
         .normal = (here + there).stableNormalized(),
-        .turn = first.ends[0] != first.ends[1] ? std::copysign(angle, (inward(second) - inward(first)).dot(there - here)) : 0.0F
+        .turn = first.ends[0] != first.ends[1] ? std::copysign(angle, spread.dot(there - here)) : 0.0F
     };
 }
 
@@ -202,6 +248,51 @@ auto fanned(const Shape& shape) -> Fans {
     std::ranges::for_each(
         std::views::indices(static_cast<std::uint32_t>(made.corners.size())), [&](std::uint32_t corner) { made.corners[filled[shape.triangles[corner / 3U][corner % 3U]]++] = corner; });
     return made;
+}
+
+auto entered(const Shape& shape, const Entry& from) -> std::optional<Entry> {
+    constexpr std::uint32_t most_flat = 32U;
+    const auto& edges = shape.edges();
+    const auto over = [&](const Entry& at) {
+        return edges.beyond(at.triangle, at.side).transform([&](std::uint32_t corner) {
+            return Entry{.triangle = corner / 3U, .side = corner % 3U, .weights = carried(shape, at.triangle, at.weights, corner / 3U)};
+        });
+    };
+    const auto through = [&](const Entry& at) {
+        const Eigen::Matrix3f corners = shape.corners(at.triangle);
+        const Eigen::Vector3f place = corners * at.weights;
+        const auto onto = [&](std::uint32_t side) { return Entry{.triangle = at.triangle, .side = side, .weights = nearest_on_side<3>(corners, side, place)}; };
+        return std::ranges::min(onto((at.side + 1U) % 3U), onto((at.side + 2U) % 3U), {}, [&](const Entry& held) { return (corners * held.weights - place).squaredNorm(); });
+    };
+    return data::outcomes::iterate(Passage{.at = over(from), .left = most_flat}, [&](const Passage& held) -> std::optional<Passage> {
+        const bool flat = held.at && held.left > 0U && edges.areas[held.at->triangle] <= 0.0F;
+        return flat ? std::optional{Passage{.at = over(through(*held.at)), .left = held.left - 1U}} : std::nullopt;
+    }).at;
+}
+
+auto walked(const Shape& shape, const Walk& start) -> Walk {
+    const auto& edges = shape.edges();
+    return data::outcomes::iterate(start, [&](const Walk& at) -> std::optional<Walk> {
+        const auto exit = leaving(shape, at.triangle, at.weights, at.heading, at.left);
+        const auto next = exit.side != absent && at.crossings > 0U ? entered(shape, {.triangle = at.triangle, .side = exit.side, .weights = exit.weights}) : std::nullopt;
+        const auto crossed = [&](const Entry& entry) {
+            const auto edge = edges.sides[at.triangle][exit.side];
+            const Eigen::Vector3f along = (shape.points[edges.edges[edge].ends[1]] - shape.points[edges.edges[edge].ends[0]]).stableNormalized();
+            const Eigen::Matrix3f turn = along * along.transpose() - inward(shape, entry.triangle, entry.side) * inward(shape, at.triangle, exit.side).transpose();
+            return Walk{
+                .triangle = entry.triangle,
+                .weights = entry.weights,
+                .heading = (turn * at.heading).stableNormalized(),
+                .axes = turn * at.axes,
+                .left = at.left - exit.length,
+                .crossings = at.crossings - 1U
+            };
+        };
+        const auto stopped = [&] {
+            return Walk{.triangle = at.triangle, .weights = exit.weights, .heading = at.heading, .axes = at.axes, .left = exit.side == absent ? 0.0F : at.left - exit.length, .crossings = 0U};
+        };
+        return at.left <= 0.0F || (at.crossings == 0U && !next) ? std::nullopt : std::optional{next ? crossed(*next) : stopped()};
+    });
 }
 
 }
