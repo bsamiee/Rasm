@@ -38,8 +38,10 @@ def pictures($book): ["profiles", "file_names", "packed_letters"] | map(. as $ke
     | ([.file_names[] | .names[], .final_letters[]?] | group_by(.) | map(select(length > 1)[0])) as $twice
     | if $strangers != [] then error("texture files hold \($strangers | join(", ")), no lane of a material_property") elif $twice != [] then error("\($twice | join(", ")) names two kinds of texture file") else $pictures end;
 
-def chains($book): [$book.claims.chains // [] | .[] | .path as $path | .value | to_entries[] | .key as $name | .value |= (
-    [(if type == "array" then .[] else .stages[] end) | .stage? | strings | $book.records[.].notes.role // error("chain \($name) lays \(.), no stage of a header") | {role: (.[0].symbol | ltrimstr("material_role_")), width: .[1].value}] as $roles
+def chains($book): ([$book.claims.chains // [] | .[].value] | add) as $laid
+    | def steps($name): $laid[$name] // error("no chain is named \($name)") | (if type == "array" then .[] else .stages[] end) | if .chain? then steps(.chain) else .stage? | strings | {name: $name, stage: .} end;
+    [$book.claims.chains // [] | .[] | .path as $path | .value | to_entries[] | .key as $name | .value |= (
+    [steps($name) | $book.records[.stage].notes.role // error("chain \(.name) lays \(.stage), no stage of a header") | {role: (.[0].symbol | ltrimstr("material_role_")), width: .[1].value}] as $roles
     | ([$roles[] | select(.role == "substance")]) as $formed
     | {title: ($name | titled), family: ($path | family($book)), role: (if $formed == [] then $roles[-1].role else "substance" end), width: ($formed + $roles | map(.width) | max)} + (if type == "array" then {stages: .} else . end)
     | with_entries(select(.value != null)))] | from_entries;
