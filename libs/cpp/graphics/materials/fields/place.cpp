@@ -51,11 +51,6 @@ auto sum_of(const packed_float4& one, const packed_float4& other, float share) -
 
 auto weighed(const packed_float4& answer, const packed_float4& weights) -> packed_float4 { return {answer.x * weights.x, answer.y * weights.y, answer.z * weights.z, answer.w * weights.w}; }
 
-auto shared(const packed_float4& mean, const packed_float4& weights) -> packed_float4 {
-    const auto over = [](float part, float whole) static { return whole > 0.0F ? part / whole : 0.0F; };
-    return {over(mean.x, weights.x), over(mean.y, weights.y), over(mean.z, weights.z), over(mean.w, weights.w)};
-}
-
 auto stands(const material_place& place) -> bool { return place.north.x != 0.0F || place.north.y != 0.0F || place.north.z != 0.0F; }
 
 auto opened(const packed_float4& storm) -> packed_float4 {
@@ -120,7 +115,7 @@ auto material_setting_constant(const void* const setting, const packed_float4* _
         const auto answer = brought(standing(place), held.quantity, held.season);
         return sum_of(sum, weighed(answer, material_setting_weights(held.quantity, answer)), share * weight(place));
     };
-    const auto answered = [&](const packed_float4& mean) { return pours ? opened(mean) : shared(mean, material_setting_weights(held.quantity, mean)); };
+    const auto answered = [&](const packed_float4& mean) { return pours ? opened(mean) : material_setting_mean(held.quantity, mean); };
     *value = even ? answered(std::ranges::fold_left(places, ended, summed)) : packed_float4{};
     return even ? 1U : 0U;
 }

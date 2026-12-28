@@ -92,7 +92,8 @@ static inline packed_float4 material_standing_light(const shading_climate_year y
 static inline packed_float4 material_standing_drying(const shading_climate_year year, const packed_float3 normal, const float season) {
     const float swing = 1.0F + season * year.drying_season;
     const packed_float3 behind = {-normal.x, -normal.y, -normal.z};
-    const packed_float4 drying = {shading_climate_drying_on(year, normal) * swing, shading_climate_drying_on(year, behind) * swing, year.drying_season, 0.0F};
+    const float annual = shading_climate_drying_on(year, normal);
+    const packed_float4 drying = {annual * swing, shading_climate_drying_on(year, behind) * swing, year.drying_season, annual};
     return drying;
 }
 
@@ -107,10 +108,18 @@ static inline packed_float4 material_standing_rain(const shading_climate climate
 MEANING("What each lane of an answer is a share of, 1 for an amount. Years at several places add up amounts, and shares times these") static inline packed_float4 material_setting_weights(
     const material_setting_quantity quantity, const packed_float4 answer) {
     const float lit = quantity == material_setting_quantity_light ? answer.x : 1.0F;
-    const float dried = quantity == material_setting_quantity_drying ? answer.x : lit;
+    const float dried = quantity == material_setting_quantity_drying ? answer.w : lit;
     const float rained = quantity == material_setting_quantity_rain ? answer.x : 1.0F;
     const packed_float4 weights = {1.0F, lit, quantity == material_setting_quantity_rain ? answer.y : dried, quantity == material_setting_quantity_air ? answer.z : rained};
     return weights;
+}
+
+static inline packed_float4 material_setting_mean(const material_setting_quantity quantity, const packed_float4 mean) {
+    const packed_float4 weights = material_setting_weights(quantity, mean);
+    const packed_float4 answer = {
+        mean.x, weights.y > 0.0F ? mean.y / weights.y : 0.0F, weights.z > 0.0F ? mean.z / weights.z : 0.0F, quantity != material_setting_quantity_drying && weights.w > 0.0F ? mean.w / weights.w : 0.0F
+    };
+    return answer;
 }
 
 #ifndef __METAL_VERSION__
@@ -187,7 +196,7 @@ template <typename Read>
         return years > 0.0F ? metal::float2x4(sum[0] + years * weighed(), sum[1] + years) : sum;
     });
     const float4 mean = safe_div(counted[0], counted[1]);
-    return Field_sample(safe_div(mean, float4(material_setting_weights(quantity, packed_float4(mean)))));
+    return Field_sample(float4(material_setting_mean(quantity, packed_float4(mean))));
 }
 
 #endif
