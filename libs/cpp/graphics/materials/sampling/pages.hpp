@@ -1,8 +1,8 @@
 #pragma once
 
-#import <Metal/MTLBuffer.h>
-#import <Metal/MTLPixelFormat.h>
-#import <Metal/MTLTexture.h>
+#include <Metal/MTLBuffer.h>
+#include <Metal/MTLPixelFormat.h>
+#include <Metal/MTLTexture.h>
 #include <objc/objc.h>
 
 #include <compare>
