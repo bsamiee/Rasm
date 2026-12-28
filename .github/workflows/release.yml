@@ -83,7 +83,7 @@ jobs:
                       done
                   jq -r --argjson members "${members}" --arg tags "${tags}" '
                       def channel: .targets["nx-release-publish"].metadata.technologies[0];
-                      def linux: ((.targets.pack.metadata | .configurations.release.platforms // .platforms) // .metadata.platforms // ["linux"]) | index("linux") != null;
+                      def linux: (((.targets.pack // .targets.build).metadata | .configurations.release.platforms // .platforms) // .metadata.platforms // ["linux"]) | index("linux") != null;
                       def native: (.targets.pack.metadata.technologies // []) | index("cpp") != null;
                       .graph.nodes as $nodes
                       | [$tags | split("\n")[] as $tag | ($members[$tag] // [$tag])[] | $nodes[.].data
