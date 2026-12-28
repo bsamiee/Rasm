@@ -5,6 +5,7 @@ using Eto.Forms;
 using Rasm.Editing;
 using Rasm.Eto;
 using Rasm.Eto.Panes;
+using Rasm.Eto.Rendering;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
@@ -176,7 +177,8 @@ internal sealed partial class ViewportArea : IDisposable {
            let frame = SKRect.Create(view.Frame.Left + surface.Frame.Left * view.Frame.Width, view.Frame.Top + surface.Frame.Top * view.Frame.Height,
                surface.Frame.Width * view.Frame.Width, surface.Frame.Height * view.Frame.Height)
            where frame.IntersectsWith(pane)
-           from image in MetalImages.Backdrop(surface.Texture, surface.ColorSpace, device)
+           from held in surface.Texture.Retain()
+           from image in MetalImages.Sampled(held.Texture, held, device, surface.ColorSpace).ToOption()
            select (image, frame);
 
     internal Option<StageRegion> Region(Key key) => _layout.Value.Regions.Find(key);

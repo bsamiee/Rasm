@@ -7,6 +7,7 @@ using Darkroom.Queue.Planning;
 using Darkroom.Styles;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Values;
+using Rasm.Eto.Rendering;
 using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
@@ -21,7 +22,6 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Frames;
-using Rasm.RhinoCommon.UI.Panes;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.RhinoCommon.Widgets.Pictures;
@@ -127,7 +127,7 @@ internal static class RenderPicture {
            from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
            from chain in IO.lift(workspace.Stack.Applied(new EffectEdit.Replace(effect)))
            from film in Differenced(cache, workspace.Picture, frame, new PictureKind.Film(chain, effect.Id, gain, lightTheme), extent,
-               static (texture, reach) => IO.lift(() => MetalImages.Backed(texture, s_srgb).Map(image => (image, reach))))
+               static (texture, reach) => IO.lift(() => texture.Retain().ToFin(Errors.Cancelled).Bind(static held => MetalImages.Backed(held.Texture, held, s_srgb)).Map(image => (image, reach))))
            select film;
 
     public static IO<Rasm.Skia.Media.ImageSource> Patch(PictureCache cache, Workspace workspace, Fin<EffectChain> stack, EffectScale scale, UnitPoint spot, SKSizeI size)
@@ -280,7 +280,7 @@ internal static class RenderPicture {
                 from texture in IO.lift(lines)
                 select texture));
 
-    private static IO<Rasm.Skia.Media.ImageSource> Backed(IO<TextureLease> texture) => use(texture).Bind(lease => IO.lift(() => MetalImages.Backed(lease, s_srgb))).Bracket();
+    private static IO<Rasm.Skia.Media.ImageSource> Backed(IO<TextureLease> texture) => texture.Bind(static lease => IO.lift(() => MetalImages.Backed(lease.Texture, lease, s_srgb)));
 
     // --- [CROPS]
 

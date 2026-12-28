@@ -46,7 +46,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Sources">
-        <Compile Remove="TestHost.cs;Panes/AppKit*.cs;Panes/GraphiteDeviceTests.cs" Condition="$([MSBuild]::IsOSPlatform(`Windows`))" />
+        <Compile Remove="TestHost.cs;Panes/AppKit*.cs;Panes/GraphiteDeviceTests.cs;Rendering/MetalImagesTests.cs" Condition="$([MSBuild]::IsOSPlatform(`Windows`))" />
         <Compile Remove="WpfHost.cs;**/Wpf*Tests.cs" Condition="!$([MSBuild]::IsOSPlatform(`Windows`))" />
         <Compile Include="../../../../support/dotnet/Imaging/Snapshots.cs" />
     </ItemGroup>

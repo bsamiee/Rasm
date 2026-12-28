@@ -6,6 +6,7 @@ using Darkroom.Queue.Frames;
 using Darkroom.Queue.Planning;
 using Rasm.Editing;
 using Rasm.Editing.Values;
+using Rasm.Eto.Rendering;
 using Rasm.Imaging.Effects;
 using Rasm.Metal.Textures;
 using Rasm.RhinoCommon.Documents.Events;
@@ -13,7 +14,6 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Frames;
-using Rasm.RhinoCommon.UI.Panes;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Skia.Layout;
@@ -217,7 +217,7 @@ public sealed class KeptFrameTests(Studio studio) {
                 let view = new WorkspaceView { Entry = Some(entry.Id), Tool = Some<PictureTool>(new PictureTool.Compare(split, new CompareSide.Prior())) }
                 let workspace = Studio.Room(doc) with { Stack = EffectChain.Empty, Picture = picture, View = view }
                 from shown in use(RenderPicture.Shown(PictureCache.Of(doc), workspace, colors[0], workspace.Shown(session))(size))
-                from source in use(IO.lift(MetalImages.Backed(shown.Texture)))
+                from source in use(IO.lift(shown.Texture.Retain().ToFin(Errors.Cancelled).Bind(static held => MetalImages.Backed(held.Texture, held))))
                 from image in use(IO.lift(Assert.IsType<ImageSource.Backed>(source).Open(new PaintDevice.Raster())))
                 from pixels in use(() => SKBitmap.FromImage(image))
                 select Seq(1, 4, 7).Map(i => pixels.GetPixel(i * size.Width / 8, size.Height / 2)).Strict())

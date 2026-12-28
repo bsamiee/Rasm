@@ -1,5 +1,6 @@
 using System.Globalization;
 using Rasm.Editing;
+using Rasm.Eto.Rendering;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
@@ -11,7 +12,6 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Render.Materials;
-using Rasm.RhinoCommon.UI.Panes;
 using Rasm.Skia.Controls.Images;
 using Rhino;
 using Rhino.Display;
@@ -164,7 +164,7 @@ internal closed record MaterialTile {
     private static IO<Rasm.Skia.Media.ImageSource> Drawn(StudioState state, MaterialDesign design, SKSizeI size) {
         int side = int.Max(size.Width, size.Height);
         return DesignMaterial.Resolve(design, state.Document).Bind(resolved => MaterialBake.InBackground(IO.lift(resolved.Library).Bind(library =>
-            library.Pictured(resolved, side, static lease => MetalImages.Backed(lease, s_linear), Sheet(state.Bench.Gallery.Width, side)))));
+            library.Pictured(resolved, side, static lease => lease.Retain().ToFin(Errors.Cancelled).Bind(static held => MetalImages.Backed(held.Texture, held, s_linear)), Sheet(state.Bench.Gallery.Width, side)))));
     }
 
     private static material_sheet Sheet(UnitsNet.Length width, int side)

@@ -6,6 +6,7 @@ using Darkroom.Output.Formats;
 using Darkroom.Pictures;
 using Darkroom.Queue.Frames;
 using Rasm.Editing.Values;
+using Rasm.Eto.Rendering;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Views;
@@ -15,7 +16,6 @@ using Rasm.Imaging.Pixels;
 using Rasm.Metal;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Frames;
-using Rasm.RhinoCommon.UI.Panes;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Images;
@@ -155,7 +155,7 @@ internal static class ProofImages {
             from pass in mode.Preview(opened, extent)
             from renderer in MetalRenderer.Default
             from pixels in pass is Picture.Image { Source: Rasm.Imaging.Pixels.ImageSource.Frame direct } ? IO.pure(direct.Data) : renderer.ReadBack(pass)
-            from lease in use(IO.lift(renderer.Textures.Leased(pixels)))
-            from source in IO.lift(MetalImages.Backed(lease, s_srgb))
+            from lease in IO.lift(renderer.Textures.Leased(pixels))
+            from source in IO.lift(MetalImages.Backed(lease.Texture, lease, s_srgb))
             select source).Bracket();
 }
