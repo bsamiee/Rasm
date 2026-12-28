@@ -145,6 +145,7 @@ static inline shading_weather_spell shading_climate_storm_of(const shading_clima
                 .seed = seed},
         .fall = {.rate = climate.rain_rate, .frozen = 1.0F / (1.0F + __builtin_expf(1.7F * (air - melting) / climate.temperature_spread)), .temperature = 258.0F, .mist = 0.0F, .seed = seed},
         .seconds = climate.rain_rate > 0.0F ? depth * 3.6e6F / climate.rain_rate : 0.0F,
+        .onset = 0.0F,
         .drying = shading_climate_drying_on(year, level) * (1.0F + season * year.drying_season) * 1000.0F / 8766.0F,
         .air = air,
         .sunshine = 0.0F
