@@ -18,61 +18,36 @@ namespace graphics::imaging {
 
 namespace {
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-struct Triple {
-    double x;
-    double y;
-    double z;
-
-    friend auto operator*(double scale, const Triple& value) -> Triple { return {scale * value.x, scale * value.y, scale * value.z}; }
-};
-
-struct Columns {
-    Triple c0;
-    Triple c1;
-    Triple c2;
-
-    auto operator*(const Triple& value) const -> Triple {
-        return {(c0.x * value.x) + (c1.x * value.y) + (c2.x * value.z), (c0.y * value.x) + (c1.y * value.y) + (c2.y * value.z), (c0.z * value.x) + (c1.z * value.y) + (c2.z * value.z)};
-    }
-
-    auto inverse() const -> Columns {
-        const auto crossed = [](const Triple& a, const Triple& b) static { return Triple{(a.y * b.z) - (a.z * b.y), (a.z * b.x) - (a.x * b.z), (a.x * b.y) - (a.y * b.x)}; };
-        const Triple first = crossed(c1, c2);
-        const Triple second = crossed(c2, c0);
-        const Triple third = crossed(c0, c1);
-        const double share = 1.0 / ((c0.x * first.x) + (c0.y * first.y) + (c0.z * first.z));
-        return {.c0 = share * Triple{first.x, second.x, third.x}, .c1 = share * Triple{first.y, second.y, third.y}, .c2 = share * Triple{first.z, second.z, third.z}};
-    }
-
-    auto packed() const -> metal_packed_float3x3 {
-        const auto narrowed = [](const Triple& column) static { return packed_float3{static_cast<float>(column.x), static_cast<float>(column.y), static_cast<float>(column.z)}; };
-        return {.c0 = narrowed(c0), .c1 = narrowed(c1), .c2 = narrowed(c2)};
-    }
-};
-
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr double reference = 100.0;
 constexpr double hues = 360.0;
-constexpr metal_packed_float3x3 acescg_to_xyz{
-    .c0 = {0.6624541811F, 0.2722287168F, -0.0055746495F}, .c1 = {0.1340042065F, 0.6740817658F, 0.0040607335F}, .c2 = {0.1561876870F, 0.0536895174F, 1.0103391003F}
+constexpr metal_working_gamut acescg{
+    .to_xyz = {.c0 = {0.6624541811F, 0.2722287168F, -0.0055746495F}, .c1 = {0.1340042065F, 0.6740817658F, 0.0040607335F}, .c2 = {0.1561876870F, 0.0536895174F, 1.0103391003F}},
+    .from_xyz = {.c0 = {1.6410233797F, -0.6636628587F, 0.0117218943F}, .c1 = {-0.3248032942F, 1.6153315917F, -0.0082844420F}, .c2 = {-0.2364246952F, 0.0167563477F, 0.9883948585F}}
+};
+constexpr metal_working_gamut cones{
+    .to_xyz = {.c0 = {4.804610951F, 1.0F, -0.04092219F}, .c1 = {-1.627259704F, 1.0F, -0.054915069F}, .c2 = {-0.696F, 1.0F, -8.304F}},
+    .from_xyz = {.c0 = {0.1554375873F, -0.1557012553F, 0.0002636679554F}, .c1 = {0.2539009575F, 0.7523254621F, -0.006226419571F}, .c2 = {0.01754773563F, 0.1036480655F, -0.1211958011F}}
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto cones_of(const metal_packed_float3x3& to_xyz, double adaptation) -> Columns {
-    const auto tristimulus = [](double x, double y) static { return Triple{x / y, 1.0, (1.0 - x - y) / y}; };
-    const Columns cones = Columns{.c0 = tristimulus(0.8336, 0.1735), .c1 = tristimulus(2.3854, -1.4659), .c2 = tristimulus(0.087, -0.125)}.inverse();
-    const auto taken = [&](const packed_float3& primary) { return cones * Triple{double{primary.x}, double{primary.y}, double{primary.z}}; };
-    const Triple red = taken(to_xyz.c0);
-    const Triple green = taken(to_xyz.c1);
-    const Triple blue = taken(to_xyz.c2);
-    const auto adapted = [&](const Triple& cone) {
-        return Triple{adaptation * cone.x / (red.x + green.x + blue.x), adaptation * cone.y / (red.y + green.y + blue.y), adaptation * cone.z / (red.z + green.z + blue.z)};
+auto scaled(const packed_float3& color, float share) -> packed_float3 { return {share * color.x, share * color.y, share * color.z}; }
+
+auto adapted(const metal_working_gamut& gamut, float adaptation) -> metal_working_gamut {
+    const auto& [red, green, blue] = gamut.to_xyz;
+    const auto white = shading_transformed(cones.from_xyz, {red.x + green.x + blue.x, red.y + green.y + blue.y, red.z + green.z + blue.z});
+    const packed_float3 gain{adaptation / white.x, adaptation / white.y, adaptation / white.z};
+    const auto taken = [&](const packed_float3& primary) {
+        const auto cone = shading_transformed(cones.from_xyz, primary);
+        return packed_float3{cone.x * gain.x, cone.y * gain.y, cone.z * gain.z};
     };
-    return {.c0 = adapted(red), .c1 = adapted(green), .c2 = adapted(blue)};
+    const auto given = [&](const packed_float3& cone, float share) { return shading_transformed(gamut.from_xyz, scaled(cone, 1.0F / share)); };
+    return {
+        .to_xyz = {.c0 = taken(red), .c1 = taken(green), .c2 = taken(blue)},
+        .from_xyz = {.c0 = given(cones.to_xyz.c0, gain.x), .c1 = given(cones.to_xyz.c1, gain.y), .c2 = given(cones.to_xyz.c2, gain.z)}
+    };
 }
 
 auto compressed(double response) -> double {
@@ -92,13 +67,14 @@ auto rendered(double peak, const metal_working_gamut& limit) -> Aces_rendering {
     constexpr double background = 20.0;
     constexpr double surround = 0.59;
     constexpr double contrast = 1.15;
-    constexpr double chroma = 4.0 * reference * 43.0 * 0.9;
+    constexpr float chroma = 4.0F * 100.0F * 43.0F * 0.9F;
     const double k = 1.0 / std::pow(field + 1.0, 4.0);
     const double adaptation = (0.2 * k * field) + (0.1 * (1.0 - k) * (1.0 - k) * std::cbrt(field));
     const double white = compressed(adaptation);
     const double gamma = surround * (1.48 + std::sqrt(background / reference));
-    const double unit = 1.0 / (3.05 * white);
-    const Columns opponents{.c0 = {2.0 * unit, chroma, chroma / 9.0}, .c1 = {unit, -12.0 / 11.0 * chroma, chroma / 9.0}, .c2 = {unit / 20.0, chroma / 11.0, -2.0 / 9.0 * chroma}};
+    const auto unit = static_cast<float>(1.0 / (3.05 * white));
+    const metal_packed_float3x3 opponents{.c0 = {2.0F * unit, chroma, chroma / 9.0F}, .c1 = {unit, -12.0F / 11.0F * chroma, chroma / 9.0F}, .c2 = {unit / 20.0F, chroma / 11.0F, -2.0F / 9.0F * chroma}};
+    constexpr float per_opponent = 1.0F / (1403.0F * chroma);
     const auto lightness = [&](double luminance) { return reference * std::pow(compressed(luminance * adaptation / reference) / white, gamma); };
 
     // --- [TONE]
@@ -116,41 +92,42 @@ auto rendered(double peak, const metal_working_gamut& limit) -> Aces_rendering {
 
     // --- [HUES]
 
-    const Columns reach_to_cone = cones_of(acescg_to_xyz, adaptation);
-    const Columns limit_to_cone = cones_of(limit.to_xyz, adaptation);
-    const auto opponent = [&](const Columns& to_cone, const Triple& light) {
-        const Triple cone = to_cone * light;
-        return opponents * Triple{compressed(cone.x), compressed(cone.y), compressed(cone.z)};
+    const auto reach_cones = adapted(acescg, static_cast<float>(adaptation));
+    const auto limit_cones = adapted(limit, static_cast<float>(adaptation));
+    const auto opponent = [&](const metal_working_gamut& from, const packed_float3& light) {
+        const auto cone = shading_transformed(from.to_xyz, light);
+        const auto response = [](float taken) static { return static_cast<float>(compressed(double{taken})); };
+        return shading_transformed(opponents, {response(cone.x), response(cone.y), response(cone.z)});
     };
-    const auto hue = [&](const Columns& to_cone, const Triple& light) {
-        const Triple aab = opponent(to_cone, light);
-        const double turned = std::atan2(aab.z, aab.y) * (hues / (2.0 * std::numbers::pi));
+    const auto hue = [&](const metal_working_gamut& from, const packed_float3& light) {
+        const auto aab = opponent(from, light);
+        const double turned = std::atan2(double{aab.z}, double{aab.y}) * (hues / (2.0 * std::numbers::pi));
         return static_cast<float>(turned < 0.0 ? turned + hues : turned);
     };
-    const auto reached = [&](const Triple& corner) {
+    const auto reached = [&](const packed_float3& corner) {
         constexpr auto halvings = 48;
         const double achromatic = std::pow(brightest / reference, 1.0 / gamma);
         const auto span = std::ranges::fold_left(std::views::indices(halvings), std::array{0.0, 8.0 * hit}, [&](const std::array<double, 2>& held, int) {
             const double middle = std::midpoint(held[0], held[1]);
-            return opponent(reach_to_cone, middle * corner).x < achromatic ? std::array{middle, held[1]} : std::array{held[0], middle};
+            return double{opponent(reach_cones, scaled(corner, static_cast<float>(middle))).x} < achromatic ? std::array{middle, held[1]} : std::array{held[0], middle};
         });
-        return span[1] * corner;
+        return scaled(corner, static_cast<float>(span[1]));
     };
-    constexpr std::array<Triple, 6> corners{{{1.0, 0.0, 0.0}, {1.0, 1.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 1.0, 1.0}, {0.0, 0.0, 1.0}, {1.0, 0.0, 1.0}}};
+    constexpr std::array<packed_float3, 6> corners{{{1.0F, 0.0F, 0.0F}, {1.0F, 1.0F, 0.0F}, {0.0F, 1.0F, 0.0F}, {0.0F, 1.0F, 1.0F}, {0.0F, 0.0F, 1.0F}, {1.0F, 0.0F, 1.0F}}};
     std::vector<float> knots;
-    knots.append_range(corners | std::views::transform([&](const Triple& corner) { return hue(reach_to_cone, reached(corner)); }));
-    knots.append_range(corners | std::views::transform([&](const Triple& corner) { return hue(limit_to_cone, ceiling * corner); }));
+    knots.append_range(corners | std::views::transform([&](const packed_float3& corner) { return hue(reach_cones, reached(corner)); }));
+    knots.append_range(corners | std::views::transform([&](const packed_float3& corner) { return hue(limit_cones, scaled(corner, static_cast<float>(ceiling))); }));
     std::ranges::sort(knots);
     const auto repeated = std::ranges::unique(knots);
     knots.erase(repeated.begin(), repeated.end());
 
     Aces_rendering rendering{
-        .aab_from_cone = opponents.packed(),
-        .cone_from_aab = opponents.inverse().packed(),
-        .reach_to_cone = reach_to_cone.packed(),
-        .reach_from_cone = reach_to_cone.inverse().packed(),
-        .limit_to_cone = limit_to_cone.packed(),
-        .limit_from_cone = limit_to_cone.inverse().packed(),
+        .aab_from_cone = opponents,
+        .cone_from_aab = {.c0 = scaled({460.0F, 460.0F, 460.0F}, 1.0F / (1403.0F * unit)), .c1 = scaled({451.0F, -891.0F, -220.0F}, per_opponent), .c2 = scaled({288.0F, -261.0F, -6300.0F}, per_opponent)},
+        .reach_to_cone = reach_cones.to_xyz,
+        .reach_from_cone = reach_cones.from_xyz,
+        .limit_to_cone = limit_cones.to_xyz,
+        .limit_from_cone = limit_cones.from_xyz,
         .adaptation = static_cast<float>(adaptation),
         .white = static_cast<float>(white),
         .gamma = static_cast<float>(gamma),
