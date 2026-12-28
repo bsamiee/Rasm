@@ -14,8 +14,8 @@ from cyclopts import Parameter
 from cyclopts.types import NonNegativeInt, PositiveFloat, PositiveInt
 from expression import Error, Ok
 import msgspec
-import platformdirs
 
+from rasm.cli.folders import Folders
 from rasm.mahak.rendering import shaders, workers
 from rasm.mahak.rendering.drawings import Drawing, mapped
 from rasm.mahak.subjects.captures import Captures, Evidence
@@ -115,6 +115,7 @@ async def draw(
     worker: str = "",
     parallel: Annotated[PositiveInt, Parameter(name="workers")] = 1,
     blender: Path | None = None,
+    folders: Folders,
 ) -> AsyncGenerator[Outcome[Picture]]:
     """Draw subjects square on at any width and light, and keep each picture that is already there.
 
@@ -136,6 +137,7 @@ async def draw(
         worker: Words that run a shell line on another machine that has Mahak installed, such as `ssh studio`.
         parallel: Workers drawing side by side.
         blender: Blender that draws.
+        folders: Folders drawn views are kept in.
 
     Yields:
         Every picture asked for as its subject is done, or the faults that left it undrawn.
@@ -151,13 +153,13 @@ async def draw(
             return
         case _:
             frames = tuple(framed(across, lamp, pixels=pixels, thickness=thickness, backdrop=backdrop) for across, lamp in product(dict.fromkeys(width), dict.fromkeys(light)))
-    catalog = Catalog(cache=platformdirs.user_cache_path("mahak"), library=tuple(folder.expanduser() for folder in library), presets=source is not None)
+    catalog = Catalog(cache=folders.cache, library=tuple(folder.expanduser() for folder in library), presets=source is not None)
 
     def ready() -> tuple[Outcome[Sheet], ...]:
         with nullcontext() if source is None else shaders.shaders(source, revision) as snapshot:
             return tuple(named.bind(partial(prepared, snapshot)) for named in chain.from_iterable(map(catalog.subjects, subjects)))
 
-    match await workers.Renderer.open(tuple(shlex.split(worker)), CapacityLimiter(parallel), platformdirs.user_cache_path("mahak"), blender):
+    match await workers.Renderer.open(tuple(shlex.split(worker)), CapacityLimiter(parallel), folders.cache, blender):
         case Error(faults):
             yield Error(faults)
             return

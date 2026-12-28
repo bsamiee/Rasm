@@ -5,7 +5,7 @@ Materials, patterns, prints, films, effects, scenes and interfaces use the same 
 Rules above all others:
 - Top of the scale is what the best photograph of the real thing shows, and a picture people want
 - A scan can be the strongest available opponent. Its physical scale, resolution, lighting and relief determine what it can support
-- Inspect each whole and crop at native resolution. Read adjacent frames in timestamp order. Consecutive batches share a boundary frame
+- Inspect crops at native resolution, wholes for what shows from afar, and frames of a clip in the order of their times
 - Eyes grade and numbers assist. No number passes a thing, and a number can stop one
 - Makers never grade their own work
 
@@ -272,6 +272,8 @@ Coverage reads headers and plans, so it names what is missing before anything is
 
 - Stills without a reference are 3840 × 3840 pixels. `microscope` is 1920 × 1920, as light resolves nothing finer
 - 1:1 means one picture pixel for one pixel of the judge's image
+- Judges get no picture wider or higher than 1920 pixels, as each model takes that size whole. Larger wholes are averaged down as light, and the question says so
+- Pictures reach a judge without loss. Claude refuses one above its limits in place of reducing it
 - Stills give up to eight disjoint crops of 960 × 960, at the same places on both sides
 - Views support a grade from 960 native pixels on the shorter side
 - Scale and stated width stand beside each picture, outside the crop
@@ -315,7 +317,15 @@ Known limits of what is on disk:
 
 ## [06]-[STUDIES]
 
-Run `mahak CANDIDATE --reference OPPONENT` with paths to stills, films, ordered frame folders or capture manifests. A still without physical metadata permits a provisional visual comparison. Add `--medium` to select the rubric explicitly. The producer's manifest can describe the lighting, spans and camera views needed for deeper judgment.
+Run `mahak CANDIDATE --reference OPPONENT`. Either word is a still, a clip, a folder holding the pictures or the maps of one thing, a capture manifest or a title of the `--library`. Several candidates are several words. `--medium` says what loose pictures are graded as, and `--rate` makes a folder of numbered pictures a clip.
+
+- A picture without a manifest takes its size behind its name: `wall.jpg#0.8` is 0.8 m across, `print.tif#600dpi` a scan, and `wall.jpg#812,1040,3120,1052=0.3` holds 0.3 m between two pixels
+- `--plan` says how each word was read, what will be drawn, what each judge will be asked, what the pictures settle and what is missing, and stops there
+- `mahak shots MEDIUM` prints every picture a complete grade needs, each as the entry a manifest takes. Pictures named as it names them (`hand-raking.jpg`) need no manifest
+- A comparison list is a JSON array of `{"candidate": WORD, "reference": WORD}`, its paths starting at the list. `list.json#name` runs one row
+- Preset chains (`material_weave/denim`) and design JSON take `--source`, the include root of the material library. Blender draws them here, or on the machine `--worker` reaches
+- `--study NAME` names a study, and the name alone resumes it from any folder. Grades go to `grades.jsonl` in the state folder or to `--record`
+- `mahak` alone lists the latest grade of each subject and what the scale of each judge is worth
 
 A capture manifest describes one subject. Paths are relative to the manifest. Name the `view` of each capture, and its `light`, `channel` or `setting` as the view asks. Lengths are in meters and angles in degrees. Origins give the top-left material coordinates where known, and a drawn print looks at the same spot. A capture that names a view and leaves out `form` or `elevation` has those of the view. A missing width stays missing.
 
@@ -345,26 +355,50 @@ Use `photograph` for a direct specimen capture, `scan` for a digitized surface, 
 
 ### [06.1]-[BLIND]
 
-1. Each judge first receives unlabelled stills for material recognition
-2. The judge receives equally presented anonymous pairs in shuffled order. Originals contribute to preference, and reference photographs permit discrimination. Exchanged sides and reference controls measure reliability
-3. Each judge independently scores both anonymous sides against the same scale using the evidence for each view. The model cites a neutral picture and a visible observation for each score and abstains where the evidence is insufficient
-4. Once the blind judgments are in, a separate task receives the labelled pictures and locates differences, strengths and likely causes after the blind ratings. Numerical measurements and diagnostic comments are open to the maker after the judgment
+Each question goes to a judge that has seen nothing before it, and holds one matter with the few pictures it needs:
 
-Use `--judges none` to assemble this evidence for independent reviewers. The command prints the path of the private `kit.json`. Its sibling `blind` directory holds the individual tasks with their `question.txt`, derived `schema.json` and neutral images. Give each reviewer the tasks in order. The kit, source paths, earlier answers and side keys stay with the study owner.
+1. Recognition: one plain still of each side, each alone. The judge says what it sees, names the substance and points at the place it would look at closer
+2. Preference: one pair at a time. The judge says what shows on each side, which side it wants, which side is real and how soon it could tell. The same pair with its sides swapped is another question, so an answer that follows the side shows
+3. Ratings: one view in one light at a time, a whole with four crops of it. The judge rates both anonymous sides. It cites a picture, says what shows there, marks each defect with its place and severity, and gives the grade last. Null means the pictures do not show the attribute, and it is an answer
+4. One of these questions comes back with its sides exchanged, which shows how far the judge moves on the same pictures
+5. Places a judge pointed at in a reduced whole come back at full size on both sides
+6. Diagnosis: once every blind answer is in, the judge sees up to five of its own marks at full size, with the sides named and the reference beside them. It returns those the reference bears out, with likely causes, and adds what it only sees now
 
-A new invocation opens a fresh study by default. Pass `--study NAME` to resume that study. Preparation of unchanged images can be reused across studies. Cached answers are scoped to the study, model, question and exact image bytes. The ledger retains study and source identities alongside the grades.
+Clips reach every judge as stills in order: five moments spread over the clip, then three runs of five adjacent frames in crops at full size. Gemini also takes video, but reads one frame a second at no more than an eighth of the detail, so it gets the stills as well.
 
-### [06.2]-[DECISION]
+Findings say who marked their place blind. A place nobody marked reads `first named after the reveal`, and the record lists marks the reference did not bear out.
+
+### [06.2]-[JUDGES]
+
+`--judge NAME[:MODEL]` names a judge and can be repeated. Mahak asks three models itself, over their own services, so the judge gets the pictures as they are and nothing about the maker or the machine:
+
+| [INDEX] | [NAME]   | [MODEL]           | [CREDENTIALS]                                 | [BASE_ADDRESS]           |
+| :-----: | :------- | :---------------- | :-------------------------------------------- | :----------------------- |
+|  [01]   | `claude` | `claude-opus-5-6` | `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` | `ANTHROPIC_BASE_URL`     |
+|  [02]   | `gpt`    | `gpt-6.3-astra`   | `OPENAI_API_KEY`                              | `OPENAI_BASE_URL`        |
+|  [03]   | `gemini` | `gemini-4-carbon` | `GEMINI_API_KEY` or `GOOGLE_API_KEY`          | `GOOGLE_GEMINI_BASE_URL` |
+
+Without `--judge`, every model whose credentials the environment holds is asked. A judge asked with a model of your choice (`gemini:gemini-4-neon`) goes by the name of that model, so two models of one service can sit side by side. Set a base address to reach a service through another host.
+
+Any other name is a person or an outside agent, and answers in a folder:
+
+- Give the judge the folder `sessions/<name>` of the study and nothing else. Each question is a folder with its pictures, `question.txt` and `schema.json`, named in the order to answer them
+- The judge writes `answer.json` beside them. The next run of `--study NAME` reads it, refuses one out of form by its file and field, and writes the questions that depend on it
+- These answers count by the same rules as those of a model
+
+Models are paid by the picture. A run states the questions and pictures each judge will get before it starts, and each judgment keeps the tokens it took. Answers belong to the study, the judge, its model, the question and the exact pictures. The same study asks only for what is missing.
+
+### [06.3]-[DECISION]
 
 - Score each attribute using the weaker of two blind judges or the lower middle of a larger set. The lowest supported view counts for each judge. With two judges, disagreement over half a point below 9, or any disagreement at 9 and above, leaves the attribute provisional
 - Require two independent judges for materials, scenes and film, and three for effects, prints, patterns and interfaces. Both sides need comparable evidence for the required views, settings and scales. The ledger lists missing coverage
-- A complete study supplies eight distinct original comparisons per judge. Swaps and controls never contribute to the count. Preference must reach three quarters of the original comparisons
+- A complete study supplies eight distinct original comparisons per judge. Swaps and controls never add to the count. A pair is told, or wanted, only when the judge says so both ways round. Preference must reach three quarters of the original comparisons
 - At least two judges must recognize the authentic reference before a majority calling the candidate a different substance can cap it at 3. Correct discrimination of an authentic reference in three quarters of original comparisons caps a grade at 6 if immediate or 8 after a look. A cap cannot pass
 - The numerical goal is 9.5 overall and at least 9.3 in each attribute. A passing study also needs the required calibrated judges, sufficient preference, agreement and complete evidence from one round
 
-### [06.3]-[RETURN]
+### [06.4]-[RETURN]
 
-The ledger records provenance, file identity, the independent ratings of both sides, missing evidence, preference and any cap. The archived kit holds the actual views, anonymous assignments and model answers. Labelled diagnostics record marked crops and source coordinates in the orientation shown by the source image.
+The ledger records provenance, file identity, the independent ratings of both sides, missing evidence, preference and any cap. The study keeps the pictures, and every answer with its question and the part of the evidence behind each neutral picture name. Findings keep a marked crop and the source coordinates in the orientation shown by the source image.
 
 ```text
 attribute: Relief
@@ -422,6 +456,8 @@ Record the anchor studies before the consequential comparison. Mahak reads at le
 What rests on published work:
 - Forced choice between two pictures has the smallest variance of four rating methods and is the easiest for observers: [Mantiuk et al. 2012](https://www.cl.cam.ac.uk/~rkm38/pdfs/mantiuk12cfms.pdf)
 - Judges can hold to a side. Two small vision models kept 74 and 54 percent of answers in place after a shift: [VisionQ](https://arxiv.org/abs/2610.00666)
+- Pictures a judge does not need move its answer. One more picture changed 9 to 42 percent of the labels of 13 models: [Irrelevant context](https://arxiv.org/abs/2609.37863)
+- Models place an answer better among others than on a scale: [VLM Judges Can Rank but Cannot Score](https://arxiv.org/abs/2604.25235)
 - Named criteria and a reference in view raised agreement of a model judge with people from 0.532 to 0.557 (Kendall τ): [PixelBench](https://arxiv.org/abs/2611.20628)
 - Best tested vision model matched materials at 0.77 against 0.80 for people, and lost most when the shape changed: [AppCon-Bench](https://arxiv.org/abs/2611.27453)
 - Smooth real blocks were taken for photographs in 39 percent of answers, rough ones in 71. Sharp shadows also read as false: [Rademacher et al. 2001](http://cutrell.org/papers/EGRW2001-Rademacher-final_version.pdf)

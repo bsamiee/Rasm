@@ -333,7 +333,12 @@
           python = pythonBuild // {
             project = "libs/python/blender";
           };
-          variables.BLENDER_BUILD_HASH = pkgs.local.blender-daily-linux.buildHash or null;
+          variables = {
+            BLENDER_BUILD_HASH = pkgs.local.blender-daily-linux.buildHash or null;
+            MAHAK_SOURCE = "$PRJ_ROOT/libs/cpp";
+            MAHAK_WORKER = "navgan run -- flakenv exec --dev-shell blender --";
+            MAHAK_WORKERS = "48";
+          };
         };
 
         # --- [WEB]

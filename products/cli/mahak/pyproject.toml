@@ -3,7 +3,7 @@
 [project]
 name              = "rasm-mahak"
 version           = "0.1.0"
-description       = "Grades materials, films, prints and effects: draws their views on Linux processors, measures them against references, has blind judges grade them and keeps the grades"
+description       = "Compares made things with real ones: pictures side by side at one scale, light and exposure, judged without their names, each grade kept"
 classifiers       = ["Private :: Do Not Upload"]
 import-names      = ["rasm.mahak"]
 import-namespaces = ["rasm"]
@@ -36,7 +36,7 @@ dependencies = [
 ]
 
 [project.scripts]
-mahak = "rasm.mahak.cli:app"
+mahak = "rasm.mahak.cli:app.meta"
 
 # --- [BUILD_SYSTEM] ---------------------------------------------------------------------
 
@@ -46,7 +46,7 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build]
 dev-mode-dirs              = ["../../../.config/python/rasm-mahak"]
-exclude                    = ["*", "!*.py", "!*.md", "!draw.sh", "!plate.cpp", "!subjects/families/*.json", "!py.typed"]
+exclude                    = ["*", "!*.py", "!*.md", "!draw.sh", "!plate.cpp", "!py.typed"]
 targets.wheel.only-include = ["."]
 targets.wheel.sources      = { "." = "rasm/mahak" }
 
