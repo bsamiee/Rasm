@@ -63,11 +63,6 @@ inline constexpr auto scalar_type = [] consteval {
 template <typename T>
 concept Readback = std::is_trivially_copyable_v<T> && std::default_initializable<T> && std::same_as<T, std::remove_cv_t<T>> && (!std::same_as<T, bool>) && (!std::is_array_v<T>);
 
-template <typename... Arms>
-struct Overloaded : Arms... {
-    using Arms::operator()...;
-};
-
 enum class Compute_failure : std::uint8_t { device, queue, library, function, pipeline, buffer, texture, grid, binding, command, timestamp, readback, feature };
 
 struct Compute_error {
@@ -314,29 +309,6 @@ private:
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-template <std::ranges::input_range Items, typename Decode, typename Outcome = std::remove_cvref_t<std::invoke_result_t<Decode&, std::ranges::range_reference_t<Items>>>>
-auto collected(Items&& items, Decode decode) -> std::expected<std::vector<typename Outcome::value_type>, typename Outcome::error_type> {
-    std::vector<typename Outcome::value_type> values;
-    constexpr Overloaded reserve{
-        [](auto& target, std::ranges::sized_range auto& source) static { target.reserve(static_cast<std::size_t>(std::ranges::size(source))); }, [](auto&, auto&) static noexcept {}
-    };
-    auto&& source = std::forward<Items>(items);
-    reserve(values, source);
-    auto at = std::ranges::begin(source);
-    const auto end = std::ranges::end(source);
-    std::optional<std::expected<void, typename Outcome::error_type>> result;
-    const auto append = [&values](auto&& value) { values.emplace_back(std::forward<decltype(value)>(value)); };
-    while (at != end && result.emplace(std::invoke(decode, *at).transform(append))) {
-        ++at;
-    }
-    return std::move(result).value_or(std::expected<void, typename Outcome::error_type>{}).transform([&values] { return std::move(values); });
-}
-
-template <std::ranges::input_range Outcomes>
-auto collected(Outcomes&& outcomes) {
-    return collected(std::forward<Outcomes>(outcomes), std::identity{});
-}
 
 auto ns_string(std::string_view text) -> NSString* _Nonnull;
 

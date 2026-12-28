@@ -10,6 +10,7 @@
 #include <optional>
 #include <ranges>
 
+#include "data/outcomes/traversal.hpp"
 #include "graphics/materials/interface_digest.h"
 
 namespace test::material {
@@ -79,7 +80,7 @@ auto Bakery::usage() const -> material_usage { return material_library_usage_rea
 
 auto Bakery::chain(std::string_view name) const -> std::expected<std::vector<Formed>, Compute_error> {
     const auto links = std::views::split(name, '+') | std::views::transform([](auto&& part) static { return std::string_view{part}; }) | std::ranges::to<std::vector>();
-    return metal::collected(std::views::indices(links.size()), [&](std::size_t at) -> std::expected<Formed, Compute_error> {
+    return data::outcomes::traverse(std::views::indices(links.size()), [&](std::size_t at) -> std::expected<Formed, Compute_error> {
         const auto link = links[at];
         const auto cut = std::min(link.find('/'), link.size());
         auto placed = named(stages(), link.substr(0U, cut)).and_then([&](const material_stage& stage) {

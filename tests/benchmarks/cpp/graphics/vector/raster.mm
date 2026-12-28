@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "bench/runner.hpp"
+#include "data/outcomes/traversal.hpp"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/vector/drawings.h"
@@ -373,7 +374,7 @@ auto prepare_raster_passes(const Compute_harness& harness, const Shared_buffers&
         harness.buffer((drawing.storage.tiles + 1UZ) * sizeof(vector_tile_reference)),
         harness.upload(std::array{drawing.storage.tiles + 1U}),
         harness.buffer(std::size_t{view.width} * view.height * sizeof(simd_float4)),
-        test::metal::collected(std::views::indices(passes) | std::views::transform([&](std::uint32_t pass) {
+        data::outcomes::traverse(std::views::indices(passes) | std::views::transform([&](std::uint32_t pass) {
             return harness.upload(std::array{vector_resolve_request{.first = pass * layers, .last = pass + 1U == passes ? 1U : 0U}});
         })))
         .and_then([&](Scene_buffers scene) {
@@ -405,8 +406,8 @@ auto prepare_raster_passes(const Compute_harness& harness, const Shared_buffers&
                         harness.buffer(std::size_t{view.segment_capacity} * sizeof(vector_segment)),
                         harness.buffer(std::max(texels * totals.coverage, 1UZ) * sizeof(std::uint32_t)),
                         harness.buffer(std::max(texels * vector_sample_rows * vector_sample_columns * totals.checkpoints, 1UZ) * sizeof(std::int32_t)),
-                        test::metal::collected(std::views::indices(vector_dense_rounds(totals))
-                                               | std::views::transform([&](std::uint32_t round) { return harness.upload(std::array{vector_dense_at(totals, drawing.storage.tiles + 1U, round)}); })));
+                        data::outcomes::traverse(std::views::indices(vector_dense_rounds(totals))
+                                                 | std::views::transform([&](std::uint32_t round) { return harness.upload(std::array{vector_dense_at(totals, drawing.storage.tiles + 1U, round)}); })));
                 });
         });
 }
@@ -446,7 +447,7 @@ auto prepare_raster_passes(const Compute_harness& harness, const Shared_buffers&
                 harness.upload(std::array<std::uint32_t, 64>{}),
                 harness.texture(extent.size(), MTLPixelFormatRGBA16Float, usage));
             return shared.and_then([&](const Shared_buffers& held) {
-                return test::metal::collected(scenes | std::views::transform([&](const Drawing& scene) {
+                return data::outcomes::traverse(scenes | std::views::transform([&](const Drawing& scene) {
                     return prepare_raster_passes(harness, held, view, scene, pipeline);
                 })).transform([&](std::vector<std::vector<Step>> commands) { return Gpu_workload{.frames = std::move(commands), .output = held.output, .mode = mode}; });
             });

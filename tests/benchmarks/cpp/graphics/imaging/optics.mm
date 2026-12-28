@@ -20,6 +20,7 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/traversal.hpp"
 #include "metal/compute.hpp"
 #include "metal/runner.hpp"
 #include "surfaces.hpp"
@@ -251,9 +252,9 @@ auto bloom_workload(const Compute_harness& harness, const benchmark::State& stat
     const auto extents = std::views::indices(levels) | std::views::transform([extent](std::size_t level) { return reduced(extent, level + 1U); }) | std::ranges::to<std::vector>();
     const auto size = [&](std::size_t at) { return at == 0U ? extent : extents[at - 1U]; };
     const auto planes = [&](std::span<const Extent> sizes) {
-        return test::metal::collected(sizes | std::views::transform([&harness](Extent level) { return plane_of(harness, level, MTLPixelFormatRGBA16Float); }));
+        return data::outcomes::traverse(sizes | std::views::transform([&harness](Extent level) { return plane_of(harness, level, MTLPixelFormatRGBA16Float); }));
     };
-    const auto merges = test::metal::collected(std::views::indices(levels) | std::views::transform([&](std::size_t at) {
+    const auto merges = data::outcomes::traverse(std::views::indices(levels) | std::views::transform([&](std::size_t at) {
         const float decay = std::exp2(-0.25F);
         const float halo = decay * (1.0F - std::pow(decay, static_cast<float>(levels - at))) / (1.0F - decay);
         return harness.upload(std::views::single(Bloom_merge{.weight = halo / (1.0F + halo), .tint = {.x = 1.0F, .y = 1.0F, .z = 1.0F}}));
@@ -367,7 +368,7 @@ auto bokeh_workload(const Compute_harness& harness, const benchmark::State& stat
         harness.upload(std::views::single(Imaging_pyramid{.reduction = pyramid_reduction_least, .reading = pyramid_reading_picture, .restraint = 0.0F})),
         harness.upload(std::views::single(gather_parameters)),
         plane_of(harness, extent, MTLPixelFormatR32Float),
-        test::metal::collected(held | std::views::transform([&](NSUInteger level) {
+        data::outcomes::traverse(held | std::views::transform([&](NSUInteger level) {
             return plane_of(harness, Extent{.width = std::max(extent.width >> level, 1U), .height = std::max(extent.height >> level, 1U)}, MTLPixelFormatR32Float);
         })),
         plane_of(harness, extent, MTLPixelFormatRGBA32Float),
@@ -623,7 +624,7 @@ auto local_tone_workload(const Compute_harness& harness, const benchmark::State&
         },
         harness.upload(std::views::single(tone)),
         harness.upload(gains),
-        test::metal::collected(levels | std::views::transform(stored)),
+        data::outcomes::traverse(levels | std::views::transform(stored)),
         plane_of(harness, extent, MTLPixelFormatRGBA32Float),
         image_of(harness, extent, 0U),
         image_of(harness, extent, 1U));
@@ -653,7 +654,7 @@ auto warped_workload(const Compute_harness& harness, const benchmark::State& sta
             return upload(St_map_parameters{.open = 1U, .raw = 1U, .offset = offsets[index % offsets.size()]}, section);
         };
         const auto planes = [&](std::size_t count) {
-            return test::metal::collected(std::views::indices(count) | std::views::transform([&](std::size_t) { return plane_of(harness, extent, MTLPixelFormatRGBA32Float); }));
+            return data::outcomes::traverse(std::views::indices(count) | std::views::transform([&](std::size_t) { return plane_of(harness, extent, MTLPixelFormatRGBA32Float); }));
         };
         return lift(
             [&](const std::vector<id<MTLTexture>>& points, const std::vector<id<MTLTexture>>& sums, const std::vector<id<MTLBuffer>>& fields) {
@@ -683,7 +684,7 @@ auto warped_workload(const Compute_harness& harness, const benchmark::State& sta
             },
             planes(offsets.size()),
             planes(std::min(samples, 2U)),
-            test::metal::collected(std::views::indices(samples * offsets.size()) | std::views::transform(coordinates)));
+            data::outcomes::traverse(std::views::indices(samples * offsets.size()) | std::views::transform(coordinates)));
     };
     return kind == Warp_kind::turbulence ? placed() : grouped();
 }
