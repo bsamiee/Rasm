@@ -64,7 +64,7 @@
             "weft": { "yarn": "stitching_polyester", "pitch": 0.0095, "crimp": 0.97, "compression": 0.4 },
             "ground": { "base": "squared", "columns": 2, "squares": ["x.", ".x"] },
             "distortion": 0.0002,
-            "distortion_reach": 0.06,
+            "distortion_reach": [0.06, 0.06],
             "seed": 5
         },
         "aramid_twill": {
@@ -73,7 +73,7 @@
             "weft": { "yarn": "aramid_1270", "pitch": 0.00154, "crimp": 0.5, "compression": 0.92 },
             "ground": { "base": "squared", "columns": 4, "squares": ["xx..", ".xx.", "..xx", "x..x"] },
             "distortion": 0.0001,
-            "distortion_reach": 0.03,
+            "distortion_reach": [0.03, 0.03],
             "seed": 6
         },
         "carbon_aramid_twill": { "base": "carbon_twill", "weft": { "yarn": { "base": "aramid_1270", "diameter": 0.000459 }, "pitch": 0.002, "crimp": 0.5, "compression": 0.945 }, "seed": 7 },
@@ -83,7 +83,7 @@
             "weft": { "yarn": "glass_roving", "pitch": 0.004, "crimp": 0.5, "compression": 0.913 },
             "ground": { "base": "squared", "columns": 2, "squares": ["x.", ".x"] },
             "distortion": 0.0003,
-            "distortion_reach": 0.05,
+            "distortion_reach": [0.05, 0.05],
             "seed": 8
         }
     },
