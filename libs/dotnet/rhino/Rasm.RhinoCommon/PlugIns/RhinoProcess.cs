@@ -8,6 +8,7 @@ using Foundation;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
+using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.Settings;
@@ -97,7 +98,7 @@ public sealed record RhinoProcess(Version Version, int ExeVersion, int SdkVersio
     [Description("Quits Rhino, which asks about unsaved changes, and opens it again with the changed packages once this process has let go of its files. The files open now open again unless others are stated")]
     public static IO<Unit> Restart(RhinoStart start)
         => (from open in IO.lift(() => start.Models.IsEmpty
-                ? Conversions.Rows(RhinoDoc.OpenDocuments(includeHeadless: false)).Choose(static doc => FilePath.From(doc.Path ?? "").ToOption()).Strict()
+                ? Conversions.Rows(RhinoDoc.OpenDocuments(includeHeadless: false)).Choose(static doc => doc.SavedFile).Strict()
                 : start.Models)
             from launch in Relaunch(start with { Models = open })
             from armed in IO.lift(() => HostUtils.RegisterStaticIDisposable(new ProcessEnd(_ => ignore(Try.lift(() => Process.Start(launch)).Run()))))
