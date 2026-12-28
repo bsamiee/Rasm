@@ -511,43 +511,174 @@
                 { "chain": "hard_water", "fields": { "drain": "drain", "shower": "shower", "spread": "spread", "door": "door", "years": "years", "wet": "wet", "up": { "stage": "field_combination", "operation": "product", "first": "outward", "other": "fall", "share": 1.0 } } }
             ]
         },
-        "steam_peeled_ceiling": {
-            "synonyms": ["peeling bathroom ceiling", "paint peeling over a shower", "damp ceiling"],
-            "source": "The peeling plaster of studies/evidence/masonry/coats.md 2 and 4 under a ceiling that steam meets at one place. Its three skins let go there first, and black mold follows the damp. Years over the steam and its reach are designed",
+        "damp_over_a_shower": {
+            "synonyms": ["steam", "damp room", "condensation"],
+            "source": "Where the steam of a shower keeps what a room is made of damp, laid before any of it: paint, plaster, filler, boards and mold answer it as they answer splashed water. From the head hard_water starts at. Full within 0.2 m of the head in plan and gone at 1.4 m, which is designed",
             "width": 2.4,
             "fields": {
-                "shower": { "stage": "field_value", "value": [1.2, 0.8, 0.0, 0.0], "unit": "meter" },
-                "years": { "stage": "field_value", "value": 30.0, "least": 0.0, "most": 80.0, "unit": "year" },
-                "away": { "stage": "field_ramp", "shape": "radial", "start": "shower", "end": [100.0, 100.0, 0.0] },
-                "steam": {
-                    "stage": "field_value",
-                    "value": {
+                "corner": { "stage": "field_value", "value": [0.0, 0.0, 0.0, 0.0], "unit": "meter" },
+                "shower": { "stage": "field_value", "value": [1.2, 1.2, 2.1, 0.0], "unit": "meter" },
+                "away": { "stage": "field_shape", "figures": [{ "base": "petal", "shape": { "first": { "[0]": "shower", "[1]": { "field": "shower", "lane": "y" }, "[2]": "shower", "[3]": { "field": "shower", "lane": "y" } }, "second": [0.0, 0.0, 0.0, 0.0] } }], "place": { "origin": "corner" } }
+            },
+            "stages": [
+                {
+                    "stage": "material_adjustment",
+                    "name": "steam",
+                    "property": "splash",
+                    "operation": "greatest",
+                    "value": [1.0, 0.0, 0.0, 0.0],
+                    "share": {
                         "field": "away",
                         "knots": [
-                            [0.2, [1.0, 1.0, 1.0, 1.0]],
-                            [1.4, [0.0, 0.0, 0.0, 0.0]]
+                            [0.2, 1.0],
+                            [1.4, 0.0]
                         ],
                         "blend": "linear"
                     }
-                },
-                "steamed": { "stage": "field_combination", "operation": "product", "first": "steam", "second": "years", "share": 1.0 }
-            },
+                }
+            ]
+        },
+        "steam_peeled_ceiling": {
+            "synonyms": ["peeling bathroom ceiling", "paint peeling over a shower", "damp ceiling"],
+            "source": "The peeling plaster of studies/evidence/masonry/coats.md 2 and 4 under a ceiling that steam meets at one place. Its three skins let go there first, and black mold follows the damp for a year and a half. Years over the steam and its reach are designed",
+            "width": 2.4,
+            "fields": { "shower": { "stage": "field_value", "value": [1.2, 0.8, 0.0, 0.0], "unit": "meter" }, "years": { "stage": "field_value", "value": 30.0, "least": 0.0, "most": 80.0, "unit": "year" } },
             "stages": [
-                { "stage": "material_adjustment", "name": "damp", "base": "damp", "value": [0.6, 0.0, 0.0, 0.0], "share": "steam" },
-                { "stage": "material_paint", "base": "peeling_plaster", "loss": { "age": "steamed" } },
+                { "chain": "damp_over_a_shower", "fields": { "shower": "shower" } },
+                { "stage": "material_paint", "base": "peeling_plaster", "loss": { "base": "steam_flaking", "age": "years" } },
+                { "chain": "mold_over_a_shower", "fields": { "years": "years" } }
+            ]
+        },
+        "mold_over_a_shower": {
+            "synonyms": ["bathroom mold", "black mold"],
+            "source": "Mold where a room stays damp. It takes a year and a half to come and then stands, and a place that dries keeps clean, both designed",
+            "width": 1.0,
+            "fields": { "years": { "stage": "field_value", "value": 1.5, "least": 0.0, "most": 80.0, "unit": "year" } },
+            "stages": [
                 {
                     "stage": "material_growth",
                     "base": "condensation_mold",
+                    "cover": { "fronts": { "preference": { "moisture": 1.8 } } },
                     "years": {
                         "age": {
-                            "field": "steam",
+                            "field": "years",
                             "knots": [
-                                [0.3, 0.0],
-                                [1.0, 1.5]
+                                [0.0, 0.0],
+                                [1.5, 1.5]
                             ],
                             "blend": "linear"
                         },
                         "damp": 0.8
+                    }
+                }
+            ]
+        },
+        "painted_bathroom": {
+            "synonyms": ["bathroom after ten years", "drywall bathroom", "peeling bathroom wall", "bathroom painted over"],
+            "source": "Boards filled and painted around a shower, all of it answering one statement of its water. Where steam keeps them damp, joints part, tape lifts, the paint peels and mold comes. Where water runs down to the foot the board swells, and what dries on the paint is hard_water. Painted is 1 once somebody rolled one more coat over it, with all of that under the new film. Years, shares and the 4 mm a soaked board gains are estimates",
+            "width": 2.4,
+            "fields": {
+                "corner": { "stage": "field_value", "value": [0.0, 0.0, 0.0, 0.0], "unit": "meter" },
+                "shower": { "stage": "field_value", "value": [0.8, 0.25, 2.1, 0.0], "unit": "meter" },
+                "spread": { "stage": "field_value", "value": 0.5, "least": 0.1, "most": 2.0, "unit": "meter" },
+                "years": { "stage": "field_value", "value": 10.0, "least": 0.0, "most": 80.0, "unit": "year" },
+                "wet": { "stage": "field_value", "value": 0.0, "least": 0.0, "most": 1.0 },
+                "painted": { "stage": "field_value", "value": 0.0, "least": 0.0, "most": 1.0 },
+                "up": { "stage": "field_ramp", "start": [0.0, 0.0, 0.0], "end": [0.0, 0.0, 1.0] },
+                "away": { "stage": "field_shape", "figures": [{ "base": "petal", "shape": { "first": { "[0]": "shower", "[1]": { "field": "shower", "lane": "y" }, "[2]": "shower", "[3]": { "field": "shower", "lane": "y" } }, "second": [0.0, 0.0, 0.0, 0.0] } }], "place": { "origin": "corner" } },
+                "dry": {
+                    "stage": "field_value",
+                    "value": {
+                        "field": "years",
+                        "knots": [
+                            [0.0, [0.3, 0.3, 0.3, 0.3]],
+                            [10.0, [0.0, 0.0, 0.0, 0.0]]
+                        ],
+                        "blend": "linear"
+                    }
+                },
+                "unreached": { "stage": "field_combination", "operation": "sum", "first": "up", "second": "away", "share": 0.2 },
+                "sound": { "stage": "field_combination", "operation": "sum", "first": "unreached", "other": "dry", "share": 1.0 }
+            },
+            "stages": [
+                { "chain": "damp_over_a_shower", "fields": { "shower": "shower", "away": "away" } },
+                {
+                    "stage": "material_drywall",
+                    "base": "failed_joints",
+                    "cracks": {
+                        "loss": {
+                            "field": "years",
+                            "knots": [
+                                [0.0, 0.0],
+                                [10.0, 0.002]
+                            ],
+                            "blend": "linear"
+                        }
+                    },
+                    "loss": { "base": "steam_flaking", "age": "years", "crazing": 0.0 },
+                    "blisters": {
+                        "share": {
+                            "field": "years",
+                            "knots": [
+                                [0.0, 0.0],
+                                [10.0, 0.3]
+                            ],
+                            "blend": "linear"
+                        }
+                    }
+                },
+                {
+                    "stage": "material_displacement",
+                    "name": "swollen",
+                    "height": {
+                        "field": "sound",
+                        "knots": [
+                            [0.04, 0.004],
+                            [0.12, 0.002],
+                            [0.25, 0.0]
+                        ],
+                        "blend": "smooth"
+                    }
+                },
+                {
+                    "stage": "material_paint",
+                    "base": "rolled",
+                    "coats": {
+                        "color": {
+                            "film": { "coats": 3 },
+                            "cracks": {
+                                "base": "aged_paint",
+                                "depth": 0.0,
+                                "spacing": 0.6,
+                                "closest": 50.0,
+                                "curl": 0.6,
+                                "loss": {
+                                    "field": "years",
+                                    "knots": [
+                                        [0.0, 0.0],
+                                        [10.0, 0.013]
+                                    ],
+                                    "blend": "linear"
+                                }
+                            }
+                        }
+                    },
+                    "loss": { "base": "steam_flaking", "age": "years" }
+                },
+                { "chain": "mold_over_a_shower", "fields": { "years": "years" } },
+                { "chain": "hard_water", "fields": { "shower": "shower", "spread": "spread", "years": "years", "wet": "wet", "up": "up", "away": "away", "corner": "corner" } },
+                {
+                    "stage": "material_paint",
+                    "name": "painted_over",
+                    "base": "rolled",
+                    "coats": { "color": { "pigments": "straw" } },
+                    "spared": {
+                        "field": "painted",
+                        "knots": [
+                            [0.0, 1.0],
+                            [1.0, 0.0]
+                        ],
+                        "blend": "linear"
                     }
                 }
             ]
@@ -568,6 +699,7 @@
                 "bench": { "stage": "field_shape", "figures": [{ "base": "band", "shape": { "frame": { "rows": { "[2]": [-0.235, -2.2] } }, "first": [0.225, 0.81, 0.0, 0.0] } }], "place": { "origin": "corner" } }
             },
             "stages": [
+                { "chain": "damp_over_a_shower", "fields": { "shower": "shower", "corner": "corner" } },
                 { "chain": "bathhouse_plaster" },
                 {
                     "stage": "material_mixture",

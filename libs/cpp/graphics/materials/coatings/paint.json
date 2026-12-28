@@ -136,11 +136,13 @@
             "wander": 0.004,
             "seed": 55
         },
+        "steamed": { "source": "Over a shower, where only a damp place lets go. Thirty years over the steam bare what the damp above does, which is designed", "base": "damp", "preference": { "moisture": 1.25, "least": 1.0 } },
         "weathered": { "source": "Speeds are estimates in years", "preference": { "reach": 0.01, "clustering": 1.2, "cluster": 0.5 }, "sites": { "spacing": 0.3, "delay": 30.0, "speed": 0.005, "speed_spread": 1.5, "raggedness": 0.4, "generations": 5 }, "seed": 53 }
     },
     "material_detachment": {
         "rubbed_off": { "source": "Brushing, rain and hands. An estimate", "fronts": "rubbed", "age": 28.0, "refuge": 1.5, "clinging": 0.4 },
         "damp_flaking": { "source": "studies/evidence/masonry/coats.md 2: 26% bare, islands of 2.3 to 16.3 mm", "fronts": "damp", "age": 30.0, "breakage": 0.5, "scatter": 0.012, "crazing": 0.06, "key": 0.8, "refuge": -0.3, "clinging": 0.3 },
+        "steam_flaking": { "source": "Distance and shares as in damp_flaking, where steam meets it", "base": "damp_flaking", "fronts": "steamed", "breakage": 0.6 },
         "weathering_off": { "source": "Sun and wet lift paint from boards. An estimate", "fronts": "weathered", "age": 14.0, "breakage": 0.5, "scatter": 0.02, "crazing": 0.05, "refuge": 1.5 },
         "trafficked": { "source": "Tires wear the high ground. An estimate", "base": "rubbed_off", "fronts": { "base": "rubbed", "preference": { "edge": 0.0, "pit": -2.0, "clustering": 1.2 }, "sites": { "spacing": 0.12, "delay": 5.0, "speed": 0.012, "raggedness": 0.5 }, "seed": 36 }, "age": 1.5, "clinging": 0.6 },
         "underfilm_rust": { "source": "https://rosap.ntl.bts.gov/view/dot/24981: 2.2 mm a year from a cut", "base": "weathering_off", "fronts": { "base": "weathered", "sites": { "delay": 18.0, "speed": 0.002 }, "seed": 61 }, "age": 10.0, "breakage": 0.45, "scatter": 0.006, "crazing": 0.02, "refuge": 0.0 }
