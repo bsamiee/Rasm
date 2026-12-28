@@ -95,11 +95,30 @@ auto picture_of(auto sample, NSUInteger width = columns, NSUInteger height = row
     return std::views::indices(width * height) | std::views::transform(sample) | std::ranges::to<std::vector>();
 }
 
-auto outcome_of(scheduling_status status, void* error) -> Outcome {
+auto outcome_of(scheduling_status status, const void* error) -> Outcome {
     const NSError* const held = (__bridge_transfer NSError*)error;
     const auto words = [](NSString* text) static { return text != nil ? std::string{text.UTF8String} : std::string{}; };
     return {
         .status = status, .message = words(held.localizedDescription), .control = words(held.userInfo[@SCHEDULING_ERROR_CONTROL_KEY]), .least = [held.userInfo[@SCHEDULING_ERROR_LEAST_KEY] doubleValue]
+    };
+}
+
+auto request_of(const Shape& shape, id<MTLTexture> image, id<MTLTexture> output = nil) -> denoising_request {
+    return {
+        .image = image,
+        .output = output,
+        .albedo = nil,
+        .normal = nil,
+        .cancelled = nullptr,
+        .share = nullptr,
+        .finished = nullptr,
+        .context = nullptr,
+        .memory = shape.memory,
+        .kind = shape.kind,
+        .quality = shape.quality,
+        .encoding = shape.encoding,
+        .guides = shape.guides,
+        .input_scale = shape.input_scale
     };
 }
 
@@ -139,25 +158,6 @@ struct Fixture {
         return made;
     }
 
-    auto request(const Shape& shape, id<MTLTexture> image, id<MTLTexture> output = nil) const -> denoising_request {
-        return {
-            .image = image,
-            .output = output,
-            .albedo = nil,
-            .normal = nil,
-            .cancelled = nullptr,
-            .share = nullptr,
-            .finished = nullptr,
-            .context = nullptr,
-            .memory = shape.memory,
-            .kind = shape.kind,
-            .quality = shape.quality,
-            .encoding = shape.encoding,
-            .guides = shape.guides,
-            .input_scale = shape.input_scale
-        };
-    }
-
     auto execute(const denoising_request& request) const -> Outcome {
         void* error = nullptr;
         const auto status = denoising_filter_execute(filter.get(), &request, &error);
@@ -177,50 +177,95 @@ auto pixels_of(id<MTLTexture> texture) -> std::vector<std::array<float, 4>> {
     return content;
 }
 
+struct Network {
+    std::string kind;
+    std::string input;
+};
+
+auto network_of(denoising_kind kind) -> Network {
+    switch (kind) {
+    case denoising_kind_beauty:
+        return {.kind = "RT", .input = "color"};
+    case denoising_kind_lightmap:
+    case denoising_kind_directional_lightmap:
+        return {.kind = "RTLightmap", .input = "color"};
+    case denoising_kind_albedo:
+        return {.kind = "RT", .input = "albedo"};
+    case denoising_kind_normal:
+        return {.kind = "RT", .input = "normal"};
+    }
+}
+
+auto quality_of(denoising_quality quality) -> oidn::Quality {
+    switch (quality) {
+    case denoising_quality_fast:
+        return oidn::Quality::Fast;
+    case denoising_quality_balanced:
+        return oidn::Quality::Balanced;
+    case denoising_quality_high:
+        return oidn::Quality::High;
+    }
+}
+
+struct Setting {
+    std::string name;
+    bool value;
+};
+
+auto settings_of(const Shape& shape) -> std::vector<Setting> {
+    switch (shape.kind) {
+    case denoising_kind_beauty:
+        return {
+            {.name = "hdr", .value = shape.encoding == denoising_encoding_hdr},
+            {.name = "srgb", .value = shape.encoding == denoising_encoding_srgb},
+            {.name = "cleanAux", .value = shape.guides != denoising_guides_noisy}
+        };
+    case denoising_kind_directional_lightmap:
+        return {{.name = "directional", .value = true}};
+    case denoising_kind_lightmap:
+    case denoising_kind_albedo:
+    case denoising_kind_normal:
+        return {};
+    }
+}
+
 auto Fixture::expected(
     const Shape& shape, const std::vector<std::array<float, 4>>& image, const std::vector<std::array<float, 4>>& albedo, const std::vector<std::array<float, 4>>& normal, NSUInteger width) const
     -> std::vector<std::array<float, 4>> {
-    constexpr std::array qualities{oidn::Quality::Fast, oidn::Quality::Balanced, oidn::Quality::High};
+    const auto [kind, input] = network_of(shape.kind);
     auto reference = oidn::newMetalDevice(queue);
     reference.commit();
     const auto stored = [&](const std::vector<std::array<float, 4>>& content) {
         const auto bytes = std::as_bytes(std::span{content});
         return [device newBufferWithBytes:bytes.data() length:bytes.size() options:MTLResourceStorageModeShared];
     };
-    const auto filtered = [&](const char* kind, const char* input, id<MTLBuffer> source, auto configure) {
+    const auto filtered = [&](const std::string& family, const std::string& picture, id<MTLBuffer> source, auto arrange) {
         const id<MTLBuffer> output = [device newBufferWithLength:source.length options:MTLResourceStorageModeShared];
-        auto filter = reference.newFilter(kind);
-        const auto attach = [&](const char* name, id<MTLBuffer> buffer) {
-            filter.setImage(name, reference.newBuffer(buffer), oidn::Format::Float3, width, image.size() / width, 0U, sizeof(std::array<float, 4>), width * sizeof(std::array<float, 4>));
+        auto network = reference.newFilter(family.c_str());
+        const auto attach = [&](const std::string& name, id<MTLBuffer> buffer) {
+            network.setImage(name.c_str(), reference.newBuffer(buffer), oidn::Format::Float3, width, image.size() / width, 0U, sizeof(std::array<float, 4>), width * sizeof(std::array<float, 4>));
         };
-        attach(input, source);
+        attach(picture, source);
         attach("output", output);
-        filter.set("quality", qualities[std::to_underlying(shape.quality)]);
-        configure(filter, attach);
-        filter.commit();
-        filter.execute();
+        network.set("quality", quality_of(shape.quality));
+        arrange(network, attach);
+        network.commit();
+        network.execute();
         const char* message = nullptr;
         const auto refused = reference.getError(message);
         INFO((message != nullptr ? message : ""));
         REQUIRE(refused == oidn::Error::None);
         return output;
     };
-    const auto cleaned = [&](const char* name, const std::vector<std::array<float, 4>>& guide) {
+    const auto cleaned = [&](const std::string& name, const std::vector<std::array<float, 4>>& guide) {
         return shape.guides == denoising_guides_filtered ? filtered("RT", name, stored(guide), [](auto&, const auto&) static {}) : stored(guide);
     };
-    const bool lightmap = shape.kind == denoising_kind_lightmap || shape.kind == denoising_kind_directional_lightmap;
-    const auto* const input = shape.kind == denoising_kind_albedo ? "albedo" : shape.kind == denoising_kind_normal ? "normal" : "color";
-    const auto output = filtered(lightmap ? "RTLightmap" : "RT", input, stored(image), [&](oidn::FilterRef& filter, const auto& attach) {
+    const auto output = filtered(kind, input, stored(image), [&](oidn::FilterRef& network, const auto& attach) {
         const auto guides = std::array{std::pair{"albedo", shape.albedo ? std::optional{albedo} : std::nullopt}, std::pair{"normal", shape.normal ? std::optional{normal} : std::nullopt}};
         std::ranges::for_each(
             guides, [&](const auto& guide) { std::ranges::for_each(guide.second, [&](const std::vector<std::array<float, 4>>& content) { attach(guide.first, cleaned(guide.first, content)); }); });
-        std::ranges::for_each(shape.input_scale > 0.0F ? std::optional{shape.input_scale} : std::nullopt, [&](float scale) { filter.set("inputScale", scale); });
-        std::ranges::for_each(shape.kind == denoising_kind_directional_lightmap ? std::optional{true} : std::nullopt, [&](bool directional) { filter.set("directional", directional); });
-        std::ranges::for_each(shape.kind == denoising_kind_beauty ? std::optional{shape} : std::nullopt, [&](const Shape& beauty) {
-            filter.set("hdr", beauty.encoding == denoising_encoding_hdr);
-            filter.set("srgb", beauty.encoding == denoising_encoding_srgb);
-            filter.set("cleanAux", beauty.guides != denoising_guides_noisy);
-        });
+        network.set("inputScale", shape.input_scale > 0.0F ? shape.input_scale : std::numeric_limits<float>::quiet_NaN());
+        std::ranges::for_each(settings_of(shape), [&](const Setting& setting) { network.set(setting.name.c_str(), setting.value); });
     });
     const auto bytes = buffer_span<const std::array<float, 4>>(output);
     return {bytes.begin(), bytes.end()};
@@ -238,7 +283,7 @@ auto check_cleaned(const std::vector<std::array<float, 4>>& actual, const std::v
 
 constexpr auto reported = [](void* context, scheduling_status status, void* error) static {
     auto& report = *static_cast<Report*>(context);
-    report.outcomes[report.calls++] = outcome_of(status, error);
+    report.outcomes[report.calls.fetch_add(1U, std::memory_order_relaxed)] = outcome_of(status, error);
     report.ended.count_down();
 };
 
@@ -272,7 +317,7 @@ TEST_CASE("A picture is cleaned as Open Image Denoise cleans it, whether its tex
         const auto output = apart ? fixture.texture(picture_of([](std::size_t) static { return std::array<float, 4>{-1.0F, -1.0F, -1.0F, -1.0F}; }), storage) : nil;
         const auto surface = fixture.texture(albedo, storage);
         const auto direction = fixture.texture(normal, storage);
-        auto request = fixture.request(shape, image, output);
+        auto request = request_of(shape, image, output);
         request.albedo = shape.albedo ? surface : nil;
         request.normal = shape.normal ? direction : nil;
         const auto outcome = fixture.execute(request);
@@ -293,7 +338,7 @@ TEST_CASE("A guide that shares its memory with the output is read before the pic
         const auto albedo = picture_of(painted);
         const auto image = fixture.texture(content, Storage::buffer);
         const auto both = fixture.texture(albedo, Storage::buffer);
-        auto request = fixture.request(shape, image, both);
+        auto request = request_of(shape, image, both);
         request.albedo = both;
         REQUIRE(fixture.execute(request).status == scheduling_status_done);
         check_cleaned(pixels_of(both), fixture.expected(shape, content, albedo, {}), content);
@@ -315,7 +360,7 @@ TEST_CASE("Requests queue without waiting, work committed after them sees their 
         Report report{.ended = std::latch{std::ssize(queued)}};
         std::ranges::for_each(std::views::zip(queued, images), [&](const auto& entry) {
             const auto& [shape, image] = entry;
-            auto request = fixture.request(shape, image);
+            auto request = request_of(shape, image);
             request.finished = reported;
             request.context = &report;
             REQUIRE(fixture.execute(request).status == scheduling_status_done);
@@ -332,7 +377,7 @@ TEST_CASE("Requests queue without waiting, work committed after them sees their 
             check_cleaned(pixels_of(texture), reference, content.second);
         });
         report.ended.wait();
-        CHECK(report.calls == queued.size());
+        CHECK(report.calls.load(std::memory_order_relaxed) == queued.size());
         CHECK(std::ranges::all_of(report.outcomes, [](const Outcome& outcome) static { return outcome.status == scheduling_status_done && outcome.message.empty(); }));
     }
 }
@@ -345,7 +390,7 @@ TEST_CASE("Two threads that wait for their own requests each get their own pictu
         std::array<scheduling_status, 2> statuses{};
         const auto run = [&](std::size_t at) {
             @autoreleasepool {
-                statuses[at] = fixture.execute(fixture.request({}, images[at])).status;
+                statuses[at] = fixture.execute(request_of({}, images[at])).status;
             }
         };
         {
@@ -367,19 +412,19 @@ TEST_CASE("A stopped request answers as cancelled without a report, and the next
         std::uint32_t cancelled = 1U;
         double share = 0.0;
         Report report{.ended = std::latch{1}};
-        auto request = fixture.request({}, image);
+        auto request = request_of({}, image);
         request.cancelled = &cancelled;
         request.share = &share;
         request.finished = reported;
         request.context = &report;
         CHECK(fixture.execute(request).status == scheduling_status_cancelled);
-        CHECK(report.calls == 0U);
+        CHECK(report.calls.load(std::memory_order_relaxed) == 0U);
         CHECK(pixels_of(image) == content);
         cancelled = 0U;
         REQUIRE(fixture.execute(request).status == scheduling_status_done);
         CHECK(share >= 1.0);
         report.ended.wait();
-        CHECK(report.calls == 1U);
+        CHECK(report.calls.load(std::memory_order_relaxed) == 1U);
         check_cleaned(pixels_of(image), fixture.expected({}, content, {}, {}), content);
     }
 }
@@ -400,7 +445,7 @@ TEST_CASE("A picture and its guides in the formats of a display are converted bo
         const Fixture fixture;
         const auto image = fixture.display(MTLPixelFormatRGBA8Unorm, content);
         const auto surface = fixture.display(MTLPixelFormatRGBA8Unorm, albedo);
-        auto request = fixture.request(shape, image);
+        auto request = request_of(shape, image);
         request.albedo = surface;
         const auto outcome = fixture.execute(request);
         INFO(outcome.message);
@@ -442,7 +487,7 @@ TEST_CASE("A window that starts on the grid and goes on for the reach cleans the
             const auto image = cut(noisy);
             const auto albedo = cut(painted);
             const auto normal = cut(facing);
-            auto request = fixture.request(shape, image);
+            auto request = request_of(shape, image);
             request.albedo = albedo;
             request.normal = normal;
             const auto outcome = fixture.execute(request);
@@ -486,14 +531,14 @@ TEST_CASE("A request the filter cannot take is refused by the name of its field,
         const auto content = picture_of(noisy);
         const auto image = fixture.texture(content, Storage::buffer);
         Report report{.ended = std::latch{0}};
-        auto request = fixture.request({}, image);
+        auto request = request_of({}, image);
         request.finished = reported;
         request.context = &report;
         change(fixture, request);
         const auto outcome = fixture.execute(request);
         CHECK(outcome.status == status);
         CHECK(outcome.control == control);
-        CHECK(report.calls == 0U);
+        CHECK(report.calls.load(std::memory_order_relaxed) == 0U);
         CHECK(pixels_of(image) == content);
     }
 }
@@ -505,8 +550,8 @@ TEST_CASE("A texture of another size, or one Metal does not track, is refused by
         const auto image = fixture.texture(content, Storage::buffer);
         const auto smaller = fixture.texture(picture_of(noisy, 24U, 17U), Storage::buffer, 24U);
         const auto untracked = fixture.texture(content, Storage::texture, columns, MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked);
-        CHECK(fixture.execute(fixture.request({}, image, smaller)).control == "output");
-        CHECK(fixture.execute(fixture.request({}, image, untracked)).control == "output");
+        CHECK(fixture.execute(request_of({}, image, smaller)).control == "output");
+        CHECK(fixture.execute(request_of({}, image, untracked)).control == "output");
     }
 }
 
@@ -518,7 +563,7 @@ TEST_CASE("Memory too small for the copies is refused with the least that holds 
         const auto content = picture_of(noisy, side, side);
         const auto image = fixture.texture(content, Storage::texture, side);
         const auto albedo = fixture.texture(content, Storage::texture, side);
-        auto request = fixture.request({.memory = 1U << 20U}, image);
+        auto request = request_of({.memory = 1U << 20U}, image);
         request.albedo = albedo;
         const auto outcome = fixture.execute(request);
         CHECK(outcome.status == scheduling_status_out_of_memory);
