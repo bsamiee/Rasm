@@ -39,8 +39,8 @@ extension imaging_affine {
 
     public init(from source: shading_color_gamut, to target: shading_color_gamut, scale: Float = 1) {
         func wide(_ matrix: packed_float3x3) -> simd_double3x3 {
-            let columns = [matrix.c0, matrix.c1, matrix.c2].map { column in SIMD3(Double(column.x), Double(column.y), Double(column.z)) }
-            return simd_double3x3(columns)
+            func column(_ value: packed_float3) -> SIMD3<Double> { SIMD3(Double(value.x), Double(value.y), Double(value.z)) }
+            return simd_double3x3(column(matrix.c0), column(matrix.c1), column(matrix.c2))
         }
         self.init(wide(target.from_xyz) * wide(source.to_xyz) * Double(scale))
     }
