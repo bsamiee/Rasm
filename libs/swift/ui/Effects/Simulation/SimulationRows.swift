@@ -91,11 +91,12 @@ extension SimulationRow: Codable {
     public init(from decoder: any Decoder) throws(any Error) {
         let (stated, parts) = (try JSONValue(from: decoder), DesignParts.of(decoder.userInfo))
         let (name, within) = (stated["stage"]?.text ?? "Nothing", stated["within"])
-        switch (parts.kind(of: stated, by: "stage") as? any RowRecord.Type).flatMap({ record in Self.number(of: record) }) {
-        case let number?:
-            (type, record) = (number, try parts.record(.object((stated.entries ?? [:]).filter { key, _ in key != "within" })))
+        switch parts.kind(of: stated, by: "stage") as? any RowRecord.Type {
+        case let row? where Self.accepts(row):
+            try RenderingError.require(within == nil || row is any ShapedRecord.Type, .unfit, at: "\(name).within", stating: "\(name) has no shape to place in a region")
+            (type, record) = (row.number, try parts.record(.object((stated.entries ?? [:]).filter { key, _ in key != "within" })))
             place = try within.map { within throws(RenderingError) in try parts.decoded(Place.self, from: within, at: "\(name).within") }
-        case nil: throw RenderingError.refused(.init(.unfit, at: name, stating: "\(name) is no row of this list"))
+        case .some, nil: throw RenderingError.refused(.init(.unfit, at: name, stating: "\(name) is no row of this list"))
         }
     }
 
@@ -105,7 +106,7 @@ extension SimulationRow: Codable {
         try JSONValue.object(record.stated(by: parts)).stating(["stage": .string(record.name), "within": within]).encode(to: encoder)
     }
 
-    private static func number<Record: RowRecord>(of _: Record.Type) -> UInt32? { Record.Row.self == Row.self ? Record.number : nil }
+    private static func accepts<Record: RowRecord>(_: Record.Type) -> Bool { Record.Row.self == Row.self }
 }
 
 extension RowRecord where Row == Self { public static var number: UInt32 { 0 } }
