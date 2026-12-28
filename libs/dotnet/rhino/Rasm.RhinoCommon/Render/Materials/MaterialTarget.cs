@@ -170,12 +170,13 @@ public closed record MaterialTarget {
             Surfaces { Rows: var rows } surfaces => rows.Map(static row => row.Object).Distinct().Strict().MapM(id => Calls.Of(() => doc.Objects.FindId(id))).Map(owners => {
                 Seq<RhinoObject> open = owners.Filter(Takes).Strict();
                 FrozenSet<Guid> whole = rows.Filter(static row => !SurfaceTarget.IsFace(row.Face)).Map(static row => row.Object).ToFrozenSet();
+                ILookup<Guid, ComponentIndex> faces = rows.Filter(static row => SurfaceTarget.IsFace(row.Face)).ToLookup(static row => row.Object, static row => row.Face);
                 return new Change {
                     Owners = owners,
                     Objects = toSeq(open.Filter(item => whole.Contains(item.Id)).Bind(item => surfaces.Blocks is RenderMaterial.AssignToBlockChoices.Always ? Painted(item) : Seq(item))
                         .DistinctBy(static item => item.Id)).Strict(),
-                    Faces = toHashMap(open.Filter(static item => !item.IsInstanceDefinitionGeometry).Map(item => (item.Id,
-                        rows.Filter(row => row.Object == item.Id && SurfaceTarget.IsFace(row.Face)).Map(static row => row.Face).Distinct().Strict())).Filter(static row => !row.Item2.IsEmpty)),
+                    Faces = toHashMap(open.Filter(item => !item.IsInstanceDefinitionGeometry && faces.Contains(item.Id))
+                        .Map(item => (item.Id, toSeq(faces[item.Id]).Distinct().Strict()))),
                     ClearsFaces = surfaces.Faces is RenderMaterial.AssignToSubFaceChoices.Remove,
                 };
             }),

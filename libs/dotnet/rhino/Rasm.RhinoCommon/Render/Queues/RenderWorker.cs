@@ -1,4 +1,3 @@
-using System.ComponentModel.DataAnnotations;
 using System.Globalization;
 using System.Text.Json;
 using Microsoft.VisualStudio.Threading;
@@ -40,7 +39,7 @@ public enum JobFailure {
 public sealed record RenderWorker(RenderQueue Queue, Seq<RenderProgram> Programs) {
     private enum Step { Rendered, Waiting, Over }
 
-    private sealed record Place(FolderPath Folder, string Queue, HashSet<string> Programs);
+    private sealed record Place(FolderPath Folder, string Queue, HashSet<string> Partitions);
 
     private sealed record Round(RenderWorker Worker) {
         internal Step Step { get; init; }
@@ -55,20 +54,18 @@ public sealed record RenderWorker(RenderQueue Queue, Seq<RenderProgram> Programs
 
     public required TimeProvider Clock { get; init; }
     public JobFailure Failure { get; init; }
-    [Range(0, int.MaxValue)] public int FrameRetries { get => Failure is JobFailure.Last ? int.Max(1, field) : field; init; }
-    [Range(0, int.MaxValue)] public int Retries { get; init; } = 3;
+    public int FrameRetries { get => Failure is JobFailure.Last ? int.Max(1, field) : field; init; }
+    public int Retries { get; init; } = 3;
     public NodaTime.Duration Delay { get; init; } = NodaTime.Duration.FromSeconds(1);
     public NodaTime.Duration Interval { get; init; } = NodaTime.Duration.FromSeconds(3);
     public NodaTime.Duration Silence { get; init; } = NodaTime.Duration.FromSeconds(30);
-    [Range(0, int.MaxValue)] public int Lead { get; init; }
+    public int Lead { get; init; }
     public IO<bool> Stays { get; init; } = IO.pure(value: false);
     public Option<FolderPath> Tiles { get; init; }
     public Func<FilePath, DocumentSource> Open { get; init; } = static path => new DocumentSource.Window(path) { Close = OperatingSystem.IsMacOS() };
     public Func<QueueEvent, IO<Unit>> Report { get; init; } = static _ => unitIO;
 
-    internal HashSet<string> Partitions => toHashSet(Programs.Bind(static program => program.Partitions));
     internal Fin<FolderPath> Scratch => Tiles.Map(Fin.Succ).IfNone(() => Queue.Tiles);
-    private Place Here => new(Queue.Folder, Queue.Name, Partitions);
 
     // --- [CONTROL]
 
@@ -94,15 +91,19 @@ public sealed record RenderWorker(RenderQueue Queue, Seq<RenderProgram> Programs
                    select rendered;
         }, RenderQueue.Removed);
 
-    public IO<Unit> Run
-        => s_workers.Exchange(held => held.AddOrUpdate(Here, _ => Some(this), Option<RenderWorker>.None)).Using(
-            prior => prior.ContainsKey(Here) ? unitIO
-                : (from scope in IO.env
-                   from owner in WorkerId.Current
-                   from models in Scopes.Acquired(IO.lift(() => new OpenModel(scope, Open, Clock)), static model => model.Close)
-                   from ran in Queue.Use(store => Cleaned(store, owner) >> +Monad.recur(new Round(this), round => round.Worker.Served(store, owner, models, round)))
-                   select ran).Bracket(),
-            (prior, result) => when(result.IsFail && !prior.ContainsKey(Here), s_workers.Exchange(held => held.Remove(Here)).Map(unit)));
+    public IO<Unit> Run {
+        get {
+            Place here = new(Queue.Folder, Queue.Name, toHashSet(Programs.Bind(static program => program.Partitions)));
+            return s_workers.Exchange(held => held.AddOrUpdate(here, _ => Some(this), Option<RenderWorker>.None)).Using(
+                prior => prior.ContainsKey(here) ? unitIO
+                    : (from scope in IO.env
+                       from owner in WorkerId.Current
+                       from models in Scopes.Acquired(IO.lift(() => new OpenModel(scope, Open, Clock)), static model => model.Close)
+                       from ran in Queue.Use(store => Cleaned(store, owner) >> +Monad.recur(new Round(this), round => round.Worker.Served(store, owner, models, here, round)))
+                       select ran).Bracket(),
+                (prior, result) => when(result.IsFail && !prior.ContainsKey(here), s_workers.Exchange(held => held.Remove(here)).Map(unit)));
+        }
+    }
 
     private IO<Unit> Cleaned(Store store, WorkerId worker)
         => from folder in IO.lift(Scratch)
@@ -117,18 +118,18 @@ public sealed record RenderWorker(RenderQueue Queue, Seq<RenderProgram> Programs
                .IterM(static path => IO.lift(FolderPath.From(path)).Bind(RenderQueue.Removed))
            select unit;
 
-    private IO<Next<Round, Unit>> Served(Store store, WorkerId owner, OpenModel models, Round round) {
+    private IO<Next<Round, Unit>> Served(Store store, WorkerId owner, OpenModel models, Place here, Round round) {
         IO<Round> Later(Error error, NodaTime.Duration wait, Round next) => IO.lift(() => Session.Failed(error)) >> Waited(wait).Map(_ => next with { Step = Step.Rendered });
         IO<Round> taken = Alone(from now in Queue.Now
                                 from open in Queue.Unfinished(store)
                                 from stays in Stays
                                 let due = toSeq(open.Filter(row => row.VisibleAt <= now).OrderByDescending(static row => row.Priority).ThenBy(static row => row.VisibleAt).ThenBy(static row => row.Id))
-                                let first = due.Head.Filter(row => !Partitions.Contains(row.Partition) && !round.Passed.Contains(row.Id))
-                                let own = due.Filter(row => Partitions.Contains(row.Partition)).Strict()
+                                let first = due.Head.Filter(row => !here.Partitions.Contains(row.Partition) && !round.Passed.Contains(row.Id))
+                                let own = due.Filter(row => here.Partitions.Contains(row.Partition)).Strict()
                                 let next = own.Head.Filter(_ => first.IsNone && !(Accompanied(open, now, owner) && own.ForAll(row => round.Left.Contains(row.Id))))
                                 from done in next.Match(
-                                    Some: row => Claimed(store, owner, models, round.Passed, row),
-                                    None: () => IO.pure((Step: stays || open.Exists(row => Partitions.Contains(row.Partition)) ? Step.Waiting : Step.Over, Left: Option<Guid>.None)))
+                                    Some: row => Claimed(store, owner, models, here.Partitions, round.Passed, row),
+                                    None: () => IO.pure((Step: stays || open.Exists(row => here.Partitions.Contains(row.Partition)) ? Step.Waiting : Step.Over, Left: Option<Guid>.None)))
                                 select new Round(this) {
                                     Step = done.Step,
                                     Passed = first.Fold(round.Passed, static (held, row) => held.TryAdd(row.Id)),
@@ -138,11 +139,11 @@ public sealed record RenderWorker(RenderQueue Queue, Seq<RenderProgram> Programs
             | @catch(error => round.Missed < Retries && Unreachable(error), error => Later(error, Silence, round with { Missed = round.Missed + 1 }));
         return from done in taken
                from waited in when(done.Step is Step.Waiting, Waited(Interval)).As()
-               from asked in s_workers.Exchange(held => (held.Find(Here).Flatten().IsSome, done.Step) switch {
-                   (true, _) => held.SetItem(Here, Option<RenderWorker>.None),
-                   (false, Step.Over) => held.Remove(Here),
+               from asked in s_workers.Exchange(held => (held.Find(here).Flatten().IsSome, done.Step) switch {
+                   (true, _) => held.SetItem(here, Option<RenderWorker>.None),
+                   (false, Step.Over) => held.Remove(here),
                    (false, Step.Rendered or Step.Waiting) => held,
-               }).Map(held => held.Find(Here).Flatten())
+               }).Map(held => held.Find(here).Flatten())
                select asked.IsNone && done.Step is Step.Over ? Next.Done<Round, Unit>(unit) : Next.Loop<Round, Unit>(done with { Worker = asked.IfNone(this), Left = asked.IsSome ? [] : done.Left });
     }
 
@@ -160,7 +161,7 @@ public sealed record RenderWorker(RenderQueue Queue, Seq<RenderProgram> Programs
         => IO.lift(static () => FolderPath.From(Path.Join(RhinoApp.GetDataDirectory(localUser: true, forceDirectoryCreation: true), s_machine.To())))
             .Bind(folder => FilePublication.Serialized(new FolderAddress(folder), s_machine, body));
 
-    private IO<(Step Step, Option<Guid> Left)> Claimed(Store store, WorkerId owner, OpenModel models, HashSet<Guid> passed, WorkItem<Unit, Unit> next) {
+    private IO<(Step Step, Option<Guid> Left)> Claimed(Store store, WorkerId owner, OpenModel models, HashSet<string> partitions, HashSet<Guid> passed, WorkItem<Unit, Unit> next) {
         return from found in store.Run(Work.Lease(Queue.Name, owner, Silence, RenderQueue.Codec, RenderQueue.Codec, partition: Some(next.Partition)))
                from ran in found.Head.Traverse(RunLease).As()
                select (ran.IsSome ? Step.Rendered : Step.Waiting, ran.Flatten());
@@ -171,7 +172,7 @@ public sealed record RenderWorker(RenderQueue Queue, Seq<RenderProgram> Programs
                     .ToFin(Fault.Of(RhinoReason.Missing, next.Partition)).Map(program => (Program: program, Job: job)))
                 .Match(
                     Succ: read => IO.lift(() => RenderQueue.Located(read.Job)).OnMainThread.Bind(job =>
-                        use(() => new JobTurn(this, store, lease, job, read.Program, owner, passed, next.VisibleAt)).Bind(turn => turn.Run(models)).Bracket()),
+                        use(() => new JobTurn(this, store, lease, job, read.Program, owner, partitions, passed, next.VisibleAt)).Bind(turn => turn.Run(models)).Bracket()),
                     Fail: error => store.Run(lease.Finish(WorkOutcome.DeadLetter(error.Message))).Map(static _ => false))
                 .Map(left => Conversions.Present(left, lease.Id));
     }
@@ -195,8 +196,8 @@ internal sealed class OpenModel(EnvIO scope, Func<FilePath, DocumentSource> sour
            select opened.Value;
 }
 
-internal sealed class JobTurn(RenderWorker worker, Store store, Lease<JsonElement, JsonElement> lease, QueuedJob opening, RenderProgram program, WorkerId owner, HashSet<Guid> passed,
-    Instant place) : IDisposable {
+internal sealed class JobTurn(RenderWorker worker, Store store, Lease<JsonElement, JsonElement> lease, QueuedJob opening, RenderProgram program, WorkerId owner,
+    HashSet<string> partitions, HashSet<Guid> passed, Instant place) : IDisposable {
     private static readonly Atom<HashMap<Guid, JobTurn>> s_running = Atom(HashMap<Guid, JobTurn>());
     private static readonly Atom<long> s_changes = Atom(0L);
 
@@ -306,7 +307,7 @@ internal sealed class JobTurn(RenderWorker worker, Store store, Lease<JsonElemen
     private static bool Recoverable(Error error) => RhinoResults.NotCancelled(error) && !StorageReason.Fenced.IsCauseOf(error);
 
     private IO<WorkOutcome> Outcome(LeaseScope<JsonElement, JsonElement> scope, OpenModel models)
-        => Tries > int.Max(worker.Retries, worker.FrameRetries) + 1
+        => Tries > int.Max(worker.Retries, worker.FrameRetries) + 1L
             ? IO.pure(WorkOutcome.DeadLetter(_job.Value.Failure.IfNone(() => Fault.Of(RhinoReason.Unfinished, (opening.Title, Tries)).Message)))
             : (from path in IO.lift(worker.Queue.Model(opening.Submission))
                from doc in models.At(path)
@@ -318,8 +319,9 @@ internal sealed class JobTurn(RenderWorker worker, Store store, Lease<JsonElemen
         => (from shown in Scopes.Acquired(_document.SwapIO(_ => Some(doc)), _ => _document.SwapIO(static _ => None).Map(unit))
             from closing in DocumentEvents.Closing.In(doc).Within(_ => _yields.SwapIO(_ => Conversions.Present(RhinoApp.IsClosing, Returned)).Map(unit) >> Stopped)
             from plan in On(doc)(Job).Plan
-            from rendered in RhinoApp.IsRunningHeadless ? Planned(scope, doc, plan, new WorkProgress<Unit>(opening.Frames))
-                : WorkProgress.Metered<Unit>(opening.Title, opening.Frames, meter => Planned(scope, doc, plan, meter))
+            from positions in IO.lift(() => plan.Positions(_job.Value))
+            from rendered in RhinoApp.IsRunningHeadless ? Planned(scope, doc, plan, positions, new WorkProgress<Unit>(opening.Frames))
+                : WorkProgress.Metered<Unit>(opening.Title, opening.Frames, meter => Planned(scope, doc, plan, positions, meter))
             select WorkOutcome.Complete).Bracket()
             | @catch(error => error.Is(Errors.Cancelled) && _yields.Value.IsSome, _ => IO.lift(() => _yields.Value.IfNone(Returned)))
             | @catch(Recoverable, error => Failed(scope, error, worker.Failure is JobFailure.Last ? worker.FrameRetries : 0));
@@ -342,11 +344,12 @@ internal sealed class JobTurn(RenderWorker worker, Store store, Lease<JsonElemen
 
     // --- [FRAMES]
 
-    private IO<Unit> Planned(LeaseScope<JsonElement, JsonElement> scope, RhinoDoc doc, JobPlan plan, WorkProgress<Unit> meter) {
-        return IO.lift(() => plan.Continues(_job.Value)).Bind(_ => Monad.recur(0, retry => _job.ValueIO.Bind(start =>
+    private IO<Unit> Planned(LeaseScope<JsonElement, JsonElement> scope, RhinoDoc doc, JobPlan plan, HashMap<SequenceNumber, int> positions, WorkProgress<Unit> meter) {
+        Seq<JobFrame> frames = plan.Planned;
+        return Monad.recur(0, retry => _job.ValueIO.Bind(start =>
             Commits.Drawn(doc, new Redraw.Suppressed(Deferred: false, RepaintLayers: false), Pass()).Map(static _ => Next.Done<int, Unit>(unit))
                 | @catch(error => error.Is(Errors.Cancelled) && !_going.IsSet, _ => Released(scope).Map(_ => Next.Loop<int, Unit>(retry)))
-                | @catch(Recoverable, error => Again(error, _job.Value.Rendered.Count > start.Rendered.Count ? 0 : retry)))).As());
+                | @catch(Recoverable, error => Again(error, _job.Value.Rendered.Count > start.Rendered.Count ? 0 : retry)))).As();
 
         IO<Next<int, Unit>> Again(Error error, int retry)
             => worker.Failure is JobFailure.Last || retry >= worker.FrameRetries || RenderWorker.Blocked(error) ? IO.fail<Next<int, Unit>>(error)
@@ -360,7 +363,7 @@ internal sealed class JobTurn(RenderWorker worker, Store store, Lease<JsonElemen
                                                                  None: static () => static job => job with { Pending = None }))).Map(unit)).IfNone(unitIO))
                from destination in plan.Output.Traverse(output => _job.Value.Destination.Match(Some: IO.pure, None: () => output.Address(doc))).As()
                let saved = toHashSet(_job.Value.Rendered.Map(static frame => frame.Number))
-               from produced in plan.Planned.Filter(frame => !saved.Contains(frame.Position)).IterM(frame => Produced(destination, frame))
+               from produced in frames.Filter(frame => !saved.Contains(frame.Position)).IterM(frame => Produced(destination, frame))
                select unit;
 
         IO<Unit> Produced(Option<OutputAddress> destination, JobFrame frame)
@@ -381,7 +384,7 @@ internal sealed class JobTurn(RenderWorker worker, Store store, Lease<JsonElemen
         Option<JobFrame> Awaited(Error error, JobFrame frame, HashSet<SequenceNumber> read)
             => plan.RecoverFiles is null ? None
                 : error.Faults<RhinoReason>().Filter(static fault => fault.HasReason(RhinoReason.Missing)).Choose(static fault => fault.SubjectAs<(string Sequence, SequenceNumber Number)>())
-                    .Bind(absent => plan.Planned.Filter(held => held.Position == absent.Number)).Find(other => other.Position != frame.Position && !read.Contains(other.Position));
+                    .Choose(absent => positions.Find(absent.Number)).Map(index => frames[index]).Find(other => other.Position != frame.Position && !read.Contains(other.Position));
 
         IO<T> Drawn<T>(JobFrame frame, Func<Seq<StagedFile>, IO<T>> then)
             => from tiles in IO.lift(Tiled(frame))
@@ -392,7 +395,8 @@ internal sealed class JobTurn(RenderWorker worker, Store store, Lease<JsonElemen
                from shown in IO.lift(() => meter.Report((begun.Rendered.Count, opening.Title))).OnMainThread
                from told in worker.Report(new QueueEvent.Rendering(Job))
                from started in IO.lift(worker.Clock.GetTimestamp)
-               from done in plan.Job.At(frame, plan.Planned.TakeWhile(held => held.Position != frame.Position).Last.Bind(static held => held.Camera)).Render(doc, view =>
+               let index = positions[frame.Position]
+               from done in plan.Job.At(frame, index > 0 ? frames[index - 1].Camera : None).Render(doc, view =>
                    from rendered in IO.lift(worker.Clock.GetTimestamp)
                    from files in plan.Files(frame, view)
                    from kept in IO.lift(worker.Clock.GetTimestamp)
@@ -445,7 +449,7 @@ internal sealed class JobTurn(RenderWorker worker, Store store, Lease<JsonElemen
             let waiting = open.Filter(row => row.Status is WorkStatus.Ready && row.VisibleAt <= now && !passed.Contains(row.Id)).Strict()
             let next = Conversions.Present(waiting.Exists(row => row.Priority > priority), Returned)
                 || Conversions.Present(worker.Lead > 0 && saved >= worker.Lead
-                    && waiting.Exists(row => row.Priority == priority && row.Checkpoint.IsNone && worker.Partitions.Contains(row.Partition)), WorkOutcome.Retry())
+                    && waiting.Exists(row => row.Priority == priority && row.Checkpoint.IsNone && partitions.Contains(row.Partition)), WorkOutcome.Retry())
             from yielded in when(next.IsSome, _yields.SwapIO(_ => next).Map(unit) >> IO.fail<Unit>(Errors.Cancelled)).As()
             select unit;
 

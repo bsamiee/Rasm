@@ -14,17 +14,18 @@ public sealed record JobPlan(RenderJob Job, Option<FileOutput> Output, Func<JobF
     public Seq<JobFrame> Frames { get; init; }
     public Func<JobFrame, IO<Option<Seq<StagedFile>>>>? RecoverFiles { get; init; }
 
-    public Seq<JobFrame> Planned => Frames.IsEmpty ? [new JobFrame(None, None)] : Frames;
+    public Seq<JobFrame> Planned => Frames.IsEmpty ? [new JobFrame()] : Frames;
 
-    internal Fin<Unit> Continues(QueuedJob held) {
+    internal Fin<HashMap<SequenceNumber, int>> Positions(QueuedJob held) {
         Seq<JobFrame> frames = Planned;
         HashSet<SequenceNumber> saved = toHashSet(held.Rendered.Map(static frame => frame.Number));
         return from ordered in Fault.Unless(frames.Count is 1 || (frames.ForAll(static frame => frame.Number.IsSome)
                    && frames.Zip(frames.Tail).ForAll(static pair => pair.First.Position < pair.Second.Position)), RhinoReason.Invalid, frames)
-               from matched in Fault.Unless(saved.Count == held.Rendered.Count && saved.IsSubsetOf(frames.Map(static frame => frame.Position))
+               let positions = toHashMap(frames.Map(static (frame, index) => (frame.Position, index)))
+               from matched in Fault.Unless(saved.Count == held.Rendered.Count && saved.IsSubsetOf(positions.Keys)
                    && held.Pending.ForAll(pending => held.Destination.IsSome && Output.Exists(output => output.Mode == pending.Mode)
                        && frames.Exists(frame => frame.Number == pending.Number && !saved.Contains(frame.Position))), RhinoReason.Mismatched, held)
-               select unit;
+               select positions;
     }
 }
 

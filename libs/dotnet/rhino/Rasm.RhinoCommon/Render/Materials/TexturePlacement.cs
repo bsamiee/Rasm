@@ -1,4 +1,3 @@
-using System.ComponentModel.DataAnnotations;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Objects;
@@ -115,7 +114,6 @@ public sealed record DecalPlacement(Plane Frame, UnitsNet.Length Width, UnitsNet
     public Option<Cylinder> Around { get; init; }
     public DecalProjection Projection { get; init; } = DecalProjection.Forward;
 
-    [Range(0d, 1d)]
     public double Transparency { get; init; }
 
     public IO<Unit> Assign(RhinoDoc doc, RenderContent picture, Seq<Guid> objects)

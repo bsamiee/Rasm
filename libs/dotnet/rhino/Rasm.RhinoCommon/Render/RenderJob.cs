@@ -1,4 +1,3 @@
-using System.ComponentModel.DataAnnotations;
 using System.Drawing;
 using System.Globalization;
 using Microsoft.VisualStudio.Threading;
@@ -224,7 +223,7 @@ public sealed unsafe record RenderJob {
     public Option<RenderSize> Size { get; init; }
     public Option<CameraView> Camera { get; init; }
 
-    [Range(0d, 1d)] public double Overscan { get; init; }
+    public double Overscan { get; init; }
 
     public Option<PictureTiles> Tiles { get; init; }
     public Seq<MaterialOverride> Materials { get; init; }

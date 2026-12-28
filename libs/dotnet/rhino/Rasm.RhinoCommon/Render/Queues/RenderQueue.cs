@@ -27,7 +27,10 @@ public sealed record RenderQueue(StoreAddress Address, FolderPath Folder, IO<Ins
 
     public string Name { get; init; } = "renders";
 
-    public static RenderQueue In(FolderPath folder) => new(new FolderAddress(folder), folder, new FolderAddress(folder).Clock);
+    public static RenderQueue In(FolderPath folder) {
+        FolderAddress address = new(folder);
+        return new(address, folder, address.Clock);
+    }
 
     // --- [CODECS]
 
@@ -87,7 +90,8 @@ public sealed record RenderQueue(StoreAddress Address, FolderPath Folder, IO<Ins
     internal IO<Seq<QueuedJob>> Read(Store store, Seq<RenderProgram> programs)
         => from jobs in Forecast(store, programs)
            from running in RenderWorker.Running
-           let current = jobs.Map(job => job.Ended ? job : running.Find(drawn => drawn.Id == job.Id).Map(drawn => job with { State = drawn.State }).IfNone(job))
+           let states = toHashMap(running.Map(static drawn => (drawn.Id, drawn.State)))
+           let current = jobs.Map(job => job.Ended ? job : states.Find(job.Id).Map(state => job with { State = state }).IfNone(job))
            from located in IO.lift(() => current.Map(Located).Strict()).OnMainThread
            select located;
 
@@ -135,11 +139,12 @@ public sealed record RenderQueue(StoreAddress Address, FolderPath Folder, IO<Ins
 
     public IO<bool> MoveToFront(params Seq<Guid> ids)
         => Use(store => Unfinished(store).Bind(open => {
-            int most = open.Filter(row => !ids.Exists(id => id == row.Id)).Fold(0, static (top, row) => int.Max(top, row.Priority));
-            return ids.Map((id, index) => (Row: open.Find(row => row.Id == id), Priority: int.CreateSaturating((long)most + ids.Count - index)))
-                .MapM(next => next.Row.Match(
-                    Some: row => store.Run(Work.Release(Name, row.Id, new ReleaseAction.Prioritize(next.Priority))),
-                    None: static () => IO.pure(value: false)))
+            HashSet<Guid> chosen = toHashSet(ids);
+            (Seq<WorkItem<Unit, Unit>> moving, Seq<WorkItem<Unit, Unit>> left) = open.Partition(row => chosen.Contains(row.Id));
+            HashSet<Guid> found = toHashSet(moving.Map(static row => row.Id));
+            int most = left.Fold(0, static (top, row) => int.Max(top, row.Priority));
+            return ids.Map((id, index) => (Id: id, Priority: int.CreateSaturating((long)most + ids.Count - index)))
+                .MapM(next => found.Contains(next.Id) ? store.Run(Work.Release(Name, next.Id, new ReleaseAction.Prioritize(next.Priority))) : IO.pure(value: false))
                 .Map(static moved => moved.ForAll(identity));
         }));
 
