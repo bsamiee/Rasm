@@ -32,6 +32,14 @@ public sealed record ArchOrder {
         => toSeq(Range(1, count)).Map(ring => order with { Kind = order.Kind with { Projection = order.Kind.Projection - (count - ring) * step } }).Strict();
 }
 
+[Description("Upright lines a ring ends on where the ring of a neighbor comes to them over a pier, as far out from each foot of the clear span as they stand. A ring runs on where none is stated")]
+public sealed record RingEnds(Option<double> Left = default, Option<double> Right = default) {
+    [Description("The stone at the foot comes to the line itself, to be one with that of the neighbor. Every other stone keeps half a joint from it")]
+    public bool Shared { get; init; }
+
+    public RingEnds Scaled(double along) => this with { Left = Left.Map(line => line * along), Right = Right.Map(line => line * along) };
+}
+
 [Description("How the stones of an arch are cut and laid, in one unit of length. RingSection takes shares of the clear span")]
 public sealed record ArchRing(
     [property: Description("Thickness at the crown")] double Crown,

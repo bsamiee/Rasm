@@ -218,11 +218,12 @@ public sealed class InterfaceTests(Fixtures fixtures) {
     }
 
     [Fact]
-    public void ThickeningTheFeetMayWidenAnAutomaticPierButCannotOverlapAFixedOne() {
+    public void ThickeningTheFeetWidensAnAutomaticPierAndEndsTheRingsOverAFixedOne() {
         Arch arch = Springings.Semicircle with { Ring = new ArchRing(1d, 2d), Row = new Arcade(2) };
         Arch wider = ArchParameters.Foot.Written(InMetres(arch), 1.5).ThrowIfFail().Arch;
         RhinoHost.PointsClose(new(8d, 0d, 0d), wider.Stood[1].Span.Start, 1e-9);
-        Expect.FailedReason(ArchParameters.Foot.Written(InMetres(arch with { Row = new Arcade(2) { Piers = [2d] } }), 1.5), ArchReason.RingsOverlap);
+        Arch ended = ArchParameters.Foot.Written(InMetres(arch with { Row = new Arcade(2) { Piers = [2d] } }), 1.5).ThrowIfFail().Arch;
+        Assert.All([ended.Stood[0].Ends.Right, ended.Stood[1].Ends.Left], static line => Assert.Equal(1d, line.IfNone(0d), 1e-9));
     }
 
     // --- [HANDLES]
@@ -248,7 +249,7 @@ public sealed class InterfaceTests(Fixtures fixtures) {
             { ArchParameters.Foot.Key, 0.25, 0.249, MasonryReason.FootBreaks },
             { ArchParameters.Depth.Key, -0.05, -0.049, ArchReason.DepthClosed },
             { ArchParameters.Joint.Key, double.Tau / 9d, 0.70, MasonryReason.JointsWide },
-            { ArchParameters.Pier.Key, 2d, 1.999, ArchReason.RingsOverlap },
+            { ArchParameters.Pier.Key, 0d, -0.001, ArchReason.PierUnmeasured },
             { ArchParameters.Tilt.Key, double.Pi, 3.15, ArchReason.FlatOnFloor },
             { ArchParameters.KeyWidth.Key, 0.5, 0.49, MasonryReason.KeystoneNarrow },
             { ArchParameters.KeyWidth.Key, 2d, 2.01, MasonryReason.KeystoneWide },

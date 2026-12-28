@@ -561,7 +561,9 @@ internal static class ArchParts {
         },
         Part(ArchParameters.Bays, Row) with { Follows = static state => state.Bays > 1 ? Readout.Of($"pier {Readout.Length(state.Pier)}") : new Readout() },
         Typed(ArchParameters.Piers) with { Offered = static state => state.Bays > 1 },
-        Part(ArchParameters.Pier, Piers) with { Offered = static state => state.Bays > 1, Follows = static state => Readout.Of($"{ThrustSolutions.Numbered(state.Bays)} arches") },
+        Part(ArchParameters.Pier, Piers) with { Offered = static state => state.Bays > 1, Follows = static state => state.Arch.RingsMeet
+            ? "rings end over the pier" : Readout.Of($"{ThrustSolutions.Numbered(state.Bays)} arches") },
+        Typed(ArchParameters.OneSpringer) with { Offered = static state => state.Bays > 1 && state.Arch.Ring.IsSome && state.Arch.RingsMeet },
         s_stones, Typed(ArchParameters.Type), Typed(ArchParameters.Name),
         Typed(ArchParameters.Heading) with { Offered = static state => state.Arch.Row.Rail.IsNone && state.Arch.Wall.IsNone },
         Typed(ArchParameters.Crown) with { Offered = static state => state.Type.Crowns.Count > 1 },

@@ -10,6 +10,7 @@ using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Modeling;
 using Rasm.RhinoCommon.Modeling.Curves;
+using Rasm.RhinoCommon.Modeling.Placement;
 using Rasm.RhinoCommon.Modeling.Solids;
 using Rasm.RhinoCommon.Units;
 using Rhino.Collections;
@@ -58,7 +59,7 @@ internal sealed record ArchStone(Arch Bay, MasonryUnit Unit) {
     public Fin<Unit> Describe(ObjectAttributes attributes, int row, Option<double> volume = default) {
         ArchivableDictionary data = new();
         UnitKind kind = Unit.Kind with { Projection = 0d };
-        string role = kind == UnitKind.Key ? "Keystone" : kind == UnitKind.Voussoir ? "Voussoir" : kind != UnitKind.Jamb ? kind.Name : Unit.Address.Place < 0 ? "Left jamb" : "Right jamb";
+        string role = kind == UnitKind.Key ? "Keystone" : kind == UnitKind.Springer ? "Springer" : kind == UnitKind.Voussoir ? "Voussoir" : kind != UnitKind.Jamb ? kind.Name : Unit.Address.Place < 0 ? "Left jamb" : "Right jamb";
         return Fault.Unless(data.Set("Bay", row + 1) && data.Set(nameof(UnitAddress.Layer), Unit.Address.Layer) && data.Set(nameof(UnitAddress.Course), Unit.Address.Course) && data.Set(nameof(UnitAddress.Place), Unit.Address.Place)
             && data.Set("Role", role) && volume.ForAll(held => data.Set(nameof(VolumeMassProperties.Volume), held)) && (Unit.Beds is not [var start, var end] || Measured(start, end))
             && attributes.UserDictionary.Set("Stone", data), RhinoReason.Unwritable, (row, Unit.Address));
@@ -140,7 +141,33 @@ internal static class ArchGeometry {
     public static Fin<Seq<(int Row, ArchStone Stone)>> Laid(Conditions conditions, Arch arch)
         => from bays in Bays(arch)
            from laid in bays.Traverse(bay => ArchStone.Of(bay, conditions.Tolerances.Absolute)).As()
-           select laid.Map(static (stones, row) => stones.Map(stone => (Row: row, Stone: stone))).Flatten().Strict();
+           select Sprung(laid.Strict(), conditions.Tolerances.Absolute).Map(static (stones, row) => stones.Map(stone => (Row: row, Stone: stone))).Flatten().Strict();
+
+    [Description("The stones of a row, those at the foot of two neighbors made one where the row shares its springers. The arch on the left keeps it")]
+    private static Seq<Seq<ArchStone>> Sprung(Seq<Seq<ArchStone>> bays, double tolerance) {
+        return toSeq(Range(0, int.Max(0, bays.Count - 1))).Fold(bays, (held, bay) => (
+            from near in Foot(held[bay], static stone => stone.Bay.Ends.Right, 1d)
+            from far in Foot(held[bay + 1], static stone => stone.Bay.Ends.Left, -1d)
+            from one in Joined(near, far, tolerance)
+            select held.Map((row, index) => index == bay ? row.Map(stone => ReferenceEquals(stone, near) ? one : stone).Strict()
+                : index == bay + 1 ? row.Filter(stone => !ReferenceEquals(stone, far)).Strict() : row).Strict()).IfNone(held));
+
+        Option<ArchStone> Foot(Seq<ArchStone> row, Func<ArchStone, Option<double>> line, double side)
+            => row.Head.Filter(static first => first.Bay.Ends.Shared).Bind(first => line(first).Map(reach => 0.5d + (reach - tolerance) / first.Bay.Length)).Bind(edge =>
+                toSeq(row.Filter(stone => double.Max(side * stone.Unit.Face.Bounds.Min.X, side * stone.Unit.Face.Bounds.Max.X) >= edge && !stone.Unit.Beds.IsEmpty)
+                    .OrderBy(static stone => stone.Unit.Face.Bounds.Min.Y).ThenBy(static stone => stone.Unit.Address.Course)).Head);
+    }
+
+    private static Option<ArchStone> Joined(ArchStone near, ArchStone far, double tolerance) {
+        Arch bay = near.Bay;
+        Complex origin = Into(Complex.Zero);
+        bool alike = Seq(near, far).ForAll(static stone => stone.Bay.Ring.ForAll(static ring => ring.Square)) && double.Abs(near.Through.T0 - far.Through.T0) <= tolerance
+            && double.Abs(near.Through.T1 - far.Through.T1) <= tolerance;
+        return alike && near.Unit.Face.Union(far.Unit.Face.Placed(origin, Into(Complex.One) - origin), tolerance / bay.Length) is [{ Holes.IsEmpty: true } face]
+            ? Some(near with { Unit = MasonryUnit.Of(UnitKind.Springer, near.Unit.Address, face, Complex.ImaginaryOne) with { Depth = near.Unit.Depth, Work = near.Unit.Work } }) : None;
+
+        Complex Into(Complex at) => far.Bay.At(at).ToComplex(bay.Facing) / bay.Length;
+    }
 
     public static IO<Shapes<Brep>> Stones(Conditions conditions, Arch arch)
         => IO.lift(() => Laid(conditions, arch)).Bind(rows => Scopes.Transfer(rows.Map(row => Solid(conditions, row.Stone)))).Map(static solids => new Shapes<Brep>(solids));

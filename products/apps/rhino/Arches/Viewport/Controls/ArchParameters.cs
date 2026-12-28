@@ -274,11 +274,18 @@ internal static class ArchParameters {
     public static Property<ArchState, double> Pier { get; } = Length(
         Property.Of(static (ArchState state) => state.Pier, static (state, pier) => state.Arch.Rowed(state.Arch.Row with { Piers = Paced(state.Arch, pier) }).Map(state.With)),
         static state => {
-            double least = state.Arch.PierLimit;
-            return Scale.Length.Above(least > 0d ? Limit.Of(least, ArchReason.RingsOverlap) : (Limit)0d) with {
-                Detents = [new(least, least > 0d ? "Rings meet" : "Feet meet"), new(state.Span / 4d, "Quarter of the span"), new(state.Span / 2d, "Half the span")],
+            (double least, double meeting) = (state.Arch.PierLimit, state.Arch.PierMeeting);
+            return Scale.Length.Above(least > 0d ? Limit.Of(least, ArchReason.RingsOverlap) : Limit.Of(0d, ArchReason.PierUnmeasured)) with {
+                Detents = [new(meeting, meeting > 0d ? "Rings meet" : "Feet meet"), .. meeting > least ? Seq(new Detent(least, least > 0d ? "Openings meet" : "Feet meet")) : [], new(state.Span / 4d, "Quarter of the span"), new(state.Span / 2d, "Half the span")],
             };
         });
+
+    public static Property<ArchState, bool> OneSpringer { get; } = Property.Of(static (ArchState state) => state.Arch.Row.SharesSpringers,
+        static (state, shared) => state.Arch.Rowed(state.Arch.Row with { SharesSpringers = shared }).Map(state.With)) with {
+        Key = new Key.Named(nameof(OneSpringer)),
+        Name = "One springer",
+        Help = "Over a pier narrower than the rings beside it, one stone cut to a point carries both arches. Off, a joint stands on the line between them",
+    };
 
     [Description("Width of the opening before a pier. It moves the pier, and all others stay where they are")]
     public static Property<ArchState, double> PierPlace(int bay)

@@ -13,6 +13,10 @@ internal sealed record Arcade(int Bays = 1) {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public Seq<double> Piers { get; init; }
     public Option<ArcadeRail> Rail { get; init; }
+
+    [Description("Over a pier too narrow for the rings beside it, one stone at the foot serves both")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool SharesSpringers { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public Seq<Option<Arch>> Own { get; init; }
 

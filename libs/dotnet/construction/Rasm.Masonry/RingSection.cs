@@ -14,6 +14,8 @@ namespace Rasm.Masonry;
 [Description("A ring of stones on an arch, its lengths as shares of the clear span. Stations run along the soffit, 0 at the left foot, 1 at the crown and 2 at the right foot")]
 public sealed class RingSection {
     internal const double Drawn = 1e-5;
+    private const double Beyond = 1e2;
+    private const double Sliver = 0.02;
 
     [Description("An order in its place: its layer through the wall, the headers of its layer laid before it, and how far each of its own runs from the soffit")]
     private sealed record Course(ArchOrder Order, int Layer, int Before, Seq<(RingDistance Low, RingDistance High)> Headers);
@@ -33,6 +35,9 @@ public sealed class RingSection {
 
     public ArchRing Ring { get; }
 
+    [Description("Where neighbors end the ring over a pier")]
+    public RingEnds Ends { get; }
+
     private ArchProfile Profile { get; }
 
     [Description("The point every joint of a flat arch runs to")]
@@ -48,8 +53,8 @@ public sealed class RingSection {
     [Description("Where each stone begins and ends, a joint apart")]
     public Seq<(double From, double To)> Spans { get; }
 
-    private RingSection(ArchShape shape, ArchRing ring) {
-        (Shape, Profile, Aim) = (shape, shape.Profile, shape.Type.Aim(ring.Slope));
+    private RingSection(ArchShape shape, ArchRing ring, RingEnds ends) {
+        (Shape, Profile, Aim, Ends) = (shape, shape.Profile, shape.Type.Aim(ring.Slope), ends);
         _lines = new(shape, ring);
         int count = ring.Count;
         double gap = ring.Joint / _lines.Length;
@@ -98,7 +103,7 @@ public sealed class RingSection {
     }
 
     [Description("A ring that can be laid on the arch, or the first limit it passes: its thickness, then its stones and keystone, then its abutments, courses and joints. Lengths are shares of the clear span")]
-    public static Fin<RingSection> Of(ArchShape shape, ArchRing ring, double tolerance = ArchProfile.Tolerance) {
+    public static Fin<RingSection> Of(ArchShape shape, ArchRing ring, double tolerance = ArchProfile.Tolerance, Option<RingEnds> ends = default) {
         bool flat = shape.Type.HasSkewback;
         return ring switch {
             _ when !(ring.Crown > tolerance) => Fault.Of(MasonryReason.RingClosed, ring.Crown),
@@ -118,7 +123,7 @@ public sealed class RingSection {
             { Level: not (>= 0d and < 1d) } => Fault.Of(MasonryReason.CoursesLevel, ring.Level),
             _ when ring.Orders.ForAll(static order => order.Pieces.IsSome) => Fault.Of(MasonryReason.NothingBears, ring.Orders.Count),
             { Joint: not >= 0d } => Fault.Of(MasonryReason.JointClosed, ring.Joint),
-            _ => new RingSection(shape, ring) switch {
+            _ => new RingSection(shape, ring, ends.IfNone(static () => new RingEnds())) switch {
                 var section when !section.Spans.ForAll(static span => span.From < span.To) => Fault.Of(MasonryReason.JointsWide, ring.Joint),
                 var section when !section._courses.Bind(static course => course.Headers).ForAll(header =>
                         header.High.Crown - header.Low.Crown > tolerance && header.High.Foot - header.Low.Foot > tolerance)
@@ -238,7 +243,23 @@ public sealed class RingSection {
 
     public Seq<Complex> Outline(double floor) {
         Seq<Complex> jamb = floor < 0d ? [JambAt(floor), new(ArchProfile.Foot.Real, floor)] : [];
-        return (Profile.Line.Sampled() + jamb.Rev().Map(static at => -Complex.Conjugate(at)) + Roof.Rev() + jamb + ArchProfile.Foot).Strict();
+        Seq<Complex> whole = (Profile.Line.Sampled() + jamb.Rev().Map(static at => -Complex.Conjugate(at)) + Roof.Rev() + jamb + ArchProfile.Foot).Strict();
+        Seq<ArcPolygon> cuts = Cuts(0d);
+        return cuts.IsEmpty ? whole : toSeq(cuts.Fold(Seq(new ArcPolygon(whole.Init.Map(static at => new ArcVertex(at)).Strict())), static (held, cut) => held.Bind(part => part.Difference(cut, Drawn)).Strict())
+            .OrderByDescending(static part => part.Area)).Head.Map(static part => part.Flattened(Drawn)[0]).IfNone(whole);
+    }
+
+    [Description("What lies past the lines the ring ends on, and the gap before them")]
+    private Seq<ArcPolygon> Cuts(double gap)
+        => (Ends.Left.Map(line => ArcPolygon.Rectangle(-Beyond, -Beyond, ArchProfile.Foot.Real - line + gap, Beyond)).ToSeq()
+            + Ends.Right.Map(line => ArcPolygon.Rectangle(-ArchProfile.Foot.Real + line - gap, -Beyond, Beyond, Beyond)).ToSeq()).Strict();
+
+    [Description("What the lines leave of a unit. A sliver no mason would lay goes")]
+    private Seq<MasonryUnit> Ended(MasonryUnit unit, double tolerance) {
+        bool shared = Ends.Shared && unit.IntradosSides > 0 && unit.Address.Course == _courses[_first].Before && unit.Face.Bounds.Min.Y <= tolerance;
+        return toSeq(Cuts(shared ? 0d : Ring.Joint / 2d).Filter(cut => cut.Bounds.Max.X > unit.Face.Bounds.Min.X && cut.Bounds.Min.X < unit.Face.Bounds.Max.X)
+            .Fold(Seq(unit), (held, cut) => held.Bind(part => part.Less(cut, tolerance)).Strict()).Filter(part => part.Face.Area > Sliver * unit.Face.Area)
+            .OrderByDescending(static part => part.Face.Area)).Take(1).Strict();
     }
 
     [Description("Outline of the ring and what it spans down to a floor, grown by the joint around it")]
@@ -252,7 +273,8 @@ public sealed class RingSection {
 
     [Description("Every unit as it is laid, from the left foot: that jamb upward, each order from the soffit out, and the other jamb down. Edges follow the arch to the tolerance")]
     public Seq<MasonryUnit> Units(double tolerance, double floor = 0d)
-        => (Jambs(floor, -1) + _laid.GetOrAdd(tolerance, held => _courses.Map((course, index) => Laid(course, index, held)).Flatten().Strict()) + Jambs(floor, 1).Rev()).Strict();
+        => (Jambs(floor, -1).Bind(unit => Ended(unit, tolerance)) + _laid.GetOrAdd(tolerance, held => _courses.Map((course, index) => Laid(course, index, held)).Flatten().Bind(unit => Ended(unit, held)).Strict())
+            + Jambs(floor, 1).Rev().Bind(unit => Ended(unit, tolerance))).Strict();
 
     private Seq<MasonryUnit> Laid(Course course, int index, double tolerance) {
         Option<int> key = Middle.Filter(_ => Ring.Keystone && course.Layer == _courses[_first].Layer);

@@ -15,6 +15,9 @@ public sealed record UnitKind(string Name, double Projection = 0d) {
     public static UnitKind Voussoir { get; } = new("voussoir");
     public static UnitKind Key { get; } = new("key");
     public static UnitKind Jamb { get; } = new("jamb");
+
+    [Description("The stone at the foot two neighbors share over a pier")]
+    public static UnitKind Springer { get; } = new("springer");
 }
 
 public readonly record struct UnitAddress(int Place, int Course, int Layer = 0) {
@@ -94,10 +97,16 @@ public sealed record MasonryUnit(UnitKind Kind, UnitAddress Address, ArcPolygon 
         };
     }
 
-    [Description("What an opening leaves of the unit, each part numbered and all of one identity")]
+    [Description("What an opening leaves of the unit, each part numbered and all of one identity. A stone of a ring that keeps its whole intrados stays one, its beds as long as they are left")]
     public Seq<MasonryUnit> Less(ArcPolygon opening, double tolerance) {
         Seq<ArcPolygon> faces = Face.Difference(opening, tolerance);
-        return faces.Map((face, index) => this with { Face = face, Piece = faces.Count * Piece + index, IntradosSides = 0 }).Strict();
+        return faces.Map((face, index) => Left(face) with { Piece = faces.Count * Piece + index }).Strict();
+
+        MasonryUnit Left(ArcPolygon face)
+            => (IntradosSides is 0 ? None : toSeq(Range(0, face.Shell.Count)).Find(first => toSeq(Range(0, IntradosSides + 1)).ForAll(corner =>
+                    Complex.Abs(face.Shell[(first + corner) % face.Shell.Count].Position - Face.Shell[corner].Position) <= tolerance))).Match(
+                Some: first => this with { Face = new ArcPolygon((face.Shell.Skip(first) + face.Shell.Take(first)).Strict(), face.Holes) },
+                None: () => this with { Face = face, IntradosSides = 0 });
     }
 
     // --- [MAKING]
