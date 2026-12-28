@@ -149,9 +149,7 @@ inline auto material_forming::shaped(const Surface_state held, const Dual<2> wea
         const uint stream = branch(strands.seed, held.element);
         const Dual<2> stray = tear > 0.0F ? ruggedness(held.stock, 2.0F * farthest_deviation * strands.length, raggedness, branch(stream, 1U)) * tear : Dual<2>();
         const Dual<2> drag = undulation(held.stock, strands.length, branch(stream, 2U));
-        const Dual<2> pressure = exp(drag * variation);
-        const Tooled_relief mark = strands.drawn<material_strand_tooled, Tooled_relief>(face.steered(stray));
-        return Tooled_relief{mark.height * pressure, mark.spread * (pressure.value * pressure.value)};
+        return strands.relief<material_strand_tooled>(face.steered(stray)) * exp(drag * variation);
     };
     const auto split = [&] {
         const float apart = 2.0F * farthest_deviation * metal::max(reach, finest_relief);
@@ -159,13 +157,12 @@ inline auto material_forming::shaped(const Surface_state held, const Dual<2> wea
         const Dual<2> distance = across - apart * metal::rint(across.value / apart) + ruggedness(held.stock, farthest_deviation * reach, raggedness, branch(seed, 4U)) * tear;
         return power_cap(distance * (2.0F / gape), 1.0F, true) * (-0.5F * gape * farthest_deviation);
     };
-    const Tooled_relief struck = (marks.active() ? tooled(marks) : Tooled_relief{}) + (creases.active() ? tooled(creases) : Tooled_relief{});
+    const Dual<2> struck = (marks.active() ? tooled(marks) : Dual<2>()) + (creases.active() ? tooled(creases) : Dual<2>());
     const Dual<2> breakage = dried.x < cracked && gape > 0.0F ? split() : Dual<2>();
-    const Dual<2> displaced = struck.height * strength + breakage;
+    const Dual<2> displaced = struck * strength + breakage;
     const Dual<2> swell_relief = swell > 0.0F ? ruggedness(held.stock, reach, raggedness, branch(seed, 1U)) * swell : Dual<2>();
     const Dual<2> exposed = skin > 0.0F ? mix(wear, 1.0F, unit_coverage(displaced + skin)) : wear;
-    const auto surface = roughened(held.surface, struck.spread * (strength.value * strength.value), held.stock);
-    const Surface_state face_clay = held.with<&Surface_state::surface, &Surface_state::wear>(surface, exposed.value).raised(displaced + swell_relief);
+    const Surface_state face_clay = held.with<&Surface_state::wear>(exposed.value).raised(displaced + swell_relief);
     const auto sanded = [&] {
         const Dual<2> patch = (1.0F - exposed) * exceeding(ruggedness(held.stock, reach, raggedness, branch(seed, 5U)), -0.4F, 1.5F);
         return sand.settled(face_clay, patch);
