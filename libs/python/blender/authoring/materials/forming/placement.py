@@ -11,13 +11,6 @@ from bl_ui.space_view3d import VIEW3D_MT_object_context_menu
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
-from rasm.nodes.expressions.values import Expr
-from rasm.nodes.groups.definitions import NodeGroup
-from rasm.nodes.groups.functions import GroupFunction
-from rasm.nodes.interfaces.controls import item_key
-from rasm.nodes.trees.insertion import insert_group, insert_on_links
-from rasm.nodes.trees.keys import KeyedTree
-from rasm.nodes.trees.sockets import set_defaults
 
 from rasm.addons.addon import Addon
 from rasm.addons.operators.calls import OperatorCall
@@ -32,8 +25,8 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.units import length_scale
 from rasm.datablocks.rna.values import Value
-from rasm.editors.elements.menus import Append, Menu, Submenus
-from rasm.editors.layout.buttons import OperatorButton
+from rasm.editors.interface.buttons import Button
+from rasm.editors.interface.menus import Append, Menu
 from rasm.materials.forming.aggregates import Aggregate, Fractures, Matrix, Patches, Spots
 from rasm.materials.forming.ceramics import Firing, Forming, Glaze, GlazeSpeckle
 from rasm.materials.forming.concrete import Formwork, Lifts, Paste, Ties, WoodGrain
@@ -52,9 +45,16 @@ from rasm.materials.weathering.deposits import Dust, Growth, Leaks
 from rasm.materials.weathering.erosion import Abrasion, Erosion
 from rasm.materials.weathering.liquids import Water
 from rasm.materials.weathering.storms import storm
+from rasm.nodes.expressions.values import Expr
 from rasm.nodes.geometry.modifiers import attach_modifier
+from rasm.nodes.groups.definitions import NodeGroup
+from rasm.nodes.groups.functions import GroupFunction
+from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.trees.editing import emptied, group_tree, new_node, tree_of
+from rasm.nodes.trees.insertion import insert_group, insert_on_links
+from rasm.nodes.trees.keys import KeyedTree
 from rasm.nodes.trees.links import links_of, new_link
+from rasm.nodes.trees.sockets import set_defaults
 from rasm.records.faults import combined, completed, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.names import label
@@ -150,9 +150,8 @@ class ProcessPlacement(msgspec.Struct, frozen=True):
             start_formed_material,
             displace_formed_material,
             rain_on_object,
-            menu,
-            Append(target=NODE_MT_add, rows=(menu.opener(),), condition=Some(editor)),
-            Append(target=VIEW3D_MT_object_context_menu, rows=(menu.opener(),), condition=Some(ACTIVE_OBJECT)),
+            Append(target=NODE_MT_add, items=(Button(menu),), condition=editor),
+            Append(target=VIEW3D_MT_object_context_menu, items=(Button(menu),), condition=ACTIVE_OBJECT),
         ))
 
 
@@ -417,11 +416,11 @@ def rain_on_object(call: Call) -> Outcome[OperatorResult]:
 
 def _process_menu() -> Menu:
     """Processes by the trade they belong to, the materials to start from, and the nodes that read them."""
-    recipes = (("materials", OperatorButton(target=OperatorCall(start_formed_material, {"recipe": key}), keywords={"text": label(key)})) for key in RECIPES)
-    processes = ((kind.__module__.rpartition(".")[2], OperatorButton(target=OperatorCall(place_material_process, {"process": key}), keywords={"text": label(key)})) for key, kind in _KEYS.items())
-    readings = (("surfaces", OperatorButton(target=OperatorCall(place_surface_node, {"reading": key}), keywords={"text": label(key)})) for key in _READINGS)
-    mesh = (("mesh", OperatorButton(target=displace_formed_material)), ("mesh", OperatorButton(target=rain_on_object)))
-    return Menu(key="material_processes", description="Form a material from the processes it went through", body=Submenus(entries=(*recipes, *processes, *readings, *mesh), search=True))
+    recipes = (("materials", Button(OperatorCall(start_formed_material, {"recipe": key}), text=label(key))) for key in RECIPES)
+    processes = ((kind.__module__.rpartition(".")[2], Button(OperatorCall(place_material_process, {"process": key}), text=label(key))) for key, kind in _KEYS.items())
+    readings = (("surfaces", Button(OperatorCall(place_surface_node, {"reading": key}), text=label(key))) for key in _READINGS)
+    mesh = (("mesh", Button(displace_formed_material)), ("mesh", Button(rain_on_object)))
+    return Menu.grouped((*recipes, *processes, *readings, *mesh), key="material_processes", description="Form a material from the processes it went through", search=True)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
