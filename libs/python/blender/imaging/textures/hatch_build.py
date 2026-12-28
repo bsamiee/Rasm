@@ -20,10 +20,10 @@ class MaterialLibraryHook(BuildHookInterface[BuilderConfig]):
 
     @override
     def initialize(self, version: str, build_data: dict[str, object]) -> None:
-        """Packages one native build as a platform wheel, or the listing alone as a wheel for any platform."""
+        """Packages one native build as a platform wheel, or the listing alone as a wheel for any platform, which `WHEEL_PLATFORM=any` asks for where both build."""
         if version != "standard":
             return
-        native = self.config["platform"] == f"{sys.platform}-{platform.machine()}"
+        native = self.config["platform"] == os.environ.get("WHEEL_PLATFORM", f"{sys.platform}-{platform.machine()}")
         if native and self.target_name == "wheel":
             build_data.update(pure_python=False, tag=f"py3-none-{next(mac_platforms(self._oldest_system()))}")
 

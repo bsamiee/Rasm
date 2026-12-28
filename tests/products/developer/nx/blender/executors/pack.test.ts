@@ -179,9 +179,17 @@ describe('registry wheels', () => {
 });
 
 describe('workspace libraries', () => {
+    const library = (name: string, dependencies: readonly string[] = []) => `${pyproject(`${name}-lib`, dependencies)}import-names = ["demo.${name}"]\nimport-namespaces = ["demo"]\n\n[build-system]\nrequires = ["uv_build"]\nbuild-backend = "uv_build"\n`;
+    const libraryFiles = (name: string) => ({ [`libs/${name}/project.json`]: Formatter.formatJson({ name: `${name}-lib`, targets: { build: { executor: 'nx:noop', outputs: [`{workspaceRoot}/built/${name}`] } } }), [`libs/${name}/demo/${name}/__init__.py`]: 'ORIGIN = "source"\n' });
+    const wheel = (workspace: Workspace, name: string, tag = 'py3-none-any', files: Record.ReadonlyRecord<string, string> = {}) =>
+        workspace.zip(`built/${name}/${name}_lib-1.2.3-${tag}.whl`, {
+            [`demo/${name}/__init__.py`]: 'ORIGIN = "build"\n',
+            ...Record.mapEntries(files, (content, path) => [`demo/${name}/${path}`, content]),
+            [`${name}_lib-1.2.3.dist-info/METADATA`]: `Metadata-Version: 2.5\nName: ${name}-lib\nVersion: 1.2.3\nImport-Name: demo.${name}\nImport-Namespace: demo\n`,
+            [`${name}_lib-1.2.3.dist-info/WHEEL`]: `Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: ${tag}\n`,
+        });
+
     it('are vendored from the wheels the builds of its whole closure wrote, and refused when one build wrote none', async ({ workspace }) => {
-        const library = (name: string, dependencies: readonly string[] = []) => `${pyproject(`${name}-lib`, dependencies)}import-names = ["demo.${name}"]\nimport-namespaces = ["demo"]\n\n[build-system]\nrequires = ["uv_build"]\nbuild-backend = "uv_build"\n`;
-        const libraryFiles = (name: string) => ({ [`libs/${name}/project.json`]: Formatter.formatJson({ name: `${name}-lib`, targets: { build: { executor: 'nx:noop', outputs: [`{workspaceRoot}/built/${name}`] } } }), [`libs/${name}/demo/${name}/__init__.py`]: 'ORIGIN = "source"\n' });
         workspace
             .install(PLUGIN)
             .write({
@@ -194,20 +202,14 @@ describe('workspace libraries', () => {
                 'libs/direct/pyproject.toml': library('direct', ['transitive-lib']),
                 'libs/transitive/pyproject.toml': library('transitive'),
             });
-        const wheel = (name: string) =>
-            workspace.zip(`built/${name}/${name}_lib-1.2.3-py3-none-any.whl`, {
-                [`demo/${name}/__init__.py`]: 'ORIGIN = "build"\n',
-                [`${name}_lib-1.2.3.dist-info/METADATA`]: `Metadata-Version: 2.5\nName: ${name}-lib\nVersion: 1.2.3\nImport-Name: demo.${name}\nImport-Namespace: demo\n`,
-                [`${name}_lib-1.2.3.dist-info/WHEEL`]: 'Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n',
-            });
         await Effect.runPromise(lock(workspace, 'environment'));
-        await wheel('direct');
+        await wheel(workspace, 'direct');
         const graph = await workspace.graph(blender, { outputPath: 'packed' });
         const task = { graph, project: 'marker-tools', target: 'pack' };
 
         await expect(workspace.execute(packExecutor, task)).rejects.toThrow(/no build wrote a wheel of transitive-lib/v);
 
-        await wheel('transitive');
+        await wheel(workspace, 'transitive');
         await workspace.execute(packExecutor, task);
 
         const packed = Record.fromEntries(await Effect.runPromise(entries(join(workspace.root, 'packed/marker_tools-1.2.3.zip'))));
@@ -217,5 +219,32 @@ describe('workspace libraries', () => {
             'ORIGIN = "build"\n',
             "from .demo.direct import ORIGIN\nreached = __import__('demo.transitive', globals(), fromlist=('__name__',), level=1)\n",
         ]);
+    });
+
+    it('reach each archive as the wheel its system loads, and are refused when the one built for that system needs a newer glibc', async ({ workspace }) => {
+        const systems = { darwin: "sys_platform == 'darwin' and platform_machine == 'arm64' and platform_release == '27.0.0'", linux: "sys_platform == 'linux' and platform_machine == 'x86_64'" };
+        workspace
+            .install(PLUGIN)
+            .write({
+                '.gitignore': `${IGNORED}built\n`,
+                'environment/pyproject.toml': `[tool.uv]\nminimum-libc-version = { glibc = "2.34" }\nrequired-environments = ${Formatter.formatJson(Record.values(systems))}\n\n[tool.uv.workspace]\nmembers = ["../apps/*", "../libs/*"]\n\n[tool.uv.sources]\ndirect-lib = { workspace = true }\n`,
+                ...extension('apps/marker', pyproject('marker-tools', ['direct-lib'])),
+                ...libraryFiles('direct'),
+                'libs/direct/pyproject.toml': library('direct'),
+            });
+        await Effect.runPromise(lock(workspace, 'environment'));
+        await wheel(workspace, 'direct', 'py3-none-macosx_27_0_arm64', { 'core.dylib': 'mac', 'listing.json': 'mac' });
+        await wheel(workspace, 'direct', 'py3-none-any', { 'listing.json': 'any' });
+        const task = { graph: await workspace.graph(blender, { outputPath: 'packed' }), project: 'marker-tools', target: 'pack' };
+        const packed = async (platform: string) => Record.fromEntries((await Effect.runPromise(entries(join(workspace.root, `packed/marker_tools-1.2.3-${platform}.zip`)))).filter(([path]) => /core|listing/v.test(path)).map(([path, bytes]) => [basename(path), new TextDecoder().decode(bytes)]));
+
+        await workspace.execute(packExecutor, task, { platforms: ['linux-x64', 'macos-arm64'] });
+
+        expect(await packed('macos_arm64')).toStrictEqual({ 'core.dylib': 'mac', 'listing.json': 'mac' });
+        expect(await packed('linux_x64')).toStrictEqual({ 'listing.json': 'any' });
+
+        await wheel(workspace, 'direct', 'py3-none-manylinux_2_36_x86_64', { 'core.so': 'linux' });
+
+        await expect(workspace.execute(packExecutor, task, { platforms: ['linux-x64', 'macos-arm64'] })).rejects.toThrow(/no wheel loads on linux-x64/v);
     });
 });
