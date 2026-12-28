@@ -6,6 +6,7 @@ internal import ImagingLayout
 internal import Interface
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
+internal import Observation
 internal import QuartzCore
 internal import Rendering
 public import SwiftUI
@@ -120,6 +121,7 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
     @Environment(\.surfaceInteractionChannel) private var inheritedChannel
     @Environment(\.surfaceEffectContext) private var colors
     @Environment(\.sceneLighting?.space) private var space
+    @Environment(\.effectFailures) private var failures
     @Environment(\.theme) private var theme
 
     @State private var appeared = false
@@ -180,7 +182,7 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
             let sampled = ticks ? frameCursor.sample(clock: clock, at: CACurrentMediaTime(), nominalInterval: nominalInterval) : nil
             content.padding(margin).motionAnimation(.custom(follow)) { view in
                 view.modifier(
-                    InlineEffects(interaction: interaction, isEnabled: rendersEffect, slots: slots) { eased in
+                    InlineEffects(interaction: interaction, isEnabled: rendersEffect, slots: slots, failures: failures) { eased in
                         effect.resolvedPasses(context: colors.withTime(sampled?.time ?? elapsed, interaction: eased, frameTiming: sampled?.timing), budget: budget)
                     })
             }.padding(-margin)
@@ -263,6 +265,7 @@ private nonisolated struct AnimatedSurfaceEffect<Value: VectorArithmetic & Senda
     var interaction: SurfaceInteraction
     let isEnabled: Bool
     let slots: Int
+    let failures: EffectFailures?
     let resolve: (SurfaceInteraction) -> [ResolvedEffectPass]
 
     func body(content: Content) -> some View {
@@ -273,7 +276,7 @@ private nonisolated struct AnimatedSurfaceEffect<Value: VectorArithmetic & Senda
             }
         }
         let empty = InlineSteps.Step(draw: nil, frame: EffectFrame(size: .zero))
-        content.modifier(InlinePassModifier(steps: InlineSteps(steps + repeatElement(empty, count: max(0, slots - steps.count))), index: 0))
+        content.modifier(InlinePassModifier(steps: InlineSteps(steps + repeatElement(empty, count: max(0, slots - steps.count)), reporting: failures), index: 0))
     }
 }
 
@@ -336,6 +339,7 @@ private struct ProceduralSurfaceState: Equatable, Sendable {
 }
 
 private struct ProceduralSurface: View {
+    @Environment(\.effectFailures) private var failures
     let id: ResolvedEffectPass.ID
     let chain: EffectChain
     let configuration: MetalSurfaceConfiguration
@@ -357,7 +361,32 @@ private struct ProceduralSurface: View {
                     EffectTextures(destination: drawable.texture, session: session),
                     EffectFrame(bounds: CGRect(origin: surfaceState.origin, size: rendered.size(of: drawable.texture)), context: rendered, budget: budget), &graph)
             })
-        MetalSurface(MetalSurfaceContent(state: state, program: program, cadence: cadence), configuration: configuration, pipelines: pipelines)
+        MetalSurface(MetalSurfaceContent(state: state, program: program, cadence: cadence), configuration: configuration, pipelines: pipelines).onStatusChange { [failures] status in
+            switch status {
+            case .faulted(let error), .unavailable(let error): failures?.found([.refused(error)])
+            case .idle, .preparing, .active, .paused: ()
+            }
+        }
+    }
+}
+
+@MainActor @Observable final class EffectFailures {
+    private(set) var reported: [InlinePass.Requirement] = []
+
+    nonisolated func found(_ requirements: [InlinePass.Requirement]) {
+        switch requirements.isEmpty {
+        case true: ()
+        case false: Task { @MainActor in reported += requirements.filter { requirement in !reported.contains(requirement) } }
+        }
+    }
+}
+
+private struct EffectFailureModifier: ViewModifier {
+    @State private var failures = EffectFailures()
+    let action: @MainActor (InlinePass.Requirement) -> Void
+
+    func body(content: Content) -> some View {
+        content.environment(\.effectFailures, failures).onChange(of: failures.reported) { earlier, reported in reported.dropFirst(earlier.count).forEach(action) }
     }
 }
 
@@ -368,9 +397,10 @@ private final class InlineSteps: Sendable {
     }
 
     let steps: [Step]
+    private let failures: EffectFailures?
     private let drawn = Mutex<(bounds: CGRect, passes: [InlinePass])?>(nil)
 
-    init(_ steps: [Step]) { self.steps = steps }
+    init(_ steps: [Step], reporting failures: EffectFailures?) { (self.steps, self.failures) = (steps, failures) }
 
     func pass(_ index: Int, over bounds: CGRect) -> InlinePass {
         switch drawn.withLock(\.self) {
@@ -378,6 +408,7 @@ private final class InlineSteps: Sendable {
         case .some, nil:
             let passes = passes(over: bounds)
             drawn.withLock { held in held = (bounds, passes) }
+            failures?.found(passes.compactMap(\.refusal))
             return passes[index]
         }
     }
@@ -417,6 +448,7 @@ private struct InlinePassModifier: ViewModifier {
 extension EnvironmentValues {
     @Entry var surfaceEffectColors: Set<Color> = []
     @Entry var sceneLighting: SceneLighting?
+    @Entry var effectFailures: EffectFailures?
 
     var surfaceEffectContext: EffectContext { EffectContext(resolving: self, authoredColors: surfaceEffectColors) }
 }
@@ -479,6 +511,8 @@ extension View {
         }
         return playing(play, trigger: trigger, isEnabled: isEnabled)
     }
+
+    public func onEffectFailure(perform action: @escaping @MainActor (InlinePass.Requirement) -> Void) -> some View { modifier(EffectFailureModifier(action: action)) }
 
     private func playing(_ play: EffectPlay, trigger: some Equatable, isEnabled: Bool) -> some View {
         modifier(SurfaceEffectHostModifier(effect: EffectChain.buildBlock(), drivers: [], isEnabled: isEnabled, trigger: trigger, play: play)).environment(

@@ -173,7 +173,7 @@ private struct SurfaceHostState: Sendable {
         let range =
             capabilities?.resolvedFrameRateRange(for: configuration, renderActivity: renderActivity, budget: budget)
             ?? configuration.resolvedFrameRateRange(renderActivity: renderActivity, budget: budget)
-        return .init(range: range, latency: configuration.resolvedFrameLatency(for: cadence).rawValue)
+        return .init(range: range, latency: configuration.resolvedFrameLatency(for: cadence, isPressed: context.interaction.isPressed).rawValue)
     }
 
     private var nominalFrameInterval: TimeInterval? {

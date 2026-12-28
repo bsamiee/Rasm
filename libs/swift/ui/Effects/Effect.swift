@@ -37,6 +37,13 @@ public enum InlinePass: Sendable {
         }
     }
 
+    internal var refusal: Requirement? {
+        switch self {
+        case .unsupported(let requirement): requirement
+        case .color, .distortion, .layer, .gaussianBlur: nil
+        }
+    }
+
     internal var spread: CGSize {
         switch self {
         case .distortion(_, let reach, let spread), .layer(_, let reach, let spread): spread ?? reach

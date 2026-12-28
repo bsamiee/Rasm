@@ -64,7 +64,9 @@ public import Rendering
 
     var attachmentColorSpace: PixelColorSpace { pixels.drawableColorSpace.stored(in: pixels.drawablePixelFormat) }
 
-    func resolvedFrameLatency(for cadence: EffectPass.Cadence) -> FrameLatency { frameLatency ?? (cadence == .display && !presentsWithTransaction ? .twoFrames : .oneFrame) }
+    func resolvedFrameLatency(for cadence: EffectPass.Cadence, isPressed: Bool = false) -> FrameLatency {
+        frameLatency ?? (cadence == .display && !presentsWithTransaction && !isPressed ? .twoFrames : .oneFrame)
+    }
 
     func resolution(for cadence: EffectPass.Cadence, budget: EffectBudget) -> Double {
         cadence == .display && contentsGravity == .resize ? min(1, max(.ulpOfOne, minimumResolution, budget.sampleScale)) : 1
