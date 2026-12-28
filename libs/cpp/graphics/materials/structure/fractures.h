@@ -206,6 +206,13 @@ struct Fracture_level {
 
     auto operator()(const Surface_location at) const -> Dual<2> { return with<&Dual<2>::value>(at.along(pole), distance); }
 
+    auto standing(const Surface_location at) const -> Surface_wall {
+        constexpr float flattest = 0x1p-6F;
+        const float upright = metal::dot(pole, at.normal());
+        const float across = metal::max(metal::sqrt(metal::max(1.0F - upright * upright, 0.0F)), flattest);
+        return {(*this)(at).mapped(distance / across, 1.0F / across), metal::atan2(-upright, across)};
+    }
+
     auto stopping(const float open) const -> Fracture_level {
         const float shut = safe_div(1.0F, 1.0F - open);
         return open < 1.0F ? Fracture_level{distance * shut, pole * shut} : Fracture_level{};
@@ -370,7 +377,7 @@ struct Fractured {
     Dual<2> side;
     float deep MEANING("Meters the crack in view reaches below the face") = INFINITY;
     float worn MEANING("Meters later events take off at this place") = 0.0F;
-    Dual<2> nearest MEANING("Meters to the middle of the nearest crack that stands open") = INFINITY;
+    Surface_wall nearest MEANING("Middle of the nearest crack that stands open"){};
     Dual<2> unseen;
     float3 center = 0.0F;
     Dual<2> settled;
@@ -404,7 +411,7 @@ struct Fractured {
     auto joined(const Fractured& next, const float radius) const -> Fractured {
         const Dual<2> blend = radius * min(presence, next.presence);
         const bool nearer = next.edge.value < edge.value;
-        const Fractured face = with<&Fractured::altered, &Fractured::nearest, &Fractured::stock>(nearer ? next : *this, metal::max(altered, next.altered), min(nearest, next.nearest), next.stock);
+        const Fractured face = with<&Fractured::altered, &Fractured::nearest, &Fractured::stock>(nearer ? next : *this, metal::max(altered, next.altered), nearest.nearer(next.nearest), next.stock);
         const auto rounded = [&] {
             const Dual<2> share = contact_share(0.5F + 0.5F * (edge - next.edge) / blend);
             const Dual<2> level = mix(edge, next.edge, share.value) - blend * (share.value * (1.0F - share.value));
@@ -636,7 +643,9 @@ template <typename Resolved>
     const float remote = near.shut.distance < near.pinch ? near.shut.distance / near.pinch : 1.0F;
     const float left = remote * (2.0F - remote);
     const bool standing = open.value * left > 0.5F;
-    const Fractured sound{.edge = INFINITY, .stock = held.stock, .gathering = frame.gathering, .gap = frame.gap, .worn = frame.worn, .nearest = standing ? near.wall(frame.stock) : Dual<2>(INFINITY)};
+    const Fractured sound{
+        .edge = INFINITY, .stock = held.stock, .gathering = frame.gathering, .gap = frame.gap, .worn = frame.worn, .nearest = standing ? near.wall.standing(frame.stock) : Surface_wall{}
+    };
     const float3 facing = near.line.pole * frame.axes;
     const float3 sliding = frame.axes * float3(facing.y, -facing.x, 0.0F) * safe_div(1.0F, metal::length(facing.xy));
     const float generation = metal::powr(near.extent, set.scaling);
@@ -1082,7 +1091,7 @@ template <typename State, typename Step>
             .depth = cracks.wall(),
             .middle = metal::packed_float2((placed(piece.center) - frame.stock.point) * reciprocal),
             .spread = piece.joined ? metal::packed_float3(float3(0.0F)) : metal::packed_float3(float3(spread[0].x, spread[1].y, spread[0].y)),
-            .wall = {piece.wall(frame.stock)}
+            .wall = piece.wall.standing(frame.stock)
         };
     };
     const auto finer = [&] {
@@ -1244,7 +1253,7 @@ static inline auto slotted(const material_fractures& set, const Fractured& found
 }
 
 [[gnu::always_inline]] static inline auto parted_by(const material_fractures& set, const Surface_pieces pieces, const Fractured& found) -> Surface_pieces {
-    const auto opened_up = [&] { return pieces.cracked({found.nearest}, set.wall() > 0.0F ? set.wall() : INFINITY); };
+    const auto opened_up = [&] { return pieces.cracked(found.nearest, set.wall() > 0.0F ? set.wall() : INFINITY); };
     return set.filling.healed() ? pieces : set.network.divides() ? opened_up().parted(found.shape) : opened_up();
 }
 
