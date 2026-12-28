@@ -120,6 +120,23 @@ public sealed class DefinitionsTests {
         Assert.Equal(1, placed);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ABlockOneLeaderDrawsAsItsOwnArrowIsTakenAndKept(bool purge) {
+        using Point point = new(Point3d.Origin);
+        (Fin<Unit> removed, bool kept) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+            (from definition in Definitions.Add(doc, new DefinitionMetadata("Arrow"), Point3d.Origin, [new GeometryPair(point, None)])
+             from leader in use(() => Leader.Create("Note", Plane.WorldXY, doc.DimStyles.Current, [Point3d.Origin, new Point3d(5, 5, 0), new Point3d(9, 5, 0)]))
+             from pointed in IO.lift(() => (leader.LeaderArrowType, leader.LeaderArrowBlockId) = (DimensionStyle.ArrowType.UserBlock, definition))
+             from drawn in Calls.Accepted(() => doc.Objects.AddLeader(leader) != Guid.Empty)
+             from attempt in Definitions.Remove(doc, definition, purge ? Prune.Purge : Prune.Delete).Try().Run().As()
+             select (attempt, doc.InstanceDefinitions.Find(definition, ignoreDeletedInstanceDefinitions: true) is not null)).Bracket()));
+
+        Expect.FailedReason(removed, RhinoReason.Taken);
+        Assert.True(kept);
+    }
+
     [Fact]
     public async Task ARefusedEditInsideAnotherCommitGivesTheBlockItsMembersAndNameBack() {
         using Point original = new(new Point3d(2, 3, 5));

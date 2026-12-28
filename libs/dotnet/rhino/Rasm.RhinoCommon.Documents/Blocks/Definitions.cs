@@ -90,8 +90,8 @@ public sealed record DefinitionGraph {
         ILookup<bool, ComponentRelation> instances = relations[RelationKind.InstanceOf].ToLookup(instance => containers.Contains(instance.Source.Id));
         HashSet<Guid> filled = toHashSet(relations[RelationKind.MemberOf].Select(static edge => edge.Target.Id));
         Seq<RelationKind> arrowKinds = [RelationKind.FirstArrow, RelationKind.SecondArrow, RelationKind.LeaderArrow];
-        Seq<(Guid Block, Guid Style)> arrows = arrowKinds.Bind(kind => toSeq(relations[kind]).Map(static edge => (Block: edge.Target.Id, Style: edge.Source.Id)))
-            + archive.Dangling.Choose(link => arrowKinds.Exists(kind => kind == link.Kind) ? link.Reference.ToOption().Map(target => (Block: target, Style: link.Source)) : None);
+        Seq<(Guid Block, Guid User)> arrows = arrowKinds.Bind(kind => toSeq(relations[kind]).Map(static edge => (Block: edge.Target.Id, User: edge.Source.Id)))
+            + archive.Dangling.Choose(link => arrowKinds.Exists(kind => kind == link.Kind) ? link.Reference.ToOption().Map(target => (Block: target, User: link.Source)) : None);
         return Of(
             toSeq(archive.Components.Vertices).Filter(static vertex => vertex.Type is ModelComponentType.InstanceDefinition).Map(static vertex => vertex.Id).Strict(),
             toSeq(from instance in instances[true]
@@ -108,10 +108,24 @@ public sealed record DefinitionGraph {
     }
 
     internal static HashMap<Guid, Seq<Guid>> ArrowUsage(RhinoDoc doc)
-        => ByArrowBlock(DimensionStyles.Table.Live(doc).Bind(static style => RelationKind.Arrows(style).Map(arrow => (arrow.Target, style.Id))));
+        => ByArrowBlock(DimensionStyles.Table.Live(doc).Bind(static style => RelationKind.Arrows(style).Map(arrow => (arrow.Target, style.Id)))
+            + Conversions.Rows(doc.Objects.GetObjectList(new ObjectEnumeratorSettings {
+                ObjectTypeFilter = ObjectType.Annotation,
+                NormalObjects = true,
+                LockedObjects = true,
+                HiddenObjects = true,
+                IdefObjects = true,
+                ReferenceObjects = true,
+                IncludeMarkups = true,
+            })).Bind(Overridden));
 
-    private static HashMap<Guid, Seq<Guid>> ByArrowBlock(Seq<(Guid Block, Guid Style)> arrows)
-        => toHashMap(arrows.GroupBy(static pair => pair.Block, static pair => pair.Style)
+    private static Seq<(Guid Block, Guid User)> Overridden(RhinoObject drawn) {
+        using DimensionStyle? style = drawn.Geometry is AnnotationBase { HasPropertyOverrides: true } annotation ? annotation.DimensionStyle : null;
+        return Optional(style).ToSeq().Bind(RelationKind.Arrows).Map(arrow => (arrow.Target, drawn.Id)).Strict();
+    }
+
+    private static HashMap<Guid, Seq<Guid>> ByArrowBlock(Seq<(Guid Block, Guid User)> arrows)
+        => toHashMap(arrows.GroupBy(static pair => pair.Block, static pair => pair.User)
             .Select(static group => (group.Key, toSeq(group.Distinct()).Strict())));
 
     private static DefinitionGraph Of(
