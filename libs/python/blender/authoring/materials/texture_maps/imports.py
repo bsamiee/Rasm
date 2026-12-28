@@ -3,7 +3,7 @@
 from collections.abc import Generator, Iterable
 from contextlib import ExitStack
 from functools import partial
-from itertools import takewhile
+from itertools import chain, takewhile
 from pathlib import Path
 from typing import Annotated
 
@@ -28,11 +28,11 @@ from rasm.materials.slots import assign_material
 from rasm.materials.surfaces.outputs import install_surface
 from rasm.materials.texture_maps.sets import Textured
 from rasm.nodes.trees.editing import emptied
-from rasm.records.faults import Outcome
+from rasm.records.faults import completed, Outcome
 from rasm.records.names import label, words
 from rasm.records.progress import chained, continued
 from rasm.records.transactions import commit
-from rasm.textures.materials.maps import MaterialMaps
+from rasm.textures.materials.maps import MaterialMaps, OpenPBR
 from rasm.textures.materials.texture_sets import TextureSet
 from rasm.textures.synthesis.exemplars import Exemplar
 from rasm.textures.synthesis.solver import Synthesis
@@ -155,19 +155,20 @@ def _tile_controls(layout: bpy.types.UILayout, _context: bpy.types.Context, form
     seq.iter(partial(layout.prop, form))(("width", "size", "use_whole_repeats", "texels", "evened", "effort", "seed"))
 
 
-def _exemplar(paths: tuple[Path, ...], width: float, evened: float, /) -> Outcome[tuple[Exemplar, tuple[Path, ...]]]:
-    """Reads the pictures of a surface `width` meters across, with the files whose names tell no map."""
+def _exemplars(paths: tuple[Path, ...], width: float, evened: float, /) -> Outcome[tuple[tuple[Exemplar, tuple[Path, ...]], ...]]:
+    """Reads the maps of a surface `width` meters across, with the files whose names tell none, or each file as a photograph of it where no name tells any."""
 
     def sized(textures: TextureSet, /) -> Outcome[tuple[Exemplar, tuple[Path, ...]]]:
         columns, rows = textures.native
         return msgspec.structs.replace(textures, size=(width, width * rows / columns)).maps().map(lambda maps: (Exemplar(maps=maps, evened=evened or None), textures.unmatched))
 
-    return TextureSet.read(paths).bind(sized)
+    sets = TextureSet.read(paths).map(lambda found: (found,)).or_else_with(lambda _: completed(TextureSet.read((path,)) for path in paths))
+    return sets.bind(lambda found: completed(map(sized, found)))
 
 
 @Operator.of(RepeatingTile, condition=ACTIVE_OBJECT, invoke=OpenFiles[RepeatingTile](extensions=lambda _: IMAGE_EXTENSIONS), draw=_tile_controls, icon="TEXTURE")
 def make_repeating_material(call: Call[RepeatingTile]) -> Generator[float, None, Outcome[OperatorResult]]:
-    """Makes a material that repeats without a seam from a photograph or a scanned set of maps, in the active slot of the active object."""
+    """Makes a material that repeats without a seam from photographs or a scanned set of maps, in the active slot of the active object."""
     form, paths = call.properties, call.paths
     whole, texels, effort, seed = form.use_whole_repeats, form.texels, form.effort, form.seed
     (across, down), width, evened = form.size, form.width, form.evened
@@ -177,16 +178,16 @@ def make_repeating_material(call: Call[RepeatingTile]) -> Generator[float, None,
         worn = yield from install_maps(bpy.context, maps, item, name=name, into=name, namespace=NAMESPACE)
         return worn.map(lambda _: Finished(reports=(_measured(maps), *_unmatched(unmatched))))
 
-    def solved(item: bpy.types.Object, unit: float, held: tuple[Exemplar, tuple[Path, ...]], /) -> Generator[float, None, Outcome[OperatorResult]]:
-        exemplar, unmatched = held
-        size = across * unit, down * unit
-        plan = Synthesis(size=size, whole=whole, pitch=max(exemplar.pitch, max(size) / texels), effort=effort, seed=seed).solve((exemplar,))
-        return (yield from chained(chained(plan, lambda laid: laid.raster().reading(), share=0.8), partial(shown, item, unmatched), share=0.95))
+    def solved(item: bpy.types.Object, unit: float, held: tuple[tuple[Exemplar, tuple[Path, ...]], ...], /) -> Generator[float, None, Outcome[OperatorResult]]:
+        exemplars, size = tuple(exemplar for exemplar, _ in held), (across * unit, down * unit)
+        plan = Synthesis(size=size, whole=whole, pitch=max(min(exemplar.pitch for exemplar in exemplars), max(size) / texels), effort=effort, seed=seed).solve(exemplars)
+        read = chained(plan, lambda laid: laid.raster().reading(OpenPBR.properties(exemplars[0].maps.listing)), share=0.8)
+        return (yield from chained(read, partial(shown, item, tuple(chain.from_iterable(unmatched for _, unmatched in held))), share=0.95))
 
     def made(item: bpy.types.Object, /) -> Generator[float, None, Outcome[OperatorResult]]:
         unit = scene_unit(call.context)
         yield 0.0
-        return (yield from continued(_exemplar(paths, width * unit, evened * unit), partial(solved, item, unit)))
+        return (yield from continued(_exemplars(paths, width * unit, evened * unit), partial(solved, item, unit)))
 
     return (yield from continued(active_item(call.context), made))
 
