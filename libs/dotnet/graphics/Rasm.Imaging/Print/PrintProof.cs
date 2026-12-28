@@ -27,7 +27,38 @@ public closed record Printing : ProceduralField {
 
     public sealed record Captured(SheetSurface Sheet, Vector2 Size, SheetCapture Capture, uint Page) : Printing;
 
-    public sealed record Form(Seq<BrushStroke> Strokes, Seq<(Structure_source Kind, Picture Picture)> Guides, float Smoothing) : Printing;
+    [Description("Directions rows run along, averaged over so many pixels: those of strokes, then of a surface, then of a normal map, and of the picture where none of them leads. None crosses an outline")]
+    public sealed record Form(Picture Picture, float Smoothing) : Printing {
+        public Seq<BrushStroke> Strokes { get; init; }
+        public Option<Picture> Positions { get; init; }
+        public Option<Picture> Normals { get; init; }
+        public Option<Picture> Outlines { get; init; }
+    }
+}
+
+public sealed partial record PrintScreen {
+    [Description("Distance from repeat to repeat of the figure this screen makes with another where both print. The eye finds none under two pitches. None where the rows of either are not straight, and where the figure has no end, as with a screen of the same ruling and angle")]
+    public Option<Length> Figure(PrintScreen other)
+        => from first in Straight
+           from second in other.Straight
+           let repeat = ScreenTypes.imaging_screen_figure(first, second)
+           where float.IsNormal(repeat)
+           select Length.FromMeters(repeat);
+
+    [Description("Angle to a second screen like this one at which their figure repeats after this distance")]
+    public Option<Angle> TurnFor(Length figure)
+        => Straight.Map(static screen => Seq(0u, 1u, 2u).Map(which => ScreenTypes.screen_wave(screen, which).Length()).Min(float.PositiveInfinity))
+            .Map(marks => Angle.FromRadians(ScreenTypes.imaging_screen_turn(marks * (float)Length.FromInches(1m).Meters, (float)figure.Meters)));
+
+    private Option<Print_screen> Straight
+        => this is { Layout: ScreenLayout.Rows, Ruling: > 0f } ? Some(new Print_screen {
+            ruling = Ruling,
+            angle = (float)Angle.Radians,
+            run = Run,
+            rise = Rise,
+            lattice = new() { aspect = Lattice.Aspect, stagger = Lattice.Stagger },
+            mark = new() { growth = Mark.Growth, crossing = Mark.Crossing },
+        }) : None;
 }
 
 public sealed partial record PrintPlate {

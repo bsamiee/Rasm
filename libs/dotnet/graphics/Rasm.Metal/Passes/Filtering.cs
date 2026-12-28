@@ -39,7 +39,7 @@ internal static class Filtering {
     internal static Work Plan(Picture.Filtered pass) {
         (Func<Target, IO<Unit>> encode, Func<PixelExtent, Fin<PixelExtent>> extent) = Program(pass.Filter);
         return Work.Transform(pass.Input, pass.Filter, (scope, _, source, destination) => source.Colored.Bind(extent => encode(new Target(scope, source, destination, extent))),
-            (_, source) => extent(source), stable: pass.Filter is not (ImageFilter.Hatched { Motion.IsSome: true } or ImageFilter.Stippled { Dots.Following: true }));
+            (_, source) => extent(source), stable: pass.Filter is not (ImageFilter.Hatched { Lead.Motion.IsSome: true } or ImageFilter.Stippled { Lead.Motion.IsSome: true } or ImageFilter.Painted { Lead.Motion.IsSome: true }));
     }
 
     private static (Func<Target, IO<Unit>> Encode, Func<PixelExtent, Fin<PixelExtent>> Extent) Program(ImageFilter filter)
@@ -254,21 +254,6 @@ internal static class Filtering {
         => WarpMaps.Drawn(target.Scope, target.Source, target.Destination, new Warp { Sampler = new(sampling, WrapMode.Clamp, WrapMode.Clamp), Taps = 256 });
 
     // --- [EDGES]
-
-    internal static IO<MPSImage> Structure(Target target, double smoothing, Seq<(Structure_source Kind, Picture Picture)> guides = default) {
-        (Seq<Picture> strokes, Seq<Picture> positions, Seq<Picture> pictures) = (Of(Structure_source.vectors), Of(Structure_source.positions), Of(Structure_source.picture));
-        return from told in IO.lift(Fault.Unless(strokes.Count <= 1 && positions.Count <= 1 && pictures.Count <= 2, ImagingReason.Unsupported, guides.Map(static guide => guide.Kind)))
-               from form in target.Scratch
-               from measured in target.Scope.Record(nameof(Planners.imaging_structure_plan), _ => new imaging_structure { deviation = (float)smoothing, faint = MediaTypes.imaging_structure_faint },
-                   (imaging_structure_role.form, form), [
-                       (imaging_structure_role.strokes, strokes.Head), (imaging_structure_role.positions, positions.Head),
-                       (imaging_structure_role.normals, pictures.Head.Filter(_ => pictures.Count is 2)),
-                       (imaging_structure_role.picture, guides.IsEmpty ? new PlannedSource(target.Source) : new PlannedSource(pictures.Last)),
-                   ])
-               select (MPSImage)form;
-
-        Seq<Picture> Of(Structure_source kind) => guides.Filter(guide => guide.Kind == kind).Map(static guide => guide.Picture).Strict();
-    }
 
     private static IO<Unit> Guide(Target target, ImageFilter.Guided guided)
         => target.Scope.Record(nameof(Planners.imaging_guided_filter_plan), _ => new imaging_guided_filter {

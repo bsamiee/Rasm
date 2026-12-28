@@ -89,9 +89,9 @@ public sealed record HatchedDrawing(
                    Layers.Count is >= 1 and <= hatch_most_layers && float.IsNormal(scale) && scale > 0f && float.IsFinite(closest) && float.IsFinite(Bend), ImagingReason.Range,
                    (Layers.Count, Spacing, Bend))
                from map in Map.Traverse(context.Image).As()
-               from form in Form.Traverse(guides => guides.Measured(seen, 0.5f * closest, context)).As()
+               from lead in Form.Traverse(guides => guides.Led(seen, light, 0.5f * closest, context)).As()
                let drawn = new Picture.Filtered(seen, new ImageFilter.Hatched(laid, context.Working.Linear(Ink), context.Working.Linear(Paper), context.Working) {
-                   Hand = Hand, Form = form, Following = form.IsSome ? Following : 0f, Contrast = Contrast, Toning = Toning, Seed = uint.CreateTruncating(Seed),
+                   Hand = Hand, Lead = lead.IfNone(static () => new FormLead()), Following = Form.IsSome ? Following : 0f, Smoothing = 0.5d * closest, Contrast = Contrast, Toning = Toning, Seed = uint.CreateTruncating(Seed),
                    Relief = map.Map(frame => (Relief.Map(height: Hatch_relief.height, normal: Hatch_relief.normal), Picture.Of(frame), Bend)),
                })
                select Some<EffectResult>(drawn.Converted(light, context.Encoding));
