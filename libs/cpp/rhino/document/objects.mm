@@ -3,7 +3,6 @@
 #include <ankerl/unordered_dense.h>
 #include <boost/scope/scope_exit.hpp>
 #include <magic_enum/magic_enum.hpp>
-#include <magic_enum/magic_enum_flags.hpp>
 
 #include <algorithm>
 #include <array>
@@ -37,7 +36,6 @@
 #include "rhino/values/identities.h"
 #include "rhino/values/identities.hpp"
 #include "rhino/values/threads.hpp"
-#include "rhino/viewport/views.hpp"
 
 namespace rhino::document {
 
