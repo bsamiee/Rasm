@@ -37,6 +37,7 @@ constexpr constant float particle_seating = 0.15F;
 constexpr constant float particle_crowding = 0.9F;
 constexpr constant float particle_blocking = 0.98F;
 constexpr constant float particle_parting = 5.0F;
+constexpr constant float particle_yielding = 0.3F;
 constexpr constant float particle_coating = 6.0F;
 constexpr constant float particle_displaced = 1.2F;
 constexpr constant float particle_squeezed = 2.3F;
@@ -483,13 +484,14 @@ struct Particle_grade {
     float girth;
     float longest;
     float film;
+    float strayed MEANING("Farthest one of them moves to make room for those beside it, 0 where they stay as they fell");
     uint index;
     uint field;
 
     auto half_length(const float size) const -> float { return 0.5F * size * longest; }
 
     auto resolved(const Dual<2> depth, const Dual<2> margin) const -> Dual<2> {
-        const Dual<2> radius = (half_length(opening) + margin) / pitch;
+        const Dual<2> radius = (half_length(opening) + strayed + margin) / pitch;
         const Dual<2> travel = radius + (depth + film) / pitch;
         const Dual<2> reach = radius + M_SQRT1_2_F;
         const Dual<2> rows = squared(2.0F * radius + 2.0F + M_SQRT1_2_F * travel);
@@ -497,7 +499,7 @@ struct Particle_grade {
         return frequency_clamp((2.0F * radius + travel) / float(particle_span - 1U)) * frequency_clamp(visits / float(particle_visits));
     }
 
-    auto inverse_volume(const float draw, const float limit) const -> float { return draw < limit ? metal::mix(inverse_cubes.x, inverse_cubes.y, draw / limit) : INFINITY; }
+    auto size(const float draw, const float limit) const -> float { return draw < limit ? metal::powr(metal::mix(inverse_cubes.x, inverse_cubes.y, draw / limit), -1.0F / 3.0F) : 0.0F; }
 };
 
 struct Particle_grades {
@@ -506,6 +508,7 @@ struct Particle_grades {
         float pitch;
         float occupancy;
         float rise;
+        float strayed MEANING("Over the pitch");
     };
 
     metal::array<Filled, material_packing_grades> steps;
@@ -520,7 +523,20 @@ struct Particle_grades {
     auto operator()(const uint index) const -> Particle_grade {
         const Filled held = steps[index];
         const float2 ends(held.sizes.fine, held.sizes.coarse);
-        return {held.sizes, safe_div(float2(1.0F), ends * ends * ends), held.sizes.coarse, held.pitch, held.occupancy, held.rise, girth, longest, coat * held.sizes.coarse, index, branch(seed, index)};
+        return {
+            held.sizes,
+            safe_div(float2(1.0F), ends * ends * ends),
+            held.sizes.coarse,
+            held.pitch,
+            held.occupancy,
+            held.rise,
+            girth,
+            longest,
+            coat * held.sizes.coarse,
+            held.strayed * held.pitch,
+            index,
+            branch(seed, index)
+        };
     }
 };
 
@@ -539,15 +555,17 @@ struct Particle_window {
     auto relative(const float3 place) const -> float3 { return (place - origin.local) * grade.pitch; }
 
     template <typename Rich>
-    auto inverse_volume(const material_packing& stock, const float3 center, const float draw, const Rich rich) const -> float {
+    auto chance(const material_packing& stock, const float3 center, const Rich rich) const -> float {
         const float depth = behind - metal::dot(center, column.normal);
-        const auto chance = [&] {
+        const auto gathered = [&] {
             const Surface_location middle = at.shifted(center).widened(0.0F);
             return grade.occupancy * stock.clustering.accepted(middle, grade.opening, stock.seed) * rich(middle).value
                    * (1.0F + (grade.rise - 1.0F) * stock.rolled.fading(depth, grade.sizes.halvings));
         };
-        return depth > -raised && (stock.layer <= 0.0F || depth < stock.layer) ? grade.inverse_volume(draw, chance()) : INFINITY;
+        return depth > -raised && (stock.layer <= 0.0F || depth < stock.layer) ? gathered() : 0.0F;
     }
+
+    auto yielded(const int3 cell, const float3 center, const float size, const float limit) const -> float3;
 
     template <typename State, typename Step>
     auto placed(const material_packing& stock, const Particle_site drawn, const State& held, const Step step) const -> State;
@@ -833,8 +851,7 @@ inline auto material_packing::coat() const -> float { return metal::min(safe_div
     const float coat = stock.coat();
     const float slenderness = metal::max(form.flatness, particle_thinnest) / metal::max(form.elongation, particle_slenderest);
     const float shell = particle_blocking * (1.0F + particle_coating * coat) / (slenderness * slenderness);
-    const float parted = particle_parting * coat;
-    const float thinned = metal::log(1.0F + safe_div(1.0F, 2.0F * parted, FLT_MAX));
+    const float thinned = metal::log(1.0F + safe_div(1.0F, 2.0F * particle_parting * coat, FLT_MAX));
     const float fullest = thinned * (1.0F - metal::log(1.0F + thinned) / (2.0F + thinned));
     const bool uneven_face = stock.rolled.reach > 0.0F && stock.rolled.content != 1.0F;
     const float whole = metal::min(safe_div(stock.volume, form.solidity()), particle_crowding);
@@ -857,9 +874,10 @@ inline auto material_packing::coat() const -> float { return metal::min(safe_div
         const float2 across = sizes.coarse * held.surface;
         const float2 open = metal::max(1.0F - held.volume - 2.0F * coat * across, 1.0F - particle_crowding);
         const float2 wanted = share / open;
+        const bool yields = wanted.x > particle_yielding;
         const float2 crowded = fold(Steps<3U>(), float2(0.0F), [&](const uint, const float2 load) {
-            const float2 filled = metal::min(wanted + parted * load * load, particle_crowding);
-            return metal::min(safe_div(-metal::log(1.0F - filled * filled), filled), fullest);
+            const float2 filled = metal::min(wanted + (yields ? 0.5F : 1.0F) * particle_parting * coat * load * load, particle_crowding);
+            return yields ? filled * (1.0F + 0.5F * filled * filled * filled) : metal::min(safe_div(-metal::log(1.0F - filled * filled), filled), fullest);
         });
         const float2 blocked = metal::exp(metal::min((shell * across + particle_displaced * held.displaced) / open, particle_squeezed));
         const float2 loads = crowded * blocked;
@@ -871,7 +889,11 @@ inline auto material_packing::coat() const -> float { return metal::min(safe_div
         const auto entered = [&] {
             Particle_grades next = held.grades;
             next.steps[index] = {
-                with<&Particle_sizes::share>(sizes, stock.volume * sizes.share), metal::powr(solid * occupancy * even / metal::max(loads.x, FLT_EPSILON), 1.0F / 3.0F), occupancy, rise
+                with<&Particle_sizes::share>(sizes, stock.volume * sizes.share),
+                metal::powr(solid * occupancy * even / metal::max(loads.x, FLT_EPSILON), 1.0F / 3.0F),
+                occupancy,
+                rise,
+                yields ? 0.3F : 0.0F
             };
             return next;
         };
@@ -900,6 +922,21 @@ inline auto Particle_window::placed(const material_packing& stock, const Particl
                : held;
 }
 
+inline auto Particle_window::yielded(const int3 cell, const float3 center, const float size, const float limit) const -> float3 {
+    constexpr uint side = 3U;
+    const auto cubed = [](const float width) { return width * width * width; };
+    const float3 push = fold(Steps<side * side * side>(), float3(0.0F), [&](const uint index, const float3 sum) {
+        const int3 beside = cell + int3(uint3(index, index / side, index / (side * side)) % side) - 1;
+        const float4 draw = unit_draws(words(beside, grade.field));
+        const float other = grade.size(draw.w, limit);
+        const float3 apart = center - relative(float3(beside) + draw.xyz);
+        const float distance = metal::length(apart);
+        const float overlap = 0.5F * grade.girth * (size + other) + grade.film - distance;
+        return other * distance > 0.0F && overlap > 0.0F ? sum + apart * (overlap / distance * cubed(other) / (cubed(size) + cubed(other))) : sum;
+    });
+    return center + push * metal::min(safe_div(grade.strayed, metal::length(push), 1.0F), 1.0F);
+}
+
 template <typename State, typename Rich, typename Step>
 inline auto Particle_window::through(const material_packing& stock, const State initial, const Rich rich, const Step step) const -> State {
     struct Row {
@@ -907,8 +944,8 @@ inline auto Particle_window::through(const material_packing& stock, const State 
         uint count;
     };
 
-    const float reach = grade.half_length(grade.opening) + margin;
     const float farthest = grade.half_length(grade.opening);
+    const float reach = farthest + grade.strayed + margin;
     const float highest = behind + raised;
     const float lift = metal::clamp(highest, 0.0F, behind < reach + farthest + grade.film ? reach + grade.film + raised : proud * farthest);
     const float3 normal = column.normal;
@@ -955,18 +992,19 @@ inline auto Particle_window::through(const material_packing& stock, const State 
             const float3 center = relative(float3(cell) + draw.xyz);
             const float distance = metal::length_squared(column.offset(center, lift));
             const auto sized = [&] {
-                const float density = inverse_volume(stock, center, draw.w, rich);
-                const float size = density < INFINITY ? metal::powr(density, -1.0F / 3.0F) : 0.0F;
-                const float limit = grade.half_length(size) + margin;
-                const float lie = metal::mix(stock.alignment, stock.rolled.alignment, stock.rolled.fading(behind - metal::dot(center, column.normal), grade.sizes.halvings));
+                const float limit = chance(stock, center, rich);
+                const float size = grade.size(draw.w, limit);
+                const float3 place = size * grade.strayed > 0.0F ? yielded(cell, center, size, limit) : center;
+                const float room = grade.half_length(size) + margin;
+                const float lie = metal::mix(stock.alignment, stock.rolled.alignment, stock.rolled.fading(behind - metal::dot(place, column.normal), grade.sizes.halvings));
                 const auto stood = [&] {
                     constexpr uint leans = 64U;
                     const uint4 depths = words(cell, ~grade.field);
                     const float3 own = unit_draws(depths.w, 3U).xyz;
-                    const float3 lean = lanes_of<3, float>([&](const int lane) { return stock.clustering.alike(own[lane], at.shifted(center), branch(stock.seed, leans + uint(lane))); });
-                    return placed(stock, {depths, center, 0.5F * size, grade.index, lie, lean}, held, step);
+                    const float3 lean = lanes_of<3, float>([&](const int lane) { return stock.clustering.alike(own[lane], at.shifted(place), branch(stock.seed, leans + uint(lane))); });
+                    return placed(stock, {depths, place, 0.5F * size, grade.index, lie, lean}, held, step);
                 };
-                return size > 0.0F && distance < limit * limit ? stood() : held;
+                return size > 0.0F && metal::length_squared(column.offset(place, lift)) < room * room ? stood() : held;
             };
             return distance < reach * reach ? sized() : held;
         };
