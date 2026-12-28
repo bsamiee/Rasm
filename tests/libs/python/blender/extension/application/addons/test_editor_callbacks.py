@@ -16,9 +16,9 @@ from rasm.addons.screens.areas import AreaQuery
 from rasm.addons.theme import Metrics
 from rasm.blender_host.plugin import BlendFile, Extension
 from rasm.blender_host.windows import Window
+from rasm.datablocks.evaluation.updates import publish_rna
 from rasm.datablocks.rna.conditions import Equals
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.messages import publish_rna
 from rasm.records.faults import Outcome
 from rasm.testing.outcomes import settled
 

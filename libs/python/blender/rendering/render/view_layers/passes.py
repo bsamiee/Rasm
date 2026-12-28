@@ -28,9 +28,9 @@ from rasm.nodes.trees.sockets import socket_at
 from rasm.nodes.trees.traversal import nested
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
+from rasm.records.iterables import reachable
 from rasm.records.names import label
 from rasm.records.transactions import commit
-from rasm.records.traversal import reachable
 from rasm.render.view_layers.selection import layer_of, used
 
 # --- [VALUES] ---------------------------------------------------------------------------

@@ -22,7 +22,7 @@ from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.blocks import build_id
 from rasm.datablocks.rna.conditions import ACTIVE_OBJECT
 from rasm.datablocks.rna.enums import enum_items
-from rasm.datablocks.rna.units import length_scale
+from rasm.datablocks.rna.values import length_scale
 from rasm.materials.baking.positions import SurfaceSpace
 from rasm.materials.baking.surfaces import BakeSettings, install_maps
 from rasm.materials.designs.trees import DesignTree

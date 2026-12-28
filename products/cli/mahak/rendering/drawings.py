@@ -15,7 +15,7 @@ from rasm.mahak.views.frames import Frame, Scale
 from rasm.mahak.views.windows import Window
 from rasm.records.faults import accumulated, completed, Outcome
 from rasm.records.hashes import content_hash, file_hash
-from rasm.records.mappings import grouped
+from rasm.records.iterables import grouped
 from rasm.textures.materials.texture_sets import Area, HeightRange, TextureSet
 
 # --- [VALUES] ---------------------------------------------------------------------------

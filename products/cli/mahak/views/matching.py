@@ -10,7 +10,7 @@ import numpy
 
 from rasm.mahak.views.frames import differences, Frame, Side
 from rasm.mahak.views.shots import CROP, Form
-from rasm.records.mappings import grouped
+from rasm.records.iterables import grouped
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

@@ -19,7 +19,7 @@ from rasm.compositing.effects.registration import SceneEffects
 from rasm.compositing.effects.scene_settings import Holds
 from rasm.compositing.stacks.layers import Adjustment, Edit, LayerStack, RenderPass, StackLayer, StackTarget
 from rasm.compositing.stacks.registration import LayerStacks
-from rasm.datablocks.rna.units import parse_length
+from rasm.datablocks.rna.values import parse_length
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.interfaces.sockets import Fixed

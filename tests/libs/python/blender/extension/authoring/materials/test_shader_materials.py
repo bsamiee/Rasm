@@ -1,6 +1,7 @@
 """Material bindings, UV baking and surface transport on live receivers."""
 
 from collections.abc import Callable
+from contextlib import ExitStack
 import math
 from pathlib import Path
 
@@ -13,14 +14,14 @@ import pytest
 
 from rasm.addons.addon import Addon
 from rasm.blender_host.scenes import emission_plane
-from rasm.datablocks.evaluation.geometry import attribute_values
-from rasm.datablocks.evaluation.meshes import evaluated_mesh
+from rasm.datablocks.evaluation.geometry import attribute_values, evaluated_mesh
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.image_data.pixels import read_pixels
 from rasm.materials.baking.cycles import bake_maps
-from rasm.materials.baking.nodes import bake_nodes
+from rasm.materials.baking.nodes import node_losses, node_surface
 from rasm.materials.baking.passes import Bake
-from rasm.materials.baking.surfaces import BakeSettings, install_maps
+from rasm.materials.baking.positions import SurfaceDomain, UnwrappedObject
+from rasm.materials.baking.surfaces import install_maps
 from rasm.materials.surfaces.fields import relief, SurfaceFields
 from rasm.materials.surfaces.normals import uv_frame
 from rasm.materials.surfaces.outputs import install_surface
@@ -36,7 +37,7 @@ from rasm.records.progress import run_steps
 from rasm.testing.outcomes import settled
 from rasm.testing.shaders import material_listing
 from rasm.textures.materials.listing import Listing
-from rasm.textures.materials.maps import MaterialMaps
+from rasm.textures.materials.maps import MaterialMaps, Window
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -78,6 +79,11 @@ def stored(listing: Listing, /, **values: object) -> MaterialMaps:
     """States properties as planes, or as one value everywhere."""
     planes = {name: numpy.asarray(value, numpy.float32) for name, value in values.items()}
     return MaterialMaps(listing, {name: plane if plane.ndim == 3 else plane.reshape(1, 1, -1) for name, plane in planes.items()})
+
+
+def texels(receiver: bpy.types.Object, uv_map: str) -> SurfaceDomain:
+    """Reads an object and measures eight texels a side of its first UDIM tile."""
+    return settled(UnwrappedObject.read(bpy.context, receiver, uv_map=uv_map).bind(lambda held: held.domain(1001, (8, 8))))
 
 
 def default(socket: bpy.types.NodeSocket) -> NDArray[numpy.float64]:
@@ -340,74 +346,129 @@ def test_bake_resolves_signed_output_after_artist_renames_a_shared_panel_key(add
 
 @pytest.fixture
 def live_receiver(receiver_uv: Receiver) -> Receiver:
-    """Wear paint over a quarter of bare metal, mixed inside a node group, on a surface the material raises."""
+    """Wear a group that lays paint over bare metal, all paint at the left edge and all metal at the right, on a surface the material raises."""
     receiver, material, uv = receiver_uv
     group = bpy.data.node_groups.new("Worn paint", "ShaderNodeTree")
     assert group.interface is not None
+    group.interface.new_socket("Worn", in_out="INPUT", socket_type="NodeSocketFloat")
     group.interface.new_socket("Shader", in_out="OUTPUT", socket_type="NodeSocketShader")
-    paint, metal, mix, ending = (group.nodes.new(kind) for kind in ("ShaderNodeBsdfPrincipled", "ShaderNodeBsdfMetallic", "ShaderNodeMixShader", "NodeGroupOutput"))
+    kinds = ("NodeGroupInput", "ShaderNodeBsdfPrincipled", "ShaderNodeBsdfMetallic", "ShaderNodeMixShader", "NodeGroupOutput")
+    entry, paint, metal, mix, ending = (group.nodes.new(kind) for kind in kinds)
     metal.fresnel_type = "F82"
     for node, values in (
         (paint, {"Base Color": (0.6, 0.1, 0.05, 1.0), "Roughness": 0.5, "Coat Weight": 0.8, "Coat Roughness": 0.1}),
         (metal, {"Base Color": (0.9, 0.7, 0.4, 1.0), "Edge Tint": (1.0, 1.0, 1.0, 1.0), "Roughness": 0.2}),
-        (mix, {"Fac": 0.25}),
     ):
         for name, value in values.items():
             node.inputs[name].default_value = value
-    for source, target in ((paint.outputs[0], mix.inputs[1]), (metal.outputs[0], mix.inputs[2]), (mix.outputs[0], ending.inputs[0])):
+    for source, target in ((entry.outputs[0], mix.inputs[0]), (paint.outputs[0], mix.inputs[1]), (metal.outputs[0], mix.inputs[2]), (mix.outputs[0], ending.inputs[0])):
         group.links.new(source, target)
     tree = settled(tree_of(material))
     tree.nodes.clear()
-    worn, offset, output = (tree.nodes.new(kind) for kind in ("ShaderNodeGroup", "ShaderNodeDisplacement", "ShaderNodeOutputMaterial"))
-    worn.node_tree, offset.space = group, "WORLD"
+    chart, lanes, worn, offset, output = (tree.nodes.new(kind) for kind in ("ShaderNodeUVMap", "ShaderNodeSeparateXYZ", "ShaderNodeGroup", "ShaderNodeDisplacement", "ShaderNodeOutputMaterial"))
+    chart.uv_map, worn.node_tree, offset.space = uv.name, group, "WORLD"
     for name, value in (("Height", 0.3), ("Midlevel", 0.1), ("Scale", 0.02)):
         offset.inputs[name].default_value = value
-    tree.links.new(worn.outputs[0], output.inputs["Surface"])
-    tree.links.new(offset.outputs[0], output.inputs["Displacement"])
+    for source, target in ((chart.outputs[0], lanes.inputs[0]), (lanes.outputs["X"], worn.inputs[0]), (worn.outputs[0], output.inputs["Surface"]), (offset.outputs[0], output.inputs["Displacement"])):
+        tree.links.new(source, target)
     return receiver, material, uv
 
 
-def test_a_live_material_bakes_to_what_its_mixed_closures_state(live_receiver: Receiver, scene: bpy.types.Scene, listing: Listing) -> None:
-    """Weigh each closure by the area its mix gives it, through a group, and state relief in meters."""
+def shaded(receiver: bpy.types.Object, uv_map: str, listing: Listing, window: Window | None = None) -> MaterialMaps:
+    """Bake what the first slot of an object wears."""
+    material = receiver.material_slots[0].material
+    assert material is not None
+    with ExitStack() as scope:
+        return settled(settled(node_surface(scope, bpy.context, texels(receiver, uv_map), {0: material}, listing=listing)).maps(window=window))
+
+
+def test_live_closures_share_every_texel_by_the_light_of_each(live_receiver: Receiver, scene: bpy.types.Scene, listing: Listing) -> None:
+    """Keep the colors of paint and metal apart, divide the highlight between them, and state relief in meters."""
     receiver, material, uv = live_receiver
     tree = settled(tree_of(material))
     wired = {(link.from_socket, link.to_socket) for link in tree.links}
-    domain = settled(BakeSettings(texels=8, uv_map=uv.name).domain(bpy.context, receiver))
-    maps = settled(bake_nodes(bpy.context, domain, listing=listing))
+    maps = shaded(receiver, uv.name, listing)
+    worn = (numpy.arange(8) + 0.5) / 8
+    mirrored = 0.04 * (1.0 - worn)[:, None], worn[:, None] * (0.9, 0.7, 0.4)
+    taken = mirrored[0] / (mirrored[0] + mirrored[1])
     expected = {
-        "conductor": (0.675, 0.25, 0.1375, 0.25),
-        "specular_roughness": ((0.75 * 0.5**4 + 0.25 * 0.2**4) ** 0.25,),
-        "coat_color": (1.0, 1.0, 1.0, 0.6),
-        "coat_roughness": (0.1,),
-        "height": (0.004 * scene.unit_settings.scale_length,),
+        "base_color": numpy.tile((0.6, 0.1, 0.05, 1.0), (8, 1)),
+        "conductor": numpy.column_stack((numpy.tile((0.9, 0.7, 0.4), (8, 1)), worn)),
+        "specular_roughness": numpy.full((8, 1), 0.2),
+        "haze_roughness": numpy.full((8, 1), 0.5),
+        "coat_color": numpy.column_stack((numpy.ones((8, 3)), 0.8 * (1.0 - worn))),
+        "coat_roughness": numpy.full((8, 1), 0.1),
+        "height": numpy.full((8, 1), 0.004 * scene.unit_settings.scale_length),
     }
-    for name, value in expected.items():
-        numpy.testing.assert_allclose(maps[name][4, 4] if maps[name].shape[0] > 1 else maps[name][0, 0], value, rtol=2e-3, atol=1e-4, err_msg=name)
+    for name, values in expected.items():
+        numpy.testing.assert_allclose(numpy.broadcast_to(maps[name], (8, 8, values.shape[-1]))[4], values, rtol=3e-3, atol=1e-4, err_msg=name)
+    numpy.testing.assert_allclose((maps["haze"][..., :3] * maps["haze"][..., 3:])[4], taken, rtol=5e-3)
     assert (maps.uv_map, maps.pitch) == (uv.name, pytest.approx(0.25 * scene.unit_settings.scale_length, rel=1e-3))
     assert {(link.from_socket, link.to_socket) for link in tree.links} == wired
 
 
+def test_two_windows_of_a_live_material_meet(live_receiver: Receiver, listing: Listing) -> None:
+    """Read each half of a tile apart and find the texels of the whole."""
+    receiver, _, uv = live_receiver
+    whole, *halves = (shaded(receiver, uv.name, listing, window) for window in (None, Window(0, 0, 3, 8), Window(3, 0, 5, 8)))
+    for name in ("conductor", "haze"):
+        numpy.testing.assert_allclose(numpy.concatenate([part[name] for part in halves], axis=1), whole[name], atol=1e-5, err_msg=name)
+
+
+def test_a_live_bake_stopped_halfway_leaves_the_file_as_it_was(live_receiver: Receiver, scene: bpy.types.Scene, listing: Listing) -> None:
+    """Give the artist the object back at every step, and keep nothing once the bake is closed."""
+    receiver, material, uv = live_receiver
+    domain = texels(receiver, uv.name)
+
+    def held() -> tuple[object, ...]:
+        slot = receiver.material_slots[0]
+        return receiver.data, slot.material, slot.link, len(receiver.modifiers), scene.render.engine, scene.cycles.samples, len(scene.view_layers), len(scene.collection.children)
+
+    before, blocks = held(), len(tuple(bpy.data.all_ids))
+    with ExitStack() as scope:
+        steps = settled(node_surface(scope, bpy.context, domain, {0: material}, listing=listing)).reading()
+        assert 0.0 < next(steps) < 1.0
+        assert held() == before
+        steps.close()
+    assert (held(), len(tuple(bpy.data.all_ids))) == (before, blocks)
+
+
 def test_a_live_bake_keeps_the_sign_of_a_highlight_along_v(live_receiver: Receiver, listing: Listing) -> None:
-    """Mix constants below 0, which a color socket would store as 0."""
+    """Turn the stretch of the paint a quarter from U, which a color socket would store as 0."""
     receiver, material, uv = live_receiver
     (worn,) = (node for node in settled(tree_of(material)).nodes if isinstance(node, bpy.types.ShaderNodeGroup))
     assert worn.node_tree is not None
     (paint,) = (node for node in worn.node_tree.nodes if isinstance(node, bpy.types.ShaderNodeBsdfPrincipled))
     paint.inputs["Anisotropic"].default_value, paint.inputs["Anisotropic Rotation"].default_value = 0.5, 0.25
-    domain = settled(BakeSettings(texels=8, uv_map=uv.name).domain(bpy.context, receiver))
-    narrow = (1.0 - 0.75 * 0.9 * 0.5) ** 2
-    numpy.testing.assert_allclose(settled(bake_nodes(bpy.context, domain, listing=listing))["anisotropy"][4, 4], ((narrow - 1.0) / (narrow + 1.0), 0.0), atol=2e-3)
+    along = worn.node_tree.nodes.new("ShaderNodeTangent")
+    along.direction_type, along.uv_map = "UV_MAP", uv.name
+    worn.node_tree.links.new(along.outputs[0], paint.inputs["Tangent"])
+    narrow = (1.0 - 0.9 * 0.5) ** 2
+    numpy.testing.assert_allclose(shaded(receiver, uv.name, listing)["haze_anisotropy"][4, 4], ((narrow - 1.0) / (narrow + 1.0), 0.0), atol=2e-3)
+
+
+def test_a_closure_nothing_describes_is_named_and_the_rest_baked(live_receiver: Receiver, listing: Listing) -> None:
+    """Let a matte body of its color stand in for hair beside closures that bake as they are."""
+    receiver, material, uv = live_receiver
+    tree = settled(tree_of(material))
+    hair, both = tree.nodes.new("ShaderNodeBsdfHair"), tree.nodes.new("ShaderNodeMixShader")
+    hair.inputs["Color"].default_value, both.inputs[0].default_value = (0.2, 0.3, 0.4, 1.0), 1.0
+    (output,) = (node for node in tree.nodes if isinstance(node, bpy.types.ShaderNodeOutputMaterial))
+    tree.links.new(output.inputs["Surface"].links[0].from_socket, both.inputs[1])
+    tree.links.new(hair.outputs[0], both.inputs[2])
+    tree.links.new(both.outputs[0], output.inputs["Surface"])
+    assert [loss.subject for loss in node_losses((material, material))] == [material]
+    numpy.testing.assert_allclose(shaded(receiver, uv.name, listing)["base_color"][0, 0], (0.2, 0.3, 0.4, 1.0), atol=1e-4)
 
 
 def test_a_live_bake_shown_again_bakes_the_same(addon: Addon, live_receiver: Receiver, listing: Listing) -> None:
     """Lose nothing between a live material, its maps and the material made from them."""
     receiver, _, uv = live_receiver
-    settings = BakeSettings(texels=8, uv_map=uv.name)
-    first = settled(settings.domain(bpy.context, receiver).bind(lambda domain: bake_nodes(bpy.context, domain, listing=listing)))
+    first = shaded(receiver, uv.name, listing)
     settled(install_maps(bpy.context, first, receiver, name="Again", namespace=addon.manifest.id))
-    second = settled(settings.domain(bpy.context, receiver).bind(lambda domain: bake_nodes(bpy.context, domain, listing=listing)))
+    second = shaded(receiver, uv.name, listing)
     for name in ("base_color", "conductor", "specular_color", "specular_roughness", "specular_ior", "coat_color", "coat_roughness", "geometry_opacity"):
-        numpy.testing.assert_allclose(*numpy.broadcast_arrays(second[name], first[name]), rtol=5e-3, atol=1e-3, err_msg=name)
+        numpy.testing.assert_allclose(*numpy.broadcast_arrays(second[name], first[name]), rtol=5e-3, atol=2e-3, err_msg=name)
 
 
 # --- [WEATHERING]

@@ -13,7 +13,7 @@ from rasm.materials.interchange.nodes import CONTENTS
 from rasm.nodes.expressions.values import Expr, Input
 from rasm.nodes.interfaces.socket_types import base_socket
 from rasm.nodes.trees.traversal import feeds, nested, SocketOccurrence, upstream
-from rasm.records.traversal import reachable
+from rasm.records.iterables import reachable
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

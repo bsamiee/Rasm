@@ -21,7 +21,7 @@ from rasm.datablocks.rna.structs import BpyStruct, path_from_id, rna_definition
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
 from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, Reason
-from rasm.records.traversal import reachable
+from rasm.records.iterables import reachable
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums

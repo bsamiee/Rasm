@@ -40,7 +40,8 @@ from rasm.rasters.files.buffers import Coding, Depth
 from rasm.rasters.files.formats import Storage
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
-from rasm.render.capture.frames import CompletedRender, Consume
+from rasm.render.capture.frames import CompletedRender, Consume, source_file
+from rasm.render.capture.results import Queued, ResultRead
 from rasm.render.delivery.exports import Encoding, still
 from rasm.render.paths.templates import OutputPath, Pathed, ScenePaths, today
 from rasm.render_jobs.outputs import Fields, NumberKey, Output, OutputName, TextKey
@@ -188,17 +189,19 @@ class Delivery(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return self.settings(addon).bind(lambda settings: combined(named(settings), ScenePaths().bound(addon)).bind(partial(placed, tuple(row for row in settings.deliverables if row.use))))
 
     def queued(self, addon: Addon, scene: bpy.types.Scene, _config: PyOpenColorIO.Config) -> Outcome[Consume]:
-        """Prepares the files of a frame a queue worker renders, none in a session someone works in or with queued delivery off."""
+        """Prepares the files of a frame a render queue finishes, none for a render someone started here or with queued delivery off."""
         fields = Fields(
             texts={TextKey.SCENE: scene.name, **option.of_optional(scene.camera).map(lambda camera: {TextKey.CAMERA: camera.name}).default_value({})}, numbers={NumberKey.FRAME: scene.frame_current}
         )
         sequence = scene.frame_start != scene.frame_end
 
         def consumed(source: CompletedRender) -> Outcome[Option[str]]:
-            pictures = (FinishedPicture(opened=lambda: Ok(source), fields=fields),)
-            return self.files(addon, pictures, sequence=sequence).bind(lambda files: accumulated(write() for write in files)).map(lambda _: NOTHING)
+            picture = FinishedPicture(opened=lambda: Ok(source), fields=fields)
+            return self.files(addon, (picture,), sequence=sequence).bind(lambda files: accumulated(write() for write in files)).map(lambda _: NOTHING)
 
-        return self.settings(addon).map(lambda settings: consumed if bpy.app.background and settings.deliver_queued else lambda _source: Ok(NOTHING))
+        return combined(self.settings(addon), source_file(addon.manifest.id).read(scene)).map(
+            lambda settings, copied: consumed if settings.deliver_queued and copied.is_some() else lambda _source: Ok(NOTHING)
+        )
 
     # --- [COMMANDS]
 
@@ -319,9 +322,9 @@ class Delivery(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Registers the list, the paths its files go to and the state of a delivery."""
         return (self.record, ScenePaths.attachment, STATUS)
 
-    def declarations(self, _addon: Addon) -> Declarations:
-        """Returns the commands."""
-        return (*self.delivering, self.stopping, self.opening, self.starting)
+    def declarations(self, addon: Addon) -> Declarations:
+        """Returns the commands, and the reader that delivers what a queue renders."""
+        return (*self.delivering, self.stopping, self.opening, self.starting, ResultRead(capture=partial(self.queued, addon), queued=Queued.FRAMES))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

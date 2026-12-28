@@ -36,9 +36,8 @@ from rasm.nodes.trees.writes import applied_changes, recalled, remembered
 from rasm.records import transactions
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
-from rasm.records.mappings import grouped
+from rasm.records.iterables import grouped, reachable
 from rasm.records.transactions import remove_on_exit
-from rasm.records.traversal import reachable
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

@@ -1,4 +1,4 @@
-"""Rigs by name: measured setups, portrait patterns and looks matched to a picture, stated once for every host."""
+"""Rigs by name: measured setups, portrait patterns, days by the height of their sun and looks matched to a picture, stated once for every host."""
 
 from collections.abc import Mapping
 from importlib.resources import files
@@ -8,6 +8,7 @@ from typing import Final, Literal
 
 import msgspec
 
+from rasm.lighting_design.rigs.daylight import daylight
 from rasm.lighting_design.rigs.emitters import Area, Card, Emitter, Light, LightRole, Point, Spot, Sun
 from rasm.lighting_design.rigs.layouts import Matched
 from rasm.lighting_design.rigs.placement import Rig
@@ -22,12 +23,15 @@ class _Lit(msgspec.Struct, frozen=True, kw_only=True):
     shape: Literal["ellipse", "rectangle"] = "ellipse"
     beam: float = 45.0
     blend: float = 0.15
+    aspect: float = 1.0
+    edge: float = 1.0
+    fade: float = 1.0
 
     @property
     def emitter(self) -> Emitter:
         match self.kind:
             case "panel":
-                return Area(shape="ELLIPSE" if self.shape == "ellipse" else "RECTANGLE")
+                return Area(shape="ELLIPSE" if self.shape == "ellipse" else "RECTANGLE", aspect=self.aspect, edge=self.edge, fade=self.fade)
             case "spot":
                 return Spot(beam=math.radians(self.beam), blend=self.blend)
             case "bulb":
@@ -63,10 +67,11 @@ class _Card(msgspec.Struct, frozen=True, kw_only=True):
     size: float
     distance: float
     color: Rgb
+    aspect: float = 1.0
 
     @property
     def card(self) -> Card:
-        return Card(azimuth=math.radians(self.azimuth), elevation=math.radians(self.elevation), size=math.radians(self.size), distance=self.distance, color=self.color)
+        return Card(azimuth=math.radians(self.azimuth), elevation=math.radians(self.elevation), size=math.radians(self.size), distance=self.distance, aspect=self.aspect, color=self.color)
 
 
 class _Rig(msgspec.Struct, frozen=True, kw_only=True):
@@ -87,8 +92,15 @@ class _Match(_Lit, frozen=True, kw_only=True):
     rim: float | None = None
 
 
+class _Day(msgspec.Struct, frozen=True, kw_only=True):
+    elevation: float
+    azimuth: float
+    haze: float = 0.0
+
+
 class _Document(msgspec.Struct, frozen=True, kw_only=True):
     rigs: Mapping[str, _Rig]
+    days: Mapping[str, _Day]
     matches: Mapping[str, _Match]
 
 
@@ -101,6 +113,7 @@ RIGS: Final[Mapping[str, Rig | Matched]] = MappingProxyType(
         row.title or label(name): Rig(illuminance=row.illuminance, distance=row.distance, lights=tuple(lamp.light for lamp in row.lamps), cards=tuple(held.card for held in row.cards))
         for name, row in _DOCUMENT.rigs.items()
     }
+    | {label(name): daylight(math.radians(row.elevation), azimuth=math.radians(row.azimuth), haze=row.haze) for name, row in _DOCUMENT.days.items()}
     | {
         label(name): Matched(
             rig=Rig(distance=row.distance, color_strength=row.color_strength),

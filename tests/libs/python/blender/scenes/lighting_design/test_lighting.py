@@ -9,6 +9,7 @@ import PyOpenColorIO
 import pytest
 
 from rasm.lighting_design.errors import LightingReason
+from rasm.lighting_design.rigs.daylight import daylight
 from rasm.lighting_design.rigs.emitters import AmbientLight, Angle, Area, Card, Emitter, Light, LightRole, Point, Spot, Sun
 from rasm.lighting_design.rigs.layouts import Matched
 from rasm.lighting_design.rigs.placement import LUMENS_PER_WATT, PlacedLight, Rig
@@ -119,6 +120,37 @@ def test_rig_turns_as_one_and_mirrors_its_first_lamp_into_a_view() -> None:
     (right, up, back), (seen_right, seen_up, seen_back) = view.direction, rig.mirrored(view).lights[0].direction
     assert (seen_right, seen_up, seen_back) == pytest.approx((-right, up, -back), abs=1e-12)
     assert rig.mirrored(view).lights[1:] == rig.lights[1:]
+
+
+# --- [DAYLIGHT]
+
+
+@pytest.mark.parametrize("degrees, ratio, lux", [(5.0, 4.2, 6_660.0), (20.0, 0.42, 33_600.0), (60.0, 0.175, 102_000.0)])
+def test_sky_follows_the_height_of_the_sun(degrees: float, ratio: float, lux: float, ocio_config: PyOpenColorIO.Config) -> None:
+    """The sky gives level ground four times the light of a sun at 5 degrees and a sixth of it at 60, and haze adds its stops to the sky alone."""
+
+    def level(haze: float) -> tuple[float, float]:
+        placed = settled(daylight(math.radians(degrees), haze=haze).place(1.0, ocio_config))
+        assert placed.background is not None
+        (sun,) = placed.lights
+        return sun.irradiance * math.sin(math.radians(degrees)) * LUMENS_PER_WATT, math.pi * placed.background.strength * LUMENS_PER_WATT
+
+    (sun, sky), (hazed_sun, hazed_sky) = level(0.0), level(1.0)
+    assert sky / sun == pytest.approx(ratio, rel=0.03)
+    assert sun + sky == pytest.approx(lux, rel=0.02)
+    assert (hazed_sun, hazed_sky) == pytest.approx((sun, 2.0 * sky))
+
+
+def test_low_sun_is_warm_and_the_sky_blue_at_the_same_lux() -> None:
+    """At 8.5 degrees the sun has 1.18 to 1.35 red and 0.48 to 0.50 blue to its green, above 35 it is white, and no color changes the luminance."""
+    low, high = (daylight(math.radians(degrees)) for degrees in (8.5, 40.0))
+    red, green, blue = low.lights[0].color
+    assert 1.18 <= red / green <= 1.35
+    assert 0.48 <= blue / green <= 0.50
+    assert high.lights[0].color == pytest.approx((1.0, 1.0, 1.0), abs=1e-3)
+    assert low.ambient is not None
+    for color in (low.lights[0].color, low.ambient.color):
+        assert math.sumprod(color, (0.2126, 0.7152, 0.0722)) == pytest.approx(1.0, abs=1e-3)
 
 
 # --- [METERING]

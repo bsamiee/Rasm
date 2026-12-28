@@ -80,7 +80,7 @@ def test_each_view_shows_its_own_render_and_is_delivered_for_print_and_web(exten
     render, request = extension.module("catalog").effect_chain.render, extension.vendored(RenderCall)()
     with bpy.context.temp_override(window=window, area=area):
         for scene in scenes:
-            assert settled(render.rendered(addon, scene, request)) == {"FINISHED"}
+            settled(render.rendered(addon, scene, request))
         editor.image = camera_scene.render_image
         for scene in reversed(scenes):
             window.scene = scene

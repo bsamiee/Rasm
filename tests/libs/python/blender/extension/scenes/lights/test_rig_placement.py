@@ -69,6 +69,9 @@ def gray_card(camera_scene: bpy.types.Scene) -> bpy.types.Object:
             id="two wide lamps and a sky",
         ),
         pytest.param(Rig(lights=(Light(emitter=Area(shape="RECTANGLE", aspect=2.0), azimuth=1.0, elevation=math.radians(50.0), size=math.radians(40.0)),)), 1.0, id="panel"),
+        pytest.param(
+            Rig(lights=(Light(emitter=Area(shape="RECTANGLE", aspect=0.25, edge=0.35, fade=0.25), azimuth=1.0, elevation=math.radians(70.0), size=math.radians(10.0)),)), 1.0, id="fading strip"
+        ),
         pytest.param(Rig(lights=(Light(emitter=Spot(), azimuth=1.0, elevation=math.radians(50.0), size=math.radians(5.0), normalize=False),)), 1.0, id="spot"),
         pytest.param(Rig(lights=(), ambient=AmbientLight()), 1.0, id="sky"),
         pytest.param(Rig(lights=(), ambient=AmbientLight(), cards=(Card(elevation=math.pi / 2.0, size=math.radians(60.0)),)), 1.0 - SQUARE_ACROSS_60_DEGREES, id="sky behind a flag"),

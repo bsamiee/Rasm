@@ -99,14 +99,12 @@ class UserConfig(msgspec.Struct, frozen=True, kw_only=True):
         def read(path: Path) -> Outcome[PyOpenColorIO.Config]:
             return called(PyOpenColorIO.Config.CreateFromFile, path, str(path))
 
-        def merged(config: PyOpenColorIO.Config) -> Outcome[tuple[PyOpenColorIO.Config, ConfigBuild]]:
-            def kept(rows: tuple[PyOpenColorIO.ViewTransform, ...], prior: PyOpenColorIO.Config | None) -> Outcome[tuple[PyOpenColorIO.Config, ConfigBuild]]:
-                build = msgspec.structs.replace(self.build, view_transforms=(*self.build.view_transforms, *rows))
-                return (build.keeping(config, prior) if prior is not None else Ok(build)).map(lambda held: (config, held))
+        def merged(config: PyOpenColorIO.Config, prior: PyOpenColorIO.Config | None) -> Outcome[tuple[PyOpenColorIO.Config, ConfigBuild]]:
+            rows = accumulated(view.built(config) for view in self.views)
+            build = rows.map(lambda held: msgspec.structs.replace(self.build, view_transforms=(*self.build.view_transforms, *held)))
+            return build.bind(lambda held: held.keeping(config, prior) if prior is not None else Ok(held)).map(lambda held: (config, held))
 
-            return combined(accumulated(view.built(config) for view in self.views), read(earlier) if earlier.is_file() else Ok(None)).bind(kept)
-
-        return bundled_config().bind(read).bind(merged)
+        return combined(bundled_config().bind(read), read(earlier) if earlier.is_file() else Ok(None)).bind(merged)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

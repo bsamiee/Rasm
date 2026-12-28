@@ -15,9 +15,8 @@ from rasm.nodes.trees.editing import remove_item, tree_of
 from rasm.nodes.trees.links import endpoints, set_links, top_first
 from rasm.nodes.trees.traversal import predecessors
 from rasm.records.faults import combined, completed, Fault, Outcome, Reason
-from rasm.records.mappings import grouped
+from rasm.records.iterables import grouped, reachable
 from rasm.records.transactions import commit
-from rasm.records.traversal import reachable
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

@@ -2,19 +2,17 @@
 
 from collections.abc import Generator
 from contextlib import contextmanager, ExitStack
-from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import bpy
 from expression import Ok, option
-from expression.extra.result import catch
 import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.addons.registration.declarations import Declarations
 from rasm.blend_files.assets.libraries import AssetLibrary
-from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.writes import write
 from rasm.records.faults import combined, Fault, Outcome, Reason
@@ -56,12 +54,10 @@ def _listed(library: AssetLibrary, /) -> Generator[Outcome[None]]:
             rows = preferences.filepaths.asset_libraries
             if any(AssetLibrary.of(row).folder == folder for row in rows if isinstance(row, bpy.types.PreferencesAssetLibrary)):
                 return Ok(None)
-            created = (
-                catch(rows.new, exception=RuntimeError)(name=library.name, directory=str(folder))
-                .map_error(partial(Fault.of, BlenderReason.REFUSED, rows))
-                .bind(lambda row: option.of_optional(row).to_result_with(lambda: Fault.of(Reason.ABSENT, rows, member=library.name)))
+            created = bpy_call(rows, rows.new, name=library.name, directory=str(folder)).bind(
+                lambda row: option.of_optional(row).to_result_with(lambda: Fault.of(Reason.ABSENT, rows, member=library.name))
             )
-            return remove_on_exit(lifetime, rows.remove, created).bind(lambda row: write(row, library.settings))
+            return remove_on_exit(lifetime, rows.remove, created).bind(lambda row: write(row, library.settings)).map(lambda _: None)
 
         folder = option.of_optional(library.folder).to_result_with(lambda: Fault.of(Reason.ABSENT, library.name, member="local folder"))
         yield combined(folder.bind(make_folder), context_member(bpy.context, bpy.types.Preferences)).bind(listed)

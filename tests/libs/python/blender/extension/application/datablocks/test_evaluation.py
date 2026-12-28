@@ -13,8 +13,7 @@ from rasm.addons.lifecycle.callbacks import Handler
 from rasm.blender_host.addons import Registered
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.evaluation.depsgraph import ObjectInstances
-from rasm.datablocks.evaluation.geometry import Geometry
-from rasm.datablocks.evaluation.meshes import evaluated_mesh, surface_hit
+from rasm.datablocks.evaluation.geometry import evaluated_mesh, Geometry, surface_hit
 from rasm.datablocks.evaluation.updates import IdUpdate, UpdateKind
 from rasm.datablocks.ids.references import embedding_id, IdName, IdReference
 from rasm.records.faults import Reason

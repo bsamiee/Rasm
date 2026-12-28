@@ -105,7 +105,7 @@ class Project(msgspec.Struct, frozen=True, kw_only=True):
 # --- [LIBRARIES]
 
 
-def _place_library(library: AssetLibrary, project: bpy.types.BlenderProject, scope: ExitStack, /) -> Outcome[None]:
+def _place_library(library: AssetLibrary, project: bpy.types.BlenderProject, scope: ExitStack, /) -> Outcome[object]:
     """Adds a library, or edits the row with its UUID, else the one with its name and kind."""
     rows = project.asset_libraries
     match library.source:

@@ -34,7 +34,7 @@ from rasm.nodes.trees.editing import emptied
 from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, srgb_oetf, xyz_to_oklab
 from rasm.rasters.files.buffers import by_rows
 from rasm.records.faults import Outcome
-from rasm.records.mappings import grouped
+from rasm.records.iterables import grouped
 from rasm.textures.materials.listing import Channel, Listing, Plane
 from rasm.textures.materials.maps import MaterialMaps, OpenPBR, Window
 from rasm.textures.materials.programs import Raster, Tile
@@ -209,7 +209,7 @@ class Evaluator(msgspec.Struct, frozen=True):
     def formed(self, properties: Mapping[str, Channel], origin: tuple[float, float], pitch: float, shape: tuple[int, int], /) -> Mapping[str, Plane]:
         """Evaluates texels from a corner, rows side by side, and holds a plane for a property only where it varies."""
         rows, columns = shape
-        appearance = {"color": slice(self.lanes - 4, self.lanes - 1), "resolved_roughness": slice(self.lanes - 1, self.lanes)}
+        appearance = {"color": slice(self.lanes - 4, self.lanes - 1), "joined_roughness": slice(self.lanes - 1, self.lanes)}
         places = {name: appearance.get(name, slice(held.property, held.property + held.lanes)) for name, held in properties.items()}
         across, down = (numpy.asarray(corner + (numpy.arange(count) + 0.5) * pitch, numpy.float32) for corner, count in zip(origin, (columns, rows), strict=True))
         planes = {name: numpy.empty((rows, columns, place.stop - place.start), numpy.float32) for name, place in places.items()}
@@ -291,7 +291,7 @@ class Scanned(msgspec.Struct, frozen=True, kw_only=True):
         """Reads the maps that cover some meters, the full range of their heights standing for those of the relief."""
 
         def shown(maps: MaterialMaps, /) -> MaterialMaps:
-            seen = {name: maps.values[held][..., :lanes] for name, held, lanes in (("color", "base_color", 3), ("resolved_roughness", "specular_roughness", 1)) if held in maps.values}
+            seen = {name: maps.values[held][..., :lanes] for name, held, lanes in (("color", "base_color", 3), ("joined_roughness", "specular_roughness", 1)) if held in maps.values}
             return msgspec.structs.replace(maps, values={**maps.values, **seen}, uv_map=None if tiled else "")
 
         return TextureSet.read(files, size=covered).bind(lambda held: held.maps(depth=relief)).map(lambda maps: cls(maps=shown(maps), covered=covered))
@@ -515,9 +515,9 @@ def rough(surface: Surface, /) -> Laid:
 def seen(surface: Surface, /) -> dict[shots.Channel, Plane]:
     """Color, roughness and height in meters over a window, those its surface states."""
     columns, rows = surface.shape
-    lanes = (shots.Channel.COLOR, "color"), (shots.Channel.ROUGHNESS, "resolved_roughness"), (shots.Channel.HEIGHT, "height"), (shots.Channel.HEIGHT, "coat_height")
+    lanes = (shots.Channel.COLOR, "color"), (shots.Channel.ROUGHNESS, "joined_roughness"), (shots.Channel.HEIGHT, "height"), (shots.Channel.HEIGHT, "coat_height")
     maps = surface.baked((0, 0, columns, rows), tuple(name for _, name in lanes))
-    held = {channel: plane if channel is shots.Channel.COLOR else plane[..., 0] for channel, name in lanes if (plane := maps.values.get(name)) is not None}
+    held = {channel: plane[..., :3] if channel is shots.Channel.COLOR else plane[..., 0] for channel, name in lanes if (plane := maps.values.get(name)) is not None}
     return {channel: numpy.broadcast_to(plane, (rows, columns, *plane.shape[2:])) for channel, plane in held.items()}
 
 

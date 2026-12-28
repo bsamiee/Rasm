@@ -1,6 +1,6 @@
 """What each pass of a bake samples, and how its image stores it."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from typing import Literal, TYPE_CHECKING
 
 import bpy
@@ -14,20 +14,6 @@ if TYPE_CHECKING:
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Signal = bpy.types.NodeSocket | tuple[bpy.types.NodeSocket, bpy.types.NodeSocket, bpy.types.NodeSocket]
-
-
-class Closures(msgspec.Struct, frozen=True, kw_only=True):
-    """Three values of every closure of the sampled materials, each closure giving its own from the inputs it is wired to.
-
-    The shaders that mix and add closures weigh the values as they weigh the closures. An input holds
-    its number, or an expression where something is linked to it, and `None` where it has neither.
-    """
-
-    lanes: Callable[[bpy.types.Node, Mapping[str, Input]], tuple[Input[float], Input[float], Input[float]]]
-
-
-class Displacement(msgspec.Struct, frozen=True, kw_only=True):
-    """The offset each sampled material asks of the mesh, in scene units along the axes of the world, 0 without one."""
 
 
 class Bake(msgspec.Struct, frozen=True, kw_only=True):
@@ -46,7 +32,7 @@ class Bake(msgspec.Struct, frozen=True, kw_only=True):
     """
 
     image: bpy.types.Image | tuple[int, int]
-    source: "rna_enums.BakePassTypeItems | Input[float | tuple[float, ...]] | Mapping[bpy.types.Material, Signal] | Closures | Displacement | None" = None
+    source: "rna_enums.BakePassTypeItems | Input[float | tuple[float, ...]] | Mapping[bpy.types.Material, Signal] | None" = None
     kind: Literal["EMIT", "NORMAL"] = "EMIT"
     normal_space: "rna_enums.NormalSpaceItems" = "TANGENT"
     normal_swizzle: "tuple[rna_enums.NormalSwizzleItems, rna_enums.NormalSwizzleItems, rna_enums.NormalSwizzleItems]" = ("POS_X", "POS_Y", "POS_Z")

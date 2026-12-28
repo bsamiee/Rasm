@@ -19,7 +19,7 @@ from rasm.rasters.files.clips import Clip
 from rasm.rasters.files.images import display_size, read_display, write_codes
 from rasm.records.faults import combined, completed, Outcome
 from rasm.records.hashes import content_hash, file_hash
-from rasm.records.mappings import grouped
+from rasm.records.iterables import grouped
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

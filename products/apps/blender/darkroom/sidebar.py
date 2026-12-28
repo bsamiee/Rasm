@@ -27,7 +27,6 @@ from rasm.addons.panels import EditorRegion, Panel
 from rasm.addons.registration.declarations import Declaration
 from rasm.addons.screens.areas import EditorArea
 from rasm.addons.screens.arrangements import Arrangement, EditorPlacement, EditorState
-from rasm.compositing.effects.records import Entry
 from rasm.datablocks.rna.conditions import Condition, Equals
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import BpyStruct, context_member, rna_definition
@@ -51,7 +50,7 @@ from .review.image_editor import comparison, history, proof, scopes
 from .review.metering import meter
 from .review.scopes import cycle_loupe, PICTURE
 from .review.viewer import hold_original, IMAGE_SPACE
-from .views import copy_grade, latest, views
+from .views import copy_grade, HasViews, latest, views
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -160,7 +159,7 @@ def toggle_difference(call: Call) -> Outcome[OperatorResult]:
             case (*_, existing):
                 return write(existing, {Enabled.PREVIEW.descriptor.member: not existing.enable_for_preview}).map(lambda _: Finished())
             case _:
-                return effect_chain.rows.placed(call.addon, scene, difference, Entry(Difference())).map(lambda _: Finished())
+                return effect_chain.rows.assigned(call.addon, scene, Difference()).map(lambda _: Finished())
 
     return context_member(call.context, bpy.types.Scene).bind(toggled)
 
@@ -172,88 +171,85 @@ EDITORS: Final = (
     EditorRegion(space=IMAGE_HT_header.bl_space_type, category=CATEGORY),
     EditorRegion(space=NODE_HT_header.bl_space_type, category=CATEGORY, condition=COMPOSITOR),
 )
-picture: Final = Panel(
-    key="picture",
-    items=(
-        Label(picture_status),
-        Layout.row(
-            Button(slots.rendering, text="Render...", icon="RENDER_STILL"),
-            Layout(Button(toggle_render_view, text="View Render"), visible=VIEW_SPACE),
-            Layout(Button(toggle_render_view, text="3D View", icon="VIEW3D"), visible=IMAGE_SPACE & HoldsModel()),
-            align=True,
-        ),
-        Layout.grid(
-            Button(hold_original, text="Original", icon="HIDE_OFF"),
-            Button(cycle_loupe, text="Loupe", icon="VIEWZOOM"),
-            Button(OperatorCall(bpy.ops.screen.screen_full_area, {"use_hide_panels": True}), text="Focus Mode", icon="FULLSCREEN_ENTER"),
-            Button(OperatorCall(history.compare.showing, {"mode": ComparisonLayout.SIDE_BY_SIDE.name}), text="Earlier"),
-            comparison.button(comparison.by_look, text="Looks"),
-            comparison.button(comparison.by_value, text="Test Strip"),
-            columns=3,
-            align=True,
-            visible=PICTURE,
-        ),
-    ),
-    use_property_split=False,
-    subpanels=(
-        msgspec.structs.replace(scopes.panel, condition=PICTURE, default_closed=True),
-        Panel(
-            key="compare",
-            items=(*history.panel.items, Panel(key="test_strip", title="Test Strip", items=properties(STRIP, "count", "spread"), default_closed=True)),
-            condition=PICTURE,
-            default_closed=True,
-        ),
-        Panel(
-            key="render_overrides",
-            items=(Layout(Button(slots.viewporting, text="Render Viewport..."), prerequisites=(slots,)), Form(RenderSlots.override, retention=slots.retained)),
-            default_closed=True,
-        ),
-    ),
-)
-grade: Final = Panel(
-    key="grade",
-    items=(
-        quick_grade,
-        effect_chain.stack_editor.look,
-        Layout.row(Button(open_look, text="Open Look..."), Button(save_look, text="Save Look..."), Button(apply_film_stock, enum="stock", expand=False, text="Film Stock"), align=True),
-        Button(copy_grade, text="Copy to Other Views"),
-    ),
-    subpanels=(
-        Panel(
-            key="effects",
-            items=(
-                Layout.row(
-                    Property(DataPath(bpy.types.Scene, "render.use_compositing"), toggle=True),
-                    Button(EFFECT_MENU, icon="ADD", text="Add Effect"),
-                    Button(toggle_difference, text="Difference"),
-                    align=True,
-                ),
-                effect_chain.editor.stack,
-            ),
-            use_property_split=False,
-            default_closed=True,
-        ),
-        msgspec.structs.replace(effect_chain.stack_editor.panel(), default_closed=True),
-        meter,
-    ),
-)
-lighting: Final = Panel(
-    key="lighting",
-    title="Sun and Sky",
-    items=(
-        Layout(
-            build=lambda addon: Ok((Layout(daylight.environment.panel, daylight.panel, visible=OwnsLight(addon=addon)), Layout(Label(light_owner), visible=~OwnsLight(addon=addon)))),
-            prerequisites=(daylight,),
-        ),
-    ),
-    default_closed=True,
-)
 declarations: Final[tuple[Declaration, ...]] = (
     views.placed(*EDITORS, subpanels=(queue.queue,)),
-    picture.placed(*EDITORS),
-    grade.placed(*EDITORS),
+    Panel(
+        key="picture",
+        items=(
+            Label(picture_status),
+            Layout.row(
+                Button(slots.rendering, text="Render...", icon="RENDER_STILL"),
+                Layout(Button(toggle_render_view, text="View Render"), visible=VIEW_SPACE),
+                Layout(Button(toggle_render_view, text="3D View", icon="VIEW3D"), visible=IMAGE_SPACE & HoldsModel()),
+                align=True,
+            ),
+            Layout.grid(
+                Button(hold_original, text="Original", icon="HIDE_OFF"),
+                Button(cycle_loupe, text="Loupe", icon="VIEWZOOM"),
+                Button(OperatorCall(bpy.ops.screen.screen_full_area, {"use_hide_panels": True}), text="Focus Mode", icon="FULLSCREEN_ENTER"),
+                Button(OperatorCall(history.compare.showing, {"mode": ComparisonLayout.SIDE_BY_SIDE.name}), text="Earlier"),
+                comparison.button(comparison.by_look, text="Looks"),
+                comparison.button(comparison.by_value, text="Test Strip"),
+                columns=3,
+                align=True,
+                visible=PICTURE,
+            ),
+        ),
+        use_property_split=False,
+        subpanels=(
+            msgspec.structs.replace(scopes.panel, condition=PICTURE, default_closed=True),
+            Panel(
+                key="compare",
+                items=(*history.panel.items, Panel(key="test_strip", title="Test Strip", items=properties(STRIP, "count", "spread"), default_closed=True)),
+                condition=PICTURE,
+                default_closed=True,
+            ),
+            Panel(
+                key="render_overrides",
+                items=(Layout(Button(slots.viewporting, text="Render Viewport..."), prerequisites=(slots,)), Form(RenderSlots.override, retention=slots.retained)),
+                default_closed=True,
+            ),
+        ),
+    ).placed(*EDITORS),
+    Panel(
+        key="grade",
+        items=(
+            quick_grade,
+            effect_chain.stack_editor.look,
+            Layout.row(Button(open_look, text="Open Look..."), Button(save_look, text="Save Look..."), Button(apply_film_stock, enum="stock", expand=False, text="Film Stock"), align=True),
+            Layout(Button(copy_grade, text="Copy to Other Views"), visible=HasViews()),
+        ),
+        subpanels=(
+            Panel(
+                key="effects",
+                items=(
+                    Layout.row(
+                        Property(DataPath(bpy.types.Scene, "render.use_compositing"), toggle=True),
+                        Button(EFFECT_MENU, icon="ADD", text="Add Effect"),
+                        Button(toggle_difference, text="Difference"),
+                        align=True,
+                    ),
+                    effect_chain.editor.stack,
+                ),
+                use_property_split=False,
+                default_closed=True,
+            ),
+            msgspec.structs.replace(effect_chain.stack_editor.panel(), default_closed=True),
+            meter,
+        ),
+    ).placed(*EDITORS),
     delivery.panel.placed(*EDITORS, subpanels=(msgspec.structs.replace(proof.panel, condition=PICTURE), msgspec.structs.replace(single, condition=PICTURE))),
-    lighting.placed(EDITORS[0]),
+    Panel(
+        key="lighting",
+        title="Sun and Sky",
+        items=(
+            Layout(
+                build=lambda addon: Ok((Layout(daylight.environment.panel, daylight.panel, visible=OwnsLight(addon=addon)), Layout(Label(light_owner), visible=~OwnsLight(addon=addon)))),
+                prerequisites=(daylight,),
+            ),
+        ),
+        default_closed=True,
+    ).placed(EDITORS[0]),
     effect_chain.stack_editor.panel().placed(EditorRegion.of(SCENE_PT_compositor_effects)),
     node_previews,
     msgspec.structs.replace(node_previews.panel(), icon="IMAGE_DATA").placed(EditorRegion(space=NODE_HT_header.bl_space_type, category=CATEGORY, condition=node_previews.condition)),

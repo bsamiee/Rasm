@@ -25,7 +25,6 @@ from rasm.render.queues.preferences import Queued, QueuePreferences
 from rasm.render.queues.progress import Observed, QueueState
 from rasm.render.queues.records import Refused, REFUSED_DECODER
 from rasm.render.queues.temporal import Temporal
-from rasm.render.resolution.overscan import Framed
 from rasm.render.sets.members import Members
 from rasm.render_jobs.queues.files import QueueFile, QueueFiles, RunFile, Watched
 from rasm.render_jobs.queues.notices import Listener, Notice, publish
@@ -40,7 +39,6 @@ class Dispatcher(msgspec.Struct, frozen=True):
     addon: Addon
     state: QueueState
     members: Members
-    framed: Framed
     routing: PassRouting
     queued: Attached[Queued]
     render: Renderer

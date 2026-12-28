@@ -12,7 +12,7 @@ from typing import final, Self
 from expression import NOTHING, Option, Some
 import msgspec
 
-from rasm.records.mappings import grouped
+from rasm.records.iterables import grouped
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

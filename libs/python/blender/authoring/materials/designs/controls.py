@@ -13,7 +13,7 @@ import msgspec
 import numpy
 
 from rasm.datablocks.rna.structs import BpyStruct
-from rasm.records.mappings import grouped
+from rasm.records.iterables import grouped
 from rasm.records.names import label
 from rasm.textures.materials.listing import Control, Listing, Part, SlotKind, Stage, Value
 

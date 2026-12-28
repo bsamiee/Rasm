@@ -144,7 +144,7 @@ sets: Final = RenderSet(
 )
 batch: Final = QueueRun(sets=sets, render=effect_chain.render, planning=Some(temporal_denoise.planned), temporal=Some(temporal_denoise.blended_frame))
 resume, stop, open_log, keep_on, pack = batch.controls
-items: Final = (Button(batch.dispatching, text="Render Views..."), Layout(draw_run, prerequisites=(batch,)))
+items: Final = (Button(batch.dispatching, text="Render in Background..."), Layout(draw_run, prerequisites=(batch,)))
 queue: Final = Panel(
     key="queue",
     items=(Label(output_status), Layout.grid(Button(stop), Button(open_log), Button(keep_on), Button(pack), columns=2, align=True), Preflight().panel),
