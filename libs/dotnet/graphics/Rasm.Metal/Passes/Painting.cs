@@ -62,11 +62,12 @@ internal static class Painting {
         => regions.Traverse(textures).As().Map(static held => held.Exists(static texture => texture.PixelFormat is MTLPixelFormat.R32Uint));
 
     internal static Fin<PlannedOperation> Stated(PaintFilter painted, Picture input, PixelExtent size, Func<Picture, Fin<IMTLTexture>> textures)
-        => Labeled(painted.Regions, textures).Map(labeled => PlannedOperation.Of(nameof(Planners.imaging_paint_plan), pins => Steps(painted, size, pins),
+        => Fault.Unless(painted.Strokes.Count <= (int)imaging_paint_limit.drawings, ImagingReason.Range, painted.Strokes.Count)
+            .Bind(_ => Labeled(painted.Regions, textures)).Map(labeled => PlannedOperation.Of(nameof(Planners.imaging_paint_plan), pins => Steps(painted, size, pins),
             painted.Surface ? imaging_paint_role.surface : imaging_paint_role.shown, [
                 (imaging_paint_role.picture, input), (imaging_paint_role.relief, painted.Relief), (labeled ? imaging_paint_role.labels : imaging_paint_role.numbers, painted.Regions), (imaging_paint_role.form, painted.Lead.Form),
                 (imaging_paint_role.outlines, painted.Lead.Outlines), (imaging_paint_role.motion, painted.Lead.Motion.Map(static motion => motion.Vectors)), (imaging_paint_role.air, painted.Air),
-                .. painted.Strokes.Bind(static stroke => Seq(Some(stroke.Deposit), stroke.Contact)).Map(static (plane, index) => (imaging_paint_role.drawings + (uint)index, new PlannedSource(plane))),
+                .. painted.Strokes.Bind(static stroke => Seq(stroke.Deposit, stroke.Contact)).Map(static (plane, index) => (imaging_paint_role.drawings + (uint)index, new PlannedSource(plane))),
             ]).Following(painted.Lead.Motion.IsSome));
 
     private static unsafe imaging_paint_work Steps(PaintFilter painted, PixelExtent size, PinnedMemory pins) {

@@ -53,7 +53,19 @@ public sealed record StippleFilter(Stipple Dots, Gamut Working) : ImageFilter {
     public bool Places { get; init; }
 }
 
-[Description("A picture painted on a sheet, in washes that run and dry and in marks of a loaded brush")]
+public sealed record SprayMask(Coverage Aim) {
+    [Description("Where drops may land after spreading past the aim")]
+    public Coverage Stencil { get; init; } = Coverage.Whole;
+
+    internal Fin<(Option<Picture> Deposit, Option<Picture> Contact)> Drawn(Picture input, EffectContext context)
+        => from aim in Aim.Plane(input, context)
+           from stencil in Stencil.Plane(input, context)
+           let deposit = aim.Map(Picture (place) => new Picture.Positional(place, new PositionalOperation.Channels(place,
+               ChannelSource.InputRed, ChannelSource.InputGreen, ChannelSource.InputBlue, ChannelSource.InputRed)))
+           select (deposit.IsNone && stencil.IsNone ? Some(input.Opaque) : deposit, stencil);
+}
+
+[Description("A picture painted on a sheet in washes, brush strokes and sprays of pigment")]
 public sealed record PaintedSheet : IEffect<PaintedSheet> {
     // --- [PAINTINGS]
 
@@ -78,6 +90,14 @@ public sealed record PaintedSheet : IEffect<PaintedSheet> {
         Steps = [PaintStep.Washed, PaintStep.Scumbled, PaintStep.TouchedIn with { Medium = 2 }, PaintStep.WorkedUp with { Medium = 3 }],
     };
     public static PaintedSheet DryBrush { get; } = Default with { Sheet = PaintSheet.Rough, Steps = [PaintStep.Washed, PaintStep.Scumbled] };
+    public static PaintedSheet Sprayed { get; } = Default with {
+        Media = [PaintMedium.HangingEnamel],
+        Steps = [PaintStep.Washed, PaintStep.Sprayed with { Drawing = 1, Spray = PaintSpray.Can with { Mix = [1f] }, Seconds = PaintStep.LeftWet.Seconds }],
+        Sprays = [new SprayMask(Coverage.Center)],
+    };
+    public static PaintedSheet Spattered { get; } = Default with {
+        Steps = [PaintStep.Washed, PaintStep.Spattered with { Spray = PaintSpray.Flicked with { Mix = [1f] } }],
+    };
 
     // --- [SETTINGS]
 
@@ -89,8 +109,11 @@ public sealed record PaintedSheet : IEffect<PaintedSheet> {
     [Description("Paints it is made with, the first one for steps that name none")]
     public Seq<PaintMedium> Media { get; init; } = [PaintMedium.Watercolor];
 
-    [Description("Washes and marks, each laid over what the last one left")]
+    [Description("Washes, marks and sprays, each laid over what the last one left")]
     public Seq<PaintStep> Steps { get; init; } = [PaintStep.Washed];
+
+    [Description("Aim and stencil for each drawing named by a spray step, counted from one")]
+    public Seq<SprayMask> Sprays { get; init; }
 
     [Description("Lamp over the finished sheet, all ambient for its color alone")]
     public SheetLight Light { get; init; } = new() { TowardNear = 1f, Ambient = 1f };
@@ -100,13 +123,16 @@ public sealed record PaintedSheet : IEffect<PaintedSheet> {
 
     // --- [PAINTING]
 
-    public EffectNeeds Needs => Form.Map(static guides => guides.Needs).IfNone(EffectNeeds.None);
+    public EffectNeeds Needs => Sprays.Fold(Form.Map(static guides => guides.Needs).IfNone(EffectNeeds.None),
+        static (needs, spray) => needs + spray.Aim.Needs + spray.Stencil.Needs);
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         Picture seen = input.Converted(context.Encoding, ColorEncoding.LinearSrgb);
         float finest = context.Canvas.Width * (float)(Steps.Fold(Width, static (least, step) => UnitMath.Min(least, step.Brush.Width)) / Width);
-        return Form.Traverse(guides => guides.Led(seen, ColorEncoding.LinearSrgb, 0.25f * finest, context)).As().Map(lead => Some<EffectResult>(
-            new Picture.Filtered(seen, new PaintFilter(this) { Lead = lead.IfNone(static () => new FormLead()) }).Converted(ColorEncoding.LinearSrgb, context.Encoding)));
+        return from strokes in Sprays.Traverse(spray => spray.Drawn(input, context)).As()
+               from lead in Form.Traverse(guides => guides.Led(seen, ColorEncoding.LinearSrgb, 0.25f * finest, context)).As()
+               let paint = new PaintFilter(this) { Lead = lead.IfNone(static () => new FormLead()), Strokes = strokes }
+               select Some<EffectResult>(new Picture.Filtered(seen, paint).Converted(ColorEncoding.LinearSrgb, context.Encoding));
     }
 }
 
@@ -116,7 +142,7 @@ public sealed record PaintFilter(PaintedSheet Work) : ImageFilter {
     [Description("Region of each pixel as a whole number. Paint stays inside its region")] public Option<Picture> Regions { get; init; }
     [Description("What strokes turn along, stop at and move with")] public FormLead Lead { get; init; } = new();
     [Description("Air over the wet sheet, in meters per second to the right and down")] public Option<Picture> Air { get; init; }
-    [Description("Drawn strokes a step names by number: the pigment, water, load and coverage each leaves, then where and how the brush touches")]
-    public Seq<(Picture Deposit, Option<Picture> Contact)> Strokes { get; init; }
+    [Description("Pigment, water, load and coverage, then brush contact. A spray takes its aim from the first picture’s alpha and the openings of its stencil from the second’s red")]
+    public Seq<(Option<Picture> Deposit, Option<Picture> Contact)> Strokes { get; init; }
     [Description("Gives the height of the paint in meters, its slope to the right and down and its roughness, in place of the painting")] public bool Surface { get; init; }
 }
