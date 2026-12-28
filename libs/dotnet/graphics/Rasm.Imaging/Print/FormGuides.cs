@@ -74,8 +74,9 @@ public sealed record FormGuides : IDomains<FormGuides> {
            from surface in Surface ? context.Surface.Map(static held => Some(held.Positions)) : Fin.Succ(Option<Picture>.None)
            from outlines in Outlines ? Parted(context).Map(Some) : Fin.Succ(Option<Picture>.None)
            from motion in Carried ? context.Since(seen, encoding) : Option<(Picture Vectors, shading_motion_field Field, float Seconds)>.None
+           from strokes in Strokes.Traverse(stroke => Within(stroke, context)).As()
            select (new Printing.Form(seen, smoothing) {
-               Strokes = Strokes.Map(stroke => Within(stroke, context)).Strict(), Positions = surface, Normals = normals.Map(frame => Laid(frame, context)), Outlines = outlines,
+               Strokes = strokes.Strict(), Positions = surface, Normals = normals.Map(frame => Laid(frame, context)), Outlines = outlines,
            }, motion);
 
     private static Fin<Picture> Parted(EffectContext context)
@@ -97,13 +98,12 @@ public sealed record FormGuides : IDomains<FormGuides> {
             .Fold(whole, static (picture, window) => new Picture.Filtered(picture, new ImageFilter.Crop(window)));
     }
 
-    private static LiquifyStroke Within(LiquifyStroke stroke, EffectContext context)
-        => context.Window.Fold(stroke, (held, window) => {
-            float sides = (float)window.Extent.ShortSide / context.Extent.ShortSide;
-            return held with {
-                Center = (window.Extent.Point(held.Center) - new Vector2(window.Origin.X, window.Origin.Y)) / new Vector2(context.Extent.Width, context.Extent.Height),
-                Travel = held.Travel * sides,
-                Radius = ShortSideLength.Create((float)held.Radius * sides),
-            };
-        });
+    private static Fin<LiquifyStroke> Within(LiquifyStroke stroke, EffectContext context)
+        => context.Window.Match<Fin<LiquifyStroke>>(
+            None: () => stroke,
+            Some: window => ShortSideLength.Of(stroke.Radius.Pixels(window.Extent), context.Extent).Map(radius => stroke with {
+                Center = (window.Extent.Point(stroke.Center) - new Vector2(window.Origin.X, window.Origin.Y)) / new Vector2(context.Extent.Width, context.Extent.Height),
+                Travel = stroke.Travel * ((float)window.Extent.ShortSide / context.Extent.ShortSide),
+                Radius = radius,
+            }));
 }
