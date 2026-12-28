@@ -14,7 +14,7 @@ list(FILTER drawn INCLUDE REGEX "/environment/(clouds|sky|volumes)\\.metal$")
 
 add_library(${PROJECT_NAME} SHARED ${implementations})
 target_interface(${PROJECT_NAME})
-target_link_libraries(${PROJECT_NAME} PUBLIC rasm-effects rasm-scheduling-pace PRIVATE rasm-scheduling)
+target_link_libraries(${PROJECT_NAME} PUBLIC rasm-effects rasm-scheduling-abi PRIVATE rasm-scheduling)
 target_exports(${PROJECT_NAME} simulation_)
 target_frameworks(${PROJECT_NAME} PRIVATE Foundation Metal)
 
