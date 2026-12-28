@@ -88,10 +88,10 @@ extension SurfacePicture {
         splats.view = try camera.measured(from: cloud.origin).view(of: picture)
         (drawn.capacity, drawn.view) = (splats.capacity, splats.view)
         let seen = Pass.Plan(
-            effect_splat_sprites_plan, splats, size: SIMD2(picture.width, picture.height), reading: [effect_splats_role.splats: .buffer(cloud.splats), .harmonics: .buffer(cloud.harmonics)],
+            unsafe effect_splat_sprites_plan, splats, size: SIMD2(picture.width, picture.height), reading: [effect_splats_role.splats: .buffer(cloud.splats), .harmonics: .buffer(cloud.harmonics)],
             writing: [.sprites: .buffer(sprites)], library: Self.library)
         let painted = Pass.Plan(
-            effect_sprites_plan, drawn, reading: [effect_sprites_role.sprites: .buffer(sprites), .scene: scene.map { scene in .texture(scene) }, .depth: .texture(depth)],
+            unsafe effect_sprites_plan, drawn, reading: [effect_sprites_role.sprites: .buffer(sprites), .scene: scene.map { scene in .texture(scene) }, .depth: .texture(depth)],
             writing: results.merging([.picture: picture]) { _, picture in picture }.mapValues { texture in .texture(texture) }, library: Self.library)
         return [read, .plan(seen), .plan(painted)].compactMap(\.self)
     }

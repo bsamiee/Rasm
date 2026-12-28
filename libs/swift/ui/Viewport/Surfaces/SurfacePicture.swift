@@ -133,7 +133,7 @@ extension SurfacePicture {
             SurfaceRole(viewport_lit_role.light): light.radiance, SurfaceRole(viewport_lit_role.light_depths): light.depths, SurfaceRole(viewport_lit_role.light_identities): light.identities,
             SurfaceRole(viewport_lit_role.tint): tint, SurfaceRole(viewport_lit_role.scene): scene
         ])
-        return Pass.Plan(viewport_lit_plan, record, reading: inputs, writing: [SurfaceRole(viewport_lit_role.picture): .texture(picture)], library: Self.library)
+        return Pass.Plan(unsafe viewport_lit_plan, record, reading: inputs, writing: [SurfaceRole(viewport_lit_role.picture): .texture(picture)], library: Self.library)
     }
 
     private func colored(as appearance: SurfaceAppearance, into picture: any MTLTexture, graph: inout PassGraph) throws(RenderingError) -> [Pass] {
@@ -186,7 +186,7 @@ extension SurfacePicture {
         var record = relief.held
         (record.camera, record.whole, record.pixel) = (try camera.view(of: picture), try camera.whole(of: picture), pixel)
         return Pass.Plan(
-            viewport_relief_plan, record, reading: reading([SurfaceRole(viewport_relief_role.color): color]), writing: [SurfaceRole(viewport_relief_role.picture): .texture(picture)],
+            unsafe viewport_relief_plan, record, reading: reading([SurfaceRole(viewport_relief_role.color): color]), writing: [SurfaceRole(viewport_relief_role.picture): .texture(picture)],
             library: Self.library)
     }
 
@@ -211,7 +211,7 @@ extension SurfacePicture {
     public func fitted(_ fit: viewport_normal_fit = .scan, into normals: any MTLTexture) throws(RenderingError) -> Pass.Plan {
         var record = fit
         record.camera = try camera.view(of: normals)
-        return Pass.Plan(viewport_normal_plan, record, reading: reading(), writing: [SurfaceRole(viewport_normal_role.picture): .texture(normals)], library: Self.library)
+        return Pass.Plan(unsafe viewport_normal_plan, record, reading: reading(), writing: [SurfaceRole(viewport_normal_role.picture): .texture(normals)], library: Self.library)
     }
 
     private func measured(_ measure: SurfaceMeasure, graph: inout PassGraph) throws(RenderingError) -> (values: any MTLTexture, pass: Pass) {

@@ -1,3 +1,4 @@
+internal import Effects
 internal import Foundation
 public import Interface
 public import Materials

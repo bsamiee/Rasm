@@ -2,7 +2,7 @@ internal import Algorithms
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
-public import simd
+internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

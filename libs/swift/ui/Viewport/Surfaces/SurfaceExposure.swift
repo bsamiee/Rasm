@@ -97,7 +97,8 @@ extension SurfacePicture {
         try RenderingError.require([total, earlier].compactMap(\.self).allSatisfy { sum in sum.pixelFormat == .rg32Float }, .pixelFormat(total.pixelFormat))
         let stated = try exposure.round(number, from: camera.view(of: values))
         var record = stated.record
-        record.mask = record.mask & UInt32(UInt8.max) | (rays.includesCurves ? 1 << UInt32(UInt8.bitWidth) : 0)
+        let curves: UInt32 = rays.includesCurves ? 1 << UInt32(UInt8.bitWidth) : 0
+        record.mask = record.mask & UInt32(UInt8.max) | curves
         let places: [(any MTLTexture)?] =
             switch points {
             case .positions(let positions): [positions, normals, identities, nil]
