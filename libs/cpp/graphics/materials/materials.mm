@@ -149,7 +149,7 @@ auto material_program_sample(
                 });
             });
         };
-        const bool measures = program->state->measures("material_weathering", "material_shelter", "material_curvature", "material_edge", "material_identity", "field_picture", "field_volume");
+        const bool measures = program->state->measures("material_weathering", "material_shelter", "material_curvature", "material_edge", "material_identity", "field_picture");
         return count == 0U                                        ? std::expected<void, Failure>{}
                : !(footprint > 0.0F) || !std::isfinite(footprint) ? failure(Cause::invalid, "a sample states the finite width it covers in meters")
                : measures ? failure(Cause::unsupported, "the program needs a prepared raster for its measurements or field coordinates")

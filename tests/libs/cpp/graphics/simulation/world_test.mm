@@ -59,7 +59,7 @@ TEST_CASE_METHOD(Library, "a frame keeps what it held while the world goes on, g
     Fluid fluid{*this, {.frame = plume.clock.frame, .history = 0U}, plume.domain, plume.resolution, plume.scene};
     fluid.world.reach(0.2);
     const auto frame = fluid.world.frame();
-    const auto texture = (__bridge id<MTLTexture>)fluid.volume(frame.get(), quantity).volume.texture;
+    const auto texture = (__bridge id<MTLTexture>)fluid.volume(frame.get(), quantity).picture.texture;
     const auto shown = read(texture);
     fluid.world.reach(0.2 + 3.0 * plume.clock.frame);
     CHECK(read(texture) == shown);

@@ -236,7 +236,7 @@ extern "C" {
     simulation_fluid_edit(simulation_fluid* fluid, const simulation_fluid_scene* scene, void* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] MEANING("Fills a volume with a quantity of a frame, at the slot the volume already names. The frame keeps its texture") scheduling_status
-    simulation_fluid_field_read(const simulation_fluid* fluid, const simulation_frame* frame, simulation_quantity quantity, field_volume* volume, void* _Nullable* _Nullable error);
+    simulation_fluid_field_read(const simulation_fluid* fluid, const simulation_frame* frame, simulation_quantity quantity, field_picture* volume, void* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] void simulation_fluid_destroy(simulation_fluid* _Nullable fluid);
 

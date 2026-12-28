@@ -131,14 +131,14 @@ struct Fluid {
         done([&](void** error) { return simulation_fluid_edit(held.get(), &scene, error); });
     }
 
-    auto volume(const simulation_frame* frame, simulation_quantity quantity) const -> field_volume {
-        field_volume volume{};
+    auto volume(const simulation_frame* frame, simulation_quantity quantity) const -> field_picture {
+        field_picture volume{};
         done([&](void** error) { return simulation_fluid_field_read(held.get(), frame, quantity, &volume, error); });
         return volume;
     }
 
     auto stored(const simulation_frame* frame, simulation_quantity quantity) const -> std::vector<std::array<float, 4>> {
-        return library.get().read((__bridge id<MTLTexture>)volume(frame, quantity).volume.texture);
+        return library.get().read((__bridge id<MTLTexture>)volume(frame, quantity).picture.texture);
     }
 
     auto stored(simulation_quantity quantity) const -> std::vector<std::array<float, 4>> { return stored(world.frame().get(), quantity); }

@@ -72,10 +72,10 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_volume_form : ui
 } effect_volume_form;
 
 typedef struct effect_volume {
-    field_volume density MEANING("Density over the box, in kg/m3 for smoke and as a factor for any other medium. Its slot counts the volumes the caller gives, 0 for none, which leaves the box even");
-    field_volume temperature MEANING("Heat in K, which makes the matter glow and the air bend light");
-    field_volume burning MEANING("Fuel burned in kg/(m3 s), which the bands of the fire turn to light");
-    field_volume color MEANING("Color of smoke or dye from place to place, in place of the tint");
+    field_picture density MEANING("Density over the box, in kg/m3 for smoke and as a factor for any other medium. Its slot counts the volumes the caller gives, 0 for none, which leaves the box even");
+    field_picture temperature MEANING("Heat in K, which makes the matter glow and the air bend light");
+    field_picture burning MEANING("Fuel burned in kg/(m3 s), which the bands of the fire turn to light");
+    field_picture color MEANING("Color of smoke or dye from place to place, in place of the tint");
     effect_volume_form form SUBJECT(form);
     field_placement place MEANING("First corner of its box in the scene, or the root of its flame, and how the box is turned") SUBJECT(form);
     packed_float3 size PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Extent of the box. 0 takes the box of the density, or the room the flame needs") SUBJECT(form);
@@ -154,9 +154,9 @@ typedef struct effect_volume_view {
 } effect_volume_view;
 
 static_assert(sizeof(effect_volume_role) == 4U && sizeof(effect_volume_form) == 4U && +effect_volume_role_shade + +effect_volume_most_shades <= 64);
-static_assert(sizeof(effect_volume) == 960U && alignof(effect_volume) == 8U);
-static_assert(__builtin_offsetof(effect_volume, form) == 448U && __builtin_offsetof(effect_volume, noise) == 512U && __builtin_offsetof(effect_volume, medium) == 712U
-              && __builtin_offsetof(effect_volume, flame) == 852U);
+static_assert(sizeof(effect_volume) == 1024U && alignof(effect_volume) == 8U);
+static_assert(__builtin_offsetof(effect_volume, form) == 512U && __builtin_offsetof(effect_volume, noise) == 576U && __builtin_offsetof(effect_volume, medium) == 776U
+              && __builtin_offsetof(effect_volume, flame) == 916U);
 static_assert(sizeof(effect_volume_mask) == 56U && alignof(effect_volume_mask) == 8U && __builtin_offsetof(effect_volume_mask, picture) == 48U);
 static_assert(sizeof(effect_volume_lamp) == 280U && alignof(effect_volume_lamp) == 8U && __builtin_offsetof(effect_volume_lamp, view) == 112U);
 static_assert(

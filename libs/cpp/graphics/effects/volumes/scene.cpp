@@ -71,7 +71,7 @@ struct Lit_scene {
     auto burns(std::size_t index) const -> bool {
         const auto& held = volumes[index];
         const auto& own = held.medium.emission;
-        return held.form == effect_volume_form_flame || held.temperature.volume.slot != 0U || held.burning.volume.slot != 0U || std::max({own.x, own.y, own.z}) > 0.0F;
+        return held.form == effect_volume_form_flame || held.temperature.picture.slot != 0U || held.burning.picture.slot != 0U || std::max({own.x, own.y, own.z}) > 0.0F;
     }
 
     auto burning() const -> bool {
@@ -79,7 +79,7 @@ struct Lit_scene {
     }
 
     auto hot() const -> bool {
-        return std::ranges::any_of(volumes, [](const effect_volume& held) static { return held.temperature.volume.slot != 0U; });
+        return std::ranges::any_of(volumes, [](const effect_volume& held) static { return held.temperature.picture.slot != 0U; });
     }
 
     auto distant() const -> std::uint32_t {
@@ -153,7 +153,7 @@ constexpr auto grid(scheduling_format format, const std::array<std::uint32_t, 3>
 auto stored_noise(const effect_volume& volume, std::uint32_t slot) -> effect_volume {
     auto held = volume;
     held.density = {
-        .volume = {.texture = nullptr, .path = nullptr, .content = field_picture_content_data, .slot = slot},
+        .picture = {.texture = nullptr, .path = nullptr, .content = field_picture_content_data, .form = field_picture_form_volume, .slot = slot},
         .place = volume.place,
         .extent = volume.size,
         .sides = {metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp},
@@ -177,10 +177,10 @@ auto given(const char* control, const scheduling_request& request, std::uint32_t
 }
 
 auto whole(const effect_volume& volume, const scheduling_request& request, std::uint32_t row) -> std::expected<void, scheduling_refusal> {
-    const auto stands = [&](const char* control, const field_volume& field) { return given(control, request, effect_volume_role_grid, effect_volume_most_grids, field.volume.slot, row); };
+    const auto stands = [&](const char* control, const field_picture& field) { return given(control, request, effect_volume_role_grid, effect_volume_most_grids, field.picture.slot, row); };
     return within("volumes.size", double{std::ranges::min(Extent{volume.size}.sides)}, double{std::numeric_limits<float>::min()}, unbounded, row)
         .and_then(
-            [&] { return within("volumes.fire.hottest", double{volume.fire.hottest}, volume.form == effect_volume_form_flame || volume.temperature.volume.slot != 0U ? 1.0 : 0.0, unbounded, row); })
+            [&] { return within("volumes.fire.hottest", double{volume.fire.hottest}, volume.form == effect_volume_form_flame || volume.temperature.picture.slot != 0U ? 1.0 : 0.0, unbounded, row); })
         .and_then([&] { return within("volumes.noise_cells", volume.noise_cells, volume.variation > 0.0F ? 1.0 : 0.0, effect_volume_most_noise_cells, row); })
         .and_then([&] { return within("volumes.layers", volume.layers, volume.sheet > 0.0F ? 1.0 : 0.0, effect_volume_most_layers, row); })
         .and_then([&] { return stands("volumes.density", volume.density); })

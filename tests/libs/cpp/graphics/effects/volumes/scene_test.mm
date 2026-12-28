@@ -171,7 +171,7 @@ TEST_CASE("A lit bank of fog attenuates and scatters by its closed form up to th
         const test::metal::Operation_stage stage{side, side};
         auto bank = filled(bank_corner, bank_size, fog);
         bank.density = {
-            .volume = {.texture = nullptr, .path = nullptr, .content = field_picture_content_data, .form = field_picture_form_single, .slot = given ? 1U : 0U},
+            .picture = {.texture = nullptr, .path = nullptr, .content = field_picture_content_data, .form = field_picture_form_volume, .slot = given ? 1U : 0U},
             .place = bank.place,
             .extent = bank_size,
             .sides = {metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp},

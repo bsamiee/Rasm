@@ -90,7 +90,7 @@ extern "C" {
     simulation_waves_edit(simulation_waves* waves, const simulation_wave_scene* scene, void* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] MEANING("Fills a volume with a quantity of a frame, at the slot the volume already names. The frame keeps its texture") scheduling_status
-    simulation_waves_field_read(const simulation_waves* waves, const simulation_frame* frame, simulation_wave_quantity quantity, field_volume* volume, void* _Nullable* _Nullable error);
+    simulation_waves_field_read(const simulation_waves* waves, const simulation_frame* frame, simulation_wave_quantity quantity, field_picture* volume, void* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] void simulation_waves_destroy(simulation_waves* _Nullable waves);
 

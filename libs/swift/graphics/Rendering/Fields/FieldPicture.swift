@@ -38,6 +38,7 @@ public struct FieldPicture: Hashable, Sendable {
     package var form: field_picture_form {
         switch source {
         case .texture(let texture) where texture.textureType == .type2DArray: .layers
+        case .texture(let texture) where texture.textureType == .type3D: .volume
         case .content, .texture, .file, .image, .made: .single
         }
     }
