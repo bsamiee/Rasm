@@ -6,10 +6,6 @@
 #include "scene.h"
 #include "shade.h"
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-constexpr metal::sampler bounded(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 namespace {
@@ -136,16 +132,6 @@ Volume_lighting(Body,
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-template <typename Grids>
-static inline auto sampled(const thread Grids& grids) {
-    return [&grids](const uint slot, const float3 share) { return grids[slot - 1U].sample(bounded, share, metal::level(0.0F)); };
-}
-
-template <typename Volume, typename... Level>
-static inline auto volume_extent(const Volume volume, const Level... level) -> uint3 {
-    return uint3(volume.get_width(level...), volume.get_height(level...), volume.get_depth(level...));
-}
-
 static inline auto pixel_footprint(const metal_camera_parameters camera, const Ray sight, const float2 pixel) -> float2 {
     const Ray beside = world_ray(camera, pixel + float2(1.0F, 0.0F));
     return float2(metal::length(beside.origin - sight.origin), metal::length(beside.direction - sight.direction));
@@ -212,6 +198,11 @@ template <typename Through>
         .dyeing = held.dyeing,
         .air = held.air,
         .hottest = held.fire.hottest,
+        .level = held.sheet > 0.0F ? uint(effect_volume_most_grids) + index + 1U : 0U,
+        .sheet = held.sheet,
+        .layers = held.layers,
+        .variation = held.variation,
+        .calm = held.calm,
         .flame = held.flame
     };
 }
@@ -231,9 +222,11 @@ template <typename Through>
     const float3 along(volume.along);
     const float3 laid = carried - along * (metal::dot(carried, along) * (1.0F - 1.0F / metal::max(volume.stretch, 1.0F)));
     const float level = noise_sample(volume.noise, float4(laid, volume.turnover), seeded(volume.seed), metal::max3(spacing.x, spacing.y, spacing.z)).value;
-    const float variation = volume.variation * (volume.calm > 0.0F ? metal::smoothstep(0.0F, volume.calm, height) : 1.0F);
-    const float stored = density.slot != 0U ? metal::max(density.value(point, sampled(grids)), 0.0F) : 1.0F;
-    output.write(float4(stored * modulated(level, variation)), cell);
+    const auto swung = [&] {
+        const float stored = density.slot != 0U ? metal::max(density.value(point, Grid_reads{grids}), 0.0F) : 1.0F;
+        return stored * modulated(level, variation_at(volume.variation, volume.calm, height));
+    };
+    output.write(float4(volume.sheet > 0.0F ? level : swung()), cell);
 }
 
 // --- [LIGHT_OF_FLAMES]
@@ -246,7 +239,7 @@ template <typename Through>
     constexpr uint across = 3U;
     const uint3 cell = grid_index();
     const float3 cells(volume_extent(output));
-    const Volumes volumes{matter, part.volume + 1U, glow, float2(0.0F), sampled(grids)};
+    const Volumes volumes{matter, part.volume + 1U, glow, float2(0.0F), Grid_reads{grids}};
     const device Volume_box& box = matter[part.volume].box;
     const float3 way = box.edge(2U) / cells.z;
     const float width = metal::length(way) / float(across);
@@ -310,7 +303,7 @@ template <typename Through>
     constexpr uint fewest = 8U;
     constexpr float middle = 0.5F;
     const uint3 cell = grid_index();
-    const Volumes volumes{matter, frame.volumes, glow, float2(0.0F), sampled(grids)};
+    const Volumes volumes{matter, frame.volumes, glow, float2(0.0F), Grid_reads{grids}};
     const float3 point = matter[part.volume].box.point((float3(cell) + 0.5F) / float3(part.cells[0], part.cells[1], part.cells[2]));
     const auto depth = [&](const float3 toward) { return shading::channel_mean(volumes.depth(point, toward, INFINITY, frame.view.shadow_samples, frame.view.shadow_growth, middle)); };
     const float3 up(frame.view.up);
@@ -358,7 +351,7 @@ template <typename Through>
     const Ray sight = world_ray(camera.camera, pixel);
     const auto sequence = sample_sequence(position, frame.view.frame, seeded(frame.view.seed));
     const float2 draws = sequence(0U).square;
-    const Volumes volumes{matter, frame.volumes, glow, pixel_footprint(camera.camera, sight, pixel), sampled(grids)};
+    const Volumes volumes{matter, frame.volumes, glow, pixel_footprint(camera.camera, sight, pixel), Grid_reads{grids}};
     const Volume_spans spans = volumes.spans(sight, metal::min(shading::surface_distance(camera, sight, surfaces, position), frame.froxels.reach));
     const Scene_shade scene{camera, frame.view.contact, frame.view.contact_reach, surfaces, {}, position, draws.y};
     const Volume_lighting source{volumes, frame, lamps, masks, emitters, shades, flames, depths, scene, sight, sequence(0U, 1U).square};
@@ -389,7 +382,7 @@ template <typename Through>
     const Ray sight = world_ray(camera.camera, pixel);
     const auto sequence = sample_sequence(column, frame.view.frame, seeded(frame.view.seed));
     const float2 draws = sequence(0U).square;
-    const Volumes volumes{matter, frame.volumes, glow, pixel_footprint(camera.camera, sight, pixel), sampled(grids)};
+    const Volumes volumes{matter, frame.volumes, glow, pixel_footprint(camera.camera, sight, pixel), Grid_reads{grids}};
     const Volume_spans spans = volumes.spans(sight, frame.froxels.reach);
     const Scene_shade scene{camera, frame.view.contact, 0.0F, {}, {}, column, draws.y};
     const Volume_lighting source{volumes, frame, lamps, masks, emitters, shades, flames, depths, scene, sight, sequence(0U, 1U).square};
@@ -416,7 +409,7 @@ template <typename Through>
     const metal_depth_view camera = frame.view.camera;
     const Ray sight = world_ray(camera.camera, shading::sample_position(position) - float2(camera.jitter));
     const float farthest = metal::min(shading::surface_distance(camera, sight, surfaces, position), frame.froxels.reach);
-    const auto read = sampled(grids);
+    const auto read = Grid_reads{grids};
     const float3 bent = fold(Steps<effect_volume_most>(frame.volumes), float3(0.0F), [&](const uint index, const float3 held) {
         const device Volume_matter& own = matter[index];
         const auto [first, last] = own.box.crossed(sight);

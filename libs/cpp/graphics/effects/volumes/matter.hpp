@@ -22,6 +22,7 @@ enum : uint32_t { volume_stored_grids = effect_volume_most_grids + effect_volume
 
 #ifdef __METAL_VERSION__
 constexpr constant float3 flame_foot(0.5F, 0.0F, 0.5F);
+constexpr metal::sampler bounded(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -117,6 +118,11 @@ struct Volume_matter {
     float dyeing;
     float air;
     float hottest;
+    uint32_t level;
+    float sheet;
+    uint32_t layers;
+    float variation;
+    float calm;
     effect_flame flame;
 };
 
@@ -147,7 +153,7 @@ struct Volume_cells {
     uint32_t cells[3];
 };
 
-static_assert(sizeof(Volume_box) == 48U && sizeof(Volume_grid) == 80U && sizeof(Volume_matter) == 596U && alignof(Volume_matter) == 4U);
+static_assert(sizeof(Volume_box) == 48U && sizeof(Volume_grid) == 80U && sizeof(Volume_matter) == 616U && alignof(Volume_matter) == 4U);
 static_assert(sizeof(Volume_emitter) == 32U && sizeof(Volume_fire) == 120U && sizeof(Volume_frame) == 360U && sizeof(Volume_cells) == 16U);
 
 #ifdef __METAL_VERSION__
@@ -191,7 +197,47 @@ struct Volume_spans {
     }
 };
 
+// --- [GRIDS]
+
+template <typename Volume, typename... Level>
+static inline auto volume_extent(const Volume volume, const Level... level) -> uint3 {
+    return uint3(volume.get_width(level...), volume.get_height(level...), volume.get_depth(level...));
+}
+
+template <typename Grids>
+struct Grid_reads {
+    const thread Grids& grids;
+
+    auto operator()(const uint slot, const float3 share) const -> float4 { return grids[slot - 1U].sample(bounded, share, metal::level(0.0F)); }
+
+    auto cells(const uint slot) const -> float3 { return float3(volume_extent(grids[slot - 1U])); }
+
+    auto smooth(const uint slot, const float3 share) const -> float {
+        const float3 extent = cells(slot);
+        const float3 grid = share * extent - 0.5F;
+        const float3 whole = metal::floor(grid);
+        const metal::float3x3 taps = unrolled<0, 3>(metal::float3x3(0.0F), [&](const int axis, metal::float3x3 held) {
+            const float4 weights = Cubic_bspline{}(grid[axis] - whole[axis])[0];
+            const float2 sums = weights.xz + weights.yw;
+            held[0][axis] = whole[axis] - 0.5F + weights.y / sums.x;
+            held[1][axis] = whole[axis] + 1.5F + weights.w / sums.y;
+            held[2][axis] = sums.y;
+            return held;
+        });
+        return fold(Steps<8U>(), 0.0F, [&](const uint tap, const float held) {
+            const bool3 upper = (uint3(tap, tap >> 1U, tap >> 2U) & 1U) != 0U;
+            const float3 weight = metal::select(1.0F - taps[2], taps[2], upper);
+            return held + weight.x * weight.y * weight.z * (*this)(slot, metal::select(taps[0], taps[1], upper) / extent).x;
+        });
+    }
+};
+
+template <typename Grids>
+Grid_reads(const thread Grids&) -> Grid_reads<Grids>;
+
 // --- [MATTER]
+
+static inline auto variation_at(const float variation, const float calm, const float height) -> float { return variation * (calm > 0.0F ? metal::smoothstep(0.0F, calm, height) : 1.0F); }
 
 struct Mixed_phase {
     const device Volume_matter* matter;
@@ -230,15 +276,40 @@ struct Volumes {
 
     // --- [DENSITY]
 
-    auto density(const device Volume_matter& held, const float3 point) const -> float {
+    auto folded(const device Volume_matter& held, const Ray sight, const float first, const float width, const bool fine) const -> float {
+        const float3 from = held.box.share(sight.origin + sight.direction * first);
+        const float3 to = held.box.share(sight.origin + sight.direction * (first + width));
+        const float3 cell = 1.0F / read.cells(held.level);
+        const float3 middle = 0.5F * (from + to);
+        const float3 rise = unrolled<0, 3>(float3(0.0F), [&](const int axis, float3 before) {
+            const float3 step = metal::select(float3(0.0F), cell, int3(0, 1, 2) == axis);
+            before[axis] = (read(held.level, middle + step).x - read(held.level, middle - step).x) / (2.0F * cell[axis] * held.size[axis]);
+            return before;
+        });
+        const auto level = [&](const float3 share) { return fine ? read.smooth(held.level, share) : read(held.level, share).x; };
+        const float2 ends(level(from), level(to));
+        const float stated = 0.5F * held.sheet;
+        const float drawn = metal::max(stated, 0.5F * metal::fma(footprint.y, first + width, footprint.x));
+        const float reach = metal::max(metal::length(rise) * drawn, FLT_EPSILON);
+        const Steps<effect_volume_most_layers> layers(metal::max(held.layers, 1U));
+        return stated / drawn * fold(layers, 0.0F, [&](const uint layer, const float before) {
+            const float place = 0.25F + 0.5F * (float(layer) + 0.5F) / float(layers.count);
+            return before + sheet_crossed((ends - place) / reach);
+        });
+    }
+
+    auto density(const device Volume_matter& held, const Ray sight, const float first, const float width, const float place, const bool fine) const -> float {
+        const float3 point = sight.origin + sight.direction * place;
         const float3 share = held.box.share(point);
         const float3 within = metal::min(share, 1.0F - share) * float3(held.size);
         const float edge = metal::min3(within.x, within.y, within.z);
         const auto filled = [&] {
             const float faded = held.feather > 0.0F ? metal::smoothstep(0.0F, held.feather, edge) : 1.0F;
-            const float risen = held.falloff > 0.0F ? metal::exp(-held.falloff * metal::max(metal::dot(point, float3(held.up)) - held.base, 0.0F)) : 1.0F;
+            const float height = metal::max(metal::dot(point, float3(held.up)) - held.base, 0.0F);
+            const float risen = held.falloff > 0.0F ? metal::exp(-held.falloff * height) : 1.0F;
             const float stored = held.density.slot != 0U ? metal::max(held.density.value(point, read), 0.0F) : 1.0F;
-            return held.amount * faded * risen * stored;
+            const float swung = held.level != 0U ? modulated(folded(held, sight, first, width, fine), variation_at(held.variation, held.calm, height)) : 1.0F;
+            return held.amount * faded * risen * stored * swung;
         };
         return edge >= 0.0F ? filled() : 0.0F;
     }
@@ -275,7 +346,7 @@ struct Volumes {
             return with<&shading::Medium<>::emission>(medium * sheet.soot, sheet.soot * fire.soot(sheet.temperatures) + sheet.burning * fire.reaction());
         };
         const auto filled = [&] {
-            const float level = density(held, point);
+            const float level = density(held, sight, first, width, place, true);
             const auto hot = [&](const float along) { return held.temperature.value(sight.origin + sight.direction * along, read); };
             const float3 glowing = held.temperature.slot != 0U && level > 0.0F ? level * fire.soot(float2(hot(first), hot(first + width))) : float3(0.0F);
             const float3 reacting = held.burning.slot != 0U ? metal::max(held.burning.value(point, read), 0.0F) * fire.reaction() : float3(0.0F);
@@ -342,7 +413,8 @@ struct Volumes {
             const auto media = [&](const float place, const float width) {
                 const device Volume_matter& own = matter[index];
                 const float3 at = point + toward * place;
-                const float level = own.form == effect_volume_form_flame ? burned(index, sight, place - 0.5F * width, width).soot : density(own, at);
+                const float from = metal::fma(-offset, width, place);
+                const float level = own.form == effect_volume_form_flame ? burned(index, sight, from, width).soot : density(own, sight, from, width, place, false);
                 return level > 0.0F ? stained(own, at) * level : shading::Medium<>{};
             };
             return held + shading::optical_depth(shading::Ray_path{{first, metal::min(last, distance)}}, Steps<effect_volume_most_shadow_samples>(samples), growth, offset, media);

@@ -18,6 +18,18 @@
         },
         "steam": { "base": "smoke", "amount": 0.004, "medium": { "code": "smoke", "phase": { "first": { "asymmetry": 0.85, "alpha": 0.0 }, "second": { "asymmetry": -0.1, "alpha": 0.0 }, "share": 0.05 }, "emission": [0.0, 0.0, 0.0], "smoke": { "extinction": 300.0, "exponent": 0.0, "albedo": [1.0, 1.0, 1.0] } } },
         "dust": { "base": "smoke", "amount": 0.001, "medium": { "code": "smoke", "phase": { "first": { "asymmetry": 0.75, "alpha": 0.0 }, "second": { "asymmetry": -0.15, "alpha": 0.0 }, "share": 0.1 }, "emission": [0.0, 0.0, 0.0], "smoke": { "extinction": 600.0, "exponent": 0.3, "albedo": [0.86, 0.76, 0.6] } } },
+        "wisps": {
+            "base": "smoke",
+            "synonyms": ["incense", "cigarette smoke", "smoke from a wick"],
+            "amount": 0.004,
+            "variation": 1.0,
+            "sheet": 0.0008,
+            "layers": 4,
+            "noise": { "scale_x": 0.12, "scale_y": 0.12, "octaves": { "detail": 1.0, "roughness": 0.45, "lacunarity": 2.0 }, "distortion": 0.6, "stages": 2, "dimensions": 4 },
+            "along": [0.0, 1.0, 0.0],
+            "stretch": 3.0,
+            "noise_cells": 128
+        },
         "haze": { "base": "smoke", "synonyms": ["hazer"], "amount": 1e-5 },
         "ink": {
             "base": "smoke",

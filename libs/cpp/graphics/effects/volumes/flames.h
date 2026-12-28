@@ -60,8 +60,16 @@ struct Burning_sheet {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::always_inline]] static inline auto burning_sheet(const thread effect_flame& flame, const float3 from, const float3 to, const float span, const float air) -> Burning_sheet {
+static inline auto sheet_crossed(const float2 depths) -> float {
     constexpr float level = 1.0e-2F;
+    constexpr float spent = 16.0F;
+    const float2 passed = metal::precise::tanh(metal::clamp(depths, -spent, spent));
+    const float middle = metal::precise::tanh(metal::clamp(0.5F * (depths.x + depths.y), -spent, spent));
+    const float apart = depths.y - depths.x;
+    return metal::abs(apart) > level ? (passed.y - passed.x) / apart : 1.0F - middle * middle;
+}
+
+[[gnu::always_inline]] static inline auto burning_sheet(const thread effect_flame& flame, const float3 from, const float3 to, const float span, const float air) -> Burning_sheet {
     const float radius = 0.5F * flame.width;
     const auto risen = [&](const float3 at) { return at.y / flame.height; };
     const auto swing = [&](const float rise) { return flame.turbulence * (effect_flame_root_swing + metal::saturate(rise)); };
@@ -92,11 +100,8 @@ struct Burning_sheet {
             return still(rise) - metal::length_squared(moved / radius) + swing(rise) * folded;
         };
         const float2 fuels = float2(fuel(from), fuel(to)) / sheet;
-        const float2 spent = metal::precise::tanh(fuels);
-        const float apart = fuels.y - fuels.x;
-        const float crossing = metal::precise::tanh(0.5F * (fuels.x + fuels.y));
-        const float density = flame.sheet / sheet * (metal::abs(apart) > level ? (spent.y - spent.x) / apart : 1.0F - crossing * crossing);
-        const float2 heat = (0.5F + 0.5F * spent) * (1.0F - flame.cooling * metal::saturate(float2(risen(from), risen(to))));
+        const float density = flame.sheet / sheet * sheet_crossed(fuels);
+        const float2 heat = (0.5F + 0.5F * metal::precise::tanh(fuels)) * (1.0F - flame.cooling * metal::saturate(float2(risen(from), risen(to))));
         const float sooted = flame.clear > 0.0F ? metal::smoothstep(0.0F, flame.clear, middle) : 1.0F;
         return Burning_sheet{flame.soot * sooted * density, flame.burning * density, metal::mix(float2(air), float2(flame.temperature), heat)};
     };

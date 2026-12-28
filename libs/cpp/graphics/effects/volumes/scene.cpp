@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "graphics/reconstruction/history.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "matter.hpp"
@@ -21,6 +22,7 @@ namespace graphics::effects {
 
 namespace {
 
+using scheduling::any_size;
 using scheduling::as_role;
 using scheduling::buffer;
 using scheduling::Handle;
@@ -106,6 +108,11 @@ struct Lamp_rows {
     std::vector<Handle> handles;
 };
 
+struct Slices {
+    std::array<effect_volume_role, 2> roles;
+    scheduling_resource content;
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [BOXES]
@@ -122,6 +129,7 @@ auto boxed(effect_volume volume) -> effect_volume {
     const bool flaming = volume.form == effect_volume_form_flame;
     volume.size = stated ? volume.size : flaming ? room_of(volume.flame) : volume.density.extent;
     volume.place = stated || flaming ? volume.place : volume.density.place;
+    volume.sheet = volume.variation > 0.0F ? volume.sheet : 0.0F;
     return volume;
 }
 
@@ -174,6 +182,7 @@ auto whole(const effect_volume& volume, const scheduling_request& request, std::
         .and_then(
             [&] { return within("volumes.fire.hottest", double{volume.fire.hottest}, volume.form == effect_volume_form_flame || volume.temperature.volume.slot != 0U ? 1.0 : 0.0, unbounded, row); })
         .and_then([&] { return within("volumes.noise_cells", volume.noise_cells, volume.variation > 0.0F ? 1.0 : 0.0, effect_volume_most_noise_cells, row); })
+        .and_then([&] { return within("volumes.layers", volume.layers, volume.sheet > 0.0F ? 1.0 : 0.0, effect_volume_most_layers, row); })
         .and_then([&] { return stands("volumes.density", volume.density); })
         .and_then([&] { return stands("volumes.temperature", volume.temperature); })
         .and_then([&] { return stands("volumes.burning", volume.burning); })
@@ -205,7 +214,7 @@ auto masked(const Lit_scene& lit) -> std::expected<void, scheduling_refusal> {
         const auto& lamp = lit.lamps[index];
         const auto last = lamp.light.mask_count == 0U ? 0U : lamp.mask + lamp.light.mask_count - 1U;
         const auto row = static_cast<std::uint32_t>(index) + 1U;
-        return held.and_then([&] { return within("lamps.light.mask_count", lamp.light.mask_count, 0.0, lamp.mask == 0U ? 0.0 : light_most_masks, row); }).and_then([&] {
+        return held.and_then([&] { return within("lamps.light.mask_count", lamp.light.mask_count, 0.0, lamp.mask == 0U ? 0.0 : static_cast<double>(light_most_masks), row); }).and_then([&] {
             return within("lamps.mask", last, 0.0, static_cast<double>(lit.masks.size()), row);
         });
     });
@@ -277,7 +286,7 @@ auto prepare_grids(Plan& plan, Lit_scene& lit) -> std::vector<Resource> {
         grids[slot] = plan.run({.function = "effect_volume_noise", .weight = volume.noise.octaves.detail + 1.0F},
             grid(scheduling_format_r32_float, Extent{volume.size}.cells(volume.noise_cells, 1U)),
             {.resources = given, .records = {Record{volume, lit.scene.view.up}}});
-        volume = stored_noise(volume, static_cast<std::uint32_t>(slot) + 1U);
+        volume = volume.sheet > 0.0F ? volume : stored_noise(volume, static_cast<std::uint32_t>(slot) + 1U);
     });
     return grids;
 }
@@ -347,6 +356,23 @@ auto prepare_light(Plan& plan, const Lit_scene& lit, const Volume_frame& frame, 
     return held;
 }
 
+auto averaged(Plan& plan, const effect_volume_scene& scene, const effect_froxels& froxels, Resource drawn, const Slices& slices) -> void {
+    const auto& [roles, content] = slices;
+    const Froxel_history history{.accumulation = scene.accumulation, .current = {.camera = scene.view.camera.camera, .reach = froxels.reach, .growth = froxels.growth}, .previous = scene.previous};
+    const auto kept = [&](std::uint32_t role, scheduling_format format) {
+        auto stored = content;
+        stored.format = format;
+        stored.role = role;
+        return plan.kept(role, stored, any_size(stored));
+    };
+    const auto mean = kept(roles[0], content.format);
+    const auto state = kept(roles[1], scheduling_format_rgba16_float);
+    plan.update({.function = "froxels_accumulate", .grid = {content.extent[0], content.extent[1], content.extent[2]}, .cut = scheduling_axis_flags_all, .weight = 64.0F},
+        std::array{mean.next, state.next},
+        {.resources = {drawn, mean.previous, state.previous}, .records = {Record{history}}},
+        scheduling_access_written);
+}
+
 // --- [PLAN]
 
 auto planned(const effect_volume_scene& scene, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
@@ -398,19 +424,25 @@ auto planned(const effect_volume_scene& scene, const scheduling_request& request
 
         const auto across = [&](std::uint32_t pixels) { return (pixels + scene.view.pixels - 1U) / scene.view.pixels; };
         const std::array slices{across(request.width), across(request.height), scene.view.slices};
-        const auto sliced = grid(scheduling_format_rgba32_float, slices);
+        const bool averages = scene.accumulation.half_life > 0.0F;
         const bool arriving = plan.wants(effect_volume_role_froxel_fluence);
-        const std::array outputs{
-            as_role(effect_volume_role_froxel_light, sliced),
-            as_role(effect_volume_role_froxel_transmission, grid(scheduling_format_rgba16_float, slices)),
-            arriving ? as_role(effect_volume_role_froxel_fluence, sliced) : scheduling_resource{}
+        const auto sliced = grid(scheduling_format_rgba32_float, slices);
+        const std::array results{
+            Slices{.roles = {effect_volume_role_froxel_light, effect_volume_role_froxel_light_state}, .content = sliced},
+            Slices{.roles = {effect_volume_role_froxel_transmission, effect_volume_role_froxel_transmission_state}, .content = grid(scheduling_format_rgba16_float, slices)},
+            Slices{.roles = {effect_volume_role_froxel_fluence, effect_volume_role_froxel_fluence_state}, .content = arriving ? sliced : scheduling_resource{}}
         };
-        plan.run({.function = "effect_volume_froxels",
-                     .grid = {sliced.extent[0], sliced.extent[1], 1U},
-                     .cut = scheduling_axis_flags_all,
-                     .weight = cost + (arriving ? static_cast<float>(scene.view.slices) * searched : 0.0F)},
+        const auto outputs = results
+                             | std::views::transform([&](const Slices& result) { return averages || result.content.extent[0] == 0U ? result.content : as_role(result.roles[0], result.content); })
+                             | std::ranges::to<std::vector>();
+        const auto froxels = plan.run({.function = "effect_volume_froxels",
+                                          .grid = {sliced.extent[0], sliced.extent[1], 1U},
+                                          .cut = scheduling_axis_flags_all,
+                                          .weight = cost + (arriving ? static_cast<float>(scene.view.slices) * searched : 0.0F)},
             outputs,
             {.resources = around, .records = lamps.records, .handles = lamps.handles});
+        std::ranges::for_each(std::views::zip(results, froxels) | std::views::filter([&](const auto& row) { return averages && plan.wants(std::get<0>(row).roles[0]); }),
+            [&](const auto& row) { averaged(plan, scene, frame.froxels, std::get<1>(row), std::get<0>(row)); });
         return plan;
     });
 }
