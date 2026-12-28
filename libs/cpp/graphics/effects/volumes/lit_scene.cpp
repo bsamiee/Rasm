@@ -229,6 +229,7 @@ auto accepted(const effect_volume_scene& scene, const scheduling_request& reques
             within("volumes.flame.width", volume.flame.width, volume.form == effect_volume_form_flame ? least_normal : 0.0, greatest_finite, row),
             within("volumes.fire.hottest", volume.fire.hottest, glows ? 1.0 : 0.0, greatest_finite, row),
             within("volumes.noise_cells", volume.noise_cells, volume.variation > 0.0F || billows(volume) ? 1.0 : 0.0, effect_volume_most_noise_cells, row),
+            within("volumes.renewal", volume.renewal, 0.0, greatest_finite, row),
             within("volumes.billows.turbulence", volume.billows.turbulence, 0.0, greatest_finite, row),
             within("volumes.billows.roughness", volume.billows.roughness, billows(volume) ? 0.5 : 0.0, 2.0, row),
             within("volumes.billows.interface", volume.billows.interface, billows(volume) ? least_normal : 0.0, greatest_finite, row),
@@ -240,7 +241,9 @@ auto accepted(const effect_volume_scene& scene, const scheduling_request& reques
             stands("volumes.density", volume.density),
             stands("volumes.temperature", volume.temperature),
             stands("volumes.burning", volume.burning),
-            stands("volumes.color", volume.color));
+            stands("volumes.color", volume.color),
+            stands("volumes.origin", volume.origin),
+            stands("volumes.alternate", volume.alternate));
     };
     const auto shines = [&](const shading_light& lamp, std::uint32_t row) {
         return every(shown("lamps.picture", lamp.picture, row), shown("lamps.profile", lamp.profile, row), within("lamps.mask_count", lamp.mask_count, 0.0, 0.0, row));
@@ -298,11 +301,18 @@ auto joined(std::initializer_list<std::span<const Resource>> lists) -> std::vect
 auto prepare_grids(Plan& plan, const Lit_scene& lit, Resource matter) -> std::vector<Resource> {
     const auto given = supplied(plan, effect_volume_role_grid, effect_volume_most_grids, scheduling_resource_kind_volume);
     auto grids = given;
-    std::ranges::transform(lit.volumes | std::views::take(lit.filled), std::back_inserter(grids), [&](const effect_volume& volume) {
+    const auto readings = [&] {
+        auto reads = given;
+        reads.resize(volume_stored_grids, Resource::none);
+        reads.push_back(matter);
+        return reads;
+    };
+    std::ranges::transform(std::views::indices(lit.filled), std::back_inserter(grids), [&](std::uint32_t index) {
+        const auto& volume = lit.volumes[index];
         const auto noise = [&] {
             return plan.run({.function = "effect_volume_noise", .weight = volume.noise.octaves.detail + 1.0F},
                 grid(scheduling_format_r32_float, Extent{volume.size}.cells(volume.noise_cells, 1U)),
-                {.records = {Record{volume}, Record{lit.frame.view.up}}});
+                {.resources = readings(), .records = {Record{index}, Record{lit.frame.view.up}}});
         };
         return volume.variation > 0.0F ? noise() : Resource::none;
     });
@@ -311,12 +321,9 @@ auto prepare_grids(Plan& plan, const Lit_scene& lit, Resource matter) -> std::ve
         constexpr auto levels_read = 34.0F;
         const auto& volume = lit.volumes[index];
         const auto surface = [&] {
-            auto reads = given;
-            reads.resize(volume_stored_grids, Resource::none);
-            reads.push_back(matter);
             return plan.run({.function = "effect_volume_surface", .weight = levels_read},
                 grid(scheduling_format_rg16_float, Extent{volume.size}.cells(volume.noise_cells, 1U)),
-                {.resources = std::move(reads), .records = {Record{index}}});
+                {.resources = readings(), .records = {Record{index}}});
         };
         return billows(volume) ? surface() : Resource::none;
     });

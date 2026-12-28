@@ -81,6 +81,8 @@ struct Volume_matter {
     Volume_box temperature;
     Volume_box burning;
     Volume_box color;
+    Volume_box origin;
+    Volume_box alternate;
     packed_float3 absorption;
     packed_float3 scattering;
     packed_float3 emission;
@@ -123,7 +125,7 @@ struct Volume_frame {
     packed_float3 sun;
 };
 
-static_assert(sizeof(Volume_box) == 48U && sizeof(Volume_matter) == sizeof(effect_volume) + 440U && alignof(Volume_matter) == 8U);
+static_assert(sizeof(Volume_box) == 48U && sizeof(Volume_matter) == sizeof(effect_volume) + 536U && alignof(Volume_matter) == 8U);
 static_assert(sizeof(Volume_emitter) == 32U && sizeof(Volume_fire) == 120U && sizeof(Volume_frame) == 504U);
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
@@ -275,6 +277,31 @@ struct Volumes {
         return metal::fma(field.gain(), lanes(box, field, point)[field.first], field.offset);
     }
 
+    auto weighted(const device Volume_box& box, const device field_picture& field, const float3 point, const float3 fallback) const -> float3 {
+        const auto sampled = [&] {
+            const float4 stored = lanes(box, field, point);
+            const float mass = field.weight != 0U ? stored[field.weight - 1U] : 1.0F;
+            return mass > 0.0F ? field.gain() * stored.xyz / mass + field.offset : fallback;
+        };
+        return field.picture.slot != 0U ? sampled() : fallback;
+    }
+
+    template <typename Sample>
+    [[gnu::always_inline]] auto drifting(const device Volume_matter& held, const float3 point, const Sample sample) const -> float {
+        const device effect_volume& volume = held.stated;
+        const auto traveled = [&](const device Volume_box& box, const device field_picture& field) {
+            const float3 way = weighted(box, field, point, float3(0.0F)) * float3(field.extent);
+            return sample(way.x * float3(box.axes[0]) + way.y * float3(box.axes[1]) + way.z * float3(box.axes[2]));
+        };
+        const float first = traveled(held.origin, volume.origin);
+        const auto blended = [&] {
+            const float phase = metal::fract(volume.origin.time / (volume.renewal > 0.0F ? volume.renewal : 1.0F));
+            const float second = traveled(held.alternate, volume.alternate);
+            return volume.origin.picture.slot != 0U ? metal::mix(first, second, metal::smoothstep(0.0F, 1.0F, metal::abs(2.0F * phase - 1.0F))) : second;
+        };
+        return volume.alternate.picture.slot != 0U ? blended() : first;
+    }
+
     // --- [DENSITY]
 
     auto folded(const device Volume_matter& held, const Ray sight, const float first, const float width, const bool fine) const -> float {
@@ -321,7 +348,10 @@ struct Volumes {
         const auto risen = [&] {
             const float3 at = share * float3(held.stated.size) - float3(held.stated.drift);
             const float layer = metal::max(billows.interface, 0.25F * finest);
-            const float distance = billowed<sizes>(at, surface.x, finest, billows, held.stated.noise.seed, hidden * billows.turbulence * billows.protrusion, layer);
+            const float distance = drifting(held, held.box.point(share), [&](const float3 way) {
+                const float3 local = at - held.box.along(way) * float3(held.stated.size);
+                return billowed<sizes>(local, surface.x, finest, billows, held.stated.noise.seed, hidden * billows.turbulence * billows.protrusion, layer);
+            });
             return metal::mix(level, -expm1(metal::min(distance, 0.0F) / layer) * surface.y, hidden);
         };
         return hidden > seen ? risen() : level;
@@ -352,12 +382,7 @@ struct Volumes {
     auto stained(const device Volume_matter& held, const float3 point) const -> graphics::shading::Medium<> {
         const device field_picture& field = held.stated.color;
         const float dyeing = held.stated.dyeing;
-        const auto sampled = [&] {
-            const float4 stored = lanes(held.color, field, point);
-            const float borne = field.weight != 0U ? stored[field.weight - 1U] : 1.0F;
-            return borne > 0.0F ? field.gain() * stored.rgb / borne + field.offset : float3(held.stated.tint);
-        };
-        const float3 color = metal::saturate(field.picture.slot != 0U ? sampled() : float3(held.stated.tint));
+        const float3 color = metal::saturate(weighted(held.color, field, point, float3(held.stated.tint)));
         const float3 taken = metal::mix(float3(1.0F), -metal::log(metal::max(color, 1.0e-4F)), dyeing);
         const float3 scattering = float3(held.scattering) * taken * metal::mix(color, float3(1.0F), dyeing);
         return {(float3(held.absorption) + float3(held.scattering)) * taken - scattering, scattering, float3(held.emission)};

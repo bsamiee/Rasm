@@ -40,6 +40,7 @@ public import SimulationLayout
     public var members: [FieldMember<simulation_fluid_numbers>] = []
     public var airMembers: [FieldMember<simulation_air>] = []
     public var tracked: Set<simulation_quantity> = []
+    public var renewal: Float = 0
     public var space: SimulationSpace = SimulationSpace(cells: 192, across: .open, down: .open)
     public var refinement: Int = 2
     public var steps: Int = 2
@@ -70,13 +71,14 @@ public import SimulationLayout
 
     public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] {
         unsafe records.flatMap(\.refusals) + RecordRows(levels).refusals + simulation_fluid_scene.refusals(of: elevation, at: \.elevation)
+            + simulation_fluid_scene.refusals(of: renewal, at: \.renewal)
     }
 
     public static func == (left: Self, right: Self) -> Bool {
         (left.sources, left.bodies, left.numbers, left.around, left.tracked) == (right.sources, right.bodies, right.numbers, right.around, right.tracked)
             && (left.space, left.refinement, left.steps, left.parts, left.cycles, left.isEven) == (right.space, right.refinement, right.steps, right.parts, right.cycles, right.isEven)
             && (left.clock, left.id, left.look, left.view) == (right.clock, right.id, right.look, right.view) && (left.levels, left.elevation) == (right.levels, right.elevation)
-            && left.lamps == right.lamps
+            && left.lamps == right.lamps && left.renewal == right.renewal
     }
 
     public func hash(into hasher: inout Hasher) {
@@ -105,7 +107,8 @@ public import SimulationLayout
         try textures.lit(in: shading_color_encoding(), of: frame, label: "Effects.Fluid", into: &graph) { light, target, graph throws(RenderingError) in
             let flown = try flown(from: textures, in: frame, into: &graph)
             let stated: [(quantity: simulation_quantity, role: simulation_fluid_role?, member: KeyPath<effect_volume, field_picture>)] = unsafe [
-                (.smoke, nil, \.density), (.temperature, .burning, \.temperature), (.burning, .burning, \.burning), (.color, .color, \.color)
+                (.smoke, nil, \.density), (.temperature, .burning, \.temperature), (.burning, .burning, \.burning), (.color, .color, \.color),
+                (.origin, .origin, \.origin), (.alternate, .alternate, \.alternate)
             ]
             let shown = unsafe stated.filter { row in unsafe row.role.map { role in flown.stream.states(of: role, at: flown.last.index).current != nil } ?? true }
             let grids = try unsafe shown.map { row throws(RenderingError) in
@@ -113,7 +116,8 @@ public import SimulationLayout
                 return unsafe (member: row.member, volume: volume, texture: try flown.stream.textures(of: role, at: flown.last).after)
             }
             let matter = unsafe grids.reduce(look.record) { record, grid in unsafe record.setting(grid.member, to: grid.volume) }
-            let form = unsafe matter.stated(as: effect_volume.self)
+            var form = unsafe matter.stated(as: effect_volume.self)
+            unsafe form.renewal = renewal
             let pictures = unsafe grids.map { grid in unsafe FieldMember.picture(.texture(grid.texture), at: grid.member.appending(path: \.picture)) }
             let volumes = Volumes([Volumes.Volume(form, at: .zero, reading: pictures)], lamps: lamps, drawn: view)
             let plan = try volumes.plan(
@@ -124,6 +128,12 @@ public import SimulationLayout
     }
 
     // --- [STEPS]
+
+    fileprivate var quantities: Set<simulation_quantity> {
+        let volume = unsafe look.record.stated(as: effect_volume.self)
+        let carried = unsafe volume.variation > 0 || volume.billows.turbulence > 0
+        return tracked.union(carried ? [.motion, .origin] : [.motion])
+    }
 
     private func flown(from textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> Flown {
         var grid = try space.grid(in: frame)
@@ -137,7 +147,7 @@ public import SimulationLayout
             return FluidDesign(lists: try FieldLists(stating: rows, under: FieldConditions(extent: extent, prepared: prepared)), fluid: self, domain: grid.domain, cells: grid.cells)
         }
         let steady = try design()
-        let run = try textures.session.solver(Self.self, as: id, of: with { fluid in (fluid.look, fluid.lamps, fluid.view) = (.smoke, [], .daylit) }, in: graph).evolve(
+        let run = try textures.session.solver(Self.self, as: id, of: with { fluid in (fluid.look, fluid.lamps, fluid.view, fluid.tracked) = (.smoke, [], .daylit, quantities) }, in: graph).evolve(
             Self.self, for: space.sides, over: grid.extent, keeping: try steady.plan(on: Pass.Plan.Stream()).kept.map(Int.init(truncatingIfNeeded:)), clock: clock, to: frame.context.time,
             into: &graph,
             make: { allocator throws(RenderingError) in
@@ -206,7 +216,7 @@ private struct FluidDesign: RecordOverRows {
             let fed = unsafe Self.entries(nodes.lists[2], as: simulation_fluid_source.self, at: place(of: \.sources) + 1)
             let standing = unsafe Self.entries(nodes.lists[3], as: simulation_body.self, at: place(of: \.bodies) + 1)
             let controls = unsafe numbers.controls + around.controls + fed.controls + standing.controls
-            let tracked = fluid.tracked.union([.motion]).reduce(UInt32.zero) { bits, quantity in bits | 1 << quantity.rawValue }
+            let tracked = fluid.quantities.reduce(UInt32.zero) { bits, quantity in bits | 1 << quantity.rawValue }
             let scene = unsafe simulation_fluid_scene(
                 fluid: numbers.rows[0].fluid, fuel: numbers.rows[0].fuel, air: around.rows[0], tracked: tracked, passing: 0,
                 sources: simulation_fluid_source_rows(first: arena.list(fed.rows).map { first in unsafe UnsafePointer(first) }, count: UInt32(fed.rows.count), offset: 0),
@@ -214,7 +224,7 @@ private struct FluidDesign: RecordOverRows {
                 follows: simulation_fields(
                     fields: nodes.fields.first, field_count: nodes.fields.count, controls: arena.list(controls).map { first in unsafe UnsafePointer(first) }, control_count: controls.count),
                 levels: shading_weather_level_rows(first: arena.list(fluid.levels).map { first in unsafe UnsafePointer(first) }, count: UInt32(fluid.levels.count), offset: 0),
-                elevation: fluid.elevation)
+                elevation: fluid.elevation, renewal: fluid.renewal)
             return withExtendedLifetime(arena) {
                 withUnsafePointer(to: scene) { scene in
                     let step = unsafe simulation_fluid_step(

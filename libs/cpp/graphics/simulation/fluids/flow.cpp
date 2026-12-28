@@ -106,6 +106,8 @@ struct State {
     Resource air{};
     Resource color{};
     Resource age{};
+    Resource origin{};
+    Resource alternate{};
     Resource faces{};
     Resource walls{};
     Resource burning{};
@@ -220,7 +222,7 @@ auto supplied(const simulation_fluid_scene& scene) -> std::expected<void, schedu
         return inside(0U, 1U, offsetof(simulation_fluid_scene, tracked)) || inside(sources_list, scene.sources.count, sizeof(simulation_fluid_source))
                || inside(bodies_list, scene.bodies.count, sizeof(simulation_body));
     };
-    return every(within_limits(scene, scene.fluid, scene.air, scene.elevation),
+    return every(within_limits(scene, scene.fluid, scene.air, scene.elevation, scene.renewal),
         burns(scene) ? lit() : std::expected<void, scheduling_refusal>{},
         within("scene.sources", scene.sources.count, 0U, +simulation_most_sources),
         within("scene.bodies", scene.bodies.count, 0U, +simulation_most_bodies))
@@ -431,19 +433,26 @@ auto pressed(Plan& plan, const Stage& stage, const simulation_fluid_frame& frame
 
 auto spread(Plan& plan, const Stage& stage, const simulation_fluid_frame& frame, const State& into) -> void {
     const auto made = [&](bool wanted = true) { return wanted ? plan.scratch(grid_of(scheduling_format_rgba32_float, stage.fine)) : Resource::none; };
-    const auto stains = into.color != Resource::none || into.age != Resource::none;
-    const Multigrid::Equation matter{.solution = made(), .source = made()};
-    const Multigrid::Equation stain{.solution = made(stains), .source = made(stains)};
+    const auto prepared = [&](bool wanted) { return Multigrid::Equation{.solution = made(wanted), .source = made(wanted)}; };
+    const auto matter = prepared(true);
+    const auto stain = prepared(into.color != Resource::none || into.age != Resource::none);
+    const auto origin = prepared(into.origin != Resource::none);
+    const auto alternate = prepared(into.alternate != Resource::none);
     const Multigrid::Level fine{.cells = stage.fine, .kind = scheduling_resource_kind_volume, .faces = made(), .drains = made(), .format = scheduling_format_rgba32_float};
     run(plan,
         "simulation_diffusion",
         stage.fine,
-        {matter.solution, matter.source, stain.solution, stain.source, fine.faces, fine.drains},
-        {.resources = {into.matter, into.color, into.age, stage.faces}, .records = {Record{frame}}});
+        {matter.solution, matter.source, stain.solution, stain.source, origin.solution, origin.source, alternate.solution, alternate.source, fine.faces, fine.drains},
+        {.resources = {into.matter, into.color, into.age, into.origin, into.alternate, stage.faces}, .records = {Record{frame}}});
     const auto reach = std::sqrt(frame.interval * frame.numbers.fluid.diffusivity);
     const Multigrid grid{plan, box_of(stage.domain), fine, reach};
-    std::ranges::for_each(std::array{matter, stain} | std::views::take(stains ? 2 : 1), [&](const Multigrid::Equation& equation) { grid.solve(plan, equation, stage.cycles); });
-    run(plan, "simulation_diffused", stage.fine, {into.matter, into.color, into.age}, {.resources = {matter.solution, stain.solution, fine.drains}, .records = {Record{frame}}});
+    std::ranges::for_each(std::array{matter, stain, origin, alternate} | std::views::filter([](const Multigrid::Equation& row) static { return row.solution != Resource::none; }),
+        [&](const Multigrid::Equation& equation) { grid.solve(plan, equation, stage.cycles); });
+    run(plan,
+        "simulation_diffused",
+        stage.fine,
+        {into.matter, into.color, into.age, into.origin, into.alternate},
+        {.resources = {matter.solution, stain.solution, origin.solution, alternate.solution, fine.drains}, .records = {Record{frame}}});
 }
 
 auto divided(Plan& plan, const Stage& stage, const Lowered& given, const simulation_fluid_frame& frame, const State& from, const State& into) -> Driven {
@@ -462,7 +471,9 @@ auto divided(Plan& plan, const Stage& stage, const Lowered& given, const simulat
     const State draft{
         .matter = made(scheduling_format_rgba16_float, fine),
         .color = made(scheduling_format_rgba16_float, fine, into.color != Resource::none),
-        .age = made(scheduling_format_rg16_float, fine, into.age != Resource::none)
+        .age = made(scheduling_format_rg16_float, fine, into.age != Resource::none),
+        .origin = made(scheduling_format_rgba16_float, fine, into.origin != Resource::none),
+        .alternate = made(scheduling_format_rgba16_float, fine, into.alternate != Resource::none)
     };
     const auto region = covered(stage.domain, fine, totals);
     std::ranges::for_each(std::views::repeat(region, std::ranges::contains(region.cells, 0U) ? 0 : 1), [&](const Region& reached) {
@@ -477,8 +488,8 @@ auto divided(Plan& plan, const Stage& stage, const Lowered& given, const simulat
     run(plan,
         "simulation_matter_change",
         fine,
-        {draft.matter, draft.color, draft.age, stage.burning},
-        fed(stage, frame, matter_rows, {from.matter, from.color, from.age, stage.faces, stage.skins, from.faces, from.velocity, from.air, parts}),
+        {draft.matter, draft.color, draft.age, draft.origin, draft.alternate, stage.burning},
+        fed(stage, frame, matter_rows, {from.matter, from.color, from.age, from.origin, from.alternate, stage.faces, stage.skins, from.faces, from.velocity, from.air, parts}),
         matter_rows.count);
     const auto& climb = frame.outside.climb;
     const bool layered = climb.x != 0.0F || climb.y != 0.0F || climb.z != 0.0F;
@@ -525,12 +536,13 @@ auto divided(Plan& plan, const Stage& stage, const Lowered& given, const simulat
         const auto& next = part % 2U == 0U ? into : draft;
         auto carried = transport;
         carried.part = part;
-        const bool stained = into.color != Resource::none || into.age != Resource::none;
+        const bool stained = into.color != Resource::none || into.age != Resource::none || into.origin != Resource::none;
         run(plan,
             "simulation_matter_carry",
             fine,
-            {next.matter, next.color, next.age},
-            {.resources = {held.matter, held.color, held.age, into.velocity, stage.faces, drained, provisional, into.pressure, loads, stage.burning}, .records = {Record{carried}}},
+            {next.matter, next.color, next.age, next.origin, next.alternate},
+            {.resources = {held.matter, held.color, held.age, held.origin, held.alternate, into.velocity, stage.faces, drained, provisional, into.pressure, loads, stage.burning},
+                .records = {Record{carried}}},
             stained ? 12.0 : 6.0);
     });
     std::ranges::for_each(std::views::repeat(into, implicit ? 1 : 0), [&](const State& target) { spread(plan, stage, frame, target); });
@@ -550,6 +562,8 @@ auto planned(const simulation_fluid_step& step, scheduling_request request) -> s
 
         constexpr std::array<std::uint32_t, 3> single{1U, 1U, 1U};
         const bool walled = !bodies_of(scene).empty();
+        const bool travels =
+            tracks(scene, simulation_quantity_origin, simulation_quantity_alternate) || includes(request.kept, simulation_fluid_role_origin) || includes(request.kept, simulation_fluid_role_alternate);
         const bool moves = tracks(scene, simulation_quantity_motion, simulation_quantity_divergence);
         const bool burning = burns(scene) || tracks(scene, simulation_quantity_burning, simulation_quantity_heat);
         const std::array pairs{
@@ -559,6 +573,8 @@ auto planned(const simulation_fluid_step& step, scheduling_request request) -> s
             Pair{.role = simulation_fluid_role_air, .part = &State::air, .format = scheduling_format_r32_float, .cells = single},
             Pair{.role = simulation_fluid_role_color, .part = &State::color, .format = scheduling_format_rgba16_float, .cells = fine, .wanted = dyes(scene)},
             Pair{.role = simulation_fluid_role_age, .part = &State::age, .format = scheduling_format_rg16_float, .cells = fine, .wanted = tracks(scene, simulation_quantity_age)},
+            Pair{.role = simulation_fluid_role_origin, .part = &State::origin, .format = scheduling_format_rgba16_float, .cells = fine, .wanted = travels},
+            Pair{.role = simulation_fluid_role_alternate, .part = &State::alternate, .format = scheduling_format_rgba16_float, .cells = fine, .wanted = travels},
             Pair{.role = simulation_fluid_role_faces, .part = &State::faces, .format = scheduling_format_rgba16_float, .cells = coarse, .wanted = walled},
             Pair{
                 .role = simulation_fluid_role_walls,
@@ -591,13 +607,14 @@ auto planned(const simulation_fluid_step& step, scheduling_request request) -> s
         const bool empty = course.steps.empty();
         const bool starts = empty || std::ranges::contains(std::array{held.velocity, held.pressure, held.matter}, Resource::none);
         const State blank{.velocity = next.velocity, .matter = next.matter};
-        const State onward{.velocity = next.velocity, .matter = next.matter, .color = next.color, .age = next.age};
+        const State onward{.velocity = next.velocity, .matter = next.matter, .color = next.color, .age = next.age, .origin = next.origin, .alternate = next.alternate};
 
         // --- [RECORDS]
 
         const auto frames = step.interval > 0.0 ? std::fmod(std::round(step.time / step.interval), 0x1p32) : 0.0;
         const auto first_turn = static_cast<std::uint32_t>(frames) * step.steps;
         const auto stated = [&](const Whole& whole, double time, double interval) {
+            const double period = scene.renewal > 0.0F ? double{scene.renewal} : 1.0;
             auto moment = scene;
             moment.fluid = whole.numbers.fluid;
             moment.air = whole.air;
@@ -611,7 +628,8 @@ auto planned(const simulation_fluid_step& step, scheduling_request request) -> s
                 .even = step.even,
                 .sealed = seals(step) ? 1U : 0U,
                 .parts = step.parts | 1U,
-                .turn = first_turn
+                .turn = first_turn,
+                .elapsed = {static_cast<float>(std::fmod(time + interval, period)), static_cast<float>(std::fmod(time + interval + 0.5 * period, period))}
             };
         };
 
@@ -641,6 +659,8 @@ auto planned(const simulation_fluid_step& step, scheduling_request request) -> s
             Filled{.target = next.air, .cells = single, .wanted = true, .value = end.air.temperature},
             Filled{.target = next.color, .cells = fine, .wanted = empty},
             Filled{.target = next.age, .cells = fine, .wanted = empty},
+            Filled{.target = next.origin, .cells = fine, .wanted = empty},
+            Filled{.target = next.alternate, .cells = fine, .wanted = empty},
             Filled{.target = stage.burning, .cells = fine, .wanted = empty}
         };
         std::ranges::for_each(filled | std::views::filter(&Filled::wanted),
@@ -729,6 +749,8 @@ extern "C" auto simulation_fluid_field_place(const simulation_fluid_step* step, 
         {.role = simulation_fluid_role_vorticity, .unit = parameter_unit_per_second, .lanes = 4U},
         {.role = simulation_fluid_role_motion, .unit = parameter_unit_per_second, .first = 3U},
         {.role = simulation_fluid_role_motion, .unit = parameter_unit_meter_per_second, .lanes = 3U},
+        {.role = simulation_fluid_role_origin, .unit = parameter_unit_meter, .lanes = 3U, .weight = 4U},
+        {.role = simulation_fluid_role_alternate, .unit = parameter_unit_meter, .lanes = 3U, .weight = 4U},
     }};
     const auto& stated = rows[quantity];
     *volume = field_of(step->domain, std::to_array(step->cells), stated, step->time + step->interval);

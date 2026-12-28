@@ -247,6 +247,8 @@ template <typename Through>
         .temperature = Volume_box::of(held.temperature),
         .burning = Volume_box::of(held.burning),
         .color = Volume_box::of(held.color),
+        .origin = Volume_box::of(held.origin),
+        .alternate = Volume_box::of(held.alternate),
         .absorption = packed_float3(medium.absorption),
         .scattering = packed_float3(medium.scattering),
         .emission = packed_float3(medium.emission),
@@ -261,18 +263,29 @@ template <typename Through>
     });
 }
 
-[[kernel]] void effect_volume_noise(metal::texture3d<float, metal::access::write> output [[texture(0)]], constant effect_volume& volume [[buffer(0)]], constant packed_float3& up [[buffer(1)]]) {
+[[kernel]] void effect_volume_noise(metal::texture3d<float, metal::access::write> output [[texture(0)]],
+    metal::array<metal::texture3d<float>, volume_stored_grids> grids [[texture(1)]],
+    const device Volume_matter* matter [[buffer(0)]],
+    constant uint& index [[buffer(1)]],
+    constant packed_float3& up [[buffer(2)]]) {
+    const device Volume_matter& held = matter[index];
+    const device effect_volume& volume = held.stated;
+    const Volumes volumes{matter, index + 1U, shading_texture_table{}, float2(0.0F), float3(up), Grid_reads{grids}};
     const uint3 cell = grid_index();
     const float3 cells = float3(volume_extent(output));
-    const float3 point = Volume_box::of(volume.place, float3(volume.size)).middle(float3(cell), cells);
+    const float3 point = held.box.middle(float3(cell), cells);
     const float3 spacing = float3(volume.size) / cells;
     const float height = metal::max(metal::dot(point, float3(up)) - volume.level, 0.0F);
     const float3 carried = point - float3(volume.drift) - float3(volume.shear) * height;
     const float3 along(volume.along);
-    const float3 laid = carried - along * (metal::dot(carried, along) * (1.0F - 1.0F / metal::max(volume.stretch, 1.0F)));
     const float width = metal::max3(spacing.x, spacing.y, spacing.z);
     const field_noise noise = volume.noise;
-    output.write(float4(noise.share(Field_site(Surface_location{laid, float3(width, 0.0F, 0.0F), float3(0.0F, width, 0.0F)}, volume.turnover)).value), cell);
+    const auto sample = [&](const float3 way) {
+        const float3 moved = carried - way;
+        const float3 laid = moved - along * (metal::dot(moved, along) * (1.0F - 1.0F / metal::max(volume.stretch, 1.0F)));
+        return noise.share(Field_site(Surface_location{laid, float3(width, 0.0F, 0.0F), float3(0.0F, width, 0.0F)}, volume.turnover)).value;
+    };
+    output.write(float4(volumes.drifting(held, point, sample)), cell);
 }
 
 MEANING("Distance to where density falls to half of what stands around it, below 0 inside, and that density. It is found over the largest billow, so a thin wisp has a surface of its own")

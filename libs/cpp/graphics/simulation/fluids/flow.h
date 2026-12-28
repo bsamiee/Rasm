@@ -105,10 +105,12 @@ typedef enum __attribute__((enum_extensibility(closed))) simulation_quantity : u
     simulation_quantity_openness MEANING("Share of each cell no wall fills, in a flow that has held bodies"),
     simulation_quantity_vorticity MEANING("Twice the rate at which the flow turns about each axis, then its length, in 1/s, in a flow that tracks it"),
     simulation_quantity_divergence MEANING("Volume that leaves each volume in a second, in 1/s, in a flow that tracks it"),
-    simulation_quantity_motion MEANING("Velocity at the middle of each cell, in m/s, in a flow that tracks it")
+    simulation_quantity_motion MEANING("Velocity at the middle of each cell, in m/s, in a flow that tracks it"),
+    simulation_quantity_origin MEANING("Displacement in meters since the smoke was given or its history was renewed. Subtract it from the point to find the parcel origin"),
+    simulation_quantity_alternate MEANING("The same displacement renewed half a period later. Tracking either keeps both")
 } simulation_quantity;
 
-enum { simulation_quantity_count = simulation_quantity_motion + 1 };
+enum { simulation_quantity_count = simulation_quantity_alternate + 1 };
 
 typedef struct REFERENCE simulation_fluid simulation_fluid;
 
@@ -142,6 +144,7 @@ typedef struct SUBJECT(motion) simulation_fluid_scene {
                 "lighter than what stands at its height. Its wind adds to that of the fluid. Every temperature of the flow is then the one matter has once brought down to the ground, as a gas cools "
                 "by 9.8 K for each kilometer it rises on Earth. No rows leave the air alike at every height");
     float elevation PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Height of the lowest point of the box over the first of those levels") USUAL(0.0F, 1000.0F);
+    float renewal PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "Time between fresh origins of a parcel, staggered by half this time. 0 takes one second");
 } simulation_fluid_scene;
 
 typedef enum __attribute__((enum_extensibility(closed))) simulation_fluid_role : uint32_t {
@@ -157,6 +160,8 @@ typedef enum __attribute__((enum_extensibility(closed))) simulation_fluid_role :
     simulation_fluid_role_motion MEANING("Velocity at the middle of each cell, then the volume that leaves it in a second, where the scene tracks either"),
     simulation_fluid_role_picture MEANING("The same velocity as a picture, its first row at the top of the box, where that flow is one cell deep"),
     simulation_fluid_role_vorticity MEANING("Twice the rate at which the flow turns about each axis, then its length, where the scene tracks it"),
+    simulation_fluid_role_origin MEANING("Displacement times smoke in the first three lanes, smoke in the fourth"),
+    simulation_fluid_role_alternate MEANING("Displacement renewed half a period later, weighted in the same way"),
     simulation_fluid_role_measures
     MEANING("A float for each simulation_measure, for a host that asks: most cells crossed in a second, infinite where the flow grew without bound, and how far from alike "
             "the matter weighs"),

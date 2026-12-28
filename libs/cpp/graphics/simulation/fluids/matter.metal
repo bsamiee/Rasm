@@ -21,14 +21,21 @@ namespace {
 struct Stained {
     Matter matter;
     float4 stain;
+    metal::float2x3 travel = metal::float2x3(0.0F);
 };
 
 struct Stains {
     metal::texture3d<float, metal::access::read> color;
     metal::texture3d<float, metal::access::read> age;
+    metal::texture3d<float, metal::access::read> origin;
+    metal::texture3d<float, metal::access::read> alternate;
 
     auto read(const uint3 at, const float white = 0.0F) const -> float4 {
         return float4(metal::is_null_texture(color) ? float3(white) : color.read(at).rgb, metal::is_null_texture(age) ? 0.0F : age.read(at).r);
+    }
+
+    auto travel(const uint3 at) const -> metal::float2x3 {
+        return metal::float2x3(metal::is_null_texture(origin) ? float3(0.0F) : origin.read(at).xyz, metal::is_null_texture(alternate) ? float3(0.0F) : alternate.read(at).xyz);
     }
 };
 
@@ -36,6 +43,8 @@ struct Records {
     metal::texture3d<float, metal::access::write> matter;
     metal::texture3d<float, metal::access::write> color;
     metal::texture3d<float, metal::access::write> age;
+    metal::texture3d<float, metal::access::write> origin;
+    metal::texture3d<float, metal::access::write> alternate;
 
     auto write(const Stained held, const uint3 at, const uint pass, const uint turn) const -> void {
         const float4 lanes = dithered(held.matter.lanes(), uint4(at, pass), turn);
@@ -43,6 +52,9 @@ struct Records {
         matter.write(lanes, at);
         metal::is_null_texture(color) ? void() : color.write(float4(stain.rgb, lanes.z), at);
         metal::is_null_texture(age) ? void() : age.write(float4(stain.a, lanes.z, 0.0F, 0.0F), at);
+        const auto moved = [&](const float3 way, const uint3 place) { return float4(dithered(float4(way, 0.0F), uint4(place, pass), turn).xyz, lanes.z); };
+        metal::is_null_texture(origin) ? void() : origin.write(moved(held.travel[0], at.zxy), at);
+        metal::is_null_texture(alternate) ? void() : alternate.write(moved(held.travel[1], at.zyx), at);
     }
 };
 
@@ -50,15 +62,16 @@ struct Load {
     float4 amounts;
     float4 stain;
     float mass;
+    metal::float2x3 travel = metal::float2x3(0.0F);
 
-    static auto of(const Gas gas, const Matter matter, const float4 stain) -> Load {
+    static auto of(const Gas gas, const Matter matter, const float4 stain, const metal::float2x3 travel = metal::float2x3(0.0F)) -> Load {
         const float mass = 1.0F / gas.volume(matter);
-        return {matter.lanes() * float4(mass, mass, 1.0F, mass), stain, mass};
+        return {matter.lanes() * float4(mass, mass, 1.0F, mass), stain, mass, travel};
     }
 
-    auto scaled(const float share) const -> Load { return {share * amounts, share * stain, share * mass}; }
+    auto scaled(const float share) const -> Load { return {share * amounts, share * stain, share * mass, share * travel}; }
 
-    auto joined(const Load other) const -> Load { return {amounts + other.amounts, stain + other.stain, mass + other.mass}; }
+    auto joined(const Load other) const -> Load { return {amounts + other.amounts, stain + other.stain, mass + other.mass, travel + other.travel}; }
 
     auto bent(const Load below, const Load above, const float reach) const -> Load {
         const auto turned = [&](const auto before, const auto own, const auto after) __attribute__((always_inline)) {
@@ -67,11 +80,16 @@ struct Load {
             const auto steepest = metal::min(2.0F * metal::min(metal::abs(fall), metal::abs(rise)), 0.5F * metal::abs(fall + rise));
             return own + reach * metal::select(decltype(fall * rise)(0.0F), metal::copysign(steepest, fall), fall * rise > 0.0F);
         };
-        return {turned(below.amounts, amounts, above.amounts), turned(below.stain, stain, above.stain), turned(below.mass, mass, above.mass)};
+        return {
+            turned(below.amounts, amounts, above.amounts),
+            turned(below.stain, stain, above.stain),
+            turned(below.mass, mass, above.mass),
+            metal::float2x3(turned(below.travel[0], travel[0], above.travel[0]), turned(below.travel[1], travel[1], above.travel[1]))
+        };
     }
 
     auto unpacked(const Matter own, const float filled) const -> Stained {
-        return {Matter::of(safe_div(amounts, float4(mass, mass, filled, mass), own.lanes())).bounded(), metal::max(stain / filled, 0.0F)};
+        return {Matter::of(safe_div(amounts, float4(mass, mass, filled, mass), own.lanes())).bounded(), metal::max(stain / filled, 0.0F), travel * (1.0F / filled)};
     }
 };
 
@@ -159,7 +177,7 @@ struct Transport {
     const Matter matter = Matter::of((toward ? 1.0F - portion : float4(1.0F)) * held.matter.lanes() + portion * values).bounded();
     const float4 stain = (toward ? 1.0F - portion.z : 1.0F) * held.stain + float4(portion.z * values.z * color, 0.0F);
     const float dyed = fed.share * -expm1(-rates.color * active);
-    return {matter, float4(metal::mix(stain.rgb, matter.smoke * color, dyed), stain.a)};
+    return {matter, float4(metal::mix(stain.rgb, matter.smoke * color, dyed), stain.a), (toward ? 1.0F - portion.z : 1.0F) * held.travel};
 }
 
 struct Standing {
@@ -175,12 +193,12 @@ struct Standing {
 
     auto stored(const int3 cell) const -> Stained {
         const Matter held = Matter::of(matter.read(uint3(cell)));
-        return {with<&Matter::excess>(held, held.excess + rebased), stains.read(uint3(cell), held.smoke)};
+        return {with<&Matter::excess>(held, held.excess + rebased), stains.read(uint3(cell), held.smoke), stains.travel(uint3(cell))};
     }
 
     auto loaded(const int3 cell) const -> Load {
         const Stained held = stored(cell);
-        return Load::of(gas, held.matter, held.stain);
+        return Load::of(gas, held.matter, held.stain, held.travel);
     }
 
     auto covered(const int3 cell) const -> bool { return fine.holds(cell) && open(earlier, cell) && !open(faces, cell); }
@@ -194,7 +212,7 @@ struct Standing {
     auto operator()(const int3 cell) const -> Stained {
         const Stained own = stored(cell);
         const auto displaced = [&] {
-            return fold(Steps<6U>(), Load::of(gas, own.matter, own.stain), [&](const uint side, const Load held) {
+            return fold(Steps<6U>(), Load::of(gas, own.matter, own.stain, own.travel), [&](const uint side, const Load held) {
                 const int3 beside = fine.around(cell + side_step(side));
                 return covered(beside) ? held.joined(pushed_out(beside)) : held;
             }).unpacked(own.matter, 1.0F);
@@ -254,15 +272,19 @@ struct Standing {
 [[kernel]] void simulation_matter_change(metal::texture3d<float, metal::access::write> output [[texture(0)]],
     metal::texture3d<float, metal::access::write> output_color [[texture(1)]],
     metal::texture3d<float, metal::access::write> output_age [[texture(2)]],
-    metal::texture3d<float, metal::access::write> burning [[texture(3)]],
-    const metal::texture3d<float, metal::access::read> matter [[texture(4)]],
-    const metal::texture3d<float, metal::access::read> color [[texture(5)]],
-    const metal::texture3d<float, metal::access::read> age [[texture(6)]],
-    const metal::texture3d<float> faces [[texture(7)]],
-    const metal::texture3d<float> skins [[texture(8)]],
-    const metal::texture3d<float> earlier [[texture(9)]],
-    const metal::texture3d<float> velocity [[texture(10)]],
-    const metal::texture3d<float, metal::access::read> air [[texture(11)]],
+    metal::texture3d<float, metal::access::write> output_origin [[texture(3)]],
+    metal::texture3d<float, metal::access::write> output_alternate [[texture(4)]],
+    metal::texture3d<float, metal::access::write> burning [[texture(5)]],
+    const metal::texture3d<float, metal::access::read> matter [[texture(6)]],
+    const metal::texture3d<float, metal::access::read> color [[texture(7)]],
+    const metal::texture3d<float, metal::access::read> age [[texture(8)]],
+    const metal::texture3d<float, metal::access::read> origin [[texture(9)]],
+    const metal::texture3d<float, metal::access::read> alternate [[texture(10)]],
+    const metal::texture3d<float> faces [[texture(11)]],
+    const metal::texture3d<float> skins [[texture(12)]],
+    const metal::texture3d<float> earlier [[texture(13)]],
+    const metal::texture3d<float> velocity [[texture(14)]],
+    const metal::texture3d<float, metal::access::read> air [[texture(15)]],
     const device simulation_fluid_part* const parts [[buffer(0)]],
     constant simulation_fluid_frame& step [[buffer(1)]],
     const device uchar* const rows [[buffer(2)]]) {
@@ -273,15 +295,16 @@ struct Standing {
     const int3 cell = int3(index);
     const float3 point = fine.center(cell);
     const float changed_since = metal::is_null_texture(air) ? 0.0F : air.read(uint3(0U)).r - step.air.temperature;
-    const Standing standing{fine, gas, matter, {color, age}, faces, earlier, step.rebased + changed_since};
+    const Standing standing{fine, gas, matter, {color, age, origin, alternate}, faces, earlier, step.rebased + changed_since};
     const Stained stood = standing(cell);
     const Matter before = stood.matter;
     const simulation_fluid_numbers numbers = numbers_at(step, rows, fine, point, matter_followed != 0U);
     const simulation_matter_rates fading = numbers.fluid.fading;
     const Matter rest = resting(step, point);
     const Matter faded = Matter::of(rest.lanes() + (before.lanes() - rest.lanes()) * metal::exp(-interval * float4(fading.temperature, fading.fuel, fading.smoke, fading.products)));
-    const float4 worn = metal::exp(-interval * fading.smoke) * stood.stain;
-    const Stained left{faded, float4(metal::mix(worn.rgb, float3(faded.smoke), -expm1(-interval * fading.color)), worn.a)};
+    const float remaining = metal::exp(-interval * fading.smoke);
+    const float4 worn = remaining * stood.stain;
+    const Stained left{faded, float4(metal::mix(worn.rgb, float3(faded.smoke), -expm1(-interval * fading.color)), worn.a), remaining * stood.travel};
     const Stained given = fold_feeds(step, rows, fine, point, matter_followed != 0U, left, [&](const Fed& fed, const Stained held) {
         const auto density = [&] { return safe_div(part_steps * fed.within, float(wide_sum(parts[fed.feed.slot - 1U].within)) * fine.spacing.x * fine.spacing.y * fine.spacing.z); };
         return supplied(fed, fed.feed.slot != 0U ? density() : 0.0F, held, gas);
@@ -296,10 +319,20 @@ struct Standing {
     const float swelling = float(half(gas.volume(fire.matter) / gas.volume(before) - 1.0F));
     const float thinned = 1.0F / (1.0F + swelling);
     const float smoke = fire.matter.smoke * thinned;
-    const float4 stained = thinned * (safe_div(fire.matter.smoke - fire.grown, warmed.smoke) * given.stain + float4(float3(fire.grown), 0.0F));
+    const float retained = thinned * safe_div(fire.matter.smoke - fire.grown, warmed.smoke);
+    const float4 stained = retained * given.stain + float4(float3(thinned * fire.grown), smoke * interval);
+    const auto traveled = [&] {
+        const Flow flow = Moment::of(step, velocity, velocity, faces).flow;
+        const float3 rate = smoke * flow(flow.grid.place(point));
+        const auto since = [&](const uint lane) {
+            const float elapsed = float2(step.elapsed)[lane];
+            return elapsed <= interval ? elapsed * rate : retained * given.travel[lane] + interval * rate;
+        };
+        return metal::float2x3(since(0U), since(1U));
+    };
     const bool open = standing.open(faces, cell);
-    const Stained changed = open ? Stained{with<&Matter::smoke>(fire.matter, smoke), stained + float4(float3(0.0F), smoke * interval)} : Stained{rest, float4(0.0F)};
-    Records{output, output_color, output_age}.write(changed, index, 0U, step.turn);
+    const Stained changed = open ? Stained{with<&Matter::smoke>(fire.matter, smoke), stained, metal::is_null_texture(output_origin) ? metal::float2x3(0.0F) : traveled()} : Stained{rest, float4(0.0F)};
+    Records{output, output_color, output_age, output_origin, output_alternate}.write(changed, index, 0U, step.turn);
     burning.write(open ? float4(swelling, fire.spent, 0.0F, 0.0F) : float4(0.0F), index);
 }
 
@@ -331,24 +364,28 @@ struct Standing {
 [[kernel]] void simulation_matter_carry(metal::texture3d<float, metal::access::write> output [[texture(0)]],
     metal::texture3d<float, metal::access::write> output_color [[texture(1)]],
     metal::texture3d<float, metal::access::write> output_age [[texture(2)]],
-    const metal::texture3d<float, metal::access::read> matter [[texture(3)]],
-    const metal::texture3d<float, metal::access::read> color [[texture(4)]],
-    const metal::texture3d<float, metal::access::read> age [[texture(5)]],
-    const metal::texture3d<float> velocity [[texture(6)]],
-    const metal::texture3d<float> faces [[texture(7)]],
-    const metal::texture3d<float, metal::access::read> drained [[texture(8)]],
-    const metal::texture3d<float, metal::access::read> provisional [[texture(9)]],
-    const metal::texture3d<float, metal::access::read> pressure [[texture(10)]],
-    const metal::texture3d<float, metal::access::read> loads [[texture(11)]],
-    const metal::texture3d<float, metal::access::read> burning [[texture(12)]],
+    metal::texture3d<float, metal::access::write> output_origin [[texture(3)]],
+    metal::texture3d<float, metal::access::write> output_alternate [[texture(4)]],
+    const metal::texture3d<float, metal::access::read> matter [[texture(5)]],
+    const metal::texture3d<float, metal::access::read> color [[texture(6)]],
+    const metal::texture3d<float, metal::access::read> age [[texture(7)]],
+    const metal::texture3d<float, metal::access::read> origin [[texture(8)]],
+    const metal::texture3d<float, metal::access::read> alternate [[texture(9)]],
+    const metal::texture3d<float> velocity [[texture(10)]],
+    const metal::texture3d<float> faces [[texture(11)]],
+    const metal::texture3d<float, metal::access::read> drained [[texture(12)]],
+    const metal::texture3d<float, metal::access::read> provisional [[texture(13)]],
+    const metal::texture3d<float, metal::access::read> pressure [[texture(14)]],
+    const metal::texture3d<float, metal::access::read> loads [[texture(15)]],
+    const metal::texture3d<float, metal::access::read> burning [[texture(16)]],
     constant simulation_fluid_frame& step [[buffer(0)]]) {
     const uint3 index = grid_index();
     const int3 cell = int3(index);
     const Gas gas = gas_of(step);
     const Grid fine = grid_over(step.domain, matter);
     const Transport transport = Transport::of(step, fine, velocity, faces, provisional, pressure, loads);
-    const Stains stains{color, age};
-    const auto loaded = [&](const uint3 at) { return Load::of(gas, Matter::of(matter.read(at)), stains.read(at)); };
+    const Stains stains{color, age, origin, alternate};
+    const auto loaded = [&](const uint3 at) { return Load::of(gas, Matter::of(matter.read(at)), stains.read(at), stains.travel(at)); };
     const auto filled = [&](const uint3 at, const uint done) { return metal::fma(burning.read(at).r, 1.0F - float(done) / float(step.parts), 1.0F); };
     const auto sent = [&](const int3 donor, const uint axis, const float advection, const float spread, const float direction) {
         const auto outgoing = [&] {
@@ -369,11 +406,11 @@ struct Standing {
         return sent(met.lower, axis, metal::max(met.carried, 0.0F), met.spread, 1.0F).joined(sent(met.upper, axis, metal::max(-met.carried, 0.0F), met.spread, -1.0F).scaled(-1.0F));
     };
     const Matter own = Matter::of(matter.read(index));
-    const Load load = fold(Steps<3U>(), Load::of(gas, own, stains.read(index)).scaled(filled(index, step.part)), [&](const uint axis, const Load held) {
+    const Load load = fold(Steps<3U>(), Load::of(gas, own, stains.read(index), stains.travel(index)).scaled(filled(index, step.part)), [&](const uint axis, const Load held) {
         return held.joined(passed(cell, axis)).joined(passed(cell + axis_unit(axis), axis).scaled(-1.0F));
     });
     const Stained arrived = transport.opened(cell) ? load.unpacked(own, filled(index, step.part + 1U)) : Stained{resting(step, fine.center(cell)), float4(0.0F)};
-    Records{output, output_color, output_age}.write(arrived, index, 1U, step.turn * step.parts + step.part);
+    Records{output, output_color, output_age, output_origin, output_alternate}.write(arrived, index, 1U, step.turn * step.parts + step.part);
 }
 
 // --- [DIFFUSION]
@@ -382,12 +419,18 @@ struct Standing {
     metal::texture3d<float, metal::access::write> source [[texture(1)]],
     metal::texture3d<float, metal::access::write> stains [[texture(2)]],
     metal::texture3d<float, metal::access::write> stain_source [[texture(3)]],
-    metal::texture3d<float, metal::access::write> weights [[texture(4)]],
-    metal::texture3d<float, metal::access::write> drains [[texture(5)]],
-    const metal::texture3d<float, metal::access::read> matter [[texture(6)]],
-    const metal::texture3d<float, metal::access::read> color [[texture(7)]],
-    const metal::texture3d<float, metal::access::read> age [[texture(8)]],
-    const metal::texture3d<float> faces [[texture(9)]],
+    metal::texture3d<float, metal::access::write> origin [[texture(4)]],
+    metal::texture3d<float, metal::access::write> origin_source [[texture(5)]],
+    metal::texture3d<float, metal::access::write> alternate [[texture(6)]],
+    metal::texture3d<float, metal::access::write> alternate_source [[texture(7)]],
+    metal::texture3d<float, metal::access::write> weights [[texture(8)]],
+    metal::texture3d<float, metal::access::write> drains [[texture(9)]],
+    const metal::texture3d<float, metal::access::read> matter [[texture(10)]],
+    const metal::texture3d<float, metal::access::read> color [[texture(11)]],
+    const metal::texture3d<float, metal::access::read> age [[texture(12)]],
+    const metal::texture3d<float, metal::access::read> held_origin [[texture(13)]],
+    const metal::texture3d<float, metal::access::read> held_alternate [[texture(14)]],
+    const metal::texture3d<float> faces [[texture(15)]],
     constant simulation_fluid_frame& step [[buffer(0)]]) {
     const uint3 index = grid_index();
     const int3 cell = int3(index);
@@ -418,24 +461,31 @@ struct Standing {
     source.write(-drain * shares - float4(incoming, 0.0F, 0.0F, 0.0F), index);
     weights.write(conductance, index);
     drains.write(float4(drain), index);
-    const auto stained = [&] {
-        const float4 stain = volume * Stains{color, age}.read(index);
-        stains.write(stain, index);
-        stain_source.write(-drain * stain, index);
+    const auto prepared = [&](const auto solution, const auto target, const float4 carried) {
+        const float4 initial = volume * carried;
+        solution.write(initial, index);
+        target.write(-drain * initial, index);
     };
-    metal::is_null_texture(stains) ? void() : stained();
+    metal::is_null_texture(stains) ? void() : prepared(stains, stain_source, Stains{color, age, held_origin, held_alternate}.read(index));
+    metal::is_null_texture(origin) ? void() : prepared(origin, origin_source, held_origin.read(index));
+    metal::is_null_texture(alternate) ? void() : prepared(alternate, alternate_source, held_alternate.read(index));
 }
 
 [[kernel]] void simulation_diffused(metal::texture3d<float, metal::access::write> output [[texture(0)]],
     metal::texture3d<float, metal::access::write> output_color [[texture(1)]],
     metal::texture3d<float, metal::access::write> output_age [[texture(2)]],
-    const metal::texture3d<float, metal::access::read> amounts [[texture(3)]],
-    const metal::texture3d<float, metal::access::read> stains [[texture(4)]],
-    const metal::texture3d<float, metal::access::read> drains [[texture(5)]],
+    metal::texture3d<float, metal::access::write> output_origin [[texture(3)]],
+    metal::texture3d<float, metal::access::write> output_alternate [[texture(4)]],
+    const metal::texture3d<float, metal::access::read> amounts [[texture(5)]],
+    const metal::texture3d<float, metal::access::read> stains [[texture(6)]],
+    const metal::texture3d<float, metal::access::read> origin [[texture(7)]],
+    const metal::texture3d<float, metal::access::read> alternate [[texture(8)]],
+    const metal::texture3d<float, metal::access::read> drains [[texture(9)]],
     constant simulation_fluid_frame& step [[buffer(0)]]) {
     const uint3 index = grid_index();
     const float mass = drains.read(index).r * (step.interval * step.numbers.fluid.diffusivity);
     const Matter held = Matter::of(amounts.read(index) * float4(1.0F, 1.0F, mass, 1.0F)).bounded();
     const float4 stained = metal::is_null_texture(stains) ? float4(0.0F) : metal::max(mass * stains.read(index), 0.0F);
-    Records{output, output_color, output_age}.write({held, stained}, index, 2U, step.turn);
+    const auto travel = metal::is_null_texture(origin) ? metal::float2x3(0.0F) : mass * metal::float2x3(origin.read(index).xyz, alternate.read(index).xyz);
+    Records{output, output_color, output_age, output_origin, output_alternate}.write({held, stained, travel}, index, 2U, step.turn);
 }

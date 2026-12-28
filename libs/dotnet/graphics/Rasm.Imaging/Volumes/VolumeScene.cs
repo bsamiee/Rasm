@@ -64,14 +64,25 @@ public sealed partial record Volume {
     [Description("Number of the volume its color comes from, in place of the tint")]
     public Option<int> Color { get; init; }
 
+    [Description("Grid of parcel displacements in meters, carried with the smoke to move its billows and wisps")]
+    public Option<int> Origin { get; init; }
+
+    [Description("Second displacement grid renewed half a period later, for a smooth change between the two patterns")]
+    public Option<int> Alternate { get; init; }
+
+    [Description("Time between fresh parcel origins in the flow. Zero takes one second")]
+    public NodaTime.Duration Renewal { get; init; }
+
     [Description("This matter as solved volumes give it, each by its number, in the box they were solved in and as dense as they say. A flame gives up its own form for theirs")]
-    public Volume Solved(int density, Option<int> temperature = default, Option<int> burning = default, Option<int> color = default)
+    public Volume Solved(int density, Option<int> temperature = default, Option<int> burning = default, Option<int> color = default, Option<int> origin = default, Option<int> alternate = default)
         => this with {
             Form = VolumeForm.Filled,
             Density = density,
             Temperature = temperature,
             Burning = burning,
             Color = color,
+            Origin = origin,
+            Alternate = alternate,
             Amount = 1f,
             SizeX = UnitsNet.Length.Zero,
             SizeY = UnitsNet.Length.Zero,
@@ -86,7 +97,7 @@ public sealed partial record Volume {
     public Vector3 Inward(Vector3 way) => Vector3.TransformNormal(way, Inside);
 
     [Description("Numbers of the volumes it is read from")]
-    internal Seq<int> Grids => Seq(Density, Temperature, Burning, Color).Somes();
+    internal Seq<int> Grids => Seq(Density, Temperature, Burning, Color, Origin, Alternate).Somes();
 
     internal bool Moves => !Grids.IsEmpty || Form is VolumeForm.Sprites || ((Wind != Vector3.Zero || Noise.Evolution is not 0f) && Variation > 0f) || (Form is VolumeForm.Flame && this is not { Rise: 0f, Turnover: 0f });
 }

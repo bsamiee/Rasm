@@ -211,7 +211,10 @@ public sealed record FluidScene {
 
     public Seq<SimulationBody> Bodies { get; init; }
 
-    [Description("Kept to be read though nothing in the scene needs it: burning, heat, color, age, vorticity, divergence or motion. A flow goes on keeping what it has once kept")]
+    [Description("Time between fresh parcel origins. Zero takes one second")]
+    public NodaTime.Duration Renewal { get; init; }
+
+    [Description("Additional quantities kept for reading. Tracking Origin also keeps Alternate, renewed half a period later. A flow goes on keeping what it has once kept")]
     public Seq<FluidQuantity> Tracked { get; init; }
 
     internal unsafe IO<BoundScene> Bound(MetalRenderer renderer) {
@@ -241,7 +244,7 @@ public sealed record FluidScene {
                         },
                         tracked = Tracked.Fold(0u, static (kept, quantity) => kept | (1u << (int)quantity)), passing = BoundFields.Passing(fields.Shown),
                         sources = new() { first = pins.Of<simulation_fluid_source>(given), count = (uint)given.Length }, bodies = new() { first = pins.Of<simulation_body>(standing), count = (uint)standing.Length },
-                        follows = fields.Stated(pins), levels = new() { first = pins.Of<shading_weather_level>(around), count = (uint)around.Length }, elevation = (float)Elevation.Meters,
+                        follows = fields.Stated(pins), levels = new() { first = pins.Of<shading_weather_level>(around), count = (uint)around.Length }, elevation = (float)Elevation.Meters, renewal = (float)Renewal.TotalSeconds,
                     },
                 }));
             });

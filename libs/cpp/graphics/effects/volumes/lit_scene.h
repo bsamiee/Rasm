@@ -95,6 +95,8 @@ typedef struct SUBJECT(light) effect_volume {
     field_picture temperature SUPPLIED("Heat in K, which makes the matter glow and the air bend light");
     field_picture burning SUPPLIED("Fuel burned in kg/(m3 s), which the bands of the fire turn to light");
     field_picture color SUPPLIED("Color of smoke or dye from place to place, in place of the tint");
+    field_picture origin SUPPLIED("Parcel displacement in meters along the axes of its grid. Noise and billows travel with it");
+    field_picture alternate SUPPLIED("Displacement begun again half a period later. The two patterns fade into one another at the time of the first grid");
     effect_volume_form form SUBJECT(form);
     field_placement place SUPPLIED("First corner of its box in the scene, or the root of its flame, and how the box is turned") SUBJECT(form);
     packed_float3 size PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Extent of the box. 0 takes the box of the density, or the room the flame needs") SUBJECT(form);
@@ -129,7 +131,7 @@ typedef struct SUBJECT(light) effect_volume {
     effect_fire fire SUBJECT(light);
     effect_flame flame;
     effect_steam vapor MEANING("Moist gas that mixes with the air around it. The density given says how much of it is left, and what shows is the water that condenses, in kg/m3");
-    uint32_t reserved;
+    float renewal SUPPLIED("Time in seconds between fresh origins of the first grid. 0 takes one second") SUBJECT(motion);
 } effect_volume;
 
 // --- [LIGHT]
@@ -167,9 +169,9 @@ typedef struct SUBJECT(light) effect_volume_view {
 } effect_volume_view;
 
 static_assert(sizeof(effect_volume_role) == 4U && sizeof(effect_volume_form) == 4U && effect_volume_role_bent < 64);
-static_assert(sizeof(effect_volume) == sizeof(field_noise) + 916U && alignof(effect_volume) == 8U);
-static_assert(__builtin_offsetof(effect_volume, form) == 512U && __builtin_offsetof(effect_volume, noise) == 576U && __builtin_offsetof(effect_volume, medium) == sizeof(field_noise) + 652U
-              && __builtin_offsetof(effect_volume, flame) == sizeof(field_noise) + 792U);
+static_assert(sizeof(effect_volume) == sizeof(field_noise) + 1172U && alignof(effect_volume) == 8U);
+static_assert(__builtin_offsetof(effect_volume, form) == 768U && __builtin_offsetof(effect_volume, noise) == 832U && __builtin_offsetof(effect_volume, medium) == sizeof(field_noise) + 908U
+              && __builtin_offsetof(effect_volume, flame) == sizeof(field_noise) + 1048U);
 static_assert(sizeof(effect_volume_shade) == 168U && alignof(effect_volume_shade) == 4U);
 static_assert(
     sizeof(effect_volume_view) == 308U && alignof(effect_volume_view) == 4U && __builtin_offsetof(effect_volume_view, contact) == 212U && __builtin_offsetof(effect_volume_view, seed) == 292U);
