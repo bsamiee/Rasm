@@ -307,7 +307,8 @@ static inline auto either(const Dual<2> a, const Dual<2> b) -> Dual<2> { return 
         });
     };
     return fold(Steps<material_impact_plies>(metal::max(sheets, 1U)), Broken_glass{.pieces = held.pieces}, [&](const uint sheet, const Broken_glass before) {
-        return sheet == 0U ? settled(glass, held, split(sheet, before)) : split(sheet, before);
+        const Broken_glass parted = split(sheet, before);
+        return sheet == 0U ? settled(glass, held, parted) : parted;
     });
 }
 
