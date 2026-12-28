@@ -152,6 +152,18 @@ struct Needs {
     std::optional<std::int64_t> memory{};
 };
 
+struct Present {
+    std::int64_t standing;
+    std::int64_t first;
+    std::int64_t last;
+
+    auto earliest() const -> std::int64_t { return std::min(standing, first); }
+
+    auto free(std::int64_t frame) const -> bool { return frame == standing || frame == first || frame == last; }
+
+    auto needs(std::int64_t frame) const -> bool { return frame == standing || (first <= frame && frame <= last); }
+};
+
 struct Start {
     std::int64_t frame;
     std::int64_t settled;
@@ -188,8 +200,8 @@ public:
     auto cut(std::int64_t first) -> void;
     auto retire() -> void;
 
-    auto weight(std::span<const std::int64_t> present) const -> std::size_t;
-    auto thin(std::int64_t spacing, std::span<const std::int64_t> present) -> void;
+    auto weight(const Present& present) const -> std::size_t;
+    auto thin(std::int64_t spacing, const Present& present) -> void;
 
     auto named() const -> std::size_t { return brought_ - scenes_.rbegin()->second.bytes; }
 
@@ -370,7 +382,7 @@ private:
     auto runs(std::int64_t target) const -> std::vector<Run>;
     auto horizon() const -> std::int64_t;
     auto solved(scheduling::Schedule& schedule, std::span<const Run> runs, std::int64_t target, double* _Nullable share) -> std::expected<void, scheduling::Failure>;
-    auto settle(std::array<std::int64_t, 2> present) -> void;
+    auto settle(const Present& present) -> void;
     auto publish() -> void;
 
     simulation_library library_;

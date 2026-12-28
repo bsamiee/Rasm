@@ -26,6 +26,8 @@ TEST_CASE_METHOD(Library, "a time shows the same matter on every way there, what
     CHECK(later != first);
     CHECK(fluid.at(0.2, simulation_quantity_smoke) == first);
     CHECK(fluid.at(0.4, simulation_quantity_smoke) == later);
+    fluid.world.reach(0.1);
+    CHECK(fluid.at(0.5, simulation_quantity_smoke) == Fluid{*this, plume.clock, plume.domain, plume.resolution, plume.scene}.at(0.5, simulation_quantity_smoke));
 }
 
 TEST_CASE_METHOD(Library, "an edit holds from the first new frame, or from the present one where the time stays", "[native][gpu][simulation]") {
