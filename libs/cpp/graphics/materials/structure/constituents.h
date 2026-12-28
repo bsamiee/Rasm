@@ -23,6 +23,7 @@ typedef struct material_constituent {
     float ior PARAMETER(parameter_unit_one, 1.0F, 3.0F, "Refractive index of its surface");
     float metalness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the constituent that conducts");
     float relief PARAMETER(parameter_unit_meter, -0.1F, 0.1F, "Height it stands above its host, negative where it is lost");
+    float hardness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Mohs over 10, 0.3 for marble, which 0 is taken as") USUAL(0.15F, 0.75F);
 #ifdef __METAL_VERSION__
     auto stated() const -> bool { return ior > 0.0F; }
 
@@ -78,7 +79,8 @@ static inline auto mixed(const material_constituent first, const material_consti
         .roughness = metal::sqrt(metal::sqrt(between(fourth(first.roughness), fourth(second.roughness)))),
         .ior = between(first.ior, second.ior),
         .metalness = between(first.metalness, second.metalness),
-        .relief = between(first.relief, second.relief)
+        .relief = between(first.relief, second.relief),
+        .hardness = between(first.hardness, second.hardness)
     };
 }
 

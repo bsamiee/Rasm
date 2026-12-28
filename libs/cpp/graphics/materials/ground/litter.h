@@ -214,9 +214,9 @@ inline auto material_litter::operator()(const Surface_state substrate) const -> 
         const auto laid = [&](const Litter_piece top) {
             const auto channels = unrolled<0, material_litter_kinds>(metal::float2x4(0.0F), [&](const int index, const metal::float2x4 sum) {
                 const auto body = kinds[index].body;
-                return sum + metal::float2x4(float4(body.free_path, body.scattering), float4(body.ior, body.metalness, body.relief, 0.0F)) * top.parts[index];
+                return sum + metal::float2x4(float4(body.free_path, body.scattering), float4(body.ior, body.metalness, body.relief, body.hardness)) * top.parts[index];
             });
-            const material_constituent matter{top.finish.rgb, channels[0].xyz, channels[0].w, metal::sqrt(metal::sqrt(top.finish.w)), channels[1].x, channels[1].y, channels[1].z};
+            const material_constituent matter{top.finish.rgb, channels[0].xyz, channels[0].w, metal::sqrt(metal::sqrt(top.finish.w)), channels[1].x, channels[1].y, channels[1].z, channels[1].w};
             const Surface_state leaf = substrate.raised(top.rise - ground).with<&Surface_state::surface>(matter.surface());
             const Surface_state face = covered(substrate, leaf, top.cover);
             const float ground_area = (1.0F - top.cover.value) * substrate.surface.opacity;
