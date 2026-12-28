@@ -295,6 +295,15 @@ class PlacedStack[O: bpy.types.SceneCompositorEffect | bpy.types.CompositorNodeG
 
         return self.group.map(held)
 
+    def sources(self) -> Outcome[tuple[bpy.types.Node, ...]]:
+        """Returns the nodes that layers of this one state by class and take their picture from."""
+
+        def held(stack: LayerStack, tree: bpy.types.NodeTree) -> tuple[bpy.types.Node, ...]:
+            nodes = KeyedTree.of(tree, self.namespace).nodes
+            return tuple(nodes[layer.node] for layer in stack.layers if isinstance(layer.source, NodeSource) and layer.node in nodes)
+
+        return combined(self.structure(), self.group).map(held)
+
     def entries(self) -> Outcome[tuple[LayerEffect, ...]]:
         """Returns the effects of every layer in the order they run."""
         whole: PlacedStack[bpy.types.SceneCompositorEffect | bpy.types.CompositorNodeGroup] = PlacedStack(

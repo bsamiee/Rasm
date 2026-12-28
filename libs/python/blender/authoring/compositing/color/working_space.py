@@ -27,6 +27,7 @@ from rasm.datablocks.snapshots.storage import RecordProperty
 from rasm.nodes.interfaces.controls import Part, parts
 from rasm.nodes.interfaces.sockets import value_types
 from rasm.nodes.settings.curves import ColorRamp
+from rasm.nodes.trees.editing import group_tree
 from rasm.nodes.trees.keys import GroupUser, KeyedTree
 from rasm.nodes.trees.links import interface_sockets
 from rasm.rasters.color.processors import called, space_processor
@@ -44,7 +45,7 @@ class Unmanaged(msgspec.Struct, frozen=True):
 
 type SceneColor = Annotated[tuple[float, float, float, float], bpy.types.NodeSocketColor]
 type DisplayColor = Annotated[SceneColor, Unmanaged]
-type ColorUser = GroupUser | bpy.types.CompositorNodeGroup
+type ColorUser = GroupUser | bpy.types.Node
 type Recolored = tuple[bool, tuple[tuple[BpyStruct, Animation], ...]]
 
 
@@ -58,7 +59,7 @@ class PreviousSpace:
 class WorkingSpace(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """Keeps the colors that effects of scenes and strips hold in the file's working colorspace.
 
-    `users` returns everything in a scene that gives a group its inputs, each with the keys of those whose numbers stay.
+    `users` returns everything in a scene that gives a group its inputs, each with the keys of those whose numbers stay, and the nodes a layer takes its picture from.
     Blender converts the colors on a node itself, but neither their keyframes nor a color ramp, and those that stay as well. On a node the first two are converted here,
     and the last get their numbers back. Scenes that have a group or an action in common, as a copy of one has at first, are converted together or not at all.
     """
@@ -120,6 +121,9 @@ class WorkingSpace(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                     curves = accumulated(keys.bound(user, name).bind(keyframes) for name in moving)
                     return combined(found, curves).bind(lambda values, rows: keys.write(user, dict(values), scope=rollback).map(lambda wrote: (wrote, tuple(chain.from_iterable(rows)))))
 
+                if isinstance(user, bpy.types.Node) and group_tree(user).is_none():
+                    sockets = (socket for socket in (*user.inputs, *user.outputs) if isinstance(socket, bpy.types.NodeSocketColor))
+                    return accumulated(map(keyframes, sockets)).map(lambda rows: (False, tuple(chain.from_iterable(rows))))
                 return KeyedTree.used_by(user, addon.manifest.id).bind(grouped)
 
             def written(scene: bpy.types.Scene, source: str) -> Outcome[tuple[Recolored, ...]]:
