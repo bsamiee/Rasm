@@ -82,7 +82,7 @@ auto dearness(const scheduling_cost& cost) -> double { return known(cost) ? cost
 
 }
 
-// --- [TURNS] ---------------------------------------------------------------------------
+// --- [TURNS]
 
 Turn::~Turn() { scheduling_clock_land(clock_.get(), pace_, committed_, claim_, 0.0); }
 
@@ -127,7 +127,7 @@ auto Turn::land(std::chrono::steady_clock::time_point ended, double measured) ->
 
 auto Turn::left() const -> double { return static_cast<double>(std::max(committed_, read(clock_->completed)) + lasting(pace_.timeout) - stamp(now_())) / nanoseconds; }
 
-// --- [COSTS] ---------------------------------------------------------------------------
+// --- [TIMINGS]
 
 Timing::Timing(const scheduling_cost& neighbor)
     : neighbor_{.work = neighbor.work, .seconds = neighbor.seconds, .rate = dearness(neighbor), .largest = neighbor.largest, .proven = neighbor.largest * unproven_share} {}
@@ -163,7 +163,7 @@ auto Timings::timing(std::uint64_t workload) -> std::shared_ptr<Timing> {
 
 }
 
-// --- [EXPORTS] -------------------------------------------------------------------------
+// --- [INTERFACE]
 
 extern "C" auto scheduling_pace_resolve(scheduling_pace pace) noexcept -> scheduling_pace {
     const auto chosen = [&](float scheduling_pace::* field) {
