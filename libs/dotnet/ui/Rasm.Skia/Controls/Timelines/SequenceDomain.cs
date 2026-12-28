@@ -1,10 +1,7 @@
 using System.Numerics;
 using NodaTime;
-using Rasm.Editing;
-using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
-using Rasm.Editing.Values;
 using Rasm.Skia.Figures;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Motion;
