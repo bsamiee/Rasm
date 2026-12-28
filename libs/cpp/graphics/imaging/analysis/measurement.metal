@@ -286,7 +286,7 @@ inline auto counted(const float4 pixel) -> bool { return pixel.a > 0.0F && prese
 
 inline auto seen(const imaging_palette palette, const float4 color) -> float4 { return palette.perceived != 0U ? float4(rgb_to_oklab(color.rgb, palette.gamut), color.a) : color; }
 
-inline auto stepped(const float amount) -> long { return long(metal::rint(metal::clamp(amount, -HALF_MAX, HALF_MAX) * palette_steps)); }
+inline auto stepped(const float amount) -> long { return long(metal::rint(metal::clamp(amount, -float(HALF_MAX), float(HALF_MAX)) * palette_steps)); }
 
 // --- [SCOPES]
 
