@@ -45,7 +45,7 @@ internal static class Atmospheres {
         ]).Following(Remembers(sky));
 
     internal static PlannedOperation Stated(ProceduralField.Sunlight sunlight)
-        => PlannedOperation.Of(nameof(NativeMethods.effect_sky_plan), pins => Scene(sunlight.Above, interval: 0d, pins), effect_sky_role.sunlight,
+        => PlannedOperation.Of(nameof(NativeMethods.effect_sky_plan), pins => Scene(sunlight.Above, interval: 0d, pins) with { level = (float)sunlight.Level.Meters }, effect_sky_role.sunlight,
             [(effect_sky_role.depth, sunlight.Above.Depth), .. Shaped(sunlight.Above)]);
 
     [Description("Volumes the clouds of a sky take their shape from")]
