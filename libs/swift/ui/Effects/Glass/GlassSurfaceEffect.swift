@@ -204,7 +204,7 @@ extension metal_lens_glass {
 }
 
 extension metal_refractive_index {
-    fileprivate func index(at wavelength: Float) -> Float {
+    internal func index(at wavelength: Float) -> Float {
         let squared = wavelength * wavelength
         let strengths = SIMD4(strengths.x, strengths.y, strengths.z, strengths.w)
         let resonances = SIMD4(resonances.x, resonances.y, resonances.z, resonances.w)

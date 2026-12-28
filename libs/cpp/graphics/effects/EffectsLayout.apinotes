@@ -2,8 +2,10 @@
 Name: EffectsLayout
 Tags:
     - { Name: effect_layer_content, EnumKind: CFClosedEnum }
+    - { Name: effect_layer_face, SwiftConformsTo: Swift.Equatable }
     - { Name: effect_layer_outline_source, EnumKind: CFClosedEnum }
     - { Name: effect_layer_relief_source, EnumKind: CFClosedEnum }
+    - { Name: effect_layer_section, SwiftConformsTo: Swift.Equatable }
     - { Name: shader_texture_channel, EnumKind: CFClosedEnum }
     - { Name: Volume_source, EnumKind: CFClosedEnum }
     - { Name: shader_coverage_kind, EnumKind: CFClosedEnum }
