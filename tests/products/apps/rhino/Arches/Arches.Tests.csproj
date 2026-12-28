@@ -3,7 +3,7 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup>
-        <Description>Arch geometry, profiles, setting out, commands, and interface of the Arches plug-in inside the installed Rhino</Description>
+        <Description>Placement, geometry, thrust, commands, and documents of the Arches plug-in inside the installed Rhino</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
