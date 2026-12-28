@@ -261,10 +261,14 @@ inline auto material_corrosion::stained(const Surface_state held, const Dual<2> 
     const float inside = metal::mix(0.5F * site.covered.value, crown.value, resolved);
     const float skin = crust.renewal > 0.0F ? saturating_growth(years, crust.renewal).value : layer.age;
     const float age = metal::mix(skin, metal::max(site.since, 0.0F), inside);
-    const Unit_fields places = crust.patch > 0.0F ? unit_fields<8U>(held.site, crust.patch, 0.0F, branch(system.attack.seed, 6U)) : Unit_fields{};
+    const auto drawn_over = [&](const float wavelength, const float hurst, const uint stream, const float octaves) {
+        return collected<4U>([&](const uint lane) { return ground_noise(held.site, held.period.length, wavelength, hurst, branch(branch(system.attack.seed, stream), lane), octaves); });
+    };
+    const auto places = crust.patch > 0.0F ? drawn_over(crust.patch, 0.0F, 6U, 8.0F) : metal::array<Dual<2>, 4>{};
+    const float kept = 1.0F - places[0].variance;
     const float2 bounds = unit_draws(uint2(0U, UINT_MAX));
     const float drawn = normal_quantile(metal::clamp(metal::mix(0.5F, site.draws.z, resolved), bounds.x, bounds.y));
-    const Dual<2> richness = along(places.field.relief(0), places.at) * places.scale;
+    const Dual<2> richness = with<&Dual<2>::variance>(places[0], 0.0F);
     const Dual<2> ageing = (richness + crown * drawn) * (crust.variation * M_SQRT1_2_F);
     const float2 air(places[1].value, places[2].value);
     const Dual<2> peak = saturating_growth(radius * crust.relief, layer.depth * gathering);
@@ -274,24 +278,24 @@ inline auto material_corrosion::stained(const Surface_state held, const Dual<2> 
     const Dual<2> rise = peak * safe_div(resolved, gathering) * profile + held.site.hidden(site.covered.value * power, resolved);
     const Dual<2> depth = layer.depth + rise;
     const float mound = metal::max(rise.value, 0.0F);
-    const float4 standard = places.field.standard();
+    const float4 standard(places[0].value, places[1].value, places[2].value, places[3].value);
     const auto settled = [&](const Dual<2> thickness, const float2 exposure, const float seen) {
         const float unit = safe_div(1.0F, metal::sqrt(seen));
         const float2 local = exposure * unit;
         return Precipitate{{thickness, age, {ageing.value, local.x, local.y}, mound}, standard * unit, seen};
     };
     const auto crystallized = [&] {
-        const Unit_fields grains = unit_fields(held.site, crust.crystal, growth_hurst, branch(system.attack.seed, 4U));
-        const Dual<2> tips = along(grains.field.relief(0), grains.at) * grains.scale;
+        const auto grains = drawn_over(crust.crystal, growth_hurst, 4U, 12.0F);
+        const Dual<2> tips = with<&Dual<2>::variance>(grains[0], 0.0F);
         const Dual<2> mobile = saturating_growth(depth, crust.crystal * crust.crumble);
         const float surplus = metal::precise::tanh(0.5F * ageing.value);
         const float rate = 0.5F * (1.0F - surplus * surplus);
         const Dual<2> gathered = depth + mobile * ageing.mapped(surplus, rate, -surplus * rate);
         const Dual<2> relief = saturating_growth(gathered, crust.crystal) * crust.crumble * tips;
         const float2 exposed = (air + float2(grains[1].value, -tips.value)) * M_SQRT1_2_F;
-        return settled(max(gathered + relief, 0.0F), exposed, 0.5F * (places.field.seen + grains.field.seen));
+        return settled(max(gathered + relief, 0.0F), exposed, 0.5F * (kept + 1.0F - grains[0].variance));
     };
-    return crust.crystal > 0.0F && crust.crumble > 0.0F ? crystallized() : settled(depth, air, places.field.seen);
+    return crust.crystal > 0.0F && crust.crumble > 0.0F ? crystallized() : settled(depth, air, kept);
 }
 
 [[gnu::always_inline]] static inline auto pitted(

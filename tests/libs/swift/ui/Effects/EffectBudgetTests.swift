@@ -22,7 +22,7 @@ struct EffectBudgetTests {
         let regions = (0..<5_000).map { index in SurfaceRegion(CGRect(x: 10 * index, y: 0, width: 8, height: 8), radius: 2) }
         let counts = [
             Int(Warp.Waves(count: .max, rate: 1).record(at: 0).count),
-            Int(Self.field(\shader_spotlight.regions, of: InterfaceEffect.Spotlight(regions: regions))),
+            Int(Self.field(\effect_spotlight.regions, of: Spotlight(outline: .joined(regions, flow: 0)))),
             Int(Self.field(\effect_layer_body.regions, of: LayerBody(outline: .joined(regions, flow: 10), surface: nil))),
             Int(Self.field(\shader_color_field.points, of: PointGradient(points: regions.map { _ in .init(position: .zero, color: .red) })))
         ]

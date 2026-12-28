@@ -196,7 +196,7 @@ Each case group names the production change that turns it red and the metric tha
 - `Visualization` `GlyphVisualization.draw`: band indices sort curves per band (`instructions`)
 - `Visualization` `PathVisualization.draw`: `StrokeMarks` turns private in place of memoryless (`gpu_ns`)
 - `Visualization` `RadialGaugeEffect.encode`: `Gauge` loops over every tick per pixel (`gpu_ns`)
-- `Visualization` `InterfaceEffect.encode`: merged controls evaluate a wider reach, a loupe magnifies the content under a lens another one hides, or a drawn level visits a path's sides past the ones it has (`gpu_ns`)
+- `Visualization` `InterfaceEffect.encode`: merged controls evaluate a wider reach, a loupe magnifies the content under a lens another one hides, a drawn level visits a path's sides past the ones it has, or a front asks its wipe more than five times a pixel (`gpu_ns`)
 - `Visualization` `SelectionAnts.encode`: `selection_ants_field` takes a multi-tap gradient (`gpu_ns`)
 - `Visualization` `VectorDeposit.drawn`: `vector_deposit` evaluates the page or the grain more than once a pixel (`gpu_ns`)
 - `Visualization` `RasterVisualization.compare`: `image_compare` widens its alignment search (`gpu_ns`)

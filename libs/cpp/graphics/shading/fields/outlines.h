@@ -55,6 +55,9 @@ struct Closed_outline {
     template <uint Most, typename Corner>
     static auto traced(const Steps<Most> corners, const Corner corner, const float2 point) -> Closed_outline;
 
+    template <uint Most, typename Corner, typename Ring>
+    static auto traced(const Steps<Most> corners, const Corner corner, const Ring ring, const float2 point) -> Closed_outline;
+
     auto side() const -> Outline_side;
 
     auto distance(const Surface_location at) const -> Dual<2> { return side().measured(at); }
@@ -194,6 +197,25 @@ template <uint Most, typename Corner>
 inline auto Closed_outline::traced(const Steps<Most> corners, const Corner corner, const float2 point) -> Closed_outline {
     const Closed_outline start{{}, {}, corners.count > 0U ? corner(corners.count - 1U) : float3(0.0F), false};
     return fold(corners, start, [&](const uint index, const Closed_outline held) { return held.extended(corner(index), point, index); });
+}
+
+template <uint Most, typename Corner, typename Ring>
+inline auto Closed_outline::traced(const Steps<Most> corners, const Corner corner, const Ring ring, const float2 point) -> Closed_outline {
+    struct Lines {
+        Closed_outline outline;
+        uint first;
+        uint ring;
+    };
+
+    const auto passed = [&](const uint index, const Lines held) {
+        const uint own = ring(index);
+        const bool opens = index == 0U || own != held.ring;
+        const uint first = opens ? index : held.first;
+        const Closed_outline line = opens ? with<&Closed_outline::last>(held.outline, corner(index)) : held.outline.extended(corner(index), point, index);
+        const bool closes = index + 1U >= corners.count || ring(index + 1U) != own;
+        return Lines{closes ? line.extended(corner(first), point, first) : line, first, own};
+    };
+    return fold(corners, Lines{{}, 0U, 0U}, passed).outline;
 }
 
 inline auto Closed_outline::side() const -> Outline_side {

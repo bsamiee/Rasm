@@ -2,6 +2,7 @@ project(rasm-materials VERSION 0.1.0 DESCRIPTION "Form procedural materials from
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
+find_package(cavalier-contours CONFIG REQUIRED GLOBAL)
 find_package(glaze CONFIG REQUIRED GLOBAL)
 find_package(magic_enum CONFIG REQUIRED GLOBAL)
 find_package(utf8proc CONFIG REQUIRED GLOBAL)
@@ -33,7 +34,7 @@ foreach(library IN LISTS libraries)
     target_link_libraries(
         ${library}
         PUBLIC rasm-imaging rasm-meshes rasm-scheduling-abi rasm-shading rasm-vector rasm-viewport
-        PRIVATE glaze::glaze magic_enum::magic_enum rasm-outcomes utf8proc::utf8proc
+        PRIVATE cavalier-contours::cavalier-contours glaze::glaze magic_enum::magic_enum rasm-outcomes utf8proc::utf8proc
     )
     install(FILES "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${library}.json" DESTINATION "${CMAKE_INSTALL_DATADIR}/${PROJECT_NAME}")
 endforeach()

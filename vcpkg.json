@@ -13,6 +13,7 @@
     "benchmark",
     "boost-scope",
     "catch2",
+    "cavalier-contours",
     "eigen3",
     "embree",
     "glaze",
@@ -55,6 +56,12 @@
       "description": "Test cases, generators, matchers, and benchmarks of the C++ suites",
       "dependencies": [
         "catch2"
+      ]
+    },
+    "cavalier-contours": {
+      "description": "Booleans, offsets and distances of closed polylines whose sides are lines and arcs",
+      "dependencies": [
+        "cavalier-contours"
       ]
     },
     "ctre": {

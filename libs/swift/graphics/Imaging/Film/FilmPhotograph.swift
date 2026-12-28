@@ -235,11 +235,3 @@ extension Light_leak {
         return [ImageGPU.kernel("imaging_light_leak", into: target, reading: [picture], buffers: [.bytes(leaks.withUnsafeBytes { unsafe Array($0) }), .value(UInt32(leaks.count))])]
     }
 }
-
-extension Film_burn: SingleImageKernel {
-    public static let function = "film_burn"
-
-    public func validate(into _: any MTLTexture) throws(RenderingError) {
-        try RenderingError.require(format.pixel.isFinite && format.pixel > 0 && seconds.isFinite && seconds >= 0 && beam.isFinite && beam > 0, .parameters)
-    }
-}

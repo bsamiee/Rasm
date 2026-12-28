@@ -137,11 +137,7 @@ template <int N, typename Blend = float>
 }
 
 static inline auto shape_coverage(const Shape_sample<float> shape, const float growth, const float band) -> float {
-    const float distance = shape.distance - growth;
-    const float width = shape.width + 2.0F * growth;
-    const float gap = metal::max(shape.gap - 2.0F * growth, 0.0F);
-    const float beyond = gap < INFINITY ? shape_coverage(gap - distance, band) : 0.0F;
-    return width > 0.0F ? metal::saturate(shape_coverage(distance, band) - (width < INFINITY ? shape_coverage(distance + width, band) : 0.0F) + beyond) : 0.0F;
+    return Shape_contour{shape.distance, float2(0.0F, 1.0F), shape.width, shape.gap}.grown(growth).area(float2(0.0F, band));
 }
 
 template <typename Shape>

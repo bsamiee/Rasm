@@ -4,8 +4,8 @@
 
 #include "graphics/effects/effect.h"
 #include "graphics/effects/illumination.h"
-#include "graphics/effects/interface.h"
 #include "graphics/effects/layers/forms.h"
+#include "graphics/effects/layers/regions.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/coverage.h"

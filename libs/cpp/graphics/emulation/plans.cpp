@@ -83,7 +83,7 @@ struct Pass_storage {
             return whole ? resource.image : viewed(*resource.image);
         };
         const auto copied = [&](std::size_t size) -> std::vector<std::byte>& { return records.emplace_back(size); };
-        const auto address = [](void* _Nullable first, std::uint64_t offset) static->std::byte* _Nullable {
+        const auto address = [](void* _Nullable first [[clang::lifetimebound]], std::uint64_t offset) static->std::byte* _Nullable {
 #pragma clang unsafe_buffer_usage begin
             return first != nullptr ? static_cast<std::byte*>(first) + offset : nullptr;
 #pragma clang unsafe_buffer_usage end
@@ -94,8 +94,8 @@ struct Pass_storage {
             bindings.buffers[argument.slot] = held_record.data();
         };
         const auto name = [&] {
-            const Image* const image = part();
-            std::memcpy(address(bindings.buffers[argument.slot], argument.offset), &image, sizeof(image));
+            const std::array image{part()};
+            std::ranges::copy(std::as_bytes(std::span{image}), address(bindings.buffers[argument.slot], argument.offset));
         };
         const auto act = [&]() -> std::function<void()> {
             switch (argument.kind) {

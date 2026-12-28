@@ -19,7 +19,6 @@
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "graphics/scheduling/queue.hpp"
-#include "graphics/scheduling/schedule.hpp"
 #include "graphics/scheduling/transients.hpp"
 #include "layouts/unit_list.h"
 #include "layouts/unit_tally.hpp"
@@ -124,14 +123,19 @@ auto found_within(const Bound_layout& layout, std::span<const Unit_search> searc
 
 auto set_out(const Library& library, const Layout_record& record, const material_unit_request& request, std::uint32_t object) -> std::expected<Set_units, Failure> {
     return bound_layout(library, record, object).and_then([&](const Bound_layout& layout) {
-        return measured(layout).and_then([&](const material_unit_measure& measure) { return searches(request, measure); }).and_then([&](const std::vector<Unit_search>& stated) {
-            return found_within(layout, stated, expected_units(stated)).and_then([&](std::expected<Set_units, material_unit_totals> found) -> std::expected<Set_units, Failure> {
-                const auto again = [&](material_unit_totals needed) {
-                    return found_within(layout, stated, needed).and_then([](std::expected<Set_units, material_unit_totals> whole) static -> std::expected<Set_units, Failure> {
-                        return whole ? std::expected<Set_units, Failure>{*std::move(whole)} : failure(Cause::diverged, "a layout listed more units than it had counted a moment before");
-                    });
-                };
-                return found ? std::expected<Set_units, Failure>{*std::move(found)} : again(found.error());
+        return measured(layout).and_then([&](const material_unit_measure& measure) {
+            const auto regions = faces(record, request, measure);
+            return searches(regions, measure, request.state).and_then([&](const std::vector<Unit_search>& stated) {
+                return found_within(layout, stated, expected_units(stated))
+                    .and_then([&](std::expected<Set_units, material_unit_totals> found) -> std::expected<Set_units, Failure> {
+                        const auto again = [&](material_unit_totals needed) {
+                            return found_within(layout, stated, needed).and_then([](std::expected<Set_units, material_unit_totals> whole) static -> std::expected<Set_units, Failure> {
+                                return whole ? std::expected<Set_units, Failure>{*std::move(whole)} : failure(Cause::diverged, "a layout listed more units than it had counted a moment before");
+                            });
+                        };
+                        return found ? std::expected<Set_units, Failure>{*std::move(found)} : again(found.error());
+                    })
+                    .transform([&](const Set_units& found) { return cut_out(record, found, regions, measure); });
             });
         });
     });
@@ -142,10 +146,11 @@ auto prepared(const material_design& design, std::optional<const material_instan
     const auto* const library = static_cast<const Library*>(design.host.get());
     const auto given = instance ? viewed(instance->given, instance->given_count) : std::span<const material_node>{};
     const auto published = [&](std::string_view kernel) { return library->queue->library(std::string{kernel}) != nil; };
-    return library == nullptr ? failure(Cause::unsupported, "the library was opened without a device")
-           : request.state != material_unit_state_set_out
-               ? failure(Cause::unsupported, "units are listed as set out. Their fired shape is the stage's own and is not listed yet")
-               : layout_record(design, given, request.node, published).transform([&](Layout_record record) { return std::pair{std::cref(*library), std::move(record)}; });
+    return library == nullptr                             ? failure(Cause::unsupported, "the library was opened without a device")
+           : request.state != material_unit_state_set_out ? failure(Cause::unsupported, "units are listed as set out. Their fired shape is the stage's own and is not listed yet")
+                                                          : layout_record(design, given, instance ? instance->object : 0U, request.node, published).transform([&](Layout_record record) {
+                                                                return std::pair{std::cref(*library), std::move(record)};
+                                                            });
 }
 
 }

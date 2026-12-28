@@ -1,6 +1,5 @@
 #pragma once
 
-#include "graphics/shading/camera.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/drift.h"
@@ -54,6 +53,7 @@ static inline float warp_trembled(const Warp_shake shake, const uint32_t lane, c
 }
 
 MEANING("Way the picture moves at a time, right and down in short sides, then the cosine and sine of its turn over its size")
+
 static inline packed_float4 warp_shake_pose(const Warp_shake shake, const double seconds) {
     const float angle = shake.rotation * warp_blended(warp_trembled(shake, 2U, seconds), warp_shaken(shake, 0U, shake.sway, seconds), shake.coupling);
     const float scale = __builtin_exp2f(-shake.zoom * warp_trembled(shake, 3U, seconds));

@@ -117,17 +117,17 @@ struct MaterialFindings: Sendable {
 // --- [LISTING] -------------------------------------------------------------------------
 
 extension MaterialDelivery {
-    private struct Row: Decodable {
+    fileprivate struct Row: Decodable {
         let title: String
         let otherwise: Rule
         let properties: [String: [Rule]]
     }
 
-    private struct Listing: Decodable { let deliveries: [String: Row] }
+    struct Listing: Decodable { fileprivate let deliveries: [String: Row]? }
 
-    static func listed(in listing: Data, naming channels: OrderedDictionary<String, MaterialLibrary.Channel>) throws(RenderingError) -> OrderedDictionary<String, Self> {
-        let stated = try RenderingError.bridging(as: { .renderFailed($0) }) { try JSONDecoder().decode(Listing.self, from: listing) }
-        let deliveries = stated.deliveries.sorted { one, other in one.key < other.key }.map { name, row in
+    static func listed(in listings: [Listing], naming channels: OrderedDictionary<String, MaterialLibrary.Channel>) -> OrderedDictionary<String, Self> {
+        let stated = listings.lazy.compactMap(\.deliveries).first ?? [:]
+        let deliveries = stated.sorted { one, other in one.key < other.key }.map { name, row in
             let rules = row.properties.compactMap { property, rules in channels[property].map { channel in (channel.property, rules) } }
             return (name, Self(title: row.title, otherwise: row.otherwise, rules: Dictionary(uniqueKeysWithValues: rules)))
         }

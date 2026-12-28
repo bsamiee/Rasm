@@ -1,10 +1,8 @@
 #include <metal_stdlib>
 
-#include "graphics/effects/particles/populations.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/sequences.h"
-#include "graphics/shading/stars.h"
 #include "graphics/shading/textures.h"
 #include "stars.h"
 
@@ -43,20 +41,4 @@
         });
     };
     output.write(float4(spread.read(position).rgb, position.y == 0U && int(position.x) < side / 2 ? brightest() : 0.0F), position);
-}
-
-INSTANTIATE("star_cull", object, element_cull, Star_drawing);
-INSTANTIATE("star_quads", mesh, element_quads, Star_drawing);
-
-[[fragment]] auto star_fragment(const Drawn_element drawn [[stage_in]],
-    metal::texture2d<float, metal::access::read> colors [[texture(0)]],
-    const device population_element* const elements [[buffer(0)]],
-    constant Star_drawing& drawing [[buffer(1)]]) -> float4 {
-    const metal_star_parameters stars = drawing.stars;
-    const population_element element = elements[drawn.index];
-    const Scattered star = scattered(element);
-    const float pixel = pixel_length(drawing.frame);
-    const float2 smear = star_smear(stars, star.site, element.depth, element.scale);
-    const auto tint = [&](const float draw) { return star_palette(colors.get_width(), draw, [&](const uint entry) { return colors.read(uint2(entry, 0U)).rgb; }); };
-    return float4(star_radiance(stars, star, drawn.place - star.site, smear, star_reach(stars, star.size, star.gain, pixel), pixel, tint), 0.0F);
 }

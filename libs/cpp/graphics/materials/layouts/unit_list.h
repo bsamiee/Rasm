@@ -63,6 +63,7 @@ typedef struct material_unit_object {
     material_landing up MEANING("What lies on the level line");
     uint32_t object MEANING("Number of the object it belongs to. A single row serves every object");
     material_unit_choice_rows choices MEANING("Units the object keeps or exchanges");
+    material_set_corner_rows edges MEANING("Outline of its face and then each opening in it, as the corners of a unit and its holes. None for the whole box. Openings lie apart from each other");
 } material_unit_object;
 
 ROWS(material_unit_object);
@@ -89,17 +90,18 @@ typedef enum __attribute__((enum_extensibility(closed))) material_unit_listing :
     material_unit_listing_turned MEANING("The pattern lies at an angle, and the edges of a wall would cut its units aslant"),
     material_unit_listing_arched MEANING("An arch cuts the pattern"),
     material_unit_listing_drawn MEANING("Its units are drawn by halving blocks or in fans"),
-    material_unit_listing_crossed MEANING("The edges of the wall cross units with more or other sides than a rectangle")
+    material_unit_listing_loose MEANING("Every unit can be listed, the edges of the wall still to be cut into them")
 } material_unit_listing;
 
 typedef struct material_unit_measure {
     material_unit_listing listing;
     packed_float3 smallest MEANING("Least sides of an uncut unit, each with the narrowest joint beside it. Of a cell, the sides of the squares it is searched in");
+    packed_float3 largest MEANING("Longest sides of a unit");
     packed_float3 low MEANING("Corner of what the layout fills on the wall, minus infinity where it runs on");
     packed_float3 high;
 } material_unit_measure;
 
-static_assert(sizeof(material_unit_search) == 44U && sizeof(material_unit_totals) == 8U && sizeof(material_unit_measure) == 40U);
+static_assert(sizeof(material_unit_search) == 44U && sizeof(material_unit_totals) == 8U && sizeof(material_unit_measure) == 52U);
 static_assert(sizeof(material_set_corner) == 16U && alignof(material_set_corner) == 4U && sizeof(material_unit_choice) == 32U);
 static_assert(sizeof(material_set_unit) == 88U && alignof(material_set_unit) == 4U && __builtin_offsetof(material_set_unit, address) == 52U);
-static_assert(sizeof(material_unit_object) == 64U && alignof(material_unit_object) == 8U);
+static_assert(sizeof(material_unit_object) == 80U && alignof(material_unit_object) == 8U);

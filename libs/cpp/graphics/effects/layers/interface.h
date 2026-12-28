@@ -1,6 +1,7 @@
 #pragma once
 
 #include "forms.h"
+#include "graphics/effects/transitions/scene.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
@@ -8,16 +9,19 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/effects/effect.h"
+#include "graphics/effects/transitions/wipe.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/outlines.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/random/hash.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { effect_loupe_most_lenses = 16, effect_level_most_sides = 512 };
+enum { effect_loupe_most_lenses = 16, effect_level_most_sides = 512, effect_orb_steps = 12 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -105,11 +109,78 @@ typedef struct effect_level {
     uint32_t reserved[2];
 } effect_level;
 
+// --- [PROGRESS]
+
+typedef struct effect_front {
+    effect_transition_wipe wipe MEANING("When the front passes each place, as in a transition between pictures, with lengths in shares of the short side");
+    simd_float4 fill MEANING("Color of what the front has passed");
+    simd_float4 crest MEANING("Color of the front and of the grid");
+    simd_float4 tint MEANING("Color a region of the picture takes in the wake, each by a share of its own");
+    float progress PARAMETER(parameter_unit_one, -1.0F, 2.0F, "Place of the front on that wipe, a little beyond 0 and 1 where a wide crest comes in and leaves. 2 has passed every place")
+        USUAL(0.0F, 1.0F);
+    float width PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points from the middle of the crest to its rim") USUAL(0.5F, 48.0F);
+    float feather PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that width over which the crest fades");
+    float base PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light of the crest where the picture has no edge");
+    packed_float2 glow MEANING("Points the light of the crest reaches into the fill, and its share");
+    float wake PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points over which the grid and the tints fade to 1/e behind the front, 0 for none") USUAL(20.0F, 200.0F);
+    float grid PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points between the lines of the grid, 0 for none") USUAL(8.0F, 48.0F);
+    float guides PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Opacity of the grid");
+    float opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the whole mark that shows");
+    uint32_t pictured PARAMETER(parameter_unit_one, 0U, 1U, "1 where a picture holds the edges of the content in red and the number of its regions in green");
+    uint32_t seed MEANING("Draw of every random choice of the wipe");
+    effect_layer_outline_source source;
+    float flow MEANING("Points over which regions run together");
+    uint32_t regions PARAMETER(parameter_unit_one, 0U, effect_layer_most_regions, "effect_layer_region rows after the record");
+    uint32_t reserved;
+} effect_front;
+
+// --- [ATTENTION]
+
+typedef struct effect_spotlight {
+    simd_float4 dim MEANING("Color laid over what lies outside");
+    simd_float4 rim MEANING("Color of the light just past the outline");
+    float feather PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points past the outline over which the outside comes in") USUAL(0.0F, 48.0F);
+    float falloff PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Power by which light falls over the feather and the rim, 1 for a smooth step") USUAL(0.5F, 3.0F);
+    float width PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Width of the rim") USUAL(0.0F, 32.0F);
+    float muting PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its color the outside loses");
+    float softening PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Standard deviation by which the outside is softened") USUAL(0.0F, 16.0F);
+    effect_layer_outline_source source;
+    float flow MEANING("Points over which regions run together");
+    uint32_t regions PARAMETER(parameter_unit_one, 0U, effect_layer_most_regions, "effect_layer_region rows after the record");
+} effect_spotlight;
+
+// --- [ACTIVITY]
+
+typedef struct effect_orb {
+    simd_float4 color;
+    simd_float4 ribbon MEANING("Color of the light where two sheets cross");
+    packed_float3 bands MEANING("Loudness of low, middle and high tones, which light the core, the middle and the shell");
+    float level MEANING("Loudness of all of it");
+    packed_float2 opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Opacity of clear and of dense fluid");
+    float agitation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share by which it turns and folds faster");
+    float phase PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a loop of the motion");
+    float rim PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points the layer leaves around the orb, in which its light fades") USUAL(4.0F, 32.0F);
+    float frequency PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Folds of the fluid across a radius") USUAL(1.0F, 4.0F);
+    float turbulence PARAMETER(parameter_unit_one, 0.0F, 16.0F, "How far the sheets fold") USUAL(0.5F, 2.0F);
+    float emission PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Factor on the light of the fluid") USUAL(0.5F, 4.0F);
+    float ribbon_gain PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Factor on the light of the ribbons") USUAL(0.0F, 4.0F);
+    float halo_gain PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Factor on the light around the orb") USUAL(0.0F, 4.0F);
+    float resting PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Light without sound") USUAL(0.1F, 1.0F);
+    float haze PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Light between the sheets") USUAL(0.0F, 0.5F);
+    float sheet PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Thickness of a luminous sheet in the units of the noise") USUAL(0.05F, 0.5F);
+    float swirl PARAMETER(parameter_unit_radian, -64.0F, 64.0F, "Turn of the core ahead of the skin") USUAL(-3.0F, 3.0F);
+    float depth PARAMETER(parameter_unit_one, 0.0F, 64.0F, "Optical depth of one radius of fluid") USUAL(0.5F, 4.0F);
+    uint32_t seed;
+} effect_orb;
+
 static_assert(sizeof(effect_scrim) == 68U && alignof(effect_scrim) == 4U);
 static_assert(sizeof(effect_loupe) == 80U && alignof(effect_loupe) == 16U);
 static_assert(sizeof(effect_loupe_lens) == 48U && alignof(effect_loupe_lens) == 4U);
 static_assert(sizeof(effect_level_surface) == 28U && alignof(effect_level_surface) == 4U);
 static_assert(sizeof(effect_level) == 128U && alignof(effect_level) == 16U);
+static_assert(sizeof(effect_front) == 272U && alignof(effect_front) == 16U && __builtin_offsetof(effect_front, progress) == 208U);
+static_assert(sizeof(effect_orb) == 112U && alignof(effect_orb) == 16U && __builtin_offsetof(effect_orb, rim) == 64U);
+static_assert(sizeof(effect_spotlight) == 64U && alignof(effect_spotlight) == 16U);
 static_assert(__builtin_offsetof(effect_scrim, softening) == 32U && __builtin_offsetof(effect_scrim, source) == 56U);
 static_assert(__builtin_offsetof(effect_loupe, onset) == 48U && __builtin_offsetof(effect_loupe_lens, zoom) == 24U);
 static_assert(__builtin_offsetof(effect_level, lengths) == 44U && __builtin_offsetof(effect_level, colors) == 96U);
@@ -173,38 +244,26 @@ static inline effect_scrim effect_scrim_legible(const effect_scrim style, const 
 }
 #else
 
-static inline auto overlaid(const Site at, const float4 overlay) -> float4 { return at.shown(source_over(at.linear(at.color), overlay)); }
+[[gnu::always_inline]] static inline auto overlaid(const Site at, const float4 overlay) -> float4 { return at.shown(source_over(at.linear(at.color), overlay)); }
 
 // --- [OUTLINES]
 
-static inline auto mark_coverage(const Site at, const effect_layer_outline_source source, const Shape_contour contour) -> float {
+[[gnu::always_inline]] static inline auto mark_coverage(const Site at, const effect_layer_outline_source source, const Shape_contour contour) -> float {
     return source == effect_layer_outline_source_alpha ? at.color.a : contour.area(float2(at.pixel));
 }
 
 static inline auto sides_contour(const float2 point, const device packed_float4* const sides, const uint count) -> Shape_contour {
-    struct Nearest {
-        float squared;
-        float2 offset;
-        bool inside;
-    };
-
-    const Nearest nearest = fold(Steps<effect_level_most_sides>(count), Nearest{INFINITY, float2(0.0F), false}, [&](const uint index, const Nearest held) {
+    const Closed_outline walked = fold(Steps<effect_level_most_sides>(count), Closed_outline{}, [&](const uint index, const Closed_outline held) {
         const float4 side(sides[index]);
-        const float2 edge = side.zw - side.xy;
-        const float2 from = point - side.xy;
-        const float2 offset = from - edge * metal::saturate(safe_div(metal::dot(from, edge), metal::length_squared(edge)));
-        const float squared = metal::length_squared(offset);
-        const bool nearer = squared < held.squared;
-        const bool crossed = (side.y > point.y) != (side.w > point.y) && from.x < edge.x * safe_div(from.y, edge.y);
-        return Nearest{nearer ? squared : held.squared, nearer ? offset : held.offset, held.inside != crossed};
+        return with<&Closed_outline::last>(held, float3(side.xy, 0.0F)).extended(float3(side.zw, 0.0F), point, index);
     });
-    const float outward = nearest.inside ? -1.0F : 1.0F;
-    return {outward * metal::sqrt(nearest.squared), outward * safe_normalize(nearest.offset)};
+    const Outline_side nearest = walked.side();
+    return {nearest.level, nearest.normal};
 }
 
 // --- [LEGIBILITY]
 
-static inline auto scrim_measured(const thread effect_scrim& record, const Site at, const float side, const float softened) -> float {
+[[gnu::always_inline]] static inline auto scrim_measured(const thread effect_scrim& record, const Site at, const float side, const float softened) -> float {
     const auto pictured = [&] {
         const float2 stored = at.image.sample(at.uv()).rg;
         return side * metal::max(side * stored.x, side * metal::mix(stored.x, stored.y, record.history));
@@ -325,7 +384,7 @@ static inline auto level_waves(const float2 lengths, const float across, const f
     return amplitude * float2(metal::dot(metal::sinpi(turn) - mean, weight), metal::dot(metal::cospi(turn) * (math_tau / lengths), weight));
 }
 
-static inline auto drawn(const thread effect_level& record, const Site at) -> float4 {
+[[gnu::always_inline]] static inline auto drawn(const thread effect_level& record, const Site at) -> float4 {
     const effect_level_surface surface = record.surface;
     const float2 local = at.position - at.bounds.xy;
     const float2 down(surface.down);
@@ -365,6 +424,111 @@ static inline auto drawn(const thread effect_level& record, const Site at) -> fl
     };
     const auto filled = [&] { return surface.height > surface.top ? moving() : body((fallen - surface.top) / below); };
     return inside > 0.0F ? overlaid(at, inside * filled()) : at.color;
+}
+
+// --- [PROGRESS]
+
+struct Mark_pictures {
+    Site at;
+
+    auto coverage(const shader_coverage guide, const float2 uv) const -> float {
+        return covered(guide, with<&Site::position>(at, at.bounds.xy + uv * at.extent()), [color = at.color] { return color; });
+    }
+};
+
+[[gnu::always_inline]] static inline auto front_passed(const thread effect_front& record, const Site at) -> float {
+    const Mark_pictures pictures{at};
+    const Transition_location place{.uv = at.uv(), .extent = at.extent(), .pixel = float2(at.pixel)};
+    const auto field = Wipe_field<Mark_pictures>::of(record.wipe, record.seed, place, pictures);
+    const auto arrival = [&](const float2 beside) { return field(place.beside(beside)); };
+    const float apart = record.progress - arrival(float2(0.0F));
+    const float steepness = metal::length(central_difference(arrival, float2(0.0F), 0.5F)) / at.pixel;
+    return record.progress >= 2.0F ? 1.0F / HALF_EPSILON : safe_div(apart, steepness, metal::copysign(1.0F / HALF_EPSILON, apart));
+}
+
+[[gnu::always_inline]] static inline auto drawn(const thread effect_front& record, const Site at) -> float4 {
+    const Shape_contour outline = outline_contour(at, record.source, record.flow, at.items<effect_layer_region>(), record.regions);
+    const float inside = record.opacity * mark_coverage(at, record.source, outline);
+    const auto marked = [&] {
+        const float passed = front_passed(record, at);
+        const float inner = metal::min(record.width * (1.0F - record.feather), record.width - 0.5F * at.pixel);
+        const float crest = metal::saturate(2.0F * record.width / at.pixel) * (1.0F - metal::smoothstep(inner, metal::max(record.width, inner + at.pixel), metal::abs(passed)));
+        const float edge = record.pictured != 0U && crest > 0.0F ? at.image.sample(at.uv()).r : 0.0F;
+        const float glow = record.glow[0] > 0.0F ? record.glow[1] * record.crest.a * metal::exp(-metal::max(passed, 0.0F) / record.glow[0]) : 0.0F;
+        const float left = passed > 0.0F && record.wake > 0.0F ? metal::exp(-passed / record.wake) * metal::smoothstep(0.0F, metal::max(record.width, at.pixel), passed) : 0.0F;
+        const auto wake = [&] {
+            const auto keyed = [&] {
+                const uint2 texel = uint2(metal::clamp(at.uv() * at.image.size(), 0.0F, metal::max(at.image.size() - 1.0F, 0.0F)));
+                const uint key = as_type<uint>(at.image.read(texel).g);
+                return key != 0U ? unit_draws(key).x : 0.0F;
+            };
+            const auto ruled = [&] {
+                const float2 local = at.position - at.bounds.xy;
+                const float2 apart = metal::abs(local - record.grid * metal::rint(local / record.grid));
+                return record.guides * outline_coverage(metal::min(apart.x, apart.y), at.pixel, at.pixel);
+            };
+            return left * source_over(premultiply(record.tint, record.pictured != 0U ? keyed() : 0.0F), premultiply(record.crest, record.grid > 0.0F ? ruled() : 0.0F));
+        };
+        const float4 body = premultiply(float4(record.fill.rgb + glow * record.crest.rgb, record.fill.a), shape_coverage(-passed, at.pixel));
+        return source_over(source_over(body, left > 0.0F ? wake() : float4(0.0F)), premultiply(record.crest, metal::saturate(crest * (record.base + edge))));
+    };
+    return inside > 0.0F ? overlaid(at, inside * marked()) : at.color;
+}
+
+// --- [ATTENTION]
+
+static inline auto light_falling(const float share, const float power) -> float { return coverage_falloff(1.0F - metal::smoothstep(0.0F, 1.0F, share), power); }
+
+template <typename Layer>
+[[gnu::always_inline]] static inline auto drawn(const thread effect_spotlight& record, const Layer_site<Layer> at) -> float4 {
+    const Site site = at.site;
+    const Shape_contour outline = outline_contour(site, record.source, record.flow, site.items<effect_layer_region>(), record.regions);
+    const bool measured = record.source != effect_layer_outline_source_alpha;
+    const float outside = 1.0F - (measured ? light_falling(outline.distance / metal::max(record.feather, site.pixel), record.falloff) : site.color.a);
+    const float lit = measured && record.width > 0.0F && outline.distance > 0.0F ? light_falling(outline.distance / record.width, record.falloff) : 0.0F;
+    const auto shaded = [&] {
+        const float4 content = record.softening > 0.0F ? at.soft(site.position, metal::float2x2(outside * record.softening)) : site.linear(site.color);
+        const float4 muted(metal::mix(content.rgb, float3(luminance(content.rgb)), outside * record.muting), content.a);
+        return site.shown(source_over(source_over(muted, premultiply(record.dim, outside)), premultiply(record.rim, lit)));
+    };
+    return outside > 0.0F || lit > 0.0F ? shaded() : site.color;
+}
+
+// --- [ACTIVITY]
+
+[[gnu::always_inline]] static inline auto orb_light(const thread effect_orb& record, const float3 at, const float2 loop) -> float3 {
+    const float radius = metal::length(at);
+    const float2 around = rotation(record.swirl * (1.0F + record.agitation) * (1.0F - radius) + loop.y) * at.xz;
+    const float3 spun = record.frequency * (1.0F + record.agitation) * float3(around.x, at.y, around.y);
+    const float3 drift(0.0F, loop);
+    const float2 waves(gradient_noise(spun + drift, record.seed), gradient_noise(spun.yzx - drift, branch(record.seed, 1U)));
+    const float2 across = waves * safe_div(record.turbulence, record.sheet);
+    const float2 sheets = record.sheet > 0.0F ? metal::exp(-across * across) : float2(0.0F);
+    const float3 shells = metal::saturate(1.0F - metal::abs(2.0F * radius - float3(0.0F, 1.0F, 2.0F)));
+    const float energy = record.resting + record.level + metal::dot(float3(record.bands), shells);
+    const float3 ribbons = record.ribbon.rgb * (record.ribbon.a * record.ribbon_gain * sheets.x * sheets.y);
+    return record.haze * record.color.rgb + energy * (0.5F * (sheets.x + sheets.y) * record.color.rgb + ribbons);
+}
+
+[[gnu::always_inline]] static inline auto drawn(const thread effect_orb& record, const Site at) -> float4 {
+    const float radius = metal::max(at.pixel, 0.5F * at.side() - record.rim);
+    const float2 place = at.centered() / radius;
+    const float distance = (metal::length(place) - 1.0F) * radius;
+    const float coverage = shape_coverage(distance, at.pixel);
+    const float halo = record.color.a * record.halo_gain * (record.resting + record.level) * (1.0F - coverage) * blurred_coverage(metal::max(distance, 0.0F), metal::max(record.rim, at.pixel));
+    const auto body = [&] {
+        const float facing = metal::sqrt(metal::max(1.0F - metal::length_squared(place), 0.0F));
+        const float step = 2.0F * facing / float(effect_orb_steps);
+        const float kept = metal::exp(-record.depth * step);
+        const float2 loop = bearing(math_tau * record.phase);
+        const float offset = at.draw();
+        const float4 marched = fold(Steps<uint(effect_orb_steps)>(), float4(0.0F, 0.0F, 0.0F, 1.0F), [&](const uint index, const float4 held) {
+            return float4(held.rgb + held.a * (1.0F - kept) * orb_light(record, float3(place, facing - step * (float(index) + offset)), loop), held.a * kept);
+        });
+        return coverage * record.color.a * float4(record.emission * marched.rgb, metal::mix(record.opacity[1], record.opacity[0], marched.a));
+    };
+    const auto lit = [&] { return at.shown(Lit_layer{source_over(at.linear(at.color), coverage > 0.0F ? body() : float4(0.0F)), halo * record.color.rgb}); };
+    return coverage > 0.0F || halo > float(HALF_EPSILON) ? lit() : at.color;
 }
 
 #endif

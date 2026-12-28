@@ -14,7 +14,7 @@
         "width": 3.4,
         "formed": [
             { "stage": "material_units", "base": "pantiles", "size": [0.21, 0.34] },
-            { "stage": "material_concrete", "base": "worn", "paste": { "cement": { "color": [0.125, 0.115, 0.09] } } },
+            { "stage": "material_concrete", "base": "washed_sand", "matrix": { "body": { "color": [0.125, 0.115, 0.09] }, "sand": { "color": [0.176, 0.162, 0.127], "dark": [0.052, 0.048, 0.038] } } },
             { "stage": "material_growth", "base": "lichen" },
             { "stage": "material_growth", "base": "moss" }
         ]

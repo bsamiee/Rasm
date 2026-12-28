@@ -1,20 +1,25 @@
 #import <Metal/Metal.h>
 #include <benchmark/state.h>
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <memory>
 #include <ranges>
+#include <span>
 #include <string>
 #include <vector>
 
 #include "graphics/imaging/video/codecs.h"
 #include "graphics/imaging/video/codecs.hpp"
+#include "graphics/imaging/video/glitch.h"
 #include "graphics/imaging/video/jpeg.h"
 #include "metal/compute.hpp"
 #include "metal/runner.hpp"
+#include "plans.hpp"
 #include "surfaces.hpp"
 
 namespace bench::imaging {
@@ -88,6 +93,35 @@ auto codec(const Compute_harness& harness, const benchmark::State& state) -> std
         plane_of(harness, extent, MTLPixelFormatRGBA32Float));
 }
 
+auto glitch(const benchmark::State&) -> Work {
+    return {
+        .planner = reinterpret_cast<scheduling_planner>(imaging_glitch_plan),
+        .record = std::make_shared<const Glitch>(Glitch{
+            .blocks = {.density = {.value = 0.4F, .least = 1.0F}, .gain = {.value = 1.0F, .least = 1.0F}, .spacing = 0.02F, .levels = 4U, .layers = 1U},
+            .layout = imaging_glitch_layout_nested,
+            .divided = 0.6F,
+            .shift = {0.1F, 0.02F},
+            .heading = {1.0F, 0.0F},
+            .split = {0.01F, 0.0F},
+            .lean = {.x = 1.0F, .y = 0.0F, .z = -1.0F},
+            .follow = {.x = 1.0F, .y = 1.0F, .z = 1.0F},
+            .light = {.rgb = {.x = 0.299F, .y = 0.587F, .z = 0.114F}},
+            .aspect = 2.0F,
+            .band = 0.1F,
+            .torn = 0.4F,
+            .ragged = 0.05F,
+            .strip = 0.01F,
+            .smear = 0.5F,
+            .chroma = 1.0F,
+            .stops = 3.0F,
+            .wrap = metal_wrap_mode_code_periodic
+        }),
+        .picture = imaging_glitch_role_torn,
+        .given = {{.role = imaging_glitch_role_picture, .texel = [](std::uint32_t x, std::uint32_t y) static { return texel_of(static_cast<float>(x % 256U) / 255.0F, static_cast<float>(y % 256U) / 255.0F, 0.5F); }}},
+        .holds = [](std::span<const Texel> texels) static { return std::ranges::all_of(texels, [](const Texel& texel) static { return std::isfinite(float{texel.lanes[0]}); }); }
+    };
+}
+
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -95,6 +129,7 @@ auto codec(const Compute_harness& harness, const benchmark::State& state) -> std
 auto register_video(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void {
     register_workload(context, "imaging/video/codec", codec, Parameter{.name = "form", .values = codec_forms});
     register_workload(context, "imaging/video/jpeg", jpeg);
+    sized(register_plan("imaging/video/glitch", glitch), resolutions);
 }
 
 }

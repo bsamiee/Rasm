@@ -9,7 +9,7 @@
 #include <ranges>
 #include <vector>
 
-#include "graphics/shading/fields/branches.h"
+#include "graphics/shading/fields/paths.h"
 #include "graphics/simulation/growth/discharge.h"
 
 namespace graphics::simulation {

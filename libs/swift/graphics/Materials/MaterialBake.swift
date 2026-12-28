@@ -5,7 +5,6 @@ internal import MemberwiseInit
 public import Rendering
 public import SchedulingLayout
 public import ShadingLayout
-internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -69,28 +68,7 @@ internal import Synchronization
         }
     }
 
-    @safe final class Signal: Sendable {
-        private let stopped = unsafe UnsafeMutablePointer<Atomic<UInt32>>.allocate(capacity: 1)
-
-        init() { unsafe stopped.initialize(to: Atomic(0)) }
-
-        func stop() { unsafe stopped.pointee.store(1, ordering: .relaxed) }
-
-        @unsafe var address: UnsafePointer<UInt32> { unsafe UnsafeRawPointer(stopped).assumingMemoryBound(to: UInt32.self) }
-
-        static func stopping<Value>(_ work: (UnsafePointer<UInt32>) throws(RenderingError) -> Value) async throws(RenderingError) -> Value {
-            try RenderingError.checkCancellation()
-            let signal = Signal()
-            return try await withTaskCancellationHandler { () async throws(RenderingError) in try unsafe work(signal.address) } onCancel: { signal.stop() }
-        }
-
-        deinit {
-            unsafe stopped.deinitialize(count: 1)
-            unsafe stopped.deallocate()
-        }
-    }
-
-    private let library: MaterialLibrary
+    let library: MaterialLibrary
     private let handle: material_bake
     private let turns = AsyncLock()
     public let domain: MaterialProgram.Domain
@@ -179,7 +157,7 @@ internal import Synchronization
     ) async throws(RenderingError) {
         func next() async throws(RenderingError) -> Double? {
             var share = 0.0
-            try await Signal.stopping { signal throws(RenderingError) in try unsafe step(progress == nil ? 0 : 1, signal, &share) }
+            try await AtomicCell.stopping { signal throws(RenderingError) in try unsafe step(progress == nil ? 0 : 1, signal, &share) }
             await progress?(share)
             return share < 1 ? share : nil
         }

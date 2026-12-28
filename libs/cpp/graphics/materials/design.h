@@ -72,7 +72,7 @@ typedef struct material_instance {
     const material_node* _Nullable given MEANING(
         "What belongs to this surface and not to its design. A record at the place of a field stands for that field, as the strokes painted on one panel. "
         "Rows at the place of a member a stage states as supplied go there, as the openings of one wall at formed[0].objects: stage names the record of a row, "
-        "record is the first one and size covers all of them");
+        "record is the first one and size covers all of them. Rows with no place go to every list of that record in the program, in place of what the design states there");
     size_t given_count;
     uint32_t object MEANING("Number of the object. Everything a stage draws starts from it, so two walls of one design differ, and 0 leaves a design as it is alone");
     uint32_t instance MEANING("Number of the copy of that object");
