@@ -255,6 +255,13 @@
         "rivets": { "source": "Button heads 44 mm across. Sizes are estimates", "rows": "band_rows", "section": "button", "gauge": 0.0136, "extent": [0.044, 0.044], "attached": 1, "ground": "wall" }
     },
     "material_interlacing": {
+        "wire_cloth": {
+            "ways": [
+                { "name": "warp", "section": "wire", "direction": 1.5708, "crimp": 0.5 },
+                { "name": "weft", "section": "wire", "crimp": 0.5 }
+            ],
+            "crossings": [{ "first": "warp", "second": "weft", "over": 1, "under": 1, "step": 1 }]
+        },
         "hexagonal_netting": {
             "ways": [
                 {
@@ -285,24 +292,14 @@
     "material_mesh": {
         "crimped": {
             "source": "Wire cloth of 1/2 in. openings in 0.120 in. wire, ASTM E2016",
-            "strands": {
-                "ways": [
-                    { "name": "warp", "section": "wire", "width": 0.003048, "thickness": 0.003048, "pitch": 0.015748, "direction": 1.5708, "crimp": 0.5, "tolerance": 0.0002 },
-                    { "name": "weft", "section": "wire", "width": 0.003048, "thickness": 0.003048, "pitch": 0.015748, "crimp": 0.5, "tolerance": 0.0002 }
-                ],
-                "crossings": [{ "first": "warp", "second": "weft", "over": 1, "under": 1, "step": 1 }],
-                "level": 0.2,
-                "seed": 1
-            },
+            "strands": { "base": "wire_cloth", "ways": { "warp": { "width": 0.003048, "thickness": 0.003048, "pitch": 0.015748, "tolerance": 0.0002 }, "weft": { "width": 0.003048, "thickness": 0.003048, "pitch": 0.015748, "tolerance": 0.0002 } }, "level": 0.2, "seed": 1 },
             "coil": 4.0
         },
         "twilled": {
             "source": "10 mesh in 0.025 in. wire, ASTM E2016. Every wire over two and under two",
             "strands": {
-                "ways": [
-                    { "name": "warp", "section": "wire", "width": 0.000635, "thickness": 0.000635, "pitch": 0.00254, "direction": 1.5708, "crimp": 0.5, "tolerance": 2e-5 },
-                    { "name": "weft", "section": "wire", "width": 0.000635, "thickness": 0.000635, "pitch": 0.00254, "crimp": 0.5, "tolerance": 3e-5 }
-                ],
+                "base": "wire_cloth",
+                "ways": { "warp": { "width": 0.000635, "thickness": 0.000635, "pitch": 0.00254, "tolerance": 2e-5 }, "weft": { "width": 0.000635, "thickness": 0.000635, "pitch": 0.00254, "tolerance": 3e-5 } },
                 "crossings": [{ "first": "warp", "second": "weft", "over": 2, "under": 2, "step": 1 }],
                 "level": 0.1,
                 "seed": 2
@@ -311,51 +308,22 @@
         },
         "dutch": {
             "source": "Plain Dutch filter cloth 24 x 110 mesh in 0.015 and 0.010 in. wire. The heavy warp stays straight and the weft closes up on it",
-            "strands": {
-                "ways": [
-                    { "name": "warp", "section": "wire", "width": 0.000381, "thickness": 0.000381, "pitch": 0.00105833, "direction": 1.5708, "crimp": 0.0, "tolerance": 1e-5 },
-                    { "name": "weft", "section": "wire", "width": 0.000254, "thickness": 0.000254, "pitch": 0.00023091, "crimp": 1.0, "tolerance": 6e-6 }
-                ],
-                "crossings": [{ "first": "warp", "second": "weft", "over": 1, "under": 1, "step": 1 }],
-                "seed": 3
-            },
+            "strands": { "base": "wire_cloth", "ways": { "warp": { "width": 0.000381, "thickness": 0.000381, "pitch": 0.00105833, "crimp": 0.0, "tolerance": 1e-5 }, "weft": { "width": 0.000254, "thickness": 0.000254, "pitch": 0.00023091, "crimp": 1.0, "tolerance": 6e-6 } }, "seed": 3 },
             "coil": 4.0
         },
         "lock_crimped": {
             "source": "1 in. mesh in 0.135 in. wire, crimped before weaving so each wire is locked at a crossing and runs level between",
-            "strands": {
-                "ways": [
-                    { "name": "warp", "section": "wire", "width": 0.003429, "thickness": 0.003429, "pitch": 0.0254, "direction": 1.5708, "crimp": 0.5, "tolerance": 0.0001 },
-                    { "name": "weft", "section": "wire", "width": 0.003429, "thickness": 0.003429, "pitch": 0.0254, "crimp": 0.5, "tolerance": 0.0001 }
-                ],
-                "crossings": [{ "first": "warp", "second": "weft", "over": 1, "under": 1, "step": 1 }],
-                "level": 0.65,
-                "seed": 4
-            },
+            "strands": { "base": "wire_cloth", "ways": { "warp": { "width": 0.003429, "thickness": 0.003429, "pitch": 0.0254, "tolerance": 0.0001 }, "weft": { "width": 0.003429, "thickness": 0.003429, "pitch": 0.0254, "tolerance": 0.0001 } }, "level": 0.65, "seed": 4 },
             "coil": 4.0
         },
         "rod_and_cable": {
             "source": "Facade fabric of stiff rods held by flat groups of four cables. Sizes are estimates",
-            "strands": {
-                "ways": [
-                    { "name": "cables", "section": "wire", "width": 0.00075, "thickness": 0.00075, "pitch": 0.0264, "direction": 1.5708, "crimp": 1.0, "grouped": 4, "spacing": 0.0008 },
-                    { "name": "rods", "section": "wire", "width": 0.0015, "thickness": 0.0015, "pitch": 0.003, "crimp": 0.0, "tolerance": 5e-5 }
-                ],
-                "crossings": [{ "first": "cables", "second": "rods", "over": 1, "under": 1, "step": 1 }],
-                "seed": 5
-            },
+            "strands": { "base": "wire_cloth", "ways": { "warp": { "width": 0.00075, "thickness": 0.00075, "pitch": 0.0264, "crimp": 1.0, "grouped": 4, "spacing": 0.0008 }, "weft": { "width": 0.0015, "thickness": 0.0015, "pitch": 0.003, "crimp": 0.0, "tolerance": 5e-5 } }, "seed": 5 },
             "coil": 4.0
         },
         "welded": {
             "source": "50 mm squares in 3 mm wire, the cross wires sunk into the line wires, ASTM A1064",
-            "strands": {
-                "ways": [
-                    { "name": "line", "section": "wire", "width": 0.003, "thickness": 0.003, "pitch": 0.05, "direction": 1.5708, "crimp": 0.5, "tolerance": 0.0003 },
-                    { "name": "cross", "section": "wire", "width": 0.003, "thickness": 0.003, "pitch": 0.05, "crimp": 0.5, "tolerance": 0.0003 }
-                ],
-                "sunk": 0.25,
-                "seed": 6
-            },
+            "strands": { "base": "wire_cloth", "ways": { "warp": { "width": 0.003, "thickness": 0.003, "pitch": 0.05, "tolerance": 0.0003 }, "weft": { "width": 0.003, "thickness": 0.003, "pitch": 0.05, "tolerance": 0.0003 } }, "crossings": [], "sunk": 0.25, "seed": 6 },
             "coil": 4.0
         },
         "bar_grating": {
