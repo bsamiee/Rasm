@@ -12,6 +12,7 @@
 #include <format>
 #include <functional>
 #include <map>
+#include <memory>
 #include <numeric>
 #include <optional>
 #include <ranges>
@@ -58,7 +59,7 @@ struct Drawdown {
     std::vector<std::size_t> treadling;
 };
 
-auto trimmed(std::string_view text) -> std::string_view {
+auto trimmed(std::string_view text [[clang::lifetimebound]]) -> std::string_view {
     const auto first = std::min(text.find_first_not_of(" \t\r"), text.size());
     return text.substr(first, text.find_last_not_of(" \t\r") + 1U - first);
 }
@@ -70,7 +71,7 @@ auto lowered(std::string_view text) -> std::string {
 struct Weaving_file {
     std::map<std::string, std::map<std::string, std::string>> sections{};
 
-    auto stated(std::string_view section, std::string_view key) const -> std::string_view {
+    auto stated(std::string_view section, std::string_view key) const [[clang::lifetimebound]] -> std::string_view {
         const auto found = [](const auto& rows [[clang::lifetimebound]], std::string_view name) static {
             const auto held = rows.find(std::string{name});
             return data::outcomes::borrowed(held != rows.end() ? &held->second : nullptr);
@@ -87,7 +88,7 @@ struct Weaving_file {
                      const std::string_view held{part};
                      const auto digits = held.substr(std::min(held.find_first_not_of(" \t+"), held.size()));
                      double value{};
-                     return std::from_chars(digits.data(), digits.data() + digits.size(), value).ec == std::errc{} && std::isfinite(value) ? std::optional{value} : std::nullopt;
+                     return std::from_chars(std::to_address(digits.begin()), std::to_address(digits.end()), value).ec == std::errc{} && std::isfinite(value) ? std::optional{value} : std::nullopt;
                  })
                | std::views::join
                | std::ranges::to<std::vector<double>>();
@@ -198,7 +199,7 @@ auto held_number(const glz::generic& of, std::string_view key) -> double {
     return stated && stated->is_object() ? number_in(*stated, "value") : number_in(of, key);
 }
 
-auto entry_in(const glz::generic& of, std::string_view key, std::span<const glz::generic> list) -> std::optional<const glz::generic&> {
+auto entry_in(const glz::generic& of, std::string_view key, std::span<const glz::generic> list [[clang::lifetimebound]]) -> std::optional<const glz::generic&> {
     const auto name = text_in(of, key);
     const auto named = std::ranges::find_if(list, [&](const glz::generic& row) { return !name.empty() && text_in(row, "name") == name; });
     const auto index = static_cast<std::size_t>(std::max(held_number(of, key), 0.0));
