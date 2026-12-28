@@ -25,7 +25,7 @@ public sealed record JobFrame(Option<SequenceNumber> Number, Option<NodaTime.Dur
 
     public static Fin<Seq<JobFrame>> Of(SunWindow window, double frameRate = 24d, Seq<Step<Sun>> site = default)
         => window.Frames.Map((local, index) => Numbered(index, frameRate).Map(frame => frame with {
-            Settings = [SunSite.Lighting(local, site)],
+            Settings = [RenderSettingsSource.Part(static settings => settings.Sun, SunSite.Shining(local, site))],
         })).Traverse(identity).As();
 
     public static IO<Seq<JobFrame>> Of(RhinoDoc doc, AnimationSequence sequence, double frameRate = 24d, Option<CameraView> opening = default)

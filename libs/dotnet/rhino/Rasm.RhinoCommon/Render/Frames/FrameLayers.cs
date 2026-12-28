@@ -17,7 +17,6 @@ using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.Render;
-using SuperLinq;
 using Wacton.Unicolour;
 
 namespace Rasm.RhinoCommon.Render.Frames;
@@ -60,7 +59,7 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
            from registration in IO.lift(Registered(frame.View, window, size, read))
            let meters = (float)LengthUnit.Scale(Camera.Unit, in LengthUnit.Meters)
            from objects in IO.lift(() => source is not FrameSource && read.Exists(channel => Mattes.Exists(matte => matte == channel.Channel))
-               ? Objects(Document) : Seq<RhinoObject>()).OnMainThread
+               ? SceneMember.Placed(Document) : Seq<RhinoObject>()).OnMainThread
            from rendered in read.MapM(channel => ReadChannel(source, channel, (window, cropped, extent), registration, meters, objects, includes))
            select rendered;
 
@@ -153,32 +152,11 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
 
     // --- [IDENTITIES]
 
-    internal static Seq<RhinoObject> Objects(RhinoDoc doc)
-        => Conversions.Rows(doc.Objects.GetObjectList(new ObjectEnumeratorSettings {
-            NormalObjects = true, LockedObjects = true, ReferenceObjects = true,
-        })).Strict();
-
-    internal static Seq<(RhinoObject Item, Seq<Guid> Objects, Option<string> Name)> Members(Seq<RhinoObject> objects) {
-        Func<InstanceDefinition, Seq<RhinoObject>> children = memo<InstanceDefinition, Seq<RhinoObject>>(
-            static definition => Conversions.Rows(definition.GetObjects()).Strict());
-
-        return toSeq(objects.AsEnumerable().SelectMany(top => SuperEnumerable.TraverseDepthFirst((Item: top, Ancestors: HashSet<Guid>()), row =>
-                row.Item is InstanceObject { InstanceDefinition: { } definition } && !row.Ancestors.Contains(definition.Id)
-                    ? children(definition).Map(child => (Item: child, Ancestors: row.Ancestors.Add(definition.Id))) : [])
-                .Select(row => (Top: top, row.Item)))
-            .GroupBy(static row => row.Item.Id)
-            .Select(static group => (group.First().Item, toSeq(group.Select(static row => row.Top.Id).Distinct()).Strict(), Name(group.First().Top)))).Strict();
-    }
-
-    private static Option<string> Name(RhinoObject item)
-        => Conversions.Present(item.Attributes.Name)
-            | (item is InstanceObject { InstanceDefinition.Name: var block } ? Conversions.Present(block) : None);
-
     internal static Seq<(ushort Id, Owner Owner)> Owners(RhinoDoc doc, Seq<RhinoObject> objects, RenderWindow.StandardChannels channel)
         => channel switch {
             RenderWindow.StandardChannels.MaterialIds => toSeq((Conversions.Rows(doc.RenderMaterials)
                 + Conversions.Rows(doc.Layers).Filter(static layer => !layer.IsDeleted).Choose(static layer => Optional(layer.RenderMaterial))
-                + Members(objects).Bind(static row => Contents.Materials(row.Item))).DistinctBy(static material => material.Id))
+                + SceneMember.Of(objects).Bind(static row => Contents.Materials(row.Item))).DistinctBy(static material => material.Id))
                 .Map<(ushort, Owner)>(static material => (Channeled(material), material)),
             RenderWindow.StandardChannels.ObjectIds => objects.Map<(ushort, Owner)>(static found => (Channeled(found.Id), found)),
             _ => [],
@@ -202,7 +180,7 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
 
     private (Option<string> Name, Color Color) Shown(RenderWindow.StandardChannels channel, Owner owner)
         => owner switch {
-            RhinoObject item => (Name(item), item.Attributes.DrawColor(Document)),
+            RhinoObject item => (SceneMember.Named(item), item.Attributes.DrawColor(Document)),
             RenderMaterial material => Simulated(material),
             Guid id => (channel is RenderWindow.StandardChannels.ObjectIds
                 ? Optional(Document.Objects.FindId(id)).Map(item => Shown(channel, item))

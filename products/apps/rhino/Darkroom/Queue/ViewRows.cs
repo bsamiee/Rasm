@@ -93,7 +93,8 @@ internal static class ViewRows {
                 Row.Run<QueuedRender>(Wording.Write(LocalText.Culture, "Views.Quality"), held => RenderQuality.Of(workspace.Document)
                     .Bind(quality => Asked(workspace, held, "Views.Quality", static item => item.Quality, quality))),
                 Row.Run<QueuedRender>(Wording.Write(LocalText.Culture, "Views.Environment"), held => EnvironmentFor(workspace, held)),
-                Row.Run<QueuedRender>(Wording.Write(LocalText.Culture, "Views.Sun"), held => SunSite.MomentOf(workspace.Document)
+                Row.Run<QueuedRender>(Wording.Write(LocalText.Culture, "Views.Sun"), held => RenderSettingsSource
+                    .Read(workspace.Document, static settings => settings.Sun, static sun => Fin.Succ(SunSite.Moment(sun)))
                     .Bind(moment => Asked(workspace, held, "Views.Sun", static item => item.Sun, moment))),
                 Row.Run<QueuedRender>(Wording.Write(LocalText.Culture, "Views.Overscan"), held => Asked(workspace, held, Row.Of(static (QueuedRender item) => item.Overscan),
                     static _ => Wording.Write(LocalText.Culture, "Views.Overscan"))),

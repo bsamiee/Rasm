@@ -78,7 +78,7 @@ internal static class RenderPreview {
            select unit;
 
     private static IO<Unit> Accept(RhinoDoc doc, RenderJob job, QueueSettings settings)
-        => RenderFindings.Of(new RenderPlan(doc, [job], []), Some(RenderCheck.Standard(settings.DiskReserve)))
+        => RenderFindings.Of(new RenderPlan(doc, [job], []) { Reserve = settings.DiskReserve })
             .Bind(static findings => IO.lift(findings.Accepted));
 
     private static IO<Unit> ShowPrint(RhinoDoc doc, KeptGeneration kept, Option<EffectChain> grade = default, Option<KeptGeneration> replaced = default)
