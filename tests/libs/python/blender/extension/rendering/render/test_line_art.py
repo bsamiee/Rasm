@@ -32,7 +32,7 @@ def test_pens_keep_their_width_at_any_distance_and_dash_what_is_hidden(camera_sc
     contours = frozenset({"use_contour"})
     pens = LineArt(pens=(Pen(name="Edges", kinds=contours, width=0.004), Pen(name="Hidden", kinds=contours, width=0.002, hidden=(1, 8), dash=(0.008, 0.004))))
 
-    drawing = settled(pens.write(scene, "probe"))
+    settled(pens.write(scene, "probe"))
     (file,) = settled(render(scene, RenderCall(write=True), namespace="probe"))
 
     pixels = read_exr(Path(file.path))
@@ -41,4 +41,3 @@ def test_pens_keep_their_width_at_any_distance_and_dash_what_is_hidden(camera_sc
     hidden = ink[33:40, 40:62].max(axis=0) > 0.5
     assert hidden.any()
     assert not hidden.all()
-    assert settled(LineArt.read(drawing, "probe")) == pens

@@ -26,6 +26,7 @@ def test_a_chart_takes_away_the_cast_it_was_photographed_in(registered: Register
     source, other = (bpy.data.images.new(name, width=4, height=4) for name in ("Source", "Other"))
     for image, held in ((source, chart), (other, PublishedChart.SPYDERCHECKR_24)):
         settled(charts.store(addon, image, PlacedChart(placement=charts.centered(held, 1.5), samples=samples, colorspace=linear)))
+    assert charts.sampled(addon, scene, source)
     chosen = settled(calibration.calibrations.read(addon, scene))
     chosen.source, chosen.image, chosen.target = source, other, Aim.REFERENCE.name
     chosen.space, chosen.normalized, chosen.gain = ocio_config.getCanonicalName(PyOpenColorIO.ROLE_INTERCHANGE_SCENE), False, True
@@ -33,7 +34,8 @@ def test_a_chart_takes_away_the_cast_it_was_photographed_in(registered: Register
     numpy.testing.assert_allclose(settled(calibration.calibrated(addon, chosen)).calibration.matrix @ cast, numpy.eye(3), atol=1e-3)
 
     chosen.target = Aim.IMAGE.name
-    refused(calibration.calibrated(addon, chosen), Reason.OUTSIDE)
+    (fault,) = refused(calibration.calibrated(addon, chosen), Reason.OUTSIDE)
+    assert fault.message == "Calibration target accepts COLORCHECKER_CLASSIC, not SPYDERCHECKR_24"
 
 
 def test_a_chart_that_moved_is_sampled_again(ocio_config: PyOpenColorIO.Config) -> None:
