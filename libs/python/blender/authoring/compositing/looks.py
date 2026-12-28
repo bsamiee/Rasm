@@ -42,7 +42,7 @@ from rasm.image_data.color import display_view, working_space
 from rasm.rasters.color.lattices import Lattice, Logarithmic
 from rasm.rasters.color.processors import called
 from rasm.rasters.files.luts import LutOutput
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Faults, Outcome, Reason
 from rasm.records.fields import Name
 from rasm.records.files import atomic_write, read_bytes
 from rasm.records.hashes import content_hash
@@ -191,7 +191,7 @@ class LookFiles(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 .map(lambda _: None)
             )
 
-        def recovered(prior: SceneLook, faults: tuple[Fault, ...]) -> Outcome[None]:
+        def recovered(prior: SceneLook, faults: Faults) -> Outcome[None]:
             addon.log.faults(placed(prior))
             return Error(faults)
 

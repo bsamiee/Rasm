@@ -5,6 +5,7 @@ from functools import partial
 import bpy
 from expression import NOTHING, Ok, option, Some, try_downcast
 from expression.extra.result import catch
+import msgspec
 import numpy
 from numpy.typing import NDArray
 import OpenImageIO
@@ -67,7 +68,7 @@ def document(stack: PlacedStack, config: PyOpenColorIO.Config, view: DisplayView
                 return formed(name).map(lambda pixels: (depth.coded(pixels[..., :3]), depth.coded(pixels[..., 3])))
 
             def each(layer: StackLayer) -> Outcome[PixelLayer | LayerGroup]:
-                visible, mode, opacity = layer.key in shown, photoshop(str(layer.blend.mode)), float(layer.blend.opacity)
+                visible, mode, opacity = layer.key in shown, photoshop(str(layer.blend.mode)), msgspec.convert(layer.blend.opacity, float)
                 inner = inside.get(nodes.get(layer.node))
                 if isinstance(layer.source, Adjustment):
                     return color(layer.composite_part).map(lambda codes: PixelLayer(name=layer.name, color=codes[0], alpha=codes[1], visible=visible))

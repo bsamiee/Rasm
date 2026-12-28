@@ -67,7 +67,7 @@ class EffectForm(bpy.types.PropertyGroup):
     name: Annotated[str, bpy.props.StringProperty(name="Effect", description="Name of the compositor effect")]
 
     @staticmethod
-    def placed[R: CompositorRecord](call: "Call[EffectForm]", effect: CompositorEffect[R], /) -> Outcome[PlacedEffect[R]]:
+    def placed[F: EffectForm, R: CompositorRecord](call: Call[F], effect: CompositorEffect[R], /) -> Outcome[PlacedEffect[R]]:
         """Returns the effect a command acts on, which has to be of one kind."""
         return context_member(call.context, bpy.types.Scene).bind(
             lambda scene: option.of_optional(next((held for held in placed_effects(scene, effect, call.addon.manifest.id) if held.owner.name == call.properties.name), None)).to_result_with(
@@ -118,7 +118,7 @@ class EffectCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Returns the effects of a scene."""
         return SceneEffects(scene, self.catalog, addon.manifest.id)
 
-    def called(self, call: Call, /) -> Outcome[SceneEffects]:
+    def called[F: bpy.types.PropertyGroup](self, call: Call[F], /) -> Outcome[SceneEffects]:
         """Returns the effects of the scene a command runs in."""
         return context_member(call.context, bpy.types.Scene).map(partial(self.on, call.addon))
 

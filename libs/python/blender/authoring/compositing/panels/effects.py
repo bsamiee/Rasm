@@ -395,7 +395,7 @@ def draw_inputs(
             shown = rna_definition(held).properties
             if "curve_mapping" in shown:
                 layout.label(text=item.name)
-                layout.template_curve_mapping(held, "curve_mapping", type="COLOR" if item.closure_type == "RGB_CURVES" else "NONE")
+                layout.template_curve_mapping(held, "curve_mapping", type="COLOR" if keys.closures.get(item.identifier) == "RGB_CURVES" else "NONE")
             elif "color_ramp" in shown:
                 layout.label(text=item.name)
                 layout.template_color_ramp(held, "color_ramp")

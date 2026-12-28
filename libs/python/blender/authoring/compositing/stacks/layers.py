@@ -153,7 +153,7 @@ class LayerStack[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=
 
         def scaled(entry: Entry[R]) -> Entry[R]:
             blend = Blend() if entry.blend is None else entry.blend
-            return msgspec.structs.replace(entry, blend=msgspec.structs.replace(blend, opacity=min(float(blend.opacity) * share, 1.0)))
+            return msgspec.structs.replace(entry, blend=msgspec.structs.replace(blend, opacity=min(msgspec.convert(blend.opacity, float) * share, 1.0)))
 
         return msgspec.structs.replace(self, _layers=tuple(msgspec.structs.replace(layer, _effects=tuple(map(scaled, layer.effects))) for layer in self.layers))
 
@@ -259,7 +259,7 @@ class LayerStack[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def unkeyed[T: (StackLayer, Entry, BlendMask)](item: T, /) -> T:
+def unkeyed[T: StackLayer | Entry | BlendMask](item: T, /) -> T:
     """Returns a layer with its effects, an effect, or a mask without the keys a stack gave them. Masks inside it keep theirs, as those are free in its own blend."""
     match item:
         case StackLayer():
@@ -320,7 +320,7 @@ def structure(stack: LayerStack, catalog: EffectCatalog, /) -> Outcome[LayerStac
             )
         )
 
-    return accumulated(map(plain, stack.layers)).map(LayerStack)
+    return accumulated(map(plain, stack.layers)).map(lambda layers: LayerStack(layers))
 
 
 def values(stack: LayerStack, catalog: EffectCatalog, /) -> Outcome[dict[Identifier, Value | EditorSettings]]:
@@ -373,7 +373,7 @@ def filled(stack: LayerStack, held: Mapping[Identifier, Value | EditorSettings],
             )
         )
 
-    return accumulated(map(decoded, stack.layers)).map(LayerStack) if stack.layers else Ok(stack)
+    return accumulated(map(decoded, stack.layers)).map(lambda layers: LayerStack(layers)) if stack.layers else Ok(stack)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

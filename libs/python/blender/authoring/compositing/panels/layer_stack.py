@@ -100,7 +100,7 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     # --- [PRESETS]
 
     def _preset[T: LayerStack | StackLayer | Entry](self, key: Identifier, content: type[T], stock: Mapping[str, Look[T]] = MappingProxyType({})) -> Preset[Look[T]]:
-        return Preset(key=key, decoder=msgspec.json.Decoder(Look.form(self.commands.catalog, content)), stock=stock)
+        return Preset(key=key, decoder=Look.decoder(self.commands.catalog, content), stock=stock)
 
     @cached_property
     def preset(self) -> Preset[Look[LayerStack]]:
