@@ -450,7 +450,12 @@
                 "tolerance": { "thickness": 0.0047 },
                 "lots": { "red": { "share": 0.37 }, "salmon": { "share": 0.15 }, "burnt": { "share": 0.06 }, "[4]": { "name": "buff", "share": 0.06, "gathered": 0.14 }, "[5]": { "name": "rose", "share": 0.09, "gathered": 0.14 }, "[6]": { "name": "orange", "share": 0.1, "gathered": 0.14 } }
             },
-            "clays": { "red": { "body": { "matrix": { "relief": 0.000215 } } }, "limy": { "body": { "matrix": { "mottle": 0.26, "pitch": 0.003, "patch": 0, "skin": { "tint": [0.82, 0.79, 0.74] } } } }, "[2]": { "base": "pipe" }, "[3]": { "base": "rubbing", "body": { "matrix": { "mottle": 0.26, "pitch": 0.003, "patch": 0, "body": { "color": [0.299, 0.113, 0.066] } } } } },
+            "clays": {
+                "red": { "body": { "matrix": { "relief": 0.000215 } } },
+                "limy": { "body": { "matrix": { "mottle": 0.26, "pitch": 0.003, "patch": 0, "skin": { "tint": [0.82, 0.79, 0.74] } } } },
+                "[2]": { "base": "pipe" },
+                "[3]": { "base": "rubbing", "body": { "matrix": { "mottle": 0.26, "pitch": 0.003, "patch": 0, "body": { "color": [0.299, 0.113, 0.066] } } } }
+            },
             "formings": { "handmade": { "swell": { "amplitude": 0.00087 } } },
             "kiln": {
                 "lots": {
@@ -668,14 +673,7 @@
                 {
                     "stage": "material_mixture",
                     "share": {
-                        "field": {
-                            "stage": "field_combination",
-                            "first": { "stage": "material_identity", "base": "piece_by_piece", "seed": 54 },
-                            "operation": "sum",
-                            "second": { "stage": "material_curvature", "radius": 0.002 },
-                            "second_lane": "y",
-                            "share": 0.0005
-                        },
+                        "field": { "stage": "field_combination", "first": { "stage": "material_identity", "base": "piece_by_piece", "seed": 54 }, "operation": "sum", "second": { "stage": "material_curvature", "radius": 0.002 }, "second_lane": "y", "share": 0.0005 },
                         "knots": [
                             [-0.15, 0.15],
                             [0, 0.075],
