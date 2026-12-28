@@ -36,10 +36,12 @@ typedef enum __attribute__((enum_extensibility(closed))) viewport_paper : uint32
 } viewport_paper;
 
 typedef struct viewport_mark {
-    hatch_family family MEANING("Lines, dashes, dots or strokes, their lengths in units of the pattern");
+    hatch_family family MEANING("Lines, dashes, dots or strokes, their lengths in units of the pattern. Its line and repeat are those at the origin of the plane the marks lie on");
     packed_float4 ink;
     uint32_t material MEANING("Material marked, viewport_every_surface for each");
     uint32_t cut MEANING("Cutting plane whose surfaces are marked, counted from 1, 0 for surfaces no plane opened, viewport_every_surface for all");
+    int32_t lines[2] MEANING("Numbers of the lines through the origin on the planes that face across and up of the frame, as the family holds that of the frame");
+    int32_t repeats[2] MEANING("Numbers of the repeats that begin there. A new start of a pattern that grows moves by lines and repeats its largest step divides");
 } viewport_mark;
 
 typedef struct viewport_marks {
@@ -74,7 +76,7 @@ typedef struct viewport_marking {
 } viewport_marking;
 #endif
 
-static_assert(sizeof(viewport_mark) == 148U && alignof(viewport_mark) == 4U);
+static_assert(sizeof(viewport_mark) == 164U && alignof(viewport_mark) == 4U);
 static_assert(__builtin_offsetof(viewport_mark, ink) == 124U && __builtin_offsetof(viewport_mark, material) == 140U);
 static_assert(sizeof(viewport_marks) == 300U && alignof(viewport_marks) == 4U);
 static_assert(__builtin_offsetof(viewport_marks, paper) == 196U && __builtin_offsetof(viewport_marks, weights) == 228U && __builtin_offsetof(viewport_marks, ground) == 252U);
@@ -110,7 +112,7 @@ template <typename Plate>
         const metal::float2x2 across = step * (1.0F / size);
         const float reach = metal::length(across[0]) + metal::length(across[1]);
         const float spread = metal::max(safe_div(marks.softness, reach, 1.0F), 1.0F);
-        return plate(point / size, across * spread);
+        return plate(point / size, across * spread, int(metal::round(metal::min(size / marks.unit, 0x1p30F))));
     };
     const float size = marks.unit * metal::powr(ratio, metal::floor(level));
     const float share = metal::smoothstep(0.0F, 1.0F, metal::fract(level));
@@ -131,18 +133,23 @@ template <typename Mark>
     return sharpness > 0.0F && peak > FLT_MIN ? blended() : mark(facing.x == peak ? 0U : facing.y == peak ? 1U : 2U);
 }
 
+static inline auto started(const viewport_mark mark, const uint axis, const int grown) -> hatch_family {
+    const int2 first = axis < 2U ? int2(mark.lines[axis], mark.repeats[axis]) : int2(mark.family.line, mark.family.repeat);
+    return with<&hatch_family::line, &hatch_family::repeat>(mark.family, first.x / grown, first.y / grown);
+}
+
 template <typename Records>
 [[gnu::always_inline]] static inline auto marked(const viewport_marks marks, const Records rows, constant viewport_plane* const cuts, const Surface surface, const uint2 pixel, const float darkness)
     -> float4 {
     const bool cut = marks.paper == viewport_paper_cut && surface.identity.cut > 0U;
     const viewport_plane sheet = cut ? viewport_plane(cuts[surface.identity.cut - 1U]) : marks.frame;
     const metal::float3x3 frame(float3(sheet.across), float3(sheet.up), sheet.normal());
-    const auto laid = [&](const float2 point, const metal::float2x2 step) {
-        return held_apart(point, step, marks, [&](const float2 at, const metal::float2x2 across) {
+    const auto laid = [&](const uint axis, const float2 point, const metal::float2x2 step) {
+        return held_apart(point, step, marks, [&](const float2 at, const metal::float2x2 across, const int grown) {
             return fold(Steps<viewport_most_marks>(marks.count), premultiply(float4(marks.ground)), [&](const uint index, const float4 held) {
                 const viewport_mark mark = rows[index];
                 const bool chosen = (mark.material == viewport_every_surface || mark.material == surface.identity.material) && (mark.cut == viewport_every_surface || mark.cut == surface.identity.cut);
-                const auto inked = [&] { return source_over(held, premultiply(float4(mark.ink), shading::hatch_coverage(mark.family, at, across, darkness, branch(marks.seed, index)))); };
+                const auto inked = [&] { return source_over(held, premultiply(float4(mark.ink), shading::hatch_coverage(started(mark, axis, grown), at, across, darkness, branch(marks.seed, index)))); };
                 return chosen ? inked() : held;
             });
         });
@@ -152,9 +159,9 @@ template <typename Records>
             const float3 held = way * frame;
             return axis == 0U ? held.yz : axis == 1U ? held.xz : held.xy;
         };
-        return laid(project(surface.position - float3(sheet.origin)), metal::float2x2(project(surface.across), project(surface.down)));
+        return laid(axis, project(surface.position - float3(sheet.origin)), metal::float2x2(project(surface.across), project(surface.down)));
     };
-    const auto shown = [&] { return laid(shading::sample_position(pixel) * float2(1.0F, -1.0F), metal::float2x2(float2(1.0F, 0.0F), float2(0.0F, -1.0F))); };
+    const auto shown = [&] { return laid(2U, shading::sample_position(pixel) * float2(1.0F, -1.0F), metal::float2x2(float2(1.0F, 0.0F), float2(0.0F, -1.0F))); };
     return marks.paper == viewport_paper_screen ? shown() : cut || marks.paper == viewport_paper_plane ? placed(2U) : facing_planes(surface.normal * frame, marks.sharpness, placed);
 }
 
