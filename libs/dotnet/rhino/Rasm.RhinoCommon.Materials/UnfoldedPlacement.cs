@@ -110,35 +110,41 @@ public sealed record UnfoldedPlacement() : MaterialPlacement(TextureMappingType.
 
     private static Ref<(Seq<Guid> Found, Seq<Guid> Now)> Held(RhinoDoc doc) => doc.RuntimeData.GetValue(typeof(UnfoldedPlacement), static _ => Ref((Found: Seq<Guid>(), Now: Seq<Guid>())));
 
-    private static IO<Unit> Checked(RhinoDoc doc, Seq<Guid> laid)
-        => unless(laid.IsEmpty, from now in laid.FilterM(id => Changed(doc, id))
-                                from kept in Held(doc).Exchange(held => (Found: held.Found.IsEmpty ? now : held.Found, Now: now))
-                                select unit).As();
+    private static IO<Unit> Checked(RhinoDoc doc, Seq<Guid> laid) {
+        return unless(laid.IsEmpty, from now in laid.FilterM(ChangedObject)
+                                    from kept in Held(doc).Exchange(held => (Found: held.Found.IsEmpty ? now : held.Found, Now: now))
+                                    select unit).As();
 
-    private static IO<bool> Changed(RhinoDoc doc, Guid id)
-        => (from read in (from found in Calls.Maybe(() => doc.Objects.FindId(id))
-                          from units in DocumentUnits.Read(doc)
-                          from meshing in Meshing(doc)
-                          from wall in found.Traverse(owner => from held in Laid(owner)
-                                                               from shape in Scopes.Acquired(Calls.Of(owner.Geometry.Duplicate))
-                                                               select (Shape: shape, Held: held)).As()
-                          select (Units: units, Meshing: meshing, Wall: wall)).OnMainThread
-            from changed in read.Wall.Traverse(wall => wall.Held.MapM(row => Changed(read.Units.Tolerances, read.Meshing, wall.Shape, row))).As()
-            select changed.IfNone([]).Exists(static wall => wall.IsSome)).Bracket().OffMainThread;
+        IO<bool> ChangedObject(Guid id)
+            => (from read in (from found in Calls.Maybe(() => doc.Objects.FindId(id))
+                              from units in DocumentUnits.Read(doc)
+                              from meshing in Meshing(doc)
+                              from wall in found.Traverse(owner => from held in Laid(owner)
+                                                                   from shape in Scopes.Acquired(Calls.Of(owner.Geometry.Duplicate))
+                                                                   select (Shape: shape, Held: held)).As()
+                              select (Units: units, Meshing: meshing, Wall: wall)).OnMainThread
+                from changed in read.Wall.Traverse(wall => wall.Held.MapM(row => Changed(read.Units.Tolerances, read.Meshing, wall.Shape, row))).As()
+                select changed.IfNone([]).Exists(static wall => wall.IsSome)).Bracket().OffMainThread;
+    }
 
     private static IO<Seq<TexturePlacement>> Laid(RhinoObject owner)
         => TexturePlacement.Read(owner).Map(static held => held.Filter(static row => row.Mapping.MappingType is TextureMappingType.MeshMappingPrimitive).Strict());
 
     [Description("Lays the faces these objects have gained since they were laid, in one undo step, and answers how many mappings changed. Faces that stand keep their courses, and a new one goes on from its neighbor")]
-    public static IO<int> Renew(RhinoDoc doc, string label, Seq<Guid> objects)
-        => (from units in DocumentUnits.Read(doc)
-            from meshing in Meshing(doc)
-            from rows in objects.Distinct().Strict().MapM(id => Calls.Of(() => doc.Objects.FindId(id)).Bind(found => Laid(found)
-                .Bind(held => held.ChooseM(row => Renewed(units.Tolerances, meshing, found.Geometry, row)))
-                .Map(renewed => renewed.Map(placed => (Owner: id, Placed: placed)).Strict())))
-            let laid = rows.Flatten().Strict()
-            from saved in unless(laid.IsEmpty, Commits.Commit(doc, label, laid.IterM(row => Calls.Of(() => doc.Objects.FindId(row.Owner)).Bind(row.Placed.Assign)))).As()
-            select laid.Count).Bracket().OnMainThread;
+    public static IO<int> Renew(RhinoDoc doc, string label, Seq<Guid> objects) {
+        return (from units in DocumentUnits.Read(doc)
+                from meshing in Meshing(doc)
+                from rows in objects.Distinct().Strict().MapM(id => Placements(id, units.Tolerances, meshing))
+                let laid = rows.Flatten().Strict()
+                from saved in unless(laid.IsEmpty, Commits.Commit(doc, label, laid.IterM(row => Calls.Of(() => doc.Objects.FindId(row.Owner)).Bind(row.Placed.Assign)))).As()
+                select laid.Count).Bracket().OnMainThread;
+
+        IO<Seq<(Guid Owner, TexturePlacement Placed)>> Placements(Guid id, Tolerances tolerances, MeshingParameters meshing)
+            => from found in Calls.Of(() => doc.Objects.FindId(id))
+               from held in Laid(found)
+               from renewed in held.ChooseM(row => Renewed(tolerances, meshing, found.Geometry, row))
+               select renewed.Map(placed => (Owner: id, Placed: placed)).Strict();
+    }
 
     private static double Repeat(Transform repeated) => 1d / double.Hypot(repeated.M00, repeated.M01);
 
@@ -159,25 +165,25 @@ public sealed record UnfoldedPlacement() : MaterialPlacement(TextureMappingType.
                from faces in IO.lift(() => Standing(sheet, wall))
                from changed in IO.lift(() => {
                    Plane level = Plane.WorldXY;
-                   bool stands = faces.ForAll(face => face.Rests(slack) && face.Holds(slack)) && wall.Vertices.ToPoint3dArray().All(at => sheet.ClosestPoint(at).DistanceTo(at) <= slack);
+                   bool stands = faces.ForAll(face => face.Rests(slack) && face.Holds(slack))
+                       && wall.Vertices.ToPoint3dArray().All(at => sheet.ClosestMeshPoint(at, 0d) is { } found && found.Point.DistanceTo(at) <= slack);
                    return Conversions.Present(!stands && level.Transform(moved), new ChangedWall(new UnfoldedPlacement { Frame = level, Up = moved * Vector3d.ZAxis }, wall, faces, slack));
                })
                select changed;
     }
 
-    private static Seq<WallFace> Standing(Mesh sheet, Mesh wall) {
+    private static Fin<Seq<WallFace>> Standing(Mesh sheet, Mesh wall) {
         const double Inset = 1d / 64d;
         const double Span = 1d - 3d * Inset;
-        return Triangles(wall, static (_, _) => Point2d.Origin).Map(face => {
-            Seq<(Vector3d Offset, Point2d Lengths)> read = Seq((Along: 0d, Up: 0d), (Along: Span, Up: 0d), (Along: 0d, Up: Span)).Map(share => {
+        return Triangles(wall, static (_, _) => Point2d.Origin).Traverse(face =>
+            Seq((Along: 0d, Up: 0d), (Along: Span, Up: 0d), (Along: 0d, Up: Span)).Traverse(share => {
                 Point3d at = face[0].At + (Inset + share.Along) * (face[1].At - face[0].At) + (Inset + share.Up) * (face[2].At - face[0].At);
-                MeshPoint found = sheet.ClosestMeshPoint(at, 0d);
-                return (found.Point - at, new Point2d(TexturePlacement.CoordinatesAt(found)));
-            }).Strict();
-            (Vector2d along, Vector2d up) = ((read[1].Lengths - read[0].Lengths) / Span, (read[2].Lengths - read[0].Lengths) / Span);
-            Point2d first = read[0].Lengths - Inset * (along + up);
-            return new WallFace([(face[0].At, first), (face[1].At, first + along), (face[2].At, first + up)], read.Map(static row => row.Offset).Strict());
-        }).Strict();
+                return Conversions.Required(sheet.ClosestMeshPoint(at, 0d), subject: at).Map(found => (Offset: found.Point - at, Lengths: new Point2d(TexturePlacement.CoordinatesAt(found))));
+            }).As().Map(read => {
+                (Vector2d along, Vector2d up) = ((read[1].Lengths - read[0].Lengths) / Span, (read[2].Lengths - read[0].Lengths) / Span);
+                Point2d first = read[0].Lengths - Inset * (along + up);
+                return new WallFace([(face[0].At, first), (face[1].At, first + along), (face[2].At, first + up)], read.Map(static row => row.Offset).Strict());
+            })).As();
     }
 
     private IO<Seq<Seq<(Point3d At, Point2d Lengths)>>> Continued(Tolerances tolerances, Mesh wall, Seq<WallFace> faces, double slack)
