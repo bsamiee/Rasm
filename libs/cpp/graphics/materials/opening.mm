@@ -7,6 +7,7 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "graphics/imaging/pixel_format.h"
 #include "library.hpp"
@@ -15,7 +16,6 @@ using data::outcomes::each;
 using graphics::scheduling::Cause;
 using graphics::scheduling::failure;
 using graphics::scheduling::Failure;
-using graphics::scheduling::viewed;
 
 namespace graphics::materials {
 namespace {
@@ -23,11 +23,11 @@ namespace {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto listing_of(const material_shaders& source) -> std::string {
-    const auto stated = viewed(source.listing, source.listing_size);
+    const auto stated = data::outcomes::borrowed(source.listing, source.listing_size);
     const auto* const located = source.path;
     const auto beside = [&] {
         NSData* const held = [NSData dataWithContentsOfURL:file_at(std::filesystem::path{located}.replace_extension(".json").string())];
-        const auto bytes = viewed(static_cast<const char*>(held.bytes), held.length);
+        const auto bytes = data::outcomes::borrowed(static_cast<const char*>(held.bytes), held.length);
         return std::string{bytes.begin(), bytes.end()};
     };
     return !stated.empty() || located == nullptr ? std::string{stated.begin(), stated.end()} : beside();

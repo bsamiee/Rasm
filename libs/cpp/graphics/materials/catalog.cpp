@@ -8,6 +8,7 @@
 #include <format>
 #include <limits>
 
+#include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "records.hpp"
 
@@ -15,7 +16,6 @@ using data::outcomes::each;
 using graphics::scheduling::Cause;
 using graphics::scheduling::failure;
 using graphics::scheduling::Failure;
-using graphics::scheduling::viewed;
 
 namespace graphics::materials {
 namespace {

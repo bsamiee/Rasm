@@ -10,6 +10,7 @@
 #include <ranges>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "forces.h"
 #include "graphics/scheduling/outcome.hpp"
 #include "graphics/scheduling/plan.h"
@@ -51,7 +52,7 @@ template <std::invocable Read>
 auto named(Read read, field_picture_slot* _Nullable slots, std::size_t count) noexcept -> std::size_t {
     try {
         const auto found = std::invoke(read).value_or(std::vector<field_picture_slot>{});
-        std::ranges::copy(found | std::views::take(static_cast<std::ptrdiff_t>(count)), scheduling::viewed(slots, count).begin());
+        std::ranges::copy(found | std::views::take(static_cast<std::ptrdiff_t>(count)), data::outcomes::borrowed(slots, count).begin());
         return found.size();
     } catch (const std::exception&) {
         return 0U;

@@ -8,6 +8,7 @@
 #include <span>
 #include <utility>
 
+#include "data/outcomes/borrowed.hpp"
 #include "graphics/materials/layouts/drawn.h"
 #include "graphics/materials/layouts/unit_list.h"
 #include "graphics/materials/library.hpp"
@@ -193,7 +194,7 @@ auto Environment::hold(scheduling::Storing& storing) -> void {
         storing.outcome = storing.outcome.and_then([&] { return size > 0U ? std::expected<void, scheduling::Failure>{} : std::expected<void, scheduling::Failure>{scheduling::refused(refusal)}; });
         outlines = storing.room<std::byte>(size, MTLResourceStorageModeShared);
         vector_paths_areas(drawing.paths, drawing.rule, drawing.flatness, nullptr, outlines.contents, outlines != nil ? size : 0U, nullptr);
-        const auto stated = scheduling::viewed(drawing.units, count);
+        const auto stated = data::outcomes::borrowed(drawing.units, count);
         units = storing.copy(std::views::indices(count) | std::views::transform([&](std::size_t path) {
             const auto& area = areas[path];
             auto unit = stated.empty() ? material_set_unit{.element = static_cast<std::uint32_t>(path) + 1U} : stated[path];

@@ -5,6 +5,7 @@
 #include <cmath>
 #include <limits>
 
+#include "data/outcomes/borrowed.hpp"
 #include "graphics/imaging/relief/padding.h"
 
 using graphics::scheduling::bytes;
@@ -79,7 +80,8 @@ auto Plane::writable(const Library& library, MTLSize size) const -> bool {
 
 auto Output::over(const Library& library, const material_window& stated) -> Output {
     Output made{
-        .planes = scheduling::viewed(stated.planes, stated.plane_count) | std::views::transform([&](const material_plane& plane) { return Plane{library, plane}; }) | std::ranges::to<std::vector>(),
+        .planes =
+            data::outcomes::borrowed(stated.planes, stated.plane_count) | std::views::transform([&](const material_plane& plane) { return Plane{library, plane}; }) | std::ranges::to<std::vector>(),
         .base = {.x = stated.first.x, .y = stated.first.y},
         .rows = borrowed(stated.rows),
         .row_mask = stated.row_mask,

@@ -66,7 +66,6 @@ using graphics::scheduling::filled;
 using graphics::scheduling::Range;
 using graphics::scheduling::Storing;
 using graphics::scheduling::texture;
-using graphics::scheduling::viewed;
 
 namespace {
 
@@ -144,7 +143,7 @@ struct Found_values {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto points_of(const material_points& stated, Host_object owner) -> Points {
-    auto objects = viewed(stated.objects, stated.object_count) | std::ranges::to<std::vector>();
+    auto objects = data::outcomes::borrowed(stated.objects, stated.object_count) | std::ranges::to<std::vector>();
     const bool named = !objects.empty() && stated.slots != nullptr;
     objects.resize(named ? objects.size() : 1U, material_sampled_object{.slot = 0U, .object = owner.object, .instance = owner.instance, .face = owner.face});
     std::ranges::sort(objects, {}, &material_sampled_object::slot);
@@ -534,7 +533,7 @@ auto material_sampler::reading_tasks(const Points& stated) -> std::vector<Formin
             {{.slot = 2U, .value = Range{.buffer = counts->front()}}, {.slot = 3U, .value = Range{.buffer = counts->back()}}, {.slot = material_pages_buffer, .value = bytes(table)}});
     };
     const auto noted = [=, this] {
-        const auto numbers = [](id<MTLBuffer> buffer) static { return viewed(static_cast<const std::uint32_t*>(buffer.contents), buffer.length / sizeof(std::uint32_t)); };
+        const auto numbers = [](id<MTLBuffer> buffer) static { return data::outcomes::borrowed(static_cast<const std::uint32_t*>(buffer.contents), buffer.length / sizeof(std::uint32_t)); };
         const auto named = static_cast<std::uint32_t>(entries_.size());
         const auto runs = std::views::enumerate(numbers(counts->front()) | std::views::take(closing_runs * named));
         seen_.runs = std::ranges::fold_left(runs, std::vector<Run>{}, [=](std::vector<Run> held, const auto& entry) {
@@ -858,7 +857,7 @@ auto material_sampler_write(material_sampler* sampler,
     material_texel* _Nullable mean,
     const material_error* _Nullable* _Nullable error) noexcept -> material_status {
     return answered(data::outcomes::borrowed(error), contain([&] {
-        const auto stated = viewed(planes, plane_count);
+        const auto stated = data::outcomes::borrowed(planes, plane_count);
         const Request wanted{
             .points = points_of(*points, sampler->domain().owner),
             .output = Output::over(sampler->library(), {.planes = planes, .plane_count = plane_count, .rows = rows, .row_mask = row_mask}),
@@ -888,9 +887,9 @@ auto material_program_sample(
         const std::array planes{image(), image(), image()};
         const auto& [places, steps, output] = planes;
         const auto sampled = [&](const auto& sampler) {
-            const auto asked = viewed(points, count);
+            const auto asked = data::outcomes::borrowed(points, count);
             void* const destination = values;
-            const auto result = viewed(static_cast<std::byte*>(destination), count * sizeof(packed_float4));
+            const auto result = data::outcomes::borrowed(static_cast<std::byte*>(destination), count * sizeof(packed_float4));
             const material_plane plane{.texture = (__bridge void*)output, .lanes = {{.property = property}}};
             const material_points seen{.places = (__bridge void*)places, .steps = (__bridge void*)steps};
             const Request wanted{.points = points_of(seen, {}), .output = Output::over(library, {.planes = &plane, .plane_count = 1U})};

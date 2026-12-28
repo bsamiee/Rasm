@@ -55,7 +55,6 @@ using graphics::scheduling::Cause;
 using graphics::scheduling::contain;
 using graphics::scheduling::failure;
 using graphics::scheduling::Failure;
-using graphics::scheduling::viewed;
 
 namespace {
 
@@ -72,7 +71,7 @@ auto validate_window(const material_bake& bake, const material_window& window, c
     const auto& program = *bake.stages.program;
     const auto& library = *program.library;
     const auto& bounds = bake.domain.bounds;
-    const auto planes = viewed(window.planes, window.plane_count);
+    const auto planes = data::outcomes::borrowed(window.planes, window.plane_count);
     const auto target = output.size();
     const auto reduction = output.reduction;
     const bool inside = window.first.x < bounds.width && window.first.y < bounds.height && std::max(1UZ, target.width) <= (bounds.width - window.first.x) / reduction
@@ -98,8 +97,8 @@ auto graphics::materials::owner_of(std::optional<const material_instance&> insta
 }
 
 auto graphics::materials::instanced(const std::shared_ptr<const Program>& program, std::optional<const material_instance&> instance) -> std::expected<std::shared_ptr<const Program>, Failure> {
-    const auto textures = instance ? viewed(instance->textures, instance->texture_count) : std::span<void* _Nullable const>{};
-    const auto given = instance ? viewed(instance->given, instance->given_count) : std::span<const material_node>{};
+    const auto textures = instance ? data::outcomes::borrowed(instance->textures, instance->texture_count) : std::span<void* _Nullable const>{};
+    const auto given = instance ? data::outcomes::borrowed(instance->given, instance->given_count) : std::span<const material_node>{};
     const auto& library = *program->library;
     const auto& surfaces = program->surfaces;
     const auto read = [&](Built built) {

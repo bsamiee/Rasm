@@ -23,6 +23,7 @@
 #include <span>
 #include <utility>
 
+#include "data/outcomes/borrowed.hpp"
 #include "graphics/imaging/analysis/appearance.h"
 #include "graphics/materials/catalog.hpp"
 #include "graphics/materials/interface.h"
@@ -30,8 +31,6 @@
 #include "graphics/scheduling/pace.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/texture_memory.h"
-
-using graphics::scheduling::viewed;
 
 namespace graphics::materials {
 
@@ -93,19 +92,19 @@ auto bake_of(material_program& program, const material_domain& domain) {
 auto stages_of(const material_library& library) -> std::span<const material_stage> {
     const material_stage* first{};
     const auto count = material_library_stages_read(&library, &first);
-    return viewed(first, count);
+    return data::outcomes::borrowed(first, count);
 }
 
 auto ground_of(const material_library& library) -> packed_float4 {
     const material_channel* first{};
     const auto count = material_library_channels_read(&library, &first);
-    return std::ranges::find(viewed(first, count), material_property_color, &material_channel::property)->unformed;
+    return std::ranges::find(data::outcomes::borrowed(first, count), material_property_color, &material_channel::property)->unformed;
 }
 
 auto chains_of(const material_library& library) -> std::span<const material_chain> {
     const material_chain* first{};
     const auto count = material_library_chains_read(&library, &first);
-    return viewed(first, count);
+    return data::outcomes::borrowed(first, count);
 }
 
 // --- [DOMAIN]
@@ -121,7 +120,7 @@ auto domain_of(material_program& program) -> std::expected<material_domain, std:
     const material_spacing* first{};
     std::size_t count{};
     return done_by([&](const material_error** error) { material_program_spacings_read(&program, &first, &count, error); }).transform([&] {
-        const auto steps = viewed(first, count) | std::views::transform(&material_spacing::steps) | std::ranges::to<std::vector>();
+        const auto steps = data::outcomes::borrowed(first, count) | std::views::transform(&material_spacing::steps) | std::ranges::to<std::vector>();
         const auto stated = material_program_domain_read(&program, 0.0F, columns, columns);
         const auto side = stated.placement.texel * static_cast<float>(columns);
         const auto width = closed(side, material_spacings_across_read(steps.data(), steps.size(), {.width = side, .height = side}));
@@ -147,7 +146,7 @@ auto stored(std::span<const packed_float4> texels, std::uint32_t rows, const std
     const auto size = WebPEncodeRGB(lanes.data(), static_cast<int>(columns), static_cast<int>(rows), static_cast<int>(3U * columns), quality, &first);
     const std::unique_ptr<std::uint8_t, std::constant_wrapper<WebPFree>> held{first};
     std::ofstream target{file, std::ios::binary};
-    std::ranges::copy(viewed(first, size), std::ostreambuf_iterator<char>{target});
+    std::ranges::copy(data::outcomes::borrowed(first, size), std::ostreambuf_iterator<char>{target});
     return size > 0U && target.good() ? std::expected<void, std::string>{} : std::unexpected{std::format("{} was not written", file.string())};
 }
 
@@ -156,7 +155,7 @@ auto stored(std::span<const packed_float4> texels, std::uint32_t rows, const std
 auto shown_by(const material_library& library) -> std::vector<Shown> {
     const auto alone = [](const material_stage& stage) static { return stage.surfaces == 1U && stage.role != material_role_field; };
     const auto presets = [&](const material_stage& stage) {
-        return viewed(stage.presets, stage.preset_count) | std::views::transform([&stage](const material_preset& preset) {
+        return data::outcomes::borrowed(stage.presets, stage.preset_count) | std::views::transform([&stage](const material_preset& preset) {
             return Shown{.stage = stage.name, .name = preset.name, .design = std::format(R"([{{"stage": "{}", "base": "{}"}}])", stage.name, preset.name)};
         });
     };
@@ -171,7 +170,7 @@ auto digest_of(const material_library& library, const Shown& shown, std::string_
     const auto forms = [](std::string_view line, std::string_view family) static { return line.contains(std::format("/materials/{}/", family)); };
     const auto digest = [&](const auto& design) {
         const auto& graph = *material_design_graph_read(design.get());
-        const auto nodes = std::views::concat(viewed(graph.nodes, graph.count), viewed(graph.fields, graph.field_count));
+        const auto nodes = std::views::concat(data::outcomes::borrowed(graph.nodes, graph.count), data::outcomes::borrowed(graph.fields, graph.field_count));
         const auto read = [&](std::string_view line) {
             const auto holds = [&](const material_stage& stage) { return forms(line, stage.family); };
             return std::ranges::none_of(stages, holds) || std::ranges::any_of(nodes, [&](const material_node& node) {

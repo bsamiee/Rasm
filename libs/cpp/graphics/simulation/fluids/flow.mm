@@ -7,8 +7,11 @@
 #include <tuple>
 #include <utility>
 
+#include "data/outcomes/borrowed.hpp"
+
 namespace {
 
+using data::outcomes::borrowed;
 using data::outcomes::each;
 using graphics::scheduling::Argument;
 using graphics::scheduling::bytes;
@@ -23,7 +26,6 @@ using graphics::scheduling::reported;
 using graphics::scheduling::required;
 using graphics::scheduling::Transient;
 using graphics::scheduling::Transients;
-using graphics::scheduling::viewed;
 using graphics::simulation::along;
 using graphics::simulation::Bodies;
 using graphics::simulation::Bound_rows;
@@ -111,7 +113,7 @@ auto driven(const Fluid::Scene& scene, const Moment& moment, float Fluid::Drive:
     return std::ranges::fold_left(scene.drives | std::views::transform(met), 0.0F, [](float held, float next) static { return std::fmax(held, next); });
 }
 
-auto found(const Fluid::State& state, simulation_measure measure) -> float { return viewed(static_cast<const float*>(state.measures.contents), simulation_measures)[measure]; }
+auto found(const Fluid::State& state, simulation_measure measure) -> float { return borrowed(static_cast<const float*>(state.measures.contents), simulation_measures)[measure]; }
 
 }
 
@@ -120,12 +122,12 @@ namespace graphics::simulation {
 // --- [SCENE]
 
 auto Fluid::scene(const simulation_fluid_scene& stated, double frame) const -> std::expected<Scene, Failure> {
-    const auto fed = viewed(stated.sources.first, stated.sources.count);
-    const auto standing = viewed(stated.bodies.first, stated.bodies.count);
+    const auto fed = borrowed(stated.sources.first, stated.sources.count);
+    const auto standing = borrowed(stated.bodies.first, stated.bodies.count);
     const auto& air = stated.air;
     const auto& fuel = stated.fuel;
     const auto reaches = [&](std::size_t list, std::size_t first, std::size_t length) {
-        return std::ranges::any_of(viewed(stated.follows.controls, stated.follows.control_count),
+        return std::ranges::any_of(borrowed(stated.follows.controls, stated.follows.control_count),
             [&](const field_control& control) { return control.rows == list && control.offset < first + length && first < control.offset + control.lanes * sizeof(float); });
     };
     const bool burns = fuel.rate > 0.0F || reaches(0U, offsetof(simulation_fluid_scene, fuel.rate), sizeof(float));
@@ -175,7 +177,7 @@ auto Fluid::scene(const simulation_fluid_scene& stated, double frame) const -> s
                        || inside(bodies_list, standing.size(), sizeof(simulation_body));
             };
             return valid(
-                {{.holds = std::ranges::all_of(viewed(stated.follows.controls, stated.follows.control_count), fits),
+                {{.holds = std::ranges::all_of(borrowed(stated.follows.controls, stated.follows.control_count), fits),
                     .reason = "lie in the fluid, its fuel, its air, a source or a body",
                     .control = "follows.controls"}});
         })

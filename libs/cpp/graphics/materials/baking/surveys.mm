@@ -18,7 +18,6 @@
 using graphics::scheduling::bytes;
 using graphics::scheduling::filled;
 using graphics::scheduling::required;
-using graphics::scheduling::viewed;
 
 namespace graphics::materials {
 
@@ -70,7 +69,8 @@ auto erosion_bytes(const Domain& domain, const Relief_erosion& stated) -> Held_b
         const auto taken = [&](const scheduling_resource& plane) {
             return plane.source == source ? static_cast<double>(plane.extent[0]) * plane.extent[1] * static_cast<double>(texel_bytes(static_cast<MTLPixelFormat>(plane.format))) : 0.0;
         };
-        return std::ranges::fold_left(viewed(planned.resources, planned.resource_count) | std::views::transform(taken), 0.0, std::plus{}) / (static_cast<double>(request.width) * request.height);
+        return std::ranges::fold_left(data::outcomes::borrowed(planned.resources, planned.resource_count) | std::views::transform(taken), 0.0, std::plus{})
+               / (static_cast<double>(request.width) * request.height);
     };
     return {.kept = held(scheduling_source_caller), .working = held(scheduling_source_scratch)};
 }

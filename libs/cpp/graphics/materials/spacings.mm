@@ -42,7 +42,6 @@ using graphics::scheduling::Failure;
 using graphics::scheduling::Pass;
 using graphics::scheduling::Range;
 using graphics::scheduling::Schedule;
-using graphics::scheduling::viewed;
 
 #pragma clang assume_nonnull begin
 
@@ -365,7 +364,7 @@ auto measured(const Program& program) -> std::expected<Spacing_rows, Failure> {
     const auto run = [&] { return library.queue->submit([&](Schedule& schedule) { return each(variants, [&](const Variant_buffers& made) { return schedule.run(std::span{made.passes}); }); }); };
     const auto read = [&] {
         const auto steps = variants | std::views::transform([](const Variant_buffers& made) static {
-            return viewed(static_cast<const Pattern_steps*>(made.steps.contents), made.passes.size() * material_stated_steps_limit);
+            return data::outcomes::borrowed(static_cast<const Pattern_steps*>(made.steps.contents), made.passes.size() * material_stated_steps_limit);
         }) | std::ranges::to<std::vector>();
         return spacing_rows(std::move(records), steps);
     };
@@ -410,11 +409,11 @@ auto material_spacing_fit_read(Pattern_steps steps, material_tile tile) noexcept
 }
 
 auto material_spacings_across_read(const Pattern_steps* _Nullable patterns, size_t count, material_tile tile) noexcept -> material_tile_sizes {
-    return sizes_near(viewed(patterns, count), Side::across, tile.width, tile.stretch);
+    return sizes_near(data::outcomes::borrowed(patterns, count), Side::across, tile.width, tile.stretch);
 }
 
 auto material_spacings_down_read(const Pattern_steps* _Nullable patterns, size_t count, material_tile tile) noexcept -> material_tile_sizes {
-    return sizes_near(viewed(patterns, count), Side::down, tile.height, tile.stretch);
+    return sizes_near(data::outcomes::borrowed(patterns, count), Side::down, tile.height, tile.stretch);
 }
 
 auto material_spacing_value_read(Pattern_steps steps, material_spacing_number number, material_tile tile) noexcept -> material_spacing_value {
