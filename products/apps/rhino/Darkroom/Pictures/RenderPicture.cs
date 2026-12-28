@@ -127,13 +127,9 @@ internal static class RenderPicture {
 
     private static IO<TextureLease> Captured(Workspace workspace, ViewportCapture capture, Func<MetalRenderer, IO<Fin<TextureLease>>> drawn,
         Option<ComparisonPage> page = default, Option<StyleRevision> appearance = default)
-        => from scene in workspace.Picture.SceneStamp.Match(Some: IO.pure, None: () => DocumentStamp.Of(workspace.Document))
-           from texture in PictureCache.Of(workspace.Document).GetOrCapture(new CaptureKey(capture, scene, page, appearance), () =>
-               from renderer in MetalRenderer.Default
-               from pixels in drawn(renderer)
-               from uploaded in IO.lift(pixels)
-               select uploaded)
-           select texture;
+        => workspace.Picture.SceneStamp.Match(Some: IO.pure, None: () => DocumentStamp.Of(workspace.Document))
+            .Bind(scene => PictureCache.Of(workspace.Document).GetOrCapture(new CaptureKey(capture, scene, page, appearance),
+                () => MetalRenderer.Default.Bind(drawn).Bind(static pixels => IO.lift(pixels))));
 
     public static IO<ImageSource> Film(Workspace workspace, Effect effect, DifferenceGain gain, bool lightTheme, SKSizeI size)
         => from frame in IO.lift(workspace.Picture.RequiredFrame)
@@ -231,7 +227,7 @@ internal static class RenderPicture {
             static Picture Display(EffectGraph picture) => new Picture.Retained(picture.Root.Converted(picture.Context.Encoding, ColorEncoding.Srgb));
         });
 
-    private static Picture Contours(EffectGraph graph) {
+    private static Picture.Positional Contours(EffectGraph graph) {
         EffectContext context = graph.Context.Shown(DisplayDevice.Srgb);
         (Picture light, EffectContext scene) = graph.LightStep;
         Picture basePicture = graph.Root.Converted(graph.Context.Encoding, context.Encoding);
