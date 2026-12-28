@@ -601,12 +601,7 @@ typedef struct rhino_burst {
 
 typedef enum rhino_inset_filter : uint32_t { rhino_inset_filter_automatic, rhino_inset_filter_nearest, rhino_inset_filter_linear } rhino_inset_filter;
 
-typedef enum __attribute__((flag_enum)) rhino_inset_flags : uint32_t {
-    rhino_inset_flags_none = 0U,
-    rhino_inset_flags_associated_alpha = 1U << 0U,
-    rhino_inset_flags_annotations = 1U << 1U,
-    rhino_inset_flags_selection = 1U << 2U
-} rhino_inset_flags;
+typedef enum rhino_inset_source : uint32_t { rhino_inset_source_model, rhino_inset_source_drawing, rhino_inset_source_texture } rhino_inset_source;
 
 typedef struct rhino_inset_layer {
     rhino_uuid mode;
@@ -615,27 +610,52 @@ typedef struct rhino_inset_layer {
     rhino_color ink;
 } rhino_inset_layer;
 
+typedef struct rhino_inset_model {
+    rhino_uuid viewport;
+    rhino_uuid mode;
+    rhino_scalar minimum;
+    rhino_range edge;
+    rhino_range camera_axes;
+    rhino_range objects;
+    rhino_range geometry;
+    rhino_range layers;
+    rhino_range section;
+    rhino_handle annotations;
+    bool selection;
+    uint8_t reserved[3];
+} rhino_inset_model;
+
+typedef struct rhino_inset_drawing {
+    rhino_vector2d sample;
+    rhino_handle drawing;
+    bool associated_alpha;
+    uint8_t reserved[3];
+} rhino_inset_drawing;
+
+typedef struct rhino_inset_texture {
+    rhino_vector2d sample;
+    const void* texture;
+    bool associated_alpha;
+    uint8_t reserved[7];
+} rhino_inset_texture;
+
+typedef union rhino_inset_data {
+    rhino_inset_model model;
+    rhino_inset_drawing drawing;
+    rhino_inset_texture texture;
+} rhino_inset_data;
+
 typedef struct rhino_inset {
+    rhino_inset_data data;
     rhino_place center;
     rhino_scalar zoom;
     rhino_scalar radius;
     rhino_range places;
-    rhino_range edge;
-    rhino_scalar minimum;
-    rhino_uuid viewport;
-    rhino_uuid mode;
-    rhino_range objects;
-    rhino_range layers;
-    rhino_range section;
-    rhino_vector2d sample;
-    const void* _Nullable texture;
-    rhino_handle image;
+    rhino_range anchor;
     uint32_t clip;
     rhino_inset_filter filter;
-    rhino_inset_flags flags;
-    rhino_range camera_axes;
-    rhino_range geometry;
-    rhino_range anchor;
+    rhino_inset_source source;
+    uint32_t reserved;
 } rhino_inset;
 
 typedef enum rhino_picture_projection : uint32_t {

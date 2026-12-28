@@ -275,6 +275,19 @@ inline auto inset_clip(const Rows& rows [[clang::lifetimebound]], const rhino_in
     return inset.clip == 0U ? std::nullopt : as<ON_Curve>(rows.geometries[inset.clip - 1U]);
 }
 
+template <typename Cases>
+constexpr auto visit_source(const rhino_inset& inset, const Cases& cases) -> std::invoke_result_t<const Cases&, const rhino_inset_model&> {
+    switch (inset.source) {
+    case rhino_inset_source_model:
+        return std::invoke(cases, inset.data.model);
+    case rhino_inset_source_drawing:
+        return std::invoke(cases, inset.data.drawing);
+    case rhino_inset_source_texture:
+        return std::invoke(cases, inset.data.texture);
+    }
+    __builtin_verbose_trap("widgets", "inset source outside rhino_inset_source");
+}
+
 inline auto drag_of(const Rows& rows [[clang::lifetimebound]], std::optional<std::uint32_t> part) -> std::optional<const rhino_drag&> {
     return rows.part_at(part).and_then([&rows](const rhino_part& row) { return data::outcomes::borrowed(row.input.kind == rhino_input_kind_hold ? &rows.drags[row.input.drag] : nullptr); });
 }

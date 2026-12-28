@@ -476,15 +476,16 @@ auto insets_of(const Reader& reader, const View& view, std::uint32_t primitive, 
     const double dpi = reader.evaluation().dpi;
     const double radius = evaluate(reader, inset.radius) * dpi;
     const double limit = evaluate(reader, inset.zoom);
-    const auto edge = places_of(reader, inset.edge);
-    const double minimum = evaluate(reader, inset.minimum);
+    const auto model = borrowed(inset.source == rhino_inset_source_model ? &inset.data.model : nullptr);
+    const auto edge = places_of(reader, model.transform(&rhino_inset_model::edge).value_or(rhino_range{}));
+    const double minimum = model.transform([&reader](const rhino_inset_model& held) { return evaluate(reader, held.minimum); }).value_or(0.0);
     const ON_3dPoint center = place_of(reader, inset.center);
     const ON_3dPoint& anchor = reader.cache(primitive).anchor;
     const ON_2dVector half{radius, radius};
     const auto places = slice(reader.rows().label_places, inset.places);
     const auto positioned = [&](std::uint32_t copy) -> std::optional<Candidate> {
-        const ON_Xform model = reader.placement().frame.placed(copy);
-        const View placed = view_in(view, model);
+        const ON_Xform transform = reader.placement().frame.placed(copy);
+        const View placed = view_in(view, transform);
         return screen_at(placed, anchor).and_then([&](const ON_2dPoint& origin) -> std::optional<Candidate> {
             const auto fit = [&] {
                 return screen_at(placed, center)
@@ -513,7 +514,7 @@ auto insets_of(const Reader& reader, const View& view, std::uint32_t primitive, 
                 });
                 return ranked(reader,
                     view,
-                    model * anchor,
+                    transform * anchor,
                     {.options = std::move(options), .origin = origin, .zoom = zoom, .primitive = primitive, .run = copy, .priority = std::numeric_limits<std::int32_t>::max(), .claim = Claim::inset});
             };
             return ON_IsValidPositiveNumber(zoom) && (edge.empty() || zoom >= minimum) ? located() : std::nullopt;
