@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from enum import auto, IntEnum
 from functools import cached_property, partial
 from itertools import accumulate
+import logging
 from time import perf_counter
 from typing import Annotated, Final, Self
 
@@ -93,7 +94,9 @@ class PreviewQueue:
         context, start = bpy.context, perf_counter()
         for feed in tuple(feed for feed, stale in self._stale.items() if stale):
             self._stale[feed] = False
-            asked = {(feed, place): job for place, job in self.addon.log.to_option(feed(self.addon, context)).default_value({}).items()}
+            requested = feed(self.addon, context)
+            self.addon.log.record(requested.swap().default_value(()), level=logging.WARNING)
+            asked = {(feed, place): job for place, job in requested.default_value({}).items()}
             self._jobs = {at: job for at, job in self._jobs.items() if at[0] != feed or at in asked} | asked
         playing = self.addon.scheduler.playing
         limits = self.addon.log.to_option(PREVIEW_BUDGET.read(self.addon)).to_optional()
@@ -196,7 +199,7 @@ class PictureFeed[K: Hashable, R: Hashable, V](msgspec.Struct, frozen=True, kw_o
     def _make(self, addon: Addon, place: K, request: R, /) -> Outcome[None]:
         results = self._results[addon]
         results.finished[request] = made = self.make(addon, place, request)
-        addon.log.faults(made)
+        addon.log.record(made.swap().default_value(()), level=logging.WARNING)
         self._forget(results)
         return results.changed.fired()
 
