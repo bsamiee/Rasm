@@ -794,12 +794,14 @@ auto expected_units(std::span<const Unit_search> searches) -> material_unit_tota
 
 // --- [RESULTS]
 
+auto unit_address(const material_set_unit& unit) {
+    const auto [along, course, leaf] = std::to_array(unit.address);
+    return std::tuple{unit.region, course, along, leaf, unit.element, unit.zone};
+}
+
 auto arranged(std::span<const material_set_unit> units, std::span<const material_set_corner> corners) -> Set_units {
     Set_units made{.units = units | std::ranges::to<std::vector>()};
-    std::ranges::sort(made.units, {}, [](const material_set_unit& unit) static {
-        const auto [along, course, leaf] = std::to_array(unit.address);
-        return std::tuple{unit.region, course, along, leaf, unit.element, unit.piece};
-    });
+    std::ranges::sort(made.units, {}, unit_address);
     made.corners.reserve(corners.size());
     std::ranges::for_each(made.units, [&](material_set_unit& unit) {
         const auto first = static_cast<std::uint32_t>(made.corners.size());
@@ -986,17 +988,18 @@ auto crossing_of(const Joint_side& side, simd_double2 at, simd_double2 normal) -
 auto joints_of(const Unit_lists& lists, const Layout_record& record, simd_double2 repeat, double widest) -> std::vector<material_set_joint> {
     const auto& found = lists.nominal;
     const auto placed = lists.placed ? joint_sides(*lists.placed) : std::vector<Joint_side>{};
-    const auto address = [](const material_set_unit& unit) static { return std::tuple{unit.region, unit.element, unit.zone, std::to_array(unit.address), unit.piece}; };
-    const auto located = [&](std::size_t index) { return std::pair{address(lists.faces().units[index]), index}; };
-    const auto positions = std::views::indices(lists.placed ? lists.placed->units.size() : 0UZ) | std::views::transform(located) | std::ranges::to<std::map>();
-    const auto position = [&](std::size_t index) { return lists.placed ? data::outcomes::find(positions, address(found.units[index])).value_or(placed.size()) : index; };
-    const auto distance = [&](std::size_t index, simd_double2 at, simd_double2 normal) {
-        const auto met = std::ranges::equal_range(placed, index, {}, &Joint_side::unit);
-        const auto nearest = [&](double held, const Joint_side& side) {
-            const auto next = crossing_of(side, at, normal);
-            return std::abs(next) < std::abs(held) ? next : held;
+    const auto address = [&](const Joint_side& side) { return unit_address(lists.faces().units[side.unit]); };
+    const auto crossing = [&](std::size_t index, simd_double2 at, simd_double2 normal) {
+        struct Hit {
+            double distance;
+            std::size_t unit;
         };
-        return std::ranges::fold_left(met, double{none}, nearest);
+        const auto met = std::ranges::equal_range(placed, unit_address(found.units[index]), {}, address);
+        const auto nearest = [&](Hit held, const Joint_side& side) {
+            const auto next = crossing_of(side, at, normal);
+            return std::abs(next) < std::abs(held.distance) ? Hit{next, side.unit} : held;
+        };
+        return std::ranges::fold_left(met, Hit{none, index}, nearest);
     };
     const auto own = joint_sides(found);
     auto sides = repeated(own, repeat);
@@ -1057,8 +1060,6 @@ auto joints_of(const Unit_lists& lists, const Layout_record& record, simd_double
         const auto [from, to, bulge] = side.bulge == 0.0 ? straight() : rounded();
         const auto entry = std::size_t{std::max(side.joint, other.joint)};
         const auto number = entry > 0U && entry <= record.joints.size() ? record.joints[entry - 1U] : 0U;
-        const auto first = position(side.unit);
-        const auto second = position(other.unit);
         const material_set_joint drawn{
             .joint_name = called(record, number),
             .from = from,
@@ -1067,7 +1068,7 @@ auto joints_of(const Unit_lists& lists, const Layout_record& record, simd_double
             .width = static_cast<float>(pair.gap),
             .joint = number,
             .region = found.units[side.unit].region,
-            .units = {static_cast<std::uint32_t>(first), static_cast<std::uint32_t>(second)}
+            .units = {static_cast<std::uint32_t>(side.unit), static_cast<std::uint32_t>(other.unit)}
         };
         const auto laid = [&] -> std::optional<material_set_joint> {
             const auto offset = other.from - own[pair.second % own.size()].from;
@@ -1081,21 +1082,35 @@ auto joints_of(const Unit_lists& lists, const Layout_record& record, simd_double
                     return std::pair{side.center() + radial, simd_normalize(radial) * way};
                 };
                 const auto [at, normal] = side.bulge != 0.0 ? turned() : std::pair{side.from + along * side.along, side.outward()};
-                const auto a = distance(first, at, normal);
-                const auto b = distance(second, at + pair.gap * normal - offset, -normal);
-                return std::pair{0.5 * (a - b) * normal, pair.gap - a - b};
+                const auto a = crossing(side.unit, at, normal);
+                const auto b = crossing(other.unit, at + pair.gap * normal - offset, -normal);
+                struct Section {
+                    double shift;
+                    double gap;
+                    std::size_t first;
+                    std::size_t second;
+                };
+                return Section{0.5 * (a.distance - b.distance), pair.gap - a.distance - b.distance, a.unit, b.unit};
             };
             const auto mid = center(0.5);
             const auto shifted = [&](packed_float2 end, double share) {
                 const auto near = center(share);
-                const auto by = std::isfinite(near.second) ? near.first : mid.first;
-                return packed_float2{end.x + static_cast<float>(by.x), end.y + static_cast<float>(by.y)};
+                const auto by = std::isfinite(near.gap) && near.first == mid.first && near.second == mid.second ? near.shift : mid.shift;
+                const simd_double2 point{double{end.x}, double{end.y}};
+                const auto normal = side.bulge == 0.0 ? side.outward() : std::copysign(1.0, side.bulge) * simd_normalize(point - side.center());
+                const auto moved = point + by * normal;
+                return packed_float2{static_cast<float>(moved.x), static_cast<float>(moved.y)};
             };
-            auto joint = drawn;
-            joint.width = static_cast<float>(std::max(0.0, mid.second));
-            joint.from = shifted(drawn.from, 0.125);
-            joint.to = shifted(drawn.to, 0.875);
-            return std::isfinite(mid.second) ? std::optional{joint} : std::nullopt;
+            const auto joined = [&] {
+                auto joint = drawn;
+                joint.units[0] = static_cast<std::uint32_t>(mid.first);
+                joint.units[1] = static_cast<std::uint32_t>(mid.second);
+                joint.width = static_cast<float>(std::max(0.0, mid.gap));
+                joint.from = shifted(drawn.from, 0.125);
+                joint.to = shifted(drawn.to, 0.875);
+                return joint;
+            };
+            return std::isfinite(mid.gap) ? std::optional{joined()} : std::nullopt;
         };
         return lists.placed ? laid() : std::optional{drawn};
     };
