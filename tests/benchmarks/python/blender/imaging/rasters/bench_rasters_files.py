@@ -3,7 +3,6 @@
 from functools import partial
 from pathlib import Path
 
-from expression import Some
 import numpy
 from numpy.typing import NDArray
 import OpenEXR
@@ -49,7 +48,7 @@ def test_layers_delivered(benchmark: BenchmarkFixture, ocio_config: PyOpenColorI
     """Writes a frame and a group of three masked grades over it as a layered TIFF, which another reader gives back."""
     alpha = numpy.rint(render_plate[..., 3] * 255).astype(numpy.uint8)
     base = numpy.rint(numpy.clip(render_plate[..., :3], 0, 1) * 255).astype(numpy.uint8)
-    grades = tuple(PixelLayer(name=f"Grade {step}", color=base // (step + 1), alpha=alpha, mask=Some(numpy.roll(alpha, 20 * step, axis=1)), opacity=step / 4) for step in (1, 2, 3))
+    grades = tuple(PixelLayer(name=f"Grade {step}", color=base // (step + 1), alpha=alpha, mask=numpy.roll(alpha, 20 * step, axis=1), opacity=step / 4) for step in (1, 2, 3))
     document = Document(
         layers=(PixelLayer(name="Base", color=base, alpha=alpha), LayerGroup(name="Grades", layers=grades)),
         composite=numpy.concatenate((base, alpha[..., None]), axis=-1),
