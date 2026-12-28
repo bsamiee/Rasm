@@ -246,7 +246,7 @@ struct Stamp {
 
     auto inside() const -> bool {
         const auto bounds = figure.bounds;
-        const auto reach = [&](double x, double y) { return rotated({along_axis(x), y * width * reflection}, angle).x; };
+        const auto reach = [&](double x, double y) { return rotated(simd_double2{along_axis(x), y * width * reflection}, angle).x; };
         const auto [low, high] =
             std::ranges::minmax(std::array{reach(bounds.low.x, bounds.low.y), reach(bounds.low.x, bounds.high.y), reach(bounds.high.x, bounds.low.y), reach(bounds.high.x, bounds.high.y)});
         return run.wraps || run.brush.row.whole == 0U || (interval.at + low >= interval.first && interval.at + high <= interval.last);
@@ -304,7 +304,7 @@ struct Stamp {
     }
 
     auto map(simd_double2 at) const -> simd_double2 {
-        const auto local = rotated({along_axis(at.x), at.y * width * reflection}, angle);
+        const auto local = rotated(simd_double2{along_axis(at.x), at.y * width * reflection}, angle);
         const auto& row = run.brush.row;
         const auto tangent = wide(anchor.tangent);
         const auto rigid = [&] {
