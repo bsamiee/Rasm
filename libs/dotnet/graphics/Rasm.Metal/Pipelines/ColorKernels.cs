@@ -126,6 +126,7 @@ internal static class ColorKernels {
                 metal_table_texture Read(FrameStatistic statistic) => statistics.Exists(stat => stat.Equals(statistic))
                     ? bind(Statistic(input, statistic, receptor.Working)) : default;
             })),
+            ColorTransform.Night { Sight: var sight, Working: var working } => Call(KernelRecord.Of(sight.Parameters(working))),
             ColorTransform.Film film => Call(KernelRecord.Of(bind => new Film_parameters { table = bind(film.Table) })),
             ColorTransform.Sequence sequence => sequence.Steps.Bind(step => Encode(step, input)),
         };
@@ -154,14 +155,9 @@ internal static class ColorKernels {
         Vector4[] texels = new Vector4[InternalMetalTypes.imaging_tone_table_rows * InternalMetalTypes.imaging_tone_table_width];
         fixed (Vector4* written = texels) {
             uint count = ((delegate* unmanaged<imaging_tone_zones, Grading_style_code, Vector4*, uint>)BundledNativeLibrary.Export(nameof(InternalMetalTypes.imaging_tone_zones_table)))(
-                new() {
-                    blacks = Zone(tone.Blacks), shadows = Zone(tone.Shadows), midtones = Zone(tone.Midtones), highlights = Zone(tone.Highlights), whites = Zone(tone.Whites),
-                    contrast = tone.SContrast,
-                }, style, written);
+                tone.Parameters(), style, written);
             return (Picture.Table(texels, InternalMetalTypes.imaging_tone_table_width).ThrowIfFail(), count);
         }
-
-        static imaging_tone_zone Zone(GradingRgbmsw zone) => new() { red = zone.Red, green = zone.Green, blue = zone.Blue, master = zone.Master, start = zone.Start, width = zone.Width };
     }
 
     private static Picture Knotted(Seq<(Arr<Vector3> Knots, Option<float> Period)> curves)

@@ -113,12 +113,6 @@ public static partial class ShaderTypes {
         }
     }
 
-    internal static Grading_style_parameters Parameters(this GradingStyle style)
-        => new() {
-            saturation_scale = style.SaturationScale, style = style.Map(log: Grading_style_code.log, linear: Grading_style_code.linear, video: Grading_style_code.video),
-            encoding = style.Encoding.Map(static encoding => encoding.Parameters()).IfNone(new Log_curve_parameters()),
-        };
-
     public static shading_camera_lens Parameters(this LensProjection lens)
         => (lens, new shading_camera_lens { width = (uint)lens.Extent.Width, height = (uint)lens.Extent.Height }) switch {
             (LensProjection.Rectilinear shape, var header) => Windowed(header with { kind = shading_camera_projection.rectilinear }, shape.Window, shape.Distortion),

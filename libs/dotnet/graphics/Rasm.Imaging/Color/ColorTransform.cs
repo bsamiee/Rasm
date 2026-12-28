@@ -99,6 +99,8 @@ public sealed record LogCurve(
         => new(logBase, logSideSlope, logSideOffset, linSideSlope, linSideOffset,
             Some((linSideBreak, linearSlope.IfNone(() => logSideSlope * linSideSlope / ((linSideSlope * linSideBreak + linSideOffset) * float.Log(logBase))))));
 
+    internal static LogCurve Default { get; } = Of(default(Log_curve_parameters));
+
     internal static LogCurve Of(Log_curve_parameters stated)
         => new(2f, stated.log2_slope, stated.log_side_offset, stated.linear_side_slope, stated.linear_side_offset,
             stated.has_camera is 0u ? None : Some((stated.linear_side_break, stated.linear_slope)));
@@ -243,6 +245,8 @@ public closed record ColorTransform {
 
     public sealed record Wheels(ColorWheels Grade, Gamut Working) : ColorTransform;
 
+    public sealed record Night(NightSight Sight, Gamut Working) : ColorTransform;
+
     public sealed record Ramp(RampTable Colors, Gamut Working, ColorTransform TableEncoding) : ColorTransform {
         [Description("Lightness, the cube root of luminance, at the first and last color")] public LevelRange Lightness { get; init; } = new(0f, 1f);
     }
@@ -275,7 +279,7 @@ public closed record ColorTransform {
             ],
             Sequence sequence => sequence.Steps.Bind(static step => step.Statistics).Distinct(),
             Cube or ChannelCurve or Affine or Range or Log or Exponent or Cdl or FixedFunction or Transfer or GamutCompression or Primary or Tone
-                or RgbCurve or HueCurve or HueRange or Moves or GamutFit or SelectiveColor or Wheels or Ramp or Aces or Eetf or Film => [],
+                or RgbCurve or HueCurve or HueRange or Moves or GamutFit or SelectiveColor or Wheels or Night or Ramp or Aces or Eetf or Film => [],
         };
 
     protected virtual bool PrintMembers(StringBuilder builder) => false;
@@ -316,7 +320,7 @@ public closed record ColorTransform {
             Aces aces => aces with { Inverted = !aces.Inverted },
             ToneCurve { Statistics.IsEmpty: true } curve => curve with { Inverted = !curve.Inverted },
             Sequence sequence => sequence.Steps.Rev().Traverse(static step => step.Inverse()).As().Map(Of),
-            Cube or FixedFunction or Primary or Tone or RgbCurve or HueCurve or HueRange or Moves or SelectiveColor or Wheels or Ramp or ToneCurve or Eetf
+            Cube or FixedFunction or Primary or Tone or RgbCurve or HueCurve or HueRange or Moves or SelectiveColor or Wheels or Night or Ramp or ToneCurve or Eetf
                 or Photoreceptor or Film => Fault.Of(ImagingReason.NoInverse, this),
         };
 
