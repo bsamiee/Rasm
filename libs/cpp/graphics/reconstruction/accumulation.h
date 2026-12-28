@@ -35,7 +35,7 @@ struct Surface {
     float4 normal;
 
     template <typename Distance>
-    static auto lean(const Distance distance, const float here) -> float2 {
+    static auto lean(const Distance& distance, const float here) -> float2 {
         const auto toward = [&](const int2 step) {
             const float next = here / distance(step);
             const float2 slopes(1.0F - next, next - here / distance(2 * step));
@@ -80,8 +80,8 @@ struct Neighborhood {
     static auto offset(const uint tap) -> int3 { return int3(uint3(tap % 3U, tap / 3U % 3U, tap / 9U)) - int3(1, 1, int(Taps / 27U)); }
 
     template <typename Value>
-    auto sum(const Value value) const {
-        return fold(Steps<Taps>(), decltype(value(float4(0.0F), 0.0F))(0.0F), [&](const uint tap, const auto held) {
+    auto sum(const Value& value) const {
+        return fold(Steps<Taps>(), decltype(value(float4(0.0F), 0.0F))(0.0F), [&](const uint tap, const auto& held) {
             const int3 tent = 2 - int3(metal::abs(offset(tap)));
             const float weight = float(tent.x * tent.y * tent.z);
             return present(levels[tap]) ? held + value(levels[tap], weight) * weight : held;
