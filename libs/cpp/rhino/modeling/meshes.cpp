@@ -28,6 +28,7 @@
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/overloaded.hpp"
 #include "data/outcomes/requirements.hpp"
+#include "data/outcomes/traversal.hpp"
 #include "results.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
@@ -46,6 +47,7 @@ using data::outcomes::all;
 using data::outcomes::borrowed;
 using data::outcomes::build_from;
 using data::outcomes::decode_optional;
+using data::outcomes::iterate;
 using data::outcomes::Overloaded;
 using data::outcomes::present;
 using data::outcomes::require;
@@ -217,7 +219,10 @@ auto combine(const ON_SimpleArray<const ON_Mesh*>& first,
     reporter.SetSynchronousProgressCallbackFunction(
         [](ON__UINT_PTR share, double fraction) static noexcept {
             const std::atomic_ref done{*std::bit_cast<double*>(share)};
-            done.store(std::max(done.load(std::memory_order::relaxed), fraction), std::memory_order::relaxed);
+            const auto _ = iterate(done.load(std::memory_order::relaxed), [&](double held) {
+                auto seen = held;
+                return held >= fraction || done.compare_exchange_weak(seen, fraction, std::memory_order::relaxed) ? std::nullopt : std::optional{seen};
+            });
         },
         std::bit_cast<ON__UINT_PTR>(request.share));
     return values::Cancellation{request.cancellation}.run([&](ON_Terminator* stop) {
