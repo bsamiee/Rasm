@@ -103,6 +103,12 @@ public:
         return added(content);
     }
 
+    auto result(std::uint32_t role, scheduling_resource content) -> Resource {
+        content.source = scheduling_source_caller;
+        content.role = role;
+        return placed(content).written;
+    }
+
     auto kept(std::uint32_t pair, scheduling_resource content) -> Kept {
         content.pair = pair;
         content.source = scheduling_source_next;
@@ -121,36 +127,47 @@ public:
 
     auto run(scheduling_pass pass, std::span<const scheduling_resource> outputs, const Reads& reads = {}) -> std::vector<Resource> {
         std::vector<Resource> results{};
-        std::vector<scheduling_argument> arguments{};
+        std::vector<Resource> targets{};
         std::ranges::for_each(outputs, [&](const scheduling_resource& output) {
-            const auto [written, read] = placed(output);
+            const auto [written, read] = present(output) ? placed(output) : Placed{};
             results.push_back(read);
-            arguments.push_back(bound(arguments, written, scheduling_access_written));
+            targets.push_back(written);
         });
-        std::ranges::for_each(reads.resources, [&](Resource read) { arguments.push_back(bound(arguments, read, scheduling_access_read)); });
-        pass.grid[0] = pass.grid[0] != 0U || outputs.empty() ? pass.grid[0] : spread_over(pass, outputs.front());
-        add(pass, std::move(arguments), reads);
+        pass = pass.grid[0] != 0U || outputs.empty() ? pass : spread_over(pass, outputs.front());
+        update(pass, targets, reads, scheduling_access_written);
         return results;
     }
 
     auto run(const scheduling_pass& pass, const scheduling_resource& output, const Reads& reads = {}) -> Resource { return run(pass, std::span{&output, 1UZ}, reads).front(); }
 
+    auto update(const scheduling_pass& pass, std::span<const Resource> targets, const Reads& reads = {}, scheduling_access access = scheduling_access_updated) -> void {
+        std::vector<scheduling_argument> arguments{};
+        std::ranges::for_each(targets, [&](Resource target) { arguments.push_back(bound(arguments, target, access)); });
+        std::ranges::for_each(reads.resources, [&](Resource read) { arguments.push_back(bound(arguments, read, scheduling_access_read)); });
+        add(pass, std::move(arguments), reads);
+    }
+
+    auto update(const scheduling_pass& pass, Resource target, const Reads& reads = {}, scheduling_access access = scheduling_access_updated) -> void {
+        update(pass, std::span{&target, 1UZ}, reads, access);
+    }
+
     auto add(const scheduling_pass& pass, std::vector<scheduling_argument> arguments, const Reads& reads = {}) -> void {
-        const auto first = taken(arguments, scheduling_argument_kind_buffer);
-        std::ranges::for_each(reads.records, [&](const Record& record) {
-            arguments.push_back({.kind = scheduling_argument_kind_record, .slot = first + taken(arguments, scheduling_argument_kind_record), .size = record.bytes.size()});
-        });
-        std::ranges::transform(reads.handles, std::back_inserter(arguments), [first](const Handle& handle) {
-            return scheduling_argument{
-                .kind = scheduling_argument_kind_handle, .slot = first + static_cast<std::uint32_t>(handle.record), .resource = std::to_underlying(handle.texture), .offset = handle.offset
-            };
+        const auto slots = free_slots(arguments, reads.records.size());
+        const auto is_stated = [](const Record& record) static { return !record.bytes.empty(); };
+        std::ranges::transform(
+            std::views::zip(slots, reads.records) | std::views::filter([&](const auto& row) { return is_stated(std::get<1>(row)); }), std::back_inserter(arguments), [](const auto& row) static {
+                const auto& [slot, record] = row;
+                return scheduling_argument{.kind = scheduling_argument_kind_record, .slot = slot, .size = record.bytes.size()};
+            });
+        std::ranges::transform(reads.handles, std::back_inserter(arguments), [&slots](const Handle& handle) {
+            return scheduling_argument{.kind = scheduling_argument_kind_handle, .slot = slots[handle.record], .resource = std::to_underlying(handle.texture), .offset = handle.offset};
         });
         steps_.push_back(
             {.pass = pass,
                 .linked = listed(pass.linked, pass.linked_count),
                 .constants = listed(pass.constants, pass.constant_count),
                 .arguments = std::move(arguments),
-                .records = reads.records,
+                .records = reads.records | std::views::filter(is_stated) | std::ranges::to<std::vector>(),
                 .draw = pass.draw != nullptr ? std::optional{Drawn{*pass.draw}} : std::nullopt});
     }
 
@@ -237,11 +254,21 @@ private:
         return static_cast<std::uint32_t>(std::ranges::count(arguments, kind, &scheduling_argument::kind));
     }
 
-    static auto spread_over(scheduling_pass& pass, const scheduling_resource& output) -> std::uint32_t {
+    static auto free_slots(std::span<const scheduling_argument> arguments, std::size_t count) -> std::vector<std::uint32_t> {
+        const auto is_free = [arguments](std::uint32_t slot) {
+            return std::ranges::none_of(arguments, [slot](const scheduling_argument& argument) { return argument.kind == scheduling_argument_kind_buffer && argument.slot == slot; });
+        };
+        return std::views::indices(static_cast<std::uint32_t>(arguments.size() + count)) | std::views::filter(is_free) | std::views::take(count) | std::ranges::to<std::vector>();
+    }
+
+    static constexpr auto present(const scheduling_resource& output) -> bool { return output.extent[0] != 0U || output.bytes != 0U; }
+
+    static auto spread_over(scheduling_pass pass, const scheduling_resource& output) -> scheduling_pass {
+        pass.grid[0] = output.extent[0];
         pass.grid[1] = output.extent[1];
-        pass.grid[2] = std::max(output.kind == scheduling_resource_kind_volume ? output.extent[2] : 1U, 1U);
-        pass.cut = scheduling_axis_flags_x | scheduling_axis_flags_y | scheduling_axis_flags_z;
-        return output.extent[0];
+        pass.grid[2] = std::max({pass.grid[2], output.kind == scheduling_resource_kind_volume ? output.extent[2] : 0U, 1U});
+        pass.cut = scheduling_axis_flags_all;
+        return pass;
     }
 
     // --- [BUILDING]
@@ -320,8 +347,8 @@ private:
         auto arguments = step.arguments;
         std::ranges::for_each(arguments, [&](scheduling_argument& argument) { argument.resource = places[argument.resource]; });
         const auto is_record = [](const scheduling_argument& argument) static { return argument.kind == scheduling_argument_kind_record; };
-        std::ranges::for_each(std::views::zip(arguments | std::views::filter(is_record), step.records), [&](const auto& pair) {
-            const auto& [argument, record] = pair;
+        std::ranges::for_each(std::views::zip(arguments | std::views::filter(is_record), step.records), [&](auto&& row) {
+            auto&& [argument, record] = row;
             argument.bytes = arena.store(record.bytes, record_alignment);
         });
         const auto targets = [&](std::vector<scheduling_target> drawn_into) {
@@ -356,7 +383,18 @@ private:
         std::ranges::for_each(steps_, [&](const Step& step) {
             const auto& pass = step.pass;
             const std::array numbers{
-                pass.grid[0], pass.grid[1], pass.grid[2], pass.origin[0], pass.origin[1], pass.origin[2], pass.group[0], pass.group[1], pass.group[2], std::uint32_t{pass.unit}, pass.counted
+                pass.grid[0],
+                pass.grid[1],
+                pass.grid[2],
+                pass.origin[0],
+                pass.origin[1],
+                pass.origin[2],
+                pass.group[0],
+                pass.group[1],
+                pass.group[2],
+                std::uint32_t{pass.unit},
+                std::uint32_t{pass.cut},
+                pass.counted
             };
             held.add(std::string_view{pass.function}).add(pass.counted_offset).add(std::as_bytes(std::span{numbers}));
             held.add(std::as_bytes(std::span{step.constants})).add(std::as_bytes(std::span{step.arguments}));
@@ -384,6 +422,8 @@ private:
 // --- [CONTENT]
 
 constexpr auto plane(scheduling_format format, std::uint32_t width, std::uint32_t height) -> scheduling_resource { return {.format = format, .extent = {width, height, 1U}}; }
+
+constexpr auto buffer(std::uint64_t bytes, bool zeroed = false) -> scheduling_resource { return {.kind = scheduling_resource_kind_buffer, .bytes = bytes, .zeroed = zeroed ? 1U : 0U}; }
 
 constexpr auto as_role(std::uint32_t role, scheduling_resource content) -> scheduling_resource {
     content.source = scheduling_source_caller;

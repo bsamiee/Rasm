@@ -116,7 +116,8 @@ typedef enum __attribute__((flag_enum)) scheduling_axis_flags : uint32_t {
     scheduling_axis_flags_none = 0U,
     scheduling_axis_flags_x = 1U << 0U,
     scheduling_axis_flags_y = 1U << 1U,
-    scheduling_axis_flags_z = 1U << 2U
+    scheduling_axis_flags_z = 1U << 2U,
+    scheduling_axis_flags_all = 7U
 } scheduling_axis_flags;
 
 // --- [DRAWS]
@@ -182,12 +183,12 @@ typedef struct scheduling_pass {
     uint32_t grid MEANING("Threads or groups along each axis, or the vertices and instances of a draw")[3];
     uint32_t origin MEANING("First thread, for a pass that covers one part of a picture")[3];
     scheduling_unit unit;
-    uint32_t group MEANING("Threads of a group, 0 where the pipeline decides")[3];
+    uint32_t group MEANING("Threads of a group, 0 where the pipeline decides. Whole groups that leave it to the pipeline get one row of as many threads as it allows")[3];
     scheduling_axis_flags cut MEANING(
         "Axes along which a host may split the grid into commands. None runs all of it in one command, however long that takes, so every kernel that reads its grid origin names some");
     uint32_t counted MEANING("Buffer the grid is read from as the arguments of an indirect dispatch or draw, counted from 1. 0 for the grid above");
     uint64_t counted_offset;
-    float weight MEANING("Work of one thread against the plainest use of the same function, by taps, sources or steps");
+    float weight MEANING("Work of one thread against the plainest use of the same function, by taps, sources or steps. 0 counts as 1");
     uint32_t reserved;
 } scheduling_pass;
 
@@ -216,6 +217,8 @@ typedef struct scheduling_refusal {
     double least;
     double most;
 } scheduling_refusal;
+
+typedef size_t (*scheduling_planner)(const void* record, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 static_assert(sizeof(scheduling_resource) == 64U && sizeof(scheduling_argument) == 56U && sizeof(scheduling_constant) == 12U && sizeof(scheduling_target) == 40U);
 static_assert(sizeof(scheduling_draw) == 48U && sizeof(scheduling_pass) == 128U && sizeof(scheduling_plan) == 40U && sizeof(scheduling_request) == 32U && sizeof(scheduling_refusal) == 32U);
