@@ -16,10 +16,10 @@ namespace Rasm.Materials.Metal;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal readonly record struct PictureKey(string Path, bool Color, Option<string> Layer, DateTime Written, long Length) {
+internal readonly record struct PictureKey(string Path, bool Color, DateTime Written, long Length) {
     internal static PictureKey Of(MaterialImage image) => (image.Picture.IsSome, new FileInfo(image.Path)) switch {
-        (false, { Exists: true } file) => new(image.Path, image.Color, image.Layer, file.LastWriteTimeUtc, file.Length),
-        _ => new(image.Path, image.Color, image.Layer, default, 0L),
+        (false, { Exists: true } file) => new(image.Path, image.Color, file.LastWriteTimeUtc, file.Length),
+        _ => new(image.Path, image.Color, default, 0L),
     };
 }
 

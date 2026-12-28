@@ -68,7 +68,7 @@ public sealed record MaterialInfluence(TextureLease Steps, MapPlacement Placemen
            from varied in design.Edit(moved.Edit)
            select (varied, moved.Times);
 
-    private static Option<(MaterialEdit Edit, double Times)> Moved(MaterialDesign design, Step step, string path, double part) {
+    private static Option<(MaterialEdit Edit, double Times)> Moved(MaterialDesign design, MaterialStep step, string path, double part) {
         return from numbers in step.Numbers(path)
                from parameter in numbers.Place.Parameter is MaterialParameter.Valued valued ? Some(valued) : None
                from moved in numbers.Divided

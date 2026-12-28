@@ -7,7 +7,6 @@ using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
-using Rasm.Materials.Designs;
 using Rasm.Materials.Maps;
 using Rasm.Testing;
 using UnitsNet;
@@ -54,22 +53,6 @@ public sealed class MaterialMapsTests {
         => Assert.Equal(
             new material_texture { color = Vector128.Create(0.02f, 0.02f, 0.02f, 1f), roughness = 0.02f, ior = 1f, film = 0.42f, film_ior = 1.33f },
             MaterialPresets.material_texture_soap_film);
-
-    [Fact]
-    public void AControlOfOneLaneStatesItsPlaceItsScalarAndItsEnds() {
-        material_varying control = MaterialSurface.Vary(static (ref material_texture stage) => ref stage.film, 0.25f, 0.75f).Control;
-
-        Assert.Equal((60u, 1u, material_scalar.float32, 0.25f, 0.75f), (control.offset, control.lanes, control.scalar, control.least.X, control.most.X));
-    }
-
-    [Fact]
-    public void ASurfaceUsedTwiceIsFormedOnceAndBeforeWhatReadsIt() {
-        MaterialSurface stone = MaterialSurface.Of(default(material_texture));
-        MaterialSurface wet = stone.Then(default(material_texture));
-        MaterialSurface joined = stone.Joined(wet, default(material_mixture));
-
-        Assert.Equal(Seq(stone, wet, joined), joined.Ordered);
-    }
 
     [Fact]
     public void MapsOfDifferentExtentsAreRefused()

@@ -34,7 +34,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Bindings">
-        <BindingHeader Include="$(NativeSources)materials/*/**/*.h;$(NativeSources)materials/bake.h;$(NativeSources)materials/composition.h;$(NativeSources)materials/forming.h;$(NativeSources)materials/lit_texel.h;$(NativeSources)materials/program.h;$(NativeSources)materials/slots.h;$(NativeSources)materials/stage.h;$(NativeSources)materials/texel.h;$(NativeSources)materials/texture_maps.h" MethodClassName="MaterialTypes" Access="Public" Namespace="$(RootNamespace)" Using="Rasm.Imaging.Relief;Rasm.Imaging.Shading" Presets="false" />
+        <BindingHeader Include="$(NativeSources)materials/**/*.h" Exclude="@(MaterialInterface)" MethodClassName="MaterialTypes" Access="Public" Bodies="true" Namespace="$(RootNamespace)" Using="Rasm.Imaging.Media;Rasm.Imaging.Relief;Rasm.Imaging.Shading;static Rasm.Imaging.Shading.ShadingTypes" Presets="false" />
     </ItemGroup>
 
     <ItemGroup Label="Listing">
@@ -61,7 +61,7 @@
 
     <Target Name="ListMaterials" BeforeTargets="CoreCompile" Condition="'$(DesignTimeBuild)' != 'true'" Inputs="@(_MaterialListingInput);$(MSBuildProjectFullPath)" Outputs="$(IntermediateOutputPath)materials.json;$(IntermediateOutputPath)MaterialPresets.g.cs">
         <ItemGroup>
-            <_MaterialPublished Include="$(NativeSources)materials/materials.h;$(NativeSources)materials/preview.h" />
+            <_MaterialPublished Include="$(NativeSources)materials/interface.h" />
             <_MaterialPublished Include="@(_MaterialShader)" Condition="$([System.Text.RegularExpressions.Regex]::IsMatch($([System.IO.File]::ReadAllText('%(FullPath)')), '(?m)^MATERIAL_(FIELD_STAGE|STAGE|JOIN|LOSS)\('))" />
         </ItemGroup>
         <Exec Command="cmake &quot;-Dinterface_headers:STRING=@(_MaterialPublished->'%(FullPath)')&quot; &quot;-Dinterface_root:PATH=$(RepositoryRoot)&quot; &quot;-Dinterface_include:PATH=$(NativeIncludeRoot)&quot; -Dinterface_output:STRING=materials.digest -Dinterface_content:STRING=@digest@ -P &quot;$(RepositoryRoot).config/cmake/digest.cmake&quot;" WorkingDirectory="$(IntermediateOutputPath)" />
