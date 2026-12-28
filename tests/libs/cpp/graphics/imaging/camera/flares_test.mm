@@ -39,7 +39,6 @@ auto flare_of(float f_number, std::uint32_t elements) -> imaging_flare {
         .lens =
             {.focus = {.focal_length = 0.0489F, .f_number = f_number, .sensor_height = 0.024F, .distance = 1.0e+9F},
                 .pupil = {.iris = {.blades = 6, .rotation = 0.0F, .roundness = 1.0F, .obstruction = 0.0F, .squeeze = 1.0F, .circumradius = 1.0F}}},
-        .dust = imaging_flare_dust,
         .reflected = 1.0F,
         .elements = elements
     };
@@ -101,8 +100,21 @@ TEST_CASE("Elements placed by hand and traced reflections share one picture, lam
     @autoreleasepool {
         const Operation_stage stage{96U, 64U};
         const std::array lamps{lamp_at(20.0F, 24.0F), lamp_at(70.0F, 30.0F)};
-        const std::span placed{imaging_flare_classic};
-        const std::span colors{imaging_flare_classic_colors};
+        constexpr std::array colors{packed_float4{1.0F, 0.9F, 0.8F, 1.0F}, packed_float4{0.4F, 0.6F, 1.0F, 1.0F}};
+        constexpr std::array placed{
+            imaging_flare_element{.shape = imaging_flare_shape_glow, .copies = 1U, .light = {1.0F, 1.0F, 1.0F}, .first = 1.0F, .last = 1.0F, .spacing = 1.0F, .size = 0.05F, .softness = 0.02F},
+            imaging_flare_element{
+                .shape = imaging_flare_shape_opening,
+                .copies = 5U,
+                .colors = {.first = 0U, .count = 2U},
+                .light = {0.2F, 0.2F, 0.2F},
+                .first = 0.6F,
+                .last = -1.4F,
+                .spacing = 1.0F,
+                .size = 0.1F,
+                .softness = 0.05F
+            }
+        };
         const auto together = drawn(stage, 5.6F, lamps, placed, colors, &bare_glass);
         const std::array parts{
             drawn(stage, 5.6F, std::span{lamps}.first(1U), placed, colors, nullptr),
@@ -142,7 +154,7 @@ TEST_CASE("Images of a picture take the color of each pair of faces and fade tow
         const Operation_stage stage{width, height};
         const auto source = [](std::uint32_t x, std::uint32_t y) static { return std::array{0.125F * static_cast<float>(1U + x), 0.25F * static_cast<float>(y), 0.875F, 1.0F}; };
         const imaging_ghost_copies ghosts{.count = count, .sizes = {1.0F, 1.0F}, .softness = {}, .modulation = colored ? 1.0F : 0.0F, .shift = 0.0F};
-        const auto picture = stage.picture(imaging_ghost_plan, ghosts, imaging_ghost_role_light, {{.role = imaging_ghost_role_source, .object = stage.plane(source)}});
+        const auto picture = stage.picture(imaging_flare_plan, imaging_flare_scene{.ghosts = &ghosts}, imaging_flare_role_light, {{.role = imaging_flare_role_source, .object = stage.plane(source)}});
         std::ranges::for_each(std::views::cartesian_product(std::views::indices(width), std::views::indices(height)), [&](const auto& place) {
             const auto [x, y] = place;
             CAPTURE(x, y);
