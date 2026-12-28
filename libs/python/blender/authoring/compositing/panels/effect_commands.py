@@ -29,7 +29,7 @@ from rasm.addons.settings.definitions import PropertyCallbacks
 from rasm.blend_files.assets.libraries import asset_libraries
 from rasm.blend_files.assets.publishing import AssetMetadata, publish_assets
 from rasm.compositing.color.working_space import unmanaged, WorkingSpace
-from rasm.compositing.effects.catalog import EffectCatalog, SceneEffects
+from rasm.compositing.effects.catalog import EffectCatalog, Offer, SceneEffects
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Entry, FromFile
 from rasm.compositing.effects.entries import is_staged, placed_effects, PlacedEffect, Toward
 from rasm.compositing.effects.graphs import FRAME_READS
@@ -139,7 +139,7 @@ class EffectCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @cached_property
     def adding(self) -> Operator[Choice]:
         """Command that adds the chosen effect."""
-        items = enum_items((effect.kind, effect.title, effect.description) for effect in self.catalog.effects)
+        items = enum_items(row.item for row in self.catalog.offers.values())
         return Operator.of(Choice, callbacks={"kind": PropertyCallbacks(items=items)})(self.add_effect)
 
     @cached_property
@@ -179,13 +179,12 @@ class EffectCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def add_effect(self, call: Call[Choice]) -> Outcome[OperatorResult]:
         """Add the chosen effect at its place in the processing order, in place of the one that holds the same rank."""
 
-        def added(effects: SceneEffects, effect: CompositorEffect) -> Outcome[OperatorResult]:
-            held = next(iter(effects.entries(effect)), None) if self.catalog.exclusive(effect) else None
-            if held is not None:
-                return Ok(Cancelled(reason=f"The scene has {effect.title} already"))
-            return effect.seeded(effects.scene).bind(lambda record: effects.place(Entry(record))).map(lambda _: Finished())
+        def added(effects: SceneEffects, row: Offer) -> Outcome[OperatorResult]:
+            if row.start is None and self.catalog.exclusive(row.effect) and effects.entries(row.effect):
+                return Ok(Cancelled(reason=f"The scene has {row.title} already"))
+            return row.entry(effects.scene).bind(effects.place).map(lambda _: Finished())
 
-        return combined(self.called(call), self.catalog.find(call.properties.kind)).bind(added)
+        return combined(self.called(call), self.catalog.offer(call.properties.kind)).bind(added)
 
     def open_effect(self, of: Callable[[str], CompositorRecord], call: Call) -> Outcome[OperatorResult]:
         """Add an effect for each chosen file."""
@@ -222,13 +221,14 @@ class EffectCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         A search in it finds an effect by its synonyms as well, listed as "VHS ▸ Analog Damage".
         """
         openers = {effect.kind: operator for effect, _, operator in self.opening}
-        return self.listed(self.adding.key, self.adding.description, self.catalog.effects, lambda effect: openers.get(effect.kind, OperatorCall(self.adding, {"kind": effect.kind})))
+        return self.listed(self.adding.key, self.adding.description, self.catalog.offers.values(), lambda key: openers.get(key, OperatorCall(self.adding, {"kind": key})))
 
-    def listed(self, key: Identifier, description: str, effects: Iterable[CompositorEffect], target: Callable[[CompositorEffect], OperatorType | OperatorCall], /, *, title: str | None = None) -> Menu:
-        """Returns a menu of effects by category, or one flat list where one category holds all."""
+    def listed(self, key: Identifier, description: str, rows: Iterable[Offer], target: Callable[[Identifier], OperatorType | OperatorCall], /, *, title: str | None = None) -> Menu:
+        """Returns a menu of effects and the settings they can begin with by category, or one flat list where one category holds all."""
         groups: defaultdict[str, list[Content]] = defaultdict(list)
-        for effect in effects:
-            groups[bpy.path.display_name(self.catalog.phase(effect).key) if effect.category is None else effect.category].append(partial(searchable, effect, target(effect)))
+        for row in rows:
+            category = bpy.path.display_name(self.catalog.phase(row.effect).key) if row.effect.category is None else row.effect.category
+            groups[category].append(partial(searchable, row, target(row.key)))
         submenus = tuple(Menu(key=f"{key}_{'_'.join(map(str.lower, words(name)))}", title=name, description=f"{name}: {description}", items=tuple(items)) for name, items in groups.items())
         return Menu(key=key, title=title, description=description, items=submenus[0].items if len(submenus) == 1 else tuple(map(Button, submenus)), search=True)
 
@@ -378,12 +378,12 @@ def save_effect(call: Call[Saving]) -> Outcome[OperatorResult]:
     ).bind(stored)
 
 
-def searchable(effect: CompositorEffect, target: OperatorType | OperatorCall, layout: bpy.types.UILayout, context: bpy.types.Context, _data: BpyStruct, addon: Addon, /) -> None:
-    """Draws the button that adds an effect, and one for each synonym while a person searches the menu."""
-    Button(target, text=effect.title).draw(layout, context, addon)
-    synonyms = effect.synonyms if getattr(context, "is_menu_search", False) else ()
+def searchable(row: Offer, target: OperatorType | OperatorCall, layout: bpy.types.UILayout, context: bpy.types.Context, _data: BpyStruct, addon: Addon, /) -> None:
+    """Draws the button of a menu row, and one for each synonym while a person searches the menu."""
+    Button(target, text=row.title).draw(layout, context, addon)
+    synonyms = row.synonyms if getattr(context, "is_menu_search", False) else ()
     names = (name if any(map(str.isupper, name)) else bpy.path.display_name(name) for name in synonyms)
-    seq.iter(lambda name: Button(target, text=f"{name} \N{BLACK RIGHT-POINTING SMALL TRIANGLE} {effect.title}", translate=False).draw(layout, context, addon))(names)
+    seq.iter(lambda name: Button(target, text=f"{name} \N{BLACK RIGHT-POINTING SMALL TRIANGLE} {row.title}", translate=False).draw(layout, context, addon))(names)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

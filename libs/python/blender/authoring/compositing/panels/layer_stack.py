@@ -86,8 +86,8 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def layers(self) -> LayerCommands:
         """Commands of the stacks, their effects those a final render runs as well."""
         catalog, closing = self.commands.catalog, self.commands.catalog.closing
-        fits = (effect for effect in catalog.effects if closing is None or catalog.rank(effect) < catalog.rank(closing))
-        return LayerCommands(commands=self.commands, accepted=tuple(effect for effect in fits if effect.enables == frozenset(Enabled)))
+        fits = (row for row in catalog.offers.values() if closing is None or catalog.rank(row.effect) < catalog.rank(closing))
+        return LayerCommands(commands=self.commands, accepted=tuple(row for row in fits if row.effect.enables == frozenset(Enabled)))
 
     def stacks(self, addon: Addon, scene: bpy.types.Scene, /) -> SceneStacks:
         """Returns the layer stacks of a scene."""
@@ -224,7 +224,7 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         adding = commands["add_effect_to_layer"]
         return (
             Menu(key="add_layer", description="Add layer to stack", items=tuple(Button(commands[name]) for name in SOURCES)),
-            self.commands.listed("layer_effect_add", adding.description, self.layers.accepted, lambda effect: OperatorCall(adding, {"kind": effect.kind}), title="Add Effect"),
+            self.commands.listed("layer_effect_add", adding.description, self.layers.accepted, lambda key: OperatorCall(adding, {"kind": key}), title="Add Effect"),
             Menu(key=f"{OWNERSHIP.key}_specials", description="Commands of the layer stacks", items=tuple(Button(commands[name]) for name in STACKS)),
         )
 

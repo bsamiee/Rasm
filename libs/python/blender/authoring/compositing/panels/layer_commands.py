@@ -15,8 +15,8 @@ from rasm.addons.operators.files import OpenFiles
 from rasm.addons.operators.operator import Call, Operator, OperatorType
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.settings.definitions import PropertyCallbacks
-from rasm.compositing.effects.catalog import SceneEffects
-from rasm.compositing.effects.declaration import CompositorEffect, Entry
+from rasm.compositing.effects.catalog import Offer, SceneEffects
+from rasm.compositing.effects.declaration import Entry
 from rasm.compositing.effects.entries import Toward
 from rasm.compositing.operations.blending import Blend, BlendMask
 from rasm.compositing.operations.masks import TrackMatte
@@ -120,7 +120,7 @@ class LayerCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Commands of the layer stacks a scene has, on the stack that runs."""
 
     commands: EffectCommands
-    accepted: tuple[CompositorEffect, ...]
+    accepted: tuple[Offer, ...]
 
     # --- [SELECTION]
 
@@ -282,16 +282,16 @@ class LayerCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def add_effect_to_layer(self, call: Call[LayerEffectChoice]) -> Outcome[OperatorResult]:
         """Add chosen effect to selected layer, at its place in the processing order."""
 
-        def added(stack: PlacedStack, effect: CompositorEffect) -> Outcome[bool]:
+        def added(stack: PlacedStack, row: Offer) -> Outcome[bool]:
             catalog = self.commands.catalog
 
             def ranked(held: LayerStack, layer: StackLayer, entry: Entry) -> Outcome[LayerStack]:
                 order = accumulated(catalog.find(type(found.record)).map(lambda one: one.kind) for found in layer.effects)
-                return order.bind(lambda kinds: held.added(StackPlace(layer.key), entry, catalog.position(kinds, effect)))
+                return order.bind(lambda kinds: held.added(StackPlace(layer.key), entry, catalog.position(kinds, row.effect)))
 
-            return combined(selected_layer(stack), effect.seeded(stack.scene).map(Entry)).bind(lambda layer, entry: stack.change(lambda held: ranked(held, layer, entry)))
+            return combined(selected_layer(stack), row.entry(stack.scene)).bind(lambda layer, entry: stack.change(lambda held: ranked(held, layer, entry)))
 
-        return combined(self.running(call), self.commands.catalog.find(call.properties.kind)).bind(added).map(lambda _: Finished())
+        return combined(self.running(call), self.commands.catalog.offer(call.properties.kind)).bind(added).map(lambda _: Finished())
 
     def edit_layer(self, call: Call[LayerTarget]) -> Outcome[OperatorResult]:
         """Remove, duplicate, move or reset a layer, effect or mask, or show a layer alone or through the one beneath."""
@@ -354,7 +354,7 @@ class LayerCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 },
             )
 
-        effects = enum_items((held.kind, held.title, held.description) for held in self.accepted)
+        effects = enum_items(row.item for row in self.accepted)
         suffixes = tuple(sorted({*bpy.path.__dict__["extensions_image"], *bpy.path.__dict__["extensions_movie"]}))
         made: tuple[OperatorType, ...] = (
             *(Operator(run=run) for run in (self.new_stack, self.duplicate_stack, self.remove_stack, self.edit_nested_stack, self.clear_layers, self.add_adjustment_layer)),
