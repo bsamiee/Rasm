@@ -66,6 +66,12 @@ class Selection:
         return completed(Conditions(light=word).lit(Path(), cache) for word in self.light or Light)
 
 
+class Configured(Path):
+    """A default path from a variable or settings file, which leaves a study's own library in place."""
+
+    __slots__ = ()
+
+
 @Parameter(name="*")
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Sources:
@@ -82,7 +88,11 @@ class Sources:
     ] = ()
     source: Annotated[
         Path | None,
-        Parameter(group=DRAWING, converter=lambda _, tokens: Path(tokens[0].value).expanduser().resolve(), help="Built material library or include root for prints. Materials use the installed library by default."),
+        Parameter(
+            group=DRAWING,
+            converter=lambda _, tokens: (Path if tokens[0].source == "cli" else Configured)(tokens[0].value).expanduser().resolve(),
+            help="Built material library or include root for prints. Materials use the installed library by default.",
+        ),
     ] = None
     revision: Annotated[str, Parameter(group=DRAWING, show_default=False, help="Git revision of the include root for prints. The files as they stand when omitted.")] = ""
 
@@ -114,11 +124,12 @@ class Sources:
         @once
         def library() -> Outcome[MaterialLibrary]:
             folder = cache / "materials"
-            if materials:
-                return MaterialLibrary.open(path=folder / materials / "materials")
             if self.revision:
                 cause = "A Git revision applies to print source alone. A built library is identified by its content"
                 return Error(Fault.of(Reason.INVALID, "--revision", f"{cause}. Build with `nx build rasm-materials -c release` and give --source the path of the library"))
+
+            if materials:
+                return MaterialLibrary.open(path=folder / materials / "materials")
 
             def kept(library: MaterialLibrary, /) -> Outcome[MaterialLibrary]:
                 files = library.native.files

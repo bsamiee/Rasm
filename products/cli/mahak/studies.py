@@ -26,7 +26,7 @@ from rasm.mahak.comparisons.preparation import Prepared, prepared
 from rasm.mahak.grades import Calibration, Decision, Grade, recorded, scales, standing
 from rasm.mahak.judging.judges import Client, consulted, Judge, Judgment, panel, Usage
 from rasm.mahak.judging.questions import questions, Session, stated
-from rasm.mahak.rendering.settings import Machines, Selection, Sources
+from rasm.mahak.rendering.settings import Configured, Machines, Selection, Sources
 from rasm.mahak.rendering.workers import Renderer
 from rasm.mahak.rubric.attributes import Attribute
 from rasm.mahak.rubric.media import Medium
@@ -93,7 +93,12 @@ class Study(msgspec.Struct, frozen=True, kw_only=True):
 
         settings, sources = (self.settings, self.sources) if self.candidates else (laid(self.settings, held.settings), laid(self.sources, held.sources))
         judge = self.settings.judge if isinstance(self.settings.judge, Typed) or not called else held.settings.judge or self.settings.judge
-        materials = "" if self.candidates or (self.sources.source and not self.sources.source.is_dir()) else held.materials
+        explicit = self.sources.source is not None and not isinstance(self.sources.source, Configured)
+        materials = "" if explicit or self.candidates else held.materials
+        if materials:
+            sources = replace(sources, source=held.sources.source)
+        elif explicit:
+            sources = replace(sources, revision=self.sources.revision)
         return Study(name=held.name, candidates=self.candidates or held.candidates, settings=replace(settings, judge=(*judge,)), sources=sources, materials=materials)
 
 
