@@ -1,6 +1,6 @@
 using System.Numerics;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Procedural;
+using Rasm.Imaging.Print;
 using Rasm.Imaging.Quantization;
 using Rasm.Testing;
 using Xunit;
@@ -19,7 +19,7 @@ public sealed class CoreImageTests {
         Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, static sample =>
             sample.X < sample.Y + 1 ? new(0.1875f, 0.0625f, 0.625f, 1f) : new(0.625f, 0.4375f, 0.25f, 1f));
         PixelPass color = TextureSamples.Pass(pixels, extent).Opaque;
-        PixelPass mapped = new PixelPass.Quantized(color, new QuantizationScheme.Palette(new PaletteSource.Mapped(palette), Dither.Off, 1f));
+        PixelPass mapped = new PixelPass.Quantized(color, new Palettized(new PaletteSource.Mapped(palette), Dither.Off, 1f));
 
         PixelFrame actual = await MetalRenderer.Rendered(mapped, extent).RunAsync(TestContext.Current.CancellationToken);
 
@@ -34,7 +34,7 @@ public sealed class CoreImageTests {
         PixelExtent extent = PixelExtent.Validated(64, 16).ThrowIfFail();
         PixelPass source = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, sample =>
             new(sample.X / (float)extent.Width, sample.Y / (float)extent.Height, (sample.X + sample.Y) / (float)(extent.Width + extent.Height), 1f)), extent).Opaque;
-        PixelPass reduced = new PixelPass.Quantized(source, new QuantizationScheme.Palette(new PaletteSource.Reduced(Some(swatches)), Dither.Off, 1f));
+        PixelPass reduced = new PixelPass.Quantized(source, new Palettized(new PaletteSource.Reduced(Some(swatches)), Dither.Off, 1f));
 
         PixelFrame actual = await MetalRenderer.Rendered(reduced, extent).RunAsync(TestContext.Current.CancellationToken);
 
@@ -44,7 +44,7 @@ public sealed class CoreImageTests {
 
     [Fact]
     public async Task ABlankCharacterOwnsAnEmptyTileBeforeTheFollowingGlyph() {
-        ProceduralField.Glyphs glyphs = ProceduralField.Glyphs.Validated(" I", 16d).ThrowIfFail();
+        Tiling.Glyphs glyphs = Tiling.Glyphs.Validated(" I", 16d).ThrowIfFail();
 
         PixelFrame atlas = await MetalRenderer.Rendered(new PixelPass.Generated(glyphs.Extent, glyphs), glyphs.Extent).RunAsync(TestContext.Current.CancellationToken);
 
@@ -55,7 +55,7 @@ public sealed class CoreImageTests {
 
     [Fact]
     public async Task AGlyphAtlasRejectsADestinationThatEndsInsideACell() {
-        ProceduralField.Glyphs glyphs = ProceduralField.Glyphs.Validated("AB", 16d).ThrowIfFail();
+        Tiling.Glyphs glyphs = Tiling.Glyphs.Validated("AB", 16d).ThrowIfFail();
         PixelExtent cropped = PixelExtent.Validated(glyphs.Extent.Width - 1, glyphs.Extent.Height).ThrowIfFail();
 
         await Expect.FailReasonAsync(MetalRenderer.Rendered(new PixelPass.Generated(cropped, glyphs), cropped), MetalReason.Mismatch);

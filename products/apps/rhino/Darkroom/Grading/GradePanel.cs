@@ -7,22 +7,21 @@ using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.UI;
+using Rasm.Skia;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
+using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing.Quantities;
 using Rasm.Skia.Editing.Values;
-using Rasm.Skia.Editing;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
-using Rasm.Skia;
 using Rhino;
 using UnitsNet.Units;
 
@@ -179,7 +178,7 @@ internal static class GradePanel {
                     Key = EffectRows.ProofKey(effect),
                     Spoken = Accessible.Derived with { Role = AccessRole.Button, Label = test },
                     Behavior = Behavior.None with { Part = new Part.Press(_ => run) },
-                    Align = UnitPoint.Center, Gap = Gap.Inset, Style = new(StyleRole.Button),
+                    Align = UnitPoint.Center, Gap = Gap.Inset, Style = StyleRole.Button,
                     BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
                 };
             }).ToSeq();

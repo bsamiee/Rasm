@@ -48,16 +48,16 @@ public sealed class ThemeTests(RasterFixture raster) {
     [InlineData("#1E1E1E", "#777777", "#335577", true, 10d, 7d, 4.5d)]
     public void AThemeMeetsEachInkFloorWhenTheHostColorsFailIt(
         string ground, string ink, string accent, bool moreContrast, double strong, double soft, double mark) {
-        Palette palette = new(new Unicolour(ground), new Unicolour(ink), new Unicolour(accent));
-        HostAppearance host = raster.Host with { Palette = palette, Choices = moreContrast ? [DisplayChoice.MoreContrast] : [] };
+        ColorScheme scheme = new(new Unicolour(ground), new Unicolour(ink), new Unicolour(accent));
+        HostAppearance host = raster.Host with { ColorScheme = scheme, Choices = moreContrast ? [DisplayChoice.MoreContrast] : [] };
         SolvedTheme solved = Solved(host);
         PaneColors colors = solved.Over(Tier.Panel, None);
         RoleStyle caption = Cascade.Root(solved, colors, Tier.Panel).Entered(new View.Text("Caption") { Role = TypeRole.Note }).Enclosing;
 
         Assert.All(Seq((Ink.Strong, strong), (Ink.Soft, soft), (Ink.Mark, mark)), row =>
-            Assert.InRange(colors.Inked(row.Item1).Contrast(palette.Ground), row.Item2 - 0.002d, 21d));
+            Assert.InRange(colors.Inked(row.Item1).Contrast(scheme.Ground), row.Item2 - 0.002d, 21d));
         Assert.Equal(Some(colors.Inked(Ink.Soft).ToSKColorF()), caption.Color(caption.Text));
-        Assert.InRange(colors.Hued(Angle.FromDegrees(palette.Accent.Oklch.H)).Contrast(palette.Ground), mark - 0.002d, 21d);
+        Assert.InRange(colors.Hued(Angle.FromDegrees(scheme.Accent.Oklch.H)).Contrast(scheme.Ground), mark - 0.002d, 21d);
     }
 
     [Theory]
@@ -66,15 +66,15 @@ public sealed class ThemeTests(RasterFixture raster) {
     [InlineData(2, 0d)]
     [InlineData(2, -0.01d)]
     public void AFillWithNoPositiveContrastRequestLeavesItsGroundVisible(int steps, double distinction) {
-        Palette palette = raster.Host.Palette with { Fills = (steps, 4, 6), Distinction = distinction };
-        PaneColors colors = Solved(raster.Host with { Palette = palette }).Over(Tier.Panel, None);
+        ColorScheme scheme = raster.Host.ColorScheme with { Fills = (steps, 4, 6), Distinction = distinction };
+        PaneColors colors = Solved(raster.Host with { ColorScheme = scheme }).Over(Tier.Panel, None);
 
         Assert.Equal(0d, colors.Fill(StyleState.Rest).Alpha.A);
     }
 
     [Fact]
     public void ADockedPanelUsesTheDeclaredGroundOverTheHostsGround() {
-        Theme declared = Theme.Of(raster.Host) with { Palette = raster.Host.Palette with { Ground = Css.LightBlue } };
+        Theme declared = Theme.Of(raster.Host) with { ColorScheme = raster.Host.ColorScheme with { Ground = Css.LightBlue } };
         PaneColors colors = declared.Solved(raster.Host).ThrowIfFail().Over(Tier.Panel, None);
 
         Assert.InRange(colors.Ground.Difference(Css.LightBlue, DeltaE.Ok), 0d, 1e-4d);

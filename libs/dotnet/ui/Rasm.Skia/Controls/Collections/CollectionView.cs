@@ -1,9 +1,10 @@
 using System.Globalization;
+using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
-using Rasm.Skia.Accessibility;
+using Rasm.Skia.Controls.Navigation;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing.Values;
@@ -46,7 +47,7 @@ public sealed partial record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item
             => new(name) {
                 Key = new Key.Named(nameof(StyleRole.Section)).Under(first),
                 Role = TypeRole.Label,
-                Style = new(StyleRole.Header),
+                Style = StyleRole.Header,
                 BoxSizing = BoxSizing.Content with { Width = Sizing.Fill, Sticks = PhysicalAxis.Vertical },
                 Spoken = Accessible.Derived with { Role = AccessRole.Heading },
             };
@@ -245,7 +246,7 @@ public sealed partial record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item
     // --- [CHOICE]
 
     private Option<View> Addition(CultureInfo culture)
-        => Added.Map<View>(add => Form.Pressable([new Layers { Style = new(StyleRole.Add) }], Some<Part>(new Part.Press(_ => add)),
+        => Added.Map<View>(add => Form.Pressable([new Layers { Style = StyleRole.Add }], Some<Part>(new Part.Press(_ => add)),
             Accessible.Derived with { Label = Reading.Words.Write(culture, "Add") }, role: StyleRole.ListRow) with { Key = s_added });
 
     private Option<View> Removal(OutlineRow<CollectionItem> row, CultureInfo culture)

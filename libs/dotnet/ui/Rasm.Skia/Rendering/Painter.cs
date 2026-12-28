@@ -110,16 +110,17 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
     private static Unit Drawn(SKCanvas canvas, PaintPass pass) {
         return pass.Painting.Held.Match(
             Some: held => {
-                Seq<Key> kept = held.Node.Layout.Path;
-                if (held.Rest > 0f) {
+                if (held.Opacity > 0f) {
                     using CanvasScope faded = new(canvas);
-                    pass.Cache.Group(pass.Resources, canvas, SKRect.Empty, held.Rest);
-                    _ = Layered(Content, pass.Painting.Leaving, path => !path.StartsWith(kept));
+                    pass.Cache.Group(pass.Resources, canvas, SKRect.Empty, held.Opacity);
+                    _ = Layered(Content, pass.Painting.Leaving, path => !Kept(held.Nodes, path));
                 }
 
-                return Layered(() => Standing(held.Node.Place, held.Node.Frame.Location, held.Node.Layout, None), [], path => path.StartsWith(kept));
+                return Layered(() => held.Nodes.Iter(node => Standing(node.Place, node.Frame.Location, node.Layout, None)), [], path => Kept(held.Nodes, path));
             },
             None: () => Layered(Content, pass.Painting.Leaving, static _ => true));
+
+        static bool Kept(Seq<PlacedNode> nodes, Seq<Key> path) => nodes.Exists(node => path.StartsWith(node.Layout.Path));
 
         Unit Layered(Func<Unit> body, Seq<Departure> leaving, Func<Seq<Key>, bool> shows) {
             _ = body();
@@ -318,7 +319,7 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
             Elevated(canvas, pass, ring.Layout, frame, Shadows(style));
             return style.Strokes.Head.Bind(_ => pass.Outlined(ring.Layout, frame, style.StrokeOffset))
                 .Iter(rim => style.Strokes.Iter(stroke => style.Color(stroke.Color)
-                    .Iter(color => rim.Draw(canvas, pass.Cache.Stroke(pass.Resources, stroke, color, style[StyleLength.Stroke],
+                    .Iter(color => rim.Draw(canvas, pass.Cache.Stroke(pass.Resources, stroke, color, style[LengthProperty.Stroke],
                         0u, (float)pass.Time(ring.Layout).TotalSeconds, None)))));
         });
 
@@ -365,9 +366,9 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
         style.Strokes.Head.Bind(_ => pass.Outlined(layout, frame, style.StrokeOffset))
             .Map(rim => (Rim: rim, Bounding: layout.View.Behavior.Part.IsSome
                 && style.Solid.Bind(value => context.Color(value,
-                    layout)).ForAll(solid => solid.Contrast(layout.Cascade.Background) < layout.Cascade.Theme.Theme.Palette.Contrast.Mark)))
+                    layout)).ForAll(solid => solid.Contrast(layout.Cascade.Background) < layout.Cascade.Theme.Theme.ColorScheme.Contrast.Mark)))
             .Iter(held => style.Strokes.Iter(stroke => context.Color(held.Bounding ? s_mark : stroke.Color, layout)
-                .Iter(color => held.Rim.Draw(canvas, pass.Cache.Stroke(pass.Resources, stroke, color, style[StyleLength.Stroke], 0u, (float)pass.Time(layout).TotalSeconds, None)))));
+                .Iter(color => held.Rim.Draw(canvas, pass.Cache.Stroke(pass.Resources, stroke, color, style[LengthProperty.Stroke], 0u, (float)pass.Time(layout).TotalSeconds, None)))));
         return geometricShadow;
     }
 

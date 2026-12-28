@@ -1,4 +1,6 @@
+using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Drawing;
@@ -13,9 +15,11 @@ using Metal;
 using MetalPerformanceShaders;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Materials;
+using Rasm.Imaging.Effects;
 using Rasm.Imaging.Media;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Relief;
+using Rasm.Imaging.Shading;
 using Rasm.Imaging.Tone;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Denoising;
@@ -33,6 +37,21 @@ namespace Rasm.Metal;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed class MetalRenderer : IDisposable {
+    private sealed class DeviceResources(Seq<IDisposable> owned) {
+        private readonly ConcurrentDictionary<(Type Kind, object Key), IDisposable> _opened = new();
+        private int _renderers = 1;
+
+        internal Unit Retain() => ignore(Interlocked.Increment(ref _renderers));
+
+        internal HeldResource<T> Opened<T>(object key, Func<Fin<T>> open) where T : IDisposable
+            => (HeldResource<T>)_opened.GetOrAdd((typeof(T), key), static (_, open) => new HeldResource<T>(open), open);
+
+        internal Unit Release() => Interlocked.Decrement(ref _renderers) is 0 ? Disposed() : unit;
+
+        private Unit Disposed()
+            => (toSeq(_opened.Values) + owned).Map(static resource => Try.lift(resource.Dispose).Run()).Strict().Traverse(identity).As().Map(static _ => unit).ThrowIfFail();
+    }
+
     public const string InstrumentationName = "Rasm.Metal";
 
     private static readonly string? s_instrumentationVersion = typeof(MetalRenderer).Assembly.GetName().Version?.ToString();
@@ -45,6 +64,8 @@ public sealed class MetalRenderer : IDisposable {
     private static readonly Dictionary<ulong, MetalRenderer> s_renderers = [];
     private static readonly Lock s_gate = new();
 
+    private readonly DeviceResources _shared;
+    private readonly HeldResource<IDenoiser> _denoiser;
     private bool _disposed;
     private int _active = 1;
 
@@ -53,11 +74,13 @@ public sealed class MetalRenderer : IDisposable {
     internal PacedQueue Paced { get; }
     internal PipelineCache Pipelines { get; }
     public TexturePool Textures { get; }
+    public GpuSupport Support { get; }
     internal MpsKernelCache MpsKernels { get; }
     internal GraphCache Graphs { get; }
     internal ScalerCache Scalers { get; }
     internal HeldResource<CIContext> Context { get; }
     internal OidnDevice Oidn { get; }
+    internal Fin<IDenoiser> Denoiser => _denoiser.Value;
 
     private MetalRenderer(IMTLDevice device, IMTLCommandQueue queue) {
         Device = device;
@@ -70,6 +93,18 @@ public sealed class MetalRenderer : IDisposable {
         Scalers = new ScalerCache(device);
         Context = new HeldResource<CIContext>(() => CoreImageRendering.Context(queue));
         Oidn = new OidnDevice(queue);
+        Support = GpuSupport.Of(device, denoising: false);
+        _denoiser = new HeldResource<IDenoiser>(static () => Fault.Of(MetalReason.NoDenoiser, nameof(Denoise)));
+        _shared = new DeviceResources(Seq<IDisposable>(Oidn, Scalers, Graphs, MpsKernels, Pipelines, Textures, Context, Queue));
+    }
+
+    private MetalRenderer(MetalRenderer first, Func<MetalRenderer, Fin<IDenoiser>> denoiser) {
+        (Device, Queue, Paced, Pipelines, Textures) = (first.Device, first.Queue, first.Paced, first.Pipelines, first.Textures);
+        (MpsKernels, Graphs, Scalers, Context, Oidn) = (first.MpsKernels, first.Graphs, first.Scalers, first.Context, first.Oidn);
+        Support = first.Support with { Denoising = true };
+        _denoiser = new HeldResource<IDenoiser>(() => denoiser(this));
+        (_shared, _disposed) = (first._shared, first._disposed);
+        ignore(_disposed ? unit : _shared.Retain());
     }
 
     // --- [DEVICES]
@@ -87,6 +122,22 @@ public sealed class MetalRenderer : IDisposable {
                 : Optional(device.CreateCommandQueue()).Map(queue => s_renderers[id] = new MetalRenderer(device, queue)).ToFin(Fault.Of(MetalReason.Refused, device.Name));
         }
     }
+
+    [Description("Renderer over the same device, queue and textures that cleans pictures with this denoiser, opened at its first use")]
+    public MetalRenderer With(Func<MetalRenderer, Fin<IDenoiser>> denoiser) {
+        lock (s_gate)
+            return new MetalRenderer(this, denoiser);
+    }
+
+    [Description("What a package keeps on this device: opened once for each key, and closed after the last renderer over the device")]
+    public Fin<T> Opened<TKey, T>(TKey key, Func<MetalRenderer, Fin<T>> open) where TKey : notnull where T : class, IDisposable
+        => Retained().Bind(_ => {
+            try {
+                return _shared.Opened(key, () => open(this)).Value;
+            } finally {
+                ignore(ReleaseStream());
+            }
+        });
 
     // --- [FRAMES]
 
@@ -424,12 +475,11 @@ public sealed class MetalRenderer : IDisposable {
             return Optional(s_renderers.GetValueOrDefault(id));
     }
 
-    private Unit ReleaseStream() => Interlocked.Decrement(ref _active) is 0 ? DisposeResources() : unit;
+    private Unit ReleaseStream() => Interlocked.Decrement(ref _active) is 0 ? Released() : unit;
 
-    private Unit DisposeResources() {
+    private Unit Released() {
         using NSAutoreleasePool pool = new();
-        return Seq<IDisposable>(Oidn, Scalers, Graphs, MpsKernels, Pipelines, Textures, Context, Queue)
-            .Map(static resource => Try.lift(resource.Dispose).Run()).Strict().Traverse(identity).As().Map(static _ => unit).ThrowIfFail();
+        return (Try.lift(_denoiser.Dispose).Run(), Try.lift(_shared.Release).Run()).Apply(static (_, _) => unit).As().ThrowIfFail();
     }
 
     private Option<MetalRenderer> Retired() {

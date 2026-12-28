@@ -53,17 +53,17 @@ internal static class Overlays {
     internal static ColorValue.Fixed White { get; } = new(new Unicolour("#FFFFFF"));
     internal static ColorValue.Contrasting StripInk { get; } = new(new ColorValue.Ground(), [White, Black]);
 
-    private static readonly Look s_focus = new(StyleRole.Flex) {
+    private static readonly ElementStyle s_focus = new(StyleRole.Flex) {
         Rules = new([
             (s_focusHalo, Traced(3f, Black with { Alpha = Fraction.Create(0.51f) })),
             (s_focusLine, Traced(1.1f, White)),
         ]),
     };
-    private static readonly Look s_backdrop = new(s_veil) {
+    private static readonly ElementStyle s_backdrop = new(s_veil) {
         Rules = new([(s_veil, new ViewStyle {
             Backdrop = new Backdrop.Blur(new Metric.Points(40f)) { Saturation = 1.3d },
             Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Ground { Alpha = Fraction.Create(0.8f) })),
-            Lengths = [(StyleLength.Inset, new Metric.Points(34f))],
+            Lengths = [(LengthProperty.Inset, new Metric.Points(34f))],
         })]),
     };
     private static readonly ColorValue s_ink = new ColorValue.Ink(Ink.Strong);
@@ -84,13 +84,13 @@ internal static class Overlays {
     };
     private static readonly ViewStyle s_action = ViewStyle.Unpainted with {
         Text = StripInk,
-        Lengths = [(StyleLength.Radius, Gap.Cell), (StyleLength.Extent, new Metric.Controls(1f)), (StyleLength.Inset, Gap.Inset)],
+        Lengths = [(LengthProperty.Radius, Gap.Cell), (LengthProperty.Extent, new Metric.Controls(1f)), (LengthProperty.Inset, Gap.Inset)],
     };
     private static readonly StyleSheet s_buttons = new([
         (s_tile, ViewStyle.Unpainted with {
             Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Ground { Alpha = Fraction.Create(0.575f) })),
             Text = s_ink,
-            Lengths = [(StyleLength.Radius, new Metric.Points(4f)), (StyleLength.Stroke, new Metric.Points(1f))],
+            Lengths = [(LengthProperty.Radius, new Metric.Points(4f)), (LengthProperty.Stroke, new Metric.Points(1f))],
             States = [
                 (StyleState.Hovered, s_pointed),
                 (StyleState.Pressed, new ViewStyle { Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Ground())) }),
@@ -103,7 +103,7 @@ internal static class Overlays {
             States = [(StyleState.Hovered, s_pointed), (StyleState.Focused, s_focused with { Opacity = Fraction.MaxValue })],
         }),
         (s_words, Frost with {
-            Lengths = [(StyleLength.Gap, Gap.Cell), (StyleLength.Inset, Gap.Inner), (StyleLength.Radius, Gap.Inset)],
+            Lengths = [(LengthProperty.Gap, Gap.Cell), (LengthProperty.Inset, Gap.Inner), (LengthProperty.Radius, Gap.Inset)],
             Within = [
                 (s_caption, s_action),
                 (StyleRole.Caption, ViewStyle.Unpainted with { Text = StripInk with { Alpha = Fraction.Create(0.76f) } }),
@@ -122,7 +122,7 @@ internal static class Overlays {
 
     public static Pane<Workspace> Tiles { get; } = Overlay(nameof(Tiles), new Place.Floating(UnitPoint.TopTrailing) { Region = Region.Active },
         static (workspace, state, session, theme) => Some(Rail(workspace, state.Format.Culture, session, theme))) with {
-        Style = new(StyleRole.Flex),
+        Style = StyleRole.Flex,
         Tier = Tier.Strip,
         WhileHidden = true,
         Shown = static (_, session) => session.Panel != PanelState.Closed,
@@ -145,7 +145,7 @@ internal static class Overlays {
             select Lead(bounds, proof.Edge, proof.Frame, target, theme.Control / 2f)) with {
         Width = Sizing.Fill,
         Height = Sizing.Fill,
-        Style = new(StyleRole.Flex),
+        Style = StyleRole.Flex,
         Shown = static (workspace, session) => session.Panel == PanelState.Docked && session.Tool == PanelInterface.Picture
             && !session.Hidden && workspace.CanPreview,
     };
@@ -167,9 +167,9 @@ internal static class Overlays {
         Vector2 run = side == UnitPoint.Top || side == UnitPoint.Bottom ? new(0f, end.Y - start.Y) : new(end.X - start.X, 0f);
         Figure.Path path = new(Seq(start, start + 0.36f * run, end - 0.36f * run, end).Map(Unit)) { Interpolation = Interpolation.Natural };
         PlotPlane.Cartesian plane = PlotPlane.Cartesian.Unit;
-        Pinned StrokeOf(StyleRole role) => new(plane.Center, new View.Mark(path) { Style = new(role) });
+        Pinned StrokeOf(StyleRole role) => new(plane.Center, new View.Mark(path) { Style = role });
         Pinned Ring(StyleRole role) => new(Unit(target), new View.Layers {
-            Style = new(role),
+            Style = role,
             BoxSizing = new BoxSizing(PanelInterface.Fixed(2f * radius), PanelInterface.Fixed(2f * radius)),
         }) { Align = UnitPoint.Center };
         return new View.Plotted(plane, StrokeOf(s_focusHalo), Ring(s_focusHalo), StrokeOf(s_focusLine), Ring(s_focusLine)) {
@@ -178,17 +178,17 @@ internal static class Overlays {
     }
 
     private static ViewStyle Traced(float width, ColorValue ink)
-        => ViewStyle.Unpainted with { Shape = new Shape.Capsule(), Lengths = [(StyleLength.Stroke, new Metric.Points(width))], Strokes = Seq(new Stroke(ink)) };
+        => ViewStyle.Unpainted with { Shape = new Shape.Capsule(), Lengths = [(LengthProperty.Stroke, new Metric.Points(width))], Strokes = Seq(new Stroke(ink)) };
 
     public static Pane<Workspace> Words { get; } = Overlay(nameof(Words), new Place.Floating(UnitPoint.Bottom) { Region = Region.Active },
         static (workspace, state, session, theme) => Some<View>(new View.Flex(PhysicalAxis.Horizontal,
             Pill(workspace, state, session, theme).Filter(row => row.Shown(workspace)).Map(row => row is Display<Workspace>
-                ? new View.Layers(Form.Button(row, state)) { Align = UnitPoint.Center, Style = new(s_caption) }
+                ? new View.Layers(Form.Button(row, state)) { Align = UnitPoint.Center, Style = s_caption }
                 : Form.Button(row, state))) {
             Align = UnitPoint.Center, Wraps = true, Style = new(s_words) { Rules = s_buttons },
             Spoken = Accessible.Derived with { Role = AccessRole.Toolbar, Orientation = PhysicalAxis.Horizontal },
         })) with {
-        Style = new(StyleRole.Flex),
+        Style = StyleRole.Flex,
         Tier = Tier.Strip,
         Shown = static (workspace, session) => session.Panel != PanelState.Closed && !session.Hidden
             && session.Tool != PanelInterface.Files && workspace.HasWordsPill(session)
@@ -287,10 +287,10 @@ internal static class Overlays {
         string caption = CameraName(workspace);
         string help = Wording.Write(culture, "Corner.Hint");
         Seq<View> words = [
-            new View.Text(caption) { Style = new(StyleRole.OverlayCaption), MaxLines = 1 },
+            new View.Text(caption) { Style = StyleRole.OverlayCaption, MaxLines = 1 },
             .. Conversions.Present(!workspace.Picture.Changes.IsEmpty,
                 (View)new View.Text(Wording.Write(culture, "Picture.ChangesSince", ("count", workspace.Picture.Changes.Count))) {
-                    Style = new(StyleRole.OverlayCaption), Role = TypeRole.Note,
+                    Style = StyleRole.OverlayCaption, Role = TypeRole.Note,
                 }).ToSeq(),
         ];
         return new View.Layers(
@@ -314,7 +314,7 @@ internal static class Overlays {
                 || workspace.View.Proof.Exists(static proof => proof is PicturePreview.Layer { Mode: LayerProof.Difference })
                 || workspace.View.Tool.Exists(static tool => tool is PictureTool.Strip or PictureTool.Part or PictureTool.Vary)))
             || kind is PictureKind.Keyed { Against: CompareSide.Model } or PictureKind.Film or PictureKind.ModelCapture
-            ? new View.Text(Wording.Write(culture, "Rail.LoupeSingle")) { Role = TypeRole.Body, Style = new(StyleRole.Caption) }
+            ? new View.Text(Wording.Write(culture, "Rail.LoupeSingle")) { Role = TypeRole.Body, Style = StyleRole.Caption }
             : Magnified(workspace, frame, kind, center);
 
     private static View.Layers Magnified(Workspace workspace, GradedFrame frame, PictureKind kind, UnitPoint center) {
@@ -324,12 +324,12 @@ internal static class Overlays {
             _ => RenderPicture.Loupe(workspace, frame, kind, center))) {
             Rules = new ImageRules { Rendering = ImageRendering.CrispEdges },
         }.Grown()) {
-            Style = new Look(StyleRole.Ring) {
+            Style = new ElementStyle(StyleRole.Ring) {
                 Rules = new([(StyleRole.Ring, ViewStyle.Empty with {
                 Clip = Clipping.Content,
                 Shape = new Shape.Capsule(),
                 Strokes = Seq(new Stroke(s_ink)),
-                Lengths = [(StyleLength.Stroke, new Metric.Points(1.5f))],
+                Lengths = [(LengthProperty.Stroke, new Metric.Points(1.5f))],
             })]),
             },
             BoxSizing = new BoxSizing(s_lens, s_lens),
@@ -389,7 +389,7 @@ internal static class Overlays {
                 ? Button("Picture", Wording.Write(culture, "Rail.ReturnPicture"), Some(Workspace.Write(workspace.Document,
                     static view => view with { ModelReference = None })), [])
                 : bare) {
-                Style = new(StyleRole.Flex) { Rules = new([(StyleRole.Flex, new ViewStyle { Lengths = [(StyleLength.Gap, new Metric.Points(separation))] })]) },
+                Style = new(StyleRole.Flex) { Rules = new([(StyleRole.Flex, new ViewStyle { Lengths = [(LengthProperty.Gap, new Metric.Points(separation))] })]) },
                 Spoken = Accessible.Derived with { Role = AccessRole.Toolbar, Orientation = axis },
             };
     }
@@ -405,7 +405,7 @@ internal static class Overlays {
             Key = new Key.Named(symbol),
             Align = UnitPoint.Center,
             BoxSizing = new BoxSizing(new Sizing.Fixed(new Metric.Controls(1f)), new Sizing.Fixed(new Metric.Controls(1f))),
-            Style = new Look(s_tile) { Rules = s_buttons, States = run.IsSome ? states : states.TryAdd(StyleState.Disabled) },
+            Style = new ElementStyle(s_tile) { Rules = s_buttons, States = run.IsSome ? states : states.TryAdd(StyleState.Disabled) },
             Behavior = Behavior.None with { Part = run.Map<Part>(held => new Part.Press(_ => held)), Menu = menu, Help = new View.Text(help.IfNone(label)) },
             Spoken = Accessible.Derived with { Role = AccessRole.Button, Label = label, Help = help },
         };
@@ -443,7 +443,7 @@ internal static class Overlays {
 
     internal static Display<Workspace> Said(string caption, Option<string> detail = default)
         => Row.Show<Workspace>(caption, _ => new View.Flex(PhysicalAxis.Horizontal, Seq<View>(new View.Text(caption) { Role = TypeRole.Body, MaxLines = 1 })
-            + detail.Map<View>(static text => new View.Text(text) { Role = TypeRole.Body, Style = new(StyleRole.Caption), MaxLines = 1 }).ToSeq()) {
+            + detail.Map<View>(static text => new View.Text(text) { Role = TypeRole.Body, Style = StyleRole.Caption, MaxLines = 1 }).ToSeq()) {
             Align = UnitPoint.Center, Gap = Gap.Inset,
         });
 
@@ -452,13 +452,13 @@ internal static class Overlays {
         => Row.Show<Workspace>(key.Identifier, _ => new View.Opening(
             new View.Flex(PhysicalAxis.Horizontal, [
                 new View.Text(label) { Role = TypeRole.Label, MaxLines = 1 },
-                .. detail.Map<View>(static note => new View.Text(note) { Role = TypeRole.Body, Style = new(StyleRole.Caption), MaxLines = 1 }).ToSeq(),
+                .. detail.Map<View>(static note => new View.Text(note) { Role = TypeRole.Body, Style = StyleRole.Caption, MaxLines = 1 }).ToSeq(),
                 new View.Layers {
                     Style = new(StyleRole.Chevron) { Transform = SKMatrix.CreateRotationDegrees(90f) },
                     BoxSizing = new BoxSizing(PanelInterface.Fixed(10f), PanelInterface.Fixed(10f)),
                 },
             ]) {
-                Style = new(StyleRole.Button), Align = UnitPoint.Center, Gap = Gap.Inner,
+                Style = StyleRole.Button, Align = UnitPoint.Center, Gap = Gap.Inner,
                 Spoken = Accessible.Derived with { Role = AccessRole.PopUpButton, Label = label },
             },
             new Lazy<View>(() => new Menu<Workspace>(choices, state))) {

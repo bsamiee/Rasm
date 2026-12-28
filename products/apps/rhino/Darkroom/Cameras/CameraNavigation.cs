@@ -1,19 +1,19 @@
 using System.Runtime.CompilerServices;
 using Darkroom.Queue.Planning;
-using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.UI.Notices;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.UI;
-using Rasm.RhinoCommon.Viewport.Cameras;
+using Rasm.RhinoCommon.UI.Notices;
 using Rasm.RhinoCommon.Viewport;
+using Rasm.RhinoCommon.Viewport.Cameras;
+using Rasm.Skia;
 using Rasm.Skia.Controls.Fields;
-using Rasm.Skia.Controls.Sequences;
-using Rasm.Skia.Editing.Properties;
+using Rasm.Skia.Controls.Timelines;
 using Rasm.Skia.Editing;
+using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
-using Rasm.Skia;
 using Rasm.Traversals;
 using Rhino;
 
@@ -119,7 +119,7 @@ internal static class CameraNavigation {
                     Key = Identity(cue),
                     Views = [],
                     BoxSizing = new BoxSizing(new Sizing.Fixed(new Metric.Points(8f)), new Sizing.Fixed(new Metric.Points(12f))),
-                    Style = new(StyleRole.Flex),
+                    Style = StyleRole.Flex,
                 };
             }),
             TrackHeight = Some<Metric>(new Metric.Points(18f)),

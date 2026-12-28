@@ -388,7 +388,7 @@ internal sealed record CameraPlan(Workspace Room) : View.Component {
             Spoken = details.Spoken,
         });
 
-    private static Look MarkStyle(StyleRole role, ViewStyle style, bool chosen = false, bool hovered = false)
+    private static ElementStyle MarkStyle(StyleRole role, ViewStyle style, bool chosen = false, bool hovered = false)
         => new(role) {
             States = toHashSet(Seq(Conversions.Present(chosen, StyleState.Chosen), Conversions.Present(hovered, StyleState.Hovered)).Somes()),
             Rules = new([(role, style)]),
@@ -405,7 +405,7 @@ internal sealed record CameraPlan(Workspace Room) : View.Component {
                 Strokes = Seq(new Stroke(new ColorValue.Relative(new ColorValue.Mixed(new ColorValue.Fill(), s_gray, Fraction.Clamped(edge)), ColourSpace.Oklab) {
                     Scale = Vector256.Create(1d, 0d, 0d, 0d), Offset = Vector256.Create(0d, 0d, 0d, 1d),
                 })),
-                Lengths = [(StyleLength.Stroke, new Metric.Stems(width))],
+                Lengths = [(LengthProperty.Stroke, new Metric.Stems(width))],
             };
         ViewStyle pointed = Emphasis(0.31f, 0.92f, 1.1f);
         return Emphasis(0.075f, 0.22f, 0.5f) with {
@@ -420,19 +420,19 @@ internal sealed record CameraPlan(Workspace Room) : View.Component {
         ViewStyle pointed = Ink(1f);
         return Ink(0.68f) with {
             Fills = Seq<Paint>(),
-            Lengths = [(StyleLength.Reach, new Metric.Points(StationReach))],
+            Lengths = [(LengthProperty.Reach, new Metric.Points(StationReach))],
             States = [(StyleState.Chosen, Ink(0.87f)),
                 (StyleState.Hovered, pointed), (StyleState.Focused, pointed)],
             Transition = timing,
         };
     }
 
-    private static Marker StationMarker(float size, Action<SKPathBuilder, IconSet, float> shape) {
-        IconSet set = IconSet.Lucide;
+    private static Marker StationMarker(float size, Action<SKPathBuilder, IconGrid, float> shape) {
+        IconGrid grid = IconGrid.Lucide;
         using SKPathBuilder path = new();
-        shape(path, set, set.Grid / 2f);
+        shape(path, grid, grid.Size / 2f);
         using SKPath outline = path.Detach();
-        return new(new Rasm.Skia.Media.Icon.Outlined(new Shape.Icon(set, Shape.Outlined.Validated(outline.ToSvgPathData()).ThrowIfFail())), size);
+        return new(new Rasm.Skia.Media.Icon.Outlined(new Shape.Icon(grid, Shape.Outlined.Validated(outline.ToSvgPathData()).ThrowIfFail())), size);
     }
 
     private static Pinned Linework(Seq<Vector2> points, float alpha, Seq<PathEffect> patterns = default)
@@ -440,7 +440,7 @@ internal sealed record CameraPlan(Workspace Room) : View.Component {
             Inspect = false,
             Style = MarkStyle(s_track, ViewStyle.Unpainted with {
                 Strokes = Seq(new Stroke(Gray(alpha)) { Patterns = patterns.IsEmpty ? [] : [patterns] }),
-                Lengths = [(StyleLength.Stroke, new Metric.Stems(0.8f))],
+                Lengths = [(LengthProperty.Stroke, new Metric.Stems(0.8f))],
             }),
         });
 

@@ -197,7 +197,7 @@ internal closed record PointerCapture {
 
     private static Mount Dragged(Mount mount, Key pane, Part part, InputEvent.Pointer pointer, NodaTime.Duration now) {
         HitMap map = mount.Laid.Map;
-        float slop = map.Node(part.Owner).Map(static layout => layout.Style[StyleLength.Slop]).IfNone(0f);
+        float slop = map.Node(part.Owner).Map(static layout => layout.Style[LengthProperty.Slop]).IfNone(0f);
         Gesture.Press press = part.Press.Updated(pointer.At, pointer.Stylus, slop, now) with { Modifiers = pointer.Modifiers, Ended = pointer.Phase == EditPhase.Commit };
         return press switch {
             { Ended: true } => Released(),

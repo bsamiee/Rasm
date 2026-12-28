@@ -3,6 +3,7 @@ using Darkroom.Filmstrips;
 using Darkroom.Grading;
 using Darkroom.Looks;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Print;
 using Rasm.Imaging.Tone;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;

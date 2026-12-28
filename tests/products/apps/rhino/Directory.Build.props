@@ -1,4 +1,9 @@
 <Project>
     <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
-    <Import Project="$(RepositoryRoot)tests/support/dotnet/RhinoHost/RhinoHost.props" />
+
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup Label="Rhino Plug-Ins">
+        <SupportedPlatforms>macOS</SupportedPlatforms>
+    </PropertyGroup>
 </Project>

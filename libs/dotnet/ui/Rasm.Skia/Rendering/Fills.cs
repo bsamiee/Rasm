@@ -14,7 +14,7 @@ internal sealed record FillContext(PaintPass Pass, LayoutNode Layout, PaintConte
     internal PaintTarget Target
         => new(Frame, Color, length => Layout.Style[length], icon => icon switch {
             Icon.Art art => Pass.ArtFrame(Layout, art),
-            Icon.Outlined { Shape: var shape } => Color(Layout.Style.Text).Bind(color => Pass.Cache.Glyph(Pass.Resources, OutlineKey.Glyph(shape, Layout, shape.Set.Box), color)),
+            Icon.Outlined { Shape: var shape } => Color(Layout.Style.Text).Bind(color => Pass.Cache.Glyph(Pass.Resources, OutlineKey.Glyph(shape, Layout, shape.Grid.Box), color)),
         }) {
             Corners = Layout.Corners,
             Clock = (float)Pass.Time(Layout).TotalSeconds,

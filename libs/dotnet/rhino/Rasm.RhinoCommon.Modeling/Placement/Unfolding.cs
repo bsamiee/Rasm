@@ -18,17 +18,19 @@ public sealed record UnfoldedMesh(Mesh Source, Mesh Flat, Seq<Plane> Frames, Seq
 
     public Point2d At(int face, Point3d point) => Frames[face].ClosestParameter(point, out double along, out double up) ? new Point2d(along / Unit, up / Unit) : Point2d.Unset;
 
-    public Option<Point3d> PointAt(Point2d sheet, double within = 0d)
+    public Option<Point3d> PointAt(Point2d sheet, double within = 0d) => On(Source, sheet, within);
+
+    private Option<Point3d> On(Mesh source, Point2d sheet, double within)
         => Optional(Flat.ClosestMeshPoint(new Point3d(sheet.X, sheet.Y, 0d), double.Max(within / Unit, RhinoMath.ZeroTolerance)))
-            .Map(found => Source.PointAt(found.FaceIndex, found.T[0], found.T[1], found.T[2], found.T[3]));
+            .Map(found => source.PointAt(found.FaceIndex, found.T[0], found.T[1], found.T[2], found.T[3]));
 
     public IO<Shapes<Curve>> Curves(Conditions conditions, Seq<Curve> sheet)
-        => Calls.OnGeometry([Source],
+        => Operations.Detached(Seq(Source), held =>
             (from tolerances in IO.lift(Tolerances.Validated(conditions.Tolerances.Absolute / Unit, conditions.Tolerances.Relative, conditions.Tolerances.Angle))
              from cut in Scopes.Acquired(new Projection.OnMeshes([Flat], Vector3d.ZAxis).Run(tolerances, sheet))
              from lines in IO.lift(() => Calls.Each(cut.Values, (curve, index) =>
                  Fault.Unless(curve.TryGetPolyline(out Polyline line), RhinoReason.Mismatched, curve.ObjectType, index).Bind(_ => Calls.Each(toSeq(line), (point, _) =>
-                     PointAt(new Point2d(point.X, point.Y), conditions.Tolerances.Absolute).ToFin(Fault.Of(RhinoReason.Missing, point, index))))))
+                     On(held[0], new Point2d(point.X, point.Y), conditions.Tolerances.Absolute).ToFin(Fault.Of(RhinoReason.Missing, point, index))))))
              from curves in Calls.Many<Curve>(() => lines.Map(static points => new PolylineCurve(points)), minimum: 0)
              select new Shapes<Curve>(curves) { Sources = cut.Sources }).Bracket());
 }
@@ -43,17 +45,17 @@ public sealed record Unfolding : IOperation<Mesh, UnfoldedMesh> {
     public double Unit { get; init; } = 1d;
 
     public IO<UnfoldedMesh> Run(Conditions conditions, Mesh mesh)
-        => Calls.OnGeometry([mesh],
+        => Operations.Detached(Seq(mesh), held =>
             from up in IO.lift(() => {
                 Vector3d axis = Up;
                 return Fault.Unless(axis.Unitize(), RhinoReason.Invalid, Up).Map(_ => axis);
             })
             from sized in IO.lift(Fault.Unless(Unit is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, Unit))
-            from present in IO.lift(() => Fault.Unless(mesh.Faces.Count > 0, RhinoReason.Missing, nameof(Mesh.Faces)))
+            from present in IO.lift(() => Fault.Unless(held[0].Faces.Count > 0, RhinoReason.Missing, nameof(Mesh.Faces)))
             from token in cancelToken
-            from unfolded in IO.lift(() => Unfolded(conditions.Tolerances, mesh, up, token))
+            from unfolded in IO.lift(() => Unfolded(conditions.Tolerances, held[0], up, token))
             from framed in IO.lift(Calls.Each(unfolded.Frames, static (frame, index) => Fault.Unless(frame.IsValid, RhinoReason.Invalid, frame, index)))
-            from flat in Calls.Of(() => Flattened(mesh, unfolded.Frames))
+            from flat in Calls.Of(() => Flattened(held[0], unfolded.Frames))
             select new UnfoldedMesh(mesh, flat, unfolded.Frames, unfolded.Seams, Unit));
 
     // --- [FOLDS]

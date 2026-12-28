@@ -10,14 +10,28 @@ namespace Rasm.RhinoCommon.Modeling.Placement;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+[SmartEnum]
+public sealed partial class CurveFeature {
+    public static readonly CurveFeature Spans = new(static curve => Conversions.Required(curve.SpanVector()).Map(static divided => toSeq(divided)));
+    public static readonly CurveFeature Greville = new(static curve => {
+        using NurbsCurve? converted = curve is NurbsCurve ? null : curve.ToNurbsCurve();
+        return curve is NurbsCurve nurbs ? toSeq(nurbs.GrevilleParameters())
+            : Conversions.Required(converted).Bind(path => Calls.Each(toSeq(path.GrevilleParameters()), (greville, index) =>
+                Fault.Unless(curve.GetCurveParameterFromNurbsFormParameter(greville, out double t), RhinoReason.Declined, greville, index).Map(_ => t)));
+    });
+    public static readonly CurveFeature Inflections = new(static curve => curve.InflectionPoints(out double[] parameters) is null ? Seq<double>() : toSeq(parameters));
+    public static readonly CurveFeature CurvatureMaxima = new(static curve => curve.MaxCurvaturePoints(out double[] parameters) is null ? Seq<double>() : toSeq(parameters));
+
+    [UseDelegateFromConstructor]
+    internal partial Fin<Seq<double>> On(Curve curve);
+}
+
 public closed record Spacing {
     public sealed record Count([property: Range(1, int.MaxValue)] int Stations) : Spacing;
 
     public sealed record Distance([property: Range(double.Epsilon, double.MaxValue)] double Step) : Spacing {
         public bool FromEnd { get; init; }
     }
-
-    public sealed record Equidistant([property: Range(double.Epsilon, double.MaxValue)] double Chord) : Spacing;
 
     public sealed record Chords(Seq<double> Steps) : Spacing {
         public Option<int> Maximum { get; init; }
@@ -29,13 +43,7 @@ public closed record Spacing {
 
     public sealed record Parameters(Seq<double> Values) : Spacing;
 
-    public sealed record Spans : Spacing;
-
-    public sealed record Greville : Spacing;
-
-    public sealed record Inflections : Spacing;
-
-    public sealed record CurvatureMaxima : Spacing;
+    public sealed record At(CurveFeature Feature) : Spacing;
 
     public sealed record Extremes(Vector3d Direction) : Spacing;
 
@@ -61,11 +69,11 @@ public closed record Spacing {
         using Curve? trimmed = trim ? curve.Trim(span) : null;
         return Conversions.Required(trim ? trimmed : curve, subject: span).Bind(piece => this switch {
             Count count when count.Stations < (piece.IsClosed ? 1 : 2) => Fault.Of(RhinoReason.OutOfRange, count.Stations),
-            Distance { Step: not (> 0d and < double.PositiveInfinity) } or Equidistant { Chord: not (> 0d and < double.PositiveInfinity) }
-                or Contour { Step: not (> 0d and < double.PositiveInfinity) } => Fault.Of(RhinoReason.OutOfRange, this),
+            Distance { Step: not (> 0d and < double.PositiveInfinity) } or Contour { Step: not (> 0d and < double.PositiveInfinity) } => Fault.Of(RhinoReason.OutOfRange, this),
             Count count => Conversions.Required(piece.DivideByCount(piece.IsClosed ? count.Stations : count.Stations - 1, includeEnds: true)).Map(static divided => toSeq(divided)),
             Distance distance => Conversions.Required(piece.DivideByLength(distance.Step, includeEnds: true, distance.FromEnd)).Map(static divided => toSeq(divided)),
-            Equidistant equal => Conversions.Required(piece.DivideEquidistant(equal.Chord, out double[] parameters)).Map(_ => toSeq(parameters)),
+            Chords { Steps: [> 0d and < double.PositiveInfinity and var chord], Maximum.IsNone: true } =>
+                Conversions.Required(piece.DivideEquidistant(chord, out double[] parameters)).Map(_ => toSeq(parameters)),
             Chords chords => Walked(tolerances, piece, chords),
             Contour contour => Contoured(tolerances, piece, contour),
             Lengths { Fractions: [] } => Seq<double>(),
@@ -73,10 +81,7 @@ public closed record Spacing {
                 .Bind(fractions => Conversions.Required(piece.NormalizedLengthParameters([.. fractions.Distinct().Order()], tolerances.Absolute, tolerances.Relative, span))
                     .Map(static divided => toSeq(divided))),
             Parameters values => Calls.Each(values.Values, (t, index) => Fault.Ensure(t, span.IncludesParameter, RhinoReason.OutOfRange, index)),
-            Spans => Conversions.Required(piece.SpanVector()).Map(static divided => toSeq(divided)),
-            Greville => EditPoints(piece),
-            Inflections => piece.InflectionPoints(out double[] parameters) is null ? Seq<double>() : toSeq(parameters),
-            CurvatureMaxima => piece.MaxCurvaturePoints(out double[] parameters) is null ? Seq<double>() : toSeq(parameters),
+            At { Feature: var feature } => feature.On(piece),
             Extremes extremes => toSeq(piece.ExtremeParameters(extremes.Direction)) switch {
                 { IsEmpty: true } when !piece.IsPeriodic => Fault.Of(RhinoReason.Missing, extremes.Direction),
                 var found => found,
@@ -129,13 +134,6 @@ public closed record Spacing {
                    using CurveIntersections? hits = Intersection.CurvePlane(curve, plane with { Origin = axis.From + plane.ZAxis * (step * contour.Step) }, tolerances.Absolute);
                    return Conversions.Rows(hits).Bind(static hit => hit.IsOverlap ? Seq(hit.OverlapA.T0, hit.OverlapA.T1) : Seq(hit.ParameterA));
                }).Strict();
-    }
-
-    private static Fin<Seq<double>> EditPoints(Curve piece) {
-        using NurbsCurve? converted = piece is NurbsCurve ? null : piece.ToNurbsCurve();
-        return piece is NurbsCurve nurbs ? toSeq(nurbs.GrevilleParameters())
-            : Conversions.Required(converted).Bind(path => Calls.Each(toSeq(path.GrevilleParameters()), (greville, index) =>
-                Fault.Unless(piece.GetCurveParameterFromNurbsFormParameter(greville, out double t), RhinoReason.Declined, greville, index).Map(_ => t)));
     }
 
     public Fin<Seq<(double Parameter, double Normalized)>> Normalized(Tolerances tolerances, Curve curve)

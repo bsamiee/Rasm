@@ -89,12 +89,12 @@ internal static class ToneScope {
                 (StyleRole.GridFine, Line(0.08f, 0.65f)),
                 (StyleRole.Tick, ViewStyle.Unpainted with {
                     Text = PanelInterface.Inked(Fraction.Create(0.78f)),
-                    Lengths = [(StyleLength.Spacing, new Metric.Controls(0.85f)), (StyleLength.Gap, Gap.Inner)],
+                    Lengths = [(LengthProperty.Spacing, new Metric.Controls(0.85f)), (LengthProperty.Gap, Gap.Inner)],
                 }),
             ],
         }),
         (s_density, ViewStyle.Unpainted with { Fills = Seq<Paint>(new Paint.Solid(PanelInterface.Inked(Fraction.Create(0.52f)))) }),
-        (s_channel, ViewStyle.Unpainted with { Strokes = Seq(new Stroke(new ColorValue.Data())), Lengths = [(StyleLength.Stroke, new Metric.Stems(1.5f))] }),
+        (s_channel, ViewStyle.Unpainted with { Strokes = Seq(new Stroke(new ColorValue.Data())), Lengths = [(LengthProperty.Stroke, new Metric.Stems(1.5f))] }),
         (s_signal, ViewStyle.Unpainted with { Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Data())) }),
         (s_sourceLine, Line(0.81f, 1f)),
         (s_reference, Line(0.44f, 0.85f)),
@@ -110,7 +110,7 @@ internal static class ToneScope {
 
     private static ViewStyle Line(float opacity, float width) => ViewStyle.Unpainted with {
         Strokes = Seq(new Stroke(PanelInterface.Inked(Fraction.Clamped(opacity))) { Cap = SKStrokeCap.Butt }),
-        Lengths = [(StyleLength.Stroke, new Metric.Stems(width))],
+        Lengths = [(LengthProperty.Stroke, new Metric.Stems(width))],
     };
 
     // --- [ROWS]
@@ -240,7 +240,7 @@ internal static class ToneScope {
             .. (rgb ? channels.Choose(channel => Label(channel.Name, bin, Some(channel.Index))) :
                 Seq(Label(Wording.Write(culture, "Levels.Look"), bin),
                     Label(Wording.Write(culture, "Levels.Source"), bin, formed: true)).Somes()).Map(Note),
-        ]) { Style = new(StyleRole.Readout), Gap = Gap.Inner };
+        ]) { Style = StyleRole.Readout, Gap = Gap.Inner };
 
         string BinName(int bin) => bin is 0 ? Describe("Levels.BelowStop", stops.Low + 2f * HalfBin)
             : Describe("Levels.HistogramReading", centers.Low + (float)bin / ScopeKind.BinsPerStop);
@@ -353,7 +353,7 @@ internal static class ToneScope {
                                  from across in Interval(cell.Lower, cell.Upper)
                                  select $"{along}, {across}").IfNone(() => plane.Spoken(at, format))),
                 ("count", format.Write(s_count, count)))) {
-                Role = TypeRole.Note, Style = new(StyleRole.Readout),
+                Role = TypeRole.Note, Style = StyleRole.Readout,
             }, horizontal: true)).IfNone(View.Empty);
 
         Option<string> Interval(Option<Fraction> low, Option<Fraction> high) {
@@ -421,9 +421,9 @@ internal static class ToneScope {
                 return (new Vector2(encoded.Y, encoded.Z), target.Item2);
             }).Strict();
         return [
-            Pin(plane, new View.Mark(new Figure.Path(points.Map(static target => target.At)) { Closed = true }) { Style = new(s_targetGamut), Inspect = false }),
+            Pin(plane, new View.Mark(new Figure.Path(points.Map(static target => target.At)) { Closed = true }) { Style = s_targetGamut, Inspect = false }),
             Pin(plane, new Figure.Points(points.Map(static target => target.At).Add(Vector2.Zero))),
-            .. points.Map(static target => new Pinned(target.At, new View.Text(target.Label) { Role = TypeRole.Note, Style = new(s_target) }) {
+            .. points.Map(static target => new Pinned(target.At, new View.Text(target.Label) { Role = TypeRole.Note, Style = s_target }) {
                 Align = target.At.X >= 0f ? UnitPoint.BottomTrailing : UnitPoint.BottomLeading,
             }),
         ];
@@ -454,12 +454,12 @@ internal static class ToneScope {
     }
 
     private static Pinned Pin(PlotPlane plane, Figure shape)
-        => new(plane.Center, new View.Mark(shape) { Style = new(s_reference), Inspect = false });
+        => new(plane.Center, new View.Mark(shape) { Style = s_reference, Inspect = false });
 
     private static Pinned Pin(PlotPlane plane, View.Mark mark) => new(plane.Center, mark);
 
     private static View.Mark Grid(PhysicalAxis axis, float at, StyleRole role)
-        => new(Figure.Grid.At(axis, at)) { Style = new(role), Inspect = false };
+        => new(Figure.Grid.At(axis, at)) { Style = role, Inspect = false };
 
     private static float Peak(Reach reach) => reach.Range.Map(static range => range.High).Filter(static high => high > 0f).IfNone(1f);
 

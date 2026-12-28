@@ -6,13 +6,13 @@ using System.Runtime.Versioning;
 using CommunityToolkit.HighPerformance;
 using Metal;
 using ObjCRuntime;
+using Rasm.Editing;
 using Rasm.Metal;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.UI.Views;
 using Rasm.RhinoCommon.Viewport.Cameras;
-using Rasm.Skia.Editing;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
@@ -35,15 +35,15 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistra
     private static readonly Atom<Option<EffectDefinition<TState>>> s_prepared = Atom(Option<EffectDefinition<TState>>.None);
 
     private readonly EffectDefinition<TState> _definition;
-    private readonly Atom<(TState State, Option<Guid> Rendering)> _held;
+    private readonly Atom<(TState State, bool Stored, Option<Guid> Rendering)> _held;
 
     protected DefinedEffect() {
         _definition = s_prepared.Value.ToFin(Fault.Of(RhinoReason.Unavailable, typeof(TSelf))).ThrowIfFail();
-        _held = Atom((_definition.Default, Option<Guid>.None));
+        _held = Atom((_definition.Default, false, Option<Guid>.None));
         EffectList.Held(this, () => _held.Value.Rendering, (rendering, text) => _definition.Restored(text)
             .Bind(next => _held.SwapIO(held => held.Rendering == Some(rendering)
                 && !EqualityComparer<TState>.Default.Equals(held.State, next) && _definition.CanSynchronize(held.State) && _definition.CanSynchronize(next)
-                    ? (next, held.Rendering)
+                    ? (next, text.IsSome, held.Rendering)
                     : held)).Map(unit));
     }
 
@@ -54,8 +54,7 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistra
     private static Fin<EffectDefinition<TState>> ValidateDefinition()
         => from declared in Try.lift(static () => TSelf.Definition).Run()
            from built in Try.lift(() => declared with { Codec = declared.Codec }).Run()
-           from written in Try.lift(() => built.Encoded(built.Default)).Run()
-           from read in built.Decoded(written)
+           from read in Seq(built.Default, built.Start).Traverse(state => Try.lift(() => built.Encoded(state)).Run().Bind(built.Decoded)).As()
            select s_prepared.Swap(prior => prior || Some(built)).IfNone(built);
 
     // --- [EXECUTION]
@@ -81,7 +80,7 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistra
 
     public sealed override bool Execute(PostEffectPipeline pipeline, Rectangle rect) => Session.Run(Processed(pipeline, rect, Tracking(pipeline.RenderingId))).IsSucc;
 
-    private TState Tracking(Guid rendering) => _held.Swap(held => (held.State, Conversions.Present(rendering))).State;
+    private TState Tracking(Guid rendering) => _held.Swap(held => (held.State, held.Stored, Conversions.Present(rendering))).State;
 
     private IO<Unit> Processed(PostEffectPipeline pipeline, Rectangle rect, TState state) {
         Guid rgba = RenderChannel.Rgba.Id;
@@ -210,8 +209,9 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistra
     // --- [PARAMETERS]
 
     public sealed override bool GetParam(string param, ref object v) {
-        bool found = string.Equals(param, EffectList.StateParameter, StringComparison.Ordinal);
-        v = found ? _definition.Encoded(_held.Value.State) : v;
+        (TState state, bool stored, _) = _held.Value;
+        bool found = stored && string.Equals(param, EffectList.StateParameter, StringComparison.Ordinal);
+        v = found ? _definition.Encoded(state) : v;
         return found;
     }
 
@@ -222,12 +222,13 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistra
     // --- [PERSISTENCE]
 
     public sealed override bool ReadState(PostEffectState state)
-        => Session.Run(_definition.Restored(Conversions.Present(state.TryGetValue(EffectList.StateParameter, out string text), text))
-            .Bind(read => _held.SwapIO(held => (read, held.Rendering)))).IsSucc;
+        => Session.Run(IO.lift(() => Conversions.Present(state.TryGetValue(EffectList.StateParameter, out string text), text))
+            .Bind(stored => _definition.Restored(stored).Bind(read => _held.SwapIO(held => (read, stored.IsSome, held.Rendering))))).IsSucc;
 
     public sealed override bool WriteState(ref PostEffectState state) {
         PostEffectState target = state;
-        return Session.Run(Calls.Accepted(() => target.SetValue(EffectList.StateParameter, _definition.Encoded(_held.Value.State)))).IsSucc;
+        (TState current, bool stored, _) = _held.Value;
+        return !stored || Session.Run(Calls.Accepted(() => target.SetValue(EffectList.StateParameter, _definition.Encoded(current)))).IsSucc;
     }
 
     public sealed override void ResetToFactoryDefaults() => ignore(Session.Run(Changing(IO.pure(_definition.Default))));
@@ -235,7 +236,7 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistra
     private IO<Unit> Changing(IO<TState> next)
         => (from changing in Scopes.Acquired(IO.lift(() => BeginChange(RenderContent.ChangeContexts.Program)), _ => IO.lift(EndChange).Map(static _ => unit))
             from state in next
-            from written in _held.SwapIO(held => (state, held.Rendering))
+            from written in _held.SwapIO(held => (state, true, held.Rendering))
             from changed in IO.lift(Changed)
             select unit).Bracket();
 
@@ -273,16 +274,18 @@ internal sealed class EffectSection<TState> : EtoPostEffectCollapsibleSection, I
                 subject: (PostEffectId, typeof(RhinoDoc)))))
             .ToOption()
             .Map(doc => (Document: doc, View: _build(doc, State)))
-            .Map(built => (built.View, new HostedSection(this, built.View.Actions, Some(ProviderIds.RdkRenderingPostEffects), () => Excluded, visible: true,
-                HostedView.Opened(built.View, new RowScope(built.View.Identity, Some(built.Document), new CommitMode.Immediate())))));
+            .Map(built => (built.View, new HostedSection(this, built.View.Actions, Some(Edited), () => Excluded, visible: true,
+                built.View.Open(new RowScope(built.View.Identity, Some(built.Document), new CommitMode.Immediate())))));
+
+    private HostEvent<Unit> Edited => SectionModels.DataChanged(this, ProviderIds.RdkRenderingPostEffects);
 
     private IO<Seq<TState>> Read => IO.lift(() => Optional(GetParameter(EffectList.StateParameter, defaultValue: null))
-        .Traverse(value => Conversions.Cast<string>(value, PostEffectId).Bind(_definition.Decoded)).As()).Map(static held => held.ToSeq());
+        .Map(value => Conversions.Cast<string>(value, PostEffectId).Bind(_definition.Decoded)).IfNone(() => _definition.Start)).Map(static held => Seq(held));
 
     private StateSource<TState> State
         => new(
             Read: Read,
-            Changed: SectionModels.DataChanged(this).Choose(static type => Conversions.Present(type == ProviderIds.RdkRenderingPostEffects, unit)).Feed,
+            Changed: Edited.Feed,
             Write: commit => from values in Read
                              from next in IO.lift(values.Traverse(commit.Change).As())
                              from written in next.Head.Traverse(value => Calls.Accepted(() => SetParameter(EffectList.StateParameter, _definition.Encoded(value)))).As()

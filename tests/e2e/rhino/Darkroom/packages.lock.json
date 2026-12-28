@@ -533,6 +533,16 @@
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )"
         }
       },
+      "rasm.testing": {
+        "type": "Project",
+        "dependencies": {
+          "LanguageExt.Core": "[5.0.0-beta-78.p74beb149, )",
+          "Rasm.Diagnostics": "[0.1.0, )",
+          "xunit.v3.assert": "[4.0.4, )",
+          "xunit.v3.common": "[4.0.4, )",
+          "xunit.v3.extensibility.core": "[4.0.4, )"
+        }
+      },
       "rasm.traversals": {
         "type": "Project",
         "dependencies": {

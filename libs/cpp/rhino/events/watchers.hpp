@@ -90,7 +90,7 @@ struct Event {
 
 // --- [WATCHES]
 
-class Subscription;
+struct Subscription;
 class Continuous_main_loop;
 
 class Watcher : public values::Protected_region::Retire_node, public std::enable_shared_from_this<Watcher> {
@@ -124,6 +124,7 @@ protected:
     private:
         values::Protected_region region_;
         const std::shared_ptr<const Watcher> owner_;
+        const bool main_;
     };
 
     auto interested(rhino_event_kind kind) const noexcept -> bool { return (wanted_.load(std::memory_order_acquire) & bit_for(kind)) != 0U; }
@@ -141,9 +142,9 @@ protected:
     template <std::invocable Make>
     auto deliver(rhino_event_kind kind, Make make) noexcept -> void {
         protect([&] {
-            const auto listeners = receiving(kind);
+            auto listeners = receiving(kind);
             auto event = listeners ? std::optional<Event>{std::invoke(std::move(make))} : std::nullopt;
-            std::ranges::for_each(event, [&](Event& held) { deliver_to(listeners, kind, std::move(held)); });
+            std::ranges::for_each(event, [&](Event& held) { deliver_to(std::move(listeners), kind, std::move(held)); });
         });
     }
 
@@ -163,13 +164,13 @@ private:
 
     auto receiving(rhino_event_kind kind) const noexcept -> std::shared_ptr<const Listeners>;
 
-    auto including(const Subscription& subscription) const -> std::shared_ptr<const Listeners>;
+    auto listeners_with(std::optional<const Subscription&> added) const -> std::shared_ptr<const Listeners>;
 
-    auto publish(std::shared_ptr<const Listeners> listeners) noexcept -> void;
+    auto publish(std::shared_ptr<const Listeners> listeners) noexcept -> std::uint64_t;
 
-    auto discard_inactive() noexcept -> void;
+    auto drop_retired() noexcept -> void;
 
-    static auto deliver_to(const std::shared_ptr<const Listeners>& listeners, rhino_event_kind kind, Event event) -> void;
+    static auto deliver_to(std::shared_ptr<const Listeners> listeners, rhino_event_kind kind, Event event) -> void;
 
     static inline constinit const values::Unfair_lock publication{};
     std::atomic<std::uint64_t> wanted_{0U};
@@ -219,8 +220,6 @@ public:
 
     auto watch(const rhino_watch& watch, rhino_watch_callbacks callbacks) -> std::expected<rhino_handle, values::Rhino_error>;
 
-    auto watch_document(const rhino_watch& watch, std::uint32_t document, rhino_watch_callbacks callbacks) -> std::expected<rhino_handle, values::Rhino_error>;
-
     auto continue_main_loop() -> std::expected<rhino_handle, values::Rhino_error>;
 
     auto release(rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error>;
@@ -235,8 +234,6 @@ private:
         ~Watch_registration() noexcept;
     };
 
-    auto register_watch(const rhino_watch& watch, rhino_watch_callbacks callbacks, std::optional<std::uint32_t> document) -> std::expected<rhino_handle, values::Rhino_error>;
-
     auto attach(Watch_registration& registration, const rhino_watch& watch, const ON_UUID& subject) -> std::expected<void, values::Rhino_error>;
 
     const std::stop_token closing_;
@@ -245,12 +242,10 @@ private:
     data::handles::Slot_map<std::shared_ptr<Continuous_main_loop>, rhino_handle, values::Rhino_error> loops_;
 };
 
-class Close_registration;
+class Close_observer;
 
 struct Close_listener {
-    std::shared_ptr<Close_registration> registration{};
-
-    auto reset() noexcept -> void { registration.reset(); }
+    std::shared_ptr<const Close_observer> observer{};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

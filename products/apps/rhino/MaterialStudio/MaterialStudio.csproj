@@ -11,6 +11,10 @@
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
+    <ItemGroup Label="Yak">
+        <YakKeyword Include="material;texture;pbr;brick;masonry;stone;wood;tile;concrete;weathering" />
+    </ItemGroup>
+
     <ItemGroup Label="Packages">
         <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />

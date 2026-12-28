@@ -2,8 +2,9 @@
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Runtime Assets">
+    <PropertyGroup Label="Platforms">
         <RuntimeIdentifiers />
+        <SupportedPlatforms Condition="'$(SupportedPlatforms)' == ''">macOS</SupportedPlatforms>
     </PropertyGroup>
 
     <PropertyGroup Label="Apple Application" Condition="'$(NETCoreSdkRuntimeIdentifier)' == '$(MacOSRuntimeIdentifier)'">
@@ -22,21 +23,25 @@
         <IsTestApplication>false</IsTestApplication>
         <IsTestProject>false</IsTestProject>
         <IsTestingPlatformApplication>false</IsTestingPlatformApplication>
-        <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
         <NxPlatforms>macOS</NxPlatforms>
-        <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile>
-        <NuGetLockFilePath>$(BaseIntermediateOutputPath)packages.lock.json</NuGetLockFilePath>
-        <RestoreLockedMode>false</RestoreLockedMode>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Workloads" Condition="'$(NETCoreSdkRuntimeIdentifier)' == '$(MacOSRuntimeIdentifier)'">
+    <ItemGroup Label="Workloads" Condition="'$(MacOSHostTargets)' != ''">
         <NxWorkload Include="macos" Sources="https://api.nuget.org/v3/index.json" />
         <NxWorkload Include="wasm-tools-net11" Sources="https://pkgs.dev.azure.com/dnceng/public/_packaging/dotnet$(NETCoreSdkVersion.Split(`.`)[0])/nuget/v3/index.json" />
     </ItemGroup>
 
     <ItemGroup Label="Test Host" Condition="'$(IsTestApplication)' == 'true'">
         <Compile Include="$(MSBuildThisFileDirectory)MainRunLoop.cs;$(MSBuildThisFileDirectory)MacOSTestHost.cs" Link="Host/%(Filename)%(Extension)" />
+    </ItemGroup>
+
+    <ItemGroup Label="Benchmark Host" Condition="'$(MacOSHostTargets)' != '' and '$(BenchHost)' != ''"> <!-- The app bundle resolves every assembly BenchmarkDotNet references -->
+        <PackageReference Include="Microsoft.Bcl.HashCode;System.Drawing.Common;System.Formats.Nrbf;System.Security.Permissions" IncludeAssets="runtime" />
+    </ItemGroup>
+
+    <ItemGroup Label="Unhosted Library" Condition="'$(MacOSHostTargets)' == ''">
+        <Compile Remove="@(Compile)" /> <!-- References stay, so the project graph is the same on every system -->
     </ItemGroup>
 </Project>

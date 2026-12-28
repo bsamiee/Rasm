@@ -48,7 +48,7 @@ internal static class QueueSession {
     internal static View.Flex Bar(Workspace workspace, QueuedRender entry, Sizing width, Fraction share, Option<Guid> chosen) {
         bool selected = chosen == Some(entry.Id);
         bool failed = (workspace.Run.InProgress || workspace.MorningWall) && workspace.Run.Skipped(entry.Id).IsSome;
-        ColorValue color = failed ? new ColorValue.Hue(PaletteHue.Failed) : PanelInterface.Inked(selected ? Fraction.MaxValue : Fraction.Create(0.55f));
+        ColorValue color = failed ? new ColorValue.Hue(HueRole.Failed) : PanelInterface.Inked(selected ? Fraction.MaxValue : Fraction.Create(0.55f));
         string name = Overlays.CameraName(workspace, Some(entry));
         string time = workspace.Run.Time(entry).Map(ViewRows.Span).IfNone(static () => Wording.Write(LocalText.Culture, "Views.NoTime"));
         return new(PhysicalAxis.Horizontal, new View.Layers {

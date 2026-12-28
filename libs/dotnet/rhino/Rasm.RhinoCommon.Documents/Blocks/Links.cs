@@ -130,10 +130,9 @@ public static class Links {
                     .Bracket())
                 .OnMainThread,
             LinkedModel.Stored { Path: var path } => Archives.Use(
-                new ArchiveSource.Located(path) {
-                    Filter = Some((Tables: File3dm.TableTypeFilter.InstanceDefinition | File3dm.TableTypeFilter.Settings, Objects: File3dm.ObjectTypeFilter.InstanceReference)),
-                },
-                read => IO.lift(() => new LinkReading(read.Model.Settings.ModelUnits, read.Log, Linked(model, Some(path), FileSettings.FindFile, read.Model.AllInstanceDefinitions)))),
+                path,
+                read => IO.lift(() => new LinkReading(read.Model.Settings.ModelUnits, read.Log, Linked(model, Some(path), FileSettings.FindFile, read.Model.AllInstanceDefinitions))),
+                Some((Tables: File3dm.TableTypeFilter.InstanceDefinition | File3dm.TableTypeFilter.Settings, Objects: File3dm.ObjectTypeFilter.InstanceReference))),
             LinkedModel.Missing { Definition: var id } => IO.fail<LinkReading>(Fault.Of(RhinoReason.Missing, id)),
         };
 

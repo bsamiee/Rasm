@@ -7,20 +7,19 @@ using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Render.Frames;
-using Rasm.RhinoCommon.UI.Views;
 using Rasm.RhinoCommon.UI;
+using Rasm.RhinoCommon.UI.Views;
+using Rasm.Skia;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Fields;
+using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing.Values;
-using Rasm.Skia.Editing;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
-using Rasm.Skia;
 using Rhino;
 using SkiaSharp;
 
@@ -47,7 +46,7 @@ internal static class EffectRows {
     private static readonly StyleSheet s_openStyle = new([(s_open, ViewStyle.Unpainted with {
         Shape = new Shape.Rounded(),
         Fills = Seq<Paint>(new Paint.Solid(PanelInterface.Inked(Fraction.Create(0.10f)))),
-        Lengths = [(StyleLength.Inset, Gap.Inset), (StyleLength.Radius, new Metric.Points(4f))],
+        Lengths = [(LengthProperty.Inset, Gap.Inset), (LengthProperty.Radius, new Metric.Points(4f))],
     })]);
 
     internal static Seq<GuideRole> MissingGuides(Workspace workspace, Seq<GuideRole> required)

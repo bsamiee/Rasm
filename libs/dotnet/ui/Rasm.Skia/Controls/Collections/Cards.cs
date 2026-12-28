@@ -28,8 +28,8 @@ public sealed partial record CollectionView<T> where T : notnull {
             select TextField.Inline(caption, new Bound<string>(Identity(item), face.Name, Some(face.Name), edit => rename(item, edit)) { Settable = true, Format = Items.Format }))
             .IfNone(caption);
 
-    private View Carded(Projection projection, OutlineRow<CollectionItem> row, int index, BoxSizing sizing, Look style, Arrangement.Frames? film = null,
-        Option<Look> overlay = default, Option<SKSize> footprint = default, Option<FootprintPolicy> policy = default, Option<View> pictureOverride = default, bool captioned = true) {
+    private View Carded(Projection projection, OutlineRow<CollectionItem> row, int index, BoxSizing sizing, ElementStyle style, Arrangement.Frames? film = null,
+        Option<ElementStyle> overlay = default, Option<SKSize> footprint = default, Option<FootprintPolicy> policy = default, Option<View> pictureOverride = default, bool captioned = true) {
         Snapshot<T> held = Held(row);
         Item<T> face = row.Item.Face;
         Option<Shortcut> shortcut = !Disabled && Numbered && index is >= 0 and < 9
@@ -84,7 +84,7 @@ public sealed partial record CollectionView<T> where T : notnull {
             : 1);
         Sizing track = fitted.Map<Sizing>(static fit => new Sizing.Fixed(new Metric.Points(fit.Width))).IfNone(Sizing.Fill);
         Tracks columns = new(toSeq(Enumerable.Repeat(track, count)));
-        Look spacing = gallery.Spacing.Map(metric => Look.Styled(StyleRole.Flex, ViewStyle.Unpainted with { Lengths = [(StyleLength.Gap, metric)] })).IfNone(Look.None);
+        ElementStyle spacing = gallery.Spacing.Map(metric => ElementStyle.Styled(StyleRole.Flex, ViewStyle.Unpainted with { Lengths = [(LengthProperty.Gap, metric)] })).IfNone(ElementStyle.None);
         float cellWidth = fitted.Map(static fit => fit.Width).IfNone(() => float.Max(1f, Layouts.WithoutGaps(context.Width, gap, count) / count));
         SKSize Tile(int span) {
             float width = span * cellWidth + (span - 1) * gap;
@@ -100,7 +100,7 @@ public sealed partial record CollectionView<T> where T : notnull {
             BoxSizing sizing = fitted.Map(fit => new BoxSizing(Sizing.Fill, new Sizing.Fixed(new Metric.Points(fit.Height))))
                 .IfNone(() => gallery.RowHeight.Map(height => new BoxSizing(Sizing.Fill, new Sizing.Fixed(height(span))))
                     .IfNone(BoxSizing.Content with { Width = Sizing.Fill, Aspect = Factor.Clamped((float)Aspect * span) }));
-            return Carded(projection, row, index, sizing, new Look(StyleRole.Card), footprint: span > 1 ? hero : tile, policy: gallery.Footprint, captioned: !hideCaption);
+            return Carded(projection, row, index, sizing, new ElementStyle(StyleRole.Card), footprint: span > 1 ? hero : tile, policy: gallery.Footprint, captioned: !hideCaption);
         }
 
         return !gallery.FillOdd && Added.IsNone && projection.Flat
@@ -156,9 +156,9 @@ public sealed partial record CollectionView<T> where T : notnull {
         };
         View rail = new Plotted(PlotPlane.Cartesian.Unit, new Pinned(PlotPlane.Cartesian.Unit.Center,
             new Mark(new Figure.Path([new Vector2(0f, (float)Fraction.Half), new Vector2(1f, (float)Fraction.Half)])) {
-                Style = Look.Styled(StyleRole.Line, new ViewStyle { Strokes = Seq(guide) }),
+                Style = ElementStyle.Styled(StyleRole.Line, new ViewStyle { Strokes = Seq(guide) }),
             }.Grown())) { BoxSizing = marker };
-        Look stack = Look.Styled(StyleRole.Sheets, ViewStyle.Unpainted with { Lengths = [(StyleLength.Gap, new Metric.Points(0f))] });
+        ElementStyle stack = ElementStyle.Styled(StyleRole.Sheets, ViewStyle.Unpainted with { Lengths = [(LengthProperty.Gap, new Metric.Points(0f))] });
         Option<Selection> selection = Chosen.Bind(static bound => bound.Value);
         Part.Choose choose = Chooser(projection) with { Toggles = ToggleOnPress || selection.Exists(static held => held is Selection.Many) };
         bool IsOpen(Key key) => selection.IsSome ? projection.Selected.Contains(key) : Opened(key);
@@ -177,7 +177,7 @@ public sealed partial record CollectionView<T> where T : notnull {
             Snapshot<T> held = Held(row);
             bool open = IsOpen(row.Key);
             bool near = Hover.Exists(key => key.Within(row.Key));
-            View tile = Carded(projection, row, projection.ByKey[row.Key].Index, BoxSizing.Content, new Look(StyleRole.Card) {
+            View tile = Carded(projection, row, projection.ByKey[row.Key].Index, BoxSizing.Content, new ElementStyle(StyleRole.Card) {
                 States = open ? [StyleState.Chosen] : near ? [StyleState.Hovered] : [],
             });
             View projectedTile = projected.Drawn(tile, lift: near ? rise : 0f);
@@ -199,8 +199,8 @@ public sealed partial record CollectionView<T> where T : notnull {
             };
             Seq<View> body = open ? Bodied(face, held, row.Key, Layout, Relaid, Pictures) + Removal(row, context.Format.Culture).ToSeq() : [];
             return new Flex(PhysicalAxis.Vertical, shown.Cons(body)) {
-                Style = Look.Styled(StyleRole.ListRow, new ViewStyle {
-                    Lengths = [(StyleLength.Inset, new Metric.Points(0f)), (StyleLength.Extent, new Metric.Points(0f))],
+                Style = ElementStyle.Styled(StyleRole.ListRow, new ViewStyle {
+                    Lengths = [(LengthProperty.Inset, new Metric.Points(0f)), (LengthProperty.Extent, new Metric.Points(0f))],
                 }) with { States = face.Omitted ? [StyleState.Muted] : [] },
                 Behavior = tile.Behavior,
                 Spoken = tile.Spoken with { Expanded = face.Body.IsEmpty ? None : Some(open) },
@@ -210,11 +210,11 @@ public sealed partial record CollectionView<T> where T : notnull {
     }
 
     internal static View Card(Item<T> face, Snapshot<T> held, Seq<View> body, Option<Shortcut> shortcut,
-        Func<ItemPicture.Live, Option<Fin<ImageSource>>> pictures, Option<View> caption, Option<Look> overlay = default, UnitPoint? alignment = null,
+        Func<ItemPicture.Live, Option<Fin<ImageSource>>> pictures, Option<View> caption, Option<ElementStyle> overlay = default, UnitPoint? alignment = null,
         Option<SKSize> footprint = default, Option<FootprintPolicy> policy = default, Option<View> pictureOverride = default)
         => new Layers(
             (pictureOverride || face.Picture.Map(picture => LivePicture.Pictured(picture, pictures, footprint, policy)))
-                .IfNone(() => new Layers { Style = new(StyleRole.Well) }).Grown(),
+                .IfNone(() => new Layers { Style = StyleRole.Well }).Grown(),
             new Flex(PhysicalAxis.Vertical,
                 Seq<View>(new Flex(PhysicalAxis.Horizontal,
                     shortcut.Map(static key => CommandAppearance.Badge(key.Spelled)).ToSeq()
@@ -228,10 +228,10 @@ public sealed partial record CollectionView<T> where T : notnull {
                 + body
                 + Actioned(face.Actions, held)) {
                 Key = overlay.Map(static _ => s_caption),
-                Style = overlay.IfNone(static () => new Look(StyleRole.OverlayCaption)),
+                Style = overlay.IfNone(static () => new ElementStyle(StyleRole.OverlayCaption)),
                 Align = alignment ?? UnitPoint.Bottom,
             }.Grown()) {
-            Style = new(StyleRole.Card),
+            Style = StyleRole.Card,
             Spoken = Accessible.Derived with { Label = face.Name, Help = face.Note, Shortcut = shortcut },
         };
 }

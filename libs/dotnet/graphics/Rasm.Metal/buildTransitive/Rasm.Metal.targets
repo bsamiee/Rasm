@@ -16,6 +16,10 @@
         <_MetalHost>$([MSBuild]::IsOSPlatform('OSX'))</_MetalHost>
     </PropertyGroup>
 
+    <PropertyGroup Label="Packaging" Condition="'$(EmbedMetalLibrary)' == 'true'">
+        <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);PackMetalLayouts</TargetsForTfmSpecificContentInPackage>
+    </PropertyGroup>
+
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Metal" Condition="'$(EmbedMetalLibrary)' == 'true'">
@@ -102,8 +106,8 @@
         <ReadLinesFromFile File="$(_MetalObjects)%(_ShaderLayoutHeader.StatedBy).layout.props" Condition="'@(_ShaderLayoutHeader)' != ''">
             <Output TaskParameter="Lines" ItemName="_PackagedLayoutRow" />
         </ReadLinesFromFile>
-        <WriteLinesToFile File="$(_MetalObjects)layout.props" Lines="&lt;Project&gt;;&lt;ItemGroup&gt;;@(_PackagedLayoutRow);&lt;/ItemGroup&gt;;&lt;/Project&gt;" Overwrite="true" WriteOnlyWhenDifferent="true" />
-        <ItemGroup>
+        <WriteLinesToFile File="$(_MetalObjects)layout.props" Lines="&lt;Project&gt;;&lt;ItemGroup&gt;;@(_PackagedLayoutRow);&lt;/ItemGroup&gt;;&lt;/Project&gt;" Overwrite="true" WriteOnlyWhenDifferent="true" Condition="'@(_PackagedLayoutRow)' != ''" />
+        <ItemGroup Condition="'@(_PackagedLayoutRow)' != ''">
             <TfmSpecificPackageFile Include="$(_MetalObjects)layout.props" PackagePath="buildTransitive/$(PackageId).props" />
             <FileWrites Include="$(_MetalObjects)layout.props" />
         </ItemGroup>

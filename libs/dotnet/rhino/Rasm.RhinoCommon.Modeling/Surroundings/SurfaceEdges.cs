@@ -36,10 +36,10 @@ public sealed record SurfaceEdges : IOperation<GeometryBase, EdgeLines> {
         })
            let crease = Crease.IfNone(conditions.Tolerances.Angle)
            from valid in IO.lift(Fault.Unless(crease is >= 0d and < double.Pi, RhinoReason.OutOfRange, crease))
-           from lines in Calls.OnGeometry([subject], subject switch {
+           from lines in Operations.Detached(Seq(subject), held => held[0] switch {
                Mesh mesh => IO.lift(() => Meshed(mesh, up, crease)).Bind(rows =>
                    Drawn(conditions, rows, edge => Calls.Of<Curve>(() => new LineCurve(mesh.TopologyEdges.EdgeLine(edge))))),
-               _ => BrepConversion.Scoped(subject).Bind(brep => IO.lift(() => Solid(conditions.Tolerances, brep, up, crease)).Bind(rows =>
+               var solid => BrepConversion.Scoped(solid).Bind(brep => IO.lift(() => Solid(conditions.Tolerances, brep, up, crease)).Bind(rows =>
                    Drawn(conditions, rows, edge => Calls.Of(brep.Edges[edge].DuplicateCurve)))).Bracket(),
            })
            select lines;

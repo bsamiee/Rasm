@@ -34,7 +34,7 @@ internal static class GradeTrack {
             Neutral = bound.Default.Bind(static value => Domain.Number(value)),
             Band = band,
             Thumb = new BoxSizing(PanelInterface.Fixed(2f), PanelInterface.Fixed(height)),
-            Behind = [new View.Mark(new Figure.Region { Second = band }) { Style = new(s_bed) }],
+            Behind = [new View.Mark(new Figure.Region { Second = band }) { Style = s_bed }],
             Presentation = Some<Func<(View Track, View Entry), View>>(parts => new View.Flex(PhysicalAxis.Vertical,
                 new View.Flex(PhysicalAxis.Horizontal, caption.Stretched(PhysicalAxis.Horizontal) with { Key = caption.Key || Some(bound.Key.Caption()) }, parts.Entry) {
                     Align = UnitPoint.Leading, Gap = Gap.Inner,
@@ -54,7 +54,7 @@ internal static class GradeTrack {
         (StyleRole.Handle, TrackLine(new ColorValue.Ground()) with {
             Fills = Seq<Paint>(new Paint.Solid(PanelInterface.Inked(Fraction.MaxValue))),
             States = [(StyleState.Hovered, ViewStyle.Unpainted with {
-                Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Hue(PaletteHue.Mark))),
+                Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Hue(HueRole.Mark))),
             })],
         }),
         (StyleRole.Span, ViewStyle.Unpainted with {
@@ -64,7 +64,7 @@ internal static class GradeTrack {
 
     private static ViewStyle TrackLine(ColorValue ink) => ViewStyle.Unpainted with {
         Strokes = Seq(new Stroke(ink)),
-        Lengths = [(StyleLength.Stroke, new Metric.Stems(1f))],
+        Lengths = [(LengthProperty.Stroke, new Metric.Stems(1f))],
     };
 
     internal static Field<Workspace, T> WithSamples<T>(Property<Workspace, T> property, bool pictured = true) where T : notnull

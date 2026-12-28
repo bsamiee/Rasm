@@ -1,5 +1,4 @@
 #include <algorithm>
-#include <atomic>
 #include <cstdint>
 #include <expected>
 #include <functional>
@@ -9,7 +8,15 @@
 #include <utility>
 #include <vector>
 
+#include "rhino/values/arguments.hpp"
+#include "rhino/values/boundary.hpp"
+#include "rhino/values/callbacks.hpp"
 #include "rhino/values/enumerations.hpp"
+#include "rhino/values/errors.hpp"
+#include "rhino/values/events.h"
+#include "rhino/values/identities.h"
+#include "rhino/values/identities.hpp"
+#include "rhino/values/threads.hpp"
 #include "watchers.hpp"
 
 namespace rhino::events {
@@ -31,29 +38,24 @@ constexpr auto alias_events = values::Correspondence{
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class Close_registration {
+class Close_observer {
 public:
-    struct Observer {
-        std::function<void(CRhinoDoc&)> callback;
-        std::optional<std::uint32_t> document;
-        std::atomic<bool> active{true};
+    Close_observer(std::function<void(CRhinoDoc&)> callback, std::optional<std::uint32_t> document, std::shared_ptr<Watcher> source) noexcept
+        : callback_{std::move(callback)}, document_{document}, source_{std::move(source)} {}
 
-        auto observes(std::uint32_t serial) const noexcept -> bool { return document.value_or(serial) == serial && active.load(std::memory_order_acquire); }
-    };
+    Close_observer(Close_observer&&) = delete("the observer owns one watcher attachment");
+    auto operator=(Close_observer&&) -> Close_observer& = delete("the observer owns one watcher attachment");
 
-    Close_registration(std::shared_ptr<Observer> observer, std::shared_ptr<Watcher> source) noexcept
-        : observer_{std::move(observer)}, source_{std::move(source)} {}
+    ~Close_observer() noexcept { values::Protected_region::end(std::move(source_)); }
 
-    Close_registration(Close_registration&&) = delete("the registration owns one watcher attachment");
-    auto operator=(Close_registration&&) -> Close_registration& = delete("the registration owns one watcher attachment");
-
-    ~Close_registration() noexcept {
-        observer_->active.store(false, std::memory_order_release);
-        values::Protected_region::end(std::move(source_));
+    auto notify(CRhinoDoc& closing) const noexcept -> void {
+        const auto serial = closing.RuntimeSerialNumber();
+        values::contain([&] { std::ranges::for_each(values::borrowed(document_.value_or(serial) == serial ? &closing : nullptr), std::cref(callback_)); });
     }
 
 private:
-    std::shared_ptr<Observer> observer_;
+    std::function<void(CRhinoDoc&)> callback_;
+    std::optional<std::uint32_t> document_;
     std::shared_ptr<Watcher> source_;
 };
 
@@ -125,15 +127,12 @@ public:
         });
     }
 
-    auto add_close(std::function<void(CRhinoDoc&)> callback, std::optional<std::uint32_t> document) -> std::expected<Close_listener, values::Rhino_error> {
+    auto observe_close(std::function<void(CRhinoDoc&)> callback, std::optional<std::uint32_t> document) -> std::expected<Close_listener, values::Rhino_error> {
         return ensure_attached().transform([&] {
-            const auto observer = std::make_shared<Close_registration::Observer>(std::move(callback), document);
-            Close_listener listener{.registration = std::make_shared<Close_registration>(observer, shared_from_this())};
+            Close_listener listener{.observer = std::make_shared<const Close_observer>(std::move(callback), document, shared_from_this())};
             close_gate_.run([&] {
-                auto next = close_entries_ ? *close_entries_ : std::vector<std::weak_ptr<Close_registration::Observer>>{};
-                std::erase_if(next, [](const auto& row) static { return row.expired(); });
-                next.emplace_back(observer);
-                close_entries_ = std::make_shared<const std::vector<std::weak_ptr<Close_registration::Observer>>>(std::move(next));
+                std::erase_if(close_observers_, [](const auto& held) static { return held.expired(); });
+                close_observers_.emplace_back(listener.observer);
             });
             return listener;
         });
@@ -141,18 +140,14 @@ public:
 
 private:
     auto notify_closing(CRhinoDoc& doc) const -> void {
-        const auto observers = close_gate_.run([this] noexcept { return close_entries_; });
-        std::ranges::for_each(values::borrowed(observers.get()), [&doc](const auto& entries) {
-            const auto listener_of = [serial = doc.RuntimeSerialNumber()](const std::weak_ptr<Close_registration::Observer>& entry) {
-                auto listener = entry.lock();
-                return listener && listener->observes(serial) ? std::optional{std::move(listener)} : std::nullopt;
-            };
-            std::ranges::for_each(
-                entries | std::views::transform(listener_of) | std::views::join, [&doc](const auto& listener) { values::contain(std::bind_front(std::cref(listener->callback), std::ref(doc))); });
+        const auto observers = close_gate_.run([this] { return close_observers_; });
+        std::ranges::for_each(observers, [&doc](const std::weak_ptr<const Close_observer>& held) {
+            const auto observer = held.lock();
+            std::ranges::for_each(values::borrowed(observer.get()), [&doc](const Close_observer& live) { live.notify(doc); });
         });
     }
 
-    std::shared_ptr<const std::vector<std::weak_ptr<Close_registration::Observer>>> close_entries_{};
+    std::vector<std::weak_ptr<const Close_observer>> close_observers_{};
     values::Unfair_lock close_gate_{};
 };
 
@@ -164,7 +159,7 @@ auto Watchers::application() -> std::shared_ptr<Sdk_watcher<CRhinoEventWatcher>>
 
 auto on_close_document(std::function<void(CRhinoDoc&)> callback, std::optional<std::uint32_t> document) -> std::expected<Close_listener, values::Rhino_error> {
     return values::all(values::require_main_thread(), values::require(static_cast<bool>(callback), values::Rhino_error::invalid)).and_then(values::Protected_region::prepare).and_then([&] {
-        return Watcher::shared<Application_watcher>()->add_close(std::move(callback), document);
+        return Watcher::shared<Application_watcher>()->observe_close(std::move(callback), document);
     });
 }
 

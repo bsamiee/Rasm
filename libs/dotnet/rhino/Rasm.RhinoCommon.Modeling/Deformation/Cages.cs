@@ -4,11 +4,9 @@ using System.Runtime.Intrinsics;
 using Rasm.Geometry.Splines;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Modeling.Curves;
 using Rasm.RhinoCommon.Modeling.Placement;
 using Rhino;
-using Rhino.DocObjects;
 using Rhino.Runtime;
 using Rhino.Runtime.InteropWrappers;
 
@@ -283,15 +281,12 @@ public sealed record CageDefinition {
 
     // --- [GEOMETRY]
 
-    public unsafe IO<T> WithLattice<T>(Func<nint, Fin<T>> use)
+    private unsafe IO<T> WithLattice<T>(Func<nint, Fin<T>> use)
         => Scopes.Acquired(IO.lift(() => Native.Value<nint>(this, cage => Lower(definition =>
                 ModelingNative.rhino_cage_create((rhino_cage_definition*)definition, (void**)cage)))
             .Bind(address => Fault.Ensure(address, static pointer => pointer != 0, RhinoReason.Missing))),
             static address => IO.lift(() => ModelingNative.rhino_cage_destroy((void*)address)))
             .Bind(address => IO.lift(() => use(address))).Bracket();
-
-    public IO<Guid> Set(RhinoDoc doc, Option<Guid> replace = default, Option<ObjectAttributes> attributes = default)
-        => Cages.SetLattice(doc, WithLattice, replace, attributes);
 
     public Fin<int> Index(int r, int s, int t)
         => (Conversions.Within(r, R.PointCount), Conversions.Within(s, S.PointCount), Conversions.Within(t, T.PointCount))

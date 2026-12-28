@@ -5,6 +5,7 @@ using Metal;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Print;
 using Rasm.Imaging.Quantization;
 
 namespace Rasm.Metal.Pipelines;
@@ -20,13 +21,13 @@ internal static class QuantizationKernels {
             max_code = uniform.Levels.MaxCode, amount = uniform.Amount, evenness = uniform.Evenness, curve = Curve(uniform.Encoding),
         });
 
-    internal static KernelDispatch Posterized(QuantizationScheme.Posterized posterized)
+    internal static KernelDispatch Posterized(Posterized posterized)
         => Parameters.Of(new Quantized {
             max_code = posterized.Levels.MaxCode, amount = posterized.Amount, kept_hue = posterized.PreserveHue, curve = Curve(posterized.Encoding),
             dither = new() { source = Threshold_code.dispersed, doublings = 3u, cell = posterized.Cell },
         }).Called("quantized");
 
-    internal static Option<KernelDispatch> Palette(QuantizationScheme.Palette palette)
+    internal static Option<KernelDispatch> Palette(Palettized palette)
         => palette.Strength is 0f || palette.Method.Pattern.Match(Left: static thresholds => thresholds is ThresholdMap.Rounding, Right: static _ => false)
             ? None
             : Some(Dithered("palette_mapped", palette.Method, palette.Period, new Quantized { max_code = 1f, amount = palette.Strength, curve = Curve(new Transfer.Linear()) }));

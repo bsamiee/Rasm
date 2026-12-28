@@ -197,7 +197,7 @@ internal sealed record FieldControls {
                             }) {
                             Key = lockKey,
                             Form = ControlForm.Button,
-                            Content = [new View.Layers { Style = new(StyleRole.Lock) }],
+                            Content = [new View.Layers { Style = StyleRole.Lock }],
                         })).IfNone(patched);
         return control with {
             Key = bound.Key,
@@ -314,14 +314,14 @@ internal sealed record FieldControls {
             where !samples.IsEmpty
             let value = step.Value.ToFin(Fault.Of(SkiaReason.Missing, key))
             select new View.Flex(PhysicalAxis.Horizontal, samples.Map(sample => value.Bind(owner => write(owner, sample)).Bind(step.Picture).Match(
-                Succ: picture => picture.Map(art => LivePicture.Pictured(art, Pictures)).IfNone(static () => new View.Layers { Style = new(StyleRole.Well) }),
+                Succ: picture => picture.Map(art => LivePicture.Pictured(art, Pictures)).IfNone(static () => new View.Layers { Style = StyleRole.Well }),
                 Fail: error => new View.Layers {
                     Style = new(StyleRole.Well) { States = [StyleState.Refused] },
                     Behavior = Behavior.None with { Help = Some<View>(new View.Text(error.Message)) },
                 }).Grown())) {
-                Style = Look.Styled(StyleRole.Field, ViewStyle.Unpainted with {
+                Style = ElementStyle.Styled(StyleRole.Field, ViewStyle.Unpainted with {
                     Clip = Clipping.Content,
-                    Lengths = [(StyleLength.Gap, new Metric.Points(0f)), (StyleLength.Inset, new Metric.Points(0f))],
+                    Lengths = [(LengthProperty.Gap, new Metric.Points(0f)), (LengthProperty.Inset, new Metric.Points(0f))],
                 }),
             }.Grown()).ToSeq();
 }

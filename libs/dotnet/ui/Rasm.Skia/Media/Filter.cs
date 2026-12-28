@@ -152,7 +152,7 @@ public closed record Filter {
         private Effect(RuntimeEffect<SKColorFilter> program) => Program = program;
 
         [MethodShape]
-        public static Fin<Effect> Validated(string sksl, HashMap<string, ColorValue> colors = default, HashMap<string, StyleLength> lengths = default,
+        public static Fin<Effect> Validated(string sksl, HashMap<string, ColorValue> colors = default, HashMap<string, LengthProperty> lengths = default,
             HashMap<string, Paint> children = default, HashMap<string, Func<SKRuntimeEffectUniform>> uniforms = default,
             HashMap<string, SKRuntimeEffectChild> nativeChildren = default)
             => RuntimeEffect<SKColorFilter>.Validated(SKRuntimeEffect.CreateColorFilter, static (program, values, effects, _) => program.ToColorFilter(values, effects),

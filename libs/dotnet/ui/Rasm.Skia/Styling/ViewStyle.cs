@@ -93,7 +93,7 @@ public sealed record ViewStyle : Monoid<ViewStyle> {
     public Option<float> Turn { get; init; }
     public Option<Fraction> Opacity { get; init; }
     public Option<Factor> Aspect { get; init; }
-    public HashMap<StyleLength, Metric> Lengths { get; init; }
+    public HashMap<LengthProperty, Metric> Lengths { get; init; }
     public HashMap<StyleState, ViewStyle> States { get; init; }
     public HashMap<StyleRole, ViewStyle> Within { get; init; }
 
@@ -136,18 +136,18 @@ public sealed record ViewStyle : Monoid<ViewStyle> {
 }
 
 [SmartEnum]
-public sealed partial class StyleLength {
-    public static readonly StyleLength Extent = new(inherited: false, @default: None);
-    public static readonly StyleLength Measure = new(inherited: false, @default: None);
-    public static readonly StyleLength Reach = new(inherited: false, @default: None);
-    public static readonly StyleLength Inset = new(inherited: false, @default: None);
-    public static readonly StyleLength Gap = new(inherited: false, @default: None);
-    public static readonly StyleLength Radius = new(inherited: false, @default: None);
-    public static readonly StyleLength Stroke = new(inherited: false, @default: new Metric.Stems(1f));
-    public static readonly StyleLength Icon = new(inherited: true, @default: new Metric.Icons(1f));
-    public static readonly StyleLength Spacing = new(inherited: false, @default: new Metric.Controls(4f / 3f));
-    public static readonly StyleLength Slop = new(inherited: false, @default: new Metric.Gaps(Styling.Gap.Row));
-    public static readonly StyleLength EdgeFade = new(inherited: false, @default: None);
+public sealed partial class LengthProperty {
+    public static readonly LengthProperty Extent = new(inherited: false, @default: None);
+    public static readonly LengthProperty Measure = new(inherited: false, @default: None);
+    public static readonly LengthProperty Reach = new(inherited: false, @default: None);
+    public static readonly LengthProperty Inset = new(inherited: false, @default: None);
+    public static readonly LengthProperty Gap = new(inherited: false, @default: None);
+    public static readonly LengthProperty Radius = new(inherited: false, @default: None);
+    public static readonly LengthProperty Stroke = new(inherited: false, @default: new Metric.Stems(1f));
+    public static readonly LengthProperty Icon = new(inherited: true, @default: new Metric.Icons(1f));
+    public static readonly LengthProperty Spacing = new(inherited: false, @default: new Metric.Controls(4f / 3f));
+    public static readonly LengthProperty Slop = new(inherited: false, @default: new Metric.Gaps(Styling.Gap.Row));
+    public static readonly LengthProperty EdgeFade = new(inherited: false, @default: None);
 
     internal bool Inherited { get; }
 
@@ -155,10 +155,10 @@ public sealed partial class StyleLength {
 }
 
 [SmartEnum]
-public sealed partial class Channel {
-    public static readonly Channel Fill = new(static style => toSeq(style.Fills.IfNone([]).AsEnumerable().OfType<Paint.Solid>().Select(static solid => solid.Color)));
-    public static readonly Channel Stroke = new(static style => style.Strokes.IfNone([]).Map(static stroke => stroke.Color));
-    public static readonly Channel Text = new(static style => style.Text.ToSeq());
+public sealed partial class ContextColor {
+    public static readonly ContextColor Fill = new(static style => toSeq(style.Fills.IfNone([]).AsEnumerable().OfType<Paint.Solid>().Select(static solid => solid.Color)));
+    public static readonly ContextColor Stroke = new(static style => style.Strokes.IfNone([]).Map(static stroke => stroke.Color));
+    public static readonly ContextColor Text = new(static style => style.Text.ToSeq());
 
     [UseDelegateFromConstructor]
     internal partial Seq<ColorValue> Colors(ViewStyle style);

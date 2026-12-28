@@ -1,10 +1,10 @@
 using System.ComponentModel;
 using System.Globalization;
+using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.SourceCode;
-using Rasm.Skia.Accessibility;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing.Values;
@@ -118,12 +118,12 @@ public sealed record Table<T>(Content<Seq<T>> Rows, Func<T, Key> Identity, Seq<C
         };
         Func<Option<int>, View> number = CodeView.Numbers(Numbered ? rows.Filter(static row => row.Item.IsRight).Count : 0, context.Format.Culture);
         Seq<View> Gutter(Option<int> at) => Numbered ? [number(at) with {
-            Style = new(StyleRole.Gutter),
+            Style = StyleRole.Gutter,
             BoxSizing = new BoxSizing(Sizing.Content, Sizing.Fill) { Sticks = PhysicalAxis.Horizontal },
         }] : [];
 
         Grid Ruled(int index, Seq<View> cells) => new(tracks, [Gutter(None) + cells]) {
-            Style = new(StyleRole.ListRow),
+            Style = StyleRole.ListRow,
             BoxSizing = fillWidth,
             Spoken = Accessible.Derived with { Role = AccessRole.Row, Grid = new AccessGrid { RowIndex = index } },
         };
@@ -145,7 +145,7 @@ public sealed record Table<T>(Content<Seq<T>> Rows, Func<T, Key> Identity, Seq<C
             + (hasFooter ? Seq(Divider(PhysicalAxis.Vertical), Ruled(footer, shown.Map<View>((held, index) => Framed(held,
                 held.Column.Footer.Map(draw => draw(filtered)).IfNone(static () => new Layers()), AccessRole.GridCell, footer, index + offset)))) : [])) {
             Spoken = grid,
-        }.Grown()) { Style = Look.None with { States = [StyleState.Borderless] } }.Grown();
+        }.Grown()) { Style = ElementStyle.None with { States = [StyleState.Borderless] } }.Grown();
 
         View Body() {
             HashMap<Key, (OutlineRow<Either<(Key Key, Seq<T> Rows), T>> Row, int Index, int Number)> indexed = Keyed.Index(rows.Offsets(
@@ -162,7 +162,7 @@ public sealed record Table<T>(Content<Seq<T>> Rows, Func<T, Key> Identity, Seq<C
                         new Flex(PhysicalAxis.Horizontal, new Text(group.Key.Identifier) { MaxLines = 1 }.Cons(row.Count(context.Format.Culture).ToSeq())) {
                             Align = UnitPoint.Leading,
                             BoxSizing = fillWidth,
-                        }))) { Style = new(StyleRole.Header), BoxSizing = fillWidth with { Sticks = PhysicalAxis.Vertical } },
+                        }))) { Style = StyleRole.Header, BoxSizing = fillWidth with { Sticks = PhysicalAxis.Vertical } },
                     Right: datum => new Grid(tracks, [Gutter(ordinal) + shown.Map<View>((held, column) => {
                         View cell = Content(context, held.Column, datum, row.Key);
                         return Framed(held, column is 0 && !lead.IsEmpty ? new Flex(PhysicalAxis.Horizontal, lead.Add(cell)) : cell,
@@ -265,7 +265,7 @@ public sealed record Table<T>(Content<Seq<T>> Rows, Func<T, Key> Identity, Seq<C
         => new([new Flex(PhysicalAxis.Horizontal, content) { Align = new UnitPoint(held.Column.Align, Fraction.Half) }, .. handle.ToSeq()]) {
             Key = held.Column.Key,
             Align = UnitPoint.Trailing,
-            Style = new(StyleRole.Cell),
+            Style = StyleRole.Cell,
             BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Fill) { Sticks = held.Layout.Pinned ? Some(PhysicalAxis.Horizontal) : None },
             Spoken = Accessible.Derived with {
                 Role = role,
@@ -296,8 +296,8 @@ public sealed record Table<T>(Content<Seq<T>> Rows, Func<T, Key> Identity, Seq<C
            from range in (context.RightToLeft ? AxisRange.Validated(most, least) : AxisRange.Validated(least, most)).ToOption()
            let plane = new PlotPlane.Track(PhysicalAxis.Horizontal, new Axis.Linear(range))
            select (Form.Resizer(sized, column.Key, column.Name, width, rest, plane) with {
-               Face = static (_, _) => new Layers(new Layers { Style = new(StyleRole.Grip) }) {
-                   Style = Look.Styled(StyleRole.Handle, ViewStyle.Unpainted with { States = [(StyleState.Changed, ViewStyle.Unpainted)] }),
+               Face = static (_, _) => new Layers(new Layers { Style = StyleRole.Grip }) {
+                   Style = ElementStyle.Styled(StyleRole.Handle, ViewStyle.Unpainted with { States = [(StyleState.Changed, ViewStyle.Unpainted)] }),
                }.Grown(),
            }).Drawn(plane) with {
                Key = Editing.Key.Slot.Handle.Under(column.Key),
@@ -327,12 +327,12 @@ public sealed record Table<T>(Content<Seq<T>> Rows, Func<T, Key> Identity, Seq<C
                 }) {
                     Key = new Key.Named(nameof(StyleRole.Pin)).Under(column.Key),
                     Form = ControlForm.Button,
-                    Content = [new Layers { Style = new(StyleRole.Pin) }],
+                    Content = [new Layers { Style = StyleRole.Pin }],
                 }).ToSeq())) {
             Key = column.Key,
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
         })) {
-            Style = new(StyleRole.Menu),
+            Style = StyleRole.Menu,
             Spoken = Accessible.Derived with { Role = AccessRole.List },
         };
     }

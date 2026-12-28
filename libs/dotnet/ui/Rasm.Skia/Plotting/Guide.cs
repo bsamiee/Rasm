@@ -168,12 +168,12 @@ internal sealed record Gutter(Vector2 Start, Vector2 End) {
 
         LayoutNode Measured() {
             RoleStyle tick = layout.Within(StyleRole.Tick);
-            float gap = tick[StyleLength.Gap];
+            float gap = tick[LengthProperty.Gap];
             (Gutter reached, Seq<Marked> marks, HashMap<Seq<Key>, LayoutNode> prior) = toSeq(Enumerable.Range(0, 2))
                 .Fold((Reached: this, Marks: Seq<Marked>(), Prior: Pathed(generated.Bind(static member => member.Members))), (pass, _) => {
                     SKRect box = pass.Reached.Inside(content);
                     PlotFrame probe = plot.Plane.In(box);
-                    Seq<Marked> marked = Marks(room, plot.Guides, probe, tick[StyleLength.Spacing], gap, pass.Prior);
+                    Seq<Marked> marked = Marks(room, plot.Guides, probe, tick[LengthProperty.Spacing], gap, pass.Prior);
                     Seq<Placement> placed = marked.Bind(mark => mark.Placements(probe, gap)).Strict();
                     SKRect extent = (placed.Map(static label => label.Reach) + marked.Filter(static mark => mark.Stem > 0f).Map(mark => new Rail(mark.Guide, probe).Reach(mark.Stem)))
                         .Fold(box, static (held, reach) => SKRect.Union(held, reach));
@@ -240,11 +240,11 @@ internal sealed record Gutter(Vector2 Start, Vector2 End) {
                 => Some(text).Filter(static written => !string.IsNullOrWhiteSpace(written))
                     .Map(written => Text(written, TypeRole.Note, new(StyleRole.Tick) { States = states }, guide.Angle, key));
 
-            LayoutNode Text(string text, TypeRole type, Look look, float degrees, Key key)
+            LayoutNode Text(string text, TypeRole type, ElementStyle style, float degrees, Key key)
                 => Built(available, Key.Slot.Guides, group, key, new View.Text(text) {
                     Role = type,
                     MaxLines = 1,
-                    Style = look with { Transform = Some(degrees).Filter(static turn => turn is not 0f).Map(static turn => SKMatrix.CreateRotationDegrees(turn)) },
+                    Style = style with { Transform = Some(degrees).Filter(static turn => turn is not 0f).Map(static turn => SKMatrix.CreateRotationDegrees(turn)) },
                 }, earlier);
         }
     }

@@ -2,15 +2,16 @@ using System.Drawing;
 using System.Runtime.InteropServices;
 using Metal;
 using MetalPerformanceShaders;
-using Rasm.Imaging.Effects;
 using Rasm.Imaging.Media;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Print;
 using Rasm.Imaging.Procedural;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
 using Rasm.Metal.Textures;
 using Rasm.Traversals;
+using static Rasm.Metal.Pipelines.KernelPrograms;
 
 namespace Rasm.Metal.Passes;
 
@@ -37,7 +38,20 @@ internal static class Impressions {
             Printing.LampTable lamp => new Work.Kernel(Parameters.Of(lamp.Illumination).Called("print_lamp_table", 256L)),
             Printing.Sheet sheet => Sheet(sheet, extent, material: false),
             Printing.SheetMaterial material => Sheet(material.Print, extent, material: true),
+            Printing.Engraving engraving => Dispatch(engraving.Parameters(engraving.Relief.Map(static map => map.Kind.Map(height: 1u, normal: 2u)).IfNone(0u)),
+                [engraving.Picture, engraving.Palette, engraving.Relief.Map(static map => map.Picture).IfNone(Clear)]),
         };
+
+    internal static Fin<KernelDispatch> Encode(Screening screening)
+        => from solved in Solved(screening.Process)
+           from thresholds in Screens(screening.Process, screening.Rounds, None)
+           let films = Channels(screening.Process) is 4
+               ? Seq<PixelPass>(solved.Table)
+               : toSeq(Range(0, Channels(screening.Process) / 4)).Map(PixelPass (slice) => new PixelPass.Generated(solved.Table.Extent, new ProceduralField.Slice(solved.Table, slice)))
+           select Parameters.Of(bind => new Imaging.Media.Halftone {
+               first = bind(films[0]), second = films.At(1).Map(plane => bind(plane)).IfNone(default(metal_table_texture)), inks = bind(solved.Inks), thresholds = bind(thresholds),
+               corner = screening.Corner, process = screening.Process,
+           }).Called(PixelKernel.DefaultEntry<Imaging.Media.Halftone>(), 1L + screening.Process.count * 8L);
 
     private static Fin<Work> Sheet(Printing.Sheet sheet, PixelExtent extent, bool material)
         => from solved in Solved(sheet.Process)
@@ -64,14 +78,6 @@ internal static class Impressions {
                from size in PixelExtent.Validated((int)Separation_table.side * (int)Separation_table.side, (int)Separation_table.side)
                select (inks, new PixelPass.Generated(size, new Printing.SeparationTable(run)));
     }
-
-    internal static Fin<(Seq<PixelPass> Films, PixelPass Inks, PixelPass Thresholds)> Tables(Print_process process, int rounds)
-        => from solved in Solved(process)
-           from thresholds in Screens(process, rounds, None)
-           let films = Channels(process) is 4
-               ? Seq<PixelPass>(solved.Table)
-               : toSeq(Range(0, Channels(process) / 4)).Map(PixelPass (slice) => new PixelPass.Generated(solved.Table.Extent, new ProceduralField.Slice(solved.Table, slice)))
-           select (films, solved.Inks, thresholds);
 
     private static IO<Unit> Separated(CommandScope scope, (Parameters Process, PixelPass Inks, long Plates) state, MPSImage destination)
         => (from inks in scope.Image(state.Inks)

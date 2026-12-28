@@ -62,7 +62,7 @@ struct Selection_tally {
             with_session(state, [&](const auto& session) {
                 const Selection_tally empty{.object = curve.RuntimeSerialNumber(), .document = serial};
                 received.assign(subscribers, empty);
-                const rhino_watch watch{.kinds = mask, .subject = {}, .headless = headless, .answers = false, .delivery = rhino_watch_delivery_posted, .reserved = {}};
+                const rhino_watch watch{.kinds = mask, .subject = {}, .document = serial, .headless = headless, .delivery = rhino_event_delivery_posted, .reserved = 0U};
                 const auto subscribe = [&](Selection_tally& total) {
                     const rhino_watch_callbacks callbacks{
                         .on = [](void* context, const rhino_event* event) static { return static_cast<Selection_tally*>(context)->receive(*event); }, .released = [](void*) {}, .context = &total

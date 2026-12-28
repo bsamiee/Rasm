@@ -88,7 +88,8 @@ public static class EffectList {
         where TEffect : DefinedEffect<TEffect, TState>, IDefined<EffectDefinition<TState>>, new() where TState : notnull
         => from definition in IO.lift(DefinedEffect<TEffect, TState>.PreparedDefinition)
            from found in Parameter(source, typeof(TEffect).GUID, StateParameter)
-           from state in IO.lift(found.Map(value => Conversions.Cast<string>(value, typeof(TEffect)).Bind(definition.Decoded)).IfNone(() => definition.Default))
+           from state in IO.lift(found.Map(value => Conversions.Cast<string>(value, typeof(TEffect)).Bind(definition.Decoded))
+               .IfNone(() => source is EffectListSource.File ? definition.Default : definition.Start))
            select state;
 
     private static HostEvent<uint> Changes

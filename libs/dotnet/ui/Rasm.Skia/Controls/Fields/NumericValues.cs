@@ -6,7 +6,6 @@ using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing.Quantities;
 using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Input;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Plotting;
@@ -115,7 +114,7 @@ internal sealed class NumericField<T>(Numbers<T> numbers, Bound<T> bound, Quanti
         => (Values.Bind(static shown => shown is [var held] ? Some(held) : None).Bind(Scale.LandmarkAt).Map(static mark => mark.Title) || Written).Map<View>(label => new View.Text(label) {
             Role = TypeRole.Value,
             MaxLines = 1,
-            Style = bound.Mixed ? new(StyleRole.Readout) { States = [StyleState.Mixed] } : Look.None,
+            Style = bound.Mixed ? new(StyleRole.Readout) { States = [StyleState.Mixed] } : ElementStyle.None,
         }).IfNone(Bound.Blank);
 
     internal View Entry
@@ -269,7 +268,7 @@ internal sealed class Ticks(Scale scale, Option<Factor> fine, Option<double> neu
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class FieldGrips {
-    private static readonly StyleSheet s_hidden = new([(StyleRole.Handle, ViewStyle.Unpainted with { Lengths = [(StyleLength.Extent, new Metric.Controls(0f))] })]);
+    private static readonly StyleSheet s_hidden = new([(StyleRole.Handle, ViewStyle.Unpainted with { Lengths = [(LengthProperty.Extent, new Metric.Controls(0f))] })]);
 
     internal static Grips<T> Fixed<T>(Func<T, Seq<Grip>> read, Func<T, Key, Vector2, Gear, Option<T>> place) where T : notnull
         => new(read, (value, targets, modifiers) => (targets.Fold(value, (held, target) =>
@@ -311,7 +310,7 @@ internal static class FieldGrips {
             new View.Layers(
                 new View.Text(drag.Value.Name) { Role = TypeRole.Label, MaxLines = 1, VerticalAlignment = Fraction.Half },
                 (drag with { Ground = Some(CursorShape.Resizing(PhysicalAxis.Horizontal)) }).Drawn(PlotPlane.Track.Unit(PhysicalAxis.Horizontal)).Grown()) {
-                Style = Look.None with { States = drag.Value.Marks.Union(drag.Value.Settable ? [] : [StyleState.Disabled]), Rules = s_hidden },
+                Style = ElementStyle.None with { States = drag.Value.Marks.Union(drag.Value.Settable ? [] : [StyleState.Disabled]), Rules = s_hidden },
                 Behavior = Behavior.None with { Help = help },
             }, entry));
 }

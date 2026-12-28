@@ -30,7 +30,7 @@ internal sealed record PaintContext(SKMatrix Device) {
     internal PaintContext Translated(SKPoint at)
         => this with { Device = Device.PreConcat(SKMatrix.CreateTranslation(at.X, at.Y)), Plot = Plot.Map(plot => plot.Translated(new SKPoint(-at.X, -at.Y))) };
 
-    internal Pen Pen(RoleStyle style) => new(style[StyleLength.Stroke], style[StyleLength.Spacing]) { Device = Grid, Icon = style[StyleLength.Icon] };
+    internal Pen Pen(RoleStyle style) => new(style[LengthProperty.Stroke], style[LengthProperty.Spacing]) { Device = Grid, Icon = style[LengthProperty.Icon] };
 
     private static float Subpixel(float shift) => MathF.ScaleB(MathF.Round(MathF.ScaleB(shift - MathF.Floor(shift), 8), MidpointRounding.ToEven), -8);
 
@@ -38,7 +38,7 @@ internal sealed record PaintContext(SKMatrix Device) {
 
     internal Option<SKColorF> Color(ColorValue value, LayoutNode layout)
         => Tones.IsEmpty ? layout.Style.Color(value, Data(layout, layout.Style))
-            : Pigment(value, layout).Map(pigment => pigment.Mapped(layout.Cascade.Theme.Theme.Palette.Gamut));
+            : Pigment(value, layout).Map(pigment => pigment.Mapped(layout.Cascade.Theme.Theme.ColorScheme.Gamut));
 
     internal Option<Unicolour> Pigment(ColorValue value, LayoutNode layout)
         => Tones switch {

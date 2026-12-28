@@ -220,11 +220,10 @@ internal static class ArchPlacement {
             : Prepare(run, stage, ground, state);
 
     private static Prompt<StageStep<PlacementSession, PlacedArch>> Started(CommandRun run, PlacementSession stage)
-        => Prompt.Of(stage.BothSides ? "Middle of span" : "Start of span", new PointRequest {
-            Faces = Some(ArchGround.Surface),
-            Preview = Some<Func<PointMove, Widget>>(move => move.View.Space == Space.Model
+        => Prompt.Of(stage.BothSides ? "Middle of span" : "Start of span", new PointRequest().OnFaces(ArchGround.Surface)
+            .Previewed(move => move.View.Space == Space.Model
                 ? GuideDrawing.Aimed(move, ArchGround.Resolved(move.Resolved, move.View, move.Face), stage.Plane) : Widget.Empty),
-        }, pick => Ground(run.Document, pick).Bind(ground => IO.lift(stage.At(ground)))
+            pick => Ground(run.Document, pick).Bind(ground => IO.lift(stage.At(ground)))
             .Map(static StageStep<PlacementSession, PlacedArch> (grounded) => new StageStep<PlacementSession, PlacedArch>.Next(grounded))) with {
             Options = PromptOptions.Choose("FromLine", _ => FromLine(run, stage)),
         };

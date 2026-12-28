@@ -41,8 +41,7 @@ struct Bitmap {
     std::vector<std::byte> pixels;
     CRhinoCacheHandle cache{};
     std::array<CRhinoCacheHandle, 9> slices{};
-    std::size_t pixel_size;
-    CRhinoDisplayEngine::PixelFormat format;
+    rhino_pixel_format format;
     int width;
     int height;
     int row_stride;

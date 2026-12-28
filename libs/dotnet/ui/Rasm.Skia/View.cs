@@ -120,23 +120,23 @@ public closed record View {
 
     public Option<Key> Key { get; init; }
     public BoxSizing BoxSizing { get; init; } = BoxSizing.Content;
-    public Look Style { get; init; } = Look.None;
+    public ElementStyle Style { get; init; } = ElementStyle.None;
     public Behavior Behavior { get; init; } = Behavior.None;
     public Entrance Entrance { get; init; } = s_fade;
-    public Option<bool> StaysWhileHeld { get; init; }
+    public bool StaysWhileHeld { get; init; }
     public Accessible Spoken { get; init; } = Accessible.Derived;
 
     // --- [STYLING]
 
     public static View Divider(PhysicalAxis container)
         => new Layers {
-            Style = new(StyleRole.Divider),
+            Style = StyleRole.Divider,
             Spoken = Accessible.Derived with { Role = AccessRole.Separator, Orientation = container.Cross },
         }.Stretched(container.Cross);
 
     public View WithState(StyleState state) => this with { Style = Style.WithState(state) };
 
-    public View Styled(Look style) => this with { Style = Style.Combine(style) };
+    public View Styled(ElementStyle style) => this with { Style = Style.Combine(style) };
 
     public View LabelledBy(Key label) => this with { Spoken = Spoken with { LabelledBy = label } };
 
@@ -241,8 +241,8 @@ public sealed record Context(SolvedTheme Theme, Phase Phase, Tier Tier, Quantity
     }
 }
 
-public sealed record Look(Option<StyleRole> Role) {
-    public static Look None { get; } = new(Option<StyleRole>.None);
+public sealed record ElementStyle(Option<StyleRole> Role) {
+    public static ElementStyle None { get; } = new(Option<StyleRole>.None);
 
     public HashSet<StyleState> States { get; init; }
     public Option<Angle> Tint { get; init; }
@@ -252,11 +252,13 @@ public sealed record Look(Option<StyleRole> Role) {
     public Option<MotionLevel> Motion { get; init; }
     public StyleSheet Rules { get; init; } = StyleSheet.Empty;
 
-    public static Look Styled(StyleRole role, ViewStyle style) => new(role) { Rules = new([(role, style)]) };
+    public static implicit operator ElementStyle(StyleRole role) => new(Some(role));
 
-    public Look WithState(StyleState state) => this with { States = States.TryAdd(state) };
+    public static ElementStyle Styled(StyleRole role, ViewStyle style) => new(Some(role)) { Rules = new([(role, style)]) };
 
-    public Look Combine(Look rhs)
+    public ElementStyle WithState(StyleState state) => this with { States = States.TryAdd(state) };
+
+    public ElementStyle Combine(ElementStyle rhs)
         => new(rhs.Role | Role) {
             States = States + rhs.States,
             Tint = rhs.Tint | Tint,

@@ -42,7 +42,7 @@ internal static class CoverageControls {
             Seq<View>(new View.Text(label) { Role = TypeRole.Label }) + detail.Map<View>(static text => new View.Text(text) { Role = TypeRole.Note }).ToSeq()) {
             Align = UnitPoint.Center,
             Gap = Gap.Inner,
-            Style = new(StyleRole.Button),
+            Style = StyleRole.Button,
         });
 
     internal static Fin<IO<Unit>> Leaving(Workspace workspace, Guid id, Func<Effect, Fin<Effect>> edit)

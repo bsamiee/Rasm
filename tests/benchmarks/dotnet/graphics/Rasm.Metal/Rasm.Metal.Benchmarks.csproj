@@ -5,45 +5,18 @@
     <PropertyGroup>
         <Description>Metal pass encoding, pass graphs, filter, Fourier, sorting, statistics, and quantization passes on an Apple silicon GPU</Description>
 
-        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-
         <BenchHost>metal</BenchHost>
     </PropertyGroup>
 
-    <Import Project="../../../../support/dotnet/MacOSHost/MacOSHost.props" />
-
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Packages" Condition="'$(TargetPlatformIdentifier)' == 'macOS'">
-        <PackageReference Include="LanguageExt.Core" />
-        <PackageReference Include="Microsoft.Bcl.HashCode" IncludeAssets="runtime" />
-        <PackageReference Include="System.Drawing.Common" IncludeAssets="runtime" />
-        <PackageReference Include="System.Formats.Nrbf" IncludeAssets="runtime" />
-        <PackageReference Include="System.Security.Permissions" IncludeAssets="runtime" />
-    </ItemGroup>
-
-    <ItemGroup Label="Projects" Condition="'$(TargetPlatformIdentifier)' == 'macOS'">
+    <ItemGroup Label="Projects">
         <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Metal/Rasm.Metal.csproj" />
     </ItemGroup>
 
-    <ItemGroup Label="Platforms">
-        <SupportedPlatform Remove="@(SupportedPlatform)" />
-        <SupportedPlatform Include="macOS" />
-    </ItemGroup>
-
-    <ItemGroup Label="Fixtures" Condition="'$(TargetPlatformIdentifier)' == 'macOS'">
+    <ItemGroup Label="Fixtures">
         <Compile Include="../../../../support/dotnet/Imaging/Plates.cs" />
         <Compile Include="../../../../support/dotnet/Rasm.Testing/PixelSamples.cs" />
     </ItemGroup>
-
-    <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
-
-    <Target Name="DeduplicatePreparedAssemblies" AfterTargets="_PrepareAssembliesForPreparation" BeforeTargets="_ExecutePrepareAssemblies" Condition="'$(TargetPlatformIdentifier)' == 'macOS'">
-        <ItemGroup>
-            <_UniquePreparedAssemblies Include="@(_AssembliesToPrepare->Distinct())" />
-            <_AssembliesToPrepare Remove="@(_AssembliesToPrepare)" />
-            <_AssembliesToPrepare Include="@(_UniquePreparedAssemblies)" />
-        </ItemGroup>
-    </Target>
 </Project>

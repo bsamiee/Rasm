@@ -1,22 +1,22 @@
 using System.Globalization;
 using System.Numerics;
+using Darkroom.Queue;
 using Darkroom.Queue.Planning;
 using Darkroom.Queue.Runs;
-using Darkroom.Queue;
-using NodaTime.Text;
 using NodaTime;
+using NodaTime.Text;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.Skia.Controls.Sequences;
+using Rasm.Skia;
+using Rasm.Skia.Controls.Timelines;
+using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing.Quantities;
 using Rasm.Skia.Editing.Values;
-using Rasm.Skia.Editing;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
-using Rasm.Skia;
 
 namespace Darkroom.Filmstrips;
 
@@ -88,7 +88,7 @@ internal static class ViewTimeline {
                         return new(new Vector2(placed(x), 0.65f), new View.Text(day + clock + offset) { Role = TypeRole.Note, MaxLines = 1 }) { Align = align };
                     }
 
-                    Pinned Stroke(float x, float width, StyleRole role) => new(new Vector2(placed(x), 0.1f), new View.Layers { Style = new(role) }) {
+                    Pinned Stroke(float x, float width, StyleRole role) => new(new Vector2(placed(x), 0.1f), new View.Layers { Style = role }) {
                         Span = new Vector2(float.Max(0f, placed(float.Min(1f, x + width)) - placed(x)), 0.08f),
                     };
                     float measured = float.Clamp(actual.IfNone(0f), 0f, 1f);

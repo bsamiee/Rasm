@@ -287,7 +287,7 @@ public sealed class RenderingTests(RasterFixture raster) {
     public void OnlyPrimariesOutsideStandardRgbRequireAWiderSurface(bool wide) {
         RgbConfiguration rgb = wide ? RgbConfiguration.DisplayP3 : RgbConfiguration.StandardRgb;
         RgbConfiguration linear = new(rgb.ChromaticityR, rgb.ChromaticityG, rgb.ChromaticityB, rgb.WhitePoint, identity, identity);
-        Theme theme = raster.Solved.Theme with { Palette = raster.Host.Palette with { Gamut = new Configuration(linear) } };
+        Theme theme = raster.Solved.Theme with { ColorScheme = raster.Host.ColorScheme with { Gamut = new Configuration(linear) } };
         Composition frame = raster.Composed(new View.Layers().Grown(), SKRect.Create(64f, 48f), theme.Solved(raster.Host).ThrowIfFail());
 
         Assert.Equal(wide, Assert.Single(frame.Panes).Painting.Extended);

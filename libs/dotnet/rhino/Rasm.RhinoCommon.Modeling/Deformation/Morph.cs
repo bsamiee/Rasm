@@ -8,6 +8,7 @@ using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling.Placement;
 using Rasm.Traversals;
 using Rhino;
+using Rhino.DocObjects.Custom;
 using Rhino.Geometry.Morphs;
 using Rhino.Runtime;
 using SuperLinq;
@@ -416,7 +417,10 @@ public sealed class PreparedMorph {
                  select face).Bracket(),
             Curve curve and not NurbsCurve when !_source.PreserveStructure =>
                 Scopes.Transfer(Calls.Of(curve.ToNurbsCurve), nurbs => Moved(nurbs).Bind(moved => IO.lift(Conversions.Cast<T>(moved, moved.ObjectType)))),
-            _ => Scopes.Retained(copy, Step.Deformable<T>().Run(copy)).Bind(Moved).BracketFail(),
+            _ => (from deformable in Scopes.Retained(copy, Step.Deformable<T>().Run(copy))
+                  from carried in IO.lift(() => ignore(!ReferenceEquals(copy, deformable) && UserData.Copy(copy, deformable)))
+                  from moved in Moved(deformable)
+                  select moved).BracketFail(),
         };
 
     private IO<T> Moved<T>(T staged) where T : GeometryBase

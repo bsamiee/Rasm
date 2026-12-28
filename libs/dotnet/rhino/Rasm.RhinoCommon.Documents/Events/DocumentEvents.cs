@@ -362,7 +362,7 @@ public static unsafe partial class DocumentEvents {
     public static HostQuestion<LayerDeletion, Seq<Layer>> LayerDeleting { get; } = new(nameof(LayerDeleting), static (headless, answer) =>
         EventWatches.Register(
             nameof(LayerDeleting),
-            new rhino_watch { kinds = 1UL << (int)rhino_event_kind.delete_layer_check, headless = (rhino_headless_flags)headless, answers = true },
+            new rhino_watch { kinds = 1UL << (int)rhino_event_kind.delete_layer_check, headless = (rhino_headless_flags)headless, delivery = rhino_event_delivery.main_thread },
             raised => Answered(raised, answer)));
 
     // --- [SOURCES]

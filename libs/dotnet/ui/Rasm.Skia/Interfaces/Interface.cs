@@ -117,7 +117,7 @@ public sealed record Pane<TState>(string Name, Place Place, params Seq<Group<TSt
     public Seq<Key> Tools { get; init; }
     public Func<TState, SessionView, bool> Shown { get; init; } = static (_, _) => true;
     public bool WhileHidden { get; init; }
-    public Look Style { get; init; } = Look.None;
+    public ElementStyle Style { get; init; } = ElementStyle.None;
     public Sizing Width { get; init; } = Sizing.Content;
     public Sizing Height { get; init; } = Sizing.Content;
     public Arrangement Arrangement { get; init; } = new Arrangement.Form();

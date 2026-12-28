@@ -1,8 +1,12 @@
 using System.ComponentModel.DataAnnotations;
 using System.Drawing;
+using System.Globalization;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Darkroom.Grading;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Values;
+using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Effects.Optics;
@@ -25,8 +29,6 @@ using Rasm.RhinoCommon.Render.PostEffects;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.Viewport.Cameras;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Media;
 using Rasm.Storage.Files;
 using Rhino;
@@ -57,6 +59,20 @@ internal sealed record LegendChoice([property: Range(-24f, 0f)] float Low = -16f
            from samples in IO.lift(PixelExtent.Validated(Samples, 1))
            from rendered in MetalRenderer.Rendered(transform.Legend(new ColorEncoding(run.Working, new Transfer.Linear()), Low, High, samples), samples)
            select rendered;
+}
+
+internal sealed record ReferenceChoice(ReferencePreset Preset, Option<ReferenceDistribution> Distribution = default, [property: Range(0, int.MaxValue)] int Seed = 0) {
+    internal IO<PixelFrame> Rendered(PixelExtent extent)
+        => MetalRenderer.Rendered(new PixelPass.Generated(extent, new ProceduralField.ReferenceScene(
+                Distribution.Map(distribution => distribution.Rolled(Seed)).IfNone(Preset.Lighting), Seed)), extent)
+            .Map(static frame => frame.As(frame.Content.Encoded(ColorMetadata.LinearSrgb.Encoding)));
+
+    internal FileMetadata Described(FileMetadata metadata)
+        => metadata with {
+            Fields = Distribution.Match(
+            Some: distribution => metadata.Fields.Add(nameof(ReferenceDistribution), distribution.Key),
+            None: () => metadata.Fields.Add(nameof(ReferencePreset), Preset.Key)).Add(nameof(Seed), Seed.ToString(CultureInfo.InvariantCulture))
+        };
 }
 
 internal closed record OutputExport {

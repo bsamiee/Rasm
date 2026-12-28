@@ -89,10 +89,10 @@ internal static class AppKitAppearance {
 
     private static Fin<HostAppearance> Measured(
         NSAppearance appearance, MeasuredMetrics metrics, float headroom, CultureInfo culture, HashSet<DisplayChoice> choices, Shaping shaping) {
-        StrongBox<Option<Palette>> palette = new();
-        appearance.PerformAsCurrentDrawingAppearance(() => palette.Value = (Tone(NSColor.WindowBackground), Tone(NSColor.Label), Tone(NSColor.ControlAccent))
-            .Apply(static (ground, ink, accent) => new Palette(ground, ink, accent)).As());
-        return palette.Value.ToFin(Fault.Of(SkiaReason.Refused, appearance)).Map(colors => new HostAppearance(
+        StrongBox<Option<ColorScheme>> scheme = new();
+        appearance.PerformAsCurrentDrawingAppearance(() => scheme.Value = (Tone(NSColor.WindowBackground), Tone(NSColor.Label), Tone(NSColor.ControlAccent))
+            .Apply(static (ground, ink, accent) => new ColorScheme(ground, ink, accent)).As());
+        return scheme.Value.ToFin(Fault.Of(SkiaReason.Refused, appearance)).Map(colors => new HostAppearance(
             colors,
             metrics.Face,
             (float)metrics.FontSize,

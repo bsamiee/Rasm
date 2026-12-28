@@ -10,7 +10,6 @@
 
     <ItemGroup Label="Packages">
         <PackageReference Include="CsCheck" />
-        <PackageReference Include="LanguageExt.Core" />
     </ItemGroup>
 
     <ItemGroup Label="Projects">

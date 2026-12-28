@@ -9,13 +9,28 @@ namespace Rasm.RhinoCommon.Modeling.Curves;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum]
-public sealed partial class ParabolaPoint {
-    public static readonly ParabolaPoint Vertex = new(static (start, middle, end) => NurbsCurve.CreateParabolaFromVertex(middle, start, end));
-    public static readonly ParabolaPoint Focus = new(static (start, middle, end) => NurbsCurve.CreateParabolaFromFocus(middle, start, end));
-    public static readonly ParabolaPoint OnCurve = new(static (start, middle, end) => NurbsCurve.CreateParabolaFromPoints(start, middle, end));
+public sealed partial class CurvePrimitive {
+    public static readonly CurvePrimitive Line = new(static points => Calls
+        .Accepted(() => (Rhino.Geometry.Line.TryFitLineToPoints(points, out Rhino.Geometry.Line fitted), fitted))
+        .Bind(static fitted => Calls.Of<Curve>(() => new LineCurve(fitted))));
+    public static readonly CurvePrimitive Arc = new(static points => ByThree(points, static (start, middle, end) => new ArcCurve(new Rhino.Geometry.Arc(start, middle, end))));
+    public static readonly CurvePrimitive Circle = new(static points => Calls
+        .Accepted(() => (Rhino.Geometry.Circle.TryFitCircleToPoints(points, out Rhino.Geometry.Circle fitted), fitted))
+        .Bind(static fitted => Calls.Of<Curve>(() => new ArcCurve(fitted))));
+    public static readonly CurvePrimitive Ellipse = new(static points => Calls
+        .Accepted(() => (Rhino.Geometry.Ellipse.TryFitEllipseToPoints(points, out Rhino.Geometry.Ellipse fitted), fitted))
+        .Bind(static fitted => Calls.Of<Curve>(() => NurbsCurve.CreateFromEllipse(fitted))));
+    public static readonly CurvePrimitive ParabolaFromVertex = new(static points => ByThree(points, static (start, middle, end) => NurbsCurve.CreateParabolaFromVertex(middle, start, end)));
+    public static readonly CurvePrimitive ParabolaFromFocus = new(static points => ByThree(points, static (start, middle, end) => NurbsCurve.CreateParabolaFromFocus(middle, start, end)));
+    public static readonly CurvePrimitive ParabolaFromPoints = new(static points => ByThree(points, static (start, middle, end) => NurbsCurve.CreateParabolaFromPoints(start, middle, end)));
 
     [UseDelegateFromConstructor]
-    internal partial NurbsCurve? Through(Point3d start, Point3d middle, Point3d end);
+    internal partial IO<Curve> Fitted(Seq<Point3d> points);
+
+    private static IO<Curve> ByThree(Seq<Point3d> points, Func<Point3d, Point3d, Point3d, Curve?> make)
+        => points is [var start, var middle, var end]
+            ? Calls.Of(() => make(start, middle, end))
+            : IO.fail<Curve>(Fault.Of(RhinoReason.Mismatched, points.Count));
 }
 
 public closed record CatenaryShape {
@@ -37,21 +52,20 @@ public closed record CatenaryShape {
 }
 
 public closed record CurveRebuild {
-    public sealed record AsIs : CurveRebuild;
-
     public sealed record Points(int Count) : CurveRebuild;
 
     public sealed record Refit(double Accuracy) : CurveRebuild;
 
-    public (SweepRebuild Mode, int Points, double Accuracy) Settings
-        => Match(static () => (SweepRebuild.None, 0, 0d), static count => (SweepRebuild.Rebuild, count, 0d), static accuracy => (SweepRebuild.Refit, 0, accuracy));
+    internal static (SweepRebuild Mode, int Points, double Accuracy) Settings(Option<CurveRebuild> fit)
+        => Applied(fit, static () => (SweepRebuild.None, 0, 0d), static count => (SweepRebuild.Rebuild, count, 0d), static accuracy => (SweepRebuild.Refit, 0, accuracy));
 
-    internal TResult Match<TResult>(Func<TResult> original, Func<int, TResult> rebuild, Func<double, TResult> refit)
-        => this switch {
-            AsIs => original(),
-            Points points => rebuild(points.Count),
-            Refit fit => refit(fit.Accuracy),
-        };
+    internal static TResult Applied<TResult>(Option<CurveRebuild> fit, Func<TResult> original, Func<int, TResult> rebuild, Func<double, TResult> refit)
+        => fit.Match(
+            Some: held => held switch {
+                Points points => rebuild(points.Count),
+                Refit approximate => refit(approximate.Accuracy),
+            },
+            None: original);
 }
 
 public closed record CurveFit : IOperation<Seq<Point3d>, Shapes<Curve>> {
@@ -95,15 +109,7 @@ public closed record CurveFit : IOperation<Seq<Point3d>, Shapes<Curve>> {
         public bool Periodic { get; init; }
     }
 
-    public sealed record Linear : CurveFit;
-
-    public sealed record Arcuate : CurveFit;
-
-    public sealed record Circular : CurveFit;
-
-    public sealed record Elliptic : CurveFit;
-
-    public sealed record Parabola(ParabolaPoint Middle) : CurveFit;
+    public sealed record Primitive(CurvePrimitive Kind) : CurveFit;
 
     public sealed record Catenary(Vector3d Axis, CatenaryShape Shape) : CurveFit {
         public bool Smooth { get; init; } = true;
@@ -113,9 +119,6 @@ public closed record CurveFit : IOperation<Seq<Point3d>, Shapes<Curve>> {
 
     public IO<Shapes<Curve>> Run(Conditions conditions, Seq<Point3d> points)
         => (this, points) switch {
-            (Arcuate or Parabola, [var start, var middle, var end]) => Made(() => this is Parabola parabola
-                ? parabola.Middle.Through(start, middle, end)
-                : new ArcCurve(new Arc(start, middle, end))),
             (Catenary catenary, [var start, var end]) =>
                 from chord in IO.lift(() => start.DistanceTo(end) switch {
                     > 0d and < double.PositiveInfinity and var span => Fin.Succ(span),
@@ -153,8 +156,8 @@ public closed record CurveFit : IOperation<Seq<Point3d>, Shapes<Curve>> {
                     Findings = [new Finding.Catenary(restored * made.Out.Apex, chord * made.Out.Parameter, chord * made.Out.Length),
                         new Finding.Deviation(chord * made.Out.Deviation)],
                 },
-            (Arcuate or Parabola or Catenary, _) => IO.fail<Shapes<Curve>>(Fault.Of(RhinoReason.Mismatched, points.Count)),
-            (Polygonal or Controlled or Interpolated or Approximated or Hermite or SubDFriendly or Linear or Circular or Elliptic, [] or [_]) =>
+            (Catenary, _) => IO.fail<Shapes<Curve>>(Fault.Of(RhinoReason.Mismatched, points.Count)),
+            (Polygonal or Controlled or Interpolated or Approximated or Hermite or SubDFriendly or Primitive, [] or [_]) =>
                 IO.fail<Shapes<Curve>>(Fault.Of(RhinoReason.Mismatched, points.Count)),
             (Polygonal polygon, _) =>
                 from line in IO.lift(() => new Polyline(polygon.Closed && points[0] != points[^1] ? points.Add(points[0]) : points))
@@ -168,10 +171,7 @@ public closed record CurveFit : IOperation<Seq<Point3d>, Shapes<Curve>> {
                 Conversions.Unset(fit.Tangents.Start), Conversions.Unset(fit.Tangents.End))),
             (Hermite fit, _) => Made(() => NurbsCurve.CreateHSpline(points, Conversions.Unset(fit.Tangents.Start), Conversions.Unset(fit.Tangents.End))),
             (SubDFriendly fit, _) => Made(() => NurbsCurve.CreateSubDFriendly(points, fit.Interpolate, fit.Periodic)),
-            (Linear, _) => Calls.Accepted(() => (Line.TryFitLineToPoints(points, out Line fitted), fitted)).Bind(fitted => Made(() => new LineCurve(fitted))),
-            (Circular, _) => Calls.Accepted(() => (Circle.TryFitCircleToPoints(points, out Circle fitted), fitted)).Bind(fitted => Made(() => new ArcCurve(fitted))),
-            (Elliptic, _) => Calls.Accepted(() => (Ellipse.TryFitEllipseToPoints(points, out Ellipse fitted), fitted))
-                .Bind(fitted => Made(() => NurbsCurve.CreateFromEllipse(fitted))),
+            (Primitive { Kind: var kind }, _) => kind.Fitted(points).Map(static curve => new Shapes<Curve>(curve)),
         };
 
     private static IO<Shapes<Curve>> Made(Func<Curve?> make) => Calls.Of(make).Map(static curve => new Shapes<Curve>(curve));

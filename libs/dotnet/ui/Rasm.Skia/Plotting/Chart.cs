@@ -43,7 +43,7 @@ public sealed record LinkedBrush(AxisRange Range, PlotChannel Channel) {
                                select (Option<LinkedBrush>)(brush with { Range = axis.Domain })).ToFin(Fault.Of(SkiaReason.Missing, Channel.Id)))).Drawn(plane)
             : new View.Mark(Channel.Along.Map(horizontal: new Figure.Region { First = Range }, vertical: new Figure.Region { Second = Range })) {
                 Inspect = false,
-                Style = new(StyleRole.Selection),
+                Style = StyleRole.Selection,
             };
 }
 
@@ -94,7 +94,7 @@ public closed record Legend : View.Component {
                 Baseline = Baseline.Cap,
                 Spoken = Accessible.Derived with { Label = held.Label },
             })) {
-                Style = new(StyleRole.Panel),
+                Style = StyleRole.Panel,
                 Behavior = Behavior.None with {
                     Part = Toggled.Map(edited => (Part)new Part.Choose(keys,
                         new Bound<Selection>(new Key.Path(keys), context.Format.Culture.TextInfo.Listed(Series.Map(static held => held.Label)), visible, edited) {
@@ -111,7 +111,7 @@ public closed record Legend : View.Component {
 
         private static readonly Mark s_strip =
             new(new Figure.Field(Marks.Steps, 1, new Samples(Generate.LinearSpacedMap(Marks.Steps, 0.5d / Marks.Steps, 1d - 0.5d / Marks.Steps, static at => (float)at)))) {
-                Style = new(StyleRole.Well),
+                Style = StyleRole.Well,
             };
 
         public override View Drawn(Context context) {
@@ -143,7 +143,7 @@ public sealed record Brush(Bound<PlotPlane> Value) {
         }) { Ground = CursorShape.Crosshair }.Drawn(plane, new View.Mark(new Figure.Region {
             First = brush.Dimension(PhysicalAxis.Horizontal).Map(static axis => axis.Domain),
             Second = brush.Dimension(PhysicalAxis.Vertical).Map(static axis => axis.Domain),
-        }) { Style = new(StyleRole.Selection) }).Grown();
+        }) { Style = StyleRole.Selection }).Grown();
     }
 
     private static Lens<PlotPlane, Vector2> End(PlotPlane plane, PhysicalAxis along, Lens<AxisRange, float> end)
@@ -165,7 +165,7 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
 
     public Option<string> Title { get; init; }
     public Option<PlotPlane> Plane { get; init; }
-    public Look PlotStyle { get; init; } = new(StyleRole.Well);
+    public ElementStyle PlotStyle { get; init; } = new(StyleRole.Well);
     public Func<Reach, Fin<Axis>> X { get; init; } = s_fitted;
     public Func<Reach, Fin<Axis>> Y { get; init; } = s_fitted;
     public Option<Seq<Guide>> Guides { get; init; }
@@ -248,7 +248,7 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
         return Laid(swatches.Visible).Map(laid => Charted(laid.Plane, laid.Arranged, swatches, context)).IfFail(Refused);
     }
 
-    internal static View Refused(Error error) => new Text(error.Message) { Role = TypeRole.Note, Style = Look.None with { States = [StyleState.Refused] } };
+    internal static View Refused(Error error) => new Text(error.Message) { Role = TypeRole.Note, Style = ElementStyle.None with { States = [StyleState.Refused] } };
 
     private View Charted(PlotPlane fitted, Seq<Series> arranged, Legend.Swatches swatches, Context context) {
         Option<Part.Navigate> navigation = Navigator;
@@ -374,11 +374,11 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
         Vector2 at = plane.Constrained(raw);
         Seq<Pinned> lines = from dimension in plane.Dimensions
                             where plane is PlotPlane.Track or PlotPlane.Polar || dimension.Along == PhysicalAxis.Horizontal
-                            select new Pinned(plane.Center, new Mark(Figure.Grid.At(dimension.Along, dimension.Along.Of(at))) { Inspect = false, Style = new(StyleRole.Crosshair) });
+                            select new Pinned(plane.Center, new Mark(Figure.Grid.At(dimension.Along, dimension.Along.Of(at))) { Inspect = false, Style = StyleRole.Crosshair });
         View readout = new Flex(PhysicalAxis.Vertical, rows.Map(static row => (View)new Flex(PhysicalAxis.Horizontal,
             new Text(row.Label) { Role = TypeRole.Label },
             new Text(row.Value) { Role = TypeRole.Value }) { Baseline = Baseline.Cap })) {
-            Style = new(StyleRole.Readout),
+            Style = StyleRole.Readout,
         };
         return new Layers(
             new Plotted(plane, lines).Grown(),

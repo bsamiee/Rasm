@@ -31,12 +31,12 @@ public sealed record PickerField<T>(Bound<Option<T>> Value, Func<SKRect, IO<Opti
         View display = Value.Mixed ? Bound.Blank : selected.Bind(held => Preview.Map(draw => draw(held)))
             .IfNone(() => formatted.Map<View>(text => selected.IsSome
                 ? new Text(text) { Role = TypeRole.Body, MaxLines = 1, Truncation = Fraction.Half }
-                : new Text(text) { Role = TypeRole.Note, MaxLines = 1, Style = new(StyleRole.Placeholder) })
+                : new Text(text) { Role = TypeRole.Note, MaxLines = 1, Style = StyleRole.Placeholder })
                 .IfNone(static () => new Layers()));
         View trigger = new Flex(PhysicalAxis.Horizontal, [
             .. Icon.Map<View>(static icon => new Glyph(icon)).ToSeq(),
             display with { BoxSizing = display.BoxSizing with { Width = Sizing.Fill } },
-            new Layers { Style = new(StyleRole.Overflow) },
+            new Layers { Style = StyleRole.Overflow },
         ]) {
             Key = new Key.Named(nameof(Pick)).Under(Value.Key),
             Align = UnitPoint.Center,

@@ -1,9 +1,8 @@
 using System.Globalization;
-using System.Numerics;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
+using Rasm.Skia.Controls.Navigation;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing.Values;
@@ -11,51 +10,11 @@ using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Mounting;
-using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
-using SkiaSharp;
 
 namespace Rasm.Skia.Controls.Forms;
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-public sealed record PanelPage(Option<View> Heading, Seq<View> Sections) : View.Component {
-    public PhysicalAxis Axis { get; init; } = PhysicalAxis.Vertical;
-    public bool StickyHeading { get; init; }
-    public Option<Sizing> HeadingWidth { get; init; }
-    public Option<Sizing> ColumnWidth { get; init; }
-    public Seq<View> HeaderExtras { get; init; }
-    public Seq<View> Footer { get; init; }
-    public Option<View> Hint { get; init; }
-    public Option<StyleRole> FooterRole { get; init; } = StyleRole.Toolbar;
-    public Gap Gap { get; init; } = Gap.Group;
-
-    public override View Drawn(Context context) {
-        bool horizontal = Axis == PhysicalAxis.Horizontal;
-        Sizing width = ColumnWidth.IfNone(static () => new Sizing.Fixed(new Metric.Controls(12f)));
-        Seq<View> heading = Heading.Map(head => (horizontal ? HeadingWidth : None)
-            .Fold(head, static (view, sized) => view with { BoxSizing = view.BoxSizing with { Width = sized } })).ToSeq();
-        Seq<View> sections = horizontal ? Sections.Map(section => section.BoxSizing.Width is Sizing.Fixed
-            ? section : new Scroll(Axis.Cross, section.Stretched(Axis)) { BoxSizing = new BoxSizing(width, Sizing.Fill) }) : Sections;
-        Seq<View> scrolling = StickyHeading ? sections : heading + sections;
-        View content = scrolling is [var only] ? only : new Flex(Axis, scrolling) { Align = UnitPoint.Start, Gap = Gap }.Stretched(Axis.Cross);
-        return new Flex(PhysicalAxis.Vertical, [
-            .. StickyHeading ? heading : [],
-            .. HeaderExtras,
-            new Scroll(Axis, content).Grown(),
-            .. FooterBar(Footer, FooterRole),
-            .. Hint.ToSeq(),
-        ]).Grown();
-    }
-
-    internal static Seq<View> FooterBar(Seq<View> items, Option<StyleRole> role)
-        => items.IsEmpty ? [] : [Divider(PhysicalAxis.Vertical), new Flex(PhysicalAxis.Horizontal, items) {
-            Key = new Key.Named(nameof(Footer)),
-            Align = UnitPoint.Center,
-            Style = role.Map(static held => new Look(held)).IfNone(Look.None),
-            Spoken = Accessible.Derived with { Role = AccessRole.Toolbar },
-        }.Stretched(PhysicalAxis.Horizontal)];
-}
 
 public sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TState> State, Bound<Key> Open) : View.Component where TState : notnull {
     internal Option<SessionView> Session { get; init; }
@@ -74,7 +33,7 @@ public sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TSta
         View DrawTools(Seq<Tool<TState>> tools)
             => (Open.Value.Bind(key => tools.Find(tool => tool.Key == key)) || tools.Head).Match(
                 Some: tool => Paneled(tool, tools, layout.IfNone(() => new SessionLayout(tool.Key)), context),
-                None: static () => new Layers { Style = new(StyleRole.Panel) });
+                None: static () => new Layers { Style = StyleRole.Panel });
     }
 
     private View Paneled(Tool<TState> tool, Seq<Tool<TState>> tools, SessionLayout layout, Context context) {
@@ -124,7 +83,7 @@ public sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TSta
             View title = new Heading(tool.Name) {
                 Help = tool.Help,
                 Actions = tool.Actions.IsEmpty ? [] : [Strip<TState>.Horizontal(tool.Actions, State)],
-                Style = new(StyleRole.Header),
+                Style = StyleRole.Header,
             };
             View body = new PanelPage(Some(title), [form]) {
                 Key = tool.Key,
@@ -133,7 +92,7 @@ public sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TSta
                 Footer = footerItems,
             }.Grown();
             return new Flex(axis, side.Map(near: true, far: false, top: true, bottom: false) ? rail.ToSeq().Add(body) : body.Cons(rail.ToSeq())) {
-                Style = new(StyleRole.Panel),
+                Style = StyleRole.Panel,
                 Spoken = Accessible.Derived with { Role = AccessRole.Group, Label = tool.Name, Help = tool.Help },
             }.Grown();
         }
@@ -149,7 +108,7 @@ public sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TSta
                                 .Map(static Sizing (width) => new Sizing.Fixed(width)).IfNone(Sizing.Fill)
                             : compact,
                     },
-                }) { Style = new(StyleRole.Flex) }) { Align = UnitPoint.Trailing }.Stretched(PhysicalAxis.Horizontal);
+                }) { Style = StyleRole.Flex }) { Align = UnitPoint.Trailing }.Stretched(PhysicalAxis.Horizontal);
         }
     }
 
@@ -195,69 +154,6 @@ public sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TSta
             ? new Menu<TState>(tools.Map<Row<TState>>(tool => new Operation<TState>(_ => Open.Settable ? Open.Write(EditPhase.Commit, tool.Key) : Fault.Of(SkiaReason.Derived, Open.Key)) {
                 Key = tool.Key, Name = tool.Name, Icon = tool.Icon, Help = tool.Help,
             }), State)
-            : new Tabs(tools.Map(static tool => tool.Key), key => faces[key], Open with { Value = active }) { Axis = axis, Style = new(StyleRole.Switcher) };
-    }
-}
-
-public sealed record EdgeHandle : View.Component {
-    public Bound<PanelState> Panel { get; init; }
-    public Side Side { get; init; }
-
-    public EdgeHandle(Bound<PanelState> panel, Side side) => (Panel, Side, Style) = (panel, side, new Look(StyleRole.Flex));
-
-    public override View Drawn(Context context) {
-        PanelState state = Panel.Value.IfNone(PanelState.Docked);
-        bool collapsed = state == PanelState.Collapsed;
-        float turn = Side.Map(near: 180f, far: 0f, top: -90f, bottom: 90f) + (collapsed ? 180f : 0f);
-        return state == PanelState.Closed ? Empty : Form.Pressable([new Layers { Style = new(StyleRole.Chevron) { Transform = SKMatrix.CreateRotationDegrees(turn) } }],
-            Panel.Settable ? Some<Part>(new Part.Press(_ => Panel.Write(EditPhase.Commit, collapsed ? PanelState.Docked : PanelState.Collapsed))) : None,
-            Accessible.Derived with { Label = Reading.Words.Write(context.Format.Culture, collapsed ? "Panel.Show" : "Panel.Hide"), Expanded = !collapsed },
-            DisclosureState.Marks(collapsed, Panel.Settable), StyleRole.EdgeHandle) with { Key = Panel.Key };
-    }
-}
-
-public sealed record Notices(Seq<(Key Key, Toast Toast, NodaTime.Duration Lifetime)> Shown, Func<Key, IO<Unit>> Dismissed) : View.Component {
-    private static readonly Key s_surface = Grips.Keyed(0);
-    private static readonly Grips<bool> s_swiped = new(static _ => [], static (shown, _, _) => (shown, [])) {
-        Placed = Some<Func<bool, Vector2, Option<Key>, KeyModifiers, Option<(bool Value, Key Key)>>>(static (shown, _, _, _) => Some((shown, s_surface))),
-        Removed = Some<Func<bool, Seq<Key>, Option<(bool Value, HashMap<Key, Option<Key>> Renames)>>>(static (_, _) => Some((Value: false, Renames: HashMap((s_surface, Option<Key>.None))))),
-        DraggedOut = true,
-    };
-
-    public int Limit { get; init; } = 3;
-
-    public override View Drawn(Context context)
-        => new Flex(PhysicalAxis.Vertical, toSeq(Shown.TakeLast(Limit)).Rev()
-            .Map<View>(held => Faced(held.Key, held.Toast, held.Lifetime, context.Format.Culture))) {
-            Gap = Gap.Float,
-        };
-
-    private Flex Faced(Key key, Toast toast, NodaTime.Duration lifetime, CultureInfo culture) {
-        bool failed = toast.Progress.Exists(static progress => progress is Progress.Failed);
-        IO<Unit> dismiss = Dismissed(key);
-        return new(PhysicalAxis.Horizontal,
-            toast.Progress.Map(static progress => (View)new ProgressIndicator(progress) { Form = ControlForm.Gauge }).ToSeq()
-            + Seq(new Text(toast.Text).Stretched(PhysicalAxis.Horizontal))
-            + toast.Action.Map<View>(action => Form.Button(action.Name, Some(action.Run)) with {
-                Key = new Key.Named(nameof(Toast.Action)).Under(key),
-            }).ToSeq()
-            + Seq(Form.Dismiss(new Key.Named(nameof(Form.Dismiss)).Under(key), Reading.Words.Write(culture, "Dismiss"), dismiss))) {
-            Key = key,
-            Align = UnitPoint.Center,
-            Style = new(StyleRole.Popover) {
-                Tint = toast.Hue,
-                States = failed ? [StyleState.Refused] : [],
-            },
-            Behavior = Behavior.None with {
-                Part = new Part.Drag<bool>(Bound.OnCommit(key, toast.Text, value: true, shown => shown ? unitIO : dismiss), s_swiped),
-                Expires = toast.Progress.ForAll(static progress => progress is Progress.Done) ? Expiry.Validated(lifetime, dismiss).ToOption() : None,
-            },
-            Spoken = Accessible.Derived with {
-                Role = AccessRole.Status,
-                Label = toast.Text,
-                StatusText = string.IsNullOrWhiteSpace(toast.Text) ? None : Some(toast.Text),
-                Live = failed ? AccessLive.Assertive : AccessLive.Polite,
-            },
-        };
+            : new Tabs(tools.Map(static tool => tool.Key), key => faces[key], Open with { Value = active }) { Axis = axis, Style = StyleRole.Switcher };
     }
 }

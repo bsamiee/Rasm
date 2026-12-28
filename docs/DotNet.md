@@ -29,12 +29,12 @@ Files of the .NET workspace and the change each owns:
 |  [19]   | `libs/dotnet/rhino/Directory.Build.props`                  | `RhinoHost`, the Rhino C library, its headers and renamed declarations     |
 |  [20]   | `products/apps/rhino/Directory.Build.{props,targets}`      | Plug-ins: `.rhp`, publishable, macOS, toolbar imports, Yak folder          |
 |  [21]   | `products/developer/roslyn/taraz/Directory.Build.*`        | Roslyn props, packability, linked engine, rule pages, package folders      |
-|  [22]   | `tests/Directory.Build.{props,targets}`                    | Kind from name, runner packages and arguments, Verify, plug-in bodies      |
+|  [22]   | `tests/Directory.Build.{props,targets}`                    | Kind from name, Rhino host from folder, runner packages, launch, Verify    |
 |  [23]   | `tests/benchmarks/dotnet/Directory.Build.props`            | BenchmarkDotNet references, portable PDBs, generated-project settings      |
-|  [24]   | `tests/support/dotnet/RhinoHost/RhinoHost.{props,targets}` | Rhino host harness                                                         |
-|  [25]   | `tests/support/dotnet/MacOSHost/MacOSHost.{props,targets}` | App harness on macOS, unhosted library on other SDK hosts                  |
-|  [26]   | Hosted suite or benchmark folder `Directory.Build.props`   | Parent import, then harness import                                         |
-|  [27]   | Debugger fixture folder `Directory.Build.props`            | `Debug` configuration of debugger fixtures                                 |
+|  [24]   | `tests/products/apps/rhino/Directory.Build.props`          | `SupportedPlatforms` of plug-in suites                                     |
+|  [25]   | `tests/support/dotnet/Harness.props`                       | References every suite shares, harness of the host a project names         |
+|  [26]   | `tests/support/dotnet/RhinoHost/*.targets`                 | Suites inside Rhino, beside an installed Rhino, or on its assemblies alone |
+|  [27]   | `tests/support/dotnet/MacOSHost/MacOSHost.{props,targets}` | App harness on macOS, unhosted library on other SDK hosts                  |
 |  [28]   | `libs/dotnet/rhino/*/buildTransitive/`                     | Plug-in layout, icons, Yak manifest, Grasshopper shell, analyzer settings  |
 |  [29]   | `libs/dotnet/graphics/Rasm.Metal/buildTransitive/`         | Metal library compile, embed, and `AnalyzeMetal`                           |
 |  [30]   | `products/developer/rhino/Rasm.Rhino.Rui/buildTransitive/` | `.rui` of plug-ins declaring toolbars or menus, `RUI` diagnostics          |
@@ -45,13 +45,6 @@ Files of the .NET workspace and the change each owns:
 |  [35]   | `products/developer/nx/dotnet/msbuild/`                    | `MsbuildAnalyzer`, run by `@rasm/nx-dotnet/msbuild` for both plugins       |
 |  [36]   | `products/developer/nx/dotnet/`                            | `@rasm/nx-dotnet` plugin and executors                                     |
 |  [37]   | `products/developer/nx/rhino/`                             | `@rasm/nx-rhino` plugin: Yak pack, install, push, registry versions        |
-
-Storage and document lifetimes:
-- `StoreAddress.Use` disposes its store when the body ends. Stores from `Open` belong to the caller
-- Execution policies retry failures that wrote nothing. `Pure` and `Idempotent` operations retry transient failures, `Atomic` ones contention
-- Operations inside a batch or transaction run once. Retries rerun the whole scope of `In`, or of `Operation.Transaction` with `replayOnRollback`
-- `DocumentSource.Use` closes headless documents it creates or reads, and on macOS a window opened with `Close`. Other documents stay open
-- `Commits.Commit` joins an open undo record or opens its own, which a failed edit undoes. Documents with undo recording off record nothing
 
 Placement rules:
 - Properties every project reads go in root props, and properties or items reading SDK results or project items go in root targets
@@ -66,6 +59,7 @@ Placement rules:
 - `ArtifactsPath` sends outputs to `.artifacts/dotnet/` (`bin`, `obj`, `publish`, `package`, `test`, `bench`, crash dumps)
 - NuGet uses its per-user package folder. `FetchedResource` stores downloads under `dotnet/fetched/<sha256>` in local application data
 - Use `docs/API.md` for public API design, and `docs/architecture/CSharp.md` for categories, assemblies, folders, and visibility
+- Use `docs/dotnet/Rhino.md` for plug-in code, and `docs/dotnet/MSBuild.md` for the order MSBuild evaluates and runs in
 
 ## [02]-[TOOLCHAIN]
 
@@ -146,7 +140,7 @@ Projects inherit `TargetFramework`. Override it for a different runtime. For cro
 |  [03]   | Roslyn component                    | `netstandard2.0` from `.config/dotnet/RoslynComponent.props`            |
 |  [04]   | Metal or AppKit host, a macOS app   | `$(ToolTargetFramework)-macos` from `MacOSHost.props`                   |
 |  [05]   | Library Rhino and servers both load | `$(RepoTargetFramework);$(ToolTargetFramework)` in `TargetFrameworks`   |
-|  [06]   | In-process Rhino suite or benchmark | `$(RepoTargetFramework)` and its `-windows` form from `RhinoHost.props` |
+|  [06]   | In-process Rhino suite or benchmark | `$(RepoTargetFramework)` and its `-windows` form from `RhinoHost`       |
 
 Keep each project focused on its own settings.
 
@@ -368,8 +362,12 @@ Commands:
 
 ## [06]-[TESTING]
 
-Project kinds under `tests/` derive from names in `tests/Directory.Build.props`:
+Projects under `tests/` state their references and the host they run in. Names, folders and harnesses supply the rest:
 - `*.Tests` projects are test applications (`Exe`, `IsTestApplication`, `IsTestProject`), `*.Benchmarks` projects are `Exe`, others are libraries
+- Projects in a folder named `rhino` run in Rhino. `TestHost` or `BenchHost` names another host, and an empty `<TestHost />` none
+- `*.Pure.Tests` projects there read Rhino's assemblies without starting it, as do suites that set `RhinoRuntimeAssetsOnly`
+- `Harness.props` references `Rasm.Testing` for suites and `LanguageExt.Core` for suites and benchmarks. Suites compiling with Roslyn get neither
+- The SDK imports `Harness.props` between the project body and its own targets through `BeforeMicrosoftNETSdkTargets`, so harnesses read what a project states
 - `tests/Directory.Build.targets` adds xUnit and the hang dump and crash dump extensions
 - Suites and benchmarks outside a host application start through `dotnet exec`, as a Linux app host's system loader loads a Nix runtime on NixOS alone
 - MSBuild copies `tests/testconfig.json` beside each test assembly as `$(AssemblyName).testconfig.json`, so direct launches match `dotnet test`
@@ -385,9 +383,12 @@ Project kinds under `tests/` derive from names in `tests/Directory.Build.props`:
 Register `Fixtures` as an xunit assembly fixture and take resources inside the test body. `TakeAsync` registers result-aware settlement and `OwnAsync` registers async disposal. The test scope settles resources in reverse registration order and attempts every settlement after cancellation or failure. Use `Expect.FailedReason` for an expected reason and `Expect.Close` for a numerical tolerance with its units and norm chosen by the case. Build image expectations from an independent sample function through `PixelSamples` so the implementation under test cannot generate its own oracle.
 
 Rhino host harness:
-- Harness kinds: in-process suite, in-process benchmark, and installed-app driver (`tests/e2e/rhino/`, `RhinoInProcess` false)
-- `RhinoHost.props` sets project defaults. `RhinoHost.targets` adds harness references in each C# inner build
-- Installed-app drivers use ordinary solution entries, direct SDK references and `NxTestPackage` for the plug-ins under test
+- `RhinoHost.targets` runs suites and benchmarks inside Rhino and references the library its sources open sessions with. Projects reference what their own sources name
+- `RhinoInstalled.targets` drives the installed app for a suite with `RhinoInProcess` false (`tests/e2e/rhino/`)
+- `RhinoAssemblies.targets` gives suites Rhino's assemblies without Rhino, on every system
+- `RhinoInstallation.targets` finds Rhino for all three and takes its major and lowest build from `RhinoSdkLine`
+- Installed-app drivers use ordinary solution entries, reference the Rhino SDK packages themselves and name the plug-ins under test in `NxTestPackage`
+- In-process projects build the Windows framework form unless their `SupportedPlatforms` leave Windows out
 - Rhino.Inside boots the target framework form matching this OS, the plain form on macOS and Linux
 - In-process projects run on Rhino's bundled `dotnet` on macOS and on the shell's .NET, under `DOTNET_ROOT`, on Linux
 - In-process runs refuse output holding a copy of a Rhino assembly
@@ -406,7 +407,7 @@ Rhino host harness:
 - `Interface`, `Headless`, and `guard-malloc` build workspace libraries as `Release`, and host modes share one build of each library
 - `Headless` suites filter out tests with trait `RhinoMode=Interface`, and `Interface` benchmarks run `--anyCategories Interface`
 - `xcode-asan` and `guard-malloc` insert their runtime libraries through `DYLD_INSERT_LIBRARIES` on macOS
-- `RhinoHost.props` alone resolves `RhinoApplication`: `Rhino <major>.app` in `~/Applications`, then `/Applications`, or the Windows registry
+- `RhinoInstallation.targets` alone resolves `RhinoApplication`: `Rhino <major>.app` in `~/Applications`, then `/Applications`, or the Windows registry
 - `RhinoApplication` on Linux is a variable of environment `dotnet`: McNeel's `rhino3d` package, unpacked in the store by Forge
 - Hosts require the same major as `RhinoSdkLine` and a build of its lower bound's day or later, as revisions count per platform
 - Hosted projects compile against SDK packages
@@ -416,16 +417,16 @@ Rhino host harness:
 - Rhino waits up to 2 minutes for license readiness unless a debugger is attached
 
 Other hosts and benchmarks:
-- Metal suites and benchmarks import `MacOSHost.props` and set `TestHost` or `BenchHost` to `metal`. Eto suites use `TestHost` `appkit`
+- Metal suites and benchmarks set `TestHost` or `BenchHost` to `metal`. Eto suites use `TestHost` `appkit`
 - Eto suite sets `wpf` on Windows, where `WpfHost` runs the Eto WPF application on its own STA thread
-- `MacOSHost.props` builds a macOS app on the matching SDK host. Other hosts restore an empty library without reading the app lock
+- `MacOSHost.props` builds a macOS app on the matching SDK host. Other hosts build a library with its references and no source, so the project graph is the same there
+- Hosts other than Rhino commit the lock of the macOS app, and restores on other systems write theirs in `obj`
 - `MacOSTestHost` runs xunit in-process on a worker thread while the main thread pumps the run loop, and fixtures reach AppKit through the main queue
 - `MacOSHost.targets` places the test configuration beside the managed assembly inside the app bundle
 - `MacOSHost.targets` drops the xUnit check for a .NET app host, as the Apple SDK supplies the bundle launcher
 - Benchmarks sit at `tests/benchmarks/dotnet/<category>/<Assembly>/<Assembly>.Benchmarks.csproj`
-- Benchmark folder props add `BenchmarkDotNet`, `BenchmarkDotNet.Annotations` and `Rasm.Benchmarking` to each suite
+- Benchmark folder props add `BenchmarkDotNet`, `BenchmarkDotNet.Annotations` and `Rasm.Benchmarking` to each benchmark project
 - BenchmarkDotNet writes `<benchmark>/.bdn/<id>/gen.csproj`, which the folder props release from lock files
-- Rhino benchmarks sit under `tests/benchmarks/dotnet/rhino/`, and the folder props import the harness
 
 ## [07]-[PUBLISHING]
 
@@ -501,13 +502,13 @@ Upgrade:
 3. Update [Instances.cs](../plugins/shared/rhino/skills/host/scripts/Instances.cs) from nuget.org and build it to refresh its independent lock
 
 Add a suite:
-1. Create `tests/<source path>/<Name>.Tests.csproj` referencing its subject and `Rasm.Testing`
-2. For a Rhino host, use `tests/libs/dotnet/rhino/` or import the harness in folder props, and set `Type="Rhino Tests"` on the solution entry
+1. Create `tests/<source path>/<Name>.Tests.csproj` with a `Description`, its subject and the packages and projects its sources name
+2. For a Metal or AppKit host, set `TestHost`. Suites in a `rhino` folder run in Rhino, and their solution entry takes `Type="Rhino Tests"`
 3. Add it to `Workspace.slnx` and write its lock as for a library
 
 Add a benchmark suite:
-1. Create `tests/benchmarks/dotnet/<category>/<Assembly>/<Assembly>.Benchmarks.csproj` referencing the measured project and the suite's packages
-2. Use `rhino/` and `Type="Rhino Benchmarks"` on the solution entry for a Rhino host
+1. Create `tests/benchmarks/dotnet/<category>/<Assembly>/<Assembly>.Benchmarks.csproj` with a `Description`, the measured project and what its sources name
+2. For a Metal host, set `BenchHost`. Benchmarks under `rhino/` run in Rhino, and their solution entry takes `Type="Rhino Benchmarks"`
 3. Add it to `Workspace.slnx`, write its lock, and name the change turning each class red in `docs/benchmarks/csharp.md`
 
 ## [09]-[TRAPS]
@@ -517,10 +518,10 @@ Cases that cost sessions time:
 - Editor and build disagree -> compare diagnostic ID, project, framework, and references, as builds and `dotnet format` run different Roslyn releases
 - Catalog edit reruns no task -> put properties in root props, as task hashes skip `Directory.Packages.props`
 - Second version of one package needed -> change the catalog row, never `VersionOverride` or `PackageVersion Update` in a project file
-- Late `Configuration` setting -> set it in folder props or import the harness there, before SDK props derive `Optimize`
+- `Configuration` set in a project body -> set `Optimize` and `DebugSymbols` beside it, as SDK props derived both from the earlier value
 - Test packages keyed on `IsTestProject` -> key them on `IsTestApplication`, as a non-host framework lowers `IsTestProject` yet compiles tests
 - `HintPath` into `Rhino <major>.app` -> compile against SDK or reference packs and bind run-time types late
-- `RhinoApplication` read outside `RhinoHost.props` -> read it through the harness, which alone couples a build to the installed app
+- `RhinoApplication` read outside `RhinoInstallation.targets` -> read it through the harness, which alone couples a build to the installed app
 - `NUGET_PACKAGES` in the shell -> activate a Forge generation without it, as it overrides `globalPackagesFolder` and splits the package folder
 - Workload install fails writing into `/nix/store` -> update `flake.lock` to a Forge SDK holding a `userlocal` marker
 - `NETSDK1064` for a package removed from the NuGet store -> run `nx restore <project>`, as runs skip a restore whose inputs still match

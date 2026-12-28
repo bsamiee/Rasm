@@ -11,7 +11,8 @@ public sealed partial class MetalReason : IFaultReason {
     public static readonly MetalReason Mismatch = new("mismatched extent");
     public static readonly MetalReason Oversize = new("over device texture limit");
     public static readonly MetalReason Failed = new("from command buffer");
-    public static readonly MetalReason DenoiserFailed = new("from OIDN denoiser");
+    public static readonly MetalReason DenoiserFailed = new("from the denoiser");
+    public static readonly MetalReason NoDenoiser = new("needs a denoiser, and this renderer was given none");
     public static readonly MetalReason Diverged = new("numerical solution diverged");
     public static readonly MetalReason OutOfMemory = new("out of memory");
     public static readonly MetalReason Overflow = new("over kernel stack depth");

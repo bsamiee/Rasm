@@ -138,7 +138,7 @@ public static class PictureHandles {
 
         private Drag Dragged(Bound at, Seq<Point3d> snaps)
             => new(new Motion.Translate(at, sheet.Plane, Axes.XY) {
-                Spans = at.Rows.Map(rows => rows.Map((row, index) => Span(index is 0 ? sheet.X : sheet.Down, row.Range))).IfFail([]),
+                Spans = at.Rows.Map(rows => rows.Map((row, index) => Span(index is 0 ? sheet.X : sheet.Down, row.Finite))).IfFail([]),
             }) { Guide = sheet.Planar, SnapPoints = snaps };
     }
 
