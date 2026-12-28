@@ -195,7 +195,7 @@ internal static class ArchEditing {
         RhinoDoc doc, Tolerances tolerances, Guid id, bool keep, Func<double, string> measured)
         => from owner in IO.lift(() => Conversions.Required(doc.Objects.FindId(id), subject: id)).OnMainThread
            from arch in IO.lift(() => ArchObjects.Definition.State(owner).Bind(held =>
-               Fault.Unless(keep || !WallOpening.CutExists(doc, id, held), ArchReason.OpeningHeld, id).Map(_ => held))).OnMainThread
+               Fault.Unless(keep || WallOpening.Cuts.CutBy(doc, id, held).IsEmpty, ArchReason.OpeningHeld, id).Map(_ => held))).OnMainThread
            from members in IO.lift(() => keep ? Seq<RhinoObject>() : ArchObjects.Definition.ObjectIds(owner)
                .Traverse(piece => Conversions.Required(doc.Objects.FindId(piece), subject: piece).Bind(member =>
                    Fault.Unless(member.IsNormal && !member.IsReference && Optional(doc.Layers.FindIndex(member.Attributes.LayerIndex))
