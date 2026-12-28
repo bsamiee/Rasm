@@ -451,7 +451,7 @@ let layouts: [Target] = [
         cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
     .target(
         name: "SimulationLayout", dependencies: ["EffectsLayout", "SchedulingLayout", "ShadingLayout"], path: "libs/cpp/graphics/simulation",
-        exclude: ["cells.metal", "fluids", "growth", "library.mm", "particles", "potentials", "water/ocean.metal", "water/ocean.mm", "waves.metal", "waves.mm", "world.mm"], sources: ["water/ocean.cpp", "waves.cpp"],
+        exclude: ["cells.metal", "fluids", "growth/reaction.metal", "growth/reaction.mm", "library.mm", "particles", "potentials", "water/ocean.metal", "water/ocean.mm", "waves.metal", "waves.mm", "world.mm"], sources: ["growth/reaction.cpp", "water/ocean.cpp", "waves.cpp"],
         publicHeadersPath: ".", cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
     .target(
         name: "VectorLayout", dependencies: ["SchedulingLayout", "ShadingLayout"], path: "libs/cpp/graphics/vector",

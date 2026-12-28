@@ -130,7 +130,7 @@ extension PassGraph {
         return target
     }
 
-    private mutating func lightened(_ source: any MTLTexture, in context: EffectContext) throws(RenderingError) -> any MTLTexture {
+    internal mutating func lightened(_ source: any MTLTexture, in context: EffectContext) throws(RenderingError) -> any MTLTexture {
         let light = try effectTexture(like: source, format: .rgba16Float, label: "Effects.Field.Content")
         let stored = metal_pixel_encoding(space: context.destination.stored(in: source.pixelFormat))
         try encode(ImagePresentation.copy(source, into: light, color: .init(from: stored, to: metal_pixel_encoding(space: .extendedLinearSRGB, alpha: .straight))))

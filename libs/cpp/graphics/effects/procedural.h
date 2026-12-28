@@ -16,14 +16,6 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct shader_reaction_diffusion_uniforms {
-    shader_varying feed_rate;
-    shader_varying kill_rate;
-    float diffusion_a;
-    float diffusion_b;
-    float delta_time;
-} shader_reaction_diffusion_uniforms;
-
 typedef struct shader_scatter_coverage {
     shader_coverage density;
     shader_coverage size;
@@ -62,7 +54,6 @@ typedef struct shader_alpha_outline {
     float range;
 } shader_alpha_outline;
 
-static_assert(sizeof(shader_reaction_diffusion_uniforms) == 144U && alignof(shader_reaction_diffusion_uniforms) == 16U);
 static_assert(sizeof(shader_starfield) == 1520U && alignof(shader_starfield) == 16U);
 static_assert(sizeof(shader_shape) == 220U && alignof(shader_shape) == 4U);
 static_assert(sizeof(shader_population_field) == 1184U && alignof(shader_population_field) == 16U);
