@@ -31,7 +31,7 @@ from rasm.rasters.files.images import ImageFile, read_file
 from rasm.records.faults import accumulated, combined, completed, converted_value, Fault, keyed, Outcome, Reason
 from rasm.records.files import atomic_write, RecordFile
 from rasm.records.hashes import file_hash
-from rasm.solvers.library import SolverLibrary
+from rasm.solvers.simulations import SolverLibrary
 from rasm.visual_effects.library import EffectLibrary
 from rasm.visual_effects.operations import Catalog
 from rasm.visual_effects.scenes import changed, Layer, Playback, Scene, SolverField, Supplied
@@ -129,7 +129,7 @@ def run_of(libraries: Libraries, shoot: Shoot, take: Take, folder: Path, piece: 
             layers = tuple(chain.from_iterable(handed(catalog, held, first, end) for held in clips))
             solved = solvers if b'"solver":' in msgspec.json.encode(layers) else {}
             document = {"history": 0, **scene, "solvers": solved, "layers": layers, "size": take.size, "rate": take.rate * take.slowdown}
-            made, gate = Scene.read(document, catalog, None if solving is None else solving.native.records, folder=folder), gates[first]
+            made, gate = Scene.read(document, catalog, None if solving is None else solving.records, folder=folder), gates[first]
             return made.map(lambda held: Stage(scene=held, moment=float if gate is None else gate.moment))
 
         endings = tuple(shown(stem, camera, key, layers[-1]) for (stem, (camera, key, _)), layers in zip(stems.items(), clips, strict=True))

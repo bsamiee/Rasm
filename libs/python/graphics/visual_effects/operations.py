@@ -4,7 +4,6 @@ from collections.abc import Iterable, Iterator, Mapping
 import ctypes
 from functools import cached_property
 from itertools import chain
-from pathlib import Path
 from typing import Final
 
 from expression import Error, Ok
@@ -18,7 +17,6 @@ from rasm.records.faults import combined, Fault, keyed, Outcome, Reason
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-SHIPPED: Final = Path(__file__).with_name("rasm-graphics")
 _PLAN: Final = "_plan"
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -82,7 +80,7 @@ class Planned(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
 
 class Catalog(msgspec.Struct, frozen=True, eq=False, dict=True):
-    """Operations of the native library by name, read from its listing on any machine, as `Records.read(SHIPPED).map(Catalog)` gives them where none can be drawn."""
+    """Operations of the native library by name, read from its listing on any machine."""
 
     records: Records
 
@@ -173,4 +171,4 @@ def _replaced(value: Mapping[str, object], slots: Mapping[Volume, Volume], /) ->
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["SHIPPED", "Catalog", "Operation", "Result", "Stream"]
+__all__ = ["Catalog", "Operation", "Result", "Stream"]

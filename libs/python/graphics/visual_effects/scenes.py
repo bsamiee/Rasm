@@ -23,8 +23,7 @@ from rasm.bindings.values import Records
 from rasm.records.faults import accumulated, combined, converted_value, Fault, Faults, keyed, Outcome, Reason
 from rasm.records.fields import Count, NonNegative, Positive
 from rasm.records.files import read_bytes
-from rasm.solvers.library import SolverLibrary
-from rasm.solvers.simulations import Frame, solver_kinds
+from rasm.solvers.simulations import Frame, solver_kinds, SolverLibrary
 from rasm.solvers.timelines import Follows, Settings, Timeline
 from rasm.visual_effects.library import EffectLibrary
 from rasm.visual_effects.operations import Catalog, Operation, Result, Stream
@@ -333,7 +332,7 @@ class Playback:
 
         def read(path: Path, /) -> Outcome[Texture]:
             held = self._pictures.get(path)
-            return self.read(path).bind(self.effects.native.queue.upload) if held is None else Ok(held)
+            return self.read(path).bind(self.effects.queue.upload) if held is None else Ok(held)
 
         def kept(layers: tuple[Layer, ...], /) -> Iterator[LayerOutput]:
             stated = tuple(LayerOutput(layer=layer.name, output=role) for layer in layers[:-1] for role in layer.outputs)
@@ -345,7 +344,7 @@ class Playback:
             return self._follow(scene)
 
         pictures = keyed((path, read(path)) for path in scene.files)
-        targets = keyed((output, self.effects.native.queue.create((rows, columns, 4))) for output in kept(scene.layers))
+        targets = keyed((output, self.effects.queue.create((rows, columns, 4))) for output in kept(scene.layers))
         return combined(pictures, targets).bind(changed)
 
     # --- [STEPS]

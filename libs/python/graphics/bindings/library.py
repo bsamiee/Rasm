@@ -8,7 +8,7 @@ from functools import cached_property
 from pathlib import Path
 import sys
 from types import MappingProxyType
-from typing import Protocol, Self, TypedDict, Unpack
+from typing import ClassVar, Protocol, Self
 from weakref import finalize
 
 from expression import Error, Ok
@@ -48,95 +48,67 @@ class Progress(msgspec.Struct, frozen=True, eq=False):
         self.stopped.value = 1
 
 
-class Opening(TypedDict, total=False):
-    """What a library keeps between calls and from one launch to the next.
-
-    - `archives`: Folder of its own for compiled pipelines, which makes the next start quick. They are compiled each time without one
-    - `kept`: Bytes of prepared resources and scratch memory, those used longest ago given up first. 0 for what it usually keeps
-    """
-
-    archives: Path | None
-    kept: int
-
-
 class NativeLibrary[Shared: Queue | None](msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     """An opened library, which stays loaded while this or a handle it gave lives. Its functions are called by their names in its headers.
+
+    A package that ships one derives a class from this, states where its files lie as `shipped` and adds the operations a caller asks for.
 
     - `files`: Code it computes with, the library first
     - `functions`: Functions it exports
     - `queue`: Queue it runs on with every other library opened there, `None` for one that runs on none
-    - `failure`: Reads the error a call left into members of a `NativeFailure`
     - `handle`: What its `_open` function gave, which its other functions take first, `None` for a library without one
     """
+
+    shipped: ClassVar[Path]
 
     files: tuple[Path, ...]
     records: Records
     functions: Mapping[str, Callable[..., object]]
     queue: Shared
-    failure: Callable[[object], Mapping[str, object]]
     handle: Handle | None = None
 
     @classmethod
-    def open(
-        cls,
-        path: Path,
-        queue: Shared,
-        /,
-        *,
-        records: Records | None = None,
-        shaders: Iterable[Path] | None = None,
-        failure: Callable[[object], Mapping[str, object]] | None = None,
-        **options: Unpack[Opening],
-    ) -> Outcome[Self]:
+    def open(cls, queue: Shared, /, *, path: Path | None = None, records: Records | None = None, shaders: Iterable[Path] | None = None, archives: Path | None = None, kept: int = 0) -> Outcome[Self]:
         """Opens a library built from the headers its listing measured, with what lies beside it under its name.
 
         Args:
-            path: Folder and name its files share, as `tools/denoiser` for the library `libdenoiser.dylib`, its listing `denoiser.json`, its shaders `denoiser.metallib` and pipelines compiled ahead, `denoiser.mtl4archive`.
             queue: Queue it shares, which also says how much memory all of them may take together.
+            path: Folder and name its files share, the `shipped` ones of a package if left out. `tools/denoiser` stands for the library `libdenoiser.dylib`, its listing `denoiser.json`, its shaders `denoiser.metallib` and pipelines compiled ahead, `denoiser.mtl4archive`.
             records: Records of a listing read already.
             shaders: Compiled shaders in place of those beside it, where its `_open` function takes any.
-            failure: Reader of errors other than an `NSError`.
-            **options: What it keeps.
+            archives: Folder of its own for compiled pipelines, which makes the next start quick. They are compiled each time without one.
+            kept: Bytes of prepared resources and scratch memory held between calls, those used longest ago given up first. 0 for what it usually keeps.
 
         Returns:
             Library, or a fault for a missing or unreadable file, a function it lacks, a listing of another build or a device it cannot run on.
         """
+        base = cls.shipped if path is None else path
 
-        def present(file: Path, /) -> Outcome[Path]:
-            return Ok(file) if file.is_file() else Error(Fault.of(Reason.ABSENT, file.parent, "This installation reads the listing and computes nothing", member=file.name))
-
-        def loaded(records: Records, files: tuple[Path, ...], /) -> Outcome[Self]:
-            try:
-                functions = _bound(ctypes.CDLL(str(files[0].resolve())), records)
-            except OSError as error:
-                return Error(Fault.of(Reason.UNREADABLE, files[0], error))
-            except (AttributeError, KeyError, ValueError) as error:
-                return Error(Fault.of(Reason.FAILED, files[0], error))
-            if not functions:
-                return Error(Fault.of(Reason.INVALID, files[0], "It was built from other declarations than the listing it is opened with"))
-            reader = failure or (queue.failure if isinstance(queue, Queue) else lambda _: {})
-            return Ok(cls(files=files, records=records, functions=MappingProxyType(functions), queue=queue, failure=reader))
+        def beside(form: str, /) -> Path:
+            return base.with_name(form.format(base.name))
 
         def opened(records: Records, /) -> Outcome[Self]:
-            functions = records.listing.interface.functions
-            entry = next((name for name in functions if name.endswith("_open")), None)
-            taken = frozenset() if entry is None else frozenset(argument.name for argument in functions[entry].parameters)
-            sources = (path.with_suffix(".metallib"),) * ("shaders" in taken) if shaders is None else tuple(shaders)
-            archives, compiled = options.get("archives"), path.with_suffix(".mtl4archive")
+            interface, compiled = records.listing.interface, beside("{}.mtl4archive")
+            digest = int(interface.digest or "0", 16)
+            entry = next((name for name in interface.functions if name.endswith("_open")), None)
+            taken = frozenset() if entry is None else frozenset(argument.name for argument in interface.functions[entry].parameters)
+            sources = (beside("{}.metallib"),) * ("shaders" in taken) if shaders is None else tuple(shaders)
+            files = (beside({"darwin": "lib{}.dylib", "win32": "{}.dll"}.get(sys.platform, "lib{}.so")), *sources)
             opening = {
                 "archives": None if archives is None else bytes(archives),
                 "shipped": bytes(compiled) if compiled.is_file() else None,
-                "kept": options.get("kept", 0),
-                "memory": {"room": queue.room if isinstance(queue, Queue) else None},
+                "kept": kept,
+                "memory": {"room": None if queue is None else queue.room},
             }
-            stated = {"interface_digest": int(records.listing.interface.digest, 16), "queue": queue, "shaders": [{"path": bytes(file)} for file in sources], "count": len(sources), "opening": opening}
-            library = accumulated(map(present, (_file(path), *sources))).bind(lambda files: loaded(records, files))
+            stated = {"interface_digest": digest, "queue": queue, "shaders": [{"path": bytes(file)} for file in sources], "count": len(sources), "opening": opening}
+            absent = (Fault.of(Reason.ABSENT, file.parent, "This installation reads the listing and computes nothing", member=file.name) for file in files if not file.is_file())
+            library = accumulated(map(Error, absent)).bind(lambda _: _functions(files[0], records, digest)).map(lambda held: cls(files=files, records=records, functions=held, queue=queue))
             if entry is None:
                 return library
             given = {name: value for name, value in stated.items() if name in taken}
-            return library.bind(lambda library: library.create(entry, path.name, **given).map(lambda handle: msgspec.structs.replace(library, handle=handle)))
+            return library.bind(lambda library: library.create(entry, base.name, **given).map(lambda handle: msgspec.structs.replace(library, handle=handle)))
 
-        return (Records.read(path) if records is None else Ok(records)).bind(opened)
+        return (Records.read(base) if records is None else Ok(records)).bind(opened)
 
     @cached_property
     def identity(self) -> Outcome[ContentHash]:
@@ -146,7 +118,13 @@ class NativeLibrary[Shared: Queue | None](msgspec.Struct, frozen=True, kw_only=T
     @property
     def pool(self) -> Callable[[], AbstractContextManager[object]]:
         """Scope of each call, which drains what it leaves to the object runtime of its host."""
-        return self.queue.pool if isinstance(self.queue, Queue) else nullcontext
+        return nullcontext if self.queue is None else self.queue.pool
+
+    def failure(self, error: object, /) -> Mapping[str, object]:
+        """Reads the error a call left into members of a `NativeFailure`, an `NSError` unless a library with an error of its own reads that here."""
+        return {} if self.queue is None else self.queue.failure(error)
+
+    # --- [CALLS]
 
     def call(self, name: str, subject: object, /, *arguments: object, **given: object) -> Outcome[None]:
         """Calls a function that answers with a status, whose last argument is added here where it is an error.
@@ -155,7 +133,7 @@ class NativeLibrary[Shared: Queue | None](msgspec.Struct, frozen=True, kw_only=T
             name: Function by its name in the headers.
             subject: What a fault speaks of.
             *arguments: First arguments in their order, as the object it acts on.
-            **given: The others by name from plain values, as `Records.arguments` takes them.
+            **given: The others by name from plain values, as `Records.arguments` takes them. A record of `Records.types` is filled in place.
 
         Returns:
             Nothing, or a fault for each value it does not take, before it is called, and for what it answers.
@@ -164,10 +142,13 @@ class NativeLibrary[Shared: Queue | None](msgspec.Struct, frozen=True, kw_only=T
 
     def create(self, name: str, subject: object, /, *arguments: object, **given: object) -> Outcome[Handle]:
         """Calls a function as `call` does that ends in a new object, before its error, released once nothing refers to the handle."""
-        *_, kind = (argument.type for argument in self.records.listing.interface.functions[name].parameters if argument.name != "error")
-        handle: Handle = ctypes.POINTER(self.records.types.structure(kind))()
-        values = self.records.arguments(name, given, first=len(arguments))
-        return values.bind(lambda values: self._called(name, subject, *arguments, *values, ctypes.byref(handle))).map(lambda _: self.own(kind, handle))
+
+        def made(values: tuple[object, ...], /) -> Outcome[Handle]:
+            *_, kind = (argument.type for argument in self.records.listing.interface.functions[name].parameters if argument.name != "error")
+            handle: Handle = ctypes.POINTER(self.records.types.structure(kind))()
+            return self._called(name, subject, *arguments, *values, ctypes.byref(handle)).map(lambda _: self.own(kind, handle))
+
+        return self.records.arguments(name, given, first=len(arguments)).bind(made)
 
     def take(self, name: str, /, *arguments: object) -> Handle | None:
         """Calls a function that returns an object the caller owns, released as those of `create`, or `None` where it has none to give."""
@@ -189,7 +170,8 @@ class NativeLibrary[Shared: Queue | None](msgspec.Struct, frozen=True, kw_only=T
 
     def own(self, kind: str, handle: Handle, /) -> Handle:
         """Releases an object a function gave once nothing refers to its handle, as `create` and `take` do."""
-        finalize(handle, _released, self.pool, self._release(kind), ctypes.POINTER(self.records.types.structure(kind)).from_buffer_copy(handle))
+        if (release := self._release(kind)) is not None:
+            finalize(handle, _released, self.pool, release, ctypes.POINTER(self.records.types.structure(kind)).from_buffer_copy(handle))
         return handle
 
     def _called(self, name: str, subject: object, /, *arguments: object) -> Outcome[None]:
@@ -220,25 +202,24 @@ class NativeLibrary[Shared: Queue | None](msgspec.Struct, frozen=True, kw_only=T
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _file(path: Path, /) -> Path:
-    """Spells the file of a library as the platform does."""
-    return path.with_name({"darwin": "lib{}.dylib", "win32": "{}.dll"}.get(sys.platform, "lib{}.so").format(path.name))
+def _functions(file: Path, records: Records, digest: int, /) -> Outcome[Mapping[str, Callable[..., object]]]:
+    """Loads a library and finds its functions by name, once it answers that it was built from the declarations of its listing."""
+    signatures, function = records.listing.interface.functions, records.types.function
+    verify = next((name for name in signatures if name.endswith("_interface_verify")), None)
+    try:
+        image = ctypes.CDLL(str(file.resolve()))
+        if verify is None or function(signatures[verify])((verify, image))(digest) != 0:
+            return Error(Fault.of(Reason.INVALID, file, "It was built from other declarations than the listing it is opened with"))
+        return Ok(MappingProxyType({name: function(signature)((name, image)) for name, signature in signatures.items()}))
+    except (OSError, AttributeError) as error:
+        return Error(Fault.of(Reason.UNREADABLE, file, error))
 
 
-def _bound(image: ctypes.CDLL, records: Records, /) -> Mapping[str, Callable[..., object]]:
-    """Finds the functions of a library, none where it was built from other declarations."""
-    interface = records.listing.interface
-    functions = {name: records.types.function(signature)((name, image)) for name, signature in interface.functions.items()}
-    verify = next((functions[name] for name in functions if name.endswith("_interface_verify")), None)
-    return functions if verify is not None and verify(int(interface.digest, 16)) == 0 else {}
-
-
-def _released(pool: Callable[[], AbstractContextManager[object]], release: Callable[..., object] | None, handle: Handle, /) -> None:
-    if release is not None:
-        with pool():
-            release(handle)
+def _released(pool: Callable[[], AbstractContextManager[object]], release: Callable[..., object], handle: Handle, /) -> None:
+    with pool():
+        release(handle)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Handle", "NativeLibrary", "Opening", "Progress"]
+__all__ = ["Handle", "NativeLibrary", "Progress"]

@@ -469,7 +469,7 @@ class MeshScene(msgspec.Struct, frozen=True, eq=False):
 
 @cache
 def _library(path: Path, /) -> Outcome[NativeLibrary[None]]:
-    return NativeLibrary[None].open(path, None)
+    return NativeLibrary[None].open(None, path=path)
 
 
 def _refused[T](outcome: Outcome[T], kind: str, index: int, count: int, /) -> Outcome[T]:
