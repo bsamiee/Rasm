@@ -103,7 +103,7 @@ public sealed record Deflicker : IEffect<Deflicker> {
         Picture levels = reading.Of(input);
         SteadyReading steady = new(NodaTime.Duration.FromSeconds(1d / shot.Rate), Rise, Fall);
         return from target in context.Live ? Fin.Succ<Picture>((reading with { Steady = steady }).Of(input))
-                   : context.Beside.Map(frames => frames.Index().Fold(levels.Opaque, (held, frame) => BlendingMode.Normal.Composite(
+                   : context.Beside.Map(frames => frames.Index().Aggregate(levels.Opaque, (held, frame) => BlendingMode.Normal.Composite(
                        held, (reading with { Working = frame.Item.Context.Working }).Of(frame.Item.Light).Opaque, 1f / (frame.Index + 2), [])))
                select Some<EffectResult>(new Picture.Filtered(input, new FlickerRemoval(levels, target, (float)Amount, Limit)));
     }
@@ -570,7 +570,7 @@ public sealed record Cutout : IEffect<Cutout>, IDomains<Cutout> {
         => from scene in Behind(context)
            from shown in context.Playback.Filter(_ => Steady).Match(
                Some: shot => Streamed(input, shot.Rate, context).Bind(found => found.Traverse(frame => Shown(input, frame.Settings, parts => context.Generated(frame with { Settings = parts }), scene, context)).As()),
-               None: () => Parted(input, context).Bind(found => found.Traverse(settings => Shown(input, settings, parts => new Picture.Filtered(input, parts), scene, context)).As()))
+               None: () => Parted(input, context).Bind(found => found.Traverse((ForegroundFilter settings) => Shown(input, settings, (ForegroundFilter parts) => new Picture.Filtered(input, parts), scene, context)).As()))
            select shown.Map(static picture => (EffectResult)picture);
 
     private Fin<Option<Picture>> Behind(EffectContext context)
