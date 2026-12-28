@@ -1616,9 +1616,9 @@
         }
     },
     "material_tolerance": {
-        "ashlar": { "shift": [0.0004, 0.0002], "size": [0.0003, 0.0003], "lippage": [0.000673, 0.000223], "end_rise": 0.000224, "thickness": 0.0008, "wander": 0.0002, "reach": 0.1, "raggedness": 0.5 },
-        "squared": { "shift": [0.002, 0.0015], "size": [0.003, 0.002], "lippage": [0.00285, 0.001275], "end_rise": 0.00095, "thickness": 0.005, "wander": 0.0018, "reach": 0.12, "raggedness": 0.55, "drift": 0.0016, "span": 1.5 },
-        "rubble": { "shift": [0.004, 0.004], "size": [0.007, 0.006], "lippage": [0.004, 0.003675], "end_rise": 0.0016, "thickness": 0.008, "wander": 0.005, "reach": 0.14, "raggedness": 0.57, "drift": 0.0016, "span": 1.2 }
+        "ashlar": { "shift": [0.0004, 0.0002], "size": [0.0003, 0.0003], "lippage": [0.000673, 0.000223], "end_rise": 0.000224, "thickness": 0.0008, "bow": 0.00015 },
+        "squared": { "shift": [0.002, 0.0015], "size": [0.003, 0.002], "lippage": [0.00285, 0.001275], "end_rise": 0.00095, "thickness": 0.005, "drift": 0.0016, "span": 1.5, "bow": 0.0008 },
+        "rubble": { "shift": [0.004, 0.004], "size": [0.007, 0.006], "lippage": [0.004, 0.003675], "end_rise": 0.0016, "thickness": 0.008, "drift": 0.0016, "span": 1.2, "bow": 0.002 }
     },
     "material_edge_section": {
         "arrised": { "chips": { "share": 0.03, "size": 0.006, "slope": 0.4, "jag": 0.2, "hurst": 0.86, "halvings": 2 }, "width": 0.0012, "depth": 0.0007, "fullness": 2.0 },
