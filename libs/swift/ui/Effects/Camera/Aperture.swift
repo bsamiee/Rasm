@@ -42,19 +42,9 @@ public struct Aperture: Hashable, Sendable {
         self.seed = seed
     }
 
-    private var circumradius: Double {
-        let count = Double(blades)
-        let half = Double.pi / count
-        let chord = sin(half)
-        let bent = Double(roundness) * chord
-        let squared = bent * bent
-        let segment = squared < sqrt(Double.ulpOfOne) ? (2.0 / 3.0) * bent * (1 + 0.3 * squared) : (asin(bent) - bent * sqrt(1 - squared)) / squared
-        return sqrt(Double.pi / (count * chord * (cos(half) + chord * segment)))
-    }
-
     internal var record: metal_iris_parameters {
         metal_iris_parameters(
-            blades: Int32(blades), rotation: Float(rotation.radians), roundness: Float(roundness), obstruction: Float(obstruction), squeeze: Float(squeeze), circumradius: Float(circumradius),
+            blades: Int32(blades), rotation: Float(rotation.radians), roundness: Float(roundness), obstruction: Float(obstruction), squeeze: Float(squeeze), circumradius: imaging_iris_circumradius(Int32(blades), Float(roundness)),
             skew: Float(skew.radians), play: Float(play), seed: seed)
     }
 

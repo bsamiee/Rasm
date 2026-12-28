@@ -19,21 +19,52 @@ typedef struct metal_iris_parameters {
     uint32_t seed MEANING("Which edges stray and how far. It stays with the lens, so every lamp shows the same uneven star");
 } metal_iris_parameters;
 
-enum { iris_most_blades = 256 };
+typedef struct imaging_iris_stop {
+    float f_number PARAMETER(parameter_unit_one, 0.5F, 128.0F, "Stop the opening was seen at") USUAL(1.2F, 22.0F);
+    float roundness PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Bend of each edge there");
+    float turn PARAMETER(parameter_unit_radian, -6.2831853F, 6.2831853F, "Turn the blades have made by then, which turns the spikes of a star as the lens closes");
+} imaging_iris_stop;
+
+enum { iris_most_blades = 256, imaging_iris_stop_limit = 12 };
+
+typedef struct imaging_iris_closing {
+    imaging_iris_stop stops MEANING("The opening at some stops, by rising f-number")[imaging_iris_stop_limit];
+    int32_t count COUNTS("stops");
+} imaging_iris_closing;
 
 static_assert(sizeof(metal_iris_parameters) == 36U && alignof(metal_iris_parameters) == 4U && __builtin_offsetof(metal_iris_parameters, skew) == 24U);
+static_assert(sizeof(imaging_iris_stop) == 12U && sizeof(imaging_iris_closing) == 148U && alignof(imaging_iris_closing) == 4U);
 
-// --- [PRESETS] -------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-PRESET metal_iris_parameters imaging_iris_needles = {.blades = 10, .squeeze = 1.0F, .circumradius = 1.0339049F, .skew = 0.03F, .play = 0.06F, .seed = 3U};
+// --- [STOPS]
 
-PRESET metal_iris_parameters imaging_iris_fans = {.blades = 6, .roundness = 0.3F, .squeeze = 1.0F, .circumradius = 1.0690046F, .skew = 0.02F, .play = 0.04F, .seed = 5U};
+#ifndef __METAL_VERSION__
+MEANING("Distance from the middle to a corner of an opening as large as a circle of radius 1") static inline float imaging_iris_circumradius(const int32_t blades, const float roundness) {
+    const float count = blades > 3 ? blades & 0xFFFF : 3;
+    const float half_turn = 3.14159265F / count;
+    const float half_chord = __builtin_sinf(half_turn);
+    const float bend = half_chord * roundness;
+    const float squared = bend * bend;
+    const float segment = squared < 4.0e-3F ? 2.0F / 3.0F * bend * (1.0F + 0.3F * squared) : (__builtin_asinf(bend) - bend * __builtin_sqrtf(1.0F - squared)) / squared;
+    return __builtin_sqrtf(half_turn / (half_chord * (__builtin_cosf(half_turn) + half_chord * segment)));
+}
 
-PRESET metal_iris_parameters imaging_iris_rays = {.blades = 9, .roundness = 0.7F, .squeeze = 1.0F, .circumradius = 1.0126551F, .skew = 0.02F, .play = 0.04F, .seed = 7U};
-
-PRESET metal_iris_parameters imaging_iris_glow = {.blades = 15, .roundness = 0.85F, .squeeze = 1.0F, .circumradius = 1.0022271F, .skew = 0.02F, .play = 0.04F, .seed = 9U};
-
-PRESET metal_iris_parameters imaging_iris_hollow = {.blades = 11, .roundness = -0.5F, .squeeze = 1.0F, .circumradius = 1.0424329F, .skew = 0.02F, .play = 0.04F, .seed = 11U};
+MEANING("The opening of a lens closed to this f-number. Its shape and turn pass evenly from stop to stop, and hold beyond the first and the last") static inline metal_iris_parameters
+imaging_iris_closed(metal_iris_parameters iris, const imaging_iris_closing closing, const float f_number) {
+    int32_t wider = 0;
+    for (int32_t at = 1; at < closing.count; at++) {
+        wider = closing.stops[at].f_number <= f_number ? at : wider;
+    }
+    const imaging_iris_stop from = closing.stops[wider];
+    const imaging_iris_stop to = closing.stops[wider + 1 < closing.count ? wider + 1 : wider];
+    const float share = to.f_number > from.f_number && f_number > from.f_number ? __builtin_log2f(f_number / from.f_number) / __builtin_log2f(to.f_number / from.f_number) : 0.0F;
+    iris.roundness = closing.count > 0 ? from.roundness + share * (to.roundness - from.roundness) : iris.roundness;
+    iris.rotation += from.turn + share * (to.turn - from.turn);
+    iris.circumradius = imaging_iris_circumradius(iris.blades, iris.roundness);
+    return iris;
+}
+#endif
 
 #ifdef __METAL_VERSION__
 
@@ -108,8 +139,6 @@ struct Iris_boundary {
         return float2(safe_div(metal::length(point), rim), rim);
     }
 };
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [BOUNDARIES]
 
