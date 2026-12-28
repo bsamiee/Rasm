@@ -8,7 +8,7 @@
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-MATERIAL_STAGE(material_bed);
+MATERIAL_STAGE(material_bed, &material_bed::binder, &material_bed::layer, &material_bed::skin, &material_bed::cracks, &material_bed::crust);
 MATERIAL_STAGE(material_tracks);
 MATERIAL_STAGE(material_patching);
 MATERIAL_STAGE(material_lava);

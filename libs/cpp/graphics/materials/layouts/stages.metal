@@ -279,7 +279,7 @@ static inline auto stands_in(const float4 whole, const float4 piece) -> float2 {
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-MATERIAL_STAGE(material_units);
+MATERIAL_STAGE(material_units, &material_units::bond, &material_units::arch, &material_units::crown);
 MATERIAL_SPACINGS(material_units);
 MATERIAL_STAGE(material_pointing);
 MATERIAL_STAGE(material_joint_filler);

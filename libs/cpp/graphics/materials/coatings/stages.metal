@@ -9,4 +9,4 @@
 MATERIAL_STAGE(material_beads);
 MATERIAL_STAGE(material_dye);
 MATERIAL_STAGE(material_metal_leaf);
-MATERIAL_STAGE(material_paint);
+MATERIAL_STAGE(material_paint, &material_paint::loss);
