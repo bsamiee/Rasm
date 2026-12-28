@@ -1,8 +1,8 @@
 using Darkroom.Queue.Frames;
 using Darkroom.Queue.Planning;
 using NodaTime;
-using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Queues;
+using Rasm.Storage.Files;
 
 namespace Darkroom.Queue.Runs;
 
@@ -11,13 +11,17 @@ namespace Darkroom.Queue.Runs;
 internal sealed record ViewJob(QueuedJob Job, ViewWork Work, HashMap<int, KeptGeneration> Frames) {
     internal QueuedRender Entry => Work.Entry;
 
-    internal JobProgress Progress { get; } = Job.State is JobState.Failed failed ? Job.Progress with { SkippedAt = Some(failed.At), PriorFailure = Some(failed.Reason) } : Job.Progress;
+    internal Seq<SequenceNumber> Completed => Job.Progress.Map(static held => held.Completed).IfNone([]);
+
+    internal Option<string> Failure => Job.Progress.Bind(static held => held.Failure);
+
+    internal Option<string> LeftOut => Job.State is JobState.Failed failed ? Some(failed.Reason) : None;
 
     internal bool Active => Job.State is JobState.Rendering or JobState.Waiting { For: JobWait.Person };
 
     internal bool Delivering => Active && Job.Saved >= Job.Frames;
 
-    internal bool Deferred => Job.State is JobState.Waiting && !Active && Progress.PriorFailure.IsSome;
+    internal bool Deferred => Job.State is JobState.Waiting && !Active && Failure.IsSome;
 
     internal bool Unfinished => Job.State is JobState.Failed or JobState.Cancelled;
 
@@ -29,8 +33,10 @@ internal sealed record ViewJob(QueuedJob Job, ViewWork Work, HashMap<int, KeptGe
             JobState.Rendering or JobState.Waiting => None,
         };
 
+    internal Option<Instant> FinishedAt => Job.State is JobState.Finished finished ? Some(finished.At) : None;
+
     internal HashMap<int, KeptGeneration> Committed
-        => toHashMap(Progress.CompletedPositions.Choose(number => Frames.Find(number.To()).Map(frame => (number.To(), frame))));
+        => toHashMap(Completed.Choose(number => Frames.Find(number.To()).Map(frame => (number.To(), frame))));
 
     // --- [TIMES]
 
@@ -49,7 +55,7 @@ internal sealed record ViewRun(Guid Id, Seq<ViewJob> Jobs) {
 
     internal Option<ViewJob> Active => Jobs.Find(static job => job.Active);
 
-    internal Option<Instant> Started => Jobs.Choose(static job => job.Job.Started).Fold(Option<Instant>.None, static (first, at) => Some(first.Map(held => Instant.Min(held, at)).IfNone(at)));
+    internal Option<Instant> Started => Jobs.Choose(static job => job.Job.Progress.Map(static held => held.Started)).Fold(Option<Instant>.None, static (first, at) => Some(first.Map(held => Instant.Min(held, at)).IfNone(at)));
 
     internal Option<Instant> EndedAt => Ended ? Last(Jobs.Choose(static job => job.EndedAt)) : None;
 
@@ -60,8 +66,8 @@ internal sealed record ViewRun(Guid Id, Seq<ViewJob> Jobs) {
 
     private static Option<Instant> Last(Seq<Instant> times) => times.Fold(Option<Instant>.None, static (last, at) => Some(last.Map(held => Instant.Max(held, at)).IfNone(at)));
 
-    internal static Seq<ViewRun> Of(QueueReading reading, RenderWork<ViewWork, ViewFrames> work)
-        => toSeq(reading.Jobs.Choose(job => work.Read(job).ToOption().Map(held => new ViewJob(job, held.Work, held.Kept.Map(static kept => kept.Frames).IfNone([]))))
+    internal static Seq<ViewRun> Of(QueueReading reading, RenderProgram<ViewWork, ViewFrames> program)
+        => toSeq(reading.Jobs.Choose(job => program.Read(job).ToOption().Map(held => new ViewJob(job, held.Work, held.Kept.Map(static kept => kept.Frames).IfNone([]))))
             .OrderBy(static job => job.Job.Id).GroupBy(static job => job.Work.Run).OrderBy(static run => run.Key)
             .Select(static run => new ViewRun(run.Key, toSeq(run.GroupBy(static job => job.Entry.Id).Select(static tries => tries.Last())).Strict()))).Strict();
 }

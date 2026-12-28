@@ -44,10 +44,14 @@ public sealed class Studio(Fixtures fixtures) : ICollectionFixture<Studio>, IAsy
         Guid submission = Guid.CreateVersion7();
         EncodedBytes grade = ViewWork.Encoded(EffectCatalog.Standard.Initial).ThrowIfFail();
         return new(submission, views.Map(view => {
-            WorkId id = WorkId.From(Guid.CreateVersion7());
-            JobProgress progress = new(id.To(), toSeq(Range(0, view.Saved)).Map(static index => new FrameReceipt(SequenceNumber.From(index).ToOption(), None)).Strict());
-            return new ViewJob(new QueuedJob(id, submission, nameof(Darkroom), 1, view.Entry.Label, view.Entry.Frames, view.State, progress) { Work = grade, Started = Conversions.Present(view.Saved > 0, Instant.FromUnixTimeSeconds(0)) },
-                new ViewWork(submission, view.Entry, grade, OutputCapture.Default), []);
+            ViewWork work = new(submission, view.Entry, grade, OutputCapture.Default);
+            JobProgress progress = new(Instant.FromUnixTimeSeconds(0), toSeq(Range(0, view.Saved)).Map(static index => new FrameReceipt(SequenceNumber.From(index).ToOption(), None)).Strict());
+            return new ViewJob(ViewRendering.Program.Job(view.Entry.Label, view.Entry.Frames, work).ThrowIfFail() with {
+                Id = Guid.CreateVersion7(),
+                Submission = submission,
+                State = view.State,
+                Progress = Conversions.Present(view.Saved > 0, progress),
+            }, work, []);
         }).Strict());
     }
 

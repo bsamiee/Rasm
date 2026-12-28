@@ -12,7 +12,6 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Effects;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Queues;
 using Rasm.RhinoCommon.UI;
 using Rasm.Skia;
@@ -104,7 +103,7 @@ internal static class QueueSession {
         HashSet<Guid> available = results ? toHashSet(workspace.FinishedPrints.Map(static entry => entry.Id)) : [];
         HashSet<Guid> selected = available.Except(workspace.View.LeftOut);
         int saved = entries.Count(entry => results ? available.Contains(entry.Id)
-            : run.TakeOf(entry.Id).Exists(take => take.Frames.Count == entry.Frames && take.SkippedAt.IsNone));
+            : run.JobOf(entry.Id).Exists(static job => job.Job.Saved >= job.Job.Frames));
         string title = Wording.Write(LocalText.Culture, results ? "Results.Title" : run.Paused ? "Run.Paused" : scheduled ? "Run.Queued" : "Queue.Title");
         string summary = Wording.Write(LocalText.Culture, results ? "Results.Ready" : run.Delivering ? "Run.Publishing" : "Run.Saved",
             ("done", saved), ("total", entries.Count));
@@ -157,18 +156,18 @@ internal static class QueueSession {
     private static Item<QueuedRender> SessionRow(Workspace workspace, QueuedRender entry, Option<DeliverySize> bytes = default,
         Option<(Option<Instant> Start, Option<Instant> Finish)> due = default) {
         RunReading run = workspace.Run;
-        Option<JobProgress> take = run.TakeOf(entry.Id);
+        Option<ViewJob> job = run.JobOf(entry.Id);
         bool results = workspace.ShowsResults;
         bool available = results && IsPrint(workspace, entry);
-        int frames = take.Map(static progress => progress.Frames.Count).IfNone(0);
+        int frames = job.Map(static held => held.Job.Saved).IfNone(0);
         bool active = run.Rendering == Some(entry.Id);
         Fin<EffectChain> grade = run.Grade(entry, workspace.Looks, workspace.Stack);
         Option<string> failure = run.Skipped(entry.Id)
             || Conversions.Present(results && !available && frames is not 0, Wording.Write(LocalText.Culture, "Results.Missing"))
             || (results && available ? grade.Match(Succ: static _ => None,
                 Fail: static error => Some(error.Message)) : None);
-        Option<string> savedAt = run.JobOf(entry.Id).Filter(static job => job.Job.State is JobState.Finished).Bind(static job => job.EndedAt).Map(at => Wording.Write(LocalText.Culture,
-            take.Exists(static held => held.PriorFailure.IsSome) ? "Results.SecondTry" : "Run.RowSaved", ("clock", ViewRows.Clock(at))));
+        Option<string> savedAt = job.Bind(static held => held.FinishedAt).Map(at => Wording.Write(LocalText.Culture,
+            job.Exists(static held => held.Failure.IsSome) ? "Results.SecondTry" : "Run.RowSaved", ("clock", ViewRows.Clock(at))));
         string PrintDetails() {
             string size = ViewRows.SizeOf(entry.Size, workspace.Picture.Prints.Find(entry.Id).Map(static kept => kept.Camera));
             return savedAt.Map(time => Wording.Write(LocalText.Culture, "Results.PrintDetails", ("size", size), ("clock", time))).IfNone(size);
@@ -184,7 +183,7 @@ internal static class QueueSession {
                 : failure.Map(static _ => Wording.Write(LocalText.Culture, "Views.LeftOut"))
                     || (!results ? savedAt || due.Bind(static time => time.Finish)
                         .Map(at => Wording.Write(LocalText.Culture, "Run.RowAbout", ("clock", ViewRows.Clock(at)))) : None),
-            Note = failure.Map(reason => take.Bind(static held => held.SkippedAt)
+            Note = failure.Map(reason => job.Filter(static held => held.LeftOut.IsSome).Bind(static held => held.EndedAt)
                         .Map(at => Wording.Write(LocalText.Culture, "Run.Reason", ("reason", reason), ("clock", ViewRows.Clock(at)))).IfNone(reason))
                 || Conversions.Present(available && frames < entry.Frames, Wording.Write(LocalText.Culture, "Run.Saved", ("done", frames), ("total", entry.Frames)))
                 || (results ? Some(available ? PrintDetails() : Wording.Write(LocalText.Culture, "Results.Unfinished"))
@@ -207,7 +206,7 @@ internal static class QueueSession {
                 .. Conversions.Present(!results && run.CanCancel(entry.Id), (Command<QueuedRender>)Row.Run<QueuedRender>(Wording.Write(LocalText.Culture, "Run.CancelView"),
                     held => QueueRun.Act(workspace.Document, new RunAct.Cancel(held.Id)))).ToSeq(),
             ],
-        }.Styled(picture: RunPicture(workspace, entry, take, grade));
+        }.Styled(picture: RunPicture(workspace, entry, job.Bind(static held => held.Job.Progress), grade));
     }
 
     internal static IO<Unit> Review(RhinoDoc doc)
@@ -282,12 +281,12 @@ internal static class QueueSession {
     private static Option<int> SelectedMoment(Workspace workspace, QueuedRender entry)
         => workspace.View.Entry.Filter(id => id == entry.Id).Map(_ => workspace.View.Moment);
 
-    internal static ItemPicture.Live RunPicture(Workspace workspace, QueuedRender entry, Option<JobProgress> take, Fin<EffectChain> grade) {
+    internal static ItemPicture.Live RunPicture(Workspace workspace, QueuedRender entry, Option<JobProgress> progress, Fin<EffectChain> grade) {
         Option<KeptGeneration> print = SelectedMoment(workspace, entry).Bind(at => workspace.Run.Generation(entry.Id, at)) || workspace.Run.AvailablePrints.Find(entry.Id);
         bool live = workspace.Run.Rendering == Some(entry.Id) && workspace.Picture.Frame.IsSome && workspace.Picture.Active.Exists(render => render.Id == workspace.Picture.SourceId);
         Workspace proof = workspace with { View = workspace.View with { Entry = Some(entry.Id), Moment = print.Map(static kept => kept.Moment.To()).IfNone(0), Preview = None } };
         PictureCache cache = PictureCache.Of(workspace.Document);
-        return new((entry, take, print, grade, workspace.Run.Work.Map(static work => work.Id), LiveRevision: live ? workspace.Picture.Revision : 0L), size =>
+        return new((entry, progress, print, grade, workspace.Run.Work.Map(static work => work.Id), LiveRevision: live ? workspace.Picture.Revision : 0L), size =>
             live ? RenderPicture.Frame(cache, workspace, grade, None, size)
                 : IO.lift(grade).Bind(stack => RenderPicture.Entry(cache, proof, entry, Some(stack), size, allowKept: print.IsSome, print: print)));
     }

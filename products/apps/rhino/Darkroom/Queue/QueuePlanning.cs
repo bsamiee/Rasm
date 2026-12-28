@@ -13,6 +13,7 @@ using Rasm.Processes;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render;
+using Rasm.RhinoCommon.Render.Queues;
 using Rasm.RhinoCommon.UI;
 using Rasm.Skia;
 using Rasm.Skia.Controls.Collections;
@@ -164,7 +165,7 @@ internal static class QueuePlanning {
                                           from doc in IO.lift(() => Conversions.Required(RhinoDoc.FromRuntimeSerialNumber(serial), subject: serial)).OnMainThread
                                           from states in Workspace.Of(doc).Read
                                           from state in IO.lift(states.Head.ToFin(Fault.Of(FinishingReason.Missing, serial)))
-                                          from image in QueueSession.RunPicture(state, entry, state.Run.TakeOf(entry.Id), state.Run.Grade(entry, state.Looks, state.Stack)).Render(size)
+                                          from image in QueueSession.RunPicture(state, entry, state.Run.ProgressOf(entry.Id), state.Run.Grade(entry, state.Looks, state.Stack)).Render(size)
                                           select image);
         Option<IO<Unit>> show = other.DocumentSerial.Map(QueueRun.ActivateOther);
         return new(new Bound<Seq<OtherRun>>(key, other.Name, Some(Seq(other)), static _ => unitIO),
@@ -265,7 +266,7 @@ internal static class QueuePlanning {
            let choices = Seq(
                (Caption: Wording.Write(LocalText.Culture, "Queue.ClearRuns", ("size", Wording.FormatBytes(jobs, LocalText.Culture))), Run: queue.Clear() >> ViewRendering.Signal),
                (Caption: Wording.Write(LocalText.Culture, "Queue.ClearPictures", ("size", Wording.FormatBytes(pictures, LocalText.Culture))),
-                   Run: queue.Read(ViewRendering.Work).Bind(static reading => KeptFrames.Clear(toHashSet(ViewRun.Of(reading, ViewRendering.Work)
+                   Run: queue.Read(ViewRendering.Program).Bind(static reading => KeptFrames.Clear(toHashSet(ViewRun.Of(reading, ViewRendering.Program)
                        .Bind(static run => run.Jobs).Filter(static job => !job.Job.Ended).Map(static job => job.Entry.Id)))) >> ViewRendering.Signal),
                (Caption: Wording.Write(LocalText.Culture, "Queue.ClearDeliveries", ("size", Wording.FormatBytes(deliveries, LocalText.Culture))),
                    Run: DeliveryReceipt.Clear >> DeliveryReading.Refresh(workspace.Document)))

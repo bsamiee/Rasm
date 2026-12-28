@@ -256,8 +256,8 @@ internal static class Overlays {
             { Plain: true } => Some(Wording.Write(culture, "Picture.AsRhinoMadeIt")),
             _ when workspace.StoppedBanner => workspace.Picture.Stopped.Map(stopped => Wording.Write(culture,
                 "Picture.StoppedElapsed", ("span", Wording.FormatSpan(stopped.State.Elapsed, culture)))),
-            _ when workspace.Run.Running && workspace.Now is { Frames: > 1 } current => workspace.Run.TakeOf(current.Id)
-                .Map(take => Wording.Write(culture, "Run.RowFrame", ("current", int.Min(take.Frames.Count + 1, current.Frames)), ("total", current.Frames))),
+            _ when workspace.Run.Running && workspace.Now is { Frames: > 1 } current => workspace.Run.JobOf(current.Id)
+                .Map(job => Wording.Write(culture, "Run.RowFrame", ("current", int.Min(job.Job.Saved + 1, current.Frames)), ("total", current.Frames))),
             _ when ModelReference(workspace, session) && workspace.View.Proof.IsNone => Some(Wording.Write(culture, "Strip.Model")),
             _ when SceneLighting.HasOlderPicture(workspace) => Some(Wording.Write(culture, "SceneLight.RenderEarlier")),
             _ => None,

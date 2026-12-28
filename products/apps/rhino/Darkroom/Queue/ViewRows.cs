@@ -399,7 +399,7 @@ internal static class ViewRows {
     // --- [PICTURES]
 
     internal static ItemPicture.Live Picture(Workspace workspace, QueuedRender entry)
-        => new((workspace.Stack, workspace.Looks, workspace.View.Preview, entry, workspace.Run.TakeOf(entry.Id),
+        => new((workspace.Stack, workspace.Looks, workspace.View.Preview, entry, workspace.Run.ProgressOf(entry.Id),
             Moment: workspace.View.Entry == Some(entry.Id) ? workspace.View.Moment : 0,
             Revision: workspace.Picture.SourceId == entry.Id ? workspace.Picture.Revision : 0L, Kept: KeptFrames.Revision(entry.Id)),
             size => RenderPicture.Entry(PictureCache.Of(workspace.Document), workspace, entry,

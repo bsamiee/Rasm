@@ -356,8 +356,8 @@ internal static class Filmstrip {
                 .Map(view => new LivePicture(ViewRows.Picture(workspace with { View = view }, entry)).Grown())) { Gap = Gap.Row })));
         }
 
-        Option<AnimationSeries> finished = workspace.Chosen.Filter(entry => workspace.Run.TakeOf(entry.Id)
-            .Map(take => take.Frames.Count >= entry.Frames).IfNone(() => workspace.Run.Kept.ContainsKey(entry.Id)))
+        Option<AnimationSeries> finished = workspace.Chosen.Filter(entry => workspace.Run.JobOf(entry.Id)
+            .Map(static job => job.Job.Saved >= job.Job.Frames).IfNone(() => workspace.Run.Kept.ContainsKey(entry.Id)))
             .Bind(static entry => entry.Series).Filter(static series => series.Count > 1);
         bool timed = views.Weight.IsSome || finished.IsSome || entries.Exists(entry => ViewTimeline.Excluded(workspace, entry) || workspace.Run.Time(entry).IsSome);
         Key frames = views.Member.Key;
