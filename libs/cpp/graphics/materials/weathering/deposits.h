@@ -195,16 +195,13 @@ static inline auto shade_deposit(const metal_surface_properties host, const mate
     const auto covered = [&] {
         const material_tone tone = matter.tone(layer);
         const Pigment film = Pigment::from(float3(tone.color), matter.scattering) * depth;
-        const Pigment twice = film * 2.0F;
-        const float3 through = metal::max(twice.direct().color(reflected), 0.0F);
+        const Band_spectrum straight = (film * 2.0F).direct();
+        const float3 through = metal::max(straight.color(reflected), 0.0F);
         const float shown = metal::max3(through.x, through.y, through.z);
         const float3 ground = host.base.rgb * (host.base.a * (1.0F - host.conductor.a));
-        const auto turned = [&] {
-            const Band_spectrum mirror = Band_spectrum::reflecting(host.conductor.rgb * (host.conductor.a * host.conductor_weight));
-            const Pigment crossed{twice.absorption, film.scattering};
-            return crossed.over(mirror) - crossed.over(0.0F) - mirror * twice.direct();
-        };
-        const Band_spectrum seen = film.over(Band_spectrum::reflecting(ground, host.metamerism)) + (host.conductor.a > 0.0F ? turned() : Band_spectrum());
+        const Band_spectrum mirror = Band_spectrum::reflecting(host.conductor.rgb * (host.conductor.a * host.conductor_weight));
+        const Pigment crossed{film.absorption * 2.0F, film.scattering};
+        const Band_spectrum seen = film.over(Band_spectrum::reflecting(ground, host.metamerism)) + crossed.over(mirror) - crossed.over(0.0F) - mirror * straight;
         const float3 color = metal::min(safe_div(seen.color(), float3(1.0F - host.conductor.a * shown)), 1.0F);
         const auto cover = with<&metal_surface_properties::diffuse_roughness,
             &metal_surface_properties::metamerism,
