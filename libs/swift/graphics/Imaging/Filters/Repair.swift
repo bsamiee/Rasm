@@ -37,7 +37,7 @@ extension Picture_repair {
             .picture: picture, .holes: holes, .first: first?.picture, .second: second?.picture, .first_motion: first?.motion, .second_motion: second?.motion, .allowed: allowed
         ]
         return Pass.Plan(
-            imaging_repair_plan, self, reading: reading.merging(held.mapValues(Optional.some)) { given, _ in given }.mapValues { $0.map { .texture($0) } },
+            unsafe imaging_repair_plan, self, reading: reading.merging(held.mapValues(Optional.some)) { given, _ in given }.mapValues { $0.map { .texture($0) } },
             writing: findings.merging([.repaired: repaired]) { _, repaired in repaired }.mapValues { .texture($0) }, library: .imaging)
     }
 }
@@ -54,6 +54,6 @@ extension imaging_defects {
         let reading: [imaging_defects_role: (any MTLTexture)?] = [
             .picture: picture, .before: frames?.before.picture, .after: frames?.after.picture, .before_motion: frames?.before.motion, .after_motion: frames?.after.motion
         ]
-        return Pass.Plan(imaging_defects_plan, self, reading: reading.mapValues { $0.map { .texture($0) } }, writing: [.marks: .texture(marks)], library: .imaging)
+        return Pass.Plan(unsafe imaging_defects_plan, self, reading: reading.mapValues { $0.map { .texture($0) } }, writing: [.marks: .texture(marks)], library: .imaging)
     }
 }
