@@ -34,9 +34,10 @@ typedef struct SUBJECT(relief) material_plaster_coat {
     material_embedded_fibers fibers MEANING("Straw, chaff or hair beaten into the mix, which ties its flakes together");
     material_application tool MEANING("Passes that spread the mix, marking it wherever their plane touches");
     material_roughness waves MEANING("Waves of the wall the rule, the darby or the arm left in its face, none for a wall ruled true") PER_SURFACE;
-    material_shrinkage drying MEANING("Water it lost as it set, which sinks it over the joints it fills and parts it into plates, its depth that of the coat");
-    material_detachment detachment MEANING("Where it lets go of the wall and how its broken edge looks");
-    material_blisters drums MEANING("Places it stands off the wall before it falls");
+    material_shrinkage cracks
+        MEANING("Cracks it opened as it set, farther apart the thicker the coat. Their depth is how far they reach in, 0 for all the way through. What it lost also sinks it over the joints it fills");
+    material_detachment loss MEANING("Where it lets go of the wall and how its broken edge looks");
+    material_blisters blisters MEANING("Places it stands off the wall before it falls");
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Mean thickness, a coat showing what lies under it wherever its relief dips lower, 0 for no coat") USUAL(0.0003F, 0.05F);
     float leveling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the joints and hollows behind it that it fills, from following the wall at 0 to ruled flat over them at 1") USUAL(0.3F, 1.0F);
     float struck PARAMETER(parameter_unit_one, 0.0F, 2.0F, "How far the tool knocks its sand and lumps down, from as thrown at 0 over struck to its binder at 1 to flat at 2") USUAL(0.0F, 1.6F);
@@ -46,7 +47,6 @@ typedef struct SUBJECT(relief) material_plaster_coat {
     float lap PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance such a mend runs out over the plaster that still held around it, thinning to nothing") USUAL(0.0F, 0.08F);
 #ifdef __METAL_VERSION__
     auto worked(const Surface_state ground, const Surface_location stock, const Dual<2> filled) const -> struct Plaster_face;
-    auto fallen(const Surface_state ground, const Dual<2> standing, const Dual<2> hollow) const -> Layer_loss;
     auto laid(const Surface_state ground, const Layer_loss torn, const uint kind) const -> struct Plaster_sample;
 #endif
 } material_plaster_coat;
@@ -100,23 +100,12 @@ struct Plaster_sample {
     return {set, hand.cover};
 }
 
-// --- [LOSS]
-
-[[gnu::always_inline]] inline auto material_plaster_coat::fallen(const Surface_state ground, const Dual<2> standing, const Dual<2> hollow) const -> Layer_loss {
-    enum Stream : uint { drumming = 4U };
-
-    constexpr float softest = 0.05F;
-    const auto failing = with<&material_detachment::age, &material_detachment::scatter>(
-        detachment, mended > 0.0F ? metal::min(detachment.age, mended) : detachment.age, metal::length(float2(detachment.scatter, fibers.grip())));
-    const float crumbled = material_texel_unformed().hardness / metal::max(ground.hardness.value, softest);
-    const Layer_hold hold{.thickness = standing / thickness, .rate = metal::exp(-fibers.tie) * crumbled * thickness / (hollow + thickness)};
-    const Layer_loss gone = failing.active() ? failing.lost(ground, hold) : Layer_loss{};
-    return drums.share * drums.radius > 0.0F ? gone.joined(drums(ground.site, branch(mix.matrix.seed, drumming))) : gone;
-}
-
 // --- [COAT]
 
 [[gnu::always_inline]] inline auto material_plaster_coat::laid(const Surface_state ground, const Layer_loss torn, const uint kind) const -> Plaster_sample {
+    enum Stream : uint { drumming = 4U };
+
+    constexpr float softest = 0.05F;
     const auto plastered = [&] {
         const bool mending = mended > 0.0F;
         const Layer_loss beneath = mending ? Layer_loss{} : torn;
@@ -125,50 +114,43 @@ struct Plaster_sample {
         const Dual<2> hollow = max(behind, 0.0F);
         const Dual<2> fill = (behind - (mending ? thickness : 0.0F)) * leveling;
 
-        const bool checked = drying.active(thickness);
-        const Dual<2> shrunk = checked ? drying.reached(ground) : Dual<2>();
-        const material_fractures checks = checked ? drying.cracks(thickness) : material_fractures{};
-        const Fractured crack = checked ? fractures(checks, Fracture_ground{ground, ground.site}, shrunk) : Fractured{.edge = INFINITY, .stock = ground.site};
+        const Dried_layer dry = Dried_layer::of(cracks, ground, ground.site, thickness, ground.surroundings.worn);
+        const Plaster_face face = worked(ground, dry.crack.stock, fill + thickness);
+        const Dual<2> standing = face.state.height + fill;
+        const Dual<2> whole = standing * (1.0F - dry.shrunk * cracks.loss);
 
-        const Surface_state plated = ground.with<&Surface_state::stock, &Surface_state::pieces>(crack.stock, checked ? parted_by(checks, ground.pieces, crack) : ground.pieces);
-        const Plaster_face face = worked(ground, crack.stock, fill + thickness);
-        const Surface_state whole = face.state.with<&Surface_state::constituent>(kind);
-        const Dual<2> standing = whole.height + fill;
-        const Layer_loss loss = fallen(plated, standing, hollow).joined(beneath);
+        // --- [LOSS]
+
+        const auto failing =
+            with<&material_detachment::age, &material_detachment::scatter>(loss, mending ? metal::min(loss.age, mended) : loss.age, metal::length(float2(loss.scatter, fibers.grip())));
+        const float crumbled = material_texel_unformed().hardness / metal::max(ground.hardness.value, softest);
+        const Layer_hold hold{.thickness = standing / thickness, .rate = metal::exp(-fibers.tie) * crumbled * thickness / (hollow + thickness)};
+        const Layer_remains remains = dry.left(failing, blisters, ground, whole, hold, beneath, INFINITY, branch(mix.matrix.seed, drumming));
+        const thread Layer_loss& gone = remains.gone;
 
         // --- [SECTION]
 
-        const Surface_state cracked = checked ? mineralized(whole, filled(checks, crack, shrunk), uint2(kind)) : whole;
-        const Dual<2> crazed = detachment.crazed(loss);
-        const Surface_state set = checked && crazed.value < 1.0F ? blended(whole, cracked, crazed) : cracked;
-        const Dual<2> dry = (set.height + fill) * (1.0F - shrunk * drying.loss);
-        const Dual<2> film = dry - ground.surroundings.worn;
-        const Strand_guide lie = straight_guide(crack.stock, tool.direction, ground.period);
-        const Surface_state shown = fibers.bared(set.with<&Surface_state::height, &Surface_state::coat>(film, film), lie, ground.surroundings.worn);
-        const auto broken = [&] {
-            const Dual<2> edged = detachment.profile(loss, shown.height) + loss.lift + loss.beside(checks.motion.curl_reach) * checks.motion.curl;
-            return edged + (hollow * detachment.clinging - finest_relief - edged) * detachment.bared(loss, shown.height);
-        };
-        const auto patched = [&](const Dual<2> depth) {
+        const Strand_guide lie = straight_guide(dry.crack.stock, tool.direction, ground.period);
+        const Surface_state set = face.state.with<&Surface_state::height, &Surface_state::coat, &Surface_state::constituent>(remains.height, remains.height, kind);
+        const Surface_state shown = fibers.bared(dry.cracked ? mineralized(set, dry.shown(remains.crazed), uint2(kind)) : set, lie, ground.surroundings.worn);
+        const auto patched = [&] {
             const float pace = safe_div(metal::max(-torn.inside.value, 0.0F), torn.since);
             const Dual<2> border = torn.inside + pace * mended - lap;
-            return (depth + finest_relief) * (lap > 0.0F ? saturate(border * (-1.0F / lap)) : shape_coverage(border)) - finest_relief;
+            return lap > 0.0F ? saturate(border * (-1.0F / lap)) : shape_coverage(border);
         };
-        const Dual<2> kept = loss.share.value > 0.0F || metal::isfinite(loss.inside.value) || loss.lift.value > 0.0F ? broken() : shown.height;
-        const Dual<2> left = mending && metal::isfinite(torn.inside.value) ? patched(kept) : kept;
-        const Dual<2> share = positive_share(left);
-        const Dual<2> depth = safe_div(positive_part(left), share);
-        const Dual<2> area = share * face.cover;
+        const Dual<2> kept = !mending ? Dual<2>(1.0F) : metal::isfinite(torn.inside.value) ? patched() : Dual<2>();
+        const Dual<2> height = shown.height + dry.lifted(remains);
+        const Layer_section section = Layer_section::remaining(lap > 0.0F ? height * kept : height);
 
         // --- [LAYER]
 
         const float3 path(mix.matrix.body.solved().free_path);
-        const auto veiled = [&] {
-            const material_constituent paste{.color = shown.surface.base.rgb, .free_path = path, .ior = 1.0F};
-            return recolored(shown.surface, paste.over(surface_color(ground.surface), depth.value));
-        };
-        const auto covering = [&] {
-            const Dual<2> edge = metal::isfinite(loss.inside.value) ? -loss.inside : Dual<2>(material_texel_unformed().edge_distance);
+        const auto covering = [&](const Dual<2> area, const Dual<2> depth) {
+            const auto veiled = [&] {
+                const material_constituent paste{.color = shown.surface.base.rgb, .free_path = path, .ior = 1.0F};
+                return recolored(shown.surface, paste.over(surface_color(ground.surface), depth.value));
+            };
+            const Dual<2> edge = metal::isfinite(gone.inside.value) ? -gone.inside : Dual<2>(material_texel_unformed().edge_distance);
             const Surface_state coat =
                 ground.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat>(metal::all(path > 0.0F) ? veiled() : shown.surface, ground.coat + depth, ground.coat + depth)
                     .with<&Surface_state::pores, &Surface_state::pore_depth, &Surface_state::moisture, &Surface_state::soaked_tint>(
@@ -176,15 +158,21 @@ struct Plaster_sample {
                     .with<&Surface_state::hardness, &Surface_state::body_hardness, &Surface_state::constituent>(shown.hardness, shown.body_hardness, shown.constituent)
                     .with<&Surface_state::constituent_edge, &Surface_state::constituent_breadth, &Surface_state::constituent_cleavage>(
                         shown.constituent_edge, shown.constituent_breadth, shown.constituent_cleavage)
-                    .with<&Surface_state::edge, &Surface_state::deposit, &Surface_state::wear>(edge, 0.0F, metal::saturate(safe_div(dry.value - depth.value, dry.value)))
-                    .with<&Surface_state::pieces, &Surface_state::age>(plated.pieces, mending ? mended : ground.age);
+                    .with<&Surface_state::edge, &Surface_state::deposit, &Surface_state::wear>(edge, 0.0F, metal::saturate(safe_div(whole.value - depth.value, whole.value)))
+                    .with<&Surface_state::pieces, &Surface_state::age>(dry.plates, mending ? mended : ground.age);
             return area.value < 1.0F ? covered(ground, coat, area, 1.0F) : coat;
         };
-        const Surface_state bare = loss.share.value > 0.5F ? ground.with<&Surface_state::age>(metal::min(ground.age, loss.since)) : ground;
-        const Surface_state seen = area.value > 0.0F ? covering() : bare;
-        const Surface_state tied = fibers.spanning(seen, lie, loss.inside, 0.5F * standing);
+        const Dual<2> area = section.area * face.cover * (lap > 0.0F ? Dual<2>(1.0F) : kept);
+        const Surface_state sealed = area.value > 0.0F ? covering(area, section.thickness) : ground;
+        const Dual<2> opened = loss.bared(gone, whole);
+        const auto fallen = [&] {
+            const Layer_section keys = Layer_section::remaining(hollow * loss.clinging);
+            const Surface_state bared = keys.area.value > 0.0F ? covering(keys.area * face.cover, keys.thickness) : ground;
+            return covered(sealed, bared.with<&Surface_state::age>(metal::min(ground.age, gone.since)), opened);
+        };
+        const Surface_state tied = fibers.spanning(opened.value > 0.0F ? fallen() : sealed, lie, gone.inside, 0.5F * standing);
         const Dual<2> plane = (faced ? ground.bed : ground.coat).without_unresolved_variance() + (mending ? 0.0F : thickness);
-        return Plaster_sample{tied.with<&Surface_state::bed>(plane), mending ? torn.joined(loss) : loss};
+        return Plaster_sample{tied.with<&Surface_state::bed>(plane), mending ? torn.joined(gone) : gone};
     };
     return thickness > 0.0F ? plastered() : Plaster_sample{ground, torn};
 }

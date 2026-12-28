@@ -1,5 +1,6 @@
 #pragma once
 
+#include "fractures.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/weathering/fronts.h"
 #include "graphics/shading/parameter.h"
@@ -123,6 +124,107 @@ typedef struct SUBJECT(age) material_detachment {
     auto sheets(const Layer_loss gone) const -> Dual<2>;
 #endif
 } material_detachment;
+
+#ifdef __METAL_VERSION__
+
+struct Layer_section {
+    Dual<2> area MEANING("Share of a pixel the layer still covers");
+    Dual<2> thickness MEANING("Meters it stands there");
+
+    MEANING("What of a layer of that height a pixel shows, the relief it hides counted, below 0 where nothing is left") [[gnu::always_inline]] static auto remaining(const Dual<2> height)
+        -> Layer_section {
+        const Dual<2> seen = height.without_unresolved_variance();
+        const Dual<2> width = length(length(gradient(seen)), Dual<2>(metal::sqrt(12.0F * height.variance)));
+        const auto partial = [&] {
+            const Dual<2> position = seen / width + 0.5F;
+            const float t = position.value;
+            const float inverse = 1.0F / (3.0F - 2.0F * t);
+            const float square = inverse * inverse;
+            const Dual<2> mean = width * position.mapped(t * (1.0F - 0.5F * t) * inverse, (3.0F - t * (3.0F - t)) * square, 3.0F * square * inverse);
+            return Layer_section{smoothstep(0.0F, 1.0F, position), with<&Dual<2>::variance, &Dual<2>::slope_covariance>(mean, height.variance * t, height.slope_covariance)};
+        };
+        return height.value <= -0.5F * width.value ? Layer_section{} : height.value >= 0.5F * width.value ? Layer_section{1.0F, height} : partial();
+    }
+
+    MEANING("The same with a share of it cut down to a floor") [[gnu::always_inline]] auto grooved(const Dual<2> gap, const Layer_section floor) const -> Layer_section {
+        const Dual<2> lower = gap * floor.area;
+        const Dual<2> kept = (1.0F - gap) * area + lower;
+        return gap.value >= 1.0F                                  ? floor
+               : metal::min(area.value, floor.area.value) >= 1.0F ? Layer_section{1.0F, mix(thickness, floor.thickness, gap)}
+                                                                  : Layer_section{kept, lower.value > 0.0F ? mix(thickness, floor.thickness, lower / kept) : thickness};
+    }
+};
+
+struct Layer_remains {
+    Layer_loss own MEANING("What the layer lost by itself");
+    Layer_loss gone MEANING("That with what a layer over it or under it took along");
+    Dual<2> crazed MEANING("Share of its cracks that show, which are all or those around a place it let go from");
+    Dual<2> height MEANING("Meters it still stands beside such a place, its broken edge rolled and what later events took left out");
+};
+
+struct Dried_layer {
+    material_fractures set MEANING("Its cracks, brought to its thickness"){};
+    Fractured crack;
+    Filled seam MEANING("What lies in that crack and what broke off its lips, its curl left out");
+    Surface_pieces plates MEANING("Pieces its cracks left");
+    Dual<2> shrunk MEANING("Share of its loss it has reached");
+    Dual<2> worn MEANING("Meters later events take below its top");
+    bool cracked;
+
+    MEANING("A coat of that mean thickness once it dried over its ground, and how much thicker it lies here") [[gnu::always_inline]] static auto of(
+        const material_shrinkage cracks, const thread Surface_state& ground, const Surface_location place, const float thickness, const Dual<2> taken, const Dual<2> thicker = 1.0F) -> Dried_layer {
+        const Dual<2> reached = cracks.active(thickness) ? cracks.reached(ground) : Dual<2>();
+        const Dual<2> opening = reached * thicker;
+        const float reach = cracks.depth > 0.0F ? metal::min(cracks.depth, thickness) : thickness;
+        const auto parted = [&]() -> Dried_layer {
+            const material_fractures drawn = cracks.cracks(thickness);
+            const auto scaled = with<&material_fractures::network>(drawn, with<&material_fracture_network::depth>(drawn.network, reach));
+            const auto flat = with<&material_fractures::motion>(scaled, with<&material_fracture_motion::curl>(scaled.motion, 0.0F));
+            const auto met = with<&Fracture_ground::worn, &Fracture_ground::sparser>(Fracture_ground(ground, place), taken.value, log(thicker) * (cracks.growth / M_LN2_F));
+            const Fractured found = cracks.split(scaled, met, opening);
+            const bool open = metal::isfinite(found.edge.value) || found.unseen.value > 0.0F;
+            return {
+                scaled, found, open ? filled(flat, found, reached) : Filled{.kept = 1.0F, .light = 1.0F}, open ? parted_by(scaled, ground.pieces, found, reach) : ground.pieces, reached, taken, open
+            };
+        };
+        return opening.value > 0.0F
+                   ? parted()
+                   : Dried_layer{.crack = {.edge = INFINITY, .stock = place}, .seam = {.kept = 1.0F, .light = 1.0F}, .plates = ground.pieces, .shrunk = 0.0F, .worn = taken, .cracked = false};
+    }
+
+    MEANING("What is left of it where it stands that high and holds that well, a loss of another layer joined to its own") [[gnu::always_inline]] auto left(const material_detachment loss,
+        const material_blisters blisters,
+        const Surface_state ground,
+        const Dual<2> height,
+        const Layer_hold hold,
+        const Layer_loss torn,
+        const Dual<2> rim,
+        const uint seed) const -> Layer_remains {
+        const auto failed = [&] { return loss.lost(ground.with<&Surface_state::stock, &Surface_state::pieces>(crack.stock, plates), hold); };
+        const Layer_loss own = (loss.active() ? failed() : Layer_loss{}).joined(blisters(crack.stock, seed));
+        const Layer_loss gone = own.joined(torn);
+        const Dual<2> crazed = loss.crazed(gone);
+        return {own, gone, crazed, loss.profile(gone, height, rim) - worn - seam.taken * crazed};
+    }
+
+    MEANING("Meters it stands off its ground beside a broken edge and a crack, but where that share of it rolled back") auto lifted(
+        const thread Layer_remains& remains, const Dual<2> rolled = 0.0F) const -> Dual<2> {
+        return remains.gone.lift + max(remains.gone.beside(set.motion.curl_reach) * (1.0F - rolled) * set.motion.curl, crack.lift(set.motion, remains.crazed * shrunk));
+    }
+
+    MEANING("What of the seam shows where that share of the layer stands, its depth already taken off the height") [[gnu::always_inline]] auto shown(const Dual<2> present) const -> Filled {
+        return with<&Filled::share, &Filled::margin, &Filled::rise, &Filled::kept, &Filled::light, &Filled::worn, &Filled::taken>(seam,
+            seam.share * present,
+            seam.margin * present,
+            seam.rise * present,
+            metal::mix(float3(1.0F), seam.kept, present.value),
+            metal::mix(1.0F, seam.light, present.value),
+            seam.worn * present.value,
+            Dual<2>());
+    }
+};
+
+#endif
 
 static_assert(sizeof(material_blisters) == 28U && sizeof(material_detachment) == sizeof(material_fronts) + sizeof(material_patches) + 64U && alignof(material_detachment) == 8U);
 
