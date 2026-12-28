@@ -833,13 +833,15 @@ struct No_pictures {
 };
 
 struct Tapped_pixel {
+    enum : uint { side = 4U };
+
     float share MEANING("Share of the pixel that lies inside the shape");
     float variance MEANING("Of the distance over the pixel, in squared widths of it");
 };
 
 MEANING("What a pixel holds of a shape, by its distance at sixteen places spread over that pixel, in widths of the pixel") template <typename Read>
 static inline auto tapped_pixel(const Read read) -> Tapped_pixel {
-    constexpr uint side = 4U;
+    constexpr uint side = Tapped_pixel::side;
     constexpr uint places = side * side;
     const float3 sums = fold(Steps<places>(), float3(0.0F), [&](const uint index, const float3 held) {
         const float distance = read((float2(index % side, index / side) + 0.5F) / float(side) - 0.5F);

@@ -79,6 +79,11 @@ function(target_metallib target)
         compile_metal("${kernels}" "$<TARGET_PROPERTY:${provider},INTERFACE_INCLUDE_DIRECTORIES>")
     endforeach()
 
+    foreach(provider IN LISTS providers)
+        get_property(functions TARGET ${provider} PROPERTY SOURCE_SET_shader_functions)
+        compile_metal("${functions}" "$<TARGET_PROPERTY:${provider},INTERFACE_INCLUDE_DIRECTORIES>")
+    endforeach()
+
     # --- [LAYOUT]
 
     set(digests "")

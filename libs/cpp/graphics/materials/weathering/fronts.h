@@ -122,7 +122,7 @@ struct Ground_frame {
         const float3 down = raster * float3(around.along_gravity(float2(0.0F, 1.0F)), 0.0F);
         const float3 slant(metal::length(down));
         const bool drawn = around.rightward * held.site.outward > 0.0F;
-        return drawn && metal::all(float2(held.site.dx.z, held.site.dy.z) == 0.0F)
+        return !spatial_guides() && drawn && metal::all(float2(held.site.dx.z, held.site.dy.z) == 0.0F)
                    ? Ground_frame{metal::float3x3(1.0F), metal::float2x2(right.xy, down.xy), true}
                    : Ground_frame{metal::float3x3(safe_div(right, slant, raster[0] * around.rightward), safe_div(down, slant, raster[1]), raster[2]), metal::float2x2(slant.x), false};
     }
@@ -235,8 +235,10 @@ struct Front_ground {
         const float4 later = flat && !starts.stated() ? float4(0.0F) : unit_draws(name, seed + 2U);
         const float3 scar = scoring > 0.0F ? unit_draws(name, seed + 1U).xyz : float3(0.0F);
         const float side = metal::ldexp(sites.spacing, -site.w);
-        const float3 own = float3(lattice.cell * metal::ldexp(float2(site.xy) + draws.xy, int2(-site.w)), flat ? 0.0F : (float(site.z) + later.z) * side) * axes;
-        const bool opens = !starts.stated() || later.w < starts.mean(rotation(axis) * own.xy, metal::float2x2(0.0F));
+        const float3 center(lattice.cell * metal::ldexp(float2(site.xy) + draws.xy, int2(-site.w)), flat ? 0.0F : (float(site.z) + later.z) * side);
+        const float3 own = center * axes;
+        const auto share = [&] { return spatial_guides() ? starts.mean(center, metal::float2x3(float3(0.0F), float3(0.0F))) : starts.mean(rotation(axis) * own.xy, metal::float2x2(0.0F)); };
+        const bool opens = !starts.stated() || later.w < share();
         return {
             own.xy,
             -sites.delay * metal::log(draws.z),

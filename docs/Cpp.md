@@ -475,6 +475,7 @@ Metal suites build and run on Apple silicon, one case on the GPU at a time:
 - Compiles and clangd take one of `cores / 2` places every run on the machine shares, and two runs asking for one shader share its compile
 - `KERNELS` names targets whose `kernels` sets the library holds, each compiled with the include roots of its target. A composed library takes those of its components
 - `SOURCES` adds single files, which use the include roots of `KERNELS` and `INCLUDE_TARGETS`
+- `target_interface` publishes the Metal files named in `SHADER_FUNCTIONS` for other shaders to call. Both `KERNELS` and `INCLUDE_TARGETS` link those functions. For stage libraries that read material guides, pass `INCLUDE_TARGETS rasm-materials` to `target_metallib` or `FUNCTIONS rasm-materials-processor` to `target_metal_sources`
 - Shaders search source folders alone, as a generated folder in the flags would compile them again for each preset. Pass `OPTIONS -I<folder>` to read `presets.h`
 - The materials project supplies its stage declarations and public headers in `INTERFACE`. Their contents pair the shader library with its listing
 - The precompiled textures module records the SDK modules it imports in its dependency file. Their signatures can change when the system rebuilds the module cache

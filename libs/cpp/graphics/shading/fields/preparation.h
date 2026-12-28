@@ -104,7 +104,7 @@ static inline auto prepared_texel(const field_texel holds, const field_lane lane
     return Field_site(Surface_location{at, float3(grid.across), float3(grid.down), 1.0F, {{grid.right, grid.below}}}, grid.time, grid.shutter);
 }
 
-static inline auto grid_textures(const device void* const chain, const constant field_grid& grid) -> Field_textures {
+static inline auto grid_textures(const device void* const chain, const field_grid& grid) -> Field_textures {
     const float2 along(grid.along);
     return Field_textures::behind(chain, float2(grid.extent), float2(grid.corner), metal::any(along != 0.0F) ? metal::normalize(along) : float2(1.0F, 0.0F));
 }

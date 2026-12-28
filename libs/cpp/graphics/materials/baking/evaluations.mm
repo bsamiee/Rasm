@@ -37,6 +37,22 @@ auto plane_side(float length, float texel) -> std::size_t {
     return static_cast<std::size_t>(std::bit_ceil(static_cast<std::uint32_t>(std::clamp(std::ceil(length / texel), 1.0F, longest))));
 }
 
+auto frame_of(const Domain& domain, packed_float2 extent, const Program& program) -> field_grid {
+    const auto& [origin, texel, turn] = domain.bounds.placement;
+    const bool own = extent.x > 0.0F && extent.y > 0.0F;
+    const auto width = texel > 0.0F ? 0.0F : program.width();
+    const auto size = texel > 0.0F ? domain.size() : simd_float2{width, width};
+    const simd_float4 stated{turn.x, turn.y, turn.z, turn.w};
+    const simd_float3 right{size.x, 0.0F, 0.0F};
+    const auto along = stated.w * stated.w < simd_length_squared(stated) ? simd_act(simd_quaternion(stated), right) : right;
+    return {
+        .extent = own ? extent : packed_float2{size.x, size.y},
+        .corner = own ? packed_float2{-0.5F * extent.x, -0.5F * extent.y} : packed_float2{origin.x, origin.y},
+        .along = own ? packed_float2{} : packed_float2{along.x, along.y},
+        .stretch = domain.bounds.stretch
+    };
+}
+
 auto contents_of(id<MTLBuffer> held) -> std::span<std::byte> { return data::outcomes::borrowed(static_cast<std::byte*>(held.contents), held.length); }
 
 }
@@ -100,7 +116,7 @@ auto Evaluations::lower(std::size_t evaluation) -> void {
 
 // --- [PLANES]
 
-auto Evaluations::plane_over(std::optional<packed_float2> guided) -> std::expected<Plane, Failure> {
+auto Evaluations::plane_over(std::optional<packed_float2> frame) -> std::expected<Plane, Failure> {
     const auto& bounds = domain_.bounds;
     const auto& [origin, texel, turn] = bounds.placement;
     const simd_float2 whole = domain_.size();
@@ -112,7 +128,7 @@ auto Evaluations::plane_over(std::optional<packed_float2> guided) -> std::expect
     };
     const simd_float3 first{origin.x, origin.y, origin.z};
     const std::array corners{first, first + way(1.0F, 0.0F), first + way(0.0F, 1.0F), first + way(1.0F, 1.0F)};
-    const auto extent = guided.value_or(packed_float2{});
+    const auto extent = frame.value_or(packed_float2{});
     const bool own = extent.x > 0.0F && extent.y > 0.0F;
     const auto repeat = [&](shading_texture_wrap wrap, simd_float3 step) {
         const auto along = !own && wrap == shading_texture_wrap_periodic ? step : simd_float3{};
@@ -122,37 +138,33 @@ auto Evaluations::plane_over(std::optional<packed_float2> guided) -> std::expect
     const simd_float2 least =
         own ? simd_float2{-0.5F * extent.x, -0.5F * extent.y} : std::ranges::fold_left(corners, first, [](simd_float3 held, simd_float3 next) static { return simd_min(held, next); }).xy;
     const simd_float2 most = own ? -least : std::ranges::fold_left(corners, first, [](simd_float3 held, simd_float3 next) static { return simd_max(held, next); }).xy;
-    const simd_float2 size = guided ? most - least : whole;
+    const simd_float2 size = frame ? most - least : whole;
     const bool spans = own || turned;
     const auto draw_on = [&] {
         const auto columns = plane_side(size.x, texel);
         const auto rows = plane_side(size.y, texel);
         const simd_float2 pitch = size / simd_float2{static_cast<float>(columns), static_cast<float>(rows)};
-        const simd_float3 across = guided ? simd_float3{pitch.x, 0.0F, 0.0F} : way(1.0F / static_cast<float>(columns), 0.0F);
-        const simd_float3 down = guided ? simd_float3{0.0F, pitch.y, 0.0F} : way(0.0F, 1.0F / static_cast<float>(rows));
-        const simd_float3 corner = guided ? simd_float3{least.x, least.y, origin.z} : first;
-        const auto levels = guided ? static_cast<std::size_t>(std::bit_width(std::max(columns, rows))) : 1UZ;
+        const simd_float3 across = frame ? simd_float3{pitch.x, 0.0F, 0.0F} : way(1.0F / static_cast<float>(columns), 0.0F);
+        const simd_float3 down = frame ? simd_float3{0.0F, pitch.y, 0.0F} : way(0.0F, 1.0F / static_cast<float>(rows));
+        const simd_float3 corner = frame ? simd_float3{least.x, least.y, origin.z} : first;
+        const auto levels = frame ? static_cast<std::size_t>(std::bit_width(std::max(columns, rows))) : 1UZ;
         return scheduling::texture(recorder_.storing.memory, {.format = MTLPixelFormatRG32Float, .extent = MTLSizeMake(columns, rows, 1U), .levels = levels}).transform([&](id<MTLTexture> texture) {
+            auto grid = frame_of(domain_, extent, *program_);
+            grid.origin = packed(corner + 0.5F * (across + down));
+            grid.across = packed(across);
+            grid.down = packed(down);
+            grid.right = repeat(bounds.across, way(1.0F, 0.0F));
+            grid.below = repeat(bounds.down, way(0.0F, 1.0F));
             return Plane{
-                .grid =
-                    {.origin = packed(corner + 0.5F * (across + down)),
-                        .across = packed(across),
-                        .down = packed(down),
-                        .extent = own ? extent : packed_float2{whole.x, whole.y},
-                        .corner = own ? packed_float2{least.x, least.y} : packed_float2{origin.x, origin.y},
-                        .along = own ? packed_float2{} : packed_float2{way(1.0F, 0.0F).x, way(1.0F, 0.0F).y},
-                        .right = repeat(bounds.across, way(1.0F, 0.0F)),
-                        .below = repeat(bounds.down, way(0.0F, 1.0F)),
-                        .stretch = bounds.stretch},
+                .grid = grid,
                 .map =
-                    {.texture = std::bit_cast<void*>(texture.gpuResourceID),
-                        .domain = {.texel_size = {pitch.x, pitch.y}, .across = spans ? shading_texture_wrap_clamp : bounds.across, .down = spans ? shading_texture_wrap_clamp : bounds.down},
+                    {.domain = {.texel_size = {pitch.x, pitch.y}, .across = spans ? shading_texture_wrap_clamp : bounds.across, .down = spans ? shading_texture_wrap_clamp : bounds.down},
                         .origin = {least.x, least.y}},
                 .texture = texture
             };
         });
     };
-    return texel > 0.0F && size.x > 0.0F && size.y > 0.0F ? draw_on() : failure(Cause::unsupported, "a guide or a share of the surface is prepared over a plane, and this domain states points alone");
+    return texel > 0.0F && size.x > 0.0F && size.y > 0.0F ? draw_on() : failure(Cause::unsupported, "a prepared map or rank distribution needs a plane with a positive pitch");
 }
 
 auto Evaluations::draw(const Plane& plane, std::uint32_t field, field_lane lane) -> void {
@@ -172,18 +184,36 @@ auto Evaluations::draw(const Plane& plane, std::uint32_t field, field_lane lane)
     });
 }
 
-auto Evaluations::guide_for(const material_guide& stated) -> std::expected<std::reference_wrapper<const Guide>, Failure> {
+auto Evaluations::guide_for(const material_guide& stated) -> std::expected<std::size_t, Failure> {
     const auto same = [&](const Guide& held) {
         const auto& fields = program_->surfaces.fields;
-        return alike(fields[held.field - 1U], fields[stated.field - 1U]) && held.lane == stated.lane && std::is_eq(held.extent.x <=> stated.extent.x) && std::is_eq(held.extent.y <=> stated.extent.y);
+        return alike(fields[held.field - 1U], fields[stated.field - 1U]) && (domain_.spatial || held.lane == stated.lane) && std::is_eq(held.extent.x <=> stated.extent.x)
+               && std::is_eq(held.extent.y <=> stated.extent.y);
     };
     const auto held = std::ranges::find_if(guides_, same);
-    const auto add = [&] {
-        return plane_over(stated.extent).transform([&](Plane plane) {
-            return std::cref(std::as_const(guides_.emplace_back(Guide{.field = stated.field, .lane = stated.lane, .extent = stated.extent, .plane = std::move(plane)})));
-        });
+    const auto index = static_cast<std::size_t>(held - guides_.begin());
+    const auto add = [&](std::optional<Plane> plane) {
+        guides_.push_back({.field = stated.field, .lane = stated.lane, .extent = stated.extent, .plane = std::move(plane)});
+        return index;
     };
-    return held != guides_.end() ? std::expected<std::reference_wrapper<const Guide>, Failure>{std::cref(*held)} : add();
+    return held != guides_.end() ? std::expected<std::size_t, Failure>{index} : domain_.spatial ? std::expected<std::size_t, Failure>{add(std::nullopt)} : plane_over(stated.extent).transform(add);
+}
+
+auto Evaluations::prepare_guide(Guide& guide) -> void {
+    const auto plane = [&](const Plane& over) {
+        draw(over, guide.field, guide.lane);
+        guide.pictures = {over.texture};
+        return recorder_.storing.copy(std::array{over.texture.gpuResourceID});
+    };
+    const auto body = [&] {
+        static_assert(sizeof(field_grid) % field_alignment == 0U);
+        auto made = chained(std::span{&guide.field, 1UZ}, {});
+        const auto frame = frame_of(domain_, guide.extent, *program_);
+        made.bytes.insert_range(made.bytes.begin(), std::as_bytes(std::span{&frame, 1UZ}));
+        guide.pictures = std::move(made.pictures);
+        return recorder_.storing.copy(made.bytes);
+    };
+    guide.source = guide.plane ? plane(*guide.plane) : body();
 }
 
 // --- [STORAGE]
@@ -192,24 +222,20 @@ auto Evaluations::keep_stage(const Node& node, const Followed_stage& followed) -
     static_assert(offsetof(material_guide, map) == 0U);
     const auto& library = *program_->library;
     const auto& definition = *library.catalog->record(node.stage);
-    const auto keep = [&](std::span<const Address> guided, const Record_bytes& record) {
+    const auto keep = [&](std::span<const Address> addresses, const Record_bytes& record) {
         return uploaded(library.queue->memory(), record).and_then([&](id<MTLBuffer> made) {
             auto& stage = stages_.emplace_back(Stage{.record = made});
             std::ranges::for_each(record.pictures, [&](const Picture_slot& held) {
                 const auto texture = borrowed(got<field_picture_slot>(record.at(held.at)).texture);
                 stage.textures.insert(stage.textures.end(), texture != nil ? 1U : 0U, texture);
             });
-            return each(guided, [&](const Address& at) {
-                return guide_for(got<material_guide>(record.at(at))).transform([&](const Guide& guide) {
-                    put(contents_of(made).subspan(record.laid_at(at)), guide.plane.map);
-                    stage.textures.push_back(guide.plane.texture);
-                });
-            });
+            return each(
+                addresses, [&](const Address& at) { return guide_for(got<material_guide>(record.at(at))).transform([&](std::size_t index) { stage.guides[index].push_back(record.laid_at(at)); }); });
         });
     };
     return settled(nodes_, followed.settled, node.made).and_then([&](Record_bytes stated) {
-        const auto guided = guides_in(definition, stated);
-        return with_made_lists(definition, std::move(stated), node.place).and_then([&](const Record_bytes& record) { return keep(guided, record); });
+        const auto addresses = guides_in(definition, stated);
+        return with_made_lists(definition, std::move(stated), node.place).and_then([&](const Record_bytes& record) { return keep(addresses, record); });
     });
 }
 
@@ -279,7 +305,16 @@ auto Evaluations::prepare() -> void {
     });
     prepared_ = left.empty();
     std::ranges::for_each(std::views::indices(evaluations_.size()), std::bind_front(&Evaluations::lower, this));
-    std::ranges::for_each(guides_, [this](const Guide& guide) { draw(guide.plane, guide.field, guide.lane); });
+    std::ranges::for_each(guides_, std::bind_front(&Evaluations::prepare_guide, this));
+    std::ranges::for_each(stages_, [this](const Stage& stage) {
+        std::ranges::for_each(stage.guides, [&](const auto& entry) {
+            const auto& [index, offsets] = entry;
+            const auto& guide = guides_[index];
+            auto map = guide.plane ? guide.plane->map : material_field_map{};
+            map.source = guide.source.gpuAddress;
+            std::ranges::for_each(offsets, [&](std::size_t offset) { put(contents_of(stage.record).subspan(offset), map); });
+        });
+    });
     follow();
 }
 
@@ -320,7 +355,8 @@ auto Evaluations::supply(std::size_t evaluation, std::map<std::uint32_t, Field_m
 auto Evaluations::held_bytes() const -> Held_bytes {
     const auto texel = domain_.bounds.placement.texel;
     const auto plane = texel > 0.0F ? static_cast<double>(plane_side(domain_.size().x, texel) * plane_side(domain_.size().y, texel) * sizeof(simd_float2)) : 0.0;
-    const auto drawn = std::ranges::fold_left(guides_, std::uint64_t{}, [](std::uint64_t held, const Guide& guide) static { return held + guide.plane.texture.allocatedSize; });
+    const auto drawn = std::ranges::fold_left(
+        guides_, std::uint64_t{}, [](std::uint64_t held, const Guide& guide) static { return held + guide.source.allocatedSize + (guide.plane ? guide.plane->texture.allocatedSize : 0U); });
     return {.kept = static_cast<double>(drawn), .working = plane * static_cast<double>(shares_.size())};
 }
 
@@ -358,6 +394,13 @@ auto Evaluations::bind(scheduling::Pass& pass, std::size_t stage) const -> void 
     const auto& held = stages_[stage];
     pass.arguments.push_back({.slot = 0U, .value = Range{.buffer = held.record}});
     std::ranges::for_each(filled(held.following), [&](id<MTLBuffer> found) { pass.arguments.push_back({.slot = 1U, .value = Range{.buffer = found}}); });
+    pass.kernel.constants.insert(
+        pass.kernel.constants.end(), domain_.spatial && !held.guides.empty() ? 1U : 0U, {.index = material_spatial_guides_constant, .value = 1U, .type = scheduling_constant_type_bool});
+    std::ranges::for_each(std::views::keys(held.guides), [&](std::size_t index) {
+        const auto& guide = guides_[index];
+        pass.reached.append_range(filled(guide.source));
+        pass.reached.append_range(guide.pictures);
+    });
     pass.reached.append_range(held.textures);
     pass.reached.append_range(needed(stage) | std::views::transform([this](std::size_t evaluation) { return evaluations_[evaluation].samples; }));
 }

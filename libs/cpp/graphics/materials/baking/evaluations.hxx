@@ -50,7 +50,7 @@ struct Evaluations {
 
     auto guided() const -> bool { return !guides_.empty(); }
 
-    MEANING("Measures the shares fields are ranked by, then lowers every chain and draws every guide") auto prepare() -> void;
+    MEANING("Measures the shares fields are ranked by, then lowers each chain and prepares the guides") auto prepare() -> void;
 
     auto forget() -> void;
 
@@ -91,6 +91,7 @@ private:
         id<MTLBuffer> record;
         std::vector<id<MTLAllocation>> textures{};
         id<MTLBuffer> _Nullable following{};
+        std::map<std::size_t, std::vector<std::size_t>> guides MEANING("Each guide and its byte offsets in the uploaded record, including lists"){};
     };
 
     struct Plane {
@@ -103,7 +104,9 @@ private:
         std::uint32_t field;
         field_lane lane;
         packed_float2 extent;
-        Plane plane;
+        std::optional<Plane> plane{};
+        id<MTLBuffer> _Nullable source{};
+        std::vector<id<MTLTexture>> pictures{};
     };
 
     auto measurements() const -> std::vector<field_measurement>;
@@ -112,9 +115,11 @@ private:
 
     auto chained(std::span<const std::uint32_t> results, const std::map<std::uint32_t, Field_maps>& maps) const -> Chain;
 
-    auto plane_over(std::optional<packed_float2> guided) -> std::expected<Plane, scheduling::Failure>;
+    auto plane_over(std::optional<packed_float2> frame) -> std::expected<Plane, scheduling::Failure>;
 
-    auto guide_for(const material_guide& stated) -> std::expected<std::reference_wrapper<const Guide>, scheduling::Failure>;
+    auto guide_for(const material_guide& stated) -> std::expected<std::size_t, scheduling::Failure>;
+
+    auto prepare_guide(Guide& guide) -> void;
 
     auto keep_stage(const Node& node, const Followed_stage& followed) -> std::expected<void, scheduling::Failure>;
 
