@@ -119,7 +119,7 @@ internal sealed record GripDrag<T>(Interaction.Drag<T> Drag, T Current, HitTarge
         };
 
     internal override Option<Reply> Assigned(double number)
-        => double.IsFinite(number) ? Adjusted(new Adjustment.Number(number), KeyModifiers.None,
+        => double.IsFinite(number) ? Adjusted(number, KeyModifiers.None,
             grip => Track.Map(axis => axis.Along.With(grip.At, axis.Axis.Constrained((float)number)))) : None;
 
     internal override Reply Refused(double number, AccessibilityRange range) {

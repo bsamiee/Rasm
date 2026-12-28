@@ -1,18 +1,22 @@
 using System.Numerics;
 using CsCheck;
 using NodaTime;
+using Rasm.Editing;
 using Rasm.Editing.Quantities;
 using Rasm.Skia.Figures;
+using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Rendering;
+using Rasm.Skia.Sessions;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Tests.Rendering;
 using Rasm.Testing;
 using SkiaSharp;
 using Wacton.Unicolour.Datasets;
 using Xunit;
+using static Rasm.Skia.Tests.Rendering.RasterFixture;
 
 namespace Rasm.Skia.Tests.Figures;
 
@@ -232,6 +236,21 @@ public sealed class PlottingTests(RasterFixture ui) {
         using SKPath traced = Outline.Built(path => curve.Edges(path, frame, Pen.Hit));
 
         Expect.Close([0f, 0f, 0.2f, 100f], [traced.Bounds.Left, traced.Bounds.Top, traced.Bounds.Right, traced.Bounds.Bottom], 1e-3f);
+    }
+
+    // --- [LEGENDS]
+
+    [Fact]
+    public void ALegendLongerThanItsRoomKeepsItsRowsWholeAndScrollsToTheLast() {
+        static Key Row(int index) => new Key.Ordinal((uint)index);
+        SKSize room = new(200f, 120f);
+        Mount start = ui.Open(new Legend(toSeq(Range(0, 40)).Map(static index => new LegendEntry(Row(index), $"Reading {index}"))), room);
+        SKRect first = Framed(start, Row(0));
+
+        Mount scrolled = Dispatch(start, (new InputEvent.Scroll(EditPhase.Step, new SKPoint(first.MidX, first.MidY), new Vector2(0f, -10_000f)) { Precise = true }, 10, None));
+
+        Assert.True(first.Height > ui.Solved.Typed(TypeRole.Label).Size);
+        Assert.InRange(Framed(scrolled, Row(39)).Bottom, first.Bottom, room.Height);
     }
 
     private Task<SKImage> RenderedAsync(Figure figure, PlotPlane plane, SKSizeI size, float scale) {

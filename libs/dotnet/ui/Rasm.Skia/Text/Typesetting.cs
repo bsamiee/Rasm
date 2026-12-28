@@ -47,7 +47,8 @@ internal static class Typesetting {
                     : Resolved(cascade.Resolve(held.Span.Role.IfNone(style.Role), held.Span.States.Union(states))),
                     inputColor, convertedColor, targetColor))).Strict();
         return (fonts.Layout(spans.Map(static span => span.Run), plain.Style, culture, new ParagraphStyle {
-            Alignment = text.Alignment, MaxLines = text.MaxLines, MaxHeight = text.MaxHeight, Truncation = (float)text.Truncation,
+            Alignment = text.Alignment, KashidaShare = text.KashidaShare.Map(static share => (float)share),
+            MaxLines = text.MaxLines, MaxHeight = text.MaxHeight, Truncation = (float)text.Truncation,
         }, width), new Inking(plain.Ink, spans.Map(static span => span.Ink).Strict(), style.TextPaint.Outline,
             from held in selection
             let chosen = cascade.Resolve(StyleRole.Selection, [])

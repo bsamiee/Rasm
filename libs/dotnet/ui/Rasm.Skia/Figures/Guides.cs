@@ -97,7 +97,7 @@ public sealed record Legend(params Seq<LegendEntry> Entries) : View.Component {
         };
 
     private View Swatches(Selection visible)
-        => new Flex(PhysicalAxis.Vertical, Entries.Map((entry, ordinal) => (View)new Flex(PhysicalAxis.Horizontal,
+        => new Scroll(PhysicalAxis.Vertical, new Flex(PhysicalAxis.Vertical, Entries.Map((entry, ordinal) => (View)new Flex(PhysicalAxis.Horizontal,
             new Plotted(PlotPlane.Cartesian.Unit, new Mark(entry.Figure switch {
                 Figure.Points points => new Figure.Points([new Vector2(0.5f)]) { Marker = points.Marker },
                 Figure.Curve { Fill.IsSome: true } or Figure.Path { Closed: true } or Figure.Region or Figure.Bars or Figure.Box or Figure.Field => s_area,
@@ -111,7 +111,8 @@ public sealed record Legend(params Seq<LegendEntry> Entries) : View.Component {
             Key = entry.Key,
             Baseline = Baseline.Cap,
             Accessibility = new() { Label = entry.Label },
-        })) {
+        }))) {
+            Height = Sizing.Fill,
             Style = StyleRole.Panel,
             Behavior = Behavior.None with {
                 Interaction = Shown.Filter(static shown => shown.Settable).Map(shown =>
@@ -138,7 +139,7 @@ internal sealed record PlotMargins(Vector2 Start, Vector2 End) {
     private readonly record struct Placement(LayoutNode Layout, SKRect Frame, SKRect Reach) {
         internal Placement(LayoutNode layout, SKSize turned, Vector2 center) : this(layout, Centered(center, layout.Intrinsic), Centered(center, turned)) { }
 
-        internal bool Placed => float.IsFinite(Reach.Left) && float.IsFinite(Reach.Top);
+        internal bool Placed => Figure.Placeable(Reach.Location);
 
         internal bool Clears(Placement other, float gap) => !SKRect.Inflate(Reach, gap, gap).IntersectsWith(other.Reach);
 

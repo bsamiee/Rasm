@@ -139,7 +139,7 @@ public static class EditingViews {
                 Adjusted = Some((T value, Key key, Adjustment change) => Grips.Index(key).Bind(index => change switch {
                     Adjustment.Step step => measured.Stepped(value, index, step.Count, step.StepSize),
                     Adjustment.End end => measured.Ended(value, index, end.Sign),
-                    Adjustment.Number number => measured.Assigned(value, index, number.Value),
+                    double number => measured.Assigned(value, index, number),
                 })),
             }) {
                 Detents = measured.Stops.Map(project).Distinct().Strict(),

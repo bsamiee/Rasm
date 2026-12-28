@@ -356,10 +356,13 @@ internal sealed class ChartDrawing {
             + (from at in _chart.Minimap from navigation in _navigation select (At: at, View: Overview(context, navigation, cursor))).ToSeq();
         return toSeq((legend + held).GroupBy(static panel => panel.At)).Map(anchored => {
             Seq<View> Anchored(Seq<(UnitPoint At, View View)> panels) => panels.Filter(panel => panel.At == anchored.Key).Map(static panel => panel.View).Strict();
-            Seq<View> hud = Anchored(held);
-            return new View.Flex(PhysicalAxis.Vertical, Anchored(legend) + (hud.IsEmpty ? [] : Seq<View>(new View.Flex(PhysicalAxis.Vertical, hud) { Style = StyleRole.Hud }))) {
+            (Seq<View> listed, Seq<View> hud) = (Anchored(legend), Anchored(held));
+            View Stacked(Sizing height) => new View.Flex(PhysicalAxis.Vertical, listed.Map(view => view with { Height = height })
+                + (hud.IsEmpty ? [] : Seq<View>(new View.Flex(PhysicalAxis.Vertical, hud) { Style = StyleRole.Hud }))) {
                 Align = anchored.Key,
             }.Grown();
+            return listed.IsEmpty || hud.IsEmpty ? Stacked(Sizing.Content)
+                : new View.Fitted(Stacked(Sizing.Content), Stacked(Sizing.Fill)) { Along = PhysicalAxis.Vertical }.Grown();
         }).Strict();
     }
 

@@ -103,6 +103,9 @@ public closed record View {
         public Option<float> MaxHeight { get; init; }
         public Fraction Truncation { get; init; } = Fraction.MaxValue;
         public TextAlignment Alignment { get; init; } = TextAlignment.Auto;
+
+        [Description("Share of the added width that lengthens joined letters on a justified line, the rest widening spaces. None widens spaces by half before a letter is lengthened")]
+        public Option<Fraction> KashidaShare { get; init; }
         public Fraction VerticalAlignment { get; init; }
         public Option<string> Placeholder { get; init; }
 

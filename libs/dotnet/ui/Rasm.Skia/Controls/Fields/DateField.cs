@@ -102,7 +102,7 @@ file sealed record DateEditor<TDate>(Bound<TDate> Value, Clock<TDate> Clock, TDa
                 Adjusted = Some((TDate held, Key _, Adjustment change) => change switch {
                     Adjustment.Step step => Try.lift(() => Clock.Shifted(held, step.Count, step.StepSize)).Run().Match(Succ: Bounded, Fail: _ => End(held, step.Count)),
                     Adjustment.End end => End(held, end.Sign),
-                    Adjustment.Number number => Placed(held, number.Value, StepSize.Normal),
+                    double number => Placed(held, number, StepSize.Normal),
                 }),
             }).Speaking(_ => Value.Value.Map(Displayed)), entry).Stretched(PhysicalAxis.Horizontal).Showing(Value);
     }

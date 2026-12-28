@@ -12,12 +12,11 @@ namespace Rasm.Skia.Interactions;
 
 public readonly record struct Grip(Key Key, Vector2 At);
 
-public closed record Adjustment {
-    public sealed record Step(int Count, StepSize StepSize) : Adjustment;
+[Description("A change by steps, to an end, or to the number stated")]
+public readonly union Adjustment(Adjustment.Step, Adjustment.End, double) {
+    public sealed record Step(int Count, StepSize StepSize);
 
-    public sealed record End(int Sign) : Adjustment;
-
-    public sealed record Number(double Value) : Adjustment;
+    public sealed record End(int Sign);
 }
 
 public sealed record GripEdit<T>(T Value, HashMap<Key, Option<Key>> Renames = default) where T : notnull {
@@ -124,7 +123,7 @@ public static class Grips {
             Adjusted = Some((Shares shares, Key key, Adjustment change) => Traded(shares, key, edge => change switch {
                 Adjustment.Step { Count: var count, StepSize.Factor: var factor } => count * factor * Scale.Percent.Step,
                 Adjustment.End { Sign: var sign } => sign,
-                Adjustment.Number { Value: var value } => value - edge,
+                double value => value - edge,
             })),
         };
 

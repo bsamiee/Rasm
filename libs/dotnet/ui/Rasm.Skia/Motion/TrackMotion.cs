@@ -1,4 +1,5 @@
 using Rasm.Editing;
+using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Layout;
 
 namespace Rasm.Skia.Motion;
@@ -60,7 +61,7 @@ public sealed record TrackMotion {
 
     private TrackMotion Retargeted(Key target, TrackPartition to, Option<double> extent, NodaTime.Duration now, TimingCurve curve, Seq<Key> keys) {
         Seq<Key> order = keys.IsEmpty && Keys.Count == to.Count ? Keys : keys;
-        bool alike = Keys == order;
+        bool alike = Keyed.Same(Keys, order);
         return (Target == target && Value == to && Curve == curve && alike && PointExtent == extent, curve.Animates && to.Count == Value.Count && alike) switch {
             (true, _) => this,
             (false, false) => Resting(target, to, extent, now, order),

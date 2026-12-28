@@ -185,7 +185,7 @@ public closed record SequenceDomain {
         => change switch {
             Adjustment.Step step => StepBy(current, step.Count, step.StepSize, display, bounds, step.StepSize != StepSize.Fine),
             Adjustment.End end => EndOf(current, end.Sign, display, bounds),
-            Adjustment.Number number => Quantize(number.Value, display, bounds),
+            double number => Quantize(number, display, bounds),
         };
 
     public Option<AxisRange> Window(float from, float to, AxisRange display, Option<AxisRange> bounds = default, bool snap = true)

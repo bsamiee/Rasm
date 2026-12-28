@@ -69,7 +69,7 @@ public sealed record ResizeHandle(Bound<HashMap<Key, float>> Sizes, Key Subject,
                 Adjusted = Some((float held, Key _, Adjustment change) => Some(Held(change switch {
                     Adjustment.Step step => held + step.Count * (float)step.StepSize.Factor * Step,
                     Adjustment.End end => end.Sign < 0 ? least : most,
-                    Adjustment.Number number => (float)number.Value,
+                    double number => (float)number,
                 }))),
             }) {
                 Travel = Some<Func<Vector2, Vector2>>(travel => Along.With(Vector2.Zero, MathF.Sign(range.Span) * Along.Of(travel))),

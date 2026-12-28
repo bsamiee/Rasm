@@ -2,7 +2,9 @@ using System.ComponentModel;
 using System.Numerics;
 using Rasm.Editing;
 using Rasm.Editing.Values;
+using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Figures;
+using Rasm.Skia.Hosting;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Rendering;
 using Rasm.Skia.Sessions;
@@ -78,10 +80,7 @@ internal readonly record struct TransformValue(Vector2 Scale, float Shear, float
             float.Hypot(Vector2.Distance(Translation, to.Translation), Vector2.Distance(Perspective, to.Perspective)));
 
     private static bool Usable(SKMatrix matrix)
-        => float.Abs(matrix.Persp2) > SingularFloor && float.IsFinite(matrix.Persp2)
-            && float.IsFinite(matrix.ScaleX) && float.IsFinite(matrix.SkewX) && float.IsFinite(matrix.TransX)
-            && float.IsFinite(matrix.SkewY) && float.IsFinite(matrix.ScaleY) && float.IsFinite(matrix.TransY)
-            && float.IsFinite(matrix.Persp0) && float.IsFinite(matrix.Persp1) && matrix.IsInvertible;
+        => float.Abs(matrix.Persp2) > SingularFloor && InputCoordinates.IsFinite(matrix) && matrix.IsInvertible;
 }
 
 internal abstract class AnimatedProperty {
@@ -222,7 +221,7 @@ internal sealed record Tweens {
         => from list in layout.View.Case<View.List>()
            from was in prior.Index.Find(layout.Path).Bind(static held => held.View.Case<View.List>())
            select (layout.Path.Inits.Rev().Choose(next.ScrollerAt).Find(held => held.Axis == list.Axis).Bind(held => prior.ScrollerAt(held.Owner)
-               .Map(before => (SKPoint)list.Axis.With(Vector2.Zero, held.Value - before.Value))).IfNone(SKPoint.Empty), VirtualExtentIndex.SameKeys(was, list));
+               .Map(before => (SKPoint)list.Axis.With(Vector2.Zero, held.Value - before.Value))).IfNone(SKPoint.Empty), Keyed.Same(was.Keys, list.Keys));
 
     internal Tweens Restyled(PaneTree prior, PaneTree next, NodaTime.Duration now)
         => ReferenceEquals(prior, next) || prior.Layout.Cascade.Theme.Equals(next.Layout.Cascade.Theme) || !Timed(next.Layout).Hue.Animates ? this

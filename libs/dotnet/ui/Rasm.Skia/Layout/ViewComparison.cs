@@ -1,3 +1,5 @@
+using Rasm.Skia.Controls.Collections;
+
 namespace Rasm.Skia.Layout;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -19,7 +21,8 @@ internal static class ViewComparison {
         => ReferenceEquals(prior, next) || (prior.BoxSizing == next.BoxSizing && prior.Style == next.Style && prior.Entrance == next.Entrance
             && (prior, next) switch {
                 (View.Text a, View.Text b) => a.Spans == b.Spans && a.Role == b.Role && a.MaxLines == b.MaxLines && a.MaxHeight == b.MaxHeight
-                    && a.Truncation == b.Truncation && a.Alignment == b.Alignment && a.VerticalAlignment == b.VerticalAlignment && a.Placeholder == b.Placeholder,
+                    && a.Truncation == b.Truncation && a.Alignment == b.Alignment && a.KashidaShare == b.KashidaShare && a.VerticalAlignment == b.VerticalAlignment
+                    && a.Placeholder == b.Placeholder,
                 (View.Glyph a, View.Glyph b) => a.Icon == b.Icon,
                 (View.Image a, View.Image b) => a.Source == b.Source && a.Rules == b.Rules,
                 (View.Mark a, View.Mark b) => a.Figure == b.Figure && a.Inspect == b.Inspect,
@@ -27,7 +30,7 @@ internal static class ViewComparison {
                 (View.Flex a, View.Flex b) => a.Axis == b.Axis && a.Gap == b.Gap && a.Align == b.Align && a.Wraps == b.Wraps && a.Baseline == b.Baseline && a.Views.Count == b.Views.Count,
                 (View.Grid a, View.Grid b) => a.Columns == b.Columns && a.Align == b.Align && a.Rows.Count == b.Rows.Count
                     && a.Rows.Zip(b.Rows).ForAll(static pair => pair.First.Count == pair.Second.Count),
-                (View.List a, View.List b) => a.Axis == b.Axis && a.Keys == b.Keys && a.Extent == b.Extent && a.Across == b.Across
+                (View.List a, View.List b) => a.Axis == b.Axis && Keyed.Same(a.Keys, b.Keys) && a.Extent == b.Extent && a.Across == b.Across
                     && a.Align == b.Align && ReferenceEquals(a.Rows, b.Rows) && a.VariableExtent == b.VariableExtent && a.Anchor == b.Anchor
                     && ReferenceEquals(a.Element, b.Element) && SameReference(a.Estimate, b.Estimate) && SameReference(a.ExactExtent, b.ExactExtent),
                 (View.Scroll a, View.Scroll b) => a.Axis == b.Axis && a.Snap == b.Snap && a.Follows == b.Follows && a.KeepsEnd == b.KeepsEnd,

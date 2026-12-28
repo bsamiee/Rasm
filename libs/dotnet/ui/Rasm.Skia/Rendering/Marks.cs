@@ -169,7 +169,7 @@ internal static class Marks {
             .Map(held => Stops(Resolved(layout, held)));
         Seq<(Sprite Placed, SKColorF Color)> sprites = placed
             .Filter(static sprite => sprite is { Diameter: > 0f and < float.PositiveInfinity, Opacity: > 0f }
-                && float.IsFinite(sprite.At.X) && float.IsFinite(sprite.At.Y) && float.IsFinite(sprite.Degrees))
+                && Figure.Placeable(sprite.At) && float.IsFinite(sprite.Degrees))
             .Map(sprite => {
                 SKColorF ink = sprite.Value.Filter(static value => value is >= 0f and <= 1f).Bind(value => ramp.Bind(colors => colors[Step(value)])).IfNone(color);
                 return (sprite, (tinted ? ink : (SKColorF)SKColors.White).WithAlpha(float.Clamp(ink.Alpha * sprite.Opacity, 0f, 1f)));

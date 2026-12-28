@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using Rasm.Editing;
+using Rasm.Skia.Controls.Collections;
 using Rasm.Traversals;
 
 namespace Rasm.Skia.Layout;
@@ -42,7 +43,7 @@ internal sealed class VirtualExtentIndex {
     internal static VirtualExtentIndex Of(View.List list, int perLine, float cross, float extent, float gap, Option<VirtualExtentIndex> prior) {
         float fallback = Usable(extent) ? extent : 1f;
         float space = float.IsFinite(gap) ? float.Max(gap, 0f) : 0f;
-        Option<VirtualExtentIndex> listed = prior.Filter(held => SameKeys(held._list, list));
+        Option<VirtualExtentIndex> listed = prior.Filter(held => Keyed.Same(held._list.Keys, list.Keys));
         return listed.Filter(held => held.PerLine == perLine && held._cross.CompareTo(cross) is 0 && held._gap == space && held._fallback == fallback
             && ViewComparison.SameReference(held._list.Estimate, list.Estimate) && ViewComparison.SameReference(held._list.ExactExtent, list.ExactExtent)).IfNone(() => {
                 Dictionary<Key, int> positions = listed.Map(static held => held._positions).IfNone(() => list.Keys.AsIterable()
@@ -65,8 +66,6 @@ internal sealed class VirtualExtentIndex {
             return new(_list, PerLine, _cross, _fallback, _gap, _positions, _expected, measured);
         }
     }
-
-    internal static bool SameKeys(View.List left, View.List right) => left.Keys.AsSpan() == right.Keys.AsSpan() || left.Keys == right.Keys;
 
     private static bool Usable(float extent) => extent is > 0f and < float.PositiveInfinity;
 
@@ -101,7 +100,7 @@ internal sealed class VirtualExtentIndex {
         int line = prior.LineAt(offset);
         int first = line * prior.PerLine;
         (Seq<Key> keys, Seq<Key> before) = (_list.Keys, prior._list.Keys);
-        bool settled = PerLine == prior.PerLine && (SameKeys(_list, prior._list) || (keys.Count == before.Count && keys.Take(first) == before.Take(first)));
+        bool settled = PerLine == prior.PerLine && (Keyed.Same(keys, before) || (keys.Count == before.Count && keys.Take(first) == before.Take(first)));
         return (float)(settled ? _starts[line] - prior._starts[line]
             : (anchor.Filter(key => _positions.ContainsKey(key)
                     && prior.SlotOf(key).Exists(slot => slot.Start < offset + viewport && slot.Start + slot.Extent > offset))
