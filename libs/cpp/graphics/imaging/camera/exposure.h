@@ -65,15 +65,6 @@ static inline float imaging_shutter_moment(const imaging_shutter shutter, const 
     return imaging_shutter_delay(shutter, place) + shutter.seconds * passed;
 }
 
-static inline float imaging_shutter_share(const imaging_shutter shutter, const float moment, const packed_float2 place) {
-    const packed_float3 blades = imaging_shutter_blades(shutter);
-    const float since = moment - imaging_shutter_delay(shutter, place);
-    const float passed = since <= 0.0F ? 0.0F : since < shutter.seconds ? since / shutter.seconds : 1.0F;
-    const float left = 1.0F - passed;
-    const float light = passed < blades.x ? 0.5F * passed * passed / blades.x : left < blades.y ? blades.z - 0.5F * left * left / blades.y : passed - 0.5F * blades.x;
-    return light / blades.z;
-}
-
 MEANING("First and last second at which any pixel gathers the light between two shares of it, from the pictured moment") static inline packed_float2 imaging_shutter_span(
     const imaging_shutter shutter, const packed_float2 light) {
     const packed_float2 middle = {0.5F, 0.5F};
