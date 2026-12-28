@@ -224,7 +224,7 @@ public sealed record LayoutRequest(params Seq<LayoutFace> Faces) {
     public float Stretch { get; init; } = 1f;
 
     [Description("As drawn, with every side straight. Units as fired and laid are not listed yet")]
-    public material_unit_state State { get; init; }
+    public MaterialUnitState State { get; init; }
 
     [Description("Width a saw cut takes where several parts come out of one unit")]
     public UnitsNet.Length Saw { get; init; } = UnitsNet.Length.Zero;

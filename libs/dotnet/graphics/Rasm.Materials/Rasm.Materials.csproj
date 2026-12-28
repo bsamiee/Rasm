@@ -60,6 +60,7 @@
         <RecordEnumeration Include="$(RootNamespace).MaterialProperty" Declaration="material_property" />
         <RecordEnumeration Include="$(RootNamespace).MaterialRole" Declaration="material_role" />
         <RecordEnumeration Include="$(RootNamespace).MaterialSupplyBasis" Declaration="material_supply_basis" />
+        <RecordEnumeration Include="$(RootNamespace).MaterialUnitState" Declaration="material_unit_state" />
     </ItemGroup>
 
     <ItemGroup Label="Listing">
