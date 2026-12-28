@@ -21,6 +21,7 @@
         <PackageReference Include="Thinktecture.Runtime.Extensions.Json" />
         <PackageReference Include="UnitsNet" />
         <PackageReference Include="Wacton.Unicolour" />
+        <PackageReference Include="Wacton.Unicolour.Datasets" />
     </ItemGroup>
 
     <ItemGroup Label="Projects">
@@ -39,7 +40,7 @@
     <ItemGroup Label="Listing">
         <_MaterialShader Include="$(NativeSources)materials/**/*.metal" />
         <_MaterialHeader Include="$(NativeSources)materials/**/*.h" />
-        <_MaterialListingInput Include="@(_MaterialShader);@(_MaterialHeader);$(RepositoryRoot).config/cmake/digest.cmake;$(NativeSources)scheduling/pace.h;$(NativeSources)shading/**/*.h;$(NativeSources)imaging/relief/*.h;$(NativeSources)materials/listing.*;presets.jq;$(NativeSources)materials/*.jq;$(NativeSources)materials/**/*.json" />
+        <_MaterialListingInput Include="@(_MaterialShader);@(_MaterialHeader);$(RepositoryRoot).config/cmake/digest.cmake;$(NativeSources)scheduling/pace.h;$(NativeSources)shading/**/*.h;$(NativeSources)imaging/relief/*.h;$(NativeSources)shading/listing/*;$(NativeSources)materials/listing.jq;$(NativeSources)materials/**/*.json;presets.jq" />
         <EmbeddedResource Include="$(IntermediateOutputPath)materials.json" LogicalName="materials.json" WithCulture="false" />
         <Compile Include="$(IntermediateOutputPath)MaterialPresets.g.cs" />
         <FileWrites Include="$(IntermediateOutputPath)materials.json;$(IntermediateOutputPath)materials.digest;$(IntermediateOutputPath)MaterialPresets.g.cs" />
@@ -49,8 +50,10 @@
 
     <ItemGroup Label="Tables">
         <EmbeddedResource Include="$(NativeSources)materials/deliveries.json" LogicalName="deliveries.json" WithCulture="false" />
-        <EmbeddedResource Include="$(RepositoryRoot)libs/python/blender/imaging/textures/materials/profiles.json" LogicalName="profiles.json" WithCulture="false" />
+        <FetchedResource Include="$(MaterialX)/bxdf/gltf_pbr.mtlx" Sha256="d1dffba044057c0e74186be56e9d4a415fa79636a51b4a15d34b021af28c976c" />
         <FetchedResource Include="$(MaterialX)/bxdf/open_pbr_surface.mtlx" Sha256="c4f44f9ec1445857a54850f2d70cba2becc9a3a0c15ede608c6c84640fe17cfb" />
+        <FetchedResource Include="$(MaterialX)/bxdf/standard_surface.mtlx" Sha256="f026f71721ac3ab200b477653bd84a1c7c39d5adae7f197cb55ace289c3439b9" />
+        <FetchedResource Include="$(MaterialX)/bxdf/usd_preview_surface.mtlx" Sha256="66f6c5034beb9ea73637d8dee6d75a4cb9ab95508b71ab5afe181551a7ee28f3" />
         <FetchedResource Include="$(MaterialX)/pbrlib/pbrlib_defs.mtlx" Sha256="12619a78adbe1e1613f0df367496bb658b66074a05ec7ac2447c0d410f8a06bc" />
         <FetchedResource Include="$(MaterialX)/stdlib/stdlib_defs.mtlx" Sha256="865e73cc599b6e8a9a9e0bd31255937e26b066bfe81e238cb459015de85835c7" />
     </ItemGroup>
@@ -60,10 +63,10 @@
     <Target Name="ListMaterials" BeforeTargets="CoreCompile" Condition="'$(DesignTimeBuild)' != 'true'" Inputs="@(_MaterialListingInput);$(MSBuildProjectFullPath)" Outputs="$(IntermediateOutputPath)materials.json;$(IntermediateOutputPath)MaterialPresets.g.cs">
         <ItemGroup>
             <_MaterialPublished Include="$(NativeSources)materials/materials.h;$(NativeSources)materials/preview.h" />
-            <_MaterialPublished Include="@(_MaterialShader)" Condition="$([System.Text.RegularExpressions.Regex]::IsMatch($([System.IO.File]::ReadAllText('%(FullPath)')), '(?m)^MATERIAL_(FIELD_STAGE|STAGE|JOIN)\b'))" />
+            <_MaterialPublished Include="@(_MaterialShader)" Condition="$([System.Text.RegularExpressions.Regex]::IsMatch($([System.IO.File]::ReadAllText('%(FullPath)')), '(?m)^MATERIAL_(FIELD_STAGE|STAGE|JOIN|LOSS)\('))" />
         </ItemGroup>
         <Exec Command="cmake &quot;-Dinterface_headers:STRING=@(_MaterialPublished->'%(FullPath)')&quot; &quot;-Dinterface_root:PATH=$(RepositoryRoot)&quot; &quot;-Dinterface_include:PATH=$(NativeIncludeRoot)&quot; -Dinterface_output:STRING=materials.digest -Dinterface_content:STRING=@digest@ -P &quot;$(RepositoryRoot).config/cmake/digest.cmake&quot;" WorkingDirectory="$(IntermediateOutputPath)" />
-        <Exec EnvironmentVariables="LISTING_DIGEST=$(IntermediateOutputPath)materials.digest" Command="bash &quot;$(NativeSources)materials/listing.sh&quot; &quot;$(IntermediateOutputPath)materials.partial.json&quot; &quot;$(NativeIncludeRoot)&quot; @(_MaterialPublished->'&quot;%(FullPath)&quot;', ' ')" />
+        <Exec EnvironmentVariables="LISTING_DIGEST=$(IntermediateOutputPath)materials.digest" Command="bash &quot;$(NativeSources)shading/listing/listing.sh&quot; &quot;$(IntermediateOutputPath)materials.partial.json&quot; &quot;$(NativeIncludeRoot)&quot; graphics/materials graphics/shading" />
         <Exec Command="jq --raw-output --from-file &quot;$(MSBuildProjectDirectory)/presets.jq&quot; &quot;$(IntermediateOutputPath)materials.partial.json&quot; &gt; &quot;$(IntermediateOutputPath)MaterialPresets.g.cs&quot;" />
         <Move SourceFiles="$(IntermediateOutputPath)materials.partial.json" DestinationFiles="$(IntermediateOutputPath)materials.json" />
     </Target>

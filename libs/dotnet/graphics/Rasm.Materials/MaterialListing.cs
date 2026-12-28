@@ -1,15 +1,16 @@
 using System.Collections.Generic;
+using System.ComponentModel;
+using System.Globalization;
 using System.Numerics;
 using System.Numerics.Tensors;
 using System.Resources;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
-using Rasm.Imaging;
+using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Shading;
-using Rasm.Materials.Maps;
 using Wacton.Unicolour;
 
 namespace Rasm.Materials;
@@ -17,105 +18,290 @@ namespace Rasm.Materials;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record MaterialChannel(
-    material_property Property, string Name, string Exchange, Seq<string> Inputs, bool Color, bool Derived, Seq<material_property> Sources, material_transform Transform, int Lanes,
-    parameter_unit Unit, string Code, float Least, float Most, string Meaning, Seq<float> Unformed) {
+    material_property Property, string Name, string Title, string Exchange, Seq<string> Inputs, bool Color, bool Derived, Seq<material_property> Sources,
+    material_transform Transform, int Lanes, parameter_unit Unit, string Code, float Least, float Most, string Meaning, Seq<float> Unformed) {
     internal bool Covers(MaterialChannel other) => other.Property != Property && Property <= other.Property && (int)other.Property + other.Lanes <= (int)Property + Lanes;
 }
 
-public sealed record MaterialCase(string Name, long Value);
+// --- [CONTROLS]
 
-public sealed record MaterialParameter(
-    string Path, int Offset, string Meaning, parameter_unit Unit, string Code, material_scalar Scalar, int Lanes, bool Color) {
-    public Option<string> Enumeration { get; init; }
-    public ImmutableArray<MaterialCase> Cases { get; init; } = [];
+public sealed record MaterialCase(string Name, string Title, long Value) {
+    public string Meaning { get; init; } = "";
+}
+
+[Description("What a control reads, where it answers a field or a guide")]
+public sealed record MaterialInput(parameter_unit Unit, string Code) {
+    public Option<double> Least { get; init; }
+    public Option<double> Most { get; init; }
+}
+
+[Description("Member of a record, as its header states it")]
+[JsonPolymorphic(TypeDiscriminatorPropertyName = "kind")]
+[JsonDerivedType(typeof(Number), "number")]
+[JsonDerivedType(typeof(Color), "color")]
+[JsonDerivedType(typeof(Choice), "choice")]
+[JsonDerivedType(typeof(Entry), "entry")]
+[JsonDerivedType(typeof(Surface), "surface")]
+[JsonDerivedType(typeof(Field), "field")]
+[JsonDerivedType(typeof(Word), "word")]
+[JsonDerivedType(typeof(Part), "part")]
+[JsonDerivedType(typeof(Rows), "rows")]
+[JsonDerivedType(typeof(Picture), "picture")]
+[JsonDerivedType(typeof(Guide), "guide")]
+[JsonDerivedType(typeof(Response), "response")]
+public closed record MaterialParameter {
+    [Description("Lanes that lie in the bytes of the record")]
+    public closed record Valued : MaterialParameter {
+        public parameter_scalar Scalar { get; init; }
+        public Seq<string> LaneNames { get; init; }
+
+        [Description("Read once for a whole piece")]
+        public bool PerPiece { get; init; }
+
+        [Description("Filled by the operation, so no control shows it")]
+        public bool Supplied { get; init; }
+
+        internal Arr<double> Read(ReadOnlySpan<byte> at, int count) {
+            double[] lanes = new double[count];
+            ignore(Scalar switch {
+                parameter_scalar.float32 => Converted<float, double>(MemoryMarshal.Cast<byte, float>(at)[..count], lanes),
+                parameter_scalar.uint32 => Converted<uint, double>(MemoryMarshal.Cast<byte, uint>(at)[..count], lanes),
+                parameter_scalar.int32 => Converted<int, double>(MemoryMarshal.Cast<byte, int>(at)[..count], lanes),
+                parameter_scalar.uint16 => Converted<ushort, double>(MemoryMarshal.Cast<byte, ushort>(at)[..count], lanes),
+                parameter_scalar.uint8 => Converted<byte, double>(at[..count], lanes),
+            });
+            return toArray(lanes);
+        }
+
+        internal Unit Write(ReadOnlySpan<double> lanes, Span<byte> at)
+            => Scalar switch {
+                parameter_scalar.float32 => Converted(lanes, MemoryMarshal.Cast<byte, float>(at)),
+                parameter_scalar.uint32 => Converted(lanes, MemoryMarshal.Cast<byte, uint>(at)),
+                parameter_scalar.int32 => Converted(lanes, MemoryMarshal.Cast<byte, int>(at)),
+                parameter_scalar.uint16 => Converted(lanes, MemoryMarshal.Cast<byte, ushort>(at)),
+                parameter_scalar.uint8 => Converted(lanes, at),
+            };
+
+        private static Unit Converted<TFrom, TTo>(ReadOnlySpan<TFrom> from, Span<TTo> to) where TFrom : unmanaged, INumberBase<TFrom> where TTo : unmanaged, INumberBase<TTo> {
+            TensorPrimitives.ConvertTruncating(from, to);
+            return unit;
+        }
+    }
+
+    public sealed record Number : Valued {
+        [Description("Weight among the entries of the list that holds the record")]
+        public bool Share { get; init; }
+
+        [Description("Draw of a population, any number as good as another")]
+        public bool Seed { get; init; }
+    }
+
+    [Description("First three lanes in linear Rec.709")]
+    public sealed record Color : Valued {
+        public static Unicolour From(Arr<double> lanes)
+            => new(Gamut.StandardRgb.Configuration, ColourSpace.RgbLinear, lanes[0], lanes[1], lanes[2], toSeq(lanes).At(3).IfNone(1d));
+
+        public Arr<double> To(Unicolour color) => Gamut.StandardRgb.Linear(color) switch {
+            var rgb when Lanes is 4 => [rgb.X, rgb.Y, rgb.Z, rgb.W],
+            var rgb => [rgb.X, rgb.Y, rgb.Z],
+        };
+    }
+
+    public sealed record Choice(string Enumeration, Seq<MaterialCase> Cases) : Valued {
+        [Description("Several cases can hold at once")]
+        public bool Flags { get; init; }
+    }
+
+    [Description("Number of an entry of a list, counted from 1, 0 for none")]
+    public sealed record Entry([property: JsonPropertyName("part")] string List) : Valued;
+
+    [Description("Number of the surface it reads, counted from 1, 0 for the one below")]
+    public sealed record Surface : Valued;
+
+    [Description("Number of another field it reads, counted from 1, 0 for none")]
+    public sealed record Field : Valued;
+
+    [Description("Name kept as the hash of its text")]
+    public sealed record Word : Valued;
+
+    public sealed record Part([property: JsonPropertyName("part")] string Record) : MaterialParameter;
+
+    [Description("List of any length of one record")]
+    public sealed record Rows([property: JsonPropertyName("part")] string Record) : MaterialParameter;
+
+    public sealed record Picture : MaterialParameter;
+
+    public sealed record Guide : MaterialParameter {
+        public Option<MaterialInput> Input { get; init; }
+    }
+
+    [Description("Curve from what it reads to the value it gives")]
+    public sealed record Response : MaterialParameter {
+        public Option<MaterialInput> Input { get; init; }
+    }
+
+    [JsonPropertyName("path")]
+    public required string Name { get; init; }
+
+    public required string Title { get; init; }
+    public required int Offset { get; init; }
+    public string Meaning { get; init; } = "";
+    public Option<parameter_subject> Subject { get; init; }
+
+    [Description("Entries of an array, none for a single member")]
+    public Option<int> Count { get; init; }
+
+    [Description("Bytes from one entry of the array to the next")]
+    public int Stride { get; init; }
+
+    public int Lanes { get; init; }
+    public parameter_unit Unit { get; init; }
+
+    [Description("Unit in the Unified Code for Units of Measure")]
+    public string Code { get; init; } = "";
+
     public Option<double> Least { get; init; }
     public Option<double> Most { get; init; }
     public Option<double> UsualLeast { get; init; }
     public Option<double> UsualMost { get; init; }
-
-    public bool CanVary => Cases.IsEmpty && Scalar is material_scalar.float32 or material_scalar.int32 or material_scalar.uint32;
-
-    public Option<MaterialCase> Case(string name) => toSeq(Cases).Find(held => string.Equals(held.Name, name, StringComparison.Ordinal));
-
-    public Option<string> Choice(double value) => toSeq(Cases).Find(held => held.Value == value).Map(static held => held.Name);
-
-    public static Unicolour ReadColor(Arr<double> lanes)
-        => new(Gamut.StandardRgb.Configuration, ColourSpace.RgbLinear, lanes[0], lanes[1], lanes[2], toSeq(lanes).At(3).IfNone(1d));
-
-    public Arr<double> ColorLanes(Unicolour color) => Gamut.StandardRgb.Linear(color) switch {
-        var rgb when Lanes is 4 => [rgb.X, rgb.Y, rgb.Z, rgb.W],
-        var rgb => [rgb.X, rgb.Y, rgb.Z],
-    };
-
-    public Fin<JsonNode> Encode(string name)
-        => Case(name).Map<JsonNode>(static held => JsonValue.Create(held.Name)).ToFin(Fault.Of(ImagingReason.Missing, name));
-
-    public Fin<JsonNode> Encode(Arr<double> lanes)
-        => Fault.Unless(lanes.Count == Lanes && lanes.ForAll(lane => double.IsFinite(lane)
-            && (Scalar is material_scalar.float32 || double.IsInteger(lane))
-            && (Cases.IsEmpty || Cases.Any(item => item.Value == lane))
-            && Least.ForAll(least => lane >= least) && Most.ForAll(most => lane <= most)), ImagingReason.Range, (Path, lanes))
-            .Map(_ => lanes switch {
-                [var value] => Choice(value).Match(Some: static name => JsonValue.Create(name), None: () => Encode(value)),
-                _ => new JsonArray([.. lanes.Map(Encode)]),
-            });
-
-    public JsonNode Encode(double lane) => Scalar switch {
-        material_scalar.float32 => JsonValue.Create((float)lane),
-        material_scalar.int32 => JsonValue.Create((int)lane),
-        material_scalar.uint32 or material_scalar.uint16 or material_scalar.uint8 => JsonValue.Create((uint)lane),
-    };
-
-    public double[] Read(ReadOnlySpan<byte> record) {
-        double[] lanes = new double[Lanes];
-        ignore(Scalar switch {
-            material_scalar.float32 => Copied<float, double>(record[Offset..], lanes),
-            material_scalar.uint32 => Copied<uint, double>(record[Offset..], lanes),
-            material_scalar.int32 => Copied<int, double>(record[Offset..], lanes),
-            material_scalar.uint16 => Copied<ushort, double>(record[Offset..], lanes),
-            material_scalar.uint8 => Copied<byte, double>(record[Offset..], lanes),
-        });
-        return lanes;
-
-        static Unit Copied<TLane, TValue>(ReadOnlySpan<byte> bytes, Span<TValue> values) where TLane : unmanaged, INumberBase<TLane> where TValue : unmanaged, INumberBase<TValue> {
-            TensorPrimitives.ConvertTruncating(MemoryMarshal.Cast<byte, TLane>(bytes)[..values.Length], values);
-            return unit;
-        }
-    }
 }
 
-public sealed record MaterialPreset(string Name, ImmutableDictionary<string, ImmutableArray<double>> Values) {
+[Description("Where a member stands in a record, through the parts and entries that hold it")]
+public sealed record MaterialPlace(MaterialParameter Parameter, int Offset) {
+    public Option<MaterialPlace> Within { get; init; }
+
+    [Description("Entry of an array or a list, counted from 0, none for the whole member")]
+    public Option<int> Entry { get; init; }
+
+    [Description("Lane of a vector, counted from 0, none for the whole member")]
+    public Option<int> Lane { get; init; }
+
+    [Description("Taken from what holds the member where the member states none")]
+    public Option<parameter_subject> Subject { get; init; }
+
+    [Description("As a design writes it, such as kiln.heat, corners[3].reach or color[2]")]
+    public string Path => Within.Map(static held => $"{held.Path}.").IfNone("") + Parameter.Name
+        + (Entry | Lane).Map(static at => string.Create(CultureInfo.InvariantCulture, $"[{at}]")).IfNone("");
+
+    [Description("What a person reads, as Joint width")]
+    public string Title => Within.Map(held => $"{held.Label} {char.ToLowerInvariant(Label[0])}{Label[1..]}").IfNone(Label);
+
+    private string Label => Entry.Map(at => string.Create(CultureInfo.InvariantCulture, $"{Parameter.Title} {at + 1}")).IfNone(Parameter.Title);
+
+    [Description("None where the member holds no number of its own")]
+    public Option<Arr<double>> Read(ReadOnlySpan<byte> record)
+        => Parameter is MaterialParameter.Valued valued ? Some(valued.Read(record[Offset..], Lane.IsSome ? 1 : valued.Lanes)) : None;
+
+    public Unit Write(ReadOnlySpan<double> lanes, Span<byte> record)
+        => Parameter is MaterialParameter.Valued valued ? valued.Write(lanes, record[Offset..]) : unit;
+}
+
+// --- [PRESETS]
+
+[Description("Values a record starts from. An entry of a list has the same form")]
+public sealed record MaterialPreset {
+    public string Name { get; init; } = "";
+    public string Title { get; init; } = "";
+    public string Family { get; init; } = "";
     public Option<string> Source { get; init; }
+
+    [Description("Other names of the trade, in any language")]
+    public Seq<string> Synonyms { get; init; }
+
+    [Description("How it looks at its own width")]
+    public Option<Appearance> Appearance { get; init; }
+
+    [Description("Lanes by place. A place left out is 0")]
+    public ImmutableDictionary<string, ImmutableArray<double>> Values { get; init; } = [];
+
+    [Description("Preset each part started from, by place, with its own under the empty place")]
+    public ImmutableDictionary<string, string> Bases { get; init; } = [];
+
+    [Description("Names of the entries of its arrays, by place")]
     public ImmutableDictionary<string, string> Names { get; init; } = [];
 
-    public Option<Arr<double>> Lanes(string path) => Values.TryGetValue(path, out ImmutableArray<double> lanes) ? Some(toArray(lanes)) : None;
+    public ImmutableDictionary<string, Seq<MaterialPreset>> Rows { get; init; } = [];
+    public ImmutableDictionary<string, JsonElement> Follows { get; init; } = [];
+    public ImmutableDictionary<string, JsonElement> Responses { get; init; } = [];
+    public ImmutableDictionary<string, string> Pictures { get; init; } = [];
 }
 
-public sealed record MaterialMember(string Path, int Offset, string Part);
+[Description("Preset of one record by its name, which a design laid from it keeps")]
+public sealed record MaterialPreset<TRecord>(string Name) where TRecord : unmanaged {
+    [Description("Its numbers and lists. A field or curve that drives a control stands in the preset alone")]
+    public TRecord Value => MaterialListing.Preset<TRecord>(Name);
 
-public sealed record MaterialStage(
-    string Name, int Size, ImmutableArray<MaterialParameter> Parameters, ImmutableArray<MaterialMember> Parts, ImmutableArray<MaterialPreset> Presets) {
-    public material_role Role { get; init; }
+    public static implicit operator TRecord(MaterialPreset<TRecord> preset) => preset.Value;
+}
+
+[Description("Stage, field or join, or a part they are made of")]
+public sealed record MaterialRecord(string Name, string Title, int Size) {
+    [Description("None for a part, which no design lays by itself")]
+    public Option<material_role> Role { get; init; }
+
+    public string Meaning { get; init; } = "";
+    public string Family { get; init; } = "";
+    public Option<parameter_subject> Subject { get; init; }
+    public Seq<string> Synonyms { get; init; }
+
+    [Description("Surfaces it takes, 0 for a field or a part")]
     public int Surfaces { get; init; }
+
+    [Description("Meters a picture spans to show it")]
     public float Width { get; init; }
 
-    public Option<MaterialPreset> Preset(string name) => toSeq(Presets).Find(preset => string.Equals(preset.Name, name, StringComparison.Ordinal));
+    [Description("Reads the texels around its own")]
+    public bool Neighbors { get; init; }
 
-    public bool IsColor(material_varying control) => Parameters.Any(parameter => parameter.Color && control.offset >= parameter.Offset &&
-        control.offset < parameter.Offset + int.Min(3, parameter.Lanes) * parameter.Scalar.Size);
+    [Description("Lanes a field gives")]
+    public int Lanes { get; init; }
+
+    public Seq<MaterialParameter> Parameters { get; init; }
+
+    [Description("The first is the usual one")]
+    public Seq<MaterialPreset> Presets { get; init; }
+
+    public Option<MaterialPreset> Preset(string name) => Presets.Find(preset => string.Equals(preset.Name, name, StringComparison.Ordinal));
 }
 
-public sealed record MaterialListing {
-    public string Digest { get; init; } = "";
-    public JsonElement Interface { get; init; }
-    public ImmutableArray<MaterialStage> Stages { get; init; } = [];
-    public ImmutableArray<MaterialStage> Parts { get; init; } = [];
-    public ImmutableArray<MaterialChannel> Channels { get; init; } = [];
+[Description("Material or history of several stages, laid as one")]
+public sealed record MaterialChain(string Title, material_role Role, Seq<JsonElement> Stages) {
+    public string Meaning { get; init; } = "";
+    public string Family { get; init; } = "";
+    public Option<parameter_subject> Subject { get; init; }
+    public Option<string> Source { get; init; }
+    public Seq<string> Synonyms { get; init; }
+    public Option<Appearance> Appearance { get; init; }
+    public float Width { get; init; }
+    public JsonElement Fields { get; init; }
+}
 
+// --- [LISTING]
+
+[Description("Every record, preset, chain and channel a library of shaders states about itself")]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Skip)]
+public sealed record MaterialListing {
     private static readonly JsonSerializerOptions s_json = new(JsonSerializerOptions.Strict) {
+        AllowOutOfOrderMetadataProperties = true,
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
         Converters = { new JsonStringEnumConverter(), new OptionConverterFactory(), new SeqConverterFactory() },
     };
+
+    private FrozenDictionary<string, MaterialRecord> _records = FrozenDictionary<string, MaterialRecord>.Empty;
+
+    public string Digest { get; init; } = "";
+    public JsonElement Interface { get; init; }
+    public JsonElement Deliveries { get; init; }
+    public JsonElement Profiles { get; init; }
+    public ImmutableArray<MaterialChannel> Channels { get; init; } = [];
+    public ImmutableDictionary<string, MaterialChain> Chains { get; init; } = [];
+
+    public Seq<MaterialRecord> Records {
+        get;
+        init => (field, _records) = (value, value.ToFrozenDictionary(static record => record.Name, StringComparer.Ordinal));
+    }
+
+    // --- [READING]
 
     public static ReadOnlyMemory<byte> Source { get; } = Embedded();
 
@@ -134,29 +320,98 @@ public sealed record MaterialListing {
         return bytes;
     }
 
-    // --- [PRESETS]
+    [Description("Both, a record or chain of the second taking the place of one the first has under the same name")]
+    public static MaterialListing operator +(MaterialListing first, MaterialListing second)
+        => first with {
+            Records = first.Records.Filter(record => second.Record(record.Name).IsNone) + second.Records,
+            Chains = first.Chains.SetItems(second.Chains),
+        };
 
-    public Option<MaterialStage> Stage(string name) => (toSeq(Stages) + toSeq(Parts)).Find(stage => string.Equals(stage.Name, name, StringComparison.Ordinal));
+    // --- [PLACES]
 
-    internal static TRecord Preset<TRecord>(string name) where TRecord : unmanaged {
-        MaterialStage stage = Current.Stage(typeof(TRecord).Name).IfNone(static () => throw new MissingManifestResourceException(typeof(TRecord).Name));
-        ImmutableDictionary<string, ImmutableArray<double>> values = stage.Preset(name).IfNone(() => throw new MissingManifestResourceException(name)).Values;
-        byte[] record = new byte[stage.Size];
-        _ = toSeq(stage.Parameters).Fold(unit, (_, parameter) => values.GetValueOrDefault(parameter.Path, []).AsSpan() switch {
-            [] => unit,
-            var lanes => parameter.Scalar switch {
-                material_scalar.float32 => Stored<float>(lanes, record.AsSpan(parameter.Offset)),
-                material_scalar.uint32 => Stored<uint>(lanes, record.AsSpan(parameter.Offset)),
-                material_scalar.int32 => Stored<int>(lanes, record.AsSpan(parameter.Offset)),
-                material_scalar.uint16 => Stored<ushort>(lanes, record.AsSpan(parameter.Offset)),
-                material_scalar.uint8 => Stored<byte>(lanes, record.AsSpan(parameter.Offset)),
-            },
-        });
-        return MemoryMarshal.Read<TRecord>(record);
+    public Option<MaterialRecord> Record(string name) => _records.TryGetValue(name, out MaterialRecord? found) ? Some(found) : None;
+
+    [Description("Member of a size in bytes, at an offset from the start of the record")]
+    public Option<MaterialPlace> Place(MaterialRecord record, int offset, int size) => Reached(record, None, offset, size);
+
+    [Description("Member at a path, as kiln.heat, corners[3].reach or color[2]")]
+    public Option<MaterialPlace> Place(MaterialRecord record, string path)
+        => toSeq(path.Split('.')).FoldM((Within: Option<MaterialPlace>.None, Record: Some(record)), (held, step) => Stepped(held, step)).As().Bind(static held => held.Within);
+
+    private Option<(Option<MaterialPlace> Within, Option<MaterialRecord> Record)> Stepped((Option<MaterialPlace> Within, Option<MaterialRecord> Record) held, string step)
+        => from around in held.Record
+           from named in step.IndexOf('[', StringComparison.Ordinal) switch {
+               < 0 => Some((Name: step, At: Option<int>.None)),
+               var bracket => parseInt(step[(bracket + 1)..^1]).Map(at => (Name: step[..bracket], At: Some(at))),
+           }
+           from parameter in around.Parameters.Find(member => string.Equals(member.Name, named.Name, StringComparison.Ordinal))
+           select (Within: Some(Member(around, held.Within, parameter, named.At)), Record: Inside(parameter));
+
+    private Option<MaterialPlace> Reached(MaterialRecord record, Option<MaterialPlace> within, int offset, int size)
+        => from parameter in record.Parameters.Filter(member => member.Offset <= offset).Last
+           let inside = offset - parameter.Offset
+           let at = parameter switch {
+               { Count.IsSome: true, Stride: var stride } => size <= stride ? Some(inside / stride) : None,
+               MaterialParameter.Valued { Lanes: > 1 } valued when size <= valued.Scalar.Size => inside / valued.Scalar.Size,
+               _ => Option<int>.None,
+           }
+           let left = inside - at.Filter(_ => parameter.Count.IsSome).IfNone(0) * parameter.Stride
+           let member = Member(record, within, parameter, at)
+           from place in Inside(parameter).Filter(inner => parameter is MaterialParameter.Part && (left > 0 || size < inner.Size))
+               .Match(Some: inner => Reached(inner, member, left, size), None: () => Some(member))
+           select place;
+
+    private Option<MaterialRecord> Inside(MaterialParameter parameter)
+        => parameter switch {
+            MaterialParameter.Part part => Record(part.Record),
+            MaterialParameter.Rows rows => Record(rows.Record),
+            MaterialParameter.Valued or MaterialParameter.Picture or MaterialParameter.Guide or MaterialParameter.Response => None,
+        };
+
+    private static MaterialPlace Member(MaterialRecord record, Option<MaterialPlace> within, MaterialParameter parameter, Option<int> at) {
+        bool listed = parameter is MaterialParameter.Rows || parameter.Count.IsSome;
+        int start = within.Filter(static held => held.Parameter is not MaterialParameter.Rows).Map(static held => held.Offset).IfNone(0);
+        int step = listed ? parameter.Stride : parameter is MaterialParameter.Valued valued ? valued.Scalar.Size : 0;
+        return new MaterialPlace(parameter, start + parameter.Offset + at.IfNone(0) * step) {
+            Within = within,
+            Entry = at.Filter(_ => listed),
+            Lane = at.Filter(_ => !listed),
+            Subject = parameter.Subject || record.Subject || within.Bind(static held => held.Subject),
+        };
     }
 
-    private static Unit Stored<TLane>(ReadOnlySpan<double> lanes, Span<byte> at) where TLane : unmanaged, INumberBase<TLane> {
-        TensorPrimitives.ConvertTruncating(lanes, MemoryMarshal.Cast<byte, TLane>(at));
-        return unit;
+    // --- [PRESETS]
+
+    private static readonly Func<(string Record, string Preset), (byte[] Bytes, Seq<byte[]> Rows)> s_presets = memoUnsafe<(string Record, string Preset), (byte[] Bytes, Seq<byte[]> Rows)>(
+        static key => (from record in Current.Record(key.Record) from preset in record.Preset(key.Preset) select Current.Stored(record, preset))
+            .IfNone(() => throw new MissingManifestResourceException($"{key.Record}/{key.Preset}")));
+
+    internal static TRecord Preset<TRecord>(string name) where TRecord : unmanaged => MemoryMarshal.Read<TRecord>(s_presets((typeof(TRecord).Name, name)).Bytes);
+
+    private (byte[] Bytes, Seq<byte[]> Rows) Stored(MaterialRecord record, MaterialPreset preset) {
+        byte[] bytes = new byte[record.Size];
+        _ = (toSeq(preset.Values).Map(static value => (value.Key, Lanes: value.Value)) + toSeq(preset.Follows).Choose(static following => Held(following.Value).Map(lanes => (following.Key, Lanes: lanes))))
+            .Iter(value => Place(record, value.Key).Iter(place => place.Write(value.Lanes.AsSpan(), bytes)));
+        return (bytes, toSeq(preset.Rows).Bind(list =>
+            from place in Place(record, list.Key).ToSeq()
+            from row in Inside(place.Parameter).ToSeq()
+            from held in Listed(row, list.Value, bytes.AsMemory(place.Offset))
+            select held).Strict());
+    }
+
+    private static Option<ImmutableArray<double>> Held(JsonElement following)
+        => following.TryGetProperty("value", out JsonElement value) switch {
+            true when value.ValueKind is JsonValueKind.Array => Some<ImmutableArray<double>>([.. value.EnumerateArray().Select(static lane => lane.GetDouble())]),
+            true when value.ValueKind is JsonValueKind.Number => Some<ImmutableArray<double>>([value.GetDouble()]),
+            _ => None,
+        };
+
+    private unsafe Seq<byte[]> Listed(MaterialRecord row, Seq<MaterialPreset> entries, Memory<byte> slot) {
+        Seq<(byte[] Bytes, Seq<byte[]> Rows)> stored = entries.Map(entry => Stored(row, entry)).Strict();
+        byte[] list = GC.AllocateUninitializedArray<byte>(stored.Count * row.Size, pinned: true);
+        _ = stored.Map(static (entry, index) => (entry.Bytes, Index: index)).Iter(entry => entry.Bytes.CopyTo(list, entry.Index * row.Size));
+        MemoryMarshal.Write(slot.Span, (nint)Unsafe.AsPointer(ref MemoryMarshal.GetArrayDataReference(list)));
+        MemoryMarshal.Write(slot.Span[sizeof(nint)..], (uint)stored.Count);
+        return list.Cons(stored.Bind(static entry => entry.Rows));
     }
 }
