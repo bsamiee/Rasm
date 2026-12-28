@@ -15,7 +15,7 @@ from rasm.compositing.effects.declaration import CompositorEffect, CompositorRec
 from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations.coordinates import Border, folded, FrameSpace, shorter
 from rasm.compositing.operations.emission import OptionalEmission, SpectrumKind, Tint
-from rasm.compositing.operations.motion import Clock, hashed, Oscillation
+from rasm.compositing.operations.motion import Oscillation, random_values, RandomPattern
 from rasm.compositing.operations.procedural import Perlin, TextureBasis
 from rasm.compositing.operations.shapes import (
     angular,
@@ -389,7 +389,7 @@ class CellPaint(Grid, frozen=True, kw_only=True):
     def painted(self, frame: FrameSpace) -> Expr:
         """Color of each pixel."""
         distance, cell = lattice(frame.point, self.cell_width, self.cell_height, self.offset, self.line)
-        random = hashed(self.seed, float(stream(CellPaint)), cell["X"], cell["Y"])["Red"]
+        random = random_values(self.seed, float(stream(CellPaint)), cell["X"], cell["Y"])["Red"]
         weight = menu_switch(self.coloring, {GridColoring.CHECKER: (cell["X"] + cell["Y"]) % 2.0, GridColoring.RANDOM: random})
         return mix(coverage(distance, Some(self.line), 0.0, 1.0 / frame.greater), mix(weight, self.first, self.second), self.line_color)
 
@@ -501,7 +501,7 @@ class Letterbox(CompositorRecord, frozen=True, kw_only=True):
 
 
 class Lightning(CompositorRecord, frozen=True, kw_only=True):
-    """Forked bolt between two points, striking anew at each change of its clock."""
+    """Forked bolt between two points, striking anew with every pattern."""
 
     start: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Point the bolt leaves in frame fractions")] = (0.2, 1.0)
     end: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Point it strikes in frame fractions")] = (0.6, 0.4)
@@ -510,8 +510,7 @@ class Lightning(CompositorRecord, frozen=True, kw_only=True):
     fork_length: Annotated[Input[NonNegative], msgspec.Meta(description="Length of a fork over the bolt's own")] = 0.4
     fork_angle: Annotated[Input[float], msgspec.Meta(ge=0.0, le=tau / 6.0, description="Turn of a fork from the bolt", extra={"unit": "rad"})] = 0.5
     fork_thickness: Annotated[Input[Unit], msgspec.Meta(description="Width of a fork where it leaves, over the bolt's own")] = 0.5
-    seed: Input[Seed] = 0
-    clock: Clock = Clock(speed=24.0)
+    pattern: RandomPattern = RandomPattern()
     detail: Annotated[int, Fixed, msgspec.Meta(ge=1, description="Times each piece of the bolt is split")] = 5
     forks: Annotated[int, Fixed, msgspec.Meta(ge=0, description="Forks leaving the bolt")] = 3
     glow: OptionalEmission = OptionalEmission(use=True, kind=SpectrumKind.TINT, tint=Tint(start=(0.45, 0.6, 1.0, 1.0), end=(0.85, 0.92, 1.0, 1.0)), intensity=4.0)
@@ -524,24 +523,24 @@ class Lightning(CompositorRecord, frozen=True, kw_only=True):
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
         """Splits the way from start to end again and again, each middle pushed aside, and grows forks from the first of them."""
         frame = inputs.space
-        family, span, time = stream(Lightning), 2**self.detail, self.clock.time()
+        family, span, seed, pattern = stream(Lightning), 2**self.detail, self.pattern.seed, self.pattern.index
         start, end, radius = self.start * frame.extent, self.end * frame.extent, math("MULTIPLY", self.thickness, 0.5)
 
         def subdivided(first: Expr, last: Expr, radii: Expr, offset: int) -> Bounded:
-            return Bounded.of(channel(self.detail)(frame.point, first, last, radii, float(family + offset), time, self.seed, self.jaggedness))
+            return Bounded.of(channel(self.detail)(frame.point, first, last, radii, float(family + offset), pattern, seed, self.jaggedness))
 
         @cache
         def vertex(index: int) -> Expr:
             low = index & -index
-            return start if index == 0 else end if index == span else bisection(vertex(index - low), vertex(index + low), float(family + index), time, self.seed, self.jaggedness)
+            return start if index == 0 else end if index == span else bisection(vertex(index - low), vertex(index + low), float(family + index), pattern, seed, self.jaggedness)
 
         def fork(index: int) -> Bounded:
             level = (index + 1).bit_length()
             cell, remainder = divmod((2 * (index + 1 - 2 ** (level - 1)) + 1) * span, 2**level)
             offset = span + index * (span + 2)
             root = mix(remainder / 2**level, vertex(cell), vertex(cell + 1))
-            angle = (drawn(float(family + offset), time, self.seed) * 0.5 + 1.0) * self.fork_angle * (-1.0 if index % 2 else 1.0)
-            tip = root + vector_math("SCALE", vector_rotate(end - start, angle), (drawn(float(family + offset + 1), time, self.seed) * 0.5 + 1.0) * self.fork_length)
+            angle = (drawn(float(family + offset), pattern, seed) * 0.5 + 1.0) * self.fork_angle * (-1.0 if index % 2 else 1.0)
+            tip = root + vector_math("SCALE", vector_rotate(end - start, angle), (drawn(float(family + offset + 1), pattern, seed) * 0.5 + 1.0) * self.fork_length)
             return subdivided(root, tip, combine_xyz(radius * self.fork_thickness), offset + 2)
 
         bolt = reduce(Bounded.nearer, map(fork, range(self.forks)), subdivided(start, end, combine_xyz(radius, radius), 0))
@@ -590,29 +589,29 @@ def drawn_area(inputs: GraphInputs, area: Bounded, /, *, fill: Fill, outline: In
 # --- [LIGHTNING]
 
 
-def drawn(family: Input[float], time: Input[float], seed: Input[float]) -> Expr:
-    """Uniform draw from -1 to 1 for a family, a held time and a seed."""
-    return math("MULTIPLY_ADD", hashed(seed, family, math("FLOOR", time))["Red"], 2.0, -1.0)
+def drawn(family: Input[float], pattern: Input[float], seed: Input[float]) -> Expr:
+    """Uniform draw from -1 to 1 for a family, a pattern and a seed."""
+    return math("MULTIPLY_ADD", random_values(seed, family, pattern)["Red"], 2.0, -1.0)
 
 
 @node_group(bpy.types.CompositorNodeTree)
-def bisection(start: Point, end: Point, family: Input[float], time: Input[float], seed: Input[float], displacement: Input[float]) -> Expr:
+def bisection(start: Point, end: Point, family: Input[float], pattern: Input[float], seed: Input[float], displacement: Input[float]) -> Expr:
     """Middle of a piece of the bolt, pushed sideways by a draw."""
-    return mix(0.5, start, end) + vector_rotate(end - start, tau / 4.0) * (drawn(family, time, seed) * displacement)
+    return mix(0.5, start, end) + vector_rotate(end - start, tau / 4.0) * (drawn(family, pattern, seed) * displacement)
 
 
 @cache
 def channel(depth: int) -> GroupFunction[[Point, Point, Point, Point, Input[float], Input[float], Input[float], Input[float]]]:
     """Group drawing a bolt split a number of times, its end radii in X and Y of `radii`."""
 
-    def body(point: Point, start: Point, end: Point, radii: Point, family: Input[float], time: Input[float], seed: Input[float], displacement: Input[float]) -> Expr:
+    def body(point: Point, start: Point, end: Point, radii: Point, family: Input[float], pattern: Input[float], seed: Input[float], displacement: Input[float]) -> Expr:
         if depth == 0:
             return stroke(point, start, end, radii["X"], radii["Y"]).packed
         half, lower = float(2 ** (depth - 1)), channel(depth - 1)
-        split = bisection(start, end, math("ADD", family, half), time, seed, displacement)
+        split = bisection(start, end, math("ADD", family, half), pattern, seed, displacement)
         middle = mix(0.5, radii["X"], radii["Y"])
-        left = Bounded.of(lower(point, start, split, combine_xyz(radii["X"], middle), family, time, seed, displacement))
-        return left.nearer(Bounded.of(lower(point, split, end, combine_xyz(middle, radii["Y"]), math("ADD", family, half), time, seed, displacement))).packed
+        left = Bounded.of(lower(point, start, split, combine_xyz(radii["X"], middle), family, pattern, seed, displacement))
+        return left.nearer(Bounded.of(lower(point, split, end, combine_xyz(middle, radii["Y"]), math("ADD", family, half), pattern, seed, displacement))).packed
 
     return node_group(bpy.types.CompositorNodeTree, key=f"lightning_channel_{depth}")(body)
 

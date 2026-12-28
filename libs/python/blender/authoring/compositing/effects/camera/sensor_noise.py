@@ -8,13 +8,13 @@ from rasm.compositing.effects.declaration import CompositorEffect, CompositorRec
 from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations.coordinates import PixelGrid
 from rasm.compositing.operations.masks import luminance
-from rasm.compositing.operations.motion import Clock, origin
+from rasm.compositing.operations.motion import RandomPattern
 from rasm.nodes.expressions import array_api
 from rasm.nodes.expressions.textures import WhiteNoise
 from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, positive, vector_math
 from rasm.rasters.arithmetic import gaussian
 from rasm.rasters.color.processors import GRAY
-from rasm.rasters.sampling.noise import Seed, stream
+from rasm.rasters.sampling.noise import stream
 from rasm.records.faults import Outcome
 from rasm.records.fields import NonNegative, Unit
 from rasm.render.view_layers.passes import PassRequest
@@ -28,8 +28,7 @@ class SensorNoise(CompositorRecord, frozen=True, kw_only=True):
     shot: Annotated[Input[NonNegative], msgspec.Meta(description="Noise of the light itself, as its deviation at middle gray", extra={"usual": (0.0, 0.05)})] = 0.02
     read: Annotated[Input[NonNegative], msgspec.Meta(description="Noise of the electronics, the same at every brightness", extra={"usual": (0.0, 0.01)})] = 0.0
     color: Annotated[Input[Unit], msgspec.Meta(description="Noise of its own in each channel, none for brightness noise alone")] = 1.0
-    seed: Input[Seed] = 0
-    clock: Clock = Clock(speed=24.0)
+    pattern: RandomPattern = RandomPattern()
 
     requested = PassRequest(precise=True)
 
@@ -38,7 +37,7 @@ class SensorNoise(CompositorRecord, frozen=True, kw_only=True):
         """Adds normal draws per pixel, their variance rising with the light from the read noise."""
         source, grid = inputs.color, PixelGrid.of(inputs.color)
         own, shared = math("SQRT", self.color), math("SQRT", math("SUBTRACT", 1.0, self.color))
-        site = vector_math("FLOOR", grid.base / grid.inverse) + origin(self.seed, float(stream(SensorNoise)), math("FLOOR", self.clock.time()))
+        site = vector_math("FLOOR", grid.base / grid.inverse) + self.pattern.offset(stream(SensorNoise))
         draws = tuple(WhiteNoise(noise_dimensions="4D").node(site, float(index)) for index in range(4))
         (common, red), (green, blue) = gaussian(draws[0], draws[1], array_api), gaussian(draws[2], draws[3], array_api)
         gain, floor = math("MULTIPLY", self.shot, self.shot) / GRAY, math("MULTIPLY", self.read, self.read)

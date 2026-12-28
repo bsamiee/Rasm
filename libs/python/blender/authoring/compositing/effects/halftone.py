@@ -14,11 +14,11 @@ from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations.coordinates import shorter, uv_mapped
 from rasm.compositing.operations.halftones import Dot, screen, separated
 from rasm.compositing.operations.masks import grayscale
-from rasm.compositing.operations.motion import Clock, origin
+from rasm.compositing.operations.motion import RandomPattern
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.nodes.expressions.conditions import menu_switch
 from rasm.nodes.expressions.values import clamp, Component, Expr, Input, math, mix, vector_math
-from rasm.rasters.sampling.noise import Seed, stream
+from rasm.rasters.sampling.noise import stream
 from rasm.records.faults import Outcome
 from rasm.records.fields import Unit
 from rasm.render.view_layers.passes import PassRequest
@@ -84,10 +84,9 @@ class Halftone(CompositorRecord, frozen=True, kw_only=True):
     paper: Annotated[Input[DisplayColor], msgspec.Meta(description="Paper display color")] = (1.0, 1.0, 1.0, 1.0)
     ink_lift: Annotated[Input[Unit], msgspec.Meta(description="Share of the paper's color that shows through solid ink")] = 0.0
     irregularity: Annotated[Input[Unit], msgspec.Meta(description="Random shift of each dot from its place")] = 0.0
-    seed: Input[Seed] = 0
     mono: Mono = Mono()
     process: Process = Process()
-    redraw: Clock = Clock(speed=0.0)
+    pattern: RandomPattern = RandomPattern(hold=0)
 
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
@@ -98,7 +97,7 @@ class Halftone(CompositorRecord, frozen=True, kw_only=True):
 
         def printed(tone: Expr, instance: int, gain: Input[float], *, phase: Input = (0.0, 0.0, 0.0), scale: Input[float] = 1.0, turn: Input[float] = 0.0) -> Expr:
             """Coverage of one plate."""
-            shuffled = vector_math("FLOOR", origin(self.seed, stream(Halftone), math("FLOOR", self.redraw.time()), instance))
+            shuffled = vector_math("FLOOR", self.pattern.offset(stream(Halftone), instance))
             return screen(
                 centered,
                 vector_math("ADD", shuffled, phase),

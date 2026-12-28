@@ -15,7 +15,7 @@ from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations.coordinates import dimensions, uv_mapped
 from rasm.compositing.operations.emission import Emission, Gradient, SpectrumKind, Tint
 from rasm.compositing.operations.filters import blurred, glare, Highlights, statistic
-from rasm.compositing.operations.motion import Clock, hashed
+from rasm.compositing.operations.motion import Clock, random_values
 from rasm.compositing.operations.optics import Iris, ProjectedPoint
 from rasm.compositing.operations.procedural import Perlin, TextureBasis
 from rasm.compositing.operations.shapes import coverage
@@ -196,7 +196,7 @@ class GhostRow(msgspec.Struct, frozen=True, kw_only=True):
         graded = math("DIVIDE", along - self.first, math("SUBTRACT", self.last, self.first), clamp=True)
 
         def reflected(index: Expr, held: Expr) -> Expr:
-            drawn = hashed(seed, float(stream(GhostRow)), instance=index)
+            drawn = random_values(seed, float(stream(GhostRow)), instance=index)
             shrink = 1.0 - drawn["X"] * self.variation
             slot = math("MULTIPLY_ADD", drawn["Y"] - 0.5, self.variation, index + 0.5) / self.count
             place = mix(slot, self.first, self.last)

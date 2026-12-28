@@ -1,4 +1,4 @@
-"""Clocks, shutters and waves an effect moves by, noise that changes with them, and the trail motion leaves."""
+"""Clocks, shutters and waves an effect moves by, random patterns that change with the frame, and the trail motion leaves."""
 
 from enum import auto, Enum
 from math import floor, tau
@@ -23,6 +23,7 @@ from rasm.nodes.interfaces.controls import controls, item_key
 from rasm.nodes.interfaces.sockets import Socket
 from rasm.nodes.settings.contents import EditorSettings
 from rasm.rasters.arithmetic import periodic
+from rasm.rasters.sampling.noise import Seed
 from rasm.records.faults import accumulated, Outcome
 from rasm.records.fields import Count, Identifier, NonNegative
 
@@ -36,6 +37,30 @@ OPENINGS: Final = MappingProxyType({"START": 0.0, "CENTER": -0.5, "END": -1.0})
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
+class RandomPattern(msgspec.Struct, frozen=True, kw_only=True):
+    """Random draws, and how many frames each pattern of them stays. It counts frames of the scene, so none repeats or skips at another frame rate."""
+
+    seed: Input[Seed] = 0
+    hold: Annotated[Input[int], msgspec.Meta(ge=0, description="Frames each pattern stays, the whole shot at 0", extra={"usual": (0, 4)})] = 1
+
+    @property
+    def index(self) -> Expr:
+        """Number of the pattern at the frame being composited, as a hold of 0 divides to 0 in a node."""
+        return math("FLOOR", frame_number() / self.hold)
+
+    def offset(self, noise: int, instance: Input[float] = 0) -> Expr:
+        """Place where one noise starts, read inside a graph."""
+        return random_offset(self.seed, float(noise), self.index, instance)
+
+    def at(self, scene: bpy.types.Scene, /) -> tuple[int, int]:
+        """Returns the seed, and the number of the pattern at the current frame of a scene, from a record holding values."""
+        match self.seed, self.hold:
+            case int(seed), int(hold):
+                return seed, scene.frame_current // hold if hold else 0
+            case bound:
+                raise TypeError(f"seed and hold read {bound}, not values")
+
+
 class Clock(msgspec.Struct, frozen=True, kw_only=True):
     """Speed of a moving pattern, and how many frames it holds still between changes."""
 
@@ -44,7 +69,7 @@ class Clock(msgspec.Struct, frozen=True, kw_only=True):
 
     def time(self) -> Expr:
         """Clock units at the frame being composited, read inside a graph."""
-        frame = Expr(kind=bpy.types.CompositorNodeSceneTime, socket="Frame")
+        frame = frame_number()
         return frame.at("Seconds") * (held_frame(frame, self.hold) / frame) * self.speed
 
     def held(self, frame: float) -> float:
@@ -167,6 +192,11 @@ def rate(scene: bpy.types.Scene) -> float:
     return scene.render.fps / scene.render.fps_base
 
 
+def frame_number() -> Expr:
+    """Reads the frame being composited, a whole number."""
+    return Expr(kind=bpy.types.CompositorNodeSceneTime, socket="Frame")
+
+
 def held_frame(frame: Input[float], hold: Input[float], /) -> Expr:
     return math("MULTIPLY", math("FLOOR", math("DIVIDE", frame, hold)), hold)
 
@@ -174,8 +204,8 @@ def held_frame(frame: Input[float], hold: Input[float], /) -> Expr:
 # --- [NOISE]
 
 
-def hashed(seed: Input[float], noise: Input[float], pattern: Input[float] = 0, instance: Input[float] = 0) -> Expr:
-    """Builds the seeded uniform of one noise, each component in [0, 1]."""
+def random_values(seed: Input[float], noise: Input[float], pattern: Input[float] = 0, instance: Input[float] = 0) -> Expr:
+    """Builds three uniform values from 0 to 1 of one noise, the same for the same seed, pattern and instance."""
     return Expr(
         kind=bpy.types.ShaderNodeTexWhiteNoise,
         inputs=(("Vector", combine_xyz(seed, noise, pattern)), ("W", instance)),
@@ -185,9 +215,9 @@ def hashed(seed: Input[float], noise: Input[float], pattern: Input[float] = 0, i
     )
 
 
-def origin(seed: Input[float], noise: Input[float], pattern: Input[float] = 0, instance: Input[float] = 0) -> Expr:
-    """Builds the decorrelation origin of one noise, its `hashed` uniform spread over 256 units per axis."""
-    return vector_math("SCALE", hashed(seed, noise, pattern, instance), 256.0)
+def random_offset(seed: Input[float], noise: Input[float], pattern: Input[float] = 0, instance: Input[float] = 0) -> Expr:
+    """Builds the place where a noise starts, up to 256 units along each axis, so that two noises share no shape."""
+    return vector_math("SCALE", random_values(seed, noise, pattern, instance), 256.0)
 
 
 # --- [SHUTTERS]
@@ -219,4 +249,4 @@ def trailed(image: Expr, source: Input[float], opened: Expr, stepped: Expr) -> E
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["SHUTTER", "Clock", "Oscillation", "Shutter", "ShutterPoses", "WaveForm", "hashed", "origin", "rate", "trailed"]
+__all__ = ["SHUTTER", "Clock", "Oscillation", "RandomPattern", "Shutter", "ShutterPoses", "WaveForm", "frame_number", "random_offset", "random_values", "rate", "trailed"]

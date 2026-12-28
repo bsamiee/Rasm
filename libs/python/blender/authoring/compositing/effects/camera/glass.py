@@ -11,7 +11,7 @@ from rasm.compositing.effects.declaration import CompositorEffect, CompositorRec
 from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations.coordinates import WarpSampling
 from rasm.compositing.operations.filters import blurred, gradient
-from rasm.compositing.operations.motion import Clock, hashed, origin
+from rasm.compositing.operations.motion import Clock, random_offset, random_values
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.nodes.expressions import array_api
 from rasm.nodes.expressions.conditions import menu_switch, switch, where
@@ -57,7 +57,7 @@ class Glass(CompositorRecord, frozen=True, kw_only=True):
         fraction = vector_math("FRACTION", cell)
         across, up = fraction["X"] * 2.0 - 1.0, fraction["Y"] * 2.0 - 1.0
         heights = {
-            GlassSurface.FROSTED: Noise(noise_dimensions="2D", scale=1.0).node(cell + origin(self.seed, float(stream(Glass)))),
+            GlassSurface.FROSTED: Noise(noise_dimensions="2D", scale=1.0).node(cell + random_offset(self.seed, float(stream(Glass)))),
             GlassSurface.BLOCKS: (1.0 - abs(across) ** 4.0) * (1.0 - abs(up) ** 4.0),
             GlassSurface.CANVAS: math("SINE", cell["X"] * tau) * math("SINE", cell["Y"] * tau) * 0.5 + 0.5,
             GlassSurface.LENSES: math("SQRT", math("MAXIMUM", 1.0 - (across * across + up * up), 0.0)),
@@ -98,7 +98,7 @@ class Raindrops(CompositorRecord, frozen=True, kw_only=True):
         frame, color, drops, trails = inputs.space, inputs.color, self.drops, self.trails
         falling = vector_rotate(frame.point, self.slant) + combine_xyz(0.0, self.clock.time() * drops.spacing)
         site = vector_math("FLOOR", falling / drops.spacing)
-        first, second = (hashed(self.seed, float(stream(Raindrops, index)), site["X"], site["Y"]) for index in range(2))
+        first, second = (random_values(self.seed, float(stream(Raindrops, index)), site["X"], site["Y"]) for index in range(2))
         draws = tuple(draw[channel] for draw in (first, second) for channel in ("Red", "Green", "Blue"))
         x, y, radius, gain = placement(
             (site["X"], site["Y"]), draws, array_api.exp2, spacing=drops.spacing, diameter=math("MULTIPLY", drops.spacing, drops.size), variation=drops.variation, spread=drops.spread

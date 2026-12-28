@@ -13,7 +13,7 @@ from numpy.typing import NDArray
 from rasm.compositing.color.working_space import DisplayColor, SceneColor
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, EffectScale, Mix, Prepared, Stage, StagedEffect
 from rasm.compositing.effects.graphs import GraphInputs
-from rasm.compositing.operations.motion import Clock
+from rasm.compositing.operations.motion import Clock, RandomPattern
 from rasm.compositing.operations.procedural import Perlin, TextureBasis
 from rasm.compositing.preparation.planes import sampled_plane
 from rasm.nodes.expressions.textures import MapRange, Noise, Voronoi
@@ -36,15 +36,15 @@ from rasm.render.view_layers.passes import PassRequest
 
 
 class Dust(msgspec.Struct, frozen=True, kw_only=True):
-    """Dark and white specks, new on every frame."""
+    """Dark and white specks, new with every pattern."""
 
     use: PanelToggle = True
     white: Annotated[Unit, msgspec.Meta(description="Share of white specks, printed from dust on the negative")] = 0.5
     specks: Population = Population(spacing=0.02, density=0.02, variation=1.0, spread=0.0, softness=0.3)
 
-    def covered(self, raster: Raster, precision: Precision, clock: float, *, seed: int) -> Outcome[NDArray[numpy.float64]]:
+    def covered(self, raster: Raster, precision: Precision, pattern: int, *, seed: int) -> Outcome[NDArray[numpy.float64]]:
         """Returns coverage and white coverage of each pixel, one plane per error replicate."""
-        draws = stream(Dust, int(numpy.floor(clock)), seed)
+        draws = stream(Dust, pattern, seed)
         return self.specks.sampled(raster, lambda samples: numpy.stack(tuple(samples)), precision=precision, stream=draws, paint=lambda tone: float(tone < self.white))
 
 
@@ -157,7 +157,7 @@ class FilmDamage(StagedEffect, frozen=True, kw_only=True):
     hairs: Hairs = Hairs()
     weave: Weave = Weave()
     gate: Gate = Gate()
-    seed: Seed = 0
+    pattern: RandomPattern = RandomPattern()
     clock: Clock = Clock(speed=24.0)
 
     @override
@@ -168,7 +168,7 @@ class FilmDamage(StagedEffect, frozen=True, kw_only=True):
             The projected frame with the error of its pixel averages, taken from random points so fine marks neither flicker nor vanish between resolutions.
         """
         raster, camera = stage.rasters
-        namespace, precision, clock, seed = stage.namespace, stage.precision, self.clock.timed(stage.scene), self.seed
+        namespace, precision, clock, (seed, pattern) = stage.namespace, stage.precision, self.clock.timed(stage.scene), self.pattern.at(stage.scene)
         extent = (camera.bounds.right - camera.bounds.left, camera.bounds.top - camera.bounds.bottom)
 
         def kept[P: Dust | Scratches | Hairs | Gate](part: P, sample: Callable[[P], Outcome[NDArray[numpy.float64]]], *state: object) -> Outcome[Option[NDArray[numpy.float64]]]:
@@ -204,7 +204,7 @@ class FilmDamage(StagedEffect, frozen=True, kw_only=True):
         return (
             combined(
                 pixels(stage.image),
-                kept(self.dust, lambda part: part.covered(raster, precision, clock, seed=seed), precision, int(numpy.floor(clock))),
+                kept(self.dust, lambda part: part.covered(raster, precision, pattern, seed=seed), precision, pattern),
                 kept(self.scratches, lambda part: Ok(part.covered(raster, extent, clock, seed=seed)), clock),
                 kept(self.hairs, lambda part: averaged(partial(part.covered, namespace, extent, clock, seed=seed)), precision, clock),
             )

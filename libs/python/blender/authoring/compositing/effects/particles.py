@@ -15,7 +15,7 @@ import scipy
 
 from rasm.compositing.effects.declaration import CompositorEffect, EffectScale, Mix, Prepared, Stage, StagedEffect
 from rasm.compositing.operations.emission import Coloring, Incandescence, OptionalEmission, Spectrum, spectrum, SpectrumKind
-from rasm.compositing.operations.motion import Clock, origin, rate, Shutter
+from rasm.compositing.operations.motion import Clock, random_offset, rate, Shutter
 from rasm.compositing.operations.procedural import drawn, Perlin, TextureBasis, Voronoi
 from rasm.compositing.preparation.planes import sampled_plane
 from rasm.image_data.color import working_space
@@ -279,7 +279,7 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
             cover=gains[:, None] * numpy.column_stack((coating, numpy.full(len(coating), float(self.coating is not None)))),
             light=emitted,
         )
-        wind = tuple(drawn(self.wind.texture, POSITION, named_attribute("w"), origin(float(self.seed), float(stream(Particles.wind, axis))))[0] for axis in range(2)) if self.turbulence else ()
+        wind = tuple(drawn(self.wind.texture, POSITION, named_attribute("w"), random_offset(float(self.seed), float(stream(Particles.wind, axis))))[0] for axis in range(2)) if self.turbulence else ()
         noise = Noise(noise_dimensions="4D", scale=1.0, detail=0.0).node(POSITION, named_attribute("w"))
 
         def moved(indices: NDArray[numpy.int32 | numpy.intp], times: NDArray[numpy.float64]) -> Outcome[NDArray[numpy.float64]]:
