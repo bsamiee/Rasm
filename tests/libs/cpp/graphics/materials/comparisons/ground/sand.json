@@ -17,18 +17,49 @@
         "reference": "Fine Compacted Sand_12368_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_bed", "base": "rained_sand", "fines": { "body": { "color": [0.221, 0.195, 0.188] }, "pitch": 0.011, "speckle": 0.427, "relief": 0.00076, "mottle": 0.094 } },
-            { "stage": "material_crests", "base": "wind_ripples", "wavelength": 0.045, "direction": 1.5708, "run": 5, "spread": 0.3, "sorting": -0.1, "steepness": 0.008 }
+            {
+                "stage": "material_bed",
+                "base": "rained_sand",
+                "fines": { "body": { "color": [0.207, 0.177, 0.159] }, "pitch": 0.009, "speckle": 0.39, "relief": 0.0012, "mottle": 0.094, "hurst": 0.54 },
+                "swell": { "amplitude": 0.0032, "wavelength": 0.116, "stretch": 1.83, "direction": 0.43, "hurst": 0.52 },
+                "stones": {
+                    "exposure": { "recess": 0.00012 },
+                    "aggregate": {
+                        "packing": { "grading": { "sieves": [{ "opening": 0.009, "passing": 1 }, { "opening": 0.003, "passing": 0.78 }, { "opening": 0.001, "passing": 0.56 }, { "opening": 0.00023 }] }, "volume": 0.26 },
+                        "parts": { "basalt": { "share": 0.29 }, "quartz": { "share": 0.35 } }
+                    }
+                }
+            },
+            { "stage": "material_crests", "base": "wind_ripples", "wavelength": 0.045, "direction": 1.19, "run": 3.6, "spread": 0.18, "sorting": 0.23, "steepness": 0.051, "sharpness": 0.23, "repose": 0.16 }
         ]
     },
-    { "name": "beach-dry", "reference": "Fine Dry Smooth Beach Sand_12950_Poliigon", "width": 2.5, "formed": [{ "stage": "material_bed", "base": "sand", "fines": { "body": { "color": [0.31, 0.201, 0.126] }, "mottle": 0.053, "pitch": 0.008, "speckle": 0.071 } }] },
+    {
+        "name": "beach-dry",
+        "reference": "Fine Dry Smooth Beach Sand_12950_Poliigon",
+        "width": 2.5,
+        "formed": [
+            {
+                "stage": "material_bed",
+                "base": "sand",
+                "fines": { "body": { "color": [0.323, 0.182, 0.085] }, "mottle": 0.053, "pitch": 0.0014, "speckle": 0.26, "relief": 0.00017, "hurst": 0.54 },
+                "swell": { "amplitude": 0.0011, "wavelength": 0.081, "stretch": 4.4, "direction": 1.29, "hurst": 0.52 },
+                "stones": { "exposure": { "recess": 0.00023 } }
+            }
+        ]
+    },
     {
         "name": "beach-rippled",
         "reference": "Rippled Beach Sand_9851_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_bed", "base": "sand", "fines": { "body": { "color": [0.263, 0.182, 0.137] }, "mottle": 0.044, "speckle": 0.081, "pitch": 0.009 } },
-            { "stage": "material_crests", "base": "wind_ripples", "direction": 1.57, "steepness": 0.021, "wavelength": 0.074, "spread": 0.36 }
+            {
+                "stage": "material_bed",
+                "base": "sand",
+                "fines": { "body": { "color": [0.26, 0.168, 0.107] }, "mottle": 0.044, "speckle": 0.28, "pitch": 0.0014, "relief": 0.000083, "hurst": 0.54 },
+                "swell": { "amplitude": 0.00023, "wavelength": 0.14, "stretch": 1.27, "direction": 0.1, "hurst": 0.52 },
+                "stones": { "exposure": { "recess": 0.00024 } }
+            },
+            { "stage": "material_crests", "base": "wind_ripples", "direction": 1.57, "steepness": 0.008, "wavelength": 0.074, "spread": 0.16, "sharpness": 0.4, "repose": 0, "sorting": 0.24, "run": 8.4 }
         ]
     },
     {
@@ -37,5 +68,18 @@
         "width": 2,
         "formed": [{ "stage": "material_bed", "base": "rained_sand", "fines": { "body": { "color": [0.244, 0.168, 0.107] }, "mottle": 0.075, "pitch": 0.013, "speckle": 0.11 }, "swell": { "amplitude": 0.011, "wavelength": 0.34, "skew": -0.86, "hurst": 0.66, "ductility": 0.57, "finest": 0.009 } }]
     },
-    { "name": "beach-wet", "reference": "Wet Beach Sand_10337_Poliigon", "width": 2.5, "formed": [{ "stage": "material_bed", "base": "sand", "fines": { "moisture": 0.39, "body": { "color": [0.356, 0.228, 0.144] }, "pitch": 0.01, "speckle": 0.17, "mottle": 0.066 } }] }
+    {
+        "name": "beach-wet",
+        "reference": "Wet Beach Sand_10337_Poliigon",
+        "width": 2.5,
+        "formed": [
+            {
+                "stage": "material_bed",
+                "base": "sand",
+                "fines": { "moisture": 0.39, "body": { "color": [0.365, 0.192, 0.091] }, "pitch": 0.0016, "speckle": 0.37, "mottle": 0.066, "relief": 0.00022, "hurst": 0.54 },
+                "swell": { "amplitude": 0.00034, "wavelength": 0.14, "stretch": 2.3, "direction": 0.66, "hurst": 0.52 },
+                "stones": { "exposure": { "recess": 0.00032 }, "aggregate": { "packing": { "grading": { "sieves": [{ "opening": 0.004, "passing": 1 }, { "opening": 0.0014, "passing": 0.97 }, { "opening": 0.00054, "passing": 0.74 }, { "opening": 0.00012 }] }, "volume": 0.36 } } }
+            }
+        ]
+    }
 ]
