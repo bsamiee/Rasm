@@ -7,6 +7,7 @@
 #include <optional>
 #include <ranges>
 
+#include "convolution.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/primitives.h"
@@ -125,45 +126,51 @@ auto transformed_lines(Plan& plan, const Tiling& tiling, Resource lines, std::ui
     plan.update(over_lines(tiling, "imaging_fourier_lines", count / tiling.lines(), 1U, side), lines, {.records = {Record{imaging_fourier_lines{.first = first, .sense = sense}}}});
 }
 
-auto transformed_spread(Plan& plan, const imaging_convolution& convolution, const Tiling& tiling) -> Resource {
-    const auto content = scheduling::buffer(tiling.bytes(tiling.spread_lines()) + sizeof(packed_float4));
-    return plan.prepared(imaging_convolution_role_spectrum, content, [&](Plan& made) {
-        const auto side = side_constant(tiling);
-        const Record record{tiling.record};
-        const auto spread = made.supplied(imaging_convolution_role_spread, plane(scheduling_format_any, convolution.width, convolution.height));
-        const auto spectrum = made.result(imaging_convolution_role_spectrum, content);
-        made.update(over_lines(tiling, "imaging_convolution_spread", 2U * tiling.across.blocks * tiling.down.blocks, tiling.side / tiling.lines(), side),
-            spectrum,
-            {.resources = {spread}, .records = {record}},
-            scheduling_access_written);
-        transformed_lines(made, tiling, spectrum, 0U, tiling.spread_lines(), 1.0F);
-        made.update({.function = "imaging_convolution_total", .constants = &side, .constant_count = 1U, .grid = {1U, 1U, 1U}}, spectrum, {.records = {record}});
-        return spectrum;
-    });
 }
 
-auto spread_in_tiles(Plan& plan, const imaging_convolution& convolution, const scheduling_request& request, Resource scene, Resource picture) -> void {
+auto spread_spectrum(const imaging_convolution& convolution, const scheduling_request& request) -> scheduling_resource {
+    const auto tiling = tiled(convolution, request);
+    return scheduling::buffer(tiling.bytes(tiling.spread_lines()) + sizeof(packed_float4));
+}
+
+auto transform_lines(Plan& plan, const imaging_convolution& convolution, const scheduling_request& request, Resource spectrum, float sense) -> void {
+    const auto tiling = tiled(convolution, request);
+    transformed_lines(plan, tiling, spectrum, 0U, tiling.spread_lines(), sense);
+}
+
+auto transform_spread(Plan& plan, const imaging_convolution& convolution, const scheduling_request& request, Resource spread, Resource spectrum) -> void {
+    const auto tiling = tiled(convolution, request);
+    const auto side = side_constant(tiling);
+    const Record record{tiling.record};
+    plan.update(over_lines(tiling, "imaging_convolution_spread", 2U * tiling.across.blocks * tiling.down.blocks, tiling.side / tiling.lines(), side),
+        spectrum,
+        {.resources = {spread}, .records = {record}},
+        scheduling_access_written);
+    transform_lines(plan, convolution, request, spectrum, 1.0F);
+    plan.update({.function = "imaging_convolution_total", .constants = &side, .constant_count = 1U, .grid = {1U, 1U, 1U}}, spectrum, {.records = {record}});
+}
+
+auto spread_in_tiles(Plan& plan, const imaging_convolution& convolution, const scheduling_request& request, Resource scene, Resource spectrum, Resource picture) -> void {
     const auto tiling = tiled(convolution, request);
     const auto side = side_constant(tiling);
     const auto band = tiling.band;
     const auto partner = tiling.record.partner;
-    const auto spread = transformed_spread(plan, convolution, tiling);
-    const auto spectrum = plan.scratch(scheduling::buffer(tiling.bytes(std::uint64_t{tiling.record.rows_held} * tiling.row_lines())));
+    const auto light = plan.scratch(scheduling::buffer(tiling.bytes(std::uint64_t{tiling.record.rows_held} * tiling.row_lines())));
     const auto landed = plan.scratch(scheduling::buffer(tiling.bytes(std::uint64_t{std::min(band, tiling.down.tiles)} * partner * 2U * tiling.down.hop)));
     std::ranges::for_each(std::views::indices((tiling.rows() + band - 1U) / band), [&](std::uint32_t turn) {
         const auto first = turn * band;
         const auto rows = std::min(band, tiling.rows() - first);
         plan.update(over_lines(tiling, "imaging_convolution_rows", 2U * tiling.record.pairs, rows * tiling.side / tiling.lines(), side),
-            spectrum,
+            light,
             {.resources = {scene}, .records = {Record{convolution}, Record{tiling.at(first)}}},
             turn == 0U ? scheduling_access_written : scheduling_access_updated);
-        transformed_lines(plan, tiling, spectrum, first % tiling.record.rows_held * tiling.row_lines(), rows * tiling.row_lines(), 1.0F);
+        transformed_lines(plan, tiling, light, first % tiling.record.rows_held * tiling.row_lines(), rows * tiling.row_lines(), 1.0F);
         std::ranges::for_each(tiling.finished(first, rows), [&](const Finished& made) {
             const Record placed{tiling.at(made.top)};
             const auto lines = 2U * partner * made.rows;
             auto product = over_lines(tiling, "imaging_convolution_product", tiling.side / tiling.lines(), lines, side);
             product.weight = static_cast<float>(tiling.across.blocks * tiling.down.blocks);
-            plan.update(product, landed, {.resources = {spectrum, spread}, .records = {placed}}, scheduling_access_written);
+            plan.update(product, landed, {.resources = {light, spectrum}, .records = {placed}}, scheduling_access_written);
             transformed_lines(plan, tiling, landed, 0U, lines * tiling.down.hop, -1.0F);
             const scheduling_pass join{
                 .function = "imaging_convolution_join",
@@ -177,6 +184,8 @@ auto spread_in_tiles(Plan& plan, const imaging_convolution& convolution, const s
         });
     });
 }
+
+namespace {
 
 // --- [PLANS]
 
@@ -193,7 +202,16 @@ auto planned(const imaging_convolution& convolution, const scheduling_request& r
                 as_role(imaging_convolution_role_picture, any),
                 {.resources = {scene, spread}, .records = {Record{convolution}}});
         };
-        const auto in_tiles = [&] { spread_in_tiles(plan, convolution, request, scene, plan.result(imaging_convolution_role_picture, any)); };
+        const auto in_tiles = [&] {
+            const auto content = spread_spectrum(convolution, request);
+            const auto spectrum = plan.prepared(imaging_convolution_role_spectrum, content, [&](Plan& made) {
+                const auto spread = made.supplied(imaging_convolution_role_spread, plane(scheduling_format_any, convolution.width, convolution.height));
+                const auto written = made.result(imaging_convolution_role_spectrum, content);
+                transform_spread(made, convolution, request, spread, written);
+                return written;
+            });
+            spread_in_tiles(plan, convolution, request, scene, spectrum, plan.result(imaging_convolution_role_picture, any));
+        };
         const auto stated = plan.holds(imaging_convolution_role_spectrum) || plan.wants(imaging_convolution_role_spectrum);
         taps <= std::uint64_t{convolution_direct_taps} && !stated ? directly() : in_tiles();
         return plan;
