@@ -23,14 +23,16 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct SUBJECT(relief) material_sheet_curl {
+    material_loss_sizes sizes MEANING("Lengths of tears that leave a flap, from the shortest that can turn to the longest");
+    float spacing PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Mean spacing of the largest flaps");
     float radius PARAMETER(parameter_unit_one, 0.0F, 10000.0F, "Radius to the middle of the bent sheet in multiples of its thickness, 0 for no roll");
     float length PARAMETER(parameter_unit_one, 0.0F, 10000.0F, "Length freed from the ground in multiples of the thickness, continuing over the face after a half turn");
     float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Way the edge rolls into the sheet, from right toward down");
     float bias PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Preference for that direction, 0 for every edge alike and 1 for those facing the pull");
     float relaxation PARAMETER(parameter_unit_year, 0.0F, 1000.0F, "Time after release to reach half the free length, 0 for the full length at once");
 #ifdef __METAL_VERSION__
-    auto active() const -> bool { return radius * length > 0.0F; }
-    auto turned(const Surface_location& at, const Dual<2> inside, const float thickness, const float years, const Dual<2> bend = 1.0F) const -> struct Sheet_roll;
+    auto active() const -> bool { return radius * length * sizes.most * spacing > 0.0F; }
+    auto turned(const Surface_state& held, const Surface_location& at, const float thickness, const float years, const uint seed) const -> struct Sheet_roll;
 #endif
 } material_sheet_curl;
 
@@ -40,6 +42,12 @@ struct Sheet_roll {
     Dual<2> lip MEANING("Height of the attached side of the bend above its bed");
     Dual<2> share MEANING("Share of the remaining face hidden by the returning strip");
     Dual<2> rise MEANING("Height of that strip above the unbent face");
+
+    Dual<2> outside MEANING("Distance outside the patch the returning flap uncovered") = INFINITY;
+
+    auto joined(const Sheet_roll& other) const -> Sheet_roll {
+        return {max(lip, other.lip), max(share, other.share), other.share.value > share.value ? other.rise : rise, min(outside, other.outside)};
+    }
 
     static auto arc(const Dual<2> inside, const Dual<2> radius, const Dual<2> free_length) -> Sheet_roll {
         const auto curved = [&]() -> Sheet_roll {
@@ -51,7 +59,7 @@ struct Sheet_roll {
             const auto returned = [&]() -> Sheet_roll {
                 const Dual<2> reach = radius * (1.0F - sin(turn)) + max(free_length - M_PI_F * radius, 0.0F);
                 const Dual<2> kept = shape_coverage(-inside);
-                const Dual<2> covered = saturate(safe_div(kept - shape_coverage(reach - inside), kept));
+                const Dual<2> covered = saturate(kept - shape_coverage(reach - inside));
                 return {below, covered, radius * (1.0F + height)};
             };
             return turn.value > M_PI_2_F ? returned() : Sheet_roll{.lip = below};
@@ -65,14 +73,31 @@ struct Sheet_roll {
     }
 };
 
-inline auto material_sheet_curl::turned(const Surface_location& at, const Dual<2> inside, const float thickness, const float years, const Dual<2> bend) const -> Sheet_roll {
-    const auto rolled = [&] {
-        const float2 gradient = metric_relief(at, inside).slope;
-        const float pull = metal::mix(1.0F, metal::saturate(metal::dot(safe_normalize(gradient), bearing(direction))), bias);
-        const float relaxed = relaxation > 0.0F ? 1.0F - relaxation / (years + relaxation) : 1.0F;
-        return Sheet_roll::arc(inside / metal::max(metal::length(gradient), 1.0F), max(radius * bend, 0.5F) * thickness, length * thickness * relaxed * pull);
+inline auto material_sheet_curl::turned(const Surface_state& held, const Surface_location& at, const float thickness, const float years, const uint seed) const -> Sheet_roll {
+    const auto torn = [&]() __attribute__((always_inline)) {
+        const float relaxed = relaxation > 0.0F ? years / (years + relaxation) : 1.0F;
+        const float freed = length * thickness * relaxed;
+        const float bent = metal::max(radius, 0.5F) * thickness;
+        const auto lifted = [&](const Sheet_roll before, const Boolean_element<2> place) __attribute__((always_inline)) {
+            const float turn = direction + (1.0F - bias) * M_PI_F * (2.0F * place.draw.y - 1.0F);
+            const auto local = metal::transpose(rotation(turn)) * place.local;
+            const float reach = metal::min(freed, place.radius);
+            const float breadth = metal::mix(0.28F, 0.68F, place.draw.z);
+            const Dual<2> across = local[1] / breadth;
+            const Dual<2> fold_line = (local[0] + squared(across) * (0.12F * (place.draw.w - 0.5F))) * place.radius;
+            const Dual<2> tip = (1.0F - abs(across) * (0.5F + place.draw.x)) * reach;
+            const Dual<2> edge = (abs(local[1]) - breadth) * place.radius;
+            const Dual<2> outside = max(max(fold_line, edge), -fold_line - tip);
+            const Sheet_roll strip = Sheet_roll::arc(fold_line, bent, tip);
+            const Dual<2> inside = shape_coverage(edge);
+            return before.joined({strip.lip * inside * shape_coverage(-fold_line), strip.share * inside, strip.rise, outside});
+        };
+        const auto merged = [](const Sheet_roll before, const Sheet_roll found, const Boolean_level level) {
+            return before.joined({found.lip * level.seen, found.share * level.seen, found.rise, found.outside});
+        };
+        return boolean_fold<2, boolean_layer_visits>(sizes.scattered(held, spacing, 0.0F), at, seed, Sheet_roll{}, lifted, merged);
     };
-    return active() && thickness > 0.0F && metal::isfinite(inside.value) ? rolled() : Sheet_roll{};
+    return active() && thickness > 0.0F && (relaxation == 0.0F || years > 0.0F) ? torn() : Sheet_roll{};
 }
 
 struct Layer_hold {

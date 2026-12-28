@@ -165,23 +165,13 @@ struct Film_laying {
     Dual<2> load MEANING("Share of the stated thickness laid here") = 1.0F;
     Dual<2> margin MEANING("Meters inside a line the wet film draws back from") = INFINITY;
     Dual<2> worn MEANING("Meters later events take below the top of the film") = 0.0F;
-    material_sheet_curl turning{};
-    float released = 0.0F;
     float fused MEANING("Share of its ground it melted into, as a glaze into clay, so that nothing of the face between them is left") = 0.0F;
-};
-
-struct Film_roll {
-    Dual<2> share MEANING("Share of the film here that a strip of it, rolled back from its broken edge, hides");
-    Dual<2> rise MEANING("Meters the back of that strip stands over the film");
-    float years MEANING("Years since the strip came off its ground");
-    bool whole MEANING("The strip left with the whole paint");
 };
 
 struct Coating_sample {
     Surface_state sealed MEANING("Ground with the coat on it, whole but for its cracks and the misses of the tool");
     Surface_state bared MEANING("Ground where the coat let go, with what stayed in its pores and hollows");
     Dual<2> opened MEANING("Share of the area where it let go");
-    Film_roll roll;
 
     [[gnu::always_inline]] auto shown() const -> Surface_state { return opened.value > 0.0F ? covered(sealed, bared, opened) : sealed; }
 };
@@ -480,14 +470,6 @@ template <typename Body, typename Top>
         const Layer_section cut = uncut.grooved(gap, cracks.depth > 0.0F && gap.value > 0.0F ? Layer_section::remaining(remains.height - cracks.depth) : Layer_section{});
         const Layer_section section = cut.grooved(1.0F - bound, Layer_section::remaining(sagged - laying.worn));
         const Dual<2> attached = bound * uncut.area;
-        const bool together = torn.inside.value <= remains.own.inside.value;
-        const float elapsed = gone.standing.value > 0.0F ? gone.standing.value : together ? laying.released : loss.age;
-        const auto bent = [&] {
-            const material_fracture_motion motion = dry.set.motion;
-            const Dual<2> radius = crack.bend * (0.5F * safe_div(motion.curl_reach * motion.curl_reach, motion.curl));
-            return Sheet_roll::arc(gone.inside, radius, min(motion.curl_reach, gone.inside + gone.standing * gone.pace));
-        };
-        const Sheet_roll rolled = laying.turning.active() ? laying.turning.turned(bare.site, gone.inside, whole.value, elapsed, crack.bend) : bent();
 
         // --- [FILM]
 
@@ -499,7 +481,8 @@ template <typename Body, typename Top>
         const Surface_state ground = sunk.value > 0.0F ? soaked() : bare;
         const auto coated = [&]() __attribute__((always_inline)) {
             const float shaded = metal::saturate(safe_div(bare.site.footprint(), 2.0F * crack.opening.value)) * safe_div(uncut.thickness.value, uncut.thickness.value + crack.opening.value);
-            const Surface_state painted = filmed(ground, hand, section, max(dry.lifted(remains, rolled.share), rolled.lip) + wrinkles(crack.stock, whole, branch(seed, 5U)), body, laying.fused);
+            const Surface_state painted =
+                filmed(ground, hand, section, gone.lift + min(crack.lift(dry.set.motion, crazed * dry.shrunk), whole) + wrinkles(crack.stock, whole, branch(seed, 5U)), body, laying.fused);
             const float age = section.area.value > 0.5F && loss.age > 0.0F ? metal::min(loss.age, painted.age) : painted.age;
             const auto around = with<&Surface_surroundings::level>(painted.surroundings, painted.surroundings.level.field() + section.area * total);
             const Surface_state set =
@@ -517,12 +500,7 @@ template <typename Body, typename Top>
         const Dual<2> filled_pores = bare.pores * (loss.clinging * float(bare.pore_depth.value > 0.0F));
         const Layer_section residue = Layer_section::remaining(loss.clinging * max(hollow, 0.0F)).grooved(filled_pores, {1.0F, bare.pore_depth});
         const Surface_state bared = loss.clinging * residue.area.value > 0.0F ? filmed(ground, hand, {residue.area * bound, residue.thickness}, 0.0F, body, laying.fused) : ground;
-        return {
-            dry.cracked && attached.value > 0.0F ? seamed() : painted,
-            bared.with<&Surface_state::age>(metal::min(bared.age, gone.since)),
-            loss.bared(remains.own, whole),
-            {rolled.share * bound * safe_div(cut.area, uncut.area), rolled.rise - rolled.lip, elapsed, together}
-        };
+        return {dry.cracked && attached.value > 0.0F ? seamed() : painted, bared.with<&Surface_state::age>(metal::min(bared.age, gone.since)), loss.bared(remains.own, whole)};
     });
 }
 
@@ -535,26 +513,27 @@ template <typename Body, typename Top>
             Surface_state seen MEANING("What shows where a coat so far let go");
             Dual<2> failed MEANING("Share lost with the whole paint");
             Dual<2> opened MEANING("Share lost in all");
-            Film_roll roll MEANING("Broadest strip that rolled back");
-            uint back MEANING("Coat it shows the back of");
-            uint lowest MEANING("Coat that lies on the ground");
             float depth MEANING("Dry thickness laid so far");
-            float base MEANING("Dry thickness below the lifted coats");
         };
 
         const Steps<field_rows_limit> laid(coats.count);
         const float stack = fold(laid, 0.0F, [&](const uint index, const float depth) { return depth + coats.first[index].film.total(); });
-        const Painted all = fold(laid, Painted{bare, bare, through, through, {}, 0U, coats.count, 0.0F, 0.0F}, [&](const uint index, const Painted below) __attribute__((always_inline)) -> Painted {
+        const uint last = metal::max(coats.count, 1U) - 1U;
+        const uint back = undercoat >= 1.0F ? 0U : last;
+        const float caliper = (back == 0U ? stack : coats.first[back].film.total()) * (1.0F - spared) - laying.worn.value;
+        const Sheet_roll flap = roll.turned(bare, laying.place, caliper, metal::max(loss.age, coats.first[last].loss.age), branch(loss.seed, coats.first[last].seed));
+        const Dual<2> removed = metal::isfinite(flap.outside.value) ? shape_coverage(flap.outside) : Dual<2>();
+        const Painted all = fold(laid, Painted{bare, bare, through, through, 0.0F}, [&](const uint index, const Painted below) __attribute__((always_inline)) -> Painted {
             const material_coating stated = coats.first[index];
             const auto coat = with<&material_coating::seed>(stated, branch(stated.seed, index));
             const auto coated = [&]() __attribute__((always_inline)) -> Painted {
                 const float depth = below.depth + coat.film.total();
-                const Layer_loss gone = torn(top, coats.count - 1U - index);
+                const Layer_loss failed_coat = torn(top, last - index);
+                const Layer_loss gone = index >= back && removed.value > 0.0F ? failed_coat.joined({.share = removed}) : failed_coat;
                 const Film_laying flowed = index > 0U ? laid_over(below.sealed, coat.film) : laying;
                 const Coating_sample own = coat.applied(
                     below.sealed,
-                    with<&Film_laying::worn, &Film_laying::load, &Film_laying::turning, &Film_laying::released>(
-                        flowed, max(laying.worn - (stack - depth), 0.0F), flowed.load * (1.0F - spared), roll, years(coats.count - 1U - index)),
+                    with<&Film_laying::worn, &Film_laying::load>(flowed, max(laying.worn - (stack - depth), 0.0F), flowed.load * (1.0F - spared)),
                     [&](const Dual<2> thickness) __attribute__((always_inline)) { return coat.pigments.mixture(coat.film.ior, thickness); },
                     [](const Surface_state& painted, const Dual<2>) __attribute__((always_inline)) { return painted; },
                     gone);
@@ -562,26 +541,18 @@ template <typename Body, typename Top>
                 const Dual<2> opened = 1.0F - (1.0F - below.opened) * (1.0F - own.opened) * safe_div(1.0F - failed, 1.0F - below.failed, 1.0F);
                 const Dual<2> bared = opened - below.opened;
                 const Surface_state seen = bared.value > 0.0F ? covered(below.seen, own.bared, saturate(bared / (opened - through))) : below.seen;
-                const uint lowest = metal::min(below.lowest, index);
-                const bool whole = own.roll.whole && undercoat >= 1.0F;
-                const Painted current{own.sealed, seen, failed, opened, below.roll, below.back, lowest, depth, below.base};
-                const auto lifted = [&] { return with<&Painted::roll, &Painted::back, &Painted::base>(current, own.roll, whole ? lowest : index, whole ? 0.0F : below.depth); };
-                return own.roll.share.value > below.roll.share.value ? lifted() : current;
+                return {own.sealed, seen, failed, opened, depth};
             };
             return coat.film.thickness > 0.0F && spared < 1.0F ? coated() : below;
         });
         const Surface_state ground = all.opened.value > through.value ? covered(all.seen, all.sealed, saturate((1.0F - all.opened) / (1.0F - through))) : all.sealed;
         const auto rolled = [&]() __attribute__((always_inline)) {
-            const material_coating stated = coats.first[all.back];
-            const float open = metal::saturate(safe_div(all.roll.years, metal::max(loss.age, stated.loss.age)));
-            const auto coat = with<&material_coating::pigments>(stated, with<&material_pigmentation::chalking>(stated.pigments, stated.pigments.chalking * open));
+            const material_coating coat = coats.first[back];
             const Layer_section strip{1.0F, coat.film.total()};
-            const Surface_state shown =
-                coat.filmed(all.sealed, {}, strip, all.roll.rise, [&](const Dual<2> thickness) __attribute__((always_inline)) { return coat.pigments.mixture(coat.film.ior, thickness); });
-            const float thickness = stack - all.base - laying.worn.value;
-            return ground.supporting(shown.surface, all.sealed.surface, all.sealed.coat.value + all.roll.rise.value, thickness, all.roll.share.value);
+            const Surface_state shown = coat.filmed(all.sealed, {}, strip, flap.rise, [&](const Dual<2> depth) __attribute__((always_inline)) { return coat.pigments.mixture(coat.film.ior, depth); });
+            return flap.over(ground, shown.surface, caliper, 1.0F - through);
         };
-        return all.roll.share.value > 0.0F ? rolled() : ground;
+        return flap.share.value > 0.0F ? rolled() : ground.raised(flap.lip * (1.0F - through));
     });
 }
 

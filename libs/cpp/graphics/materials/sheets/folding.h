@@ -304,7 +304,9 @@ MEANING("Nearest of an opening along the nearest fold, one in from the edge and 
         return {max(max(beyond, -local[0]), inside), bent_over * (-flap.size.y * metal::sin(flap.angle))};
     };
     const Puncture hole = metal::all(float2(flap.size) > 0.0F) ? bent() : Puncture{};
-    const Dual<2> nearest = min(hole.outside, share > 0.0F && sizes.most > 0.0F ? min(line, around()) : line);
+    const float thickness = held.surface.thickness * depth;
+    const Sheet_roll strip = roll.turned(held, at, thickness, years, branch(seed, 5U));
+    const Dual<2> nearest = min(min(strip.outside, hole.outside), share > 0.0F && sizes.most > 0.0F ? min(line, around()) : line);
 
     const auto torn = [&]() __attribute__((always_inline)) -> Surface_state {
         const float shown = bevel * (0.5F + 0.5F * pull);
@@ -338,8 +340,6 @@ MEANING("Nearest of an opening along the nearest fold, one in from the edge and 
                                              surface, depth < 1.0F ? held.edge : max(held.edge, -distance), held.bed + hole.rise, metal::max(broken.wear, bared.value * depth))
                                          .raised((left - 1.0F) * held.surface.thickness + lip + hole.rise);
         const auto returned = [&]() __attribute__((always_inline)) {
-            const float thickness = held.surface.thickness * depth;
-            const Sheet_roll strip = roll.turned(at, distance, thickness, years);
             const auto reverse = face(held, 1.0F, 1.0F, branch(seed, 4U)).surface;
             return strip.over(ragged, reverse, thickness, kept);
         };

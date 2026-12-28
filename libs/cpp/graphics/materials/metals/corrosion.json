@@ -653,7 +653,7 @@
                         "loss": { "crazing": 0 }
                     }
                 },
-                "roll": { "radius": 7, "length": 34, "direction": 1.5708, "bias": 0.48, "relaxation": 1.6 },
+                "roll": { "sizes": { "least": 0.011, "most": 0.094, "exponent": 0.32 }, "spacing": 0.27, "radius": 24, "length": 455, "direction": 1.5708, "bias": 0.87, "relaxation": 1.6 },
                 "loss": { "fronts": { "sites": { "delay": 10, "speed": 0.02, "sizes": { "least": 0.003125, "most": 0.4, "exponent": 1.36, "reach": 1.2, "contrast": 0.72, "bare": 0.2 } } }, "crazing": 0 },
                 "undercoat": 1
             },
