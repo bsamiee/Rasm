@@ -1,6 +1,7 @@
 #pragma once
 
 #include "graphics/imaging/relief/domain.h"
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 

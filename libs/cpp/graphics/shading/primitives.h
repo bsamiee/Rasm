@@ -102,16 +102,6 @@ typedef struct metal_step_header {
     uint32_t reserved[3];
 } metal_step_header;
 
-typedef struct metal_grid_origin {
-    uint32_t x;
-    uint32_t y;
-} metal_grid_origin;
-
-typedef struct metal_step_window {
-    uint32_t start;
-    uint32_t end;
-} metal_step_window;
-
 static_assert(sizeof(packed_float2) == 8U && alignof(packed_float2) == 4U);
 static_assert(sizeof(packed_float3) == 12U && alignof(packed_float3) == 4U);
 static_assert(sizeof(packed_float4) == 16U && alignof(packed_float4) == 4U);
@@ -121,8 +111,6 @@ static_assert(sizeof(metal_packed_float3x2) == 24U && alignof(metal_packed_float
 static_assert(sizeof(metal_packed_float3x3) == 36U && alignof(metal_packed_float3x3) == 4U);
 static_assert(sizeof(metal_packed_float4x4) == 64U && alignof(metal_packed_float4x4) == 4U);
 static_assert(sizeof(metal_step_header) == 16U && alignof(metal_step_header) == 4U);
-static_assert(sizeof(metal_grid_origin) == 8U && alignof(metal_grid_origin) == 4U);
-static_assert(sizeof(metal_step_window) == 8U && alignof(metal_step_window) == 4U);
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 }
@@ -353,3 +341,5 @@ static inline auto payload_after(const device uchar* const record) -> const devi
 #include "numerics/iteration.h"
 #include "numerics/special_functions.h"
 #endif
+
+#include "kernel.h" // IWYU pragma: export

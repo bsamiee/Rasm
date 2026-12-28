@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "domain.hpp"
+#include "graphics/shading/kernel.h"
 #include "placement.hpp"
 #include "surveys.hpp"
 #include "windows.hpp"

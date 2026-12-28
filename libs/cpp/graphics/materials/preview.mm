@@ -14,6 +14,7 @@
 #include "data/outcomes/traversal.hpp"
 #include "graphics/reconstruction/denoised_scaling.hpp"
 #include "graphics/scheduling/transients.hpp"
+#include "graphics/shading/kernel.h"
 #include "library.hpp"
 
 #pragma clang assume_nonnull begin

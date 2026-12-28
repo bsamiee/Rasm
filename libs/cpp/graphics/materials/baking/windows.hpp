@@ -7,6 +7,7 @@
 #include <utility>
 #include <vector>
 
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/primitives.h"
 
 namespace graphics::materials {
