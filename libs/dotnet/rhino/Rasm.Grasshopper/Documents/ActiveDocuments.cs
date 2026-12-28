@@ -47,7 +47,7 @@ public sealed record ActiveDocuments(Option<RhinoDoc> Rhino, Option<Document> Gr
             from activated in DocumentEvents.Activated.Within(_ => state.SwapIO(static held => held with { ClosingSerial = None }).Map(unit) >> attach)
             from closing in DocumentEvents.Closing.Within(args => state.SwapIO(held => held with { ClosingSerial = Some(args.DocumentSerialNumber) }).Map(unit) >> emit)
             from shutdown in HostLifecycle.Closing.Within(_ => state.SwapIO(static held => held with { ShuttingDown = true }).Map(unit) >> emit)
-            from ready in Readiness.Changed.Within(stage => when(stage >= LoadState.Editor, attach).As())
+            from ready in InstalledPlugins.Changed.Within(change => when(change.Event is PluginEvent.Stage && change.Stage >= LoadState.Editor, attach).As())
             from attached in attach
             select unit).Map(unit);
 

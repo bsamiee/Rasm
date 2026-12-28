@@ -166,7 +166,7 @@ public static class DocumentSolutions {
     }
 
     public static IO<SolvedComponent> Solve<TMarker>(Seq<ITree> inputs, RhinoDoc? model = null) where TMarker : IDefined<ObjectDefinition>
-        => from document in Scopes.Acquired(IO.lift(static () => Document.NewInertDocument()).OnMainThread, GrasshopperSource.Close)
+        => from document in Scopes.Acquired(IO.lift(static () => Document.NewInertDocument()).OnMainThread, DocumentOpening.Close)
            from component in IO.lift(static () => Hosting.Create<TMarker, Component>()).OnMainThread
            from placed in IO.lift(() =>
                from added in Fault.Unless(document.Objects.Add(component), RhinoReason.Declined, typeof(TMarker))
@@ -260,7 +260,7 @@ public static class DocumentSolutions {
                     .Strict(), static port => port.Name, StringComparer.Ordinal);
 
             return (from inner in Snapshot(document)
-                    from host in Scopes.Acquired(IO.lift(static () => Document.NewInertDocument()).OnMainThread, GrasshopperSource.Close)
+                    from host in Scopes.Acquired(IO.lift(static () => Document.NewInertDocument()).OnMainThread, DocumentOpening.Close)
                     from cluster in IO.lift(() => new Cluster { InnerDocument = inner, RelayMessages = false })
                         .Bind(placed => DocumentEdit.Added(host, placed)).OnMainThread
                     from evaluation in IO.lift(() => {
@@ -283,7 +283,7 @@ public static class DocumentSolutions {
             copy.Display.Enabled = false;
             return copy;
         }).OnMainThread,
-            GrasshopperSource.Close);
+            DocumentOpening.Close);
 
     // --- [EVENTS]
 
