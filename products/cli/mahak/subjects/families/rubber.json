@@ -37,7 +37,7 @@
     {
         "name": "ambientcg-rubber-004",
         "reference": "Rubber 004_ambientCG",
-        "width": 0.3,
+        "width": 0.75,
         "formed": [
             { "stage": "material_compound", "base": "epdm_red", "body": { "color": [0.022, 0.024, 0.031], "roughness": 0.45 } },
             {
