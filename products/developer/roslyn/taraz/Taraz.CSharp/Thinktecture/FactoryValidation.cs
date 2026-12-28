@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
+using System.Numerics;
 using System.Runtime.CompilerServices;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
@@ -32,6 +33,19 @@ public sealed class ThrowingFactoryRule() : CompilationStartAnalyzer(Descriptors
             "M:System.IParsable`1.Parse(System.String,System.IFormatProvider)", "M:System.ISpanParsable`1.Parse(System.ReadOnlySpan{System.Char},System.IFormatProvider)",
             "M:System.IUtf8SpanParsable`1.Parse(System.ReadOnlySpan{System.Byte},System.IFormatProvider)");
         private readonly ConcurrentDictionary<INamedTypeSymbol, bool> _validations = new(SymbolEqualityComparer.Default);
+        private readonly ConcurrentDictionary<INamedTypeSymbol, BigInteger?> _minimums = new(SymbolEqualityComparer.Default);
+        private readonly NonnegativeValues _bounds = host.Table(static start => new NonnegativeValues(start));
+
+        internal bool Accepts(IOperation operation, INamedTypeSymbol owner, DataFlow flow, CancellationToken token)
+            => operation is IInvocationOperation { Arguments: [{ Value: var value }] } && IsInSource(owner)
+            && _minimums.GetOrAdd(owner.OriginalDefinition, type => GetMethods(type, ThinktectureSymbols.ValidationHookName)
+                .Select(static method => method.PartialImplementationPart).OfType<IMethodSymbol>()
+                .Where(method => _generated.ValidationHook(method) is not null).ToImmutableArray() is [{ Parameters: [var error, var input] } hook]
+                && DeclaredOperations.Block(host.Declaration(hook, token))?.Operations is [
+                    IExpressionStatementOperation { Operation: ISimpleAssignmentOperation { Target: var target, Value: var assigned } },
+                ] && IsSame(Variable(target), error) && SkipConversions(assigned) is IConditionalOperation { Condition: var condition, WhenTrue: var accepted }
+                && IsNullConstant(accepted) ? _bounds.Minimum(condition, input) : null) is { } minimum
+            && _bounds.IsAtLeast(flow, value, minimum);
 
         internal string? Raises(IOperation operation, CancellationToken token)
             => operation switch {
@@ -104,7 +118,8 @@ public sealed class ThrowingFactoryRule() : CompilationStartAnalyzer(Descriptors
                     : raisers.Factory(operation, analysis.CancellationToken) is (var call, var owner, var arguments)
                         && AssociatedMember(EnclosingMember(analysis.ContainingSymbol))
                             is not (IFieldSymbol { IsStatic: true } or IPropertySymbol { IsStatic: true } or IMethodSymbol { MethodKind: MethodKind.StaticConstructor })
-                        && RuntimeValue(operation, arguments, host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken), sequenceConstructors) is { } value ? [
+                        && host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+                        && RuntimeValue(operation, arguments, flow, sequenceConstructors) is { } value && !raisers.Accepts(operation, owner, flow, analysis.CancellationToken) ? [
                         Diagnostic.Create(Descriptors.ThrowingFactory, operation.Syntax.GetLocation(), call, $"runtime value `{value}`", Remedy(owner)),
                     ] : []),
         ];

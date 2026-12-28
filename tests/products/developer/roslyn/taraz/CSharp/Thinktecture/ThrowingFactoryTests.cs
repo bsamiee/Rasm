@@ -31,6 +31,23 @@ public sealed class ThrowingFactoryTests : CSharpRuleTest<ThrowingFactoryRule> {
                 validationError = value >= 0 ? null : new ValidationError("negative");
         }
 
+        [ValueObject<uint>]
+        internal sealed partial class Quantity {
+            static partial void ValidateFactoryArguments(ref ValidationError? validationError, ref uint value) =>
+                validationError = value > 0u ? null : new ValidationError("zero");
+
+            internal static Quantity Parsed(string text, uint fallback) =>
+                uint.TryParse(text, out uint number) && number > 0u ? Create(number) : Create(uint.Max(1u, fallback));
+
+            internal static Quantity TooLow(uint value) => {|TNET1101:Create(uint.Max(0u, value))|};
+
+            internal static Quantity Changed(uint value, uint other) {
+                if (value == 0u) return Create(1u);
+                value = other;
+                return {|TNET1101:Create(value)|};
+            }
+        }
+
         [ValueObject<int>]
         internal sealed partial class UnvalidatedTag {
             static partial void ValidateFactoryArguments(ref ValidationError? validationError, ref int value) => value = int.Max(value, 0);
@@ -59,6 +76,10 @@ public sealed class ThrowingFactoryTests : CSharpRuleTest<ThrowingFactoryRule> {
             internal Seq<Progress> Totals(Seq<long> dones, Seq<long> totals) => dones.Zip(totals, {|TNET1101:Progress.Create|});
 
             internal CustomAmount CustomNamed(int amount) => {|TNET1101:CustomAmount.Make(amount)|};
+
+            internal CustomAmount Guarded(int amount) => amount >= 0 ? CustomAmount.Make(amount) : CustomAmount.Make(0);
+
+            internal Progress Incomplete(int value) => {|TNET1101:Progress.Create(value, long.Max(total, 1))|};
 
             internal static Progress LiteralsOnly() {
                 const long done = 1;

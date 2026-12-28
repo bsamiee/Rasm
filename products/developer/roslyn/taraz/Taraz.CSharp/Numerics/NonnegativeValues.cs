@@ -15,7 +15,8 @@ internal sealed class NonnegativeValues(CompilationStart host) {
     private readonly INamedTypeSymbol? _enumerable = host.Type(typeof(Enumerable));
     private readonly INamedTypeSymbol? _prelude = host.Table(static start => new LanguageExtSymbols(start)).Prelude;
     private readonly ImmutableArray<ISymbol> _maximums = host.Members(
-        $"O:{typeof(Math).FullName}.{nameof(Math.Max)}", "O:System.Int32.Max", "O:System.Int64.Max", "O:System.IntPtr.Max", "O:System.Int128.Max");
+        $"O:{typeof(Math).FullName}.{nameof(Math.Max)}", "O:System.SByte.Max", "O:System.Byte.Max", "O:System.Int16.Max", "O:System.UInt16.Max",
+        "O:System.Int32.Max", "O:System.UInt32.Max", "O:System.Int64.Max", "O:System.UInt64.Max", "O:System.IntPtr.Max", "O:System.UIntPtr.Max", "O:System.Int128.Max", "O:System.UInt128.Max");
     private readonly ImmutableArray<ISymbol> _clamps = host.Members(
         "O:System.Math.Clamp", "O:System.Int32.Clamp", "O:System.Int64.Clamp", "O:System.IntPtr.Clamp", "O:System.Int128.Clamp");
     private readonly ImmutableArray<ISymbol> _counts = host.Members(
@@ -27,8 +28,20 @@ internal sealed class NonnegativeValues(CompilationStart host) {
         "O:System.Numerics.BitOperations.PopCount", "O:System.Numerics.BitOperations.LeadingZeroCount", "O:System.Numerics.BitOperations.TrailingZeroCount",
         "O:System.Numerics.BitOperations.Log2");
 
+    internal BigInteger? Minimum(IOperation condition, IParameterSymbol input)
+        => _runtime.Integer(input.Type) is not null && Bound(condition) is (var operand, var comparison, var limit)
+            && IntegralOperand(operand) is IParameterReferenceOperation read && IsSame(read.Parameter, input)
+            ? comparison switch {
+                BinaryOperatorKind.GreaterThan => limit + BigInteger.One,
+                BinaryOperatorKind.GreaterThanOrEqual => limit,
+                _ => null,
+            }
+            : null;
+
     internal bool IsAtLeast(DataFlow flow, IOperation value, BigInteger minimum)
-        => flow.Guarded(value, (condition, outcome) => Bound(condition) is (var candidate, var kind, var limit)
+        => (IntegralOperand(value) is IInvocationOperation { TargetMethod: var method, Arguments: var arguments } && IsOneOf(method, _maximums)
+            && _runtime.Integer(method.ReturnType) is not null && arguments.Any(argument => _runtime.IntegerConstant(argument.Value) >= minimum))
+        || flow.Guarded(value, (condition, outcome) => Bound(condition) is (var candidate, var kind, var limit)
             && SameValue(flow, value, candidate) && (kind, outcome) switch {
                 (BinaryOperatorKind.GreaterThanOrEqual, true) or (BinaryOperatorKind.LessThan, false)
                     or (BinaryOperatorKind.Equals, true) or (BinaryOperatorKind.NotEquals, false) => limit >= minimum,
