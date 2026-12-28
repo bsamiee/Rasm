@@ -20,25 +20,36 @@ struct QueueClock: Sendable {
         let instant = now
         let wait = unsafe scheduling_clock_enter(scheduling_clock_of(queue), pace, instant, &claim)
         let committed = wait == 0 && (unsafe scheduling_clock_commit(scheduling_clock_of(queue), pace, instant, &claim) != 0)
-        let interval = min(wait, Double(max(pace.command, scheduling_pace.shared.command)))
+        let longest = Double(max(pace.command, scheduling_pace.shared.command))
+        let interval = wait > 0 ? min(wait, longest) : longest
         return (committed ? Turn(pace: pace, claim: claim, committed: instant) : nil, .seconds(interval))
     }
 
     func enter(_ stated: scheduling_pace) async throws(RenderingError) -> Turn {
         let pace = scheduling_pace_resolve(stated)
         let timeout = Duration.seconds(Double(pace.timeout))
-        let deadline = ContinuousClock.now + timeout
+        let entered = now
         func attempt() throws(RenderingError) -> (turn: Turn?, delay: Duration)? {
             try RenderingError.checkCancellation()
-            return ContinuousClock.now < deadline ? claim(pace) : nil
+            let left = unsafe scheduling_clock_remaining(scheduling_clock_of(queue), pace, entered, now)
+            return left > 0 ? claim(pace) : nil
         }
         while let next = try attempt() {
             switch next.turn {
             case let turn?: return turn
-            case nil: do { try await Task.sleep(until: min(deadline, ContinuousClock.now + next.delay), clock: .continuous) } catch { throw .cancelled }
+            case nil: do { try await Task.sleep(for: next.delay) } catch { throw .cancelled }
             }
         }
         throw .renderTimedOut(timeout)
+    }
+
+    func renew(_ turn: Turn) throws(RenderingError) -> Turn {
+        var claim = turn.claim
+        let instant = now
+        return switch unsafe scheduling_clock_commit(scheduling_clock_of(queue), turn.pace, instant, &claim) {
+        case 0: throw .renderTimedOut(.seconds(Double(turn.pace.timeout)))
+        default: Turn(pace: turn.pace, claim: claim, committed: instant)
+        }
     }
 
     func land(_ turn: Turn, after seconds: TimeInterval) { unsafe scheduling_clock_land(scheduling_clock_of(queue), turn.pace, now, turn.claim, seconds) }

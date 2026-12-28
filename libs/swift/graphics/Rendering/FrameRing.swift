@@ -231,21 +231,26 @@ public final class FrameRing: Sendable {
     }
 
     private func submit(_ request: SubmissionRequest, in turn: QueueClock.Turn, on slot: Int, _ encode: (inout PassGraph) throws(RenderingError) -> Void) throws(RenderingError) -> GPUSubmission {
-        do throws(RenderingError) { return try recorder.withLock { held throws(RenderingError) in try submit(request, in: turn, on: slot, with: &held, encode) } } catch {
+        var current = turn
+        do throws(RenderingError) { return try recorder.withLock { held throws(RenderingError) in try submit(request, in: &current, on: slot, with: &held, encode) } } catch {
             schedule.release(slot)
-            clock.leave(turn)
+            clock.leave(current)
             throw error
         }
     }
 
     private func submit(
-        _ request: SubmissionRequest, in turn: QueueClock.Turn, on index: Int, with held: inout Recorder, _ encode: (inout PassGraph) throws(RenderingError) -> Void
+        _ request: SubmissionRequest, in turn: inout QueueClock.Turn, on index: Int, with held: inout Recorder, _ encode: (inout PassGraph) throws(RenderingError) -> Void
     ) throws(RenderingError) -> GPUSubmission {
         let options = MTL4CommandBufferOptions()
         options.logState = logState
         var tracker = held.tracker
         tracker.beginSubmission(completedThrough: schedule.completedThrough.rawValue)
-        var slot = held.slots[index].take()!
+        var slot: FrameSlot =
+            switch held.slots[index].take() {
+            case let available?: consume available
+            case nil: throw .unavailable(.commandBuffer(index))
+            }
         slot.begin(label: request.label, options: options)
         var graph = PassGraph(commandQueue: commandQueue, slot: slot, tracker: tracker, history: history, fence: fence, passLimit: passLimit)
         let commands = graph.commandBuffer
@@ -253,6 +258,7 @@ public final class FrameRing: Sendable {
             defer { commands.endCommandBuffer() }
             try encode(&graph)
             let retentions = try graph.finish()
+            turn = try clock.renew(turn)
             let resident = try residency.hold(retentions)
             commands.useResidencySet(resident)
             return (retentions: retentions, resident: resident)
