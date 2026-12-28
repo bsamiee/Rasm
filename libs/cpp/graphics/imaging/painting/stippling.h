@@ -33,7 +33,10 @@ typedef struct SUBJECT(pattern) imaging_stipple {
         "Exponent on darkness by which dots gather. At 1 darkness is all distance, at 0 dots lie evenly and it is all size, and above 1 they crowd in the shadows. The ink stays as dark as the "
         "picture") USUAL(0.3F, 1.5F);
     float faint PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Darkness under which the paper stays bare") USUAL(0.0F, 0.1F);
-    float stretch PARAMETER(parameter_unit_one, 1.0F, __FLT_MAX__, "Length of a dot over its width, along the form") USUAL(1.0F, 4.0F);
+    float stretch PARAMETER(parameter_unit_one, 1.0F, __FLT_MAX__, "Length over width along the form in the light, or at every tone when dark stretch is zero") USUAL(1.0F, 4.0F);
+    float dark_stretch PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Length over width on black, from 1 for a dot. Zero uses one stretch and keeps the original placement") USUAL(0.0F, 12.0F);
+    float stretch_power PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Exponent on darkness between the two lengths. Above 1 delays the change into shadow. Zero uses 1") USUAL(0.25F, 4.0F);
+    float joining PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How closely tips meet when dark stretch is set. At 0 the gaps stretch with the marks, at 1 spacing is equal in all directions");
     float uniformity PARAMETER(parameter_unit_short_side, 0.0F, 1.0F, "Distance over which the direction of form is averaged") USUAL(0.001F, 0.02F);
     uint32_t seed SEED("Draw of the places dots start from");
     float interval SUPPLIED("Seconds since the frame before, for dots that stay on what moves");
@@ -46,11 +49,11 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_stipple_role : 
     imaging_stipple_role_sites MEANING("A texel for each dot: its place in pixels from the top left, below 0 where there is none, and the pixels of full darkness it stood for before its last move"),
     imaging_stipple_role_start MEANING("Sites to begin from in place of those of the last frame"),
     imaging_stipple_role_form MEANING("Direction of form as a structure tensor, for dots drawn out along another form than that of the picture"),
-    imaging_stipple_role_stamp MEANING("Shape of a dot in red over its square, drawn to the right"),
+    imaging_stipple_role_stamp MEANING("Ink in red over a square of any resolution, drawn to the right and stretched along the form"),
     imaging_stipple_role_motion MEANING("Motion that carries the dots of the frame before, which the stream of the run keeps. Without a stream every frame sets them anew")
 } imaging_stipple_role;
 
-static_assert(sizeof(imaging_stipple) == 96U + sizeof(shading_motion_field) && alignof(imaging_stipple) == 4U);
+static_assert(sizeof(imaging_stipple) == 108U + sizeof(shading_motion_field) && alignof(imaging_stipple) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
