@@ -47,15 +47,19 @@ class Cancellation {
 public:
     explicit Cancellation(rhino_cancellation asked) noexcept
         : asked_{asked} {
-        std::ranges::for_each(terminator(), [this](ON_Terminator& asking) {
-            asking.SetTerminationQueryCallbackFunction([](ON__UINT_PTR context) static noexcept { return std::bit_cast<const Cancellation*>(context)->poll(); }, std::bit_cast<ON__UINT_PTR>(this));
-        });
+        terminator_.SetTerminationQueryCallbackFunction([](ON__UINT_PTR context) static noexcept { return std::bit_cast<const Cancellation*>(context)->poll(); }, std::bit_cast<ON__UINT_PTR>(this));
     }
 
     Cancellation(Cancellation&&) = delete("ON_Terminator holds this address as its callback context");
     auto operator=(Cancellation&&) -> Cancellation& = delete("ON_Terminator holds this address as its callback context");
 
-    auto terminator() [[clang::lifetimebound]] -> std::optional<ON_Terminator&> { return asked_.requested == nullptr ? std::nullopt : std::optional<ON_Terminator&>{terminator_}; }
+    template <std::invocable<ON_Terminator*> Call>
+    auto run(Call call) -> std::invoke_result_t<Call&, ON_Terminator*> {
+        const auto active = [this] { return require(!requested(), Rhino_error::declined); };
+        return active().and_then([&] { return std::invoke(call, asked_.requested == nullptr ? nullptr : &terminator_); }).and_then([&](auto&&... made) {
+            return active().transform([&] { return (std::forward<decltype(made)>(made), ...); });
+        });
+    }
 
     auto requested() noexcept -> bool {
         const bool stopped = ON_Terminator::TerminationRequestedExpert(&terminator_, 0U);
