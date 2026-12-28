@@ -17,6 +17,7 @@
 #include "graphics/effects/water/surface.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
+#include "graphics/simulation/domain.hxx"
 #include "ocean.hxx"
 
 namespace graphics::simulation {
@@ -30,11 +31,9 @@ using scheduling::entry_within_limits;
 using scheduling::every;
 using scheduling::greatest_finite;
 using scheduling::least_normal;
-using scheduling::memory;
 using scheduling::Plan;
 using scheduling::Record;
 using scheduling::Resource;
-using scheduling::texture;
 using scheduling::within;
 using scheduling::within_limits;
 
@@ -236,19 +235,11 @@ auto moment_of(const simulation_ocean_frame& frame, const effect_water_bands& ba
 }
 
 auto raise(Plan& plan, simulation_ocean_role role, std::uint32_t side, std::uint32_t planes, Resource spectrum, const simulation_ocean_moment& moment) -> void {
-    constexpr auto threads = 32U;
-    const auto lanes = side / simulation_ocean_radix;
-    const auto lines = std::clamp(threads / lanes, 1U, side);
+    const Fourier_grid grid{.length = side, .rows = side, .planes = planes, .radix = simulation_ocean_radix};
     const auto maps = plan.result(role, {.kind = scheduling_resource_kind_planes, .format = scheduling_format_rgba16_float, .extent = {side, side, planes}});
     const std::vector constants{constant(simulation_ocean_constant_side, side), constant(simulation_ocean_constant_moving, role == simulation_ocean_role_motion)};
-    const auto pass = [&](const char* function) {
-        return scheduling_pass{
-            .function = function, .grid = {lanes, side, planes}, .group = {lanes, lines, 1U}, .cut = static_cast<scheduling_axis_flags>(scheduling_axis_flags_y | scheduling_axis_flags_z)
-        };
-    };
-    const auto scratch = memory(0U, std::uint64_t{2} * side * lines * sizeof(packed_float4));
-    plan.add(pass("simulation_ocean_rows"), {texture(0U, maps, scheduling_access_written), texture(1U, spectrum), scratch}, {.records = {Record{moment}}, .constants = constants});
-    plan.add(pass("simulation_ocean_columns"), {texture(0U, maps, scheduling_access_updated), scratch}, {.constants = constants});
+    grid.transform(plan, "simulation_ocean_rows", maps, spectrum, {.records = {Record{moment}}, .constants = constants});
+    grid.transform(plan, "simulation_ocean_columns", maps, maps, {.constants = constants});
 }
 
 auto advanced(const simulation_foam_frame& frame) -> simulation_foam_step {

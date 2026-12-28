@@ -42,14 +42,9 @@ auto dispersed(Plan& plan, const simulation_shallow_step& frame, Resource state,
 
     const auto spectrum = grid_of(scheduling_format_rgba32_float, cells);
     const auto transform = [&](Resource before, std::uint32_t axis, bool inverse) {
-        const auto size = cells[axis];
-        const auto rows = cells[1U - axis];
-        const auto lanes = std::max(size / simulation_ocean_radix, 1U);
-        const auto lines = std::min(rows, std::max(32U / lanes, 1U));
+        const Fourier_grid lines{.length = cells[axis], .rows = cells[1U - axis], .radix = simulation_ocean_radix};
         const auto after = plan.scratch(spectrum);
-        plan.add({.function = "simulation_shallow_transform", .grid = {lanes, rows, 1U}, .group = {lanes, lines, 1U}, .cut = scheduling_axis_flags_y},
-            {scheduling::texture(0U, after, scheduling_access_written), scheduling::texture(1U, before), scheduling::memory(0U, std::uint64_t{2U} * size * lines * sizeof(packed_float4))},
-            {.records = {Record{axis}, Record{inverse ? -1.0F : 1.0F}}});
+        lines.transform(plan, "simulation_shallow_transform", after, before, {.records = {Record{axis}, Record{inverse ? -1.0F : 1.0F}}});
         return after;
     };
     const auto residual = plan.run({.function = "simulation_shallow_residual"}, spectrum, {.resources = {split.solution, state}});
