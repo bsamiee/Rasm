@@ -404,26 +404,6 @@ struct Abraded {
 
 // --- [RELIEF]
 
-static inline auto undulating(const Strand_guide lay, const float wavelength, const float stretch, const uint field) -> Dual<2> {
-    const Dual_vector<2, 2> point{{{lay.along / (wavelength * stretch), lay.across / wavelength}}};
-    return perlin_noise(field)(placed(float2(0.0F), 1.0F).moved(point));
-}
-
-[[gnu::always_inline]] static inline auto undulating(const Surface_location at, const float direction, const float wavelength, const float stretch, const uint field, const Pattern_period period)
-    -> Dual<2> {
-    const Repeating_lattice tile = repeating(metal::float2x2(float2(wavelength * stretch, 0.0F), float2(0.0F, wavelength)), period.on(at), stretch == 1.0F ? 0.0F : direction);
-    const metal::float2x2 axes = metal::transpose(tile.inverse);
-    const int2 taken = metal::abs(tile.steps[0]) + metal::abs(tile.steps[1]);
-    const int area = metal::abs(tile.steps[0].x * tile.steps[1].y - tile.steps[0].y * tile.steps[1].x);
-    const int2 alone = metal::any(taken == 0) ? taken : int2(0);
-    const Dual_vector<2, 2> point{{{plane_axis(at, axes[0]), plane_axis(at, axes[1])}}};
-    return perlin_noise(field)(placed(float2(0.0F), 1.0F).tiled(area > 0 ? area / int2(tile.rows(), tile.columns()) : alone).moved(point));
-}
-
-[[gnu::always_inline]] static inline auto undulating(const Surface_location at, const float direction, const material_waviness wave, const uint field, const Pattern_period period) -> Dual<2> {
-    return wave.amplitude > 0.0F ? undulating(at, direction, wave.wavelength, wave.stretch, field, period) * wave.amplitude : Dual<2>(0.0F);
-}
-
 [[gnu::always_inline]] inline auto material_waviness::operator()(const Surface_location at, const float direction, const uint field) const -> Dual<2> {
     return amplitude > 0.0F ? undulation(lay_axes(direction, 1.0F) * at, wavelength * float3(stretch, 1.0F, 1.0F), field) * (amplitude / noise_reach) : Dual<2>();
 }
@@ -481,8 +461,6 @@ static inline auto loaded(const Dual<2> above, const float reach) -> Dual<2> {
     const float turns = repeat > 0.0F ? metal::floor(metal::dot(at.point, heading) / repeat) : 0.0F;
     return at.shifted(-heading * (turns * repeat));
 }
-
-[[gnu::always_inline]] static inline auto rolled(const Surface_location at, const material_lay lay) -> Surface_location { return lay.rolled(at); }
 
 inline auto material_tool_marks::steps() const -> Pattern_steps {
     const float set = cut.feed * float(metal::max(cut.teeth, 1U));
