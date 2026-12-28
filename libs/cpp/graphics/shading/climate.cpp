@@ -105,7 +105,8 @@ auto month_of(const shading_climate& climate, std::size_t month) -> Sums {
     const auto sunset = std::acos(std::clamp(-std::tan(latitude) * std::tan(declination), -1.0, 1.0));
     const auto rise = std::sin(latitude) * std::sin(declination);
     const auto reach = std::cos(latitude) * std::cos(declination);
-    const auto above = solar * day_seconds / std::numbers::pi * (1.0 + 0.033 * std::cos(turn)) * (sunset * rise + reach * std::sin(sunset));
+    const auto nearness = 1.0 + std::copysign(0.033, double{climate.latitude}) * std::cos(turn);
+    const auto above = solar * day_seconds / std::numbers::pi * nearness * (sunset * rise + reach * std::sin(sunset));
     const auto hours = 24.0 / std::numbers::pi * sunset;
     const auto shining = hours > 0.0 ? std::clamp(double{climate.sunshine} / months * (1.0 + double{climate.sunshine_season} * bright) / (month_days * hours), 0.0, 1.0) : 0.0;
     const auto clearness = 0.25 + 0.5 * shining;
