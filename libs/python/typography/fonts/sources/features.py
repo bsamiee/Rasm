@@ -1,7 +1,8 @@
 """Feature code of a source's lookups, written through ufo2ft's feature writer protocol beside the attachments it compiles from anchors."""
 
 from functools import partial, reduce
-from itertools import accumulate, islice, starmap
+from itertools import accumulate, islice, product, starmap
+import math
 from typing import ClassVar, override
 lazy from collections import Counter
 lazy from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
@@ -12,7 +13,7 @@ from fontTools.feaLib.builder import Builder
 import msgspec
 from ufo2ft.featureCompiler import FeatureCompiler
 lazy from fontTools.feaLib import ast
-lazy from fontTools.otlLib.builder import ChainContextPosBuilder, ChainContextSubstBuilder
+lazy from fontTools.otlLib.builder import ChainContextPosBuilder, ChainContextSubstBuilder, ChainContextualRule
 lazy from fontTools.ttLib.tables.otBase import BaseTable
 lazy from fontTools.unicodedata import ot_tags_from_script, OTTags
 lazy from ufo2ft.featureWriters import CursFeatureWriter, GdefFeatureWriter, MarkFeatureWriter
@@ -20,6 +21,7 @@ lazy from ufoLib2 import Font
 
 lazy from rasm.fonts.sources.glyphs import Source
 lazy from rasm.fonts.sources.lookups import Adjustment, ChainedAdjustment, ChainedSubstitution, Context, Lookup, Substitution, ValueRecord
+lazy from rasm.records.iterables import grouped
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -86,12 +88,23 @@ class _LayoutBuilder(Builder):
 
     @override
     def buildLookups_(self, tag: str) -> list[BaseTable]:
-        """Counts ten bytes for the head of each lookup and ten for each rule in an extension of its own. Past the reach, rules that name equal or disjoint classes take one subtable by class."""
+        """Counts ten bytes for the head of each lookup and ten for each subtable in an extension of its own. Past the reach, rules that name equal or disjoint classes take one subtable by class, and where those are too many as well, rules in a row take one by the parts their classes share."""
         lookups = [lookup for lookup in self.lookups_ if lookup.table == tag]
         contextual = [lookup for lookup in lookups if isinstance(lookup, ChainContextSubstBuilder | ChainContextPosBuilder)]
-        if 10 * (len(lookups) + sum(not rule.is_subtable_break for lookup in contextual for rule in lookup.rules)) > 0xFFFF:
+
+        def crowded(subtables: int, /) -> bool:
+            return 10 * (len(lookups) + subtables) > 0xFFFF
+
+        if crowded(sum(not rule.is_subtable_break for lookup in contextual for rule in lookup.rules)):
+            shared = crowded(sum(len(lookup.rulesets()) for lookup in contextual))
             for lookup in contextual:
                 vars(lookup)["getCompiledSize_"] = partial(_fewest, lookup.getCompiledSize_)
+                if shared:
+                    groups = tuple(_shared(tuple(rule for rule in lookup.rules if not rule.is_subtable_break), 64))
+                    lookup.rules.clear()
+                    for group in groups:
+                        lookup.rules.extend(group)
+                        lookup.add_subtable_break(lookup.location)
         return list(super().buildLookups_(tag))
 
 
@@ -99,8 +112,29 @@ class _LayoutBuilder(Builder):
 
 
 def _fewest(size: Callable[[list[BaseTable]], int], held: list[BaseTable], /) -> tuple[int, int]:
-    """Measure fontTools picks the least form of a contextual lookup by: its subtables, then its bytes."""
-    return len(held), size(held)
+    """Measure fontTools picks the least form of a contextual lookup by: its subtables, then its bytes, which more than one subtable never compete by."""
+    return len(held), size(held) if len(held) == 1 else 0
+
+
+def _shared(rules: tuple[ChainContextualRule, ...], most: int, /) -> Iterator[tuple[ChainContextualRule, ...]]:
+    """Parts consecutive rules into groups one subtable matches by class, each class spelled by the parts it shares with the others of its group, as long as that makes no more rules of a group than asked. A rule alone keeps its classes."""
+    if len(rules) == 1:
+        yield rules
+        return
+    if len(rules) <= most:
+        parts = tuple(_parts(frozenset(held) for rule in rules for held in rule[column]) for column in range(3))
+        spelled = tuple(tuple(tuple(tuple(part for part in shares if part <= frozenset(held)) for held in classes) for shares, classes in zip(parts, rule[:3], strict=True)) for rule in rules)
+        if sum(math.prod(len(choices) for classes in rule for choices in classes) for rule in spelled) <= most:
+            yield tuple(rule._replace(prefix=prefix, glyphs=glyphs, suffix=suffix) for rule, held in zip(rules, spelled, strict=True) for prefix, glyphs, suffix in product(*starmap(product, held)))
+            return
+    half = len(rules) // 2
+    yield from (*_shared(rules[:half], most), *_shared(rules[half:], most))
+
+
+def _parts(classes: Iterable[frozenset[str]], /) -> tuple[frozenset[str], ...]:
+    """Largest sets of glyphs that no class divides."""
+    members = grouped((glyph, place) for place, held in enumerate(dict.fromkeys(classes)) for glyph in sorted(held))
+    return tuple(map(frozenset, grouped((places, glyph) for glyph, places in members.items()).values()))
 
 
 def _blocks(name: str, lookup: Lookup, /) -> tuple[ast.LookupBlock, ...]:

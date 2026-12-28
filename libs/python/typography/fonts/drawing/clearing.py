@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 from functools import cache, cached_property, reduce
-lazy from collections.abc import Callable, Iterable, Iterator, Mapping
+lazy from collections.abc import Callable, Container, Iterable, Iterator, Mapping
 lazy import copy
 lazy from itertools import accumulate, groupby, permutations, product
 lazy import math
@@ -20,7 +20,7 @@ lazy from ufo2ft.featureWriters.markFeatureWriter import LIGA_SEPARATOR, MARK_PR
 
 lazy from rasm.fonts.drawing import measures
 lazy from rasm.fonts.faces import Face
-lazy from rasm.fonts.sources.glyphs import Glyph, Role, Side, Source
+lazy from rasm.fonts.sources.glyphs import Anchor, Glyph, Role, Side, Source
 lazy from rasm.fonts.sources.lookups import Adjustment, ChainedAdjustment, ChainedSubstitution, Context, Substitution, ValueRecord
 lazy from rasm.fonts.sources.outlines import Box, Outline
 lazy from rasm.records.faults import Outcome
@@ -73,14 +73,18 @@ class _Seat:
 
 @dataclass(frozen=True, kw_only=True, eq=False)
 class _Obstacle:
-    """Neighbor a run of marks would come too near to, bare or for the marks of a kind on it, with the moves that clear it, the one taken, and the height its rule goes before."""
+    """Neighbor a run of marks would come too near to, bare or for the marks of a kind on it, with the moves that clear it, the one taken, the height its rule goes before, and whether the rule of fewer marks takes the run there."""
 
     letter: int
     marks: tuple[str, ...] | None
     clear: NDArray[numpy.bool]
     move: int = 0
     over: float = 0.0
+    led: bool = False
 
+
+type _Neighbor = tuple[int, tuple[str, ...] | None]
+type _Beside = dict[_Neighbor, _Obstacle]
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -98,14 +102,14 @@ def cleared(source: Source, face: Face, /) -> Outcome[Source]:
 def parted(source: Source, face: Face, /) -> Source:
     """Moves dots off the letters joined to theirs and off the dots of those, in `calt` forms of the letters, a letter between two others clear of both.
 
-    Dots slide inside their letter. Those already wider than it go a quarter of their width farther out.
+    Dots slide inside their letter or a quarter of their width past it, and go up or down by as much as takes them past another row of their height. Marks on that side of the letter stay off them.
 
     Returns:
         The source with the forms and the lookups that set them, dots over the letters before dots under them.
     """
     drawn = tuple(source.drawn(glyph.name.text) for glyph in (*source.by_role(Role.LETTER), *_ligatures(source)) if source.bounds(glyph.name.text))
     line = _Line(glyphs=drawn, kerns={False: {}, True: {}}, upem=source.upem, clearance=face.proportions.joined_dot_gap * source.upem)
-    nuqta = measures.nuqta(source, face.dotted).area
+    nuqta, clearance = measures.nuqta(source, face.dotted).area, face.proportions.clearance * source.upem
     order = max((lookup.order for lookup in source.lookups), default=0) + 1
 
     def moved(held: Source, side: Side, /) -> Source:
@@ -119,9 +123,11 @@ def parted(source: Source, face: Face, /) -> Source:
                 name=copy.replace(held.named[form].name, suffixes=(*held.named[form].name.suffixes, f"calt{index}")),
                 codes=frozenset(),
                 components=(),
-                outline=_shifted(held.drawn(form).outline, line.glyphs[owner], side, nuqta, move),
+                outline=kept + dots,
+                anchors=tuple(_followed_by(anchor, side, dots, clearance) if move[1] else anchor for anchor in held.named[form].anchors),
             )
             for index, (form, owner, move) in enumerate(((form, owner, move) for owner, move in named for form in forms[line.names[owner]]), count + 1)
+            for kept, dots in (_shifted(held.drawn(form).outline, line.glyphs[owner], side, nuqta, move),)
         }
         done = held.replaced(*alternates.values())
         variants = grouped((_base(glyph), glyph.name.text) for glyph in done.glyphs)
@@ -169,11 +175,18 @@ def _dots(glyph: Glyph, side: Side, nuqta: float, /) -> tuple[Outline, Outline]:
     return sum(others, start=body), sum(chosen, start=Outline())
 
 
-def _shifted(outline: Outline, letter: Glyph, side: Side, nuqta: float, move: tuple[int, int], /) -> Outline:
-    """Drawing of a form of a letter with its dots of a side moved, dots of the other side left where the form has them."""
+def _shifted(outline: Outline, letter: Glyph, side: Side, nuqta: float, move: tuple[int, int], /) -> tuple[Outline, Outline]:
+    """Drawing of a form of a letter without its dots of a side, dots of the other side left where the form has them, and those dots moved."""
     _, own = _dots(letter, side, nuqta)
     kept, _ = _dots(copy.replace(letter, outline=outline), side, nuqta)
-    return kept + own.shifted(*move)
+    return kept, own.shifted(*move)
+
+
+def _followed_by(anchor: Anchor, side: Side, dots: Outline, clearance: float, /) -> Anchor:
+    """Anchor for the marks of a side past the dots beside them, any other as it is."""
+    if dots.bounds is None or not anchor.name.startswith(side):
+        return anchor
+    return copy.replace(anchor, y=max(anchor.y, dots.bounds.ymax + clearance) if side is Side.ABOVE else min(anchor.y, dots.bounds.ymin - clearance))
 
 
 def _dotted(line: _Line, side: Side, nuqta: float, gap: float, /) -> tuple[tuple[frozenset[int], tuple[frozenset[int], frozenset[int]], tuple[int, int]], ...]:
@@ -185,10 +198,10 @@ def _dotted(line: _Line, side: Side, nuqta: float, gap: float, /) -> tuple[tuple
 
     def seated(owner: int, dots: Outline, /) -> _Seat:
         region, box, unit = dots.region, dots.bounds or Box(0.0, 0.0, 0.0, 0.0), line.clearance or 1.0
-        steps = unit * numpy.unique(numpy.outer((1.0, 1.5), 2.0 ** numpy.arange(8)).round())
-        left, right = (inside if inside >= 0.0 else box.width / 4 for inside in (box.xmin, line.glyphs[owner].advance - box.xmax))
+        steps = unit * numpy.unique(numpy.outer((1.0, 1.25, 1.5, 1.75), 2.0 ** numpy.arange(8)).round())
+        left, right = (max(inside, box.width / 4) for inside in (box.xmin, line.glyphs[owner].advance - box.xmax))
         across = numpy.concatenate((numpy.zeros(1), -steps[steps <= left], steps[steps <= right]))
-        up = numpy.concatenate((numpy.zeros(1), steps[steps <= box.height * 1.01]))
+        up = numpy.unique((0.0, *steps[steps <= box.height * 1.01], unit * math.ceil(box.height / unit + 1)))
         moves = numpy.stack((numpy.repeat(across, len(up)), sign * numpy.tile(up, len(across))), axis=1)
         ordered = moves[numpy.abs(moves).sum(axis=1).argsort(kind="stable")]
         apart = min(gap, shapely.distance(still[owner], region)) - 1
@@ -202,15 +215,20 @@ def _dotted(line: _Line, side: Side, nuqta: float, gap: float, /) -> tuple[tuple
         form = line.glyphs[owner].name.form
         return (letters, places[True]) if (form.left if after else form.right) else (letters[:0], places[True][:0])
 
-    def kept_off(area: shapely.Geometry, grown: tuple[NDArray[numpy.object_], NDArray[numpy.object_]], places: NDArray[numpy.float64], moves: NDArray[numpy.float64], /) -> NDArray[numpy.bool]:
-        """Whether each move keeps the gap off each neighbor, or off its outline alone where none does."""
-        wide, touching = (_open(area, held, places, moves) for held in grown)
-        return numpy.where(wide.any(axis=1, keepdims=True), wide, touching)
+    def short(seat: _Seat, /) -> NDArray[numpy.bool]:
+        """Whether each move goes up or down by no more than the height of the dots."""
+        _, low, _, high = seat.areas[True].bounds
+        return numpy.abs(seat.moves[:, 1]) <= (high - low) * 1.01
+
+    def kept_off(seat: _Seat, letters: NDArray[numpy.intp], places: NDArray[numpy.float64], /, *, after: bool) -> NDArray[numpy.bool]:
+        """Whether each move keeps the gap off each neighbor, or off its outline alone where no short one does."""
+        wide, touching = (_open(seat.areas[after], held[letters], places, seat.moves) for held in (near, bare))
+        return numpy.where((wide & short(seat)).any(axis=1, keepdims=True), wide, touching)
 
     def faced(owner: int, seat: _Seat, /, *, after: bool) -> _Facing:
         letters, places = beside(owner, after=after)
         free = _open(seat.areas[after], near[letters], places, seat.moves[:1])[:, 0]
-        rows = kept_off(seat.areas[after], (near[letters[~free]], bare[letters[~free]]), places[~free], seat.moves)
+        rows = kept_off(seat, letters[~free], places[~free], after=after)
         return _Facing(
             letters=letters,
             places={False: places, True: places},
@@ -244,9 +262,9 @@ def _dotted(line: _Line, side: Side, nuqta: float, gap: float, /) -> tuple[tuple
             if _open(seat.areas[after], _grown(held[:1], line.clearance), place[None], mine[:1]).all():
                 continue
             wide, swept = _grown(held, line.clearance), _grown(held, 2.0)
-            body = kept_off(seat.areas[after], (near[[letter]], bare[[letter]]), place[None], seat.moves)[0]
+            body, close = kept_off(seat, numpy.array([letter]), place[None], after=after)[0], short(seat)
             rows = [body & _open(seat.areas[after], grown[[index]], place[None], seat.moves)[0] for grown, index in ((wide, 1), (wide, 0), (swept, 1), (swept, 0))]
-            yield letter, _Obstacle(letter=letter, marks=("",), clear=next((row for row in rows if row.any()), rows[-1]))
+            yield letter, _Obstacle(letter=letter, marks=("",), clear=next((row for within in (close, ~close) for row in rows if (row & within).any()), rows[-1]))
 
     meetings = {
         (owner, after): dict(zip(found, _settled(seat, facing[after][owner], facing[not after][owner], tuple(found.values())), strict=True))
@@ -269,9 +287,32 @@ def _dotted(line: _Line, side: Side, nuqta: float, gap: float, /) -> tuple[tuple
         }
         return tuple(({obstacle.letter: obstacle for obstacle in facing[after][owner].obstacles} | meeting).values())
 
+    held = {(owner, after): own(owner, after=after) for owner in seats for after in (False, True)}
+    dotted = [seats[index].areas[True] if index in seats else shapely.Point() for index in range(len(line.glyphs))]
+    spaced, inked = (_grown(dotted, distance) for distance in (line.clearance, 2.0))
+
+    def faces(owner: int, seat: _Seat, /, *, after: bool) -> Iterator[tuple[_Obstacle, tuple[NDArray[numpy.bool], ...]]]:
+        """Obstacles on one side and the letters there that a move off the other side comes too near to, each with the moves that keep the gap off it and off its dots where they stand, and those that keep off both outlines."""
+        moves = list(dict.fromkeys(obstacle.move for obstacle in held[owner, not after]))
+        letters, places = beside(owner, after=after)
+        if not len(letters):
+            return
+        obstacles = {obstacle.letter: obstacle for obstacle in held[owner, after]}
+        stood = [next((seats[letter].moves[obstacle.move] for obstacle in held.get((letter, not after), ()) if obstacle.letter == owner), numpy.zeros(2)) for letter in letters.tolist()]
+        spots = places + numpy.array(stood)
+        met = ~(_open(seat.areas[after], near[letters], places, seat.moves[moves]) & _open(seat.areas[after], spaced[letters], spots, seat.moves[moves])).all(axis=1)
+        chosen = met | numpy.isin(letters, list(obstacles))
+        rows = tuple(
+            _open(seat.areas[after], body[letters[chosen]], places[chosen], seat.moves) & _open(seat.areas[after], dots[letters[chosen]], spots[chosen], seat.moves)
+            for body, dots in ((near, spaced), (bare, inked))
+        )
+        for place, letter in enumerate(letters[chosen].tolist()):
+            wide, touching = (row[place] for row in rows)
+            yield obstacles.get(letter, _Obstacle(letter=letter, marks=None, clear=touching)), (wide, touching)
+
     def ruled(owner: int, seat: _Seat, /) -> Iterator[tuple[tuple[int, tuple[bool, ...], tuple[int, int]], tuple[int, ...]]]:
-        """Moves of a letter for each neighbor and for each pair of them one move does not serve, by their place in the order."""
-        sides = {after: own(owner, after=after) for after in (False, True)}
+        """Moves of a letter for each neighbor and for each pair of them one move does not serve, by their place in the order. A pair keeps the gap up to twice as far as the one move goes, and at any distance where that move touches."""
+        sides, reach = {after: held[owner, after] for after in (False, True)}, numpy.abs(seat.moves).sum(axis=1)
 
         def spelled(move: int, /) -> tuple[int, int]:
             across, up = seat.moves[move].tolist()
@@ -284,11 +325,10 @@ def _dotted(line: _Line, side: Side, nuqta: float, gap: float, /) -> tuple[tuple
             for obstacle in obstacles:
                 if obstacle.move:
                     yield (height(obstacle)[0], (after,), spelled(obstacle.move)), (owner, obstacle.letter)
-        reached = {after: _reached(line, seat, facing[after][owner], tuple(obstacle.move for obstacle in sides[not after]), after=after) for after in (False, True)}
-        for one, two in product(*((*sides[after], *reached[after]) for after in (False, True))):
-            won, lost = (one, two) if height(one) <= height(two) else (two, one)
-            joint = one.clear & two.clear
-            if not lost.clear[won.move] and joint.any():
+        for (one, before), (two, behind) in product(*(tuple(faces(owner, seat, after=after)) for after in (False, True))):
+            won, (wide, touching) = min(one, two, key=height).move, (first & second for first, second in zip(before, behind, strict=True))
+            joint = next((held for held in (wide & (reach <= 2.0 * reach[won]), *(() if touching[won] else (wide, touching))) if held.any()), None)
+            if joint is not None and not joint[won]:
                 yield (-(1 << 20), (False, True), spelled(int(joint.argmax()))), (owner, one.letter, two.letter)
 
     shared = grouped(entry for owner, seat in seats.items() for entry in ruled(owner, seat))
@@ -337,10 +377,12 @@ def _lifted(source: Source, face: Face, line: _Line, side: Side, /) -> tuple[Cha
     seats = _seats(line, side, *_kinds(source, face, side, feet))
     seen = {after: _faced(face, line, seats, after=after) for after in (False, True)}
     tiers = grouped((tier, name) for name, tier in feet.items()) | {"any": tuple(feet)}
-    facing = {
+    settled = {
         after: tuple(copy.replace(near, obstacles=_settled(seat, near, far, near.obstacles)) for seat, near, far in zip(seats, seen[after], seen[not after], strict=True)) for after in (False, True)
     }
-    rules = tuple(_rules(source, line, seats, facing, _meetings(face, line, seats, facing), tiers, face.proportions.mark_depth))
+    led = _led(seats, settled, {})
+    facing = settled | {False: tuple(copy.replace(near, obstacles=tuple(held[obstacle.letter, None] for obstacle in near.obstacles)) for near, held in zip(settled[False], led, strict=True))}
+    rules = tuple(_rules(source, line, seats, facing, _meetings(face, line, seats, facing), tiers, _threes(source, face, side, feet), face.proportions.mark_depth))
     return (ChainedAdjustment(features=frozendict(mark=frozendict()), mark_filtering=frozenset(feet), rules=rules),) if rules else ()
 
 
@@ -351,8 +393,7 @@ def _kinds(source: Source, face: Face, side: Side, feet: Mapping[str, str], /) -
     """Area the marks of each kind cover about the foot of the first, for every reading mark of the script and every run of marks the face's texts hold, and the area of vowels alone by how many stand on each other."""
     script, corpus, depth = face.script, face.coverage.corpus, face.proportions.mark_depth
     texts = (*corpus.vowels, *corpus.mark_stacks, *corpus.word_runs)
-    typed = ("".join(run) for text in texts for marked, run in groupby(text, lambda character: unicodedata.category(character) == "Mn") if marked)
-    held = {tuple(source.key(ord(character)) for character in _stacked(run) if Side.of(ord(character)) is side)[:depth] for run in typed}
+    held = {_marks(source, side, run)[:depth] for text in texts for marked, run in _runs(text) if marked}
     runs = sorted({(source.key(code),) for code in script.marks} | held)
 
     def drawn(run: tuple[str, ...], /) -> shapely.Geometry:
@@ -363,6 +404,24 @@ def _kinds(source: Source, face: Face, side: Side, feet: Mapping[str, str], /) -
     placed = tuple((tuple(feet[name] for name in run), drawn(run)) for run in runs if run and all(name in feet for name in run))
     kinds, vowels = grouped((_kind(tiers), area) for tiers, area in placed), grouped((len(tiers), area) for tiers, area in placed if not any(tiers))
     return {kind: shapely.simplify(shapely.union_all(areas), 1.0) for kind, areas in kinds.items()}, tuple(shapely.union_all(areas) for _, areas in sorted(vowels.items()))
+
+
+def _threes(source: Source, face: Face, side: Side, feet: Mapping[str, str], /) -> frozenset[tuple[tuple[str, ...], ...]]:
+    """Kinds of marks on three letters in a row, as the words of the face's texts hold them."""
+    runs = (tuple(_runs(text)) for text in face.coverage.corpus.word_runs)
+    rows = (row for held in runs for row in zip(*(held[start:] for start in range(5)), strict=False) if row[0][0] and len(row[1][1]) == len(row[3][1]) == 1)
+    threes = (tuple(_marks(source, side, run)[: face.proportions.mark_depth] for _, run in row[::2]) for row in rows)
+    return frozenset(tuple(_kind(tuple(feet[name] for name in run)) for run in three) for three in threes if all(run and all(name in feet for name in run) for run in three))
+
+
+def _runs(text: str, /) -> Iterator[tuple[bool, str]]:
+    """Runs of letters and of marks a text alternates between, with whether each is of marks."""
+    return ((marked, "".join(run)) for marked, run in groupby(text, lambda character: unicodedata.category(character) == "Mn"))
+
+
+def _marks(source: Source, side: Side, run: str, /) -> tuple[str, ...]:
+    """Names of the marks of a side in a run of marks, in the order HarfBuzz sets them."""
+    return tuple(source.key(ord(character)) for character in _stacked(run) if Side.of(ord(character)) is side)
 
 
 def _kind(tiers: tuple[str, ...], /) -> tuple[str, ...]:
@@ -508,6 +567,38 @@ def _settled(seat: _Seat, facing: _Facing, beyond: _Facing, obstacles: tuple[_Ob
     return tuple(copy.replace(needed[1], move=shared(moves, needed)) for needed in least)
 
 
+def _led(seats: tuple[_Seat, ...], facing: Mapping[bool, tuple[_Facing, ...]], meetings: Mapping[tuple[int, bool], tuple[_Obstacle, ...]], /) -> tuple[_Beside, ...]:
+    """Obstacles before each seat with the move its marks make there. The rule of fewer marks takes a longer run as well, so the run keeps that move where it serves, and has a rule of its own where it does not."""
+    runs = grouped(((seat.owner, seat.kind[0]), index) for index, seat in enumerate(seats))
+
+    @cache
+    def led(index: int, /) -> _Beside:
+        seat, safe = seats[index], facing[True][index].safe
+        own = {(obstacle.letter, obstacle.marks): obstacle for obstacle in (*meetings.get((index, False), ()), *facing[False][index].obstacles)}
+        shorter = () if any(seat.rest[: len(seat.kind)]) else tuple(lead for lead in runs[seat.owner, seat.kind[0]] if len(seats[lead].kind) < len(seat.kind))
+        still = _Obstacle(letter=seat.owner, marks=None, clear=numpy.ones(len(seat.moves), dtype=numpy.bool))
+        places = {tuple(move): place for place, move in enumerate(seat.moves.tolist())}
+
+        def stands(lead: int, key: _Neighbor, /) -> int | None:
+            """Move of this seat that fewer marks on its letter make beside a neighbor, `None` where this one has no such move."""
+            held = led(lead).get(key, led(lead).get((key[0], None)))
+            return 0 if held is None else places.get(tuple(seats[lead].moves[held.move].tolist()))
+
+        def kept(key: _Neighbor, /) -> _Obstacle:
+            """Obstacle with the move of the fewer marks where all of them make one that serves, else with its own."""
+            asked = copy.replace(own.get(key, own.get((key[0], None), still)), letter=key[0], marks=key[1], led=False)
+            move, *others = {stands(lead, key) for lead in shorter}
+            if move is None or others or not (move == asked.move or (key in own and asked.clear[move] and safe()[move])):
+                return asked
+            return copy.replace(asked, move=move, led=True)
+
+        found = {key: kept(key) for key in dict.fromkeys((*own, *(key for lead in shorter for key in led(lead))))} if shorter else own
+        ruled = {letter for (letter, marks), obstacle in found.items() if marks is None and not obstacle.led}
+        return {key: obstacle for key, obstacle in found.items() if key in own or obstacle.led or key[0] not in ruled or key[1] is None or any(key[1])}
+
+    return tuple(map(led, range(len(seats))))
+
+
 def _meetings(face: Face, line: _Line, seats: tuple[_Seat, ...], facing: Mapping[bool, tuple[_Facing, ...]], /) -> dict[tuple[int, bool], tuple[_Obstacle, ...]]:
     """Finds marks of two neighbors that meet where their letters leave them. A wide mark ends its word but for the silent letter a tanwin leans on, signs meet others on a space or a small letter alone, and a stack of three meets single vowels.
 
@@ -580,7 +671,7 @@ def _meetings(face: Face, line: _Line, seats: tuple[_Seat, ...], facing: Mapping
             return spared if farther and near.lifts[farther] <= near.lifts[least] and length[farther] <= 1.5 * length[least] else row
 
         obstacles = tuple(
-            _Obstacle(letter=letter, marks=seats[other].kind, clear=widest(row, spared)) for other, letter, row, spared in zip(others, owners[partners].tolist(), clear, sparing, strict=True)
+            _Obstacle(letter=letter, marks=seats[other].kind, clear=widest(clear[row], sparing[row])) for row, (other, letter) in enumerate(zip(others, owners[partners].tolist(), strict=True))
         )
         return dict(zip(others, _settled(seat, near, facing[not after][me], obstacles), strict=True))
 
@@ -611,10 +702,11 @@ class _Rule(msgspec.Struct, frozen=True):
     height: int
 
     @property
-    def rank(self) -> tuple[int, bool, int, int, int, bool, tuple[bool, ...]]:
-        """Place among the rules, of which the first that fits applies: more marks before fewer, both neighbors before one, then the highest move, which clears either side, a marked neighbor before a bare one, and the letter before."""
+    def rank(self) -> tuple[int, bool, int, tuple[int, int], int, int, bool, tuple[bool, ...]]:
+        """Place among the rules, of which the first that fits applies: more marks before fewer, both neighbors before one and of those the ones that name more marks, then the highest move, which clears either side, a marked neighbor before a bare one, and the letter before."""
         marks = tuple(tier for _, held in self.beside for tier in held or ())
-        return -len(self.kind), "any" in self.kind, -len(self.beside), -self.height, -len(marks), "any" in marks, tuple(after for after, _ in self.beside)
+        named = (-sum(held is not None for _, held in self.beside), -len(marks)) if len(self.beside) > 1 else (0, 0)
+        return -len(self.kind), "any" in self.kind, -len(self.beside), named, -self.height, -len(marks), "any" in marks, tuple(after for after, _ in self.beside)
 
 
 def _rules(
@@ -624,19 +716,17 @@ def _rules(
     facing: Mapping[bool, tuple[_Facing, ...]],
     meetings: Mapping[tuple[int, bool], tuple[_Obstacle, ...]],
     tiers: Mapping[str, tuple[str, ...]],
+    threes: Container[tuple[tuple[str, ...], ...]],
     depth: int,
     /,
 ) -> Iterator[Context[ValueRecord | None]]:
-    """Writes the moves of every seat, letters and neighbors of one move together."""
+    """Writes the moves of every seat, letters and neighbors of one move together, and those between two marked neighbors for the kinds the face's texts set in a row."""
     variants = grouped((_base(glyph), glyph.name.text) for glyph in source.glyphs if _alternate(glyph))
-    singles = {(seat.owner, seat.kind): index for index, seat in enumerate(seats) if len(seat.kind) == 1}
+    before = _led(seats, facing, meetings)
     stacks = sorted({seat.kind for seat in seats if len(seat.kind) == 2 and not seat.kind[0]})
 
     def named(letters: Iterable[int], /) -> tuple[str, ...]:
         return tuple(name for letter in sorted(letters) for held in (line.names[letter],) for name in (held, *variants.get(held, ())))
-
-    def beside(index: int, /, *, after: bool) -> dict[tuple[int, tuple[str, ...] | None], _Obstacle]:
-        return {(obstacle.letter, obstacle.marks): obstacle for obstacle in (*meetings.get((index, after), ()), *facing[after][index].obstacles)}
 
     def moved(index: int, seat: _Seat, /) -> Iterator[tuple[_Rule, tuple[int, ...]]]:
         """Rules of a seat with its letter and the neighbors of each. A rule for one mark also takes the first of a stack, so a longer run has one of its own only where that move does not serve it."""
@@ -652,34 +742,23 @@ def _rules(
         if len(seat.kind) == depth and seat.rest[-1] != seat.rest[0]:
             yield _Rule(kind=(*seat.kind, "any"), rest=seat.rest, beside=(), move=(0, 0), height=0), (seat.owner,)
 
-        own = {after: beside(index, after=after) for after in facing}
+        behind = {(obstacle.letter, obstacle.marks): obstacle for obstacle in (*meetings.get((index, True), ()), *facing[True][index].obstacles)}
         still = _Obstacle(letter=seat.owner, marks=None, clear=numpy.ones(len(seat.moves), dtype=numpy.bool))
-        stacked = tuple(
-            copy.replace(own[True].get((letter, None), still), letter=letter, marks=stack, over=abs(float(seat.moves[obstacle.move][1])))
-            for (letter, marks), obstacle in own[True].items()
-            if marks == ("",)
-            for stack in stacks
-            if (letter, stack) not in own[True]
+        lifts = {letter: abs(float(seat.moves[obstacle.move][1])) for (letter, marks), obstacle in behind.items() if marks == ("",)}
+        stacked = (
+            *(copy.replace(obstacle, over=lifts.get(letter, 0.0)) if len(marks or ()) > 1 and marks and not marks[0] else obstacle for (letter, marks), obstacle in behind.items()),
+            *(copy.replace(behind.get((letter, None), still), letter=letter, marks=stack, over=lift) for letter, lift in lifts.items() for stack in stacks if (letter, stack) not in behind),
         )
-        single, places = singles.get((seat.owner, seat.kind[:1]), index), {tuple(move): place for place, move in enumerate(seat.moves.tolist())}
-        shorter = (
-            {}
-            if single == index or any(seat.rest[: len(seat.kind)])
-            else {key: places.get(tuple(seats[single].moves[obstacle.move].tolist())) for key, obstacle in beside(single, after=False).items()}
-        )
-        served = {key for key, move in shorter.items() if move is not None and facing[True][index].safe()[move] and own[False].get(key, still).clear[move]}
-        kept = tuple(copy.replace(still, letter=letter, marks=marks) for letter, marks in shorter.keys() - served - own[False].keys())
-        held = {False: (*own[False].values(), *kept), True: (*own[True].values(), *stacked)}
-        yield from (rule(obstacle.move, (after, obstacle)) for after, obstacles in held.items() for obstacle in obstacles if after or (obstacle.letter, obstacle.marks) not in served)
+        held = {False: tuple(before[index].values()), True: stacked}
+        yield from (rule(obstacle.move, (after, obstacle)) for after, obstacles in held.items() for obstacle in obstacles if not obstacle.led)
 
-        reached = {after: _reached(line, seat, facing[after][index], tuple(obstacle.move for obstacle in held[not after]), after=after) for after in facing}
-        for one, two in product(*((*held[after], *reached[after]) for after in facing)):
-            if (one.marks is None or two.marks is None) and max(len(one.marks or ()), len(two.marks or ())) < 2:
-                first, second = (rule(obstacle.move, (after, obstacle))[0].rank for after, obstacle in ((False, one), (True, two)))
-                won, lost = (one, two) if first < second and (one.letter, one.marks) not in served else (two, one)
-                joint = one.clear & two.clear
-                if not lost.clear[won.move]:
-                    yield rule(int(joint.argmax()) if joint.any() else won.move, (False, one), (True, two))
+        sides = {after: (*held[after], *_reached(line, seat, facing[after][index], tuple(obstacle.move for obstacle in held[not after]), after=after)) for after in held}
+        ranks = {
+            after: [(int(obstacle.led) if place < len(held[after]) else 2, rule(obstacle.move, (after, obstacle))[0].rank) for place, obstacle in enumerate(side)] for after, side in sides.items()
+        }
+        order = {rank: place for place, rank in enumerate(sorted({*ranks[False], *ranks[True]}))}
+        first, second = ([order[rank] for rank in ranks[after]] for after in (False, True))
+        yield from (rule(move, (False, one), (True, two)) for one, two, move in _between(seat.kind, (sides[False], sides[True]), (first, second), threes))
 
     shared = grouped(entry for index, seat in enumerate(seats) for entry in moved(index, seat))
     for rule, rows in sorted(shared.items(), key=lambda entry: (entry[0].rank, repr(entry[0]))):
@@ -693,6 +772,28 @@ def _rules(
                     input=((named(owners), None), *zip((tiers[tier] for tier in rule.kind), values, strict=True)),
                     lookahead=sides.get(True, ()),
                 )
+
+
+def _between(
+    kind: tuple[str, ...], sides: tuple[tuple[_Obstacle, ...], tuple[_Obstacle, ...]], order: tuple[list[int], list[int]], threes: Container[tuple[tuple[str, ...], ...]], /
+) -> Iterator[tuple[_Obstacle, _Obstacle, int]]:
+    """Pairs of a neighbor before and one after that the first rule to apply does not clear both of, with the move for them: one clear of both, else the one that applies. A stack after a letter opens like a single mark, so it takes a pair of its own wherever the single one does."""
+    if not all(sides):
+        return
+    before, after = sides
+    clear = tuple(numpy.array([obstacle.clear for obstacle in side]) for side in sides)
+    won = numpy.array(order[0])[:, None] < numpy.array(order[1])
+    crossed = ~numpy.where(won, clear[1][:, [obstacle.move for obstacle in before]].T, clear[0][:, [obstacle.move for obstacle in after]])
+    marks = tuple(list(dict.fromkeys(obstacle.marks for obstacle in side)) for side in sides)
+    cells = numpy.ix_(*([held.index(obstacle.marks) for obstacle in side] for held, side in zip(marks, sides, strict=True)))
+    set_in_a_row = numpy.array([[None in {one, two} or (one, kind, two) in threes for two in marks[1]] for one in marks[0]])[cells]
+    single = numpy.array([[None not in {one, two} or max(len(one or ()), len(two or ())) < 2 for two in marks[1]] for one in marks[0]])[cells]
+    apart = crossed & set_in_a_row & single
+    heads = {obstacle.letter: place for place, obstacle in enumerate(after) if obstacle.marks == ("",)}
+    opened = apart[:, [heads.get(obstacle.letter, place) if obstacle.marks and not obstacle.marks[0] else place for place, obstacle in enumerate(after)]]
+    for at, to in numpy.argwhere(apart | (opened & set_in_a_row)).tolist():
+        joint = before[at].clear & after[to].clear
+        yield before[at], after[to], int(joint.argmax()) if crossed[at, to] and joint.any() else (before[at] if won[at, to] else after[to]).move
 
 
 def _reached(line: _Line, seat: _Seat, facing: _Facing, moves: tuple[int, ...], /, *, after: bool) -> tuple[_Obstacle, ...]:
