@@ -135,14 +135,14 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_population_sprit
     effect_population_sprites_role_count MEANING("How many there are, for effect_sprites_role_count")
 } effect_population_sprites_role;
 
-static_assert(sizeof(effect_population_sprites) == 400U && alignof(effect_population_sprites) == 4U);
+static_assert(sizeof(effect_population_sprites) == sizeof(population_sprite) + 8U && alignof(effect_population_sprites) == 4U);
 static_assert(sizeof(population_element) == 52U && alignof(population_element) == 4U);
 static_assert(sizeof(population_emission) == 592U && alignof(population_emission) == 8U);
 static_assert(sizeof(population_draw) == 20U && alignof(population_draw) == 4U);
 static_assert(sizeof(population_relaxation) == 16U && alignof(population_relaxation) == 4U);
 static_assert(sizeof(population_lens) == 64U && alignof(population_lens) == 4U);
-static_assert(sizeof(population_sprite) == 392U && alignof(population_sprite) == 4U);
-static_assert(sizeof(effect_population_layer) == 944U && alignof(effect_population_layer) == 8U);
+static_assert(sizeof(population_sprite) == sizeof(Shape_layer) + 168U && alignof(population_sprite) == 4U);
+static_assert(sizeof(effect_population_layer) == sizeof(population_sprite) + 552U && alignof(effect_population_layer) == 8U);
 
 #ifdef __METAL_VERSION__
 
