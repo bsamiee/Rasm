@@ -52,17 +52,6 @@ typedef struct SUBJECT(pattern) material_mold_ribs {
     float turn PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction across the ribs");
 } material_mold_ribs;
 
-typedef struct SUBJECT(joints) material_mold_split {
-    packed_float2 center PARAMETER(parameter_unit_meter, -10.0F, 10.0F, "Middle of a parting line");
-    float spacing PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between parting lines that run on, 0 for one");
-    float length PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Length of a line that ends, as around an insert, 0 for lines that run on");
-    float turn PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction along the line");
-    float gap PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Width of the line, 0 for none") USUAL(0.00005F, 0.0005F);
-    float flash PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Mean height of the plastic squeezed into it") USUAL(0.0F, 0.0005F);
-    float torn PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Standard deviation of the logarithm of that height along the line, 0 where it was trimmed");
-    float mismatch PARAMETER(parameter_unit_meter, -0.005F, 0.005F, "Step between the two halves") USUAL(0.0F, 0.0001F);
-} material_mold_split;
-
 // --- [SHOT]
 
 typedef struct SUBJECT(relief) material_jetting {
@@ -77,7 +66,6 @@ typedef struct SUBJECT(relief) material_jetting {
 typedef struct ROLE(finish, 0.2F) SUBJECT(relief) material_molding {
     material_mold_component_rows components MEANING("Gates that feed the cavity, pins that push the part out and cores that leave holes, in any order");
     material_mold_ribs ribs;
-    material_mold_split split;
     float wall PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Thickness of the wall") USUAL(0.001F, 0.004F);
     float shrinkage PARAMETER(parameter_unit_one, 0.0F, 0.05F, "Length the plastic loses as it cools") USUAL(0.002F, 0.025F);
     float packing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that loss the holding pressure made up");
@@ -88,7 +76,7 @@ typedef struct ROLE(finish, 0.2F) SUBJECT(relief) material_molding {
     float surge PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance the front moved between two stalls, 0 for an even flow") USUAL(0.002F, 0.03F);
     float ripple PARAMETER(parameter_unit_meter, 0.0F, 0.0005F, "Height of the marks a stall leaves") USUAL(0.0F, 0.000002F);
     float dulling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness a stalled front adds");
-    float straying PARAMETER(parameter_unit_one, 1.0F, 64.0F, "Distance over which a stalled front or a torn line wanders, over the surge or the gap") USUAL(4.0F, 16.0F);
+    float straying PARAMETER(parameter_unit_one, 1.0F, 64.0F, "Distance over which a stalled front wanders, over the surge") USUAL(4.0F, 16.0F);
     float weld_width PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Half the width of the notch where two fronts meet") USUAL(0.00005F, 0.0005F);
     float weld_depth PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Depth of that notch where they meet head on") USUAL(0.000001F, 0.00003F);
     float weld_loss PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its flakes and of its gloss the plastic loses along that line, as flakes turn on edge");
@@ -181,19 +169,6 @@ inline auto material_molding::reached(const Dual_vector<2, 2> place, const Patte
         const float excess = 0.25F * ribs.thickness * ribs.thickness / wall;
         return Crease_profile{wall + 0.5F * ribs.thickness, standing.step.x}(standing.path.along - 0.5F * standing.step.x) * (-3.0F * shrinkage * (1.0F - packing) * excess);
     };
-    const auto parted = [&] {
-        const auto middle = from_nearest(place - float2(split.center), held.period.length).value();
-        const Surface_location beside = with<&Surface_location::point>(at, float3(middle, at.point.z));
-        const float halves = split.mismatch != 0.0F ? 2.0F : 1.0F;
-        const Repeating_guide lines = straight_guide(beside, split.turn, float2(0.0F, split.length > 0.0F ? 0.0F : halves * split.spacing), held.period);
-        const float spacing = lines.step.y / halves;
-        const float number = metal::rint(safe_div(lines.path.across.value, spacing));
-        const float odd = float(int(number) & 1);
-        const Dual<2> from = lines.path.across - number * spacing;
-        const Dual<2> squeezed = uneven(at, straying * metal::max(split.gap, pixel), split.torn, branch(seed, 3U)) * split.flash;
-        const Dual<2> whole = split.length > 0.0F ? shape_coverage(abs(lines.path.along) - 0.5F * split.length, 2.0F * split.gap) : Dual<2>(1.0F);
-        return (mound(from, split.gap, pixel) * squeezed + (shape_coverage(-from, split.gap) * (1.0F - 2.0F * odd) + odd) * split.mismatch) * whole;
-    };
 
     // --- [SKIN]
 
@@ -262,7 +237,7 @@ inline auto material_molding::reached(const Dual_vector<2, 2> place, const Patte
                    : face;
     };
 
-    const Dual<2> shape = (ribs.pitch * ribs.thickness * wall > 0.0F ? sunken() : Dual<2>()) + (split.gap > 0.0F ? parted() : Dual<2>()) + (warp > 0.0F ? wave(span, 4U) * warp : Dual<2>());
+    const Dual<2> shape = (ribs.pitch * ribs.thickness * wall > 0.0F ? sunken() : Dual<2>()) + (warp > 0.0F ? wave(span, 4U) * warp : Dual<2>());
     const Surface_state copied = freezing > 0.0F && filling.poured() ? chilled() : held;
     const Surface_state flowed = surge > 0.0F && filling.poured() ? stalled(copied) : copied;
     const Surface_state met = weld_width > 0.0F && melt.second.poured() ? joined(flowed) : flowed;

@@ -38,7 +38,6 @@
             "straying": 8.0,
             "seed": 1
         },
-        "split": { "split": { "center": [0.0, 0.06], "spacing": 0.12, "flash": 0.00025, "torn": 0.5, "mismatch": 6e-5, "gap": 0.0002 }, "straying": 8.0, "seed": 2 },
         "opposed_gates": {
             "base": "pinpoint_gate",
             "source": "Weld line up to 400 um wide and about 10 um deep in ABS, NDT&E International S0963869521000967. Rib half the wall, as for polypropylene",
@@ -48,7 +47,6 @@
                 { "base": "core_pin", "position": [0.062, 0.05] }
             ],
             "ribs": { "pitch": 0.045, "thickness": 0.00125 },
-            "split": { "center": [0.102, 0.13], "turn": 0.07, "length": 0.18, "gap": 0.00018, "flash": 2.4e-5, "mismatch": 1.8e-5, "torn": 0.6 },
             "shrinkage": 0.016,
             "weld_width": 0.0002,
             "weld_depth": 1e-5,
@@ -87,6 +85,10 @@
             "straying": 12.0,
             "seed": 4
         }
+    },
+    "material_parting_line": {
+        "molded_halves": { "source": "Flash of a rubber mold, assumed", "waver": { "wavelength": 0.0016 }, "center": [0.0, 0.06], "pitch": 0.12, "width": 0.0004, "height": 0.00025, "torn": 0.5, "mismatch": 6e-5, "seed": 2 },
+        "insert": { "source": "Edge of a slide in a tool, assumed", "waver": { "wavelength": 0.0014 }, "center": [0.102, 0.13], "direction": 0.07, "length": 0.18, "width": 0.00036, "height": 2.4e-5, "torn": 0.6, "mismatch": 1.8e-5, "seed": 1 }
     },
     "material_embossing": {
         "even": { "share": 1.0, "depth": 1.0, "flattening": 1.0 },

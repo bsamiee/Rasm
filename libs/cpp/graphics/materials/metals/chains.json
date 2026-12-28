@@ -564,7 +564,7 @@
             "width": 0.3,
             "stages": [
                 { "stage": "material_alloy", "base": "iron" },
-                { "stage": "material_parting_line", "waver": { "amplitude": 0.0012, "wavelength": 0.05, "stretch": 1.0 }, "width": 0.0035, "height": 0.0011, "pitch": 0.24, "offset": 0.05, "direction": 0.4, "seed": 34 },
+                { "stage": "material_parting_line", "waver": { "amplitude": 0.0012, "wavelength": 0.05, "stretch": 1.0 }, "width": 0.0035, "height": 0.0011, "pitch": 0.24, "center": [-0.0195, 0.0461], "direction": 0.4, "seed": 34 },
                 { "stage": "material_metal_finish", "base": "sand_skin", "waves": [{ "amplitude": 0.0006, "wavelength": 0.12, "stretch": 1.0 }, "uneven", { "amplitude": 5e-5, "wavelength": 0.006, "stretch": 1.0 }], "seed": 340, "name": "skin" },
                 { "stage": "material_metal_finish", "base": "gas_pores", "seed": 341, "name": "pores" },
                 { "stage": "material_metal_finish", "base": "belt_80", "tool": { "lay": { "direction": 1.1 }, "removal": 0.00108, "bridging": 0.05 }, "seed": 342, "name": "grind" }
