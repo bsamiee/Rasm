@@ -236,7 +236,7 @@ public sealed record EffectChain {
 }
 
 file sealed record EffectPair(EffectChain From, EffectChain To, Effect Before, Effect After) {
-    internal Key Key { get; } = new Key.Named(Before.Id.ToString("D"));
+    internal Key Key => new Key.Named(Before.Id.ToString("D"));
 
     internal Option<Effect> In(EffectChain chain)
         => chain.Find(Before.Id) || chain.Find(After.Id)
