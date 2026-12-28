@@ -23,7 +23,8 @@ from rasm.image_data.pixels import write_pixels
 from rasm.image_data.settings import ImageSettings
 from rasm.materials.baking.positions import rendered_materials, SurfaceDomain, unfold, uv_density
 from rasm.materials.slots import assign_material, replace_material
-from rasm.materials.surfaces.fields import REFERENCE_WHITE, shared_summary, SurfaceFields
+from rasm.materials.surfaces.baked import shared_summary
+from rasm.materials.surfaces.fields import REFERENCE_WHITE, SurfaceFields
 from rasm.materials.surfaces.outputs import install_surface, subdivided
 from rasm.materials.texture_maps.sampling import ImagePlane
 from rasm.nodes.trees.editing import emptied

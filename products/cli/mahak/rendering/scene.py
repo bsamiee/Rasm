@@ -33,6 +33,7 @@ from rasm.nodes.geometry.fields import shader_attribute
 from rasm.rasters.files.images import write_codes
 from rasm.records.iterables import grouped
 from rasm.records.transactions import unwrap
+from rasm.textures.materials.illumination import Illumination, Lamp
 from rasm.textures.materials.listing import Plane
 from rasm.textures.materials.maps import MaterialMaps
 
@@ -102,11 +103,11 @@ def dressed(body: Body, medium: Medium, layers: Mapping[str, SurfaceFields], /) 
     body.mesh.materials.append(unwrap(install_surface(NAMESPACE, terms, NAMESPACE, method=method)))
 
 
-def layer(body: Body, name: str, maps: MaterialMaps, extent: Extent, /) -> SurfaceFields:
+def layer(body: Body, name: str, maps: MaterialMaps, extent: Extent, illumination: Illumination, /) -> SurfaceFields:
     """Lays maps over their extent in a chart of their own."""
     chart = f"{name} places"
     body.charted(chart, extent)
-    return SurfaceFields.from_maps(maps, name=name, uv_map=chart)
+    return SurfaceFields.from_maps(maps, name=name, uv_map=chart, illumination=illumination)
 
 
 def divided(surface: Surface, body: Body, maps: MaterialMaps, heights: Plane, camera: Camera, /) -> Iterable[tuple[Box, Box]]:
@@ -139,33 +140,40 @@ def pictured(surface: Surface, window: Window, out: Path, /) -> Report:
     unwrap(create_object(NAMESPACE, body.mesh, scene.collection))
     if first.backdrop is not None:
         ruled(scene, max(window.across), first.backdrop + body.depth)
-    ground, limits = layer(body, "ground", medium.face(maps), surface.extent), [maps.surveyed.limits]
-    if heights is not None:
-        chart, _ = uv_frame(ground.uv_map)
-        relief = image_texture(ImagePlane("mesh height", (heights,)), chart, members={"extension": "EXTEND", "interpolation": "Linear"})
-        ground = msgspec.structs.replace(ground, mesh_height=relief["Red"])
-    backs: dict[str, SurfaceFields] = {}
-    if surface.back is not None:
-        behind = surface.back()
+    ground, limits = medium.face(maps), [maps.surveyed.limits]
+    behind = None if surface.back is None else medium.face(surface.back())
+    if behind is not None:
         body.marked("back", numpy.zeros(1, numpy.bool), back=True)
-        backs["back"] = layer(body, "back", medium.face(behind), ((0.0, window.across[0]), (0.0, window.across[1])))
         limits.append(behind.surveyed.limits)
 
-    def near(cells: Box, /) -> SurfaceFields:
-        """Lays the surface at its own texels over some cells."""
+    @lru_cache(maxsize=1)
+    def near(cells: Box, /) -> tuple[MaterialMaps, Extent]:
+        """Forms the texels once for all lights on this part."""
         area = body.extent(cells)
         held, reach = surface.fine(area)
         limits.append(held.surveyed.limits)
         passed("forming")
         body.marked("near", body.reading(area))
-        return msgspec.structs.replace(layer(body, "near", medium.face(held), reach), mesh_height=value_or(ground.mesh_height, ground.outermost))
+        return medium.face(held), reach
 
     @lru_cache(maxsize=1)
-    def shaded(cells: Box | None, /) -> None:
-        """Shades the body anew for a part that needs other cells at full texels than the last."""
+    def shaded(cells: Box | None, lamps: tuple[Lamp, ...], /) -> None:
+        """Shades the body for the lights and cells this part sees."""
         body.mesh.materials.clear()
         bpy.data.orphans_purge(do_recursive=True)
-        dressed(body, medium, {"ground": ground, **({} if cells is None else {"near": near(cells)}), **backs})
+        illumination = Illumination(lamps, surface.response)
+        base = layer(body, "ground", ground, surface.extent, illumination)
+        if heights is not None:
+            chart, _ = uv_frame(base.uv_map)
+            relief = image_texture(ImagePlane("mesh height", (heights,)), chart, members={"extension": "EXTEND", "interpolation": "Linear"})
+            base = msgspec.structs.replace(base, mesh_height=relief["Red"])
+        layers = {"ground": base}
+        if cells is not None:
+            detail = layer(body, "near", *near(cells), illumination)
+            layers["near"] = msgspec.structs.replace(detail, mesh_height=value_or(base.mesh_height, base.outermost))
+        if behind is not None:
+            layers["back"] = layer(body, "back", behind, ((0.0, window.across[0]), (0.0, window.across[1])), illumination)
+        dressed(body, medium, layers)
         passed("building")
 
     taken, parts, samples = tuple(frame for frame in window.frames if frame.channel is None), list[int](), defaultdict[str, float](float)
@@ -176,10 +184,10 @@ def pictured(surface: Surface, window: Window, out: Path, /) -> Report:
         shares = tuple(divided(surface, body, maps, value_or(heights, maps.outermost), camera)) if split else ((((0, camera.size[0]), (0, camera.size[1])), None),)
         parts.append(len(shares))
         for part, cells in shares:
-            shaded(cells)
             (left, right), (top, bottom) = part
             for frame in frames:
-                lit(scene, frame)
+                lamps = lit(scene, frame)
+                shaded(cells, lamps)
                 light, counts = traced(scene, part)
                 canvases[frame.source][top:bottom, left:right] = coded(light)
                 samples[frame.source] += float(counts.sum()) / (frame.rows * frame.columns)

@@ -36,7 +36,19 @@ _UNIFORM: Final = "material:texel"
 _LIMITS: Final = "material:limits"
 _PROPERTIES: Final = "material:properties"
 _IDENTITY: Final = "material:identity"
-_WIRED: Final = frozenset({"conductor", "edge_tint", "scattering", "dispersion", "conductor_weight", "anisotropy", "coat_anisotropy", "coat_thickness"})
+_WIRED: Final = frozenset({
+    "fluorescence",
+    "fluorescence_band",
+    "metamerism",
+    "conductor",
+    "edge_tint",
+    "scattering",
+    "dispersion",
+    "conductor_weight",
+    "anisotropy",
+    "coat_anisotropy",
+    "coat_thickness",
+})
 _HAZE: Final = frozenset({"haze", "haze_roughness", "haze_anisotropy", "haze_within", "haze_lean"})
 HIGHLIGHT: Final = _HAZE | {"slope_variance", "slope_covariance", "specular_roughness"}
 """What one highlight that stands for the core and the haze of a surface holds already."""
@@ -86,6 +98,9 @@ class OpenPBR(msgspec.Struct, frozen=True, eq=False):
     axes: Mapping[str, Plane]
     haze: Plane
     flash: Plane
+    fluorescence: Plane
+    fluorescence_band: Plane
+    metamerism: Plane
     omitted: tuple[str, ...]
 
     @staticmethod
@@ -293,12 +308,15 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
             if term.endswith(measure) and term not in {"base_weight", "specular_weight"} and not self.reach(name)[1, lanes].any()
         )
         flashes = self.flashes
-        carried = _WIRED | _RELIEF | {name for name, _ in fed.values()} | (frozenset() if share.any() or flashes else _HAZE)
+        carried = _WIRED | _RELIEF | {name for name, _ in fed.values()} | _HAZE
         return OpenPBR(
             terms={term: numpy.asarray(plane, numpy.float32) for term, plane in terms.items() if not term.startswith(idle)},
             axes={"specular": along, "coat": across, "haze": crossed},
             haze=beside(share, wide) if share.any() or flashes else numpy.zeros((1, 1, 4), numpy.float32),
             flash=_flash(self) if flashes else numpy.zeros((1, 1, 8), numpy.float32),
+            fluorescence=self["fluorescence"],
+            fluorescence_band=self["fluorescence_band"] * 1e-6,
+            metamerism=self["metamerism"],
             omitted=tuple(name for name in self.listing.stored if name not in carried and (self.reach(name) != numpy.array(self.listing.channels[name].unformed, numpy.float32)).any()),
         )
 

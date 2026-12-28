@@ -20,7 +20,7 @@ from rasm.datablocks.evaluation.geometry import evaluated_mesh
 from rasm.datablocks.rna.descriptors import member_values
 from rasm.datablocks.rna.values import length_scale
 from rasm.datablocks.rna.writes import write
-from rasm.materials.surfaces.fields import primaries
+from rasm.materials.surfaces.baked import primaries
 from rasm.nodes.expressions.values import Expr, Input, math, vector_math
 from rasm.nodes.geometry.evaluation import attach_modifier
 from rasm.nodes.geometry.fields import capture_attribute, EdgeFaces, POSITION

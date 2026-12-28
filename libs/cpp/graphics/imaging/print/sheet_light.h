@@ -5,6 +5,7 @@
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
 #include "graphics/imaging/relief/sky_view.h"
+#include "graphics/shading/color/spectra.h"
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
@@ -48,12 +49,22 @@ MEANING("Thin sheet a renderer lights, from what the planes of a finished one ho
     const float open = 1.0F - plated;
     const float3 given = safe_div(emission.rgb, float3(open));
     const float glow = metal::max3(given.x, given.y, given.z);
-    const auto face =
-        with<&shading_surface_properties::roughness, &shading_surface_properties::conductor, &shading_surface_properties::fluorescence, &shading_surface_properties::fluorescence_band>(bare,
-            specular.a,
-            float4(safe_div(specular.rgb - open * shading_surface_index_reflect(bare.ior), float3(plated), bare.conductor.rgb), plated),
-            float4(safe_div(given, float3(glow), bare.fluorescence.rgb), metal::min(glow, 1.0F)),
-            float2(emission.a > 0.0F ? emission.a : bare.fluorescence_band.x, bare.fluorescence_band.y));
+    const auto fluorescent = [&] {
+        const float3 tint = metal::saturate(given / glow);
+        const float center = emission.a > 0.0F ? emission.a : bare.fluorescence_band.x;
+        const auto needed = [&](const float width) {
+            const shading_fluorescence body{tint, 1.0F, center, width * metal::rsqrt(half_height_variance)};
+            const float3 day = shading_lamp{}.fluoresced(body, float3(1.0F));
+            return safe_div(glow, metal::max3(day.x, day.y, day.z));
+        };
+        const float usual = bare.fluorescence_band.y;
+        const float share = needed(usual);
+        const float width = metal::min(usual * metal::max(share, 1.0F), 1.0F);
+        return with<&shading_surface_properties::fluorescence, &shading_surface_properties::fluorescence_band>(
+            bare, float4(tint, share > 1.0F ? metal::saturate(needed(width)) : share), float2(center, width));
+    };
+    const auto face = with<&shading_surface_properties::roughness, &shading_surface_properties::conductor>(
+        glow > 0.0F ? fluorescent() : bare, specular.a, float4(safe_div(specular.rgb - open * shading_surface_index_reflect(bare.ior), float3(plated), bare.conductor.rgb), plated));
     return graphics::shading::lit_through(face, graphics::shading::Sheet{metal::saturate(safe_div(color, float3(open)) - given), metal::saturate(transmission.rgb)});
 }
 

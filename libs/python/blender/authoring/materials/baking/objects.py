@@ -23,7 +23,7 @@ from rasm.materials.designs.materials import MaterialDesign
 from rasm.materials.designs.sources import Drawn, read_plane, read_strokes, Receiver
 from rasm.materials.designs.trees import DesignTree, NAMESPACE
 from rasm.materials.slots import wearer
-from rasm.materials.surfaces.fields import FACINGS
+from rasm.materials.surfaces.baked import FACINGS
 from rasm.nodes.trees.editing import tree_of
 from rasm.nodes.trees.keys import KeyedTree
 from rasm.nodes.trees.links import predecessors

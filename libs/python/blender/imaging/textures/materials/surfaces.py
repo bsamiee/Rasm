@@ -44,6 +44,8 @@ class SurfaceLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         def loaded(listing: Listing, /) -> Outcome[Self]:
             try:
                 image = ctypes.CDLL(str(path.resolve()))
+                image.shading_lamp_response.argtypes = (ctypes.c_float, ctypes.c_size_t, *([ctypes.POINTER(ctypes.c_float)] * 3))
+                image.shading_lamp_response.restype = None
                 image.surface_open.argtypes = (ctypes.c_char_p, ctypes.POINTER(ctypes.c_void_p), ctypes.c_char_p, ctypes.c_size_t)
                 image.surface_form.argtypes = (ctypes.c_void_p, ctypes.POINTER(_Area), ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t)
                 image.surface_close.argtypes, image.surface_close.restype = (ctypes.c_void_p,), None

@@ -87,6 +87,7 @@ class RigAxes(DescribedEnum):
 class StandingRig(msgspec.Struct, frozen=True, kw_only=True):
     """Objects of a rig in a scene. Moving or turning `center` takes its lamps and cards along."""
 
+    placed: PlacedRig
     center: bpy.types.Object
     lights: tuple[bpy.types.Object, ...]
     cards: tuple[bpy.types.Object, ...]
@@ -197,7 +198,7 @@ def place_rig(
         parts = combined(
             accumulated(starmap(place_light, enumerate(placed.lights))), accumulated(starmap(place_card, enumerate(placed.cards))), place_sky(scene, surface, middle, namespace, scope=rollback)
         )
-        return parts.bind(lambda lamps, flags, _: remove_ids(stale).map(lambda _: StandingRig(center=middle, lights=lamps, cards=flags)))
+        return parts.bind(lambda lamps, flags, _: remove_ids(stale).map(lambda _: StandingRig(placed=placed, center=middle, lights=lamps, cards=flags)))
 
     with ExitStack() as rollback:
         frame: Outcome[tuple[Matrix, float]] = measure() if radius is None else Ok((UPRIGHT if pose is None else pose, radius))

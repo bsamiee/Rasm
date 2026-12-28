@@ -240,7 +240,9 @@ extern "C" auto surface_open(const char* folder, surface** opened, char* reason,
 
 extern "C" auto surface_form(const surface* held, const surface_window* window, const std::uint32_t* lanes, std::uint32_t count, float* values, char* reason, std::size_t capacity) noexcept
     -> std::uint32_t {
-    constexpr std::array<std::uint32_t, 4> planes{imaging_print_role_reflectance, imaging_print_role_surface, imaging_print_role_specular, imaging_print_role_transmission};
+    constexpr std::array<std::uint32_t, 5> planes{
+        imaging_print_role_reflectance, imaging_print_role_surface, imaging_print_role_specular, imaging_print_role_transmission, imaging_print_role_emission
+    };
     return answered({reason, capacity}, [&] {
         const auto top = std::size(sheets) - 1U;
         const auto& proof = *sheets[top].proof;
@@ -256,7 +258,7 @@ extern "C" auto surface_form(const surface* held, const surface_window* window, 
             float caliper = proof.process.stock.grade.weight / proof.process.stock.grade.density;
             std::vector asked(std::from_range, borrowed(lanes, count));
             const Bindings bindings{
-                .textures = {&images[planes[0]], &images[planes[1]], &images[planes[2]], &images[planes[3]]},
+                .textures = {&images[planes[0]], &images[planes[1]], &images[planes[2]], &images[planes[3]], &images[planes[4]]},
                 .buffers = {&caliper, &count, asked.data(), values},
                 .grid = {window->columns, window->rows, 1U}
             };

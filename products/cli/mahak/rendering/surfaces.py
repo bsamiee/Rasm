@@ -47,6 +47,7 @@ class Surface(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     shape: tuple[int, int]
     covered: tuple[float, float]
+    response: Callable[..., object] | None = None
     tiled: bool = False
     body: Body | None = None
     back: Callable[[], MaterialMaps] | None = None
@@ -180,6 +181,7 @@ def formed(former: SurfaceLibrary | Program, window: windows.Window, /) -> Surfa
     shading = *OpenPBR.properties(whole.listing), "slope", "coat_slope", "color"
     return Surface(
         body=body,
+        response=former.library.native.functions["material_lamp_response"] if isinstance(former, Program) else former.image.shading_lamp_response,
         back=back,
         shape=window.texels,
         covered=window.across,

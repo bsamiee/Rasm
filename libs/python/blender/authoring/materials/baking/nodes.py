@@ -21,8 +21,9 @@ from rasm.datablocks.rna.writes import write
 from rasm.image_data.pixels import read_pixels
 from rasm.materials.baking.cycles import field_tree, inlet, lend_name, outlet, prepare_cycles, private, put_in_place, stand_in
 from rasm.materials.baking.positions import scene_of, store_chart, SurfaceDomain
+from rasm.materials.surfaces.baked import primaries
 from rasm.materials.surfaces.closures import closure_lanes, closure_openpbr, closures
-from rasm.materials.surfaces.fields import primaries, REFERENCE_WHITE
+from rasm.materials.surfaces.fields import REFERENCE_WHITE
 from rasm.materials.surfaces.inputs import product
 from rasm.materials.surfaces.normals import geometry_normal
 from rasm.nodes.expressions.values import combine_xyz, Expr, Input, vector_math
