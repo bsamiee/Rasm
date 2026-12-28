@@ -77,7 +77,24 @@
             "thickness": 0.0032,
             "scorch": 0.0045
         },
-        "torched": { "source": "Fast pass under a burner, 0.1 to 0.3 mm of charcoal", "color": [0.014, 0.013, 0.0125], "roughness": 0.6, "depth": 0.0002, "degree": 0.62, "reach": 0.004, "thickness": 0.0003, "scorch": 0.0003 }
+        "torched": { "source": "Fast pass under a burner, 0.1 to 0.3 mm of charcoal", "color": [0.014, 0.013, 0.0125], "roughness": 0.6, "depth": 0.0002, "degree": 0.62, "reach": 0.004, "thickness": 0.0003, "scorch": 0.0003 },
+        "hot_sand": {
+            "source": "Veneer dipped along one side into sand that tans it from about 505 K, https://www.marquetry.org/sand_shading.htm and https://www.redbridgemarquetrygroup.org/sand%20shading.html. The brown fades over 5 to 15 mm on V&A O120855 by eye, and the curve between is an estimate",
+            "color": [0.014, 0.013, 0.0125],
+            "roughness": 0.6,
+            "reach": 0.004,
+            "scorch": 0.004,
+            "degree": {
+                "field": { "stage": "material_piece_side", "base": "lower" },
+                "knots": [
+                    [0.0, 0.84],
+                    [0.003, 0.64],
+                    [0.006, 0.47],
+                    [0.01, 0.3],
+                    [0.016, 0.0]
+                ]
+            }
+        }
     },
     "material_greying": {
         "silver": {
