@@ -3,8 +3,11 @@
 #ifdef __METAL_VERSION__
 
 #include "bezier.h"
+#include "drawings.h"
 #include "graphics/shading/primitives.h"
 #include "paths.h"
+#include "tiles.h"
+#include "windows.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

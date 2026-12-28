@@ -1,4 +1,4 @@
-#include "paths.h"
+#include "windows.h"
 
 #include <simd/common.h>
 #include <simd/conversion.h>
@@ -16,7 +16,10 @@
 #include <ranges>
 #include <span>
 
+#include "drawings.h"
 #include "paints.h"
+#include "paths.h"
+#include "tiles.h"
 
 namespace {
 
