@@ -76,7 +76,7 @@ internal sealed class GltfAsset {
         static point => new Vector4(point.film, point.film_thickness * NanometersPerMicrometer, 0f, 1f)) { Second = LaneFit.Span };
     private static readonly SurfacePicture s_grain = new("anisotropy", SurfacePicture.Highlight, static point => {
         (float sin, float cos) = float.SinCos(-0.5f * float.Atan2(point.stretch.Y, point.stretch.X));
-        return new Vector4(0.5f + (0.5f * cos), 0.5f + (0.5f * sin), shading_surface_roughness_elongate(point.roughness, point.stretch.Length()), 1f);
+        return new Vector4(0.5f + 0.5f * cos, 0.5f + 0.5f * sin, shading_surface_roughness_elongate(point.roughness, point.stretch.Length()), 1f);
     }) { Whole = true };
     private static readonly SurfacePicture s_through = new("diffuse_transmission", [
         MaterialProperty.Subsurface, MaterialProperty.SubsurfaceScatterAnisotropy, MaterialProperty.GeometryThinWalled, MaterialProperty.Coat, .. SurfacePicture.Glow,
@@ -141,7 +141,7 @@ internal sealed class GltfAsset {
            select fitted;
 
     private static Seq<(string Name, ReadOnlyMemory<byte> Data)> Apart(string file, ModelRoot model) {
-        Dictionary<string, ArraySegment<byte>> held = new(StringComparer.Ordinal);
+        Dictionary<string, ArraySegment<byte>> held = [with(StringComparer.Ordinal)];
         WriteContext.CreateFromDictionary(held).WithTextSettings().WriteTextSchema2(Uri.EscapeDataString(file), model);
         return toSeq(held).Map(static row => (Uri.UnescapeDataString(row.Key), (ReadOnlyMemory<byte>)row.Value)).Strict();
     }
@@ -150,7 +150,7 @@ internal sealed class GltfAsset {
         ModelRoot root = ModelRoot.CreateModel();
         Material material = root.CreateMaterial(_name);
         FrozenDictionary<string, Texture> textures = images.ToFrozenDictionary(static row => row.Suffix, row => {
-            SharpGLTF.Schema2.Image image = root.UseImage(row.Content);
+            Image image = root.UseImage(row.Content);
             image.Name = row.Suffix;
             image.AlternateWriteFileName = Path.ChangeExtension(Uri.EscapeDataString(PackedPicture.FileName(_name, row.Suffix)), ".*");
             return root.UseTexture(image, root.UseTextureSampler(Wrap(_maps.Placement.Edges.Across), Wrap(_maps.Placement.Edges.Down), TextureMipMapFilter.DEFAULT, TextureInterpolationFilter.DEFAULT));
@@ -217,7 +217,7 @@ internal sealed class GltfAsset {
         .. Found(s_film.Suffix).ToSeq().Bind(picture => Seq(("IridescenceThickness", "Maximum", picture.Range.Most.Y), ("IridescenceThickness", "Minimum", picture.Range.Least.Y),
             ("Iridescence", "IndexOfRefraction", Mean(MaterialProperty.ThinFilmIor).X))),
         .. Found(s_grain.Suffix).ToSeq().Bind(static picture => Seq(("Anisotropy", "AnisotropyStrength", picture.IsMap ? 1f : picture.Value.Z),
-            ("Anisotropy", "AnisotropyRotation", picture.IsMap ? 0f : float.Atan2((picture.Value.Y * 2f) - 1f, (picture.Value.X * 2f) - 1f)))),
+            ("Anisotropy", "AnisotropyRotation", picture.IsMap ? 0f : float.Atan2(picture.Value.Y * 2f - 1f, picture.Value.X * 2f - 1f)))),
         .. Depth.Map(static depth => ("VolumeAttenuation", "AttenuationDistance", depth)).ToSeq(),
     ];
 
@@ -231,7 +231,7 @@ internal sealed class GltfAsset {
             ("POSITION", Bytes(mesh.Positions), AttributeFormat.Float3), ("NORMAL", Bytes(mesh.Normals.Values), AttributeFormat.Float3),
             ("TEXCOORD_0", Bytes<Vector2>(MemoryMarshal.ToEnumerable(mesh.Coordinates.Values).Select(static at => at with { Y = 1f - at.Y }).ToArray()), AttributeFormat.Float2),
             .. Seq(SurfacePicture.Normal, s_coatNormal, s_grain).Exists(picture => Found(picture.Suffix).Exists(held => held.IsMap || picture == s_grain))
-                ? Seq(("TANGENT", Bytes<Vector4>(mesh.Tangents()), AttributeFormat.Float4)) : [],
+                ? Seq(("TANGENT", Bytes(mesh.Tangents()), AttributeFormat.Float4)) : [],
         ];
         foreach ((string semantic, byte[] data, AttributeFormat format) in attributes) {
             Accessor accessor = root.CreateAccessor();
@@ -257,7 +257,7 @@ internal sealed class GltfSource {
 
     internal GltfSource(Material material) {
         _material = material;
-        _name = material.Name ?? $"material_{material.LogicalIndex}";
+        _name = material.Name ?? string.Create(CultureInfo.InvariantCulture, $"material_{material.LogicalIndex}");
         _channels = material.Channels.ToFrozenDictionary(static channel => channel.Key, StringComparer.Ordinal);
     }
 
@@ -287,7 +287,7 @@ internal sealed class GltfSource {
         MaterialExpression file = Value(FileOf(texture));
         return Named($"ND_image_{type}", string.Create(CultureInfo.InvariantCulture, $"{FileOf(texture)}_{type}_{chart}"), [
             ("file", color ? file.Encoded("srgb_texture") : file), ("uaddressmode", Value(MaterialExr.AddressMode(Edge(texture.Sampler?.WrapS)))), ("vaddressmode", Value(MaterialExr.AddressMode(Edge(texture.Sampler?.WrapT)))),
-            .. chart > 0 ? Seq(("texcoord", Apply("ND_geompropvalue_vector2", $"chart_{chart}", Value($"TEXCOORD_{chart}")))) : [],
+            .. chart > 0 ? Seq(("texcoord", Apply("ND_geompropvalue_vector2", string.Create(CultureInfo.InvariantCulture, $"chart_{chart}"), Value(string.Create(CultureInfo.InvariantCulture, $"TEXCOORD_{chart}"))))) : [],
         ]);
 
         static WrapMode Edge(TextureWrapMode? mode) => mode switch {
@@ -316,7 +316,7 @@ internal sealed class GltfSource {
                 _channels.TryGetValue(slot.Channel, out MaterialChannel channel) ? Ports(slot, channel) : [])).DistinctBy(static row => row.Port, StringComparer.Ordinal)).Strict();
             JsonObject statement = new((_material.Extras is JsonObject extras ? toSeq(extras) : []).Filter(static entry => entry.Value?.GetValueKind() is JsonValueKind.String)
                 .Map(static entry => KeyValuePair.Create(entry.Key, entry.Value?.DeepClone())));
-            return new(new XElement("materialx", new XAttribute("version", MaterialExpression.Version), ports.Bind(static row => row.Value.Nodes).DistinctBy(MaterialExpression.Name, StringComparer.Ordinal),
+            return new(new XElement("materialx", new XAttribute("version", MaterialExpression.Version), ports.Bind(static row => row.Value.Nodes).DistinctBy(Name, StringComparer.Ordinal),
                 new XElement(divided ? SurfaceModel.SpecularGlossinessName : SurfaceModel.GltfName, new XAttribute("name", "surface"), new XAttribute("type", "surfaceshader"),
                     new XAttribute("nodedef", "ND_gltf_pbr_surfaceshader"), ports.Map(static row => new XElement("input", new XAttribute("name", row.Port), row.Value.Attributes))),
                 new XElement("surfacematerial", new XAttribute("name", _name), new XAttribute("type", "material"), new XAttribute(StatementAttribute, statement.ToJsonString()),
@@ -375,7 +375,7 @@ internal sealed class Retroreflection : ExtensionBase {
 
     protected override void SerializeProperties(Utf8JsonWriter writer) {
         base.SerializeProperties(writer);
-        SerializeProperty(writer, FactorField, (float?)Factor, 0f);
+        SerializeProperty(writer, FactorField, Factor, 0f);
         SerializePropertyObject(writer, TextureField, Texture);
     }
 

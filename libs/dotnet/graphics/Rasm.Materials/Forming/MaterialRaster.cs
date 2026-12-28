@@ -194,7 +194,7 @@ public sealed unsafe class MaterialRaster : IDisposable {
         => progress.Map<IProgress<double>>(whole => new Portion(whole, before, share));
 
     private static Option<IProgress<double>> Part(Option<IProgress<double>> progress, Rectangle window, Rectangle area)
-        => Part(progress, (((double)(window.Top - area.Top) * area.Width) + ((double)(window.Left - area.Left) * window.Height)) / ((double)area.Width * area.Height),
+        => Part(progress, ((double)(window.Top - area.Top) * area.Width + (double)(window.Left - area.Left) * window.Height) / ((double)area.Width * area.Height),
             (double)window.Width * window.Height / ((double)area.Width * area.Height));
 
     // --- [EDITING]

@@ -94,7 +94,7 @@ internal sealed record EntryDifference : MaterialDifference {
     public override Option<double> Share(MaterialDesign state) => Some(At(state).IsSome == Joins ? 1d : 0d);
 
     protected override Func<MaterialDesign, Fin<MaterialDesign>> Moved(MaterialDesign state, double by) {
-        bool stands = by > 0d == Joins;
+        bool stands = (by > 0d) == Joins;
         MaterialEdit edit = At(state).Match(
             Some: at => MaterialEdit.Remove(Entry(at)),
             None: () => _loan.To(state) + _loan.Json.Map(text => MaterialEdit.Of(new Change.Text($"{_list}[]", text))).IfNone(MaterialEdit.Empty) + Returned(state.Entries(_list).Count));
@@ -175,7 +175,7 @@ internal static class MaterialComparison {
     internal static Fin<Seq<Difference<MaterialDesign>>> Between(MaterialDesign from, MaterialDesign to, Seq<string> states) {
         Seq<(string Place, string Before, string After)> names = Answered(Steps(from), Steps(to))
             .Choose(pair => pair.Mine.Name.Filter(name => pair.Theirs.Name != Some(name) && to.Step(name).IsNone)
-                .Map(name => (Place: pair.Theirs.Place, Before: pair.Theirs.Key, After: name))).Strict();
+                .Map(name => (pair.Theirs.Place, Before: pair.Theirs.Key, After: name))).Strict();
         return to.Edit([.. names.Map(static row => MaterialEdit.Rename(row.Place, row.After))])
             .Map(other => Rows(from, other, key => names.Find(row => string.Equals(row.After, key, StringComparison.Ordinal)).Map(static row => row.Before).IfNone(key), states));
     }
@@ -226,7 +226,7 @@ internal static class MaterialComparison {
 
     // --- [STAGES]
 
-    private static Seq<MaterialStep> Steps(MaterialDesign design) => toSeq((design.Fields + design.Steps).DistinctBy(static step => step.Place)).Strict();
+    private static Seq<MaterialStep> Steps(MaterialDesign design) => toSeq((design.Fields + design.Steps).DistinctBy(static step => step.Place, StringComparer.Ordinal)).Strict();
 
     private static Seq<Standing> Stood(Seq<MaterialStep> steps) => steps.Map(static step => new Standing(step.Key, step.Place)).Strict();
 
@@ -236,7 +236,7 @@ internal static class MaterialComparison {
                 + design.Stated("chains").ToSeq().Bind(static node => node is JsonObject chains ? toSeq(chains).Map(static chain => $"chains.{chain.Key}.stages") : [])
                 + steps.Bind(static step => MaterialStep.Inputs.Map(input => input.List(step.Place).Place)))
             .Bind(list => design.Stated(list).ToSeq().Bind(static node => node is JsonArray rows ? toSeq(rows) : []).Map(static (row, at) => (Row: row, At: at))
-                .Choose(held => held.Row is JsonObject lay && lay["chain"] is { } chain ? Some(new Standing($"{lay["name"] ?? chain}", $"{list}[{held.At}]")) : None)).Strict();
+                .Choose(held => held.Row is JsonObject lay && lay["chain"] is { } chain ? Some(new Standing($"{lay["name"] ?? chain}", string.Create(CultureInfo.InvariantCulture, $"{list}[{held.At}]"))) : None)).Strict();
 
     private static Seq<MaterialStep> Left(Seq<MaterialStep> steps, Seq<Pair> pairs, Func<Pair, MaterialStep> side)
         => steps.Filter(step => !pairs.Exists(pair => ReferenceEquals(side(pair), step))).Strict();

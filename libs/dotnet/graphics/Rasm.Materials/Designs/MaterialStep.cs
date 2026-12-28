@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Globalization;
 using Rasm.Editing;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Patterns;
@@ -23,7 +24,6 @@ public sealed unsafe class MaterialStep {
     private readonly MaterialDesign.Held _design;
     private readonly material_node* _node;
     private readonly Lazy<bool> _earlier;
-    private readonly Seq<MaterialStep> _before;
 
     [Description("Where it stands, as formed[1].with[0] or fields.heat")]
     public string Place { get; }
@@ -65,7 +65,7 @@ public sealed unsafe class MaterialStep {
     internal Seq<MaterialStep> Fields => _design.Fields;
 
     [Description("Stages whose surface it can read by their number: those that form before a stage, and every one for a field, which stands beside them")]
-    internal Seq<MaterialStep> Earlier => Stage.Role == Some(MaterialRole.Field) ? _design.Steps : _before;
+    internal Seq<MaterialStep> Earlier => Stage.Role == Some(MaterialRole.Field) ? _design.Steps : field;
 
     [Description("Surfaces a stage takes, the one it starts from first")]
     internal static Seq<(Func<string, StageList> List, string Title, Func<MaterialStep, Option<MaterialStep>> Source)> Inputs { get; } = [
@@ -83,7 +83,7 @@ public sealed unsafe class MaterialStep {
         Name = Entries.Find(static entry => entry.Place.Length is 0).Bind(static entry => entry.Name)
             || Some(Place.LastIndexOf(fields, StringComparison.Ordinal)).Filter(static at => at >= 0)
                 .Map(at => Place[(at + fields.Length)..]).Filter(static name => !name.AsSpan().ContainsAny('.', '['));
-        (_before, Before, Second) = (earlier, Counted(earlier, node->before), Counted(earlier, node->second));
+        (Earlier, Before, Second) = (earlier, Counted(earlier, node->before), Counted(earlier, node->second));
         _earlier = new(() => Places(Stage).Exists(place => !place.IsList && Origin(place.Path) == Some(MaterialOrigin.Earlier)));
 
         static Option<string> Given(sbyte* text) => MaterialLibrary.Text(text) switch { "" => None, var held => held };
@@ -114,7 +114,7 @@ public sealed unsafe class MaterialStep {
     private int Count(MaterialPlace list) => _design.Retained(() => Entered((nint)_node->record, list)).IfNone(0);
 
     [Description("Name of every entry of a list, in order")]
-    internal Seq<Option<string>> Names(string list) => toSeq(Range(0, Count(list))).Map(number => Entry($"{list}[{number}]").Bind(static entry => entry.Name)).Strict();
+    internal Seq<Option<string>> Names(string list) => toSeq(Range(0, Count(list))).Map(number => Entry(string.Create(CultureInfo.InvariantCulture, $"{list}[{number}]")).Bind(static entry => entry.Name)).Strict();
 
     [Description("Numbers of one control in every entry of a list, in order")]
     internal Seq<double> Each(string list, string member)
@@ -213,7 +213,7 @@ public sealed unsafe class MaterialStep {
     internal Option<(MaterialEdit Edit, double Times)> Moved(string path, double part) {
         return from numbers in Numbers(path)
                from parameter in numbers.Place.Parameter is MaterialParameter.Valued valued ? Some(valued) : None
-               from moved in numbers.Divided ? Joined(numbers.Lanes.Map((_, lane) => Moved($"{path}[{lane}]", part)).Somes().Strict()) : Whole(parameter)
+               from moved in numbers.Divided ? Joined(numbers.Lanes.Map((_, lane) => Moved(string.Create(CultureInfo.InvariantCulture, $"{path}[{lane}]"), part)).Somes().Strict()) : Whole(parameter)
                select moved;
 
         static Option<(MaterialEdit Edit, double Times)> Joined(Seq<(MaterialEdit Edit, double Times)> lanes)

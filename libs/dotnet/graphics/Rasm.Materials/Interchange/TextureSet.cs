@@ -103,7 +103,7 @@ public sealed record TextureFile(string Suffix, Seq<TextureLane> Channels) {
         ImmutableArray<(MaterialProperty Property, int Index, float Gain, float Offset)> lanes = [.. Channels.Map((lane, index) => {
             (float low, float high) = ranges[index];
             float gain = high > low ? (lane.Inverted ? -1f : 1f) / (high - low) : 0f;
-            return (lane.Property, lane.Index, gain, (lane.Inverted ? 1f : 0f) - (low * gain));
+            return (lane.Property, lane.Index, gain, (lane.Inverted ? 1f : 0f) - low * gain);
         })];
         return new(Suffix, maps, sources, texel => Values(folded(texel)), Each(static lane => lane.Gain, 0f), Each(static lane => lane.Offset, 1f)) { Color = Color, Alpha = lanes.Length is 4, Depth = Depth };
 
@@ -123,7 +123,7 @@ public sealed record TextureFile(string Suffix, Seq<TextureLane> Channels) {
 public sealed record TextureSet([property: Description("Whose way of packing it is")] string Profile, Seq<TextureFile> Textures) : MaterialFormat {
     private const string LayoutField = "material:texture";
     private const string RangePrefix = "material:";
-    private static readonly string s_luminance = $"{RangePrefix}{MaterialProperty.Emission.Channel.Inputs[1]}";
+    private static readonly string s_luminance = RangePrefix + MaterialProperty.Emission.Channel.Inputs[1];
 
     private static readonly Seq<MaterialProperty> s_layers = [MaterialProperty.Coat, MaterialProperty.Subsurface, MaterialProperty.Transmission, MaterialProperty.Fluorescence];
     private static readonly FrozenSet<MaterialProperty> s_seen = FrozenSet.ToFrozenSet([

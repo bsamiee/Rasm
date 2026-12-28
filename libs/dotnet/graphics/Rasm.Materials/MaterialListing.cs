@@ -164,12 +164,12 @@ internal closed record MaterialParameter {
         internal Arr<double> Read(ReadOnlySpan<byte> at, int count) {
             double[] lanes = new double[count];
             ignore(Scalar switch {
-                parameter_scalar.float32 => Converted<float, double>(MemoryMarshal.Cast<byte, float>(at)[..count], lanes),
-                parameter_scalar.uint32 => Converted<uint, double>(MemoryMarshal.Cast<byte, uint>(at)[..count], lanes),
-                parameter_scalar.int32 => Converted<int, double>(MemoryMarshal.Cast<byte, int>(at)[..count], lanes),
-                parameter_scalar.uint16 => Converted<ushort, double>(MemoryMarshal.Cast<byte, ushort>(at)[..count], lanes),
-                parameter_scalar.uint8 => Converted<byte, double>(at[..count], lanes),
-                parameter_scalar.float16 => Converted<Half, double>(MemoryMarshal.Cast<byte, Half>(at)[..count], lanes),
+                parameter_scalar.float32 => Converted(MemoryMarshal.Cast<byte, float>(at)[..count], lanes),
+                parameter_scalar.uint32 => Converted(MemoryMarshal.Cast<byte, uint>(at)[..count], lanes),
+                parameter_scalar.int32 => Converted(MemoryMarshal.Cast<byte, int>(at)[..count], lanes),
+                parameter_scalar.uint16 => Converted(MemoryMarshal.Cast<byte, ushort>(at)[..count], lanes),
+                parameter_scalar.uint8 => Converted(at[..count], lanes),
+                parameter_scalar.float16 => Converted(MemoryMarshal.Cast<byte, Half>(at)[..count], lanes),
             });
             return toArray(lanes);
         }

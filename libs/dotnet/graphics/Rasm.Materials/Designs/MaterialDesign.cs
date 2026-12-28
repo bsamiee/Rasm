@@ -146,7 +146,7 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
 
     [Description("Reads the text a design is saved as, with the library every design uses. A Weaving Information File makes a cotton cloth")]
     public static Fin<MaterialDesign> From(string value)
-        => MaterialLibrary.Default.RunSafe().Match<Fin<MaterialDesign>>(Succ: library => library.Design(value), Fail: error => new MaterialDesign(value, error));
+        => MaterialLibrary.Default.RunSafe().Match(Succ: library => library.Design(value), Fail: error => new MaterialDesign(value, error));
 
     public string To() {
         MaterialDesign whole = Whole();
@@ -159,7 +159,7 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
     public static Fin<MaterialDesign> Of<TStage>(string name, TStage record, MaterialLibrary? library = null) where TStage : unmanaged => Of(MaterialEdit.Add(name, record), library);
 
     [Description("A material composed in code: its fields and stages are added to a design that has none")]
-    public static Fin<MaterialDesign> Of(MaterialEdit stages, MaterialLibrary? library = null) => Read("""{ "formed": [] }""", library).Bind(design => design.Edit(stages));
+    public static Fin<MaterialDesign> Of(MaterialEdit stages, MaterialLibrary? library = null) => Read(/*lang=json,strict*/ """{ "formed": [] }""", library).Bind(design => design.Edit(stages));
 
     internal static Fin<MaterialDesign> Read(string text, MaterialLibrary? library) => Optional(library).Match(Some: held => held.Design(text), None: () => From(text));
 
@@ -205,7 +205,7 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
     private Fin<MaterialDesign> Placed(Option<string> origin, Func<string, string> resolve)
         => Shown.Match(
             Some: shown => shown.Whole.Placed(origin, resolve).Bind(whole => whole.In(shown.State)),
-            None: () => (this with { Origin = origin }).Edit([.. Images.Filter(static image => image.Picture.IsNone && image.Path.Length > 0).DistinctBy(static image => image.Place)
+            None: () => (this with { Origin = origin }).Edit([.. Images.Filter(static image => image.Picture.IsNone && image.Path.Length > 0).DistinctBy(static image => image.Place, StringComparer.Ordinal)
                 .Select(image => MaterialEdit.Set(image.Place, origin.Match(Some: folder => Path.GetRelativePath(folder, resolve(image.Path)), None: () => resolve(image.Path))))]));
 
     [Description("Every picture it shows, by its full path")]
@@ -222,9 +222,9 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
         get {
             MaterialDesign whole = Whole();
             Seq<MaterialImage> shown = (whole.Images + Images).Filter(static image => image.Path.Length > 0).Strict();
-            return from numbers in toSeq(shown.DistinctBy(static image => image.Path)).MapM(static image => image.Digest.Map(number => (image.Path, Number: number)))
+            return from numbers in toSeq(shown.DistinctBy(static image => image.Path, StringComparer.Ordinal)).MapM(static image => image.Digest.Map(number => (image.Path, Number: number)))
                    let known = toHashMap(numbers)
-                   from placeless in IO.lift(shown.IsEmpty ? whole : whole.Edit([.. whole.Images.Filter(static image => image.Path.Length > 0).DistinctBy(static image => image.Place)
+                   from placeless in IO.lift(shown.IsEmpty ? whole : whole.Edit([.. whole.Images.Filter(static image => image.Path.Length > 0).DistinctBy(static image => image.Place, StringComparer.Ordinal)
                        .Select(image => MaterialEdit.Set(image.Place, known[image.Path].ToString("x32", CultureInfo.InvariantCulture)))]))
                    select ContentKeys.Of(nameof(Identity), hash => hash.Text(placeless.To()).Optional(State, static (held, state) => held.Text(state))
                        .Rows(shown, (held, image) => held.Integer(known[image.Path])));
@@ -245,7 +245,7 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
 
     [Description("Every part of one record, in any stage or field. A stage that is that record counts as one")]
     public Seq<MaterialControl<TPart>> Controls<TPart>() where TPart : unmanaged
-        => toSeq((Steps + Fields).DistinctBy(static step => step.Place)).Bind(step => step.Records.Filter(static held => MaterialPath.Names<TPart>(held.Record))
+        => toSeq((Steps + Fields).DistinctBy(static step => step.Place, StringComparer.Ordinal)).Bind(step => step.Records.Filter(static held => MaterialPath.Names<TPart>(held.Record))
             .Map(held => new MaterialControl<TPart>(Listing, step.Key, held.Path, step.Entry(held.Path).Bind(static entry => entry.Name)))).Strict();
 
     [Description("What an editor shows for the control at a place, as a refused edit or a comparison names it")]
@@ -278,7 +278,7 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
 
     [Description("Names it gives its stages, parts, lots and kinds of unit, and those its fields look for, for a drawing that names its pieces after them")]
     public Seq<string> Names
-        => toSeq((Steps + Fields).DistinctBy(static step => step.Place)).Bind(step => step.Entries.Choose(static entry => entry.Name) + step.Words.Choose(path => Word($"{step.Place}.{path}"))).Distinct().Strict();
+        => toSeq((Steps + Fields).DistinctBy(static step => step.Place, StringComparer.Ordinal)).Bind(step => step.Entries.Choose(static entry => entry.Name) + step.Words.Choose(path => Word($"{step.Place}.{path}"))).Distinct().Strict();
 
     [Description("Texts of the entries of a list")]
     internal Seq<string> Entries(string list) => Stated(list).ToSeq().Bind(static node => node is JsonArray rows ? toSeq(rows) : []).Map(static row => MaterialLibrary.Text(Optional(row?.ToJsonString()))).Strict();
@@ -295,7 +295,7 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
     [Description("Applies edits in order as one change, or none of them. A refusal is a MaterialReason that names the place")]
     public Fin<MaterialDesign> Edit(params ReadOnlySpan<MaterialEdit> edits) {
         MaterialEdit edit = toSeq(edits.ToArray()).Fold(MaterialEdit.Empty, static (held, next) => held + next);
-        return Collected.Match<Fin<MaterialDesign>>(
+        return Collected.Match(
             Some: held => this with { Collected = Some(held + edit) },
             None: () => Shown.Match(
                 Some: shown => shown.Whole.Edit(edit.In(shown.State)).Bind(whole => whole.In(shown.State)),
@@ -306,7 +306,7 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
         => from rows in edit.Changes
            from ready in rows.Traverse(change => change is Change.Laid laid
                ? laid.Part.Under(held.Library, Origin).Map(part => (Change: (Change)(laid with { Part = part }), part.Pictures))
-               : Fin.Succ((Change: change, Pictures: HashMap<string, PixelFrame>()))).As()
+               : (Change: change, Pictures: HashMap<string, PixelFrame>())).As()
            from made in ready.IsEmpty ? this : Changed(held, ready.Map(static row => row.Change).Strict(), ready.Fold(Pictures + edit.Pictures, static (pictures, row) => pictures + row.Pictures))
            select made;
 
@@ -366,8 +366,8 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
     internal Fin<MaterialDesign> Under(MaterialLibrary library) => Under(library, Origin);
 
     private Fin<MaterialDesign> Under(MaterialLibrary library, Option<string> origin)
-        => (Library.Exists(own => ReferenceEquals(own, library)) ? Fin.Succ(this) : library.Design(To(), Origin).Map(read => read with { Pictures = Pictures })
-                .Bind(read => State.Match(Some: read.In, None: () => Fin.Succ(read))))
+        => (Library.Exists(own => ReferenceEquals(own, library)) ? this : library.Design(To(), Origin).Map(read => read with { Pictures = Pictures })
+                .Bind(read => State.Match(Some: read.In, None: () => read)))
             .Bind(design => design.Origin == origin ? design : design.Placed(origin, identity));
 
     [Description("The design with one control a part of its usual range away, to see where it acts, and the times such a move goes into that range")]

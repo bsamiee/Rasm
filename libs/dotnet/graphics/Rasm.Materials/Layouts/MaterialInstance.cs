@@ -30,7 +30,7 @@ public sealed record LayoutShare(LayoutEntry Lot, double Share, Option<LayoutEnt
         LayoutEntry Entry(uint number) => names.GetValueOrDefault(number) ?? new LayoutEntry(number, None);
     }
 
-    internal static unsafe Seq<material_lot> Rows(MaterialDesign.Held design)
+    internal static Seq<material_lot> Rows(MaterialDesign.Held design)
         => design.Retained(() => toSeq(design.Steps.Bind(static step => step.Records.Filter(static held => MaterialPath.Names<material_units>(held.Record))
             .Choose(held => step.Record<material_units>(held.Path))).Bind(Mix).DistinctBy(static lot => (lot.kind, lot.name))).Strict());
 

@@ -95,7 +95,7 @@ internal sealed record SurfaceModel(
 
     private static Vector64<float> Stretched(Vector4 strength, Vector4 tangent, Vector4 normal) {
         Vector3 facing = Unit(normal);
-        Vector3 across = Vector3.Normalize(Vector3.UnitX - (facing * facing.X));
+        Vector3 across = Vector3.Normalize(Vector3.UnitX - facing * facing.X);
         Vector3 along = Vector3.Cross(facing, across);
         float turn = float.Atan2(Vector3.Dot(tangent.AsVector3(), along), Vector3.Dot(tangent.AsVector3(), across));
         return shading_surface_properties.SlopeMoment(Share(strength), Angle.FromRadians(-turn));
@@ -105,7 +105,7 @@ internal sealed record SurfaceModel(
 
     private static Vector4 Widened(float roughness, float anisotropy) {
         float narrowing = 1f - float.Clamp(anisotropy, 0f, 0.98f);
-        return new Vector4(roughness * float.Pow(0.5f * (narrowing + (1f / narrowing)), 0.25f));
+        return new Vector4(roughness * float.Pow(0.5f * (narrowing + 1f / narrowing), 0.25f));
     }
 
     private static Vector4 Turned(Vector4 tangent, Vector4 normal, float turns)
@@ -201,9 +201,9 @@ internal sealed record SurfaceModel(
 
     internal static (Vector3 Color, float Metalness) Divided(Vector3 diffuse, Vector3 specular) {
         (float light, float facing) = (Largest(diffuse), Largest(specular));
-        float linear = light + facing - (2f * UsualReflectance);
+        float linear = light + facing - 2f * UsualReflectance;
         float metalness = facing <= UsualReflectance ? 0f
-            : float.Clamp((float.Sqrt((linear * linear) - (4f * UsualReflectance * (UsualReflectance - facing))) - linear) / (2f * UsualReflectance), 0f, 1f);
+            : float.Clamp((float.Sqrt(linear * linear - 4f * UsualReflectance * (UsualReflectance - facing)) - linear) / (2f * UsualReflectance), 0f, 1f);
         Vector3 body = metalness < 1f ? diffuse / (1f - metalness) : specular;
         Vector3 metal = metalness > 0f ? (specular - new Vector3(UsualReflectance * (1f - metalness))) / metalness : body;
         return (Vector3.Clamp(Vector3.Lerp(body, metal, metalness), Vector3.Zero, Vector3.One), metalness);
@@ -287,7 +287,7 @@ internal sealed record SurfaceModel(
         bool parted = a.roughness != b.roughness || a.anisotropy != b.anisotropy;
         (shading_surface_properties narrow, shading_surface_properties wide, float broad) = a.roughness <= b.roughness ? (a, b, share) : (b, a, 1f - share);
         Vector3 taken = Reflected(wide) * broad;
-        Vector3 haze = taken / Vector3.Max(taken + (Reflected(narrow) * (1f - broad)), new Vector3(1e-9f));
+        Vector3 haze = taken / Vector3.Max(taken + Reflected(narrow) * (1f - broad), new Vector3(1e-9f));
         float strongest = Largest(haze);
         material_texel mixed = Between(share);
         return mixed with {
@@ -313,7 +313,7 @@ internal sealed record SurfaceModel(
             },
         };
 
-        float Part(float first, float second) => ((first * (1f - share)) + (second * share)) switch { > 0f and var both => second * share / both, _ => share };
+        float Part(float first, float second) => (first * (1f - share) + second * share) switch { > 0f and var both => second * share / both, _ => share };
 
         material_texel Between(float at) {
             material_texel held = under;

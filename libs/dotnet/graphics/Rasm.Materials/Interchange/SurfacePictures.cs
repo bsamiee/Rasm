@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Numerics;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
@@ -25,7 +24,7 @@ internal sealed record PackedPicture(string Suffix, MaterialMaps Maps, Seq<Mater
     internal IO<Unit> Write(Stream stream, int divisor, Option<int> quality) {
         PixelContent content = Color ? new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.Srgb) : new PixelContent.Values();
         Func<Vector4, Vector4> encode = content.Encoding.Map(ColorEncoding.LinearSrgb.Transform).IfNone(identity);
-        PixelReader whole = Maps.Stream(content, Sources[0], Sources.Tail, (texel, _) => encode(Vector4.Clamp((Value(texel) * Gain) + Offset, Vector4.Zero, Vector4.One)));
+        PixelReader whole = Maps.Stream(content, Sources[0], Sources.Tail, (texel, _) => encode(Vector4.Clamp(Value(texel) * Gain + Offset, Vector4.Zero, Vector4.One)));
         return from size in IO.lift(PixelExtent.Validated(int.Max(1, whole.Extent.Width / divisor), int.Max(1, whole.Extent.Height / divisor)))
                from pixels in IO.lift(whole.Reduced(size))
                let lossless = new PictureFile.Raster(pixels, ImageFormat.Png, Depth) { Alpha = Alpha }
@@ -69,7 +68,7 @@ internal sealed record SurfacePicture(string Suffix, Seq<MaterialProperty> Sourc
     internal static SurfacePicture Coat(float index)
         => new("clearcoat", [.. Coated, MaterialProperty.CoatRoughness, MaterialProperty.CoatSlopeVariance], point => new Vector4(shading_surface_coat_cover(point.coat, point.coat_index, index), point.coat_roughness, 0f, 1f));
 
-    internal static Vector4 Facing(Vector2 slope) => new((material_slope_normal(slope) * 0.5f) + new Vector3(0.5f), 1f);
+    internal static Vector4 Facing(Vector2 slope) => new(material_slope_normal(slope) * 0.5f + new Vector3(0.5f), 1f);
 
     internal Vector4 Sample(material_texel texel) => Pack(material_exchanged(texel, MaterialLibrary.Daylight(in texel.surface)));
 
@@ -102,7 +101,7 @@ internal sealed record MeasuredPicture(SurfacePicture Picture, MaterialMaps Maps
     internal PackedPicture Packed {
         get {
             Vector4 varies = Picture.Whole ? Vector4.One : new(Lane(0), Lane(1), Lane(2), Range.Varies(3) ? 1f : 0f);
-            return new(Picture.Suffix, Maps, Picture.Sources, Picture.Sample, varies / Scale, Vector4.One - varies - (varies * Bias / Scale)) {
+            return new(Picture.Suffix, Maps, Picture.Sources, Picture.Sample, varies / Scale, Vector4.One - varies - varies * Bias / Scale) {
                 Color = Picture.Color, Alpha = Range.Varies(3), Depth = Picture.Wide ? OutputDepth.UInt16 : OutputDepth.UInt8,
             };
 
