@@ -20,7 +20,7 @@ from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.hashes import ContentHash
 from rasm.render.capture.frames import Consume, FrameCapture, picture_hash
 from rasm.render.files.written import Written
-from rasm.render.formats.images import OutputFormat
+from rasm.render.formats import OutputFormat
 from rasm.render.paths.templates import Pathed
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

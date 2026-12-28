@@ -26,8 +26,7 @@ from rasm.render.delivery.exports import Layering
 from rasm.render.files.passes import ROUTING
 from rasm.render.files.written import Written
 from rasm.render.paths.templates import OutputPath, ScenePaths, today
-from rasm.render.view_layers.cryptomatte import located_matte
-from rasm.render.view_layers.passes import CryptomatteKind
+from rasm.render.view_layers.passes import CryptomatteKind, located_matte
 from rasm.render_jobs.outputs import Output
 
 # --- [VALUES] ---------------------------------------------------------------------------

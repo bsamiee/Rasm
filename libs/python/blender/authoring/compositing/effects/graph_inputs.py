@@ -22,7 +22,7 @@ from rasm.nodes.interfaces.sockets import Socket
 from rasm.rasters.frames import Raster
 from rasm.records.faults import Outcome
 from rasm.records.fields import Identifier
-from rasm.render.files.render_layers import OutputPorts
+from rasm.render.files.nodes import OutputPorts
 from rasm.render.resolution.regions import Framing
 
 # --- [TYPES] ----------------------------------------------------------------------------

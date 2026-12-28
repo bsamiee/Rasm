@@ -1,24 +1,68 @@
-"""View layers of a scene: which of them render, and what they are named."""
+"""View layers of a scene: which of them render, what they are named and for, and the color that marks each."""
 
 from collections.abc import Callable
+import colorsys
 from contextlib import ExitStack
+from enum import auto, Enum
 from functools import partial
-from itertools import count
+from itertools import batched, count, cycle, islice
+from typing import Annotated, Final
 
 import bpy
 from expression.collections import seq
 from expression.extra.result import catch
+import mathutils
 import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.addons.layout.presets import PresetList
 from rasm.addons.operators.results import Finished, OperatorResult
+from rasm.addons.settings.attachments import Attachment
 from rasm.addons.settings.presets import Preset
+from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member, owning_id
 from rasm.datablocks.rna.writes import write
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.transactions import commit
 from rasm.render_jobs.outputs import Fields, NumberKey, OutputName, TextKey
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
+
+class Role(Enum):
+    """View layer purpose."""
+
+    BEAUTY = auto()
+    DATA = auto()
+
+
+class Palette(Enum):
+    """Evenly spaced hues or published color palettes in sRGB."""
+
+    SPECTRUM = ""
+    DESIGN_LIBRARY = "648FFF 785EF0 DC267F FE6100 FFB000"
+    WONG = "000000 E69F00 56B4E9 009E73 F0E442 0072B2 D55E00 CC79A7"
+    TOL = "332288 117733 44AA99 88CCEE DDCC77 CC6677 AA4499 882255"
+
+
+VALUE: Final = 0.36
+
+
+class LayerTag(bpy.types.PropertyGroup):
+    """Purpose and tag of a view layer."""
+
+    role: Annotated[str, bpy.props.EnumProperty(name="Role", description="Beauty layers form image, data layers hold data passes and mattes", items=enum_items(Role))]
+    color: Annotated[
+        mathutils.Color,
+        bpy.props.FloatVectorProperty(
+            name="Tag", description="Layer color in lists and on its nodes", subtype="COLOR", min=0.0, max=1.0, default=mathutils.Color((VALUE,) * 3).from_srgb_to_scene_linear()[:]
+        ),
+    ]
+
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+SATURATION: Final = 0.7
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -113,6 +157,21 @@ def layer_listing[T: msgspec.Struct](
         ),
         matches=lambda addon, context, values: current(addon, context).map(lambda held: tuple(same(held, value) for value in values)),
     )
+
+
+def colors(count: int, palette: Palette = Palette.SPECTRUM, *, saturation: float = SATURATION, value: float = VALUE) -> tuple[tuple[float, float, float], ...]:
+    """Returns scene-linear palette colors in list order, a published palette cycled and the spectrum spacing hues evenly on the color wheel."""
+    encoded = (
+        (colorsys.hsv_to_rgb(index / count, saturation, value) for index in range(count))
+        if palette is Palette.SPECTRUM
+        else (tuple(channel / 255 for channel in rgb) for rgb in islice(cycle(batched(bytes.fromhex(palette.value), 3, strict=True)), count))
+    )
+    return tuple((red, green, blue) for red, green, blue in (mathutils.Color(rgb).from_srgb_to_scene_linear()[:] for rgb in encoded))
+
+
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
+LAYER_TAG: Final = Attachment(key="layer", form=LayerTag, owner=bpy.types.ViewLayer)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

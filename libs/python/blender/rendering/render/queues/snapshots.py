@@ -25,7 +25,7 @@ from rasm.records.files import RecordFile
 from rasm.records.locks import with_lock
 from rasm.render.capture.frames import source_file
 from rasm.render.capture.results import RENDER_ORIGINS
-from rasm.render.execution.samples import samples
+from rasm.render.execution.engines import samples
 from rasm.render.paths.templates import OutputPath
 from rasm.render.queues.plans import JobScope, Plan, PLAN_DECODER, ranged, scene_of
 from rasm.render.queues.queue import Dispatcher

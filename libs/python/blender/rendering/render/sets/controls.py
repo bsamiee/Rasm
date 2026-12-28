@@ -37,14 +37,23 @@ from rasm.datablocks.snapshots.recovery import RevertibleEdit
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.fields import Identifier
 from rasm.records.trees import Changed
-from rasm.render.sets.cameras import render_set_cameras
-from rasm.render.sets.contents import render_set_share_contents
-from rasm.render.sets.conversion import Converting, render_set_convert
-from rasm.render.sets.copies import render_set_add, render_set_adopt, render_set_remove, render_set_restore
+from rasm.render.sets.commands import (
+    Converting,
+    propagated,
+    render_set_add,
+    render_set_adopt,
+    render_set_cameras,
+    render_set_convert,
+    render_set_lock,
+    render_set_remove,
+    render_set_restore,
+    render_set_share_contents,
+    render_set_sync,
+    render_set_unsync,
+)
 from rasm.render.sets.effects import Capture, SetupScope
 from rasm.render.sets.locks import SETTING_LOCKS
 from rasm.render.sets.members import Category, Form, KEY, Members, MemberScope, Membership, OWNERSHIP, SceneMembership, Sets
-from rasm.render.sets.synchronization import propagated, render_set_lock, render_set_sync, render_set_unsync
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums

@@ -1,4 +1,4 @@
-"""Registers Geometry Nodes thumbnail controls, feeds, overlays, and exports."""
+"""Thumbnails beside Geometry Nodes: their commands, feeds and exports, and the drawing over the node editor."""
 
 from collections.abc import Callable
 from functools import cached_property, partial
@@ -8,11 +8,14 @@ from typing import Annotated, ClassVar, Final
 from bl_ui.space_node import NODE_MT_context_menu
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
+from expression.collections import seq
 import msgspec
 import PyOpenColorIO
 
 from rasm.addons.addon import Addon
+from rasm.addons.drawing.canvas import Canvas, RoundedRect
 from rasm.addons.drawing.overlays import Overlay, RedrawSignal
+from rasm.addons.drawing.text import TextStyle
 from rasm.addons.keymaps import Chord, Keymap
 from rasm.addons.layout.buttons import Button
 from rasm.addons.layout.data_paths import DataPath
@@ -25,7 +28,9 @@ from rasm.addons.operators.file_browser import SaveFile
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.panels import Panel
+from rasm.addons.rectangles import Rect
 from rasm.addons.registration.declarations import Declarations
+from rasm.addons.theme import display_color, Metrics, Spacing
 from rasm.datablocks.evaluation.updates import when_updated
 from rasm.datablocks.rna.conditions import Condition, Equals, Present
 from rasm.datablocks.rna.descriptors import Descriptor
@@ -40,13 +45,11 @@ from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.files import remove_file
 from rasm.records.history import Retention
+from rasm.records.iterables import grouped
 from rasm.render.capture.results import INTERMEDIATES
-from rasm.render.node_previews.cache import THUMBNAIL_SUFFIX, THUMBNAILS
-from rasm.render.node_previews.jobs import schedule_thumbnails
-from rasm.render.node_previews.overlay import NodeThumbnails
+from rasm.render.node_previews.jobs import Cell, schedule_thumbnails, THUMBNAIL_SUFFIX, THUMBNAILS
 from rasm.render.node_previews.rendering import CLAY, lighting_for, rendered, SWATCH
-from rasm.render.node_previews.settings import NODE_EDITOR, NODE_EDITORS, NODE_PREVIEWS, NodePreviews
-from rasm.render.node_previews.targets import Editor, PreviewTarget, SETTING, targets
+from rasm.render.node_previews.targets import Editor, NODE_EDITOR, NODE_EDITORS, NODE_PREVIEWS, NodePreviews, PreviewTarget, SETTING, targets
 from rasm.render.previews.pending import PreviewJob
 from rasm.render.previews.queue import PreviewFeed, PreviewQueue
 from rasm.render.previews.scene import PreviewScene
@@ -242,6 +245,58 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             *(Handler(handlers, edited) for handlers in (bpy.app.handlers.undo_post, bpy.app.handlers.redo_post)),
             Handler(bpy.app.handlers.frame_change_post, lambda: reread(lambda settings: settings.frames)),
         )
+
+
+class NodeThumbnails(msgspec.Struct, frozen=True, kw_only=True):
+    """Thumbnails of the node editor being drawn."""
+
+    addon: Addon
+
+    def read(self, _metrics: Metrics, /) -> Outcome[Option[tuple[NodePreviews, tuple[Cell, ...]]]]:
+        """Reads the preview settings and the editor's cells while previews show."""
+        match bpy.context.space_data, bpy.context.scene:
+            case bpy.types.SpaceNodeEditor() as space, bpy.types.Scene() as scene:
+                cells = THUMBNAILS[self.addon].cells
+                return NODE_PREVIEWS.read(self.addon).bind(
+                    lambda settings: Editor.of(space, scene).map(lambda editor: editor.map(lambda found: (settings, cells.get(found, ())))) if settings.enabled else Ok(NOTHING)
+                )
+            case _:
+                return Ok(NOTHING)
+
+    def drawn(self, state: tuple[NodePreviews, tuple[Cell, ...]], canvas: Canvas) -> None:
+        """Draws each node's pictures, the active node's last so they lie on top when enlarged."""
+        (settings, shown), metrics, textures = state, canvas.metrics, THUMBNAILS[self.addon].textures
+        colors, pad = metrics.theme.node_editor, metrics.spaced(Spacing.BUTTON_Y)
+        plain = TextStyle(shadow=None)
+
+        def cell(item: Cell, rect: Rect, *, labeled: bool) -> None:
+            inner = Rect(rect.x + pad, rect.y + pad, rect.width - 2 * pad, rect.height - 2 * pad)
+            canvas.boxes(RoundedRect(rect=rect, fill=display_color(colors.node_backdrop), edge=display_color(colors.wire)))
+            if settings.checker:
+                canvas.checkered(inner)
+            for picture, value in textures.shown(item.key).to_list():
+                canvas.image(picture, inner)
+                for text in value.filter(lambda _: settings.show_values).map(lambda number: f"{number:.4g}").to_list():
+                    if canvas.text_size(text, plain)[0] <= inner.width:
+                        canvas.text(text, rect.center, color=canvas.theme.text_hi, anchor=(0.5, 0.0))
+            if labeled:
+                canvas.clipped(rect, lambda: canvas.text(item.label, (inner.x, inner.y), style=plain), in_view=True)
+
+        def pictures(node: bpy.types.Node, cells: tuple[Cell, ...]) -> None:
+            frame, side = settings.placed(node, len(cells), metrics)
+            for index, item in enumerate(cells):
+                row, column = divmod(index, 2)
+                cell(item, Rect(frame.x + column * side, frame.top - (row + 1) * side, side, side), labeled=len(cells) > 1)
+
+        match canvas.space:
+            case bpy.types.SpaceNodeEditor(edit_tree=bpy.types.NodeTree() as tree):
+                cells = grouped((item.node, item) for item in shown)
+                active = tuple(option.of_optional(tree.nodes.active).to_list())
+                seq.iter(lambda node: pictures(node, cells[node.name]))(
+                    node for node in (*(node for node in tree.nodes if node not in active), *active) if node.name in cells and node.width * metrics.scale >= metrics.unit / 2
+                )
+            case _:
+                pass
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

@@ -1,4 +1,4 @@
-"""How a picture is written: Blender's image format settings as one value, and what follows from them."""
+"""How a picture is written: Blender's image format settings as one value, what follows from them, and presets of them."""
 
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager, ExitStack
@@ -6,16 +6,21 @@ from types import MappingProxyType
 from typing import Final, Self
 
 import bpy
-from expression import Error, Ok
+from expression import Error, Ok, Some
 import msgspec
 
+from rasm.addons.addon import Addon
+from rasm.addons.layout.presets import PresetList
+from rasm.addons.operators.results import Finished, OperatorResult
+from rasm.addons.settings.presets import Preset
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.paths import beneath, joined
-from rasm.datablocks.rna.structs import struct_at
+from rasm.datablocks.rna.structs import context_member, struct_at
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
+from rasm.datablocks.snapshots.records import Snapshot
 from rasm.rasters.files.buffers import Depth
-from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.render_jobs.outputs import Output
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -29,6 +34,8 @@ EXTENSIONS: Final = MappingProxyType({
 })
 SETTINGS: Final = tuple(leaf for setting in Descriptor.saved(bpy.types.ImageFormatSettings) for leaf in setting.leaves() if leaf.valued())
 LINEAR_SPACE: Final = bpy.types.ImageFormatSettings.bl_rna.properties["linear_colorspace_settings"].identifier
+
+IMAGE, MOVIE = (Descriptor.of(bpy.types.Scene, path, bpy.types.PointerProperty) for path in ("render.image_settings", "render.ffmpeg"))
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -137,6 +144,24 @@ def file_format_owner(node: bpy.types.CompositorNodeOutputFile, item: bpy.types.
     return item if item is not None and item.override_node_format and node.format.file_format != "OPEN_EXR_MULTILAYER" else node
 
 
+def _current(_addon: Addon, context: bpy.types.Context) -> Outcome[Snapshot]:
+    """Reads the image settings of the context scene, with those of the encoder while it writes a movie."""
+    return context_member(context, bpy.types.Scene).bind(lambda scene: Snapshot.capture(scene, Some((IMAGE, MOVIE) if scene.render.is_movie_format else (IMAGE,))))
+
+
+def _applied(_addon: Addon, context: bpy.types.Context, stored: Snapshot) -> Outcome[OperatorResult]:
+    return context_member(context, bpy.types.Scene).bind(lambda scene: Finished.of(stored.apply(scene), unchanged="Output format holds preset"))
+
+
+def _matching(_addon: Addon, context: bpy.types.Context, stored: tuple[Snapshot, ...]) -> Outcome[tuple[bool, ...]]:
+    return context_member(context, bpy.types.Scene).bind(lambda scene: accumulated(value.matches(scene) for value in stored))
+
+
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
+FORMATS: Final = PresetList(preset=Preset(key="output_formats", decoder=msgspec.json.Decoder(Snapshot)), current=_current, apply=_applied, matches=_matching)
+
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["OutputFormat"]
+__all__ = ["FORMATS", "OutputFormat"]

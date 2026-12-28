@@ -51,7 +51,7 @@ from rasm.render.queues.supervision import supervised
 from rasm.render.queues.temporal import Temporal
 from rasm.render.queues.worker import commanded, worked
 from rasm.render.resolution.controls import FrameSize
-from rasm.render.sets.sets import RenderSet
+from rasm.render.sets.controls import RenderSet
 from rasm.render.view_layers.selection import layer_of
 from rasm.render_jobs.queues.files import RunFile, Watched
 from rasm.render_jobs.queues.inventory import FixedCamera, MarkedCamera, RenderFrames

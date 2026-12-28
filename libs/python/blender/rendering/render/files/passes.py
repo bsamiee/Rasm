@@ -24,11 +24,10 @@ from rasm.records.fields import Identifier
 from rasm.records.hashes import content_hash
 from rasm.records.names import label
 from rasm.render.files.nodes import FileItem, FileItems, FileLabels
-from rasm.render.formats.images import OutputFormat
+from rasm.render.formats import OutputFormat
 from rasm.render.paths.templates import NodePaths, OutputPath, Pathed
-from rasm.render.view_layers.cryptomatte import named_entities
-from rasm.render.view_layers.passes import CryptomatteKind, DEPTH, Derived, Family, lobed, PassFlags
-from rasm.render.view_layers.tags import Role
+from rasm.render.view_layers.passes import CryptomatteKind, DEPTH, Derived, Family, lobed, named_entities, PassFlags
+from rasm.render.view_layers.selection import Role
 from rasm.render_jobs.outputs import Output
 
 # --- [VALUES] ---------------------------------------------------------------------------

@@ -33,7 +33,7 @@ from rasm.render.execution.render import FrameFinished, render_scope, RenderCall
 from rasm.render.execution.renderers import NativeRenderer
 from rasm.render.execution.replay import engined, PassSource, replaying, ScenePasses
 from rasm.render.files.written import Written
-from rasm.render.resolution.grids import render_rasters, stated_rasters
+from rasm.render.resolution.overscan import render_rasters, stated_rasters
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

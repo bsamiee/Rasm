@@ -31,7 +31,7 @@ from rasm.rasters.frames import Homography, Quad
 from rasm.rasters.sampling.noise import Seed, stream
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import Identifier, NonNegative
-from rasm.render.cameras.settings import camera_type
+from rasm.render.cameras.views import camera_type
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

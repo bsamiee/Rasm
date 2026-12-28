@@ -1,4 +1,4 @@
-"""Surface, camera, and lighting objects for native preview scenes."""
+"""What stands in a preview scene: the surface, the camera, the key light and the light around them."""
 
 from collections.abc import Callable, Mapping
 from contextlib import ExitStack
@@ -11,19 +11,24 @@ from typing import Final
 import bmesh
 import bpy
 from expression import Ok
+from expression.extra.result import catch
 import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.datablocks.ids.ownership import Ownership, Persistence
+from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.objects.creation import acquire_object
+from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
-from rasm.records.faults import Outcome
+from rasm.image_data.images import load_image
+from rasm.lights.worlds.shaders import shaders
+from rasm.nodes.expressions.values import Expr, Input
+from rasm.nodes.groups.graphs import Graph
+from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.fields import NonNegative
 from rasm.records.names import label
-
-# --- [VALUES] ---------------------------------------------------------------------------
-
-FIXED_TRANSFORM: Final[Mapping[str, Value]] = MappingProxyType({"location": (0.0, 0.0, 0.0), "rotation_euler": (0.0, 0.0, 0.0), "scale": (1.0, 1.0, 1.0), "hide_render": False})
+from rasm.records.structs import Case
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -112,6 +117,8 @@ SURFACE_OBJECTS: Final[Mapping[PreviewMesh, PreviewObject[bpy.types.Mesh]]] = Ma
     for shape in PreviewMesh
 })
 
+FIXED_TRANSFORM: Final[Mapping[str, Value]] = MappingProxyType({"location": (0.0, 0.0, 0.0), "rotation_euler": (0.0, 0.0, 0.0), "scale": (1.0, 1.0, 1.0), "hide_render": False})
+
 CAMERA_OBJECT: Final[PreviewObject[bpy.types.Camera]] = PreviewObject(
     data=Ownership(kind=bpy.types.Camera, key="preview_camera", persistence=Persistence.RUNTIME), created=lambda data, name: data.cameras.new(name), rest=FIXED_TRANSFORM
 )
@@ -120,6 +127,59 @@ SUN_OBJECT: Final[PreviewObject[bpy.types.Light]] = PreviewObject(
     data=Ownership(kind=bpy.types.Light, key="preview_sun", persistence=Persistence.RUNTIME), created=lambda data, name: data.lights.new(name, type="SUN"), rest=FIXED_TRANSFORM
 )
 
+
+class White(Case, frozen=True):
+    """Uniform white ambient light."""
+
+
+class Studio(Case, frozen=True, kw_only=True):
+    """Blender studio light environment."""
+
+    name: str = "forest.exr"
+
+
+type Ambient = White | Studio
+
+
+class PreviewLighting(msgspec.Struct, frozen=True, kw_only=True):
+    """Preview surface, ambient, its strength, and the key sun's strength and rotation."""
+
+    surface: PreviewMesh = PreviewMesh.SPHERE
+    ambient: Ambient = Studio()
+    strength: NonNegative = 1.0
+    key: NonNegative = 2.0
+    aim: tuple[float, float, float] = (0.9, 0.15, 0.5)
+
+    def prepared(self) -> Outcome[tuple[Graph, tuple[bpy.types.Image, ...]]]:
+        """Builds the world graph over its actual studio image or flat white backdrop."""
+
+        def graphed(color: Input, images: tuple[bpy.types.Image, ...]) -> Outcome[tuple[Graph, tuple[bpy.types.Image, ...]]]:
+            return shaders(Expr(kind=bpy.types.ShaderNodeBackground, inputs=(("Color", color), ("Strength", self.strength)), socket="Background")).map(lambda graph: (graph, images))
+
+        match self.ambient:
+            case White():
+                return graphed((1.0, 1.0, 1.0, 1.0), ())
+            case Studio(name=name):
+                return (
+                    context_member(bpy.context, bpy.types.Preferences)
+                    .bind(
+                        lambda preferences: (
+                            catch(lambda: preferences.studio_lights[name], exception=KeyError)()
+                            .map_error(partial(Fault.of, Reason.ABSENT, preferences.studio_lights, member=name))
+                            .filter_with(lambda light: light.type == "WORLD", lambda _: Fault.of(Reason.ABSENT, preferences.studio_lights, member=name))
+                            .map(lambda light: light.path)
+                        )
+                    )
+                    .bind(load_image)
+                    .bind(lambda image: graphed(Expr(kind=bpy.types.ShaderNodeTexEnvironment, members={"image": IdName.of(image)}, socket="Color", socket_type=bpy.types.NodeSocketColor), (image,)))
+                )
+
+    @property
+    def sun(self) -> Mapping[str, Value]:
+        """Key sun at key strength and aim as light object members."""
+        return {"data.energy": self.key, "rotation_euler": self.aim}
+
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["CameraPose", "PreviewMesh"]
+__all__ = ["Ambient", "CameraPose", "PreviewLighting", "PreviewMesh", "Studio", "White"]

@@ -23,7 +23,7 @@ from rasm.datablocks.rna.writes import write
 from rasm.rasters.frames import Raster, Rectangle
 from rasm.rasters.sampling.integration import Population
 from rasm.records.faults import Reason
-from rasm.render.previews.objects import CameraPose
+from rasm.render.previews.studio import CameraPose
 from rasm.testing.outcomes import refused, settled
 
 # --- [TESTS] ----------------------------------------------------------------------------

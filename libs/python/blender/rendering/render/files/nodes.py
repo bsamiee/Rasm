@@ -1,8 +1,8 @@
-"""File Output node items and persistent links between semantic keys and native sockets."""
+"""Render Layers and File Output nodes of a compositor tree, and the links between their sockets and what each socket stands for."""
 
-from collections.abc import Mapping
+from collections.abc import Callable, Iterable, Mapping
 from contextlib import ExitStack
-from functools import partial
+from functools import cache, partial
 from itertools import count
 from typing import ClassVar, NotRequired, override, TYPE_CHECKING, TypedDict
 
@@ -14,19 +14,24 @@ import msgspec
 
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.ownership import property_identifier
+from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import differing, write
+from rasm.nodes.expressions.values import Expr
 from rasm.nodes.interfaces.items import ordered_items
 from rasm.nodes.settings.contents import ItemSettings, SocketMap
+from rasm.nodes.trees.editing import new_group, new_node
 from rasm.nodes.trees.links import links_of, set_links, SocketAddress, top_first
 from rasm.records.faults import accumulated, combined, converted_value, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
-from rasm.records.transactions import commit, unwrap
-from rasm.render.formats.images import OutputFormat
+from rasm.records.transactions import commit, remove_on_exit, unwrap
+from rasm.render.formats import OutputFormat
+from rasm.render.view_layers.selection import layer_of
 from rasm.render_jobs.outputs import Output
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
+
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -167,6 +172,8 @@ class FileItems(ItemSettings, frozen=True, kw_only=True):
             _set_property(output, key, value)
 
 
+type OutputPorts = Mapping[str, tuple[str, type[bpy.types.NodeSocket]]]
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
@@ -241,6 +248,48 @@ def _members(item: FileItem, /) -> Mapping[str, Value]:
     return {**{name: value for name, value in stated if value is not msgspec.UNSET}, **({} if item.format is msgspec.UNSET else item.format.members("format"))}
 
 
+def output_ports(node: bpy.types.Node, /) -> OutputPorts:
+    """Read enabled outputs by name, preserving their native identifiers and types."""
+    return {socket.name: (socket.identifier, type(socket)) for socket in node.outputs if socket.enabled and not isinstance(socket, bpy.types.NodeSocketVirtual)}
+
+
+def render_layer(scene: bpy.types.Scene, layer: str, /) -> Expr:
+    """Read the Combined output of a scene view layer."""
+    return Expr(kind=bpy.types.CompositorNodeRLayers, members={"scene": IdName.of(scene), "layer": layer}, socket="Image", socket_type=bpy.types.NodeSocketColor)
+
+
+def render_layers[T](
+    scene: bpy.types.Scene, layers: Iterable[str], read: Callable[[bpy.types.ViewLayer, bpy.types.CompositorNodeRLayers], Outcome[T]], nodes: Iterable[bpy.types.Node] = ()
+) -> Outcome[dict[str, T]]:
+    """Reads each requested layer's native pass declaration while its Render Layers node is live."""
+
+    def observed(requested: tuple[bpy.types.ViewLayer, ...]) -> Outcome[dict[str, T]]:
+        borrowed = {node.layer: node for node in nodes if isinstance(node, bpy.types.CompositorNodeRLayers) and node.scene == scene}
+        with ExitStack() as scope, bpy.context.temp_override(scene=scene):
+            seq.iter(lambda layer: layer.update_render_passes())(requested)
+
+            @cache
+            def temporary() -> Outcome[bpy.types.CompositorNodeRLayers]:
+                return (
+                    remove_on_exit(scope, bpy.data.node_groups.remove, new_group(bpy.types.CompositorNodeTree, bpy.types.CompositorNodeRLayers.__name__))
+                    .bind(lambda tree: new_node(tree, bpy.types.CompositorNodeRLayers))
+                    .bind(lambda node: write(node, {"scene": scene}).map(lambda _: node))
+                )
+
+            def declared(layer: bpy.types.ViewLayer) -> Outcome[T]:
+                return (
+                    option
+                    .of_optional(borrowed.get(layer.name))
+                    .map(lambda node: read(layer, node))
+                    .default_with(lambda: temporary().bind(lambda node: write(node, {"layer": layer.name}).bind(lambda _: read(layer, node))))
+                )
+
+            return accumulated(declared(layer).map(lambda found: (layer.name, found)) for layer in requested).map(dict[str, T])
+
+    requested = tuple(dict.fromkeys(layers))
+    return accumulated(layer_of(scene, name) for name in requested).bind(observed) if requested else Ok({})
+
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["FileItem", "FileItems", "FileLabels"]
+__all__ = ["FileItem", "FileItems", "FileLabels", "OutputPorts", "output_ports", "render_layer", "render_layers"]

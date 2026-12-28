@@ -30,11 +30,9 @@ from rasm.datablocks.rna.writes import write
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.render.delivery.deliverables import FinishedPicture
 from rasm.render.paths.templates import ScenePaths
-from rasm.render.sets.cameras import camera_sets
-from rasm.render.sets.contents import render_set_share_contents
-from rasm.render.sets.copies import render_set_remove
+from rasm.render.sets.commands import camera_sets, render_set_remove, render_set_share_contents
+from rasm.render.sets.controls import RenderSet
 from rasm.render.sets.members import Members
-from rasm.render.sets.sets import RenderSet
 from rasm.render_jobs.outputs import Fields, NumberKey, TextKey
 from rasm.review.history import HISTORY
 from rasm.review.stored_renders import StoredRender

@@ -32,7 +32,7 @@ from rasm.rasters.frames import Raster
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, typed
 from rasm.records.fields import Identifier
 from rasm.records.transactions import commit
-from rasm.render.cameras import settings
+from rasm.render.cameras import views
 from rasm.render.compositor_effects import add_effect, Enabled, keeping_active, move_effect, remove_effect
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -271,9 +271,9 @@ class EffectCatalog(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         with ExitStack() as rollback:
             released = scene_settings.release(addon, scene, row.kind, scope=rollback)
             camera_values = (
-                released.bind(lambda _: settings.released(addon.manifest.id, scope=rollback, report=addon.log.faults)).bind(
+                released.bind(lambda _: views.released(addon.manifest.id, scope=rollback, report=addon.log.faults)).bind(
                     lambda _: accumulated(
-                        settings.required(offered.holds.cameras, target, addon.manifest.id, scope=rollback, report=addon.log.faults)
+                        views.required(offered.holds.cameras, target, addon.manifest.id, scope=rollback, report=addon.log.faults)
                         for target in bpy.data.scenes
                         for offered in self.held(addon, target)
                         if (target, offered.kind) != (scene, row.kind)

@@ -41,8 +41,7 @@ from rasm.records.names import label
 from rasm.records.transactions import commit
 from rasm.render.view_layers.collections import Extent, restrict_collection, RESTRICTIONS, split_layers
 from rasm.render.view_layers.freestyle import Freestyle, LINE_STYLES
-from rasm.render.view_layers.selection import layer_listing, layer_of, rename_layers, render_alone, spread, used
-from rasm.render.view_layers.tags import colors, LAYER_TAG, LayerTag, Palette, Role, SATURATION, VALUE
+from rasm.render.view_layers.selection import colors, layer_listing, layer_of, LAYER_TAG, LayerTag, Palette, rename_layers, render_alone, Role, SATURATION, spread, used, VALUE
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

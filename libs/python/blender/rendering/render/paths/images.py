@@ -17,7 +17,7 @@ from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.render.cameras.views import render_views
-from rasm.render.formats.images import file_format_owner, OutputFormat
+from rasm.render.formats import file_format_owner, OutputFormat
 from rasm.render_jobs.outputs import TextKey
 
 # --- [VALUES] ---------------------------------------------------------------------------

@@ -17,7 +17,7 @@ from rasm.nodes.interfaces.sockets import Socket
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.structs import Case
-from rasm.render.files.render_layers import OutputPorts
+from rasm.render.files.nodes import OutputPorts
 from rasm.render.view_layers.passes import EMISSION, ENVIRONMENT, Family, lobed, OCCLUSION, PassFlags, PassRequest
 
 # --- [VALUES] ---------------------------------------------------------------------------

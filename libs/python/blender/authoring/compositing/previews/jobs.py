@@ -27,9 +27,9 @@ from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.hashes import content_hash, ContentHash
 from rasm.render.previews.compositor import RoutedEntry
 from rasm.render.previews.fingerprints import content_fingerprint
-from rasm.render.previews.lighting import PreviewLighting
 from rasm.render.previews.pending import PreviewJob, PreviewPriority
 from rasm.render.previews.revisions import REVISIONS
+from rasm.render.previews.studio import PreviewLighting
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

@@ -15,7 +15,7 @@ from rasm.nodes.trees.keys import KeyedTree
 from rasm.records.faults import accumulated, Outcome
 from rasm.records.fields import Identifier
 from rasm.records.transactions import remove_on_exit
-from rasm.render.files.render_layers import output_ports, OutputPorts, render_layers
+from rasm.render.files.nodes import output_ports, OutputPorts, render_layers
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

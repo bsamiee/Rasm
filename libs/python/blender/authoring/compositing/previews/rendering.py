@@ -38,10 +38,10 @@ from rasm.records.hashes import ContentHash
 from rasm.render.compositor_effects import Enabled
 from rasm.render.previews.cache import PreviewCache
 from rasm.render.previews.compositor import RoutedEntry, Staging
-from rasm.render.previews.lighting import PreviewLighting
 from rasm.render.previews.pending import PreviewPriority
 from rasm.render.previews.readback import Readback
 from rasm.render.previews.scene import PreviewScene
+from rasm.render.previews.studio import PreviewLighting
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

@@ -40,7 +40,7 @@ from rasm.records.hashes import content_hash
 from rasm.render.capture.results import Finish
 from rasm.render.compositor_effects import Enabled
 from rasm.render.files.written import Written
-from rasm.render.formats.images import OutputFormat
+from rasm.render.formats import OutputFormat
 from rasm.render_jobs.outputs import Output
 
 from ..formation.display import displayed_frame

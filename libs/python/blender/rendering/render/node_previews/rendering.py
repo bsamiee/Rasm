@@ -29,9 +29,9 @@ from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.render.capture.results import intermediate
 from rasm.render.node_previews.targets import PreviewTarget, RenderKind
 from rasm.render.previews.compositor import Staging
-from rasm.render.previews.lighting import PreviewLighting
 from rasm.render.previews.readback import Readback
 from rasm.render.previews.scene import PreviewScene
+from rasm.render.previews.studio import PreviewLighting
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

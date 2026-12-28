@@ -34,13 +34,12 @@ from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.render.cameras.framing import framed
 from rasm.render.capture.results import intermediate
+from rasm.render.execution.engines import ENGINE_SAMPLES
 from rasm.render.execution.render import RenderCall
 from rasm.render.execution.renderers import NativeRenderer, Renderer
-from rasm.render.execution.samples import ENGINE_SAMPLES
 from rasm.render.previews.compositor import compose_preview, RoutedEntry, Staging
-from rasm.render.previews.lighting import PreviewLighting, White
-from rasm.render.previews.objects import CAMERA_OBJECT, CameraPose, CAMERAS, PreviewMesh, SUN_OBJECT, SURFACE_OBJECTS
 from rasm.render.previews.readback import capture, Readback
+from rasm.render.previews.studio import CAMERA_OBJECT, CameraPose, CAMERAS, PreviewLighting, PreviewMesh, SUN_OBJECT, SURFACE_OBJECTS, White
 from rasm.render.resolution.regions import RESOLUTION
 
 # --- [TYPES] ----------------------------------------------------------------------------

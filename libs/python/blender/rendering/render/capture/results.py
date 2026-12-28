@@ -31,7 +31,7 @@ from rasm.render.capture.frames import Consume, FrameCapture, source_file
 from rasm.render.capture.slots import active_slot, RENDER_SLOTS, selected
 from rasm.render.execution.render import rendering
 from rasm.render.files.written import native_files, node_files, Written
-from rasm.render.formats.images import EXR, OutputFormat
+from rasm.render.formats import EXR, OutputFormat
 from rasm.render.paths.templates import path_version
 from rasm.render.resolution.overscan import base_framing
 from rasm.render.resolution.regions import Framing

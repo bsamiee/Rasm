@@ -28,7 +28,7 @@ from rasm.rasters.frames import Raster
 from rasm.rasters.sampling.integration import Precision
 from rasm.records.fields import Identifier
 from rasm.render.files.written import Written
-from rasm.render.formats.images import OutputFormat
+from rasm.render.formats import OutputFormat
 from rasm.testing.outcomes import settled
 
 # --- [TESTS] ----------------------------------------------------------------------------

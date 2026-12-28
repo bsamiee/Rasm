@@ -32,7 +32,7 @@ from rasm.render.capture.frames import CompletedRender, Consume
 from rasm.render.capture.results import INTERMEDIATES, ResultRead
 from rasm.render.previews.pending import PreviewJob, PreviewPriority
 from rasm.render.previews.queue import PreviewFeed, PreviewQueue
-from rasm.render.resolution.grids import render_rasters
+from rasm.render.resolution.overscan import render_rasters
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

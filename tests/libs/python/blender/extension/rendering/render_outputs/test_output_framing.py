@@ -27,7 +27,7 @@ from rasm.rasters.frames import Rectangle
 from rasm.records.faults import Reason
 from rasm.render.errors import OutputReason
 from rasm.render.execution.preflight import preflight
-from rasm.render.formats.images import OutputFormat
+from rasm.render.formats import OutputFormat
 from rasm.render.paths.templates import OutputPath, ScenePaths
 from rasm.render.resolution.overscan import add_overscan, base_framing, remove_overscan
 from rasm.render.resolution.regions import Framing, RenderRegion, Whole

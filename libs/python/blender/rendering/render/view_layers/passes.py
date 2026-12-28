@@ -1,12 +1,14 @@
-"""Passes of a view layer: which there are, what a picture needs of them, and turning them on."""
+"""Passes of a view layer: which there are, what a picture needs of them, turning them on, and the names Cryptomatte passes hold."""
 
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from contextlib import ExitStack
 import enum
+from enum import auto, Enum
 import functools
+from functools import partial
 from itertools import chain
-from typing import Final, Self
+from typing import Annotated, Final, Self
 
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
@@ -17,6 +19,7 @@ from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.conditions import Equals
 from rasm.datablocks.rna.descriptors import Descriptor
+from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.datablocks.rna.writes import write
 from rasm.nodes.expressions.values import Expr, Input
@@ -26,6 +29,7 @@ from rasm.nodes.interfaces.sockets import Socket
 from rasm.nodes.trees.links import links_of
 from rasm.nodes.trees.sockets import socket_at
 from rasm.nodes.trees.traversal import nested
+from rasm.rasters.files.cryptomatte import Matte
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.iterables import reachable
@@ -212,6 +216,19 @@ class PassRequest(msgspec.Struct, frozen=True, kw_only=True):
         return frozenset(path for path in self.passes if engines.get(path.partition(".")[0], engine) == engine)
 
 
+class Recolor(Enum):
+    """Colors an ID recolor writes onto layer names."""
+
+    SPREAD = auto()
+    SHUFFLE = auto()
+
+
+class Recoloring(bpy.types.PropertyGroup):
+    """Colors an ID recolor writes."""
+
+    mode: Annotated[str, bpy.props.EnumProperty(name="Colors", description="Evenly spaced hues, or the held colors shuffled among names", items=enum_items(Recolor))]
+
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
@@ -351,6 +368,38 @@ def _shader_trees(scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> Iterabl
         )
     )
     return (tree for owner in (*materials, layer.world_override or scene.world) if owner is not None and isinstance(tree := owner.node_tree, bpy.types.ShaderNodeTree))
+
+
+def named_entities(layer: bpy.types.ViewLayer, entity: CryptomatteKind) -> tuple[tuple[str, bpy.types.Object | bpy.types.Material, tuple[float, float, float]], ...]:
+    """Returns name, block, and scene-linear color per Cryptomatte name of a layer in name order."""
+    shown = (item for item in layer.objects if not item.hide_render and item.data is not None)
+
+    blocks: dict[str, bpy.types.Object | bpy.types.Material]
+    match entity:
+        case CryptomatteKind.OBJECT:
+            blocks = {item.name: item for item in shown}
+        case CryptomatteKind.ASSET:
+            blocks = {root.name: root for root in map(_topmost, shown)}
+        case _:
+            blocks = {held.name: held for held in ((layer.material_override,) if layer.material_override else (slot.material for item in shown for slot in item.material_slots if slot.material))}
+    return tuple((name, block, (color[0], color[1], color[2])) for name, block in sorted(blocks.items()) for color in (block.diffuse_color if isinstance(block, bpy.types.Material) else block.color,))
+
+
+def _topmost(item: bpy.types.Object, /) -> bpy.types.Object:
+    return item if item.parent is None else _topmost(item.parent)
+
+
+def located_matte(scene: bpy.types.Scene, matte: Matte, layer: Option[str] = NOTHING) -> Outcome[tuple[bpy.types.ViewLayer, CryptomatteKind]]:
+    """Resolves the matte's native namespace, or a routed file's known layer and bare pass name."""
+    owner, _, bare = matte.name.rpartition(".")
+    absent = partial(Fault.of, Reason.ABSENT, matte.file.path, member=matte.name)
+    return (
+        layer
+        .map(lambda name: layer_of(scene, name))
+        .default_with(lambda: layer_of(scene, owner).map_error(lambda _: absent()))
+        .filter_with(lambda held: owner in {"", held.name}, lambda _: absent())
+        .bind(lambda held: CryptomatteKind.named(bare).to_result_with(absent).map(lambda entity: (held, entity)))
+    )
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

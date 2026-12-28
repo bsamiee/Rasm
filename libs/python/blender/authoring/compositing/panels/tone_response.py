@@ -42,8 +42,7 @@ from rasm.rasters.files.buffers import applied
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.names import label
-from rasm.render.previews.cache import PreviewCache
-from rasm.render.previews.editors import scheduled, visible_editors
+from rasm.render.previews.cache import PreviewCache, scheduled, visible_editors
 from rasm.render.previews.pending import PreviewJob
 from rasm.render.previews.queue import PreviewFeed
 from rasm.render.previews.scene import PreviewScene

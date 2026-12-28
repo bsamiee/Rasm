@@ -31,12 +31,10 @@ from rasm.render.execution.render import RenderCall
 from rasm.render.paths.templates import ScenePaths
 from rasm.render.queues.plans import JobScope, Plan
 from rasm.render.queues.temporal import FollowUp, FollowUpSettings
-from rasm.render.sets.conversion import render_set_convert
-from rasm.render.sets.copies import render_set_add, render_set_restore
+from rasm.render.sets.commands import render_set_add, render_set_convert, render_set_lock, render_set_restore, render_set_unsync
+from rasm.render.sets.controls import RenderSet
 from rasm.render.sets.effects import EffectSetups
 from rasm.render.sets.members import Category
-from rasm.render.sets.sets import RenderSet
-from rasm.render.sets.synchronization import render_set_lock, render_set_unsync
 from rasm.render_jobs.queues.inventory import FixedCamera, MarkedCamera, Marker
 from rasm.testing.outcomes import refused, settled
 

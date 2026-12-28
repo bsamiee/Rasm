@@ -23,9 +23,9 @@ from rasm.render.paths.templates import ScenePaths
 from rasm.render.queues.commands import QueueRun
 from rasm.render.queues.progress import QUEUES
 from rasm.render.resolution.regions import Framing
+from rasm.render.sets.controls import RenderSet
 from rasm.render.sets.effects import EffectSetups
 from rasm.render.sets.members import Category
-from rasm.render.sets.sets import RenderSet
 from rasm.render_jobs.queues.files import Watched
 from rasm.render_jobs.queues.progress import Ending, JobPhase
 

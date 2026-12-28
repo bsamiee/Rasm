@@ -24,7 +24,7 @@ from rasm.rasters.color.processors import GRAY
 from rasm.rasters.sampling.noise import Seed, stream
 from rasm.records.faults import Outcome
 from rasm.records.fields import NonNegative, Unit
-from rasm.render.cameras.settings import camera_type
+from rasm.render.cameras.views import camera_type
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
