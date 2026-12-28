@@ -64,8 +64,8 @@ internal sealed record EffectPlate(View Caption, Option<View> Picture, Factor As
                 Interaction = Inspection.Map<Interaction>(held => new Interaction.Press(_ => held.Run)),
                 Help = Inspection.Map<View>(static held => new Text(held.Name)),
             },
-            Spoken = Inspection.Map(held => Accessible.Derived with { Role = AccessRole.Button, Label = held.Name })
-                .IfNone(Accessible.Derived),
+            Accessibility = Inspection.Map(held => new AccessibilityProperties { Role = AccessibilityRole.Button, Label = held.Name })
+                .IfNone(AccessibilityProperties.Empty),
         };
         return ProjectedCard.Fit(Aspect, s_tilt, new SKSize(float.Max(0f, width - 2f), width))
             .Map<View>(sheet => sheet.Drawn(card, inset: new SKSize(1f, 3f))).IfNone(static () => new Layers());

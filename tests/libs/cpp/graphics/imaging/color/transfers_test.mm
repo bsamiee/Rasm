@@ -19,7 +19,8 @@
 #include "testing/tolerance.hpp"
 
 extern "C" {
-#include "graphics/imaging/color/transfers.h"
+#include "graphics/imaging/color/grading.h"
+#include "graphics/shading/color/transfers.h"
 }
 
 namespace imaging {

@@ -22,7 +22,7 @@ public enum EffectLibrary: Sendable {
     private static let families: [any EffectFunction.Type] = [
         CoverageFunction.self, FilterFunction.self, CameraFunction.self, LiquidFunction.self, WaterFunction.self,
         LayerFunction.self, LightFunction.self, WarpFunction.self, InterfaceMark.self, InlineFunction.self, BackgroundFunction.self, PictureFunction.self, FilmFunction.self, VideoFunction.self,
-        ProceduralFunction.self
+        ProceduralFunction.self, SkyFunction.self
     ]
 
     // --- [PIPELINES]

@@ -30,7 +30,7 @@ internal sealed record FieldFrame(Bound Value, params Seq<View> Content) {
     internal HashSet<StyleState> States { get; init; }
     internal StyleSheet Rules { get; init; } = StyleSheet.Empty;
     internal Behavior Behavior { get; init; } = Behavior.None;
-    internal Accessible Spoken { get; init; } = Accessible.Derived;
+    internal AccessibilityProperties Accessibility { get; init; } = AccessibilityProperties.Empty;
 
     internal View Drawn(CultureInfo culture) {
         Option<FieldList> opens = Opens.Filter(_ => Value.Settable);
@@ -50,7 +50,7 @@ internal sealed record FieldFrame(Bound Value, params Seq<View> Content) {
             Key = Key,
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
             Behavior = Behavior with { Help = Behavior.Help || CommandAppearance.HelpTip(Value.Help) },
-            Spoken = Spoken,
+            Accessibility = Accessibility,
         }).Showing(Value);
     }
 }
@@ -77,7 +77,7 @@ public static class EditingViews {
                 Content<T>.Ready held => ready(held.Value),
                 Content<T>.Empty or Content<T>.Failed => content.Message.Map(static text => (View)new View.Text(text) { Role = TypeRole.Note }).IfNone(static () => new View.Layers()) with {
                     Style = ElementStyle.None with { States = content.States },
-                    Spoken = Accessible.Derived with { Role = AccessRole.Status },
+                    Accessibility = new() { Role = AccessibilityRole.Status },
                 },
             };
     }
@@ -110,11 +110,11 @@ public static class EditingViews {
                 Key = new Key.Named("Edit").Under(measured.Value.Key),
                 Trigger = new Trigger.Typed { Scope = measured.Value.Key },
                 Side = UnitPoint.Center,
-                Spoken = (Accessible.Derived with {
-                    Role = AccessRole.Button,
+                Accessibility = new AccessibilityProperties {
+                    Role = AccessibilityRole.Button,
                     Label = Readout.Words.Write(measured.Format.Culture, "Value.Edit", ("field", measured.Value.Name)),
-                    Value = measured.Text.Map<AccessValue>(static text => new AccessValue.Text(text)),
-                }).Describing(measured.Value),
+                    Value = measured.Text,
+                }.Describing(measured.Value),
             } : measured.Reading;
 
         public Interaction.Drag<T> Drag(Func<double, Vector2> project, Func<Vector2, StepSize, double> place, params Seq<int> indices) {
@@ -127,7 +127,7 @@ public static class EditingViews {
             }) {
                 Fine = measured.Fine,
                 Detents = measured.Stops.Map(project).Distinct().Strict(),
-                Face = (key, _) => new View.Layers { Spoken = Grips.Index(key).Bind(index => measured.Spoken(index)).IfNone(Accessible.Derived) },
+                Face = (key, _) => new View.Layers { Accessibility = Grips.Index(key).Bind(index => measured.Spoken(index)).IfNone(AccessibilityProperties.Empty) },
             };
 
             Seq<Grip> Placed(T value) {
@@ -141,19 +141,19 @@ public static class EditingViews {
             => (measured.Scale.Landmarks.Map(static mark => (mark.At, Role: StyleRole.Grid)) + measured.Neutral.Map(static at => (At: at, Role: StyleRole.Needle)).ToSeq())
                 .Filter(mark => measured.Shows(mark.At)).Map(mark => (Share: measured.Scale.Share(mark.At), mark.Role)).Distinct().Strict();
 
-        private Option<Accessible> Spoken(int index)
+        private Option<AccessibilityProperties> Spoken(int index)
             => from numbers in measured.Values
                from number in numbers.At(index)
                let limits = measured.Limits(numbers, index)
-               select (Accessible.Derived with {
-                   Role = AccessRole.Slider,
+               select new AccessibilityProperties {
+                   Role = AccessibilityRole.Slider,
                    Label = Numbered(measured.Value, measured.Format.Culture, index, numbers.Count),
-                   Value = Some<AccessValue>(new AccessValue.Ranged(number, limits.Low, limits.High) { Description = measured.Written(number) }),
-                   Range = measured.Reach(number, StepSize.Normal).Map(step => new AccessRange(number, limits.Low, limits.High) {
-                       SmallStep = step,
+                   Value = measured.Written(number),
+                   Range = new AccessibilityRange(number, limits.Low, limits.High) {
+                       SmallStep = measured.Reach(number, StepSize.Normal),
                        LargeStep = measured.Reach(number, StepSize.Coarse),
-                   }),
-               }).Describing(measured.Value);
+                   },
+               }.Describing(measured.Value);
     }
 
     internal static string Numbered(Bound bound, CultureInfo culture, int index, int count)

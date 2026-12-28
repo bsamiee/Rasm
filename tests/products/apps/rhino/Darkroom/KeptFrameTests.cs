@@ -6,13 +6,17 @@ using Darkroom.Queue;
 using Darkroom.Queue.Planning;
 using Rasm.Editing;
 using Rasm.Editing.Values;
+using Rasm.Imaging;
+using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Pixels;
 using Rasm.Metal.Textures;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Frames;
+using Rasm.RhinoCommon.Render.PostEffects;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Skia.AppKit;
@@ -28,6 +32,17 @@ using SkiaSharp;
 using Xunit;
 
 namespace Darkroom.Tests;
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+file sealed record SecondFrame : IEffect<SecondFrame> {
+    public static SecondFrame Default { get; } = new();
+
+    public EffectNeeds Needs => new() { Time = true, Shot = true };
+
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
+        => context.At(NodaTime.Duration.FromSeconds(1d / 24d)).Map(static held => Some<EffectResult>(held.Input));
+}
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -65,6 +80,46 @@ public sealed class KeptFrameTests(Studio studio) {
         Assert.Equal(Seq(keep.Id, remove.Id), restored);
         Assert.Equal(Seq(0, 1), moments);
         Assert.Equal(Seq(camera.Pose, camera.Pose), survivors);
+    }
+
+    [Fact]
+    public async Task TheViewerAndTheFileReadOneShotAndASecondRunGoesOnFromTheFirst() {
+        QueuedRender entry = QueuedRender.Of(new RenderView.Active()) with {
+            Series = Some(new AnimationSeries(new AnimationSequence(new AnimationKind.Orbit(Point3d.Origin, Vector3d.ZAxis, double.Tau), 4, None, None, None, AnimationQuality.Draft))),
+        };
+        (RhinoDoc doc, CameraView camera) = await studio.PhotographAsync(entry);
+        EffectChain chain = EffectChain.Validated([EffectKind.Of<SecondFrame>("second-frame", EffectStage.SceneLight, EffectFamily.Film).First]).ThrowIfFail();
+        PixelExtent extent = PixelExtent.Validated(48, 32).ThrowIfFail();
+        IO<KeptGeneration> Rendered(int moment, float level)
+            => from source in IO.lift(FrameSource.Of(new PixelFrame(default, extent, extent, FramePlanes.Light(Gamut.StandardRgb),
+                   PixelSamples.Fill(extent.Width, extent.Height, _ => new Vector4(new Vector3(level), 1f)))))
+               from number in IO.lift(SequenceNumber.From(moment))
+               from kept in KeptFrames.Capture(new RenderedView(source, doc, camera) { Time = Some(NodaTime.Duration.FromSeconds(moment / 24d)) }, entry.Id, number, 16, EffectChain.Empty)
+               select kept;
+        IO<float> Viewed(KeptGeneration kept)
+            => (from found in KeptFrames.Find(doc, kept, KeptSize.Print)
+                from frame in use(IO.lift(found.ToFin(Error.New($"Missing {kept}"))))
+                from shown in new StackRun(Some(doc), chain).Rendered(frame)
+                select shown[0].X).Bracket();
+        IO<float> Filed(KeptGeneration kept)
+            => KeptFrames.Reading(doc, kept, KeptSize.Print, print =>
+                from drawn in new StackRun(Some(doc), chain).Streams(print, static graph => Fin.Succ((Seq((graph.Root, graph.Context.Encoding)), unit)))
+                from pixels in drawn.Pictures[0].Read(drawn.Pictures[0].Window)
+                select pixels[0].X);
+
+        float[] levels = await RhinoHost.RunAsync((
+            from queued in ViewList.Of(doc).Write(new Commit<ViewList>("Queue the shot", current => current.Added(entry)))
+            from first in Seq((0, 0.125f), (1, 0.25f), (2, 0.375f)).MapM(row => Rendered(row.Item1, row.Item2))
+            from viewed in Viewed(first[2])
+            from filed in Filed(first[2])
+            from again in Rendered(1, 0.5f)
+            from last in Rendered(3, 0.75f)
+            from viewedLast in Viewed(last)
+            from filedLast in Filed(last)
+            from replaced in Viewed(first[1])
+            select new[] { viewed, filed, viewedLast, filedLast, replaced }).OnMainThread);
+
+        Assert.Equal([0.25f, 0.25f, 0.5f, 0.5f, 0.25f], levels);
     }
 
     [Fact]

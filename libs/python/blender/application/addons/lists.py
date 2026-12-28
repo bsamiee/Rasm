@@ -43,17 +43,17 @@ type Index = Place | tuple[bpy.types.Region, str, str]
 
 @dataclass(slots=True, kw_only=True)
 class _Drag:
-    """Rows shown when a drag began, by item, and the dragged item's place among them."""
+    """Rows shown when a drag began and the dragged item's place among them."""
 
     move: Callable[[bpy.types.Context, int, int], Outcome[None]]
-    rows: tuple[int, ...]
+    rows: int
     origin: int
     current: int
     pitch: float
 
     def moved(self, context: bpy.types.Context, travel: int = 0) -> Outcome[None]:
         """Takes the item to the row a distance leads to, its first one by default."""
-        target = self.rows[min(max(self.origin + round(travel / self.pitch), 0), len(self.rows) - 1)]
+        target = min(max(self.origin + round(travel / self.pitch), 0), self.rows - 1)
 
         def kept(_: None) -> None:
             self.current = target
@@ -309,11 +309,17 @@ class UIList[Item: BpyStruct = BpyStruct](Keyed, frozen=True, kw_only=True):
     def _dragging(self, addon: Addon, collection: ResolvedPath[bpy.types.CollectionProperty], name: str, /) -> Operator:
         prop = collection.descriptor.prop
 
-        def moved(owner: BpyStruct, size: int, index: Index, context: bpy.types.Context, start: int, target: int) -> Outcome[None]:
+        def moved(owner: BpyStruct, size: int, index: Index, shown: frozenset[int], step: int, context: bpy.types.Context, start: int, target: int) -> Outcome[None]:
+            """Moves an item between two rows, whose items are found again after each move, as an item can take others along."""
             items = getattr(owner, prop.identifier)
             if len(items) != size:
                 return Error(Fault.of(Reason.ABSENT, owner, member=prop.identifier))
-            return (Ok(items.move(start, target)) if self.move is None else self.move(addon, context, start, target)).map(lambda _: write_index(index, target))
+
+            def rows() -> tuple[int, ...]:
+                return tuple(row for row, item in enumerate(items) if item.as_pointer() in shown)[::step]
+
+            source, end = (rows()[row] for row in (start, target))
+            return (Ok(items.move(source, end)) if self.move is None else self.move(addon, context, source, end)).map(lambda _: write_index(index, rows()[target]))
 
         def began(context: bpy.types.Context, _travel: Travel) -> Outcome[_Drag]:
             ui, owner, active, member = context.ui_list, *(getattr(context, f"{name}{part}", None) for part in ("", "_active", "_index"))
@@ -322,10 +328,11 @@ class UIList[Item: BpyStruct = BpyStruct](Keyed, frozen=True, kw_only=True):
                 return Error(Fault.of(Reason.ABSENT, "bpy.context", member="ui_list"))
             items = getattr(owner, prop.identifier)
             shown, current = self._rows(addon, context, ui, items, _title(prop)), read_index(index)
-            rows = shown[::-1] if ui.use_filter_sort_reverse else shown
-            if current not in rows:
+            step = -1 if ui.use_filter_sort_reverse else 1
+            if current not in shown:
                 return Error(Fault.of(Reason.ABSENT, prop.identifier, member=current))
-            return Ok(_Drag(move=partial(moved, owner, len(items), index), rows=rows, origin=rows.index(current), current=current, pitch=-float(Metrics.read(context).unit)))
+            slot, held = shown[::step].index(current), frozenset(items[row].as_pointer() for row in shown)
+            return Ok(_Drag(move=partial(moved, owner, len(items), index, held, step), rows=len(shown), origin=slot, current=slot, pitch=-float(Metrics.read(context).unit)))
 
         def drag_item(_call: Call) -> None:
             """Drag the active item to another row. Escape puts it back."""

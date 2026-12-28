@@ -7,14 +7,13 @@ from itertools import chain
 from typing import Self
 
 import bpy
-from expression import NOTHING, Ok, Option, option, Some, try_downcast
+from expression import NOTHING, Ok, Option, option, try_downcast
 from expression.extra.result import catch
 import msgspec
 import numpy
 from numpy.typing import NDArray
 
 from rasm.addons.addon import Addon
-from rasm.compositing.effects.inputs import inputs_of, restored
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.evaluation.depsgraph import SceneFrame
 from rasm.datablocks.ids.ownership import Ownership, Persistence
@@ -29,7 +28,9 @@ from rasm.nodes.groups.definitions import NodeGroup
 from rasm.nodes.groups.graphs import Graph
 from rasm.nodes.interfaces.panels import Interface
 from rasm.nodes.interfaces.sockets import Socket
+from rasm.nodes.settings.contents import EditorSettings
 from rasm.nodes.trees.editing import set_group_tree
+from rasm.nodes.trees.keys import KeyedTree, runtime_properties
 from rasm.nodes.trees.traversal import nested
 from rasm.rasters.frames import Raster, Rectangle
 from rasm.records.faults import accumulated, combined, Fault, Outcome
@@ -48,7 +49,7 @@ class RoutedEntry(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     entry: bpy.types.SceneCompositorEffect
     group: bpy.types.NodeTree
-    values: Snapshot | None = None
+    values: Mapping[Identifier, Value | EditorSettings] | None = None
 
     @classmethod
     def of(cls, source: bpy.types.Scene, enabled: Enabled) -> tuple[Self, ...]:
@@ -69,7 +70,7 @@ class Staging(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     world: Graph | bpy.types.World
     sun: Mapping[str, Value] | bpy.types.Light
     entries: tuple[RoutedEntry, ...] = ()
-    place: Callable[[ExitStack, Addon, bpy.types.Scene, bpy.types.Scene, Option[tuple[Raster, Raster]]], Outcome[None]] | None = None
+    place: Callable[[ExitStack, Addon, bpy.types.Scene, bpy.types.Scene], Outcome[None]] | None = None
     transparent: bool = True
     surface: Option[PreviewMesh] = NOTHING
     material: Option[bpy.types.Material] = NOTHING
@@ -95,9 +96,9 @@ def compose_preview(addon: Addon, staging: Staging, scene: bpy.types.Scene, rele
 
     def copied(held: RoutedEntry, entry: bpy.types.SceneCompositorEffect) -> Outcome[None]:
         return (
-            combined(inputs_of(held.entry).bind(Snapshot.capture), inputs_of(entry))
+            combined(runtime_properties(held.entry, "inputs").bind(Snapshot.capture), runtime_properties(entry, "inputs"))
             .bind(lambda snapshot, inputs: snapshot.apply(inputs).outcome)
-            .bind(lambda _: restored(addon, entry, held.values).map(lambda _: None) if held.values is not None else Ok(None))
+            .bind(lambda _: Ok(None) if held.values is None else KeyedTree.used_by(entry, addon.manifest.id).bind(lambda keys: keys.write(entry, held.values or {})).map(lambda _: None))
         )
 
     @cache
@@ -132,7 +133,7 @@ def compose_preview(addon: Addon, staging: Staging, scene: bpy.types.Scene, rele
                 )
             )
             .bind(lambda _: accumulated(isolated(held.group).bind(lambda tree: add_effect(scene, tree, scope=release)).bind(lambda entry: copied(held, entry)) for held in staging.entries))
-            .bind(lambda _: staging.place(release, addon, staging.source, scene, Some(rasters)) if staging.place is not None else Ok(None))
+            .bind(lambda _: staging.place(release, addon, staging.source, scene) if staging.place is not None else Ok(None))
         )
 
 

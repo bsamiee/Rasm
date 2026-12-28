@@ -7,9 +7,8 @@ import bpy
 from expression import Ok
 import msgspec
 
-from rasm.compositing.effects.graph_inputs import GraphInputs
-from rasm.compositing.effects.installation import CompositorEffect, precise
-from rasm.compositing.effects.records import CompositorRecord, EffectScale, Mix
+from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, EffectScale, Mix
+from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations.filters import block_mean, blurred
 from rasm.compositing.operations.masks import grayscale
 from rasm.compositing.operations.motion import Clock, origin
@@ -21,6 +20,7 @@ from rasm.nodes.interfaces.sockets import NodeInput
 from rasm.rasters.sampling.noise import Seed, stream
 from rasm.records.faults import Outcome
 from rasm.records.fields import NonNegative, Unit
+from rasm.render.view_layers.passes import PassRequest
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -88,7 +88,7 @@ class PixelSort(CompositorRecord, frozen=True, kw_only=True):
         )
         return Ok(set_alpha(mix(weight, source, drawn), weight))
 
-    requested = staticmethod(precise)
+    requested = PassRequest(precise=True)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

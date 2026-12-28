@@ -17,10 +17,9 @@ from rasm.addons.settings.attachments import Attachment
 from rasm.blender_host.addons import Registered
 from rasm.blender_host.pixels import assert_pixels_close, read_exr
 from rasm.blender_host.scenes import emission_plane
-from rasm.compositing.effects.catalog import Phase
-from rasm.compositing.effects.installation import CompositorEffect
-from rasm.compositing.effects.records import Entry, Prepared, Stage, StagedEffect
-from rasm.compositing.effects.registration import SceneEffects
+from rasm.compositing.effects.catalog import EffectCatalog, Phase, SceneEffects
+from rasm.compositing.effects.declaration import CompositorEffect, Entry, Prepared, Stage, StagedEffect
+from rasm.compositing.panels.effect_commands import EffectCommands
 from rasm.compositing.preparation.render import StagedRender
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.writes import write
@@ -84,11 +83,11 @@ def test_staged_render_writes_prepared_pixels_and_restores_authored_scene(regist
     scene.frame_set(3, subframe=0.25)
 
     boost = CompositorEffect(_CpuBoostRecord)
-    offered = SceneEffects(phases=(Phase(key="cpu", members=(boost,)),))
-    staged = StagedRender(rows=offered)
-    active = registered((offered, staged))
+    catalog = EffectCatalog(phases=(Phase(key="cpu", members=(boost,)),))
+    staged = StagedRender(catalog=catalog)
+    active = registered((EffectCommands(catalog=catalog), staged))
     factor = 2.5
-    entry = settled(offered.placed(active, scene, boost, Entry(_CpuBoostRecord(factor=factor))))
+    entry = settled(SceneEffects(scene, catalog, active.manifest.id).place(Entry(_CpuBoostRecord(factor=factor)))).owner
     original_group = entry.node_group
     incoming: list[NDArray[numpy.float32]] = []
     monkeypatch.setattr(_CpuBoostRecord, "incoming", incoming)
@@ -154,10 +153,10 @@ def test_followup_planning_respects_camera_cuts_and_refuses_invalid_scene_states
 
 def test_render_set_sync_unsync_lock_and_copies_layers_conversion(registered: Registered, scene: bpy.types.Scene) -> None:
     """Apply synchronization and membership changes across copies and layers."""
-    offered = SceneEffects(phases=(Phase(key="cpu", members=(CompositorEffect(_CpuBoostRecord),)),))
+    catalog = EffectCatalog(phases=(Phase(key="cpu", members=(CompositorEffect(_CpuBoostRecord),)),))
     cat = Category(key="frame_cat", settings=("render.resolution_x", "render.resolution_y"), root=bpy.types.Scene)
-    render_set = RenderSet(capture=EffectSetups(effects=offered), categories=(cat,))
-    active = registered((offered, render_set))
+    render_set = RenderSet(capture=EffectSetups(catalog=catalog), categories=(cat,))
+    active = registered((EffectCommands(catalog=catalog), render_set))
     members = settled(render_set.bound(active))
 
     assert bpy.context.window_manager is not None

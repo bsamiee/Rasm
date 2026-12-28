@@ -10,12 +10,11 @@ import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 
-from rasm.addons.addon import Addon
 from rasm.compositing.color.curves import curve, mark_curves, periodic
 from rasm.compositing.color.transforms import hsy, logarithmic
-from rasm.compositing.effects.graph_inputs import GraphInputs
-from rasm.compositing.effects.installation import CompositorEffect
-from rasm.compositing.effects.records import CompositorRecord, Mix
+from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Mix
+from rasm.compositing.effects.entries import PlacedEffect
+from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.panels.viewers import READ
 from rasm.image_data.color import ColorspaceName
 from rasm.nodes.expressions.values import combine_color, Expr, Input, math
@@ -102,32 +101,32 @@ class HueCurves(CompositorRecord, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _picked(config: PyOpenColorIO.Config, entry: bpy.types.SceneCompositorEffect, file: ImageFile) -> Outcome[tuple[NDArray[numpy.float32], NDArray[numpy.float32]]]:
+def _picked(config: PyOpenColorIO.Config, file: ImageFile, /) -> Outcome[tuple[NDArray[numpy.float32], NDArray[numpy.float32]]]:
     """Mean light of a picked spot, and gray of the same luminance."""
     return Samples.of(config, file.rgba(), working=file.colorspace).bind(
         lambda samples: (
             samples
             .mean()
             .map(lambda mean: (mean.astype(numpy.float32), numpy.full(3, samples.basis[1] @ mean, dtype=numpy.float32)))
-            .to_result_with(partial(Fault.of, Reason.OUTSIDE, entry.name, member="a spot of the picture that holds light"))
+            .to_result_with(partial(Fault.of, Reason.OUTSIDE, file.colorspace, member="a spot of the picture that holds light"))
         )
     )
 
 
-def add_curve_points(addon: Addon, _scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, file: ImageFile) -> Outcome[bool]:
+def add_curve_points(effect: PlacedEffect[Curves], file: ImageFile, /) -> Outcome[bool]:
     """Add a point to every curve at the color you click on."""
     config = PyOpenColorIO.GetCurrentConfig()
 
     def placed(light: NDArray[numpy.float32], gray: NDArray[numpy.float32], space: str) -> Outcome[bool]:
         entering = PyOpenColorIO.ColorSpaceTransform(src=PyOpenColorIO.ROLE_SCENE_LINEAR, dst=space)
         return combined(converted(config, entering, light), converted(config, entering, gray)).bind(
-            lambda channels, level: mark_curves(entry, addon.manifest.id, {item_key(Curves.curves): (*((float(channel),) for channel in channels), (float(level[0]),))})
+            lambda channels, level: mark_curves(effect.owner, effect.namespace, {item_key(Curves.curves): (*((float(channel),) for channel in channels), (float(level[0]),))})
         )
 
-    return combined(_picked(config, entry, file), curves.structure(addon, entry)).bind(lambda picked, held: placed(*picked, held.record.space))
+    return combined(_picked(config, file), effect.structure()).bind(lambda picked, held: placed(*picked, held.record.space))
 
 
-def add_hue_points(addon: Addon, _scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, file: ImageFile) -> Outcome[bool]:
+def add_hue_points(effect: PlacedEffect[HueCurves], file: ImageFile, /) -> Outcome[bool]:
     """Add points to every curve at the color you click on, with one on each side of its hue."""
     config, raw = PyOpenColorIO.GetCurrentConfig(), PyOpenColorIO.Config()
 
@@ -137,29 +136,25 @@ def add_hue_points(addon: Addon, _scene: bpy.types.Scene, entry: bpy.types.Scene
         by_hue = (HueCurves.hue_vs_hue, HueCurves.hue_vs_saturation, HueCurves.hue_vs_luminance)
         by_tone, by_saturation = (HueCurves.luminance_vs_saturation, HueCurves.luminance_vs_luminance), (HueCurves.saturation_vs_saturation, HueCurves.saturation_vs_luminance)
         rows = {field: (places,) for fields, places in ((by_hue, hues), (by_tone, (tone,)), (by_saturation, (min(saturation, 1.0),))) for field in fields}
-        return mark_curves(entry, addon.manifest.id, {item_key(field): places for field, places in rows.items()})
+        return mark_curves(effect.owner, effect.namespace, {item_key(field): places for field, places in rows.items()})
 
     def located(light: NDArray[numpy.float32], gray: NDArray[numpy.float32]) -> Outcome[bool]:
         return combined(converted(raw, PyOpenColorIO.FixedFunctionTransform(PyOpenColorIO.FIXED_FUNCTION_RGB_TO_HSY_LIN), light), converted(raw, lin_to_log(), gray)).bind(placed)
 
-    return _picked(config, entry, file).bind(lambda picked: located(*picked))
+    return _picked(config, file).bind(lambda picked: located(*picked))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-curves: Final = CompositorEffect(
-    Curves,
-    mix=Mix.STRAIGHT,
-    pointwise=True,
-    synonyms=("curves", "rgb curves", "tone curve", "s-curve", "contrast curve", "master curve", "spline", "color curves", "custom curves"),
-    registers=(READ.picking(add_curve_points),),
+curves: Final = READ.picking(
+    CompositorEffect(Curves, mix=Mix.STRAIGHT, pointwise=True, synonyms=("curves", "rgb curves", "tone curve", "s-curve", "contrast curve", "master curve", "spline", "color curves", "custom curves")),
+    add_curve_points,
 )
-hue_curves: Final = CompositorEffect(
-    HueCurves,
-    mix=Mix.STRAIGHT,
-    pointwise=True,
-    synonyms=("hue curves", "hue vs hue", "hue vs sat", "hue vs lum", "lum vs sat", "hsy", "hsl", "selective color", "secondary", "hue correct"),
-    registers=(READ.picking(add_hue_points),),
+hue_curves: Final = READ.picking(
+    CompositorEffect(
+        HueCurves, mix=Mix.STRAIGHT, pointwise=True, synonyms=("hue curves", "hue vs hue", "hue vs sat", "hue vs lum", "lum vs sat", "hsy", "hsl", "selective color", "secondary", "hue correct")
+    ),
+    add_hue_points,
 )
 
 # --- [EXPORTS] --------------------------------------------------------------------------

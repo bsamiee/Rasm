@@ -1,25 +1,21 @@
 {
+    "material_grading": {
+        "fine_gravel": {
+            "source": "studies/evidence/masonry/cement.md, Gravel, largest size specified for rammed earth: 10 mm at the least, as in a printed bead of 38 mm",
+            "sieves": [
+                { "opening": 0.01, "passing": 1.0 },
+                { "opening": 0.006, "passing": 0.6 },
+                { "opening": 0.003, "passing": 0.3 },
+                { "opening": 0.0015, "passing": 0.12 },
+                { "opening": 0.0008, "passing": 0.0 }
+            ]
+        }
+    },
     "material_constituent": { "ochre_soil": { "color": [0.414, 0.273, 0.137], "roughness": 0.94, "ior": 1.5, "hardness": 0.15, "source": "studies/evidence/masonry/cement.md, Dry earth colors: Munsell 10YR 6/4, near adobe" } },
     "material_stones": {
         "ochre_gravel": {
             "aggregate": {
-                "packing": {
-                    "grading": {
-                        "sieves": [
-                            { "opening": 0.016, "passing": 1.0 },
-                            { "opening": 0.008, "passing": 0.7 },
-                            { "opening": 0.004, "passing": 0.45 },
-                            { "opening": 0.002, "passing": 0.22 },
-                            { "opening": 0.001, "passing": 0.0 }
-                        ]
-                    },
-                    "shape": "weathered",
-                    "volume": 0.38,
-                    "film": 0.0002,
-                    "patch": 0.25,
-                    "segregation": 0.4,
-                    "seed": 2
-                },
+                "packing": { "grading": "concrete", "shape": "weathered", "volume": 0.38, "film": 0.0002, "clustering": { "reach": [0.25, 0.25, 0.25], "contrast": 0.13 }, "seed": 2 },
                 "parts": [
                     { "name": "sandstone", "kind": "sandstone", "share": 0.5 },
                     { "name": "limestone", "kind": "limestone", "share": 0.25 },
@@ -34,46 +30,11 @@
         },
         "clayey_gravel": {
             "base": "ochre_gravel",
-            "aggregate": {
-                "packing": {
-                    "grading": {
-                        "sieves": [
-                            { "opening": 0.05, "passing": 1.0 },
-                            { "opening": 0.02, "passing": 0.75 },
-                            { "opening": 0.008, "passing": 0.45 },
-                            { "opening": 0.003, "passing": 0.2 },
-                            { "opening": 0.0015, "passing": 0.0 }
-                        ]
-                    },
-                    "volume": 0.5,
-                    "segregation": 0.6,
-                    "seed": 8
-                }
-            },
+            "aggregate": { "packing": { "grading": "gravel", "volume": 0.5, "clustering": { "contrast": 0.2 }, "seed": 8 } },
             "exposure": { "recess": 0.005 },
-            "source": "studies/evidence/masonry/cement.md, Lifts, density and form: 10 to 20 mm is the size specified, pieces of 50 to 100 mm have been used"
+            "source": "studies/evidence/masonry/cement.md, Gravel, largest size: 10 to 20 mm is specified, and pieces of 50 to 100 mm have been used"
         },
-        "fine_gravel": {
-            "base": "ochre_gravel",
-            "aggregate": {
-                "packing": {
-                    "grading": {
-                        "sieves": [
-                            { "opening": 0.01, "passing": 1.0 },
-                            { "opening": 0.006, "passing": 0.6 },
-                            { "opening": 0.003, "passing": 0.3 },
-                            { "opening": 0.0015, "passing": 0.12 },
-                            { "opening": 0.0008, "passing": 0.0 }
-                        ]
-                    },
-                    "volume": 0.3,
-                    "segregation": 0.25,
-                    "seed": 9
-                }
-            },
-            "exposure": { "recess": 0.002 },
-            "source": "studies/evidence/masonry/cement.md, Lifts, density and form: largest gravel of 10 mm, the lower of the sizes specified"
-        }
+        "fine_gravel": { "base": "ochre_gravel", "aggregate": { "packing": { "grading": "fine_gravel", "volume": 0.3, "clustering": { "contrast": 0.08 }, "seed": 9 } }, "exposure": { "recess": 0.002 } }
     },
     "material_earth_mix": {
         "ochre": {
@@ -127,9 +88,6 @@
             "foot": 0.037,
             "seed": 1
         },
-        "sleeved": { "base": "ochre", "ties": "sleeved" },
-        "repaired": { "base": "ochre", "ties": { "plug_rise": -0.004, "plugged": 0.95 }, "settlement": "settlement" },
-        "calcified": { "base": "repaired", "settlement": { "filling": "banded_calcite" } },
         "cement_stabilized": {
             "base": "ochre",
             "source": "studies/evidence/masonry/cement.md, Lift after ramming 150 mm and loss of 0.15 to 0.19 mm a year in Western Australia, holes of 18 to 20 mm. The foot of an air rammer is an estimate",
@@ -206,6 +164,23 @@
             "synonyms": ["board-marked rammed earth"],
             "width": 1.5,
             "stages": [{ "chain": "sawn_board_form" }, { "stage": "material_rammed_earth", "base": "ochre", "form": { "transfer": 0.5, "joint": "groove", "opened": 0.35, "run": 0.45, "leakage": 0.01 } }]
+        },
+        "settled_rammed_earth_wall": {
+            "source": "The wall cracked as it settled, its tie holes plugged since. Estimates",
+            "synonyms": ["cracked rammed earth"],
+            "width": 3.0,
+            "stages": [
+                { "stage": "material_rammed_earth", "base": "ochre", "ties": { "plug_rise": -0.004, "plugged": 0.95 } },
+                { "stage": "material_fractures", "base": "settlement" }
+            ]
+        },
+        "calcified_rammed_earth_wall": {
+            "source": "The same cracks healed by the lime that water carried into them. An estimate",
+            "width": 3.0,
+            "stages": [
+                { "stage": "material_rammed_earth", "base": "ochre", "ties": { "plug_rise": -0.004, "plugged": 0.95 } },
+                { "stage": "material_fractures", "base": "settlement", "filling": "banded_calcite" }
+            ]
         }
     }
 }

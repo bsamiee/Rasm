@@ -58,7 +58,6 @@
         "coarse_wood_wool": { "base": "wood_wool", "source": "studies/evidence/masonry/cement.md, Wood wool in strands of 3.0 mm", "wool": { "strands": { "length": 0.14, "width": 0.003, "depth": 0.0014, "curvature": 8.0, "curvature_spread": 35.0, "density": 2.2, "seed": 24 } } },
         "needled": { "base": "fissured", "source": "Pressed fiber needled without fissures. Hole size and share are those of the fissured tile, estimates, as no source opened gives them", "fissures": { "share": 0.0 }, "pinholes": { "share": 0.05, "halvings": 2 } },
         "sagging": { "base": "fissured", "source": "A tile that sagged under damp. The sag is an estimate", "tiles": { "crown": { "rise": [-0.006, -0.006], "fullness": 2.0, "share": 1.0, "rolls": 1 } } },
-        "punched_square": { "base": "punched_round", "source": "studies/evidence/masonry/cement.md, Square holes of 8 mm at 18 mm, 19.8% open", "corner": 0.0 },
-        "punched_square_wide": { "base": "punched_wide", "source": "studies/evidence/masonry/cement.md, Square holes of 12 mm at 25 mm, 23% open", "corner": 0.0 }
+        "punched_square": { "base": "punched_round", "source": "studies/evidence/masonry/cement.md, Square holes of 8 mm at 18 mm, 19.8% open", "corner": 0.0 }
     }
 }

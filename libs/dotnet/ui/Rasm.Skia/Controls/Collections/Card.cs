@@ -59,12 +59,11 @@ internal sealed record Card<T>(CollectionView<T> Collection, CollectionRows<T> R
             BoxSizing = BoxSizing,
             Style = Style,
             Behavior = Behavior.None with { Menu = item.Menu },
-            Spoken = Accessible.Derived with {
-                Role = AccessRole.ListItem,
+            Accessibility = Row.Placed(hierarchical: false, Collection.Selected.Contains(Row.Key)) with {
+                Role = AccessibilityRole.ListItem,
                 Label = item.Face.Name,
                 Help = item.Help,
                 Shortcut = shortcut,
-                Collection = Row.Access(hierarchical: false, Collection.Selected.Contains(Row.Key)),
             },
         };
     }

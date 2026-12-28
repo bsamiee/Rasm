@@ -129,7 +129,7 @@ public sealed record CameraPlan(PlanProjection Projection, Size Extent, params S
 
     public Option<Key> Hovered { get; init; }
 
-    public Func<Key, Seq<Key>, (Behavior Behavior, Accessible Spoken)> Described { get; init; } = static (_, _) => (Behavior.None, Accessible.Derived);
+    public Func<Key, Seq<Key>, (Behavior Behavior, AccessibilityProperties Accessibility)> Described { get; init; } = static (_, _) => (Behavior.None, AccessibilityProperties.Empty);
 
     public Option<string> North { get; init; }
 
@@ -147,7 +147,7 @@ public sealed record CameraPlan(PlanProjection Projection, Size Extent, params S
         Seq<View> fields = Fields
             ? Grouped(Cameras.Filter(static camera => camera.Field.Count >= 2), static camera => (camera.Position, camera.Field), (camera, group) =>
                 Inked(new Figure.Path(camera.Field) { Closed = camera.Field.Count >= 3 }, new Key.Named(nameof(Fields)).Under(camera.Key), camera.Key,
-                    s_field, Covered(camera, timing), (Behaving(camera.Key, group.Map(static peer => peer.Key)).Behavior, Accessible.Derived)))
+                    s_field, Covered(camera, timing), (Behaving(camera.Key, group.Map(static peer => peer.Key)).Behavior, AccessibilityProperties.Empty)))
             : Cameras.Bind(Direction);
         Seq<View> traces = Traces.Map<View>(trace => Linework(trace.Points.Map(point => Projection.Place(point, Extent)).Strict(), trace.Aim ? 0.42f : 0.76f, trace.Aim ? s_dash : []));
         Seq<View> keyed = marks.Map<View>(row => Inked(new Figure.Points([row.At]) { Marker = Some(s_diamond) }, row.Mark.Key, row.Mark.Key, s_mark,
@@ -169,14 +169,14 @@ public sealed record CameraPlan(PlanProjection Projection, Size Extent, params S
                      orderby IsHovered(front.Key) ? 2 : Chosen.Contains(front.Key) ? 1 : 0
                      select draw(front, peers)).Strict();
 
-        (Behavior Behavior, Accessible Spoken) Behaving(Key key, Seq<Key> nearby) => Interactive ? Described(key, nearby.Strict()) : (Behavior.None, Accessible.Derived);
+        (Behavior Behavior, AccessibilityProperties Accessibility) Behaving(Key key, Seq<Key> nearby) => Interactive ? Described(key, nearby.Strict()) : (Behavior.None, AccessibilityProperties.Empty);
 
         static bool Near(Vector2 left, Vector2 right) => Vector2.DistanceSquared(left, right) <= Reach * Reach;
     }
 
     private bool IsHovered(Key key) => Hovered.Exists(held => held.Within(key));
 
-    private Mark Inked(Figure figure, Key key, Key subject, StyleRole role, ViewStyle style, (Behavior Behavior, Accessible Spoken) details)
+    private Mark Inked(Figure figure, Key key, Key subject, StyleRole role, ViewStyle style, (Behavior Behavior, AccessibilityProperties Accessibility) details)
         => new(figure) {
             Key = Conversions.Present(Interactive, key),
             Inspect = false,
@@ -185,7 +185,7 @@ public sealed record CameraPlan(PlanProjection Projection, Size Extent, params S
                 Rules = new([(role, style)]),
             },
             Behavior = details.Behavior,
-            Spoken = details.Spoken,
+            Accessibility = details.Accessibility,
         };
 
     private Seq<View> Direction(PlanCamera camera) {

@@ -129,7 +129,7 @@ public sealed record ColorPicker(Bound<Unicolour> Value) : View.Component {
 
     public static View Patch(Unicolour color)
         => Patched(new Paint.Solid(new ColorValue.Fixed(color))) with {
-            Spoken = Accessible.Derived with { Value = new AccessValue.Text(ColorText.Written(color, ColourSpace.Rgb)) },
+            Accessibility = new() { Value = ColorText.Written(color, ColourSpace.Rgb) },
         };
 
     public override View Build(BuildContext context) {
@@ -145,7 +145,7 @@ public sealed record ColorPicker(Bound<Unicolour> Value) : View.Component {
             },
         };
         View face = (current.Exists(static color => !color.IsInRgbGamut) ? patch.WithState(StyleState.Warning) : patch) with {
-            Spoken = Accessible.Derived with { Role = Value.Settable ? AccessRole.PopUpButton : AccessRole.Status },
+            Accessibility = new() { Role = Value.Settable ? AccessibilityRole.PopUpButton : AccessibilityRole.Status },
         };
         View drawn = Kind.SwitchPartially(
             (Editor: this, Shown: shown, Face: face, Offered: offered, Culture: culture),
@@ -157,7 +157,7 @@ public sealed record ColorPicker(Bound<Unicolour> Value) : View.Component {
             }).IfNone(held.Face),
             swatches: static held => held.Editor.Choices(held.Offered));
         return (drawn with {
-            Spoken = drawn.Spoken with { Value = current.Map<AccessValue>(color => new AccessValue.Text(ColorText.Written(color, ActiveSpace(color)))) },
+            Accessibility = drawn.Accessibility with { Value = current.Map(color => ColorText.Written(color, ActiveSpace(color))) },
             BoxSizing = drawn.BoxSizing with { Width = Sizing.Fill },
         }).Showing(Value);
     }
@@ -228,10 +228,10 @@ public sealed record ColorPicker(Bound<Unicolour> Value) : View.Component {
             Snaps = Snaps,
             Detents = plane is PlotPlane.Polar ? [Vector2.Zero] : [],
             Face = (_, _) => new Layers {
-                Spoken = (Accessible.Derived with {
-                    Role = AccessRole.Handle,
-                    Value = Value.Value.Map<AccessValue>(held => new AccessValue.Text(ColorText.Written(held, model.Space))),
-                }).Describing(Value),
+                Accessibility = new AccessibilityProperties {
+                    Role = AccessibilityRole.Handle,
+                    Value = Value.Value.Map(held => ColorText.Written(held, model.Space)),
+                }.Describing(Value),
             },
         }.Drawn(plane, Patched(ground)) with {
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill, Aspect = Factor.Unit },
@@ -263,7 +263,7 @@ public sealed record ColorPicker(Bound<Unicolour> Value) : View.Component {
             new Text(ColorText.Written(color, ColourSpace.Oklch)) { Role = TypeRole.Note, MaxLines = 1, BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } },
             Buttons.Pressable([new Text(label) { Role = TypeRole.Code, VerticalAlignment = Fraction.Half }], Value.Settable
                 ? Some<Interaction>(new Interaction.Press(_ => Value.Edited(new Edit<Unicolour>(EditPhase.Commit, held => In(held, color.Configuration).MapToRgbGamut(GamutMapping)))))
-                : None, Accessible.Derived with { Label = Readout.Words.Write(culture, "Color.MapGamut", ("color", label)) }) with {
+                : None, new AccessibilityProperties { Label = Readout.Words.Write(culture, "Color.MapGamut", ("color", label)) }) with {
                 Key = new Key.Named(nameof(GamutMapping)).Under(Value.Key),
             }) { Align = UnitPoint.Center, BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } };
     }

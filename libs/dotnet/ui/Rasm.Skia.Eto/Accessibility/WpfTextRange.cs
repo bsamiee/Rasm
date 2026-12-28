@@ -66,7 +66,7 @@ internal sealed class WpfTextRange(WpfElementPeer owner, int start, int end,
         => attribute == TextPatternIdentifiers.IsReadOnlyAttribute.Id ? !owner.Text.Writable : AutomationElementIdentifiers.NotSupported;
 
     public double[] GetBoundingRectangles() {
-        AccessibilityText text = owner.Text;
+        NavigableText text = owner.Text;
         Seq<Rect> rects = text.Content.Bind(content => owner.Node.VisibleFrame.Map(visible =>
             text.Rectangles(Range(content.Length), _affinity).Map(rect => SKRect.Intersect(visible, rect))
                 .Filter(static rect => !rect.IsEmpty).Map(owner.ScreenedTextRect))).IfNone([]);
@@ -79,11 +79,10 @@ internal sealed class WpfTextRange(WpfElementPeer owner, int start, int end,
 
     public string GetText(int maxLength) {
         ArgumentOutOfRangeException.ThrowIfLessThan(maxLength, -1);
-        return WpfAccessibility.RequiredText(owner.Text.Content.Map(content => {
+        return owner.Text.Content.Map(content => {
             (int from, int to) = Range(content.Length);
-            int length = maxLength < 0 ? to - from : int.Min(to - from, maxLength);
-            return content.Substring(from, length);
-        }).ValueUnsafe());
+            return content.Substring(from, maxLength < 0 ? to - from : int.Min(to - from, maxLength));
+        }).IfNone("");
     }
 
     // --- [SELECTION]
@@ -99,12 +98,12 @@ internal sealed class WpfTextRange(WpfElementPeer owner, int start, int end,
     // --- [MOVEMENT]
 
     public void ExpandToEnclosingUnit(TextUnit unit) {
-        AccessibilityText text = owner.Text;
+        NavigableText text = owner.Text;
         (_start, _end) = Enclosing(text, unit, Range(text.Length).Start, _affinity.IfNone(CaretAffinity.Leading));
     }
 
     public int Move(TextUnit unit, int count) {
-        AccessibilityText text = owner.Text;
+        NavigableText text = owner.Text;
         (int from, int to) = Range(text.Length);
         bool wholeRange = from != to;
         (int next, int moved) = Step(text, unit, count, wholeRange ? Enclosing(text, unit, from, _affinity.IfNone(CaretAffinity.Leading)).Start : from, wholeRange);
@@ -117,7 +116,7 @@ internal sealed class WpfTextRange(WpfElementPeer owner, int start, int end,
     }
 
     public int MoveEndpointByUnit(TextPatternRangeEndpoint endpoint, TextUnit unit, int count) {
-        AccessibilityText text = owner.Text;
+        NavigableText text = owner.Text;
         (int next, int moved) = Step(text, unit, count, Offset(endpoint));
         if (moved is not 0) MoveEndpoint(endpoint, next, Some(CaretAffinity.Leading));
         return moved;
@@ -136,7 +135,7 @@ internal sealed class WpfTextRange(WpfElementPeer owner, int start, int end,
         _affinity = _start == _end ? affinity : None;
     }
 
-    private static (int Start, int End) Enclosing(AccessibilityText text, TextUnit unit, int origin, CaretAffinity lineAffinity = CaretAffinity.Leading) {
+    private static (int Start, int End) Enclosing(NavigableText text, TextUnit unit, int origin, CaretAffinity lineAffinity = CaretAffinity.Leading) {
         int length = text.Length;
         return unit switch {
             TextUnit.Character => text.Character(origin, previousAtEnd: true),
@@ -147,7 +146,7 @@ internal sealed class WpfTextRange(WpfElementPeer owner, int start, int end,
         };
     }
 
-    private static (int Next, int Moved) Step(AccessibilityText text, TextUnit unit, int count, int origin, bool wholeRange = false) {
+    private static (int Next, int Moved) Step(NavigableText text, TextUnit unit, int count, int origin, bool wholeRange = false) {
         int length = text.Length;
         return (unit, count) switch {
             (_, 0) => (origin, 0),

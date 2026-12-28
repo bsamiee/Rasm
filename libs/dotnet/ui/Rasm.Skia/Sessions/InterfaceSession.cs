@@ -4,6 +4,7 @@ using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
+using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Hosting;
@@ -107,6 +108,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
             Relaid,
             Show,
             key => Stepped(next => Reshown(next with { Toasts = next.Toasts.Filter(toast => toast.Key != key) }, next.State)).Map(static _ => unit),
+            (pane, words) => Stepped(next => (next, Dispatch.Empty.Requesting(new HostRequest.Announce(new Key.Path([pane]), words, LiveRegion.Polite)))).Map(static _ => unit),
             edit => Stepped(next => next.Search.Match(
                 Some: open => edit.Phase == EditPhase.Cancel ? Unsearched(next)
                     : edit.Change(open.Query).Bind(query => Reshown(next with { Search = Some(open with { Query = query }) }, next.State)),

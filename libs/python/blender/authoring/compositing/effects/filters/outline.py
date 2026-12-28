@@ -1,18 +1,16 @@
 """Ink lines around objects, along creases, and at changes of material or tone."""
 
-from collections.abc import Callable
 from enum import auto, Enum
 from functools import partial
 from math import pi
 from typing import Annotated, Final, override
 
 import bpy
-from expression import NOTHING, Ok, Option, Some
+from expression import NOTHING, Option, Some
 import msgspec
 
-from rasm.compositing.effects.graph_inputs import FRAME_SCALE, GraphInputs
-from rasm.compositing.effects.installation import CompositorEffect
-from rasm.compositing.effects.records import CompositorRecord, Mix
+from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Mix
+from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations.contours import creases, depth_contours, identity_changes, tone_contours, world_scale
 from rasm.compositing.operations.coordinates import PixelGrid
 from rasm.compositing.operations.filters import antialiased, blurred
@@ -167,7 +165,7 @@ class Outline(CompositorRecord, frozen=True, kw_only=True):
         grid, orthographic = PixelGrid.of(source), camera_info("Is Orthographic")
         depth, normals = inputs.layer("Depth", bpy.types.NodeSocketFloat), inputs.layer("Normal", bpy.types.NodeSocketVector)
         occluding, nearest, nearer = depth_contours(depth, outer.depth_gap.gap, orthographic)
-        surface = world_scale(nearest, orthographic, inputs.input(FRAME_SCALE))
+        surface = world_scale(nearest, orthographic, inputs.frame.scale)
         kept = self.taper.width.node(math("MULTIPLY", self.taper.near, nearest, clamp=True))
         tapered = Expr(kind=bpy.types.CompositorNodeSeparateColor, inputs=(("Image", kept),), members={"mode": "HSV"}, socket="Blue")
         level = clamp(blurred(grayscale(source), frame.pixel_size(paper.softening), socket_type=bpy.types.NodeSocketFloat))
@@ -212,14 +210,10 @@ class Outline(CompositorRecord, frozen=True, kw_only=True):
 
     @property
     @override
-    def requested(self) -> Callable[[str], Outcome[PassRequest]]:
+    def requested(self) -> PassRequest:
         """Requests depth, normals and the identity passes at full precision."""
-
-        def requested(layer: str) -> Outcome[PassRequest]:
-            identities = self.source.requested
-            return Ok(msgspec.structs.replace(identities, layer=layer, passes=identities.passes | SURFACE, precise=True))
-
-        return requested
+        identities = self.source.requested
+        return msgspec.structs.replace(identities, passes=identities.passes | SURFACE, precise=True)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

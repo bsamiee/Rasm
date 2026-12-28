@@ -15,7 +15,6 @@ import numpy
 from numpy.typing import NDArray
 
 from rasm.addons.lifecycle.resources import Resource
-from rasm.compositing.effects.inputs import inputs_of, read_value
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.descriptors import Descriptor
@@ -343,7 +342,7 @@ def content_fingerprint(
     def effect(entry: bpy.types.SceneCompositorEffect) -> Outcome[Option[ContentHash]]:
         return sealed(
             entry,
-            map(capture, inputs_of(entry).to_option().to_list()),
+            map(capture, runtime_properties(entry, "inputs").to_option().to_list()),
             (msgspec.msgpack.encode((entry.enable_for_render, entry.enable_for_preview)),),
             needs=option.of_optional(entry.node_group).to_list(),
         )
@@ -399,7 +398,14 @@ def effect_socket_summary(entry: bpy.types.SceneCompositorEffect) -> tuple[str, 
     """Reads an effect's live inputs by native interface identifier."""
     group = entry.node_group
     sockets = (
-        tuple((socket.identifier, value) for socket in interface_sockets(group, "INPUT") for value in runtime_properties(entry, f"inputs.{socket.identifier}").bind(read_value).to_option().to_list())
+        tuple(
+            (socket.identifier, value)
+            for socket in interface_sockets(group, "INPUT")
+            for value in runtime_properties(entry, f"inputs.{socket.identifier}")
+            .bind(lambda held: Descriptor.resolve(held, "value", bpy.types.Property).map(lambda descriptor, held=held: descriptor.read(held)))
+            .to_option()
+            .to_list()
+        )
         if group is not None
         else ()
     )

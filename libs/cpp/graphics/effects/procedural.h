@@ -9,26 +9,11 @@
 #include "coverage.h"
 #include "graphics/effects/particles/populations.h"
 #include "graphics/imaging/patterns/shapes.h"
-#include "graphics/imaging/procedural/atmosphere.h"
 #include "graphics/shading/fields/scatter.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-typedef struct shader_scatter_coverage {
-    shader_coverage density;
-    shader_coverage size;
-    shader_coverage gain;
-    shader_coverage attractor;
-} shader_scatter_coverage;
-
-typedef struct shader_starfield {
-    shader_scatter_coverage stars;
-    shader_scatter_coverage clusters;
-    Starfield_layer sky MEANING("Sky over places counted from the middle of the view in its short sides, which take the part of its frame");
-    uint32_t colors MEANING("Colors of the stars, then of the nebula, bound with the view");
-} shader_starfield;
 
 typedef struct SUBJECT(form) shader_shape {
     Shape_layer style;
@@ -54,7 +39,6 @@ typedef struct shader_alpha_outline {
     float range;
 } shader_alpha_outline;
 
-static_assert(sizeof(shader_starfield) == 1520U && alignof(shader_starfield) == 16U);
 static_assert(sizeof(shader_shape) == 220U && alignof(shader_shape) == 4U);
 static_assert(sizeof(shader_population_field) == 1184U && alignof(shader_population_field) == 16U);
 static_assert(sizeof(shader_alpha_outline) == 80U && alignof(shader_alpha_outline) == 16U);

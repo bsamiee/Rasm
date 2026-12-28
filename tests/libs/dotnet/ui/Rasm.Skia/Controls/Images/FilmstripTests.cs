@@ -74,7 +74,7 @@ public sealed class FilmstripTests(RasterFixture raster) {
 
         Assert.True(first.Width > 0f && first.Right <= last.Left);
         Assert.Equal(first.Width * 3f, last.Width, 1f);
-        Assert.DoesNotContain(mount.Spoken[RasterFixture.Pane].Flattened, node => node.Spoken.Label == Some(state.Rows[1].Name) && node.Frame.Width > 0f);
+        Assert.DoesNotContain(mount.Accessibility[RasterFixture.Pane].Flattened, node => node.Properties.Label == Some(state.Rows[1].Name) && node.Frame.Width > 0f);
     }
 
     [Fact]
@@ -93,9 +93,9 @@ public sealed class FilmstripTests(RasterFixture raster) {
         Mount opened = Dispatch(cancelled, (new InputEvent.Perform(InputAction.ShowMenu, new EventTarget.At(at)), 3, None));
         Assert.Empty(activated.Value);
         PresentedPane menu = Assert.Single(opened.Panes, static pane => !pane.Key.Equals(RasterFixture.Pane));
-        Seq<AccessibilityNode> commands = opened.Spoken[menu.Key].Flattened;
-        Assert.DoesNotContain(commands, node => node.Spoken.Label == Some(rows[0].Code));
-        AccessibilityNode command = Assert.Single(commands, node => node.Spoken.Label == Some(rows[1].Code));
+        Seq<AccessibilityNode> commands = opened.Accessibility[menu.Key].Flattened;
+        Assert.DoesNotContain(commands, node => node.Properties.Label == Some(rows[0].Code));
+        AccessibilityNode command = Assert.Single(commands, node => node.Properties.Label == Some(rows[1].Code));
         Dispatch invoked = opened.Receive(menu.Key, new InputEvent.Perform(InputAction.Press, new EventTarget.Element(command.Key)), NodaTime.Duration.FromMilliseconds(4)).Dispatch;
         invoked.Effects.Iter(static effect => effect.Run());
         Assert.Equal(rows[1], Assert.Single(activated.Value));

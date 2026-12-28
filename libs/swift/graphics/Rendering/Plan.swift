@@ -151,27 +151,28 @@ extension Pass {
         fileprivate let writing: [UInt32: Resource]
         fileprivate let making: Set<UInt32>
         fileprivate let library: Library?
+        fileprivate let reaching: [any MTLAllocation]
         private let ask: @Sendable (UnsafePointer<scheduling_request>, UnsafeMutableRawPointer?, Int, UnsafeMutablePointer<scheduling_refusal>?) -> Int
 
         @safe public init<Role: RawRepresentable<UInt32> & Hashable>(
             size: SIMD2<Int>? = nil, reading: [Role: Resource?] = [:], writing: [Role: Resource] = [:], making: Set<Role> = [], stream: Stream? = nil, step: Int? = nil, library: Library? = nil,
-            asking ask: @escaping @Sendable (UnsafePointer<scheduling_request>, UnsafeMutableRawPointer?, Int, UnsafeMutablePointer<scheduling_refusal>?) -> Int
+            reaching: [any MTLAllocation] = [], asking ask: @escaping @Sendable (UnsafePointer<scheduling_request>, UnsafeMutableRawPointer?, Int, UnsafeMutablePointer<scheduling_refusal>?) -> Int
         ) {
             let read = Dictionary(uniqueKeysWithValues: reading.compactMap { role, resource in resource.map { (role.rawValue, $0) } })
             let written = Dictionary(uniqueKeysWithValues: writing.map { ($0.rawValue, $1) })
             let picture = [written, read].firstNonNil { bound in bound.filter { $1.texture != nil }.min { $0.key < $1.key }?.value.texture }
             self.size = size ?? picture.map { SIMD2($0.width, $0.height) } ?? .zero
             (self.reading, self.writing, self.making) = (read, written, Set(making.map(\.rawValue)))
-            (self.stream, self.step, self.library) = (stream, step, library)
+            (self.stream, self.step, self.library, self.reaching) = (stream, step, library, reaching)
             unsafe self.ask = unsafe ask
         }
 
         @safe public init<Record: BitwiseCopyable & Sendable, Role: RawRepresentable<UInt32> & Hashable>(
             _ planner: @escaping @Sendable (UnsafePointer<Record>, UnsafePointer<scheduling_request>, UnsafeMutableRawPointer?, Int, UnsafeMutablePointer<scheduling_refusal>?) -> Int,
             _ record: Record, size: SIMD2<Int>? = nil, reading: [Role: Resource?] = [:], writing: [Role: Resource] = [:], making: Set<Role> = [], stream: Stream? = nil, step: Int? = nil,
-            library: Library? = nil
+            library: Library? = nil, reaching: [any MTLAllocation] = []
         ) {
-            self.init(size: size, reading: reading, writing: writing, making: making, stream: stream, step: step, library: library) { request, storage, bytes, refusal in
+            self.init(size: size, reading: reading, writing: writing, making: making, stream: stream, step: step, library: library, reaching: reaching) { request, storage, bytes, refusal in
                 withUnsafePointer(to: record) { record in unsafe planner(record, request, storage, bytes, refusal) }
             }
         }
@@ -310,7 +311,7 @@ extension TransientPool {
                 places[index]?.placement.map { placed in Pass.fill(placed.buffer, range: placed.offset..<(placed.offset + stated.resources[index].content.bytes), value: 0) }
             }
             let isEnding = isLent.indices.map { index in isLent[index] && uses[index].last == number }
-            let pass = try pass(running: group, in: places, isEnding: isEnding, library: plan.library)
+            let pass = try pass(running: group, of: plan, in: places, isEnding: isEnding)
             zip(places, isEnding).forEach { place, isEnding in (isEnding ? place?.allocation : nil).map { giveBack($0) } }
             return clears + [pass]
         }
@@ -362,11 +363,11 @@ extension TransientPool {
 
     // --- [PASSES]
 
-    private mutating func pass(running group: [PlanStatement.Step], in places: [Pass.Plan.Resource?], isEnding: [Bool], library: Pass.Library?) throws(RenderingError) -> Pass {
+    private mutating func pass(running group: [PlanStatement.Step], of plan: Pass.Plan, in places: [Pass.Plan.Resource?], isEnding: [Bool]) throws(RenderingError) -> Pass {
         switch group[0].draw {
         case let draw?:
             let commands = try group.map { step throws(RenderingError) in
-                var command = try command(step, step.draw ?? draw, in: places, library: library)
+                var command = try command(step, step.draw ?? draw, of: plan, in: places)
                 command.allowsSpareArguments = true
                 return command
             }
@@ -377,17 +378,17 @@ extension TransientPool {
             let step = group[0]
             let origin: [Pass.Binding: Pass.Argument] = step.origin == .zero ? [:] : [.buffer(Int(grid_origin_slot)): .value(step.origin)]
             var pass = Pass(
-                step.function, bindings: try arguments(of: step, at: .main, in: places).merging(origin) { _, origin in origin }, library: library, constants: step.constants, linkage: step.linkage,
+                step.function, bindings: try arguments(of: step, at: .main, in: places, reaching: plan.reaching).merging(origin) { _, origin in origin }, library: plan.library, constants: step.constants, linkage: step.linkage,
                 grid: try step.grid(in: places))
             (pass.allowsSpareArguments, pass.weight) = (true, step.weight)
             return pass
         }
     }
 
-    private mutating func command(_ step: PlanStatement.Step, _ draw: PlanStatement.Draw, in places: [Pass.Plan.Resource?], library: Pass.Library?) throws(RenderingError) -> Pass.RenderCommand {
+    private mutating func command(_ step: PlanStatement.Step, _ draw: PlanStatement.Draw, of plan: Pass.Plan, in places: [Pass.Plan.Resource?]) throws(RenderingError) -> Pass.RenderCommand {
         let state = RenderState(depthStencil: try draw.depth.map { depth throws(RenderingError) in try device.depthStencilState(draw.compare, writes: depth.access != .read) })
         let (blends, masks) = (draw.colors.map(\.blend), draw.colors.map { $0.access == .read ? [] : MTLColorWriteMask.all })
-        let (inputs, outputs) = (try arguments(of: step, at: .vertex, in: places), try arguments(of: step, at: .main, in: places))
+        let (inputs, outputs) = (try arguments(of: step, at: .vertex, in: places, reaching: plan.reaching), try arguments(of: step, at: .main, in: places, reaching: plan.reaching))
         let counted = step.counted.flatMap { counted in places.at(counted.place)?.placement.map { ($0.buffer, $0.offset + counted.offset) } }
         switch draw.primitive.type {
         case let primitive?:
@@ -395,18 +396,20 @@ extension TransientPool {
                 counted.map { buffer, offset in .indirect(primitive, arguments: buffer, offset: offset) }
                 ?? Pass.Draw.primitives(primitive, vertexCount: step.grid.width, vertexStart: Int(step.origin.x), instances: step.grid.height, baseInstance: Int(step.origin.y))
             return .draw(
-                .functions(vertex: draw.vertex, fragment: step.function, library: library, constants: step.constants, linkage: step.linkage, blendModes: blends, writeMasks: masks), shape,
+                .functions(vertex: draw.vertex, fragment: step.function, library: plan.library, constants: step.constants, linkage: step.linkage, blendModes: blends, writeMasks: masks), shape,
                 vertexBindings: inputs, fragmentBindings: outputs, state: state)
         case nil:
             let shape = counted.map { buffer, offset in .indirect(arguments: buffer, offset: offset) } ?? Pass.MeshGrid.threadgroups(step.grid)
             return .mesh(
-                .mesh(draw.vertex, object: draw.object, fragment: step.function, library: library, constants: step.constants, linkage: step.linkage, blendModes: blends, writeMasks: masks), shape,
-                meshThreads: draw.object == nil ? step.group : nil, objectThreads: draw.object == nil ? nil : step.group, objectBindings: try arguments(of: step, at: .object, in: places),
+                .mesh(draw.vertex, object: draw.object, fragment: step.function, library: plan.library, constants: step.constants, linkage: step.linkage, blendModes: blends, writeMasks: masks), shape,
+                meshThreads: draw.object == nil ? step.group : nil, objectThreads: draw.object == nil ? nil : step.group, objectBindings: try arguments(of: step, at: .object, in: places, reaching: plan.reaching),
                 meshBindings: inputs, fragmentBindings: outputs, state: state)
         }
     }
 
-    private mutating func arguments(of step: PlanStatement.Step, at stage: scheduling_stage, in places: [Pass.Plan.Resource?]) throws(RenderingError) -> [Pass.Binding: Pass.Argument] {
+    private mutating func arguments(
+        of step: PlanStatement.Step, at stage: scheduling_stage, in places: [Pass.Plan.Resource?], reaching: [any MTLAllocation]
+    ) throws(RenderingError) -> [Pass.Binding: Pass.Argument] {
         let stated = step.arguments.filter { $0.stage == stage }
         let handles = try stated.compactMap { argument in argument.handle.map { (argument, $0.part, $0.offset) } }.map { argument, part, offset throws(RenderingError) in
             (slot: argument.slot, access: argument.access, texture: try texture(part, in: places), offset: offset)
@@ -424,7 +427,8 @@ extension TransientPool {
                 let record = named.reduce(into: bytes) { record, handle in
                     withUnsafeBytes(of: handle.texture?.gpuResourceID ?? MTLResourceID()) { id in unsafe record.replaceSubrange(handle.offset..<(handle.offset + id.count), with: id) }
                 }
-                return (.buffer(slot), .bytes(record, accesses: named.compactMap { handle in handle.texture.map { PassResourceUsage(resource: $0, access: handle.access.staged) } }))
+                let read = named.compactMap { handle in handle.texture.map { PassResourceUsage(resource: $0, access: handle.access.staged) } }
+                return (.buffer(slot), .bytes(record, accesses: read + reaching.map { allocation in PassResourceUsage(resource: allocation, access: scheduling_access.read.staged) }))
             }
         }
         return Dictionary(bindings.compactMap(\.self)) { _, last in last }

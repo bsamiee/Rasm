@@ -79,10 +79,10 @@ public sealed record Catalog(params Seq<Exhibit> Exhibits) : View.Component {
             return new Scroll(PhysicalAxis.Horizontal, new Flex(PhysicalAxis.Vertical, [
                 .. heading.ToSeq(), .. Headers ? Seq<View>(Divider(PhysicalAxis.Vertical)) : [], new PanelPage(tiers.Map(TierRow)).Grown(),
             ]) {
-                Spoken = Accessible.Derived with {
-                    Role = AccessRole.Grid,
-                    Label = Spoken.Label.IfNone(nameof(Catalog)),
-                    Grid = new AccessGrid { RowCount = tiers.Count + offset, ColumnCount = states.Count + offset },
+                Accessibility = new() {
+                    Role = AccessibilityRole.Grid,
+                    Label = Accessibility.Label.IfNone(nameof(Catalog)),
+                    Grid = new AccessibilityGrid { RowCount = tiers.Count + offset, ColumnCount = states.Count + offset },
                 },
             }.Grown()) { Key = Slots.Grid }.Grown();
 
@@ -90,7 +90,7 @@ public sealed record Catalog(params Seq<Exhibit> Exhibits) : View.Component {
                 => (entry, entry.Item.Section.Filter(_ => Headers && entry.Item.Section != (prior?.Item.Section ?? None))
                     .Map<View>(name => Label(name, StyleRole.Section, TypeRole.Label) with {
                         Key = Slots.Fragment.Under(entry.Key),
-                        Spoken = Accessible.Derived with { Role = AccessRole.Heading, Label = name },
+                        Accessibility = new() { Role = AccessibilityRole.Heading, Label = name },
                     }), Headers ? [new Flex(PhysicalAxis.Horizontal, [
                         .. entry.Item.Icon.Map<View>(static icon => new Glyph(icon)).ToSeq(),
                         Label(entry.Item.Name, StyleRole.Caption, TypeRole.Label),
@@ -105,17 +105,17 @@ public sealed record Catalog(params Seq<Exhibit> Exhibits) : View.Component {
                     Key = key,
                     Style = style,
                     BoxSizing = fill,
-                    Spoken = Accessible.Derived with { Role = AccessRole.Row, Label = label, Grid = new AccessGrid { RowIndex = row } },
+                    Accessibility = new() { Role = AccessibilityRole.Row, Label = label, Grid = new AccessibilityGrid { RowIndex = row } },
                 };
 
             View Cell(View view, Key key, string label, Option<PhysicalAxis> header = default, Option<int> column = default)
                 => view with {
                     Key = key,
                     BoxSizing = header == Some(PhysicalAxis.Vertical) ? sticky : fill,
-                    Spoken = Accessible.Derived with {
-                        Role = AccessRole.GridCell,
+                    Accessibility = new() {
+                        Role = AccessibilityRole.GridCell,
                         Label = label,
-                        Grid = new AccessGrid { ColumnIndex = column, HeaderAxis = header },
+                        Grid = new AccessibilityGrid { ColumnIndex = column, HeaderAxis = header },
                     },
                 };
 
@@ -139,7 +139,7 @@ public sealed record Catalog(params Seq<Exhibit> Exhibits) : View.Component {
                     Key = exhibit.Key,
                     Gap = Gap.Row,
                     BoxSizing = fill,
-                    Spoken = Accessible.Derived with { Role = AccessRole.Group, Label = exhibit.Item.Name, Help = exhibit.Item.Note },
+                    Accessibility = new() { Role = AccessibilityRole.Group, Label = exhibit.Item.Name, Help = exhibit.Item.Note },
                 };
         }
 
@@ -167,13 +167,14 @@ public sealed record Catalog(params Seq<Exhibit> Exhibits) : View.Component {
                 Style = component.Style,
                 Behavior = component.Behavior,
                 Entrance = component.Entrance,
-                Spoken = component.Spoken,
+                Accessibility = component.Accessibility,
             },
             Flex flex => flex with { Views = flex.Views.Map(Marked) },
             Grid grid => grid with { Rows = grid.Rows.Map(row => row.Map(Marked)) },
             List list => list with { Element = key => Marked(list.Element(key)) },
             Scroll scroll => scroll with { Content = Marked(scroll.Content) },
             Layers layers => layers with { Views = layers.Views.Map(Marked) },
+            Arranged arranged => arranged with { Views = arranged.Views.Map(Marked) },
             Fitted fitted => fitted with { First = Marked(fitted.First), Others = fitted.Others.Map(Marked) },
             Overflowing overflowing => overflowing with { Views = overflowing.Views.Map(Marked), Rest = hidden => Marked(overflowing.Rest(hidden)) },
             Opening opening => opening with {
@@ -186,7 +187,7 @@ public sealed record Catalog(params Seq<Exhibit> Exhibits) : View.Component {
             },
             Text text when force => text with { Spans = Spans(text.Spans) },
             Mark { Figure: Figure.Label label } mark when force => mark with { Figure = label with { Spans = Spans(label.Spans) } },
-            Text or Mark or Glyph or Image or Native => view,
+            Text or Mark or Glyph or Image or Native or Canvas => view,
         };
         return force ? prepared.WithState(state) : prepared;
     }

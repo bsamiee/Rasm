@@ -14,6 +14,7 @@
 
 #include "distance_transform.h"
 #include "distance_transform.hpp"
+#include "graphics/imaging/analysis/structure_tensor.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/camera.h"
@@ -84,6 +85,30 @@ auto planned(const imaging_edge_trace& trace, const scheduling_request& request)
             plan.output({.function = "imaging_edge_traced", .cut = scheduling_axis_flags_all},
                 as_role(imaging_edge_trace_role_edges, plan.picture(scheduling_format_any)),
                 {.resources = {links}, .reach = {Reach{}}});
+            return plan;
+        });
+}
+
+// --- [LINES]
+
+auto planned(const imaging_coherent_lines& lines, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
+    return every(within("width", lines.width, least_normal, greatest_finite),
+        within("threshold", lines.threshold, -greatest_finite, greatest_finite),
+        within("softness", lines.softness, 0.0, greatest_finite),
+        within("coherence", lines.coherence, 0.0, greatest_finite),
+        within("fill", lines.fill, 0.0, 65504.0),
+        within("structure.deviation", lines.structure.deviation, 0.0, 4096.0))
+        .transform([&] {
+            Plan plan{request, imaging_coherent_lines_role_drawing};
+            const auto content = plan.picture(scheduling_format_rgba16_float);
+            const auto picture = plan.supplied(imaging_coherent_lines_role_picture);
+            const auto given = plan.supplied(imaging_coherent_lines_role_form);
+            const auto along = given != Resource::none ? given : form(plan, {{.picture = picture}}, content, lines.structure);
+            const Record record{lines};
+            const auto response = plan.run({.function = "imaging_line_response", .cut = scheduling_axis_flags_all}, content, {.resources = {picture, along}, .records = {record}});
+            plan.output({.function = "imaging_line_joined", .cut = scheduling_axis_flags_all},
+                as_role(imaging_coherent_lines_role_drawing, plan.picture(scheduling_format_any)),
+                {.resources = {picture, response}, .records = {record}});
             return plan;
         });
 }
@@ -187,6 +212,11 @@ auto drawn(const imaging_contours& contours, const scheduling_request& request) 
 
 extern "C" auto imaging_edge_trace_plan(const imaging_edge_trace* trace, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
     return graphics::scheduling::stated([&] { return graphics::imaging::planned(*trace, *request); }, storage, size, refusal);
+}
+
+extern "C" auto imaging_coherent_lines_plan(const imaging_coherent_lines* lines, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept
+    -> std::size_t {
+    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*lines, *request); }, storage, size, refusal);
 }
 
 extern "C" auto imaging_contours_plan(const imaging_contours* contours, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {

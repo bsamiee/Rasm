@@ -10,7 +10,6 @@ from expression import Ok, Option, option
 import msgspec
 import PyOpenColorIO
 
-from rasm.addons.addon import Addon
 from rasm.addons.operators.files import OpenFiles, SaveFile
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
@@ -18,18 +17,17 @@ from rasm.addons.settings.definitions import PropertyCallbacks
 from rasm.compositing.color import transforms
 from rasm.compositing.color.baking import CorrectionFile
 from rasm.compositing.color.luts import reloaded
-from rasm.compositing.effects.entries import Named
-from rasm.compositing.effects.graph_inputs import GraphInputs
-from rasm.compositing.effects.installation import CompositorEffect
-from rasm.compositing.effects.records import CompositorRecord, Mix
+from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Mix
+from rasm.compositing.effects.entries import PlacedEffect
+from rasm.compositing.effects.graphs import GraphInputs
+from rasm.compositing.panels.effect_commands import EffectForm
 from rasm.datablocks.rna.enums import enum_items, EnumItem
-from rasm.datablocks.rna.structs import context_member
 from rasm.image_data.color import ColorspaceName
 from rasm.nodes.expressions.values import Expr, Input
 from rasm.nodes.interfaces.sockets import Fixed
 from rasm.rasters.color.processors import bracketed, processor
 from rasm.rasters.files.luts import corrections
-from rasm.records.faults import combined, Fault, Outcome, Reason, typed
+from rasm.records.faults import Fault, Outcome, Reason, typed
 from rasm.records.fields import NonNegative
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -65,7 +63,7 @@ class CDL(CompositorRecord, frozen=True, kw_only=True):
         return Ok(transforms.cdl(inputs.color, self.slope, self.offset, self.power, self.saturation))
 
 
-class Imported(Named):
+class Imported(EffectForm):
     """ASC correction chosen in the file browser."""
 
     correction: Annotated[str, bpy.props.EnumProperty(name="Correction", items=())]
@@ -83,13 +81,13 @@ class Exported(CorrectionFile):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _corrections(addon: Addon, path: str) -> Outcome[tuple[tuple[Option[str], PyOpenColorIO.CDLTransform], ...]]:
-    return reloaded(addon, path, PyOpenColorIO.GetCurrentConfig()).bind(lambda resolved: corrections(Path(resolved)))
+def _corrections(path: str, /) -> Outcome[tuple[tuple[Option[str], PyOpenColorIO.CDLTransform], ...]]:
+    return reloaded(path, PyOpenColorIO.GetCurrentConfig()).bind(lambda resolved: corrections(Path(resolved)))
 
 
-def _offered(addon: Addon, operator: Imported, _context: bpy.types.Context | None) -> tuple[EnumItem, ...]:
+def _offered(operator: Imported, _context: bpy.types.Context | None) -> tuple[EnumItem, ...]:
     """Corrections of the file under the pointer in the browser, by their position."""
-    found = typed(str, operator, getattr(operator, "filepath", None)).bind(partial(_corrections, addon))
+    found = typed(str, operator, getattr(operator, "filepath", None)).bind(_corrections)
     return enum_items((str(position), name.default_value(str(position + 1)), "", "NONE", position) for rows in found.to_option().to_list() for position, (name, _) in enumerate(rows))
 
 
@@ -101,14 +99,10 @@ def import_cdl(call: Call[Imported]) -> Outcome[OperatorResult]:
         held = next((correction for position, (_, correction) in enumerate(found) if str(position) == properties.correction), None)
         return option.of_optional(held).to_result_with(partial(Fault.of, Reason.ABSENT, path, member=properties.correction))
 
-    def written(scene: bpy.types.Scene, correction: PyOpenColorIO.CDLTransform) -> Outcome[bool]:
-        return cdl.named(call.addon, scene, properties.name).bind(lambda entry: cdl.revised(call.addon, scene, entry, lambda held: Ok(CDL.of(correction, held.space))))
+    def written(correction: PyOpenColorIO.CDLTransform) -> Outcome[bool]:
+        return EffectForm.placed(call, cdl).bind(lambda placed: placed.change(lambda held: Ok(CDL.of(correction, held.space))))
 
-    return (
-        combined(context_member(call.context, bpy.types.Scene), _corrections(call.addon, path).bind(chosen))
-        .bind(written)
-        .map(lambda changed: Finished() if changed else Cancelled(reason=f"{properties.name} already holds this correction"))
-    )
+    return _corrections(path).bind(chosen).bind(written).map(lambda changed: Finished() if changed else Cancelled(reason=f"{properties.name} already holds this correction"))
 
 
 def export_cdl(call: Call[Exported]) -> Outcome[OperatorResult]:
@@ -125,9 +119,9 @@ def export_cdl(call: Call[Exported]) -> Outcome[OperatorResult]:
         )
 
     return (
-        context_member(call.context, bpy.types.Scene)
-        .bind(lambda scene: cdl.named(call.addon, scene, properties.name))
-        .bind(lambda entry: cdl.read(call.addon, entry))
+        EffectForm
+        .placed(call, cdl)
+        .bind(PlacedEffect.read)
         .bind(lambda held: operations(held.record))
         .bind(lambda built: CorrectionFile.output(properties).written({call.paths[0]: built}))
         .map(Finished.wrote)
@@ -148,7 +142,7 @@ cdl: Final = CompositorEffect(
             run=import_cdl,
             label="Import CDL",
             invoke=OpenFiles[Imported](extensions=lambda _properties: (".cdl", ".ccc", ".cc")),
-            callbacks=lambda addon: {"correction": PropertyCallbacks[Imported](items=partial(_offered, addon))},
+            callbacks=lambda _addon: {"correction": PropertyCallbacks[Imported](items=_offered)},
         ),
         Operator(form=Exported, run=export_cdl, label="Export CDL", invoke=SaveFile[Exported](extensions=CorrectionFile.extensions), options=frozenset()),
     ),

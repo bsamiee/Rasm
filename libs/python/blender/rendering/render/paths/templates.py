@@ -190,8 +190,8 @@ class OutputPath(msgspec.Struct, frozen=True, kw_only=True):
 
     # --- [SCENE]
 
-    @classmethod
-    def read(cls, scene: bpy.types.Scene, /, *, namespace: str) -> Outcome[Option[Self]]:
+    @staticmethod
+    def read(scene: bpy.types.Scene, /, *, namespace: str) -> "Outcome[Option[OutputPath]]":
         """Returns the path `write` gave a scene."""
         return _stored(namespace).read(scene)
 

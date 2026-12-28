@@ -1,40 +1,33 @@
-"""Layered documents reconstructed from compositor stack file outputs."""
+"""Layered documents of a stack, from the files it writes with each frame."""
 
-from collections.abc import Callable
 from functools import partial
 
 import bpy
 from expression import NOTHING, Ok, option, Some, try_downcast
-from expression.collections import Seq
 from expression.extra.result import catch
 import numpy
 from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
 
-from rasm.compositing.effects.inputs import entry_value
-from rasm.compositing.operations.blending import MODE, OPACITY, photoshop
+from rasm.compositing.operations.blending import photoshop
 from rasm.compositing.stacks.layers import Adjustment, COMPOSITE_PART, LayerStack, StackLayer
-from rasm.compositing.stacks.store import LayerStackService, nested_tree
+from rasm.compositing.stacks.store import PlacedStack
 from rasm.datablocks.errors import BlenderReason
-from rasm.datablocks.rna.values import Value
-from rasm.nodes.interfaces.controls import item_key
-from rasm.nodes.settings.contents import EditorSettings
 from rasm.nodes.trees.keys import KeyedTree
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.files.buffers import Coded, Depth, unassociated
 from rasm.rasters.files.documents import Document, DocumentLayers, LayerGroup, PixelLayer
 from rasm.rasters.files.multilayer import Multilayer
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, typed
-from rasm.records.fields import Identifier
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.render.paths.images import file_output_path
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def document(stacking: LayerStackService, config: PyOpenColorIO.Config, view: DisplayView, scene: bpy.types.Scene, frame: Multilayer, depth: Depth) -> Outcome[Document]:
-    """Reads a stack's composited layers and nested groups at the saved frame."""
-    stack_identity = stacking.addon
+def document(stack: PlacedStack, config: PyOpenColorIO.Config, view: DisplayView, frame: Multilayer, depth: Depth) -> Outcome[Document]:
+    """Reads the layers of a stack and of the stacks nested in it, as the files of a saved frame hold them."""
+    scene = stack.scene
     number = (
         option
         .of_optional(next(iter(frame.parts.values()), None))
@@ -43,14 +36,19 @@ def document(stacking: LayerStackService, config: PyOpenColorIO.Config, view: Di
         .bind(lambda text: catch(int, exception=ValueError)(text).map_error(partial(Fault.of, BlenderReason.REFUSED, frame.path)))
     )
 
-    def read_tree(
-        tree: bpy.types.NodeTree, record: LayerStack, at: int, valued_reader: Callable[[Identifier], Outcome[Value | EditorSettings]]
+    def layered[O: bpy.types.SceneCompositorEffect | bpy.types.CompositorNodeGroup](held: PlacedStack[O], at: int) -> Outcome[tuple[DocumentLayers, NDArray[numpy.float32]]]:
+        return combined(held.tree, held.read(), held.nested()).bind(partial(filed, at, held.namespace))
+
+    def filed(
+        at: int, namespace: str, tree: bpy.types.NodeTree, record: LayerStack, nested: tuple[PlacedStack[bpy.types.CompositorNodeGroup], ...]
     ) -> Outcome[tuple[DocumentLayers, NDArray[numpy.float32]]]:
-        shown = frozenset(layer.key for layer, _ in record.composited())
-        nodes = KeyedTree.of(tree, stack_identity.manifest.id).nodes
+        shown = frozenset(layer.key for layer in record.composited() if layer.visible)
+        nodes = KeyedTree.of(tree, namespace).nodes
+        inside: dict[bpy.types.Node | None, PlacedStack[bpy.types.CompositorNodeGroup]] = {held.owner: held for held in nested}
+        writer = next((node for node in nodes.values() if isinstance(node, bpy.types.CompositorNodeOutputFile)), None)
         path = (
-            Seq(nodes.values())
-            .try_pick(lambda node: option.of_optional(try_downcast(bpy.types.CompositorNodeOutputFile, node)))
+            option
+            .of_optional(writer)
             .to_result_with(partial(Fault.of, Reason.ABSENT, tree.nodes, member=bpy.types.CompositorNodeOutputFile))
             .bind(lambda node: file_output_path(scene, node, at, animation=NOTHING))
         )
@@ -68,44 +66,24 @@ def document(stacking: LayerStackService, config: PyOpenColorIO.Config, view: Di
             def color(name: str) -> Outcome[tuple[NDArray[Coded], NDArray[Coded]]]:
                 return formed(name).map(lambda pixels: (depth.coded(pixels[..., :3]), depth.coded(pixels[..., 3])))
 
-            def blend(layer: StackLayer) -> Outcome[tuple[object, float]]:
-                read = partial(item_key, layer.key, StackLayer.blend)
-                return combined(valued_reader(read(MODE.key)), valued_reader(read(OPACITY.key)).bind(partial(typed, float, layer.key))).outcome
-
             def each(layer: StackLayer) -> Outcome[PixelLayer | LayerGroup]:
-                visible = layer.key in shown
-
-                def grouped(inner: bpy.types.NodeTree) -> Outcome[LayerGroup]:
-                    return combined(stacking.read(inner), blend(layer)).bind(
-                        lambda inner_record, mode: read_tree(inner, inner_record, at, partial(KeyedTree.of(inner, stack_identity.manifest.id).value, nodes[layer.node])).map(
-                            lambda held: LayerGroup(name=layer.name, layers=held[0], mode=photoshop(str(mode[0])), opacity=mode[1], visible=visible)
-                        )
-                    )
-
-                def pictured() -> Outcome[PixelLayer]:
-                    mask = raw(layer.mask_part).map(lambda pixels: Some(depth.coded(pixels[..., 0]))) if layer.blend.masks or layer.matte else Ok(NOTHING)
-                    return combined(color(layer.key), mask, blend(layer)).map(
-                        lambda alpha, mask_val, mode: PixelLayer(name=layer.name, color=alpha[0], alpha=alpha[1], mask=mask_val, mode=photoshop(str(mode[0])), opacity=mode[1], visible=visible)
-                    )
-
-                match layer.source:
-                    case Adjustment():
-                        return color(layer.composite_part).map(lambda codes: PixelLayer(name=layer.name, color=codes[0], alpha=codes[1], visible=visible))
-                    case _:
-                        return nested_tree(stack_identity, tree, layer).filter(lambda _: layer.plain).map(grouped).default_with(pictured)
+                visible, mode, opacity = layer.key in shown, photoshop(str(layer.blend.mode)), float(layer.blend.opacity)
+                inner = inside.get(nodes.get(layer.node))
+                if isinstance(layer.source, Adjustment):
+                    return color(layer.composite_part).map(lambda codes: PixelLayer(name=layer.name, color=codes[0], alpha=codes[1], visible=visible))
+                if inner is not None and layer.plain:
+                    return layered(inner, at).map(lambda held: LayerGroup(name=layer.name, layers=held[0], mode=mode, opacity=opacity, visible=visible))
+                mask = raw(layer.mask_part).map(lambda pixels: Some(depth.coded(pixels[..., 0]))) if layer.blend.masks or layer.matte else Ok(NOTHING)
+                return combined(color(layer.key), mask).map(lambda codes, cover: PixelLayer(name=layer.name, color=codes[0], alpha=codes[1], mask=cover, mode=mode, opacity=opacity, visible=visible))
 
             return combined(accumulated(map(each, record.layers)), formed(COMPOSITE_PART)).outcome
 
         return path.bind(Multilayer.read).bind(planes)
 
-    def composed(entry: bpy.types.SceneCompositorEffect, tree: bpy.types.NodeTree, record: LayerStack, at: int) -> Outcome[Document]:
-        density = scene.render.ppm_factor / scene.render.ppm_base
-        space = view.colorspace(config).to_result_with(partial(Fault.of, Reason.ABSENT, config, member=f"{view.display}/{view.view}"))
-        return combined(read_tree(tree, record, at, partial(entry_value, stack_identity, entry)), space).map(
-            lambda layered_doc, space_obj: Document(layers=layered_doc[0], composite=depth.coded(layered_doc[1]), colorspace=space_obj.getName(), density=density)
-        )
-
-    return stacking.head(scene).bind(lambda held: combined(stacking.read(held[1]), number).bind(partial(composed, held[0], held[1])))
+    space = view.colorspace(config).to_result_with(partial(Fault.of, Reason.ABSENT, config, member=f"{view.display}/{view.view}"))
+    return combined(number.bind(partial(layered, stack)), space).map(
+        lambda held, found: Document(layers=held[0], composite=depth.coded(held[1]), colorspace=found.getName(), density=scene.render.ppm_factor / scene.render.ppm_base)
+    )
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

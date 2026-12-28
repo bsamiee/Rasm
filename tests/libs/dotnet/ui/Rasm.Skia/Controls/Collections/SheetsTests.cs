@@ -35,15 +35,15 @@ public sealed class SheetsTests(RasterFixture ui) {
             Arrangement = new Arrangement.Sheets(SKMatrix.Identity, new StyleLength(120f), Factor.Unit, Limits.Open),
             Chosen = Some(new Bound<Selection>(new Key.Named(nameof(selection)), "Open", Some<Selection>(selection), static _ => unitIO) { Settable = true }),
         };
-        Seq<AccessibilityNode> nodes = ui.Open(sheets, new SKSize(440f, 860f)).Spoken[RasterFixture.Pane].Flattened;
+        Seq<AccessibilityNode> nodes = ui.Open(sheets, new SKSize(440f, 860f)).Accessibility[RasterFixture.Pane].Flattened;
         SKRect first = Assert.Single(nodes, node => Shows(node, new Key.Named(rows[0].Code))).Frame;
         SKRect middle = Assert.Single(nodes, node => Shows(node, new Key.Named(rows[1].Code))).Frame;
         SKRect last = Assert.Single(nodes, node => Shows(node, new Key.Named(rows[2].Code))).Frame;
-        SKRect north = Assert.Single(nodes, node => node.Spoken.Label == Some(rows[0].Code)).Frame;
-        SKRect south = Assert.Single(nodes, node => node.Spoken.Label == Some(rows[2].Code)).Frame;
+        SKRect north = Assert.Single(nodes, node => node.Properties.Label == Some(rows[0].Code)).Frame;
+        SKRect south = Assert.Single(nodes, node => node.Properties.Label == Some(rows[2].Code)).Frame;
 
         Assert.True(first.Top < north.Top && north.Bottom <= middle.Top);
         Assert.True(last.Top < south.Top);
-        Assert.DoesNotContain(nodes, node => node.Spoken.Label == Some(rows[1].Code));
+        Assert.DoesNotContain(nodes, node => node.Properties.Label == Some(rows[1].Code));
     }
 }

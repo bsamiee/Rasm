@@ -1,5 +1,6 @@
 #pragma once
 
+#include "graphics/imaging/analysis/structure_tensor.h"
 #include "graphics/imaging/color/measures.h"
 #include "graphics/imaging/masks/keying.h"
 #include "graphics/imaging/masks/selection.h"
@@ -91,7 +92,7 @@ typedef struct imaging_contour_search {
 
 // --- [LINES]
 
-typedef struct SUBJECT(pattern) Coherent_lines {
+typedef struct SUBJECT(pattern) imaging_coherent_lines {
     packed_float4 ink;
     packed_float4 paper;
     Light_weights light MEANING("Shares of the channels in the light a line stands out by");
@@ -100,7 +101,8 @@ typedef struct SUBJECT(pattern) Coherent_lines {
     float softness MEANING("Rise in that difference from paper to full ink");
     float coherence MEANING("Reach of the smoothing each way along a line in line widths, 0 to keep every break");
     float fill PARAMETER(parameter_unit_one, 0.0F, 65504.0F, "Light below which the paper fills with ink, 0 for lines alone") USUAL(0.0F, 0.5F);
-} Coherent_lines;
+    imaging_structure structure MEANING("How the directions along which lines join are gathered, where no form is supplied");
+} imaging_coherent_lines;
 
 typedef struct Edge_matte {
     Threshold_matte matte MEANING("Slope of light at which a texel counts as an edge, where 1 is black to white within the reach, and its two colors");
@@ -122,7 +124,7 @@ static_assert(sizeof(imaging_edge_trace) == 32U && alignof(imaging_edge_trace) =
 static_assert(sizeof(imaging_contour_line) == 44U && alignof(imaging_contour_line) == 4U && __builtin_offsetof(imaging_contour_line, width) == 16U);
 static_assert(sizeof(imaging_contour_sheet) == 108U && alignof(imaging_contour_sheet) == 4U && __builtin_offsetof(imaging_contour_sheet, canvas) == 72U);
 static_assert(__builtin_offsetof(imaging_contour_sheet, paper) == 88U && sizeof(imaging_contour_search) == 20U && alignof(imaging_contour_search) == 4U);
-static_assert(sizeof(Coherent_lines) == 64U && alignof(Coherent_lines) == 4U);
+static_assert(sizeof(imaging_coherent_lines) == 72U && alignof(imaging_coherent_lines) == 4U && __builtin_offsetof(imaging_coherent_lines, structure) == 64U);
 static_assert(sizeof(Edge_matte) == 56U && alignof(Edge_matte) == 4U);
 static_assert(sizeof(Adaptive_sharpen_parameters) == 28U && alignof(Adaptive_sharpen_parameters) == 4U);
 
@@ -131,6 +133,15 @@ static_assert(sizeof(Adaptive_sharpen_parameters) == 28U && alignof(Adaptive_sha
 #ifndef __METAL_VERSION__
 [[gnu::nothrow]] MEANING("Passes that trace the edges of a picture one pixel wide, and carry the sure ones on along the faint") size_t imaging_edge_trace_plan(
     const imaging_edge_trace* _Nonnull trace, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+typedef enum __attribute__((enum_extensibility(closed))) imaging_coherent_lines_role : uint32_t {
+    imaging_coherent_lines_role_picture,
+    imaging_coherent_lines_role_form MEANING("Structure tensor of another form for the lines to join along"),
+    imaging_coherent_lines_role_drawing
+} imaging_coherent_lines_role;
+
+[[gnu::nothrow]] MEANING("Passes that draw where a picture is darker than its surroundings, as lines that join along its form") size_t imaging_coherent_lines_plan(
+    const imaging_coherent_lines* _Nonnull lines, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 typedef enum __attribute__((enum_extensibility(open))) imaging_contour_role : uint32_t {
     imaging_contour_role_drawing MEANING("The lines over what lies under them"),

@@ -25,7 +25,7 @@ internal sealed record HitMap {
 
     internal HashMap<Key, PaneTree> Sampled { get; init; }
     internal HashMap<Key, PaneFrame> SampledFrames { get; init; }
-    internal HashMap<Key, AccessibilityTree> Spoken { get; init; }
+    internal HashMap<Key, AccessibilityTree> Accessibility { get; init; }
 
     internal Seq<(PaneFrame Frame, PaneTree Tree)> Panes { get; }
     internal Seq<OpenedView> Triggers { get; }
@@ -43,7 +43,7 @@ internal sealed record HitMap {
 
     internal Option<PaneTree> Presented(Key pane) => Sampled.Find(pane) | _panes.Find(pane).Map(static held => held.Tree);
 
-    internal bool Speaks(Seq<Key> path) => path.Head.Bind(Spoken.Find).Exists(tree => tree.Contains(path));
+    internal bool Speaks(Seq<Key> path) => path.Head.Bind(Accessibility.Find).Exists(tree => tree.Contains(path));
 
     internal Option<LayoutNode> Node(Seq<Key> path) => path.Head.Bind(Presented).Bind(tree => tree.Index.Find(path));
 
@@ -176,7 +176,7 @@ internal sealed record HitMap {
         => from over in Hit(pane, at).Head.ToSeq()
            from target in over.Inits.Rev()
            from tree in target.Head.Bind(Presented).ToSeq()
-           where !source.Exists(from => from == target || (from.StartsWith(target) && Lift.At(tree, from).Exists(lift => Lift.At(tree, target) == Some(lift))))
+           where !source.Exists(carried => carried == target || (carried.StartsWith(target) && Lift.At(tree, carried).Exists(lift => Lift.At(tree, target) == Some(lift))))
            from layout in tree.Index.Find(target).ToSeq()
            from drop in layout.Drop.ToSeq()
            let child = over.At(target.Count).Bind(_ => tree.Index.Find(over.Take(target.Count + 1)))
@@ -232,7 +232,7 @@ internal static class Aiming {
 
             Option<(PresentedPane, InputEvent)> Under(SKPoint at, Touches needed) => To(named || shown.Hit(at, needed));
 
-            Option<(PresentedPane, InputEvent)> Holding(Key element) => To(named || shown.Panes.Rev().Find(pane => pane.Spoken.Find(element).IsSome) || keyed);
+            Option<(PresentedPane, InputEvent)> Holding(Key element) => To(named || shown.Panes.Rev().Find(pane => pane.Accessibility.Find(element).IsSome) || keyed);
 
             Option<(PresentedPane, InputEvent)> Latched(EditPhase phase, SKPoint at, Touches needed)
                 => To(Owning(mount.Pointers.Latch.Filter(held => held.Live && phase != EditPhase.Begin).Map(static held => held.Owner))) || Under(at, needed);

@@ -6,6 +6,7 @@ using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using Rasm.Editing.Properties;
+using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
@@ -20,7 +21,6 @@ using Rhino.DocObjects;
 using Rhino.DocObjects.Custom;
 using Rhino.FileIO;
 using Rhino.Runtime;
-using Wacton.Unicolour;
 
 namespace Rasm.RhinoCommon.Documents.Attachments;
 
@@ -155,16 +155,6 @@ file sealed class ColorJson : JsonConverter<Color> {
 
     public override void Write(Utf8JsonWriter writer, Color value, JsonSerializerOptions options)
         => writer.WriteStringValue(value.IsEmpty ? "" : string.Create(CultureInfo.InvariantCulture, $"#{value.ToArgb():X8}"));
-}
-
-file sealed class UnicolourJson : JsonConverter<Unicolour> {
-    public override Unicolour Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
-        => JsonSerializer.Deserialize<double[]>(ref reader, options) is [var red, var green, var blue, var alpha]
-            ? new Unicolour(ColourSpace.RgbLinear, red, green, blue, alpha)
-            : throw new JsonException($"{nameof(Unicolour)} holds no linear red, green, blue and alpha");
-
-    public override void Write(Utf8JsonWriter writer, Unicolour value, JsonSerializerOptions options)
-        => JsonSerializer.Serialize(writer, (double[])[value.RgbLinear.R, value.RgbLinear.G, value.RgbLinear.B, value.Alpha.A], options);
 }
 
 file sealed class GeoCoordinateJson : JsonConverter<GeoCoordinate> {

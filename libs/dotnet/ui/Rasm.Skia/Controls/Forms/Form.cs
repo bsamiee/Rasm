@@ -86,7 +86,7 @@ public sealed record Form<TState>(Snapshot<TState> State) : View.Component where
         ]) {
             Gap = Gap.Group,
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
-            Spoken = Accessible.Derived with { Role = AccessRole.Group },
+            Accessibility = new() { Role = AccessibilityRole.Group },
         };
         return (from held in layout
                 from key in shared
@@ -245,7 +245,7 @@ public sealed record Form<TState>(Snapshot<TState> State) : View.Component where
             bool open = Opened(key);
             Seq<Line> details = folded.Filter(_ => open).ToSeq().Bind(more => inner.Lines(more.Rows, key)).Strict();
             bool answers = !inner.Searching || field.Arrangement.IsSome || (Owner.Results.IsSome && field.Property.Shape is StateShape.Sequence or StateShape.Choice)
-                || control.Spoken.Value.Exists(value => inner.Filter.Matches(value.Spoken(Context.Format), Culture));
+                || control.Accessibility.Value.Exists(value => inner.Filter.Matches(value, Culture));
             return answers || !details.IsEmpty ? Some(Rowed()) : None;
 
             Line Rowed() {
@@ -374,6 +374,6 @@ public static class Form {
             Key = Slots.Refusal.Under(key),
             Role = TypeRole.Note,
             Style = new(StyleRole.Caption) { States = [StyleState.Refused] },
-            Spoken = Accessible.Derived with { Role = AccessRole.Status, Live = AccessLive.Polite, StatusText = error.Message },
+            Accessibility = new() { Role = AccessibilityRole.Status, StatusText = error.Message },
         };
 }

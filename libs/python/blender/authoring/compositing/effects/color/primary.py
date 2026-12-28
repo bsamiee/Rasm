@@ -10,12 +10,11 @@ import msgspec
 import numpy
 import PyOpenColorIO
 
-from rasm.addons.addon import Addon
 from rasm.compositing.color.grading import Contrast, LiftGammaGain, Linear, Log, tone, Zone
 from rasm.compositing.color.transforms import AXES, color_balance, converted_color, matrixed
-from rasm.compositing.effects.graph_inputs import GraphInputs
-from rasm.compositing.effects.installation import CompositorEffect
-from rasm.compositing.effects.records import CompositorRecord, Mix
+from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Mix
+from rasm.compositing.effects.entries import PlacedEffect
+from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations.masks import luminance
 from rasm.compositing.panels.viewers import READ
 from rasm.image_data.color import ColorspaceName
@@ -142,7 +141,7 @@ class ChannelMixer(CompositorRecord, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def sample_white(addon: Addon, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, file: ImageFile) -> Outcome[bool]:
+def sample_white(placed: PlacedEffect[WhiteBalance], file: ImageFile, /) -> Outcome[bool]:
     """Take the light in the picture from a spot that should be white or gray."""
     return (
         Samples
@@ -152,10 +151,10 @@ def sample_white(addon: Addon, scene: bpy.types.Scene, entry: bpy.types.SceneCom
                 samples
                 .mean()
                 .bind(lambda mean: WhitePoint.of(samples.basis @ mean))
-                .to_result_with(partial(Fault.of, Reason.OUTSIDE, white_balance.title, entry.name, member="a spot that looks white or gray under its light"))
+                .to_result_with(partial(Fault.of, Reason.OUTSIDE, white_balance.title, member="a spot that looks white or gray under its light"))
             )
         )
-        .bind(lambda white: white_balance.revised(addon, scene, entry, lambda held: Ok(msgspec.structs.replace(held, source=White(temperature=white.temperature, tint=white.tint)))))
+        .bind(lambda white: placed.change(lambda held: Ok(msgspec.structs.replace(held, source=White(temperature=white.temperature, tint=white.tint)))))
     )
 
 
@@ -169,13 +168,15 @@ primary_grade: Final = CompositorEffect(
     main=(PrimaryGrade.linear, Linear.contrast, Contrast.master),
 )
 
-white_balance: Final = CompositorEffect(
-    WhiteBalance,
-    mix=Mix.STRAIGHT,
-    pointwise=True,
-    synonyms=("white balance", "kelvin", "temperature", "tint", "warmth", "cool", "chromatic adaptation", "bradford"),
-    main=(WhiteBalance.source, White.temperature),
-    registers=(READ.picking(sample_white),),
+white_balance: Final = READ.picking(
+    CompositorEffect(
+        WhiteBalance,
+        mix=Mix.STRAIGHT,
+        pointwise=True,
+        synonyms=("white balance", "kelvin", "temperature", "tint", "warmth", "cool", "chromatic adaptation", "bradford"),
+        main=(WhiteBalance.source, White.temperature),
+    ),
+    sample_white,
 )
 
 saturation: Final = CompositorEffect(

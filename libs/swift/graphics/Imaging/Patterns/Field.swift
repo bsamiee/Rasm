@@ -37,59 +37,6 @@ public enum ImageField: Sendable {
         }
         return [ImageGPU.kernel("height_normals_projected", into: target, reading: inputs)]
     }
-
-    public static func cornerColors(_ colors: ImageColorTable, ease: Float = 1, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
-        try RenderingError.require(colors.texture.height == 1 && colors.count == 4 && (0...1).contains(ease), .parameters)
-        return [ImageGPU.kernel("corner_colors", into: target, reading: [colors.texture], buffers: [.value(ease)])]
-    }
-}
-
-public struct ImageRamp: Sendable {
-    public enum Pattern: Sendable {
-        case gradient(Ramp_gradient)
-        case stripes(Stripe_layer, profile: metal_wave_profile_code)
-    }
-
-    public var colors: ImageColorTable
-    public var pattern: Pattern
-    public var offset: Float
-    public var duty: Float
-
-    public init(_ colors: ImageColorTable, pattern: Pattern, offset: Float = 0, duty: Float = 0.5) {
-        self.colors = colors
-        self.pattern = pattern
-        self.offset = offset
-        self.duty = duty
-    }
-
-    public func passes(into target: any MTLTexture) throws(RenderingError) -> [Pass] {
-        try RenderingError.require(colors.texture.height == 1 && offset.isFinite && (0...1).contains(duty), .parameters)
-        let (name, profile, parameters): (String, metal_wave_profile_code, Pass.Argument) =
-            switch pattern {
-            case .gradient(let settings) where settings.extent.x > 0 && settings.extent.y > 0: ("ramp_gradient", .sawtooth, .value(settings))
-            case .stripes(let settings, let profile) where settings.wavelength.isFinite && settings.wavelength > 0 && (0...1).contains(settings.radial): ("stripe_layer", profile, .value(settings))
-            case .gradient, .stripes: throw .unmet(.parameters)
-            }
-        let groupsPerRow = 8
-        let blockRows = 8
-        let binsPerRow = 64
-        let bins = try ImageGPU.surface(target, width: binsPerRow, height: groupsPerRow * blockRows)
-        let within = try ImageGPU.surface(bins)
-        let totals = try ImageGPU.surface(target, width: groupsPerRow, height: blockRows)
-        let groups = try ImageGPU.surface(totals)
-        let describe = Ramp_bins(profile: profile, offset: offset, duty: duty)
-        return [
-            ImageGPU.kernel("ramp_bins", into: bins, reading: [colors.texture], buffers: [.value(describe)]), Self.scan(bins, into: within, inclusive: false),
-            ImageGPU.kernel("ramp_totals", into: totals, reading: [bins, within]), Self.scan(totals, into: groups, inclusive: true),
-            ImageGPU.kernel(name, into: target, reading: [bins, within, totals, groups], buffers: [parameters])
-        ]
-    }
-
-    private static func scan(_ source: any MTLTexture, into target: any MTLTexture, inclusive: Bool) -> Pass {
-        let sum = imaging_running_sum(upright: 0, exclusive: inclusive ? 0 : 1, whole: 0)
-        return ImageGPU.kernel(
-            "imaging_running_sum", into: target, reading: [source], buffers: [.value(sum)], grid: .cooperative(MTLSize(width: 1, height: source.height, depth: 1), simdgroups: 1))
-    }
 }
 
 public struct ImageDistanceProgram: Sendable {
@@ -125,63 +72,9 @@ public struct ImageDistanceProgram: Sendable {
         layout = .init(count: UInt32(instructions.count), depth: UInt32(depths.peak))
         steps = instructions.map { ImageRecord($0) }
     }
-
-    public func distances(into target: any MTLTexture) throws(RenderingError) -> [Pass] {
-        let program = ImageRecord(layout, prefixed: false, followedBy: steps)
-        let data = try target.device.buffer(copying: program.bytes.span)
-        return [ImageGPU.kernel("distance", into: target, buffers: [.buffer(data)])]
-    }
-
-    public func focus(feather: Float, power: Int32, cap: Float, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
-        try RenderingError.require(feather.isFinite && feather > 0 && power > 0 && cap.isFinite && cap >= 0, .parameters)
-        let record = metal_focus_parameters(program: layout, feather: feather, power: power, cap: cap)
-        let program = ImageRecord(record, prefixed: false, followedBy: steps)
-        let data = try target.device.buffer(copying: program.bytes.span)
-        return [ImageGPU.kernel("focus", into: target, buffers: [.buffer(data)])]
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-public enum ImageShapeLayer: Sendable {
-    public static func paint(_ distances: any MTLTexture, colors: ImageColorTable, settings: Shape_layer, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
-        try ImageGPU.match([distances], target)
-        try RenderingError.require((1...2).contains(colors.count) && colors.texture.height == 1 && settings.band > 0 && settings.outline_width >= 0, .parameters)
-        return [ImageGPU.kernel("shape_layer", into: target, reading: [distances, colors.texture], buffers: [.value(settings)])]
-    }
-}
-
-// --- [FIELDS] --------------------------------------------------------------------------
-
-extension metal_noise_parameters: ImageKernel {
-    public static let function = "noise"
-
-    public func validate(into _: any MTLTexture) throws(RenderingError) {
-        try RenderingError.require(
-            source.scale_x.isFinite && source.scale_x > 0 && source.scale_y.isFinite && source.scale_y > 0 && (1...4).contains(source.dimensions)
-                && (fourth_coordinate == 0 || source.dimensions == 4 && source.basis != .magic && fourth_coordinate.isFinite), .parameters)
-    }
-
-    public func passes(into target: any MTLTexture) throws(RenderingError) -> [Pass] { [try ImageGPU.pass(self, into: target)] }
-}
-
-extension metal_normals_parameters: ImageKernel {
-    public static let function = "normals"
-
-    public init(seed: metal_seed_parameters, lines: Int32? = nil) { self.init(seed: seed, has_lines: lines == nil ? 0 : 1, lines: lines ?? 0) }
-
-    public func validate(into _: any MTLTexture) throws(RenderingError) { try RenderingError.require(has_lines == 0 || lines > 0, .parameters) }
-
-    public func passes(into target: any MTLTexture) throws(RenderingError) -> [Pass] { [try ImageGPU.pass(self, into: target)] }
-}
-
-extension metal_tiled_parameters: ImageKernel {
-    public static let function = "tiled"
-
-    public init(frame: metal_packed_float3x2, seed: metal_seed_parameters? = nil) { self.init(tile: .init(), frame: frame, has_seed: seed == nil ? 0 : 1, seed: seed ?? .init()) }
-
-    public func passes(from tile: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] { [try ImageGPU.pass(self, into: target, attaching: [(\.tile, tile)])] }
-}
 
 extension imaging_density_picture {
     public func passes(coloring colors: ImageColorTable, glow: ImageColorTable? = nil, cover: (any MTLTexture)? = nil, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
@@ -194,17 +87,6 @@ extension imaging_density_picture {
             colors.texture.height == 1 && glow?.texture.height ?? 1 == 1 && sources.allSatisfy { $0.isFinite && $0 > 0 } && parameters.allSatisfy(\.isFinite) && matter.contrast >= 0
                 && [paint.absorbed, paint.lit, paint.risen].allSatisfy((0...1).contains) && matter.bank >= 0, .parameters)
         return [try ImageGPU.pass(self, function: "imaging_density", into: target, attaching: [(\.paint.colors, colors.texture), (\.paint.glow, glow?.texture), (\.cover.coverage, cover)])]
-    }
-}
-
-extension Color_field_layer: ImageKernel {
-    public static let function = "color_field_layer"
-
-    public func validate(into _: any MTLTexture) throws(RenderingError) { try RenderingError.require(falloff.isFinite && falloff >= 0 && grain.isFinite && grain >= 0 && hue.isFinite, .parameters) }
-
-    public func passes(through points: ImageColorTable, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
-        try RenderingError.require(points.texture.height == 1 && points.count.isMultiple(of: 2), .parameters)
-        return [try ImageGPU.pass(self, into: target, sampling: [points.texture])]
     }
 }
 

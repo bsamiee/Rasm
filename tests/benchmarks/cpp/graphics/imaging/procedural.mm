@@ -26,7 +26,6 @@ extern "C" {
 #include "graphics/imaging/patterns/density.h"
 #include "graphics/imaging/patterns/ramps.h"
 #include "graphics/imaging/patterns/shapes.h"
-#include "graphics/imaging/procedural/atmosphere.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/primitives.h"
@@ -46,7 +45,6 @@ constexpr std::array<std::int64_t, 2> octave_counts{1, 4};
 constexpr std::array<std::int64_t, 2> program_shapes{4, 16};
 constexpr Extent ramp_bin_extent{.width = 64U, .height = 64U};
 constexpr Extent ramp_block_extent{.width = 8U, .height = 8U};
-constexpr metal_packed_float3x2 lattice_frame{.rows = {{1.0F / 256.0F, 0.0F}, {0.0F, 1.0F / 256.0F}, {0.0F, 0.0F}}};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -57,127 +55,6 @@ struct Noise_row {
 };
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
-
-auto fog_layer_workload(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
-    const Extent extent = extent_of(state);
-    const Fog_layer settings{
-        .density = uniform_varying(1.0F),
-        .view =
-            {.camera = {.view_to_world = {.rows = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}}, .lens = default_projection(extent)},
-                .depth = {.scale = 1.0F, .offset = 0.0F, .empty = std::numeric_limits<float>::infinity(), .reciprocal = 0U},
-                .jitter = {}},
-        .noise = default_noise(),
-        .frame = lattice_frame,
-        .seed = default_seed(0U),
-        .start = 0.5F,
-        .extinction = 0.18F,
-        .cutoff = 40.0F,
-        .variation = 0.45F,
-        .falloff = 0.0F,
-        .up = {.x = 0.0F, .y = 1.0F, .z = 0.0F},
-        .sun = {.x = 0.0F, .y = 0.0F, .z = 1.0F},
-        .glow = 0.0F,
-        .forward = 0.0F
-    };
-    return lift(
-        [&](id<MTLBuffer> record, id<MTLTexture> colors, id<MTLTexture> output) {
-            return sampled_workload(harness, extent, output, {.content = Content::depth}, [&](id<MTLTexture> depth) -> std::vector<Step> {
-                return {kernel({.entry = "fog_layer"}, extent, output, {colors, depth}, {record})};
-            });
-        },
-        harness.upload(std::views::single(settings)),
-        ramp_of(harness, 32U, 0U),
-        plane_of(harness, extent, MTLPixelFormatRGBA32Float));
-}
-
-auto starfield_layer_workload(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
-    const Extent extent = extent_of(state);
-    const auto side = static_cast<float>(std::min(extent.width, extent.height));
-    const auto width = static_cast<float>(extent.width);
-    const auto height = static_cast<float>(extent.height);
-    const auto layer = [&](std::uint32_t frame) {
-        return Starfield_layer{
-            .stars =
-                {.population =
-                        {.elements =
-                                {.density = uniform_varying(0.35F),
-                                    .size = uniform_varying(0.0009F),
-                                    .gain = uniform_varying(0.018F),
-                                    .attractor = {},
-                                    .size_spread = {.table = {}, .law = metal_distribution_code_fixed, .location = 0.0F, .spread = 0.0F, .least = 0.0F, .most = 1.0F, .reserved = 0U},
-                                    .gain_spread = {.table = {}, .law = metal_distribution_code_power, .location = 0.0F, .spread = 1.5F, .least = 1.0F, .most = 1625.5F, .reserved = 0U},
-                                    .sites = {},
-                                    .stream = {},
-                                    .attitude = {},
-                                    .ranks = {1.0F, 1.0F, 0.0F, 0.0F},
-                                    .seed = default_seed(0U),
-                                    .variation = {},
-                                    .travel = {},
-                                    .fall = {},
-                                    .spacing = 1.0F / 130.0F,
-                                    .separation = 0.0F,
-                                    .evenness = 0.0F,
-                                    .attraction = 0.0F,
-                                    .alignment = 0.0F,
-                                    .launch = 0.0F,
-                                    .wander = 0.0F,
-                                    .wander_rate = 0.0F,
-                                    .lifetime = 0.0F,
-                                    .onset = 0.5F,
-                                    .time = 0.25F + (1.5F * static_cast<float>(frame)),
-                                    .fade = 0.0F,
-                                    .zoom = 0.0F,
-                                    .parallax = 0.0F,
-                                    .recession = 1.0F,
-                                    .levels = 8U,
-                                    .layers = 1U,
-                                    .flying = 0U},
-                            .clusters = {},
-                            .cluster = {}},
-                    .instrument = {},
-                    .streak = {},
-                    .zenith = {},
-                    .extinction = {},
-                    .flight = 0.0F,
-                    .instrument_radius = 0.0F,
-                    .halo = 0.02F,
-                    .halo_radius = 0.0018F,
-                    .halo_falloff = 1.5F,
-                    .spikes = 0.0F,
-                    .spike_length = 0.006F,
-                    .spike_width = 1.0F,
-                    .spike_count = 4.0F,
-                    .spike_angle = 0.0F,
-                    .twinkle = 0.35F,
-                    .twinkle_rate = 3.0F,
-                    .twinkle_color = 0.3F,
-                    .shutter = 0.0F,
-                    .floor = 1e-4F,
-                    .crowding = 4.0F},
-            .nebula = default_noise(),
-            .frame = {.rows = {{1.0F / side, 0.0F}, {0.0F, 1.0F / side}, {-0.5F * width / side, -0.5F * height / side}}},
-            .within = {.rows = {{side / width, 0.0F}, {0.0F, side / height}, {0.5F, 0.5F}}},
-            .star_color_count = 16U,
-            .nebula_density = 0.65F,
-            .nebula_gain = 0.45F,
-            .nebula_power = 2.0F,
-            .dust = 0.6F,
-            .dimming = 0.97F,
-            .dust_noise = default_noise(),
-            .nebula_mask = {},
-            .dust_mask = {},
-            .dust_band = {0.42F, 0.68F},
-            .extinction = {.x = 0.8F, .y = 1.0F, .z = 1.3F},
-            .nebula_alignment = 1.0F,
-            .dust_alignment = 1.0F,
-            .reserved = 0U
-        };
-    };
-    return ramp_of(harness, 32U, 0U).and_then([&](id<MTLTexture> colors) {
-        return generator_of(
-            harness, extent, {.entry = "starfield_layer", .textures = {{.index = 1, .texture = colors}}}, harness.upload(std::views::single(layer(0U))), harness.upload(std::views::single(layer(1U))));
-    });
-}
 
 auto focus_workload(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
     const Extent extent = extent_of(state);
@@ -333,8 +210,6 @@ auto register_procedural(const std::expected<std::shared_ptr<Bench_context>, std
         Noise_row{.name = "voronoi", .basis = metal_noise_basis_code_voronoi, .octaves = true},
         Noise_row{.name = "gabor", .basis = metal_noise_basis_code_gabor, .octaves = false}
     };
-    register_workload(context, "imaging/procedural/fog_layer", fog_layer_workload);
-    register_workload(context, "imaging/procedural/starfield_layer", starfield_layer_workload);
     register_workload(context, "imaging/procedural/focus", focus_workload, Parameter{.name = "shapes", .values = program_shapes});
     std::ranges::for_each(noise_rows, [&](const Noise_row& row) {
         const auto name = std::format("imaging/procedural/noise/{}", row.name);

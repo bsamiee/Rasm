@@ -43,8 +43,8 @@ public sealed class ListRowsTests(RasterFixture ui) {
             };
         Seq<SKRect> Heights(Seq<Key> keys, Arrangement.List arrangement) {
             Mount shown = ui.Open(List(keys, arrangement), new SKSize(280f, 480f));
-            return keys.Map(key => Assert.Single(shown.Spoken[RasterFixture.Pane].Flattened, node => Shows(node, key)).Frame)
-                .Add(Assert.Single(shown.Spoken[RasterFixture.Pane].Flattened, static node => node.Role == AccessRole.List).Frame).Strict();
+            return keys.Map(key => Assert.Single(shown.Accessibility[RasterFixture.Pane].Flattened, node => Shows(node, key)).Frame)
+                .Add(Assert.Single(shown.Accessibility[RasterFixture.Pane].Flattened, static node => node.Role == AccessibilityRole.List).Frame).Strict();
         }
 
         Seq<SKRect> few = Heights(Keys(2), rows);
@@ -70,17 +70,17 @@ public sealed class ListRowsTests(RasterFixture ui) {
             static key => new Item<Key>(key.Identifier), identity) { Arrangement = rows, Chosen = Some(selection) };
         SKSize size = new(280f, 480f);
         Mount ordinary = ui.Open(list, size);
-        float natural = Assert.Single(ordinary.Spoken[RasterFixture.Pane].Flattened, node => Shows(node, keys[0])).Frame.Height;
+        float natural = Assert.Single(ordinary.Accessibility[RasterFixture.Pane].Flattened, node => Shows(node, keys[0])).Frame.Height;
         CollectionView<Key> compact = list with { Arrangement = rows with { Compact = true } };
         Mount initial = ui.Open(compact, size);
         CollectionView<Key> moved = compact with { Chosen = Some(selection with { Value = Some<Selection>(new Selection.One(Some(keys[27]))) }) };
         Mount settled = Show(initial, moved, NodaTime.Duration.FromMilliseconds(10)).Advance(NodaTime.Duration.FromSeconds(1)).Next;
-        SKRect row = Assert.Single(settled.Spoken[RasterFixture.Pane].Flattened, node => Shows(node, keys[27])).Frame;
-        SKRect viewport = Assert.Single(settled.Spoken[RasterFixture.Pane].Flattened, static node => node.Role == AccessRole.List).VisibleFrame.IfNone(SKRect.Empty);
+        SKRect row = Assert.Single(settled.Accessibility[RasterFixture.Pane].Flattened, node => Shows(node, keys[27])).Frame;
+        SKRect viewport = Assert.Single(settled.Accessibility[RasterFixture.Pane].Flattened, static node => node.Role == AccessibilityRole.List).VisibleFrame.IfNone(SKRect.Empty);
 
         Assert.Equal(72f, viewport.Height, 0.5f);
         Assert.True(row.Height > 0f && row.Height < natural);
-        Assert.Equal(Assert.Single(initial.Spoken[RasterFixture.Pane].Flattened, node => Shows(node, keys[0])).Frame.Height, row.Height, 0.5f);
+        Assert.Equal(Assert.Single(initial.Accessibility[RasterFixture.Pane].Flattened, node => Shows(node, keys[0])).Frame.Height, row.Height, 0.5f);
         Assert.InRange(row.Top, viewport.Top, viewport.Bottom);
         Assert.InRange(row.Bottom, row.Top, viewport.Bottom);
     }

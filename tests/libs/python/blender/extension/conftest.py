@@ -15,9 +15,9 @@ from rasm.addons.lifecycle.telemetry import Telemetry
 from rasm.addons.registration.declarations import Registration
 from rasm.blender_host.compositing import PreviewSampler
 from rasm.blender_host.plugin import BlendFile, Extension
-from rasm.compositing.effects.graph_inputs import GraphInputs
-from rasm.compositing.effects.installation import CompositorEffect
-from rasm.compositing.effects.records import CompositorRecord, Entry, Mix
+from rasm.compositing.effects.catalog import EffectCatalog, Phase, SceneEffects
+from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Entry, Mix
+from rasm.compositing.effects.graphs import GraphInputs
 from rasm.nodes.expressions.values import Expr
 from rasm.records.faults import Outcome
 from rasm.render.previews.scene import PreviewScene
@@ -66,9 +66,10 @@ def eval_graph(extension: Extension, scene: bpy.types.Scene) -> Callable[[Callab
                 return Ok(term) if isinstance(term, Expr) else term
 
         preview, effect = PreviewScene(), CompositorEffect(GraphSample, mix=mix)
-        with Registration(extension.package, (preview, effect), log=Telemetry).opened() as opened, ExitStack() as scope:
+        with Registration(extension.package, (preview, effect.ownership), log=Telemetry).opened() as opened, ExitStack() as scope:
             addon = settled(opened)
-            entry = settled(effect.appended(addon, scene, Entry(GraphSample()), scope=scope))
-            return PreviewSampler(addon, scene, preview)((entry,), plane)
+            catalog = EffectCatalog(phases=(Phase(key="sample", members=(effect,)),))
+            settled(SceneEffects(scene, catalog, addon.manifest.id).place(Entry(GraphSample()), scope=scope))
+            return PreviewSampler(addon, scene, preview)(tuple(scene.compositor_effects), plane)
 
     return evaluate

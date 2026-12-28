@@ -233,7 +233,7 @@ internal sealed record Pointers {
                above.Choose(static layout => layout.View.Behavior.Help).Head
                || tree.Index.Find(path).Bind(static layout => layout.Preorder.Choose(static held =>
                    held.TextNode.Filter(static text => text.Typeset.Truncated).Map(static text => (View)new View.Text(text.Written.Content))).Head),
-               above.Choose(static layout => layout.View.Spoken.Shortcut).Head
+               above.Choose(static layout => layout.View.Accessibility.Shortcut).Head
                    .Map(shortcut => (View)new View.Text(shortcut.Spell(laid.Theme.Host.Modifiers, laid.Theme.Host.Format.Culture)) { Role = TypeRole.Note })).Somes()
            from view in shown switch {
                [] => None,

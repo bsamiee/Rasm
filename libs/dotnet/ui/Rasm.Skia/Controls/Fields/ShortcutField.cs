@@ -29,7 +29,7 @@ public sealed record ShortcutField(Bound<Shortcut> Value) : View.Component {
                     }))
                     : None,
             },
-            Spoken = Accessible.Derived with { Role = AccessRole.TextBox, Value = label.Map<AccessValue>(static text => new AccessValue.Text(text)) },
+            Accessibility = new() { Role = AccessibilityRole.TextBox, Value = label },
         }.Drawn(culture);
     }
 }

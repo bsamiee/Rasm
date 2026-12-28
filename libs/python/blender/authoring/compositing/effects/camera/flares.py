@@ -2,19 +2,15 @@
 
 from collections.abc import Callable
 from enum import auto
-from functools import partial
 from math import tau
 from typing import Annotated, Final, override
 
 import bpy
-from expression import Error, Ok, Option, Some
+from expression import Error, Ok, Some
 import msgspec
 
-from rasm.addons.addon import Addon
-from rasm.compositing.effects.graph_inputs import GraphInputs
-from rasm.compositing.effects.inputs import captured, valued
-from rasm.compositing.effects.installation import CompositorEffect, depth_precise
-from rasm.compositing.effects.records import CompositorRecord
+from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord
+from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations.coordinates import dimensions, uv_mapped
 from rasm.compositing.operations.emission import Emission, Gradient, SpectrumKind, Tint
 from rasm.compositing.operations.filters import blurred, glare, Highlights, statistic
@@ -28,7 +24,6 @@ from rasm.nodes.expressions.conditions import menu_switch, switch
 from rasm.nodes.expressions.textures import Noise
 from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, mix, vector_math, vector_rotate
 from rasm.nodes.expressions.zones import repeat_zone
-from rasm.nodes.interfaces.controls import decode_controls
 from rasm.nodes.interfaces.menus import MenuItem
 from rasm.nodes.interfaces.sockets import NodeInput, PanelToggle
 from rasm.nodes.settings.curves import ColorRamp, ColorStop
@@ -100,11 +95,7 @@ class LightRays(CompositorRecord, frozen=True, kw_only=True):
         rays = glare(light, "Sun Beams", inputs={"Sun Position": frame.sampled(position), "Size": size, "Jitter": self.jitter})
         return Ok(mix(1.0, source, vector_math("SCALE", vector_math("MULTIPLY", rays, self.color), ahead), blend="ADD"))
 
-    @staticmethod
-    @override
-    def requested(layer: str) -> Outcome[PassRequest]:
-        """Requests the depth that hides an object's light."""
-        return Ok(PassRequest(layer=layer, passes=frozenset({"use_pass_z"})))
+    requested = PassRequest(passes=frozenset({"use_pass_z"}))
 
 
 # --- [FLARE]
@@ -267,28 +258,22 @@ class LensFlare(CompositorRecord, frozen=True, kw_only=True):
 
         return accumulated(part.light.emitter(inputs.config) for part in (self.hotspot, burst, line, ring, self.ghosts)).map(summed)
 
-    requested = staticmethod(depth_precise)
-
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def source_checked(field: object, addon: Addon, scene: bpy.types.Scene, entry: Option[bpy.types.SceneCompositorEffect]) -> Outcome[None]:
-    """Checks the source an entry holds in a field of its record."""
-
-    def checked(held: bpy.types.SceneCompositorEffect) -> Outcome[None]:
-        return captured(addon, held).map(valued).bind(lambda values: decode_controls(LightSource(), values, field)).bind(lambda source: source.checked(scene))
-
-    return entry.map(checked).default_value(Ok(None))
+    requested = PassRequest(passes=frozenset({"use_pass_z"}), precise=True)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 light_rays: Final = CompositorEffect(
-    LightRays, category="Camera & Lens", synonyms=("god rays", "sun beams", "sunbeams", "light shafts", "crepuscular rays", "volumetric light"), check=Some(partial(source_checked, LightRays.source))
+    LightRays,
+    category="Camera & Lens",
+    synonyms=("god rays", "sun beams", "sunbeams", "light shafts", "crepuscular rays", "volumetric light"),
+    check=lambda placed: placed.read().bind(lambda held: held.record.source.checked(placed.scene)),
 )
 lens_flare: Final = CompositorEffect(
-    LensFlare, category="Camera & Lens", synonyms=("flare", "starburst", "halo", "ghosts", "anamorphic", "streak", "sun flare", "optical flare"), check=Some(partial(source_checked, LensFlare.source))
+    LensFlare,
+    category="Camera & Lens",
+    synonyms=("flare", "starburst", "halo", "ghosts", "anamorphic", "streak", "sun flare", "optical flare"),
+    check=lambda placed: placed.read().bind(lambda held: held.record.source.checked(placed.scene)),
 )
 
 # --- [EXPORTS] --------------------------------------------------------------------------

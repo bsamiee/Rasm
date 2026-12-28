@@ -18,7 +18,6 @@ using Rasm.Grasshopper.Styling;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Skia.Eto;
-using Rasm.Skia.Eto.Input;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
 using Rasm.Skia.Layout;

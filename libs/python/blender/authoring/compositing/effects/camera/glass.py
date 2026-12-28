@@ -7,9 +7,8 @@ from typing import Annotated, Final, override
 from expression import Ok
 import msgspec
 
-from rasm.compositing.effects.graph_inputs import GraphInputs
-from rasm.compositing.effects.installation import CompositorEffect, precise
-from rasm.compositing.effects.records import CompositorRecord, Mix
+from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Mix
+from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations.coordinates import WarpSampling
 from rasm.compositing.operations.filters import blurred, gradient
 from rasm.compositing.operations.motion import Clock, hashed, origin
@@ -23,6 +22,7 @@ from rasm.rasters.sampling.integration import placement, Population
 from rasm.rasters.sampling.noise import Seed, stream
 from rasm.records.faults import Outcome
 from rasm.records.fields import NonNegative, Unit
+from rasm.render.view_layers.passes import PassRequest
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -66,7 +66,7 @@ class Glass(CompositorRecord, frozen=True, kw_only=True):
         shift = vector_math("SCALE", gradient(relief, frame, 1.0 / frame.greater), math("MULTIPLY", self.strength, self.size))
         return Ok(self.sampling.warped(blurred(inputs.color, frame.pixel_size(self.blur)), shift, frame))
 
-    requested = staticmethod(precise)
+    requested = PassRequest(precise=True)
 
 
 # --- [RAIN]
@@ -120,7 +120,7 @@ class Raindrops(CompositorRecord, frozen=True, kw_only=True):
         covered = math("MAXIMUM", drop, behind * edged(sideways)) * gain * present
         return Ok(set_alpha(mix(covered, color, seen), mix(covered, color["Alpha"], seen["Alpha"])))
 
-    requested = staticmethod(precise)
+    requested = PassRequest(precise=True)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

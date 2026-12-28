@@ -63,7 +63,7 @@ auto curved(const Zone_curve_code mode, std::array<Knot, Count> knots, const flo
         return Knot{.x = next.x, .slope = next.slope, .y = before.y + (0.5F * (before.slope + next.slope) * (next.x - before.x))};
     });
     Curve curve{{packed_float4{static_cast<float>(mode), anchor, gain, 0.0F}, tail, packed_float4{static_cast<float>(Count), 0.0F, 0.0F, 0.0F}}};
-    std::ranges::transform(knots, curve.texels.begin() + 3, [](const Knot knot) { return packed_float4{knot.x, knot.y, knot.slope, 0.0F}; });
+    std::ranges::transform(knots, std::span{curve.texels}.subspan(3UZ).begin(), [](const Knot knot) { return packed_float4{knot.x, knot.y, knot.slope, 0.0F}; });
     return curve;
 }
 

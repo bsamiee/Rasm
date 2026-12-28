@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Numerics;
 using Rasm.Editing;
 using Rasm.Editing.Values;
+using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Figures;
 using Rasm.Skia.Input;
@@ -55,7 +56,7 @@ internal sealed record Sheets<T>(CollectionView<T> Collection, CollectionRows<T>
             Style = stack,
         }) with {
             Behavior = Collection.Transfers(Rows, choose),
-            Spoken = Collection.CollectionSpeech(choose, AccessRole.List, PhysicalAxis.Vertical),
+            Accessibility = Collection.CollectionSpeech(choose, AccessibilityRole.List, PhysicalAxis.Vertical),
         }) { KeepsEnd = Collection.Follows }.Grown();
 
         bool IsOpen(Key key) => selection.IsSome ? Collection.Selected.Contains(key) : Collection.Opened(key);
@@ -94,7 +95,7 @@ internal sealed record Sheets<T>(CollectionView<T> Collection, CollectionRows<T>
                     Lengths = [(LengthProperty.Inset, new StyleLength(0f)), (LengthProperty.Extent, new StyleLength(0f))],
                 }) with { States = item.Face.Omitted ? [StyleState.Muted] : [] },
                 Behavior = tile.Behavior,
-                Spoken = tile.Spoken with { Expanded = item.Face.Body.IsEmpty ? None : Some(open) },
+                Accessibility = tile.Accessibility with { Expanded = item.Face.Body.IsEmpty ? None : Some(open) },
                 BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
             };
         }

@@ -1,4 +1,5 @@
 #include "air.h"
+#include "graphics/effects/effect.h"
 #include "graphics/effects/particles/sprites.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/kernel.h"
@@ -6,9 +7,12 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
 #include "picture.h"
+#include "star_field.h"
 #include "stars.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
+
+INSTANTIATE_EFFECT(effect_star_field);
 
 [[kernel]] void effect_star_list(device effect_sky_star* const output [[buffer(0)]], constant effect_sky_night& night [[buffer(1)]]) {
     const uint index = grid_index().x;

@@ -31,7 +31,7 @@ public sealed record FileField<T>(Bound<T> Value) : View.Component where T : not
         return TextField.Projected(Value, value => Kind == ControlKind.Path ? paths.Read(value) : Path.GetFileName(Path.TrimEndingDirectorySeparator(paths.Read(value))), InFolder) with {
             Placeholder = Placeholder,
             Actions = Value.Settable ? [Buttons.Pressable([new Layers { Style = StyleRole.Overflow }], Some(browse),
-                Accessible.Derived with { Label = Readout.Words.Write(culture, "Value.Browse", ("field", Value.Name)) })
+                new AccessibilityProperties { Label = Readout.Words.Write(culture, "Value.Browse", ("field", Value.Name)) })
                 with { Key = new Key.Named(nameof(Interaction.Browse)).Under(Value.Key) }] : [],
             Behavior = Behavior.None with {
                 Drop = Value.Settable ? Some(new Drop((transfer, _, _) => (transfer switch {

@@ -184,18 +184,6 @@ static inline auto step_edge(const float share, const float growth, const float 
     return focus + metal::copysign(side * (growth == 2.0F ? ratio * ratio : metal::powr(ratio, growth)), away);
 }
 
-// --- [ATTENUATION]
-
-static inline auto exponential_depth(const float extinction, const float origin, const float slope, const Ray_interval interval) -> float {
-#pragma METAL fp math_mode(safe)
-    const float length = interval.length();
-    const float steepness = metal::abs(slope);
-    const float change = steepness > 0.0F ? steepness * length : 0.0F;
-    const float densest = steepness > 0.0F ? slope * (slope < 0.0F ? interval.last : interval.first) : 0.0F;
-    const float reach = change < INFINITY ? length * exprel(-change) : 1.0F / steepness;
-    return extinction > 0.0F && length > 0.0F ? metal::precise::exp(metal::precise::log(extinction) + metal::precise::log(reach) - origin - densest) : 0.0F;
-}
-
 // --- [PHASE_SCATTERING]
 
 template <int N = 3>

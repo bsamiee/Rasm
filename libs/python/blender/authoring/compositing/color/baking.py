@@ -22,10 +22,9 @@ from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.registration.declarations import Declarations
 from rasm.addons.settings.definitions import PropertyCallbacks
-from rasm.compositing.color.luts import STAMPS
-from rasm.compositing.effects.installation import CompositorEffect
-from rasm.compositing.effects.records import Entry
-from rasm.compositing.effects.registration import SceneEffects
+from rasm.compositing.effects.catalog import EffectCatalog, SceneEffects
+from rasm.compositing.effects.declaration import CompositorEffect
+from rasm.compositing.effects.entries import PlacedEffect
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.evaluation.depsgraph import SceneFrame
 from rasm.datablocks.ids.ownership import Ownership, OwnershipTag, Persistence
@@ -106,7 +105,7 @@ class ColorChain(msgspec.Struct, frozen=True, kw_only=True):
     `enabled` takes the effects that run in renders or those that run in previews, and `kinds` narrows them. `forming` is the effect that forms the picture for a display in place of the scene's view.
     """
 
-    rows: SceneEffects
+    catalog: EffectCatalog
     kinds: frozenset[Identifier] | None = None
     enabled: Enabled = Enabled.RENDER
     forming: CompositorEffect | None = None
@@ -114,34 +113,35 @@ class ColorChain(msgspec.Struct, frozen=True, kw_only=True):
 
     def steps(self, addon: Addon, scene: bpy.types.Scene, /) -> ColorSteps:
         """Reads the effects a scene runs now."""
-        checked = tuple((entry, self.check(addon, entry)) for entry in scene.compositor_effects if self.enabled in Enabled.read(entry) and self._wanted(addon, entry))
+        namespace, forming = addon.manifest.id, self.forming
+        placed = {held.owner: held for held in SceneEffects(scene, self.catalog, namespace).entries()}
+        running = (entry for entry in scene.compositor_effects if self.enabled in Enabled.read(entry) and self._wanted(namespace, entry))
+        checked = tuple((entry, self.check(entry, placed.get(entry))) for entry in running)
         entries = tuple(entry for entry, found in checked if found.is_ok())
-        forming = self.forming
-        formed = forming is not None and any(self.rows.row(addon, entry).filter(lambda row: row.kind == forming.kind).is_some() for entry in entries)
+        formed = forming is not None and any(placed[entry].effect.kind == forming.kind for entry in entries)
         left = tuple(fault for _, found in checked for fault in found.swap().default_value(()))
         return ColorSteps(preview=self.preview, scene=scene, entries=entries, view=None if formed else display_view(scene), left=left)
 
-    def check(self, addon: Addon, entry: bpy.types.SceneCompositorEffect, /) -> Outcome[bpy.types.SceneCompositorEffect]:
+    @staticmethod
+    def check(entry: bpy.types.SceneCompositorEffect, placed: PlacedEffect | None, /) -> Outcome[bpy.types.SceneCompositorEffect]:
         """Refuses an effect a LUT cannot hold."""
-
-        def unmasked(row: CompositorEffect) -> Outcome[Entry]:
-            return row.structure(addon, entry).filter_with(lambda held: not held.blend.masks, lambda _: Fault.of(Reason.OUTSIDE, "A LUT", f"the masks of {entry.name}", member="unmasked effects"))
-
+        if placed is None:
+            return Error(Fault.of(Reason.ABSENT, entry.name, member="offered effect"))
+        if not placed.effect.pointwise:
+            return Error(Fault.of(Reason.OUTSIDE, "A LUT", entry.name, member="effects that color each pixel by itself"))
         return (
-            self.rows
-            .row(addon, entry)
-            .to_result_with(partial(Fault.of, Reason.ABSENT, entry.name, member="offered effect"))
-            .filter_with(lambda row: row.pointwise, lambda _: Fault.of(Reason.OUTSIDE, "A LUT", entry.name, member="effects that color each pixel by itself"))
-            .bind(unmasked)
+            placed
+            .structure()
+            .filter_with(lambda held: held.blend is None or not held.blend.masks, lambda _: Fault.of(Reason.OUTSIDE, "A LUT", f"the masks of {entry.name}", member="unmasked effects"))
             .map(lambda _: entry)
         )
 
-    def _wanted(self, addon: Addon, entry: bpy.types.SceneCompositorEffect, /) -> bool:
-        kinds = self.kinds
-        if kinds is not None:
-            return self.rows.row(addon, entry).filter(lambda row: row.kind in kinds).is_some()
-        pinned = frozenset(held.ownership.key for held in self.rows.pinned)
-        return option.of_optional(entry.node_group).bind(partial(OwnershipTag.read, addon.manifest.id)).filter(lambda mark: mark.key in pinned).is_none()
+    def _wanted(self, namespace: str, entry: bpy.types.SceneCompositorEffect, /) -> bool:
+        if self.kinds is not None:
+            running = self.catalog.running(entry, namespace)
+            return running is not None and running.kind in self.kinds
+        pinned = frozenset(held.ownership.key for held in self.catalog.pinned)
+        return option.of_optional(entry.node_group).bind(partial(OwnershipTag.read, namespace)).filter(lambda mark: mark.key in pinned).is_none()
 
 
 # --- [FORMS]
@@ -263,13 +263,16 @@ class LutExport(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             )
 
         def found(scene: bpy.types.Scene) -> Outcome[OperatorResult]:
-            return chain.rows.found(addon, scene, settings.entry).bind(lambda held: chain.check(addon, held.entry)).bind(partial(configured, scene))
+            entry = option.of_optional(scene.compositor_effects.get(settings.entry)).to_result_with(partial(Fault.of, Reason.ABSENT, scene.compositor_effects, member=settings.entry))
+            placed = SceneEffects(scene, chain.catalog, addon.manifest.id).find(settings.entry)
+            return combined(entry, placed).bind(chain.check).bind(partial(configured, scene))
 
         return context_member(call.context, bpy.types.Scene).bind(found)
 
     def _viewable(self, addon: Addon, _owner: BpyStruct, context: bpy.types.Context | None) -> tuple[EnumItem, ...]:
         scenes = option.of_optional(context).bind(lambda held: context_member(held, bpy.types.Scene).to_option()).to_list()
-        return enum_items((held.entry.name, held.entry.name, held.row.title) for scene in scenes for held in self.chain.rows.owned(addon, scene) if held.row.kind in self.viewed)
+        placed = (held for scene in scenes for held in SceneEffects(scene, self.chain.catalog, addon.manifest.id).entries())
+        return enum_items((held.owner.name, held.owner.name, held.effect.title) for held in placed if held.effect.kind in self.viewed)
 
     # --- [STRIPS]
 
@@ -342,7 +345,7 @@ class LutExport(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @property
     def prerequisites(self) -> Declarations:
         """The preview that samples the effects, and what a strip is sampled in."""
-        return self.chain.preview, self.lattices, STAMPS, RENDERS
+        return self.chain.preview, self.lattices, RENDERS
 
     def declarations(self, _addon: Addon) -> Declarations:
         """Returns the commands."""

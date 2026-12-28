@@ -1,25 +1,23 @@
-"""Layer stack structure, source cases, and edits."""
+"""Layers of a finishing stack as records, and the edits that leave every layer, effect and mask under its key."""
 
-from collections.abc import Callable, Iterator
-from enum import Enum
-from functools import partial
-import itertools
-from types import MemberDescriptorType
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from typing import Final, final, Self
 
 import bpy
-from expression import NOTHING, Ok, Option, option, Some
+from expression import Error, Ok
 import msgspec
 
-from rasm.compositing.effects.entries import Pinned, StackEnd, Toward
-from rasm.compositing.effects.records import CompositorRecord, Entry
-from rasm.compositing.operations.blending import Blend
+from rasm.compositing.effects.declaration import CompositorRecord, Entry
+from rasm.compositing.effects.entries import Pinned, StackEnd
+from rasm.compositing.keys import keyed
+from rasm.compositing.operations.blending import Blend, BlendMask
+from rasm.compositing.operations.coordinates import Placement
+from rasm.compositing.operations.masks import TrackMatte
 from rasm.compositing.stacks.recombination import Recombined
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.nodes.interfaces.controls import item_key
-from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.fields import Identifier
-from rasm.records.lenses import Lens
 from rasm.records.structs import Case
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -32,239 +30,241 @@ PINNED: Final = Pinned(ownership=OWNERSHIP, edge=StackEnd.HEAD)
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Order = tuple[Option[int], ...]
 type Source = Adjustment | RenderPass | NodeSource | Recombined
 
 
-class Edit(Enum):
-    """Edits of layers, effects, and masks, each valued by its button icon."""
-
-    REMOVE = "REMOVE"
-    DUPLICATE = "DUPLICATE"
-    UP = "TRIA_UP"
-    DOWN = "TRIA_DOWN"
-    RESET = "LOOP_BACK"
-
-    def reordered(self, index: int, count: int, *, drawn_reversed: bool = False) -> Order:
-        """Returns the prior position each position holds after the edit of `index`, `Nothing` where a reset item takes its defaults."""
-        match self:
-            case Edit.REMOVE:
-                return tuple(Some(position) for position in range(count) if position != index)
-            case Edit.DUPLICATE:
-                return tuple(Some(position) for position in (*range(index + 1), index, *range(index + 1, count)))
-            case Edit.RESET:
-                return tuple(NOTHING if position == index else Some(position) for position in range(count))
-            case Edit.UP | Edit.DOWN:
-                step = Toward.UP if self is Edit.UP else Toward.DOWN
-                other = count - 1 - step.stepped(count - 1 - index, count) if drawn_reversed else step.stepped(index, count)
-                return tuple(Some(other if position == index else index if position == other else position) for position in range(count))
-
-
 class Adjustment(Case, frozen=True):
-    """Composite beneath through layer effects."""
+    """The composite beneath, changed by the effects of the layer."""
 
 
 class RenderPass(Case, frozen=True, kw_only=True):
-    """One output of a scene view layer."""
+    """One output of a view layer."""
 
     layer: str
     output: str = IMAGE_OUTPUT
 
 
 class NodeSource(Case, frozen=True, kw_only=True):
-    """Owned compositor source node with editable settings."""
+    """Output of a node in the stack's own tree, whose settings stay on the node."""
 
     node: str
     output: str
 
 
-class StackTarget(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
-    """Layer, optional effect of that layer, and optional mask of the selected blend."""
+class StackPlace(msgspec.Struct, frozen=True, omit_defaults=True):
+    """A layer, an effect in it, or a mask on the blend of either, by their keys."""
 
-    layer: int
-    entry: int | None = None
-    mask: int | None = None
+    layer: str
+    effect: str | None = None
+    mask: str | None = None
 
     @property
-    def blend(self) -> Lens:
-        """Lens reaching the blend addressed by this layer and optional effect."""
-        return Lens((LAYERS, self.layer, StackLayer.blend) if self.entry is None else (*effects_lens(self.layer), self.entry, Entry.blend))
+    def leaf(self) -> str:
+        """Key of the innermost thing the place names."""
+        return next(key for key in (self.mask, self.effect, self.layer) if key is not None)
 
-    def prefix(self, layer: Identifier, /) -> Identifier:
-        """Input key prefix of the collection an edit reorders."""
-        match self.entry, self.mask:
-            case None, None:
-                return layer
-            case _, None:
-                return item_key(layer, EFFECTS)
-            case None, _:
-                return item_key(layer, StackLayer.blend, Blend.masks)
-            case entry, _:
-                return item_key(layer, EFFECTS, entry + 1, Entry.blend, Blend.masks)
+    def __contains__(self, other: Self) -> bool:
+        """Whether another place is this one or within it."""
+        return self.layer == other.layer and self.effect in {None, other.effect} and self.mask in {None, other.mask}
 
 
 @final
-class StackLayer[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=True):
-    """Source through compositor effects and placement, blended over the layers beneath, its values held by the stack group's inputs."""
+class StackLayer[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=True, omit_defaults=True, rename={"_effects": "effects"}):
+    """Picture through effects and a placement, mixed over the layers beneath.
 
-    key: str
+    `matte` takes the layer beneath as the coverage of this one, and out of the composite. While one layer is `solo`, only solo layers show.
+    `use_effects` turns every effect of the layer off at once.
+    """
+
     name: str
-    source: Source
+    source: Source = Adjustment()
     _effects: tuple[Entry[R], ...] = msgspec.field(default=(), name="effects")
+    use_effects: bool = True
+    placement: Placement = Placement()
     blend: Blend = Blend()
-    matte: bool = False
+    matte: TrackMatte | None = None
     visible: bool = True
     solo: bool = False
+    key: str = ""
 
     @property
     def effects(self) -> tuple[Entry[R], ...]:
-        """Effects applied to the layer in stack order."""
+        """Effects in the order they run."""
         return self._effects
 
     @property
     def node(self) -> Identifier:
-        """Key of the layer's owned source node."""
+        """Key of the layer's source node."""
         return item_key(self.key, StackLayer.source)
 
     @property
-    def places(self) -> tuple[Identifier, ...]:
-        """Item key prefix of each effect's inputs in order, effects counted from one."""
-        return tuple(item_key(self.key, EFFECTS, index) for index in range(1, len(self.effects) + 1))
-
-    @property
     def mask_part(self) -> str:
-        """Multilayer frame part holding the layer's mask coverage."""
+        """Part of a layered file that holds the coverage of the layer."""
         return f"{self.key} Mask"
 
     @property
     def composite_part(self) -> str:
-        """Multilayer frame part holding the composite through the layer."""
+        """Part of a layered file that holds the composite up to the layer."""
         return f"{self.key} {COMPOSITE_PART}"
 
     @property
     def plain(self) -> bool:
-        """Whether the layer composites its source unmasked, unmatted, and through no effect."""
-        return not self.blend.masks and not self.matte and not self.effects
-
-
-EFFECTS: Final[Identifier] = StackLayer.effects.__name__
+        """Whether the layer shows its source as it is, but for its blend mode and opacity."""
+        return not self.blend.masks and self.matte is None and not self.effects and self.placement == Placement()
 
 
 @final
-class LayerStack[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=True):
-    """Layers ordered bottom first over a transparent frame, the list drawing them top first."""
+class LayerStack[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=True, omit_defaults=True, rename={"_layers": "layers"}):
+    """Layers from the bottom up over a transparent frame, with every value of each.
+
+    Layers and effects without a key get one that is free in the whole stack. A key stays with its layer, effect or mask through every edit.
+    """
 
     _layers: tuple[StackLayer[R], ...] = msgspec.field(default=(), name="layers")
 
+    def __post_init__(self) -> None:
+        """Gives each new layer and effect a key of its own."""
+        layers = keyed(self._layers, lambda _: "layer")
+        effects = iter(keyed((entry for layer in layers for entry in layer.effects), lambda entry: item_key(type(entry.record)), taken=frozenset(layer.key for layer in layers)))
+        filled = tuple(msgspec.structs.replace(layer, _effects=tuple(next(effects) for _ in layer.effects)) if layer.effects else layer for layer in layers)
+        msgspec.structs.force_setattr(self, "_layers", filled)
+
     @property
     def layers(self) -> tuple[StackLayer[R], ...]:
-        """Layers in bottom-first order."""
+        """Layers from the bottom up."""
         return self._layers
 
-    def composited(self) -> tuple[tuple[StackLayer[R], Option[StackLayer[R]]], ...]:
-        """Selects visible layers under solo, leaving out layers used as mattes by participating layers."""
-        soloed = any(layer.solo for layer in self.layers)
-        beneath: tuple[Option[StackLayer[R]], ...] = (NOTHING, *map(Some, self.layers))
-        shown = tuple(layer.visible and (layer.solo or not soloed) for layer in self.layers)
-        consumed = (*(visible and layer.matte for layer, visible in zip(self.layers[1:], shown[1:])), False)
-        return tuple((layer, below) for layer, below, visible, is_matte in zip(self.layers, beneath, shown, consumed) if visible and not is_matte)
-
-    def fresh(self) -> Iterator[Identifier]:
-        """Layer keys the stack holds no layer under, in order."""
-        taken = frozenset(layer.key for layer in self.layers)
-        return (key for index in itertools.count(1) for key in (f"layer_{index}",) if key not in taken)
-
-    def layer(self, index: int) -> Outcome[StackLayer[R]]:
-        """Returns the layer at a bottom-first index, absent past the stack."""
-        return option.of_optional(self.layers[index] if 0 <= index < len(self.layers) else None).to_result_with(partial(Fault.of, Reason.ABSENT, type(self), member=index))
-
-    def edited(self, edit: Edit, target: StackTarget, seeded: Callable[[CompositorRecord], Outcome[CompositorRecord]]) -> Outcome[tuple["LayerStack", int, Order]]:
-        """Applies an edit to a target's item, answering the edited stack, active layer index, and prior value order."""
-        absent = partial(Fault.of, Reason.ABSENT, type(self), member=target)
-        if (mask := target.mask) is not None:
-            return (
-                target.blend
-                .get(Blend, self)
-                .filter(lambda blend: 0 <= mask < blend.masks)
-                .to_result_with(absent)
-                .bind(lambda blend: self.masked(target, {Edit.REMOVE: -1, Edit.DUPLICATE: 1}.get(edit, 0)).map(lambda stack: (stack, target.layer, edit.reordered(mask, blend.masks))))
-            )
-        layer_edit = target.entry is None
-        lens = Lens((LAYERS,)) if layer_edit else effects_lens(target.layer)
-        index = target.layer if target.entry is None else target.entry
-
-        def fresh(item: object) -> Outcome[object]:
-            match item:
-                case StackLayer():
-                    return Ok(msgspec.structs.replace(item, blend=Blend(), matte=False))
-                case Entry(record=record):
-                    return seeded(record).map(Entry)
-                case _:
-                    return Ok(item)
-
-        def applied_edit(items: tuple[object, ...]) -> Outcome[tuple[LayerStack, int, Order]]:
-            order = edit.reordered(index, len(items), drawn_reversed=layer_edit)
-
-            def selected(position: int, at: int) -> object:
-                item = items[at]
-                return msgspec.structs.replace(item, key=next(self.fresh())) if isinstance(item, StackLayer) and edit is Edit.DUPLICATE and position == index + 1 else item
-
-            kept = accumulated(prior.map(lambda at: Ok(selected(position, at))).default_with(lambda: fresh(items[index])) for position, prior in enumerate(order))
-            moved = max((position for position, prior in enumerate(order) if prior == Some(index)), default=index if edit is Edit.RESET else max(index - 1, 0))
-            active = moved if layer_edit else target.layer
-            return kept.bind(lambda changed: lens.modify(tuple, self, lambda _: changed).to_result_with(absent).map(lambda stack: (stack, active, order)))
-
-        found = lens.get(tuple, self).filter(lambda items: 0 <= index < len(items))
-        return found.to_result_with(absent).bind(applied_edit)
-
-    def masked(self, target: StackTarget, change: int) -> Outcome[Self]:
-        """Changes the mask count of the targeted blend by `change`, never below zero."""
-        changed = target.blend.modify(Blend, self, lambda blend: msgspec.structs.replace(blend, masks=max(blend.masks + change, 0)))
-        return changed.to_result_with(partial(Fault.of, Reason.ABSENT, type(self), member=target))
-
-
-LAYERS: Final[MemberDescriptorType] = LayerStack.__dict__["_layers"]
-
-
-@final
-class StoredLayer[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=True):
-    """Structure of one layer the stack group stores under the layer key, its name, flags, and order held by its layer row."""
-
-    source: Source
-    _effects: tuple[Entry[R], ...] = msgspec.field(default=(), name="effects")
-    blend: Blend = Blend()
-
     @property
-    def effects(self) -> tuple[Entry[R], ...]:
-        """Effects stored in stack order."""
-        return self._effects
+    def effects(self) -> dict[Identifier, tuple[StackLayer[R], Entry[R]]]:
+        """Every effect by key, with the layer it runs in."""
+        return {entry.key: (layer, entry) for layer in self.layers for entry in layer.effects}
+
+    def composited(self) -> tuple[StackLayer[R], ...]:
+        """Returns the layers the composite takes in: the solo ones where there are any, without those another layer uses as its matte."""
+        soloed = any(layer.solo for layer in self.layers)
+        mattes = frozenset(below.key for below, layer in zip(self.layers, self.layers[1:]) if layer.matte is not None)
+        return tuple(layer for layer in self.layers if (layer.solo or not soloed) and layer.key not in mattes)
+
+    def mixed(self, share: float, /) -> Self:
+        """Returns the stack with every effect mixed at a share of its opacity, as a look at half strength."""
+
+        def scaled(entry: Entry[R]) -> Entry[R]:
+            blend = Blend() if entry.blend is None else entry.blend
+            return msgspec.structs.replace(entry, blend=msgspec.structs.replace(blend, opacity=min(float(blend.opacity) * share, 1.0)))
+
+        return msgspec.structs.replace(self, _layers=tuple(msgspec.structs.replace(layer, _effects=tuple(map(scaled, layer.effects))) for layer in self.layers))
+
+    # --- [PLACES]
+
+    def layer(self, key: str, /) -> Outcome[StackLayer[R]]:
+        """Returns the layer of a key."""
+        return self._held(StackPlace(key)).bind(lambda _: Ok(next(layer for layer in self.layers if layer.key == key)))
+
+    def _held(self, place: StackPlace, /) -> Outcome[StackPlace]:
+        return Ok(place) if place in frozenset(self.places()) else Error(Fault.of(Reason.ABSENT, type(self), member=place))
+
+    def places(self) -> Iterator[StackPlace]:
+        """Yields every layer, effect and mask, each before what it holds."""
+        for layer in self.layers:
+            yield StackPlace(layer.key)
+            yield from (StackPlace(layer.key, mask=mask.key) for mask in layer.blend.masks)
+            for entry in layer.effects:
+                yield StackPlace(layer.key, entry.key)
+                yield from (StackPlace(layer.key, entry.key, mask.key) for mask in (() if entry.blend is None else entry.blend.masks))
+
+    # --- [EDITS]
+
+    def changed(self, key: str, edit: Callable[[StackLayer[R]], StackLayer[R]], /) -> Self:
+        """Returns the stack with one layer edited."""
+        return msgspec.structs.replace(self, _layers=tuple(edit(layer) if layer.key == key else layer for layer in self.layers))
+
+    def _siblings(self, place: StackPlace, edit: "Callable[[tuple[StackLayer[R] | Entry[R] | BlendMask, ...]], Iterable[StackLayer[R] | Entry[R] | BlendMask]]", /) -> Self:
+        """Edits the layers, effects or masks a place is one of."""
+
+        def masked(blend: Blend | None) -> Blend:
+            return msgspec.structs.replace(blend or Blend(), masks=tuple(edit((blend or Blend()).masks)))
+
+        def within(layer: StackLayer[R]) -> StackLayer[R]:
+            match place:
+                case StackPlace(effect=None):
+                    return msgspec.structs.replace(layer, blend=masked(layer.blend))
+                case StackPlace(mask=None):
+                    return msgspec.structs.replace(layer, _effects=tuple(edit(layer.effects)))
+                case _:
+                    effects = tuple(msgspec.structs.replace(entry, blend=masked(entry.blend)) if entry.key == place.effect else entry for entry in layer.effects)
+                    return msgspec.structs.replace(layer, _effects=effects)
+
+        return msgspec.structs.replace(self, _layers=tuple(edit(self.layers))) if place.effect is None and place.mask is None else self.changed(place.layer, within)
+
+    def siblings(self, place: StackPlace, /) -> tuple[str, ...]:
+        """Returns the keys of the layers, effects or masks a place is one of, in order."""
+        held = next((layer for layer in self.layers if layer.key == place.layer), None)
+        if place.effect is None and place.mask is None:
+            return tuple(layer.key for layer in self.layers)
+        effects = () if held is None else held.effects
+        if place.mask is None:
+            return tuple(entry.key for entry in effects)
+        blend = (None if held is None else held.blend) if place.effect is None else next((entry.blend for entry in effects if entry.key == place.effect), None)
+        return () if blend is None else tuple(mask.key for mask in blend.masks)
+
+    def replaced(self, place: StackPlace, item: StackLayer[R] | Entry[R] | BlendMask, /) -> Self:
+        """Returns the stack with another layer, effect or mask under the key of a place."""
+        return self._siblings(place, lambda held: (item if found.key == place.leaf else found for found in held))
+
+    def inserted(self, layers: Iterable[StackLayer[R]], /, *, after: str | None = None) -> Self:
+        """Returns the stack with layers above another one, or on top. A key already taken goes, and the layer gets one of its own."""
+        fresh = tuple(layer if layer.key and layer.key not in {held.key for held in self.layers} else unkeyed(layer) for layer in layers)
+        index = next((index for index, layer in enumerate(self.layers, 1) if layer.key == after), len(self.layers))
+        return msgspec.structs.replace(self, _layers=(*self.layers[:index], *fresh, *self.layers[index:]))
+
+    def added(self, place: StackPlace, item: Entry[R] | BlendMask, index: int | None = None, /) -> Outcome[Self]:
+        """Returns the stack with an effect in the layer of a place, or a mask on the blend of the place, last or at an index."""
+        beside = msgspec.structs.replace(place, mask="") if isinstance(item, BlendMask) else StackPlace(place.layer, "")
+        return self._held(place).map(lambda _: self._siblings(beside, lambda held: (*held[: len(held) if index is None else index], item, *(() if index is None else held[index:]))))
+
+    def removed(self, place: StackPlace, /) -> Outcome[Self]:
+        """Returns the stack without a layer, an effect or a mask."""
+        return self._held(place).map(lambda _: self._siblings(place, lambda held: (item for item in held if item.key != place.leaf)))
+
+    def moved(self, place: StackPlace, index: int, /, *, layer: str | None = None) -> Outcome[Self]:
+        """Returns the stack with a layer, an effect or a mask at another index among its own, an effect in another layer when given."""
+
+        def reordered(held: tuple[StackLayer[R] | Entry[R] | BlendMask, ...]) -> Iterable[StackLayer[R] | Entry[R] | BlendMask]:
+            others = tuple(item for item in held if item.key != place.leaf)
+            return (*others[:index], *(item for item in held if item.key == place.leaf), *others[index:])
+
+        if layer is None or layer == place.layer:
+            return self._held(place).map(lambda _: self._siblings(place, reordered))
+        if place.effect is None or place.mask is not None:
+            return Error(Fault.of(Reason.OUTSIDE, type(self), place, member="an effect"))
+        return self._held(place).bind(lambda _: self.removed(place)).bind(lambda rest: rest.added(StackPlace(layer), self.effects[str(place.effect)][1], index))
+
+    def duplicated(self, place: StackPlace, /) -> Outcome[tuple[Self, Mapping[StackPlace, StackPlace]]]:
+        """Returns the stack with a copy after a layer, an effect or a mask, and the new place of everything the copy holds."""
+
+        def copied(held: tuple[StackLayer[R] | Entry[R] | BlendMask, ...]) -> Iterable[StackLayer[R] | Entry[R] | BlendMask]:
+            return (made for item in held for made in ((item, unkeyed(item)) if item.key == place.leaf else (item,)))
+
+        def paired(stack: Self) -> tuple[Self, Mapping[StackPlace, StackPlace]]:
+            known = frozenset(self.places())
+            fresh = (found for found in stack.places() if found not in known)
+            return stack, dict(zip((found for found in self.places() if found in place), fresh, strict=True))
+
+        return self._held(place).map(lambda _: paired(self._siblings(place, copied)))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def effects_lens(layer: int, /) -> Lens:
-    """Lens reaching a layer's effect entries."""
-    return Lens((LAYERS, layer, StackLayer.__dict__["_effects"]))
+def unkeyed[T: (StackLayer, Entry, BlendMask)](item: T, /) -> T:
+    """Returns a layer with its effects, an effect, or a mask without the keys a stack gave them. Masks inside it keep theirs, as those are free in its own blend."""
+    match item:
+        case StackLayer():
+            return msgspec.structs.replace(item, key="", _effects=tuple(map(unkeyed, item.effects)))
+        case _:
+            return msgspec.structs.replace(item, key="")
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = [
-    "COMPOSITE_PART",
-    "EFFECTS",
-    "IMAGE_OUTPUT",
-    "OWNERSHIP",
-    "PINNED",
-    "TITLE",
-    "Adjustment",
-    "Edit",
-    "LayerStack",
-    "NodeSource",
-    "Order",
-    "RenderPass",
-    "Source",
-    "StackLayer",
-    "StackTarget",
-    "StoredLayer",
-]
+__all__ = ["COMPOSITE_PART", "IMAGE_OUTPUT", "OWNERSHIP", "PINNED", "TITLE", "Adjustment", "LayerStack", "NodeSource", "RenderPass", "Source", "StackLayer", "StackPlace"]

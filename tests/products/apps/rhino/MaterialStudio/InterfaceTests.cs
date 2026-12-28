@@ -96,11 +96,11 @@ public sealed class InterfaceTests(Fixtures fixtures) {
             from panes in shown.Session.Presented
             from observed in shown.Session.Observed
             select (Placed(panes, s_bar), Placed(panes, s_sheet), Viewed(observed.View),
-                panes.Find(s_bar).Map(static pane => pane.Spoken.Flattened).IfNone([]))).OnMainThread);
+                panes.Find(s_bar).Map(static pane => pane.Accessibility.Flattened).IfNone([]))).OnMainThread);
         Assert.True(view.Contains(bar));
         Assert.False(bar.IntersectsWith(sheet));
         Assert.All([$"{name}, Draft", "This object, 1", "Apply"], label => Assert.Contains(spoken, node =>
-            node.Spoken.Label == Some(label) && node.VisibleFrame.Exists(static frame => frame is { Width: > 0f, Height: > 0f })));
+            node.Properties.Label == Some(label) && node.VisibleFrame.Exists(static frame => frame is { Width: > 0f, Height: > 0f })));
     }
 
     // --- [REACH]

@@ -106,12 +106,12 @@ internal sealed class MountedPanel : IDisposable {
     // --- [OBSERVATION]
 
     internal static AccessibilityNode Row(Mount mount, uint index)
-        => mount.Spoken.Find(Pane).Bind(tree => tree.Flattened.Find(node => node.Path.Last == Some<Key>(new Key.Ordinal(index))))
+        => mount.Accessibility.Find(Pane).Bind(tree => tree.Flattened.Find(node => node.Path.Last == Some<Key>(new Key.Ordinal(index))))
             .IfNone(static () => throw new InvalidDataException("The queue row has no accessible node."));
 
     internal static ulong LayoutDigest((Mount Next, Dispatch Dispatch) step)
         => DigestValidator.HashSpan([
-            .. toSeq(step.Next.Spoken.Values).Bind(static tree => tree.Flattened).Map(static node => node.Frame),
+            .. toSeq(step.Next.Accessibility.Values).Bind(static tree => tree.Flattened).Map(static node => node.Frame),
             .. toSeq(step.Dispatch.Damaged.Values).Bind(static damage => damage.Areas),
         ]);
 

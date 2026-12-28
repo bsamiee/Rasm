@@ -1,23 +1,20 @@
 """Render noise and fine detail: firefly removal with guided denoising of a frame or its light passes, and sharpening."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from enum import auto
 from typing import Annotated, Final, override
 
 import bpy
-from expression import NOTHING, Ok, Option, Some
+from expression import Ok
 import msgspec
 
 from rasm.compositing.effects.color.exposure import LATER, later
-from rasm.compositing.effects.graph_inputs import GraphInputs
-from rasm.compositing.effects.inputs import DerivedInputs
-from rasm.compositing.effects.installation import CompositorEffect
-from rasm.compositing.effects.records import CompositorRecord, EffectScale, ResultOverBase
+from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, DerivedInputs, EffectScale, Entry, ResultOverBase
+from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.effects.scene_settings import Holds
-from rasm.compositing.operations.blending import BLEND, OPACITY
+from rasm.compositing.operations.blending import Blend
 from rasm.compositing.operations.filters import denoised, filtered, ranked
 from rasm.compositing.operations.masks import LUMINANCE, luminance
-from rasm.compositing.stacks.graph import TermFiltering
 from rasm.compositing.stacks.recombination import LightGroups, Lobes, Recombined, TermFilter
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.datablocks.snapshots.records import Snapshot
@@ -25,7 +22,6 @@ from rasm.nodes.expressions.conditions import menu_switch, switch, where
 from rasm.nodes.expressions.values import Expr, Input, math, mix, vector_math
 from rasm.nodes.groups.definitions import NodeGroup
 from rasm.nodes.groups.functions import node_group
-from rasm.nodes.interfaces.controls import controls, item_key, replace_controls
 from rasm.nodes.interfaces.menus import MenuItem
 from rasm.nodes.interfaces.sockets import NodeInput, PanelToggle
 from rasm.records.faults import Outcome
@@ -111,11 +107,11 @@ class Denoise(CompositorRecord, frozen=True, kw_only=True):
 
         return luminance(inputs.config, inputs.color).map(targeted)
 
-    @staticmethod
+    @property
     @override
-    def requested(layer: str) -> Outcome[PassRequest]:
+    def requested(self) -> PassRequest:
         """Requests the albedo and normal the engine stores for its denoiser."""
-        return Ok(msgspec.structs.replace(PassRequest.denoising(), layer=layer))
+        return PassRequest.denoising()
 
 
 class Sharpen(CompositorRecord, frozen=True, kw_only=True):
@@ -144,8 +140,8 @@ def denoiser(
     level: Expr,
     albedo: Annotated[Input[tuple[float, float, float, float]], bpy.types.NodeSocketColor],
     normal: Annotated[Input[tuple[float, float, float]], bpy.types.NodeSocketVector],
-    settings: Filter = Filter(),
-    fireflies: Fireflies = Fireflies(),
+    settings: Filter,
+    fireflies: Fireflies,
 ) -> Mapping[Identifier, Expr]:
     """Dims fireflies to the fourth brightest pixel two away, then denoises under the guides.
 
@@ -169,18 +165,18 @@ def denoiser(
     return {"color": denoised(clean, albedo=color, normal=direction, hdr=settings.hdr, prefilter=settings.prefilter, quality=settings.quality), "noisy": clean}
 
 
-def guide_passes(render: Expr, outputs: Mapping[str, str], family: Option[Family] = NOTHING) -> tuple[Input[tuple[float, float, float, float]], Input[tuple[float, float, float]]]:
+def guide_passes(render: Expr, outputs: Mapping[str, str], family: Family | None = None) -> tuple[Input[tuple[float, float, float, float]], Input[tuple[float, float, float]]]:
     """Returns the albedo and normal guides the engine rendered, neutral ones where it rendered none."""
-    albedo, normal = denoising_guides(outputs, family.to_optional())
+    albedo, normal = denoising_guides(outputs, family)
     return (render.at(albedo, bpy.types.NodeSocketColor) if albedo is not None else NEUTRAL[0], render.at(normal, bpy.types.NodeSocketVector) if normal is not None else NEUTRAL[1])
 
 
-def term_filter(source: Recombined, read: Callable[[Identifier], Expr], luminance: NodeGroup) -> Outcome[TermFilter]:
+def term_filter(source: Recombined, entry: Entry[Denoise], luminance: NodeGroup, /) -> Outcome[TermFilter]:
     """Filters the terms of a recombined layer while a Denoise effect on it targets light passes or light groups."""
-    held = replace_controls(Denoise(), {key: read(key) for key, _ in controls(Denoise())})
-    targets, opacity = menu_switch(held.target, dict.fromkeys(DenoisingTarget, 0.0)), read(item_key(BLEND, OPACITY.key))
+    held, opacity = entry.record, Blend().opacity if entry.blend is None else entry.blend.opacity
+    targets = menu_switch(held.target, dict.fromkeys(DenoisingTarget, 0.0))
 
-    def filtered(key: Identifier, term: Expr, family: Option[Family], render: Expr, outputs: Mapping[str, str]) -> Expr:
+    def filtered(key: Identifier, term: Expr, family: Family | None, render: Expr, outputs: Mapping[str, str]) -> Expr:
         """Filters one term by its own settings, or returns it as rendered while the effect targets something else."""
         match source.recombination:
             case Lobes():
@@ -204,17 +200,12 @@ denoise: Final = CompositorEffect(
     scale=EffectScale.FINE,
     synonyms=("noise reduction", "oidn", "fireflies", "grain removal", "clean", "spatial denoise"),
     holds=Holds(scene=Snapshot.of(bpy.types.Scene, {"cycles.use_denoising": False})),
+    terms=term_filter,
 )
-filtering: Final = TermFiltering(record=Denoise, filter=term_filter)
 sharpen: Final = CompositorEffect(
-    Sharpen,
-    category="Filter",
-    scale=EffectScale.FINE,
-    synonyms=("sharpness", "unsharp mask", "crisp", "detail", "clarity", "laplace"),
-    derives=(DerivedInputs(of=lambda _addon, _scene, _entry: Ok({}), sockets=(LATER,)),),
-    animates=Some(later),
+    Sharpen, category="Filter", scale=EffectScale.FINE, synonyms=("sharpness", "unsharp mask", "crisp", "detail", "clarity", "laplace"), derives=(DerivedInputs(sockets=(LATER,)),), animates=later
 )
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Denoise", "DenoisingGuides", "DenoisingTarget", "Sharpen", "denoise", "filtering", "sharpen"]
+__all__ = ["Denoise", "DenoisingGuides", "DenoisingTarget", "Sharpen", "denoise", "sharpen"]

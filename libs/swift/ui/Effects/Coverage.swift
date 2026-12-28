@@ -295,7 +295,7 @@ extension Coverage {
         return .picture(picture, fit: fit.placed, across: side, down: side, lanes: lane..<(lane + 1))
     }
 
-    fileprivate static func knots(from start: Float, to end: Float, _ value: (Float) -> Float) -> [FieldResponse.Knot] {
+    internal static func knots(from start: Float, to end: Float, _ value: (Float) -> Float) -> [FieldResponse.Knot] {
         let steps = end > start ? 8 : 1
         return (0...steps).map { step in
             let share = Float(step) / Float(steps)
@@ -316,7 +316,7 @@ extension Varying {
 }
 
 extension Float {
-    fileprivate var eased: Self {
+    internal var eased: Self {
         let share = Swift.min(Swift.max(self, 0), 1)
         return share * share * (3 - 2 * share)
     }

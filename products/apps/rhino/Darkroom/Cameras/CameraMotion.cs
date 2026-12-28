@@ -225,7 +225,7 @@ internal static class CameraMotion {
                     ]) { Gap = Gap.Inner },
                 ]) { Gap = Gap.Inner })) {
                 Key = key,
-                Spoken = Accessible.Derived with { Role = AccessRole.PopUpButton, Label = caption },
+                Accessibility = new() { Role = AccessibilityRole.PopUpButton, Label = caption },
             };
         }
     }

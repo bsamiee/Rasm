@@ -13,9 +13,8 @@ from numpy.typing import NDArray
 import OpenImageIO
 
 from rasm.compositing.color.transforms import from_ycc, ycc
-from rasm.compositing.effects.graph_inputs import FRAME_SCALE, GraphInputs
-from rasm.compositing.effects.installation import CompositorEffect, precise
-from rasm.compositing.effects.records import CompositorRecord, EffectScale, Mix, Prepared, Stage, StagedEffect
+from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, EffectScale, Mix, Prepared, Stage, StagedEffect
+from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations.coordinates import Border, extended, FrameSpace
 from rasm.compositing.operations.filters import blurred
 from rasm.compositing.operations.motion import Clock, origin
@@ -32,6 +31,7 @@ from rasm.rasters.files.formats import generations, Subsampling
 from rasm.rasters.sampling.noise import Seed, stream
 from rasm.records.faults import Outcome
 from rasm.records.fields import Count, NonNegative, Unit
+from rasm.render.view_layers.passes import PassRequest
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -110,7 +110,7 @@ class DigitalGlitch(CompositorRecord, frozen=True, kw_only=True):
 
         return Ok(from_ycc(luma, bent(blue), bent(red), LUMA))
 
-    requested = staticmethod(precise)
+    requested = PassRequest(precise=True)
 
 
 # --- [ANALOG]
@@ -387,9 +387,9 @@ class AnalogDamage(CompositorRecord, frozen=True, kw_only=True):
         scan = Scan(frame=inputs.space, seed=self.seed, time=self.clock.time(), lines=self.lines)
         played = switch(self.tape.use, inputs.color, self.tape.played(inputs.color, scan))
         received = switch(self.reception.use, played, self.reception.received(played, scan))
-        return Ok(switch(self.tube.use, received, self.tube.shown(received, scan, inputs.input(FRAME_SCALE))))
+        return Ok(switch(self.tube.use, received, self.tube.shown(received, scan, inputs.frame.scale)))
 
-    requested = staticmethod(precise)
+    requested = PassRequest(precise=True)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

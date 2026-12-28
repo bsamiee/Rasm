@@ -13,8 +13,8 @@ import pytest
 
 from rasm.addons.addon import Addon
 from rasm.blender_host.pixels import assert_pixels_close
-from rasm.compositing.effects.graph_inputs import GraphInputs
-from rasm.compositing.effects.records import Mix
+from rasm.compositing.effects.declaration import Mix
+from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations import filters, shapes
 from rasm.compositing.operations.coordinates import Border, extended, folded, FrameSpace, pin_rows, pinned
 from rasm.compositing.operations.filters import bilateral, block_mean

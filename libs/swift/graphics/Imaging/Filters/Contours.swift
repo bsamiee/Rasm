@@ -60,6 +60,13 @@ extension imaging_edge_trace {
     }
 }
 
+extension imaging_coherent_lines {
+    public func plan(of picture: any MTLTexture, along form: (any MTLTexture)? = nil, into drawing: any MTLTexture) -> Pass.Plan {
+        let reading: [imaging_coherent_lines_role: Pass.Plan.Resource?] = [.picture: .texture(picture), .form: form.map { .texture($0) }]
+        return Pass.Plan(imaging_coherent_lines_plan, self, reading: reading, writing: [.drawing: .texture(drawing)], library: .imaging)
+    }
+}
+
 extension imaging_contour_line {
     public init(_ color: SIMD4<Float>, width: Float, meters: Float = 0, alignment: Float = 0, wobble: Float = 0, breaks: Float = 0, spacing: Float = 0, seed: UInt32 = 0) {
         self.init(
