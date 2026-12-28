@@ -403,9 +403,11 @@ struct Unit_layout {
             const float2 free = left - metal::max(growth, 0.0F);
             const float2 extent = metal::max(spanned(rotation(frame.axis), frame.half_extent) + growth, finest_relief);
             const float radius = metal::length(extent);
-            const float rise = metal::min(by.end_rise, metal::min(free.x, free.y));
+            const float bow = metal::min(by.bow, metal::dot(metal::abs(rotation(frame.axis)[1]), free));
+            const float2 room = metal::max(free - bow * metal::abs(rotation(frame.axis)[1]), 0.0F);
+            const float rise = metal::min(by.end_rise, metal::min(room.x, room.y));
             const float2 lean = (2.0F * leant.yz - 1.0F) * metal::min(by.lippage, slack) / extent;
-            return {key, taken.xyz, taken.w, shift, growth, lean, normal_quantile(leant.w) * by.thickness, (2.0F * unit_draws(key).w - 1.0F) * by.bow, rotation((2.0F * leant.x - 1.0F) * rise / radius)};
+            return {key, taken.xyz, taken.w, shift, growth, lean, normal_quantile(leant.w) * by.thickness, (2.0F * unit_draws(pcg(pcg(further))).w - 1.0F) * bow, rotation((2.0F * leant.x - 1.0F) * rise / radius)};
         }
 
         auto setback(const Unit_frame frame, const Unit_distortion distortion, const Dual_vector<2, 2>& normal, const Dual<2> along) const -> Dual<2> {
