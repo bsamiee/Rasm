@@ -1,4 +1,5 @@
 internal import CoreGraphics
+internal import Encoding
 internal import ImagingLayout
 internal import MemberwiseInit
 internal import Rendering
@@ -6,7 +7,7 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct Debanding: DrawnEffect {
+@DefaultedCodable @MemberwiseInit(.public) public struct Debanding: DrawnEffect {
     public var radius: EffectLength = .share(16 / 1080)
     public var threshold: Float = 2 / 255
     public var dither: Float = 1

@@ -1,4 +1,5 @@
 public import EffectsLayout
+internal import Encoding
 internal import Foundation
 internal import Interface
 internal import MemberwiseInit
@@ -6,8 +7,8 @@ internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct PointGradient: BackgroundEffect {
-    @MemberwiseInit(.public) public struct Point: Equatable, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct PointGradient: BackgroundEffect {
+    @DefaultedCodable @MemberwiseInit(.public) public struct Point: Equatable, Sendable {
         public var position: SIMD2<Float>
         public var color: EffectColor
         public var orbit: SIMD2<Float> = .zero

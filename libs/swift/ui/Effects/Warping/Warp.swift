@@ -1,6 +1,7 @@
 internal import Algorithms
 public import CoreGraphics
 internal import EffectsLayout
+internal import Encoding
 internal import Foundation
 public import ImagingLayout
 internal import MemberwiseInit
@@ -22,7 +23,7 @@ public protocol WarpStep: DrawnEffect {
 }
 
 public struct Warp: DrawnEffect {
-    @MemberwiseInit(.public) public struct Edges: Hashable, Sendable {
+    @DefaultedCodable @MemberwiseInit(.public) public struct Edges: Hashable, Sendable {
         public static let mirrored = Self()
         public static let clamped = Self(across: .clamp, down: .clamp)
 
@@ -31,7 +32,7 @@ public struct Warp: DrawnEffect {
         public var feather: Double = 0
     }
 
-    @MemberwiseInit(.public) public struct Border: Hashable, Sendable {
+    @DefaultedCodable @MemberwiseInit(.public) public struct Border: Hashable, Sendable {
         public static let open = Self()
         public static let empty = Self(across: .black, down: .black)
 
@@ -39,7 +40,7 @@ public struct Warp: DrawnEffect {
         public var down: warp_edge = .open
     }
 
-    @MemberwiseInit(.public) public struct Fringe: Hashable, Sendable {
+    @DefaultedCodable @MemberwiseInit(.public) public struct Fringe: Hashable, Sendable {
         public static let none = Self()
 
         public var amount: Float = 0
@@ -48,14 +49,14 @@ public struct Warp: DrawnEffect {
         public var dispersion: Float = 0
     }
 
-    @MemberwiseInit(.public) public struct Exposure: Equatable, Sendable {
+    @DefaultedCodable @MemberwiseInit(.public) public struct Exposure: Equatable, Sendable {
         public static let instant = Self(moments: 1)
 
         public var shutter: imaging_shutter = .init()
         public var moments: Int = 5
     }
 
-    public enum Content: CaseIterable, Sendable {
+    public enum Content: String, Codable, CaseIterable, Sendable {
         case light
         case numbers
     }

@@ -1,5 +1,6 @@
 public import CoreGraphics
 public import EffectsLayout
+internal import Encoding
 internal import Interface
 internal import MemberwiseInit
 public import Rendering
@@ -8,7 +9,7 @@ internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct LayerProfile: Equatable, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct LayerProfile: Equatable, Sendable {
     public var rise: EffectLength = 0
     public var width: EffectLength = 0
     public var cornerShare: CGFloat = 0
@@ -21,7 +22,7 @@ internal import SwiftUI
     public var growth: EffectLength = 0
 }
 
-@MemberwiseInit(.public) public struct LayerBacking: Equatable, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct LayerBacking: Equatable, Sendable {
     public var thickness: EffectLength = 8
     public var distance: EffectLength = 0
     public var frost: EffectLength = 0
@@ -35,7 +36,7 @@ internal import SwiftUI
     public var down: metal_wrap_mode_code = .clamp
 }
 
-@MemberwiseInit(.public) public struct LayerSurface: Equatable, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct LayerSurface: Equatable, Sendable {
     public var profile: LayerProfile = LayerProfile()
     public var tilt: LayerTilt = LayerTilt()
     public var front: LayerFace = .plain

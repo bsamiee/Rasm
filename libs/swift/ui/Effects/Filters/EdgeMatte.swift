@@ -1,4 +1,5 @@
 public import CoreGraphics
+internal import Encoding
 internal import Imaging
 internal import ImagingLayout
 public import Interface
@@ -7,7 +8,7 @@ internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct EdgeMatte: DrawnEffect {
+@DefaultedCodable @MemberwiseInit(.public) public struct EdgeMatte: DrawnEffect {
     public var threshold: Float = 0.5
     public var softness: Float = 0.05
     public var foreground: EffectColor = .theme(\.primaryInk)

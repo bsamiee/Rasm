@@ -30,13 +30,13 @@ extension AnnotatedEnum {
         let (target, access, active) = try declaration.members(as: EnumDeclSyntax.self, kind: "an enum", annotatedBy: attribute, in: context)
         let cases = active.all(EnumCaseDeclSyntax.self).flatMap(\.elements).map { element -> Case in
             let parameters = element.parameterClause?.parameters ?? []
-            let labels = parameters.map { parameter in parameter.firstName.flatMap { $0.tokenKind == .wildcard ? nil : unescape($0) } }
-            let isPositional = labels.count { $0 == nil } > 1
+            func named(_ name: TokenSyntax?) -> String? { name.flatMap { $0.tokenKind == .wildcard ? nil : unescape($0) } }
+            let isPositional = parameters.count { named($0.firstName) == nil && named($0.secondName) == nil } > 1
             return Case(
                 syntax: element,
-                parameters: zip(labels, parameters).enumerated().map { position, field in
-                    let (label, parameter) = field
-                    let key = label ?? (isPositional ? "_\(position)" : nil)
+                parameters: parameters.enumerated().map { position, parameter in
+                    let label = named(parameter.firstName)
+                    let key = label ?? named(parameter.secondName) ?? (isPositional ? "_\(position)" : nil)
                     return (key, label, parameter.type.trimmed, context.makeUniqueName("value").text, parameter.defaultValue?.value.trimmed)
                 })
         }

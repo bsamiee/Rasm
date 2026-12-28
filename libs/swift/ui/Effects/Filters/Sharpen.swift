@@ -1,4 +1,5 @@
 internal import Color
+internal import Encoding
 internal import ImagingLayout
 internal import MemberwiseInit
 internal import Rendering
@@ -6,7 +7,7 @@ internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct Sharpen: DrawnEffect {
+@DefaultedCodable @MemberwiseInit(.public) public struct Sharpen: DrawnEffect {
     public var strength: Float = 0.5
     public var radius: EffectLength = .share(1.0 / 1080)
     public var contrast: ClosedRange<Float>? = 0.2...0.85

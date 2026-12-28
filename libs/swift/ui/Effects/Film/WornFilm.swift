@@ -1,6 +1,7 @@
 internal import Algorithms
 public import CoreGraphics
 public import EffectsLayout
+internal import Encoding
 internal import Foundation
 public import Imaging
 public import ImagingLayout
@@ -12,10 +13,10 @@ internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct WornFilm: DrawnEffect {
-    public enum Advance: Equatable, Sendable {
-        case every(Int32)
-        case at(Int32)
+@DefaultedCodable @MemberwiseInit(.public) public struct WornFilm: DrawnEffect {
+    @TaggedCodable(tag: "kind") public enum Advance: Equatable, Sendable {
+        case every(_ frames: Int32)
+        case at(_ frame: Int32)
 
         fileprivate func index(of index: Int32) -> Int32 {
             switch self {
@@ -26,20 +27,20 @@ internal import simd
         }
     }
 
-    @MemberwiseInit(.public) public struct Leak: Equatable, Sendable {
+    @DefaultedCodable @MemberwiseInit(.public) public struct Leak: Equatable, Sendable {
         public var light: Light_leak = .cameraBack
         public var tint: EffectColor = .white
         public var advance: Advance = .every(1)
     }
 
-    @MemberwiseInit(.public) public struct Marks: Equatable, Sendable {
+    @DefaultedCodable @MemberwiseInit(.public) public struct Marks: Equatable, Sendable {
         public var kinds: [Film_marks] = []
         public var events: [Film_event] = []
         public var points: [Film_point] = []
         public var strength: Float = 1
     }
 
-    @MemberwiseInit(.public) public struct Strip: Equatable, Sendable {
+    @DefaultedCodable @MemberwiseInit(.public) public struct Strip: Equatable, Sendable {
         public var film: Film_stage = .init(.vision3_500t)
         public var grain: SIMD3<Float> = SIMD3(repeating: 1)
         public var chroma: Float = 1
@@ -51,7 +52,7 @@ internal import simd
         public static let print = Self(film: .init(.vision_2383), grain: .zero, marks: [.dust, .lint, .scratches, .chips])
     }
 
-    @MemberwiseInit(.public) public struct Gate: Equatable, Sendable {
+    @DefaultedCodable @MemberwiseInit(.public) public struct Gate: Equatable, Sendable {
         public var motion: Film_gate = .projector
         public var marks: Marks = .init()
         public var advance: Advance = .every(1)

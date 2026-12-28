@@ -1,5 +1,6 @@
 public import CoreGraphics
 public import EffectsLayout
+internal import Encoding
 internal import Imaging
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
@@ -9,7 +10,7 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct IndirectLight: RenderedEffect {
+@DefaultedCodable @MemberwiseInit(.public) public struct IndirectLight: RenderedEffect {
     public var light: effect_indirect_light = .glow
     public var reach: EffectLength = 32
     public var falloff: CGFloat = 0.08

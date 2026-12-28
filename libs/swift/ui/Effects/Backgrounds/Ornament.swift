@@ -1,6 +1,7 @@
 internal import Containers
 public import CoreGraphics
 internal import EffectsLayout
+internal import Encoding
 internal import Foundation
 internal import Interface
 internal import MemberwiseInit
@@ -12,8 +13,8 @@ internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct Ornament: BackgroundEffect, FiniteSurfaceEffect {
-    public struct Pattern: Hashable, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct Ornament: BackgroundEffect, FiniteSurfaceEffect {
+    @DefaultedCodable public struct Pattern: Hashable, Sendable {
         public let field: Field
 
         public init(_ look: field_ornament, _ members: FieldMember<field_ornament>...) { unsafe field = Field(AuthoredRecord(look, members)) }
@@ -25,7 +26,7 @@ internal import simd
         public var strap: shading_ornament_strap { unsafe field.record.bytes.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: field_ornament.self).strap } }
     }
 
-    @MemberwiseInit(.public) public struct Pulse: Equatable, Sendable {
+    @DefaultedCodable @MemberwiseInit(.public) public struct Pulse: Equatable, Sendable {
         public var origin: SIMD2<Float>
         public var time: Double
         public var strength: Float = 1

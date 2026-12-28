@@ -1,4 +1,5 @@
 internal import EffectsLayout
+internal import Encoding
 internal import Foundation
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
@@ -8,10 +9,10 @@ internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct Scatter: Hashable, Sendable {
-    public enum Spread: Equatable, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct Scatter: Hashable, Sendable {
+    @TaggedCodable(tag: "kind") public enum Spread: Equatable, Sendable {
         case fixed
-        case uniform(ClosedRange<Float>)
+        case uniform(_ within: ClosedRange<Float>)
         case normal(mean: Float = 1, deviation: Float, within: ClosedRange<Float> = 0...4)
         case logNormal(median: Float = 1, deviation: Float, within: ClosedRange<Float> = 0...8)
         case power(exponent: Float, within: ClosedRange<Float>)
@@ -33,7 +34,7 @@ internal import SwiftUI
         }
     }
 
-    @MemberwiseInit(.public) public struct Attitude: Equatable, Sendable {
+    @DefaultedCodable @MemberwiseInit(.public) public struct Attitude: Equatable, Sendable {
         public var turn: SIMD3<Float> = .zero
         public var spread: SIMD3<Float> = .zero
         public var rate: SIMD3<Float> = .zero
@@ -41,7 +42,7 @@ internal import SwiftUI
         fileprivate var record: metal_attitude_parameters { metal_attitude_parameters(turn: .init(turn), spread: .init(spread), rate: .init(rate)) }
     }
 
-    @MemberwiseInit(.public) public struct Motion: Equatable, Sendable {
+    @DefaultedCodable @MemberwiseInit(.public) public struct Motion: Equatable, Sendable {
         public var launch: Double = 0
         public var fall: SIMD2<Float> = .zero
         public var wander: Double = 0

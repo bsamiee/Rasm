@@ -1,5 +1,6 @@
 internal import Algorithms
 internal import CoreGraphics
+internal import Encoding
 internal import Foundation
 public import Imaging
 public import ImagingLayout
@@ -11,10 +12,10 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct Diffraction: RenderedEffect {
-    public enum Size: Equatable, Sendable {
-        case ring(EffectLength)
-        case lens(Lens_focus)
+@DefaultedCodable @MemberwiseInit(.public) public struct Diffraction: RenderedEffect {
+    @TaggedCodable(tag: "kind") public enum Size: Equatable, Sendable {
+        case ring(_ size: EffectLength)
+        case lens(_ focus: Lens_focus)
     }
 
     public var size: Size = .ring(.share(2.0 / 1080))

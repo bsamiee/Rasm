@@ -1,6 +1,7 @@
 internal import Algorithms
 internal import CoreGraphics
 internal import EffectsLayout
+internal import Encoding
 internal import Foundation
 public import Imaging
 internal import ImagingLayout
@@ -12,8 +13,8 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct LensFlare: RenderedEffect {
-    @MemberwiseInit(.public) public struct Lamp: Equatable, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct LensFlare: RenderedEffect {
+    @DefaultedCodable @MemberwiseInit(.public) public struct Lamp: Equatable, Sendable {
         public var position: LayerPosition = .pointer(resting: UnitPoint(x: 0.3, y: 0.4))
         public var intensity: Float = 1
         public var tint: EffectColor = .white
