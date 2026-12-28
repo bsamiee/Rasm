@@ -164,9 +164,8 @@ def designed(design: Design, source: Shaders, subject: str, /) -> Outcome[Drawin
             return source.run("bash", source.folder / EMULATION / "lower.sh", own / "plate.ii", own / "plate.cpp", "-I.", f"-I{own}")
 
         def drawing(_: bytes, channels: bytes, /) -> Drawing:
-            emulation = {str(EMULATION / file.name): file.read_bytes() for file in sorted((source.folder / EMULATION).iterdir()) if file.suffix in {".sh", ".sed", ".rsp", ".cpp", ".h", ".hpp"}}
             files = {
-                **emulation,
+                **source.sources(source.folder / EMULATION / "kernel.cpp"),
                 "plate.ii": re.sub(rf"{re.escape(str(source.folder))}/|{re.escape(own.name)}/".encode(), b"", own.joinpath("plate.ii").read_bytes()),
                 "channels.json": channels,
                 "build.sh": Path(__file__).with_name("draw.sh").read_bytes(),
