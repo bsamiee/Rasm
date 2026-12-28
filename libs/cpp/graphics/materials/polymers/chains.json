@@ -116,6 +116,23 @@
         },
         "wrapped_carton": { "synonyms": ["wrapped pallet"], "source": "The same carton under hand film, as a pallet ships", "width": 0.8, "stages": [{ "chain": "labeled_carton" }, { "stage": "material_sheeting", "base": "pallet_wrap" }] },
         "shrink_wrapped_carton": { "synonyms": ["shrink wrap", "retail box in film"], "source": "The labeled carton in film of 19 um, sealed at its corners", "width": 0.3, "stages": [{ "chain": "labeled_carton" }, { "stage": "material_sheeting", "base": "shrink_wrap" }] },
+        "back_of_a_shrunk_carton": {
+            "synonyms": ["shrink wrap seal", "vented shrink wrap"],
+            "source": "The carton above from behind: the sealed lap of the film down its middle, and two of the holes of 3.2 to 6.4 mm that let the air out as it shrinks, patents.google.com/patent/US6158199A. Where they lie is drawn here",
+            "width": 0.3,
+            "fields": {
+                "vents": {
+                    "stage": "field_shape",
+                    "figures": [
+                        { "shape": { "operation": "ellipse", "frame": { "rows": { "[0]": [1.0, 0.0], "[1]": [0.0, 1.0], "[2]": [-0.082, -0.061] } }, "first": [0.0024, 0.0024, 2.0, 0.0] } },
+                        { "shape": { "operation": "ellipse", "frame": { "rows": { "[0]": [1.0, 0.0], "[1]": [0.0, 1.0], "[2]": [-0.226, -0.238] } }, "first": [0.0024, 0.0024, 2.0, 0.0] } },
+                        { "shape": { "operation": "union" } }
+                    ],
+                    "depth": 2
+                }
+            },
+            "stages": [{ "chain": "labeled_carton" }, { "stage": "material_sheeting", "base": "shrink_wrap", "holes": { "field": "vents" } }, { "stage": "material_sheeting", "base": "shrink_seal" }]
+        },
         "scuffs": {
             "synonyms": ["handling marks", "scratched plastic"],
             "source": "Nicks every way and a fan of hairlines, as a case carried in a bag has. Sizes assumed",

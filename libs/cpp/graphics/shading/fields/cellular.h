@@ -344,6 +344,7 @@ struct Cellular {
     struct Section {
         Wall wall;
         float2 interval;
+        metal::vec<float, L> leaving MEANING("Slope of the distance to the wall it leaves through, 0 where none is near");
     };
 
     struct Softened {
@@ -715,11 +716,12 @@ struct Cellular {
             float gap;
             metal::vec<int, L> beyond;
             float2 interval;
+            metal::vec<float, L> leaving;
         };
 
         const Clipped held = searched(
             lattice.local + first.from,
-            Clipped{INFINITY, first.offset, float2(-INFINITY, INFINITY)},
+            Clipped{INFINITY, first.offset, float2(-INFINITY, INFINITY), metal::vec<float, L>(0.0F)},
             [&](const Clipped kept, const metal::vec<int, L> offset) {
                 const auto clipped = [&] {
                     const Dual<L> gap = wall(site(offset), INFINITY);
@@ -729,13 +731,14 @@ struct Cellular {
                                             : slope > 0.0F  ? float2(kept.interval.x, metal::min(kept.interval.y, margin / slope))
                                             : margin < 0.0F ? float2(INFINITY, -INFINITY)
                                                             : kept.interval;
-                    return gap.value < kept.gap ? Clipped{gap.value, offset, interval} : Clipped{kept.gap, kept.beyond, interval};
+                    const metal::vec<float, L> leaving = interval.y < kept.interval.y ? gap.slope : kept.leaving;
+                    return gap.value < kept.gap ? Clipped{gap.value, offset, interval, leaving} : Clipped{kept.gap, kept.beyond, interval, leaving};
                 };
                 return metal::all(offset == first.offset) ? kept : clipped();
             },
             [&](const Clipped) { return Reach{(1.0F + cells.jitter) * metal::sqrt(float(Rank)), 2.0F}; });
         const auto beyond = site(held.beyond);
-        return {{metal::all(held.beyond == first.offset) ? Dual<L>(INFINITY) : wall(beyond, INFINITY), beyond}, held.interval};
+        return {{metal::all(held.beyond == first.offset) ? Dual<L>(INFINITY) : wall(beyond, INFINITY), beyond}, held.interval, held.leaving};
     }
 
     // --- [IDENTITIES]

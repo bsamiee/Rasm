@@ -55,6 +55,10 @@ typedef struct ROLE(finish, 0.05F) SUBJECT(pattern) material_foaming {
     material_marks_rows openings MEANING("What lies in the hollows, in order: openings into the cells behind, or below a depth of 0 films that close a cell part of the way down");
     float closing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the open area a molded face closes, its walls the wider and its cells the shallower. 1 for a sound skin");
     float skin PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Depth over which that falls to 0.37 as a blade goes in, 0 where the foam is alike all through") USUAL(0.0F, 0.01F);
+    float flattened PARAMETER(
+        parameter_unit_one, 0.0F, 8.0F, "Length cells gain along that skin over their thickness as they near it, as the foam packed against a cold mold, 0 for cells that keep their form")
+        USUAL(0.0F, 2.0F);
+    uint32_t severed PARAMETER(parameter_unit_one, 0, 1, "1 where a blade went through the cells, each open down to its far wall as far as the depth stated, 0 for hollows of the section stated");
     float glow PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Further times light meets the walls of the deepest cells before it leaves") USUAL(0.0F, 2.0F);
     uint32_t seed SEED("Draw of the cells");
     STAGE
@@ -107,7 +111,9 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_bloom {
         const Dual<2> below = max(metal::dot(outward, held.stock.normal()) < level ? held.site.along(outward) - held.stock.along(outward) : held.surroundings.worn, 0.0F);
         const Dual<2> open = 1.0F - (skin > 0.0F ? exp(below * (-1.0F / skin)) : Dual<2>(1.0F)) * closing;
 
-        const Surface_location risen = lay_axes(turn, stretch) * held.stock;
+        const metal::float3x3 rising = lay_axes(turn, stretch);
+        const Dual<2> packed_in = skin * flattened > 0.0F ? expm1(below * (-1.0F / skin)) * (-skin * flattened) : Dual<2>();
+        const Surface_location risen = rising * (packed_in.value > 0.0F ? held.stock.moved(-outward, packed_in) : held.stock);
         const Place<3, 2, true> solid{risen.coordinates(), metal::float2x2(1.0F), int3(0), branch(seed, 0U), 0U};
         const auto even = solid.repeating(risen.tile(), float3(size / cut_spacing));
         const auto bent = irregularity > 0.0F ? even.moved(even.at + gradient_noise(branch(seed, 1U)).vector(0.5F * irregularity)(even)) : even;
@@ -117,7 +123,20 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_bloom {
 
         const float seen = frequency_clamp(held.stock.footprint() / size);
         const float inward = 0.5F * metal::max(1.0F - walls.width, FLT_EPSILON);
-        const Dual<2> bowl = powr(1.0F - squared(1.0F - saturate(cell.face / inward)), easing) * (1.0F - spread * cell.draw.value);
+        const auto sounded = [&]() -> Dual<2> {
+            constexpr float usual MEANING("Mean way to the far wall from a place of the cut, over the distance between solid cells") = 0.42F;
+            constexpr float rim = 0.08F;
+            const float thinner = 1.0F + (skin > 0.0F ? flattened * metal::exp(-below.value / skin) : 0.0F);
+            const float3 way = rising * (-held.stock.normal()) * (thinner * cut_spacing / size);
+            const auto found = Cells<Euclidean_norm, 1U>{{}, randomness, sizes}.nearest()(bent);
+            const auto through = found.section(-found.first.from, way);
+            const float steep = metal::dot(through.leaving, way);
+            const float3 rate = safe_div(-through.leaving, float3(steep));
+            const Dual<2> far_wall(through.interval.y, rate.x * bent.at[0].slope + rate.y * bent.at[1].slope + rate.z * bent.at[2].slope);
+            const Dual<2> floor = metal::isfinite(through.interval.y) ? max(far_wall - 0.5F * walls.width * size, 0.0F) : Dual<2>(usual * size);
+            return min(floor * (1.0F / (size * metal::abs(depth))), 1.0F) * saturate(cell.face / rim);
+        };
+        const Dual<2> bowl = severed > 0U && seen > 0.0F ? sounded() : powr(1.0F - squared(1.0F - saturate(cell.face / inward)), easing) * (1.0F - spread * cell.draw.value);
         const Dual<2> mean = (1.0F - cell.covered) * ((1.0F - 0.5F * spread) / (1.0F + easing));
         const float steep = (depth * depth / (inward * inward)) * (1.0F - spread + spread * spread / 3.0F) * (2.0F * easing / (2.0F * easing - 1.0F));
         const Dual<2> hollow = (bowl * seen + mean * (1.0F - seen)) * open * (size * depth) + held.stock.hidden(steep * open.value * open.value * (1.0F - cell.covered.value), seen);

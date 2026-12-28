@@ -323,36 +323,51 @@ inline auto material_silhouette::measured(const float size) const -> Outline_mea
 }
 
 inline auto material_silhouette::around(const Dual_vector<2, 2>& place, const Dual<2>& edge, const float2 size, const float pitch) const -> Station {
-    constexpr uint rays = 32U;
-    constexpr uint settling = 2U;
+    constexpr uint strides = 192U;
+    constexpr uint settling = 3U;
+    constexpr float farthest MEANING("Longest way round it follows, over the length of the outline") = 8.0F;
     constexpr float step = 1.0e-4F;
     constexpr float grazing = 0.25F;
 
     struct Walk {
         float2 from;
-        float2 passed MEANING("Meters walked, then those up to the place") = 0.0F;
+        float2 way MEANING("Direction round the outline there");
+        float walked = 0.0F;
+        float nearest = INFINITY;
+        float passed MEANING("Meters walked up to the place") = 0.0F;
+        bool round = false;
     };
 
-    const auto met = [&](const uint ray, const float2 start) {
-        const float2 way = metal::normalize(bearing(math_tau * float(ray) / float(rays)) * size);
-        return fold(Steps<settling>(), way * metal::length(start), [&](const uint, const float2 held) {
-            const Dual<2> beside = (*this)(Dual_vector<2, 2>{{{Dual<2>(held.x, float2(way.x * step, 0.0F)), Dual<2>(held.y, float2(way.y * step, 0.0F))}}}, size.y).edge;
-            return held - way * (beside.value / metal::max(beside.slope.x / step, grazing));
-        });
+    const auto sloped = [&](const float2 at) -> float3 {
+        const Dual<2> beside = (*this)(Dual_vector<2, 2>{{{Dual<2>(at.x, float2(step, 0.0F)), Dual<2>(at.y, float2(0.0F, step))}}}, size.y).edge;
+        return float3(beside.value, beside.slope / step);
     };
     const float2 right = place[0].slope;
     const float2 ahead = place[1].slope;
     const float2 outward =
         safe_normalize(float2(edge.slope.x * ahead.y - edge.slope.y * ahead.x, edge.slope.y * right.x - edge.slope.x * right.y) * metal::sign(right.x * ahead.y - right.y * ahead.x));
     const float2 foot = place.value() - outward * edge.value;
-    const float turned = metal::precise::atan2(foot.y * size.x, foot.x * size.y) / math_tau;
-    const uint own = metal::min(uint((turned - metal::floor(turned)) * float(rays)), rays - 1U);
-    const float2 girth = fold(Steps<rays>(), Walk{met(0U, met(0U, 0.5F * size))}, [&](const uint ray, const Walk held) {
-        const float2 to = met(ray + 1U, held.from);
+    const float2 start = fold(Steps<settling>(), float2(0.5F * size.x, 0.0F), [&](const uint, const float2 held) {
+        const float3 beside = sloped(held);
+        return held - float2(beside.x / metal::max(beside.y, grazing), 0.0F);
+    });
+    const float stride = farthest * metal::max(size.x, size.y) / float(strides);
+    const float2 leaving = safe_normalize(sloped(start).yz);
+    const auto stepped = [&](const uint index, const Walk held) -> Walk {
+        const float2 onward = held.from + held.way * stride;
+        const float3 beside = sloped(onward);
+        const float2 out = safe_normalize(beside.yz);
+        const float2 settled = onward - out * (beside.x / metal::max(metal::length(beside.yz), grazing));
+        const bool home = index > 2U && metal::distance(settled, start) < 0.75F * stride;
+        const float2 to = home ? start : settled;
         const float chord = metal::distance(to, held.from);
         const float along = metal::clamp(safe_div(metal::dot(foot - held.from, to - held.from), chord), 0.0F, chord);
-        return Walk{to, held.passed + float2(chord, ray < own ? chord : ray == own ? along : 0.0F)};
-    }).passed;
+        const float away = metal::distance(foot, held.from + (to - held.from) * safe_div(along, chord));
+        const bool nearer = away < held.nearest;
+        return {to, float2(-out.y, out.x), held.walked + chord, nearer ? away : held.nearest, nearer ? held.walked + along : held.passed, home};
+    };
+    const Walk walk = fold(Steps<strides>(), Walk{.from = start, .way = float2(-leaving.y, leaving.x)}, stepped, [](const Walk held) { return !held.round; });
+    const float2 girth(walk.walked, walk.passed);
     return {Dual<2>(girth.y, ahead * outward.x - right * outward.y), girth.x / metal::max(metal::rint(girth.x / pitch), 1.0F)};
 }
 

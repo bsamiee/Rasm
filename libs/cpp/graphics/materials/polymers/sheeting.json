@@ -123,6 +123,15 @@
             "seed": 12
         },
         "shrink_film": { "source": "Polyolefin of 19 um, one of the 12, 15, 19 and 25 sold. material_tension shrunk_box draws it over its load", "body": "shrink_polyolefin", "thickness": 1.9e-5, "roughness": 0.03, "loose": 1, "seed": 6 },
+        "shrink_seal": {
+            "source": "Band 40 mm wide on the back of a shrunk carton, likely the sealed lap, with pointed ripples across it of 2 by 0.3 mm, 0.9 mm from one to the next in columns 5 mm apart: archive.org/details/finding-nemo-usa-box-with-movie-ticket-sticker, art protected, read alone. Their height is an estimate",
+            "synonyms": ["fin seal", "overlap seal"],
+            "base": "shrink_film",
+            "strip": { "place": [0.15, 0.15], "width": 0.04 },
+            "pulls": { "length": 0.002, "length_spread": 0.2, "width": 0.0003, "width_spread": 0.3, "depth": 2.5e-5, "depth_spread": 0.4, "orientation": 1.5708, "orientation_spread": 0.05, "density": 0.95, "pitch": 0.0009, "wander": 0.08, "gap": 0.0026, "taper": 1.0, "seed": 14 },
+            "loose": 0,
+            "seed": 14
+        },
         "bubble_film": { "source": "Two skins of 40 um, assumed. material_stamping bubbles gives them their air", "body": "stretch_polyethylene", "thickness": 4e-5, "roughness": 0.08, "loose": 1, "behind": 1, "seed": 7 },
         "mylar": {
             "source": "Polyester of 12.7 um under evaporated aluminum",

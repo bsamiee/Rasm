@@ -65,6 +65,7 @@
     "material_foaming": {
         "flexible_slab": {
             "source": "Struts of 22 um, 6 of them deviation, beside openings of 300 um in a polyurethane of 42 kg in a cubic meter, PMC10675359, table 5, a laboratory foam. Openings a third as wide as the cells, arXiv 2410.02887",
+            "severed": 1,
             "size": 0.0009,
             "sizes": 0.5,
             "randomness": 0.9,
@@ -85,6 +86,7 @@
         },
         "molded_seat": {
             "base": "flexible_slab",
+            "severed": 0,
             "source": "Cells of 0.40 mm in the mean, Polymers 14(1) 163. About 6 mm of denser foam before an even density, Microscopy and Microanalysis 2014, taken as three times the depth stated here. Struts of 36 um beside openings of 104 um in a denser foam, PMC10675359, table 5. Openings and films as in the slab",
             "size": 0.0004,
             "wall": 0.09,

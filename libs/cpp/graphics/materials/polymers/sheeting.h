@@ -60,6 +60,7 @@ typedef struct SUBJECT(joints) material_lapping {
 typedef struct ROLE(finish, 0.1F) SUBJECT(form) material_sheeting {
     material_constituent body MEANING("Plastic, resin or paper of the sheet");
     material_strip strip;
+    material_guide holes PARAMETER(parameter_unit_meter, -1.0F, 1.0F, "Distance from the edge of the holes in it, below 0 inside, as the vents of a shrunk pack. None for a whole sheet");
     float print_through PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the height of its weave that shows in the face") USUAL(0.0F, 0.8F);
     material_interlacing scrim MEANING("Threads or tapes woven between its skins. Those along a strip stand past its torn ends");
     material_strands pulls MEANING("Fine ripples along the tension, or the crepe across a paper tape, none at a density of 0");
@@ -169,7 +170,7 @@ static inline auto stacked_index(const float ior, const float sheets) -> float {
         const Pattern_period tile = strip.width > 0.0F ? Pattern_period{} : held.period;
         const Lapped_sheet wound = laps.wound(at, held.period, branch(seed, 4U));
         const Strip_edge border = strip.met(own, scrim, branch(seed, 1U));
-        const Dual<2> edge = border.distance;
+        const Dual<2> edge = holes.stated() ? max(border.distance, -holes.edge(at)) : border.distance;
         const Taut_sheet pulled = tension.laid(at, held.period, thickness);
         const material_constituent film = tension.drawn(body, pulled.strain.value);
         const Dual<2> left = max(thickness - held.surroundings.worn, 0.0F) * tension.thinned(pulled.strain.value);
