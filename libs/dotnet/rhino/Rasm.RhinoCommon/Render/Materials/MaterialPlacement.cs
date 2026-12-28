@@ -71,7 +71,7 @@ public abstract record MaterialPlacement(TextureMappingType Shape) {
         _ => Channel.IfNone(() => TexturePlacement.AvailableChannel(owners)),
     };
 
-    internal virtual MaterialPlacement OnMesh => this;
+    public virtual MaterialPlacement OnMesh() => this;
 
     internal MaterialAppearance Applied(MaterialAppearance appearance, int channel) => Shape switch {
         TextureMappingType.None => appearance,
@@ -82,7 +82,7 @@ public abstract record MaterialPlacement(TextureMappingType Shape) {
 
     public IO<Seq<Seq<Mesh>>> Meshed(RhinoDoc doc, Option<UnitsNet.Length> repeat, int channel, Seq<(GeometryBase Shape, Transform Motion)> shapes)
         => (from meshing in use(Calls.Of(() => MeshingParameters.DocumentCurrentSetting(doc)))
-            from laid in OnMesh.Laid(doc, repeat, channel, shapes)
+            from laid in OnMesh().Laid(doc, repeat, channel, shapes)
             from meshes in laid.IsEmpty
                 ? shapes.MapM(row => Tessellated(doc, row.Shape))
                 : shapes.Zip(laid).Strict().MapM(row => row.Second.Projected(meshing, row.First.Shape))
@@ -146,7 +146,7 @@ public sealed record PlacedFace(Plane Frame, Interval Across, Interval Up) {
 public sealed record MappedPlacement(TextureMappingType Shape) : MaterialPlacement(Shape) {
     public Seq<PlacedFace> Faces { get; init; }
 
-    internal override MaterialPlacement OnMesh => Shape switch {
+    public override MaterialPlacement OnMesh() => Shape switch {
         TextureMappingType.OcsMapping => this with { Shape = TextureMappingType.BoxMapping, Up = Stands ? Frame.YAxis : Frame.ZAxis },
         _ => this,
     };

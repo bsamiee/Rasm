@@ -85,7 +85,7 @@ public sealed class MaterialPreview {
     private IO<Unit> Formed(Request request)
         => from content in IO.lift(() => request.Appearance is StoredMaterial { Content: IAppearanceContent stored } ? Some(stored) : None)
            from stated in content.Match(Some: static stored => stored.Appearance, None: () => IO.pure(request.Appearance))
-           let placement = request.Placement.Map(static place => place.OnMesh)
+           let placement = request.Placement.Map(static place => place.OnMesh())
            let shown = placement.Map(place => place.Applied(stated, channel: 1)).IfNone(stated)
            from surfaces in Laid(request.Target, placement, shown.Repeat)
            from left in Painted(request, shown, surfaces)
