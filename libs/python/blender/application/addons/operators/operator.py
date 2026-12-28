@@ -391,4 +391,4 @@ def _is_built[T: bpy.types.PropertyGroup](invoke: Invoke[T] | Callable[[Addon], 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Call", "Invoke", "Operator", "OperatorType", "with_service"]
+__all__ = ["Call", "Draw", "Invoke", "Operator", "OperatorType", "with_service"]

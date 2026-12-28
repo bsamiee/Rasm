@@ -4,7 +4,7 @@ from collections.abc import Callable, Iterable, Mapping
 from functools import cached_property, partial
 from itertools import groupby, islice
 from types import MappingProxyType
-from typing import Annotated, Final
+from typing import Annotated, Final, TYPE_CHECKING
 
 from bl_ui.properties_compositor import SCENE_PT_compositor_effects
 import bpy
@@ -17,7 +17,7 @@ from rasm.addons.addon import Addon
 from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.dialogs import Popup
 from rasm.addons.operators.file_browser import OpenFiles
-from rasm.addons.operators.operator import Call, Operator, OperatorType
+from rasm.addons.operators.operator import Call, Draw, Operator, OperatorType
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.settings.attachments import Attachment
@@ -30,15 +30,14 @@ from rasm.compositing.effects.registration import SceneEffects
 from rasm.compositing.panels.fields import declared_fields, field_choices, field_form, field_numeric, FieldInfo, FilePath
 from rasm.compositing.panels.viewers import Viewers
 from rasm.datablocks.rna.enums import enum_items, EnumItem
+from rasm.datablocks.rna.paths import rna
 from rasm.datablocks.rna.structs import BpyStruct, context_member, rna_definition
-from rasm.editors.elements.panels import Beside, Panel
-from rasm.editors.layout.buttons import operator_button
-from rasm.editors.layout.containers import even, gridded
-from rasm.editors.layout.controls import Property
-from rasm.editors.layout.lists.items import ItemList
-from rasm.editors.layout.members import Member
-from rasm.editors.layout.rows import Keywords, Layout, realized, RowContent, RowDraw
-from rasm.editors.layout.sections import field_rows, Section
+from rasm.editors.interface.buttons import Button
+from rasm.editors.interface.data_paths import DataPath
+from rasm.editors.interface.items import Content, Layout
+from rasm.editors.interface.lists import UIList
+from rasm.editors.interface.panels import EditorRegion, Panel
+from rasm.editors.interface.properties import properties, Property, value_cell
 from rasm.nodes.interfaces.declarations import InterfacePanel
 from rasm.nodes.interfaces.keys import InterfaceKeys
 from rasm.nodes.interfaces.menus import MenuItem
@@ -49,9 +48,12 @@ from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.lenses import Lens
 
+if TYPE_CHECKING:
+    from bpy.stub_internal import rna_enums
+
 # --- [VALUES] ---------------------------------------------------------------------------
 
-ACTIVE_ENTRY: Final = Member(root=bpy.types.Scene, path=("compositor_effects", "active"))
+ACTIVE_ENTRY: Final = DataPath(bpy.types.Scene, "compositor_effects.active")
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -71,9 +73,9 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Editor of the scene's active compositor entry beside the stock effect list."""
 
     rows: SceneEffects
-    header: tuple[RowContent, ...] = ()
-    leading: tuple[RowContent, ...] = ()
-    trailing: tuple[RowContent, ...] = ()
+    header: tuple[Content, ...] = ()
+    leading: tuple[Content, ...] = ()
+    trailing: tuple[Content, ...] = ()
 
     # --- [COMMANDS]
 
@@ -189,14 +191,11 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     # --- [DRAWING]
 
-    def parts(self, addon: Addon, *, include_inputs: bool) -> Outcome[RowDraw]:
+    def parts(self, addon: Addon, *, include_inputs: bool) -> Outcome[Draw[BpyStruct]]:
         """Realizes each offered effect's controls, including direct socket inputs when the stock list is absent."""
 
-        def settings[G: bpy.types.PropertyGroup](attachment: Attachment[G]) -> Outcome[RowDraw]:
-            return attachment.bound(addon).bind(lambda attached: realized(field_rows(attached.form, attachment.key), addon).map(lambda draw: partial(scened_draw, attached.struct, draw)))
-
-        def body(row: CompositorEffect) -> Outcome[tuple[Identifier, RowDraw]]:
-            scened = accumulated(settings(held) for held in row.registers if isinstance(held, Attachment) and held.owner is bpy.types.Scene)
+        def body(row: CompositorEffect) -> Outcome[tuple[Identifier, Draw[BpyStruct]]]:
+            settings = tuple(item for held in row.registers if isinstance(held, Attachment) and held.owner is bpy.types.Scene for item in properties(held))
             wheels = tuple(
                 panel
                 for _, panel, _, _ in row.interface.walked()
@@ -204,10 +203,10 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 for hue, luma in (panel.inputs,)
                 if hue.stock.is_none() and luma.stock.is_none() and hue.base is bpy.types.NodeSocketColor and luma.base is bpy.types.NodeSocketFloat
             )
-            controls = partial(effect_inputs, addon, wheels, include_inputs=include_inputs)
-            return scened.bind(lambda drawn: realized((controls, partial(self.fielded, addon, row), *drawn, *row.rows), addon).map(lambda draw: (row.kind, draw)))
+            controls = partial(effect_inputs, wheels, include_inputs=include_inputs)
+            return Layout(controls, partial(self.fielded, row), *settings, *row.rows).drawn(addon).map(lambda draw: (row.kind, draw))
 
-        return accumulated(map(body, self.rows.rows)).map(lambda found: partial(self.shown, addon, dict(found)))
+        return accumulated(map(body, self.rows.rows)).map(lambda found: partial(self.shown, dict(found)))
 
     def editing(self, annotation: object, choices_found: Option[Mapping[str, tuple[str, object]]], /) -> Option[Operator[FieldEdit]]:
         """Command editing a field of the type."""
@@ -220,7 +219,7 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             .or_else_with(lambda: Some(self.writing) if isinstance(field_form(annotation), msgspec.inspect.StrType) else NOTHING)
         )
 
-    def fielded(self, addon: Addon, row: CompositorEffect, layout: bpy.types.UILayout, holder: BpyStruct, _context: bpy.types.Context) -> None:
+    def fielded(self, row: CompositorEffect, layout: bpy.types.UILayout, context: bpy.types.Context, holder: BpyStruct, addon: Addon) -> None:
         """Draws one button per edited record field at any depth, each run of nested fields headed by the names along their path."""
         declared = frozenset(key for key, item, _, _ in row.interface.walked() if isinstance(item, tuple))
 
@@ -236,6 +235,7 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             def drawn(names: tuple[str, ...], key: Identifier, val: object, items: Option[Mapping[str, tuple[str, object]]], command: Operator[FieldEdit]) -> None:
                 title = bpy.path.display_name(names[-1])
                 form: dict[str, float | str] = {"name": entry.name, "kind": row.kind, "field": key}
+                icon: rna_enums.IconItems | None = None
                 match items:
                     case Some(options):
                         form["choices"] = msgspec.json.encode({identifier: label for identifier, (label, _) in options.items()}).decode()
@@ -244,22 +244,22 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 match val:
                     case bool() if command is self.toggling:
                         form["choice"] = str(not val)
-                        keywords: Keywords = {"text": title, "icon": "CHECKBOX_HLT" if val else "CHECKBOX_DEHLT", "emboss": False}
+                        text, icon = title, "CHECKBOX_HLT" if val else "CHECKBOX_DEHLT"
                     case int() | float() if command is self.numbering:
                         form["number"] = float(val)
-                        keywords = {"text": f"{val:g}"}
+                        text = f"{val:g}"
                     case str() if command is self.writing:
                         form["text"] = val
-                        keywords = {"text": val}
+                        text = val
                     case msgspec.Struct():
-                        keywords = {"text": MenuItem.of(type(val)).name}
+                        text = MenuItem.of(type(val)).name
                     case _:
                         label = next((label for found in items.to_list() for label, current in found.values() if current == val), None)
-                        keywords = {"text": label if label is not None else bpy.path.basename(str(val)) if command is self.opening else str(val)}
+                        text = label if label is not None else bpy.path.basename(str(val)) if command is self.opening else str(val)
                 toggle = command is self.toggling
-                line = gridded("" if toggle else title, layout)
+                line = value_cell(layout, "" if toggle else title)
                 line.alignment = "LEFT" if toggle else "EXPAND"
-                addon.log.faults(operator_button(line, addon, OperatorCall(command, form), {**keywords, "translate": False}))
+                Button(OperatorCall(command, form), text=text, translate=False, icon=icon, emboss=not toggle).draw(line, context, addon)
 
             for heading, fields in groupby(edits, key=lambda edit: edit[0][:-1]):
                 match heading:
@@ -277,32 +277,21 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 pass
 
     @cached_property
-    def headed(self) -> Mapping[Identifier, tuple[tuple[OperatorType, Keywords], ...]]:
+    def headed(self) -> Mapping[Identifier, tuple[OperatorType, ...]]:
         """Header commands of each offered effect by record key: its commands selecting an entry by name, then reset."""
-
-        def unlabelled(icon: str) -> Keywords:
-            return {"text": "", "icon": icon}
-
         return MappingProxyType({
-            row.kind: tuple(
-                (command, unlabelled(command.icon) if command.icon is not None else {})
-                for command in (*(held for held in row.registers if isinstance(held, Operator) and held.form is not None and issubclass(held.form, Named)), self.rows.commands.resetting)
-            )
+            row.kind: (*(held for held in row.registers if isinstance(held, Operator) and held.form is not None and issubclass(held.form, Named)), self.rows.commands.resetting)
             for row in self.rows.rows
         })
 
-    def commanded(self, addon: Addon, layout: bpy.types.UILayout, holder: BpyStruct, _context: bpy.types.Context) -> None:
+    def commanded(self, layout: bpy.types.UILayout, context: bpy.types.Context, holder: BpyStruct, addon: Addon) -> None:
         """Draws the owned entry's header commands."""
-        addon.log.faults(
-            accumulated(
-                operator_button(layout, addon, OperatorCall(command, {"name": entry.name}), keywords)
-                for entry in option.of_optional(try_downcast(bpy.types.SceneCompositorEffect, holder)).to_list()
-                for row in self.rows.row(addon, entry).to_list()
-                for command, keywords in self.headed[row.kind]
-            )
-        )
+        for entry in option.of_optional(try_downcast(bpy.types.SceneCompositorEffect, holder)).to_list():
+            for row in self.rows.row(addon, entry).to_list():
+                for command in self.headed[row.kind]:
+                    Button(OperatorCall(command, {"name": entry.name}), text="").draw(layout, context, addon)
 
-    def shown(self, addon: Addon, parts: Mapping[Identifier, RowDraw], layout: bpy.types.UILayout, holder: BpyStruct, context: bpy.types.Context) -> None:
+    def shown(self, parts: Mapping[Identifier, Draw[BpyStruct]], layout: bpy.types.UILayout, context: bpy.types.Context, holder: BpyStruct, addon: Addon) -> None:
         """Draws the owned entry's body and its curve and ramp editors, logging the conditions an unowned pinned entry misses."""
         match holder:
             case bpy.types.SceneCompositorEffect(node_group=bpy.types.NodeTree() as group) as entry:
@@ -317,26 +306,26 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     # --- [SECTIONS]
 
-    def section(self, *, include_inputs: bool = False) -> Section:
+    def panel(self, *, include_inputs: bool = False) -> Panel:
         """Section over the active entry, open by default and dimmed while the scene renders without compositing."""
-        header = Layout(builder=Some(lambda addon: Ok((partial(self.commanded, addon),))), container=Some(lambda layout: layout.row(align=True)))
-        body = Layout(builder=Some(lambda addon: self.parts(addon, include_inputs=include_inputs).map(lambda draw: (draw,))))
-        return Section(key="active_effect", holder=Some(ACTIVE_ENTRY), condition=Some(composites), rows=(*self.leading, body, self.viewers, *self.trailing), header=(*self.header, header), opened=True)
+        header = Layout.row(self.commanded, align=True)
+        body = Layout(build=lambda addon: self.parts(addon, include_inputs=include_inputs).map(lambda draw: (draw,)))
+        return Panel(key="active_effect", items=(*self.leading, body, self.viewers, *self.trailing), header=(*self.header, header), data=ACTIVE_ENTRY, active=composites)
 
     @cached_property
     def stack(self) -> Layout:
         """Native scene effect list and inspector for editors outside Compositor Properties."""
-        listed = ItemList(
+        listed = UIList(
             key="scene_effects",
-            collection=Member(root=ACTIVE_ENTRY.root, path=ACTIVE_ENTRY.path[:-1]),
-            active=Some(ACTIVE_ENTRY),
-            cells=tuple(Property(target=Member(root=bpy.types.SceneCompositorEffect, path=flag.descriptor.member), keywords={"text": ""}) for flag in Enabled),
-            side=(Layout(builder=Some(lambda addon: Ok((partial(self.stack_actions, addon),)))),),
-            keywords={"sort_lock": True},
+            collection=DataPath(bpy.types.Scene, "compositor_effects"),
+            active=ACTIVE_ENTRY,
+            cells=tuple(Property(DataPath(bpy.types.SceneCompositorEffect, rna(flag.descriptor.member)), text="") for flag in Enabled),
+            side=(self.stack_actions,),
+            sort_lock=True,
         )
-        return Layout(rows=(listed, self.section(include_inputs=True)), prerequisites=(self,))
+        return Layout(listed, self.panel(include_inputs=True), prerequisites=(self,))
 
-    def stack_actions(self, addon: Addon, layout: bpy.types.UILayout, _holder: BpyStruct, context: bpy.types.Context) -> None:
+    def stack_actions(self, layout: bpy.types.UILayout, context: bpy.types.Context, _holder: BpyStruct, addon: Addon) -> None:
         """Draws catalog edits of the active owned effect."""
         match context.scene:
             case bpy.types.Scene() as scene if isinstance(entry := scene.compositor_effects.active, bpy.types.SceneCompositorEffect) and self.rows.row(addon, entry).is_some():
@@ -345,7 +334,8 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     *((self.rows.commands.moving, icon, {"toward": step.name}) for step, icon in ((Toward.UP, "TRIA_UP"), (Toward.DOWN, "TRIA_DOWN"))),
                     (self.rows.commands.moving, "SORT_ASC", {}),
                 )
-                seq.iter(addon.log.faults)(operator_button(layout, addon, OperatorCall(command, {"name": entry.name, **values}), {"text": "", "icon": icon}) for command, icon, values in actions)
+                for command, icon, values in actions:
+                    Button(OperatorCall(command, {"name": entry.name, **values}), text="", icon=icon).draw(layout, context, addon)
             case _:
                 pass
 
@@ -358,15 +348,15 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def declarations(self, _addon: Addon) -> Declarations:
         """Returns the field commands and the panel beside the stock effect list."""
-        at = Beside(SCENE_PT_compositor_effects)
-        preview = Section(key="compositor_preview", rows=(Layout(builder=Some(lambda _: Ok((preview_controls,)))),), holder=Some(Member(root=bpy.types.Scene, path=("render",))))
-        return self.toggling, self.choosing, self.numbering, self.writing, self.opening, Panel(section=self.section(), at=at), Panel(section=preview, at=at)
+        at = EditorRegion.of(SCENE_PT_compositor_effects)
+        preview = Panel(key="compositor_preview", items=(preview_controls,), data=DataPath(bpy.types.Scene, "render"), default_closed=True)
+        return self.toggling, self.choosing, self.numbering, self.writing, self.opening, self.panel().placed(at), preview.placed(at)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def preview_controls(layout: bpy.types.UILayout, holder: BpyStruct, _context: bpy.types.Context, /) -> None:
+def preview_controls(layout: bpy.types.UILayout, _context: bpy.types.Context, holder: BpyStruct, _addon: Addon, /) -> None:
     """Draws native cache and proxy controls for the interactive scene compositor."""
     match holder:
         case bpy.types.RenderSettings():
@@ -381,12 +371,13 @@ def preview_controls(layout: bpy.types.UILayout, holder: BpyStruct, _context: bp
             pass
 
 
-def effect_inputs(addon: Addon, wheels: tuple[InterfacePanel, ...], layout: bpy.types.UILayout, holder: BpyStruct, context: bpy.types.Context, /, *, include_inputs: bool) -> None:
+def effect_inputs(wheels: tuple[InterfacePanel, ...], layout: bpy.types.UILayout, context: bpy.types.Context, holder: BpyStruct, addon: Addon, /, *, include_inputs: bool) -> None:
     """Draws the effect's native grading wheels and, where needed, the remaining exposed socket values."""
     match holder:
         case bpy.types.SceneCompositorEffect(node_group=bpy.types.NodeTree() as group) as entry if wheels or include_inputs:
             keys = InterfaceKeys.of(group, addon.manifest.id)
-            columns = even(layout) if wheels else layout
+            columns = layout.grid_flow(row_major=True, even_columns=True) if wheels else layout
+            columns.use_property_split = not wheels and layout.use_property_split
             wheel_sockets = frozenset(socket.key for panel in wheels for socket in panel.inputs)
             for wheel, color, luma in (
                 (panel, color, luma)
@@ -397,7 +388,7 @@ def effect_inputs(addon: Addon, wheels: tuple[InterfacePanel, ...], layout: bpy.
             ):
                 column = columns.column()
                 column.label(text=wheel.title)
-                gridded("", column).template_color_picker(color, "value", value_slider=True, lock_luminosity=True, cubic=True)
+                value_cell(column, "").template_color_picker(color, "value", value_slider=True, lock_luminosity=True, cubic=True)
                 column.prop(color, "value")
                 column.prop(luma, "value", slider=True)
             if include_inputs:
@@ -430,15 +421,6 @@ def node_editors(layout: bpy.types.UILayout, nodes: Iterable[bpy.types.Node], /)
 
     editable = tuple(map(rna_definition, (bpy.types.CurveMapping, bpy.types.ColorRamp)))
     seq.iter(drawn)(node for node in nodes if any(isinstance(prop, bpy.types.PointerProperty) and prop.fixed_type in editable for prop in node.bl_rna.properties))
-
-
-def scened_draw(struct: Callable[[bpy.types.Scene], BpyStruct], draw: RowDraw, layout: bpy.types.UILayout, holder: BpyStruct, context: bpy.types.Context) -> None:
-    """Draws over the attachment group the entry's scene holds."""
-    match holder.id_data:
-        case bpy.types.Scene() as scene:
-            draw(layout, struct(scene), context)
-        case _:
-            pass
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

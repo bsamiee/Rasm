@@ -10,7 +10,7 @@ from expression import option
 import msgspec
 
 from rasm.addons.addon import Addon
-from rasm.addons.operators.calls import OperatorCall, PopupTarget
+from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.file_browser import OpenFiles
 from rasm.addons.operators.file_handlers import FileHandler
 from rasm.addons.operators.operator import Call, Operator
@@ -25,8 +25,8 @@ from rasm.compositing.effects.records import CompositorRecord, Entry
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member, rna_definition
-from rasm.editors.elements.menus import Append, Menu, Submenus
-from rasm.editors.layout.buttons import Opens, OperatorButton
+from rasm.editors.interface.buttons import Button
+from rasm.editors.interface.menus import Append, Menu
 from rasm.records.faults import accumulated, Outcome
 
 if TYPE_CHECKING:
@@ -104,10 +104,8 @@ class EffectCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def menu(self) -> Menu:
         """Add menu of every effect in rank order, one submenu per phase, one flat list for a single phase."""
         openers = {row.kind: operator for row, _, operator in self.opening}
-        buttons = tuple(
-            (self.catalog.phase(row).key, OperatorButton(target=openers.get(row.kind, OperatorCall(self.adding, {"kind": row.kind})), keywords={"text": row.title})) for row in self.catalog.rows
-        )
-        return Menu(key=self.adding.key, description=self.adding.description, body=Submenus(entries=buttons, search=True))
+        buttons = tuple((self.catalog.phase(row).key, Button(openers.get(row.kind, OperatorCall(self.adding, {"kind": row.kind})), text=row.title)) for row in self.catalog.rows)
+        return Menu.grouped(buttons, key=self.adding.key, description=self.adding.description, search=True)
 
     def add_effect(self, call: Call[Choice]) -> Outcome[OperatorResult]:
         """Add the chosen effect at its rank."""
@@ -166,7 +164,7 @@ class EffectCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             self.resetting,
             self.adding,
             self.menu,
-            Append(target=SCENE_MT_add_compositor_effect, rows=(Opens(target=PopupTarget.menu(self.menu.key), keywords={"icon": TREE_ICON}),)),
+            Append(target=SCENE_MT_add_compositor_effect, items=(Button(self.menu, icon=TREE_ICON),)),
             *(operator for _, _, operator in self.opening),
             *(FileHandler(key=row.kind, label=row.title, extensions=opened.extensions(), importing=operator, drop=spaces) for row, opened, operator in self.opening),
         )

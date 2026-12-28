@@ -27,11 +27,11 @@ from rasm.editors.drawing.canvas import Canvas, RoundedRect
 from rasm.editors.drawing.geometry import Geometry
 from rasm.editors.drawing.overlays import Overlay, RedrawSignal
 from rasm.editors.drawing.plots import DrawnPlot, GridLines, Plot, PlotLabel
-from rasm.editors.elements.menus import Append
 from rasm.editors.image_editor.viewers import image_editors, image_shown
-from rasm.editors.layout.controls import Property
-from rasm.editors.layout.members import Member
-from rasm.editors.layout.rows import Layout
+from rasm.editors.interface.data_paths import DataPath
+from rasm.editors.interface.items import Layout
+from rasm.editors.interface.menus import Append
+from rasm.editors.interface.properties import Property
 from rasm.editors.rectangles import Rect
 from rasm.editors.screens.areas import AreaQuery
 from rasm.editors.theme import Metrics
@@ -197,9 +197,7 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True):
     @classmethod
     def header_row(cls) -> Append:
         """Returns the Image Editor header toggle button for `ResponseChart.shown`."""
-        return Append(
-            target=IMAGE_HT_header, rows=(Layout(rows=(Property(target=Member(root=CHARTED, path=("shown",)), keywords={"icon_only": True}, icon=Some("GRAPH")),), visible=Some(VIEWER_IMAGE)),)
-        )
+        return Append(target=IMAGE_HT_header, items=(Layout(Property(DataPath(CHARTED, "shown"), icon_only=True, icon="GRAPH"), visible=VIEWER_IMAGE),))
 
     # --- [REGISTRATION]
 

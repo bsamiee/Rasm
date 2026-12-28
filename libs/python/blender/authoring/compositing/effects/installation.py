@@ -13,7 +13,7 @@ import msgspec
 import PyOpenColorIO
 
 from rasm.addons.addon import Addon
-from rasm.addons.registration.declarations import Declaration, Declarations, declared_by
+from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.compositing.effects.camera_inputs import FRAMING
 from rasm.compositing.effects.entries import added_entry, Enabled, marked
 from rasm.compositing.effects.graph_inputs import declared_inputs, PreviewFrame
@@ -29,7 +29,7 @@ from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import written
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.storage import RecordProperty
-from rasm.editors.layout.rows import RowContent
+from rasm.editors.interface.items import Content, Layout
 from rasm.nodes.graphs.content import Edited, SocketMap
 from rasm.nodes.graphs.topology import End, INPUTS, Link, Node, NodeGroup, OUTPUTS
 from rasm.nodes.interfaces.declarations import Interface, record_interface
@@ -86,7 +86,7 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
     check: Option[Callable[[Addon, bpy.types.Scene, Option[bpy.types.SceneCompositorEffect]], Outcome[None]]] = NOTHING
     source: Callable[[bpy.types.Scene], CompositorRecord] | FromFile | None = None
     holds: Holds = Holds()
-    rows: tuple[RowContent, ...] = ()
+    rows: tuple[Content, ...] = ()
     registers: tuple[Declaration, ...] = ()
 
     def __post_init__(self) -> None:
@@ -138,7 +138,7 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
 
     def declarations(self, _addon: Addon, /) -> Declarations:
         """Registers ownership, rows, and editor classes before Blender grants data access."""
-        return (*self.ownerships, *self.registers, *declared_by(self.rows))
+        return (*self.ownerships, *self.registers, Layout(*self.rows))
 
     # --- [CONTROLS]
 

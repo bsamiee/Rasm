@@ -15,7 +15,7 @@ import msgspec
 import PyOpenColorIO
 
 from rasm.addons.addon import Addon
-from rasm.addons.operators.calls import OperatorCall, PopupTarget
+from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.registration.declarations import Declarations
@@ -33,16 +33,15 @@ from rasm.datablocks.rna.enums import enum_items, EnumItem
 from rasm.datablocks.rna.paths import rna, RnaPath
 from rasm.datablocks.rna.structs import BpyStruct, owning_id, struct_at
 from rasm.datablocks.rna.writes import written
-from rasm.editors.elements.menus import Append, Dropdown, Menu
-from rasm.editors.layout.buttons import Opens, operator_button
-from rasm.editors.layout.rows import Layout
+from rasm.editors.interface.buttons import Button
+from rasm.editors.interface.menus import Append, Menu
 from rasm.editors.screens.arrangements import EditorState
 from rasm.nodes.graphs.topology import NodeGroup
 from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.records import item_key
 from rasm.nodes.trees.reconciliation import install_group
 from rasm.rasters.color.processors import called
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, typed
+from rasm.records.faults import combined, Fault, Outcome, Reason, typed
 from rasm.records.transactions import commit, remove_on_exit
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -112,20 +111,17 @@ class Strips(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @cached_property
     def menu(self) -> Menu:
         """Menu of every standalone effect, each placing it on the active strip."""
-        return Menu(
-            key=self.placing.key,
-            description=self.placing.description,
-            condition=Some(Strips.placeable),
-            body=Dropdown(entries=(Layout(builder=Some(lambda addon: Ok((partial(self.menu_drawn, addon),)))),), search=True),
-        )
+        return Menu(key=self.placing.key, description=self.placing.description, condition=Strips.placeable, items=(self.menu_drawn,), search=True)
 
     def choices(self, addon: Addon, _owner: StripChoice, context: bpy.types.Context | None) -> tuple[EnumItem, ...]:
         """Native choices from the actual sequencer scene, logging seed failures."""
         return option.of_optional(context).bind(addon.log.logging_faults(self.standalone)).map(lambda rows: enum_items((row.kind, row.title, row.description) for row in rows)).default_value(())
 
-    def menu_drawn(self, addon: Addon, layout: bpy.types.UILayout, _holder: BpyStruct, context: bpy.types.Context) -> None:
+    def menu_drawn(self, layout: bpy.types.UILayout, context: bpy.types.Context, _holder: BpyStruct, addon: Addon) -> None:
         """Draws the scene's standalone effects after their seed and pass requirements resolve."""
-        addon.log.faults(self.standalone(context).bind(lambda rows: accumulated(operator_button(layout, addon, OperatorCall(self.placing, {"kind": row.kind}), {"text": row.title}) for row in rows)))
+        for rows in addon.log.to_option(self.standalone(context)).to_list():
+            for row in rows:
+                Button(OperatorCall(self.placing, {"kind": row.kind}), text=row.title).draw(layout, context, addon)
 
     def standalone(self, context: bpy.types.Context, /) -> Outcome[tuple[CompositorEffect, ...]]:
         """Returns effects available in the workspace's Sequencer scene."""
@@ -162,7 +158,7 @@ class Strips(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             *(strip_ownership(owner, holder) for row in self.rows.rows for owner in row.ownerships for holder in StripHolder),
             self.placing,
             self.menu,
-            Append(target=SEQUENCER_MT_modifier_add, rows=(Opens(target=PopupTarget.menu(self.menu.key)),)),
+            Append(target=SEQUENCER_MT_modifier_add, items=(Button(self.menu),)),
             save_effect,
         )
 

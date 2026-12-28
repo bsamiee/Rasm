@@ -14,7 +14,7 @@ import PyOpenColorIO
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.operators.calls import OperatorCall
-from rasm.addons.operators.operator import Call, Operator
+from rasm.addons.operators.operator import Call, Draw, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.registration.declarations import Declarations
 from rasm.compositing.effects.entries import COLOR_INPUT, COLOR_RESULT, EXECUTING, Named
@@ -29,8 +29,7 @@ from rasm.datablocks.rna.structs import BpyStruct, context_member, rna_definitio
 from rasm.datablocks.rna.writes import written
 from rasm.editors.image_editor.quads import PickPoint, rectangle_picker
 from rasm.editors.image_editor.viewers import RENDER_VIEWER, shown_image
-from rasm.editors.layout.buttons import operator_button
-from rasm.editors.layout.rows import RowDraw
+from rasm.editors.interface.buttons import Button
 from rasm.editors.rectangles import Rect
 from rasm.editors.screens.areas import AreaQuery
 from rasm.editors.screens.arrangements import EditorState
@@ -279,17 +278,18 @@ class Viewers(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Returns the entering-frame read and the view and clear commands."""
         return READ, self.viewing, self.clearing
 
-    def drawn(self, addon: Addon, /) -> Outcome[RowDraw]:
+    def drawn(self, _addon: Addon, /) -> Outcome[Draw[BpyStruct]]:
         """Returns the row of Input, Result, and Clear buttons over the drawing entry."""
-        return Ok(partial(self.shown, addon))
+        return Ok(self.shown)
 
-    def shown(self, addon: Addon, layout: bpy.types.UILayout, holder: BpyStruct, _context: bpy.types.Context) -> None:
+    def shown(self, layout: bpy.types.UILayout, context: bpy.types.Context, holder: BpyStruct, addon: Addon) -> None:
         """Draws the buttons viewing the entry's input and result and clearing its Viewer."""
         match holder:
             case bpy.types.SceneCompositorEffect() as entry:
                 line = layout.row(align=True)
-                viewed = (operator_button(line, addon, OperatorCall(self.viewing, {"name": entry.name, "node": end.node, "socket": end.socket}), {"text": text}) for text, end in self.ends)
-                addon.log.faults(accumulated((*viewed, operator_button(line, addon, OperatorCall(self.clearing, {"name": entry.name}), {"text": "Clear"}))))
+                for text, end in self.ends:
+                    Button(OperatorCall(self.viewing, {"name": entry.name, "node": end.node, "socket": end.socket}), text=text).draw(line, context, addon)
+                Button(OperatorCall(self.clearing, {"name": entry.name}), text="Clear").draw(line, context, addon)
             case _:
                 pass
 

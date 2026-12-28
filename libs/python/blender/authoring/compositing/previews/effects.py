@@ -11,6 +11,7 @@ import PyOpenColorIO
 
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.callbacks import Handler
+from rasm.addons.operators.operator import Draw
 from rasm.addons.registration.declarations import Declarations
 from rasm.compositing.effects.records import EffectScale
 from rasm.compositing.previews.jobs import schedule_tiles
@@ -20,7 +21,6 @@ from rasm.datablocks.evaluation.depsgraph import SceneFrame
 from rasm.datablocks.evaluation.updates import when_updated
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.structs import BpyStruct
-from rasm.editors.layout.rows import RowDraw
 from rasm.editors.previews import PreviewKey, PREVIEWS
 from rasm.editors.theme import Metrics
 from rasm.rasters.color.viewing import captured_scene_source, converted_image
@@ -96,10 +96,10 @@ class EffectTiles(TileRenderer, frozen=True, kw_only=True, eq=False):
             case _:
                 return NOTHING
 
-    def drawn(self, addon: Addon, /) -> Outcome[RowDraw]:
+    def drawn(self, addon: Addon, /) -> Outcome[Draw[BpyStruct]]:
         """Draw the selected entry preview at panel width up to the native icon size."""
 
-        def shown(layout: bpy.types.UILayout, holder: BpyStruct, context: bpy.types.Context) -> None:
+        def shown(layout: bpy.types.UILayout, context: bpy.types.Context, holder: BpyStruct, _addon: Addon) -> None:
             match holder, context.region:
                 case bpy.types.SceneCompositorEffect(id_data=bpy.types.Scene() as scene, name=name), bpy.types.Region(width=width):
                     metrics = Metrics.read()
