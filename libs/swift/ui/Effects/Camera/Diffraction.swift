@@ -86,7 +86,7 @@ public import SwiftUI
         let source = try textures.content()
         let side = 2 * Int(min((max(frame.points(reach), 0) / Double(frame.context.pixelLength)).rounded(.up), 4096)) + 1
         var star = star(over: Double(frame.context.size(of: source).height), in: frame)
-        star.gamut = frame.context.destination.stored(in: source.pixelFormat).linear.displayEncoding.primaries.gamut
+        star.gamut = frame.context.destination.stored(in: source.pixelFormat).linear.displayEncoding.gamut
         let version = star.version
         let spread = try textures.session.resources(of: Self.self, for: (version, side), in: graph) { allocator throws(RenderingError) in
             PreparedTextures([try allocator.texture(width: side, height: side, pixelFormat: .rgba32Float, label: "Diffraction.Star")])
@@ -103,17 +103,6 @@ public import SwiftUI
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension SurfaceEffect where Self == Diffraction { public static var diffraction: Self { Self() } }
-
-extension shading_color_primaries {
-    fileprivate var gamut: metal_working_gamut {
-        switch self {
-        case .rec709: rec709_gamut
-        case .display_p3: display_p3_gamut
-        case .rec2020: rec2020_gamut
-        case .acescg: acescg_gamut
-        }
-    }
-}
 
 extension metal_iris_parameters {
     fileprivate func rays(most: Int, sharing share: Float) -> [SIMD4<Float>] {

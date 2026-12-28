@@ -1,6 +1,6 @@
 internal import Algorithms
 public import CoreGraphics
-internal import simd
+public import simd
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -79,8 +79,8 @@ extension Gamut {
         }
     }
 
-    var toXYZ: simd_double3x3 { basis.toXYZ }
-    var fromXYZ: simd_double3x3 { basis.fromXYZ }
+    public var toXYZ: simd_double3x3 { basis.toXYZ }
+    public var fromXYZ: simd_double3x3 { basis.fromXYZ }
 
     public var luminanceWeights: SIMD3<Float> { SIMD3(basis.toXYZ.transpose[1]) }
 
@@ -100,7 +100,9 @@ extension Gamut {
         return sign(linear) * curve.replacing(with: magnitude * slope, where: magnitude * slope .<= threshold)
     }
 
-    public func convert(_ linear: SIMD3<Double>, to destination: Self) -> SIMD3<Double> { self == destination ? linear : destination.basis.fromXYZ * (basis.toXYZ * linear) }
+    public func conversion(to destination: Self) -> simd_double3x3 { self == destination ? matrix_identity_double3x3 : destination.fromXYZ * toXYZ }
+
+    public func convert(_ linear: SIMD3<Double>, to destination: Self) -> SIMD3<Double> { self == destination ? linear : destination.fromXYZ * (toXYZ * linear) }
 
     // --- [COLOR_SPACES]
 

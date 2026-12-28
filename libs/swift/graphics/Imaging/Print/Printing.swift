@@ -1,3 +1,4 @@
+internal import Foundation
 public import ImagingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
@@ -53,10 +54,10 @@ public import ShadingLayout
 
         fileprivate var planes: [print_role: any MTLTexture] { [.films: films, .inks: inks, .thresholds: thresholds] }
 
-        func record(at corner: SIMD2<Float>?) -> ImageRecord {
-            func handle(_ texture: any MTLTexture) -> metal_table_texture { .init(handle: texture.gpuResourceID._impl) }
-            let halftone = Halftone(films: handle(films), inks: handle(inks), thresholds: handle(thresholds), corner: corner ?? process.center, process: process)
-            return ImageRecord(halftone, reading: [films, inks, thresholds], followedBy: [ImageRecord(packing: plates)])
+        func step(at corner: SIMD2<Float>?) -> ImageColorStep {
+            ImageColorStep(
+                "halftone", Halftone(films: .init(), inks: .init(), thresholds: .init(), corner: corner ?? process.center, process: process), rows: Data(of: plates),
+                attaching: [(\.films, films), (\.inks, inks), (\.thresholds, thresholds)])
         }
     }
 

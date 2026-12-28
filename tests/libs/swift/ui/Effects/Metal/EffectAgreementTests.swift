@@ -21,7 +21,8 @@ struct EffectAgreementTests {
     private static let twirl = Warp.Radial.twirl.limited(to: .linear(start: .leading, end: .trailing))
     private static let look = Grade([
         .exposure(stops: 0, .varying(\.stops, following: Following(.ramp(from: .zero, to: SIMD3(1, 1, 0)), at: [.init(0, -1), .init(1, 1)]))),
-        .curves(master: [SIMD3(0, 0, 0.5), SIMD3(0.5, 0.5, 1.5), SIMD3(1, 1, 0.5)]), .selective(turns: 0.1, within: .canvas.keyed(near: SIMD3(0.8, 0.2, 0.01), hue: 0.2)), .vignette()
+        .curves(master: [SIMD3(0, 0, 0.5), SIMD3(0.5, 0.5, 1.5), SIMD3(1, 1, 0.5)]),
+        .selective(turns: 0.1, within: .canvas.keyed(near: PerceptualColor(gamut: .sRGB, linear: SIMD3(0.8, 0.2, 0.01)), hue: 0.2)), .vignette()
     ])
     private static let dim = Grade([.fill(.black)])
 
