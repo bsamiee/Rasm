@@ -8,14 +8,14 @@
     </ItemGroup>
 
     <ItemGroup Label="Image Plans">
-        <ImagePlan Include="$(NativeSources)imaging/relief/measurement.h;$(NativeSources)imaging/relief/padding.h;$(NativeSources)imaging/relighting.h;$(NativeSources)imaging/film/photograph.h;$(NativeSources)reconstruction/frames.h" />
+        <ImagePlan Include="$(NativeSources)imaging/relief/measurement.h;$(NativeSources)imaging/relief/padding.h;$(NativeSources)imaging/relighting.h;$(NativeSources)reconstruction/frames.h" />
     </ItemGroup>
 
     <ItemGroup Label="Image Records">
         <ImageRecord Include="$(NativeSources)imaging/camera/aperture.h;$(NativeSources)imaging/camera/exposure.h;$(NativeSources)imaging/camera/lens.h;$(NativeSources)imaging/camera/motion_blur.h" MethodClassName="CameraTypes" />
         <ImageRecord Include="$(NativeSources)imaging/camera/diffraction.h" MethodClassName="StarTypes" />
         <ImageRecord Include="$(NativeSources)imaging/analysis/stripes.h;$(NativeSources)imaging/analysis/structure_tensor.h;$(NativeSources)imaging/painting/hatching.h" MethodClassName="MediaTypes" />
-        <ImageRecord Include="$(NativeSources)imaging/film/damage.h;$(NativeSources)imaging/film/emulsions.h;$(NativeSources)imaging/film/frame.h;$(NativeSources)imaging/film/grain.h;$(NativeSources)imaging/film/stocks.h" MethodClassName="FilmTypes" />
+        <ImageRecord Include="$(NativeSources)imaging/film/*.h" MethodClassName="FilmTypes" />
         <ImageRecord Include="$(NativeSources)imaging/color/dither.h;$(NativeSources)imaging/patterns/shapes.h" MethodClassName="ProceduralTypes" />
         <ImageRecord Include="$(NativeSources)effects/water/surface.h" MethodClassName="WaterTypes" />
         <ImageRecord Include="$(NativeSources)imaging/color/measures.h" MethodClassName="MeasureTypes" />

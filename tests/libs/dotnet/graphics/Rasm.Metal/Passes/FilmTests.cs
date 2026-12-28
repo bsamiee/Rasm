@@ -7,6 +7,7 @@ using Rasm.Imaging.Effects;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Film;
 using Rasm.Imaging.Filters;
+using Rasm.Imaging.Media;
 using Rasm.Imaging.Pixels;
 using Rasm.Testing;
 using Xunit;
@@ -29,16 +30,20 @@ public sealed class FilmTests {
     public static TheoryData<Func<FilmRun, ImageFilter>> Films => new() {
         static run => new ImageFilter.Photographed(FilmPhotograph.Default with { Gauge = FilmGauge.Super8, Camera = FilmWear.Dusty, Print = FilmWear.Vintage }, run, Gamut.StandardRgb),
         static run => new ImageFilter.Worn(WornFilm.Damaged with { Gauge = FilmGauge.Super8, Leaks = [LightLeak.CameraBack] }, run, Gamut.StandardRgb),
-        static run => Burnt(run, static held => new ImageFilter.Photographed(FilmPhotograph.Default with { Gauge = FilmGauge.Super8, Burn = s_hot }, held, Gamut.StandardRgb)),
-        static run => Burnt(run, static held => new ImageFilter.Burned(s_hot, held)),
+        static run => new ImageFilter.Photographed(s_burning, run, Gamut.StandardRgb) {
+            Held = [(film_role.heat, Heat(run, static small => new ImageFilter.Photographed(s_burning, small, Gamut.StandardRgb) { Wanted = film_role.heat }))],
+        },
+        static run => new ImageFilter.Burned(s_hot, run) {
+            Held = [(imaging_film_burn_role.heat, Heat(run, static small => new ImageFilter.Burned(s_hot, small) { Wanted = imaging_film_burn_role.heat }))],
+        },
     };
 
     private static readonly FilmBurn s_hot = FilmBurn.Default with { Stop = FilmStop.Default with { Crawl = UnitsNet.Length.Zero }, Lamp = FilmBurn.Default.Lamp with { Pace = 12f } };
+    private static readonly FilmPhotograph s_burning = FilmPhotograph.Default with { Gauge = FilmGauge.Super8, Burn = s_hot };
 
-    private static ImageFilter Burnt(FilmRun run, Func<FilmRun, ImageFilter> film) {
+    private static Picture Heat(FilmRun run, Func<FilmRun, ImageFilter> film) {
         PixelExtent small = PixelExtent.Validated(256, 192).ThrowIfFail();
-        Picture frame = new Picture.Filtered(s_street, new ImageFilter.Scale(small, Sampling.Linear));
-        return film(run with { Heat = Some<Picture>(new Picture.Filtered(frame, new ImageFilter.Heated(film(new FilmRun(small, run.Time) { Reel = run.Reel })))) });
+        return new Picture.Filtered(new Picture.Filtered(s_street, new ImageFilter.Scale(small, Sampling.Linear)), film(new FilmRun(small, run.Time) { Reel = run.Reel }));
     }
 
     [Theory]
@@ -68,7 +73,41 @@ public sealed class FilmTests {
         _ = Expect.FailedReason(MetalRenderer.FilterReach(new ImageFilter.Photographed(burning, Seen(6d), Gamut.StandardRgb)), ImagingReason.Unsupported);
     }
 
-    // --- [EXPOSURES]
+    // --- [STAGES]
+
+    private static readonly Picture s_dark = TextureSamples.Pass(PixelSamples.Create(s_extent.Width, s_extent.Height, Vector4.UnitW), s_extent);
+
+    [Theory]
+    [InlineData(film_role.light, false)]
+    [InlineData(film_role.negative, false)]
+    [InlineData(film_role.negative, true)]
+    [InlineData(film_role.print, false)]
+    [InlineData(film_role.print, true)]
+    [InlineData(film_role.transmitted, false)]
+    [InlineData(film_role.projected, false)]
+    public void AStageGivenBackOverADarkSceneShowsWhatTheFilmShows(film_role stage, bool straight) {
+        ImageFilter.Photographed film = new(FilmPhotograph.Default with { Gauge = FilmGauge.Super8, Camera = FilmWear.Dusty, Print = FilmWear.Vintage }, Seen(1d), Gamut.StandardRgb) { Straight = straight };
+        Picture taken = new Picture.Filtered(s_street, film with { Wanted = stage });
+
+        Vector4[] whole = Drawn(new Picture.Filtered(s_street, film), s_extent);
+        Vector4[] given = Drawn(new Picture.Filtered(s_dark, film with { Held = [(stage, taken)] }), s_extent);
+
+        Expect.Close(whole, given, 2e-3f);
+    }
+
+    [Fact]
+    public void AStopOfPrinterLightDarkensThePlacesItFallsOnAlone() {
+        ImageFilter.Photographed film = new(FilmPhotograph.Default with { CameraGrain = Vector3.Zero, PrintGrain = Vector3.Zero }, Seen(1d), Gamut.StandardRgb);
+        Picture dodging = TextureSamples.Pass(PixelSamples.Create(s_extent.Width, s_extent.Height, static p => p.X < s_extent.Width / 2 ? new Vector4(Vector3.One, 0f) : Vector4.Zero), s_extent);
+
+        Vector4[] plain = Drawn(new Picture.Filtered(s_street, film), s_extent);
+        Vector4[] burned = Drawn(new Picture.Filtered(s_street, film with { Held = [(film_role.dodging, dodging)] }), s_extent);
+
+        int[] right = [.. Enumerable.Range(0, plain.Length).Where(static index => index % s_extent.Width > 320)];
+        Expect.Close([.. right.Select(index => plain[index])], [.. right.Select(index => burned[index])], 2e-3f);
+        Assert.All(Enumerable.Range(0, plain.Length).Where(static index => index % s_extent.Width < 192), index => Assert.True(burned[index].Y < plain[index].Y, $"{index}: {plain[index]} and {burned[index]}"));
+    }
+
 
     [Fact]
     public void AnExposureTheLayersHeldBeforeMovesWithTheGateAsTheSceneDoes() {
@@ -81,10 +120,9 @@ public sealed class FilmTests {
         };
         FilmPhotograph film = FilmPhotograph.Default with { CameraGrain = Vector3.Zero, PrintGrain = Vector3.Zero, Print = new FilmWear { Gate = moved } };
         ImageFilter.Photographed layered = new(film, Seen(1d), Gamut.StandardRgb) { Layered = true };
-        Picture dark = TextureSamples.Pass(PixelSamples.Create(s_extent.Width, s_extent.Height, Vector4.UnitW), s_extent);
 
         Vector4[] scene = Drawn(new Picture.Filtered(s_street, layered), s_extent);
-        Vector4[] before = Drawn(new Picture.Filtered(dark, layered with { Before = s_street }), s_extent);
+        Vector4[] before = Drawn(new Picture.Filtered(s_dark, layered with { Held = [(film_role.exposed, s_street)], Straight = true }), s_extent);
 
         int[] inside = [.. Enumerable.Range(0, scene.Length).Where(static index => index % s_extent.Width is > 64 and < 448)];
         Expect.Close([.. inside.Select(index => scene[index])], [.. inside.Select(index => before[index])], 0.01f);
