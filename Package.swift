@@ -195,7 +195,7 @@ let exported: [(target: Target, suite: Suite?)] = [
         library(
             "Rendering", "libs/swift/graphics/Rendering",
             [
-                "Concurrency", "Containers", "Denoising", "Encoding", "ShadingLayout", "Algorithms", "AsyncAlgorithms", "CasePaths", "DequeModule", "HashTreeCollections",
+                "Concurrency", "Containers", "Denoising", "Encoding", "SchedulingLayout", "ShadingLayout", "Algorithms", "AsyncAlgorithms", "CasePaths", "DequeModule", "HashTreeCollections",
                 "MemberwiseInit", "OrderedCollections", "Tagged"
             ], exclude: ["Metal"], swift: resourceSwiftSettings, plugins: ["InterfaceDigestPlugin", "MetalShaderPlugin"]),
         Suite(
@@ -365,7 +365,7 @@ let exported: [(target: Target, suite: Suite?)] = [
             ], exclude: ["Metal"], swift: resourceSwiftSettings, plugins: ["MetalShaderPlugin"]),
         Suite(
             ["EffectsLayout", "Imaging", "ImagingLayout", "Interface", "Rendering", "SchedulingLayout", "ShadingLayout", "SimulationLayout", "Tagged"],
-            metal: ["EffectsLayout", "Imaging", "ImagingLayout", "Rendering", "ShadingLayout", "SimulationLayout", "ViewportLayout"])
+            metal: ["EffectsLayout", "Imaging", "ImagingLayout", "ReconstructionLayout", "Rendering", "ShadingLayout", "SimulationLayout", "ViewportLayout"])
     ),
     (
         library(
@@ -409,7 +409,11 @@ let layouts: [Target] = [
             "filters/outlines.metal", "filters/repair.metal", "filters/restoration.metal", "presentation.metal", "relighting.cpp", "relighting.metal"
         ], sources: ["pixel_format.m", "filters/blur.cpp"], publicHeadersPath: ".", cSettings: cSettings + [.unsafeFlags([nativeInclude])],
         cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
-    .systemLibrary(name: "MaterialsLayout", path: "libs/cpp/graphics/materials"), .systemLibrary(name: "ReconstructionLayout", path: "libs/cpp/graphics/reconstruction"),
+    .systemLibrary(name: "MaterialsLayout", path: "libs/cpp/graphics/materials"),
+    .target(
+        name: "ReconstructionLayout", dependencies: ["SchedulingLayout", "ShadingLayout"], path: "libs/cpp/graphics/reconstruction",
+        exclude: ["frames.mm", "history.metal", "light_filter.mm", "motion.metal"], sources: ["history.cpp"], publicHeadersPath: ".",
+        cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
     .target(
         name: "SchedulingLayout", dependencies: ["ShadingLayout"], path: "libs/cpp/graphics/scheduling", exclude: ["ordering.metal"], sources: ["ordering.cpp"], publicHeadersPath: ".",
         cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),

@@ -31,16 +31,26 @@ struct TransientPool: ~Copyable, Sendable {
         }
     }
 
-    private let device: any MTLDevice
+    private struct ViewKey: Hashable, Sendable {
+        let texture: ObjectIdentifier
+        let level: Int
+        let plane: Int
+    }
+
+    let device: any MTLDevice
     private var buffers: FramePool<Int, any MTLBuffer>
+    private var uploads: FramePool<Int, any MTLBuffer>
     private var textures: FramePool<TextureKey, any MTLTexture>
+    private var views: FramePool<ViewKey, any MTLTexture>
     private var heaps: FramePool<Int, any MTLHeap>
     private var placed: [ObjectIdentifier: (transient: Pass.Transient, buffer: any MTLBuffer)] = [:]
 
     init(device: any MTLDevice, idleFrames: Int) {
         self.device = device
         buffers = FramePool(idleFrames: idleFrames)
+        uploads = FramePool(idleFrames: idleFrames)
         textures = FramePool(idleFrames: idleFrames)
+        views = FramePool(idleFrames: idleFrames)
         heaps = FramePool(idleFrames: idleFrames)
     }
 
@@ -50,6 +60,13 @@ struct TransientPool: ~Copyable, Sendable {
         let rounded = min(max(length, 256).nextPowerOfTwo, limit)
         let buffer = try buffers.lend(rounded) { [device] () throws(RenderingError) in try device.buffer(of: UInt8.self, count: rounded) }
         buffer.label = label
+        return buffer
+    }
+
+    mutating func buffer(copying bytes: [UInt8]) throws(RenderingError) -> any MTLBuffer {
+        let length = max(bytes.count, 256).nextPowerOfTwo
+        let buffer = try uploads.lend(length) { [device] () throws(RenderingError) in try device.buffer(of: UInt8.self, count: length, options: .storageModeShared) }
+        bytes.withUnsafeBytes { source in unsafe UnsafeMutableRawBufferPointer(start: buffer.contents(), count: length).copyMemory(from: source) }
         return buffer
     }
 
@@ -69,6 +86,23 @@ struct TransientPool: ~Copyable, Sendable {
         return texture
     }
 
+    mutating func view(of texture: any MTLTexture, level: Int, plane: Int) throws(RenderingError) -> any MTLTexture {
+        let (levels, planes) = (level == 0 ? 0..<texture.mipmapLevelCount : (level - 1)..<level, plane == 0 ? 0..<texture.arrayLength : (plane - 1)..<plane)
+        try RenderingError.require(plane == 0 || texture.textureType == .type2DArray, .textureType(.type2DArray))
+        try RenderingError.require(levels.upperBound <= texture.mipmapLevelCount && planes.upperBound <= texture.arrayLength, .region)
+        return try views.lend(ViewKey(texture: ObjectIdentifier(texture), level: level, plane: plane), shared: true) { () throws(RenderingError) in
+            switch texture.makeTextureView(pixelFormat: texture.pixelFormat, textureType: plane == 0 ? texture.textureType : .type2D, levels: levels, slices: planes) {
+            case let view?: view
+            case nil: throw .unavailable(.texture(width: texture.width, height: texture.height))
+            }
+        }
+    }
+
+    mutating func giveBack(_ resource: any MTLResource) {
+        buffers.giveBack { $0 === resource }
+        textures.giveBack { $0 === resource }
+    }
+
     mutating func intermediates(for pipeline: any MTL4MachineLearningPipelineState) throws(RenderingError) -> any MTLHeap {
         let bytes = max(pipeline.intermediatesHeapSize, 1)
         return try heaps.lend(bytes, shared: true) { [device] () throws(RenderingError) in
@@ -84,19 +118,27 @@ struct TransientPool: ~Copyable, Sendable {
     mutating func beginFrame() {
         placed = [:]
         buffers.beginFrame()
+        uploads.beginFrame()
         textures.beginFrame()
+        views.beginFrame()
         heaps.beginFrame()
     }
 
     mutating func discardFrame() {
+        placed = [:]
         buffers.discardFrame()
+        uploads.discardFrame()
         textures.discardFrame()
+        views.discardFrame()
         heaps.discardFrame()
     }
 
     mutating func removeAll() {
+        placed = [:]
         buffers.removeAll()
+        uploads.removeAll()
         textures.removeAll()
+        views.removeAll()
         heaps.removeAll()
     }
 }
@@ -133,6 +175,7 @@ final class TransientLease: Sendable {
 
     private let lent: Lent
     private let pools: Pools
+    private let changes = Mutex(PlanChanges())
 
     fileprivate init(_ lent: Lent, from pools: Pools) {
         self.lent = lent
@@ -141,7 +184,11 @@ final class TransientLease: Sendable {
 
     deinit { pools.take(back: lent) }
 
-    func buffer(for transient: Pass.Transient) throws(RenderingError) -> any MTLBuffer { try lent.pool.withLock { pool throws(RenderingError) in try pool.buffer(for: transient) } }
+    var plans: PlanChanges { changes.withLock(\.self) }
+
+    func place(_ passes: [Pass], in history: FrameHistory) throws(RenderingError) -> [Pass] {
+        try lent.pool.withLock { pool throws(RenderingError) in try changes.withLock { changes throws(RenderingError) in try Pass.placing(passes, in: &pool, changing: &changes, history: history) } }
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
