@@ -39,9 +39,6 @@ typedef struct SUBJECT(variation) material_tolerance {
     float raggedness PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Departure each halving of that distance keeps") USUAL(0.3F, 0.7F);
     float drift PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Standard deviation of a whole course from its line") USUAL(0.0F, 0.01F);
     float span PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance between departures of a course, 0 for straight ones") USUAL(0.5F, 3.0F);
-#ifdef __METAL_VERSION__
-    auto posed(const uint4 words, const float2 slack) const -> struct Unit_pose;
-#endif
 } material_tolerance;
 
 typedef struct SUBJECT(form) material_edge_section {
@@ -185,17 +182,6 @@ struct Unit_draw {
     float standing MEANING("Place within its batch from 0 to 1");
 };
 
-struct Unit_pose {
-    uint4 words;
-    float3 slab;
-    float facing;
-    float2 shift;
-    float2 growth;
-    float2 lean;
-    float proud;
-    metal::float2x2 turned;
-};
-
 struct Unit_distortion {
     float2 strain MEANING("Share of its length and height the unit lost, below 0 where it grew") = 0.0F;
     float2 curvature MEANING("Bend per meter along and across its face, above 0 where the middle stands proud") = 0.0F;
@@ -286,19 +272,28 @@ MEANING("Whether a place counted from the middle of a unit turned about its heig
     return along * metal::copysign(1.0F, turn) + half_extent * metal::cos(2.0F * turn) >= 0.0F;
 }
 
-// --- [PLACEMENT]
-
-inline auto material_tolerance::posed(const uint4 words, const float2 slack) const -> Unit_pose {
-    const uint4 further = pcg(words);
-    const float4 set = normal_quantile(unit_draws(words));
-    const float4 leant = normal_quantile(unit_draws(further));
-    const float4 taken = unit_draws(pcg(further));
-    return {words, taken.xyz, taken.w, metal::clamp(set.xy * shift, -slack, slack), 0.5F * set.zw * size, leant.yz * tilt, leant.w * thickness, rotation(leant.x * turn)};
-}
-
 template <typename Distort>
 struct Unit_layout {
 private:
+    struct Unit_pose {
+        uint4 words;
+        float3 slab;
+        float facing;
+        float2 shift;
+        float2 growth;
+        float2 lean;
+        float proud;
+        metal::float2x2 turned;
+
+        static auto of(const material_tolerance by, const uint4 words, const float2 slack) -> Unit_pose {
+            const uint4 further = pcg(words);
+            const float4 set = normal_quantile(unit_draws(words));
+            const float4 leant = normal_quantile(unit_draws(further));
+            const float4 taken = unit_draws(pcg(further));
+            return {words, taken.xyz, taken.w, metal::clamp(set.xy * by.shift, -slack, slack), 0.5F * set.zw * by.size, leant.yz * by.tilt, leant.w * by.thickness, rotation(leant.x * by.turn)};
+        }
+    };
+
     struct Unit_outline {
         Surface_corner corner;
         bool sawn MEANING("The nearest side was cut");
@@ -401,7 +396,7 @@ public:
     static auto parted(const float2 axis, const float2 joint) -> float2 { return float2(metal::length(axis * joint), metal::length(float2(-axis.y, axis.x) * joint)); }
 
     [[gnu::always_inline]] auto projected(const uint element, const Unit_frame frame, const Surface_location place) const -> Projection {
-        const Unit_pose pose = units.tolerance.posed(cell_words(element), 0.5F * frame.joint);
+        const Unit_pose pose = Unit_pose::of(units.tolerance, cell_words(element), 0.5F * frame.joint);
         return {pose, turned_by(metal::transpose(pose.turned), place.shifted(float3(-frame.middle, 0.0F)).shifted(float3(-pose.shift, 0.0F)))};
     }
 

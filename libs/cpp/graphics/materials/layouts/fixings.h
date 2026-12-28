@@ -60,8 +60,6 @@ typedef struct SUBJECT(pattern) material_fixings {
 
 #ifdef __METAL_VERSION__
 
-enum class Fixing_ground : uint { unit, lines, wall };
-
 struct Fixing {
     Dual<2> along = INFINITY;
     Dual<2> across = INFINITY;
@@ -85,6 +83,8 @@ struct Fixing {
 };
 
 struct Fixing_rows {
+    enum class Ground : uint { unit, lines, wall };
+
     Dual_vector<2, 2> place MEANING("Sample along the rows and across them, from the middle of the unit or the origin of the wall");
     float2 origin MEANING("Place of the fixing numbered 0");
     float2 pitch;
@@ -94,7 +94,7 @@ struct Fixing_rows {
     float stagger;
     float stray;
     uint seed;
-    Fixing_ground ground;
+    Ground ground;
     int owner MEANING("Identity of the unit, or its course where lines run on behind it") = 0;
     int2 closing MEANING("Lines and courses that differ before the tile comes round, 0 where they never do") = 0;
     float course MEANING("Meters across the unit to the course counted next, 0 where nothing runs on behind the units") = 0.0F;
@@ -109,12 +109,12 @@ struct Fixing_rows {
         const bool turned = course < 0.0F;
         const float2 whole = metal::floor(number / cycle);
         switch (ground) {
-        case Fixing_ground::unit:
+        case Ground::unit:
             return int4(int2(number), owner, 0);
-        case Fixing_ground::lines:
+        case Ground::lines:
             return int4(
                 wrapped_index(int(turned ? -number.x : number.x), closing.x), int(turned ? most.y - number.y : number.y), wrapped_index(owner + int(turned ? -courses : courses), closing.y), 1);
-        case Fixing_ground::wall:
+        case Ground::wall:
             return int4(lattice.wrapped(int2(whole)) * int2(cycle) + int2(number - whole * cycle), 0, 2);
         }
     }
@@ -181,7 +181,7 @@ struct Fixing_rows {
         .stagger = stagger,
         .stray = stray,
         .seed = owned(object),
-        .ground = Fixing_ground::wall,
+        .ground = Fixing_rows::Ground::wall,
         .lattice = lattice,
         .cycle = cycled(change)
     };
@@ -228,7 +228,7 @@ struct Fixing_rows {
             .stagger = running.x ? 0.0F : stagger,
             .stray = stray,
             .seed = running.x ? owned(held.object) : seed,
-            .ground = running.x ? Fixing_ground::lines : Fixing_ground::unit,
+            .ground = running.x ? Fixing_rows::Ground::lines : Fixing_rows::Ground::unit,
             .owner = running.x ? held.unit.address.y : as_type<int>(held.unit.own.element),
             .closing = held_by.closing,
             .course = held_by.course
