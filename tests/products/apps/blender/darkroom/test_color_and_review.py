@@ -14,7 +14,6 @@ import pytest
 from rasm.addons.addon import Addon
 from rasm.addons.drawing.overlays import RedrawSignal
 from rasm.addons.screens.areas import AreaQuery
-from rasm.addons.theme import Metrics
 from rasm.blender_host.compositing import EffectPlacement, PreviewSampler
 from rasm.blender_host.pixels import assert_pixels_close
 from rasm.blender_host.plugin import Extension
@@ -153,7 +152,6 @@ def test_tone_response_derives_log_window_renders_curve_and_handles_raw_config(
     neutral_entry = place_effect(camera_scene, tone_mod.neutral)
 
     signal = extension.vendored(RedrawSignal)()
-    metrics = extension.vendored(Metrics).read()
     response_row = extension.module("color.looks").tone_response
     attachment = response_row.attachment
 
@@ -164,12 +162,12 @@ def test_tone_response_derives_log_window_renders_curve_and_handles_raw_config(
     editors = extension.vendored(AreaQuery)(space=type(window.screen.areas[0].spaces[0]))
     settled(attachment.read(addon, window.screen)).shown = True
 
-    assert settled(response_row.chart(addon, metrics)) == NOTHING
+    assert settled(response_row.chart(addon)) == NOTHING
     jobs = settled(response_row.fed(signal, editors, addon, bpy.context))
     assert len(jobs) == 1
     settled(jobs[0].run())
 
-    shown = settled(response_row.chart(addon, metrics))
+    shown = settled(response_row.chart(addon))
     chart = shown.value
     assert chart.caption == ("Tone Response",)
     assert len(chart.labels) == len(response_row.levels)

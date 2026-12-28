@@ -44,7 +44,7 @@ class PlotPoint(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class Plot(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
-    """Geometry drawn in the units of two axis ranges, at a size in device pixels over a panel in the editor's colors.
+    """Geometry drawn in the units of two axis ranges, over a panel in the editor's colors, its size counted in button heights so one plot fits every display and interface scale.
 
     `anchor` is the share of the editor's free width left of the plot, so 0 keeps it at the left edge and 1 at the right.
     """
@@ -74,7 +74,7 @@ class Plot(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         """Returns where the plot goes in an editor, shrunk in proportion to fit the visible part."""
         extent, margin = canvas.extent, canvas.metrics.margin
         free = extent.width - 2.0 * margin
-        scale = max(0.0, min(1.0, free / max(1.0, self.width), (extent.height - 2.0 * margin) / max(1.0, self.height)))
+        scale = max(0.0, min(canvas.metrics.unit, free / self.width, (extent.height - 2.0 * margin) / self.height))
         width, height = self.width * scale, self.height * scale
         return Rect(extent.x + margin + (free - width) * self.anchor, extent.y + margin, width, height)
 

@@ -26,7 +26,7 @@ def test_vectorscope_redrawn(benchmark: BenchmarkFixture, window: Window, monkey
     area, region = window.area("IMAGE_EDITOR")
     canvas = Canvas.of(area, region)
     plate = synthetic_hdr_grid(1080, 1920, channels=4, seed=48)
-    chart = settled(vectorscope_scope(PyOpenColorIO.GetCurrentConfig(), canvas.metrics, plate))
+    chart = settled(vectorscope_scope(PyOpenColorIO.GetCurrentConfig(), plate))
     graticule = msgspec.structs.replace(chart, geometry=chart.geometry[:-1])
     surface = Offscreen(width=region.width, height=region.height)
     bounds = chart.bounds(canvas)

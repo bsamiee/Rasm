@@ -67,52 +67,46 @@ CHARTED: Final = Attachment(key="tone_response", form=ResponseChart, owner=bpy.t
 
 
 class ToneRequest(msgspec.Struct, frozen=True, kw_only=True):
-    """Tone response sampling over plot columns, with the compositing log window its levels span and the guide codes of the charted levels."""
+    """Tone response at evenly spaced stops, with the compositing log window they span and the guide codes of the charted levels."""
 
     sampling: Sampling
-    columns: int
+    samples: int
     window: tuple[float, float]
     codes: tuple[float, ...]
 
     @property
     def stops(self) -> NDArray[numpy.float32]:
-        """Exposure stops from middle gray at the center of each column."""
+        """Exposure stops from middle gray at the center of each equal part of the window."""
         low, high = self.window
-        half = 0.5 * (high - low) / self.columns
-        return numpy.linspace(low + half, high - half, self.columns, dtype=numpy.float32)
+        half = 0.5 * (high - low) / self.samples
+        return numpy.linspace(low + half, high - half, self.samples, dtype=numpy.float32)
 
 
 TONE_LATEST: Final = Resource[PreviewCache[int, ToneRequest, Plot]](made=lambda _addon: nullcontext(PreviewCache()))
 
 
 class ToneResponse(msgspec.Struct, frozen=True, kw_only=True):
-    """Charts a compositor effect chain across the configured compositing log window."""
+    """Charts a compositor effect chain across the configured compositing log window, `units` button heights wide."""
 
     select: Callable[[Addon, bpy.types.Scene], tuple[tuple[bpy.types.SceneCompositorEffect, ...], bool]]
     closing: Callable[[Addon, bpy.types.Scene, tuple[bpy.types.SceneCompositorEffect, ...]], Option[DisplayView]] = lambda _addon, _scene, _entries: NOTHING
     encoding: Callable[[Addon, bpy.types.Scene, PyOpenColorIO.Config], Outcome[tuple[DisplayView, PyOpenColorIO.Processor]]] = lambda _addon, scene, config: default_encoding(config, scene)
-    units: int = 10
+    units: float = 10.0
+    samples: int = 256
     levels: ClassVar[tuple[float, ...]] = (*(GRAY * 2.0**stop for stop in range(-4, 3)), 1.0)
     key: ClassVar[Identifier] = "tone_response"
     attachment: ClassVar[Attachment[ResponseChart]] = CHARTED
 
     # --- [READOUT]
 
-    def chart(self, addon: Addon, metrics: Metrics) -> Outcome[Option[Plot]]:
-        """Returns the cached chart for the active scene and plot width."""
-        return self._charted(addon, metrics).map(lambda shown: shown.map(snd))
+    def chart(self, addon: Addon) -> Outcome[Option[Plot]]:
+        """Returns the cached chart for the active scene."""
+        return self._charted(addon).map(lambda shown: shown.map(snd))
 
-    def _charted(self, addon: Addon, metrics: Metrics) -> Outcome[Option[tuple[ToneRequest, Plot]]]:
-        columns = self.units * metrics.unit
-
+    @staticmethod
+    def _charted(addon: Addon) -> Outcome[Option[tuple[ToneRequest, Plot]]]:
         def shown(held: ResponseChart) -> Option[tuple[ToneRequest, Plot]]:
-            return (
-                context_member(bpy.context, bpy.types.Scene)
-                .to_option()
-                .filter(lambda _: held.shown)
-                .bind(lambda scene: TONE_LATEST[addon].shown(scene.session_uid))
-                .filter(lambda pair: pair[0].columns == columns)
-            )
+            return context_member(bpy.context, bpy.types.Scene).to_option().filter(lambda _: held.shown).bind(lambda scene: TONE_LATEST[addon].shown(scene.session_uid))
 
         return context_member(bpy.context, bpy.types.Screen).to_option().map(lambda screen: CHARTED.read(addon, screen).map(shown)).default_value(Ok(NOTHING))
 
@@ -120,13 +114,13 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True):
 
     def fed(self, signal: RedrawSignal, editors: AreaQuery, addon: Addon, context: bpy.types.Context) -> Outcome[tuple[PreviewJob, ...]]:
         """Schedules off-draw sampling per visible scene whose screen enables the chart, using `compositing_log_window` with `[-8, +6]` fallback."""
-        latest, config, columns = TONE_LATEST[addon], PyOpenColorIO.GetCurrentConfig(), self.units * Metrics.read().unit
+        latest, config = TONE_LATEST[addon], PyOpenColorIO.GetCurrentConfig()
 
         window = compositing_log_window(config)
         levels = numpy.broadcast_to(numpy.asarray(self.levels, dtype=numpy.float32)[:, None], (len(self.levels), 3))
 
         def queued(codes: tuple[float, ...], sampling: Sampling) -> Outcome[tuple[PreviewJob, ...]]:
-            request = ToneRequest(sampling=sampling, columns=columns, window=window, codes=codes)
+            request = ToneRequest(sampling=sampling, samples=self.samples, window=window, codes=codes)
             return scheduled(latest, signal, sampling.scene.uid, request, partial(self._rendered, signal, addon, request), same=lambda prior, wanted: prior == wanted and wanted.sampling.cached)
 
         def requested(scene: bpy.types.Scene, entries: tuple[bpy.types.SceneCompositorEffect, ...], guide: tuple[DisplayView, PyOpenColorIO.Processor]) -> Outcome[tuple[PreviewJob, ...]]:
@@ -146,16 +140,15 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True):
             lambda shown: prepared(tuple(dict.fromkeys(at.window.scene for at in shown)))
         )
 
-    @staticmethod
-    def _rendered(signal: RedrawSignal, addon: Addon, request: ToneRequest, token: object) -> Outcome[None]:
+    def _rendered(self, signal: RedrawSignal, addon: Addon, request: ToneRequest, token: object) -> Outcome[None]:
         """Samples levels off-draw through compositor entries and publishes the compiled `Chart` while wanted."""
         stops = request.stops
         levels = (GRAY * numpy.exp2(stops)).astype(numpy.float32)
 
         def plotted(values: NDArray[numpy.float32]) -> Plot:
             return Plot(
-                width=float(request.columns),
-                height=request.columns * 0.5,
+                width=self.units,
+                height=self.units * 0.5,
                 x=request.window,
                 grids=(GridLines(y=request.codes),),
                 geometry=(Geometry.of("LINE_STRIP", numpy.column_stack((stops, values[0, :, :3].mean(axis=1))), Plot.trace_color, blend="ADDITIVE", width=1.5),),
@@ -207,8 +200,8 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True):
         signal = RedrawSignal()
         frames: dict[tuple[int, int], tuple[ToneRequest, DrawnPlot]] = {}
 
-        def read(metrics: Metrics) -> Outcome[Option[Option[tuple[ToneRequest, Plot]]]]:
-            return self._charted(addon, metrics).map(Some)
+        def read(_metrics: Metrics) -> Outcome[Option[Option[tuple[ToneRequest, Plot]]]]:
+            return self._charted(addon).map(Some)
 
         def painted(shown: Option[tuple[ToneRequest, Plot]], canvas: Canvas) -> None:
             key = canvas.region.as_pointer(), canvas.space.as_pointer()

@@ -10,7 +10,7 @@ import PyOpenColorIO
 
 from rasm.addons.drawing.geometry import Geometry
 from rasm.addons.drawing.plots import GridLines, Plot, PlotLabel
-from rasm.addons.theme import Color, Metrics
+from rasm.addons.theme import Color
 from rasm.rasters.analysis.scopes import Chromaticity, density_trace, StopHistogram, Vectorscope
 from rasm.rasters.color.colorimetry import diagram_extent, spectral_locus
 from rasm.rasters.color.processors import WorkingSpace
@@ -28,12 +28,12 @@ _MAJOR: Final[Color] = (1.0, 1.0, 1.0, 0.5)
 
 def stop_histogram_scope(
     config: PyOpenColorIO.Config,
-    metrics: Metrics,
     ungraded: NDArray[numpy.float32],
     *,
     working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR,
     graded: Option[NDArray[numpy.float32]] = NOTHING,
     bins: int = 112,
+    units: float = 10.0,
     caption: tuple[str, ...] = (),
     anchor: float = 0.0,
 ) -> Outcome[Plot]:
@@ -44,18 +44,18 @@ def stop_histogram_scope(
             f"Stop Histogram ({working.name if isinstance(working, WorkingSpace) else working})",
             f"Low {histogram.clipped.low_percent:.1f}%  High {histogram.clipped.high_percent:.1f}%",
         )
-        return stop_histogram_plot(metrics, histogram.ungraded, (histogram.low_stop, histogram.high_stop), graded=histogram.graded.to_optional(), caption=notes, anchor=anchor)
+        return stop_histogram_plot(histogram.ungraded, (histogram.low_stop, histogram.high_stop), graded=histogram.graded.to_optional(), units=units, caption=notes, anchor=anchor)
 
     return StopHistogram.of(config, ungraded, working=working, graded=graded.to_optional(), bins=bins).map(charted)
 
 
 def vectorscope_scope(
     config: PyOpenColorIO.Config,
-    metrics: Metrics,
     plane: NDArray[numpy.float32],
     *,
     working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR,
     cells: tuple[int, int] = (96, 96),
+    units: float = 10.0,
     zoom: float = 1.0,
     targets: tuple[tuple[str, float, float], ...] = (),
     caption: tuple[str, ...] = (),
@@ -66,26 +66,25 @@ def vectorscope_scope(
     def charted(scope: Vectorscope) -> Plot:
         centers, weights = density_trace(scope.trace)
         notes = caption or (f"Vectorscope ({working.name if isinstance(working, WorkingSpace) else working})",)
-        return vectorscope_plot(metrics, ((centers - 0.5) / zoom)[:, ::-1], weights, targets=targets, caption=notes, anchor=anchor)
+        return vectorscope_plot(((centers - 0.5) / zoom)[:, ::-1], weights, targets=targets, units=units, caption=notes, anchor=anchor)
 
     return Vectorscope.of(config, plane, cells, zoom=zoom, working=working).map(charted)
 
 
 def chromaticity_scope(
     config: PyOpenColorIO.Config,
-    metrics: Metrics,
     plane: NDArray[numpy.float32],
     view: DisplayView,
     *,
     working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR,
     cells: tuple[int, int] = (96, 96),
+    units: float = 10.0,
     caption: tuple[str, ...] = (),
     anchor: float = 1.0,
 ) -> Outcome[Plot]:
     """Evaluates working-space CIE 1931 `Chromaticity` off-draw and builds a cached `Plot` with spectral locus and gamut triangles."""
     extent = diagram_extent()
     right, top = map(float, extent)
-    side = float(metrics.unit * 10)
 
     def loop(samples: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
         return numpy.vstack((samples, samples[:1]))
@@ -102,8 +101,8 @@ def chromaticity_scope(
         )
         notes = caption or (f"CIE xy ({working.name if isinstance(working, WorkingSpace) else working})",)
         return Plot(
-            width=side,
-            height=side,
+            width=units,
+            height=units,
             x=(0.0, right),
             y=(0.0, top),
             grids=(GridLines(x=ticks_x, y=ticks_y),),
@@ -120,7 +119,6 @@ def chromaticity_scope(
 
 
 def stop_histogram_plot(
-    metrics: Metrics,
     counts: NDArray[numpy.intp],
     stops: tuple[float, float],
     *,
@@ -128,13 +126,12 @@ def stop_histogram_plot(
     major_stops: tuple[float, ...] = (-6.0, -3.0, 0.0, 3.0),
     color: Color = Plot.trace_color,
     graded_color: Color = (0.35, 0.78, 1.0, 0.85),
-    units: int = 10,
+    units: float = 10.0,
     caption: tuple[str, ...] = (),
     anchor: float = 0.0,
 ) -> Plot:
     """Plots how many pixels fall in each equal part of a range of exposure stops, before and after a grade on one scale."""
     low, high = stops
-    width = float(metrics.unit * units)
     shown = tuple(stop for stop in major_stops if low <= stop <= high)
     traces = ((counts, color), *(() if graded is None else ((graded, graded_color),)))
     peak = max(float(held.max(initial=0)) for held, _ in traces) or 1.0
@@ -143,8 +140,8 @@ def stop_histogram_plot(
         return Geometry.of("LINE_STRIP", numpy.column_stack((low + (numpy.arange(held.size) + 0.5) * (high - low) / held.size, held / peak)), ink, width=1.5, blend="ADDITIVE")
 
     return Plot(
-        width=width,
-        height=width * 0.5,
+        width=units,
+        height=units * 0.5,
         x=stops,
         grids=(
             GridLines(x=tuple(float(stop) for stop in range(math.ceil(low), math.floor(high) + 1) if stop not in major_stops), y=(0.25, 0.5, 0.75), color=(1.0, 1.0, 1.0, 0.08)),
@@ -162,29 +159,27 @@ def stop_histogram_plot(
 
 
 def vectorscope_plot(
-    metrics: Metrics,
     chroma: NDArray[numpy.float32],
     weights: NDArray[numpy.float32] | None = None,
     *,
     targets: tuple[tuple[str, float, float], ...] = (),
     skin_angle: float = math.radians(123.0),
     color: Color = Plot.trace_color,
-    units: int = 10,
+    units: float = 10.0,
     caption: tuple[str, ...] = (),
     anchor: float = 1.0,
 ) -> Plot:
     """Plots rows of (Cb, Cr) within half a unit of gray, each point as strong as its weight, over rings, the skin tone line and named targets."""
-    side = float(metrics.unit * units)
     turns = numpy.linspace(0.0, math.tau, 97)
     circle = numpy.column_stack((numpy.cos(turns), numpy.sin(turns)))
-    half = float(metrics.scaled(3.0)) / max(1.0, side)
+    half = 0.15 / units
     corners = numpy.array(((-half, -half), (half, -half), (half, half), (-half, half)))
     outline = numpy.stack((corners, numpy.roll(corners, -1, axis=0)), axis=1).reshape(-1, 2)
     centers = numpy.array([(cb, cr) for _, cb, cr in targets]).reshape(-1, 1, 2)
     colors = color if weights is None else numpy.column_stack((numpy.broadcast_to(color[:3], (len(chroma), 3)), color[3] * numpy.clip(weights, 0.0, 1.0)))
     return Plot(
-        width=side,
-        height=side,
+        width=units,
+        height=units,
         x=(-0.5, 0.5),
         y=(-0.5, 0.5),
         grids=(GridLines(x=(0.0,), y=(0.0,)),),
