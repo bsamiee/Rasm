@@ -24,9 +24,9 @@ internal sealed class AppKitDragging : NSObject, INSDraggingSource {
 
     // --- [DESTINATION]
 
-    internal Option<DataTransfer> Read(INSDraggingInfo sender) {
-        nint sequence = sender.DraggingSequenceNumber;
-        NSPasteboard board = sender.DraggingPasteboard;
+    internal Option<DataTransfer> Read(INSDraggingInfo sender) => Read(sender.DraggingSequenceNumber, sender.DraggingPasteboard);
+
+    private Option<DataTransfer> Read(nint sequence, NSPasteboard board) {
         nint count = board.ChangeCount;
         return _read.Filter(held => held.Sequence == sequence && held.ChangeCount == count).Match(
             Some: static held => held.Value,
@@ -66,7 +66,7 @@ internal sealed class AppKitDragging : NSObject, INSDraggingSource {
     public NSDragOperation Masked(NSDraggingSession session, NSDraggingContext context)
         => context switch {
             NSDraggingContext.WithinApplication => NSDragOperation.Copy | NSDragOperation.Move,
-            NSDraggingContext.OutsideApplication => DataTransfer.Read(Optional(session.DraggingPasteboard.GetStringForType(DataTransfer.Format)))
+            NSDraggingContext.OutsideApplication => Read(session.DraggingSequenceNumber, session.DraggingPasteboard)
                 .Exists(static transfer => transfer is CarriedItems) ? NSDragOperation.None : NSDragOperation.Copy,
         };
 
