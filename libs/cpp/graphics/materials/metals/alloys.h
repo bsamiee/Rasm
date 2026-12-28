@@ -43,6 +43,7 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_tarnish {
     float size PARAMETER(parameter_unit_meter, 0.0001F, 10.0F, "Distance between patches") USUAL(0.03F, 0.5F);
     float grain PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the thickness between grains of the metal too fine to see, over its mean, which grays the colors") USUAL(0.0F, 0.5F);
     float rubbed PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Depth over which the film halves toward the crests hands and cloths reach, 0 wearing it evenly") USUAL(0.0F, 0.001F);
+    float polish PARAMETER(parameter_unit_micrometer, 0.0F, 10.0F, "Thickness a final polish removes at the face, tapering to zero at the rubbing depth in a hollow");
     float dulling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness that polish, oil and oxide add in the hollows hands and cloths do not reach") USUAL(0.0F, 0.3F);
     uint32_t seed SEED("Draw of the patches");
 #ifdef __METAL_VERSION__
@@ -81,7 +82,8 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(light) material_glow {
             constexpr float green = 0.55F;
             const float sheltered = rubbed > 0.0F ? metal::clamp(-relief / rubbed, -1.0F, 1.0F) : 0.0F;
             const Dual<2> patched = uneven(held.stock, size, M_LN2_F * spread, seed);
-            const float mean = metal::min(thickness * growth.grown() * patched.value * metal::exp2(sheltered), thickest);
+            const float grown = thickness * growth.grown() * patched.value * metal::exp2(sheltered);
+            const float mean = metal::clamp(grown - polish * (1.0F - sheltered), 0.0F, thickest);
             const float film = micrometer * mean;
             const bool parted = size > 0.0F && matter.separation > 0.0F;
             const auto strewn = [&](const uint lane) {
