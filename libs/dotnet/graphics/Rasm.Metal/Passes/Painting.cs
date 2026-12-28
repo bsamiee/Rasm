@@ -4,6 +4,7 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Media;
 using Rasm.Imaging.Painting;
+using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Print;
 using Rasm.Imaging.Shading;
 using Rasm.Metal.Commands;
