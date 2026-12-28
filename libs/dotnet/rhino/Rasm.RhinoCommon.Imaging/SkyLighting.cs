@@ -4,7 +4,6 @@ using System.Globalization;
 using System.Numerics;
 using System.Text.Json.Serialization.Metadata;
 using BitFaster.Caching.Lru;
-using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Effects;
@@ -183,18 +182,13 @@ public static class SkyLighting {
     private static IO<Shine> Drawn(Sky sky, NodaTime.Duration drift, int height)
         => s_drawn.TryGet((sky, drift, height), out Shine? held) ? IO.pure(held)
             : (from whole in IO.lift(PixelExtent.Validated(2 * height, height))
-               from spot in IO.lift(PixelExtent.Validated(64, 64))
-               from window in IO.lift(ViewWindow.Centered(1f, spot))
                let seen = sky with { Discs = false }
                from images in seen.Needs.Images.Distinct().MapM(static path => PictureFile.Read(path).Map(frame => (path, frame)))
                let context = new EffectContext(whole, Gamut.StandardRgb, DisplayDevice.Srgb) { Time = Some(drift), Images = toHashMap(images) }
                from renderer in use(MetalRenderer.Default)
                from picture in IO.lift(seen.Panorama(context))
                from around in renderer.Rendered(picture)
-               from open in seen.Clouds.IsEmpty ? IO.pure(1f)
-                   : IO.lift(seen.Sunlight(context with { Extent = spot, Camera = Some(new Camera(Matrix4x4.CreateTranslation(100f * Vector3.UnitZ), new LensProjection.Rectilinear(spot, window), None)) }))
-                       .Bind(shade => renderer.Rendered(shade)).Map(static shade => shade.Mean.X)
-               let lamps = seen.Lamps().Map(lamp => lamp with { Radiance = open * lamp.Radiance }).Strict()
+               from lamps in seen.Lamps(renderer, context)
                let level = lamps.Tail.Fold(Level(around), static (sum, lamp) => sum + float.Max(Vector3.Normalize(lamp.Direction).Z, 0f) * Luminous(Falling(lamp)))
                let shine = new Shine(around, lamps, float.Max(level, lamps.Head.Map(static lamp => Luminous(Falling(lamp))).IfNone(0f)))
                from kept in IO.lift(() => s_drawn.AddOrUpdate((sky, drift, height), shine))
