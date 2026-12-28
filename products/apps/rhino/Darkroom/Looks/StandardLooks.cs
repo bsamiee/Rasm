@@ -120,7 +120,7 @@ internal static class StandardLooks {
             ContentKeys.Of(nameof(StandardLooks), hash => hash.Text(kind.Key).Text(look.Key)).Id, look.Name, None, look.Effect))),
     ];
 
-    internal static Seq<Preset<SavedLook>> Presets { get; } = Looks.Map(static look => look.Preset.ThrowIfFail()).Strict();
+    internal static Seq<PresetEntry<SavedLook>> Presets { get; } = Looks.Map(static look => look.Preset.ThrowIfFail()).Strict();
 
     private static Look.Stack Stack(string id, string name, params Seq<Effect> effects) => new(new Guid(id), name, None, EffectChain.Validated(effects).ThrowIfFail());
 
