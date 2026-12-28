@@ -132,7 +132,7 @@ typedef struct ROLE(substance, 0.05F) SUBJECT(pattern) material_knit {
         const auto stood = [&](const float height) { return height * float2(-loop.skew, 1.0F); };
         const float2 repeat = chart_repeat();
         const float2 across(repeat.x * loop.gauge.x, 0.0F);
-        const Pattern_steps dyes = yarn.dyeing.steps(loop.gauge.y);
+        const Pattern_steps dyed = yarn.dyeing.steps(loop.gauge.y);
         const float drawn = loop.gauge.x / loop_length();
         const uint shaped = fold(Steps<field_rows_limit>(shaping.count), 1U, [&](const uint index, const uint held) { return yarn_repeat(held, shaping.first[index].returning); });
         const uint turn = fold(Steps<field_rows_limit>(cables.count), shaped, [&](const uint index, const uint held) {
@@ -142,7 +142,7 @@ typedef struct ROLE(substance, 0.05F) SUBJECT(pattern) material_knit {
         return {{
             {across, stood(repeat.y * loop.gauge.y), 0.0F},
             {cabled * across, cabled * stood(float(turn) * loop.gauge.y), 0.0F},
-            {drawn * float2(dyes.along), stood(dyes.up.y) + float2(drawn * dyes.up.x, 0.0F), 0.0F},
+            {drawn * float2(dyed.along), stood(dyed.up.y) + float2(drawn * dyed.up.x, 0.0F), 0.0F},
         }};
     }
 #endif
@@ -520,10 +520,10 @@ inline auto material_knit::operator()(const Surface_state held) const -> Surface
         const Knit_lattice::Average stitches = fabric.average(at, reach, dyed(float2(at.x, course.number + 0.5F), course.home, width));
         const Dual<2> hole = (0.3F + 0.5F * opening) * stitches.opened;
         const Dual<2> rib = 0.5F * ribbing * yarn.diameter * (reverse != 0U ? 2.0F * stitches.purled - 1.0F : 1.0F - 2.0F * stitches.purled);
-        const Dual<2> cabled = fold(Steps<2U * field_rows_limit>(2U * cables.count), Dual<2>(), [&](const uint number, const Dual<2> held) {
+        const Dual<2> cabled = fold(Steps<2U * field_rows_limit>(2U * cables.count), Dual<2>(), [&](const uint number, const Dual<2> highest) {
             const Knit_coordinates strand = fabric.strand(place, number);
             const float across = strand.at[0].value;
-            return across >= strand.wales.x && across < strand.wales.y ? max(held, strand.lift) : held;
+            return across >= strand.wales.x && across < strand.wales.y ? max(highest, strand.lift) : highest;
         });
         const Dual<2> rise = rib.pulled_back(grade) + cabled * frequency_clamp(reach / fabric.repeat.x);
         const Cloth_sample average = average_yarn_appearance(yarn, stitches.color, float2(1.0F, 0.0F), 0.0F, loop.compression);
