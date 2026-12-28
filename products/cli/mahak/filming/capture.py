@@ -19,7 +19,8 @@ import PyOpenColorIO
 from rasm.bindings.library import Progress
 from rasm.bindings.metal import Queue, Texture, Volume
 from rasm.mahak.filming.shoots import Camera, filled, Footage, Ground, Reached, Shoot, Take, Transfer
-from rasm.mahak.subjects.captures import Capture, Captures, MANIFEST
+from rasm.mahak.subjects.captures import Capture, MANIFEST
+from rasm.mahak.subjects.catalog import Entry
 from rasm.mahak.subjects.sources import Provenance, Route
 from rasm.rasters.color.processors import REC709_SCENE, space_processor
 from rasm.rasters.files.buffers import applied, Coding, Depth, reduced, srgb_curve
@@ -224,7 +225,7 @@ def taken(libraries: Libraries, source: Path, shoot: Shoot, named: str, take: Ta
     """Captures one take whole, or leaves what stood there before. Every run is read before the first is drawn."""
     folder = output.resolve() / named
 
-    def told(identity: str, digest: bytes, run: Run, /) -> Captures:
+    def told(identity: str, digest: bytes, run: Run, /) -> Entry:
         light = "sRGB" if take.grade is None else f"ASC CDL {msgspec.json.encode(take.grade).decode()}, then sRGB"
         origin = Provenance(
             route=Route.GPU,
@@ -237,12 +238,12 @@ def taken(libraries: Libraries, source: Path, shoot: Shoot, named: str, take: Ta
             settings={"libraries": identity, "white": f"{take.white:g} cd/m2", "tone mapping": "none", "dither": "none"},
         )
         reference = (source.parent / take.reference).resolve().relative_to(folder, walk_up=True).as_posix() if take.reference else ""
-        return Captures(name=shoot.name, medium=shoot.medium, provenance=origin, reference=reference)
+        return Entry(name=shoot.name, medium=shoot.medium, provenance=origin, reference=reference)
 
     def written(digest: bytes, runs: tuple[Run, ...], /) -> Outcome[Clips]:
         def whole(held: Path, /) -> Outcome[Path]:
             held.mkdir()
-            ledger = RecordFile(path=held / MANIFEST, decoder=msgspec.json.Decoder(Captures))
+            ledger = RecordFile(path=held / MANIFEST, decoder=msgspec.json.Decoder(Entry))
             pieces = completed(map(partial(recorded, libraries, take, source.parent, held), runs))
             return combined(identity, pieces).bind(lambda identity, pieces: ledger.write(msgspec.structs.replace(told(identity, digest, runs[0]), captures=tuple(chain.from_iterable(pieces)))))
 

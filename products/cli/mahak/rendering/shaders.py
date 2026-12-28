@@ -21,7 +21,7 @@ import msgspec
 from rasm.mahak.rendering.drawings import Drawing
 from rasm.mahak.rendering.workers import refusal
 from rasm.mahak.subjects.sources import Provenance, Route
-from rasm.mahak.subjects.surfaces import Design
+from rasm.mahak.subjects.designs import Design
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.hashes import content_hash
 from rasm.records.iterables import reachable

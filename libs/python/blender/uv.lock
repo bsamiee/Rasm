@@ -1875,6 +1875,7 @@ dependencies = [
     { name = "rasm-blender-lights" },
     { name = "rasm-blender-materials" },
     { name = "rasm-blender-nodes" },
+    { name = "rasm-blender-render" },
     { name = "rasm-cli" },
     { name = "rasm-lighting-design" },
     { name = "rasm-rasters", extra = ["photos", "video"] },

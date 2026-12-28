@@ -13,7 +13,7 @@ dependencies = [
     "anyio",                      # Sandboxes and judges working side by side, each a child process
     "cyclopts>=5.5.1",            # App and options of the `mahak` script
     "expression",                 # Results and options of every module
-    "httpx2",                     # Questions to the models that judge
+    "httpx2",                     # Questions to the models that judge, and photographed skies
     "msgspec",                    # Kit, answer and grade records with their JSON codecs and the judges' answer schema
     "numpy",                      # Planes, crops and pairs
     "opencolorio",                # Corrections and curve a captured clip is stored with
@@ -23,8 +23,9 @@ dependencies = [
     "rasm-blender-lights",        # Lamps, sky and flag of each light, inside Blender alone
     "rasm-blender-materials",     # Shaders of baked and downloaded maps, inside Blender alone
     "rasm-blender-nodes",         # Node trees those shaders lie in
+    "rasm-blender-render",        # Renders of any part of a picture, inside Blender alone
     "rasm-cli",                   # Settings, folders, results as lines and exit statuses
-    "rasm-lighting-design",       # Rigs those are placed by
+    "rasm-lighting-design",       # Rig of each light, the day of a sun and the sun of a photographed sky
     "rasm-rasters[photos,video]", # Texture statistics, color transfer, display codes of stills, clips, camera raw and HEIC
     "rasm-records",               # Fault results
     "rasm-render-jobs",           # Files sent to a worker and its results read back

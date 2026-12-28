@@ -2,45 +2,45 @@
 
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 import copy
-from dataclasses import dataclass, field, fields, replace
+from dataclasses import dataclass, fields, replace
 from datetime import datetime, UTC
 from functools import partial
-from itertools import starmap
 from pathlib import Path
 import re
 import shlex
 import sys
 from typing import Annotated, override
 
-from anyio import to_thread
+from anyio import functools, to_thread
 from cyclopts import Parameter, Token
 from cyclopts.types import PositiveFloat
-from expression import Error, Ok, Option, Some
+from expression import Error, Ok, Option
 import msgspec
 import structlog
 
 from rasm.cli.folders import Folders
 from rasm.mahak.comparisons.comparison import Comparison, named
-from rasm.mahak.comparisons.preparation import opposed, Prepared, prepared
+from rasm.mahak.comparisons.preparation import Prepared, prepared
 from rasm.mahak.grades.calibration import Calibration
 from rasm.mahak.grades.decisions import Decision
 from rasm.mahak.grades.record import appended, Grade, recorded, scales, standing
 from rasm.mahak.judging.judges import Client, Judge, panel
 from rasm.mahak.judging.panels import consulted, workload
-from rasm.mahak.judging.responses import Judgment, Usage
-from rasm.mahak.judging.sessions import Questions
+from rasm.mahak.judging.responses import Usage
+from rasm.mahak.judging.sessions import questions
 from rasm.mahak.rendering.drawings import Drawing
 from rasm.mahak.rendering.settings import Machines, Selection, Sources
+from rasm.mahak.rendering.shaders import Shaders
 from rasm.mahak.rendering.workers import Renderer
 from rasm.mahak.rubric.attributes import Attribute
 from rasm.mahak.rubric.media import Medium
-from rasm.mahak.subjects.catalog import LIST, owned, spelled
-from rasm.mahak.subjects.sources import Subject
+from rasm.mahak.subjects.catalog import lasting, LIST, owned, spelled
+from rasm.mahak.subjects.sources import Evidence, Subject
 from rasm.mahak.tasks import finished, gathered
 from rasm.mahak.views.frames import Side
+from rasm.mahak.views.windows import Window
 from rasm.records.faults import combined, completed, Fault, Faults, Outcome, Reason
 from rasm.records.files import RecordFile
-from rasm.records.iterables import grouped
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -57,12 +57,16 @@ def _judges(_kind: object, tokens: tuple[Token, ...], /) -> tuple[str, ...]:
     return (Typed if any(token.source == "cli" for token in tokens) else tuple)(token.value for token in tokens)
 
 
+def _word(_kind: object, tokens: tuple[Token, ...], /) -> str:
+    return lasting(tokens[0].value)
+
+
 @Parameter(name="*")
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Settings(Selection):
     """What a study compares by, kept beside its answers so that its name alone resumes it."""
 
-    reference: Annotated[str | None, Parameter(help="What every candidate stands beside, in place of what each names itself.")] = None
+    reference: Annotated[str | None, Parameter(converter=_word, help="What every candidate stands beside, in place of what each names itself.")] = None
     medium: Annotated[Medium | None, Parameter(help="What loose pictures are graded as.")] = None
     width: Annotated[PositiveFloat | None, Parameter(help="Meters across that pictures and map sets span where neither their word nor their file says, ahead of what a camera or scanner notes.")] = (
         None
@@ -77,60 +81,41 @@ class Settings(Selection):
             help="Judges to ask, each `NAME` or `NAME:MODEL`, and nobody when omitted. `claude`, `gpt` and `gemini` are paid models, and any other name is a person or an agent who answers in a folder.",
         ),
     ] = ()
-    sources: Sources = field(default_factory=Sources)
-
-    @property
-    def lasting(self) -> "Settings":
-        """The same settings with every path spelled so that it holds from any folder."""
-        sources = self.sources
-        return replace(
-            self,
-            reference=None if self.reference is None else _lasting(self.reference),
-            judge=(*self.judge,),
-            sources=replace(sources, library=tuple(Path(_lasting(str(folder))) for folder in sources.library), source=None if sources.source is None else Path(_lasting(str(sources.source)))),
-        )
 
 
 # --- [STUDIES]
 
 
 class Study(msgspec.Struct, frozen=True, kw_only=True):
-    """What a study compares, by words that name it from any folder, and its settings. Its answers and accounts lie beside this record."""
+    """What a study compares, by words that name it from any folder, and its options. Its answers and accounts lie beside this record."""
 
     name: str
     candidates: tuple[str, ...]
     settings: Settings
+    sources: Sources
 
     @staticmethod
     def file(home: Path, /) -> "RecordFile[Study]":
         """The record in the folder of a study."""
         return RecordFile(path=home / "study.json", decoder=msgspec.json.Decoder(Study, dec_hook=lambda kind, text: kind(text)), encoder=lambda study: msgspec.json.encode(study, enc_hook=str))
 
-    @classmethod
-    def opened(cls, home: Path, candidates: tuple[str, ...], settings: Settings, /, *, called: bool) -> "Outcome[Study]":
-        """Opens the study of a folder with what is typed now, or begins one.
+    def opened(self, home: Path, /, *, called: bool) -> "Outcome[Study]":
+        """Goes on with the study a folder holds, or begins this one.
 
         Candidates state what it compares anew. Without them it goes on with those it holds, and every option typed
         takes the place of its own. Judges it was opened with stay in a study `called` by its name until others are typed.
-
-        Returns:
-            Study, or `ABSENT` where none is held and no candidate says what to compare.
         """
-        typed = cls(name=home.name, candidates=tuple(map(_lasting, candidates)), settings=settings.lasting)
+        judge = self.settings.judge
 
-        def joined(held: Option[Study], /) -> Outcome[Study]:
-            match held:
-                case Some(own):
-                    judges = settings.judge if isinstance(settings.judge, Typed) or not called else own.settings.judge or settings.judge
-                    base = typed.settings if candidates else _over(own.settings, typed.settings)
-                    return Ok(cls(name=own.name, candidates=typed.candidates or own.candidates, settings=replace(base, judge=(*judges,))))
-                case _ if candidates:
-                    return Ok(typed)
-                case _:
-                    near = sorted(file.parent.name for file in home.parent.glob("*/study.json"))
-                    return Error(Fault.of(Reason.ABSENT, home.parent, f"It holds {', '.join(near)}" if near else None, member=f"study {home.name}"))
+        def joined(found: Option[Study], /) -> Outcome[Study]:
+            held = found.default_value(self)
+            settings, sources = (self.settings, self.sources) if self.candidates else (_over(held.settings, self.settings), _over(held.sources, self.sources))
+            judges = judge if isinstance(judge, Typed) or not called else held.settings.judge or judge
+            study = Study(name=held.name, candidates=self.candidates or held.candidates, settings=replace(settings, judge=(*judges,)), sources=sources)
+            near = ", ".join(sorted(file.parent.name for file in home.parent.glob("*/study.json")))
+            return Ok(study) if study.candidates else Error(Fault.of(Reason.ABSENT, home.parent, f"It holds {near}" if near else None, member=f"study {home.name}"))
 
-        return cls.file(home).found().bind(joined)
+        return self.file(home).found().bind(joined)
 
 
 class Plan(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
@@ -159,63 +144,83 @@ class Plan(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
             f"reference: {self.reference or 'none'}",
             f"pictures: {self.captured} to read, {self.drawn} to draw",
             *(f"beside: {pair}" for pair in self.pairs),
-            *(f"{judge}: {_load(usage)}" for judge, usage in self.judges.items()),
+            *(f"{judge}: {usage}" for judge, usage in self.judges.items()),
             f"settles: {', '.join(self.settles) or 'nothing'}",
             *(f"lacks: {item}" for item in self.lacking),
         ))
 
 
 class Round(msgspec.Struct, frozen=True, kw_only=True):
-    """One run of a study: its folder, its judges, the grades given so far, the records the next go to and the cache of drawn views."""
+    """One run of a study: its folder, the accounts it holds, the latest first, its judges, the grades given before and the records the next go to, the cache of drawn views and what opens the machine that draws them.
+
+    Each comparison is `Prepared` until its pictures are there, a `Comparison` until its judges were asked, then a
+    `Decision` and at last a `Grade`.
+    """
 
     study: Study
     home: Path
+    accounts: tuple[Comparison, ...]
     judges: tuple[Judge, ...]
     history: tuple[Grade, ...]
     records: tuple[Path, ...]
     cache: Path
+    machine: Callable[[], Awaitable[Outcome[Renderer]]]
 
     # --- [PLANS]
 
-    async def prepared(self) -> tuple[tuple[tuple[Prepared | None, Plan, Comparison], ...], tuple[Faults, ...]]:
-        """Reads both sides of each comparison and plans what is left to do for it.
+    async def planned(self) -> tuple[tuple[tuple[Plan, Comparison | Prepared], ...], tuple[Faults, ...]]:
+        """Plans what is left to do for every comparison that can go on, one whose pictures are not on this machine from the account the study holds of it, and gives the faults of the rest."""
+        settings, words = self.study.settings, self.study.candidates
+        catalog = self.study.sources.catalog(self.cache, medium=settings.medium, width=settings.width, rate=settings.rate)
 
-        Returns:
-            Every comparison that can go on, with its sides and its plan, and the faults of the rest. One without its sides has no pictures on this machine, and goes on from the account the study holds of it.
+        def foreseen(library: Outcome[Shaders], subject: Subject, /) -> Outcome[tuple[Plan, Comparison | Prepared]]:
+            return prepared(catalog, subject, library, settings, study=self.study.name, home=self.home, reference=settings.reference).map(self.resumed)
+
+        async def reached(library: Outcome[Shaders], word: str, found: Outcome[Subject], /) -> tuple[str, Outcome[tuple[Plan, Comparison | Prepared]]]:
+            step = await found.abind(lambda subject: _apart(subject.name, partial(to_thread.run_sync, foreseen, library, subject)))
+            return found.map(lambda subject: subject.word).default_value(word), step
+
+        read = await gathered(*(to_thread.run_sync(catalog.subjects, word) for word in words))
+        with self.study.sources.snapshot() as library:
+            steps = await gathered(*(reached(library, word, found) for word, several in zip(words, read, strict=True) for found in several))
+        rows = {word: outcome.ok for word, outcome in steps if isinstance(outcome, Ok)}
+        refused = tuple((word, outcome.error) for word, outcome in steps if isinstance(outcome, Error))
+        lost = {own.word: own for own in reversed(self.accounts) if own.word not in rows and any(f"{own.word}#".startswith((f"{word}#", f"{word}/")) for word, _ in refused)}
+        unread = {Side.CANDIDATE: "as this study showed it, its pictures not being on this machine"}
+        return (*rows.values(), *((self.plan(own, unread, own.lacking), own) for own in lost.values())), tuple({tuple(fault.message for fault in faults): faults for _, faults in refused}.values())
+
+    def resumed(self, row: Prepared, /) -> tuple[Plan, Comparison | Prepared]:
+        """Goes on with the account the study holds of the same thing, where it can, under a plan of what is left to do.
+
+        It can once nobody has a question left or all its pictures are on this machine. Where some are gone, those a
+        judge is still to see lie in the study, and drawing them again helps only as long as this version of the
+        program draws the same ones, since another drawing is another picture.
         """
-        settings = self.study.settings
-        catalog = settings.sources.catalog(self.cache, medium=settings.medium, width=settings.width, rate=settings.rate)
-        read = await gathered(*(to_thread.run_sync(catalog.subjects, word) for word in self.study.candidates))
-        found = tuple((word, outcome) for word, outcomes in zip(self.study.candidates, read, strict=True) for outcome in outcomes)
-        subjects = {outcome.ok.word: outcome.ok for _, outcome in found if isinstance(outcome, Ok)}
 
-        files = sorted(self.home.glob("comparisons/*/comparison.json"), key=lambda file: file.stat().st_mtime)
-        accounts = tuple(copy.replace(outcome.ok, home=str(self.home)) for file in files if isinstance(outcome := Comparison.account(file.parent).read(), Ok))
+        def holds(own: Comparison, /) -> bool:
+            waiting = tuple(session for judge in self.judges for session in questions(own) if not judge.answered(session))
+            gone = {source for source, file in own.rasters.items() if not Path(file).is_file()}
+            kept = all(path.is_file() for session in waiting for path in session.files(self.home).values())
+            return not (waiting and gone) or (kept and not gone <= row.comparison.rasters.keys())
 
-        def foreseen(subject: Subject, /) -> Outcome[tuple[Prepared | None, Plan, Comparison]]:
-            stated = partial(prepared, study=self.study.name, home=self.home, selection=settings)
-            read = opposed(catalog, subject, settings.reference).bind(lambda held: stated(*held, library))
-            return read.map(lambda row: _resumed(row, accounts)).map(lambda row: (row, self.planned(row.shown, row), row.shown))
+        step = next(filter(holds, (row.resumed(own) for own in self.accounts if own.digest == row.comparison.digest)), row)
+        return self.plan(step, row.described, row.lacking, captured=sum(len(own.frames) for own in row.captured.values())), step
 
-        with settings.sources.snapshot() as library:
-            ready = tuple(zip(subjects, await gathered(*(_apart(subject.name, partial(to_thread.run_sync, foreseen, subject)) for subject in subjects.values())), strict=True))
-        rows = {word: outcome.ok for word, outcome in ready if isinstance(outcome, Ok)}
-        refused = tuple((word, outcome.error) for word, outcome in (*found, *ready) if isinstance(outcome, Error))
-        lost = tuple(own for word, own in {own.word: own for own in accounts}.items() if word not in rows and any(word == other or word.startswith((f"{other}#", f"{other}/")) for other, _ in refused))
-        return (*rows.values(), *((None, self.planned(own), own) for own in lost)), tuple({tuple(fault.message for fault in faults): faults for _, faults in refused}.values())
-
-    def planned(self, shown: Comparison, row: Prepared | None = None, /) -> Plan:
+    def plan(self, step: Comparison | Prepared, described: Mapping[Side, str], lacking: tuple[str, ...], /, *, captured: int = 0) -> Plan:
         """Says what is known of a comparison, what is left to draw of its sides and what is left to ask."""
-        left, independent = {judge.name: workload((shown,), judge) for judge in self.judges}, len({judge.model.casefold() for judge in self.judges})
-        sides = () if row is None else tuple("" if side is None else side.source.described(side.medium) for side in (row.candidate, row.reference))
-        candidate, reference = sides or ("as this study showed it, its pictures not being on this machine", "")
+        match step:
+            case Prepared(comparison=shown):
+                drawn = sum(len(window.frames) for _, windows in step.drawings.values() for window in windows)
+            case shown:
+                drawn = 0
+        left, independent = {judge.name: workload((shown,), judge.answered) for judge in self.judges}, len({judge.model.casefold() for judge in self.judges})
         return Plan(
             subject=shown.subject,
             medium=shown.medium,
-            candidate=candidate,
-            reference=reference,
-            captured=0 if row is None else sum(len(held.frames) for held in row.captured.values()),
-            drawn=sum(len(window.frames) for _, windows in row.drawings.values() for window in windows) if row is not None and self.draws(row) else 0,
+            candidate=described[Side.CANDIDATE],
+            reference=described.get(Side.REFERENCE, ""),
+            captured=captured,
+            drawn=drawn,
             pairs=shown.beside,
             judges=left,
             each=workload((shown,)),
@@ -223,7 +228,7 @@ class Round(msgspec.Struct, frozen=True, kw_only=True):
             lacking=(
                 *((f"{shown.medium.judges} judges, each a person or a model of its own, and {independent} named",) if 0 < independent < shown.medium.judges else ()),
                 *self.unable(left),
-                *(shown if row is None else row).lacking,
+                *lacking,
             ),
         )
 
@@ -231,50 +236,43 @@ class Round(msgspec.Struct, frozen=True, kw_only=True):
         """Says why judges with questions left cannot be asked."""
         return tuple(fault.message for judge in self.judges if left[judge.name].questions for faults in judge.closed for fault in faults)
 
-    def opening(self, rows: tuple[tuple[Prepared | None, Plan, Comparison], ...], /) -> tuple[str, ...]:
-        """Says before anything is drawn or anybody is asked what a run will do and what its judges will get, nothing where no comparison reads."""
-        drawn, shown = sum(plan.drawn for _, plan, _ in rows), tuple(comparison for *_, comparison in rows)
-        left = {judge.name: workload(shown, judge) for judge in self.judges}
-        nobody = f"nobody is asked without --judge: {' or '.join((*(client for client in Client if client.key), 'anyone you name'))} would get {_load(workload(shown))}"
-        lines = (
+    def opening(self, rows: tuple[tuple[Plan, Comparison | Prepared], ...], /) -> tuple[str, ...]:
+        """Says before anything is drawn or anybody is asked what a run will do and what its judges will get."""
+        drawn, shown = sum(plan.drawn for plan, _ in rows), tuple(step.comparison if isinstance(step, Prepared) else step for _, step in rows)
+        left = {judge.name: workload(shown, judge.answered) for judge in self.judges}
+        nobody = f"nobody is asked without --judge: {' or '.join((*(client for client in Client if client.key), 'anyone you name'))} would get {workload(shown)}"
+        return (
             f"{self.study.name} in {self.home}: {len(rows)} comparison{'' if len(rows) == 1 else 's'}, {drawn} picture{'' if drawn == 1 else 's'} to draw",
-            *(tuple(f"{judge}: {_load(usage)}" for judge, usage in left.items()) or (nobody,)),
+            *(tuple(f"{judge}: {usage}" for judge, usage in left.items()) or (nobody,)),
             *self.unable(left),
         )
-        return lines if rows else ()
 
     # --- [GRADES]
 
-    def draws(self, row: Prepared, /) -> bool:
-        """Whether a machine has to draw for it: nobody has yet, or pictures somebody is still to be asked about are gone."""
-        return bool(row.drawings) and (row.kept is None or (not row.whole and any(workload((row.kept,), judge).questions for judge in self.judges)))
-
-    async def graded(self, row: Prepared | None, shown: Comparison, machine: Outcome[Renderer | None], /) -> Outcome[Grade]:
+    async def graded(self, step: Comparison | Prepared, /) -> Outcome[Grade]:
         """Takes one comparison to its grade: drawn where it has to be, kept, judged and recorded, or given no number and kept nowhere where nobody judges."""
-        if row is None or (row.kept is not None and not self.draws(row)):
-            return await self.judged(shown)
-        match machine:
-            case Ok(Renderer() as renderer):
-                drawn = completed(await gathered(*starmap(renderer.drawn, row.drawings.values())))
-            case Error(faults) if row.drawings:
-                return Error(faults)
-            case _:
-                drawn = Ok(())
-        finish = row.completed
-        return await (await to_thread.run_sync(lambda: drawn.bind(finish))).abind(self.judged)
 
-    async def judged(self, comparison: Comparison, /) -> Outcome[Grade]:
-        """Asks the judges what they have not answered yet and records the grade, or says without a judge how far the numbers stand apart."""
-        if not self.judges:
-            return Ok(Decision(comparison=comparison, judgments=()).grade(datetime.now(UTC)))
-        return await to_thread.run_sync(self.settled, comparison, await consulted(comparison, self.judges))
+        async def judged(own: Comparison, /) -> Outcome[Grade]:
+            decision = Decision(comparison=own, judges=await consulted(own, self.judges), history=self.history)
+            return await to_thread.run_sync(self.settled, decision)
 
-    def settled(self, comparison: Comparison, judgments: tuple[Judgment, ...], /) -> Outcome[Grade]:
+        match step:
+            case Prepared(drawings=drawings):
+                evidence = completed(await gathered(*(self.drawn(*held) for held in drawings.values())))
+                return await (await to_thread.run_sync(lambda: evidence.bind(step.completed))).abind(judged)
+            case own:
+                return await judged(own)
+
+    async def drawn(self, drawing: Drawing, windows: tuple[Window, ...], /) -> Outcome[Evidence]:
+        """Has windows of a surface drawn, by a machine opened for the first one."""
+        return await (await self.machine()).abind(lambda renderer: renderer.drawn(drawing, windows))
+
+    def settled(self, decision: Decision, /) -> Outcome[Grade]:
         """Records a grade unless the study already gave the same one."""
-        own = Decision(comparison=comparison, judgments=judgments, history=self.history).grade(datetime.now(UTC))
-        match next((earlier for earlier in reversed(self.history) if (earlier.study, earlier.digest) == (own.study, own.digest)), None):
-            case Grade(at=at) as prior if prior == copy.replace(own, at=at):
-                return Ok(prior)
+        own = decision.grade(datetime.now(UTC))
+        match tuple(earlier for earlier in self.history if (earlier.study, earlier.digest) == (own.study, own.digest))[-1:]:
+            case (Grade(at=at) as earlier,) if earlier == copy.replace(own, at=at):
+                return Ok(earlier)
             case _:
                 return appended(own, *self.records)
 
@@ -285,7 +283,14 @@ class Round(msgspec.Struct, frozen=True, kw_only=True):
 
 
 async def compare(
-    *candidates: str, settings: Settings = Settings(), study: str | None = None, plan: bool = False, record: Path | None = None, machines: Machines | None = None, folders: Folders
+    *candidates: Annotated[str, Parameter(converter=_word)],
+    settings: Settings = Settings(),
+    sources: Sources | None = None,
+    study: str | None = None,
+    plan: bool = False,
+    record: Path | None = None,
+    machines: Machines | None = None,
+    folders: Folders,
 ) -> AsyncGenerator[Outcome[Grade | Calibration | Plan]]:
     """Compare made things with real ones, have judges grade both without their names, and record each grade.
 
@@ -297,6 +302,7 @@ async def compare(
         candidates: Pictures, clips, folders holding the pictures or maps of one thing, capture manifests, comparison lists, titles of the library, presets or design JSON.
             `stone#granite` is one row of a list, and `oak.jpg#80cm,photograph,raking` says what a person knows of a picture: its length across, what it is, its light, its view, and `pieces` where each picture of a folder shows another piece.
         settings: What the study compares by.
+        sources: Where a word is looked up.
         study: Name of the study, or its folder where somebody sent it. A name already used goes on with what it compares and with its judges, and each option typed beside it takes the place of its own.
         plan: Say what each candidate is read as, what will be drawn and what a complete grade lacks, and stop there.
         record: File each grade is added to and read from, beside `grades.jsonl` in the state folder.
@@ -313,108 +319,55 @@ async def compare(
             case Ok(()):
                 yield Error(Fault.of(Reason.ABSENT, own, "Compare with `mahak CANDIDATE --reference REFERENCE`", member="grade"))
             case Ok(held):
-                for line in (*standing(held), *scales(held).values()):
+                for line in (*standing(held), *scales(held)):
                     yield Ok(line)
-            case Error(faults):
-                yield Error(faults)
+            case Error() as refused:
+                yield refused
         return
     home, call = _called(folders.state / "studies", study, candidates, settings.reference)
     beside = home / "grades.jsonl"
 
+    @functools.cache
+    async def machine() -> Outcome[Renderer]:
+        return await (machines or Machines()).opened(folders.cache)
+
     def seated(history: tuple[Grade, ...], opened: Study, /) -> Outcome[Round]:
+        """Seats the judges. A run without one records nothing, and holds nothing earlier judges gave against a comparison."""
         judges = panel(opened.settings.judge, home).map_error(partial(_followed, "`--judge` names others in their place"))
         saved = judges.bind(lambda held: Ok(held) if plan else Study.file(home).write(opened).map(lambda _: held))
-        return saved.map(lambda held: Round(study=opened, home=home, judges=held, history=history, records=(given, beside), cache=folders.cache))
+        earlier, records = (history, (given, beside)) if opened.settings.judge else ((), ())
+        return saved.map(
+            lambda held: Round(study=opened, home=home, accounts=_accounts(home), judges=held, history=earlier, records=records, cache=folders.cache, machine=machine)
+        )
 
-    match combined(recorded(own, given, beside), Study.opened(home, candidates, settings, called=study is not None)).bind(seated):
-        case Error(stopped):
-            yield Error(stopped)
+    typed = Study(name=home.name, candidates=candidates, settings=settings, sources=sources or Sources())
+    match combined(recorded(own, given, beside), typed.opened(home, called=study is not None)).bind(seated):
+        case Error() as stopped:
+            yield stopped
             return
         case Ok(run):
             to_thread.current_default_thread_limiter().total_tokens = 8
 
     halted = partial(_followed, f"Once that is mended, `mahak --study {call}` goes on with it")
-    rows, refused = await run.prepared()
+    rows, refused = await run.planned()
     for faults in refused:
         yield Error(faults if plan else halted(faults))
-    sys.stderr.writelines(f"{line}\n" for line in run.opening(rows))
+    sys.stderr.writelines(f"{line}\n" for line in run.opening(rows) if rows)
     if plan:
-        for _, foreseen, _ in rows:
+        for foreseen, _ in rows:
             yield Ok(foreseen)
         return
 
-    machine = await (machines or Machines()).opened(folders.cache) if any(row is not None and run.draws(row) for row, *_ in rows) else Ok(None)
-
-    async def reached(row: Prepared | None, shown: Comparison, /) -> tuple[str, Outcome[Grade]]:
-        return shown.subject, (await _apart(shown.subject, partial(run.graded, row, shown, machine))).map_error(halted)
+    async def reached(name: str, step: Comparison | Prepared, /) -> tuple[str, Outcome[Grade]]:
+        return name, (await _apart(name, partial(run.graded, step))).map_error(halted)
 
     left: list[str] = []
-    async with finished(partial(reached, row, shown) for row, _, shown in rows) as results:
+    async with finished(partial(reached, foreseen.subject, step) for foreseen, step in rows) as results:
         async for name, outcome in results:
-            left.extend((name,) if isinstance(outcome, Error) or any(scores.lacking for scores in outcome.ok.judges.values()) else ())
+            left.extend((name,) if isinstance(outcome, Error) or any(judgment.lacking for judgment in outcome.ok.judges.values()) else ())
             yield outcome  # ruff: ignore[yield-in-context-manager-in-async-generator]
     ends = ((left, f"`mahak --study {call}` goes on with {', '.join(left)}"), (rows and not run.judges, f"`mahak --study {call} --judge NAME` has it judged"))
     sys.stderr.writelines(f"{line}\n" for applies, line in ends if applies)
-
-
-# --- [ACCOUNTS]
-
-
-def _resumed(row: Prepared, accounts: tuple[Comparison, ...], /) -> Prepared:
-    """Goes on with the account a study holds of a comparison: the one planned alike, or the last of its word while both sides are still the same things, though this version of the program plans or draws them another way, so that no answer is lost to it.
-
-    For the second, captured files have to be the same and stated the same, and a drawn side made of the same files, or of
-    the same designs at the same commit of the native library. Uncommitted changes there share a name whatever they hold,
-    so they never tell that nothing changed. What a judge sees also has to be on this machine, as another drawing is
-    another picture.
-
-    Returns:
-        The row over the account, under the names and the files of today and with nothing left to draw where it was planned another way, or the row as it was planned anew.
-    """
-    now, made = row.comparison, grouped((side, drawing) for (side, _), (drawing, _) in row.drawings.items())
-
-    def shown(comparison: Comparison, /) -> frozenset[object]:
-        return frozenset((frame.file, frame.columns, frame.rows) if frame.side in made else copy.replace(frame, gain=1.0) for frame in comparison.frames if not frame.crop)
-
-    def same(side: Side, own: Comparison, /) -> bool:
-        match made.get(side, ()):
-            case (Drawing(files=files, provenance=origin), *_) if files and now.origins[side].input == own.origins[side].input:
-                short, full = sorted((origin.revision, own.origins[side].revision), key=len)
-                return own.sources[side] == now.sources[side] or (bool(short) and "-" not in full and full.startswith(short))
-            case _:
-                return own.sources[side] == now.sources[side]
-
-    def alike(own: Comparison, /) -> bool:
-        stated = ((held.word, held.medium, held.seed, held.thickness, held.anchor, held.sources.keys()) for held in (own, now))
-        return next(stated) == next(stated) and shown(now) <= shown(own) and all(same(side, own) for side in now.sources)
-
-    exact = next((own for own in accounts if own.digest == now.digest and {frame.file for frame in now.frames if not frame.crop} <= own.pictures.keys()), None)
-    held = exact or next(filter(alike, reversed(accounts)), None)
-    if held is None:
-        return row
-    files = {source: file for evidence in row.captured.values() for source, file in evidence.rasters.items()}
-    origins = {**held.origins, **{side: now.origins[side] for side in row.captured}}
-    kept = copy.replace(held, subject=now.subject, word=now.word, families=now.families, missing=now.missing, origins=origins, rasters={**held.rasters, **files})
-    if exact is not None:
-        return copy.replace(row, kept=kept)
-    seen = all(path.is_file() for session in Questions.of(kept).blind for path in session.files(Path(kept.home) / "pictures").values())
-    resumed = copy.replace(row, comparison=kept, kept=kept, drawings={})
-    return resumed if seen or resumed.whole else row
-
-
-# --- [LINES]
-
-
-def _load(usage: Usage, /) -> str:
-    """Says how much is left to ask."""
-    return f"{usage.questions} questions with {usage.pictures} pictures" if usage.questions else "nothing left to ask"
-
-
-def _followed(advice: str, faults: Faults, /) -> Faults:
-    """Ends some faults with what to do next."""
-    *most, last = faults
-    first, *rest = [*most, copy.replace(last, cause=advice if last.cause is None else f"{str(last.cause).rstrip('. ')}. {advice}")]
-    return first, *rest
 
 
 async def _apart[T](name: str, step: Callable[[], Awaitable[Outcome[T]]], /) -> Outcome[T]:
@@ -427,10 +380,16 @@ async def _apart[T](name: str, step: Callable[[], Awaitable[Outcome[T]]], /) -> 
     return outcome.map_error(partial(owned, name))
 
 
+def _followed(advice: str, faults: Faults, /) -> Faults:
+    """Ends some faults with what to do next."""
+    first, *rest = (*faults[:-1], copy.replace(faults[-1], cause=". ".join(filter(None, (str(faults[-1].cause or "").rstrip(". "), advice)))))
+    return first, *rest
+
+
 # --- [WORDS]
 
 
-def _called(studies: Path, study: str | None, candidates: tuple[str, ...], reference: str | None, /) -> tuple[Path, str]:
+def _called(studies: Path, study: str | None, words: tuple[str, ...], reference: str | None, /) -> tuple[Path, str]:
     """Finds the folder of a study and what calls it again: a name in the state folder, a folder by its path or, where nobody names one, a name every run of the same words comes back to."""
     match study:
         case str() if len(Path(study).parts) > 1 or Study.file(Path(study)).path.is_file():
@@ -439,22 +398,19 @@ def _called(studies: Path, study: str | None, candidates: tuple[str, ...], refer
         case str():
             return studies / study, shlex.quote(study)
         case None:
-            words = tuple(map(_lasting, candidates))
             first = Path(words[0].partition("#")[0])
             title = re.sub(r"[^\w+.]+", "-", first.parent.name if first.name == LIST else first.stem).strip("-.")[:40]
-            name = "-".join(filter(None, (title, named(words, None if reference is None else _lasting(reference))[:6])))
+            name = "-".join(filter(None, (title, named(words, reference)[:6])))
             return studies / name, name
 
 
-def _lasting(word: str, /) -> str:
-    """Spells a word that names a file so that it names it from any folder, with the row or the size behind it."""
-    place, mark, said = (word, "", "") if Path(word).expanduser().exists() else word.partition("#")
-    path = Path(place).expanduser()
-    return f"{spelled(path.resolve())}{mark}{said}" if path.exists() else word
+def _accounts(home: Path, /) -> tuple[Comparison, ...]:
+    """Reads the accounts a study holds of its comparisons, the latest first, without those another version of the program wrote in a form of its own."""
+    files = sorted(home.glob("comparisons/*/comparison.json"), key=lambda file: file.stat().st_mtime, reverse=True)
+    return tuple(copy.replace(own, home=str(home)) for file in files for own in Comparison.account(file.parent).read().to_option().to_list())
 
 
 def _over[S: (Settings, Sources)](held: S, typed: S, /) -> S:
     """Lays the options typed over those a study holds."""
     plain = type(typed)()
-    stated = {option.name: value for option in fields(typed) if (value := getattr(typed, option.name)) != getattr(plain, option.name)}
-    return replace(held, **{name: _over(getattr(held, name), value) if isinstance(value, Sources) else value for name, value in stated.items()})
+    return replace(held, **{option.name: value for option in fields(typed) if (value := getattr(typed, option.name)) != getattr(plain, option.name)})

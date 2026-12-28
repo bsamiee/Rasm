@@ -11,8 +11,8 @@ import numpy
 
 from rasm.mahak.rubric.attributes import Attribute
 from rasm.mahak.rubric.media import Medium
-from rasm.mahak.views.frames import differences, FACTORS, Frame, Side, spanned
-from rasm.mahak.views.shots import CROP, taken_in
+from rasm.mahak.views.frames import differences, Factor, Frame, Side, spanned, taken_in
+from rasm.mahak.views.shots import CROP
 from rasm.records.iterables import grouped
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -52,23 +52,20 @@ class Coverage(msgspec.Struct, frozen=True, kw_only=True):
         def titled(frame: Frame, /) -> str:
             return "/".join(frame.names) or ("the clip" if frame.moving else called.get(frame.source, "a picture"))
 
-        seen = tuple(
-            (own, tuple((frame, said, factor.holds) for frame, beside in ((own, other), (other, own)) for factor in FACTORS for said in factor.doubts(frame, medium, beside)))
-            for own, other in matching.pairs
-            if not own.crop
-        )
+        whole = tuple(pair for pair in matching.pairs if not pair[0].crop)
+        seen = tuple((own, tuple((frame, said, holds) for frame, beside in ((own, other), (other, own)) for said, holds in frame.doubts(medium, beside))) for own, other in whole)
         settled = frozenset(attribute for own, doubts in seen for attribute in own.attributes if all(attribute not in holds for *_, holds in doubts))
         left = grouped(((said, frozenset(holds) - settled), frame) for own, doubts in seen for frame, said, holds in doubts if not settled.issuperset(own.attributes.intersection(holds)))
         unmet = tuple(frame for frame in matching.alone if frame.side is Side.REFERENCE)
-        lone = grouped((frame.width is None and medium.scaled, titled(frame)) for frame in unmet)
+        lone = grouped((", which states no width to draw it by" if medium.scaled and Factor.WIDTH in frame.unknown else "", titled(frame)) for frame in unmet)
         shown = frozenset(attribute for frame in (*(own for own, _ in seen), *(own for own, _, _ in matching.apart), *unmet) for attribute in frame.attributes)
         return cls(
             settled=settled,
             lacking=(
                 *(f"both sides differ in {listed(causes)}, in {names}" for names, causes in dict.fromkeys((titled(own), causes) for own, _, causes in matching.apart)),
-                *(f"{Side.CANDIDATE} shows nothing beside {counted(names)} of the {Side.REFERENCE}{', which states no width to draw it by' if unscaled else ''}" for unscaled, names in lone.items()),
+                *(f"{Side.CANDIDATE} shows nothing beside {counted(names)} of the {Side.REFERENCE}{unscaled}" for unscaled, names in lone.items()),
                 *(f"{listed(sorted(frame.side for frame in held))}: {said}, in {counted(map(titled, held))}, which leaves {worded(kept)} open" for (said, kept), held in left.items()),
-                *asked(medium, frozenset(Attribute) - shown, thickness=thickness),
+                *asked(medium, frozenset(Attribute) - shown, opaque=thickness is None),
             ),
             scope=scoped(own for own, _ in seen),
         )
@@ -100,20 +97,14 @@ def matched(frames: Iterable[Frame], called: Mapping[str, str] = {}, /) -> Match
     def unlike(own: Frame, other: Frame, /) -> Iterator[tuple[int, ...]]:
         """Counts what two pictures do not share, where they can stand beside each other."""
         view, light, channel, setting, place, moving, crop = (first != second for first, second in zip(own.track, other.track, strict=True))
-        if not (channel or moving) and (None in {own.view, other.view} or not (view or setting or place or crop or (light and None not in {own.light, other.light}))):
+        if not (channel or moving) and (None in {own.view, other.view} or not (view or setting or place or crop or (light and own.light and other.light))):
             yield view + light + setting + crop, called.get(own.source) != called.get(other.source), place, len(differences(own, other))
 
     ranked = sorted((*apart, at, nth) for at, own in enumerate(made) for nth, other in enumerate(real) for apart in unlike(own[0], other[0]))
     partners = reduce(paired, ranked, dict[int, int]())
     met = tuple((made[own], real[other], differences(made[own][0], real[other][0])) for own, other in partners.items())
     return Matching(
-        pairs=tuple(
-            shared(*pair)
-            for own, other, apart in met
-            if not apart
-            for pair in (timed(own, other) if own[0].moving else ((own[0], other[0]),))
-            if (pair[0].source != pair[1].source or not pair[0].source) and not differences(*pair)
-        ),
+        pairs=tuple(shared(*pair) for own, other, apart in met if not apart for pair in timed(own, other) if (pair[0].source != pair[1].source or not pair[0].source) and not differences(*pair)),
         apart=tuple((own[0], other[0], apart) for own, other, apart in met if apart),
         alone=(*(track[0] for at, track in enumerate(made) if at not in partners), *(track[0] for at, track in enumerate(real) if at not in partners.values())),
     )
@@ -124,7 +115,7 @@ def matched(frames: Iterable[Frame], called: Mapping[str, str] = {}, /) -> Match
 
 def tracks(frames: Iterable[Frame], /) -> tuple[tuple[Frame, ...], ...]:
     """Gathers some frames into stills and clips, the pictures of a clip in the order they are shown."""
-    return tuple(tuple(sorted(track, key=lambda frame: (frame.time or 0.0, frame.index or 0))) for track in grouped((frame.track, frame) for frame in frames).values())
+    return tuple(tuple(sorted(track, key=lambda frame: (frame.time, frame.index))) for track in grouped((frame.track, frame) for frame in frames).values())
 
 
 def watched[T](pictures: tuple[T, ...], /) -> tuple[T, ...]:
@@ -136,17 +127,19 @@ def watched[T](pictures: tuple[T, ...], /) -> tuple[T, ...]:
 
 
 def timed(own: tuple[Frame, ...], other: tuple[Frame, ...], /) -> Iterator[tuple[Frame, Frame]]:
-    """Finds the picture of a made clip at each moment of a recorded one that is looked at, both at the cadence of the slower and as long as the shorter."""
-    rates = tuple(track[0].rate for track in (own, other) if track[0].time is not None and track[0].rate is not None)
-    slower, step = (min(rates), round(rates[1] / min(rates))) if len(rates) == len(Side) else (None, 1)
+    """Finds the picture of a made clip at each moment of a recorded one that is looked at, both at the cadence of the slower and as long as the shorter. Pictures go by their number where a side states no cadence, as two stills do."""
+    first, second = own[0], other[0]
+    numbered = not first.moving or Factor.CADENCE in first.unknown | second.unknown
+    slower = first.rate if numbered else min(first.rate, second.rate)
+    step = 1 if numbered else round(second.rate / slower)
 
     def moment(frame: Frame, /) -> float:
-        return frame.time * slower if slower is not None and frame.time is not None else float(frame.index or 0)
+        return float(frame.index) if numbered else frame.time * slower
 
     for frame in watched(tuple(frame for frame in other[::step] if moment(frame) <= moment(own[-1]) + 0.5)):
         near = min(own, key=lambda held: abs(moment(held) - moment(frame)))
         if abs(moment(near) - moment(frame)) <= 0.5:
-            yield copy.replace(near, rate=slower or near.rate), frame
+            yield copy.replace(near, rate=slower), frame
 
 
 # --- [CROPS]
@@ -158,9 +151,9 @@ def shared(first: Frame, second: Frame, /) -> tuple[Frame, Frame]:
     Returns:
         Both pictures at one scale and size, or as wholes of one shape and no width where either states none.
     """
-    whole = first.width is None or second.width is None
-    own, other = (copy.replace(frame, width=None) if whole else frame for frame in (first, second))
-    pitches = tuple((frame.width or 1.0) / frame.columns for frame in (own, other))
+    unscaled = Factor.WIDTH in first.unknown | second.unknown
+    own, other = (copy.replace(frame, width=1.0, unknown=frame.unknown | {Factor.WIDTH}) if unscaled else frame for frame in (first, second))
+    pitches = tuple(frame.width / frame.columns for frame in (own, other))
     wide, high = (min(count * pitch for count, pitch in zip(counts, pitches, strict=True)) for counts in ((own.columns, other.columns), (own.rows, other.rows)))
     columns = max(1, math.floor(wide / max(pitches) + 1e-6))
     rows = max(1, round(columns * high / wide))
@@ -197,28 +190,22 @@ def cut_alike[P: tuple[Frame, ...]](view: P, squares: Iterable[tuple[int, int, i
 # --- [COVERAGE]
 
 
-def asked(medium: Medium, attributes: frozenset[Attribute], /, *, thickness: float | None) -> Iterator[str]:
+def asked(medium: Medium, attributes: frozenset[Attribute], /, *, opaque: bool) -> Iterator[str]:
     """Names the fewest pictures that show some attributes, the one that shows most of them first."""
-    taken = (condition for view in medium.views for condition in taken_in(view, opaque=thickness is None) if condition.channel is None)
-    match max(taken, key=lambda condition: (len(attributes.intersection(condition.shot.attributes)), len(condition.shot.attributes)), default=None):
-        case condition if condition is not None and (gained := attributes.intersection(condition.shot.attributes)):
-            across = f", {condition.shot.across:g} m across" if condition.shot.across is not None else ""
-            yield f"nothing shows {worded(gained)}, which one {'picture' if condition.shot.rate is None else 'clip'} of each side in {'/'.join(condition.names)}{across} would"
-            yield from asked(medium, attributes - gained, thickness=thickness)
-        case _:
-            return
+    taken = tuple(held for view in medium.views for held in taken_in(view, opaque=opaque) if held.channel is None)
+    best = max(taken, key=lambda held: (len(attributes.intersection(held.shot.attributes)), len(held.shot.attributes)))
+    if gained := attributes.intersection(best.shot.attributes):
+        across = f", {best.shot.across:g} m across" if best.shot.across else ""
+        yield f"nothing shows {worded(gained)}, which one {'clip' if best.shot.rate else 'picture'} of each side in {'/'.join(best.names)}{across} would"
+        yield from asked(medium, attributes - gained, opaque=opaque)
 
 
 def scoped(frames: Iterable[Frame], /) -> str:
     """Says what a claim from some pictures covers: the widths, the finest pixel and the lights."""
     held = tuple(frames)
     finest = min((frame.pitch for frame in held if frame.pitch is not None), default=None)
-    lights = tuple(dict.fromkeys(frame.light for frame in held if frame.light is not None))
-    return ", ".join((
-        *filter(None, (spanned(held),)),
-        *(f"down to {1000.0 * pitch:.2g} mm a pixel" for pitch in (finest,) if pitch is not None),
-        *(f"in {listed(names)}" for names in (lights,) if names),
-    ))
+    lights = listed(filter(None, (frame.light for frame in held)))
+    return ", ".join(filter(None, (spanned(held), "" if finest is None else f"down to {1000.0 * finest:.2g} mm a pixel", f"in {lights}" if lights else "")))
 
 
 def counted(names: Iterable[str], /) -> str:
