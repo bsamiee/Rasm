@@ -179,7 +179,14 @@ class UnwrappedMesh(MeshBody, frozen=True, kw_only=True, eq=False):
 
     @classmethod
     def of(
-        cls, mesh: bpy.types.Mesh, uv_map: bpy.types.MeshUVLoopLayer, /, *, stretch: NDArray[numpy.float64] | None = None, slots: int | None = None, rows: Mapping[str, NDArray[numpy.int32]] | None = None
+        cls,
+        mesh: bpy.types.Mesh,
+        uv_map: bpy.types.MeshUVLoopLayer,
+        /,
+        *,
+        stretch: NDArray[numpy.float64] | None = None,
+        slots: int | None = None,
+        rows: Mapping[str, NDArray[numpy.int32]] | None = None,
     ) -> Self:
         """Reads a mesh in meters or under a stretch into meters, a face past the last slot wearing that one as it does in a render."""
         rows = rows or _corner_rows(mesh)
