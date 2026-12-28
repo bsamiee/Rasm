@@ -160,16 +160,19 @@ auto Commission::of(Plan& plan, const imaging_mosaic& work) -> Commission {
                 .contrast = work.contrast,
                 .cuts = work.cuts,
                 .fitting = work.fitting,
-                .leading = work.leading},
+                .leading = work.leading,
+                .numbers = 0U},
         .finer = finer
     };
 }
 
 auto summed(Plan& plan, const Commission& order, imaging_mosaic_summed what, const scheduling_resource& read, std::vector<Resource> resources, const scheduling_resource& table) -> Resource {
-    const auto sums = plan.scratch(scheduling::buffer(std::uint64_t{table.extent[0]} * table.extent[1] * sizeof(imaging_mosaic_sum), true));
+    auto laying = order.laying;
+    laying.numbers = table.extent[0] * table.extent[1];
+    const auto sums = plan.scratch(scheduling::buffer(std::uint64_t{laying.numbers} * sizeof(imaging_mosaic_sum), true));
     plan.update({.function = "imaging_mosaic_sums", .grid = {(read.extent[0] + imaging_mosaic_strip - 1U) / imaging_mosaic_strip, read.extent[1], 1U}, .cut = scheduling_axis_flags_all},
         sums,
-        {.resources = std::move(resources), .records = {Record{order.laying}}, .constants = {constant(mosaic_constant_summed, what)}});
+        {.resources = std::move(resources), .records = {Record{laying}}, .constants = {constant(mosaic_constant_summed, what)}});
     return sums;
 }
 
@@ -257,9 +260,10 @@ auto cut(Plan& plan, const Commission& order) -> Laid {
 
 // --- [NUMBERED_PIECES]
 
+constexpr auto numbers_across = 4096U;
+
 auto numbered_colors(const imaging_mosaic& work) -> scheduling_resource {
-    constexpr auto widest = 4096U;
-    const auto width = std::clamp(work.numbers, 1U, widest);
+    const auto width = std::clamp(work.numbers, 1U, numbers_across);
     return colors_of(width, (work.numbers + width - 1U) / width);
 }
 
@@ -321,7 +325,7 @@ auto carried(const imaging_mosaic& work, const scheduling_request& request) -> s
         supplies(request, imaging_mosaic_role_tesserae, "tesserae", part && cuts),
         supplies(request, imaging_mosaic_role_drawing, "drawing", !brought && !measured),
         supplies(request, imaging_mosaic_role_points, "points", pointed),
-        within("numbers", work.numbers, measured ? 0.0 : 1.0, std::numeric_limits<std::int32_t>::max()),
+        within("numbers", work.numbers, measured ? 0.0 : 1.0, double{numbers_across} * grid_longest_side),
         within("texels", std::min(work.texels.x, work.texels.y), pointed || (cuts && stood) ? 1.0 : 0.0, widest),
         within("size", measured ? double{work.size} : pixel, pixel, longest),
         within("proportion", measured ? double{work.proportion} : 1.0, 1.0 / proportions, proportions),
