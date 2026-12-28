@@ -105,6 +105,53 @@ template <typename Bent>
     output.write(present(place) ? colored(place) : float4(0.0F), pixel);
 }
 
+[[kernel]] void viewport_lit(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    const viewport::Surface_textures given,
+    const metal::texture2d<float, metal::access::read> light [[texture(5)]],
+    const metal::texture2d<float, metal::access::read> light_depths [[texture(6)]],
+    const metal::texture2d<uint, metal::access::read> light_identities [[texture(7)]],
+    const metal::texture2d<float, metal::access::read> tint [[texture(8)]],
+    const metal::texture2d<float, metal::access::read> scene [[texture(9)]],
+    const constant viewport_lighting& settings [[buffer(0)]]) {
+    struct Taken {
+        float3 color;
+        float weight;
+    };
+
+    constexpr uint taps = 4U;
+    const uint2 pixel = grid_position();
+    const viewport_lighting lighting = settings;
+    const shading_camera_view seen = lighting.light;
+    const viewport::Surfaces<viewport::View> surfaces = given.surfaces(lighting.camera);
+    const viewport::Surface surface = surfaces.at(pixel);
+    const bool covered = surface.coverage > 0.0F;
+    const float2 at = camera_pixel(seen, covered ? float4(surface.position, 1.0F) : float4(-surface.eye, 0.0F)).point - 0.5F;
+    const float2 last = float2(texture_extent(light)) - 1.0F;
+    const float reach = lighting.tolerance * surfaces.view.distance(surface.position);
+    const uint2 name = viewport_identity_packed(surface.identity);
+    const auto shows = [&](const uint2 texel) {
+        const float meters = seen.depth(light_depths.read(texel).r);
+        const auto joins = [&] {
+            const float3 place = world_point(seen, shading::sample_position(texel), meters);
+            return metal::isfinite(meters) && metal::abs(metal::dot(place - surface.position, surface.normal)) <= reach && metal::all(read_or(light_identities, texel, uint4(name, 0U, 0U)).xy == name);
+        };
+        return covered ? joins() : !metal::isfinite(meters);
+    };
+    const Taken taken = fold(Steps<taps>(metal::all(at > -1.0F && at < last + 1.0F) ? taps : 0U), Taken{float3(0.0F), 0.0F}, [&](const uint tap, const Taken held) {
+        const float2 corner = metal::floor(at) + float2(float(tap % 2U), float(tap / 2U));
+        const float2 share = 1.0F - metal::abs(corner - at);
+        const uint2 texel = uint2(metal::clamp(corner, 0.0F, last));
+        const float weight = metal::all(corner >= 0.0F && corner <= last) && shows(texel) ? share.x * share.y : 0.0F;
+        return weight > 0.0F ? Taken{held.color + weight * light.read(texel).rgb, held.weight + weight} : held;
+    });
+    const auto lit = [&] {
+        const float4 own = read_or(tint, pixel, float4(1.0F));
+        const float3 color = lighting.gain * taken.color / taken.weight;
+        return covered ? surface.coverage * float4(color * own.rgb, 1.0F) : lighting.surroundings * float4(color, 1.0F);
+    };
+    output.write(taken.weight > 0.0F ? lit() : read_or(scene, pixel, float4(0.0F)), pixel);
+}
+
 [[kernel]] void viewport_relieved(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const viewport::Surface_textures given,
     const metal::texture2d<float, metal::access::read> color [[texture(5)]],
