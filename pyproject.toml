@@ -434,12 +434,12 @@ members = [
 imaging-stubs       = { workspace = true }
 rasm-bindings       = { workspace = true }
 rasm-cli            = { workspace = true }
+rasm-fonts          = { workspace = true }
 rasm-foundry        = { workspace = true }
 rasm-records        = { workspace = true }
 rasm-solvers        = { workspace = true }
 rasm-telemetry      = { workspace = true }
 rasm-testing        = { workspace = true }
-rasm-typography     = { workspace = true }
 rasm-visual-effects = { workspace = true }
 refurb-taraz        = { workspace = true }
 

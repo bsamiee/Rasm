@@ -24,19 +24,19 @@ lazy from packaging.requirements import Requirement
 lazy from packaging.utils import canonicalize_name
 lazy import ufoLib2
 
+from rasm.fonts.checks import Finding
+from rasm.fonts.corpora import Corpus
+from rasm.fonts.metrics import VerticalMetrics
 from rasm.foundry.declaration import Faces, FontSet
 from rasm.records.hashes import ContentHash
-from rasm.typography.checks import Finding
-from rasm.typography.corpora import Corpus
-from rasm.typography.metrics import VerticalMetrics
+lazy from rasm.fonts import checks, fontspector
+lazy from rasm.fonts.builds import Build, built
+lazy from rasm.fonts.checks import Check, checked, ShapingTests
+lazy from rasm.fonts.compiled import CompiledFont
 lazy from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 lazy from rasm.records.files import atomic_write, read_bytes, RecordFile
 lazy from rasm.records.hashes import content_hash, file_hash
 lazy from rasm.records.iterables import reachable
-lazy from rasm.typography import checks, fontspector
-lazy from rasm.typography.builds import Build, built
-lazy from rasm.typography.checks import Check, checked, ShapingTests
-lazy from rasm.typography.compiled import CompiledFont
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
