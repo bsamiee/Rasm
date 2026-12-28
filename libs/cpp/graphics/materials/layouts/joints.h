@@ -163,14 +163,9 @@ MEANING("A joint filled by another surface over the share of the area it takes, 
 }
 
 [[gnu::always_inline]] inline auto material_pointing::bonded(const Surface_state held, const Surface_state wall) const -> Surface_state {
-    const auto strength = [&](const float3 middle, const float3 half_extent, const float3 along) {
-        const float2 lengthwise = 2.0F * half_extent.x * float2(along.x, -along.y);
-        const float2 upright = 2.0F * half_extent.y * float2(along.y, along.x);
-        return adhesion.mean(float2(middle.x, -middle.y), metal::float2x2(lengthwise, upright));
-    };
     const auto told = [&]() __attribute__((always_inline)) {
-        const float own = strength(held.unit.center, held.unit.half_extent, held.unit.along);
-        const float other = held.unit.neighbor.element != 0U ? strength(held.unit.neighbor_center, held.unit.neighbor_half_extent, held.unit.neighbor_along) : own;
+        const float own = over_unit(adhesion, held.unit.center, held.unit.half_extent, held.unit.along);
+        const float other = held.unit.neighbor.element != 0U ? over_unit(adhesion, held.unit.neighbor_center, held.unit.neighbor_half_extent, held.unit.neighbor_along) : own;
         const bool4 filled = uint4(held.unit.joints) == named || bool4(named == 0U);
         const float4 strengths = metal::select(float4(held.unit.adhesion), float4(float2(own), float2(other)), filled);
         const Surface_unit bound = with<&Surface_unit::adhesion>(wall.unit, metal::packed_float4(strengths));

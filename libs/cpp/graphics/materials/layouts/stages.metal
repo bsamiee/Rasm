@@ -414,6 +414,7 @@ MATERIAL_STAGE(material_pointing);
 MATERIAL_STAGE(material_joint_filler);
 MATERIAL_STAGE(material_bevel);
 MATERIAL_STAGE(material_shade_variation);
+MATERIAL_LOSS(material_lost_units);
 
 [[kernel, host_name("material_units_units_measured")]] void units_measured(
     const device material_units& stated [[buffer(0)]], constant material_unit_site& site [[buffer(1)]], device material_unit_measure& measure [[buffer(2)]]) {

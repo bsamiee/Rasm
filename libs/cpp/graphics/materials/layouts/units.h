@@ -10,6 +10,7 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/loss.h"
+#include "graphics/materials/slots.h"
 #include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
@@ -1068,6 +1069,13 @@ MEANING("Whether the gap beside a unit runs through the wall, so that no mortar 
 static inline auto site_in_view(const Surface_state& held) -> Surface_location {
     const Dual<2> worn = held.surroundings.worn;
     return worn.value > 0.0F ? sunk(held.site, worn) : held.site;
+}
+
+MEANING("Mean of what a guide answers over a whole unit on its wall") static inline auto over_unit(const material_guide& guide, const float3 middle, const float3 half_extent, const float3 along)
+    -> float {
+    const float2 lengthwise = 2.0F * half_extent.x * float2(along.x, -along.y);
+    const float2 upright = 2.0F * half_extent.y * float2(along.y, along.x);
+    return guide.mean(float2(middle.x, -middle.y), metal::float2x2(lengthwise, upright));
 }
 
 static inline auto from_corner(const Surface_state& held) -> Surface_location {

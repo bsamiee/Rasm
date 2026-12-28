@@ -1,12 +1,15 @@
 #pragma once
 
 #include "data/parameters/vectors.h"
+#include "graphics/materials/slots.h"
 #include "graphics/materials/stage.h"
+#include "graphics/materials/structure/constituents.h"
+#include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/primitives.h"
 #include "units.h"
 #ifdef __METAL_VERSION__
-#include "graphics/materials/structure/constituents.h"
+#include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
@@ -39,11 +42,70 @@ typedef struct ROLE(finish, 1.0F) material_shade_variation {
     STAGE
 } material_shade_variation;
 
+typedef struct ROLE(wear, 1.0F) SUBJECT(age) material_lost_units {
+    material_guide share PARAMETER(
+        parameter_unit_one, 0.0F, 1.0F, "Share of the units that is gone, read once for a whole unit. One that follows a place takes more of them there, as low down, along an edge or in the wet")
+        USUAL(0.0F, 0.2F);
+    uint32_t kind WORD("Name of the kind of unit that goes, as the soft one of two, every kind where none is stated");
+    packed_float2 gathering PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Length and height of wall over which one that goes takes others with it, 0 where each goes by itself")
+        USUAL(0.0F, 1.5F) PER_PIECE;
+    float likeness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far units that close go together, 0 for each by itself and 1 for all of them or none");
+    float depth PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its depth into the wall that broke away, the back of it staying in the socket. 1 leaves the bed it lay in") USUAL(0.2F, 1.0F);
+    float depth_spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of that share from unit to unit") USUAL(0.0F, 0.3F);
+    material_roughness back MEANING("Relief of a broken back and of a bed, of no amplitude for level ones");
+    material_constituent bed MEANING("Mortar at the back of an empty socket, none for the matter of the wall");
+    uint32_t seed SEED("Draw of the units that go");
+#ifdef __METAL_VERSION__
+    auto gone(const Surface_state& held) const -> struct Lost_unit;
+#endif
+    WEAR
+} material_lost_units;
+
 static_assert(sizeof(material_piece_shade) == 36U && sizeof(material_shade_variation) == 24U && alignof(material_shade_variation) == 8U);
 
 #ifdef __METAL_VERSION__
 
+struct Lost_unit {
+    Dual<2> depth MEANING("Meters gone") = 0.0F;
+    Dual<2> share MEANING("Share of the area it is gone from") = 0.0F;
+    bool emptied MEANING("Nothing of it stayed in the socket") = false;
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+[[gnu::always_inline]] inline auto material_lost_units::gone(const Surface_state& held) const -> Lost_unit {
+    constexpr float least = 0x1p-6F;
+    const Surface_unit& unit = held.unit;
+    const float3 half_extent(unit.half_extent);
+    const auto drawn = [&]() -> Lost_unit {
+        const float chance = metal::saturate(over_unit(share, unit.center, half_extent, unit.along));
+        const float4 draw = unit_draws(unit.own.element, seed);
+        const uint wall = (held.object.object | held.object.instance) != 0U ? shading_mixed_word(shading_mixed_word(held.object.object) + held.object.instance) : 0U;
+        const float rank = correlated_draw(draw.x, float3(unit.center).xy, float2(gathering), likeness, held.period.length, branch(seed ^ wall, 1U));
+        const float whole = metal::isfinite(half_extent.z) ? 2.0F * half_extent.z : half_extent.x;
+        const float broken = metal::clamp(depth + depth_spread * normal_quantile(draw.y), least, 1.0F);
+        const float deep = broken * whole;
+        const float seen = outline_seen(held);
+        const float known = metal::mix(chance, float(rank < chance), seen);
+        const Dual<2> relief = back.active() && known > 0.0F ? min(max(back(held.stock, branch(seed, unit.own.element)), -deep), whole - deep) : Dual<2>();
+        const Dual<2> area = unit_coverage(held.edge);
+        const float hidden = area.value * chance * (1.0F - chance) * (1.0F - seen * seen) * deep * deep;
+        return {area * (relief + deep) * known + Dual<2>(0.0F, 0.0F, metal::float2x2(0.0F), hidden), area * known, broken >= 1.0F};
+    };
+    const bool goes = unit.own.element != 0U && present(half_extent.xy) && (kind == 0U || kind == unit.own.kind);
+    return goes ? drawn() : Lost_unit{};
+}
+
+[[gnu::always_inline]] inline auto material_lost_units::lost(const Surface_state held) const -> Surface_loss {
+    const Lost_unit found = gone(held);
+    return {found.depth, found.share.value};
+}
+
+[[gnu::always_inline]] inline auto material_lost_units::operator()(const Surface_state held, const Dual<2> taken) const -> Surface_state {
+    const Lost_unit found = gone(held);
+    const Surface_state broken = Chipped{taken, found.share}.marked(held);
+    return found.emptied && bed.stated() ? broken.replaced(bed.surface(held.surface), found.share, held.constituent + 1U) : broken;
+}
 
 [[gnu::always_inline]] inline auto material_bevel::operator()(const Surface_state held) const -> Surface_state {
     const Surface_state faces = faced(held);

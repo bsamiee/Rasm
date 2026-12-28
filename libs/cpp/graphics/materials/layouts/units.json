@@ -179,5 +179,20 @@
         }
     },
     "material_bevel": { "eased": { "section": "eased" } },
+    "material_lost_units": {
+        "fallen": {
+            "synonyms": ["missing bricks", "lost bricks", "missing tiles", "empty sockets"],
+            "source": "Units that fell out by twos and threes, half of them whole and half leaving a thin back in the socket. Shares, depths, relief and the color of the bed are estimates",
+            "share": 0.03,
+            "gathering": [0.5, 0.2],
+            "likeness": 0.8,
+            "depth": 1.0,
+            "depth_spread": 0.15,
+            "back": { "amplitude": 0.002, "wavelength": 0.03, "hurst": 0.7, "ductility": 0.3 },
+            "bed": { "color": [0.24, 0.2, 0.145], "roughness": 0.9 },
+            "seed": 41
+        },
+        "broken_back": { "base": "fallen", "synonyms": ["spalled bricks", "broken bricks"], "source": "Units whose front broke away and whose back holds in the wall. Shares and depths are estimates", "share": 0.08, "depth": 0.35, "depth_spread": 0.15 }
+    },
     "material_shade_variation": { "slight": { "shades": [{ "name": "pieces", "spread": [0.1, 0.1, 0.1], "roughness": 0.03 }] } }
 }
