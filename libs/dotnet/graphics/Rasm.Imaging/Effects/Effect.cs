@@ -377,7 +377,7 @@ public sealed record Effect<T>(Guid Id, EffectKind<T> Of, T State) : Effect(Id) 
                Reach = (result switch {
                    EffectResult.Replacement { Pass: Picture.Transformed { Transform.Statistics.IsEmpty: true } point } when ReferenceEquals(point.Input, input) => Some(new EffectReach(0)),
                    EffectResult.Movement movement when state is WarpEffect => movement.Warp.Reach(drawing),
-                   _ => state.Reach(drawing),
+                   EffectResult.Replacement or EffectResult.Layer or EffectResult.Movement => state.Reach(drawing),
                }).Bind(reach => PlaceReach(drawing).Map(place => reach | place)),
            })).As()
            select step;

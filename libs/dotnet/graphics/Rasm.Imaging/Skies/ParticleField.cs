@@ -185,7 +185,7 @@ public sealed record ParticleField : IEffect<ParticleField>, IDomains<ParticleFi
                from places in (Glinting with { Layers = Layers, Recession = step }).Fitted(context.Canvas)
                from layers in toSeq(Range(0, Layers)).Rev().Traverse(layer => {
                    float distance = float.Pow(step, layer);
-                   Vector2 way = Way(distance);
+                   Vector2 way = ScreenSpeed / distance * new Vector2(float.Cos((float)Heading.Radians), -float.Sin((float)Heading.Radians));
                    return from receded in (places with { Layers = 1, ExpectedCount = None }).Receded(distance)
                           from placed in context.Scattered(input, receded, time, draw: (uint)layer)
                           let population = new PopulationLayer(new PointPopulation(placed with { Travel = placed.Travel + seconds * new Vector2(way.X, -way.Y) }), inks) {
@@ -200,8 +200,6 @@ public sealed record ParticleField : IEffect<ParticleField>, IDomains<ParticleFi
                }).As()
                select layers;
     }
-
-    private Vector2 Way(float distance) => ScreenSpeed / distance * new Vector2(float.Cos((float)Heading.Radians), -float.Sin((float)Heading.Radians));
 
     private Fin<Option<MotionBlur>> Exposed(Picture drawn, EffectContext context, Vector2 travel, uint layer) {
         float crossed = travel.Length() * (float)Shutter.Seconds.TotalSeconds;

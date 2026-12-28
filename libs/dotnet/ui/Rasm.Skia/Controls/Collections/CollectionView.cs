@@ -134,7 +134,16 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
     private (View Drawn, Option<IO<Unit>> First) Populated(BuildContext context) {
         CultureInfo culture = context.Format.Culture;
         bool tabled = Arrangement is Arrangement.Table;
-        Seq<Column<T>> fields = tabled ? Fields : [];
+        Seq<Column<T>> fields = tabled ? Columns.IfNone(static () => {
+            return Group.Derived<T>().Bind(static group => group.Rows).Bind(Leaves).Map(static leaf => new Column<T>(leaf)).Strict();
+
+            static Seq<Field<T>> Leaves(Row<T> row)
+                => row switch {
+                    Field<T> leaf => [leaf],
+                    Group<T> group => group.Rows.Bind(Leaves),
+                    Command<T> or Display<T> => [],
+                };
+        }) : [];
         HashMap<Key, Column<T>> byKey = tabled ? Keyed.Index(fields.Map(static column => (column.Key, column))) : [];
         Seq<(Column<T> Column, ColumnLayout Layout)> shown = tabled
             ? toSeq(Table<T>.Placed(ColumnLayouts.Bind(static layout => layout.Value).IfNone([]), fields)
@@ -203,18 +212,6 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
         }), Transfers(rows));
 
     // --- [COLUMNS]
-
-    private Seq<Column<T>> Fields
-        => Columns.IfNone(static () => {
-            return Group.Derived<T>().Bind(static group => group.Rows).Bind(Leaves).Map(static leaf => new Column<T>(leaf)).Strict();
-
-            static Seq<Field<T>> Leaves(Row<T> row)
-                => row switch {
-                    Field<T> leaf => [leaf],
-                    Group<T> group => group.Rows.Bind(Leaves),
-                    Command<T> or Display<T> => [],
-                };
-        });
 
     internal Seq<(Key Column, ListSortDirection Direction)> Sorts => Sort.Bind(static sort => sort.Value).IfNone([]);
 

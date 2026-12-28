@@ -82,7 +82,11 @@ internal static class RasterFiles {
     internal static FileMetadata Stated(RasterMetadata image)
         => FileMetadata.Of(
             Text(image, ExifKey.Software),
-            [(Text(image, ExifKey.DateTimeOriginal), Text(image, ExifKey.OffsetTimeOriginal).Bind(FileMetadata.Zoned)), (Text(image, ExifKey.DateTime), Text(image, s_offsetTime).Bind(FileMetadata.Zoned)), (Scanned(image), None)],
+            [(Text(image, ExifKey.DateTimeOriginal), Text(image, ExifKey.OffsetTimeOriginal).Bind(FileMetadata.Zoned)), (Text(image, ExifKey.DateTime), Text(image, s_offsetTime).Bind(FileMetadata.Zoned)), ((image.FormatDetails switch {
+                DpxDetails { CreationTime: { Length: >= 19 } stamp } => Some($"{stamp[..10]} {stamp[11..19]}"),
+                CineonDetails { CreationDate: { Length: >= 10 } day, CreationTime: { Length: >= 8 } hour } => Some($"{day[..10]} {hour[..8]}"),
+                _ => Option<string>.None,
+            }).Filter(static stamp => FileMetadata.Local(stamp).IsSome), None)],
             Tagged(image, ExifKey.XResolution).Bind(resolution => FileMetadata.DotsPerInch(resolution.AsDouble(),
                     Tagged(image, ExifKey.ResolutionUnit).Map(static unit => (int)unit.AsInteger()).IfNone((int)ResUnit.INCH)))
                 || Optional(image.Resolution).Filter(static stated => stated.Unit is not ResolutionUnit.None).Map(static stated => stated.ToPerInch().X),
@@ -102,13 +106,6 @@ internal static class RasterFiles {
         => Optional(image.Exif).Bind(exif => exif.TryGet(key, out ExifEntry? entry) ? Some(entry) : None);
 
     private static Option<string> Text(RasterMetadata image, ExifKey key) => Tagged(image, key).Map(static entry => entry.AsString());
-
-    private static Option<string> Scanned(RasterMetadata image)
-        => (image.FormatDetails switch {
-            DpxDetails { CreationTime: { Length: >= 19 } stamp } => Some($"{stamp[..10]} {stamp[11..19]}"),
-            CineonDetails { CreationDate: { Length: >= 10 } day, CreationTime: { Length: >= 8 } hour } => Some($"{day[..10]} {hour[..8]}"),
-            _ => Option<string>.None,
-        }).Filter(static stamp => FileMetadata.Local(stamp).IsSome);
 
     private static Seq<(string Key, string Value)> Framed(RasterMetadata image) {
         Seq<(string Key, Option<string> Value)> stated = image.FormatDetails switch {
