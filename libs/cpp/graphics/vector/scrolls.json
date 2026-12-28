@@ -14,6 +14,11 @@
             "ranks": 5,
             "order": "rank"
         },
+        "spandrel": {
+            "base": "islimi",
+            "source": "Original diagonal stem through the widest clear part of a panel. A third of a millimeter for the line and its clearance and a five millimeter leaf suit a small compartment. Successive ranks keep four fifths of the weight and fill down to the clearance.",
+            "width": 0.33333334, "clearance": 0.33333334, "leaf": 5, "bearing": 0.7853982, "crossing": 1, "taper": 0.8, "balance": 0
+        },
         "rinceau": {
             "base": "islimi",
             "source": "A continuous run of alternating volutes on the outside of the previous curl. A construction after the Italian frieze in the ornament study, with a reduction from 3.4 to 1.2 mm over three forks after the Tuscan initial. Turn, joint and spacing are estimates.",

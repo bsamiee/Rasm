@@ -10,7 +10,9 @@
 #include <vector>
 
 #include "data/parameters/vectors.h"
+#include "graphics/vector/outlines.h"
 #include "graphics/vector/paths.h"
+#include "graphics/vector/scrolls.h"
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -40,4 +42,23 @@ TEST_CASE("A circle drawn by hand takes the time people take for it", "[vector]"
     REQUIRE(vector_paths_draw_by_hand(&circle, &hand, storage.data(), size, nullptr) == size);
     const auto& drawn = *static_cast<const vector_paths*>(__builtin_assume_aligned(storage.data(), alignof(vector_paths)));
     CHECK_THAT(std::span{drawn.samples, drawn.sample_count}.back().time, Catch::Matchers::WithinRel(seconds, 0.2));
+}
+
+TEST_CASE("The first stem stops where it enters the cutout in the panel", "[vector]") {
+    constexpr std::array verbs{vector_verb_move, vector_verb_line, vector_verb_line, vector_verb_line, vector_verb_close,
+        vector_verb_move, vector_verb_line, vector_verb_line, vector_verb_line, vector_verb_close};
+    constexpr std::array<packed_float2, 8> corners{{{0, 0}, {40, 0}, {40, 24}, {0, 24}, {26, 2}, {36, 2}, {36, 22}, {26, 22}}};
+    constexpr vector_path outline{.verb_count = verbs.size()};
+    const vector_paths panel{.paths = &outline, .path_count = 1U, .verbs = verbs.data(), .verb_count = verbs.size(), .points = corners.data(), .point_count = corners.size()};
+    constexpr vector_paths guide{};
+    constexpr vector_scroll design{.width = 1, .clearance = 1, .angle = 1, .taper = 1, .crossing = 1, .ranks = 1};
+    const auto size = vector_paths_scroll(&design, &panel, &guide, nullptr, 0U, nullptr, 0U, nullptr, 0U, nullptr);
+    std::vector<std::max_align_t> storage(size / sizeof(std::max_align_t) + 1U);
+    REQUIRE(size > 0U);
+    REQUIRE(vector_paths_scroll(&design, &panel, &guide, nullptr, 0U, nullptr, 0U, storage.data(), size, nullptr) == size);
+    const auto& drawn = *static_cast<const vector_paths*>(__builtin_assume_aligned(storage.data(), alignof(vector_paths)));
+    const auto samples = std::span{drawn.samples, drawn.sample_count};
+    REQUIRE(samples.size() == 2UZ);
+    CHECK_THAT(samples.front().place.x, Catch::Matchers::WithinAbs(0.0F, 1e-5F));
+    CHECK_THAT(samples.back().place.x, Catch::Matchers::WithinAbs(26.0F, 1e-5F));
 }

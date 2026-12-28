@@ -163,6 +163,24 @@ public:
         return balance > 0.0 && full() ? std::vector<Gap>{} : std::move(found);
     }
 
+    auto chord(double bearing) const -> std::optional<std::array<packed_float2, 2>> {
+        const auto gaps = openings(0.0);
+        return borrowed(gaps.begin(), gaps.end()).and_then([&](const Gap& gap) -> std::optional<std::array<packed_float2, 2>> {
+            const simd_double2 axis{std::cos(bearing), std::sin(bearing)};
+            const auto normal = Joint::normal(axis);
+            const auto crossing = [&](const Edge& edge) -> std::optional<double> {
+                const double from = simd_dot(edge.from - gap.center, normal);
+                const double to = simd_dot(edge.to - gap.center, normal);
+                return (from > 0.0) != (to > 0.0) ? std::optional{simd_dot(edge.from - gap.center + (edge.to - edge.from) * (from / (from - to)), axis)} : std::nullopt;
+            };
+            auto hits = boundary_ | std::views::transform(crossing) | std::views::join;
+            const auto [first, last] = std::ranges::fold_left(hits, std::pair{-Box::beyond, Box::beyond}, [](auto ends, double at) static {
+                return at < 0.0 ? std::pair{std::max(ends.first, at), ends.second} : std::pair{ends.first, std::min(ends.second, at)};
+            });
+            return std::isfinite(last - first) ? std::optional{std::array{packed(gap.center + first * axis), packed(gap.center + last * axis)}} : std::nullopt;
+        });
+    }
+
     auto clear(const Joint& joint, double radius, double angle) const -> bool {
         const double margin = clearance_ + radius;
         const auto hit = [&](const Edge& edge) {
@@ -309,6 +327,15 @@ struct Scroll {
         return edges;
     }
 
+    auto trace(const Path_record& path, const Joint& joint) -> std::vector<Edge> {
+        const vector_path row{.verb_count = static_cast<std::uint32_t>(path.verbs.size())};
+        const vector_paths stroke{
+            .paths = &row, .path_count = 1UZ, .verbs = path.verbs.data(), .verb_count = path.verbs.size(), .points = path.points.data(), .point_count = path.points.size(),
+            .weights = path.weights.data(), .weight_count = path.weights.size()
+        };
+        return trace(stroke, {}, joint);
+    }
+
     auto curl(const Joint& joint) -> std::vector<Edge> {
         constexpr double quarter = std::numbers::pi * 0.5;
         const double spacing = pitch(joint.rank);
@@ -333,18 +360,7 @@ struct Scroll {
             return Pen{.place = tip, .way = std::cos(angle) * pen.way + std::sin(angle) * Joint::normal(pen.way)};
         };
         const auto last = std::ranges::fold_left(std::views::indices(count), first, advance);
-        const vector_path row{.verb_count = static_cast<std::uint32_t>(path.verbs.size())};
-        const vector_paths stroke{
-            .paths = &row,
-            .path_count = 1UZ,
-            .verbs = path.verbs.data(),
-            .verb_count = path.verbs.size(),
-            .points = path.points.data(),
-            .point_count = path.points.size(),
-            .weights = path.weights.data(),
-            .weight_count = path.weights.size()
-        };
-        auto edges = trace(stroke, {}, joint);
+        auto edges = trace(path, joint);
         const auto leaf = [&](const vector_paths& shape) {
             const Pen pen{.place = last.place, .way = static_cast<double>(joint.sense) * std::min(0.5 * leaf_size, eye) * Joint::normal(last.way)};
             const auto center = pen.place + pen.way;
@@ -394,11 +410,19 @@ struct Scroll {
     auto grow(const vector_paths& region, const vector_paths& guide) -> Path_record {
         const auto boundary = trace(region, {}, {}, true);
         drawing = {};
-        const auto stems = trace(guide, {}, {.radius = std::numeric_limits<double>::max()});
+        constexpr Joint trunk{.radius = std::numeric_limits<double>::max()};
+        const auto stems = trace(guide, {}, trunk);
         const auto bounds = std::ranges::fold_left(boundary.empty() ? stems : boundary, Box{}, [](Box box, const Edge& edge) static { return box.with(edge.from).with(edge.to); });
         const auto box = bounds.grown(boundary.empty() ? double{design.reach} : 0.0);
         const auto filled = [&] {
             Room room{boundary, stems, box, design};
+            const auto line = design.crossing != 0U && stems.empty() && !boundary.empty() ? room.chord(double{design.bearing}) : std::nullopt;
+            const auto cross = [&](const std::array<packed_float2, 2>& ends) {
+                Path_record path{};
+                path.polyline(ends, false);
+                room.occupy(trace(path, trunk));
+            };
+            std::ranges::for_each(line, cross);
             const auto next = [&](std::size_t count) -> std::optional<std::size_t> {
                 const auto gaps = room.openings(count > 1UZ ? double{design.balance} : 0.0);
                 auto options = gaps | std::views::transform([&](Gap gap) { return joint_in(room, gap); }) | std::views::join;
@@ -408,10 +432,10 @@ struct Scroll {
                     return edges.empty() || design.ranks == 1U ? std::nullopt : std::optional{count + 1UZ};
                 });
             };
-            data::outcomes::iterate(0UZ, next);
+            data::outcomes::iterate(0UZ, [&](std::size_t count) { return std::abs(design.turn) > 0.0F && (room.stems().empty() || design.ranks > 1U) ? next(count) : std::nullopt; });
             return std::move(drawing);
         };
-        return box.empty() || design.ranks <= (stems.empty() ? 0U : 1U) || std::abs(design.turn) <= 0.0F ? std::move(drawing) : filled();
+        return box.empty() || (!stems.empty() && (design.ranks <= 1U || std::abs(design.turn) <= 0.0F)) ? std::move(drawing) : filled();
     }
 };
 
