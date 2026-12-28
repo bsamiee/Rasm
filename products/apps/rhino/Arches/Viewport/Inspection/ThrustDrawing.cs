@@ -143,21 +143,17 @@ internal static class ThrustDrawing {
             .Filter(index => index >= 0 && index < bays.Count).IfNone(middle);
         int pinnedBay = primary ? state.Sampled(focus, new BayFocus(selectedBay), TimingCurve.Instant).Index : selectedBay;
         Widget drawing = Monoid.combine((stoneReadout ? bays.Take(1) : bays).Map((bay, index) => ThrustSolutions.Known(bay).Match(
-            Some: result => result.Match(Succ: standing => DrawBay(bay, index, standing), Fail: error => Status(Unavailable(bay, error))),
+            Some: result => result.Match(Succ: standing => Drawn(bay, index, standing), Fail: error => Status(Unavailable(bay, error))),
             None: () => ThrustSolutions.Prepare(bay) + Estimated(bay) + Status(Awaited(bay)))));
         return modal ? drawing.Passive() : drawing;
 
         Widget Status(Widget notice) => stoneReadout || modal ? Widget.Empty : notice;
 
-        Widget DrawBay(Arch bay, int index, RingStability standing) {
-            Option<Arch> oldBay = before.At(index);
-            Option<Fin<RingStability>> previous = oldBay.Bind(old => ThrustSolutions.SameSection(bay, old) ? Some(Fin.Succ(standing)) : ThrustSolutions.Known(old));
-            return Drawn(bay, index, standing, oldBay.Bind(old => previous.Bind(static result => result.ToOption()).Filter(static held => held.Stands).Map(held => (old, held))))
-                + (previous.IsNone ? oldBay.Map(ThrustSolutions.Prepare).IfNone(Widget.Empty) : Widget.Empty);
-        }
-
-        Widget Drawn(Arch bay, int index, RingStability standing, Option<(Arch Bay, RingStability Solution)> previous) {
-            Widget past = previous.Map(held => (Widget)GuideDrawing.Trace(GuideDrawing.Path(held.Bay.At(held.Solution.Line.Polygon.Vertices)),
+        Widget Drawn(Arch bay, int index, RingStability standing) {
+            Option<Arch> earlier = before.At(index);
+            Option<(Arch Bay, RingStability Solution)> previous = earlier.Bind(old => (ThrustSolutions.SameSection(bay, old) ? Some(Fin.Succ(standing)) : ThrustSolutions.Known(old))
+                .Bind(static result => result.ToOption()).Filter(static held => held.Stands).Map(held => (Bay: old, Solution: held)));
+            Widget past = earlier.Map(ThrustSolutions.Prepare).IfNone(Widget.Empty) + previous.Map(held => (Widget)GuideDrawing.Trace(GuideDrawing.Path(held.Bay.At(held.Solution.Line.Polygon.Vertices)),
                 s_section.Stroked(GuideDrawing.Ink, 1d).Faded(0.48d) with { Dash = DashPattern.Of(3d, 4d), HaloWidth = 0d })).IfNone(Widget.Empty);
             Option<int> contact = index == pinnedBay ? selectedBed | stone.Bind(at =>
                 from left in standing.Beds.At(at)
@@ -247,10 +243,10 @@ internal static class ThrustDrawing {
         => standing.Stands ? Swept(standing, bay, phase) : Refused(standing, bay, double.SinPi(phase));
 
     private static Widget Refused(RingStability standing, Arch bay, double strength)
-        => standing.Beds.Filter(static bed => bed.Pressure is BedPressure.Departure)
-            .OrderBy(static bed => (bed.Governing.Normal > 0d, bed.Governing.Normal <= 0d ? bed.Governing.Normal : bed.Governing.EdgeClearance))
-            .Take(1).Select(bed => (Widget)Marker(bay.At(Contact(bed.Governing)), bed.Pressure, bed.IsBearing, 0.64d * strength,
-                s_section.Faded(0.56d * strength) with { OccludedOpacity = 0.60d })).FirstOrDefault() ?? Widget.Empty;
+        => toSeq(standing.Beds.Filter(static bed => bed.Pressure is BedPressure.Departure)
+            .OrderBy(static bed => (bed.Governing.Normal > 0d, bed.Governing.Normal <= 0d ? bed.Governing.Normal : bed.Governing.EdgeClearance))).Head
+            .Map(bed => (Widget)Marker(bay.At(Contact(bed.Governing)), bed.Pressure, bed.IsBearing, 0.64d * strength, s_section.Faded(0.56d * strength) with { OccludedOpacity = 0.60d }))
+            .IfNone(Widget.Empty);
 
     private static Widget Swept(RingStability standing, Arch bay, double phase)
         => new(standing.Thirds.Choose(band => {
@@ -305,16 +301,11 @@ internal static class ThrustDrawing {
             Point3d foot = anchor.Span.Frame.Origin;
             Point3d source = foot + 0.4d * (anchor.Top - foot);
             WidgetShadow shadow = new(new Vector2d(0d, -5d), 13d, 0.17d);
-            float w = (float)(extent.X / 2d + gap);
-            float h = (float)(extent.Y / 2d + gap);
-            SKRect plateInk = new(-w, -h, w, h);
-            SKRect ink = SKRect.Union(plateInk, new SKRect((float)(shadow.Offset.X - extent.X / 2d - shadow.Blur),
-                (float)(-shadow.Offset.Y - extent.Y / 2d - shadow.Blur), (float)(shadow.Offset.X + extent.X / 2d + shadow.Blur),
-                (float)(-shadow.Offset.Y + extent.Y / 2d + shadow.Blur)));
+            (float w, float h) = ((float)(extent.X / 2d + gap), (float)(extent.Y / 2d + gap));
+            SKRect ink = shadow.Around(new SKRect(-w, -h, w, h));
             Key slot = new Key.Named(nameof(ForcePlot)).Under(Owner(owner));
-            double dpi = view.Screen.Dpi * state.Presence.EffectiveScale;
-            bool inside = view.Screen.Project(source).Exists(center => Fits(new SKRect((float)(center.X + ink.Left * dpi),
-                (float)(center.Y + ink.Top * dpi), (float)(center.X + ink.Right * dpi), (float)(center.Y + ink.Bottom * dpi))));
+            bool inside = view.Screen.Scaled(state.Presence.EffectiveScale).Within(source, ink,
+                anchor.Span.Start.Cons(anchor.At(anchor.Shape.Profile.Line.Sampled())).Add(anchor.Span.End));
             CalloutSiting siting = view.Siting with {
                 Toward = inside ? None : Some(row ? new Vector2d(0d, 1d) : new Vector2d(1d, 0d)),
                 KeepClear = view.Screen.Project(anchor.Top).ToSeq()
@@ -323,19 +314,6 @@ internal static class ThrustDrawing {
             };
             return siting.Place(state, view.Viewport, view.Screen, slot, source, ink, view.Occupied).ToOption().Flatten()
                 .Map(pose => Plot(pose.Anchor) + Details(view.Avoiding(pose))).IfNone(Unplaced) + Bearings(standing, arch, scale, font);
-
-            bool Fits(SKRect bounds) {
-                Seq<Point3d> aperture = anchor.Span.Start.Cons(anchor.At(anchor.Shape.Profile.Line.Sampled())).Add(anchor.Span.End);
-                return aperture.Traverse(point => view.Screen.Project(point)).As().Exists(points => {
-                    using SKPathBuilder path = new();
-                    path.AddPoly([.. points.Map(static point => new SKPoint((float)point.X, (float)point.Y))], close: true);
-                    using SKPath hole = path.Detach();
-                    path.AddRect(bounds, SKPathDirection.Clockwise);
-                    using SKPath plate = path.Detach();
-                    using SKPath? outside = plate.Op(hole, SKPathOp.Difference);
-                    return outside is { IsEmpty: true };
-                });
-            }
 
             WidgetPart Label(int index, Readout caption, WidgetStyle style) => Words(caption, labels[index].X, labels[index].Y, style, leading: true);
 

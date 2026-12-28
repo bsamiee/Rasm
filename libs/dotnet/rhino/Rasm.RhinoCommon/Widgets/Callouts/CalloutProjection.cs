@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Viewport;
@@ -195,6 +196,25 @@ public readonly record struct CalloutViewport {
                let box = new SKRect((float)bounds.X.T0, (float)bounds.Y.T0, (float)bounds.X.T1, (float)bounds.Y.T1)
                where box is { Width: >= 0f and < float.PositiveInfinity, Height: >= 0f and < float.PositiveInfinity }
                select box;
+    }
+
+    [Description("Whether a plate, in points around the place a point of the model has on the screen, lies inside an outline of the model")]
+    public bool Within(Point3d at, SKRect plate, Seq<Point3d> outline) {
+        CalloutViewport view = this;
+        return (from center in view.Project(at)
+                from points in outline.Traverse(point => view.Project(point)).As()
+                select Held(new SKRect((float)(center.X + plate.Left * view.Dpi), (float)(center.Y + plate.Top * view.Dpi),
+                    (float)(center.X + plate.Right * view.Dpi), (float)(center.Y + plate.Bottom * view.Dpi)), points)).IfNone(noneValue: false);
+
+        static bool Held(SKRect bounds, Seq<Point2d> points) {
+            using SKPathBuilder path = new();
+            path.AddPoly([.. points.Map(static point => new SKPoint((float)point.X, (float)point.Y))], close: true);
+            using SKPath hole = path.Detach();
+            path.AddRect(bounds, SKPathDirection.Clockwise);
+            using SKPath area = path.Detach();
+            using SKPath? outside = area.Op(hole, SKPathOp.Difference);
+            return outside is { IsEmpty: true };
+        }
     }
 
     public Option<Point3d> Unproject(RhinoViewport viewport, Point2d client, Plane plane)

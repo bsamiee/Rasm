@@ -147,6 +147,13 @@ public sealed record Gradient(ScalarPoint From, ScalarPoint To, GradientType Typ
 [Description("Shadow under a plate, its offset and blur in points")]
 public sealed record WidgetShadow(Vector2d Offset, double Blur, double Alpha) {
     public Option<ColorBinding> Color { get; init; }
+
+    [Description("What a plate covers with its shadow, in points of the screen with y down")]
+    public SKRect Around(SKRect plate) {
+        SKRect cast = SKRect.Inflate(plate, (float)Blur, (float)Blur);
+        cast.Offset((float)Offset.X, (float)-Offset.Y);
+        return SKRect.Union(plate, cast);
+    }
 }
 
 [SmartEnum]
