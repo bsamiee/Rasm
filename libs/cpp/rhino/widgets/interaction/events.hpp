@@ -3,7 +3,6 @@
 #include <boost/scope/scope_exit.hpp>
 #include <boost/scope/unique_resource.hpp>
 #include <dispatch/dispatch.h>
-#include <magic_enum/magic_enum_flags.hpp>
 
 #include <algorithm>
 #include <bit>
@@ -22,9 +21,9 @@
 #include "rhino/identities.h"
 #include "rhino/viewport/displays.hpp"
 #include "rhino/widgets/drawing/styles.hpp"
-#include "rhino/widgets/hosts/hosts.hpp"
-#include "rhino/widgets/lists/lists.h"
-#include "rhino/widgets/lists/lists.hpp"
+#include "rhino/widgets/hosts/scenes.hpp"
+#include "rhino/widgets/lists/display_lists.h"
+#include "rhino/widgets/lists/display_lists.hpp"
 
 namespace rhino::widgets {
 
@@ -106,7 +105,6 @@ struct Unbind_getter {
 struct Event {
     ON_Xform xform{ON_Xform::IdentityTransformation};
     ON_3dPoint point{ON_3dPoint::Origin};
-    std::span<const std::uint16_t> text{};
     std::optional<CRhinoObject*&> replacement{};
     rhino_object object{};
     rhino_component_index component{std::bit_cast<rhino_component_index>(ON_COMPONENT_INDEX::UnsetComponentIndex)};
@@ -135,7 +133,7 @@ struct Event {
 
 // --- [CAPTURES]
 
-auto acquire(const std::shared_ptr<List>& list, std::optional<std::uint32_t> part, std::uint32_t document, Clock::time_point now, rhino_display_pointer origin = {}) -> std::shared_ptr<Authority>;
+auto acquire(const std::shared_ptr<List>& list, std::optional<std::uint32_t> part, std::uint32_t document, Clock::time_point now, rhino_display_pointer origin) -> std::shared_ptr<Authority>;
 
 auto authority_for(const std::shared_ptr<List>& list, std::uint64_t hold) -> std::optional<std::shared_ptr<Authority>>;
 
@@ -169,9 +167,8 @@ auto interact(List& list, Clock::time_point now, Change change) -> void {
             const auto& current = list.interaction;
             const bool moved = prior.*part != next.*part || prior.*viewport != next.*viewport;
             const bool retained = current.*part == next.*part && current.*viewport == next.*viewport;
-            const bool observed = moved && retained && magic_enum::enum_flags_test(list.rows->presence, rhino_presence_flags_observe);
             const auto serial = next.*part ? next.*viewport : prior.*viewport;
-            return observed ? std::optional{Event::in(kind, viewport::viewport_of(serial))} : std::nullopt;
+            return moved && retained ? std::optional{Event::in(kind, viewport::viewport_of(serial))} : std::nullopt;
         };
         const auto announce = [&list](const Event& event) { notify(list, event); };
         enter(list, next, now);

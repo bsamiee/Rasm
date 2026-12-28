@@ -15,8 +15,9 @@ from expression.extra.result import catch
 
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.rna.descriptors import Descriptor
+from rasm.image_data.images import IMAGE_EXTENSIONS
 from rasm.records.faults import combined, Fault, Outcome, Reason
-from rasm.render.cameras.views import render_views
+from rasm.render.cameras import render_views
 from rasm.render.formats import file_format_owner, OutputFormat
 from rasm.render_jobs.outputs import TextKey
 
@@ -25,7 +26,6 @@ from rasm.render_jobs.outputs import TextKey
 PROJECT_ROOT: Final = "project_root"
 NATIVE: Final = MappingProxyType({TextKey.SCENE: "scene_name", TextKey.CAMERA: "camera_name", TextKey.FILE: "blend_name"})
 CAPACITY: Final = Descriptor.of(bpy.types.RenderSettings, "filepath", bpy.types.StringProperty).prop.length_max
-IMAGE_EXTENSIONS: Final[tuple[str, ...]] = tuple(bpy.path.__dict__["extensions_image"])
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

@@ -143,14 +143,12 @@ public static class ConstructionPlanes {
     public static IO<Seq<Guid>> Write(RhinoDoc doc, ViewportSet viewports, ConstructionPlane plane, Redraw redraw)
         => Viewports.Edit(doc, viewports, row => Write(row.Viewport, plane), redraw);
 
-    internal static unsafe IO<Unit> ShowZAxis(RhinoViewport viewport, bool visible)
-        => (Native.Available
-            ? IO.lift(() => Native.Value<Unit>(viewport.Id, _ => HostNative.rhino_construction_z_axis_set((CRhinoViewport*)Interop.NativeNonConstPointer(viewport), visible), viewport))
-            : IO.lift(() => {
-                ignore(Interop.NativeNonConstPointer(viewport));
-                using ViewInfo view = new(viewport);
-                view.ShowConstructionZAxis = visible;
-            })).OnMainThread;
+    internal static IO<Unit> ShowZAxis(RhinoViewport viewport, bool visible)
+        => IO.lift(() => {
+            ignore(Interop.NativeNonConstPointer(viewport));
+            using ViewInfo view = new(viewport);
+            view.ShowConstructionZAxis = visible;
+        }).OnMainThread;
 
     internal static IO<DocumentHold> Held(RhinoDoc doc, ViewportSet set)
         => Viewports.Held(doc, set, static row => Read(row.Viewport), static (row, state) => Write(row.Viewport, state));
@@ -158,7 +156,7 @@ public static class ConstructionPlanes {
     // --- [EXCHANGE]
 
     internal static IO<Unit> Merged(RhinoDoc doc, FilePath path, Option<Seq<string>> names)
-        => NamedViews.Imported(doc, path, names, static archive => archive.AllNamedConstructionPlanes, static plane => plane.Name,
+        => NamedViews.Imported(doc, path, names, static archive => Conversions.Rows(archive.AllNamedConstructionPlanes), static plane => plane.Name,
             (plane, scaling) => IO.lift(NamedViews.Dilation(scaling)).Bind(dilation => Move(plane, scaling, dilation) >> Written(doc, plane.Name, plane)));
 
     internal static IO<Unit> Move(ConstructionPlane plane, Transform xform, double dilation)

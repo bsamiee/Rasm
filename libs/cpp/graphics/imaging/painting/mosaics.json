@@ -23,6 +23,7 @@
             "distance": 1.6,
             "lamp": { "toward": [-0.6, -0.6, 0.6], "ambient": 0.4, "spread": 0.05 }
         },
+        "miniature": { "title": "Miniature under a lamp", "source": "Joint of about 0.08 mm in a field 45 mm wide, by eye on Met 2008.352. The rest as the floor", "base": "floor", "joint": 0.0018 },
         "leaded": { "title": "Glass between leads", "source": "Round came, chosen", "grout": [0.08, 0.08, 0.09], "covering": 1.0, "crown": 1.0, "joint_roughness": 0.6, "joint_metal": 1.0, "stone": "level", "gold": "level", "lamp": { "toward": [-0.6, -0.6, 0.6], "ambient": 0.6, "spread": 0.1 } }
     },
     "imaging_mosaic": {
@@ -34,9 +35,8 @@
             "arrangement": "rows",
             "size": 0.0033,
             "proportion": 1.0,
-            "rows": { "stagger": 0.5, "following": 1.0, "finest": 1.0 },
-            "smoothing": 0.008,
-            "contrast": 0.1,
+            "rows": { "stagger": 0.5, "finest": 1.0 },
+            "course": { "following": 1.0, "smoothing": 0.008, "faint": 0.01, "contrast": 0.1, "slack": 0.5 },
             "rounds": 2,
             "fitting": { "settled": 1.0, "fitted": 0.5, "slack": 0.15 },
             "setting": "floor"
@@ -48,17 +48,16 @@
             "size": 0.0015,
             "proportion": 1.0,
             "rows": { "finest": 10.0, "crowding": [1.0, 1.0], "weights": [1.0, 0.0, 0.0, 0.0] },
-            "smoothing": 0.003,
-            "contrast": 0.06
+            "course": { "smoothing": 0.003, "contrast": 0.06 }
         },
         "icon": {
             "title": "Miniature icon",
-            "source": "Annunciation, Constantinople, about 1320, V&A O93208, 153 by 102 mm: rows of 0.63 mm, pieces of 0.9 to 1.1 mm, joints counted in, one row along each contour and the rest level. Setting chosen",
+            "source": "Virgin Eleousa, probably Constantinople, early 1300s, Met 2008.352, picture in the public domain, https://www.metmuseum.org/art/collection/search/474336. Measured on it: gold rows of 0.67 mm in a field 45 mm wide, pieces of 1.29 mm at the median, joints counted in, one row along each contour and the rest level. Smoothing of one row, chosen",
             "base": "tessellatum",
-            "size": 0.0062,
-            "proportion": 1.58,
-            "rows": { "following": 1.0, "bordering": 1.0, "finest": 1.0 },
-            "smoothing": 0.006
+            "size": 0.0149,
+            "proportion": 1.93,
+            "course": { "bordering": 1.0, "smoothing": 0.015 },
+            "setting": "miniature"
         },
         "stained_glass": { "title": "Stained glass", "source": "Lead of 6 mm in a window 1 m wide, chosen", "arrangement": "drawing", "leading": { "line": 0.006 }, "setting": "leaded" }
     }

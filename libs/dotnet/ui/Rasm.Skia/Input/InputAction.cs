@@ -60,7 +60,7 @@ public sealed partial class InputAction {
             .Select(static group => (group.Key, toSeq(group
                 .OrderByDescending(static chord => int.PopCount((int)chord.Required))
                 .ThenBy(static chord => int.PopCount((int)chord.Allowed))
-                .Select(static chord => (chord.Required, chord.Allowed, chord.Action))).Strict()))));
+                .Select(static chord => (chord.Required, chord.Allowed, chord.InputAction))).Strict()))));
 
     private InputAction(PhysicalAxis along, int sign, Granularity granularity, (KeyEquivalent Key, KeyModifiers Required, KeyModifiers Allowed) chord,
         [CallerMemberName] string name = "")
@@ -75,7 +75,7 @@ public sealed partial class InputAction {
     public static Option<InputAction> Of(KeyEquivalent key, KeyModifiers modifiers)
         => s_bindings.Value.Find(key.Canonical)
             .Bind(chords => chords.Find(chord => modifiers.Matches(chord.Required, chord.Allowed)))
-            .Map(static chord => chord.Action);
+            .Map(static chord => chord.InputAction);
 
     public static Option<InputAction> Of(KeyEquivalent key, KeyModifiers modifiers, ModifierConvention convention)
         => convention.Bindings(key.Canonical, convention.Normalize(modifiers));

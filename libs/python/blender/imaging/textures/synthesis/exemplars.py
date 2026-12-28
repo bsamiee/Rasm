@@ -1,6 +1,6 @@
-"""Photographs and scans a synthesis takes its patches from, where a patch of one lies, and the features patches are compared by."""
+"""Photographs and scans a synthesis takes its patches from, where a patch of one lies, and what patches of them show at any texel."""
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from itertools import starmap
 import math
 from typing import Self
@@ -9,14 +9,13 @@ from expression import Ok
 import msgspec
 import numpy
 from numpy.typing import NDArray
-from scipy.linalg import block_diag
 from scipy.ndimage import gaussian_filter, map_coordinates, zoom
 
-from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, xyz_to_oklab
+from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ
 from rasm.rasters.files.buffers import by_rows, reduced
 from rasm.records.faults import completed, Outcome
 from rasm.records.fields import Finite, NonNegative, Positive
-from rasm.textures.materials.listing import Plane, Transform
+from rasm.textures.materials.listing import Channel, Plane, Transform
 from rasm.textures.materials.maps import MaterialMaps
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -38,85 +37,49 @@ class Placement(msgspec.Struct, frozen=True, kw_only=True):
     @classmethod
     def turned(cls, source: int, /, *, of: tuple[float, float], at: tuple[float, float], turn: float = 0.0, mirrored: bool = False, datum: float = 0.0) -> Self:
         """Lays a patch turned counterclockwise by `turn` radians, first mirrored left to right where asked."""
-        rows = _turn(turn, mirrored=mirrored).tolist()
-        return cls(source=source, of=of, at=at, derivative=((rows[0][0], rows[0][1]), (rows[1][0], rows[1][1])), datum=datum)
+        quarters, across = turn / (math.pi / 2.0), -1.0 if mirrored else 1.0
+        cosine, sine = (float(round(value)) if quarters == round(quarters) else value for value in (math.cos(turn), math.sin(turn)))
+        return cls(source=source, of=of, at=at, derivative=((across * cosine, -across * sine), (sine, cosine)), datum=datum)
 
     @property
     def jacobian(self) -> NDArray[numpy.float64]:
         """Derivative as a matrix over `(right, down)` columns."""
         return numpy.asarray(self.derivative)
 
-    @property
-    def square(self) -> bool:
-        """Whether every texel lands on one texel of an exemplar of the same pitch."""
-        steps = abs(self.jacobian)
-        return bool((numpy.isin(steps, (0.0, 1.0))).all() and (steps.sum(axis=0) == 1.0).all())
-
     def located(self, rows: NDArray[numpy.intp], columns: NDArray[numpy.intp], pitch: float, period: tuple[float, float], /) -> NDArray[numpy.float64]:
-        """Rows and columns of the exemplar under texels of the target, both `pitch` meters apart, by the shortest way round a target repeating after `period` meters right and down."""
+        """Meters right and down on the exemplar under texels of the target `pitch` meters apart, by the shortest way round a target repeating after `period` meters right and down."""
         span = numpy.asarray(period)[:, None]
         step = (numpy.stack((columns, rows)) + 0.5) * pitch - numpy.asarray(self.at)[:, None]
-        under = (self.jacobian @ ((step + span / 2.0) % span - span / 2.0) + numpy.asarray(self.of)[:, None]) / pitch - 0.5
-        return (numpy.rint(under) if self.square else under)[::-1]
+        return self.jacobian @ ((step + span / 2.0) % span - span / 2.0) + numpy.asarray(self.of)[:, None]
 
     def carried(self, transform: Transform, values: Plane, /) -> Plane:
-        """Values of a property as the patch holds them, raised, turned and moved with it."""
-        jacobian = self.jacobian.astype(numpy.float32)
+        """Values of a property, `(texels, lanes)`, as the patch holds them, raised, turned and moved with it."""
+
+        def axis(angle: Plane, /) -> Plane:
+            """Angle on the target of a line at an angle on the exemplar, both from right toward down."""
+            right, down = numpy.linalg.solve(self.jacobian, numpy.stack((numpy.cos(angle), numpy.sin(angle))))
+            return numpy.arctan2(down, right)
+
         match transform:
             case Transform.HEIGHT:
                 return values + numpy.float32(self.datum)
             case Transform.POSITION:
-                return numpy.asarray((values - self.of) @ numpy.linalg.inv(self.jacobian).T + self.at, numpy.float32)
+                return numpy.linalg.solve(self.jacobian, (values - self.of).T).T + self.at
             case Transform.NONE | Transform.IDENTITY:
                 return values
             case _ if self.derivative == ((1.0, 0.0), (0.0, 1.0)):
                 return values
-            case Transform.GRADIENT:
-                return numpy.concatenate((values[..., :2] @ jacobian, values[..., 2:]), axis=-1, dtype=numpy.float32)
-            case Transform.DIRECTION_UP | Transform.DIRECTION_DOWN:
-                upward = numpy.asarray((1.0, -1.0 if transform is Transform.DIRECTION_UP else 1.0), numpy.float32)
-                turned = ((values[..., :2] * upward) @ jacobian) * upward
-                length = numpy.linalg.norm(values, axis=-1, keepdims=True) / numpy.maximum(numpy.sqrt(numpy.square(turned).sum(axis=-1, keepdims=True) + numpy.square(values[..., 2:])), 1e-12)
-                return numpy.concatenate((turned, values[..., 2:]), axis=-1, dtype=numpy.float32) * length
+            case Transform.GRADIENT | Transform.DIRECTION_UP | Transform.DIRECTION_DOWN:
+                upward = (1.0, -1.0 if transform is Transform.DIRECTION_UP else 1.0)
+                turned = numpy.concatenate((values[:, :2] * upward @ self.jacobian * upward, values[:, 2:]), axis=1)
+                lengths = (numpy.linalg.norm(vectors, axis=1, keepdims=True) for vectors in (values, turned))
+                return turned if transform is Transform.GRADIENT else turned * numpy.divide(*lengths, where=turned.any(axis=1, keepdims=True), out=numpy.zeros((len(values), 1)))
             case Transform.MOMENT:
-                angle = numpy.arctan2(values[..., 1], values[..., 0]) / 2.0
-                right, down = self._axis(numpy.cos(angle), numpy.sin(angle))
-                length = numpy.hypot(values[..., 0], values[..., 1]) / (right**2 + down**2)
-                return numpy.stack((length * (right**2 - down**2), length * 2.0 * right * down), axis=-1, dtype=numpy.float32)
+                angle = 2.0 * axis(numpy.arctan2(values[:, 1], values[:, 0]) / 2.0)
+                return numpy.hypot(values[:, :1], values[:, 1:]) * numpy.stack((numpy.cos(angle), numpy.sin(angle)), axis=1)
             case Transform.AXIS:
-                right, down = self._axis(numpy.cos(values[..., 1]), -numpy.sin(values[..., 1]))
-                angle = numpy.arctan2(-down, right)
-                return numpy.stack((values[..., 0], angle - numpy.pi * numpy.rint(angle / numpy.pi)), axis=-1, dtype=numpy.float32)
-
-    def _axis(self, right: Plane, down: Plane, /) -> Plane:
-        return numpy.moveaxis(numpy.stack((right, down), axis=-1) @ numpy.linalg.inv(self.jacobian).T, -1, 0)
-
-
-class Grid(msgspec.Struct, frozen=True, eq=False):
-    """Values of an exemplar at one pitch, the texels a patch may take, and the axes, rows then columns, on which it repeats."""
-
-    values: Plane
-    usable: NDArray[numpy.bool]
-    periodic: tuple[bool, bool]
-
-    def under(self, located: NDArray[numpy.float64], /, *, order: int = 1) -> tuple[Plane, NDArray[numpy.bool]]:
-        """Values at fractional rows and columns through a spline of `order`, with which of them are usable."""
-        shape = numpy.asarray(self.usable.shape)[:, None]
-        nearest = numpy.rint(located).astype(numpy.intp)
-        wrapped = numpy.where(numpy.asarray(self.periodic)[:, None], nearest % shape, nearest)
-        inside = ((wrapped >= 0) & (wrapped < shape)).all(axis=0)
-        rows, columns = numpy.clip(wrapped, 0, shape - 1)
-        held = inside & self.usable[rows, columns]
-        return (self.values[rows, columns] if order == 0 or (nearest == located).all() else self._between(located, order)), held
-
-    def _between(self, located: NDArray[numpy.float64], order: int, /) -> Plane:
-        low, high = numpy.floor(located.min(axis=1)).astype(numpy.intp) - 8, numpy.ceil(located.max(axis=1)).astype(numpy.intp) + 9
-        spans = starmap(numpy.arange, zip(low, high, strict=True))
-        near = numpy.ix_(*(span % size if wraps else numpy.clip(span, 0, size - 1) for span, size, wraps in zip(spans, self.usable.shape, self.periodic, strict=True)))
-        found = numpy.empty((located.shape[1], self.values.shape[2]), numpy.float32)
-        for lane in range(found.shape[1]):
-            map_coordinates(self.values[*near, lane], located - low[:, None], order=order, output=found[:, lane], mode="mirror")
-        return found
+                angle = -axis(-values[:, 1])
+                return numpy.stack((values[:, 0], angle - numpy.pi * numpy.rint(angle / numpy.pi)), axis=1)
 
 
 class Exemplar(msgspec.Struct, frozen=True, kw_only=True, eq=False):
@@ -147,139 +110,119 @@ class Exemplar(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         """Meters between texels, 0 where neither a width nor the maps state them."""
         return (self.maps.pitch or 0.0) if self.width is None else self.width / self.maps.extent[1]
 
-    def grid(self, values: Plane, pitch: float, /, *, labels: bool = False) -> Outcome[Grid]:
-        """Values over the whole exemplar resampled to a pitch, usable where every texel under one is. Labels take the one most texels there bear."""
-        held = numpy.ones((*self.maps.extent, 1), numpy.float32) if self.usable is None else self.usable[..., None].astype(numpy.float32)
-        resampled = completed((_commonest(values, self.pitch / pitch) if labels else _resampled(values, self.pitch / pitch), _resampled(held, self.pitch / pitch)))
-        return resampled.map(lambda planes: Grid(planes[0], planes[1][..., 0] > 1.0 - 1e-4, self.periodic))
 
-    def plane(self, name: str, /) -> Plane:
-        """A property over the whole exemplar, colors with the light of the photograph evened out."""
-        rows, columns = self.maps.extent
-        channel = self.maps.listing.channels[name]
-        values = numpy.broadcast_to(self.maps[name], (rows, columns, channel.lanes))
-        if self.evened is None or not channel.color:
-            return values
-        step = max(1, min(rows, columns) // 256)
-        brightness = values[::step, ::step, :3] @ BT709_RGB_TO_XYZ[1]
-        held = numpy.ones(brightness.shape) if self.usable is None else self.usable[::step, ::step].astype(numpy.float64)
-        spread = self.evened / (step * self.pitch)
-        around = gaussian_filter(brightness * held, spread) / numpy.maximum(gaussian_filter(held, spread), 1e-6)
-        gain = numpy.asarray(
-            zoom(numpy.average(brightness, weights=held) / numpy.maximum(around, 1e-6), (rows / around.shape[0], columns / around.shape[1]), order=1, mode="nearest", grid_mode=True), numpy.float32
-        )
-        return numpy.concatenate((values[..., :3] * gain[..., None], values[..., 3:]), axis=2, dtype=numpy.float32)
+class Scan(msgspec.Struct, frozen=True, eq=False):
+    """An exemplar as a target of one pitch reads it, its texels averaged where they are finer.
 
-
-class Features(msgspec.Struct, frozen=True, eq=False):
-    """Axes two patches are compared along, in deviations over all exemplars.
-
-    Height comes first where `relief` holds, compared up to a shift. The others are the directions in
-    which color and the remaining properties vary most, color counting twice as much as those together.
+    - `planes`: Property by name, one texel for one that is the same everywhere and labels at their own density
+    - `usable`: Texels a patch may hold, as every texel under them may
+    - `size`: Meters down and across
     """
 
-    names: tuple[str, ...]
-    relief: bool
-    mean: Plane
-    basis: Plane
+    channels: Mapping[str, Channel]
+    planes: Mapping[str, Plane]
+    usable: NDArray[numpy.bool]
+    size: tuple[float, float]
+    periodic: tuple[bool, bool]
 
     @classmethod
-    def of(cls, exemplars: tuple[Exemplar, ...], pitch: float, weights: Mapping[str, float], /) -> Outcome[Self]:
-        """Measures the varying properties every exemplar holds at a pitch, each by its weight."""
-        listing = exemplars[0].maps.listing
-        held = tuple(name for name in listing.channels if weights.get(name, 1.0) > 0.0 and all(item.maps.sampled(name) is not None for item in exemplars))
-        parents = {name for name, (parent, _) in listing.subchannels.items() if parent in held}
-        varying = {name for item in exemplars for name in item.maps.varying} - parents
-        told = {name: listing.channels[name].transform for name in held if name in varying}
-        relief = next((name for name, case in told.items() if case is Transform.HEIGHT), None)
-        plain = tuple(name for name, case in told.items() if case is Transform.NONE or (case is Transform.DIRECTION_UP and relief is None))
-        names = plain if relief is None else (relief, *plain)
-        blank = cls(names, relief is not None, numpy.zeros(0, numpy.float32), numpy.zeros((0, 0), numpy.float32))
-        lanes = [(name, lane, listing.channels[name].color and lane < 3) for name in names for lane in range(listing.channels[name].lanes if told[name] is not Transform.DIRECTION_UP else 1)]
-        tinted = sum(color for _, _, color in lanes) // 3
-        others = len(lanes) - 3 * tinted - blank.relief
+    def of(cls, exemplar: Exemplar, pitch: float, names: Iterable[str], /) -> Outcome[Self]:
+        """Reads some properties of an exemplar, colors with the light of the photograph evened out."""
+        maps, (rows, columns), scale = exemplar.maps, exemplar.maps.extent, min(1.0, exemplar.pitch / pitch)
+        channels, shape = {name: maps.listing.channels[name] for name in names}, (max(1, round(rows * scale)), max(1, round(columns * scale)))
 
-        def measured(grids: tuple[Grid, ...], /) -> Self:
-            rows = numpy.concatenate([grid.values[grid.usable] for grid in grids])
-            mean, spread = rows.mean(axis=0, dtype=numpy.float64), rows.std(axis=0, dtype=numpy.float64)
-            hues = {name: math.hypot(*(spread[index] for index, (owner, _, color) in enumerate(lanes) if color and owner == name)) for name in names}
+        def averaged(plane: Plane, /) -> Outcome[Plane]:
+            return Ok(plane) if shape == (rows, columns) or plane.shape[:2] == (1, 1) else reduced(plane, (0.0, 0.0, float(columns), float(rows)), shape[::-1])
 
-            def scaled(index: int, name: str, /, *, color: bool) -> float:
-                share, wide = (1.0 / math.sqrt(tinted), hues[name]) if color else (0.7 if name == relief else 0.5 / math.sqrt(others), float(spread[index]))
-                return weights.get(name, 1.0) * share / wide if wide > 1e-6 else 0.0
+        def evened(plane: Plane, usable: Plane, /) -> Plane:
+            step = max(1, min(shape) // 256)
+            brightness, held = plane[::step, ::step, :3] @ BT709_RGB_TO_XYZ[1], usable[::step, ::step, 0].astype(numpy.float64)
+            spread = (exemplar.evened or 0.0) * shape[1] / (step * columns * exemplar.pitch)
+            around = gaussian_filter(brightness * held, spread) / numpy.maximum(gaussian_filter(held, spread), 1e-6)
+            gain = zoom(numpy.average(brightness, weights=held) / numpy.maximum(around, 1e-6), numpy.divide(shape, around.shape), order=1, mode="nearest", grid_mode=True)
+            return numpy.concatenate((plane[..., :3] * gain[..., None], plane[..., 3:]), axis=2, dtype=numpy.float32)
 
-            scale = numpy.asarray([scaled(index, name, color=color) for index, (name, _, color) in enumerate(lanes)])
-            free = numpy.s_[int(blank.relief) :]
-            _, strength, axes = numpy.linalg.svd((rows[:: max(1, len(rows) // 2**15), free] - mean[free]) * scale[free], full_matrices=False)
-            kept = min(6, 1 + int((numpy.cumsum(strength**2) < 0.995 * (strength**2).sum()).sum()))
-            basis = block_diag(numpy.diag(scale[: int(blank.relief)]), scale[free][:, None] * axes[:kept].T)
-            return msgspec.structs.replace(blank, mean=mean.astype(numpy.float32), basis=basis.astype(numpy.float32))
+        def scanned(planes: tuple[Plane, ...], /) -> Self:
+            usable = numpy.broadcast_to(planes[0] > 1.0 - 1e-4, (*shape, 1))
+            lit = {name for name, channel in channels.items() if channel.color and exemplar.evened is not None}
+            held = {name: evened(plane, usable) if name in lit and plane.shape[:2] == shape else plane for name, plane in zip(channels, planes[1:], strict=True)}
+            return cls(channels, held, usable[..., 0], (rows * exemplar.pitch, columns * exemplar.pitch), exemplar.periodic)
 
-        return completed(blank.stacked(item, pitch) for item in exemplars).map(measured)
+        usable = numpy.ones((1, 1, 1), numpy.float32) if exemplar.usable is None else exemplar.usable[..., None].astype(numpy.float32)
+        planes = (Ok(maps[name]) if channel.transform is Transform.IDENTITY else averaged(maps[name]) for name, channel in channels.items())
+        return completed((averaged(usable), *planes)).map(scanned)
 
-    def stacked(self, exemplar: Exemplar, pitch: float, /) -> Outcome[Grid]:
-        """Every compared property side by side at a pitch, colors in Oklab and normals by how upright they are."""
+    def whole(self, name: str, /) -> Plane:
+        """A property over every texel of the scan, labels by the one in its middle."""
+        return stretched(self.planes[name], (self.usable.shape[0], self.usable.shape[1]))
 
-        def seen(name: str, grid: Grid, /) -> Plane:
-            channel = exemplar.maps.listing.channels[name]
-            if channel.color:
-                shown = numpy.empty_like(grid.values)
+    def read(self, placement: Placement, rows: NDArray[numpy.intp], columns: NDArray[numpy.intp], pitch: float, period: tuple[float, float], /, *, order: int) -> tuple[Plane, NDArray[numpy.bool]]:
+        """Every property side by side as a patch holds it at texels of the target, through a spline of `order` between texels, with which of them it may show."""
+        wraps = numpy.asarray(self.periodic)[:, None]
+        middle = tuple(numpy.asarray([math.floor(length / pitch)]) for length in reversed(placement.at))
+        share, fixed = (placement.located(*texels, pitch, period)[::-1] / numpy.asarray(self.size)[:, None] for texels in ((rows, columns), middle))
+        square = not (placement.jacobian % 1.0).any()
 
-                def show(rows: "slice[int, int, None]", /) -> None:
-                    shown[rows][..., :3] = xyz_to_oklab(grid.values[rows][..., :3] @ BT709_RGB_TO_XYZ.T)
-                    shown[rows][..., 3:] = grid.values[rows][..., 3:]
+        def nearest(plane: "Plane | NDArray[numpy.bool]", at: NDArray[numpy.float64], /) -> NDArray[numpy.intp]:
+            size = numpy.asarray(plane.shape[:2])[:, None]
+            texels = numpy.rint(at).astype(numpy.intp)
+            return numpy.where(wraps, texels % size, texels.clip(0, size - 1))
 
-                by_rows(show, len(shown), shown[0].size)
-                return shown
-            return grid.values[..., 2:] if channel.transform is Transform.DIRECTION_UP else grid.values
+        def sampled(name: str, plane: Plane, /) -> Plane:
+            size = numpy.asarray(plane.shape[:2])
+            at, first = (held * size[:, None] - 0.5 for held in (share, fixed))
+            if square and numpy.allclose(self.size, size * pitch, rtol=1e-6):
+                at = at + numpy.rint(first) - first
+            elif plane.shape[:2] != (1, 1) and self.channels[name].transform not in {Transform.IDENTITY, Transform.AXIS}:
+                return _splined(plane, numpy.where(wraps, at % size[:, None], at) if order == 1 else at, self.periodic, order)
+            down, across = nearest(plane, at)
+            return plane[down, across]
 
-        grids = completed(exemplar.grid(exemplar.plane(name), pitch) for name in self.names)
-        return grids.map(lambda held: Grid(numpy.concatenate(list(starmap(seen, zip(self.names, held, strict=True))), axis=2), held[0].usable, exemplar.periodic))
+        down, across = nearest(self.usable, share * numpy.asarray(self.usable.shape)[:, None] - 0.5)
+        usable = self.usable[down, across] & (wraps | ((share >= 0.0) & (share < 1.0))).all(axis=0)
+        return numpy.concatenate([placement.carried(self.channels[name].transform, sampled(name, plane)) for name, plane in self.planes.items()], axis=1, dtype=numpy.float32), usable
 
-    def grid(self, exemplar: Exemplar, pitch: float, /) -> Outcome[Grid]:
-        """An exemplar at a pitch along the compared axes."""
 
-        def turned(stacked: Grid, /) -> Grid:
-            values = numpy.empty((*stacked.usable.shape, self.basis.shape[1]), numpy.float32)
+class Patchwork(msgspec.Struct, frozen=True, eq=False):
+    """Patches laid from scans on a target of one pitch that comes round after `period` meters right and down."""
 
-            def turn(rows: "slice[int, int, None]", /) -> None:
-                values[rows] = (stacked.values[rows] - self.mean) @ self.basis
+    scans: tuple[Scan, ...]
+    placements: Sequence[Placement]
+    pitch: float
+    period: tuple[float, float]
 
-            by_rows(turn, len(values), stacked.values[0].size)
-            return Grid(values, stacked.usable, stacked.periodic)
+    def read(self, patches: NDArray[numpy.int32], rows: NDArray[numpy.intp], columns: NDArray[numpy.intp], /, *, order: int = 3) -> tuple[Plane, NDArray[numpy.bool]]:
+        """Every property side by side as one patch holds it at each texel of the target, with whether it may show it."""
+        lanes = sum(channel.lanes for channel in self.scans[0].channels.values())
+        values, usable, numbers = numpy.empty((len(rows), lanes), numpy.float32), numpy.empty(len(rows), numpy.bool), numpy.unique(patches).tolist()
 
-        return self.stacked(exemplar, pitch).map(turned)
+        def show(part: "slice[int, int, None]", /) -> None:
+            for patch in numbers[part]:
+                here, placement = numpy.flatnonzero(patches == patch), self.placements[patch]
+                values[here], usable[here] = self.scans[placement.source].read(placement, rows[here], columns[here], self.pitch, self.period, order=order)
+
+        by_rows(show, len(numbers), values.size // max(1, len(numbers)))
+        return values, usable
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _turn(turn: float, /, *, mirrored: bool) -> NDArray[numpy.float64]:
-    quarters = turn / (math.pi / 2.0)
-    cosine, sine = (float(round(value)) if quarters == round(quarters) else value for value in (math.cos(turn), math.sin(turn)))
-    return numpy.asarray(((-1.0 if mirrored else 1.0, 0.0), (0.0, 1.0))) @ numpy.asarray(((cosine, -sine), (sine, cosine)))
+def _splined(plane: Plane, at: NDArray[numpy.float64], periodic: tuple[bool, bool], order: int, /) -> Plane:
+    """Values between texels, never past those around them. Above the first order the texels near them alone are filtered."""
+    if order == 1:
+        return numpy.stack([map_coordinates(plane[..., lane], at, numpy.float32, order=1, mode="nearest") for lane in range(plane.shape[2])], axis=1)
+    low, high = numpy.floor(at.min(axis=1)).astype(numpy.intp) - 8, numpy.ceil(at.max(axis=1)).astype(numpy.intp) + 9
+    spans = starmap(numpy.arange, zip(low, high, strict=True))
+    near = plane[numpy.ix_(*(span % size if wraps else span.clip(0, size - 1) for span, size, wraps in zip(spans, plane.shape, periodic, strict=False)))]
+    values = numpy.stack([map_coordinates(near[..., lane], at - low[:, None], numpy.float32, order=order, mode="mirror") for lane in range(plane.shape[2])], axis=1)
+    return values.clip(near.min(axis=(0, 1)), near.max(axis=(0, 1)))
 
 
-def _resampled(values: Plane, ratio: float, /) -> Outcome[Plane]:
-    """Averages the texels under each coarser one, or runs a cubic spline between them for a finer pitch."""
-    shape = rows, columns = tuple(max(1, round(size * ratio)) for size in values.shape[:2])
-    if shape == values.shape[:2]:
-        return Ok(values)
-    if ratio < 1.0:
-        return reduced(numpy.asarray(values, numpy.float32), (0.0, 0.0, float(values.shape[1]), float(values.shape[0])), (columns, rows))
-    finer = numpy.asarray(zoom(values, (rows / values.shape[0], columns / values.shape[1], 1.0), order=3, mode="nearest", grid_mode=True), numpy.float32)
-    return Ok(numpy.clip(finer, values.min(axis=(0, 1)), values.max(axis=(0, 1))))
-
-
-def _commonest(values: Plane, ratio: float, /) -> Outcome[Plane]:
-    rows, columns = (max(1, round(size * ratio)) for size in values.shape[:2])
-    taps = math.ceil(1.0 / ratio)
-    if (rows, columns) == values.shape[:2]:
-        return Ok(values)
-    down, across = (((numpy.arange(count * taps) + 0.5) * size / (count * taps)).astype(numpy.intp) for count, size in zip((rows, columns), values.shape[:2], strict=True))
-    near = numpy.asarray(values[down[:, None], across], numpy.float32).reshape(rows, taps, columns, taps, -1).swapaxes(1, 2).reshape(rows, columns, taps * taps, -1)
-    alike = (near[:, :, :, None] == near[:, :, None]).all(axis=4).sum(axis=3)
-    return Ok(numpy.take_along_axis(near, alike.argmax(axis=2)[..., None, None], axis=2)[:, :, 0])
+def stretched[V: (numpy.bool, numpy.float32, numpy.int32)](plane: NDArray[V], shape: tuple[int, int], rows: "slice[int, int, None] | None" = None, /) -> NDArray[V]:
+    """Lays a plane of any resolution over a raster of `shape`, or over some of its rows, each texel with what lies under its middle."""
+    down, across = (((numpy.arange(count) + 0.5) * size / count).astype(numpy.intp) for count, size in zip(shape, plane.shape[:2], strict=True))
+    return plane[down[rows or slice(None), None], across]
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

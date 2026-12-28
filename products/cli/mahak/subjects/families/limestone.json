@@ -69,7 +69,7 @@
         "reference": "Honed Panel Limestone_12995_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_units", "base": "wall_tile", "size": [0.835, 3.0], "joint": [0.004, 0.004], "depth": 0.007, "cell": "stack", "cut": [1.6, 1.6, 1.6] },
+            { "stage": "material_units", "base": "wall_tile", "size": [0.835, 3.0], "joint": [0.004, 0.004], "depth": 0.007, "bond": "stack", "cut": [1.6, 1.6, 1.6] },
             { "stage": "material_rock", "base": "limestone_shell", "slabs": { "turn": 1.25 } },
             { "stage": "material_abrasion", "base": "honed" }
         ]
@@ -101,9 +101,8 @@
                 "size": [0.62, 0.15],
                 "joint": [0.03, 0.028],
                 "depth": 0.012,
-                "cell": "running",
+                "bond": { "base": "running", "divisions": { "courses": { "scatter": [0, 0.04, 0] }, "stretchers": { "scatter": [0.3, 0, 0] }, "lapped": { "scatter": [0.3, 0, 0] } } },
                 "cut": [2, 2, 2],
-                "scatter": [0.3, 0.04],
                 "tolerance": { "shift": [0.004, 0.004], "size": [0.02, 0.006], "thickness": 0.005, "wander": 0.003, "reach": 0.08 },
                 "edge": "tumbled"
             },

@@ -66,14 +66,6 @@ pub struct Review<'document> {
     ignored: BTreeMap<[usize; 2], Vec<Rect>>,
 }
 
-struct Profile {
-    index: usize,
-    signature: u128,
-    terms: BTreeSet<u64>,
-    ink: [[u8; 3]; (GRID * GRID) as usize],
-    size: Size,
-}
-
 impl<'document> Review<'document> {
     pub fn new(documents: [&'document Document; 2], anchors: &[Comparison<'_>], alignment: Alignment, raster: &Raster) -> Result<Self, PdfError> {
         let page_counts = documents.map(Document::page_count);
@@ -119,6 +111,8 @@ impl<'document> Review<'document> {
 
     fn comparison(&self, registration: Registration) -> Comparison<'_> { Comparison { registration, ignored: self.ignored.get(&registration.pages).map_or(&[], Vec::as_slice) } }
 
+    // --- [TEXT_CHANGES]
+
     pub fn text(&self, options: text::Options) -> impl Iterator<Item = (usize, text::Change<'_>)> {
         let mut content = self.text.each_ref().map(|pages| pages.iter().peekable());
         let mut select = move |side: usize, page| match page {
@@ -143,6 +137,8 @@ impl<'document> Review<'document> {
 
     #[must_use]
     pub fn text_failures(&self) -> [&[(Subject, PdfError)]; 2] { self.text_failures.each_ref().map(Vec::as_slice) }
+
+    // --- [VISUAL_CHANGES]
 
     pub fn visual<'review, 'options>(
         &'review self,
@@ -187,15 +183,12 @@ impl<'document> Review<'document> {
     }
 }
 
-impl Comparison<'_> {
-    fn includes(self, side: usize, passage: &text::Passage<'_>) -> bool {
-        let crop = self.registration.area;
-        (crop.is_none() && self.ignored.is_empty())
-            || passage.regions().any(|[start, _, end, _]| {
-                let center = self.registration.transforms[side] * start.midpoint(end);
-                crop.is_none_or(|rect| rect.abs().contains(center)) && !self.ignored.iter().any(|rect| rect.abs().contains(center))
-            })
-    }
+struct Profile {
+    index: usize,
+    signature: u128,
+    terms: BTreeSet<u64>,
+    ink: [[u8; 3]; (GRID * GRID) as usize],
+    size: Size,
 }
 
 impl Profile {
@@ -225,6 +218,31 @@ impl Profile {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [PASSAGE_SELECTION]
+
+impl Comparison<'_> {
+    fn includes(self, side: usize, passage: &text::Passage<'_>) -> bool {
+        let crop = self.registration.area;
+        (crop.is_none() && self.ignored.is_empty())
+            || passage.regions().any(|[start, _, end, _]| {
+                let center = self.registration.transforms[side] * start.midpoint(end);
+                crop.is_none_or(|rect| rect.abs().contains(center)) && !self.ignored.iter().any(|rect| rect.abs().contains(center))
+            })
+    }
+}
+
+// --- [PAGE_MATCHING]
+
+fn gaps([old, new]: [Range<usize>; 2], anchors: impl Iterator<Item = Registration>) -> impl Iterator<Item = ([Range<usize>; 2], Option<Registration>)> {
+    let boundaries = anchors.map(Some).chain(iter::once(None));
+    boundaries.scan([old.start, new.start], move |next, anchor| {
+        let end = anchor.map_or([old.end, new.end], |pair| pair.pages);
+        let gap = [next[0]..end[0], next[1]..end[1]];
+        *next = end.map(|index| index + usize::from(anchor.is_some()));
+        Some((gap, anchor))
+    })
+}
 
 fn signatures(renderer: &mut Renderer<'_>, text: &[Text], span: Range<usize>, alignment: Alignment) -> Result<Vec<Profile>, PdfError> {
     let mut content = text[text.partition_point(|page| page.index < span.start)..].iter().peekable();
@@ -281,6 +299,8 @@ fn align([before, after]: [&[Profile]; 2], minimum: NormalizedF64) -> Vec<[usize
 
 fn totals<'page>(pages: &'page [Profile], weights: &HashMap<u64, f64>) -> Vec<(&'page Profile, f64)> { pages.iter().map(|page| (page, page.terms.iter().map(|term| weights[term]).sum())).collect() }
 
+// --- [SEQUENCE_ALIGNMENT]
+
 fn best([before, after]: [&[(&Profile, f64)]; 2], limits: [usize; 2], gain: impl Fn(&(&Profile, f64), &(&Profile, f64)) -> f64 + Copy, paired: &mut Vec<[usize; 2]>) {
     match (before, after) {
         ([], _) | (_, []) => {}
@@ -318,14 +338,4 @@ where T: 'page {
         });
     });
     row
-}
-
-fn gaps([old, new]: [Range<usize>; 2], anchors: impl Iterator<Item = Registration>) -> impl Iterator<Item = ([Range<usize>; 2], Option<Registration>)> {
-    let boundaries = anchors.map(Some).chain(iter::once(None));
-    boundaries.scan([old.start, new.start], move |next, anchor| {
-        let end = anchor.map_or([old.end, new.end], |pair| pair.pages);
-        let gap = [next[0]..end[0], next[1]..end[1]];
-        *next = end.map(|index| index + usize::from(anchor.is_some()));
-        Some((gap, anchor))
-    })
 }

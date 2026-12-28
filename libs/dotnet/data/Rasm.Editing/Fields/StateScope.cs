@@ -78,12 +78,6 @@ public static class StateScope {
     public static StateScope<TOuter, TState> Of<TOuter, TState>(Property<TOuter, TState> owner) where TOuter : notnull where TState : notnull
         => new(owner.Read) { Key = owner.Key, Write = owner.Write.Map<Func<TOuter, TState, Fin<TOuter>>>(_ => owner.Written), Measure = Some<Func<TOuter, Option<Scale>>>(owner.Measure) };
 
-    public static StateScope<TOuter, TState> Optional<TOuter, TState>(Property<TOuter, Option<TState>> owner) where TOuter : notnull where TState : notnull
-        => new(outer => owner.Read(outer).Flatten()) {
-            Key = owner.Key,
-            Write = owner.Write.Map<Func<TOuter, TState, Fin<TOuter>>>(_ => (outer, next) => owner.Written(outer, Some(next))),
-        };
-
     public static StateScope<TState, TState> Localized<TState>(Messages messages, CultureInfo culture) where TState : notnull
         => new(static state => Some(state)) { Write = Some<Func<TState, TState, Fin<TState>>>(static (_, next) => next), Language = (messages, culture) };
 }

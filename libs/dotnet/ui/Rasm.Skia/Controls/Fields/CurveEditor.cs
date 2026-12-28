@@ -57,7 +57,7 @@ public sealed record CurveEditor(Bound<Response<double>> Value) : View.Component
                 Fine = Fine,
                 Snaps = Snaps,
             }.Speaking(key => held.Knots.At(key).Map(knot => format.Listed([format.Write(along.Notation, knot.At), format.Write(up.Notation, knot.Value)]))).Drawn(Plane, Behind
-                + Underlay.Map<View>(underlay => new Mark(new Figure.Curve(Plane.X.Domain, underlay) { Fill = new Floor.Baseline(Plane.Y.Domain.From) }) { Style = StyleRole.Trace }).ToSeq()
+                + Underlay.Map<View>(underlay => new Mark(new Figure.Curve(Plane.X.Domain, underlay) { Fill = Some<Floor>(Plane.Y.Domain.From) }) { Style = StyleRole.Trace }).ToSeq()
                 + Distribution.Bind(spread => Spread(spread, along)).ToSeq()
                 + toSeq(PhysicalAxis.Items).Map<View>(static axis => new Mark(new Figure.Grid(axis)) { Style = StyleRole.Grid })
                 + (Along == Up ? Seq<View>(new Mark(new Figure.Path([Projected(Vector2.Zero), Projected(Vector2.One)])) { Style = StyleRole.GridFine }) : [])
@@ -95,7 +95,7 @@ public sealed record CurveEditor(Bound<Response<double>> Value) : View.Component
         Seq<double> shares = below.Zip(below.Tail, static (low, high) => double.Abs(high - low)).Strict();
         double most = shares.Max(0d);
         return from centers in most > 0d ? AxisRange.Validated(Plane.X.Value(0.5f / Bins), Plane.X.Value(1f - 0.5f / Bins)).ToOption() : None
-               select (View)new Mark(new Figure.Bars(centers, new Samples(shares.Map(share => Plane.Y.Value((float)(share / most))).ToArray())) { Floor = new Floor.Baseline(Plane.Y.Domain.From) }) {
+               select (View)new Mark(new Figure.Bars(centers, new Samples(shares.Map(share => Plane.Y.Value((float)(share / most))).ToArray())) { Floor = Plane.Y.Domain.From }) {
                    Style = StyleRole.Trace,
                };
     }

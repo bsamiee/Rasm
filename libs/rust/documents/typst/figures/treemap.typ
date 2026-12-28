@@ -1,3 +1,5 @@
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 #let (treemap-layout, treemap) = {
   let absolute(value) = if value.em == 0em { value.abs } else { value.to-absolute() }
   let resolve(value, size) = {
@@ -6,6 +8,8 @@
   }
   let visible(bounds) = bounds != none and bounds.width > 0pt and bounds.height > 0pt
   let no-inset(_) = (:)
+
+  // --- [WEIGHTS]
 
   let hierarchy(records, weight, children) = {
     let descend(records, parent) = records.enumerate().map(((index, record)) => {
@@ -21,6 +25,8 @@
     })
     descend(records, ())
   }
+
+  // --- [TILE_LAYOUT]
 
   let squarify(nodes, bounds, ratio) = {
     let positions = nodes.map(_ => none)
@@ -111,6 +117,8 @@
   let treemap-layout(records, size, weight: it => it, children: _ => (), ratio: 1.0, inset: no-inset) = {
     partition(hierarchy(records, weight, children), size, ratio, inset)
   }
+
+  // --- [RENDERING]
 
   let treemap(
     records,

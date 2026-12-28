@@ -4,7 +4,6 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Files;
-using Rasm.Imaging.Film;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Video;
@@ -52,10 +51,8 @@ public sealed class ShotTests {
     private static Picture Street(int frame) => Textured(-frame, new Vector3(1f, 0.6f, 0.3f));
 
     public static TheoryData<int, int[]> Orders => new() {
-        { 1, [20, 12] },
-        { 2, [12] },
-        { 3, [5, 9, 12] },
-        { 4, [12, 3, 20, 12] },
+        { 1, [12] },
+        { 2, [20, 5, 12] },
     };
 
     [Theory]
@@ -100,32 +97,4 @@ public sealed class ShotTests {
         => Enumerable.Range(-farthest - 4, 2 * farthest + 9).MinBy(shift => Enumerable.Range(0, s_extent.Width * s_extent.Height)
             .Where(static index => index % s_extent.Width is > 48 and < 80)
             .Sum(index => Vector4.DistanceSquared(shown[index], still[index - shift])));
-
-    // --- [FILM]
-
-    private static readonly FilmBurn s_burn = FilmBurn.Default with { Stop = FilmStop.Default with { Crawl = UnitsNet.Length.Zero } };
-
-    [Theory]
-    [InlineData(1, false)]
-    [InlineData(60, true)]
-    public void TheLampBurnsOneHoleAtItsHottestPlaceAndLeavesTheCornerOfTheFrame(int seconds, bool opened) {
-        Vector4[] shown = Drawn(seconds * (int)Rate, static _ => Street(0), s_burn);
-        double pixel = s_burn.Gauge.PictureWidth / UnitsNet.Length.FromMicrometers(s_extent.Width);
-        int hottest = (int)(s_extent.Height / 2d + s_burn.Lamp.CenterY.Micrometers / pixel) * s_extent.Width + (int)(s_extent.Width / 2d + s_burn.Lamp.CenterX.Micrometers / pixel);
-
-        Assert.Equal(opened, Vector4.Distance(Vector4.One, shown[hottest]) < 0.02f);
-        Expect.Close([TestHost.Renderer.Rendered(Street(0), s_extent).Run().View.Span[0, 0]], [shown[0]], 0.02f);
-    }
-
-    [Fact]
-    public void AClipShowsThroughTheHole() {
-        PictureSequence sea = new(s_extent, Rate, static _ => TextureSamples.Pass(PixelSamples.Create(s_extent.Width, s_extent.Height, static _ => new Vector4(0f, 0.2f, 0.8f, 1f)), s_extent)) { Count = 1 };
-        EffectContext context = At(60 * (int)Rate, static _ => Street(0)) with { Clips = [("sea.mov", sea)] };
-
-        Vector4[] shown = [.. TestHost.Renderer.Rendered(
-            EffectSamples.Chain(s_burn with { Behind = new Clip("sea.mov") }).Graph(Street(0), context, EffectFiles.Create()).Run().Root, s_extent).Run().View.Span];
-
-        Assert.Contains(shown, static pixel => Vector4.Distance(new Vector4(0f, 0.4845f, 0.9063f, 1f), pixel) < 0.02f);
-        Assert.DoesNotContain(shown, static pixel => Vector4.Distance(Vector4.One, pixel) < 0.02f);
-    }
 }

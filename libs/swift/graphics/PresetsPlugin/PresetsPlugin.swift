@@ -31,23 +31,33 @@ extension Target {
         let lender = include.appending(path: "graphics/shading", directoryHint: .isDirectory)
         let generator = lender.appending(path: "listing", directoryHint: .isDirectory)
         let native = ["DRIVERKIT", "IPHONEOS", "TVOS", "WATCHOS", "XROS"].flatMap { platform in ["-u", "\(platform)_DEPLOYMENT_TARGET"] }
-        let layouts = target.modules.compactMap { module in module as? ClangSourceModuleTarget }
-        let stated = Set(target.modules.filter { module in !(module is ClangSourceModuleTarget) }.flatMap(\.recursiveTargetDependencies).map(\.id))
-        return try layouts.filter { layout in !stated.contains(layout.id) }.compactMap { layout in
-            let documents = try layout.directoryURL.files(["json"])
-            let lent = layout.recursiveTargetDependencies.compactMap { module in module as? ClangSourceModuleTarget }
-            let read = layouts.filter { module in lent.contains { $0.id == module.id } }
-            let output = context.pluginWorkDirectoryURL.appending(component: "\(layout.name)Presets.swift")
-            return documents.isEmpty
-                ? nil
-                : .buildCommand(
-                    displayName: "Generate the looks of \(layout.name)", executable: URL(filePath: "/usr/bin/env"),
-                    arguments: native + [
-                        "LISTING_MODULES=\(([layout] + read).map(\.name).joined(separator: " "))", generator.appending(component: "listing.sh").filePath, output.filePath, include.filePath,
-                        layout.directoryURL.filePath, lender.filePath
-                    ],
-                    inputFiles: try documents + ([layout] + lent).flatMap { module in try module.directoryURL.files(["h"]) } + lender.files(["json"]) + generator.files(["in", "jq", "sh"]),
-                    outputFiles: [output])
+        func reached(_ layout: ClangSourceModuleTarget) -> [ClangSourceModuleTarget] { layout.recursiveTargetDependencies.compactMap { module in module as? ClangSourceModuleTarget } }
+        func command(_ name: String, _ layout: ClangSourceModuleTarget, _ output: String, settings: [String] = [], lenders: [URL] = []) throws -> Command {
+            let output = context.pluginWorkDirectoryURL.appending(component: output)
+            return .buildCommand(
+                displayName: name, executable: URL(filePath: "/usr/bin/env"),
+                arguments: native + settings + [generator.appending(component: "listing.sh"), output, include, layout.directoryURL].map(\.filePath) + lenders.map(\.filePath),
+                inputFiles: try layout.directoryURL.files(["h", "json"]) + reached(layout).flatMap { module in try module.directoryURL.files(["h"]) } + lenders.flatMap { try $0.files(["json"]) }
+                    + generator.files(["in", "jq", "sh"]),
+                outputFiles: [output])
         }
+        func presets() throws -> [Command] {
+            let layouts = target.modules.compactMap { module in module as? ClangSourceModuleTarget }
+            let stated = Set(target.modules.filter { module in !(module is ClangSourceModuleTarget) }.flatMap(\.recursiveTargetDependencies).map(\.id))
+            return try layouts.filter { layout in !stated.contains(layout.id) }.compactMap { layout in
+                let headers = try layout.directoryURL.files(["h"])
+                let isListed =
+                    try !layout.directoryURL.files(["json"]).isEmpty || headers.contains { header in try String(contentsOf: header, encoding: .utf8).contains("PARAMETER(") }
+                let lent = reached(layout)
+                let read = layouts.filter { module in lent.contains { $0.id == module.id } }
+                let imports = ["public import \(layout.name)"] + read.map { module in "internal import \(module.name)" } + (target.name == "Rendering" ? [] : ["public import Rendering"])
+                return !isListed
+                    ? nil
+                    : try command(
+                        "Generate the looks and controls of \(layout.name)", layout, "\(layout.name)Presets.swift",
+                        settings: ["LISTING_IMPORTS=\(imports.joined(separator: "\n"))", "LISTING_PROTOCOLS=NativeRecord ListedRecord"], lenders: [lender])
+            }
+        }
+        return try (target as? ClangSourceModuleTarget).map { layout in [try command("Generate the limits of \(layout.name)", layout, "limits.cpp")] } ?? presets()
     }
 }

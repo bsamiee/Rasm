@@ -5,6 +5,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import ExitStack, nullcontext
 import contextvars
 from functools import partial
+from gzip import GzipFile
 from io import BytesIO, DEFAULT_BUFFER_SIZE
 import math
 import os
@@ -33,9 +34,9 @@ from rasm.render_jobs.errors import JobReason
 UNNAMED: Final = re.compile(r"[^A-Z0-9_]|^(?=[0-9]|$)")
 
 DONE: Final = ".done"
-SCRIPT: Final = f"""set -e; job=$(mktemp -d); trap 'rm -rf "$job"' EXIT; trap 'exit 1' HUP INT TERM; cd "$job"; tar -xzf -; : >{DONE}; tar -cf - {DONE}
+SCRIPT: Final = f"""set -e; job=$(mktemp -d); trap 'rm -rf "$job"' EXIT; trap 'exit 1' HUP INT TERM; cd "$job"; tar -xzf -; : >{DONE}; tar -czf - {DONE}
 {{{{ set +e; {{program}} </dev/null; echo $? >.status; }}}} | while IFS= read -r line; do
-if [ -e "$line" ]; then tar -cf - -- "$line" {DONE}; else printf '%s\\n' "$line" >&2; fi
+if [ -e "$line" ]; then tar -czf - -- "$line" {DONE}; else printf '%s\\n' "$line" >&2; fi
 done; exit "$(cat .status)\""""
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -69,7 +70,7 @@ def spawn(
 
     Args:
         argv: Command line.
-        detached: Outlives this process, with no input and nothing reading its output.
+        detached: Outlives this process, with no input and nothing reading its output. A thread waits for its end, so dropping the child leaves no zombie.
         owned: Leads a session of its own and reads standard input, which closes with this process.
         directory: Folder it starts in, this process's own when absent.
         environment: Variables laid over this process's own.
@@ -83,7 +84,7 @@ def spawn(
 
     def started() -> subprocess.Popen[bytes]:
         with nullcontext(subprocess.DEVNULL if detached else subprocess.PIPE) if output is None else output.open("ab") as stdout:
-            return subprocess.Popen(
+            child = subprocess.Popen(
                 argv,
                 bufsize=0,
                 stdin=subprocess.PIPE if owned else subprocess.DEVNULL,
@@ -94,14 +95,11 @@ def spawn(
                 start_new_session=detached or owned,
                 creationflags=flags,
             )
+        if detached:
+            threading.Thread(target=child.wait, daemon=True).start()
+        return child
 
     return catch(started, exception=OSError)().map_error(partial(Fault.of, Reason.FAILED, shlex.join(argv)))
-
-
-def reap[T](value: T, process: subprocess.Popen[bytes], /) -> T:
-    """Reaps a detached child on a daemon thread so dropping its handle leaks neither warning nor zombie, returning `value`."""
-    threading.Thread(target=process.wait, daemon=True).start()
-    return value
 
 
 # --- [OUTPUT]
@@ -142,7 +140,7 @@ def attended[T](
     argv: tuple[str, ...],
     child: subprocess.Popen[bytes],
     work: Callable[[subprocess.Popen[bytes]], Outcome[T]],
-    relay: Callable[[Iterable[bytes]], Iterable[str]],
+    relay: Callable[[Iterable[bytes]], Iterable[str]] = text_lines,
     *,
     owned: bool,
     stopped: threading.Event | None = None,
@@ -153,7 +151,7 @@ def attended[T](
         argv: Command line of the child.
         child: Program `spawn` started.
         work: Work done beside it.
-        relay: Takes its lines and yields those to keep.
+        relay: Takes its lines and yields those to keep, all of them unless told otherwise.
         owned: Whether the child leads a session of its own, which ends with it.
         stopped: Ends the child once set, whatever `work` waits for.
 
@@ -175,8 +173,7 @@ def attended[T](
     def ended(signal: threading.Event) -> None:
         while not finished.is_set():
             if signal.wait(0.05):
-                if not (owned and signal_group(child.pid, force=True)):
-                    child.kill()
+                _end(child, owned=owned)
                 return
 
     with child, ExitStack() as scope:
@@ -186,13 +183,9 @@ def attended[T](
             threading.Thread(target=ended, args=(stopped,), daemon=True).start()
         answer = work(child)
         code = child.poll() if answer.is_error() else child.wait()
-    match code:
-        case int() if code != 0 and not (stopped is not None and stopped.is_set()):
-            return Error(Fault.of(Reason.FAILED, shlex.join(argv), subprocess.CalledProcessError(code, argv, "\n".join(tail))))
-        case _ if stopped is not None and stopped.is_set() and (code != 0 or answer.is_error()):
-            return Error(Fault.of(JobReason.CANCELLED, shlex.join(argv)))
-        case _:
-            return answer
+    if stopped is not None and stopped.is_set() and (code != 0 or answer.is_error()):
+        return Error(Fault.of(JobReason.CANCELLED, shlex.join(argv)))
+    return Error(Fault.of(Reason.FAILED, shlex.join(argv), subprocess.CalledProcessError(code, argv, "\n".join(tail)))) if code else answer
 
 
 def last_words(faults: Faults, /) -> str:
@@ -223,6 +216,13 @@ def signal_group(pid: int, /, *, force: bool = False) -> bool:
 
 def terminate_child(child: subprocess.Popen[bytes], *, owned: bool, grace: float = 0.25) -> bool:
     """Closes stdin, escalates from terminate to kill, and reports whether the child exited."""
+    if child.stdin is not None:
+        catch(child.stdin.close, exception=OSError)()
+    return _end(child, owned=owned, grace=grace)
+
+
+def _end(child: subprocess.Popen[bytes], *, owned: bool, grace: float = 0.25) -> bool:
+    """Asks a child to end, which lets a shell remove its files, kills one that has not after the grace, and takes what is left of a session it leads."""
 
     def ended(*, force: bool) -> bool:
         group = owned and signal_group(child.pid, force=force)
@@ -230,13 +230,10 @@ def terminate_child(child: subprocess.Popen[bytes], *, owned: bool, grace: float
             catch(child.kill if force else child.terminate, exception=OSError)()
         return catch(child.wait, exception=subprocess.TimeoutExpired)(timeout=grace).is_ok()
 
-    if child.stdin is not None:
-        catch(child.stdin.close, exception=OSError)()
-    if not ended(force=False):
-        return ended(force=True)
+    exited = ended(force=False) or ended(force=True)
     if owned:
         signal_group(child.pid, force=True)
-    return True
+    return exited
 
 
 # --- [FILES]
@@ -280,7 +277,7 @@ def run_with_files(
             return Error(Fault.of(Reason.FAILED, shlex.join(program), error))
 
     with TemporaryDirectory(dir=scratch) as folder:
-        return spawn(argv, owned=True, stderr=subprocess.PIPE).bind(lambda child: attended(argv, child, partial(exchanged, Path(folder)), text_lines, owned=True, stopped=stopped))
+        return spawn(argv, owned=True, stderr=subprocess.PIPE).bind(lambda child: attended(argv, child, partial(exchanged, Path(folder)), owned=True, stopped=stopped))
 
 
 def _send(stream: IO[bytes], files: Mapping[str, bytes | Path], /) -> None:
@@ -300,8 +297,12 @@ def _send(stream: IO[bytes], files: Mapping[str, bytes | Path], /) -> None:
 
 
 def _results(stream: IO[bytes], folder: Path, received: Callable[[str, Path], Outcome[object]], /) -> Iterator[Outcome[object]]:
-    """Unpacks consecutive archives, handing over what each held once its closing marker has arrived."""
-    with tarfile.open(fileobj=stream, mode="r|", ignore_zeros=True) as archive:  # ruff: ignore[tarfile-ignore-zeros-true]
+    """Unpacks consecutive archives, handing over what each held once its closing marker has arrived. They travel compressed, as some commands rewrite paths in the text they pass on."""
+    with (
+        open(stream.fileno(), "rb", buffering=0, closefd=False) as arriving,
+        GzipFile(fileobj=arriving) as sent,
+        tarfile.open(fileobj=sent, mode="r|", ignore_zeros=True) as archive,  # ruff: ignore[tarfile-ignore-zeros-true]
+    ):
         name: str | None = None
         for member in archive:
             match member.name, name:
@@ -317,4 +318,4 @@ def _results(stream: IO[bytes], folder: Path, received: Callable[[str, Path], Ou
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["reap", "run_with_files", "spawn", "terminate_child"]
+__all__ = ["run_with_files", "spawn", "terminate_child"]

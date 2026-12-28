@@ -1,4 +1,4 @@
-project(rasm-outcomes VERSION 0.1.0 DESCRIPTION "Traversals that stop at the first failure, borrowed lookups and visitors")
+project(rasm-outcomes VERSION 0.1.0 DESCRIPTION "Steps over values that can be absent or refused, from one condition to a stream of rows")
 
 # --- [TARGETS] --------------------------------------------------------------------------
 

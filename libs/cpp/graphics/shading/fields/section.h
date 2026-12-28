@@ -34,7 +34,7 @@ typedef struct field_pressing {
         parameter_unit_drawing, 0.0F, INFINITY, "Distance from seam to seam across the ribs and along them, in the unit of the place. A second distance of 0 runs the ribs on without end")
         SUBJECT(pattern);
     packed_float2 origin PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Place where two seams cross") SUBJECT(pattern);
-    float turn PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Direction across the ribs") SUBJECT(pattern);
+    float turn PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Direction across the ribs") USUAL(-3.1415927F, 3.1415927F) SUBJECT(pattern);
     float depth PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Rise of a height of 1 above the seams, below 0 for flutes that meet in ridges") SUBJECT(relief);
     float fillet PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Breadth to each side of every corner over which it is rounded off further, as by the tip of a tool") SUBJECT(relief);
     float crossing PARAMETER(parameter_unit_one,
@@ -306,6 +306,20 @@ struct Pressed_face {
 // --- [SECTIONS]
 
 static inline auto crowned(const float fullness, const bool level = false) -> Profile<Crowned_shape> { return {{fullness, level}}; }
+
+template <int Axes = 1>
+static inline auto mound(const Dual<2> from, const Dual<2> breadth, const Dual<2> pixel) -> Dual<2> {
+    constexpr float faded = 64.0F;
+    const auto spread = [&] {
+        const auto width = length(breadth, pixel);
+        const auto ratio = breadth / width;
+        const auto kept = powr(ratio, float(Axes));
+        const auto level = exp(-min(squared(from / width), faded));
+        const float lost = level.value * metal::powr(M_SQRT1_2_F, float(2 - Axes)) * kept.value * (1.0F - kept.value * ratio.value * ratio.value) / (breadth.value * breadth.value);
+        return level * kept + hidden(from, lost);
+    };
+    return breadth.value > 0.0F ? spread() : Dual<2>();
+}
 
 template <typename Corners>
 static inline auto drawn_section(const Corners corners, const uint count, const float fillet = 0.0F) -> Drawn_section<Corners> {

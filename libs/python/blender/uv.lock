@@ -27,7 +27,6 @@ members = [
     "imaging-stubs-tests",
     "rasm-bench-darkroom",
     "rasm-bench-extension",
-    "rasm-bench-lighting-design",
     "rasm-bench-rasters",
     "rasm-bench-render-jobs",
     "rasm-blender-addons",
@@ -48,6 +47,8 @@ members = [
     "rasm-lighting-design",
     "rasm-lighting-design-tests",
     "rasm-mahak",
+    "rasm-material-studio",
+    "rasm-material-studio-tests",
     "rasm-rasters",
     "rasm-rasters-tests",
     "rasm-render-jobs",
@@ -526,7 +527,6 @@ dependencies = [
     { name = "hatchling" },
     { name = "materialx" },
     { name = "mitsuba-oidn" },
-    { name = "numpy" },
     { name = "opencolorio" },
     { name = "openexr" },
     { name = "packaging" },
@@ -1476,28 +1476,13 @@ version = "0.1.0"
 source = { virtual = "../../../tests/benchmarks/python/blender/extension" }
 dependencies = [
     { name = "expression" },
-    { name = "msgspec" },
-    { name = "numpy" },
-    { name = "opencolorio" },
     { name = "pytest" },
     { name = "rasm-blender-addons" },
     { name = "rasm-blender-datablocks" },
     { name = "rasm-blender-host", extra = ["addons", "bench"] },
-    { name = "rasm-blender-image-data" },
     { name = "rasm-blender-render" },
-    { name = "rasm-blender-review" },
-    { name = "rasm-testing", extra = ["arrays"] },
-]
-
-[[package]]
-name = "rasm-bench-lighting-design"
-version = "0.1.0"
-source = { virtual = "../../../tests/benchmarks/python/blender/scenes/lighting_design" }
-dependencies = [
-    { name = "numpy" },
-    { name = "pytest" },
-    { name = "rasm-lighting-design" },
-    { name = "rasm-testing", extra = ["arrays"] },
+    { name = "rasm-records" },
+    { name = "rasm-testing" },
 ]
 
 [[package]]
@@ -1505,16 +1490,11 @@ name = "rasm-bench-rasters"
 version = "0.1.0"
 source = { virtual = "../../../tests/benchmarks/python/blender/imaging/rasters" }
 dependencies = [
-    { name = "expression" },
     { name = "numpy" },
     { name = "opencolorio" },
-    { name = "openexr" },
-    { name = "psdtags" },
     { name = "pytest" },
     { name = "rasm-rasters" },
-    { name = "rasm-records" },
     { name = "rasm-testing", extra = ["arrays", "ocio"] },
-    { name = "tifffile" },
 ]
 
 [[package]]
@@ -1524,7 +1504,6 @@ source = { virtual = "../../../tests/benchmarks/python/blender/rendering/render_
 dependencies = [
     { name = "expression" },
     { name = "msgspec" },
-    { name = "pytest" },
     { name = "rasm-render-jobs" },
     { name = "rasm-testing" },
 ]
@@ -1616,6 +1595,13 @@ dependencies = [
     { name = "typing-inspection" },
 ]
 
+[package.optional-dependencies]
+drawn = [
+    { name = "rasm-bindings", extra = ["metal"] },
+    { name = "rasm-rasters", extra = ["video"] },
+    { name = "rasm-visual-effects" },
+]
+
 [[package]]
 name = "rasm-blender-datablocks"
 version = "0.1.0"
@@ -1664,7 +1650,6 @@ compositing = [
 [package.dev-dependencies]
 test = [
     { name = "defusedxml" },
-    { name = "openexr" },
 ]
 
 [[package]]
@@ -1753,7 +1738,6 @@ dependencies = [
     { name = "rasm-blender-blend-files", extra = ["pack"] },
     { name = "rasm-blender-datablocks" },
     { name = "rasm-blender-image-data" },
-    { name = "rasm-blender-materials" },
     { name = "rasm-blender-nodes" },
     { name = "rasm-rasters" },
     { name = "rasm-records" },
@@ -1774,7 +1758,6 @@ dependencies = [
     { name = "rasm-blender-compositing" },
     { name = "rasm-blender-datablocks" },
     { name = "rasm-blender-image-data" },
-    { name = "rasm-blender-materials" },
     { name = "rasm-blender-nodes" },
     { name = "rasm-blender-render" },
     { name = "rasm-rasters" },
@@ -1838,15 +1821,12 @@ source = { virtual = "../../../products/apps/blender/darkroom" }
 dependencies = [
     { name = "expression" },
     { name = "msgspec" },
-    { name = "numpy" },
     { name = "opencolorio" },
     { name = "rasm-blender-addons", extra = ["telemetry"] },
-    { name = "rasm-blender-blend-files" },
-    { name = "rasm-blender-compositing" },
+    { name = "rasm-blender-compositing", extra = ["drawn"] },
     { name = "rasm-blender-datablocks" },
     { name = "rasm-blender-image-data", extra = ["addon"] },
     { name = "rasm-blender-lights" },
-    { name = "rasm-blender-materials" },
     { name = "rasm-blender-nodes" },
     { name = "rasm-blender-render" },
     { name = "rasm-blender-review" },
@@ -1872,12 +1852,11 @@ dependencies = [
     { name = "rasm-blender-datablocks" },
     { name = "rasm-blender-host", extra = ["compositing"] },
     { name = "rasm-blender-image-data" },
-    { name = "rasm-blender-nodes" },
     { name = "rasm-blender-render" },
+    { name = "rasm-blender-review" },
     { name = "rasm-rasters" },
-    { name = "rasm-records" },
     { name = "rasm-render-jobs", extra = ["supervision"] },
-    { name = "rasm-testing", extra = ["arrays", "ocio"] },
+    { name = "rasm-testing", extra = ["ocio"] },
 ]
 
 [[package]]
@@ -1892,9 +1871,10 @@ dependencies = [
     { name = "opencolorio" },
     { name = "openimageio" },
     { name = "pytest" },
+    { name = "rasm-bindings" },
     { name = "rasm-blender-addons", extra = ["telemetry"] },
     { name = "rasm-blender-blend-files", extra = ["addon"] },
-    { name = "rasm-blender-compositing" },
+    { name = "rasm-blender-compositing", extra = ["drawn"] },
     { name = "rasm-blender-datablocks" },
     { name = "rasm-blender-host", extra = ["compositing"] },
     { name = "rasm-blender-image-data" },
@@ -1909,6 +1889,7 @@ dependencies = [
     { name = "rasm-render-jobs" },
     { name = "rasm-testing", extra = ["arrays", "ocio"] },
     { name = "rasm-textures" },
+    { name = "rasm-visual-effects" },
 ]
 
 [[package]]
@@ -1975,6 +1956,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "rasm-material-studio"
+version = "0.0.0"
+source = { virtual = "../../../products/apps/blender/material_studio" }
+dependencies = [
+    { name = "expression" },
+    { name = "rasm-blender-addons", extra = ["telemetry"] },
+    { name = "rasm-blender-blend-files" },
+    { name = "rasm-blender-datablocks" },
+    { name = "rasm-blender-materials" },
+    { name = "rasm-records" },
+]
+
+[[package]]
+name = "rasm-material-studio-tests"
+version = "0.1.0"
+source = { virtual = "../../../tests/products/apps/blender/material_studio" }
+dependencies = [
+    { name = "pytest" },
+    { name = "rasm-blender-addons" },
+    { name = "rasm-blender-datablocks" },
+    { name = "rasm-blender-host" },
+    { name = "rasm-blender-nodes" },
+    { name = "rasm-testing" },
+]
+
+[[package]]
 name = "rasm-rasters"
 version = "0.1.0"
 source = { editable = "imaging/rasters" }
@@ -2014,7 +2021,6 @@ version = "0.1.0"
 source = { virtual = "../../../tests/libs/python/blender/imaging/rasters" }
 dependencies = [
     { name = "av" },
-    { name = "colour-science" },
     { name = "expression" },
     { name = "flip-evaluator" },
     { name = "hypothesis" },
@@ -2028,7 +2034,7 @@ dependencies = [
     { name = "pytest" },
     { name = "rasm-rasters", extra = ["photos", "video"] },
     { name = "rasm-records" },
-    { name = "rasm-testing", extra = ["arrays", "bench", "ocio"] },
+    { name = "rasm-testing", extra = ["ocio"] },
     { name = "scipy" },
     { name = "tifffile" },
 ]
@@ -2145,7 +2151,6 @@ dependencies = [
     { name = "expression" },
     { name = "hypothesis" },
     { name = "msgspec" },
-    { name = "packaging" },
     { name = "pytest" },
     { name = "pytest-randomly" },
     { name = "pytest-socket" },
@@ -2158,8 +2163,6 @@ arrays = [
     { name = "numpy" },
 ]
 bench = [
-    { name = "memray", marker = "sys_platform != 'win32'" },
-    { name = "psutil" },
     { name = "pytest-benchmark" },
     { name = "pytest-memray", marker = "sys_platform != 'win32'" },
 ]
@@ -2217,7 +2220,6 @@ dependencies = [
     { name = "openimageio" },
     { name = "pytest" },
     { name = "rasm-bindings" },
-    { name = "rasm-rasters" },
     { name = "rasm-records" },
     { name = "rasm-testing" },
     { name = "rasm-textures", extra = ["materialx", "metal"] },

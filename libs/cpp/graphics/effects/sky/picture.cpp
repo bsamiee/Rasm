@@ -38,9 +38,9 @@ namespace {
 
 using scheduling::as_role;
 using scheduling::buffer;
+using scheduling::chain_of;
 using scheduling::each_row;
 using scheduling::every;
-using scheduling::Field_chain;
 using scheduling::greatest_finite;
 using scheduling::Handle;
 using scheduling::least_normal;
@@ -238,7 +238,7 @@ auto drawable(const effect_sky_town& town, std::uint32_t row) -> std::expected<v
 }
 
 auto drawable(const effect_sky_fog& fog, std::uint32_t row) -> std::expected<void, scheduling_refusal> {
-    const auto read = Field_chain::of(fog.fields).pictures;
+    const auto read = chain_of(fog.fields).pictures;
     return every(within("fogs.colors", fog.colors, 1U, effect_cloud_most_textures, row),
         within("fogs.glow", fog.glow, 0U, effect_cloud_most_textures, row),
         within("fogs.pictures", fog.pictures, std::min(read, 1U), effect_cloud_most_textures, row),
@@ -338,7 +338,7 @@ auto starry(Plan& plan, const Cloud_sky& above, const effect_sky_night& night, c
 // --- [PASSES]
 
 auto fogged(Plan& plan, effect_sky_fog fog, float time) -> Stage {
-    const auto chain = Field_chain::of(fog.fields);
+    const auto chain = chain_of(fog.fields);
     const auto named = [&](std::uint32_t number) { return number > 0U ? plan.supplied(effect_sky_role_cloud_textures + number - 1U, plane(scheduling_format_any, 0U, 0U)) : Resource::none; };
     std::vector handles{
         Handle{.record = 0U, .offset = offsetof(effect_sky_fog, paint.colors), .texture = named(fog.colors)},
@@ -506,14 +506,14 @@ auto lamps_of(const effect_sky_scene& scene, metal_light* lights) -> std::uint32
 
 }
 
-}
-
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [INTERFACE]
 
 extern "C" auto effect_sky_plan(const effect_sky_scene* scene, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::effects::planned(*scene, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*scene, *request); }, storage, size, refusal);
 }
 
-extern "C" auto effect_sky_lights_read(const effect_sky_scene* scene, metal_light* lights) noexcept -> std::uint32_t { return graphics::effects::lamps_of(*scene, lights); }
+extern "C" auto effect_sky_lights_read(const effect_sky_scene* scene, metal_light* lights) noexcept -> std::uint32_t { return lamps_of(*scene, lights); }
 
-extern "C" auto effect_sky_scene_read(const effect_sky_place* place, effect_sky_night* night) noexcept -> effect_sky_scene { return graphics::effects::scene_over(*place, night); }
+extern "C" auto effect_sky_scene_read(const effect_sky_place* place, effect_sky_night* night) noexcept -> effect_sky_scene { return scene_over(*place, night); }
+
+}

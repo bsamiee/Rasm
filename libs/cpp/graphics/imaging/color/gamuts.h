@@ -1,20 +1,20 @@
 #pragma once
 
-#include "graphics/shading/color/spectra.h"
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/numerics/iteration.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct Gamut_compression_parameters {
-    packed_float3 threshold;
-    packed_float3 scale;
-    float power;
-    uint32_t inverted;
+typedef struct SUBJECT(color) Gamut_compression_parameters {
+    packed_float3 threshold PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Distance of each channel below the greatest, as a share of it, from which it is compressed");
+    packed_float3 scale PARAMETER(parameter_unit_one, 1e-6F, 16.0F, "Reach of the bend past that distance, which brings the farthest color of the camera to the edge");
+    float power PARAMETER(parameter_unit_one, 1.0F, 16.0F, "Sharpness of the bend") USUAL(1.0F, 2.0F);
+    uint32_t inverted MEANING("1 returns the color the compression took");
 } Gamut_compression_parameters;
 
 typedef struct SUBJECT(color) Imaging_gamut_fit {
@@ -90,5 +90,15 @@ inline auto gamut_fit_applied(const float3 color, const Imaging_gamut_fit fit) -
     };
     const float reach = chroma > 0.0F ? fitted() : 0.0F;
     return oklab_to_rgb(float3(lightness, lab.yz * safe_div(reach, chroma)), inverse ? fit.source : fit.target);
+}
+
+inline auto negative_desaturation_applied(const float3 color) -> float3 {
+    const float least = metal::min3(color.r, color.g, color.b);
+    const auto neutralized = [&] {
+        const float average = metal::max(metal::dot(color, float3(1.0F / 3.0F)), 0.0F);
+        const float gain = linearstep(average, least, 0.0F);
+        return metal::max(gain * color - gain * least, 0.0F);
+    };
+    return least < 0.0F ? neutralized() : color;
 }
 #endif

@@ -1,72 +1,28 @@
 """Which Image Editor shows what, where its image sits, and masks drawn over it."""
 
 from functools import partial
-from typing import Final, Literal, TYPE_CHECKING
+from typing import Final
 
 import bpy
-from expression import NOTHING, Ok, Option, Some
+from expression import NOTHING, Option, Some
 import gpu
-import msgspec
 
-from rasm.addons.addon import Addon
 from rasm.addons.drawing.canvas import Canvas
 from rasm.addons.drawing.shaders import Shader
-from rasm.addons.operators.operator import Call, Operator
-from rasm.addons.operators.results import Finished, OperatorResult
-from rasm.addons.panels import EditorRegion
 from rasm.addons.rectangles import Rect
-from rasm.addons.registration.declarations import Declarations
 from rasm.addons.screens.areas import AreaQuery, EditorArea, view_rect
-from rasm.addons.screens.arrangements import Arrangement, EditorState
 from rasm.addons.theme import Color
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.conditions import Condition, Equals
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import context_member, rna_definition
-from rasm.datablocks.rna.values import Value
-from rasm.records.faults import combined, Fault, Outcome, Reason
-
-if TYPE_CHECKING:
-    from bpy.stub_internal import rna_enums
+from rasm.records.faults import Fault, Outcome, Reason
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
 _MASK: Final = Shader(fragment="void main() { fragColor = vec4(to_framebuffer(ink.rgb), 1.0) * (ink.a * texture(image, uv).r); }", uniforms={"ink": "VEC4"}, textures=("image",))
 _IMAGE_SURFACE: Final = Equals(descriptor=Descriptor.of(bpy.types.Area, "ui_type", bpy.types.EnumProperty), accepted=("IMAGE_EDITOR", "RENDER_VIEWER"))
 _RENDER_VIEWER: Final = Equals(descriptor=Descriptor(root=bpy.types.SpaceImageEditor, prop=rna_definition(bpy.types.SpaceImageEditor).properties["is_render_viewer"]), accepted=(True,))
-
-# --- [TYPES] ----------------------------------------------------------------------------
-
-
-class RenderView(msgspec.Struct, frozen=True, kw_only=True):
-    """Command opening the scene's render with its sidebar at a tab, at a render stage, compositor output and slot when given."""
-
-    at: EditorRegion
-    stage: "rna_enums.SpaceImageRenderStageItems | None" = None
-    compositor: Literal["OUTPUT", "ACTIVE_VIEWER"] | None = None
-    slot: str | None = None
-
-    @property
-    def command(self) -> Operator:
-        """Operator opening the render."""
-        return Operator(options=frozenset(), run=self.show_render_view)
-
-    def show_render_view(self, call: Call) -> Outcome[OperatorResult]:
-        """Opens the render view and its sidebar tab, applying the declared display settings."""
-        category = self.at.category
-        tabbed = EditorState.of(bpy.types.Region, {"active_panel_category": category}, "UI").map(lambda state: (state,)) if category else Ok(())
-        chosen = (("render_stage", self.stage), ("render_display_compositor", self.compositor), ("render_slot", self.slot))
-        settings: dict[str, Value] = {"show_region_ui": True, **{name: value for name, value in chosen if value is not None}}
-
-        def queued(at: EditorArea, sidebar: EditorState, tab: tuple[EditorState, ...]) -> Outcome[None]:
-            return call.addon.scheduler.run(Arrangement(at=at, steps=(sidebar, *tab)))
-
-        return combined(reveal_render(call.context), EditorState.of(bpy.types.SpaceImageEditor, settings), tabbed).bind(queued).map(lambda _: Finished())
-
-    def declarations(self, _addon: Addon) -> Declarations:
-        """Returns the command."""
-        return (self.command,)
-
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -154,4 +110,4 @@ def draw_masks(masks: tuple[tuple[gpu.types.GPUTexture, Color], ...], canvas: Ca
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["RenderView", "draw_masks", "image_aspect", "image_editors", "image_rect", "image_shown", "reveal_render", "shown_image"]
+__all__ = ["draw_masks", "image_aspect", "image_editors", "image_rect", "image_shown", "reveal_render", "shown_image"]

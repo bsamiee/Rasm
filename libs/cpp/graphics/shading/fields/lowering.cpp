@@ -126,7 +126,7 @@ constexpr auto member(field_member_kind kind, std::size_t offset, std::size_t si
 }
 
 constexpr std::array time_members{member(field_member_kind_field, offsetof(field_time, clock))};
-constexpr std::array ramp_members{member(field_member_kind_basis, offsetof(field_ramp, basis))};
+constexpr std::array ramp_members{member(field_member_kind_field, offsetof(field_ramp, along)), member(field_member_kind_basis, offsetof(field_ramp, basis))};
 constexpr std::array combination_members{
     member(field_member_kind_field, offsetof(field_combination, first)),
     member(field_member_kind_field, offsetof(field_combination, second)),
@@ -139,7 +139,11 @@ constexpr std::array touches_members{
     member(field_member_kind_basis, offsetof(field_touches, basis))
 };
 constexpr std::array pressing_members{member(field_member_kind_rows, offsetof(field_pressing, corners), sizeof(field_section_corner)), member(field_member_kind_field, offsetof(field_pressing, path))};
-constexpr std::array shape_members{member(field_member_kind_rows, offsetof(field_shape, figures), sizeof(field_figure)), member(field_member_kind_basis, offsetof(field_shape, place.basis))};
+constexpr std::array shape_members{
+    member(field_member_kind_rows, offsetof(field_shape, figures), sizeof(field_figure)),
+    member(field_member_kind_picture, offsetof(field_shape, picture)),
+    member(field_member_kind_basis, offsetof(field_shape, place.basis))
+};
 constexpr std::array noise_members{member(field_member_kind_field, offsetof(field_noise, clock)), member(field_member_kind_basis, offsetof(field_noise, place.basis))};
 constexpr std::array scatter_members{member(field_member_kind_field, offsetof(field_scatter, clock)), member(field_member_kind_basis, offsetof(field_scatter, place.basis))};
 constexpr std::array stroke_members{member(field_member_kind_made, offsetof(field_stroke, waypoints), sizeof(field_waypoint))};
@@ -203,7 +207,17 @@ constexpr std::array kinds{
         .moving = [](const void* record) -> std::uint32_t { return loaded<field_touches>(record).touches.count != 0U ? 1U : 0U; }
     },
     field_type{.name = "field_pressing", .size = sizeof(field_pressing), .members = pressing_members.data(), .member_count = pressing_members.size()},
-    field_type{.name = "field_shape", .size = sizeof(field_shape), .members = shape_members.data(), .member_count = shape_members.size()},
+    field_type{
+        .name = "field_shape",
+        .size = sizeof(field_shape),
+        .members = shape_members.data(),
+        .member_count = shape_members.size(),
+        .pictured = [](const void* record) -> std::uint32_t {
+            const auto figures = loaded<field_shape>(record).figures;
+            const auto reads = [](const field_figure& figure) static { return figure.shape.operation == metal_distance_field_code_picture; };
+            return std::ranges::any_of(borrowed(figures.first, figures.count), reads) ? 1U : 0U;
+        }
+    },
     field_type{
         .name = "field_stroke",
         .size = sizeof(field_stroke),
@@ -568,9 +582,24 @@ struct Lowering {
         std::ranges::for_each(members_of(type, field_member_kind_picture), [&](const field_member& at) {
             const auto slot = stored_at<field_picture_slot>(record, at.offset);
             const bool supplied = slot.texture != nullptr || slot.path != nullptr;
-            chain.content = chain.content || !supplied;
-            chain.reach = std::max(chain.reach, supplied ? 0.0F : reach(plan, type));
-            store(record, at.offset, field_picture_slot{.texture = nullptr, .path = nullptr, .content = slot.content, .form = slot.form, .slot = supplied ? chain.number(slot) : slot.slot});
+            const bool always = type.pictured == nullptr;
+            const bool under = always && !supplied;
+            const bool read = always || type.pictured(record.data()) != 0U;
+            const bool absent = !always && read && (!supplied || slot.form == field_picture_form_volume);
+            chain.content = chain.content || under;
+            chain.reach = std::max(chain.reach, under ? reach(plan, type) : 0.0F);
+            chain.refused = chain.refused.or_else([&] { return absent ? std::optional{Refused{.cause = field_refusal_picture, .field = field + 1UZ}} : std::nullopt; });
+            store(record,
+                at.offset,
+                field_picture_slot{
+                    .texture = nullptr,
+                    .path = nullptr,
+                    .content = slot.content,
+                    .form = slot.form,
+                    .slot = read && supplied ? chain.number(slot)
+                            : under          ? slot.slot
+                                             : 0U
+                });
         });
         bytes.resize(held);
         bytes.append_range(record);

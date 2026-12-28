@@ -3,6 +3,7 @@ import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
 import { SshConnection } from '@rasm/ssh/connection';
 import { SshError } from '@rasm/ssh/errors';
+import { transfer } from '@rasm/ssh/transfer';
 import { fakeControlMaster } from '@rasm/testing/fake-control-master';
 import { Array, Bytes, ByteSize, DateTime, Deferred, Effect, Exit, Fiber, FileSystem, Function, Option, Order, Queue, Schema, Scope, Stream, Struct } from 'effect';
 import { Sshd } from '#/sshd';
@@ -19,9 +20,9 @@ const large = Uint8Array.from({ length: 2 * KIB * KIB + 137 }, (_, index) => (in
 const short = Uint8Array.from({ length: 2500 }, (_, index) => (index * 13 + 7) & 0xff);
 
 const remote = Effect.gen(function* () {
-    const sshd = yield* Sshd;
-    const [{ connection, run }, folder] = yield* Effect.all([sshd.client('sftp'), sshd.scratch]);
-    return { folder, run, sftp: yield* connection.sftp };
+    const { connection, run } = yield* Sshd.use(({ client }) => client('sftp'));
+    const sftp = yield* connection.sftp;
+    return { connection, folder: yield* sftp.makeTempDirectoryScoped(), run, sftp };
 });
 
 const serveSftp = Effect.fnUntraced(function* (sftp: NonNullable<NonNullable<Parameters<typeof fakeControlMaster>[1]>['sftp']>, peer?: Scope.Scope) {
@@ -32,7 +33,6 @@ const serveSftp = Effect.fnUntraced(function* (sftp: NonNullable<NonNullable<Par
 const shortReads: Parameters<typeof serveSftp>[0] = {
     init: (_, send) => send('version', 3, 'limits@openssh.com', '1'),
     extended: (request, send) => send('extendedReply', request.readUint32(), 4096n, 1000n, 1000n, 16n),
-    open: (request, send) => send('handle', request.readUint32(), 'h1'),
     read: (request, send) => {
         const id = request.readUint32();
         request.readString();
@@ -52,22 +52,13 @@ const shortReads: Parameters<typeof serveSftp>[0] = {
 
 Sshd.describe('Sftp', (live) => {
     live.effect(
-        'writes a file of several megabytes the remote host reads back with the same digest, size, and mode',
+        'writes a file spanning multiple packets and streams a range across packet boundaries',
         Effect.fnUntraced(function* () {
             const { sftp, folder, run } = yield* remote;
             const file = `${folder}/large.bin`;
             yield* sftp.writeFile(file, large, { mode: 0o640 });
             const [read, summed, stat] = yield* Effect.all([sftp.readFile(file), run(['sha256sum', file]), sftp.stat(file)]);
             assert.deepStrictEqual([digest(read), summed, stat.type, ByteSize.toBigInt(stat.size), stat.mode & 0o777], [digest(large), `${digest(large)}  ${file}\n`, 'File', BigInt(large.length), 0o640]);
-        }),
-    );
-
-    live.effect(
-        'streams a range of a file that crosses packet boundaries',
-        Effect.fnUntraced(function* () {
-            const { sftp, folder } = yield* remote;
-            const file = `${folder}/range.bin`;
-            yield* sftp.writeFile(file, large);
             const chunks = yield* Stream.runCollect(sftp.stream(file, { offset: 32_767n, bytesToRead: 65_539n, chunkSize: 4093 }));
             assert.isAbove(chunks.length, 1);
             assert.deepStrictEqual(Bytes.concat(chunks), large.subarray(32_767, 98_306));
@@ -75,49 +66,63 @@ Sshd.describe('Sftp', (live) => {
     );
 
     live.effect(
-        'copies a remote file, an empty file, and a file onto itself without changing their content',
-        Effect.fnUntraced(function* () {
-            const { sftp, folder, run } = yield* remote;
-            const files = { large: `${folder}/large.bin`, copy: `${folder}/copy.bin`, empty: `${folder}/empty.bin`, emptyCopy: `${folder}/empty-copy.bin`, link: `${folder}/link.bin` };
-            const empty = new Uint8Array();
-            yield* Effect.all([sftp.writeFile(files.large, large), sftp.writeFile(files.copy, short), sftp.writeFile(files.empty, empty), sftp.symlink('large.bin', files.link)]);
-            yield* Effect.all([sftp.copyFile(files.large, files.copy), sftp.copyFile(files.empty, files.emptyCopy), sftp.copyFile(files.large, files.large), sftp.copyFile(files.large, files.link)]);
-            assert.strictEqual(yield* run(['sha256sum', files.copy, files.emptyCopy, files.large]), `${digest(large)}  ${files.copy}\n${digest(empty)}  ${files.emptyCopy}\n${digest(large)}  ${files.large}\n`);
-        }),
-    );
-
-    live.effect(
-        'renames a hard link over an existing file, leaving the content of the linked file under the new name',
+        'preserves bytes and link identity when copying onto an alias and renaming the hard link',
         Effect.fnUntraced(function* () {
             const { sftp, folder } = yield* remote;
-            yield* Effect.all([sftp.writeFileString(`${folder}/source`, 'linked'), sftp.writeFileString(`${folder}/target`, 'replaced')]);
-            yield* Effect.andThen(sftp.link(`${folder}/source`, `${folder}/link`), sftp.rename(`${folder}/link`, `${folder}/target`));
-            assert.deepStrictEqual([yield* sftp.readFileString(`${folder}/target`), yield* sftp.exists(`${folder}/link`)], ['linked', false]);
+            const source = `${folder}/source`;
+            const hard = `${folder}/hard`;
+            const link = `${folder}/link`;
+            const renamed = `${folder}/renamed`;
+            yield* Effect.all([sftp.writeFileString(source, 'original'), sftp.writeFileString(renamed, 'replaced')]);
+            yield* Effect.all([sftp.link(source, hard), sftp.symlink('source', link)]);
+            yield* Effect.forEach([source, link, hard], (target) => sftp.copyFile(source, target));
+            assert.deepStrictEqual(yield* Effect.all([sftp.readFileString(source), sftp.readFileString(hard)]), ['original', 'original']);
+            assert.deepStrictEqual(yield* Effect.all([sftp.readLink(link), Effect.map(sftp.lstat(link), Struct.get('type')), sftp.realPath(link)]), ['source', 'SymbolicLink', source]);
+            yield* sftp.rename(hard, renamed);
+            assert.deepStrictEqual([yield* sftp.readFileString(renamed), yield* sftp.exists(hard)], ['original', false]);
+            yield* sftp.writeFileString(renamed, 'changed');
+            assert.strictEqual(yield* sftp.readFileString(source), 'changed');
         }),
     );
 
     live.effect(
-        'reads, stats, and resolves a relative symbolic link',
+        'copies through a symbolic link, preserving permissions and truncating the target to each new size',
         Effect.fnUntraced(function* () {
             const { sftp, folder } = yield* remote;
-            yield* Effect.andThen(sftp.writeFile(`${folder}/target`, new Uint8Array()), sftp.symlink('target', `${folder}/link`));
-            assert.deepStrictEqual(yield* Effect.all([sftp.readLink(`${folder}/link`), Effect.map(sftp.lstat(`${folder}/link`), Struct.get('type')), sftp.realPath(`${folder}/link`)]), ['target', 'SymbolicLink', `${folder}/target`]);
+            const source = `${folder}/source`;
+            const target = `${folder}/target`;
+            const link = `${folder}/link`;
+            yield* Effect.all([sftp.writeFile(target, short, { mode: 0o600 }), sftp.symlink('target', link)]);
+            yield* Effect.forEach(
+                [
+                    { bytes: large, to: target },
+                    { bytes: short, to: link },
+                    { bytes: new Uint8Array(), to: link },
+                ],
+                Effect.fnUntraced(function* ({ bytes, to }) {
+                    yield* sftp.writeFile(source, bytes);
+                    yield* sftp.copyFile(source, to);
+                    assert.deepStrictEqual([yield* sftp.readLink(link), (yield* sftp.stat(target)).mode & 0o777, digest(yield* sftp.readFile(target))], ['target', 0o600, digest(bytes)]);
+                }),
+            );
+            yield* sftp.copyFile(source, `${folder}/empty`);
+            assert.deepStrictEqual(yield* sftp.readFile(`${folder}/empty`), new Uint8Array());
         }),
     );
 
     live.effect(
-        'refuses the target of a file that is no link as the file system of this machine does',
+        'reports the same readLink error as the local filesystem for a regular file',
         Effect.fnUntraced(function* () {
             const [{ sftp, folder }, fs] = yield* Effect.all([remote, FileSystem.FileSystem]);
             const local = yield* fs.makeTempFileScoped();
             yield* sftp.writeFileString(`${folder}/note`, 'kept');
-            const [theirs, ours] = yield* Effect.all([Effect.flip(fs.readLink(local)), Effect.flip(sftp.readLink(`${folder}/note`))]);
-            assert.strictEqual(ours.reason._tag, theirs.reason._tag);
+            const [localError, remoteError] = yield* Effect.all([Effect.flip(fs.readLink(local)), Effect.flip(sftp.readLink(`${folder}/note`))]);
+            assert.strictEqual(remoteError.reason._tag, localError.reason._tag);
         }),
     );
 
     live.effect(
-        'creates nested folders again where they exist, appends through a sink, and removes the tree and a missing path it is told to force',
+        'appends in an existing directory and requires recursion to remove its contents',
         Effect.fnUntraced(function* () {
             const { sftp, folder } = yield* remote;
             const note = `${folder}/a/b/c/note`;
@@ -128,9 +133,10 @@ Sshd.describe('Sftp', (live) => {
                 Stream.map(Stream.make('second ', 'third'), (part) => new TextEncoder().encode(part)),
                 sftp.sink(note, { flag: 'a' }),
             );
-            const read = yield* sftp.readFileString(note);
+            const error = yield* Effect.flip(sftp.remove(`${folder}/a/b/c`));
+            assert.deepStrictEqual([error.reason._tag, yield* sftp.readFileString(note)], ['DirectoryNotEmpty', 'first second third']);
             yield* Effect.andThen(sftp.remove(`${folder}/a`, { recursive: true }), sftp.remove(`${folder}/missing`, { force: true }));
-            assert.deepStrictEqual([read, yield* sftp.exists(`${folder}/a`)], ['first second third', false]);
+            assert.isFalse(yield* sftp.exists(`${folder}/a`));
         }),
     );
 
@@ -140,6 +146,8 @@ Sshd.describe('Sftp', (live) => {
             const { sftp, folder } = yield* remote;
             const file = `${folder}/handle.txt`;
             yield* sftp.writeFileString(file, 'hello world');
+            const error = yield* Effect.flip(sftp.open(file, { flag: 'wx' }));
+            assert.deepStrictEqual([error.reason._tag, yield* sftp.readFileString(file)], ['AlreadyExists', 'hello world']);
             const tail = yield* Effect.scoped(
                 Effect.gen(function* () {
                     const handle = yield* sftp.open(file, { flag: 'r+' });
@@ -172,6 +180,14 @@ Sshd.describe('Sftp', (live) => {
             yield* sftp.makeDirectory(`${folder}/tree/sub`, { recursive: true });
             yield* Effect.all([sftp.writeFileString(`${folder}/tree/a.ts`, 'a'), sftp.writeFileString(`${folder}/tree/sub/b.ts`, 'b')]);
             yield* Effect.andThen(sftp.utimes(`${folder}/tree/sub/b.ts`, 1_700_000_000, 1_700_000_000), sftp.copy(`${folder}/tree`, `${folder}/copy`, { preserveTimestamps: true }));
+            const entries = yield* sftp.list(`${folder}/tree`);
+            assert.deepStrictEqual(
+                Array.sortWith(entries, ({ name }) => name, Order.String).map(({ name, longname, info }) => [name, info.type, longname.startsWith('d'), longname.endsWith(` ${name}`)]),
+                [
+                    ['a.ts', 'File', false, true],
+                    ['sub', 'Directory', true, true],
+                ],
+            );
             assert.deepStrictEqual(
                 yield* Effect.all([
                     Effect.map(sftp.readDirectory(`${folder}/tree`, { recursive: true }), Array.sort(Order.String)),
@@ -195,38 +211,17 @@ Sshd.describe('Sftp', (live) => {
     );
 
     live.effect(
-        'removes a remote temporary folder and the file in it as the scope their session shares closes',
+        'removes temporary files and directories before closing their SFTP session',
         Effect.fnUntraced(function* () {
-            const sshd = yield* Sshd;
-            const [{ connection, run }, folder] = yield* Effect.all([sshd.client('temporary'), sshd.scratch]);
+            const { connection, folder, sftp } = yield* remote;
             const fileText = yield* Effect.gen(function* () {
-                const sftp = yield* connection.sftp;
-                const inside = yield* sftp.makeTempDirectoryScoped({ directory: folder, prefix: 'tmp-' });
-                const file = yield* sftp.makeTempFileScoped({ directory: inside, prefix: 'f-', suffix: '.txt' });
-                yield* sftp.writeFileString(file, 'temporary');
-                return yield* run(['cat', file]);
+                const session = yield* connection.sftp;
+                const inside = yield* session.makeTempDirectoryScoped({ directory: folder, prefix: 'tmp-' });
+                const file = yield* session.makeTempFileScoped({ directory: inside, prefix: 'f-', suffix: '.txt' });
+                yield* session.writeFileString(file, 'temporary');
+                return yield* sftp.readFileString(file);
             }).pipe(Effect.scoped);
-            assert.deepStrictEqual([fileText, yield* run(['ls', '-A', folder])], ['temporary', '']);
-        }),
-    );
-
-    live.effect(
-        'refuses an exclusive open of an existing file, leaving its content',
-        Effect.fnUntraced(function* () {
-            const { sftp, folder } = yield* remote;
-            yield* sftp.writeFileString(`${folder}/target`, 'target');
-            const error = yield* Effect.flip(sftp.open(`${folder}/target`, { flag: 'wx' }));
-            assert.deepStrictEqual([error.reason._tag, yield* sftp.readFileString(`${folder}/target`)], ['AlreadyExists', 'target']);
-        }),
-    );
-
-    live.effect(
-        'refuses to remove a folder holding a file without recursion, leaving the file',
-        Effect.fnUntraced(function* () {
-            const { sftp, folder } = yield* remote;
-            yield* Effect.andThen(sftp.makeDirectory(`${folder}/tree`), sftp.writeFileString(`${folder}/tree/note`, 'kept'));
-            const error = yield* Effect.flip(sftp.remove(`${folder}/tree`));
-            assert.deepStrictEqual([error.reason._tag, yield* sftp.readFileString(`${folder}/tree/note`)], ['DirectoryNotEmpty', 'kept']);
+            assert.deepStrictEqual([fileText, yield* sftp.readDirectory(folder)], ['temporary', []]);
         }),
     );
 
@@ -235,7 +230,7 @@ Sshd.describe('Sftp', (live) => {
         Effect.fnUntraced(function* () {
             const { sftp, run } = yield* remote;
             const { frsize, blocks } = yield* sftp.statvfs('/tmp');
-            const [size, home] = yield* Effect.all([run(['stat', '-f', '-c', '%S %b', '/tmp']), run(['sh', '-c', 'cd ~ && pwd'])]);
+            const [size, home] = yield* Effect.all([run(['stat', '-f', '-c', '%S %b', '/tmp']), run(['printenv', 'HOME'])]);
             assert.deepStrictEqual([`${frsize} ${blocks}\n`, `${yield* sftp.expandPath('~')}\n`], [size, home]);
         }),
     );
@@ -243,10 +238,35 @@ Sshd.describe('Sftp', (live) => {
 
 it.layer(layer, { excludeTestServices: true, concurrent: true })('Sftp over a scripted control master', (protocol) => {
     protocol.effect(
-        'reads a file whose reads the server answers short under the limits it states',
+        'reads short packets through EOF and replaces a longer file when the source attributes omit size',
         Effect.fnUntraced(function* () {
-            const sftp = yield* serveSftp(shortReads);
-            assert.deepStrictEqual(yield* sftp.readFile('/short.bin'), short);
+            const target = new Uint8Array(new ArrayBuffer(short.length + 1, { maxByteLength: short.length + 1 }));
+            const attributes: NonNullable<Parameters<typeof serveSftp>[0]['stat']> = (request, send) => send('attrs', request.readUint32(), ...(request.readString() === '/short.bin' ? [4] : [5, BigInt(target.length)]), 0o10_0644);
+            const sftp = yield* serveSftp({
+                ...shortReads,
+                stat: attributes,
+                fstat: attributes,
+                write: (request, send) => {
+                    const id = request.readUint32();
+                    request.readString();
+                    const offset = Number(request.readUint64());
+                    target.set(request.readMpInt(), offset);
+                    send('status', id, 0);
+                },
+                fsetstat: (request, send) => {
+                    const id = request.readUint32();
+                    request.readString();
+                    request.readUint32();
+                    target.buffer.resize(Number(request.readUint64()));
+                    send('status', id, 0);
+                },
+            });
+            const fs = yield* FileSystem.FileSystem;
+            const path = yield* fs.makeTempFileScoped();
+            const copied = yield* Queue.unbounded<bigint>();
+            yield* transfer({ fs: sftp, path: '/short.bin' }, { fs, path }, { onFile: (_, { size }) => Effect.asVoid(Queue.offer(copied, size)) });
+            yield* sftp.copyFile('/short.bin', '/target');
+            assert.deepStrictEqual([digest(yield* fs.readFile(path)), target, yield* Queue.takeAll(copied)], [digest(short), short, [BigInt(short.length)]]);
         }),
     );
 
@@ -263,7 +283,7 @@ it.layer(layer, { excludeTestServices: true, concurrent: true })('Sftp over a sc
                     const id = request.readUint32();
                     Queue.offerUnsafe(pendingAnswers, () => send('status', id, code, '', ''));
                 };
-            const sftp = yield* serveSftp({ open: (request, send) => send('handle', request.readUint32(), 'h1'), read: hold(1), write: hold(0) });
+            const sftp = yield* serveSftp({ read: hold(1), write: hold(0) });
             const moving = yield* Effect.forkChild(act(sftp));
             const answers = yield* Queue.takeN(pendingAnswers, 64);
             answers.forEach((answer) => answer());
@@ -303,7 +323,6 @@ it.layer(layer, { excludeTestServices: true, concurrent: true })('Sftp over a sc
             const peer = yield* Effect.flatMap(Effect.scope, Scope.fork);
             const sftp = yield* serveSftp(
                 {
-                    open: (request, send) => send('handle', request.readUint32(), 'h1'),
                     read: () => {
                         Deferred.doneUnsafe(reading, Exit.void);
                     },
@@ -341,30 +360,9 @@ it.layer(layer, { excludeTestServices: true, concurrent: true })('Sftp over a sc
     protocol.effect.each([
         { label: 'a watch', attempt: (sftp: FileSystem.FileSystem) => Stream.runDrain(sftp.watch('/tmp')) },
         { label: 'an open refusing links', attempt: (sftp: FileSystem.FileSystem) => Effect.scoped(sftp.open('/short.bin', { noFollow: true })) },
-        {
-            label: 'a seek before the start',
-            attempt: (sftp: FileSystem.FileSystem) =>
-                sftp.open('/short.bin').pipe(
-                    Effect.flatMap((file) => file.seek(-1n, 'start')),
-                    Effect.scoped,
-                ),
-        },
-        {
-            label: 'a truncate to a negative length',
-            attempt: (sftp: FileSystem.FileSystem) =>
-                sftp.open('/short.bin').pipe(
-                    Effect.flatMap((file) => file.truncate(-1)),
-                    Effect.scoped,
-                ),
-        },
-        {
-            label: 'a read at a negative position',
-            attempt: (sftp: FileSystem.FileSystem) =>
-                sftp.open('/short.bin').pipe(
-                    Effect.flatMap((file) => file.readAlloc(4, { position: -1n })),
-                    Effect.scoped,
-                ),
-        },
+        { label: 'a seek before the start', attempt: (sftp: FileSystem.FileSystem) => Effect.flatMap(sftp.open('/short.bin'), (file) => file.seek(-1n, 'start')) },
+        { label: 'a truncate to a negative length', attempt: (sftp: FileSystem.FileSystem) => Effect.flatMap(sftp.open('/short.bin'), (file) => file.truncate(-1)) },
+        { label: 'a read at a negative position', attempt: (sftp: FileSystem.FileSystem) => Effect.flatMap(sftp.open('/short.bin'), (file) => file.readAlloc(4, { position: -1n })) },
         { label: 'a time before 1970', attempt: (sftp: FileSystem.FileSystem) => sftp.utimes('/short.bin', -1, 0) },
     ])(
         'refuses $label on the remote file system as a bad argument',

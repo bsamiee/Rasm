@@ -29,7 +29,7 @@ typedef struct SUBJECT(motion) imaging_motion_blur {
     shading_camera_depth depth MEANING("How the picture of depth stores it");
     packed_float2 light PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Shares of the light at which this picture starts and stops standing for the scene. 0 and 1 where it stands for the whole exposure");
     float discontinuity PARAMETER(parameter_unit_meter, 0.0F, 1.0e+9F, "Distance between surfaces that hide one another") USUAL(0.05F, 2.0F);
-    float reach PARAMETER(parameter_unit_short_side, 0.0F, 100.0F, "Farthest a point is followed from its pictured place, at most 2,048 pixels") USUAL(0.02F, 0.5F);
+    float reach PARAMETER(parameter_unit_short_side, 0.0F, __FLT_MAX__, "Farthest a point is followed from its pictured place, at most 2,048 pixels") USUAL(0.02F, 0.5F);
     uint32_t taps PARAMETER(parameter_unit_one, 1, imaging_motion_blur_tap_limit, "Most moments of the exposure a pixel looks at") USUAL(16, 64);
     uint32_t poses MEANING("Places of the camera, spread evenly over the seconds this picture stands for. 0 for one that stands still, or whose motion the picture of motion holds");
     metal_seed_parameters seed MEANING("Noise between the moments. Its draw is the number of the frame");
@@ -64,26 +64,23 @@ typedef struct imaging_motion_blur_scene {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wold-style-cast"
-
 static inline imaging_motion_tiles imaging_motion_tiled(const packed_float2 span, const float reach, const uint32_t width, const uint32_t height) {
     const float wanted = 0.125F * reach;
-    const uint32_t tile = wanted <= 8.0F ? 8U : wanted < (float)imaging_motion_tile_limit ? (uint32_t)__builtin_ceilf(wanted) : imaging_motion_tile_limit;
-    const float limit = (float)(imaging_motion_neighbor_limit * tile);
+    const uint32_t tile = wanted <= 8.0F ? 8U : wanted < STATIC_CAST(float, imaging_motion_tile_limit) ? STATIC_CAST(uint32_t, __builtin_ceilf(wanted)) : imaging_motion_tile_limit;
+    const float limit = STATIC_CAST(float, imaging_motion_neighbor_limit* tile);
     const imaging_motion_tiles tiles = {.span = span, .reach = reach < limit ? reach : limit, .tile = tile, .width = width, .height = height};
     return tiles;
 }
 
 static inline imaging_motion_tiles imaging_motion_blur_tiles(const imaging_motion_blur blur, const uint32_t width, const uint32_t height) {
-    return imaging_motion_tiled(imaging_shutter_span(blur.shutter, blur.light), blur.reach * (float)(width < height ? width : height), width, height);
+    return imaging_motion_tiled(imaging_shutter_span(blur.shutter, blur.light), blur.reach * STATIC_CAST(float, width < height ? width : height), width, height);
 }
 
 static inline metal_packed_float4x4 imaging_camera_turned(const shading_camera_lens lens, const metal_packed_quaternion turn) {
     const packed_float3 right = {1.0F - 2.0F * (turn.y * turn.y + turn.z * turn.z), 2.0F * (turn.x * turn.y + turn.z * turn.w), 2.0F * (turn.x * turn.z - turn.y * turn.w)};
     const packed_float3 up = {2.0F * (turn.x * turn.y - turn.z * turn.w), 1.0F - 2.0F * (turn.x * turn.x + turn.z * turn.z), 2.0F * (turn.y * turn.z + turn.x * turn.w)};
     const packed_float3 back = {2.0F * (turn.x * turn.z + turn.y * turn.w), 2.0F * (turn.y * turn.z - turn.x * turn.w), 1.0F - 2.0F * (turn.x * turn.x + turn.y * turn.y)};
-    const packed_float2 step = {lens.size.x / (float)lens.width, lens.size.y / (float)lens.height};
+    const packed_float2 step = {lens.size.x / STATIC_CAST(float, lens.width), lens.size.y / STATIC_CAST(float, lens.height)};
     const packed_float2 corner = {lens.center.x - 0.5F * lens.size.x, lens.center.y + 0.5F * lens.size.y};
     const packed_float3 first = {corner.x * right.x + corner.y * up.x - back.x, corner.x * right.y + corner.y * up.y - back.y, corner.x * right.z + corner.y * up.z - back.z};
     const metal_packed_float4x4 pose = {
@@ -96,8 +93,6 @@ static inline metal_packed_float4x4 imaging_camera_turned(const shading_camera_l
     };
     return pose;
 }
-
-#pragma clang diagnostic pop
 
 #ifdef __cplusplus
 extern "C" {

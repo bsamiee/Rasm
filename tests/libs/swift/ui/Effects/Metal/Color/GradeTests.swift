@@ -49,7 +49,7 @@ internal import Testing
 
     @Test func contrastSpreadsStopsAboutMiddleGrayAndNeutralZonesChangeNothing() async throws {
         let (gray, halfAStopUp) = (SIMD3<Float>(repeating: 0.18), SIMD3<Float>(repeating: 0.18 * Float(2).squareRoot()))
-        var zones = imaging_tone_zones_linear
+        var zones = imaging_tone_zones.linear
         try await expect(Grade([.zones(zones)]), of: [gray, halfAStopUp], shows: [gray, halfAStopUp])
         zones.contrast = 1.5
         let toe: Float = 0.000_157_85

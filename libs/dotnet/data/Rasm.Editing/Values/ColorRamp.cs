@@ -115,12 +115,12 @@ public closed record ColorRamp {
     // --- [DENSITY]
 
     public Option<Seq<(Fraction At, Unicolour Color)>> Dense(ColourSpace target = TableSpace)
-        => Dense(new RampEncoding<Unicolour>(static color => color, (low, high, actual, at) => PerceptualFit(low, high, actual, at, target, premultiplyAlpha: false)) {
-            Linear = (_, space) => space == target,
-        });
+        => Dense(static color => color, (low, high, actual, at) => PerceptualFit(low, high, actual, at, target, premultiplyAlpha: false), linear: (_, space) => space == target);
 
-    public Option<Seq<(Fraction At, TColor Color)>> Dense<TColor>(RampEncoding<TColor> encoding) {
-        Seq<(Fraction At, Unicolour Source, TColor Color)> stops = Stops.Map(stop => (stop.At, stop.Color, encoding.Encode(stop.Color))).Strict();
+    [Description("Stops so close that a straight mix between two of them fits, in the colors a target holds. A blend given for two ends can encode what lies between them otherwise, and a space the target mixes in needs no further stops")]
+    public Option<Seq<(Fraction At, TColor Color)>> Dense<TColor>(Func<Unicolour, TColor> encode, Func<TColor, TColor, TColor, double, bool> fits,
+        Func<TColor, TColor, Func<Unicolour, TColor>>? between = null, Func<Unicolour, ColourSpace, bool>? linear = null) {
+        Seq<(Fraction At, Unicolour Source, TColor Color)> stops = Stops.Map(stop => (stop.At, stop.Color, encode(stop.Color))).Strict();
         return this switch {
             Smooth smooth => stops.Zip(stops.Tail).Traverse(pair => Span(smooth, pair.First, pair.Second)).As()
                 .Map(spans => (stops.Take(1).Map(static stop => (stop.At, stop.Color)) + spans.Flatten()).Strict()),
@@ -129,25 +129,25 @@ public closed record ColorRamp {
                         ? Seq(high) : Seq(low with { At = high.At }, high)).Flatten()
                     + stops.Last.Filter(static stop => stop.At < Fraction.MaxValue).Map(static stop => stop with { At = Fraction.MaxValue }).ToSeq())
                 .Map(static stop => (stop.At, stop.Color)).Strict()),
-            Mapped => Sampled(at => At(at).Map(encoding.Encode), encoding.Fits),
+            Mapped => Sampled(at => At(at).Map(encode), fits),
         };
 
         Option<Seq<(Fraction At, TColor Color)>> Span(Smooth smooth, (Fraction At, Unicolour Source, TColor Color) low, (Fraction At, Unicolour Source, TColor Color) high) {
             (double start, double end) = (low.Source.Alpha.Clipped.A, high.Source.Alpha.Clipped.A);
             return low.At == high.At || (smooth.Easing == Easing.Linear && smooth.Turn is HueSpan.Shorter && start.Equals(end)
-                    && low.Source.Configuration == high.Source.Configuration && encoding.Linear(low.Source, smooth.Space))
+                    && low.Source.Configuration == high.Source.Configuration && linear?.Invoke(low.Source, smooth.Space) is true)
                 ? Some(Seq((high.At, high.Color)))
                 : Interpolated();
 
             Option<Seq<(Fraction At, TColor Color)>> Interpolated() {
                 Unicolour target = Matched(low.Source, high.Source);
-                Func<Unicolour, TColor> encode = encoding.Between.Map(between => between(low.Color, high.Color)).IfNone(encoding.Encode);
+                Func<Unicolour, TColor> blended = between?.Invoke(low.Color, high.Color) ?? encode;
                 (Fraction At, TColor Color) first = (low.At, start is 0d ? Mixed(new Fraction(float.Epsilon)) : low.Color);
                 (Fraction At, TColor Color) last = (high.At, end is 0d ? Mixed(new Fraction(float.BitDecrement(1f))) : high.Color);
-                return Subdivide(at => Between(smooth.Easing, at, first, last, Mixed), encoding.Fits, first, last)
+                return Subdivide(at => Between(smooth.Easing, at, first, last, Mixed), fits, first, last)
                     .Map(body => (start is 0d ? first.Cons(body) : body) + (end is 0d ? Seq((high.At, high.Color)) : []));
 
-                TColor Mixed(Fraction amount) => encode(low.Source.Mix(target, smooth.Space, amount, smooth.Turn));
+                TColor Mixed(Fraction amount) => blended(low.Source.Mix(target, smooth.Space, amount, smooth.Turn));
             }
         }
     }
@@ -194,11 +194,6 @@ public closed record ColorRamp {
 }
 
 public sealed record RampStop(Unicolour Color, Fraction At);
-
-public sealed record RampEncoding<TColor>(Func<Unicolour, TColor> Encode, Func<TColor, TColor, TColor, double, bool> Fits) {
-    public Option<Func<TColor, TColor, Func<Unicolour, TColor>>> Between { get; init; }
-    public Func<Unicolour, ColourSpace, bool> Linear { get; init; } = static (_, _) => false;
-}
 
 [Description("A color as linear red, green, blue and alpha in the default configuration, whatever its own is")]
 public sealed class UnicolourJson : JsonConverter<Unicolour> {

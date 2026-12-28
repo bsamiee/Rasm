@@ -14,8 +14,8 @@ const test = Workspace.it;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-test('reuses a linked library, relinks for changed AIR or flags, and retries a failed link without replacing the last output', async ({ workspace }) => {
-    workspace.write({ 'first.air': 'air-one\n', 'second.air': 'air-two\n' }).commands({
+test('relinks for changed AIR, configuration or flags and retries a failed link without replacing the last output', async ({ workspace }) => {
+    workspace.write({ 'first.air': 'air-one\n', 'second.air': 'air-two\n', 'link.cfg': '-O1\n' }).commands({
         xcrun: `
 shift 3
 printf '%s\\n' "$*" >> links.log
@@ -30,42 +30,50 @@ done > "$(printf '%s\\n' "$@" | tail -n 1)"
 `,
     });
     const output = join(workspace.root, 'out/library.metallib');
-    const flags = ['-mmacosx-version-min=27.0'];
+    const flags = ['-mmacosx-version-min=27.0', '--config', 'link.cfg'];
     const link = (options: readonly string[], env: NodeJS.ProcessEnv = {}) =>
         workspace.run(execPath, [COMPILER, '--link', 'test-toolchain', workspace.root, output, ...options, '--', join(workspace.root, 'first.air'), join(workspace.root, 'second.air')], { env: { XDG_CACHE_HOME: join(workspace.root, '.cache'), ...env } });
     const library = () => readFileSync(output, 'utf-8');
     const calls = () => readFileSync(join(workspace.root, 'links.log'), 'utf-8').trim().split('\n').length;
 
     await link([...flags, '']);
+    const cold = library();
 
-    expect(library()).toBe('-mmacosx-version-min=27.0\nair-one\nair-two\n');
+    expect(cold).toBe('-mmacosx-version-min=27.0\n--config\n-O1\nair-one\nair-two\n');
 
     rmSync(output);
     await link(flags);
 
-    expect(library()).toBe('-mmacosx-version-min=27.0\nair-one\nair-two\n');
+    expect(library()).toBe(cold);
     expect(calls()).toBe(1);
 
     workspace.write({ 'second.air': 'air-two-edited\n' });
     await link(flags);
+    const edited = library();
 
-    expect(library()).toContain('air-two-edited');
+    expect(edited).toBe(cold.replace('air-two', 'air-two-edited'));
     expect(calls()).toBe(2);
+
+    workspace.write({ 'link.cfg': '-O2\n' });
+    await link(flags);
+
+    expect(library()).toBe(edited.replace('-O1', '-O2'));
+    expect(calls()).toBe(3);
 
     await link([...flags, '-frecord-sources']);
     const debug = library();
 
     expect(debug).toContain('-frecord-sources');
-    expect(calls()).toBe(3);
+    expect(calls()).toBe(4);
 
     const unoptimized = [...flags, '-O0'];
 
     await expect(link(unoptimized, { FAIL_LINK: '1' })).rejects.toSatisfy(matchError(Schema.Struct({ reason: Schema.TaggedStruct('Exited', { code: Schema.Literal(1) }), stderr: Schema.String.check(Schema.isPattern(/transient link failure/v)) })));
     expect(library()).toBe(debug);
-    expect(calls()).toBe(4);
+    expect(calls()).toBe(5);
 
     await link(unoptimized);
 
     expect(library()).toContain('-O0');
-    expect(calls()).toBe(5);
+    expect(calls()).toBe(6);
 });

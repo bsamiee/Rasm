@@ -19,7 +19,6 @@ dependencies = [
     "rasm-blender-blend-files[pack]",
     "rasm-blender-datablocks",
     "rasm-blender-image-data",
-    "rasm-blender-materials",
     "rasm-blender-nodes",
     "rasm-rasters",
     "rasm-records",

@@ -37,15 +37,6 @@ struct Tree {
     elements: HashSet<ObjectId>,
 }
 
-struct Hierarchy<'assembly> {
-    structure: &'assembly mut lopdf::Document,
-    sheets: &'assembly HashSet<ObjectId>,
-    annotations: HashSet<ObjectId>,
-    associations: HashSet<(ObjectId, &'static [u8])>,
-    path: HashSet<ObjectId>,
-    kept: BTreeSet<ObjectId>,
-}
-
 impl Tree {
     fn append(&mut self, assembly: &mut Assembly, tree: &Dictionary, placement: &Placement, language: Option<&Object>) -> Result<(), lopdf::Error> {
         let structure = &mut assembly.structure;
@@ -74,6 +65,7 @@ impl Tree {
                 self.update_elements(&hierarchy.kept, hierarchy.structure, tree)
             })
             .transpose()?;
+
         let numbers = leaves(hierarchy.structure, tree.as_hashmap().get(PARENT_TREE), Kind::Numbers)
             .map(|leaf| {
                 let Leaf { key, value, .. } = leaf?;
@@ -103,6 +95,7 @@ impl Tree {
                 Ok::<_, lopdf::Error>((id, key, association))
             })
             .collect::<Result<Vec<_>, _>>()?;
+
         assignments.into_iter().try_for_each(|(id, key, association)| {
             let holder = dictionary_mut(hierarchy.structure.get_object_mut(id)?)?;
             let association = association
@@ -113,6 +106,61 @@ impl Tree {
                 })
                 .transpose()?;
             place(holder, key, association);
+            Ok::<_, lopdf::Error>(())
+        })
+    }
+
+    fn update_elements(&mut self, kept: &BTreeSet<ObjectId>, structure: &mut lopdf::Document, tree: &Dictionary) -> Result<(), lopdf::Error> {
+        let empty = Dictionary::new();
+        let roles = nested(structure, tree, &[ROLE_MAP])?.unwrap_or(&empty);
+        let classes = nested(structure, tree, &[CLASS_MAP])?.unwrap_or(&empty);
+        let role_names = new_names(roles, &self.roles)?;
+        let class_names = new_names(classes, &self.classes)?;
+        let names = kept
+            .iter()
+            .map(|&id| entry(structure, structure.get_dictionary(id)?, ID)?.map(|value| value.as_str().map(|name| (Cow::Borrowed(name), (id, name)))).transpose())
+            .filter_map(Result::transpose)
+            .collect::<Result<Vec<_>, _>>()?;
+
+        let mut ids = BTreeMap::new();
+        let existing = self.identifiers.keys().map(|name| Cow::Borrowed(name.as_slice()));
+        let mut assigned = aliases(existing, names, |key, ordinal| Cow::Owned(suffix(key, ordinal)))
+            .map(|entry| {
+                let (alias, (id, name)) = entry?;
+                ids.entry(name.to_vec()).or_insert_with(|| alias.to_vec());
+                Ok::<_, lopdf::Error>((id, alias.into_owned()))
+            })
+            .collect::<Result<BTreeMap<_, _>, _>>()?;
+        self.identifiers.extend(assigned.iter().map(|(&id, name)| (name.clone(), Object::Reference(id))));
+
+        roles.iter().try_for_each(|(name, role)| {
+            let target = resolved(structure, role)?.as_name()?;
+            self.roles.set(role_names.get(name).unwrap_or(name).clone(), Object::Name(role_names.get(target).map_or(target, Vec::as_slice).to_vec()));
+            Ok::<_, lopdf::Error>(())
+        })?;
+        classes.iter().try_for_each(|(name, class)| {
+            self.classes.set(class_names.get(name).unwrap_or(name).clone(), attributes(structure, class, &ids)?);
+            Ok::<_, lopdf::Error>(())
+        })?;
+
+        kept.iter().try_for_each(|&id| {
+            let mut node = mem::take(structure.get_dictionary_mut(id)?);
+            let namespace = node.as_hashmap().get(NS).filter(|value| !value.is_null()).map(Object::as_reference).transpose()?;
+            self.namespaces.extend(namespace);
+            let role = entry(structure, &node, S)?.map(|role| match namespace {
+                Some(_) => role.clone(),
+                None => named(role, &role_names),
+            });
+            let class = entry(structure, &node, C)?.map(|class| named(class, &class_names));
+            let identifier = assigned.remove(&id).map(Object::string_literal);
+            node.as_hashmap().get(PG).is_some_and(Object::is_null).then(|| node.remove(PG));
+            let attrs = node.as_hashmap().get(A).map(|value| attributes(structure, value, &ids)).transpose()?;
+            let referring =
+                entry(structure, &node, REF)?.map(Object::as_array).transpose()?.map(|refs| references(refs).filter(|target| kept.contains(target)).map(Object::Reference).collect::<Vec<_>>());
+            [(S, role), (C, class), (ID, identifier), (A, attrs), (REF, referring.filter(|refs| !refs.is_empty()).map(Object::Array))]
+                .into_iter()
+                .for_each(|(key, value)| place(&mut node, key, value));
+            structure.set_object(id, node);
             Ok::<_, lopdf::Error>(())
         })
     }
@@ -170,58 +218,15 @@ impl Tree {
             }
         }
     }
+}
 
-    fn update_elements(&mut self, kept: &BTreeSet<ObjectId>, structure: &mut lopdf::Document, tree: &Dictionary) -> Result<(), lopdf::Error> {
-        let empty = Dictionary::new();
-        let roles = nested(structure, tree, &[ROLE_MAP])?.unwrap_or(&empty);
-        let classes = nested(structure, tree, &[CLASS_MAP])?.unwrap_or(&empty);
-        let role_names = new_names(roles, &self.roles)?;
-        let class_names = new_names(classes, &self.classes)?;
-        let names = kept
-            .iter()
-            .map(|&id| entry(structure, structure.get_dictionary(id)?, ID)?.map(|value| value.as_str().map(|name| (Cow::Borrowed(name), (id, name)))).transpose())
-            .filter_map(Result::transpose)
-            .collect::<Result<Vec<_>, _>>()?;
-        let mut ids = BTreeMap::new();
-        let existing = self.identifiers.keys().map(|name| Cow::Borrowed(name.as_slice()));
-        let mut assigned = aliases(existing, names, |key, ordinal| Cow::Owned(suffix(key, ordinal)))
-            .map(|entry| {
-                let (alias, (id, name)) = entry?;
-                ids.entry(name.to_vec()).or_insert_with(|| alias.to_vec());
-                Ok::<_, lopdf::Error>((id, alias.into_owned()))
-            })
-            .collect::<Result<BTreeMap<_, _>, _>>()?;
-        self.identifiers.extend(assigned.iter().map(|(&id, name)| (name.clone(), Object::Reference(id))));
-        roles.iter().try_for_each(|(name, role)| {
-            let target = resolved(structure, role)?.as_name()?;
-            self.roles.set(role_names.get(name).unwrap_or(name).clone(), Object::Name(role_names.get(target).map_or(target, Vec::as_slice).to_vec()));
-            Ok::<_, lopdf::Error>(())
-        })?;
-        classes.iter().try_for_each(|(name, class)| {
-            self.classes.set(class_names.get(name).unwrap_or(name).clone(), attributes(structure, class, &ids)?);
-            Ok::<_, lopdf::Error>(())
-        })?;
-        kept.iter().try_for_each(|&id| {
-            let mut node = mem::take(structure.get_dictionary_mut(id)?);
-            let namespace = node.as_hashmap().get(NS).filter(|value| !value.is_null()).map(Object::as_reference).transpose()?;
-            self.namespaces.extend(namespace);
-            let role = entry(structure, &node, S)?.map(|role| match namespace {
-                Some(_) => role.clone(),
-                None => named(role, &role_names),
-            });
-            let class = entry(structure, &node, C)?.map(|class| named(class, &class_names));
-            let identifier = assigned.remove(&id).map(Object::string_literal);
-            node.as_hashmap().get(PG).is_some_and(Object::is_null).then(|| node.remove(PG));
-            let attrs = node.as_hashmap().get(A).map(|value| attributes(structure, value, &ids)).transpose()?;
-            let referring =
-                entry(structure, &node, REF)?.map(Object::as_array).transpose()?.map(|refs| references(refs).filter(|target| kept.contains(target)).map(Object::Reference).collect::<Vec<_>>());
-            [(S, role), (C, class), (ID, identifier), (A, attrs), (REF, referring.filter(|refs| !refs.is_empty()).map(Object::Array))]
-                .into_iter()
-                .for_each(|(key, value)| place(&mut node, key, value));
-            structure.set_object(id, node);
-            Ok::<_, lopdf::Error>(())
-        })
-    }
+struct Hierarchy<'assembly> {
+    structure: &'assembly mut lopdf::Document,
+    sheets: &'assembly HashSet<ObjectId>,
+    annotations: HashSet<ObjectId>,
+    associations: HashSet<(ObjectId, &'static [u8])>,
+    path: HashSet<ObjectId>,
+    kept: BTreeSet<ObjectId>,
 }
 
 impl Hierarchy<'_> {
@@ -295,6 +300,8 @@ impl Hierarchy<'_> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [STRUCTURE_TREE]
+
 pub(super) fn merge(assembly: &mut Assembly, catalogs: &[Dictionary], placements: &[Placement], structure_root: ObjectId) -> Result<Option<(Dictionary, HashSet<ObjectId>)>, lopdf::Error> {
     let mut merged = Tree::default();
     iter::zip(catalogs, placements).try_for_each(|(catalog, placement)| {
@@ -337,6 +344,8 @@ fn parent(structure: &lopdf::Document, kept: &BTreeSet<ObjectId>, object: &Objec
         _ => retain(object),
     })
 }
+
+// --- [ELEMENT_NAMES]
 
 fn new_names(imported: &Dictionary, existing: &Dictionary) -> Result<BTreeMap<Vec<u8>, Vec<u8>>, lopdf::Error> {
     let names = imported.as_hashmap().keys().map(|key| (Cow::Borrowed(key.as_slice()), key));

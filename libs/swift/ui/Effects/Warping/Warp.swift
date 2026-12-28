@@ -1,3 +1,4 @@
+internal import Algorithms
 public import CoreGraphics
 internal import EffectsLayout
 internal import Foundation
@@ -52,8 +53,6 @@ public struct Warp: DrawnEffect {
 
         public var shutter: imaging_shutter = .init()
         public var moments: Int = 5
-
-        public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs.shutter, rhs.shutter) && lhs.moments == rhs.moments }
     }
 
     public enum Content: CaseIterable, Sendable {
@@ -123,7 +122,7 @@ public struct Warp: DrawnEffect {
             ? .unchanged
             : EffectDraw(
                 authored: record.followed(by: joined), picture: images.first.map(FieldPicture.image), reach: CGSize(reach(of: sampling, over: joined, extent: extent)),
-                reads: maps.compactMap { entry in entry.map.texture }, refusal: !fits ? .textureInputs : images.allSatisfy { image in image == images.first } ? nil : .distinctImages)
+                reads: maps.compactMap { entry in entry.map.texture }, refusal: maps.firstNonNil { entry in entry.map.refusal } ?? (!fits ? .textureInputs : images.allSatisfy { image in image == images.first } ? nil : .distinctImages))
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {

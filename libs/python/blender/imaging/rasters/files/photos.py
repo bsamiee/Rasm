@@ -66,7 +66,7 @@ def develop(photo: pathlib.Path, target: pathlib.Path, /, *, exposure: float = 0
     height, width, channels = pixels.shape
     color = (("ICCProfile", OpenImageIO.TypeDesc(f"uint8[{len(profile)}]"), numpy.frombuffer(profile, numpy.uint8)),)
     part = Subimage(spec=OpenImageIO.ImageSpec(width, height, channels, OpenImageIO.UINT16), attributes=(*color, *attributes), pixels=lambda: Ok(pixels))
-    return emitted(target, lambda _: (part,))
+    return emitted(target, (part,))
 
 
 def distinct(files: Iterable[pathlib.Path], /) -> tuple[pathlib.Path, ...]:

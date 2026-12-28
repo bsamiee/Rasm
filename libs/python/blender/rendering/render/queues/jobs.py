@@ -15,9 +15,9 @@ from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 
+from rasm.blend_files.paths import rewrite_paths
 from rasm.blend_files.session import BlendFile, save_blend
 from rasm.datablocks.errors import BlenderReason
-from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.structs import context_member, struct_at
 from rasm.datablocks.rna.writes import write
@@ -30,22 +30,21 @@ from rasm.records.transactions import unwrap
 from rasm.render.capture.frames import source_file
 from rasm.render.capture.results import RENDERS
 from rasm.render.execution.engines import samples
-from rasm.render.execution.renderers import NATIVE_RENDERER, Renderer
+from rasm.render.execution.render import NATIVE_RENDERER, render_scope, RenderCall, Renderer
+from rasm.render.files.nodes import file_output_nodes
 from rasm.render.files.written import native_files, node_files, Written
 from rasm.render.paths.images import frame_file, written_out
-from rasm.render.paths.templates import OutputPath, ScenePaths
+from rasm.render.paths.templates import OutputPath, relative_text, ScenePaths
 from rasm.render.queues.plans import JobScope, Plan, PLAN_DECODER, ranged, reserved, scene_of
-from rasm.render.queues.progress import no_trailing, PrepareArguments, Refused
+from rasm.render.queues.progress import no_trailing, PlanFile, PrepareArguments, Refused, RunCommand, submission_record
 from rasm.render.queues.queue import Dispatcher
-from rasm.render.resolution.controls import FrameSize
-from rasm.render.resolution.regions import Framing
+from rasm.render.resolution.framing import Framing
 from rasm.render.view_layers.passes import PassFlags
-from rasm.render.view_layers.selection import layer_of, rendered_layers
+from rasm.render.view_layers.selection import rendered_layers
 from rasm.render_jobs.outputs import Output
-from rasm.render_jobs.queues.files import QueueFiles, RunFile
-from rasm.render_jobs.queues.inventory import FixedCamera, Job, RenderQueue
-from rasm.render_jobs.workers.commands import RunCommand
-from rasm.render_jobs.workers.targets import MachinePool, SUBMISSION_DECODER
+from rasm.render_jobs.queues.files import QueueFiles
+from rasm.render_jobs.queues.jobs import Job, RenderQueue
+from rasm.render_jobs.workers.targets import MachinePool
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -84,7 +83,7 @@ def render_queue(scopes: tuple[JobScope, ...], folder: Path, /, *, namespace: st
                 output = combined(hold_scope(held, scene, scope), hold_paths(held, scene, source)).bind(lambda *_: frame_file(scene.render, scene.frame_start))
                 needed = output.bind(lambda path: renderer.prepares(scene, namespace=namespace).map(lambda prepares: (path, prepares)))
                 return needed.map(lambda found: JobOutput(root=str(found[0].parent), templates={Output.PREVIEW: scene.render.filepath}, extension_render=found[1])).bind(
-                    lambda where: save_job(scene, scope, file, saved / file.name, where, source=bpy.data.filepath, namespace=namespace, held=held)
+                    lambda where: save_job(scene, scope, file, saved / file.name, where, source=bpy.data.filepath, namespace=namespace)
                 )
 
         return scene_of(scope.scene).bind(made)
@@ -96,39 +95,47 @@ def render_queue(scopes: tuple[JobScope, ...], folder: Path, /, *, namespace: st
 
 def job_name(part: int, scope: JobScope, /) -> str:
     """Names the file of a job by its position and what it renders, with its version where frames of another one are read beside it."""
-    camera = scope.camera.camera if isinstance(scope.camera, FixedCamera) else None
-    name = " ".join(bpy.path.clean_name(held) for held in (scope.scene, scope.layer, camera) if held is not None)
+    name = " ".join(bpy.path.clean_name(held) for held in (scope.scene, scope.layer, scope.camera.camera) if held is not None)
     return f"{part}_{name}{f' v{scope.version}' if scope.raw_frames or scope.raw_source is not None else ''}.blend"
 
 
 def hold_scope(held: ExitStack, scene: bpy.types.Scene, scope: JobScope, /) -> Outcome[None]:
-    """Gives a scene the values, camera, view layer and frames of a job until the scope unwinds."""
-
-    def filmed(_: object) -> Outcome[object]:
-        match scope.camera:
-            case FixedCamera(camera=name):
-                return write(scene, {"camera": IdName(name=name), **{f"timeline_markers[{index}].camera": None for index in range(len(scene.timeline_markers))}}, scope=held)
-            case _:
-                return Ok(None)
-
-    def layered(_: object) -> Outcome[object]:
-        name = scope.layer
-        return Ok(None) if name is None else layer_of(scene, name).bind(lambda _: accumulated(write(layer, {"use": layer.name == name}, scope=held) for layer in scene.view_layers))
-
-    def timed(_: object) -> Outcome[object]:
-        frames = scope.frames
-        return Ok(None) if frames is None else write(scene, {"frame_start": frames.start, "frame_end": frames.end, "frame_step": max(1, frames.step)}, scope=held)
-
-    values = Ok(None) if scope.values is None else scope.values.apply(scene, scope=held).outcome
-    return values.bind(filmed).bind(layered).bind(timed).map(lambda _: None)
+    """Has a scene hold what `render` would for the part a job renders, and the job's frames, until the scope unwinds."""
+    camera, frames = None if scope.camera.markers else scope.camera.camera, scope.frames
+    call = RenderCall(layers=None if scope.layer is None else (scope.layer,), camera=camera, values=() if scope.values is None else ((scene, scope.values),))
+    ready = held.enter_context(render_scope(scene, call))
+    timed = Ok(None) if frames is None else write(scene, {"frame_start": frames.start, "frame_end": frames.end, "frame_step": max(1, frames.step)}, scope=held)
+    return combined(ready, timed).map(lambda *_: None)
 
 
 def hold_paths(held: ExitStack, scene: bpy.types.Scene, source: Path | None, /) -> Outcome[None]:
     """Has a scene and the File Output nodes of its effects write where they do from the file it is in, as a job renders from another one, until the scope unwinds."""
-    trees = nested(effect.node_group for effect in scene.compositor_effects if effect.node_group is not None)
-    nodes = (node for tree in trees if tree.is_editable for node in tree.nodes if isinstance(node, bpy.types.CompositorNodeOutputFile))
-    routed = accumulated(write(node, {"directory": written_out(node.directory, source), "file_name": written_out(node.file_name, source)}, scope=held) for node in nodes)
+    routed = accumulated(write(node, {"directory": written_out(node.directory, source), "file_name": written_out(node.file_name, source)}, scope=held) for node in file_output_nodes(scene))
     return combined(write(scene.render, {"filepath": written_out(scene.render.filepath, source)}, scope=held), routed).map(lambda *_: None)
+
+
+def hold_beside(held: ExitStack, scene: bpy.types.Scene, folder: Path, /, *, namespace: str) -> Outcome[None]:
+    """Has everything the open file names, once saved in a folder, found from there until the scope unwinds, so machines that mount the drive elsewhere render the same.
+
+    Blender turns the links it saves from one folder to another, and leaves the paths a scene writes to as they are. What a linked library names by an absolute path stays so.
+
+    Returns:
+        Nothing, or the faults of a path Blender refused.
+    """
+
+    def linked(_owner: bpy.types.ID, path: str, _meta: bpy.types.BlendDataPathMeta) -> str | None:
+        return None if path.startswith("//") else relative_text(path, Path(bpy.data.filepath).parent)
+
+    if bpy.data.filepath:
+        held.callback(rewrite_paths(linked).undo)
+    kept = OutputPath.read(scene, namespace=namespace).bind(
+        lambda path: path.map(lambda placed: placed.beside(folder).keep(scene, namespace=namespace, scope=held).map(lambda _: None)).default_value(Ok(None))
+    )
+    written = accumulated(
+        write(owner, {member: relative_text(path, folder)}, scope=held)
+        for owner, member, path in ((scene.render, "filepath", scene.render.filepath), *((node, "directory", node.directory) for node in file_output_nodes(scene)))
+    )
+    return combined(kept, written).map(lambda *_: None)
 
 
 def apart(jobs: tuple[tuple[Job, frozenset[str]], ...], /) -> Outcome[tuple[Job, ...]]:
@@ -142,20 +149,17 @@ def apart(jobs: tuple[tuple[Job, frozenset[str]], ...], /) -> Outcome[tuple[Job,
     return accumulated(clashes).map(lambda _: tuple(job for job, _ in jobs))
 
 
-def save_job(
-    scene: bpy.types.Scene, scope: JobScope, file: Path, published: Path, output: JobOutput, /, *, source: str, namespace: str, held: ExitStack | None = None
-) -> Outcome[tuple[Job, frozenset[str]]]:
+def save_job(scene: bpy.types.Scene, scope: JobScope, file: Path, published: Path, output: JobOutput, /, *, source: str, namespace: str) -> Outcome[tuple[Job, frozenset[str]]]:
     """Saves the open file as that of a job and describes what it renders.
 
     Args:
         scene: Scene of the job, as it renders.
         scope: Plan of the job.
         file: File to write.
-        published: Path the file gets once its queue is whole.
+        published: Path the file gets once its queue is whole. What it names is found from there.
         output: Where the job writes.
         source: File the scene is from.
-        namespace: Prefix of the custom property that names it.
-        held: Scope that takes the name off the scene again, `None` to leave it.
+        namespace: Prefix of the custom property that names it while the file is saved.
 
     Returns:
         The job with the files it writes, those of its current frame, or the faults of a path or the file.
@@ -186,15 +190,19 @@ def save_job(
             extension_render=output.extension_render,
         )
 
-    if held is not None:
-        held.callback(lambda: unwrap(origin.remove(scene)))
-    return (
-        origin
-        .write(scene, source)
-        .bind(lambda _: save_blend(file, copy=True, compress=True))
-        .bind(lambda written: catch(_digest, exception=OSError)(written).map_error(partial(Fault.of, Reason.UNREADABLE, written)))
-        .bind(lambda digest: _files(scene, namespace).map(lambda files: (described(digest), files)))
-    )
+    def saved(files: frozenset[str]) -> Outcome[tuple[Job, frozenset[str]]]:
+        with ExitStack() as held:
+            held.callback(lambda: unwrap(origin.remove(scene)))
+            return (
+                origin
+                .write(scene, source)
+                .bind(lambda _: hold_beside(held, scene, published.parent, namespace=namespace))
+                .bind(lambda _: save_blend(file, copy=True, compress=True))
+                .bind(lambda written: catch(_digest, exception=OSError)(written).map_error(partial(Fault.of, Reason.UNREADABLE, written)))
+                .map(lambda digest: (described(digest), files))
+            )
+
+    return _files(scene, namespace).bind(saved)
 
 
 def _files(scene: bpy.types.Scene, namespace: str, /) -> Outcome[frozenset[str]]:
@@ -236,19 +244,24 @@ def prepared(dispatcher: Dispatcher, arguments: PrepareArguments, trailing: tupl
         )
 
     def sent(jobs: tuple[Job, ...]) -> Outcome[tuple[Path, ...]]:
-        """Submits the queue. One for other machines too is saved beside the job files, where each of them and anyone who opens this file finds it."""
+        """Submits the queue. One for other machines too is saved beside the job files, where each of them and anyone who opens this file on any machine finds it."""
         queue = RenderQueue(jobs=jobs, blender=bpy.app.version_string, extension=dispatcher.addon.manifest.version)
         folder = staging.with_name(arguments.plan)
         beside = QueueFiles(folder=folder.parent)
         match arguments.target:
-            case MachinePool(machines=machines, folder=None) as target if any(machine.command for machine in machines):
+            case MachinePool(machines=machines, folder=None) as target if target.roots or any(machine.command for machine in machines):
                 submit, stores = msgspec.structs.replace(target, folder=str(beside.folder)).submit, (host.files, beside)
             case target:
                 submit, stores = target.submit, (host.files,)
         return (
             move(staging, folder)
             .bind(lambda _: submit(queue, host))
-            .bind(lambda submission: accumulated(RecordFile(path=files.path(arguments.plan, RunFile.SENT), decoder=SUBMISSION_DECODER).write(submission) for files in stores))
+            .bind(
+                lambda submission: accumulated(
+                    submission_record(files, arguments.plan).write(submission if files is host.files else msgspec.structs.replace(submission, file=f"../{Path(submission.file).name}"))
+                    for files in stores
+                )
+            )
         )
 
     def refused(faults: Faults) -> Outcome[tuple[Path, ...]]:
@@ -260,7 +273,7 @@ def prepared(dispatcher: Dispatcher, arguments: PrepareArguments, trailing: tupl
             return (
                 no_trailing(RunCommand.PREPARE, trailing)
                 .bind(lambda _: configure())
-                .bind(lambda _: RecordFile(path=host.files.path(arguments.plan, RunFile.PLAN), decoder=PLAN_DECODER).read())
+                .bind(lambda _: RecordFile(path=host.files.folder / arguments.plan / PlanFile.PLAN, decoder=PLAN_DECODER).read())
                 .bind(planned)
                 .bind(sent)
                 .or_else_with(refused)
@@ -292,23 +305,13 @@ def snapshot_job(dispatcher: Dispatcher, capture: Path, source: Path, staging: P
                 )
             )
 
-        def located(active: bpy.types.ViewLayer) -> Outcome[tuple[Job, frozenset[str]]]:
-            with bpy.context.temp_override(view_layer=active):
-                return (
-                    FrameSize
-                    .grow(addon, scene)
-                    .bind(lambda _: ScenePaths.path(addon, scene, day=day, file=source))
-                    .bind(lambda path: dispatcher.routing.placed(scene, (path if scope.version is None else path.versioned(scope.version)).resolved))
-                    .bind(lambda placed: routed(placed, active))
-                )
+        def located(path: OutputPath) -> Outcome[tuple[Job, frozenset[str]]]:
+            placed = (path if scope.version is None else path.versioned(scope.version)).resolved
+            return dispatcher.routing.set_up(scene, placed).bind(lambda _: context_member(bpy.context, bpy.types.ViewLayer)).bind(partial(routed, placed))
 
-        with ExitStack() as held, bpy.context.temp_override(scene=scene):
-            return (
-                hold_scope(held, scene, scope)
-                .bind(lambda _: hold_paths(held, scene, source))
-                .bind(lambda _: layer_of(scene, scope.layer) if scope.layer is not None else context_member(bpy.context, bpy.types.ViewLayer))
-                .bind(located)
-            )
+        with ExitStack() as held:
+            ready = hold_scope(held, scene, scope).bind(lambda _: hold_paths(held, scene, source))
+            return ready.bind(lambda _: ScenePaths.path(addon, scene, day=day, file=source)).bind(located)
 
     return call_operator(bpy.ops.wm.open_mainfile, {"filepath": str(capture)}).bind(lambda _: scene_of(scope.scene)).bind(opened)
 

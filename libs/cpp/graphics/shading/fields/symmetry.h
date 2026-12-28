@@ -32,7 +32,7 @@ typedef struct SUBJECT(pattern) shading_symmetry {
     uint32_t turns PARAMETER(
         parameter_unit_one, 1, shading_symmetry_turns, "Turns about the origin that bring the pattern onto itself: 1, 2, 3, 4 or 6 where it repeats across a plane, any number in a rosette");
     uint32_t mirrored PARAMETER(parameter_unit_one, 0, 1, "1 where a reflection brings it onto itself too");
-    float axis PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Direction of the line it is reflected in");
+    float axis PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Direction of the line it is reflected in") USUAL(-3.1415927F, 3.1415927F);
     packed_float2 glide PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Shares of both steps of the pattern a reflection also moves it by");
     uint32_t reversing PARAMETER(parameter_unit_one, 0, 15, "Sum of the moves that change over with under, or one color with the other: 1 a turn, 2 the reflection, 4 the first step, 8 the second");
 } shading_symmetry;
@@ -53,19 +53,18 @@ struct Border_place;
 typedef struct SUBJECT(pattern) shading_border {
     packed_float2 half_extent PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Half the width and height of the outer edge. An outline with equal sides takes the first, from the middle to a side")
         SUBJECT(pattern);
-    float width PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Breadth of the border, inward from its outer edge") SUBJECT(pattern);
-    float period PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Distance after which its figure repeats, fitted so that every side holds whole repeats") SUBJECT(pattern);
+    float width PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Breadth of the border, inward from its outer edge, 0 for none") SUBJECT(pattern);
     float radius PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Radius of the outer edge at a round corner") SUBJECT(pattern);
     uint32_t sides PARAMETER(parameter_unit_one, 0, shading_border_sides, "Sides of the outline: 4 for a rectangle, 3 or 5 and up for equal sides, fewer for a ring") SUBJECT(pattern);
     shading_border_corner corner SUBJECT(pattern);
 #ifdef __METAL_VERSION__
     template <int N>
-    auto operator()(const Dual_vector<2, N> at) const -> Border_place<N>;
+    auto operator()(Dual_vector<2, N> at, float period) const -> Border_place<N>;
 #endif
 } shading_border;
 
 static_assert(sizeof(shading_symmetry) == 24U && alignof(shading_symmetry) == 4U);
-static_assert(sizeof(shading_border) == 28U && alignof(shading_border) == 4U);
+static_assert(sizeof(shading_border) == 24U && alignof(shading_border) == 4U);
 
 #ifdef __METAL_VERSION__
 
@@ -467,7 +466,7 @@ static inline auto shortest_steps(const metal::float2x2 cell) -> metal::float2x2
 // --- [BORDERS]
 
 template <int N>
-[[gnu::always_inline]] inline auto shading_border::operator()(const Dual_vector<2, N> at) const -> Border_place<N> {
+[[gnu::always_inline]] inline auto shading_border::operator()(const Dual_vector<2, N> at, const float period) const -> Border_place<N> {
     struct Side {
         Dual<N> depth;
         Dual<N> tangent;

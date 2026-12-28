@@ -9,7 +9,7 @@ public import Rendering
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct MetalSurfaceConfiguration: Equatable, Sendable {
+@MemberwiseInit(.public) public struct MetalSurfaceConfiguration: Editable, Equatable, Sendable {
     public enum DrawableAccess: Equatable, Hashable, Sendable {
         case renderAttachment
         case shaderReadWrite
@@ -77,11 +77,6 @@ public import Rendering
         let activityLimit = renderActivity.merged(with: budget.activity).effectiveHz.map { Float($0) }
         let limits = [activityLimit, range.maximum, Float(1 / minimumPresentationInterval)].compactMap(\.self).filter { $0.isFinite && $0 > 0 }
         return limits.min().map(range.limited(to:)) ?? range
-    }
-
-    public consuming func with<E: Error>(_ edit: (inout Self) throws(E) -> Void) throws(E) -> Self {
-        try edit(&self)
-        return self
     }
 }
 

@@ -95,11 +95,12 @@ public closed record ImageFile {
     public sealed record Document : ImageFile {
         public OutputDepth Depth { get; }
         public new Seq<DocumentLayer> Layers { get; }
-        public PixelFrame Merged { get; }
+        [Description("What the visible layers show together")]
+        public PixelStream Merged { get; }
 
         public static Seq<OutputDepth> Depths { get; } = ImageFormat.Tiff.Depths.Filter(Documents.Keys.ContainsKey).Strict();
 
-        internal Document(OutputDepth depth, Seq<DocumentLayer> layers, PixelFrame merged) => (Depth, Layers, Merged) = (depth, layers, merged);
+        internal Document(OutputDepth depth, Seq<DocumentLayer> layers, PixelStream merged) => (Depth, Layers, Merged) = (depth, layers, merged);
 
         public static IO<Document> Read(ImageLocation file) => Opened(file, static input => input.Family is ImageFamily.Tiff
             ? Documents.Read(Reader(input.Bytes), input.File.Name) : IO.fail<Document>(Fault.Of(ImagingReason.Unsupported, input.File.Name)));

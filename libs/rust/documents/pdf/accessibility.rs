@@ -14,12 +14,23 @@ use crate::{Document, PdfError};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [STRUCTURE]
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Child<'document> {
     Element(ObjectId),
     Inline(&'document Dictionary),
     Marked { page: Option<ObjectId>, stream: Option<ObjectId>, stream_owner: Option<ObjectId>, mcid: u32 },
     Object { page: Option<ObjectId>, object: ObjectId },
+}
+
+impl Child<'_> {
+    const fn element(&self) -> Option<ObjectId> {
+        match self {
+            Self::Element(id) => Some(*id),
+            Self::Inline(_) | Self::Marked { .. } | Self::Object { .. } => None,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -40,71 +51,6 @@ pub struct Tree<'document> {
     properties: &'document Dictionary,
     roots: Vec<Child<'document>>,
     elements: HashMap<ObjectId, Element<'document>>,
-}
-
-#[derive(Debug)]
-pub enum Change {
-    Properties { element: ObjectId, patch: Dictionary },
-    Order { parent: Option<ObjectId>, positions: Vec<usize> },
-    Move { element: ObjectId, parent: ObjectId, slot: usize },
-    Transfer { from: (ObjectId, usize), to: (ObjectId, usize) },
-}
-
-#[derive(Debug, thiserror::Error)]
-#[non_exhaustive]
-pub enum RemediationError {
-    #[error(transparent)]
-    Pdf(#[from] PdfError),
-    #[error(transparent)]
-    Structure(#[from] lopdf::Error),
-    #[error("object {0:?} is outside the structure tree")]
-    Element(ObjectId),
-    #[error("structure element {element:?} occurs under both {first:?} and {second:?}")]
-    Repeated { element: ObjectId, first: Option<ObjectId>, second: Option<ObjectId> },
-    #[error("invalid order or child position under {0:?}")]
-    Order(Option<ObjectId>),
-    #[error("placing structure element {element:?} under {parent:?} creates a cycle")]
-    Cycle { element: ObjectId, parent: ObjectId },
-    #[error("invalid /{key} property patch for structure element {element:?}")]
-    Property { element: ObjectId, key: String },
-    #[error("child {index} of structure element {element:?} names no transferable content item")]
-    Content { element: ObjectId, index: usize },
-    #[error("parent-tree key {key} does not identify the content item under structure element {element:?}")]
-    Owner { element: ObjectId, key: i64 },
-}
-
-struct Draft<'tree, 'document> {
-    tree: &'tree Tree<'document>,
-    objects: BTreeMap<ObjectId, Object>,
-    children: HashMap<ObjectId, Vec<Object>>,
-    parents: HashMap<ObjectId, ObjectId>,
-    number_slots: OnceCell<ParentSlots>,
-}
-
-struct ParentSlots {
-    slots: HashMap<i64, Slot>,
-    shared: HashSet<ObjectId>,
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [READING]
-
-pub fn tree(document: &Document) -> Result<Option<Tree<'_>>, RemediationError> {
-    let structure = document.structure()?;
-    let (catalog_id, value) = structure.dereference(structure.trailer.get(ROOT)?)?;
-    let catalog = value.as_dict()?;
-    let target = catalog.as_hashmap().get(STRUCT_TREE_ROOT).map(|object| structure.dereference(object)).transpose()?;
-    target
-        .filter(|(_, object)| !object.is_null())
-        .map(|(id, object)| {
-            let properties = object.as_dict()?;
-            let roots = children(structure, properties, None)?;
-            let elements = index(structure, &roots)?;
-            let root = id.or(catalog_id).ok_or(lopdf::Error::ObjectIdMismatch)?;
-            Ok(Tree { document, structure, root, inline_root: id.is_none(), properties, roots, elements })
-        })
-        .transpose()
 }
 
 impl<'document> Tree<'document> {
@@ -149,70 +95,51 @@ impl<'document> Tree<'document> {
     }
 }
 
-impl Child<'_> {
-    const fn element(&self) -> Option<ObjectId> {
-        match self {
-            Self::Element(id) => Some(*id),
-            Self::Inline(_) | Self::Marked { .. } | Self::Object { .. } => None,
-        }
-    }
+// --- [REMEDIATION]
+
+#[derive(Debug)]
+pub enum Change {
+    Properties { element: ObjectId, patch: Dictionary },
+    Order { parent: Option<ObjectId>, positions: Vec<usize> },
+    Move { element: ObjectId, parent: ObjectId, slot: usize },
+    Transfer { from: (ObjectId, usize), to: (ObjectId, usize) },
 }
 
-pub(crate) fn child_objects<'held>(structure: &'held lopdf::Document, properties: &'held Dictionary) -> Result<&'held [Object], lopdf::Error> {
-    let value = properties.as_hashmap().get(K).unwrap_or(&Object::Null);
-    Ok(match resolved(structure, value)? {
-        Object::Array(items) => items,
-        Object::Null => &[],
-        _ => core::slice::from_ref(value),
-    })
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum RemediationError {
+    #[error(transparent)]
+    Pdf(#[from] PdfError),
+    #[error(transparent)]
+    Structure(#[from] lopdf::Error),
+    #[error("object {0:?} is outside the structure tree")]
+    Element(ObjectId),
+    #[error("structure element {element:?} occurs under both {first:?} and {second:?}")]
+    Repeated { element: ObjectId, first: Option<ObjectId>, second: Option<ObjectId> },
+    #[error("invalid order or child position under {0:?}")]
+    Order(Option<ObjectId>),
+    #[error("placing structure element {element:?} under {parent:?} creates a cycle")]
+    Cycle { element: ObjectId, parent: ObjectId },
+    #[error("invalid /{key} property patch for structure element {element:?}")]
+    Property { element: ObjectId, key: String },
+    #[error("child {index} of structure element {element:?} names no transferable content item")]
+    Content { element: ObjectId, index: usize },
+    #[error("parent-tree key {key} does not identify the content item under structure element {element:?}")]
+    Owner { element: ObjectId, key: i64 },
 }
 
-fn children<'held>(structure: &'held lopdf::Document, properties: &'held Dictionary, page: Option<ObjectId>) -> Result<Vec<Child<'held>>, lopdf::Error> {
-    child_objects(structure, properties)?.iter().map(|value| child(structure, page, value)).collect()
+struct ParentSlots {
+    slots: HashMap<i64, Slot>,
+    shared: HashSet<ObjectId>,
 }
 
-pub(crate) fn child<'held>(structure: &'held lopdf::Document, page: Option<ObjectId>, value: &'held Object) -> Result<Child<'held>, lopdf::Error> {
-    let (id, value) = structure.dereference(value)?;
-    match value {
-        Object::Integer(mcid) => Ok(Child::Marked { page, stream: None, stream_owner: None, mcid: u32::try_from(*mcid)? }),
-        _ => {
-            let child = value.as_dict()?;
-            let on = || reference(child, PG).map(|page_override| page_override.or(page));
-            match entry(structure, child, TYPE)?.map(Object::as_name).transpose()? {
-                Some(b"MCR") =>
-                    Ok(Child::Marked { page: on()?, stream: reference(child, b"Stm")?, stream_owner: reference(child, b"StmOwn")?, mcid: u32::try_from(child.get_deref(MCID, structure)?.as_i64()?)? }),
-                Some(OBJR) => Ok(Child::Object { page: on()?, object: child.get(OBJ)?.as_reference()? }),
-                None | Some(STRUCT_ELEM) => match id {
-                    Some(id) => Ok(Child::Element(id)),
-                    None if child_objects(structure, child)?.is_empty() => Ok(Child::Inline(child)),
-                    None => Err(lopdf::Error::Syntax("an inline structure element cannot own children through an indirect parent link".to_owned())),
-                },
-                Some(_) => Err(lopdf::Error::Syntax("invalid structure child dictionary".to_owned())),
-            }
-        }
-    }
+struct Draft<'tree, 'document> {
+    tree: &'tree Tree<'document>,
+    objects: BTreeMap<ObjectId, Object>,
+    children: HashMap<ObjectId, Vec<Object>>,
+    parents: HashMap<ObjectId, ObjectId>,
+    number_slots: OnceCell<ParentSlots>,
 }
-
-fn reference(properties: &Dictionary, key: &[u8]) -> Result<Option<ObjectId>, lopdf::Error> { properties.as_hashmap().get(key).filter(|value| !value.is_null()).map(Object::as_reference).transpose() }
-
-fn index<'document>(structure: &'document lopdf::Document, roots: &[Child<'_>]) -> Result<HashMap<ObjectId, Element<'document>>, RemediationError> {
-    let mut pending = roots.iter().rev().filter_map(Child::element).map(|id| (id, None, None)).collect_vec();
-    let mut elements = HashMap::new();
-    iter::from_fn(|| {
-        pending.pop().map(|(element, parent, inherited)| {
-            let properties = structure.get_dictionary(element)?;
-            let page = reference(properties, PG)?.or(inherited);
-            let children = children(structure, properties, page)?;
-            pending.extend(children.iter().rev().filter_map(Child::element).map(|id| (id, Some(element), page)));
-            let previous = elements.insert(element, Element { parent, page, properties, children });
-            previous.map_or(Ok(()), |node| Err(RemediationError::Repeated { element, first: node.parent, second: parent }))
-        })
-    })
-    .collect::<Result<(), _>>()?;
-    Ok(elements)
-}
-
-// --- [REVISION]
 
 impl Draft<'_, '_> {
     fn apply(&mut self, change: Change) -> Result<(), RemediationError> {
@@ -331,6 +258,83 @@ impl Draft<'_, '_> {
         }
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [READING]
+
+pub fn tree(document: &Document) -> Result<Option<Tree<'_>>, RemediationError> {
+    let structure = document.structure()?;
+    let (catalog_id, value) = structure.dereference(structure.trailer.get(ROOT)?)?;
+    let catalog = value.as_dict()?;
+    let target = catalog.as_hashmap().get(STRUCT_TREE_ROOT).map(|object| structure.dereference(object)).transpose()?;
+    target
+        .filter(|(_, object)| !object.is_null())
+        .map(|(id, object)| {
+            let properties = object.as_dict()?;
+            let roots = children(structure, properties, None)?;
+            let elements = index(structure, &roots)?;
+            let root = id.or(catalog_id).ok_or(lopdf::Error::ObjectIdMismatch)?;
+            Ok(Tree { document, structure, root, inline_root: id.is_none(), properties, roots, elements })
+        })
+        .transpose()
+}
+
+fn index<'document>(structure: &'document lopdf::Document, roots: &[Child<'_>]) -> Result<HashMap<ObjectId, Element<'document>>, RemediationError> {
+    let mut pending = roots.iter().rev().filter_map(Child::element).map(|id| (id, None, None)).collect_vec();
+    let mut elements = HashMap::new();
+    iter::from_fn(|| {
+        pending.pop().map(|(element, parent, inherited)| {
+            let properties = structure.get_dictionary(element)?;
+            let page = reference(properties, PG)?.or(inherited);
+            let children = children(structure, properties, page)?;
+            pending.extend(children.iter().rev().filter_map(Child::element).map(|id| (id, Some(element), page)));
+            let previous = elements.insert(element, Element { parent, page, properties, children });
+            previous.map_or(Ok(()), |node| Err(RemediationError::Repeated { element, first: node.parent, second: parent }))
+        })
+    })
+    .collect::<Result<(), _>>()?;
+    Ok(elements)
+}
+
+pub(crate) fn child_objects<'held>(structure: &'held lopdf::Document, properties: &'held Dictionary) -> Result<&'held [Object], lopdf::Error> {
+    let value = properties.as_hashmap().get(K).unwrap_or(&Object::Null);
+    Ok(match resolved(structure, value)? {
+        Object::Array(items) => items,
+        Object::Null => &[],
+        _ => core::slice::from_ref(value),
+    })
+}
+
+fn children<'held>(structure: &'held lopdf::Document, properties: &'held Dictionary, page: Option<ObjectId>) -> Result<Vec<Child<'held>>, lopdf::Error> {
+    child_objects(structure, properties)?.iter().map(|value| child(structure, page, value)).collect()
+}
+
+pub(crate) fn child<'held>(structure: &'held lopdf::Document, page: Option<ObjectId>, value: &'held Object) -> Result<Child<'held>, lopdf::Error> {
+    let (id, value) = structure.dereference(value)?;
+    match value {
+        Object::Integer(mcid) => Ok(Child::Marked { page, stream: None, stream_owner: None, mcid: u32::try_from(*mcid)? }),
+        _ => {
+            let child = value.as_dict()?;
+            let on = || reference(child, PG).map(|page_override| page_override.or(page));
+            match entry(structure, child, TYPE)?.map(Object::as_name).transpose()? {
+                Some(b"MCR") =>
+                    Ok(Child::Marked { page: on()?, stream: reference(child, b"Stm")?, stream_owner: reference(child, b"StmOwn")?, mcid: u32::try_from(child.get_deref(MCID, structure)?.as_i64()?)? }),
+                Some(OBJR) => Ok(Child::Object { page: on()?, object: child.get(OBJ)?.as_reference()? }),
+                None | Some(STRUCT_ELEM) => match id {
+                    Some(id) => Ok(Child::Element(id)),
+                    None if child_objects(structure, child)?.is_empty() => Ok(Child::Inline(child)),
+                    None => Err(lopdf::Error::Syntax("an inline structure element cannot own children through an indirect parent link".to_owned())),
+                },
+                Some(_) => Err(lopdf::Error::Syntax("invalid structure child dictionary".to_owned())),
+            }
+        }
+    }
+}
+
+fn reference(properties: &Dictionary, key: &[u8]) -> Result<Option<ObjectId>, lopdf::Error> { properties.as_hashmap().get(key).filter(|value| !value.is_null()).map(Object::as_reference).transpose() }
+
+// --- [REVISION]
 
 fn stage<'draft>(tree: &Tree<'_>, objects: &'draft mut BTreeMap<ObjectId, Object>, id: ObjectId) -> Result<&'draft mut Object, lopdf::Error> {
     let object = objects.entry(id).or_try_insert_with(|| tree.structure.get_object(id).cloned())?;

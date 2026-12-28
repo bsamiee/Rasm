@@ -1,9 +1,9 @@
 {
     "material_units": {
-        "glass_blocks": { "cell": "stack", "tolerance": { "shift": [0.0008, 0.0008], "tilt": [0.002, 0.002], "reach": 0.1, "span": 1.0 }, "edge": { "width": 0.012, "depth": 0.004, "fullness": 2.0, "corner": 0.006 }, "size": [0.19, 0.19], "joint": [0.01, 0.01], "depth": 0.02, "turns": 4 },
-        "glass_channels": { "cell": "stack", "tolerance": { "reach": 0.1, "span": 1.0 }, "edge": { "width": 0.007, "depth": 0.004, "fullness": 2.0 }, "size": [0.262, 3.0], "joint": [0.003, 0.0], "depth": 0.02, "turns": 1 },
-        "panes": { "cell": "stack", "tolerance": { "reach": 0.1, "span": 1.0 }, "edge": "eased", "size": [0.6, 1.2], "joint": [0.006, 0.006], "depth": 0.008, "turns": 1 },
-        "quarries": { "cell": "stack", "tolerance": { "tilt": [0.012, 0.012], "reach": 0.1, "span": 1.0 }, "edge": { "fullness": 2.0 }, "size": [0.106, 0.106], "joint": [0.0015, 0.0015], "depth": 0.002, "angle": 0.7854, "cut": [0.6, 0.6, 0.1], "turns": 4 }
+        "glass_blocks": { "bond": "stack", "tolerance": { "shift": [0.0008, 0.0008], "tilt": [0.002, 0.002], "reach": 0.1, "span": 1.0 }, "edge": { "width": 0.012, "depth": 0.004, "fullness": 2.0, "corner": 0.006 }, "size": [0.19, 0.19], "joint": [0.01, 0.01], "depth": 0.02, "turns": 4 },
+        "glass_channels": { "bond": "stack", "tolerance": { "reach": 0.1, "span": 1.0 }, "edge": { "width": 0.007, "depth": 0.004, "fullness": 2.0 }, "size": [0.262, 3.0], "joint": [0.003, 0.0], "depth": 0.02, "turns": 1 },
+        "panes": { "bond": "stack", "tolerance": { "reach": 0.1, "span": 1.0 }, "edge": "eased", "size": [0.6, 1.2], "joint": [0.006, 0.006], "depth": 0.008, "turns": 1 },
+        "quarries": { "bond": "stack", "tolerance": { "tilt": [0.012, 0.012], "reach": 0.1, "span": 1.0 }, "edge": { "fullness": 2.0 }, "size": [0.106, 0.106], "joint": [0.0015, 0.0015], "depth": 0.002, "angle": 0.7854, "cut": [0.6, 0.6, 0.1], "turns": 4 }
     },
     "material_pointing": {
         "block_mortar": { "mortar": { "matrix": { "body": { "color": [0.62, 0.61, 0.58], "roughness": 0.85 } } }, "joint": { "recess": 0.003, "hollow": 0.002, "fullness": 2.0, "feather": 2.0 } },
@@ -33,31 +33,45 @@
         "warm_edge": { "bar": { "color": [0.02, 0.02, 0.021], "roughness": 0.7, "ior": 1.5 }, "seal": { "color": [0.018, 0.018, 0.019], "roughness": 0.6, "ior": 1.5 }, "inset": 0.004, "width": 0.0072, "depth": 1.0 },
         "inner_face": { "base": "aluminum", "depth": 0.0, "rise": 0.008 }
     },
-    "material_framing": { "silver_frame": { "body": { "color": [0.72, 0.73, 0.74], "roughness": 0.42, "ior": 1.5, "metalness": 1.0 }, "width": 0.011, "rise": 0.0015 }, "black_frame": { "body": { "color": [0.012, 0.012, 0.013], "roughness": 0.4, "ior": 1.65 }, "width": 0.011, "rise": 0.0015 } },
+    "material_layer": {
+        "frame": {
+            "source": "Lip of a solar module, 11 mm over the edge of each piece and 1.5 mm proud of its glass",
+            "share": {
+                "field": { "stage": "material_edge" },
+                "knots": [
+                    [0.01095, 1.0],
+                    [0.01105, 0.0]
+                ],
+                "blend": "linear"
+            },
+            "thickness": 0.0015
+        }
+    },
     "material_temper": {
         "tempered": { "source": "Wave under the 0.13 mm limit quoted for tempered glass, retardation near the 50 nm limit of AGNORA. Pitches assumed", "wave": 8e-5, "wavelength": 0.27, "jets": [0.045, 0.0], "retardation": 0.07, "drift": 0.4, "polarized": 0.35 },
         "heat_strengthened": { "base": "tempered", "wave": 5e-5, "retardation": 0.03 },
         "nozzles": { "base": "tempered", "jets": [0.05, 0.05], "retardation": 0.11 },
         "polarized": { "base": "nozzles", "polarized": 1.0 }
     },
-    "material_glass_screen": {
+    "material_shapes": {
         "graded_dots": {
             "source": "Chosen to shrink over a quarter of a meter from the head of a pane 1.2 m high",
-            "dots": { "spacing": [0.008, 0.0069282], "margin": [0.004, 0.0034641], "stagger": 0.5 },
-            "diameter": {
+            "ground": "corner",
+            "rows": { "spacing": [0.008, 0.0069282], "margin": [0.004, 0.0034641], "stagger": 0.5 },
+            "extent": {
                 "field": { "stage": "field_ramp", "basis": "piece", "start": [0.0, 0.57, 0.0], "end": [0.0, 0.32, 0.0] },
                 "knots": [
-                    [0.0, 0.0095],
-                    [1.0, 0.0012]
+                    [0.0, [0.0095, 0.0095]],
+                    [1.0, [0.0012, 0.0012]]
                 ],
                 "lane": "share"
             }
         },
-        "fine_dots": { "dots": { "spacing": [0.003, 0.0025981], "margin": [0.0015, 0.0012991], "stagger": 0.5 }, "diameter": 0.0018 }
+        "fine_dots": { "ground": "corner", "rows": { "spacing": [0.003, 0.0025981], "margin": [0.0015, 0.0012991], "stagger": 0.5 }, "extent": [0.0018, 0.0018] }
     },
     "material_etching": {
         "etched": { "face": "acid_etched", "share": 1.0, "depth": 4e-5 },
-        "etched_dots": { "base": "etched", "screen": "fine_dots" },
+        "etched_dots": { "base": "etched", "stencil": "fine_dots" },
         "blasted": { "face": "sandblasted", "share": 1.0, "depth": 0.0003 },
         "stipple": { "pitch": 0.0009, "hurst": 1.51, "share": 0.55, "depth": -4e-5, "undercut": 2.0, "seed": 1 },
         "sand": { "pitch": 0.00035, "hurst": 1.74, "share": 0.5, "depth": -2.5e-5, "undercut": 1.5, "seed": 2 }
@@ -67,11 +81,11 @@
         "windshield_band": {
             "screen": {
                 "base": "fine_dots",
-                "diameter": {
+                "extent": {
                     "field": { "stage": "field_ramp", "basis": "piece", "start": [0.0, -0.02, 0.0], "end": [0.0, -0.06, 0.0] },
                     "knots": [
-                        [0.0, 0.0036],
-                        [1.0, 0.0004]
+                        [0.0, [0.0036, 0.0036]],
+                        [1.0, [0.0004, 0.0004]]
                     ],
                     "lane": "share"
                 }
@@ -87,7 +101,7 @@
         "gilded_dots": {
             "synonyms": ["verre eglomise", "gold leaf behind glass"],
             "base": "silver",
-            "screen": { "dots": { "spacing": [0.03, 0.02598], "margin": [0.015, 0.01299], "stagger": 0.5 }, "diameter": 0.016 },
+            "screen": { "ground": "corner", "rows": { "spacing": [0.03, 0.02598], "margin": [0.015, 0.01299], "stagger": 0.5 }, "extent": [0.016, 0.016] },
             "body": { "color": [1.0533, 0.7833, 0.3425], "roughness": 0.12 },
             "backing": { "color": [0.015, 0.02, 0.03] },
             "source": "Chosen for leaf laid through a stencil and backed with dark paint"

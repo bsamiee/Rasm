@@ -1,6 +1,7 @@
 #pragma once
 
 #include "graphics/shading/color/spaces.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
@@ -18,7 +19,7 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { imaging_glare_lobe_limit = 4, imaging_glare_tap_limit = 256 };
+enum { imaging_glare_lobe_limit = 8, imaging_glare_cause_limit = 8, imaging_glare_tap_limit = 256 };
 
 PRESET float imaging_glare_kept_radius = 1.69F;
 
@@ -27,7 +28,7 @@ PRESET float imaging_glare_kept_radius = 1.69F;
 typedef enum __attribute__((enum_extensibility(closed))) imaging_glare_role : uint32_t {
     imaging_glare_role_scene MEANING("Picture whose light spreads, stored as the record says"),
     imaging_glare_role_coverage MEANING("Share of its light each place may spread, in red"),
-    imaging_glare_role_distance MEANING("Meters from the lens to the scene, in red. Air then takes more from a far lamp, and a near wall receives what scatters before it"),
+    imaging_glare_role_distance MEANING("Meters along the view to what each place shows, in red. Air then takes more from a far lamp, and a near wall receives what scatters before it"),
     imaging_glare_role_dirt MEANING("Dirt on the front of the lens, in red, over the whole picture"),
     imaging_glare_role_source MEANING("Light that spreads, linear. Alpha holds its brightness before the air where distances are given, else the share of the picture it holds back"),
     imaging_glare_role_spread MEANING("Light that arrives, linear"),
@@ -36,42 +37,88 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_glare_role : ui
 
 typedef struct SUBJECT(light) imaging_glare_lobe {
     packed_float3 share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Red, green and blue light the lobe takes from the place it was headed for");
-    float core PARAMETER(parameter_unit_one, 1.0e-9F, 1.0e+9F, "Distance over which the lobe is even, in the unit of the spread");
+    float core PARAMETER(parameter_unit_short_side, 1.0e-9F, 1.0e+9F, "Distance over which the lobe is even") USUAL(1.0e-4F, 0.1F);
     float slope PARAMETER(parameter_unit_one,
         0.0F,
         64.0F,
         "Power by which light falls beyond the core. 0 is an even disc, 2 holds as much light in each doubling, 3 is haze and the eye, 4 the back of a film, and 16 and more come close to a Gaussian")
         USUAL(0.0F, 6.0F);
-    float hole PARAMETER(parameter_unit_one, 0.0F, 1.0e+9F, "Distance within which the lobe holds no light");
-    float reach PARAMETER(parameter_unit_one, 0.0F, 1.0e+9F, "Distance that ends the lobe, 0 for none. A slope of 2 or less has no end of its own and needs one");
+    float hole PARAMETER(parameter_unit_short_side, 0.0F, 1.0e+9F, "Distance within which the lobe holds no light") USUAL(0.0F, 0.1F);
+    float reach PARAMETER(parameter_unit_short_side, 0.0F, 1.0e+9F, "Distance that ends the lobe, 0 for none. A slope of 2 or less has no end of its own and needs one") USUAL(0.0F, 1.0F);
 } imaging_glare_lobe;
 
 typedef struct imaging_glare_spread {
-    imaging_glare_lobe lobes MEANING("Lobes, which add")[imaging_glare_lobe_limit];
-    float scale SUPPLIED("Pixels of the picture for each unit of the lobes");
+    imaging_glare_lobe lobes MEANING("Lobes, which add, their distances in pixels of the picture")[imaging_glare_lobe_limit];
     uint32_t count COUNTS("lobes");
 } imaging_glare_spread;
 
+// --- [CAUSES]
+
+typedef enum __attribute__((enum_extensibility(closed))) imaging_glare_kind : uint32_t {
+    imaging_glare_kind_halo MEANING("Light that loses even stops with each doubling of the distance, as behind a diffusion filter"),
+    imaging_glare_kind_soft MEANING("Light close to a Gaussian, which ends softly"),
+    imaging_glare_kind_film MEANING("Light the back of a film returns, a ring around a lamp"),
+    imaging_glare_kind_eye MEANING("Light the eye of the viewer scatters"),
+    imaging_glare_kind_lobe MEANING("One lobe, as it was measured")
+} imaging_glare_kind;
+
+typedef struct SUBJECT(light) imaging_glare_halo {
+    packed_float3 share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Red, green and blue light it takes from the place it was headed for") USUAL(0.0F, 0.5F);
+    packed_float3 reach PARAMETER(parameter_unit_short_side, 0.0F, 1.0e+3F, "Distance at which its red, green and blue light end") USUAL(0.0F, 1.0F);
+    float core PARAMETER(parameter_unit_short_side, 1.0e-9F, 1.0e+3F, "Distance over which it is even") USUAL(1.0e-4F, 0.01F);
+    float falloff PARAMETER(parameter_unit_one, -2.0F, 62.0F, "Stops lost with each doubling of the distance, over all the light a ring holds") USUAL(0.0F, 4.0F);
+} imaging_glare_halo;
+
+typedef struct SUBJECT(light) imaging_glare_soft {
+    packed_float3 share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Red, green and blue light it takes from the place it was headed for") USUAL(0.0F, 0.5F);
+    packed_float3 deviation PARAMETER(parameter_unit_short_side, 1.0e-9F, 1.0e+3F, "Standard deviation of its red, green and blue light") USUAL(1.0e-4F, 0.1F);
+} imaging_glare_soft;
+
+typedef struct SUBJECT(light) imaging_glare_film {
+    packed_float3 share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Red, green and blue light the back returns. A backing against halation leaves almost none") USUAL(0.0F, 0.2F);
+    float thickness PARAMETER(parameter_unit_meter, 1.0e-9F, 0.01F, "Thickness of the base") USUAL(1.0e-4F, 2.0e-4F);
+    float index PARAMETER(parameter_unit_one, 1.01F, 2.5F, "Refractive index of the base, which sets where the ring starts") USUAL(1.48F, 1.65F);
+    float side PARAMETER(parameter_unit_meter, 1.0e-4F, 1.0F, "Shorter side of the picture on the film") USUAL(0.005F, 0.1F);
+} imaging_glare_film;
+
+typedef struct SUBJECT(light) imaging_glare_eye {
+    float years PARAMETER(parameter_unit_one, 0.0F, 120.0F, "Age of the viewer in years, as an older eye scatters more") USUAL(20.0F, 80.0F);
+} imaging_glare_eye;
+
+typedef struct SUBJECT(light) imaging_glare_cause {
+    imaging_glare_kind kind MEANING("What spreads the light");
+
+    union {
+        imaging_glare_halo halo;
+        imaging_glare_soft soft;
+        imaging_glare_film film;
+        imaging_glare_eye eye;
+        imaging_glare_lobe lobe;
+    };
+} imaging_glare_cause;
+
+// --- [GLARE]
+
 typedef struct SUBJECT(light) imaging_glare_air {
-    packed_float3 extinction PARAMETER(parameter_unit_per_meter, 0.0F, 10.0F, "Red, green and blue light a meter of air scatters, 0 where nothing lies between the scene and the lens")
-        USUAL(0.0F, 0.1F);
+    packed_float3 extinction LANES("red", "green", "blue")
+        PARAMETER(parameter_unit_per_meter, 0.0F, 10.0F, "Red, green and blue light a meter of air scatters, 0 where nothing lies between the scene and the lens") USUAL(0.0F, 0.1F);
     float distance PARAMETER(parameter_unit_meter, 0.0F, 1.0e+6F, "Distance to the lamps where no picture states it") USUAL(1.0F, 1000.0F);
     float asymmetry PARAMETER(parameter_unit_one, 0.05F, 0.999F, "Mean cosine of the angle light turns by, near 1 for the droplets of a fog") USUAL(0.5F, 0.99F);
-    float scale SUPPLIED("Pixels of the picture for each radian, the focal length over the pitch of a pixel");
 } imaging_glare_air;
 
 typedef struct SUBJECT(light) imaging_glare {
-    imaging_glare_spread spread;
-    imaging_glare_air air MEANING("What the air before the lens adds to the lobes");
+    imaging_glare_spread spread SUPPLIED("Lobes of its causes, which the plan works out for the picture it draws");
+    imaging_glare_air air MEANING("What the air before the lens adds to the causes");
+    float radian SUPPLIED("Pixels of the picture for each radian in its middle, the focal length over the pitch of a pixel, which the air and the eye read");
     float threshold PARAMETER(parameter_unit_one, 0.0F, 65504.0F, "Light at which a value starts to spread, 0 for all of it, as light does by itself") USUAL(0.0F, 4.0F);
     float knee PARAMETER(parameter_unit_one, 0.0F, 65504.0F, "Light around the threshold over which it eases in") USUAL(0.0F, 1.0F);
     packed_float3 tint TINT("Factor on the light that arrives, 1 to keep the light of the picture");
     float dirt PARAMETER(parameter_unit_one, 0.0F, 64.0F, "Factor by which dirt on the front of the lens adds to the light that arrives through it") USUAL(0.0F, 4.0F);
     float opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its brightness by which a light holds back the picture where no distance is known");
     float occlusion PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that which shows");
-    uint32_t restraint MEANING("Halvings of the picture that hold back single bright texels, which would flicker as they move. Their light is then lost");
-    shading_color_encoding source MEANING("How the picture is stored");
-    shading_color_encoding destination MEANING("How the result is stored");
+    uint32_t restraint PARAMETER(parameter_unit_one, 0, 16, "Halvings of the picture that hold back single bright texels, which would flicker as they move. Their light is then lost") USUAL(0, 3);
+    shading_color_encoding stored SUPPLIED("How the picture is stored");
+    shading_color_encoding destination SUPPLIED("How the result is stored");
 
 #ifdef __METAL_VERSION__
     auto light(float4 color) const -> float3;
@@ -89,12 +136,14 @@ typedef struct imaging_glare_level {
 } imaging_glare_level;
 
 static_assert(sizeof(imaging_glare_lobe) == 28U && alignof(imaging_glare_lobe) == 4U);
-static_assert(sizeof(imaging_glare_spread) == 120U && alignof(imaging_glare_spread) == 4U);
-static_assert(sizeof(imaging_glare_air) == 24U && alignof(imaging_glare_air) == 4U);
-static_assert(sizeof(imaging_glare) == 188U && alignof(imaging_glare) == 4U);
+static_assert(sizeof(imaging_glare_spread) == 228U && alignof(imaging_glare_spread) == 4U);
+static_assert(sizeof(imaging_glare_halo) == 32U && sizeof(imaging_glare_soft) == 24U && sizeof(imaging_glare_film) == 24U && sizeof(imaging_glare_eye) == 4U);
+static_assert(sizeof(imaging_glare_cause) == 36U && alignof(imaging_glare_cause) == 4U && __builtin_offsetof(imaging_glare_cause, halo) == 4U);
+static_assert(sizeof(imaging_glare_air) == 20U && alignof(imaging_glare_air) == 4U);
+static_assert(sizeof(imaging_glare) == 296U && alignof(imaging_glare) == 4U);
 static_assert(sizeof(imaging_glare_level) == 8U && alignof(imaging_glare_level) == 4U);
-static_assert(__builtin_offsetof(imaging_glare_spread, scale) == 112U && __builtin_offsetof(imaging_glare, air) == 120U && __builtin_offsetof(imaging_glare, threshold) == 144U);
-static_assert(__builtin_offsetof(imaging_glare, tint) == 152U && __builtin_offsetof(imaging_glare, source) == 180U);
+static_assert(__builtin_offsetof(imaging_glare_spread, count) == 224U && __builtin_offsetof(imaging_glare, air) == 228U && __builtin_offsetof(imaging_glare, threshold) == 252U);
+static_assert(__builtin_offsetof(imaging_glare, tint) == 260U && __builtin_offsetof(imaging_glare, stored) == 288U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -127,21 +176,13 @@ static inline float imaging_glare_distance(const imaging_glare_lobe lobe, const 
 // --- [CAUSES]
 
 #ifndef __METAL_VERSION__
-static inline imaging_glare_spread imaging_glare_in_eye(const float years, const float scale) {
-    const float veil = 0.138F * (1.0F + __builtin_powf(years / 70.0F, 4.0F));
-    const imaging_glare_spread spread = {{{{0.478F, 0.478F, 0.478F}, 6.98132e-4F, 3.0F, 0.0F, 0.0F}, {{veil, veil, veil}, 9.48871e-4F, 2.0F, 0.0F, 1.57079633F}}, scale, 2U};
-    return spread;
-}
-
-static inline imaging_glare_spread imaging_glare_behind_film(const packed_float3 share, const float base, const float index, const float scale) {
-    const imaging_glare_spread spread = {{{share, 2.0F * base, 4.0F, 2.0F * base / __builtin_sqrtf(index * index - 1.0F), 0.0F}}, scale, 1U};
-    return spread;
-}
-
 static inline imaging_glare_spread imaging_glare_by_color(const packed_float3 share, const packed_float3 core, const packed_float3 reach, const float slope, const float scale) {
-    const imaging_glare_spread even = {{{share, core.x, slope, 0.0F, reach.x}}, scale, 1U};
+    const imaging_glare_spread even = {{{share, scale * core.x, slope, 0.0F, scale * reach.x}}, 1U};
     const imaging_glare_spread colored = {
-        {{{share.x, 0.0F, 0.0F}, core.x, slope, 0.0F, reach.x}, {{0.0F, share.y, 0.0F}, core.y, slope, 0.0F, reach.y}, {{0.0F, 0.0F, share.z}, core.z, slope, 0.0F, reach.z}}, scale, 3U
+        {{{share.x, 0.0F, 0.0F}, scale * core.x, slope, 0.0F, scale * reach.x},
+            {{0.0F, share.y, 0.0F}, scale * core.y, slope, 0.0F, scale * reach.y},
+            {{0.0F, 0.0F, share.z}, scale * core.z, slope, 0.0F, scale * reach.z}},
+        3U
     };
     const float across = core.x + reach.x;
     const float along = core.y + reach.y;
@@ -149,21 +190,50 @@ static inline imaging_glare_spread imaging_glare_by_color(const packed_float3 sh
     return across <= along && along <= beyond && beyond <= across ? even : colored;
 }
 
-static inline imaging_glare_spread imaging_glare_halo(const packed_float3 share, const packed_float3 reach, const float core, const float falloff, const float scale) {
-    const packed_float3 cores = {core, core, core};
-    return imaging_glare_by_color(share, cores, reach, 2.0F + falloff, scale);
-}
-
-static inline imaging_glare_spread imaging_glare_soft_halo(const packed_float3 share, const packed_float3 deviation, const float scale) {
-    const packed_float3 cores = {8.0F * deviation.x, 8.0F * deviation.y, 8.0F * deviation.z};
-    const packed_float3 endless = {0.0F, 0.0F, 0.0F};
-    return imaging_glare_by_color(share, cores, endless, 64.0F, scale);
+MEANING("Lobes of one cause in pixels, for a picture whose shorter side holds so many, and whose middle holds so many for each radian") static inline imaging_glare_spread imaging_glare_caused(
+    const imaging_glare_cause cause, const float side, const float radian) {
+    switch (cause.kind) {
+    case imaging_glare_kind_halo: {
+        const packed_float3 cores = {cause.halo.core, cause.halo.core, cause.halo.core};
+        return imaging_glare_by_color(cause.halo.share, cores, cause.halo.reach, 2.0F + cause.halo.falloff, side);
+    }
+    case imaging_glare_kind_soft: {
+        const packed_float3 cores = {8.0F * cause.soft.deviation.x, 8.0F * cause.soft.deviation.y, 8.0F * cause.soft.deviation.z};
+        const packed_float3 endless = {0.0F, 0.0F, 0.0F};
+        return imaging_glare_by_color(cause.soft.share, cores, endless, 64.0F, side);
+    }
+    case imaging_glare_kind_film: {
+        const float across = 2.0F * cause.film.thickness * side / cause.film.side;
+        const imaging_glare_spread spread = {{{cause.film.share, across, 4.0F, across / __builtin_sqrtf(cause.film.index * cause.film.index - 1.0F), 0.0F}}, 1U};
+        return spread;
+    }
+    case imaging_glare_kind_eye: {
+        const float veil = 0.138F * (1.0F + __builtin_powf(cause.eye.years / 70.0F, 4.0F));
+        const imaging_glare_spread spread = {{{{0.478F, 0.478F, 0.478F}, 6.98132e-4F * radian, 3.0F, 0.0F, 0.0F}, {{veil, veil, veil}, 9.48871e-4F * radian, 2.0F, 0.0F, 1.57079633F * radian}}, 2U};
+        return spread;
+    }
+    case imaging_glare_kind_lobe:
+        break;
+    }
+    const imaging_glare_spread stated = {{{cause.lobe.share, side * cause.lobe.core, cause.lobe.slope, side * cause.lobe.hole, side * cause.lobe.reach}}, 1U};
+    return stated;
 }
 
 // --- [PLAN]
 
-[[gnu::nothrow]] size_t imaging_glare_plan(
-    const imaging_glare* _Nonnull glare, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+#pragma clang assume_nonnull begin
+
+ROWS(imaging_glare_cause);
+
+typedef struct SUBJECT(light) imaging_glare_scene {
+    imaging_glare glare;
+    imaging_glare_cause_rows causes MEANING("What spreads the light, each cause by a law of its own. Their light adds");
+} imaging_glare_scene;
+
+[[gnu::nothrow]] MEANING("Passes that spread the light of a picture as its causes and the air scatter it") size_t imaging_glare_plan(
+    const imaging_glare_scene* scene, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+#pragma clang assume_nonnull end
 
 #ifdef __cplusplus
 }
@@ -206,13 +276,9 @@ inline auto imaging_glare::cause(const uint index) const -> imaging_glare_lobe {
         const float3 more = metal::max(-expm1(-depth) - once, 0.0F);
         const float times = depth.g > 0.05F ? (depth.g - once.g) / more.g : 2.0F + depth.g / 3.0F;
         const float asymmetry = index > count ? metal::powr(air.asymmetry, times) : air.asymmetry;
-        return imaging_glare_lobe{index > count ? more : once, 0.5F * air.scale * (1.0F - asymmetry) * metal::rsqrt(asymmetry), 3.0F, 0.0F, 0.0F};
+        return imaging_glare_lobe{index > count ? more : once, 0.5F * radian * (1.0F - asymmetry) * metal::rsqrt(asymmetry), 3.0F, 0.0F, 0.0F};
     };
-    const auto stated = [&] {
-        const imaging_glare_lobe lobe = spread.lobes[index];
-        return imaging_glare_lobe{lobe.share, spread.scale * lobe.core, lobe.slope, spread.scale * lobe.hole, spread.scale * lobe.reach};
-    };
-    return index < count ? stated() : turned();
+    return index < count ? spread.lobes[index] : turned();
 }
 
 static inline auto imaging_glare_moved(const thread imaging_glare& glare, const float texel, const bool widest) -> float3 {

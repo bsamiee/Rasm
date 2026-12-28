@@ -2,7 +2,7 @@ using System.Text.Json.Serialization;
 using Darkroom.Looks;
 using Darkroom.Output.Delivery;
 using Darkroom.Output.Formats;
-using Darkroom.Queue.Planning;
+using Darkroom.Queue;
 using NodaTime;
 using NodaTime.Text;
 using Rasm.Editing;
@@ -16,7 +16,6 @@ using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.UI;
 using Rasm.Storage.Digests;
 using Rasm.Storage.Files;
-using Rasm.Traversals;
 using Rhino;
 
 namespace Darkroom.Output;
@@ -96,17 +95,6 @@ internal sealed record OutputCapture(Seq<OutputTarget> Targets, OutputFolder Fol
     internal Fin<NamePart> StemIn(Option<FilePath> document, string title)
         => (Stem is Stem.DocumentName name ? name with { FallbackToTitle = true } : Stem).Of(document, Conversions.Present(title));
 
-    public IO<Seq<(QueuedRender Print, Fin<Seq<FilePath>> Written)>> Delivered(
-        RhinoDoc doc, LookLibrary looks, Option<Guid> activeLook, EffectChain stack, Seq<QueuedRender> prints,
-        Option<Func<FilePath, long, IO<Unit>>> onWritten = default)
-        => prints.MapM(print => (from targeted in IO.lift(Fault.Unless(!Targets.IsEmpty, FinishingReason.NoActiveEntries, Folder))
-                                 from plan in DeliveryPlan.For(doc, this with { ExportLut = false, ExportStMap = false }, looks, activeLook, stack, [print])
-                                 from present in IO.lift(Fault.Unless(!plan.Files.IsEmpty, FinishingReason.Missing, print.Id))
-                                 from files in DeliveryReading.Publish(doc, plan, onWritten)
-                                 select (Print: print, Written: Fin.Succ(files.Files.Map(static file => file.Destination))))
-            | @catch(static error => !error.IsCancellation && !error.Is(Errors.Cancelled),
-                error => IO.pure((Print: print, Written: Fin.Fail<Seq<FilePath>>(error)))));
-
     public static CommandDefinition Command { get; } = new("DarkroomOutput", static run =>
         from queue in ViewList.Read(run.Document)
         from capture in (Stages.Edit(new OutputEdit(queue.Output, 0), Wording.Write(LocalText.Culture, "Files.Targets"), static edit => edit.Capture)
@@ -129,7 +117,7 @@ internal sealed record OutputEdit(OutputCapture Capture, int Current) {
         Property.Of(static (OutputEdit held) => held.Capture.Overwrite),
         Property.Of(static (OutputEdit held) => held.Capture.ExportLut),
         Property.Of(static (OutputEdit held) => held.Capture.ExportStMap),
-        .. edit.Target.ToSeq().Bind(static target => Property.Derived(target))
+        .. edit.Target.ToSeq().Bind(static target => target.Settings)
             .Map(static property => property.Under<OutputEdit>(static held => held.Target, static (held, target) => held.Edited(_ => target))),
     ];
 

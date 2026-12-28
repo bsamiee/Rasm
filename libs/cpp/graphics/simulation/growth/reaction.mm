@@ -11,6 +11,8 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
+#include "graphics/scheduling/outcome.hpp"
 #include "graphics/simulation/domain.hpp"
 #include "graphics/simulation/world.hpp"
 
@@ -72,12 +74,12 @@ struct simulation_reaction {
 
 namespace {
 
+using data::outcomes::borrowed;
 using graphics::scheduling::Cause;
 using graphics::scheduling::Failure;
 using graphics::scheduling::filled;
 using graphics::scheduling::reported;
 using graphics::scheduling::required;
-using graphics::scheduling::viewed;
 using graphics::simulation::Bodies;
 using graphics::simulation::Kept_fields;
 using graphics::simulation::Reaction;
@@ -86,10 +88,12 @@ using graphics::simulation::Reaction;
 
 namespace graphics::simulation {
 
-// --- [SCENE] ---------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [SCENE]
 
 auto Reaction::open(const simulation_domain& domain, float cell) -> std::expected<Reaction, Failure> {
-    return valid({bounded(domain), {.holds = cell > 0.0F, .reason = "a cell is above zero"}}).and_then([&] { return allocatable(resolved(domain, cell)); }).transform([&](MTLSize cells) {
+    return scheduling::valid({bounded(domain), {.holds = cell > 0.0F, .reason = "a cell is above zero"}}).and_then([&] { return allocatable(resolved(domain, cell)); }).transform([&](MTLSize cells) {
         return Reaction{domain, cells};
     });
 }
@@ -97,7 +101,7 @@ auto Reaction::open(const simulation_domain& domain, float cell) -> std::expecte
 auto Reaction::scene(const simulation_reaction_scene& stated, double frame) const -> std::expected<Scene, Failure> {
     constexpr auto list = offsetof(simulation_reaction_scene, bodies) + 1U;
     return Kept_fields::of(stated.follows)
-        .and_then([&](std::shared_ptr<const Kept_fields> follows) { return Bodies::of(viewed(stated.bodies, stated.body_count), std::move(follows), list); })
+        .and_then([&](std::shared_ptr<const Kept_fields> follows) { return Bodies::of(borrowed(stated.bodies, stated.body_count), std::move(follows), list); })
         .and_then([&](Bodies bodies) {
             Scene made{.parameters = stated.parameters, .bodies = std::move(bodies), .pictures = {stated.raised, stated.rates, stated.pace, stated.grain}};
             made.needs = {.named = named(*made.bodies.follows), .passing = stated.passing != 0U};
@@ -107,7 +111,7 @@ auto Reaction::scene(const simulation_reaction_scene& stated, double frame) cons
         });
 }
 
-// --- [STEPS] ---------------------------------------------------------------------------
+// --- [STEPS]
 
 auto Reaction::called(const Scene& scene, double time, double interval) const -> Call {
     Call call{
@@ -126,11 +130,11 @@ auto Reaction::called(const Scene& scene, double time, double interval) const ->
 
 auto Reaction::solved(Step& step, const Scene& scene, const State& before, double interval) const -> std::expected<State, Failure> {
     State next{.frames = before.frames, .raised = scene.pictures.front(), .height = scene.parameters.height};
-    return stood(step, domain_, scene.bodies, cells_, Skins::none, before.standing, next.leases).and_then([&](const Standing& standing) {
+    return stood(step, domain_, scene.bodies, cells_, before.standing, next.leases).and_then([&](const Standing& standing) {
         next.standing = standing;
         auto call = called(scene, step.moment.end(), interval);
         call.record.begins = next.raised != before.raised ? 1U : 0U;
-        call.resources[simulation_reaction_role_openness].resource = standing.enclosure.faces;
+        call.resources[simulation_reaction_role_openness].resource = standing.faces;
         return step.run(Plan::operation(call.record, call.resources, 0U, &next.frames)).transform([&](const std::shared_ptr<const Lease>& lease) {
             next.leases.push_back(lease);
             return std::move(next);
@@ -138,7 +142,7 @@ auto Reaction::solved(Step& step, const Scene& scene, const State& before, doubl
     });
 }
 
-// --- [FIELDS] --------------------------------------------------------------------------
+// --- [FIELDS]
 
 auto Reaction::field(const State& state, simulation_reaction_quantity quantity, double time, std::uint32_t slot) const -> std::expected<field_picture, Failure> {
     struct Row {
@@ -156,7 +160,7 @@ auto Reaction::field(const State& state, simulation_reaction_quantity quantity, 
         {.first = 2U, .unit = parameter_unit_second, .scale = -1.0F, .offset = static_cast<float>(time)},
         {.first = 3U, .unit = parameter_unit_meter},
     }};
-    return valid({{.holds = quantity < simulation_reaction_quantities, .reason = "a quantity is one simulation_reaction_quantity lists"}})
+    return scheduling::valid({{.holds = quantity < simulation_reaction_quantities, .reason = "a quantity is one simulation_reaction_quantity lists"}})
         .and_then([&] { return required(static_cast<id<MTLTexture>>(state.frames.resource(simulation_reaction_role_state)), nil, "nothing has grown yet", Cause::missing); })
         .transform([&](id<MTLTexture> held) {
             const auto& [first, unit, scale, offset] = rows[quantity];
@@ -169,22 +173,22 @@ auto Reaction::field(const State& state, simulation_reaction_quantity quantity, 
         });
 }
 
-}
+// --- [INTERFACE]
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
-
-auto simulation_reaction_create(simulation_world* world, const simulation_domain* domain, float cell, const simulation_reaction_scene* scene, simulation_reaction** reaction, void** error) noexcept
-    -> scheduling_status {
+extern "C" auto simulation_reaction_create(
+    simulation_world* world, const simulation_domain* domain, float cell, const simulation_reaction_scene* scene, simulation_reaction** reaction, void** error) noexcept -> scheduling_status {
     return reported(error, [&] { return Reaction::open(*domain, cell).and_then([&](Reaction solver) { return created(*world, std::move(solver), *scene, reaction); }); });
 }
 
-auto simulation_reaction_edit(simulation_reaction* reaction, const simulation_reaction_scene* scene, void** error) noexcept -> scheduling_status {
+extern "C" auto simulation_reaction_edit(simulation_reaction* reaction, const simulation_reaction_scene* scene, void** error) noexcept -> scheduling_status {
     return reported(error, [&] { return reaction->held.edit(*scene); });
 }
 
-auto simulation_reaction_field_read(const simulation_reaction* reaction, const simulation_frame* frame, simulation_reaction_quantity quantity, field_picture* volume, void** error) noexcept
+extern "C" auto simulation_reaction_field_read(const simulation_reaction* reaction, const simulation_frame* frame, simulation_reaction_quantity quantity, field_picture* volume, void** error) noexcept
     -> scheduling_status {
     return reported(error, [&] { return reaction->held.read(*frame, quantity, *volume); });
 }
 
-auto simulation_reaction_destroy(simulation_reaction* _Nullable reaction) noexcept -> void { std::default_delete<simulation_reaction>{}(reaction); }
+extern "C" auto simulation_reaction_destroy(simulation_reaction* _Nullable reaction) noexcept -> void { std::default_delete<simulation_reaction>{}(reaction); }
+
+}

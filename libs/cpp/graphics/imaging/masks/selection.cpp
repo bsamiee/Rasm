@@ -45,7 +45,7 @@ constexpr field_type key_type{
 
 auto planned(const imaging_selection& selection, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     constexpr auto roles = 64U;
-    const auto chain = scheduling::Field_chain::of(selection.fields);
+    const auto chain = scheduling::chain_of(selection.fields);
     return every(within("canvas.shutter", selection.canvas.shutter, 0.0, greatest_finite), within("fields.pictures", chain.pictures, 0.0, roles - imaging_selection_role_followed)).transform([&] {
         Plan plan{request, imaging_selection_role_matte};
         auto handles = chain.handles(plan, imaging_selection_role_followed, 0U);
@@ -59,15 +59,13 @@ auto planned(const imaging_selection& selection, const scheduling_request& reque
 
 }
 
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extern "C" auto imaging_key_type(void) noexcept -> const field_type* { return &graphics::imaging::key_type; }
+extern "C" auto imaging_key_type(void) noexcept -> const field_type* { return &key_type; }
 
 extern "C" auto imaging_selection_plan(const imaging_selection* selection, const scheduling_request* request, void* _Nullable storage, std::size_t size, scheduling_refusal* _Nullable refusal) noexcept
     -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*selection, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*selection, *request); }, storage, size, refusal);
+}
+
 }
 
 #pragma clang assume_nonnull end

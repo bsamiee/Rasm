@@ -3,8 +3,8 @@ using System.Numerics;
 using System.Runtime.Versioning;
 using Darkroom.Grading;
 using Darkroom.Queue;
-using Darkroom.Queue.Planning;
 using Darkroom.Styles;
+using Metal;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Values;
 using Rasm.Imaging;
@@ -62,18 +62,18 @@ internal static class RenderPicture {
             PictureKind.Graded graded => Displayed(frame, graded.Stack, extent, crop),
             PictureKind.Plain => Displayed(frame, EffectChain.Empty, extent, crop),
             PictureKind.Stops stops => frame.Run(graph => Contours(graph, stops), stops.Stack.Supplied(frame.Source.Roles), extent, crop: crop).Map(static ran => ran.Picture),
-            PictureKind.Keyed keyed => frame.Run(keyed.Stack.Supplied(frame.Source.Roles), extent, keyed.Key, keyed.Against switch {
+            PictureKind.Keyed keyed => frame.Run(keyed.Stack.Supplied(frame.Source.Roles), extent, MTLPixelFormat.RGBA32Float, crop, Some(ColorEncoding.Srgb), Some((keyed.Key, keyed.Against switch {
                 CompareSide.Plain => Some<FramePicture>(EffectChain.Empty),
                 CompareSide.Look look => Some<FramePicture>(ComparisonGrade(workspace, look.Id)),
                 CompareSide.Prior => workspace.Picture.RegisteredPrevious.Map<FramePicture>(static prior => prior),
                 CompareSide.Channel channel => Some<FramePicture>(channel.Source),
                 CompareSide.Model => None,
-            }, crop: crop, output: Some(ColorEncoding.Srgb)),
+            }))),
             PictureKind.Isolated isolated => frame.Run(graph => Isolated(graph, isolated), isolated.Stack.Supplied(frame.Source.Roles), extent, crop: crop, needs: isolated.Mask.Needs)
                 .Map(static ran => ran.Picture),
             PictureKind.Film film => Differenced(cache, workspace.Picture, frame, film, extent,
                 static (texture, _) => IO.lift(() => texture.Retain().ToFin(Errors.Cancelled)), crop.Map(frame.Extent.Area)),
-            PictureKind.Channel channel => frame.Shown(channel.Source, extent, output: Some(ColorEncoding.Srgb), crop: crop),
+            PictureKind.Channel channel => frame.Run(channel.Source, extent, crop: crop, output: Some(ColorEncoding.Srgb)),
             PictureKind.ModelCapture model => Model(cache, workspace, workspace.Picture.SourceId, model, extent),
         };
 
@@ -114,7 +114,7 @@ internal static class RenderPicture {
            let capture = request with { Camera = request.Camera with { Pixels = new Size(extent.Width, extent.Height) } }
            from texture in PictureCache.Of(workspace.Document).GetOrCapture(new ViewportStyleKey(capture, scene, page, appearance), () =>
                from renderer in MetalRenderer.Default
-               let styled = capture with { Style = draft.Map<CaptureStyle>(static held => new CaptureStyle.Owned(held.Owner, held.Style)) }
+               let styled = capture with { Style = draft.Map(static held => (held.Style, Some(held.Owner))) }
                from pixels in styled.Whole(workspace.Document, tile => tile.Picture((view, _) => view.Upload(renderer.Textures)))
                from uploaded in IO.lift(pixels)
                select uploaded)
@@ -164,7 +164,7 @@ internal static class RenderPicture {
            select image;
 
     internal static IO<Rasm.Skia.Media.ImageSource> Channel(GradedFrame frame, RenderChannel channel, SKSizeI size)
-        => IO.lift(PixelExtent.Validated(size.Width, size.Height)).Bind(extent => Backed(frame.Shown(channel, extent, output: Some(ColorEncoding.Srgb))));
+        => IO.lift(PixelExtent.Validated(size.Width, size.Height)).Bind(extent => Backed(frame.Run(channel, extent, output: Some(ColorEncoding.Srgb))));
 
     public static IO<Rasm.Skia.Media.ImageSource> Entry(PictureCache cache, Workspace workspace, QueuedRender entry, Option<EffectChain> overrideStack, SKSizeI size,
         bool allowKept = true, Option<KeptGeneration> print = default)

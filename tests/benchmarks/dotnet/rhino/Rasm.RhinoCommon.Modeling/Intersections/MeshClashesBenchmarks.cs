@@ -18,7 +18,7 @@ public enum ClashDensity {
 [BenchmarkCategory("Intersections")]
 public class MeshClashesBenchmarks {
     private RhinoBenchHost.Scope? _scope;
-    private IO<Seq<(int First, int Second, Point3d Point, double Radius)>>? _clashes;
+    private IO<Seq<(int First, int Second, Point3d Point)>>? _clashes;
     private IO<Unit>? _verify;
 
     [Params(64, 256, 1_024, 4_096)]
@@ -48,12 +48,12 @@ public class MeshClashesBenchmarks {
     }
 
     [Benchmark]
-    public Seq<(int First, int Second, Point3d Point, double Radius)> Find() => DigestValidator.Required(_scope).Run(DigestValidator.Required(_clashes));
+    public Seq<(int First, int Second, Point3d Point)> Find() => DigestValidator.Required(_scope).Run(DigestValidator.Required(_clashes));
 
     [GlobalCleanup]
     public void Verify() => RhinoBenchHost.CloseSession(ref _scope, _verify);
 
-    private ulong Digest(Seq<(int First, int Second, Point3d Point, double Radius)> found) {
+    private ulong Digest(Seq<(int First, int Second, Point3d Point)> found) {
         int pairs = Density switch {
             ClashDensity.Paired => Meshes / 2,
             ClashDensity.Disjoint => 0,

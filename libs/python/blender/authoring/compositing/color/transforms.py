@@ -7,15 +7,14 @@ from types import MappingProxyType
 from typing import Final, Literal
 
 import bpy
-from expression import NOTHING, Ok, Option, option
+from expression import Ok, option
 import numpy
 import PyOpenColorIO
 
 from rasm.datablocks.rna.values import Value
 from rasm.image_data.color import display_view_properties, EmulationMode
 from rasm.nodes.expressions.conditions import compare, where
-from rasm.nodes.expressions.matrices import combine_matrix, combine_transform, invert_matrix, transform_direction
-from rasm.nodes.expressions.values import combine_color, combine_xyz, Component, Expr, Input, math, mix, set_alpha, vector_math
+from rasm.nodes.expressions.values import combine_color, combine_matrix, combine_transform, combine_xyz, Component, Expr, Input, invert_matrix, math, mix, set_alpha, transform_direction, vector_math
 from rasm.nodes.groups.definitions import group_input, NodeGroup
 from rasm.nodes.interfaces.panels import Interface
 from rasm.rasters.color.colorimetry import ST2084_CONSTANTS
@@ -64,7 +63,7 @@ def converted_color(key: Identifier, config: PyOpenColorIO.Config, source: str, 
     return combined(space_endpoint(config, source), space_endpoint(config, target)).map(build)
 
 
-def convert_to_display(image: Input, view: DisplayView, /, *, invert: Input = False, emulation: EmulationMode = "AUTO", key: Option[Identifier] = NOTHING) -> Expr:
+def convert_to_display(image: Input, view: DisplayView, /, *, invert: Input = False, emulation: EmulationMode = "AUTO", key: Identifier | None = None) -> Expr:
     """Applies the display transform, exposure in stops, and gamma or reverses those operations."""
     node_members = display_view_properties(view, emulation=emulation, exposure=False)
 
@@ -81,7 +80,7 @@ def convert_to_display(image: Input, view: DisplayView, /, *, invert: Input = Fa
 
     entering = directed(image, scaled(image, view.exposure) if exposed else image, gamma(image, view.gamma) if graded else image)
     node = Expr(kind=bpy.types.CompositorNodeConvertToDisplay, inputs=(("Image", entering), ("Invert", invert)), members=node_members, socket="Image", socket_type=bpy.types.NodeSocketColor)
-    formed = key.map(node.keyed).default_value(node)
+    formed = node if key is None else node.keyed(key)
     return directed(formed, gamma(formed, view.inverse_gamma) if graded else formed, scaled(formed, -view.exposure) if exposed else formed)
 
 
@@ -93,11 +92,10 @@ def pointwise_color(key: Identifier, entering: Expr, operation: Callable[[Expr],
     return operation(straight(entering)).map(lambda adjusted: associated_color(key, adjusted, entering["Alpha"]))
 
 
-def associated_color(key: Identifier, adjusted: Expr, alpha: Expr, /) -> Expr:
-    """Associates RGB with alpha while keeping transformed RGB at zero alpha."""
-    restored = set_alpha(adjusted, alpha)
-    associated = Expr(kind=bpy.types.CompositorNodePremulKey, inputs=(("Image", restored),), socket="Image", socket_type=bpy.types.NodeSocketColor)
-    return where(compare("EQUAL", alpha, 0.0, data_type=bpy.types.NodeSocketFloat, epsilon=0.0), restored, associated).keyed(key)
+def associated_color(key: Identifier, adjusted: Expr, alpha: Expr, /, *, black: Input = 0.0) -> Expr:
+    """Associates RGB with alpha. Light at zero alpha keeps its transformed RGB less what black comes to, so an empty pixel stays empty."""
+    associated = Expr(kind=bpy.types.CompositorNodePremulKey, inputs=(("Image", set_alpha(adjusted, alpha)),), socket="Image", socket_type=bpy.types.NodeSocketColor)
+    return where(compare("EQUAL", alpha, 0.0, data_type=bpy.types.NodeSocketFloat, epsilon=0.0), set_alpha(adjusted - black, alpha), associated).keyed(key)
 
 
 def straight(image: Input) -> Expr:
@@ -258,7 +256,7 @@ def color_balance(image: Input, kind: ColorBalanceType = "Lift/Gamma/Gain", /, *
     return Expr(kind=bpy.types.CompositorNodeColorBalance, inputs=tuple(merged.items()), socket="Image", socket_type=bpy.types.NodeSocketColor)
 
 
-def cdl(color: Expr, slope: Input, offset: Input, power: Input, saturation: Input) -> Expr:
+def slope_offset_power(color: Expr, slope: Input, offset: Input, power: Input, saturation: Input) -> Expr:
     """ASC CDL in OCIO's `CDL_NO_CLAMP` style, negative slopes passing power unchanged, saturation about OCIO's CDL luma."""
     sloped = vector_math("MULTIPLY_ADD", color, slope, offset)
     return saturated(vector_math("POWER", vector_math("MAXIMUM", sloped, 0.0), power) + vector_math("MINIMUM", sloped, 0.0), saturation)
@@ -273,7 +271,7 @@ def saturated(color: Expr, saturation: Input) -> Expr:
 # --- [GAMUT]
 
 
-def gamut_compression(color: Expr, *, limits: tuple[Input, Input, Input], thresholds: tuple[Input, Input, Input], power: Input) -> Expr:
+def gamut_compressed(color: Expr, *, limits: tuple[Input, Input, Input], thresholds: tuple[Input, Input, Input], power: Input) -> Expr:
     """`FixedFunctionTransform` `FIXED_FUNCTION_ACES_GAMUT_COMP_13` with bounded powers and a defined zero-achromatic case."""
     channels = (color["Red"], color["Green"], color["Blue"])
     achromatic = math("MAXIMUM", math("MAXIMUM", channels[0], channels[1]), channels[2])
@@ -364,4 +362,19 @@ def preserved(rendering: Expr, shaped: Expr, hue: Expr) -> Expr:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["cdl", "color_balance", "convert_to_display", "converted_color", "eetf", "extreme", "from_ycc", "gamut_compression", "hsy", "logarithmic", "matrixed", "st2084", "straight", "ycc"]
+__all__ = [
+    "color_balance",
+    "convert_to_display",
+    "converted_color",
+    "eetf",
+    "extreme",
+    "from_ycc",
+    "gamut_compressed",
+    "hsy",
+    "logarithmic",
+    "matrixed",
+    "slope_offset_power",
+    "st2084",
+    "straight",
+    "ycc",
+]

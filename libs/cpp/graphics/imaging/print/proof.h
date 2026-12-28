@@ -3,7 +3,6 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "copying.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/motion.h"
@@ -25,19 +24,20 @@ extern "C" {
 // --- [PRINT]
 
 typedef enum __attribute__((enum_extensibility(closed))) print_role : uint32_t {
-    print_role_picture MEANING("Linear color to print with coverage in alpha, over the whole printed size"),
+    print_role_picture MEANING("Linear Rec.709 color to print, premultiplied with coverage in alpha, over the whole printed size"),
     print_role_artwork MEANING("Channels drawn for plates of their own, four to a plane, over the same size"),
+    print_role_toner MEANING("Finished copy, as imaging_scan_role_picture holds it, over the same size. What is dark in it lies on the sheet as the toner of the first plate, and no plate prints"),
     print_role_bends MEANING("Shifts the rows of a screen follow, meters across in red and down in green, over the same size"),
-    print_role_form MEANING("Directions the rows of a screen follow in place of those these pictures show, as imaging_structure_plan measures them, over the same size"),
     print_role_tooth MEANING("Height of the bare stock over the sheet, meters, or the prepared picture its tooth repeats"),
     print_role_mark MEANING("Picture whose dark parts print first in every cell, in place of the drawn mark"),
     print_role_labels MEANING("Name of each plate, one plane a plate"),
     print_role_films MEANING("Tones of every plate over all colors"),
     print_role_thresholds MEANING("Screens of all plates one below another"),
     print_role_separations MEANING("Gray separations, trapped, grown and curved, with no fault of the press, four plates to a plane"),
-    print_role_edges MEANING("Screened plates where each one landed on the sheet, as the distance to the edge of a mark, pixels, below 0 where they print"),
+    print_role_edges MEANING("Screened plates where each one landed on the sheet as it lies, with their slur, as the distance to the edge of a mark, pixels, below 0 where they print"),
     print_role_bits MEANING("Plates at the setter's dots, eight to a byte with the first in the highest bit, one plane a plate"),
-    print_role_impressions MEANING("Share of each pixel under each ink, then the mean film in full films"),
+    print_role_impressions
+    MEANING("Share of each pixel under each ink, then the mean film in full films. A caller that goes on from it hands in the picture or its separations too, for the ink around the view"),
     print_role_relief MEANING("Height of the print over the bare sheet, meters"),
     print_role_chart MEANING("Color of every combination of solids. The bits of a pixel's number say which plates print"),
     print_role_beneath MEANING("Reflectance of the sheet this one lies on, as print_role_reflectance holds it. None for a pile of the same stock"),
@@ -45,7 +45,7 @@ typedef enum __attribute__((enum_extensibility(closed))) print_role : uint32_t {
     print_role_bare_sheet MEANING("Height of the bare sheet, meters, its slope across and down, and its coverage"),
     print_role_place MEANING("Step from a pixel to its place on the sheet laid flat, meters, share of the print lost there, then the share of the sheet's weight left, below 0 where its back is up"),
     print_role_stain MEANING("Browning, tar, char and water in the sheet"),
-    print_role_reflectance MEANING("Light the printed sheet turns back with what lies beneath it, its coverage in alpha"),
+    print_role_reflectance MEANING("Light the printed sheet turns back with what lies beneath it, linear Rec.709 and premultiplied with its coverage in alpha"),
     print_role_surface MEANING("Height of the printed sheet, meters, its slope across and down, and its coverage"),
     print_role_specular MEANING("Light its face mirrors straight on, then its roughness"),
     print_role_transmission MEANING("Light it passes from behind, then the share of metal in its face"),
@@ -58,6 +58,7 @@ typedef enum __attribute__((enum_extensibility(closed))) print_role : uint32_t {
     print_role_normals MEANING("Normal map that leads where neither says anything. The picture leads where none of these does"),
     print_role_outlines MEANING("Red on the near side of an outline and green on its far side, as the outlines kernels write them, and both on a drawn line. No row of a screen passes"),
     print_role_motion MEANING("Motion that carries the rows of the frame before"),
+    print_role_form MEANING("Directions the rows of a screen follow in place of those these pictures show, as imaging_structure_plan measures them, over the same size"),
     print_role_emission
     MEANING("Light its fluorescent inks give off under the lamp, which print_role_reflectance holds too, then the mean wavelength of what excites them, um. A renderer with lamps of "
             "its own takes it off that color and adds it by their light at that wavelength"),
@@ -91,55 +92,11 @@ typedef struct Print_proof {
 
 static_assert(print_role_rows + 2U * screen_tile_fields <= 64U);
 
-// --- [COPIES]
-
-typedef struct Scanned_picture {
-    Imaging_scan scan;
-    Scan_key_rows keys MEANING("Ways the sheet was moved while the lamp traveled, down the scan");
-    uint32_t columns SUPPLIED("Pixels of the sheet or picture on the glass, over its whole size");
-    uint32_t rows SUPPLIED("Rows of them");
-} Scanned_picture;
-
-typedef struct Photographed_page {
-    Imaging_page_photograph photograph;
-    uint32_t columns SUPPLIED("Pixels of the page or spread, over its whole size");
-    uint32_t rows SUPPLIED("Rows of them");
-} Photographed_page;
-
-typedef enum __attribute__((enum_extensibility(closed))) Imaging_scan_role : uint32_t {
-    imaging_scan_role_reflectance MEANING("What the sheet turns back with coverage in alpha, or any finished picture, linear and premultiplied"),
-    imaging_scan_role_relief MEANING("Height of the sheet, its slope and coverage, as imaging_sheet_surface writes them. A flat picture has none"),
-    imaging_scan_role_picture MEANING("The scan or photograph, linear")
-} Imaging_scan_role;
-
-typedef enum __attribute__((enum_extensibility(closed))) Imaging_copy_role : uint32_t {
-    imaging_copy_role_original MEANING("Picture on the glass as reflectance with coverage in alpha, linear and premultiplied"),
-    imaging_copy_role_charge MEANING("Darkness the drum holds before toner, of the last copy"),
-    imaging_copy_role_picture MEANING("The last copy as reflectance, linear"),
-    imaging_copy_role_toner MEANING("Toner of the last copy as print_role_impressions holds one plate, so the plan of a print goes on from it and the copy can be folded, torn and wetted")
-} Imaging_copy_role;
-
-typedef struct Imaging_copy_run {
-    Photocopier machine;
-    uint32_t copies PARAMETER(parameter_unit_one, 1.0F, 64.0F, "Copies made one from another. Each advances the draw by one") USUAL(1.0F, 8.0F);
-    uint32_t columns SUPPLIED("Pixels of the original, over the whole sheet on the glass");
-    uint32_t rows SUPPLIED("Rows of them");
-} Imaging_copy_run;
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::nothrow]] MEANING("Passes that print a picture. It stops at separations, plates, impressions, relief or any plane of the sheet where the caller asks for it, and goes on from any the caller "
                          "holds. The bare sheet with its places and stains needs no plates") size_t
 imaging_print_plan(const Print_proof* proof, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
-
-[[gnu::nothrow]] MEANING("Passes that scan a sheet or any picture") size_t imaging_scan_plan(
-    const Scanned_picture* scanned, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
-
-[[gnu::nothrow]] MEANING("Passes that photograph a page or an open book") size_t imaging_page_photograph_plan(
-    const Photographed_page* photographed, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
-
-[[gnu::nothrow]] MEANING("Passes that copy a picture, each copy made from the one before") size_t imaging_copy_plan(
-    const Imaging_copy_run* run, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #pragma clang assume_nonnull end
 

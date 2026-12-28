@@ -1,6 +1,6 @@
 #include <metal_stdlib>
 
-#include "graphics/materials/lit_texel.h"
+#include "graphics/materials/scene.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/color/spectra.h"

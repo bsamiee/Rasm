@@ -6,7 +6,7 @@
 #include <functional>
 #include <optional>
 
-#include "rhino/arguments.hpp"
+#include "data/outcomes/requirements.hpp"
 #include "rhino/errors.hpp"
 #include "rhino/identities.h"
 
@@ -27,7 +27,9 @@ auto replacement_control(const ON_MorphControl& shape, std::optional<const ON_Mo
 
 template <std::derived_from<ON_Object> Derived>
 auto as_mutable(ON_Object* _Nullable lent [[clang::lifetimebound]]) -> std::expected<std::reference_wrapper<Derived>, values::Rhino_error> {
-    return values::present(lent, values::Rhino_error::invalid).and_then([](ON_Object& object) static { return values::present(Derived::Cast(&object), values::Rhino_error::mismatched); });
+    return data::outcomes::present(lent, values::Rhino_error::invalid).and_then([](ON_Object& object) static {
+        return data::outcomes::present(Derived::Cast(&object), values::Rhino_error::mismatched);
+    });
 }
 
 }

@@ -65,6 +65,7 @@
         <ProjectReference Include="../../observability/Rasm.Telemetry/Rasm.Telemetry.csproj" />
         <ProjectReference Include="../../data/Rasm.Traversals/Rasm.Traversals.csproj" />
         <ProjectReference Include="../../typography/Rasm.Typography/Rasm.Typography.csproj" />
+        <ProjectReference Include="../../typography/Rasm.Unicode/Rasm.Unicode.csproj" />
     </ItemGroup>
 
     <ItemGroup Label="Bindings">
@@ -81,10 +82,6 @@
         <BindingRemap Include="PickStyle;PickMode" Namespace="Rhino.Input.Custom" />
         <BindingRemap Include="PointStyle;GradientType" Namespace="Rhino.Display" />
         <BindingRemap Include="TextHorizontalAlignment;TextVerticalAlignment;ActiveSpace" Namespace="Rhino.DocObjects" />
-    </ItemGroup>
-
-    <ItemGroup Label="Tables">
-        <EmbeddedResource Include="$(NativeIncludeRoot)graphics/imaging/analysis/light_rigs.json" LogicalName="light_rigs.json" WithCulture="false" />
     </ItemGroup>
 
     <ItemGroup Label="Rhino Icons">

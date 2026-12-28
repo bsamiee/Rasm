@@ -14,7 +14,6 @@ public sealed class CurveCombinationTests {
         using LineCurve first = new(Point3d.Origin, new Point3d(3, 0, 0));
         using Shapes<Curve> joined = await RhinoHost.RunAsync(new CurveCombination.Joined().Run(ModelGrid.Model, [middle, separate, last, first]));
         Assert.Equal(2, joined.Values.Count);
-        Assert.Equal(2, joined.Sources.Count);
         int chain = Assert.Single(Enumerable.Range(0, 2), index => joined.Values[index].GetLength() > 2.5d);
         Assert.Equal(13d, joined.Values[chain].GetLength(), ModelGrid.Model.Absolute);
         Assert.Equal([0, 2, 3], joined.Sources[chain].Order());

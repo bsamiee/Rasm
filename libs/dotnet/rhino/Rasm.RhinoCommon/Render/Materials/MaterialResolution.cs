@@ -21,7 +21,6 @@ using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.Render;
-using Rhino.Render.ChildSlotNames;
 
 namespace Rasm.RhinoCommon.Render.Materials;
 
@@ -140,20 +139,15 @@ file sealed record WornMap(Guid Material, string Name, Size Held, TextureProject
 file sealed record WornMaterial(Guid Id, bool IsClear, Seq<WornMap> Maps) {
     internal static IO<WornMaterial> Read(RhinoDoc doc, RenderMaterial material) {
         return (material switch {
-            DesignMaterial design => (
-                from finish in IO.lift(design.Binding.Read)
-                from placed in use(() => new SimulatedTexture(doc))
-                from laid in IO.lift(() => finish.Projected(finish.Formed).Place(placed, LengthUnit.Scale(doc.ModelUnits, in LengthUnit.Meters)))
-                select Seq(new WornMap(material.Id, material.Name, new Size(finish.Texels, finish.Texels),
-                    placed.ProjectionMode.ToTextureProjectionMode(), finish.MappingChannel, placed.LocalMappingTransform))).Bracket(),
+            DesignMaterial design => IO.lift(() => design.Binding.Read().Map(finish => Seq(new WornMap(material.Id, material.Name, new Size(finish.Texels, finish.Texels),
+                finish.IsMapped ? TextureProjectionMode.MappingChannel : TextureProjectionMode.WcsBox, finish.MappingChannel, finish.Projected(finish.Formed).Local(doc))))),
             FormedMaterial formed =>
                 from surface in IO.lift(formed.Binding.Read)
                 from extents in formed.Shown.ToSeq().MapM(static bake => bake.Extent)
                 select extents.Somes().Map(held => new WornMap(material.Id, material.Name, new Size(held.Width, held.Height), TextureProjectionMode.MappingChannel, surface.Channel, Transform.Identity) {
                     Design = Some(surface.Design),
                 }).Strict(),
-            _ => IO.lift(() => toSeq(toSeq(LanguageExt.List.unfold(Optional(material.FirstChild), static child => child.Map(static held => (held, Optional(held.NextSibling)))))
-                .Choose(static slot => Optional(slot as RenderTexture))
+            _ => IO.lift(() => toSeq(Contents.Children(material).Choose(static slot => Optional(slot as RenderTexture))
                 .Filter(slot => material.ChildSlotOn(slot.ChildSlotName)
                     && slot.GetProjectionMode() is TextureProjectionMode.MappingChannel or TextureProjectionMode.Wcs or TextureProjectionMode.WcsBox)
                 .Bind(slot => Contents.Tree(slot).Choose(static content => Optional(content as RenderTexture)).Filter(static image => image.IsImageBased())
@@ -168,8 +162,7 @@ file sealed record WornMaterial(Guid Id, bool IsClear, Seq<WornMap> Maps) {
         bool IsClear() {
             using Material simulated = material.ToMaterial(RenderTexture.TextureGeneration.Skip);
             return simulated.Transparency > 0d || simulated is { IsPhysicallyBased: true, PhysicallyBased: { Opacity: < 1d } or { Alpha: < 1d } }
-                || Seq(TextureType.Opacity, TextureType.PBR_Alpha).Map(role => material.TypeId == ContentUuids.PhysicallyBasedMaterialType
-                    ? PhysicallyBased.FromTextureType(role) : material.TextureChildSlotName(RenderMaterial.SlotFromTextureType(role)))
+                || Seq(TextureType.Opacity, TextureType.PBR_Alpha).Choose(role => MaterialTexture.Slot(material, role))
                     .Exists(slot => material.FindChild(slot) is not null && material.ChildSlotOn(slot));
         }
     }
@@ -209,20 +202,19 @@ file sealed record ShownSurface(Mesh Shape, Guid Front, Guid Back, Func<WornMap,
                    }))
                    from shape in piece.Placement.IsIdentity ? IO.pure(source) : Scopes.Acquired(Calls.Copied(source, mesh => _ = mesh.Transform(piece.Placement)))
                    let worn = Worn(row.Face)
-                   select new ShownSurface(shape, worn.Front, worn.Back, Charts(source, laid)) { IsMirrored = piece.Placement.Determinant < 0d })
+                   select new ShownSurface(shape, worn.Front, worn.Back, Charts(source, laid, piece.Placement)) { IsMirrored = piece.Placement.Determinant < 0d })
                select surfaces.Filter(static surface => surface.Shape.Faces.Count > 0).Strict();
 
         (Guid Front, Guid Back) Worn(ComponentIndex face) {
-            RhinoObject wearer = piece.Within.Rev().Fold(piece.Object, static (held, outer) => held.Attributes.MaterialSource is ObjectMaterialSource.MaterialFromParent ? outer : held);
+            RhinoObject wearer = new ReachedSurface(piece, []).Wearer;
             bool own = Conversions.Rows(piece.Object.SubobjectMaterialComponents).Exists(part => part == face);
             Option<RenderMaterial> front = Optional(own ? piece.Object.GetRenderMaterial(face) : wearer.GetRenderMaterial(ComponentIndex.Unset));
             Option<RenderMaterial> back = own ? front : Optional(wearer.GetRenderMaterial(frontMaterial: false)) || front;
             return (Conversions.Unset(front.Map(static material => material.Id)), Conversions.Unset(back.Map(static material => material.Id)));
         }
 
-        static Func<WornMap, Func<int, Triangle, Triangle>> Charts(Mesh source, Seq<TexturePlacement> laid) {
-            Transform frame = laid.Find(static row => row.Channel == ObjectAttributes.OCSMappingChannelId).Map(static row =>
-                row.Mapping.PrimitiveTransform * (row.Local.IfNone(Transform.Identity).TryGetInverse(out Transform back) ? back : Transform.Identity)).IfNone(Transform.Identity);
+        static Func<WornMap, Func<int, Triangle, Triangle>> Charts(Mesh source, Seq<TexturePlacement> laid, Transform placement) {
+            Transform frame = TexturePlacement.Frame(laid).Map(own => own * (placement.TryGetInverse(out Transform back) ? back : Transform.Identity)).IfNone(Transform.Identity);
             Func<int, Func<int, Triangle, Triangle>> unwrapped = memoUnsafe((int channel) => Unwrapped(source, laid.Find(row => row.Channel == channel)));
             return map => map.Projection switch {
                 TextureProjectionMode.MappingChannel => unwrapped(map.Channel),
@@ -327,10 +319,8 @@ file sealed record ShownScene(ViewportInfo Projection, Size Pixels, double Meter
             => DepthReading.Read(new DepthSource.Computed(Projection, drawn.Map(static row => new DepthObject(row.Number, row.Surface.Shape)).Strict(), grid) {
                 InwardClippingRegions = Conversions.Present(!Cuts.IsEmpty, Cuts).ToSeq(),
                 IncludeTriangles = true,
-            }, static reading => from depths in reading.Depths
-                                 from ids in reading.Ids
-                                 from triangles in reading.Triangles
-                                 select new PictureLayer(depths, ids.IfNone(default(ReadOnlyMemory2D<uint>)), triangles.IfNone(default(ReadOnlyMemory2D<uint>))));
+            }, static reading => IO.lift((reading.Ids, reading.Triangles).Apply((ids, triangles) => new PictureLayer(reading.Depths, ids, triangles)).As()
+                .ToFin(Fault.Of(RhinoReason.Missing, reading.Area))));
 
         static IEnumerable<KeyValuePair<(WornMap Map, int Across, int Up), ShownRepeat>> Merged(IEnumerable<KeyValuePair<(WornMap Map, int Across, int Up), ShownRepeat>> rows)
             => rows.AggregateBy(static row => row.Key, default(ShownRepeat), static (held, row) => held + row.Value);

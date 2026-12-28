@@ -174,19 +174,17 @@ auto zones_of(const imaging_tone_zones& zones, const Span span) -> std::array<Zo
 
 }
 
-}
-
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [INTERFACE]
 
 extern "C" auto imaging_tone_zones_table(const imaging_tone_zones zones, const Grading_style_code style, packed_float4* const texels) noexcept -> std::uint32_t {
-    using graphics::imaging::Curve;
-    using graphics::imaging::Zone;
-    const auto stated = graphics::imaging::zones_of(zones, graphics::imaging::span_of(style));
+    const auto stated = zones_of(zones, span_of(style));
     const auto acts = [](const Zone& zone) { return std::ranges::any_of(zone.lanes, [](const Curve& curve) { return curve.mode() != zone_curve_code_identity; }); };
     const auto rows =
         stated | std::views::filter(acts) | std::views::transform(&Zone::lanes) | std::views::join | std::views::transform(&Curve::texels) | std::views::join | std::ranges::to<std::vector>();
     std::ranges::copy(std::as_bytes(std::span{rows}), reinterpret_cast<std::byte*>(texels));
     return static_cast<std::uint32_t>(rows.size() / (4U * imaging_tone_table_width));
+}
+
 }
 
 #pragma clang assume_nonnull end

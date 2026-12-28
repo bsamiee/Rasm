@@ -32,7 +32,7 @@
         "seed_leaf": { "base": "laurel", "length": 0.012, "width": 0.0075, "widest": 0.6, "slimness": 0.55, "bow": 0.0004, "stalk": 0.004, "tooth": 0.0, "cup": 0.0008 },
         "plantain": { "base": "hosta", "length": 0.07, "width": 0.045, "widest": 0.4, "slimness": 0.7, "bow": 0.002, "stalk": 0.055, "stalk_bend": 0.0, "stalk_foot": 0.6, "tooth": 0.0, "cup": 0.003, "ripple": 0.0015, "wavelength": 0.03, "quilting": 0.0006 },
         "clover": { "base": "birch", "length": 0.015, "width": 0.012, "widest": 0.62, "slimness": 0.5, "bow": 0.0, "stalk": 0.06, "stalk_bend": 0.3, "stalk_foot": 0.0, "lobes": 3, "spread": 1.5, "dwindling": 1.0, "webbing": 0.0, "tooth": 0.0003, "teeth": 1, "cup": 0.0008, "wavelength": 0.01, "quilting": 0.0001 },
-        "poplar": { "base": "birch", "length": 0.07, "width": 0.058, "widest": 0.42, "slimness": 0.6, "bow": 0.003, "stalk": 0.07, "lobes": 3, "spread": 0.75, "dwindling": 0.62, "webbing": 0.7, "tooth": 0.003, "stalk_bend": 0.7, "stalk_foot": 0.8, "cup": 0.003 }
+        "poplar": { "base": "birch", "length": 0.085, "width": 0.056, "widest": 0.4, "slimness": 0.65, "stalk": 0.04, "lobes": 3, "spread": 0.8, "dwindling": 0.65, "webbing": 0.65, "tooth": 0.0035, "hook": 0.2, "cup": 0.004 }
     },
     "material_venation": {
         "chestnut": { "midrib": 0.0018, "spacing": 0.0095, "side": 0.0006, "angle": 0.9, "curl": 12.0, "alternation": 0.8, "rung": 0.0024, "cross": 0.00014, "mesh": 0.0011, "net": 6e-5, "meshes": 2, "ratio": 0.45, "disorder": 0.25, "seed": 3 },
@@ -52,7 +52,7 @@
         "seed_leaf": { "base": "laurel", "midrib": 0.0004, "spacing": 0.0022, "side": 0.0001, "rung": 0.001, "cross": 0.0, "meshes": 0, "seed": 33 },
         "plantain": { "base": "hosta", "midrib": 0.0014, "spacing": 0.007, "side": 0.0009, "seed": 35 },
         "clover": { "base": "birch", "midrib": 0.0003, "spacing": 0.0014, "side": 0.0001, "rung": 0.001, "cross": 0.0, "meshes": 0, "seed": 36 },
-        "poplar": { "base": "birch", "spacing": 0.011, "midrib": 0.0011, "seed": 34 }
+        "poplar": { "base": "birch", "spacing": 0.014, "midrib": 0.0011, "seed": 34 }
     },
     "material_leaf_change": {
         "along_veins": { "softness": 0.35, "guard": 0.0016, "inward": 1.4, "mottling": 0.6, "mottle": 0.018 },
@@ -179,7 +179,14 @@
         "seed_leaf": { "base": "laurel", "form": "seed_leaf", "veins": "seed_leaf", "living": "thin_green", "mass": 0.035, "thickness": 0.0002, "source": "Assumed: the first leaves of a weed or a tree seedling, by eye" },
         "plantain": { "base": "chestnut", "form": "plantain", "veins": "plantain", "upper": { "roughness": 0.45, "relief": -0.2 }, "lower": { "roughness": 0.5, "relief": 0.8 }, "living": "summer_green", "mass": 0.044, "thickness": 0.0003, "source": "Plantago major, studies/evidence/organic.md" },
         "clover": { "base": "chestnut", "form": "clover", "veins": "clover", "upper": { "roughness": 0.4, "relief": -0.05 }, "lower": { "roughness": 0.4, "relief": 0.2 }, "living": "thin_green", "mass": 0.031, "thickness": 0.0002, "source": "Trifolium repens, studies/evidence/organic.md" },
-        "poplar": { "base": "birch", "form": "poplar", "veins": "poplar", "upper": { "roughness": 0.32 }, "lower": { "covering": [0.72, 0.73, 0.68], "covered": 0.55, "upright": 1.0 }, "changes": { "autumn": { "share": 0.8 }, "death": { "share": 0.2 } }, "source": "Populus, Kaiserbold cut-outs of 37 leaves" }
+        "poplar": {
+            "base": "birch",
+            "form": "poplar",
+            "veins": "poplar",
+            "upper": { "roughness": 0.32 },
+            "lower": { "covering": [0.8, 0.8, 0.78], "covered": 0.7, "upright": 1.0 },
+            "source": "Populus alba, studies/evidence/masonry/ground.md [07]: blade of 50 to 85 by 40 to 80 mm on a stalk of 25 to 55 mm, of 3 or 5 lobes with 3 to 8 coarse teeth a side, dense white felt beneath. How deep the bays go, how far it cups and how white the felt is are designed"
+        }
     },
     "material_marks": { "caterpillar": { "share": 0.1, "size": 0.009, "least": 0.5, "abundance": 0.6, "halvings": 1, "depth": 0.08, "easing": 0.8, "ridge": 1e-6, "source": "Assumed: bites of 4 to 9 mm" } },
     "material_shoot": {

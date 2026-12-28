@@ -22,6 +22,7 @@ from rasm.nodes.interfaces.items import ordered_items
 from rasm.nodes.settings.contents import ItemSettings, SocketMap
 from rasm.nodes.trees.editing import new_group, new_node
 from rasm.nodes.trees.links import links_of, set_links, SocketAddress, top_first
+from rasm.nodes.trees.traversal import nested
 from rasm.records.faults import accumulated, combined, converted_value, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.transactions import commit, remove_on_exit, unwrap
@@ -246,6 +247,12 @@ def _binding(identifier: str, wanted: FileItem, item: bpy.types.NodeCompositorFi
 def _members(item: FileItem, /) -> Mapping[str, Value]:
     stated = ((name, getattr(item, name)) for name in ("socket_type", "vector_socket_dimensions", "override_node_format", "save_as_render"))
     return {**{name: value for name, value in stated if value is not msgspec.UNSET}, **({} if item.format is msgspec.UNSET else item.format.members("format"))}
+
+
+def file_output_nodes(scene: bpy.types.Scene, /) -> tuple[bpy.types.CompositorNodeOutputFile, ...]:
+    """Returns the File Output nodes in the effects of a scene, without those of a linked group, which keep their paths."""
+    trees = nested(effect.node_group for effect in scene.compositor_effects if effect.node_group is not None)
+    return tuple(node for tree in trees if tree.is_editable for node in tree.nodes if isinstance(node, bpy.types.CompositorNodeOutputFile))
 
 
 def output_ports(node: bpy.types.Node, /) -> OutputPorts:

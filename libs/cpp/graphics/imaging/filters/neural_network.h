@@ -79,10 +79,6 @@ MEANING("Weights a layer takes: the rows of its products side by side, then a bi
     return (neural_columns(pass) + pass.layer.hidden + 1U) * pass.layer.width;
 }
 
-static inline uint32_t neural_stored_count(const imaging_neural_pass pass) { return (neural_row_weights(pass) + pass.layer.hidden + 1U) * pass.layer.width; }
-
-static inline uint32_t neural_scratch_bytes(const imaging_neural_pass pass) { return (pass.inputs + pass.layer.width) * neural_rows * neural_weight_size; }
-
 typedef enum __attribute__((enum_extensibility(open))) imaging_neural_role : uint32_t {
     imaging_neural_role_picture MEANING("Picture a grid grades"),
     imaging_neural_role_graded MEANING("That picture, graded"),

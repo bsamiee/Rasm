@@ -57,7 +57,7 @@ def exported(scene: bpy.types.Scene, file: Written, addon: Addon) -> Outcome[Non
                 return Ok(canvas)
 
             layers = tuple((Pass(layer=name, channels=("R", "G", "B", "A"), role=PassRole.COLOR, empty=name not in shown),) for name in matte.ids if name in colors or name in shown)
-            storage = Storage(depth=Depth.HALF, compression=Some(Deflate()))
+            storage = Storage(depth=Depth.HALF, compression=Deflate())
             return Multilayer.written(target, layers, storage, (spec.width, spec.height), addon.manifest.stamp, plane) if layers else Ok(target)
 
         suffix = (

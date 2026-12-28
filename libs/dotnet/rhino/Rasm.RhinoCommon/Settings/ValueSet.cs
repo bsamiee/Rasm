@@ -5,7 +5,6 @@ using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Rasm.Editing;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Host;
 
 namespace Rasm.RhinoCommon.Settings;
@@ -33,7 +32,7 @@ public sealed record ValueSet(HashMap<EntryKey, string> Entries) {
     public static ValueSet Of(Seq<ValueSet> parts) => new(parts.Fold(HashMap<EntryKey, string>(), static (held, part) => held + part.Entries));
 
     public static ValueSet Fields<T>(string owner, T record, Seq<string> prefix = default, Option<Guid> target = default)
-        => Keyed(owner.Cons(prefix), JsonSerializer.SerializeToNode(record, DictionaryCodec.Options), target);
+        => Keyed(owner.Cons(prefix), JsonSerializer.SerializeToNode(record, RhinoJson.Options), target);
 
     public Fin<T> Recalled<T>(string owner, T current, Seq<string> prefix = default, Option<Guid> target = default)
         => toSeq(Entries.AsIterable())
@@ -41,19 +40,19 @@ public sealed record ValueSet(HashMap<EntryKey, string> Entries) {
             .Map(entry => (entry.Key.Path.Skip(prefix.Count), entry.Value))
             .Strict() switch {
                 [] => current,
-                var rows => DictionaryCodec.Decoded(owner, () => Recalled(owner, current, Grown(rows))).Bind(identity),
+                var rows => RhinoJson.Decoded(owner, () => Recalled(owner, current, Grown(rows))).Bind(identity),
             };
 
     internal static Fin<T> Recalled<T>(string owner, T current, JsonNode? overlay)
-        => DictionaryCodec.Decoded(owner, () =>
-            Merged(JsonSerializer.SerializeToNode(current, DictionaryCodec.Options), overlay).Deserialize<T>(DictionaryCodec.Options));
+        => RhinoJson.Decoded(owner, () =>
+            Merged(JsonSerializer.SerializeToNode(current, RhinoJson.Options), overlay).Deserialize<T>(RhinoJson.Options));
 
     // --- [TEXT]
 
     public string Text() => JsonSerializer.Serialize(this, ValueSetContext.Default.ValueSet);
 
     public static Fin<ValueSet> Read([StringSyntax(StringSyntaxAttribute.Json)] string text)
-        => DictionaryCodec.Decoded(nameof(ValueSet), () => JsonSerializer.Deserialize(text, ValueSetContext.Default.ValueSet));
+        => RhinoJson.Decoded(nameof(ValueSet), () => JsonSerializer.Deserialize(text, ValueSetContext.Default.ValueSet));
 
     // --- [SETS]
 

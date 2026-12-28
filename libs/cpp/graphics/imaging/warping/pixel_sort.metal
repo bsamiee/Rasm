@@ -31,7 +31,7 @@ static inline auto pixel_moved(const metal::texture2d<float, metal::access::writ
         const bool whole = metal::all(part == metal::rint(part));
         output.write(whole ? clamped(scene, int2(pixel) + int2(part)) : bilinear(scene, center + part, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp), pixel);
     };
-    write_bound(moves, float4(way, 1.0F, 0.0F), pixel);
+    write_bound(moves, float4(way, 0.0F, 1.0F), pixel);
     metal::is_null_texture(output) ? void() : shown();
 }
 
@@ -156,7 +156,7 @@ static inline auto pixel_moved(const metal::texture2d<float, metal::access::writ
         const float2 way = headings.sample(smooth, at / float2(extent)).xy;
         return shading::Motion{way, metal::length(way), 0.0F};
     };
-    pixel_moved(moves, output, scene, shares, parameters.share, position, spans.walked(shading::sample_position(position), sort_walk_taps, ordered, heading));
+    pixel_moved(moves, output, scene, shares, parameters.share, position, spans.walked(shading::sample_position(position), ordered, heading));
 }
 
 // --- [MOVES]

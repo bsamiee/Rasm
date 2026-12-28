@@ -36,10 +36,10 @@ public import ShadingLayout
         }
     }
 
-    @MemberwiseInit(.public) public struct Stroke: Sendable {
+    @MemberwiseInit(.public) public struct Stroke: FieldFollower, Sendable {
         public var line: imaging_contour_line
         public var marks: [Mark]
-        public var following: [FieldMember<imaging_contour_line>] = []
+        public var members: [FieldMember<imaging_contour_line>] = []
     }
 
     public var strokes: [Stroke]
@@ -85,7 +85,7 @@ extension ImageContours {
     public func plan(
         into drawing: any MTLTexture, made: (any PictureSource) throws(RenderingError) -> any MTLTexture = { _ throws(RenderingError) in throw .unmet(.requiredInput) }
     ) throws(RenderingError) -> Pass.Plan {
-        let chains = try strokes.map { stroke throws(RenderingError) in try AuthoredRecord(stroke.line, stroke.following).chain(on: sheet.canvas, over: drawing, made: made) }
+        let chains = try strokes.map { stroke throws(RenderingError) in try AuthoredRecord(stroke.line, stroke.members).chain(on: sheet.canvas, over: drawing, made: made) }
         let marks = strokes.flatMap(\.marks)
         let pictures = marks.map(\.guide) + chains.flatMap(\.pictures)
         try RenderingError.requireDisjoint(pictures, from: drawing)

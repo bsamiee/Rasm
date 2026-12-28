@@ -40,7 +40,7 @@ typedef struct SUBJECT(pattern) Screen_mark {
     Mark_outline outline MEANING("Shape every mark of the screen has, unless a picture gives it");
     packed_float2 size PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Width and height of a full mark in pitches") USUAL(0.2F, 4.0F);
     packed_float2 growth PARAMETER(parameter_unit_one, 0.0F, 4.0F, "How width and height follow the tone, 0 for a fixed measure and 1 for even growth") USUAL(0.0F, 1.0F);
-    float turn PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Turn of a mark from the rows");
+    float turn PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn of a mark from the rows") USUAL(-3.1415927F, 3.1415927F);
     float sides PARAMETER(parameter_unit_one, 3.0F, 24.0F, "Points of a star, whose inset 0 gives a triangle, diamond or polygon");
     float inset PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Depth of the notches of a star or cross as a share of its size");
     float roundness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Round part of the corners, 1 turning a long box into a dash with round ends");
@@ -67,7 +67,7 @@ typedef struct SUBJECT(variation) Screen_grain {
     float dot PARAMETER(parameter_unit_one, 0.0F, 32.0F, "Diameter of one grain in texels of the threshold tile, 0 for marks on a lattice") USUAL(1.0F, 8.0F);
     float spacing PARAMETER(parameter_unit_one, 1.0F, 8.0F, "Reach over which grains repel, in grain diameters") USUAL(1.5F, 3.0F);
     float elongation PARAMETER(parameter_unit_one, 1.0F, 8.0F, "Length of a grain over its width");
-    float angle PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Direction of long grains");
+    float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Direction of long grains") USUAL(-3.1415927F, 3.1415927F);
     uint32_t rounds PARAMETER(parameter_unit_one, 1.0F, 32.0F, "Times the grains push each other apart, 1 for grains that clump by chance as those of a crayon do");
     uint32_t seed SEED("Set of grains");
 } Screen_grain;
@@ -94,7 +94,7 @@ typedef struct SUBJECT(variation) Screen_wander {
 
 typedef struct SUBJECT(pattern) Print_screen {
     float ruling PARAMETER(parameter_unit_one, 0.0F, 10000.0F, "Marks along an inch, 0 for a plate cut by hand") USUAL(30.0F, 200.0F);
-    float angle PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Direction of the rows of marks, from the form where they follow it");
+    float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Direction of the rows of marks, from the form where they follow it") USUAL(-3.1415927F, 3.1415927F);
     packed_float2 phase PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Shift of the screen in marks") USUAL(-0.5F, 0.5F);
     Screen_layout layout MEANING("Straight rows, rings around the center, rays from it, or rows along the form");
     packed_float2 center PARAMETER(parameter_unit_meter, -10.0F, 10.0F, "Place on the sheet rings and rays start from") USUAL(-0.2F, 0.2F);
@@ -147,33 +147,28 @@ static_assert(__builtin_offsetof(Print_raster, band) == 28U && __builtin_offseto
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifndef __METAL_VERSION__
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wold-style-cast"
 
 static inline Stripes screen_stripes(const Print_screen screen, const float texel_size, const uint32_t lane) {
-    const float turned = (float)(screen.run * screen.run + screen.rise * screen.rise);
+    const float turned = STATIC_CAST(float, screen.run* screen.run + screen.rise * screen.rise);
     const float marks = screen.ruling * texel_size / 0.0254F;
     const Stripes rows = {
         .spacing = screen.lattice.aspect * __builtin_sqrtf(turned > 0.0F ? turned : 1.0F) / marks,
         .pitch = 1.0F / screen.lattice.aspect,
         .stagger = screen.lattice.stagger,
         .angle = screen.angle,
-        .hand = 0.0F,
-        .following = 1.0F,
         .crowding = screen.crowding,
         .middle = 0.5F,
         .reach = 4.0F,
         .tone = {lane == 0U ? 1.0F : 0.0F, lane == 1U ? 1.0F : 0.0F, lane == 2U ? 1.0F : 0.0F, lane == 3U ? 1.0F : 0.0F},
         .ground = 0.0F,
-        .slack = 0.0F,
-        .interval = 0.0F,
+        .course = {.following = 1.0F, .faint = imaging_structure_faint},
         .level = 0U
     };
     return rows;
 }
 
 static inline packed_float2 screen_wave(const Print_screen screen, const uint32_t which) {
-    const float turn = screen.angle + (screen.run != 0 || screen.rise != 0 ? __builtin_atan2f((float)screen.rise, (float)screen.run) : 0.0F);
+    const float turn = screen.angle + (screen.run != 0 || screen.rise != 0 ? __builtin_atan2f(STATIC_CAST(float, screen.rise), STATIC_CAST(float, screen.run)) : 0.0F);
     const float marks = screen.ruling / 0.0254F;
     const float rows = marks / screen.lattice.aspect;
     const float lean = screen.lattice.stagger * rows;
@@ -206,7 +201,6 @@ MEANING("Angle between two screens of one ruling whose figure repeats after so m
     return 2.0F * __builtin_asinf(__builtin_fminf(0.0127F / (ruling * figure), 1.0F));
 }
 
-#pragma clang diagnostic pop
 #endif
 
 #ifdef __METAL_VERSION__

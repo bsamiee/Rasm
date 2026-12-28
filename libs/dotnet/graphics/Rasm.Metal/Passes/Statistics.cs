@@ -41,7 +41,6 @@ internal static class Statistics {
     }
 
     internal static PixelExtent Texel { get; } = PixelExtent.Validated(1, 1).ThrowIfFail();
-    internal static PixelExtent Bounds { get; } = PixelExtent.Validated(2, 1).ThrowIfFail();
 
     private const uint PaletteTurns = 20;
     private const int Columns = (int)InternalMetalTypes.measured_columns;
@@ -96,11 +95,12 @@ internal static class Statistics {
             Measurement.Histogram histogram => At(histogram.Scale.Bins, 1, sample => Binned(sample, histogram.Scale, input.Content.Code())),
             Measurement.Scope plot => (sample => sample.Target.Destination.Colored.Bind(written => Scoped(sample, Placed(plot.Kind, written, sample))),
                 source => Plot(plot.Kind, source)),
-            Measurement.ScopeCells cells => (sample => IO.lift(Plot(cells.Kind, sample.Target.Extent)).Bind(plot => ScopeCells(sample.Target, Placed(cells.Kind, plot, sample))), Fin.Succ),
+            Measurement.ScopeCells cells => (sample => IO.lift(Plot(cells.Kind, sample.Target.Extent)).Bind(plot => ScopeCells(sample, Placed(cells.Kind, plot, sample))), Fin.Succ),
             Measurement.Palette palette => At(palette.Size, 2, sample => Cluster(sample, palette.Size)),
             Measurement.Lighting lighting => Tables(lighting).Map(static table => table.Area).Aggregate(Rectangle.Union) switch {
                 var sheet => At(sheet.Width, sheet.Height, sample => Light(sample, lighting)),
             },
+            Measurement.Noise noise => (sample => Profiled(sample, noise), source => Window(noise.Region, source).Bind(region => PixelExtent.Validated(1 + Sizes(noise, region.Size), 1))),
             Measurement.Patches patches => At(patches.Placement.Chart.Columns, patches.Placement.Chart.Rows, sample => Patches(sample, patches.Placement)),
         };
         return Work.Transform(input, (input.Content, measurement),
@@ -122,8 +122,8 @@ internal static class Statistics {
         => (measured.Input, measured.Measurement) switch {
             (var input, Measurement.Difference difference) when Stored(input) != Stored(difference.Reference)
                 => (Straight(input), difference with { Reference = Straight(difference.Reference) }),
-            (var input, Measurement.Lighting measurement)
-                => (input.Content.Code() is metal_pixel_alpha.straight ? new Picture.Positional(input, new PositionalOperation.Alpha(AlphaConvention.Associated)) : input, measurement),
+            (var input, Measurement.Lighting or Measurement.Noise)
+                => (input.Content.Code() is metal_pixel_alpha.straight ? new Picture.Positional(input, new PositionalOperation.Alpha(AlphaConvention.Associated)) : input, measured.Measurement),
             (var input, Measurement.Scope { Kind: VideoScope.Chromaticity { Signal.Transfer: not Transfer.Linear } color } scope)
                 => (Straight(new Picture.Point(input, color.Signal.Decode)), scope with { Kind = Lit(color) }),
             (var input, Measurement.ScopeCells { Kind: VideoScope.Chromaticity { Signal.Transfer: not Transfer.Linear } color } scope)
@@ -144,10 +144,10 @@ internal static class Statistics {
     private static IO<Unit> Answered(
         Sample sample, imaging_measurement_role role, Seq<Imaging_measured> rows, Func<PinnedMemory, imaging_measurement, imaging_measurement> asked,
         Option<MPSImage> reference = default, Option<MPSImage> quantities = default)
-        => sample.Target.Scope.Record(nameof(Planners.imaging_measurement_plan), pins => asked(pins, Asked(pins, rows)), sample.Target.Extent, ((uint)role, sample.Target.Destination), [
-            ((uint)imaging_measurement_role.picture, Some(sample.Target.Source)), ((uint)imaging_measurement_role.other, reference),
-            ((uint)imaging_measurement_role.selection, sample.Within), ((uint)imaging_measurement_role.quantities, quantities),
-        ]);
+        => sample.Target.Scope.Record(nameof(Planners.imaging_measurement_plan), pins => asked(pins, Asked(pins, rows)), (role, sample.Target.Destination), [
+            (imaging_measurement_role.picture, sample.Target.Source), (imaging_measurement_role.other, reference),
+            (imaging_measurement_role.selection, sample.Within), (imaging_measurement_role.quantities, quantities),
+        ], size: sample.Target.Extent);
 
     private static unsafe imaging_measurement Asked(PinnedMemory pins, Seq<Imaging_measured> rows)
         => new() { rows = pins.Of<Imaging_measured>(rows.ToArray()), row_count = (nuint)rows.Count };
@@ -267,30 +267,23 @@ internal static class Statistics {
     }
 
     private static IO<Unit> Binned(Sample sample, HistogramScale scale, metal_pixel_alpha alpha)
-        => sample.Target.Scope.Stream.Histogram(sample.Target.Destination, scale).Bind(counts => Tallied(sample, new() {
+        => sample.Target.Scope.Stream.Histogram(sample.Target.Destination, scale).Bind(counts => Counted(sample, new() {
             kind = imaging_scope_kind.histogram, columns = (uint)scale.Bins, rows = 1, planes = HistogramScale.Planes, pixels = sample.Colors with { alpha = alpha },
             levels = new() { stops = true.Flag, start = scale.LowerBound(scale.Below), bins = scale.BinsPerStop, toe = scale.Below / scale.BinsPerStop },
-        }, counts)).Bracket();
+        }, [(imaging_measurement_role.tallies, new PlannedSource(counts)), (imaging_measurement_role.counts, sample.Target.Destination)])).Bracket();
 
-    private static IO<Unit> Scoped(Sample sample, imaging_scope scope)
-        => sample.Target.Scope.Rented((nuint)scope.columns * scope.rows * scope.planes * sizeof(uint)).Bind(counts => Tallied(sample, scope, counts)).Bracket();
+    private static IO<Unit> Scoped(Sample sample, imaging_scope scope) => Counted(sample, scope, [(imaging_measurement_role.counts, sample.Target.Destination)]);
 
-    private static unsafe IO<Unit> Tallied(Sample sample, imaging_scope scope, IMTLBuffer counts)
-        => from tallied in sample.Target.Scope.Record([
-               new PlannedOperation(BundledNativeLibrary.Export(nameof(Planners.imaging_measurement_plan)), pins => (nint)pins.Of<imaging_measurement>(new[] {
-                   Asked(pins, [scope.pixels]) with { scope = pins.Of<imaging_scope_view>(new[] { new imaging_scope_view { drawing = new imaging_scope_drawing { scope = scope } } }) },
-               }), sample.Target.Extent, [
-                   new PlannedResource((uint)imaging_measurement_role.picture, Some<IMTLResource>(sample.Target.Source.Texture), Filled: true),
-                   .. sample.Within.Map(static within => new PlannedResource((uint)imaging_measurement_role.selection, Some<IMTLResource>(within.Texture), Filled: true)).ToSeq(),
-                   new PlannedResource((uint)imaging_measurement_role.tallies, Some<IMTLResource>(counts), Filled: false),
-               ]) { Wanted = 1UL << (int)imaging_measurement_role.tallies },
-           ], scope.kind)
-           from written in sample.Target.Scope.Dispatch(KernelRecord.Of(scope).Called(ShaderFunction.ImagingScopeTallies) with { Buffers = [new BufferRange(counts)] }, sample.Target.Destination, [])
-           select written;
-
-    private static IO<Unit> ScopeCells(Target target, imaging_scope scope)
+    private static IO<Unit> ScopeCells(Sample sample, imaging_scope scope)
         => IO.lift(Fault.Unless((long)scope.columns * scope.rows < 1 << 24, MetalReason.Oversize, (scope.columns, scope.rows)))
-            .Bind(_ => target.Dispatch(KernelRecord.Of(scope).Called(ShaderFunction.ImagingScopeCells), [target.Source]));
+            .Bind(_ => Counted(sample, scope, [(imaging_measurement_role.cells, sample.Target.Destination)]));
+
+    private static unsafe IO<Unit> Counted(Sample sample, imaging_scope scope, Seq<(imaging_measurement_role Role, PlannedSource Source)> written)
+        => sample.Target.Scope.Record(nameof(Planners.imaging_measurement_plan), pins => Asked(pins, [scope.pixels]) with {
+            scope = pins.Of<imaging_scope_view>(new[] { new imaging_scope_view { drawing = new imaging_scope_drawing { scope = scope } } }),
+        }, sample.Target.Extent, written, [
+            (imaging_measurement_role.picture, sample.Target.Source), (imaging_measurement_role.selection, sample.Within),
+        ]).Map(static _ => unit);
 
     // --- [PALETTES]
 
@@ -314,27 +307,43 @@ internal static class Statistics {
             elapsed = lighting.Clip.Map(static clip => (float)clip.Interval.TotalSeconds).IfNone(0f), settling = lighting.Clip.Map(static clip => (float)clip.Settling.TotalSeconds).IfNone(0f),
         };
 
-    private static unsafe IO<Unit> Light(Sample sample, Measurement.Lighting lighting) {
+    private static IO<Unit> Light(Sample sample, Measurement.Lighting lighting) {
         Target target = sample.Target;
         return (
             from seen in IO.lift(Fault.Unless(lighting.Depth.IsNone || lighting.Camera.IsSome, ImagingReason.Missing, nameof(lighting.Camera)))
-            from shapes in Seq((Role: imaging_light_role.normals, Picture: lighting.Normals), (imaging_light_role.depth, lighting.Depth))
-                .MapM(row => row.Picture.Traverse(target.Scope.Image).As().Map(image => (row.Role, Image: image)))
-            from present in lighting.Present.Traverse(target.Read).As()
             from subject in sample.Within.Traverse(within => Filtering.Bilinear(target.Scope, within, target.Extent)).As()
-            let given = shapes + Seq((Role: imaging_light_role.scene, Image: Some(target.Source)), (imaging_light_role.present, present), (imaging_light_role.subject, subject))
             from tables in Tables(lighting).MapM(table =>
                 target.Scope.Scratch(Strip(table.Area.Width, table.Area.Height)).Map(image => (table.Role, table.Area, Image: (MPSImage)image)))
-            from stream in lighting.Clip.Traverse(_ => target.Scope.Kept((typeof(Measurement.Lighting), lighting.Shaped))).As()
-            from read in target.Scope.Record([
-                new PlannedOperation(BundledNativeLibrary.Export(nameof(NativeMethods.imaging_lighting_plan)),
-                    pins => (nint)pins.Of<imaging_lighting>(new[] { Parameters(lighting, sample.Working) with { region = Region(sample.Region) } }), target.Extent, [
-                        .. given.Choose(static row => row.Image.Map(image => new PlannedResource((uint)row.Role, Some<IMTLResource>(image.Texture), Filled: true))),
-                        .. tables.Map(static table => new PlannedResource((uint)table.Role, Some<IMTLResource>(table.Image.Texture), Filled: false)),
-                    ]) { Wanted = tables.Fold(0UL, static (wanted, table) => wanted | (1UL << (int)table.Role)), Stream = stream },
-            ], lighting)
+            from read in target.Scope.Record(nameof(NativeMethods.imaging_lighting_plan), _ => Parameters(lighting, sample.Working) with { region = Region(sample.Region) }, target.Extent,
+                tables.Map(static table => (table.Role, new PlannedSource(table.Image))), [
+                    (imaging_light_role.normals, lighting.Normals), (imaging_light_role.depth, lighting.Depth), (imaging_light_role.scene, target.Source),
+                    (imaging_light_role.present, lighting.Present), (imaging_light_role.subject, subject),
+                ], keeps: lighting.Clip.Map(_ => (object)(typeof(Measurement.Lighting), lighting.Shaped)))
             from placed in target.Scope.Copy(target.Destination, tables.Map(static table => (table.Image, new Rectangle(Point.Empty, table.Area.Size), table.Area.Location)))
             select placed).Bracket();
+    }
+
+    // --- [NOISE]
+
+    [Description("Sizes of grain a part of a picture holds, until one texel is left")]
+    private static int Sizes(Measurement.Noise noise, Size part) => int.Min(noise.Levels, 1 + BitOperations.Log2((uint)int.Max(part.Width, part.Height)));
+
+    private static IO<Unit> Profiled(Sample sample, Measurement.Noise noise)
+        => (from alike in IO.lift(Fault.Unless(sample.Within.IsNone, ImagingReason.Unsupported, (noise.GetType(), nameof(noise.Within))))
+            from extent in IO.lift(PixelExtent.Validated(sample.Region.Width, sample.Region.Height))
+            from part in extent == sample.Target.Extent ? IO.pure(sample.Target.Source)
+                : from cut in sample.Target.Scope.Scratch(extent, format: sample.Target.Source.FeatureChannelFormat)
+                  from copied in sample.Target.Scope.Copy(cut, [(sample.Target.Source, sample.Region, Point.Empty)])
+                  select (MPSImage)cut
+            from measured in Restoration.Profiled(sample.Target with { Source = part, Extent = extent }, new ImageFilter.NoiseReduction(1f, 1f, Sizes(noise, sample.Region.Size)) {
+                SmoothShare = (float)noise.Smooth, Clipping = noise.Clipping,
+            })
+            select measured).Bracket();
+
+    private static Fin<NoiseProfile> Profiled(ReadOnlySpan<Vector4> row, Measurement.Noise noise) {
+        Seq<NoisePower> sizes = toSeq(row[1..].ToArray()).Map(static power => new NoisePower(power.X, power.Y)).Strict();
+        NoiseProfile found = new(row[0].X, row[0].Y) { Sizes = sizes };
+        return Fault.Unless(found.Shot > 0f, ImagingReason.NoSamples, noise).Map(_ => found);
     }
 
     // --- [CHARTS]
@@ -398,6 +407,7 @@ internal static class Statistics {
                     Place = Some(found.Place),
                 })).Map(static found => found.Joined())),
             Measurement.Lighting lighting => Answered(lighting, Answer(Lit(texels, lighting, measured.Working), measured.Working)),
+            Measurement.Noise noise => Answered(noise, Profiled(texels.Span.GetRowSpan(0), noise)),
             Measurement.Patches patches => Answered(patches, toSeq(texels.Span.ToArray().Cast<Vector4>())
                 .Map((texel, patch) => Fault.Unless(texel.W > 0f, ImagingReason.NoSamples, patches.Placement.Chart.D50.Count, patch).Map(_ => texel.AsVector3()))
                 .Traverse(identity).As()

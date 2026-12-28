@@ -46,7 +46,9 @@ public closed record MeshPatch : IOperation<Seq<Curve>, Shapes<Mesh>> {
         public Option<BoundingBox> Reach { get; init; }
     }
 
-    public IO<Shapes<Mesh>> Run(Conditions conditions, Seq<Curve> curves) {
+    public IO<Shapes<Mesh>> Run(Conditions conditions, Seq<Curve> curves) => Operations.Detached(curves, held => Patched(conditions, held));
+
+    private IO<Shapes<Mesh>> Patched(Conditions conditions, Seq<Curve> curves) {
         IO<Shapes<Mesh>> Together(Func<Mesh?> create, [CallerArgumentExpression(nameof(create))] string expression = "")
             => Calls.Of(create, expression).Map(made => new Shapes<Mesh>(made) { Sources = [toSeq(Range(0, curves.Count))] });
 
@@ -57,7 +59,7 @@ public closed record MeshPatch : IOperation<Seq<Curve>, Shapes<Mesh>> {
 
         static Fin<Seq<Curve>> Closed(Seq<Curve> holes) => Calls.Each(holes, static (hole, index) => hole.IsClosed ? Fin.Succ(hole) : Fault.Of(RhinoReason.Invalid, hole.ObjectType, index));
 
-        return Calls.OnGeometry([.. curves], this switch {
+        return this switch {
             Plain => IO.lift(Polylines).Bind(outlines => Shapes<Mesh>.Converted(outlines, Mesh.CreateFromClosedPolyline)),
             Boundary boundary => conditions.Meshing(boundary.Meshing, meshing =>
                 Shapes<Mesh>.Converted(curves, curve => Mesh.CreateFromPlanarBoundary(curve, meshing, conditions.Tolerances.Absolute))),
@@ -84,31 +86,6 @@ public closed record MeshPatch : IOperation<Seq<Curve>, Shapes<Mesh>> {
             Extruded extruded => conditions.Meshing(extruded.Meshing, meshing => Shapes<Mesh>.Converted(curves, curve => extruded.Reach.Match(
                 Some: reach => Mesh.CreateFromCurveExtrusion(curve, extruded.Direction, meshing, reach),
                 None: () => Mesh.CreateExtrusion(curve, extruded.Direction, meshing)))),
-        });
+        };
     }
-}
-
-public closed record MeshManifold {
-    public sealed record NonManifold : MeshManifold;
-
-    public sealed record Open(bool IsOriented) : MeshManifold;
-
-    public sealed record Closed : MeshManifold;
-
-    public sealed record Solid(bool Outward) : MeshManifold;
-
-    public static IO<MeshManifold> Of(Mesh mesh)
-        => Operations.Detached(Seq(mesh), static held => IO.lift(MeshManifold () => {
-            bool manifold = held[0].IsManifold(topologicalTest: true, out bool oriented, out bool boundary);
-            using VolumeMassProperties? mass = manifold && oriented && !boundary
-                ? VolumeMassProperties.Compute(held[0], volume: true, firstMoments: false, secondMoments: false, productMoments: false)
-                : null;
-            return (manifold, boundary, mass?.Volume) switch {
-                (false, _, _) => new NonManifold(),
-                (_, true, _) => new Open(oriented),
-                (_, _, > 0d) => new Solid(Outward: true),
-                (_, _, < 0d) => new Solid(Outward: false),
-                _ => new Closed(),
-            };
-        }));
 }

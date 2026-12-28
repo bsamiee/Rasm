@@ -1,10 +1,11 @@
 using Darkroom.Output.Formats;
 using Darkroom.Output.Proofs;
 using Darkroom.Pictures;
-using Darkroom.Queue.Planning;
+using Darkroom.Queue;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
@@ -95,7 +96,7 @@ internal static class FileRows {
 
         View output = PanelLayout.Section(Wording.Write(LocalText.Culture, "Files.Output"), [
             PanelLayout.Line(Wording.Write(LocalText.Culture, "Files.Look"), PanelLayout.Button(LookName(workspace), FinishingPanel.Page(workspace, PanelInterface.Picture))),
-            .. files.Targets.Map((target, index) => Format(workspace, target, index, busy, form.State)),
+            .. files.Targets.Map((target, index) => Format(workspace, target, index, busy, form.State.Format)),
             Clause("Files.Name", files.Naming, s_naming.Map(static preset => preset.Fields),
                 static fields => s_naming.Find(preset => preset.Fields == fields).Map(preset => Wording.Write(LocalText.Culture, preset.Label))
                     .IfNone(() => Wording.FormatList(fields.Map(static field => field.Key), LocalText.Culture)),
@@ -140,49 +141,16 @@ internal static class FileRows {
             [button, OpenFile.Button(form.State), Export.Button(form.State)]);
     }
 
-    private static View Format(Workspace workspace, OutputTarget target, int index, bool busy, Snapshot<Workspace> state) {
-        string Word(string key) => Wording.Write(state.Format.Culture, key);
-        string Title(OutputTarget output) => output.Title(state.Format.Culture);
-        string ordinal = Wording.Write(state.Format.Culture, "Files.Target", ("index", index + 1));
-        View Clause<T>(string key, T current, Seq<T> choices, Func<T, string> title, Func<T, OutputTarget> changed) where T : notnull
-            => PanelLayout.Setting(Word(key), current, busy ? [] : choices, title,
-                next => UpdateTarget(workspace, key, target, _ => Some(changed(next))));
-
-        View Toggle(string key, bool active, Func<bool, OutputTarget> edit)
-            => Clause(key, active, [false, true], on => Word(on ? "Files.Option.On" : "Files.Option.Off"), edit);
-        View Quality(int quality, Func<int, OutputTarget> edit)
-            => PanelLayout.Number(new Key.Named("Files.Quality").Under(PanelInterface.KeyOf(target.Recipe)), Word("Files.Quality"), quality, JpegCodec.Qualities,
-                Conversions.Present<Func<int, IO<Unit>>>(!busy, value => UpdateTarget(workspace, "Files.Quality", target, _ => Some(edit(value)))));
-        Seq<View> specific = target switch {
-            OutputTarget.Exr exr => [Clause("Files.Layers", exr.HasLayers, [false, true], enabled => Word(enabled ? "Files.Layers.DepthMattes" : "Files.Layers.PictureAlone"),
-                enabled => enabled ? exr with { ExtraLayers = true } : exr with { ExtraLayers = false, Position = false, Reader = None }),
-                .. exr.HasLayers ? Seq(
-                    Clause("Files.LayerReader", exr.Reader, Seq<Option<LayerReader>>(None) + toSeq(LayerReader.Items).Map(Some),
-                        reader => reader.Map(held => Word($"Files.LayerReader.{held.Key}")).IfNone(() => Word("Files.LayerReader.Single")),
-                        reader => exr with { Reader = reader, ExtraLayers = true }),
-                    Toggle("Files.Mattes", exr.Mattes, enabled => exr with { Mattes = enabled }),
-                    Toggle("Files.Position", exr.Position, enabled => exr with { Position = enabled })) : [],
-                Clause("Files.Compression", exr.Codec, toSeq(ExrCompression.Items), codec => codec == ExrCompression.Pxr24 && exr.HasLayers
-                        ? Word("Files.Compression.Pxr24DataZip") : codec.Key.ToUpperInvariant(), codec => exr with { Codec = codec })],
-            OutputTarget.Layered layered => [Clause("Files.Layers", layered.Mode, toSeq(LayeredMode.Items),
-                mode => Word(mode.Map(byEffect: "Files.Layers.ByEffect", byStage: "Files.Layers.ByStage", mattesOnly: "Files.Layers.MattesOnly")),
-                mode => layered with { Mode = mode }),
-                .. Conversions.Present(layered.Mode != LayeredMode.MattesOnly,
-                    Toggle("Files.Position", layered.Position, enabled => layered with { Position = enabled })).ToSeq()],
-            OutputTarget.Jpeg jpeg => [Quality(jpeg.Quality, value => jpeg with { Quality = value })],
-            OutputTarget.Heic heic => [Quality(heic.Quality, value => heic with { Quality = value })],
-            OutputTarget.GainMap gain => [Quality(gain.Quality, value => gain with { Quality = value })],
-            OutputTarget.Targa targa => [Toggle("Files.RunLength", targa.RunLength, enabled => targa with { RunLength = enabled })],
-            OutputTarget.Png or OutputTarget.Tiff or OutputTarget.Dng or OutputTarget.Bmp => [],
-        };
-        bool multiple = workspace.Queue.Output.Targets.Count > 1;
+    private static View Format(Workspace workspace, OutputTarget target, int index, bool busy, QuantityFormat format) {
+        string Word(string key) => Wording.Write(format.Culture, key);
+        IO<Unit> Update(string label, Func<OutputTarget, Fin<OutputTarget>> change) => UpdateTarget(workspace, label, target, held => change(held).Map(Some));
         View remove = PanelLayout.Button(Word("Files.RemoveFormat"), Conversions.Present(!busy, UpdateTarget(workspace, "Files.RemoveFormat", target,
-            static _ => Option<OutputTarget>.None)).ToFin(Wording.Reason(state.Format.Culture, "Refusal.Files.Writing")));
-        return new View.Flex(PhysicalAxis.Vertical, [.. multiple ? Seq(PanelLayout.Line(ordinal, remove, TypeRole.Note)) : [],
-            Clause("Files.Format", target.Format(), OutputTarget.Offered, Title, target.Retyped),
-            .. Conversions.Present(target.OfferedDepths.Count > 1, Clause("Files.Depth", target.BitDepth, target.OfferedDepths,
-                depth => Wording.Write(state.Format.Culture, depth.Levels.IsSome ? "Files.Depth.Integer" : "Files.Depth.Float", ("bits", depth.Bits)),
-                target.WithDepth)).ToSeq(),
+            static _ => Option<OutputTarget>.None)).ToFin(Wording.Reason(format.Culture, "Refusal.Files.Writing")));
+        return new View.Flex(PhysicalAxis.Vertical, [
+            .. Conversions.Present(workspace.Queue.Output.Targets.Count > 1,
+                PanelLayout.Line(Wording.Write(format.Culture, "Files.Target", ("index", index + 1)), remove, TypeRole.Note)).ToSeq(),
+            PanelLayout.Setting(Word("Files.Format"), target.Format(), busy ? [] : OutputTarget.Offered, kind => kind.Title(format.Culture),
+                kind => Update("Files.Format", held => held.Retyped(kind))),
             PanelLayout.Line(Word("Files.Color"), new View.Text(Word(target switch {
                 OutputTarget.Dng => "Files.Color.Raw",
                 OutputTarget.Heic heic when heic.Depth == OutputDepth.UInt10 => "Files.Color.Hdr",
@@ -192,8 +160,9 @@ internal static class FileRows {
                 OutputTarget.Png or OutputTarget.Tiff or OutputTarget.Exr or OutputTarget.Jpeg or OutputTarget.Heic or OutputTarget.Bmp or OutputTarget.Targa
                     => target.BitDepth.Levels.IsNone ? "Files.Color.Linear" : "Files.Color.Display",
             })) { Role = TypeRole.Note }),
-            .. target.AlphaChannel.Map(alpha => Toggle("Files.Alpha", alpha, target.WithAlpha)).ToSeq(),
-            .. specific]) {
+            .. PanelLayout.Settings(target, target.Settings, PanelInterface.KeyOf(target.Recipe), Wording.Catalog.Scoped("Files.Setting"), format,
+                Conversions.Present<Func<string, Func<OutputTarget, Fin<OutputTarget>>, IO<Unit>>>(!busy, Update)),
+        ]) {
             Key = new Key.Named(target.Recipe.ToString("N")),
             Gap = Gap.Row,
         }.Stretched(PhysicalAxis.Horizontal);

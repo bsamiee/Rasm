@@ -5,8 +5,10 @@
 #include "slots.h" // IWYU pragma: export
 #ifdef __METAL_VERSION__
 #include "graphics/imaging/relief/domain.h"
+#include "graphics/shading/color/pigment.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/repeats.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/flakes.h"
@@ -119,17 +121,68 @@ struct Surface_corner {
     auto distance() const -> Dual<2>;
 };
 
+struct Marked_wear {
+    Dual<2> depth MEANING("Meters gone, as the mean over a texel") = 0.0F;
+    float marked MEANING("Of those meters, what marks narrower than the texel took, the rest gone evenly") = 0.0F;
+    float struck MEANING("Share of the texel such marks touched") = 0.0F;
+
+    static auto of(const Dual<2> loss) -> Marked_wear {
+        const float marked = metal::min(metal::max(loss.value, 0.0F), metal::sqrt(metal::max(loss.variance, 0.0F)));
+        const float power = marked * marked;
+        return {loss.without_unresolved_variance(), marked, safe_div(power, power + loss.variance)};
+    }
+
+    auto even() const -> Dual<2> { return depth - marked; }
+
+    auto deep() const -> float { return safe_div(marked, struck); }
+
+    auto joined(const Marked_wear other) const -> Marked_wear { return {depth + other.depth, marked + other.marked, 1.0F - (1.0F - struck) * (1.0F - other.struck)}; }
+
+    MEANING("What of it is left below a layer that thick") auto under(const Dual<2> laid) const -> Marked_wear {
+        const float reached = even().value - metal::max(laid.value, 0.0F);
+        const float evenly = metal::max(reached, 0.0F);
+        const float deeper = metal::max(reached + deep(), 0.0F) - evenly;
+        const float through = evenly > 0.0F ? 1.0F : struck * float(deeper > 0.0F);
+        const Dual<2> left(evenly + struck * deeper, (depth.slope - laid.slope) * through);
+        return laid.value > 0.0F || depth.value <= 0.0F ? Marked_wear{left, struck * deeper, deeper > 0.0F ? struck : 0.0F} : *this;
+    }
+
+    MEANING("Share of the matter of a layer that it took") auto bared(const float thickness) const -> float {
+        const float evenly = metal::saturate(safe_div(even().value, thickness));
+        return evenly + metal::min(struck * (1.0F - evenly), safe_div(marked, thickness));
+    }
+
+    MEANING("Share of the area where it went through a layer") auto pierced(const Dual<2> thickness, const float blend = 0.0F) const -> Dual<2> {
+        const Dual<2> left = thickness - even();
+        const Dual<2> open = shape_coverage(left, blend);
+        return struck > 0.0F ? open + (shape_coverage(left - deep(), blend) - open) * struck : open;
+    }
+};
+
 struct Surface_surroundings {
     float3 sky;
     Differential visibility;
     metal::array<Surface_shape, material_shape_scales> shapes;
     float finest;
     metal::array<Differential, 2> runoff;
-    Dual<2> worn MEANING("Depth later events take below the top of the stage that reads it");
+    Dual<2> worn MEANING("Depth later events take below the top of the stage that reads it, as the mean over a texel");
+    float marked MEANING("Of that depth, what marks narrower than the texel took") = 0.0F;
+    float struck MEANING("Share of the texel such marks touched") = 0.0F;
     Differential level MEANING("Height of the surface a stage lies on with its relief evened out, valid only while a film that flows over it runs"){};
     float spanned MEANING("Meters of relief that height evens out, 0 where nobody asked") = 0.0F;
     uint region;
+    float rightward MEANING("1 where right on the raster is the right of someone who looks at the face from outside, -1 on a mirrored chart") = 1.0F;
     MATERIAL_PROPERTIES(NOTHING, AROUND_MEMBER, NOTHING)
+
+    auto wear() const -> Marked_wear { return {max(worn, 0.0F), metal::clamp(marked, 0.0F, metal::max(worn.value, 0.0F)), struck}; }
+
+    auto bared(const float thickness) const -> float { return wear().bared(thickness); }
+
+    auto pierced(const Dual<2> thickness, const float blend = 0.0F) const -> Dual<2> { return wear().pierced(thickness, blend); }
+
+    [[gnu::always_inline]] auto worn_by(const Marked_wear later) const -> Surface_surroundings {
+        return with<&Surface_surroundings::worn, &Surface_surroundings::marked, &Surface_surroundings::struck>(*this, later.depth, later.marked, later.struck);
+    }
 
     auto toward(const float lean, const float heading) const -> float3 {
         const float3 up = facing * float3(-1.0F, -1.0F, 1.0F);
@@ -137,7 +190,7 @@ struct Surface_surroundings {
         const float3 right = safe_normalize(across - up * metal::dot(across, up));
         const float2 turned = bearing(heading);
         const float2 tilted = bearing(lean);
-        return up * tilted.x + (right * turned.x + metal::cross(up, right) * turned.y) * tilted.y;
+        return up * tilted.x + (right * (rightward * turned.x) + metal::cross(up, right) * turned.y) * tilted.y;
     }
 
     [[gnu::always_inline]] auto settled(const Dual<2> depth, const float3 grains) const -> Surface_surroundings {
@@ -266,6 +319,7 @@ struct Surface_state {
     float gap_depth MEANING("Meters the joint lies below the faces, above 0 where it waits to be cut and below 0 once it was");
     Filtered cells MEANING("Share of the body hollow in cells too fine for a filler, a scratch or the eye, which pores counts too"){};
     float moisture_ior MEANING("Refractive index of that liquid") = 1.333F;
+    float3 soaked_tint MEANING("Color of the face once that liquid fills its pores, over that of one body wetted alike, as a wash, a crust or scum turns clear over what it hides dry") = 1.0F;
     float local_visibility = 1.0F;
     shading::Flakes flakes MEANING("Facets of the face that flash on their own, fine and coarse"){};
     uint element;
@@ -306,13 +360,26 @@ struct Surface_state {
         return conducted > 0.0F ? body + metal_bands() * conducted : body;
     }
 
+    MEANING("Tint of this ground soaked under a porous film, whose pores and its own leave that share of the face open") [[gnu::always_inline]] auto soaked_under(
+        const Pigment film, const float index, const float porosity, const float open) const -> float3 {
+        const auto left = [&](const float solid, const float hollow) { return shading::imbibed_scattering(solid, shading::drinking_share(hollow), moisture_ior); };
+        const auto soaked = [](const Band_spectrum dry, const float scattered) {
+            const Pigment body = Pigment::from(dry);
+            return Pigment{body.absorption, body.scattering * scattered}.opaque().color();
+        };
+        const Band_spectrum ground = bands();
+        const Band_spectrum beneath = Band_spectrum::reflecting(metal::saturate(soaked(ground, left(surface.ior, pores.value)) * soaked_tint));
+        const float3 seen = Pigment{film.absorption, film.scattering * left(index, porosity)}.over(beneath).color();
+        return safe_div(seen, soaked(film.over(ground), left(index, open)), float3(1.0F));
+    }
+
     [[gnu::always_inline]] auto dominated_by(const metal_surface_properties other, const float share) const -> bool { return other.opacity * share > surface.opacity * (1.0F - share); }
 
     [[gnu::always_inline]] auto replaced(const metal_surface_properties other, const Dual<2> share, const uint kind, const Dual<2> open = 0.0F) const -> Surface_state {
         const Dual<2> left = mix(pores, open, share);
         const float kept = safe_div(metal::min(left.value, pores.value), pores.value, 1.0F);
-        return with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::pores, &Surface_state::cells>(
-            phase_mixed(surface, other, share.value), dominated_by(other, share.value) ? kind : constituent, left, cells.field() * kept);
+        return with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::pores, &Surface_state::cells, &Surface_state::soaked_tint>(
+            phase_mixed(surface, other, share.value), dominated_by(other, share.value) ? kind : constituent, left, cells.field() * kept, metal::mix(soaked_tint, float3(1.0F), share.value));
     }
 
     [[gnu::always_inline]] auto raised(const Dual<2> rise) const -> Surface_state { return with<&Surface_state::height, &Surface_state::coat>(height + rise, coat + rise); }
@@ -392,7 +459,8 @@ static inline auto number_of(const float held) -> float { return metal::min(held
     const auto& around = held.surroundings;
     const auto coat = metric_relief(held.site, held.coat);
     const auto directional = [](const metal::float2x2 covariance) { return float2(covariance[0].x - covariance[1].y, covariance[0].y + covariance[1].x); };
-    const auto surface = held.pores.value * held.moisture.value > 0.0F ? shading::wetted(held.surface, held.pores.value, held.moisture.value, held.moisture_ior) : held.surface;
+    const auto surface = held.pores.value * held.moisture.value > 0.0F ? shading::wetted(held.surface, held.pores.value, held.moisture.value, held.moisture_ior, held.soaked_tint)
+                                                                            : held.surface;
     const auto base = around.loose.value > 0.0F && surface.coat.a <= 0.0F ? coat : metric_relief(held.site, held.height);
     const bool visible = coverage * surface.opacity > 0.0F;
     const auto named = [&](const uint key) { return visible ? float(key) : 0.0F; };

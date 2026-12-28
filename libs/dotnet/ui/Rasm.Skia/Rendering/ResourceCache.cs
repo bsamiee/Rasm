@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
 using Rasm.Skia.Media;
@@ -33,6 +34,13 @@ public sealed class ResourceLease : IDisposable {
 
         Optional(held).Iter(static resources => Disposables.DisposeAll(toSeq(resources.Values).Map<Action>(static resource => resource.Dispose)));
     }
+}
+
+internal sealed class DerivedCache<TOwner, TKey, TValue>(int capacity) where TOwner : class where TKey : notnull {
+    private readonly ConditionalWeakTable<TOwner, FastConcurrentLru<TKey, TValue>> _held = [];
+    private readonly ConditionalWeakTable<TOwner, FastConcurrentLru<TKey, TValue>>.CreateValueCallback _create = _ => new(capacity);
+
+    internal TValue GetOrAdd(TOwner owner, TKey key, Func<TKey, TOwner, TValue> derive) => _held.GetValue(owner, _create).GetOrAdd(key, derive, owner);
 }
 
 internal interface ICacheSlot : IDisposable {

@@ -87,7 +87,7 @@ public closed record RenderingEvent {
         EventRow.Of<RenderingEvent, RaisedEvent.OfId, TextureMappingsChanged>(rhino_event_flags.texture_mapping_table_changed,
             static raised => raised.Document.Map(document => new TextureMappingsChanged(document, raised.Id))),
         EventRow.Of<RenderingEvent, RaisedEvent.OfRendering, Cloned>(rhino_event_flags.render_window_cloned,
-            static raised => Some(new Cloned(raised.Session, raised.Clone))) with {
+            static raised => Some(new Cloned(raised.Session, raised.Copy))) with {
             Fallback = Some(HostEvent.Of<RenderWindowClonedEventArgs>(static handler => RenderWindow.Cloned += handler, static handler => RenderWindow.Cloned -= handler)
                 .Choose(static args => Some<RenderingEvent>(new Cloned(args.OldSessionId, args.NewSessionId)))),
         },

@@ -98,13 +98,13 @@ using graphics::simulation::Ocean;
 
 namespace graphics::simulation {
 
-// --- [SCENE] ---------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [WAVES]
 
 auto Ocean::scene(const simulation_ocean_sea& sea, double) const -> std::expected<Scene, Failure> {
     return Plan::accepted({.sea = sea, .bands = {}, .side = side_, .time = 0.0}, {}).transform([&] { return Scene{.sea = sea, .bands = simulation_ocean_bands(&sea, side_)}; });
 }
-
-// --- [STEPS] ---------------------------------------------------------------------------
 
 auto Ocean::stepped(Step& step, const Scene& scene, const State&) const -> std::expected<State, Failure> {
     constexpr auto wanted = std::uint64_t{1} << simulation_ocean_role_waves | std::uint64_t{1} << simulation_ocean_role_motion;
@@ -120,12 +120,12 @@ auto Ocean::stepped(Step& step, const Scene& scene, const State&) const -> std::
     });
 }
 
-// --- [FOAM] ----------------------------------------------------------------------------
+// --- [FOAM]
 
 auto Foam::scene(const simulation_foam_scene& stated, double frame) const -> std::expected<Scene, Failure> {
-    constexpr auto remembered = 12.0;
+    constexpr auto remembered = (effect_water_foam_gone + 1) / effect_water_foam_half_life;
     const auto& foam = stated.foam;
-    return Plan::accepted({.foam = foam, .before = {}, .bands = {}, .interval = static_cast<float>(frame), .side = side_}, {}).transform([&] {
+    return Plan::accepted({.foam = foam, .before = {}, .bands = {}, .side = side_, .time = 0.0, .interval = static_cast<float>(frame)}, {}).transform([&] {
         const std::shared_ptr<const Track<Ocean>> ocean = stated.ocean->held.track;
         return Scene{.foam = foam, .ocean = ocean, .needs = {.followed = {ocean}, .memory = static_cast<std::int64_t>(std::ceil(remembered * double{foam.half_life} / frame))}};
     });
@@ -133,49 +133,49 @@ auto Foam::scene(const simulation_foam_scene& stated, double frame) const -> std
 
 auto Foam::stepped(Step& step, const Scene& scene, const State& before) const -> std::expected<State, Failure> {
     const auto sea = step.state(*scene.ocean).transform([](const Ocean::State& held) static { return held; }).value_or(Ocean::State{});
-    const simulation_foam_frame frame{.foam = scene.foam, .before = before.window, .bands = sea.bands, .interval = static_cast<float>(step.moment.interval), .side = side_};
+    const simulation_foam_frame frame{.foam = scene.foam, .before = before.window, .bands = sea.bands, .side = side_, .time = step.moment.end(), .interval = static_cast<float>(step.moment.interval)};
     std::array<Bound, simulation_foam_role_waves + 1U> resources{};
     resources[simulation_foam_role_waves].resource = sea.waves;
-    State next{.frames = before.frames, .window = scene.foam.window};
+    State next{.frames = before.frames, .window = simulation_foam_window(&frame.foam, &frame.bands, frame.side, frame.time)};
     return step.run(Plan::operation(frame, resources, 0U, &next.frames)).transform([&](const std::shared_ptr<const Lease>& lease) {
         next.leases = {lease};
         return std::move(next);
     });
 }
 
-}
+// --- [INTERFACE]
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
-
-auto simulation_ocean_create(simulation_world* world, const simulation_ocean_sea* sea, uint32_t side, simulation_ocean** ocean, void** error) noexcept -> scheduling_status {
+extern "C" auto simulation_ocean_create(simulation_world* world, const simulation_ocean_sea* sea, uint32_t side, simulation_ocean** ocean, void** error) noexcept -> scheduling_status {
     return reported(error, [&] { return created(*world, Ocean{side}, *sea, ocean); });
 }
 
-auto simulation_ocean_edit(simulation_ocean* ocean, const simulation_ocean_sea* sea, void** error) noexcept -> scheduling_status {
+extern "C" auto simulation_ocean_edit(simulation_ocean* ocean, const simulation_ocean_sea* sea, void** error) noexcept -> scheduling_status {
     return reported(error, [&] { return ocean->held.edit(*sea); });
 }
 
-auto simulation_ocean_planes_read(const simulation_ocean* ocean, const simulation_frame* frame, simulation_ocean_planes* planes, void** error) noexcept -> scheduling_status {
+extern "C" auto simulation_ocean_planes_read(const simulation_ocean* ocean, const simulation_frame* frame, simulation_ocean_planes* planes, void** error) noexcept -> scheduling_status {
     return reported(error, [&] {
         return ocean->held.state(*frame).transform([&](const Ocean::State& state) { *planes = {.waves = state.waves, .motion = state.motion, .bands = state.bands, .time = frame->held->time()}; });
     });
 }
 
-auto simulation_ocean_destroy(simulation_ocean* _Nullable ocean) noexcept -> void { std::default_delete<simulation_ocean>{}(ocean); }
+extern "C" auto simulation_ocean_destroy(simulation_ocean* _Nullable ocean) noexcept -> void { std::default_delete<simulation_ocean>{}(ocean); }
 
-auto simulation_foams_create(simulation_world* world, const simulation_foam_scene* scene, uint32_t side, simulation_foams** foams, void** error) noexcept -> scheduling_status {
+extern "C" auto simulation_foams_create(simulation_world* world, const simulation_foam_scene* scene, uint32_t side, simulation_foams** foams, void** error) noexcept -> scheduling_status {
     return reported(error, [&] { return created(*world, Foam{side}, *scene, foams); });
 }
 
-auto simulation_foams_edit(simulation_foams* foams, const simulation_foam_scene* scene, void** error) noexcept -> scheduling_status {
+extern "C" auto simulation_foams_edit(simulation_foams* foams, const simulation_foam_scene* scene, void** error) noexcept -> scheduling_status {
     return reported(error, [&] { return foams->held.edit(*scene); });
 }
 
-auto simulation_foams_planes_read(const simulation_foams* foams, const simulation_frame* frame, simulation_foam_planes* planes, void** error) noexcept -> scheduling_status {
+extern "C" auto simulation_foams_planes_read(const simulation_foams* foams, const simulation_frame* frame, simulation_foam_planes* planes, void** error) noexcept -> scheduling_status {
     return reported(error, [&] {
         return foams->held.state(*frame).transform(
-            [&](const Foam::State& state) { *planes = {.cover = static_cast<id<MTLTexture>>(state.frames.resource(simulation_foam_role_cover)), .window = state.window}; });
+            [&](const Foam::State& state) { *planes = {.age = static_cast<id<MTLTexture>>(state.frames.resource(simulation_foam_role_age)), .window = state.window}; });
     });
 }
 
-auto simulation_foams_destroy(simulation_foams* _Nullable foams) noexcept -> void { std::default_delete<simulation_foams>{}(foams); }
+extern "C" auto simulation_foams_destroy(simulation_foams* _Nullable foams) noexcept -> void { std::default_delete<simulation_foams>{}(foams); }
+
+}

@@ -22,7 +22,6 @@ extern "C" {
 typedef struct rhino_viewport_edit {
     const CRhinoViewport* _Nullable state;
     const ON_Viewport* _Nullable projection;
-    const bool* _Nullable construction_z_axis;
     bool records_projection;
     uint8_t reserved[7];
 } rhino_viewport_edit;
@@ -67,7 +66,7 @@ typedef struct rhino_view_aids {
 
 // --- [VIEWPORTS]
 
-[[gnu::nothrow]] rhino_status rhino_viewport_edit_apply(uint32_t document, rhino_uuid viewport, const rhino_viewport_edit* edit);
+[[gnu::nothrow]] rhino_status rhino_viewport_edit_apply(CRhinoViewport* viewport, const rhino_viewport_edit* edit);
 
 [[gnu::nothrow]] rhino_status rhino_viewport_settings_add(rhino_session* session, const rhino_viewport_settings* settings, rhino_handle* handle);
 

@@ -5,10 +5,7 @@ name    = "rasm-bench-records"
 version = "0.1.0"
 
 dependencies = [
-    "expression",
-    "msgspec",
     "numpy",
-    "pytest",
     "rasm-records",
     "rasm-testing",
 ]

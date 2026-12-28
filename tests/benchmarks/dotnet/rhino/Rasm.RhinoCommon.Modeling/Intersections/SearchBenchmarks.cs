@@ -22,17 +22,18 @@ public class SearchBenchmarks {
     [GlobalSetup]
     public void Prepare() {
         Seq<BoundingBox> boxes = toSeq(DeterministicFixtures.CreateBoundingBoxes(Elements));
-        ImmutableArray<SearchRegion> regions = new DeterministicLcg(320u).Generate<SearchRegion>(Queries, (rng, index) => {
+        Random random = new(320);
+        Seq<SearchRegion> regions = toSeq(Enumerable.Range(0, Queries)).Map(SearchRegion (index) => {
             Point3d center = boxes[index * Elements / Queries].Center;
-            (double reach, DeterministicLcg next) = rng.NextRange(5d, 25d);
+            double reach = double.Lerp(5d, 25d, random.NextDouble());
             Vector3d radius = new(reach, reach, reach);
-            return (new BoundingBox(center - radius, center + radius), next);
-        }).Items;
-        _search = Search.Within(boxes, toSeq(regions));
-        _expected = toSeq(regions.Select(region => region switch {
+            return new BoundingBox(center - radius, center + radius);
+        }).Strict();
+        _search = Search.Within(boxes, regions);
+        _expected = regions.Map(region => region switch {
             BoundingBox query => Matching(box => BoundingBox.Intersection(box, query).IsValid),
             Sphere query => Matching(box => box.MinimumDistanceTo(query.Center) <= query.Radius),
-        })).Strict();
+        }).Strict();
 
         Seq<int> Matching(Func<BoundingBox, bool> overlaps)
             => toSeq(from box in boxes.Index()

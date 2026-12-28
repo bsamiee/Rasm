@@ -12,6 +12,7 @@
 #include <span>
 
 #include "arguments.hpp"
+#include "data/outcomes/requirements.hpp"
 #include "errors.hpp"
 #include "pixels.h"
 
@@ -77,12 +78,13 @@ auto read_dib_pixels(const CRhinoDib& dib, std::optional<rhino_pixel_format> lay
     -> std::expected<void, Rhino_error>;
 
 inline auto pixel_buffer(const rhino_pixels& pixels) noexcept -> std::expected<Pixel_buffer, Rhino_error> {
-    return require(pixels.region.width >= 0 && pixels.region.height >= 0 && pixels.pixel_size != 0U, Rhino_error::invalid).and_then([&pixels] {
+    return data::outcomes::require(pixels.region.width >= 0 && pixels.region.height >= 0 && pixels.pixel_size != 0U, Rhino_error::invalid).and_then([&pixels] {
         const auto rows = static_cast<std::size_t>(pixels.region.height);
         const auto row_bytes = static_cast<std::size_t>(pixels.region.width) * pixels.pixel_size;
         const auto stride = pixels.stride == 0UZ ? row_bytes : pixels.stride;
         const bool empty = rows == 0UZ || row_bytes == 0UZ;
-        return all(require(row_bytes <= stride, Rhino_error::invalid), require(empty || (row_bytes <= pixels.length && rows - 1UZ <= (pixels.length - row_bytes) / stride), Rhino_error::out_of_range))
+        return data::outcomes::all(data::outcomes::require(row_bytes <= stride, Rhino_error::invalid),
+            data::outcomes::require(empty || (row_bytes <= pixels.length && rows - 1UZ <= (pixels.length - row_bytes) / stride), Rhino_error::out_of_range))
             .and_then([&] { return elements_of(static_cast<std::byte*>(pixels.data), empty ? 0UZ : (rows - 1UZ) * stride + row_bytes); })
             .transform([&](std::span<std::byte> bytes) { return Pixel_buffer{.bytes = bytes, .bounds = {.rows = rows, .row_bytes = row_bytes, .stride = stride}, .bottom_up = pixels.bottom_up}; });
     });

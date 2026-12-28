@@ -8,25 +8,22 @@ namespace Rasm.RhinoCommon.Documents.Tests.Events;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
+[Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
 public sealed class ReadModelTests {
     [Fact]
-    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
-    public async Task AChangeDuringTheInitialReadCannotFallBetweenReadingAndSubscribing() {
+    public async Task AChangeDuringTheInitialReadIsReadAgainBeforeAnyoneSeesAValue() {
         Atom<uint> marks = Atom(0u);
+        Atom<int> reads = Atom(0);
         ReadModel<int> model = new(HostEvent.Of(marks), doc =>
-            from count in IO.lift(() => doc.Objects.Count)
-            from added in when(count is 0, IO.lift(() => doc.Objects.AddPoint(Point3d.Origin))
-                .Bind(_ => marks.SwapIO(_ => doc.RuntimeSerialNumber)).Map(unit)).As()
-            select count);
+            from ordinal in reads.SwapIO(static value => value + 1)
+            from changed in when(ordinal is 1, marks.SwapIO(_ => doc.RuntimeSerialNumber).Map(unit) >> MainLoop.Turn).As()
+            select ordinal);
 
-        (int expected, Option<int> visible) = await RhinoHost.RunAsync(RhinoHost.Bound(RhinoHost.Headless(doc =>
-            model.In(doc).Map(live => (doc.Objects.Count, live.Value)))));
-        Assert.Equal(1, expected);
-        Assert.Equal(Some(expected), visible);
+        Option<int> visible = await RhinoHost.RunAsync(RhinoHost.Bound(RhinoHost.Headless(doc => model.In(doc).Map(static live => live.Value))));
+        Assert.Equal((2, Some(2)), (reads.Value, visible));
     }
 
     [Fact]
-    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     public async Task OnlyVisibleReadersShareOneRefreshPerTurnForTheirDocument() {
         Atom<uint> marks = Atom(0u);
         Atom<int> reads = Atom(0);
@@ -53,24 +50,6 @@ public sealed class ReadModelTests {
     }
 
     [Fact]
-    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
-    public async Task AReopeningReadCannotOverwriteTheRefreshDeliveredBeforeItReturns() {
-        Atom<uint> marks = Atom(0u);
-        Atom<int> reads = Atom(0);
-        ReadModel<int> model = new(HostEvent.Of(marks), doc =>
-            from ordinal in reads.SwapIO(static value => value + 1)
-            from nested in when(ordinal is 2, marks.SwapIO(_ => doc.RuntimeSerialNumber).Map(unit) >> MainLoop.Turn).As()
-            select ordinal);
-
-        Option<int> visible = await RhinoHost.RunAsync(RhinoHost.Bound(RhinoHost.Headless(doc =>
-            from initial in model.In(doc).Bracket()
-            from reopened in model.In(doc)
-            select reopened.Value)));
-        Assert.Equal((3, Some(3)), (reads.Value, visible));
-    }
-
-    [Fact]
-    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     public async Task ACaughtInitialReadFailureLeavesNoWatcherInTheOpenScope() {
         Atom<int> listeners = Atom(0);
         HostEvent<uint> marks = HostEvent.Of<uint>(_ => listeners.Swap(static n => n + 1), _ => listeners.Swap(static n => n - 1));
@@ -84,7 +63,6 @@ public sealed class ReadModelTests {
     }
 
     [Fact]
-    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     public async Task AReaderKeepsRefreshingAfterTheSessionThatReadFirstCloses() {
         Atom<uint> marks = Atom(0u);
         ReadModel<int> model = new(HostEvent.Of(marks), static doc => IO.lift(() => doc.Objects.Count));
@@ -101,23 +79,16 @@ public sealed class ReadModelTests {
     }
 
     [Fact]
-    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     public async Task AFailedRefreshKeepsTheLastPublishedValueUntilTheNextReadableChange() {
         Atom<uint> marks = Atom(0u);
+        Atom<Option<int>> depth = Atom(Some(3));
         Atom<Seq<Transition<int>>> changes = Atom(Seq<Transition<int>>());
-        ReadModel<int> model = new(HostEvent.Of(marks), doc =>
-            IO.lift(() => parseInt(doc.Strings.GetValue("Depth")).ToFin(Fault.Of(RhinoReason.Unreadable, "Depth"))));
+        ReadModel<int> model = new(HostEvent.Of(marks), _ => IO.lift(() => depth.Value.ToFin(Fault.Of(RhinoReason.Unreadable, nameof(depth)))));
 
         await RhinoHost.RunAsync(RhinoHost.Bound(RhinoHost.Headless(doc =>
-            from seeded in IO.lift(() => doc.Strings.SetString("Depth", "3"))
             from subscribed in model.Changed(doc).Subscribe(change => changes.Swap(rows => rows.Add(change)))
-            from broken in IO.lift(() => doc.Strings.SetString("Depth", "?"))
-            from posted in marks.SwapIO(_ => doc.RuntimeSerialNumber)
-            from failed in MainLoop.Turn
-            from reset in marks.SwapIO(static _ => 0u)
-            from corrected in IO.lift(() => doc.Strings.SetString("Depth", "17")).OnMainThread
-            from next in marks.SwapIO(_ => doc.RuntimeSerialNumber).OnMainThread
-            from delivered in MainLoop.Turn
+            from read in Seq(Option<int>.None, Some(17)).MapM(next =>
+                (depth.SwapIO(_ => next).Map(unit) >> marks.SwapIO(_ => doc.RuntimeSerialNumber).Map(unit)).OnMainThread >> MainLoop.Turn)
             select unit)));
 
         Assert.Equal(new Transition<int>(3, 17), Assert.Single(changes.Value));

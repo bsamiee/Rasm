@@ -5,7 +5,7 @@ using Rasm.Editing;
 using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Widgets.Details;
+using Rasm.RhinoCommon.Widgets.Callouts;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.RhinoCommon.Widgets.Pictures;

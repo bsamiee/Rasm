@@ -8,7 +8,7 @@ from types import MappingProxyType
 from typing import ClassVar, override, Self, TYPE_CHECKING
 
 import bpy
-from expression import Ok, Option, Some
+from expression import Ok, Some
 import msgspec.structs
 
 from rasm.datablocks.ids.ownership import OwnershipTag
@@ -23,12 +23,6 @@ if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
 # --- [TYPES] ----------------------------------------------------------------------------
-
-
-class Membered(msgspec.Struct, frozen=True, kw_only=True):
-    """Record holding RNA members by data path."""
-
-    members: Mapping[str, Value] = MappingProxyType({})
 
 
 class SocketMap(msgspec.Struct, frozen=True, kw_only=True):
@@ -153,13 +147,13 @@ class EditorSettings(NodeSettings, frozen=True, kw_only=True):
 
     @override
     def apply(self, live: bpy.types.Node, namespace: str, _scope: ExitStack | None, rollback: ExitStack, /) -> Outcome[None]:
-        return self.drawn(partial(Ok, live), rollback).bind(lambda _: stamped_mark(namespace, live, Some(self.stamp)))
+        return self.drawn(partial(Ok, live), rollback).bind(lambda _: stamped_mark(namespace, live, self.stamp))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def stamped_mark(namespace: str, live: bpy.types.Node, content: Option[ContentHash]) -> Outcome[None]:
+def stamped_mark(namespace: str, live: bpy.types.Node, content: ContentHash | None) -> Outcome[None]:
     """Updates the declaration stamp on an owned node."""
     return (
         OwnershipTag

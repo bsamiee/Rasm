@@ -12,9 +12,8 @@ from numpy.typing import NDArray
 
 from rasm.compositing.color.transforms import AXES, extreme, nonnegative, preserved, spanned
 from rasm.nodes.expressions.conditions import where
-from rasm.nodes.expressions.matrices import combine_matrix, invert_matrix, transform_direction
-from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, mix, positive, vector_math, vector_rotate
-from rasm.nodes.groups.functions import node_group
+from rasm.nodes.expressions.values import combine_matrix, combine_xyz, Expr, Input, invert_matrix, math, mix, positive, transform_direction, vector_math, vector_rotate
+from rasm.nodes.groups.definitions import node_group
 from rasm.rasters.color.processors import GRAY, Stops
 from rasm.records.fields import Unit
 
@@ -23,7 +22,7 @@ from rasm.records.fields import Unit
 # --- [CURVES]
 
 
-class ToneCurve(msgspec.Struct, frozen=True, kw_only=True):
+class ToneScale(msgspec.Struct, frozen=True, kw_only=True):
     """Curve every rendering channel takes from scene light to display light."""
 
     @abstractmethod
@@ -35,7 +34,7 @@ class ToneCurve(msgspec.Struct, frozen=True, kw_only=True):
         return combine_xyz(*(self.response(light[axis]) for axis in AXES))
 
 
-class Sigmoid(ToneCurve, frozen=True, kw_only=True):
+class Sigmoid(ToneScale, frozen=True, kw_only=True):
     """Log-logistic curve holding middle gray in place between black and display white."""
 
     contrast: Annotated[Input[float], msgspec.Meta(ge=0.1, le=10.0, description="Slope at middle gray", extra={"usual": (0.5, 3.0)})] = 1.5
@@ -49,7 +48,7 @@ class Sigmoid(ToneCurve, frozen=True, kw_only=True):
         return sigmoid(level, self)
 
 
-class PiecewisePower(ToneCurve, frozen=True, kw_only=True):
+class PiecewisePower(ToneScale, frozen=True, kw_only=True):
     """Hable's toe, straight and shoulder segments."""
 
     toe_strength: Annotated[Input[Unit], msgspec.Meta(description="Depth of the toe below the straight segment")] = 0.5
@@ -65,7 +64,7 @@ class PiecewisePower(ToneCurve, frozen=True, kw_only=True):
         return piecewise_power(level, self)
 
 
-class Logarithmic(ToneCurve, frozen=True, kw_only=True):
+class Drago(ToneScale, frozen=True, kw_only=True):
     """Drago's logarithm, its base rising from 2 in black to 10 at scene white."""
 
     bias: Annotated[Input[float], msgspec.Meta(ge=0.5, le=1.0, description="How early the base rises, lower for brighter shadows")] = 0.85
@@ -78,7 +77,7 @@ class Logarithmic(ToneCurve, frozen=True, kw_only=True):
         return logarithm(level, self)
 
 
-class Reinhard(ToneCurve, frozen=True, kw_only=True):
+class Reinhard(ToneScale, frozen=True, kw_only=True):
     """Reinhard's photographic curve with scene white reaching display white."""
 
     white: Annotated[Input[Stops], msgspec.Meta(description="Scene white in stops from 1.0, a straight line at 0")] = 4.0
@@ -89,7 +88,7 @@ class Reinhard(ToneCurve, frozen=True, kw_only=True):
         return level / (level + 1.0) * (level / math("POWER", 2.0, self.white * 2.0) + 1.0)
 
 
-class Hable(ToneCurve, frozen=True, kw_only=True):
+class Hable(ToneScale, frozen=True, kw_only=True):
     """Hable's curve from Uncharted 2, each segment under its own coefficient."""
 
     shoulder: Annotated[Input[float], msgspec.Meta(ge=0.001, le=0.5, description="Shoulder strength")] = 0.15
@@ -227,7 +226,7 @@ def piecewise_power(level: Expr, curve: PiecewisePower = PiecewisePower()) -> Ex
 
 
 @node_group(bpy.types.CompositorNodeTree)
-def logarithm(level: Expr, curve: Logarithmic = Logarithmic()) -> Expr:
+def logarithm(level: Expr, curve: Drago = Drago()) -> Expr:
     """Drago's adaptive logarithm mapping scene white to display white."""
     white, clipped = math("POWER", 2.0, curve.white), positive(level)
 
@@ -255,4 +254,4 @@ def hable(level: Expr, curve: Hable = Hable()) -> Expr:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Hable", "Logarithmic", "Neutral", "PiecewisePower", "Reinhard", "Rendering", "Sigmoid", "ToneCurve"]
+__all__ = ["Drago", "Hable", "Neutral", "PiecewisePower", "Reinhard", "Rendering", "Sigmoid", "ToneScale"]

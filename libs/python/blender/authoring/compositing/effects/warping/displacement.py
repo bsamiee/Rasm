@@ -6,17 +6,18 @@ from pathlib import Path
 from typing import Annotated, Final, override
 
 import bpy
-from expression import Ok, Some
+from expression import Ok
 import msgspec
 import PyOpenColorIO
 
-from rasm.compositing.effects.color.exposure import LATER, later
-from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, DerivedInputs, Mix
+from rasm.compositing.effects.color.exposure import LATER, UNDER_EXPOSURE
+from rasm.compositing.effects.declaration import CompositorEffect, Mix
 from rasm.compositing.effects.graphs import GraphInputs
-from rasm.compositing.operations.coordinates import dimensions, uv_mapped, WarpSampling
-from rasm.compositing.operations.filters import blurred, gradient
+from rasm.compositing.effects.warping.warps import Warp
+from rasm.compositing.operations.coordinates import dimensions, uv_mapped
+from rasm.compositing.operations.filters import blurred, slope
 from rasm.compositing.operations.masks import luminance
-from rasm.compositing.operations.motion import Clock, hashed, Oscillation
+from rasm.compositing.operations.motion import Clock, Oscillation, random_values
 from rasm.compositing.operations.procedural import Perlin, TextureBasis
 from rasm.compositing.panels.fields import FilePath
 from rasm.datablocks.rna.enums import DescribedEnum
@@ -32,14 +33,13 @@ from rasm.rasters.color.processors import GRAY
 from rasm.rasters.sampling.noise import Seed, stream
 from rasm.records.faults import Outcome
 from rasm.records.fields import NonNegative, Unit
-from rasm.render.view_layers.passes import PassRequest
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 # --- [TWIRL]
 
 
-class Twirl(CompositorRecord, frozen=True, kw_only=True):
+class Twirl(Warp, frozen=True, kw_only=True):
     """Winds the picture around a point, most at the middle."""
 
     angle: Annotated[Input[float], msgspec.Meta(description="Counterclockwise turn at the middle", extra={"unit": "rad", "usual": (-6.3, 6.3)})] = pi
@@ -47,20 +47,17 @@ class Twirl(CompositorRecord, frozen=True, kw_only=True):
     falloff: Annotated[Input[NonNegative], msgspec.Meta(description="How far out the turn stays strong", extra={"usual": (0.2, 4.0)})] = 1.0
     center: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Middle in frame fractions")] = (0.5, 0.5)
     arms: Annotated[Input[int], msgspec.Meta(ge=0, description="Sectors that turn while those between them stay, all turning at 0")] = 0
-    arm_offset: Annotated[Input[float], msgspec.Meta(description="Turn of the sectors", extra={"unit": "rad"})] = 0.0
-    sampling: WarpSampling = WarpSampling()
+    rotation: Annotated[Input[float], msgspec.Meta(description="Turn of the sectors", extra={"unit": "rad"})] = 0.0
 
     @override
-    def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
+    def read_from(self, inputs: GraphInputs, /) -> Outcome[Expr]:
         """Turns each point back by the angle its distance leaves."""
         frame = inputs.space
-        arm = frame.point - vector_math("MULTIPLY", self.center, frame.extent)
+        arm = frame.about(self.center)
         reach = math("POWER", vector_math("LENGTH", arm) / self.radius, math("DIVIDE", 1.0, self.falloff))
-        sector = math("COSINE", (math("ARCTAN2", arm["Y"], arm["X"]) - self.arm_offset) * self.arms) * 0.5 + 0.5
+        sector = math("COSINE", (math("ARCTAN2", arm["Y"], arm["X"]) - self.rotation) * self.arms) * 0.5 + 0.5
         turn = smoothstep(math("SUBTRACT", 1.0, reach, clamp=True)) * sector * self.angle
-        return Ok(self.sampling.warped(inputs.color, arm - vector_rotate(arm, -turn), frame))
-
-    requested = PassRequest(precise=True)
+        return Ok(frame.shifted(arm - vector_rotate(arm, -turn)))
 
 
 # --- [WAVES]
@@ -89,7 +86,7 @@ class Crests(msgspec.Struct, frozen=True):
     circular: Expr
 
 
-class WaveWarp(CompositorRecord, frozen=True, kw_only=True):
+class WaveWarp(Warp, frozen=True, kw_only=True):
     """Ripples the picture with straight or round waves, traveling if the clock runs."""
 
     amplitude: Annotated[Input[NonNegative], msgspec.Meta(description="Farthest shift over greater frame side", extra={"usual": (0.002, 0.05)})] = 0.02
@@ -104,85 +101,76 @@ class WaveWarp(CompositorRecord, frozen=True, kw_only=True):
     variation: WaveVariation = WaveVariation()
     oscillation: Oscillation = Oscillation(clock=Clock(speed=0.7968))
     seed: Input[Seed] = 0
-    sampling: WarpSampling = WarpSampling()
 
     @override
-    def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
+    def read_from(self, inputs: GraphInputs, /) -> Outcome[Expr]:
         """Sums the shifts of every wave, then pushes the picture along the front."""
         frame = inputs.space
-        outward = frame.point - vector_math("MULTIPLY", self.center, frame.extent)
+        outward = frame.about(self.center)
         distance, spoke = vector_math("LENGTH", outward), vector_math("NORMALIZE", outward)
         tangent, dying = combine_xyz(-spoke["Y"], spoke["X"]), math("MAXIMUM", 1.0 - distance / self.radius, 0.0)
         several, others = math("GREATER_THAN", self.count, 1.0), math("MAXIMUM", math("SUBTRACT", self.count, 1.0), 1.0)
 
         def crest(index: Expr, held: Crests) -> Crests:
-            draw = hashed(self.seed, float(stream(WaveWarp)), 0.0, index)
+            draw = random_values(self.seed, float(stream(WaveWarp)), 0.0, index)
             wavelength = (1.0 - draw["Red"] * self.variation.wavelength) * self.wavelength
             amplitude = (1.0 - draw["Green"] * self.variation.amplitude) * self.amplitude / self.count
             heading = math("MULTIPLY_ADD", (index / others - 0.5) * several, self.spread, self.direction)
             along, start = combine_xyz(math("COSINE", heading), math("SINE", heading)), draw["Blue"] * several
-            straight, ring = self.oscillation.levels(vector_math("DOT_PRODUCT", frame.point - frame.extent * 0.5, along) / wavelength + start, distance / wavelength + start)
+            straight, ring = self.oscillation.levels(vector_math("DOT_PRODUCT", frame.about(), along) / wavelength + start, distance / wavelength + start)
             return Crests(
                 linear=held.linear + vector_math("SCALE", combine_xyz(-along["Y"], along["X"]), amplitude * (straight * 2.0 - 1.0)), circular=held.circular + amplitude * (ring * 2.0 - 1.0) * dying
             )
 
-        crests = repeat_zone(self.count, Crests(linear=combine_xyz(), circular=positive(0.0)), crest, key=Some("waves"))
+        crests = repeat_zone(self.count, Crests(linear=combine_xyz(), circular=positive(0.0)), crest, key="waves")
         ways = {WaveFront.RADIAL: spoke, WaveFront.ZIGZAG: tangent, WaveFront.POND: (spoke + tangent) * 0.5**0.5}
         shift = menu_switch(self.front, {WaveFront.LINEAR: crests.linear, **{front: vector_math("SCALE", way, crests.circular) for front, way in ways.items()}})
-        return Ok(self.sampling.warped(inputs.color, vector_math("MULTIPLY", shift, self.axes), frame))
-
-    requested = PassRequest(precise=True)
+        return Ok(frame.shifted(vector_math("MULTIPLY", shift, self.axes)))
 
 
 # --- [TURBULENCE]
 
 
-class TurbulentDisplace(CompositorRecord, frozen=True, kw_only=True):
+class TurbulentDisplace(Warp, frozen=True, kw_only=True):
     """Pushes the picture about by a drifting texture, as heat haze or water does."""
 
     amplitude: Annotated[Input[NonNegative], msgspec.Meta(description="Farthest shift over greater frame side", extra={"usual": (0.002, 0.05)})] = 0.02
     axes: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Strength of the shift sideways and upward")] = (1.0, 1.0)
-    texture: Annotated[TextureBasis, msgspec.Meta(description="Texture that pushes the picture")] = TextureBasis(perlin=Perlin(texture=Noise(noise_dimensions="4D", scale=2.0)))
-    seed: Input[Seed] = 0
-    clock: Clock = Clock(speed=0.4992)
-    sampling: WarpSampling = WarpSampling()
+    texture: Annotated[TextureBasis, msgspec.Meta(description="Texture that pushes the picture")] = TextureBasis(
+        perlin=Perlin(texture=Noise(noise_dimensions="4D", scale=2.0)), clock=Clock(speed=0.4992)
+    )
 
     @override
-    def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
+    def read_from(self, inputs: GraphInputs, /) -> Outcome[Expr]:
         """Reads one pattern for each axis, its middle leaving the picture where it is."""
         frame = inputs.space
         streams = (stream(TurbulentDisplace, 0), stream(TurbulentDisplace, 1))
-        (across, _), (up, _) = self.texture.patterns(frame.point, self.clock.time(), self.seed, streams=streams)
+        (across, _), (up, _) = self.texture.patterns(frame.point, streams=streams)
         shift = vector_math("MULTIPLY", combine_xyz(across * 2.0 - 1.0, up * 2.0 - 1.0), self.axes)
-        return Ok(self.sampling.warped(inputs.color, vector_math("SCALE", shift, self.amplitude), frame))
-
-    requested = PassRequest(precise=True)
+        return Ok(frame.shifted(vector_math("SCALE", shift, self.amplitude)))
 
 
 # --- [BULGE]
 
 
-class Bulge(CompositorRecord, frozen=True, kw_only=True):
+class Bulge(Warp, frozen=True, kw_only=True):
     """Swells or pinches a round part of the picture."""
 
     amount: Annotated[Input[float], msgspec.Meta(ge=-1.0, le=1.0, description="Swelling above zero, pinching below")] = 0.5
     radius: Annotated[Input[NonNegative], msgspec.Meta(description="Radius of the part over greater frame side")] = 0.25
     center: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Middle in frame fractions")] = (0.5, 0.5)
     axes: Annotated[Input[tuple[Unit, Unit]], msgspec.Meta(description="Strength sideways and upward, one of them at 0 making a cylinder")] = (1.0, 1.0)
-    sampling: WarpSampling = WarpSampling()
 
     @override
-    def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
+    def read_from(self, inputs: GraphInputs, /) -> Outcome[Expr]:
         """Moves each distance from the middle toward its place on a sphere."""
         frame = inputs.space
-        arm = vector_math("MULTIPLY", frame.point - vector_math("MULTIPLY", self.center, frame.extent), self.axes)
+        arm = vector_math("MULTIPLY", frame.about(self.center), self.axes)
         distance = vector_math("LENGTH", arm) / self.radius
         inside = math("MINIMUM", distance, 1.0)
         target = switch(math("LESS_THAN", self.amount, 0.0), math("ARCSINE", inside) * (2.0 / pi), math("SINE", inside * (pi / 2.0)))
         share = (target - inside) / inside * (distance < 1.0) * math("ABSOLUTE", self.amount)
-        return Ok(self.sampling.warped(inputs.color, vector_math("SCALE", arm, -share), frame))
-
-    requested = PassRequest(precise=True)
+        return Ok(frame.shifted(vector_math("SCALE", arm, -share)))
 
 
 # --- [MAP]
@@ -204,20 +192,20 @@ class MapTile(msgspec.Struct, frozen=True, kw_only=True):
     size: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Width and height of one copy over greater frame side")] = (1.0, 1.0)
 
 
-class DisplacementMap(CompositorRecord, frozen=True, kw_only=True):
+class DisplacementMap(Warp, frozen=True, kw_only=True):
     """Shifts the picture by the colors of an image, or by its own brightness."""
 
-    amount: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Farthest shift sideways and upward as a share of the frame", extra={"usual": (-0.1, 0.1)})] = (0.02, 0.02)
+    amplitude: Annotated[Input[float], msgspec.Meta(description="Farthest shift over greater frame side, the other way below 0", extra={"usual": (-0.1, 0.1)})] = 0.02
+    axes: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Strength of the shift sideways and upward")] = (1.0, 1.0)
     image: Annotated[FilePath | None, Fixed, msgspec.Meta(description="Image that shifts the picture, the picture itself without one")] = None
     reading: Annotated[MapReading, Fixed, msgspec.Meta(description="What the colors of the map mean")] = MapReading.LUMINANCE
     rotation: Annotated[Input[float], msgspec.Meta(description="Turn of the map and of the shift", extra={"unit": "rad"})] = 0.0
-    softness: Annotated[Input[NonNegative], msgspec.Meta(description="Blur radius of the map's brightness over greater frame side")] = 0.015
+    blur: Annotated[Input[NonNegative], msgspec.Meta(description="Blur radius of the map's brightness over greater frame side")] = 0.015
     tile: MapTile = MapTile()
-    sampling: WarpSampling = WarpSampling()
 
     @override
-    def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
-        """Lays the map over the frame and turns its colors into shifts, or into places to read."""
+    def read_from(self, inputs: GraphInputs, /) -> Outcome[Expr]:
+        """Lays the map over the frame and turns its colors into shifts, or into the places themselves."""
         frame, color, turn, tile = inputs.space, inputs.color, self.rotation, self.tile
         data = self.reading in {MapReading.RED_GREEN, MapReading.ST_MAP}
         plane = color if self.image is None else image_texture(FileImage(path=Path(self.image), settings=ImageSettings(colorspace=PyOpenColorIO.ROLE_DATA) if data else ImageSettings()))
@@ -228,18 +216,15 @@ class DisplacementMap(CompositorRecord, frozen=True, kw_only=True):
             place = vector_math("ADD", switch(tile.use, local / frame.extent, vector_math("FRACTION", local / tile.size)), (0.0, 0.0, 1.0))
             return uv_mapped(image, frame.sampled(place) if self.image is None else place, extension=("Extend", "Extend"), socket_type=socket_type)
 
-        def shifted(field: Expr, coverage: Input[float] = 1.0) -> Expr:
-            return self.sampling.warped(color, field, frame, coverage=coverage)
-
         def pushed(field: Expr) -> Expr:
-            return shifted(vector_rotate(vector_math("MULTIPLY", vector_math("MULTIPLY", field, self.amount), frame.extent), turn))
+            return frame.shifted(vector_rotate(vector_math("SCALE", vector_math("MULTIPLY", field, self.axes), self.amplitude), turn))
 
         def leveled(level: Expr) -> Expr:
-            blur = vector_math("MULTIPLY", dimensions(plane), vector_math("DIVIDE", combine_xyz(self.softness, self.softness), switch(tile.use, frame.extent, tile.size)))
-            height = blurred(luma_height(level, inputs.input(LATER)), blur, socket_type=bpy.types.NodeSocketFloat)
+            radius = vector_math("MULTIPLY", dimensions(plane), vector_math("DIVIDE", combine_xyz(self.blur, self.blur), switch(tile.use, frame.extent, tile.size)))
+            height = blurred(luma_height(level, inputs.input(LATER)), radius, socket_type=bpy.types.NodeSocketFloat)
             laid = read(height, bpy.types.NodeSocketFloat)
             if self.reading is MapReading.SLOPE:
-                return pushed(gradient(laid, frame, 1.0 / frame.greater))
+                return pushed(slope(laid, frame, 1.0 / frame.greater))
             held = laid * 2.0 - 1.0
             return pushed(combine_xyz(held, held))
 
@@ -251,9 +236,7 @@ class DisplacementMap(CompositorRecord, frozen=True, kw_only=True):
                 return Ok(pushed(combine_xyz(texel["Red"] * 2.0 - 1.0, texel["Green"] * 2.0 - 1.0)))
             case MapReading.ST_MAP:
                 texel = read(plane)
-                return Ok(shifted(frame.point - vector_rotate(vector_math("MULTIPLY", combine_xyz(texel["Red"], texel["Green"]), frame.extent), turn), texel["Blue"]))
-
-    requested = PassRequest(precise=True)
+                return Ok(frame.shifted(frame.point - vector_rotate(vector_math("MULTIPLY", combine_xyz(texel["Red"], texel["Green"]), frame.extent), turn), texel["Blue"]))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -278,8 +261,7 @@ displacement_map: Final = CompositorEffect(
     category="Transform",
     mix=Mix.RESULT,
     synonyms=("displace", "displacement", "st map", "uv map", "distortion map", "refraction", "bubbles", "luma displacement", "emboss warp"),
-    derives=(DerivedInputs(sockets=(LATER,)),),
-    animates=later,
+    derives=(UNDER_EXPOSURE,),
 )
 
 # --- [EXPORTS] --------------------------------------------------------------------------

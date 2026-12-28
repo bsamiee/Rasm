@@ -28,7 +28,7 @@ Files of the Swift workspace and the change each owns:
 |  [18]   | `libs/swift/graphics/MetalShaderPlugin/`                  | Build tool plugin planning each target's `default.metallib`                 |
 |  [19]   | `libs/swift/graphics/MetalCompiler/`                      | Executable compiling the metallib and decoding `MTL_*` rows                 |
 |  [20]   | `libs/swift/system/InterfaceDigestPlugin/`                | Build tool plugin writing each linked CMake library's interface digest      |
-|  [21]   | `libs/swift/graphics/PresetsPlugin/`                      | Build tool plugin writing the looks of native folders as Swift constants    |
+|  [21]   | `libs/swift/graphics/PresetsPlugin/`                      | Build tool plugin writing the looks and controls of native records as Swift |
 |  [22]   | `tests/support/swift/{Fixtures,TestSupport}/`             | Test data, and Swift Testing traits with peers, clocks and view rendering   |
 |  [23]   | `tests/benchmarks/swift/{headless,metal}/Package.swift`   | Benchmark packages, each resolving into its own `Package.resolved`          |
 |  [24]   | `libs/swift/macos/DarwinExports/Package.swift`            | Dynamic library package with its C header module and suites                 |
@@ -49,14 +49,14 @@ Layout rules:
 
 Sources of each tool and variable:
 
-| [INDEX] | [SOURCE]                        | [SUPPLIES]                                                                                       |
-| :-----: | :------------------------------ | :----------------------------------------------------------------------------------------------- |
-|  [01]   | Xcode `xcode-select` selects    | `xcodebuild` and the SwiftPM it embeds, `metal`, `xcprojformatter`, `notarytool`, SDK            |
-|  [02]   | Forge `swift` row of `swift`    | Swift toolchain bundle `TOOLCHAINS` and `EXTERNAL_TOOLCHAINS_DIR` select, host libraries patched |
-|  [03]   | Environments `base` and `swift` | `CACHE_DIR`, `ARTIFACTS_DIR`, `SWIFT_BACKTRACE`, `NODE_SEA_EXECUTABLE`                           |
-|  [04]   | Environment `native-build`      | `XCODE_XCCONFIG_FILE`, `LIBCXX_HEADERS`; Forge `cpp` row: `SDKROOT`, `Package.swift`'s `MACOSX_DEPLOYMENT_TARGET`  |
-|  [05]   | Environment `apple`             | Forge's patched `swiftlint` and `metal-analyzer`, `app-store-connect`, `rclone`, Sparkle tools   |
-|  [06]   | Shell `default` `editorTools`   | `clangd`, Forge's patched `metal-analyzer` and `swiftlint`, run with the shell environment       |
+| [INDEX] | [SOURCE]                        | [SUPPLIES]                                                                                                        |
+| :-----: | :------------------------------ | :---------------------------------------------------------------------------------------------------------------- |
+|  [01]   | Xcode `xcode-select` selects    | `xcodebuild` and the SwiftPM it embeds, `metal`, `xcprojformatter`, `notarytool`, SDK                             |
+|  [02]   | Forge `swift` row of `swift`    | Swift toolchain bundle `TOOLCHAINS` and `EXTERNAL_TOOLCHAINS_DIR` select, host libraries patched                  |
+|  [03]   | Environments `base` and `swift` | `CACHE_DIR`, `ARTIFACTS_DIR`, `SWIFT_BACKTRACE`, `NODE_SEA_EXECUTABLE`                                            |
+|  [04]   | Environment `native-build`      | `XCODE_XCCONFIG_FILE`, `LIBCXX_HEADERS`; Forge `cpp` row: `SDKROOT`, `Package.swift`'s `MACOSX_DEPLOYMENT_TARGET` |
+|  [05]   | Environment `apple`             | Forge's patched `swiftlint` and `metal-analyzer`, `app-store-connect`, `rclone`, Sparkle tools                    |
+|  [06]   | Shell `default` `editorTools`   | `clangd`, Forge's patched `metal-analyzer` and `swiftlint`, run with the shell environment                        |
 
 On macOS the default shell includes `apple`, a shell of its own with Swift, C++ and TypeScript tools.
 - `swift`, `swift format`, and compilers `xcodebuild` runs come from the toolchain bundle, and other Swift tools go in environment `apple`
@@ -86,6 +86,9 @@ Declaration rules:
 - Shader targets take `plugins: ["MetalShaderPlugin"]`. A target with shaders of its own holds them in `Metal/` and excludes `Metal`
 - `InterfaceDigestPlugin` computes each dynamic library’s expected digest from its public headers and the local includes they reach. Pass it to the resolver before reading the function table
 - `PresetsPlugin` gives a target the looks its C modules state in JSON, as `<record>.<look>` and the list `<record>.presets`. A module comes from the lowest target that depends on it
+- On a C++ target the plugin writes `limits.cpp`, the ranges its headers state, which its plans refuse by
+- It also gives each annotated C record without a pointer `NativeRecord` of `Rendering`, and one with a pointer `ListedRecord`. `<record>.parameter(\.<member>)` holds the range, unit and meaning its header states
+- Lowering a record holds its numbers to those ranges, and `refusals` of a record, an effect or a chain names each one that was outside. A native plan refuses them, so an effect hands it `record.held`
 - App library targets exclude what the app project or another tool builds (`icons`, `server`, `Info.plist`, entry files, helpers)
 - Remote requirements take `from:` or `.upToNextMinor(from:)`, the forms `upgrade` moves, and `exact:` and `revision:` pins stay where they are
 - Pins at `revision:` hold an upstream fix no tag carries, and return to `from:` at the first tag holding it
@@ -123,12 +126,12 @@ Each setting has one owning file:
 |  [05]   | Compilation cache, prefix mapping, architecture, Release size | `xcode.xcconfig`                                                 |
 |  [06]   | Deployment target of Xcode targets                            | `xcode.xcconfig`                                                 |
 |  [07]   | Deployment target of SwiftPM packages                         | `.macOS(.v<N>)` of each manifest                                 |
-|  [08]   | Metal overrides for math, optimization and debug info                       | `xcode.xcconfig` `MTL_*` rows, `[target=<Target>]` scoped        |
+|  [08]   | Metal overrides for math, optimization and debug info         | `xcode.xcconfig` `MTL_*` rows, `[target=<Target>]` scoped        |
 |  [09]   | Metal compiler and analyzer flags                             | `.config/metal.cfg`                                              |
 |  [10]   | Debug optimization, bundle id, signing, Sparkle               | `app.xcconfig`                                                   |
 |  [11]   | Plist keys and entitlements path of one app                   | Target `build-settings` of its `project.xcproj`                  |
 |  [12]   | Version of one app                                            | Project `build-settings` `MARKETING_VERSION` of `project.xcproj` |
-|  [13]   | Test runtime environment and execution                        | `defaultOptions` in each `.xctestplan`                          |
+|  [13]   | Test runtime environment and execution                        | `defaultOptions` in each `.xctestplan`                           |
 |  [14]   | Metal paths Nx and hk read                                    | `.config/nx.json` `@rasm/nx-metal` options                       |
 
 SwiftPM and app equivalents for shared settings:
@@ -168,9 +171,9 @@ Package, build, and test settings in force:
 | [INDEX] | [SETTING]                                        | [FILE]                    | [ENABLES]                                                |
 | :-----: | :----------------------------------------------- | :------------------------ | :------------------------------------------------------- |
 |  [01]   | `.defaultIsolation(MainActor.self)`              | `Package.swift`           | Main-actor default for `Inspector` and `Relay`           |
-|  [02]   | `-std=c2y`, `-Xcc -std=c2y`, `-std=c++2d`        | `Package.swift`           | C2y for C and Swift imports, C++2d for C++ and ObjC++     |
+|  [02]   | `-std=c2y`, `-Xcc -std=c2y`, `-std=c++2d`        | `Package.swift`           | C2y for C and Swift imports, C++2d for C++ and ObjC++    |
 |  [03]   | Trait `Experimental`                             | `Package.swift`           | OpenTelemetry conventions still in development           |
-|  [04]   | `COMPILATION_CACHE_*`, `*_PREFIX_MAPPING*`       | `xcode.xcconfig`          | Cache location and path mappings when enabled             |
+|  [04]   | `COMPILATION_CACHE_*`, `*_PREFIX_MAPPING*`       | `xcode.xcconfig`          | Cache location and path mappings when enabled            |
 |  [05]   | `CLANG_DISABLE_CXX_MODULES = NO`                 | `xcode.xcconfig`          | Clang modules in Objective-C++ as in C and Objective-C   |
 |  [06]   | `ARCHS = arm64`                                  | `xcode.xcconfig`          | Apple silicon alone, where `ARCHS_STANDARD` adds Intel   |
 |  [07]   | `SWIFT_OPTIMIZATION_LEVEL[config=Release]`       | `xcode.xcconfig`          | Size-optimized Release builds of every Xcode target      |

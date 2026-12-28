@@ -1,3 +1,4 @@
+internal import Algorithms
 public import CoreGraphics
 internal import EffectsLayout
 public import Foundation
@@ -21,6 +22,8 @@ extension DrawnEffect {
     public var appliesLimit: Bool { true }
 
     public func draws(in frame: EffectFrame) -> [EffectDraw] { [draw(in: frame)] }
+
+    public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { draws(in: frame).flatMap(\.refusals).uniqued(on: \.place) }
 
     internal func inlinePasses(context: EffectContext, budget: EffectBudget) -> [EffectPass] {
         let count = draws(in: EffectFrame(size: CGSize(width: 1, height: 1), context: context, budget: budget)).count
@@ -72,7 +75,8 @@ public struct EffectDraw: Sendable {
     private let reads: [any MTLTexture]
     private let time: Double?
     private var limit: EffectLimit?
-    private var refusal: InlinePass.Requirement?
+    private var refusal: RenderingError?
+    internal var edges: (across: metal_wrap_mode_code, down: metal_wrap_mode_code) = (.clamp, .clamp)
 
     internal var record: Data { authored.bytes }
 }
@@ -80,16 +84,16 @@ public struct EffectDraw: Sendable {
 extension EffectDraw {
     public init<Record: BitwiseCopyable>(
         _ record: Record, in bundle: ShaderBundle = EffectLibrary.bundle, members: [FieldMember<Record>] = [], payload: Data = Data(), colors: [SIMD4<Float>] = [], picture: FieldPicture? = nil,
-        reach: CGSize? = nil, spread: CGSize? = nil, reads: [any MTLTexture] = [], time: Double? = nil, dithers: Bool = false, refusal: InlinePass.Requirement? = nil
+        reach: CGSize? = nil, spread: CGSize? = nil, reads: [any MTLTexture] = [], time: Double? = nil, dithers: Bool = false, refusal: RenderingError? = nil
     ) {
         self.init(
             authored: AuthoredRecord(record, members).followed(by: payload), in: bundle, colors: colors, picture: picture, reach: reach, spread: spread, reads: reads, time: time, dithers: dithers,
-            refusal: refusal ?? RecordLayout(of: Record.self).unnumbered(in: record).map(InlinePass.Requirement.refused))
+            refusal: refusal)
     }
 
     internal init(
         authored: AuthoredRecord, in bundle: ShaderBundle = EffectLibrary.bundle, colors: [SIMD4<Float>] = [], picture: FieldPicture? = nil, reach: CGSize? = nil, spread: CGSize? = nil,
-        reads: [any MTLTexture] = [], time: Double? = nil, dithers: Bool = false, refusal: InlinePass.Requirement? = nil
+        reads: [any MTLTexture] = [], time: Double? = nil, dithers: Bool = false, refusal: RenderingError? = nil
     ) {
         self.init(
             function: Function(view: "\(authored.name)_view", kernel: authored.name, bundle: bundle, usage: reach == nil ? .colorEffect : .layerEffect, dithers: dithers), authored: authored,
@@ -102,6 +106,8 @@ extension EffectDraw {
         return copy.limit?.mix.value == 0 ? .unchanged : copy
     }
 
+    fileprivate var refusals: [RenderingError.Refusal] { [refusal?.refusal].compactMap(\.self) + authored.refusals }
+
     internal func holds(_ record: String) -> Bool { authored.name == record }
 
     internal func driven(by control: FieldControl, of record: String) -> Self {
@@ -109,7 +115,7 @@ extension EffectDraw {
         switch (holds(record), function == Self.unchanged.function) {
         case (true, _): copy.authored = authored.driven(by: control)
         case (false, true): ()
-        case (false, false): copy.refusal = .refused(.refused(.init(.unknown, at: record, stating: "This effect draws \(authored.name) in place of the record named")))
+        case (false, false): copy.refusal = .refused(.init(.unknown, at: record, stating: "This effect draws \(authored.name) in place of the record named"))
         }
         return copy
     }
@@ -132,20 +138,21 @@ extension EffectDraw {
     ) throws(RenderingError) -> Placed {
         let limit = limit?.within(outer) ?? outer ?? EffectLimit()
         let now = time ?? frame.context.time
-        let stated = effect_placement(
+        let placement = effect_placement(
             mix: Float(limit.mix.value), masked: limit.mix.control == nil ? 0 : 1, keeps_reach: limit.keepsReach ? 1 : 0, reads: UInt32(frame.reads(passes: passes)),
             blending: limit.space.blending(limit.blend), margin: frame.margin, spread: SIMD2(Float(spread.width), Float(spread.height)), time: Float(now), shutter: 0,
-            pixel: Float(frame.context.pixelLength), encoding: encoding, image: 0, chain: 0)
-        switch RecordLayout(of: effect_placement.self).unnumbered(in: stated) {
-        case let refusal?: throw refusal
+            pixel: Float(frame.context.pixelLength), encoding: encoding, image: 0, chain: 0, across: edges.across, down: edges.down,
+            reserved: (0, 0))
+        let heading = AuthoredRecord(placement, limit.mix.members(at: \.mix))
+        switch (heading.refusals + authored.refusals).first(where: { refusal in refusal.reason == .invalid }) {
+        case let refusal?: throw .refused(refusal)
         case nil: ()
         }
-        let lowered = try lowered(
-            behind: AuthoredRecord(stated, limit.mix.members(at: \.mix)), under: FieldConditions(extent: frame.bounds.size.extent, time: now), preparing: prepare)
+        let lowered = try lowered(behind: heading, under: FieldConditions(extent: frame.bounds.size.extent, time: now), preparing: prepare)
         let pictures = lowered.pictures + [picture].compactMap(\.self).filter { picture in !lowered.pictures.contains(picture) }
-        var placement = lowered.heading(as: effect_placement.self)
-        placement.image = picture.flatMap { picture in pictures.firstIndex(of: picture) }.map { index in UInt32(index + 1) } ?? 0
-        return Placed(placement: placement, record: lowered.bytes, chain: lowered.chain, pictures: pictures, reach: CGFloat(lowered.reach))
+        var settled = lowered.heading(as: effect_placement.self)
+        settled.image = picture.flatMap { picture in pictures.firstIndex(of: picture) }.map { index in UInt32(index + 1) } ?? 0
+        return Placed(placement: settled, record: lowered.bytes, chain: lowered.chain, pictures: pictures, reach: CGFloat(lowered.reach))
     }
 
     private func lowered(
@@ -167,15 +174,15 @@ extension EffectDraw {
 
     // --- [DRAWING]
 
-    private func placed(viewing frame: EffectFrame, passes: Int) throws(InlinePass.Requirement) -> Placed {
+    private func placed(viewing frame: EffectFrame, passes: Int) throws(RenderingError) -> Placed {
         switch (refusal, reads.isEmpty) {
-        case (let requirement?, _): throw requirement
+        case (let refusal?, _): throw refusal
         case (nil, false): throw .textureInputs
-        case (nil, true): return try Result { () throws(RenderingError) in try placed(in: frame, passes: passes) }.mapError(InlinePass.Requirement.refused).get()
+        case (nil, true): return try placed(in: frame, passes: passes)
         }
     }
 
-    private func shader(_ placed: Placed, in frame: EffectFrame, from window: CGPoint?) throws(InlinePass.Requirement) -> Shader {
+    private func shader(_ placed: Placed, in frame: EffectFrame, from window: CGPoint?) throws(RenderingError) -> Shader {
         let layer = frame.bounds
         let bounds = window.map { window in Shader.Argument.float4(layer.minX - window.x, layer.minY - window.y, layer.width, layer.height) } ?? .boundingRect
         let packed = try PackedPictures(placed.pictures, in: frame)
@@ -187,7 +194,7 @@ extension EffectDraw {
         return shader
     }
 
-    private func shown(in frame: EffectFrame, passes: Int) throws(InlinePass.Requirement) -> InlinePass {
+    private func shown(in frame: EffectFrame, passes: Int) throws(RenderingError) -> InlinePass {
         let placed = try placed(viewing: frame, passes: passes)
         let most = frame.window.flatMap { _ in frame.canvas?.size } ?? CGSize(width: CGFloat.infinity, height: CGFloat.infinity)
         let extent = CGSize(width: min(max(reach.width, spread.width) + placed.reach, most.width), height: min(max(reach.height, spread.height) + placed.reach, most.height))
@@ -195,19 +202,19 @@ extension EffectDraw {
         return switch function.usage {
         case _ where !extent.width.isFinite || !extent.height.isFinite: throw .samplingExtent
         case .layerEffect: .layer(shader, maxSampleOffset: extent, spread: spread)
-        case _ where placed.reach > 0: throw .samplingExtent
+        case _ where placed.reach > 0 || spread != .zero: throw .samplingExtent
         default: .color(shader)
         }
     }
 
     public func inline(in frame: EffectFrame = EffectFrame(size: .zero), passes: Int = 1) -> InlinePass {
-        switch Result(catching: { () throws(InlinePass.Requirement) in try shown(in: frame, passes: passes) }) {
+        switch Result(catching: { () throws(RenderingError) in try shown(in: frame, passes: passes) }) {
         case .success(let pass): pass
-        case .failure(let requirement): .unsupported(requirement)
+        case .failure(let refusal): .unsupported(refusal)
         }
     }
 
-    internal func image(in frame: EffectFrame) throws(InlinePass.Requirement) -> Image {
+    internal func image(in frame: EffectFrame) throws(RenderingError) -> Image {
         let size = frame.bounds.size
         let shader = try shader(placed(viewing: frame, passes: 1), in: frame, from: frame.bounds.origin)
         return Image(size: size, colorMode: .extendedLinear) { context in
@@ -227,9 +234,8 @@ extension EffectDraw {
         let (source, destination) = (textures.source, textures.destination)
         try destination.requireExtent(of: [source].compactMap(\.self))
         switch refusal {
-        case .refused(let error)?: throw error
-        case .textureInputs?, .distinctImages?: throw .unmet(.parameters)
-        case .samplingExtent?, nil: ()
+        case let refusal? where refusal != .samplingExtent: throw refusal
+        case .some, nil: ()
         }
         let encoding = frame.context.destination.stored(in: destination.pixelFormat).displayEncoding
         let placed = try placed(in: frame, passes: passes, encoding: encoding, limit: textures.limit) { field throws(RenderingError) in
@@ -253,12 +259,9 @@ extension EffectDraw {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-internal func identical<Value: BitwiseCopyable>(_ left: Value, _ right: Value) -> Bool { withUnsafeBytes(of: left) { lhs in withUnsafeBytes(of: right) { rhs in unsafe lhs.elementsEqual(rhs) } } }
-
 extension Angle { internal var direction: SIMD2<Float> { SIMD2(Float(cos(radians)), Float(sin(radians))) } }
 
 extension CGSize { internal static func square(_ points: Float) -> Self { Self(width: CGFloat(points), height: CGFloat(points)) } }
 
-extension Set<Color> { internal static func stated(_ colors: Color?...) -> Self { Self(colors.compactMap(\.self)) } }
 
 extension Data { internal init(elements: [some BitwiseCopyable]) { self = elements.withUnsafeBytes { bytes in unsafe Data(bytes) } } }

@@ -55,12 +55,6 @@ public closed record Key {
 
     public Key Caption() => new Path([this, new Named(nameof(Caption))]);
 
-    internal Option<int> Place
-        => this switch {
-            Position { Index: <= int.MaxValue and var index } => Some((int)index),
-            Position or Named or Ordinal or Slot or Path => None,
-        };
-
     public bool Within(Key outer)
         => (this, outer) switch {
             (Path inner, Path parent) => inner.Segments.StartsWith(parent.Segments),

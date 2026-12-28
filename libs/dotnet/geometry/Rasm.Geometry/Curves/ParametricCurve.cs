@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Numerics;
 using System.Runtime.Intrinsics;
 using CommunityToolkit.HighPerformance.Buffers;
@@ -11,8 +12,6 @@ using NetTopologySuite.Index.Strtree;
 namespace Rasm.Geometry.Curves;
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-public enum Roll { Line, Inside, Outside }
 
 public readonly record struct CurvePoint(double Parameter, Vector3D<double> Position, Vector3D<double> Velocity, Vector3D<double> Acceleration) {
     public double Speed => Velocity.Norm;
@@ -32,6 +31,8 @@ public readonly record struct CurvePoint(double Parameter, Vector3D<double> Posi
 public closed record ParametricCurve {
     private const double Beside = 1e-9d;
 
+    private readonly record struct Meeting(int First, double FirstAt, int Second, double SecondAt);
+
     public ParameterSpan Domain { get; }
 
     public Seq<double> Joins { get; }
@@ -49,7 +50,8 @@ public closed record ParametricCurve {
 
         public Vector3D<double> Drift { get; }
 
-        private Harmonic(Seq<(int Frequency, Vector3D<double> Cosine, Vector3D<double> Sine)> terms, Vector3D<double> drift, ParameterSpan domain) : base(domain, []) {
+        private Harmonic(Seq<(int Frequency, Vector3D<double> Cosine, Vector3D<double> Sine)> terms, Vector3D<double> drift, ParameterSpan domain, Seq<double> cusps = default)
+            : base(domain, cusps) {
             (Terms, Drift) = (terms, drift);
             _constant = terms.Find(static term => term.Frequency is 0).Map(static term => term.Cosine).IfNone(default(Vector3D<double>));
             Seq<(int Frequency, Vector3D<double> Cosine, Vector3D<double> Sine)> moving = terms.Filter(static term => term.Frequency > 0).Strict();
@@ -78,6 +80,42 @@ public closed record ParametricCurve {
                let divisor = spectrum.Fold(0L, static (gcd, term) => Euclid.GreatestCommonDivisor(gcd, term.Frequency))
                from moving in Fault.Unless(divisor > 0L || (drift.IsNonZero && domain.IsSome), GeometryReason.Degenerate, terms)
                select new Harmonic(spectrum, drift, domain.IfNone(() => ParameterSpan.Of(0d, double.Tau / divisor)));
+
+        [Description("Path of a point at the length of an arm from the center of a circle that rolls along a line")]
+        public static Fin<Harmonic> Cycloid(int arches, double rollingRadius, double arm)
+            => Rolling((arches, 1), rollingRadius, arm).Bind(_ => Cusped(
+                [(0, new(0d, rollingRadius, 0d), default), (1, new(0d, -arm, 0d), new(-arm, 0d, 0d))], new(rollingRadius, 0d, 0d), arches, turns: arches));
+
+        [Description("The same around the outside of another circle, both with as many teeth as stated")]
+        public static Fin<Harmonic> Epitrochoid((int Fixed, int Rolling) teeth, double rollingRadius, double arm) => Orbiting(teeth, rollingRadius, arm, sense: -1);
+
+        [Description("The same around the inside of another circle")]
+        public static Fin<Harmonic> Hypotrochoid((int Fixed, int Rolling) teeth, double rollingRadius, double arm) => Orbiting(teeth, rollingRadius, arm, sense: 1);
+
+        private static Fin<Unit> Rolling((int Fixed, int Rolling) teeth, double rollingRadius, double arm)
+            => (Fault.Unless(teeth is ( >= 1, >= 1) && teeth.Fixed < System.Array.MaxLength, GeometryReason.Count, teeth),
+                Fault.Unless(rollingRadius is > 0d and < double.PositiveInfinity && arm is >= 0d and < double.PositiveInfinity, GeometryReason.OutOfRange, (rollingRadius, arm)))
+                .Apply(static (_, _) => unit).As();
+
+        private static Fin<Harmonic> Orbiting((int Fixed, int Rolling) teeth, double rollingRadius, double arm, int sense)
+            => from rolls in Rolling(teeth, rollingRadius, arm)
+               let divisor = Euclid.GreatestCommonDivisor(teeth.Fixed, teeth.Rolling)
+               let arches = teeth.Fixed / divisor
+               let wheel = teeth.Rolling / divisor
+               let spin = wheel - sense * arches
+               let orbit = rollingRadius * ((double)arches / wheel - sense)
+               from fits in Fault.Unless(spin <= int.MaxValue, GeometryReason.Count, teeth)
+               from moves in Fault.Unless(spin is not 0L && !(spin == -wheel && arm == rollingRadius), GeometryReason.Degenerate, teeth)
+               from made in Cusped([
+                   ((int)wheel, new(orbit, 0d, 0d), new(0d, orbit, 0d)),
+                   ((int)long.Abs(spin), new(sense * arm, 0d, 0d), new(0d, sense * long.Sign(spin) * arm, 0d)),
+               ], default, (int)arches, turns: 1)
+               select made;
+
+        private static Fin<Harmonic> Cusped(Seq<(int Frequency, Vector3D<double> Cosine, Vector3D<double> Sine)> terms, Vector3D<double> drift, int arches, int turns) {
+            ParameterSpan domain = ParameterSpan.Of(0d, double.Tau * turns);
+            return Validated(terms, drift, domain).Map(valid => new Harmonic(valid.Terms, drift, domain, toSeq(Generate.LinearSpaced(arches + 1, domain.Start, domain.End))));
+        }
 
         public override Vector3D<T> At<T>(T parameter) => (_dense.IsEmpty ? Summed(parameter) : Recurred(parameter)) + parameter * Drift.To<T>();
 
@@ -109,53 +147,6 @@ public closed record ParametricCurve {
             }
 
             return _constant.To<T>() + sign * cosineStep + lambda / two * cosineSum + two * halfSine * halfCosine * sineSum;
-        }
-    }
-
-    public sealed record Trochoid : ParametricCurve {
-        public Roll Roll { get; }
-
-        public (int Fixed, int Rolling) Teeth { get; }
-
-        public double RollingRadius { get; }
-
-        public double Arm { get; }
-
-        private Trochoid(Roll roll, (int Fixed, int Rolling) teeth, double rollingRadius, double arm, ParameterSpan domain, Seq<double> cusps) : base(domain, cusps)
-            => (Roll, Teeth, RollingRadius, Arm) = (roll, teeth, rollingRadius, arm);
-
-        [MethodShape]
-        public static Fin<Trochoid> Validated(Roll roll, (int Fixed, int Rolling) teeth, double rollingRadius, double arm)
-            => from counted in Fault.Unless(teeth is ( >= 1, >= 1), GeometryReason.Count, teeth)
-               let divisor = Euclid.GreatestCommonDivisor(teeth.Fixed, teeth.Rolling)
-               let arches = teeth.Fixed / divisor
-               let wheel = teeth.Rolling / divisor
-               let turns = roll is Roll.Line ? arches : wheel
-               from rolls in (Fault.Unless(rollingRadius is > 0d and < double.PositiveInfinity && arm is >= 0d and < double.PositiveInfinity
-                           && double.IsFinite(rollingRadius * (double.Tau * turns + (double)teeth.Fixed / teeth.Rolling + 1d) + arm), GeometryReason.OutOfRange, (rollingRadius, arm)),
-                       Fault.Unless(roll switch {
-                           Roll.Line => wheel is 1L,
-                           Roll.Inside => teeth.Fixed != teeth.Rolling && !(arm == rollingRadius && teeth.Fixed == 2L * teeth.Rolling),
-                           Roll.Outside => true,
-                       }, GeometryReason.Degenerate, (roll, teeth)),
-                       Fault.Unless(arches < System.Array.MaxLength, GeometryReason.Count, teeth))
-                   .Apply(static (_, _, _) => unit).As()
-               let domain = ParameterSpan.Of(0d, double.Tau * turns)
-               select new Trochoid(roll, teeth, rollingRadius, arm, domain, toSeq(Generate.LinearSpaced((int)arches + 1, domain.Start, domain.End)));
-
-        public override Vector3D<T> At<T>(T parameter) {
-            double ratio = (double)Teeth.Fixed / Teeth.Rolling;
-            (double orbit, double spin, double reach) = Roll switch {
-                Roll.Line => (0d, -1d, 0d),
-                Roll.Inside => (RollingRadius * (ratio - 1d), 1d - ratio, Arm),
-                Roll.Outside => (RollingRadius * (ratio + 1d), 1d + ratio, -Arm),
-            };
-            (T sine, T cosine) = T.SinCos(parameter);
-            (T spun, T turned) = T.SinCos(T.CreateChecked(spin) * parameter);
-            (T radius, T arm) = (T.CreateChecked(RollingRadius), T.CreateChecked(Arm));
-            return Roll is Roll.Line
-                ? new(radius * parameter - arm * sine, radius - arm * cosine, T.Zero)
-                : new(T.CreateChecked(orbit) * cosine + T.CreateChecked(reach) * turned, T.CreateChecked(orbit) * sine + T.CreateChecked(reach) * spun, T.Zero);
         }
     }
 
@@ -436,8 +427,9 @@ public closed record ParametricCurve {
                 (CircularArc arc, (double from, double to)) = row;
                 Complex radial = arc.Start - arc.Center;
                 double sweep = double.Abs(arc.Sweep);
-                return Swept(arc.Center.Raised, radial.Raised, (Complex.ImaginaryOne * double.Sign(arc.Sweep) * radial).Raised, ParameterSpan.Of(0d, sweep), Quarters(sweep), double.SinCos)
-                    .Map(piece => (double.Lerp(from, to, piece.At / sweep), piece.Apex, piece.End));
+                return arc.IsLine ? Seq((to, ControlNet.Homogeneous(((arc.Start + arc.End) / 2d).Raised), arc.End.Raised))
+                    : Swept(arc.Center.Raised, radial.Raised, (Complex.ImaginaryOne * double.Sign(arc.Sweep) * radial).Raised, ParameterSpan.Of(0d, sweep), Quarters(sweep), double.SinCos)
+                        .Map(piece => (double.Lerp(from, to, piece.At / sweep), piece.Apex, piece.End));
             }).Strict());
 
         private static int Quarters(double sweep) => int.Max(1, int.CreateSaturating(double.Ceiling(sweep / (double.Pi / 2d) - Beside)));
@@ -715,5 +707,71 @@ public closed record ParametricCurve {
 
             return (at.Position - to.Position).Norm <= tolerance ? Some((at, to)) : None;
         }
+    }
+
+    // --- [INTERLACING]
+
+    [Description("Curves in the plane cut into strands that pass over and under one another in turn, each cut halfway between two crossings. Refused where no such order exists")]
+    public static Fin<Seq<(ParametricCurve Strand, bool Over)>> Interlaced(Seq<ParametricCurve> curves, double tolerance) {
+        return from extents in curves.Traverse(curve => curve.Extent(tolerance).Bind(box => box.Inflated(tolerance))).As()
+               from found in toSeq(from first in Enumerable.Range(0, curves.Count)
+                                   from second in Enumerable.Range(first, curves.Count - first)
+                                   where extents[first].Intersects(extents[second])
+                                   select (First: first, Second: second)).Strict().Traverse(pair => Met(pair.First, pair.Second)).As()
+               let meetings = found.Flatten().Strict()
+               let visits = curves.Map((_, curve) => Visits(meetings, curve)).Strict()
+               let ranks = toHashMap(visits.Bind(static along => along.Map(static (visit, rank) => ((visit.Meeting, visit.Second), rank))))
+               let turns = meetings.Map((met, index) => (met.First, met.Second, Turned: int.IsEvenInteger(ranks[(index, false)] + ranks[(index, true)]))).Strict()
+               let flipped = Enumerable.Range(0, curves.Count).Aggregate(HashMap<int, bool>(), (held, curve) => held.ContainsKey(curve) ? held : Spread(turns, held.Add(curve, valueToAdd: false), [curve]))
+               from woven in turns.Map((turn, index) => Fault.Unless(flipped[turn.First] != flipped[turn.Second] == turn.Turned, GeometryReason.Shape, (meetings[index].FirstAt, meetings[index].SecondAt), index)).Traverse(identity).As()
+               from strands in curves.Map((curve, index) => curve.Cut(visits[index].Map(static visit => visit.At).Strict(), tolerance)
+                   .Map(cut => cut.Map((strand, rank) => (Strand: strand, Over: int.IsOddInteger(rank) != flipped[index])))).Traverse(identity).As()
+               select strands.Flatten().Strict();
+
+        Fin<Seq<Meeting>> Met(int first, int second)
+            => (first == second ? curves[first].Crossings(tolerance) : curves[first].Crossings(curves[second], tolerance)).Map(crossings => crossings
+                .Filter(static hit => (from one in hit.First.Tangent from other in hit.Second.Tangent select double.Abs(one.Dot(other))).Exists(static cosine => cosine < 1d - 1e-6d))
+                .Map(hit => new Meeting(first, hit.First.Parameter, second, hit.Second.Parameter)).Strict());
+    }
+
+    private static Seq<(double At, int Meeting, bool Second)> Visits(Seq<Meeting> meetings, int curve)
+        => toSeq(meetings.Map((met, index) => (met.First == curve ? Seq((At: met.FirstAt, Meeting: index, Second: false)) : [])
+            + (met.Second == curve ? Seq((At: met.SecondAt, Meeting: index, Second: true)) : [])).Flatten().OrderBy(static visit => visit.At)).Strict();
+
+    private static HashMap<int, bool> Spread(Seq<(int First, int Second, bool Turned)> turns, HashMap<int, bool> flipped, Seq<int> edge) {
+        HashMap<int, bool> reached = edge.Fold(flipped, (held, curve) => turns.Fold(held, (seen, turn) =>
+            turn.First == curve ? seen.TryAdd(turn.Second, seen[curve] != turn.Turned)
+            : turn.Second == curve ? seen.TryAdd(turn.First, seen[curve] != turn.Turned)
+            : seen));
+        return reached.Count == flipped.Count ? reached : Spread(turns, reached, toSeq(reached.Keys.Where(curve => !flipped.ContainsKey(curve))).Strict());
+    }
+
+    private Fin<Seq<ParametricCurve>> Cut(Seq<double> visits, double tolerance) {
+        (double start, double end, double period) = (Domain.Start, Domain.End, Domain.Length);
+        Seq<double> inner = visits.Zip(visits.Tail).Map(pair => Between(pair.First, pair.Second)).Strict();
+        return inner.IsEmpty ? Seq(this)
+            : (At(start) - At(end)).Norm <= tolerance ? Pieces(Between(visits[^1], visits[0] + period) switch {
+                var seam when seam > end => seam - period,
+                var seam => seam,
+            })
+            : Strands(start.Cons(inner).Add(end).Strict());
+
+        Fin<Seq<ParametricCurve>> Pieces(double seam) => Strands(seam.Cons(inner).Add(seam).Strict());
+
+        Fin<Seq<ParametricCurve>> Strands(Seq<double> stops) => stops.Zip(stops.Tail).Map(span => Piece(span.First, span.Second)).Traverse(identity).As();
+
+        double Between(double from, double to) {
+            Seq<double> stops = from.Cons((Joins + Joins.Map(join => join + period)).Filter(join => join > from && join < to)).Add(to).Strict();
+            (double low, double high) = stops.Zip(stops.Tail).MaxBy(static smooth => smooth.Second - smooth.First);
+            return double.Lerp(low, high, 0.5d);
+        }
+
+        Fin<ParametricCurve> Piece(double first, double last)
+            => first < last
+                ? Trimmed.Validated(this, ParameterSpan.Of(first, last)).Map<ParametricCurve>(static piece => piece)
+                : from before in Trimmed.Validated(this, ParameterSpan.Of(first, end))
+                  from after in Trimmed.Validated(this, ParameterSpan.Of(start, last))
+                  from joined in Joined.Validated([before, after], tolerance)
+                  select (ParametricCurve)joined;
     }
 }

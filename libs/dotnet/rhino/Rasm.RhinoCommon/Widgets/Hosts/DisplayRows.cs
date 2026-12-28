@@ -15,8 +15,8 @@ internal sealed class DisplayRows {
     private readonly SortedDictionary<rhino_display_pool, Pool> _pools = [];
     private readonly List<Action> _clear = [];
     private readonly List<Error> _faults = [];
-    private readonly OrderedDictionary<CommonObject, (nint Pointer, Option<uint> Crc, Option<RailShape> Rail)> _geometry = [with(ReferenceEqualityComparer.Instance)];
-    private readonly Dictionary<RailShape, uint> _rails = [];
+    private readonly OrderedDictionary<CommonObject, (nint Pointer, Option<uint> Crc, Option<TrackShape> Track)> _geometry = [with(ReferenceEqualityComparer.Instance)];
+    private readonly Dictionary<TrackShape, uint> _tracks = [];
     private readonly Pool<nint> _pointers = new(rhino_display_pool.geometries);
 
     internal DisplayRows() => _pools.Add(rhino_display_pool.geometries, _pointers);
@@ -64,17 +64,17 @@ internal sealed class DisplayRows {
 
     internal uint Geometry(GeometryBase geometry) => Geometry(geometry, None);
 
-    internal uint Geometry(Rail rail) => Intern(_rails, rail.Shape, shape => {
-        Curve curve = rail.Built();
+    internal uint Geometry(Track track) => Intern(_tracks, track.Shape, shape => {
+        Curve curve = track.Built();
         return Try.lift(() => Geometry(curve, Some(shape))).Run().MapFail(error => fun(curve.Dispose)().Return(error)).ThrowIfFail();
     });
 
-    private uint Geometry(GeometryBase geometry, Option<RailShape> rail)
+    private uint Geometry(GeometryBase geometry, Option<TrackShape> track)
         => geometry.Disposed ? Failing(Fault.Of(RhinoReason.Missing, geometry.GetType()), 0u)
             : Index(_geometry, geometry, _ => (Interop.NativeGeometryConstPointer(geometry), geometry.DataCRC(0u) switch {
                 var crc when crc is not 0u || geometry.DataCRC(1u) is not 1u => Some(crc),
                 _ => None,
-            }, rail));
+            }, track));
 
     internal bool Shaped(DisplayRows other)
         => _geometry.Count == other._geometry.Count
@@ -88,16 +88,16 @@ internal sealed class DisplayRows {
         return header;
     }
 
-    private static bool SameGeometry(KeyValuePair<CommonObject, (nint Pointer, Option<uint> Crc, Option<RailShape> Rail)> left,
-        KeyValuePair<CommonObject, (nint Pointer, Option<uint> Crc, Option<RailShape> Rail)> right)
+    private static bool SameGeometry(KeyValuePair<CommonObject, (nint Pointer, Option<uint> Crc, Option<TrackShape> Track)> left,
+        KeyValuePair<CommonObject, (nint Pointer, Option<uint> Crc, Option<TrackShape> Track)> right)
         => left.Value.Crc.IsSome && left.Value.Crc == right.Value.Crc
-            && (ReferenceEquals(left.Key, right.Key) || (left.Value.Rail.IsSome && left.Value.Rail == right.Value.Rail));
+            && (ReferenceEquals(left.Key, right.Key) || (left.Value.Track.IsSome && left.Value.Track == right.Value.Track));
 
     internal void Clear() {
         foreach (Pool pool in Pools) pool.Clear();
         foreach (Action clear in _clear) clear();
-        foreach (uint rail in _rails.Values) _geometry.GetAt((int)rail).Key.Dispose();
-        _rails.Clear();
+        foreach (uint track in _tracks.Values) _geometry.GetAt((int)track).Key.Dispose();
+        _tracks.Clear();
         _geometry.Clear();
         _faults.Clear();
     }

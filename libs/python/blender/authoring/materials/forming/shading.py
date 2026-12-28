@@ -6,13 +6,13 @@ from typing import Annotated
 import bpy
 import msgspec
 
-from rasm.materials.forming.fields import profile
-from rasm.materials.forming.processes import Amount, Direction, Formed, Layer, Length, number, Place, Share, Substance, SurfaceState
+from rasm.materials.forming.fields import Amount, Direction, Length, Place, profile, Share, Signed
+from rasm.materials.forming.processes import Formed, Layer, number, Substance, SurfaceState
 from rasm.materials.surfaces.fields import SurfaceFields
 from rasm.materials.surfaces.normals import Orientation
 from rasm.nodes.expressions.textures import AmbientOcclusion, Bevel, Raycast, WhiteNoise
-from rasm.nodes.expressions.values import clamp, combine_color, combine_xyz, Expr, Input, math, mix, positive, vector_math
-from rasm.nodes.groups.functions import node_group
+from rasm.nodes.expressions.values import combine_color, combine_xyz, Expr, Input, math, mix, positive, vector_math
+from rasm.nodes.groups.definitions import node_group
 from rasm.nodes.interfaces.sockets import Fixed
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -109,18 +109,7 @@ def shade_surface(surface: Formed = None, /, *, arris: Length = 0.0, texture: Le
         conductor_ior=held.refractive_index,
         conductor_extinction=held.extinction,
         conductor_share=(held.refractive_index["X"] > 0.0) * dry.metalness * uncovered * (1.0 - coated),
-        controls={
-            "element": WhiteNoise(noise_dimensions="4D").node(held.element, held.object),
-            "edge_distance": held.edge_distance,
-            "hardness": held.hardness,
-            "heat": held.heat,
-            "age": held.age,
-            "pores": held.pores,
-            "moisture": held.moisture,
-            "water": held.water,
-            "wetness": wet,
-            "deposit": held.deposit,
-        },
+        controls={"element": WhiteNoise(noise_dimensions="4D").node(held.element, held.object), "wetness": wet, **held.condition},
     )
     return fields.outputs(held.meters_per_unit)
 
@@ -147,7 +136,6 @@ def surface_properties(surface: Formed = None, /, *, reach: Length = 0.02, seed:
         "draw": combine_xyz(marks["Red"], marks["Green"], marks["Blue"]),
         "part": held.part,
         "lot": held.lot,
-        "edge_distance": held.edge_distance,
         "height": held.coat_height,
         "hollow": held.hollow,
         "facing": held.facing,
@@ -155,13 +143,7 @@ def surface_properties(surface: Formed = None, /, *, reach: Length = 0.02, seed:
         "convexity": 1.0 - AmbientOcclusion(samples=8, inside=True, distance=distance).node(),
         "color": shown.color,
         "roughness": shown.roughness,
-        "hardness": held.hardness,
-        "heat": held.heat,
-        "age": held.age,
-        "pores": held.pores,
-        "moisture": held.moisture,
-        "water": held.water,
-        "deposit": held.deposit,
+        **held.condition,
     }
 
 
@@ -172,7 +154,7 @@ def blend_surfaces(
     /,
     *,
     amount: Annotated[Share, msgspec.Meta(description="0 shows the first surface and 1 the second. Link a painted attribute here")] = 0.5,
-    hollows: Annotated[Input[float], msgspec.Meta(ge=-1.0, le=1.0, description="How much sooner the second arrives in hollows, or on crests below 0")] = 0.5,
+    hollows: Annotated[Signed, msgspec.Meta(description="How much sooner the second arrives in hollows, or on crests below 0")] = 0.5,
     depth: Annotated[Length, msgspec.Meta(description="Depth of a full hollow")] = 0.004,
     softness: Annotated[Share, msgspec.Meta(description="Width of the border between them")] = 0.15,
 ) -> dict[str, Input]:
@@ -182,7 +164,7 @@ def blend_surfaces(
         One surface, each place keeping the pieces, relief and layers of the state it shows.
     """
     first, other = SurfaceState.entered(surface), SurfaceState.entered(second)
-    leaning = clamp(first.hollow / depth, -1.0, 1.0) * hollows
+    leaning = first.sunk(depth) * hollows
     margin = math("MULTIPLY_ADD", softness, 0.5, 0.001)
     reach = math("ABSOLUTE", hollows) + margin + 1.0
     share = profile(leaning + mix(amount, reach * -1.0, reach), (margin * -1.0, margin))

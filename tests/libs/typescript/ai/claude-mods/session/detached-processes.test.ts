@@ -11,7 +11,7 @@ const STUBBORN = 'trap "" TERM; echo $$; exec sleep 60';
 
 const { runsAfter } = PluginSession;
 const decodePid = Schema.decodeEffect(Schema.FiniteFromString.check(Schema.isInt(), Schema.isGreaterThan(1)));
-const decodeStarted = Schema.decodeUnknownEffect(Schema.Struct({ value: Schema.Struct({ session: Schema.String, key: Schema.String, pid: Schema.Int, folder: Schema.String, stdout: Schema.String, stderr: Schema.String, loadId: Schema.String }) }));
+const decodeStarted = Schema.decodeUnknownEffect(Schema.Struct({ value: Schema.Struct({ pid: Schema.Int, ...Struct.Record(['session', 'key', 'folder', 'stdout', 'stderr', 'loadId'], Schema.String) }) }));
 const decodeClaim = Schema.decodeUnknownEffect(Schema.Struct({ value: Schema.Struct({ loadId: Schema.String, stale: Schema.Json }) }));
 const decodeStored = Schema.decodeUnknownEffect(Schema.Struct({ value: Schema.Record(Schema.String, Schema.Json) }));
 
@@ -21,7 +21,7 @@ const kill = Effect.fnUntraced(function* (pid: number) {
 }, Effect.provide(ProcessTable.layer));
 const readPrinted = (file: string) => FileSystem.FileSystem.use((fs) => fs.readFileString(file)).pipe(Effect.repeat({ while: (text) => text === '', schedule: Schedule.spaced('20 millis') }), Effect.timeout('10 seconds'));
 const readPid = (file: string) => Effect.flatMap(readPrinted(file), (text) => decodePid(text.trim()));
-const start = Effect.fnUntraced(function* ({ evaluate }: PluginSession['Service'], key: string, script: string, operation: 'Programs.start' | 'Programs.recover' | 'Programs.replace' = 'Programs.start') {
+const start = Effect.fnUntraced(function* ({ evaluate }: PluginSession['Service'], key: string, script: string, operation: 'Programs.start' | 'Programs.recover' | 'Programs.replace' | 'Programs.stopDuringPromotion' = 'Programs.start') {
     const { value } = yield* evaluate(operation, key, script).pipe(Effect.flatMap(decodeStarted));
     return value;
 });
@@ -35,6 +35,37 @@ const rewrite = Effect.fnUntraced(function* ({ evaluate }: PluginSession['Servic
 
 layer(PluginSession.layer({ plugin: 'shell-plugin' }), { buildPerTest: true, excludeTestServices: true })('detached programs of running sessions', (it) => {
     it.effect(
+        'cancels a reserved launch before the supervisor starts and frees its key',
+        Effect.fnUntraced(function* () {
+            const [fs, path, session] = yield* Effect.all([FileSystem.FileSystem, Path.Path, PluginSession]);
+            const launch = yield* session.evaluate('Programs.stopDuringLaunch', 'worker');
+            const retry = yield* start(session, 'worker', 'true');
+            yield* session.evaluate('Programs.stop', retry.key, 1);
+
+            expect(launch).toMatchObject({ failure: { _tag: 'Exited' } });
+            expect(yield* fs.exists(path.join(session.folder, 'started'))).toBe(false);
+        }),
+    );
+
+    it.effect(
+        'keeps failed reads visible while ending the other programs',
+        Effect.fnUntraced(function* () {
+            const session = yield* PluginSession;
+            const child = yield* start(session, 'worker', 'exec sleep 30');
+            const entry = `detached/${child.session}/broken`;
+            yield* session.evaluate('Engine.store.set', entry, {});
+            const listed = yield* session.evaluate('DetachedProcesses.list');
+            const stopped = yield* session.evaluate('DetachedProcesses.stopSession');
+            yield* session.evaluate('Engine.store.delete', entry);
+
+            const invalid = { failure: [{ subject: entry, reason: { _tag: 'InvalidReply' } }] };
+
+            expect([listed, stopped]).toMatchObject([invalid, invalid]);
+            expect(yield* runsAfter(child.pid, 0)).toBe(false);
+        }),
+    );
+
+    it.effect(
         'recovers a launch before publication and protects the next load from stale claims and cleanup',
         Effect.fnUntraced(function* () {
             const [fs, path, session] = yield* Effect.all([FileSystem.FileSystem, Path.Path, PluginSession]);
@@ -44,7 +75,7 @@ layer(PluginSession.layer({ plugin: 'shell-plugin' }), { buildPerTest: true, exc
             const conflict = { _tag: 'Conflict', owner: entry };
 
             expect(value.loadId).not.toBe(child.loadId);
-            expect(value.stale).toStrictEqual({ claim: conflict, stop: conflict, release: conflict });
+            expect(value.stale).toStrictEqual({ claim: conflict, kill: conflict, stop: conflict, release: conflict });
             expect(yield* session.evaluate('Programs.start', child.key, 'false')).toStrictEqual({ failure: conflict });
             expect(yield* session.evaluate('Engine.store.get', entry)).toMatchObject({ value: { owner: { pid: session.pid }, copy: value.loadId, pid: child.pid, folder: child.folder } });
 
@@ -56,6 +87,18 @@ layer(PluginSession.layer({ plugin: 'shell-plugin' }), { buildPerTest: true, exc
             yield* session.evaluate('Programs.stop', child.key, 1);
 
             expect(yield* fs.exists(child.folder)).toBe(false);
+        }),
+    );
+
+    it.effect(
+        'stops a launch recovered by another reader after the caller was interrupted and the session began cleanup',
+        Effect.fnUntraced(function* () {
+            const [fs, session] = yield* Effect.all([FileSystem.FileSystem, PluginSession]);
+            const child = yield* start(session, 'worker', 'exec sleep 60', 'Programs.stopDuringPromotion');
+
+            expect(yield* runsAfter(child.pid, 0)).toBe(false);
+            expect(yield* fs.exists(child.folder)).toBe(false);
+            expect(yield* session.evaluate('Engine.store.get', `detached/${child.session}/${child.key}`)).toStrictEqual({});
         }),
     );
 
@@ -79,22 +122,25 @@ layer(PluginSession.layer({ plugin: 'shell-plugin' }), { buildPerTest: true, exc
     );
 
     it.effect(
-        'reconciles a failed stop even while its session is alive',
+        'keeps the winning release or stop through failed cleanup and recovery in a live session',
         Effect.fnUntraced(function* () {
             const [fs, session] = yield* Effect.all([FileSystem.FileSystem, PluginSession]);
             const child = yield* start(session, 'worker', 'exec sleep 60');
-            const entry = `detached/${child.session}/${child.key}`;
+            const done = yield* start(session, 'done', 'true');
+            const stored = (key: string) => session.evaluate('Engine.store.get', `detached/${child.session}/${key}`);
 
-            expect(yield* session.evaluate('Programs.stopWithoutSupervisor', child.key)).toHaveProperty('failure');
+            expect(yield* session.evaluate('Programs.finishWithoutSupervisor', child.key, 'stop')).toHaveProperty('failure');
+            expect(yield* session.evaluate('Programs.finishWithoutSupervisor', done.key, 'release')).toHaveProperty('failure');
             expect(yield* session.evaluate('DetachedProcesses.list')).toStrictEqual({ value: [] });
-            expect(yield* session.evaluate('Engine.store.get', entry)).toMatchObject({ value: { pid: child.pid, folder: child.folder } });
+            expect(yield* stored(child.key)).toMatchObject({ value: { pid: child.pid, folder: child.folder, cleanup: { _tag: 'Stop' } } });
+            expect(yield* stored(done.key)).toMatchObject({ value: { pid: done.pid, folder: done.folder, cleanup: { _tag: 'Release' } } });
             expect(yield* runsAfter(child.pid, 0)).toBe(true);
 
             yield* session.evaluate('DetachedProcesses.reconcile');
 
             expect(yield* runsAfter(child.pid, 0)).toBe(false);
-            expect(yield* fs.exists(child.folder)).toBe(false);
-            expect(yield* session.evaluate('Engine.store.get', entry)).toStrictEqual({});
+            expect(yield* Effect.all([fs.exists(child.folder), fs.exists(done.folder)])).toStrictEqual([false, false]);
+            expect(yield* Effect.all([stored(child.key), stored(done.key)])).toStrictEqual([{}, {}]);
         }),
     );
 
@@ -109,7 +155,7 @@ layer(PluginSession.layer({ plugin: 'shell-plugin' }), { buildPerTest: true, exc
             yield* kill(orphaned.pid);
 
             expect(yield* session.evaluate('Programs.wait', killed.key)).toMatchObject({ value: { code: 137 } });
-            expect(yield* session.evaluate('Programs.wait', orphaned.key)).toStrictEqual({ value: { _tag: 'Lost' } });
+            expect(yield* session.evaluate('Programs.wait', orphaned.key)).toStrictEqual({ value: null });
         }),
     );
 
@@ -186,7 +232,7 @@ layer(PluginSession.layer({ plugin: 'shell-plugin' }), { buildPerTest: true, exc
     );
 
     it.effect(
-        'starts no program for an exited owner and leaves none running after a refused store write',
+        'starts no program for an exited owner or a refused reservation',
         Effect.fnUntraced(function* () {
             const [fs, path, session] = yield* Effect.all([FileSystem.FileSystem, Path.Path, PluginSession]);
             const file = path.join(session.folder, 'pid');
@@ -198,12 +244,7 @@ layer(PluginSession.layer({ plugin: 'shell-plugin' }), { buildPerTest: true, exc
             expect(yield* fs.exists(file)).toBe(false);
             expect(yield* session.evaluate('Programs.startFor', session.pid, script)).toStrictEqual({ failure: { _tag: 'Denied', event: 'store.set' } });
 
-            const running = yield* readPid(file).pipe(
-                Effect.flatMap((pid) => runsAfter(pid, '10 seconds')),
-                Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(false)),
-            );
-
-            expect(running).toBe(false);
+            expect(yield* fs.exists(file)).toBe(false);
             expect(yield* session.evaluate('DetachedProcesses.find', 'denied')).toStrictEqual({ value: { _id: 'Option', _tag: 'None' } });
         }),
     );

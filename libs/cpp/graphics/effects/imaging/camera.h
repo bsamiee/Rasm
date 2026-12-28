@@ -32,7 +32,7 @@ typedef struct effect_glare {
     imaging_glare glare;
     float from PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its light a place may spread, read at each place light comes from");
     float meters PARAMETER(
-        parameter_unit_meter, -1.0F, INFINITY, "Meters from the lens to what each place shows, read at each place light comes from. Below 0 where the air states one distance for all of it")
+        parameter_unit_meter, -1.0F, INFINITY, "Meters along the view to what each place shows, read at each place light comes from. Below 0 where the air states one distance for all of it")
         USUAL(1.0F, 1000.0F);
 } effect_glare;
 
@@ -50,14 +50,14 @@ typedef struct effect_flare_lamp {
 } effect_flare_lamp;
 
 typedef struct effect_flare {
-    uint32_t colors MEANING("Linear colors after the record");
-    uint32_t lamps PARAMETER(parameter_unit_one, 0U, imaging_lamp_limit, "Rows of effect_flare_lamp after the colors. The rows of imaging_flare_element of all lamps follow them");
+    uint32_t lamps PARAMETER(parameter_unit_one, 0U, imaging_lamp_limit, "Rows of effect_flare_lamp after the record. The rows of imaging_flare_element of all lamps follow them");
 } effect_flare;
 
 static_assert(sizeof(effect_defocus) == 304U && alignof(effect_defocus) == 4U && __builtin_offsetof(effect_defocus, depth) == 300U);
-static_assert(sizeof(effect_glare) == 196U && alignof(effect_glare) == 4U && __builtin_offsetof(effect_glare, from) == 188U);
-static_assert(sizeof(effect_shafts) == 232U && alignof(effect_shafts) == 4U && __builtin_offsetof(effect_shafts, from) == 228U);
-static_assert(sizeof(effect_flare_lamp) == 616U && alignof(effect_flare_lamp) == 4U && __builtin_offsetof(effect_flare_lamp, lamp) == 428U && sizeof(effect_flare) == 8U);
+static_assert(sizeof(effect_glare) == 304U && alignof(effect_glare) == 4U && __builtin_offsetof(effect_glare, from) == 296U);
+static_assert(sizeof(effect_shafts) == 244U && alignof(effect_shafts) == 4U && __builtin_offsetof(effect_shafts, from) == 240U);
+static_assert(sizeof(effect_flare_lamp) == sizeof(imaging_flare) + 188U && alignof(effect_flare_lamp) == 4U && __builtin_offsetof(effect_flare_lamp, lamp) == sizeof(imaging_flare)
+              && sizeof(effect_flare) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -143,14 +143,12 @@ template <typename Layer>
 template <typename Layer>
 [[gnu::always_inline]] static inline auto drawn(const thread effect_flare& record, const Layer_site<Layer> at) -> float4 {
     const Site site = at;
-    const device float4* const colors = site.items<float4>();
-    const device auto* const lamps = reinterpret_cast<const device effect_flare_lamp*>(colors + record.colors);
+    const device auto* const lamps = site.items<effect_flare_lamp>();
     const device auto* const elements = reinterpret_cast<const device imaging_flare_element*>(lamps + record.lamps);
-    const auto color = [&](const imaging_flare_ramp ramp, const float share) { return ramp.count > 0U ? ramp_sample(colors, ramp.first, ramp.count, ramp.offset, share) : float4(1.0F); };
     const float3 light = fold(Steps<uint(imaging_lamp_limit)>(record.lamps), float3(0.0F), [&](const uint index, const float3 held) {
         const effect_flare_lamp seen = lamps[index];
         const Flare_view view = Flare_view::of(seen.flare, seen.lamp.radius, anchor_point(seen.lamp.anchor).xy / site.pixel, 1.0F, site.texel(), site.extent() / site.pixel);
-        const float3 arriving = flare_elements(view, seen.flare.elements, Clear_glass{}, [&](const uint row) { return imaging_flare_element(elements[seen.first + row]); }, color);
+        const float3 arriving = flare_elements(view, seen.flare.elements, Clear_glass{}, elements + seen.first);
         return held + (metal::any(arriving > 0.0F) ? arriving * lamp_measured(seen.lamp, at) : float3(0.0F));
     });
     return metal::any(light > 0.0F) ? site.shown(site.linear(site.color) + float4(light, 0.0F)) : site.color;

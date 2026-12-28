@@ -370,7 +370,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Functional Programming">
-        <PackageVersion Include="LanguageExt.Core"                                        Version="5.0.0-beta-78.p74beb149" />                   <!-- Option, Fin, IO, persistent collections, and functional traits -->
+        <PackageVersion Include="LanguageExt.Core"                                        Version="5.0.0-beta-78.p1adbc611" />                   <!-- Option, Fin, IO, persistent collections, and functional traits -->
         <PackageVersion Include="LanguageExt.Json"                                        Version="0.1.0" />                             <!-- JSON converters for Option, Seq, and other LanguageExt types -->
         <PackageVersion Include="LanguageExt.Parsec"                                      Version="5.0.0-beta-78" />                     <!-- Parser combinators returning LanguageExt results -->
         <PackageVersion Include="LanguageExt.Streaming"                                   Version="5.0.0-beta-78" />                     <!-- Sources, sinks, conduits, and pipes over IO effects -->
@@ -848,8 +848,8 @@
         <PackageVersion Include="HarfBuzzSharp.NativeAssets.Linux"                        Version="15.0.0.100" />                        <!-- HarfBuzz native library for Linux -->
         <PackageVersion Include="HarfBuzzSharp.NativeAssets.macOS"                        Version="15.0.0.100" />                        <!-- HarfBuzz native library for macOS -->
         <PackageVersion Include="HarfBuzzSharp.NativeAssets.Win32"                        Version="15.0.0.100" />                        <!-- HarfBuzz native library for Windows -->
-        <PackageVersion Include="ICU4N"                                                   Version="60.1.0-alpha.440" />                  <!-- Unicode line break iteration with locale tailoring -->
-        <PackageVersion Include="Meziantou.Framework.Unicode"                             Version="2.0.19" />                            <!-- Resolves Unicode bidirectional levels, script runs, and grapheme clusters -->
+        <PackageVersion Include="Meziantou.Framework.Unicode"                             Version="2.0.21" />                            <!-- Unicode levels, joining, case, breaks, and script runs with no runtime or native tables -->
+        <PackageVersion Include="Meziantou.Framework.Unicode.Dictionaries"                Version="1.0.10" />                            <!-- Words of Thai, Lao, Khmer, Burmese, Chinese, and Japanese, from the lists of ICU -->
         <PackageVersion Include="SkiaSharp.HarfBuzz"                                      Version="4.159.0" />                           <!-- Shaped text drawing on Skia canvases -->
     </ItemGroup>
 

@@ -19,7 +19,7 @@ import msgspec
 from rasm.addons.addon import Addon
 from rasm.addons.layout.buttons import Button
 from rasm.addons.layout.forms import Form
-from rasm.addons.layout.items import Label
+from rasm.addons.layout.items import Label, Layout
 from rasm.addons.layout.properties import DataPath, Property
 from rasm.addons.operators.dialogs import Popup
 from rasm.addons.operators.operator import Call, Operator
@@ -121,10 +121,11 @@ class WorldEnvironment(msgspec.Struct, frozen=True, kw_only=True):
 
     @property
     def panel(self) -> Panel:
-        """Environment and world settings with buttons that place and restore the environment."""
+        """Buttons that place and restore the environment over its settings and those of the world."""
         return Panel(
             key="environment",
             items=(
+                Layout.row(Button(environment_place, text="Place Environment"), Button(cloud_place, text="Clouds..."), Button(environment_restore, text="", icon="LOOP_BACK"), align=True),
                 *tuple(
                     Property(DataPath(bpy.types.Context, f"scene.world.{prop.identifier}"))
                     for prop in bpy.types.World.bl_rna.properties
@@ -132,7 +133,6 @@ class WorldEnvironment(msgspec.Struct, frozen=True, kw_only=True):
                 ),
                 Form(ENVIRONMENT, host=DataPath(bpy.types.Context, "scene.world.node_tree"), retention=self.retention, controls={slot.name.lower(): backdrop_panel for slot in RaySlot}),
             ),
-            header=(Button(environment_place), Button(environment_restore), Button(cloud_place, text="Add Cloud Layer")),
             default_closed=True,
         )
 
@@ -153,8 +153,9 @@ class SceneSun(msgspec.Struct, frozen=True, kw_only=True):
 
     @property
     def panel(self) -> Panel:
-        """Settings of the scene sun under its day, with buttons that place, sync and remove it."""
-        return Panel(key="sun", items=(Label(solar_caption), Form(SUN_SETTINGS, retention=self.retention)), header=(Button(sun_place), Button(sun_sync), Button(sun_remove)), default_closed=True)
+        """Buttons that place, sync and remove the scene sun over its day in words and its settings."""
+        commands = Layout.row(Button(sun_place, text="Place Sun"), Button(sun_sync, text="Sync"), Button(sun_remove, text="", icon="X"), align=True)
+        return Panel(key="sun", items=(commands, Label(solar_caption), Form(SUN_SETTINGS, retention=self.retention)), default_closed=True)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

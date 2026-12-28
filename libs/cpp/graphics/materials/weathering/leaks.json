@@ -34,13 +34,13 @@
         "sill": {
             "base": "gutter",
             "synonyms": ["window sill", "string course"],
-            "source": "studies/evidence/references/concrete-and-ground.md, Runoff: runs 3 tiles wide that spread to 7 at the ledge below, a band under the sill, loss of tone 0.41 to 0.57 and 0.67. A tile of 20 mm and the slip are estimates",
+            "source": "Runoff at sill ends and joints, Drones 8 (2024) 542. Estimated for two half-meter sill stones with a ledge 0.6 m below. A 20 mm half-width doubles by the ledge. Deposit and slip estimated",
             "sources": { "sites": { "spacing": 0.0 } },
-            "run": { "length": 3.0, "width": 0.03, "spreading": 0.08, "drip": 0.012, "gathering": 0.4 },
-            "thickness": 4.5e-5,
+            "run": { "length": 3.0, "width": 0.02, "spreading": 0.0333333, "drip": 0.01, "gathering": 0.5 },
+            "thickness": 3e-5,
             "film": 0.0,
             "slip": 0.4,
-            "springs": [{ "place": [0.55, 0.16], "size": 1.0, "load": 1.0, "length": 1.0, "piece": 0.5, "band": 0.07, "fall": 0.54 }]
+            "springs": [{ "place": [0.55, 0.16], "size": 1.0, "load": 1.0, "length": 1.0, "piece": 0.5, "band": 0.05, "fall": 0.6 }]
         },
         "rain_streaks": { "base": "sill", "synonyms": ["soot streaks"], "source": "After a storm, whose water it follows. Its best flow is an estimate", "passing": 0.02, "springs": [] },
         "fixings": { "base": "rust", "sources": { "sites": { "spacing": 0.0 } }, "age": 12.0, "springs": [{ "place": [0.5, 0.05], "size": 1.0, "load": 1.0, "length": 0.8, "piece": 0.4 }] }

@@ -25,12 +25,6 @@ struct Directory {
     actions: HashMap<ObjectId, Option<Object>>,
 }
 
-struct Outlines<'assembly> {
-    assembly: &'assembly mut Assembly,
-    directory: &'assembly mut Directory,
-    seen: &'assembly mut HashSet<ObjectId>,
-}
-
 impl Directory {
     fn merge(assembly: &Assembly, catalogs: &NEVec<Dictionary>) -> Result<(NEVec<Self>, Dictionary, Dictionary), lopdf::Error> {
         let structure = &assembly.structure;
@@ -69,6 +63,7 @@ impl Directory {
                 Ok::<_, lopdf::Error>(directory)
             })
             .collect::<Result<NEVec<_>, _>>()?;
+
         let mut names = groups
             .into_iter()
             .map(|(kind, entries)| {
@@ -77,6 +72,7 @@ impl Directory {
             })
             .filter_map(Result::transpose)
             .collect::<Result<Dictionary, _>>()?;
+
         let offered = files.iter().map(|(name, index, raw, value)| (Cow::Borrowed(name.as_str()), (*index, *raw, *value)));
         let assigned = trees::aliases([], offered, |name, ordinal| Cow::Owned(format!("{name} {ordinal}")))
             .map(|entry| {
@@ -96,12 +92,24 @@ impl Directory {
         Ok((directories, names, aliases(destinations).collect::<Result<_, _>>()?))
     }
 
+    // --- [DESTINATIONS]
+
     fn target(&self, assembly: &Assembly, value: &Object) -> Result<Option<Object>, lopdf::Error> {
         match resolved(&assembly.structure, value)? {
             Object::Name(name) => Ok(self.legacy.get(name).or_else(|| self.named.get(name)).cloned().flatten()),
             Object::String(name, _) => Ok(self.named.get(name).or_else(|| self.legacy.get(name)).cloned().flatten()),
             explicit => local(assembly, explicit),
         }
+    }
+
+    fn embedded_target(&self, structure: &lopdf::Document, action: &Dictionary) -> Result<Option<Dictionary>, lopdf::Error> {
+        let child = (!self.embedded_names.is_empty()).then(|| child_target(structure, action)).transpose()?.flatten();
+        Ok(child.and_then(|(fields, name)| {
+            let assigned = self.embedded_names.get(name)?;
+            let mut target = fields.clone();
+            target.set(N, Object::string_literal(assigned.clone()));
+            Some(target)
+        }))
     }
 
     fn retarget(&mut self, assembly: &Assembly, holder: &mut Dictionary) -> Result<bool, lopdf::Error> {
@@ -117,6 +125,8 @@ impl Directory {
         }))
     }
 
+    // --- [ACTIONS]
+
     fn additional(&mut self, assembly: &Assembly, holder: &Dictionary) -> Result<Option<Object>, lopdf::Error> {
         let events = nested(&assembly.structure, holder, &[AA])?;
         let actions = events
@@ -129,16 +139,6 @@ impl Directory {
             .filter_map(Result::transpose)
             .collect::<Result<Dictionary, _>>()?;
         Ok((!actions.is_empty()).then_some(Object::Dictionary(actions)))
-    }
-
-    fn embedded_target(&self, structure: &lopdf::Document, action: &Dictionary) -> Result<Option<Dictionary>, lopdf::Error> {
-        let child = (!self.embedded_names.is_empty()).then(|| child_target(structure, action)).transpose()?.flatten();
-        Ok(child.and_then(|(fields, name)| {
-            let assigned = self.embedded_names.get(name)?;
-            let mut target = fields.clone();
-            target.set(N, Object::string_literal(assigned.clone()));
-            Some(target)
-        }))
     }
 
     fn action(&mut self, assembly: &Assembly, source: &Object) -> Result<Option<Object>, lopdf::Error> {
@@ -223,6 +223,12 @@ impl Directory {
     }
 }
 
+struct Outlines<'assembly> {
+    assembly: &'assembly mut Assembly,
+    directory: &'assembly mut Directory,
+    seen: &'assembly mut HashSet<ObjectId>,
+}
+
 impl Outlines<'_> {
     #[stacksafe::stacksafe]
     fn children(&mut self, holder: &Dictionary) -> Result<Vec<(ObjectId, i64)>, lopdf::Error> {
@@ -255,6 +261,8 @@ impl Outlines<'_> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [MERGING]
+
 pub(super) fn merge(assembly: &mut Assembly, catalogs: &mut NEVec<Dictionary>, placed: &[Placement]) -> Result<HashSet<ObjectId>, lopdf::Error> {
     let (mut directories, mut names, legacy) = Directory::merge(assembly, catalogs)?;
     let sources = iter::zip(&*catalogs, &directories).map(|(catalog, directory)| (catalog, &directory.embedded_names));
@@ -272,6 +280,7 @@ pub(super) fn merge(assembly: &mut Assembly, catalogs: &mut NEVec<Dictionary>, p
         .transpose()?
         .flatten();
     let additional = first.additional(assembly, catalogs.first())?;
+
     let mut outlines = Vec::new();
     let mut bookmarks = HashSet::new();
     let mut files = Vec::new();
@@ -296,6 +305,7 @@ pub(super) fn merge(assembly: &mut Assembly, catalogs: &mut NEVec<Dictionary>, p
         files.extend(entry(&assembly.structure, catalog, AF)?.map(Object::as_array).transpose()?.into_iter().flatten().cloned());
         Ok::<_, lopdf::Error>(())
     })?;
+
     let outline = (!outlines.is_empty())
         .then(|| {
             let root = assembly.structure.try_new_object_id()?;
@@ -351,6 +361,8 @@ fn annotations(assembly: &mut Assembly, page: ObjectId, directory: &mut Director
     let retained = listed.map(|items| items.into_iter().map(translate).filter_map(Result::transpose).collect::<Result<Vec<_>, lopdf::Error>>()).transpose()?;
     retained.into_iter().try_for_each(|items| assembly.structure.get_dictionary_mut(page).map(|sheet| sheet.set(ANNOTS, items)))
 }
+
+// --- [DESTINATIONS_AND_ACTIONS]
 
 fn aliases<'key>(entries: Vec<(Cow<'key, [u8]>, &'key Object)>) -> impl Iterator<Item = Result<(Vec<u8>, Object), lopdf::Error>> {
     trees::aliases([], entries, |name, ordinal| {

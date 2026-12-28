@@ -17,8 +17,8 @@
 
 #include "guides.hpp"
 #include "rhino/errors.hpp"
-#include "rhino/widgets/lists/lists.h"
-#include "rhino/widgets/lists/lists.hpp"
+#include "rhino/widgets/lists/display_lists.h"
+#include "rhino/widgets/lists/display_lists.hpp"
 #include "rhino/widgets/lists/motions.hpp"
 #include "rhino/widgets/lists/rows.hpp"
 
@@ -73,21 +73,19 @@ struct Sample {
 
 struct Snap_candidate {
     double value;
-    std::optional<std::uint32_t> landmark{};
+    std::optional<std::uint32_t> detent{};
     std::optional<std::uint32_t> ruler{};
     ON_2dPoint point{};
 };
 
 struct Magnet {
     std::shared_ptr<const Rows> rows;
-    std::optional<std::uint32_t> landmark;
+    std::optional<std::uint32_t> detent;
     std::optional<std::uint32_t> ruler;
     std::uint32_t component;
     double value;
 
-    auto operator==(const Magnet& other) const -> bool {
-        return rows == other.rows && landmark == other.landmark && ruler == other.ruler && component == other.component && identical(value, other.value);
-    }
+    auto operator==(const Magnet& other) const -> bool { return rows == other.rows && detent == other.detent && ruler == other.ruler && component == other.component && identical(value, other.value); }
 };
 
 struct Held_snap {

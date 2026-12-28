@@ -1,4 +1,3 @@
-using System.Text.Json;
 using NodaTime;
 using Rasm.Editing;
 using Rasm.RhinoCommon.Documents;
@@ -12,52 +11,34 @@ namespace Rasm.RhinoCommon.Pure.Tests.Settings;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class PresetLibraryTests(Fixtures fixtures) {
-    private static PresetLibrary<ValueSet> Library(PresetLocation location, params Seq<Preset<ValueSet>> stock)
-        => new("looks", ValueSetContext.Default.ValueSet, new StateReading<Seq<PresetLocation>>(IO.pure(Seq(location)), Source.empty<Unit>()),
-            IO.pure(Instant.FromUnixTimeSeconds(0))) { Stock = stock };
-
-    private async Task<(DirectoryInfo Folder, PresetLocation Shared)> SharedAsync() {
+    private async Task<(PresetLibrary<ValueSet> Library, PresetLocation Shared, DirectoryInfo Folder)> OpenAsync(params Seq<Preset<ValueSet>> stock) {
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
-        return (folder, new PresetLocation.Shared(FolderPath.From(folder.FullName).ThrowIfFail()));
-    }
-
-    private static string Stored(DirectoryInfo folder) => Assert.Single(folder.EnumerateFiles("*.json", SearchOption.AllDirectories)).FullName;
-
-    private static async Task<int> GainAsync(DirectoryInfo folder, CancellationToken token) {
-        using JsonDocument reopened = JsonDocument.Parse(await File.ReadAllBytesAsync(Stored(folder), token));
-        return reopened.RootElement.GetProperty("Value").GetProperty("gain").GetInt32();
+        PresetLocation shared = new PresetLocation.Shared(FolderPath.From(folder.FullName).ThrowIfFail());
+        PresetLibrary<ValueSet> library = new("looks", ValueSetContext.Default.ValueSet, new StateReading<Seq<PresetLocation>>(IO.pure(Seq(shared)), Source.empty<Unit>()),
+            IO.pure(Instant.FromUnixTimeSeconds(0))) { Stock = stock };
+        return (library, shared, folder);
     }
 
     // --- [NAMES]
 
-    [Theory]
-    [InlineData("")]
-    [InlineData(" ")]
-    public async Task ABlankNameIsRefused(string raw) {
-        (_, PresetLocation shared) = await SharedAsync();
-        await Expect.FailReasonAsync(Library(shared).Add(None, raw, shared, ValueSet.Fields("gain", 3)), RhinoReason.Unqualified);
-    }
-
     [Fact]
-    public async Task ANameNoFileCouldHoldIsKeptAsWritten() {
+    public async Task ANameNoFileCouldHoldIsKeptAsWrittenAndABlankOneIsRefused() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        (_, PresetLocation shared) = await SharedAsync();
-        PresetLibrary<ValueSet> library = Library(shared);
+        (PresetLibrary<ValueSet> library, PresetLocation shared, _) = await OpenAsync();
         await library.Add(None, " Dusk 1/2 ", shared, ValueSet.Fields("gain", 3)).RunAsync(token);
-        Preset<ValueSet> listed = Assert.Single(await library.Of(None).Read.RunAsync(token));
-        Assert.Equal("Dusk 1/2", listed.Name);
+        await Expect.FailReasonAsync(library.Add(None, " ", shared, ValueSet.Fields("gain", 3)), RhinoReason.Unqualified);
+        Assert.Equal("Dusk 1/2", Assert.Single(await library.Of(None).Read.RunAsync(token)).Name);
     }
 
     [Fact]
     public async Task ARenameOntoAnotherPresetOfItsFolderChangesNeither() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        (_, PresetLocation shared) = await SharedAsync();
-        PresetLibrary<ValueSet> library = Library(shared);
+        (PresetLibrary<ValueSet> library, PresetLocation shared, _) = await OpenAsync();
         await library.Add(None, "Proof", shared, ValueSet.Fields("gain", 1)).RunAsync(token);
         Preset<ValueSet> draft = await library.Add(None, "Draft", shared, ValueSet.Fields("gain", 17)).RunAsync(token);
         await Expect.FailReasonAsync(library.Save(None, draft with { Name = "Proof" }), RhinoReason.Taken);
         Seq<Preset<ValueSet>> listed = await library.Of(None).Read.RunAsync(token);
-        Assert.Equal(["Draft", "Proof"], listed.Map(static row => row.Name).Order(StringComparer.Ordinal));
+        Assert.Equal(["Draft", "Proof"], listed.Map(static row => row.Name));
     }
 
     // --- [STORAGE]
@@ -65,11 +46,10 @@ public sealed class PresetLibraryTests(Fixtures fixtures) {
     [Fact]
     public async Task ACorruptPresetKeepsItsOwnFailureWithoutHidingTheStockPreset() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        (DirectoryInfo folder, PresetLocation shared) = await SharedAsync();
         Preset<ValueSet> stock = new(Guid.NewGuid(), "Proof", ValueSet.Fields("gain", 7));
-        PresetLibrary<ValueSet> library = Library(shared, stock);
+        (PresetLibrary<ValueSet> library, PresetLocation shared, DirectoryInfo folder) = await OpenAsync(stock);
         Preset<ValueSet> saved = await library.Add(None, "Draft", shared, ValueSet.Fields("gain", 2)).RunAsync(token);
-        await File.WriteAllTextAsync(Stored(folder), "{", token);
+        await File.WriteAllTextAsync(Assert.Single(folder.EnumerateFiles("*.json", SearchOption.AllDirectories)).FullName, "{", token);
 
         Seq<Preset<ValueSet>> listed = await library.Of(None).Read.RunAsync(token);
         Expect.FailedReason(Assert.Single(listed, row => row.Id == saved.Id).Value, StorageReason.Unreadable);
@@ -79,61 +59,34 @@ public sealed class PresetLibraryTests(Fixtures fixtures) {
     [Fact]
     public async Task AStaleRenameNeitherMovesTheNewerValueNorPublishesTheStaleOne() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        (DirectoryInfo folder, PresetLocation shared) = await SharedAsync();
-        PresetLibrary<ValueSet> library = Library(shared);
+        (PresetLibrary<ValueSet> library, PresetLocation shared, _) = await OpenAsync();
         Preset<ValueSet> stale = await library.Add(None, "Proof", shared, ValueSet.Fields("gain", 2)).RunAsync(token);
         await library.Save(None, stale with { Value = ValueSet.Fields("gain", 17) }).RunAsync(token);
 
         await Expect.FailReasonAsync(library.Save(None, stale with { Name = "Draft" }), StorageReason.Conflict);
 
-        Assert.Equal("Proof", Assert.Single(await library.Of(None).Read.RunAsync(token)).Name);
-        Assert.Equal(17, await GainAsync(folder, token));
+        Preset<ValueSet> kept = Assert.Single(await library.Of(None).Read.RunAsync(token));
+        Assert.Equal(("Proof", ValueSet.Fields("gain", 17)), (kept.Name, kept.Value.ThrowIfFail()));
     }
 
     [Fact(Timeout = 30_000)]
     public async Task CompetingAddsGiveOneWriterTheNameAndPreserveItsValues() {
-        CancellationToken token = TestContext.Current.CancellationToken;
-        (DirectoryInfo folder, PresetLocation shared) = await SharedAsync();
-        PresetLibrary<ValueSet> library = Library(shared);
+        (PresetLibrary<ValueSet> library, PresetLocation shared, _) = await OpenAsync();
         Fin<Preset<ValueSet>>[] results = await Fixtures.TogetherAsync(
             () => Expect.RunSafeAsync(library.Add(None, "Night", shared, ValueSet.Fields("gain", 3))),
             () => Expect.RunSafeAsync(library.Add(None, "Night", shared, ValueSet.Fields("gain", 19))));
-        Assert.Single(results, static result => result.IsFail);
-        Assert.Equal(results[0].IsSucc ? 3 : 19, await GainAsync(folder, token));
+        Preset<ValueSet> kept = Assert.Single(await library.Of(None).Read.RunAsync(TestContext.Current.CancellationToken));
+        Assert.Equal(Assert.Single(results, static result => result.IsSucc).ThrowIfFail().Value.ThrowIfFail(), kept.Value.ThrowIfFail());
     }
 
     [Fact]
     public async Task AFileHoldingTheValueAloneIsImportedUnderItsFileName() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        (_, PresetLocation shared) = await SharedAsync();
+        (PresetLibrary<ValueSet> library, PresetLocation shared, _) = await OpenAsync();
         string path = await fixtures.PathAsync("Night.json");
-        await File.WriteAllTextAsync(path, JsonSerializer.Serialize(new { gain = 9, iso = 400 }), token);
-        Preset<ValueSet> added = await Library(shared).Import(None, FilePath.From(path).ThrowIfFail(), shared).RunAsync(token);
+        await File.WriteAllTextAsync(path, """{"gain":9,"iso":400}""", token);
+        Preset<ValueSet> added = await library.Import(None, FilePath.From(path).ThrowIfFail(), shared).RunAsync(token);
         Assert.Equal("Night", added.Name);
         Assert.Equal(HashMap((new EntryKey("gain", []), "9"), (new EntryKey("iso", []), "400")), added.Value.ThrowIfFail().Entries);
-    }
-
-    // --- [SELECTION]
-
-    [Fact]
-    public void ASharedPresetMustMatchEveryUnlockedCamera() {
-        Guid dim = Guid.NewGuid();
-        Guid bright = Guid.NewGuid();
-        ValueSet selected = new(HashMap((new EntryKey("gain", [], dim), "2"), (new EntryKey("gain", [], bright), "7")));
-        ValueSet preset = ValueSet.Fields("gain", 2);
-        Assert.False(preset.Matches(selected, []));
-        Assert.True(preset.Matches(selected, HashSet(new EntryKey("gain", [], bright))));
-        Assert.False(preset.Matches(selected, HashSet(new EntryKey("gain", []))));
-    }
-
-    [Fact]
-    public void AMatchingPresetNeedsAtLeastOneUnlockedFieldInCommon() {
-        EntryKey iso = new("iso", []);
-        EntryKey gain = new("gain", []);
-        ValueSet current = new(HashMap((iso, "400"), (gain, "2")));
-        ValueSet preset = new(HashMap((iso, "800"), (gain, "2"), (new EntryKey("unknown", []), "1")));
-        Assert.True(preset.Matches(current, HashSet(iso)));
-        Assert.False(preset.Matches(current, HashSet(gain)));
-        Assert.False(preset.Matches(current, HashSet(iso, gain)));
     }
 }

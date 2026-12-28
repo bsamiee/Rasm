@@ -57,7 +57,7 @@ internal sealed class MountedPanel : IDisposable {
         try {
             HostAppearance appearance = new(
                 new ColorScheme(new Unicolour("#FFFFFF"), new Unicolour("#111111"), new Unicolour("#005FCC")),
-                new TextFace { Family = s_typeface.FamilyName }, 13f, 22f, Rounding.Standard.Share, NodaTime.Duration.FromMilliseconds(50),
+                new TextStyle { Family = s_typeface.FamilyName }, 13f, 22f, Rounding.Standard.Share, NodaTime.Duration.FromMilliseconds(50),
                 new QuantityFormat(CultureInfo.GetCultureInfo(script switch {
                     TextScript.Latin => "en-US",
                     TextScript.MixedBidi => "fa-IR",
@@ -74,23 +74,24 @@ internal sealed class MountedPanel : IDisposable {
 
     // --- [CONTENT]
 
-    internal static string Prose(TextScript script, int words, uint seed)
-        => string.Concat(new DeterministicLcg(seed).Generate(words, (rng, index) => {
+    internal static string Prose(TextScript script, int words, int seed) {
+        Random random = new(seed);
+        return string.Concat(Enumerable.Range(0, words).Select(index => {
             string[] vocabulary = script switch {
                 TextScript.Latin => s_latinWords,
                 TextScript.MixedBidi => index % 3 is 1 ? s_persoArabicWords : s_latinWords,
             };
-            (int at, DeterministicLcg next) = rng.NextInt(0, vocabulary.Length);
-            return ((index is 0 ? "" : index % 12 is 0 ? ". " : " ") + vocabulary[at], next);
-        }).Items);
+            return (index is 0 ? "" : index % 12 is 0 ? ". " : " ") + vocabulary[random.Next(vocabulary.Length)];
+        }));
+    }
 
-    internal static ImmutableArray<View> RenderQueue(int rows, TextScript script, uint revision = 0u)
-        => [.. Enumerable.Range(0, rows).Select(index => new View.Flex(PhysicalAxis.Horizontal,
-            new View.Text(Prose(script, words: 7, DeterministicLcg.DefaultSeed + (uint)index * 17u + revision)) {
+    internal static ImmutableArray<View> RenderQueue(int rows, TextScript script, int revision = 0)
+        => [.. Enumerable.Range(0, rows).Select(index => index * 17 + revision).Select(seed => new View.Flex(PhysicalAxis.Horizontal,
+            new View.Text(Prose(script, words: 7, seed)) {
                 MaxLines = 1,
                 Width = Sizing.Fill,
             },
-            new View.Text($"{((uint)index * 17u + revision) % 100u}%") {
+            new View.Text($"{seed % 100}%") {
                 Style = StyleRole.Caption,
                 MaxLines = 1,
             }))];

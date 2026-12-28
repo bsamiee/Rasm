@@ -35,7 +35,7 @@ public closed record Page<TState>(string Name, params Seq<Group<TState>> Groups)
     public Option<Func<Snapshot<TState>, SessionView, SolvedTheme, Seq<Group<TState>>>> Composed { get; init; }
 
     internal Group<TState> Entry(Seq<Row<TState>> rows, Func<TState, bool> shown)
-        => new(rows) { Key = Key, Name = Name, Help = Help, Shown = shown, Appearance = new RowAppearance { Icon = Some(Icon), Keys = Keys } };
+        => new(rows) { Key = Key, Name = Name, Help = Help, Shown = shown, Appearance = new DrawnAppearance { Icon = Some(Icon), Keys = Keys } };
 
     private protected TPage Lifted<TOuter, TPage>(TPage page, StateScope<TOuter, TState> scope) where TOuter : notnull where TPage : Page<TOuter>
         => page with {

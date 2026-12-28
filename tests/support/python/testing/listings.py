@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from pathlib import Path
 import re
 import subprocess
+import sys
 from typing import Final
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -53,18 +54,19 @@ def listed(records: Mapping[str, str], functions: Mapping[str, str], cases: Mapp
     }
 
 
-def material_listing(target: Path, /) -> Path:
-    """Lists every material stage and property from its declarations, with no shader compiled."""
+def material_listing(target: Path, /, *packages: str) -> Path:
+    """Lists packages or headers under `libs/cpp` from their declarations, with no shader compiled."""
     include = _ROOT / "libs/cpp"
     enter = ("env", "-u", "LD_LIBRARY_PATH", "flakenv", "exec", "--dev-shell", "default", "--")
-    subprocess.run((*enter, include / "graphics/shading/listing/listing.sh", target, include, "graphics/materials", "graphics/shading"), check=True)
+    subprocess.run((*enter, include / "graphics/shading/listing/listing.sh", target, include, *packages), check=True)
     return target
 
 
-def material_library() -> tuple[Path, Path] | None:
-    """Finds the native library built last and the shaders beside it."""
-    built = max(_ROOT.glob(".artifacts/cmake/*/rasm-materials/*.metallib"), key=lambda path: path.stat().st_mtime, default=None)
-    return None if built is None else (built.with_name(f"lib{built.stem}.dylib"), built)
+def material_library() -> Path | None:
+    """Finds the material library built last, that of the GPU on a Mac and of the processor elsewhere, as the path its files share."""
+    listing = "rasm-materials.json" if sys.platform == "darwin" else "rasm-materials-processor.json"
+    built = max(_ROOT.glob(f".artifacts/cmake/*/rasm-materials/{listing}"), key=lambda path: path.stat().st_mtime, default=None)
+    return None if built is None else built.with_suffix("")
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

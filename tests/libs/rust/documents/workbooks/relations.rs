@@ -13,7 +13,6 @@ use crate::errors::Failure;
 const JOBS: SheetId = SheetId(Uuid::from_u128(1));
 const SITES: SheetId = SheetId(Uuid::from_u128(2));
 const BILLING: WorkbookId = WorkbookId(Uuid::from_u128(3));
-const DIRECTORY: WorkbookId = WorkbookId(Uuid::from_u128(4));
 const TITLE: FieldId = FieldId(Uuid::from_u128(5));
 const SITE: FieldId = FieldId(Uuid::from_u128(6));
 const SITE_NAMES: FieldId = FieldId(Uuid::from_u128(7));
@@ -28,6 +27,8 @@ const DESIGN: RecordId = RecordId(Uuid::from_u128(15));
 const REVIEW: RecordId = RecordId(Uuid::from_u128(16));
 
 fn appointments() -> Result<Workspace, ModelError> {
+    const DIRECTORY: WorkbookId = WorkbookId(Uuid::from_u128(4));
+
     let costing = Formula { expression: "=Hours*Rate".into(), bindings: [("Hours".to_owned(), HOURS), ("Rate".to_owned(), HOURLY)].into() };
     let assigned = Relation::from(Link::Reverse(SITE));
     let sum = Formula { expression: "=SUM(Costs)".into(), bindings: [("Costs".to_owned(), COST)].into() };
@@ -90,7 +91,7 @@ fn relinking_uses_old_and_new_endpoints_and_updates_only_affected_rows() -> Resu
 #[test]
 fn snapshot_roundtrip_rebinds_renamed_and_reordered_schema_without_persisting_derived_cells() -> Result<(), Failure> {
     let data = appointments()?;
-    let mut snapshot = serde_json::from_slice::<Snapshot>(&serde_json::to_vec(&data.snapshot())?)?;
+    let mut snapshot = crate::fixtures::decode::<Snapshot>(&serde_json::to_vec(&data.snapshot())?)?;
     assert!(!snapshot.records[&DESIGN].values.contains_key(&COST));
     let jobs = &mut snapshot.books[&BILLING].sheets[&JOBS];
     jobs.fields[&HOURS].name = "Logged hours".into();
@@ -121,12 +122,12 @@ fn invalid_late_mutations_leave_indexes_formulas_and_records_intact() -> Result<
         draft.set(DESIGN, HOURS, LiteralValue::Int(9))?;
         draft.link(REVIEW, SITE, SOUTH)
     });
-    assert_matches!(result, Err(ModelError::Cardinality { record: REVIEW, field: SITE }));
+    assert_matches!(result, Err(ModelError::Cell { record: REVIEW, field: SITE, reason: rasm_workbooks::CellViolation::Cardinality }));
     assert_eq!(data.snapshot(), before);
     assert_eq!(data.value(NORTH, TOTAL)?.as_serial_number(), Some(150.0));
-    assert_matches!(data.edit(|draft| draft.set(DESIGN, COST, LiteralValue::Int(1))), Err(ModelError::Computed(COST)));
-    assert_matches!(data.edit(|draft| draft.set_links(DESIGN, SITE, [REVIEW])), Err(ModelError::WrongSheet { record: REVIEW, sheet: SITES }));
-    assert_matches!(data.edit(|draft| draft.set(REVIEW, HOURS, LiteralValue::Empty)), Err(ModelError::Required { record: REVIEW, field: HOURS }));
+    assert_matches!(data.edit(|draft| draft.set(DESIGN, COST, LiteralValue::Int(1))), Err(ModelError::Field { field: COST, reason: rasm_workbooks::FieldViolation::Computed }));
+    assert_matches!(data.edit(|draft| draft.set_links(DESIGN, SITE, [REVIEW])), Err(ModelError::WrongSheet { record: REVIEW, sheet: SITES, .. }));
+    assert_matches!(data.edit(|draft| draft.set(REVIEW, HOURS, LiteralValue::Empty)), Err(ModelError::Cell { record: REVIEW, field: HOURS, reason: rasm_workbooks::CellViolation::Required }));
     assert_eq!(data.snapshot(), before);
     Ok(())
 }

@@ -133,17 +133,30 @@
     },
     "material_units": {
         "brick_checks": {
-            "source": "Haus Rauch in Schlins, photographs of Beat Bühler on lehmtonerde.at (FarbeAussen_011 and _061), read to about 15%: courses 0.47 to 0.55 m apart below the parapet and 0.28 to 0.38 m under it, of pieces 30 to 45 mm thick and 2 to 6 times as long, with open joints, chipped lips and small steps. Each stands on a finished lift, four lifts under the next or three",
-            "size": [0.13, 0.036],
-            "joint": [0.004, 0.004],
+            "source": "Bricks of the thin format of DIN 105, 240 by 115 by 52 mm with joints of 8 mm, broken to a third of their length and up. Boltshauser on Haus Rauch, https://boltshauser.info/projekt/haus-rauch/, by a search summary: the spacing of the courses sets the top and the foot of a house apart. Here two, three and four lifts part them from the foot up, a choice as are the breaks, the steps and the chips",
+            "size": [0.16, 0.052],
+            "joint": [0.008, 0.008],
             "depth": 0.1,
-            "cell": {
-                "corners": [{ "reach": [0.0, 0.0, 0.0, 0.0] }, { "reach": [1.0, 0.0, 0.0, 1.0] }, { "reach": [0.4, 0.0, 0.0, 9.0] }, { "reach": [1.4, 0.0, 0.0, 10.0] }, { "reach": [0.7, 0.0, 0.0, 18.0] }, { "reach": [1.7, 0.0, 0.0, 19.0] }],
-                "parts": [{ "sides": 2 }, { "sides": 2 }, { "sides": 2 }],
-                "along": [1.0, 0.0, 0.0, 0.0],
-                "up": [0.3, 0.0, 0.0, 30.0]
+            "bond": {
+                "base": "running",
+                "kinds": ["stretcher", "open_joint"],
+                "divisions": [
+                    {
+                        "base": "courses",
+                        "units": [
+                            { "span": [0, 1, 0], "inside": "bricks_low" },
+                            { "span": [0, 3, 0], "kind": "open_joint" },
+                            { "span": [0, 1, 0], "inside": "bricks_middle" },
+                            { "span": [0, 5, 0], "kind": "open_joint" },
+                            { "span": [0, 1, 0], "inside": "bricks_high" },
+                            { "span": [0, 7, 0], "kind": "open_joint" }
+                        ]
+                    },
+                    { "name": "bricks_low", "axis": "along", "joint": "perpend", "shift": [0, 0, 0], "advance": [0.05, 0, 0], "scatter": [0.25, 0, 0], "units": ["stretcher"] },
+                    { "name": "bricks_middle", "axis": "along", "joint": "perpend", "shift": [0.3, 0, 0], "advance": [0.05, 0, 0], "scatter": [0.25, 0, 0], "units": ["stretcher"] },
+                    { "name": "bricks_high", "axis": "along", "joint": "perpend", "shift": [0.5, 0, 0], "advance": [0.05, 0, 0], "scatter": [0.25, 0, 0], "units": ["stretcher"] }
+                ]
             },
-            "scatter": [0.3, 0.0],
             "tolerance": { "shift": [0.002, 0.0015], "size": [0.003, 0.002], "tilt": [0.02, 0.03], "turn": 0.01, "thickness": 0.003, "wander": 0.0012, "reach": 0.05, "raggedness": 0.5, "drift": 0.003, "span": 1.5 },
             "edge": { "base": "handled", "chips": { "share": 0.3 } },
             "cut": [8.0, 8.0, 1.0],
@@ -185,18 +198,13 @@
             ]
         },
         "brick_checked_rammed_earth_wall": {
-            "source": "The same photographs: buff pieces 1.4 to 1.8 times as light as the earth, red over blue near 1.3. The lightness of the earth, near Munsell 10YR 6/2, is an estimate, and the 20 mm a course stands out come from a search summary",
+            "source": "Bricks of a lime clay fired at 1100 °C in clayey gravel, both by their own measurements, in lifts within the 100 to 150 mm of studies/evidence/masonry/cement.md. The 20 mm a course stands out come from a search summary",
             "synonyms": ["erosion checks", "calculated erosion"],
             "width": 2.4,
             "stages": [
                 { "stage": "material_units", "base": "brick_checks" },
-                { "stage": "material_mix", "base": "clay_buff", "matrix": { "body": { "color": [0.53, 0.46, 0.407] } } },
-                {
-                    "stage": "material_joint_filler",
-                    "share": 1.0,
-                    "section": { "recess": 0.02, "fullness": 2.0, "feather": 1.0 },
-                    "with": [{ "stage": "material_rammed_earth", "base": "clayey_gravel", "mixes": [{ "name": "earth", "soil": { "body": { "color": [0.358, 0.283, 0.208] } } }], "lifts": { "height": 0.12, "variation": 0.1, "slump": 0.004, "seed": 16 } }]
-                }
+                { "stage": "material_mix", "base": "clay_buff" },
+                { "stage": "material_joint_filler", "share": 1.0, "section": { "recess": 0.02, "fullness": 2.0, "feather": 1.0 }, "with": [{ "stage": "material_rammed_earth", "base": "clayey_gravel", "lifts": { "height": 0.12, "variation": 0.1, "slump": 0.004, "seed": 16 } }] }
             ]
         }
     }

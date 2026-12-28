@@ -18,6 +18,7 @@
 #include "arguments.hpp"
 #include "boundary.hpp"
 #include "buffers.h"
+#include "data/outcomes/requirements.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "errors.hpp"
 #include "geometry.h"
@@ -54,7 +55,7 @@ public:
 
     template <std::invocable<ON_Terminator*> Call>
     auto run(Call call) -> std::invoke_result_t<Call&, ON_Terminator*> {
-        const auto active = [this] { return require(!requested(), Rhino_error::declined); };
+        const auto active = [this] { return data::outcomes::require(!requested(), Rhino_error::declined); };
         return active().and_then([&] { return std::invoke(call, asked_.requested == nullptr ? nullptr : &terminator_); }).and_then([&](auto&&... made) {
             return active().transform([&] { return (std::forward<decltype(made)>(made), ...); });
         });
@@ -85,7 +86,7 @@ template <typename Element, std::ranges::sized_range Range, std::indirectly_regu
 auto assign_range(ON_SimpleArray<Element>& array, const Range& range, Projection projection = {}) -> std::expected<void, Rhino_error> {
     return bounded_count<int>(std::ranges::size(range)).and_then([&](int count) {
         auto* const destination = array.Reserve(static_cast<std::size_t>(count));
-        return require(array.Capacity() >= count, Rhino_error::out_of_memory).transform([&] {
+        return data::outcomes::require(array.Capacity() >= count, Rhino_error::out_of_memory).transform([&] {
             std::ranges::transform(range, destination, projection);
             array.SetCount(count);
         });
@@ -152,7 +153,7 @@ inline auto circle_of(const rhino_circle& circle) -> std::expected<ON_Circle, Rh
 
 inline auto arc_of(const rhino_arc& arc) -> std::expected<ON_Arc, Rhino_error> {
     return circle_of(arc.plane, arc.radius).and_then([angle = std::bit_cast<ON_Interval>(arc.angle_radians)](const ON_Circle& circle) {
-        return filled(ON_Arc{}, Rhino_error::invalid, [&](ON_Arc& decoded) { return decoded.Create(circle, angle); });
+        return data::outcomes::filled(ON_Arc{}, Rhino_error::invalid, [&](ON_Arc& decoded) { return decoded.Create(circle, angle); });
     });
 }
 
@@ -168,7 +169,7 @@ inline auto sphere_of(const rhino_sphere& sphere) -> std::expected<ON_Sphere, Rh
 inline auto cylinder_of(const rhino_cylinder& cylinder) -> std::expected<ON_Cylinder, Rhino_error> {
     return circle_of(cylinder.circle).and_then([&cylinder](const ON_Circle& circle) {
         const ON_Interval heights{cylinder.height1, cylinder.height2};
-        return require(heights.IsValid() && !heights.IsDecreasing(), Rhino_error::invalid).and_then([&] {
+        return data::outcomes::require(heights.IsValid() && !heights.IsDecreasing(), Rhino_error::invalid).and_then([&] {
             ON_Cylinder decoded{circle};
             decoded.height[0] = cylinder.height1;
             decoded.height[1] = cylinder.height2;
@@ -181,12 +182,12 @@ inline auto cylinder_of(const rhino_cylinder& cylinder) -> std::expected<ON_Cyli
 
 template <std::derived_from<ON_Object> Derived>
 auto as(const ON_Object& object [[clang::lifetimebound]]) -> std::expected<std::reference_wrapper<const Derived>, Rhino_error> {
-    return present(Derived::Cast(&object), Rhino_error::mismatched);
+    return data::outcomes::present(Derived::Cast(&object), Rhino_error::mismatched);
 }
 
 template <std::derived_from<ON_Object> Derived>
 auto as(const ON_Object* _Nullable lent [[clang::lifetimebound]]) -> std::expected<std::reference_wrapper<const Derived>, Rhino_error> {
-    return present(lent, Rhino_error::invalid).and_then([](const ON_Object& object) static { return as<Derived>(object); });
+    return data::outcomes::present(lent, Rhino_error::invalid).and_then([](const ON_Object& object) static { return as<Derived>(object); });
 }
 
 template <std::derived_from<ON_Geometry> Geometry>
@@ -195,21 +196,21 @@ auto adopt(std::unique_ptr<Geometry> geometry, Rhino_error refusal = Rhino_error
 }
 
 template <std::derived_from<ON_Geometry> Geometry, std::predicate<Geometry&> Modify>
-    requires(!Outcome<std::invoke_result_t<Modify&, Geometry&>>)
+    requires(!data::outcomes::Outcome<std::invoke_result_t<Modify&, Geometry&>>)
 auto modify(std::unique_ptr<Geometry> geometry, Modify modification, Rhino_error refusal = Rhino_error::declined) -> std::expected<std::unique_ptr<ON_Geometry>, Rhino_error> {
-    return require(geometry && std::invoke(modification, *geometry), refusal).transform([&] { return std::unique_ptr<ON_Geometry>{std::move(geometry)}; });
+    return data::outcomes::require(geometry && std::invoke(modification, *geometry), refusal).transform([&] { return std::unique_ptr<ON_Geometry>{std::move(geometry)}; });
 }
 
 template <std::derived_from<ON_Geometry> Geometry, std::invocable<Geometry&> Modify>
     requires std::same_as<std::invoke_result_t<Modify&, Geometry&>, std::expected<void, Rhino_error>>
 auto modify(std::unique_ptr<Geometry> geometry, Modify modification) -> std::expected<std::unique_ptr<ON_Geometry>, Rhino_error> {
-    return present(geometry.get(), Rhino_error::out_of_memory).and_then([&](Geometry& held) { return std::invoke(modification, held); }).transform([&geometry] {
+    return data::outcomes::present(geometry.get(), Rhino_error::out_of_memory).and_then([&](Geometry& held) { return std::invoke(modification, held); }).transform([&geometry] {
         return std::unique_ptr<ON_Geometry>{std::move(geometry)};
     });
 }
 
 inline auto light_list_of(std::span<const ON_Light* _Nonnull const> lights) -> std::expected<std::vector<std::reference_wrapper<const ON_Light>>, Rhino_error> {
-    return data::outcomes::traverse(lights, [](const ON_Light* light) static { return present(light, Rhino_error::invalid); });
+    return data::outcomes::traverse(lights, [](const ON_Light* light) static { return data::outcomes::present(light, Rhino_error::invalid); });
 }
 
 template <typename Row, std::derived_from<ON_Geometry> Geometry, std::size_t Extent>
@@ -231,31 +232,33 @@ template <typename Rows, std::derived_from<ON_Geometry> Geometry, std::size_t Ex
     requires std::ranges::contiguous_range<const Rows>
 auto deliver(const rhino_rows& receiver, const Rows& rows, std::span<std::unique_ptr<Geometry>, Extent> made) -> std::expected<void, Rhino_error> {
     const std::span<const std::ranges::range_value_t<const Rows>> held{rows};
-    return require(held.size() == made.size(), Rhino_error::mismatched).and_then([&] { return hand_over(receiver, held, made); });
+    return data::outcomes::require(held.size() == made.size(), Rhino_error::mismatched).and_then([&] { return hand_over(receiver, held, made); });
 }
 
 // --- [ARCHIVES]
 
 template <std::derived_from<ON_Object> Object>
 auto archived(const rhino_archive& archive) -> std::expected<std::unique_ptr<Object>, Rhino_error> {
-    return require(archive.version >= 0 && archive.count != 0UZ, Rhino_error::invalid).and_then([&archive] { return elements_of(archive.data, archive.count); }).and_then([&archive](auto bytes) {
-        ON_Read3dmBufferArchive reader{bytes.size(), bytes.data(), false, archive.version, archive.opennurbs};
-        std::unique_ptr<ON_Object> owned;
-        const int outcome = reader.ReadObject(std::out_ptr(owned));
-        return require(outcome == 1, outcome == 3 ? Rhino_error::unsupported : Rhino_error::invalid)
-            .and_then([&owned] { return present(Object::Cast(owned.get()), Rhino_error::mismatched); })
-            .transform([&owned](Object& typed) {
-                static_cast<void>(owned.release());
-                return std::unique_ptr<Object>{&typed};
-            });
-    });
+    return data::outcomes::require(archive.version >= 0 && archive.count != 0UZ, Rhino_error::invalid)
+        .and_then([&archive] { return elements_of(archive.data, archive.count); })
+        .and_then([&archive](auto bytes) {
+            ON_Read3dmBufferArchive reader{bytes.size(), bytes.data(), false, archive.version, archive.opennurbs};
+            std::unique_ptr<ON_Object> owned;
+            const int outcome = reader.ReadObject(std::out_ptr(owned));
+            return data::outcomes::require(outcome == 1, outcome == 3 ? Rhino_error::unsupported : Rhino_error::invalid)
+                .and_then([&owned] { return data::outcomes::present(Object::Cast(owned.get()), Rhino_error::mismatched); })
+                .transform([&owned](Object& typed) {
+                    static_cast<void>(owned.release());
+                    return std::unique_ptr<Object>{&typed};
+                });
+        });
 }
 
 auto written(const ON_Object& object, const rhino_archive& like, std::invocable<const rhino_archive&> auto deliver) -> std::expected<void, Rhino_error> {
-    return require(like.version >= 0, Rhino_error::invalid).and_then([&] {
+    return data::outcomes::require(like.version >= 0, Rhino_error::invalid).and_then([&] {
         const auto version = like.version == 0 ? ON_BinaryArchive::CurrentArchiveVersion() : like.version;
         ON_Write3dmBufferArchive writer{0U, 0U, version, ON_BinaryArchive::ArchiveOpenNURBSVersionToWrite(static_cast<unsigned int>(version), ON::Version())};
-        return require(writer.WriteObject(object), Rhino_error::failed).transform([&] {
+        return data::outcomes::require(writer.WriteObject(object), Rhino_error::failed).transform([&] {
             std::invoke(deliver,
                 rhino_archive{
                     .data = static_cast<const std::uint8_t*>(writer.Buffer()), .count = writer.SizeOfArchive(), .version = writer.Archive3dmVersion(), .opennurbs = writer.ArchiveOpenNURBSVersion()

@@ -15,7 +15,7 @@ flags=(-I. -O2)
 
 case ${unit} in
     *.metal)
-        "${lower[@]}" "${unit}.ii" "${unit}" -I. -P
+        "${lower[@]}" "${unit}.ii" "${unit}" -I.
         exec "${lower[@]}" "${unit}.o" "${unit}.ii" "${flags[@]}"
         ;;
     *.cpp) exec "${lower[@]}" "${unit%.cpp}.o" "${unit}" "${flags[@]}" -fexperimental-library ;;

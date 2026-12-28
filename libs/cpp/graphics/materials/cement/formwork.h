@@ -11,9 +11,9 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/aggregates/packing.h"
-#include "graphics/materials/coatings/dye.h"
 #include "graphics/materials/composition.h"
 #include "graphics/materials/layouts/units.h"
+#include "graphics/materials/structure/constituents.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"

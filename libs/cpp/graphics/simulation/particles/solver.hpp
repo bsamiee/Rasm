@@ -1,13 +1,8 @@
 #pragma once
 
-#include <algorithm>
 #include <array>
-#include <concepts>
 #include <cstddef>
-#include <exception>
 #include <expected>
-#include <functional>
-#include <ranges>
 #include <vector>
 
 #include "forces.h"
@@ -46,17 +41,6 @@ auto handles_of(scheduling::Plan& plan, const Rows& rows, std::size_t role) -> s
 auto slots_of(const Rows& rows) -> std::vector<field_picture_slot>;
 
 auto pictures(const simulation_particle_step& step) -> std::expected<std::vector<field_picture_slot>, scheduling_refusal>;
-
-template <std::invocable Read>
-auto named(Read read, field_picture_slot* _Nullable slots, std::size_t count) noexcept -> std::size_t {
-    try {
-        const auto found = std::invoke(read).value_or(std::vector<field_picture_slot>{});
-        std::ranges::copy(found | std::views::take(static_cast<std::ptrdiff_t>(count)), scheduling::viewed(slots, count).begin());
-        return found.size();
-    } catch (const std::exception&) {
-        return 0U;
-    }
-}
 
 auto force_bytes(const field_node& force) -> std::size_t;
 

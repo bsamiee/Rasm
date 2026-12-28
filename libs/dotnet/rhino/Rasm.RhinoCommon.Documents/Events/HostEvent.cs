@@ -168,7 +168,7 @@ public closed record ApplicationEvent {
         EventRow.Of<ApplicationEvent, RaisedEvent.OfDocument, TargetDocumentChanged>(rhino_event_flags.target_doc_changed,
             static raised => Some(new TargetDocumentChanged(raised.Document, raised.PreviousSerial, raised.Previous))),
         EventRow.Of<ApplicationEvent, RaisedEvent.OfAlias, AliasesChanged>(rhino_event_flags.alias_table,
-            static raised => Some(new AliasesChanged((AliasChange)raised.Change, raised.Index, raised.Previous))));
+            static raised => Some(new AliasesChanged(raised.Change, raised.Index, raised.Previous))));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

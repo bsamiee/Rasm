@@ -46,8 +46,7 @@ typedef struct ROLE(substance, 1.5F) SUBJECT(form) material_concrete {
     material_aggregate aggregate MEANING("Stone and sand in the mix");
     material_exposure exposure MEANING("Paste missing from between the stones, as deep as water washed it out over a retarder or as it never reached where nobody vibrated the pour, what fell out "
                                        "with it, and the stones a tear ran around");
-    material_packing air MEANING("Voids the placing trapped against the form, before any vibration");
-    float vibration PARAMETER(parameter_unit_second, 0.0F, 3600.0F, "Time a vibrator worked each place, half the air the placing trapped leaving every 12 seconds") USUAL(0.0F, 30.0F);
+    material_packing air MEANING("Voids the placing trapped against the form. Half of those that can leave rise out in each 12 seconds of the effort of the aggregate");
     material_lifts lifts;
     material_formwork form MEANING("Contact with the form, which is the surface beneath");
     material_ties ties;
@@ -61,12 +60,6 @@ typedef struct ROLE(substance, 1.5F) SUBJECT(form) material_concrete {
 
 // --- [CEMENT]
 
-static inline auto capillary_share(const float water, const float hydration) -> float {
-    constexpr float cement_volume = 0.32F;
-    constexpr float bound_water = 0.36F;
-    return metal::max(water - bound_water * hydration, 0.0F) / (water + cement_volume);
-}
-
 inline auto material_cement::set(const material_matrix matrix, const float gained, const float3 tint) const -> material_matrix {
     constexpr float water_stated = 0.5F;
     constexpr float hydration_stated = 0.8F;
@@ -74,10 +67,12 @@ inline auto material_cement::set(const material_matrix matrix, const float gaine
     constexpr float densest = 0.4F;
     constexpr float gel_volume = 0.68F;
     constexpr float cement_volume = 0.32F;
+    constexpr float bound_water = 0.36F;
+    const auto capillaries = [](const float mixed, const float hydrated) { return metal::max(mixed - bound_water * hydrated, 0.0F) / (mixed + cement_volume); };
     const material_constituent body = matrix.body;
     const float ratio = water * metal::max(1.0F + gained, 0.0F);
-    const float stated = capillary_share(water_stated, hydration_stated);
-    const float open = capillary_share(ratio, hydration);
+    const float stated = capillaries(water_stated, hydration_stated);
+    const float open = capillaries(ratio, hydration);
     const float3 color = kubelka_munk_reflectance(kubelka_munk_ratio(float3(body.solved().color)) * (gel_scattering + stated), float3(gel_scattering + open));
     const float hardness = densest * gel_volume * hydration / (cement_volume * hydration + ratio);
     const auto paste = with<&material_constituent::color, &material_constituent::absorption, &material_constituent::scattering, &material_constituent::roughness, &material_constituent::hardness>(
@@ -110,23 +105,17 @@ inline auto material_cement::set(const material_matrix matrix, const float gaine
     const material_mix poured{
         .matrix = cement.set(closed, skin.value * (risen - face.drawn.value - cement.dryness), batches.count > 0U ? drawn() : float3(1.0F)),
         .aggregate = aggregate,
-        .exposure = with<&material_exposure::debonding>(exposure, exposure.debonding * face.state.unit.broken.value)
+        .exposure = with<&material_exposure::debonding>(exposure, face.state.unit.sawn == 0U ? exposure.debonding * face.state.unit.broken.value : 0.0F)
     };
-    const Surface_state wall = form.marked(poured.cast(face.state), held, skin) >> with<&material_lifts::tone, &material_lifts::bleed>(lifts, 0.0F, 0.0F);
-
-    // --- [VOIDS]
-
-    const auto pitted = [&] {
-        const float left = metal::mix(1.0F, metal::exp2(-vibration / halving), 1.0F - held_air);
-        const float trapped = metal::min(air.volume * left * lognormal(form.variety, face.draw != 0U ? face.standard : lift.standard), 0.9F);
-        const Packed hole = with<&material_packing::volume, &material_packing::seed>(air, trapped, branch(air.seed, face.draw)).pores(face.state.stock);
+    const auto trapped = [&]() -> Matrix_face {
+        const float left = metal::mix(1.0F, metal::exp2(-aggregate.packing.effort / halving), 1.0F - held_air);
+        const float volume = metal::min(air.volume * left * lognormal(form.variety, face.draw != 0U ? face.standard : lift.standard), 0.9F);
+        const Packed hole = with<&material_packing::volume, &material_packing::seed>(air, volume, branch(air.seed, face.draw)).pores(face.state.stock);
         const Dual<2> near = saturate(1.0F - worn / (0.5F * air.grading.coarsest()));
-        const Dual<2> area = hole.occupied_share() * near;
-        const Dual<2> pores = mix(wall.pores, 1.0F, area);
-        const Dual<2> deep = safe_div(wall.pore_depth * wall.pores * (1.0F - area) + hole.front.hollow * area, pores);
-        return wall.with<&Surface_state::pores, &Surface_state::pore_depth>(pores, deep).raised(hole.front.relief * near);
+        return {.bubbles = hole.occupied_share() * near, .sunk = hole.front.relief * near};
     };
-    return pierced((air.volume > 0.0F ? pitted() : wall) >> ties);
+    const Matrix_face cast = air.volume > 0.0F ? trapped() : Matrix_face{};
+    return pierced(form.marked(poured.cast(face.state, cast), held, skin * (1.0F - cast.bubbles)) >> with<&material_lifts::tone, &material_lifts::bleed>(lifts, 0.0F, 0.0F) >> ties);
 }
 
 #endif

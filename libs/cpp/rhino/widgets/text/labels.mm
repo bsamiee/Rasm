@@ -25,25 +25,25 @@
 #include "data/outcomes/overloaded.hpp"
 #include "formats.hpp"
 #include "lettering.hpp"
-#include "rhino/arguments.hpp"
 #include "rhino/enumerations.hpp"
 #include "rhino/identities.h"
 #include "rhino/viewport/displays.hpp"
 #include "rhino/viewport/passes.hpp"
 #include "rhino/widgets/drawing/styles.hpp"
 #include "rhino/widgets/drawing/views.hpp"
-#include "rhino/widgets/hosts/hosts.hpp"
+#include "rhino/widgets/hosts/scenes.hpp"
+#include "rhino/widgets/lists/display_lists.h"
+#include "rhino/widgets/lists/display_lists.hpp"
 #include "rhino/widgets/lists/evaluations.hpp"
-#include "rhino/widgets/lists/lists.h"
-#include "rhino/widgets/lists/lists.hpp"
 #include "rhino/widgets/lists/motions.hpp"
 #include "rhino/widgets/lists/rows.hpp"
 #include "rhino/widgets/lists/scalars.hpp"
 #include "rhino/widgets/primitives/paints.hpp"
-#include "rhino/widgets/primitives/primitives.hpp"
 #include "rhino/widgets/primitives/rulers.hpp"
+#include "rhino/widgets/primitives/shapes.hpp"
 
 using data::outcomes::borrowed;
+using data::outcomes::One_of;
 using data::outcomes::Overloaded;
 
 namespace rhino::widgets {
@@ -161,31 +161,20 @@ auto resolve_candidates(std::span<Label_slot> board, std::span<const Cover> cove
         const ON_BoundingBox box = covers[index].line.BoundingBox();
         strokes.Insert2d(box.m_min, box.m_max, static_cast<int>(index));
     });
-    const auto search = [](const ON_RTree& tree, const ON_BoundingBox& box, auto visit) static {
-        tree.Search2d(box.m_min, box.m_max, [](void* context, ON__INT_PTR id) { return std::invoke(*static_cast<decltype(visit)*>(context), static_cast<std::size_t>(id)); }, &visit);
-    };
-    const auto clear = [&](const ON_BoundingBox& box) {
-        bool met = false;
-        search(taken, box, [&met](std::size_t) {
-            met = true;
-            return false;
-        });
-        return !met;
-    };
     const auto covered = [&](const ON_BoundingBox& box) {
         double cost = 0.0;
-        search(strokes, box, [&](std::size_t index) {
+        any_overlap(strokes, box, [&](std::size_t index) {
             const Cover& cover = covers[index];
             double from = 0.0;
             double to = 0.0;
             ON_3dPoint point;
             const bool met = box.GetClosestPoint(cover.line, point, &from, &to) == 3;
             cost += met ? cover.weight * cover.line.Length() * (to - from) : 0.0;
-            return true;
+            return false;
         });
         return cost / view.dpi;
     };
-    const auto blocked = [&](const ON_BoundingBox& box) { return !room.Includes(box) || !clear(box); };
+    const auto blocked = [&](const ON_BoundingBox& box) { return !room.Includes(box) || any_overlap(taken, box, [](std::size_t) static { return true; }); };
     const auto place = [&](const Label_slot& slot) {
         Candidate& candidate = slot.candidate;
         const auto menu = slot.rows.and_then([&](const Rows& rows) { return rows.facts[candidate.part].menu; });
@@ -194,13 +183,10 @@ auto resolve_candidates(std::span<Label_slot> board, std::span<const Cover> cove
                    || (menu && (panel.part == *menu || (slot.rows->facts[panel.part].menu == menu && slot.rows->parts[panel.part].group == slot.rows->parts[candidate.part].group)));
         };
         const auto obstructed = [&](const ON_BoundingBox& box) {
-            bool met = false;
-            search(obstacles, box, [&](std::size_t index) {
+            return any_overlap(obstacles, box, [&](std::size_t index) {
                 const auto& panel = panels[index];
-                met = (panel.list != slot.list || !owns(panel)) && panel.overlaps(box);
-                return !met;
+                return (panel.list != slot.list || !owns(panel)) && panel.overlaps(box);
             });
-            return met;
         };
         const auto price = [&](std::uint32_t index) {
             const Option& option = candidate.options[index];
@@ -476,15 +462,16 @@ auto insets_of(const Reader& reader, const View& view, std::uint32_t primitive, 
     const double dpi = reader.evaluation().dpi;
     const double radius = evaluate(reader, inset.radius) * dpi;
     const double limit = evaluate(reader, inset.zoom);
-    const auto edge = places_of(reader, inset.edge);
-    const double minimum = evaluate(reader, inset.minimum);
+    const auto model = borrowed(inset.source == rhino_inset_source_model ? &inset.data.model : nullptr);
+    const auto edge = places_of(reader, model.transform(&rhino_inset_model::edge).value_or(rhino_range{}));
+    const double minimum = model.transform([&reader](const rhino_inset_model& held) { return evaluate(reader, held.minimum); }).value_or(0.0);
     const ON_3dPoint center = place_of(reader, inset.center);
     const ON_3dPoint& anchor = reader.cache(primitive).anchor;
     const ON_2dVector half{radius, radius};
     const auto places = slice(reader.rows().label_places, inset.places);
     const auto positioned = [&](std::uint32_t copy) -> std::optional<Candidate> {
-        const ON_Xform model = reader.placement().frame.placed(copy);
-        const View placed = view_in(view, model);
+        const ON_Xform transform = reader.placement().frame.placed(copy);
+        const View placed = view_in(view, transform);
         return screen_at(placed, anchor).and_then([&](const ON_2dPoint& origin) -> std::optional<Candidate> {
             const auto fit = [&] {
                 return screen_at(placed, center)
@@ -513,7 +500,7 @@ auto insets_of(const Reader& reader, const View& view, std::uint32_t primitive, 
                 });
                 return ranked(reader,
                     view,
-                    model * anchor,
+                    transform * anchor,
                     {.options = std::move(options), .origin = origin, .zoom = zoom, .primitive = primitive, .run = copy, .priority = std::numeric_limits<std::int32_t>::max(), .claim = Claim::inset});
             };
             return ON_IsValidPositiveNumber(zoom) && (edge.empty() || zoom >= minimum) ? located() : std::nullopt;
@@ -543,7 +530,7 @@ auto readout_beside(const Reader& reader, const Run& run, const View& view) -> s
         return fixed(margin.at + (along * clamped(room, 0.0, margin.extent.Mid())) + (margin.outward * (margin.reach + clearance + reach(margin.outward))));
     };
     const auto beyond_sector = [&](const rhino_sector& sector) {
-        const ON_Plane plane = frame_at(reader, sector.plane, sector.origin);
+        const ON_Plane plane = frame_at(reader, sector.origin, sector.xaxis, sector.yaxis);
         const ON_Xform placed = view.device * reader.placement().frame.sized;
         const double middle = std::midpoint(evaluate(reader, sector.from), evaluate(reader, sector.to));
         const double outer = evaluate(reader, sector.outer);
@@ -688,14 +675,14 @@ auto refresh_candidates(const List& list, Evaluation& held, CRhinoDisplayPipelin
                 },
                 [&](const rhino_ruler&) { append(ticks_of(reader, pipeline, held.view, view, primitive)); },
                 [&](const rhino_inset& inset) { append(insets_of(reader, view, primitive, inset)); },
-                [](const values::One_of<rhino_geometry_primitive, rhino_place, rhino_sector, rhino_path, rhino_shape, rhino_image, rhino_uuid, rhino_field, rhino_burst, rhino_picture> auto&) static {}
+                [](const One_of<rhino_geometry_primitive, rhino_place, rhino_sector, rhino_path, rhino_shape, rhino_image, rhino_uuid, rhino_field, rhino_burst, rhino_picture> auto&) static {}
             });
         });
         append(reader.row().readout.count != 0U ? readout_of(reader, view, frame.at) : std::nullopt);
         append(handles_of(reader, view, frame.at));
         collect_covers(reader, view, pipeline, frame.at);
     });
-    std::ranges::stable_sort(held.candidates, {}, claim_of);
+    std::ranges::sort(held.candidates, {}, candidate_key_of);
     held.labeled = Label_key{.refreshes = held.refreshes, .model = model, .sections = sections | std::ranges::to<std::vector>()};
 }
 
@@ -713,12 +700,11 @@ auto declutter(const Scene& state, List& drawing, Evaluation& evaluation, CRhino
         const auto nested = evaluation.read_level != 0U ? std::span{neighbors} : std::span<const std::shared_ptr<List>>{};
         const auto scratch = nested | std::views::transform(reading) | std::ranges::to<std::vector>();
         const auto shown = [&](const List& list) {
-            const auto presence = list.rows->presence;
             const auto output = [&] {
-                return magic_enum::enum_flags_test(presence, rhino_presence_flags_output)
+                return std::ranges::any_of(list.rows->parts, outputs)
                        && std::ranges::any_of(hosts_of(state, list.handle) | std::views::values, [&](const auto& host) { return host->outputs(pipeline); });
             };
-            return !magic_enum::enum_flags_test(presence, rhino_presence_flags_hidden) && (evaluation.complete ? output() : hosted(state, list.handle, *port, &Host::shows));
+            return !magic_enum::enum_flags_test(list.rows->presence, rhino_presence_flags_hidden) && (evaluation.complete ? output() : hosted(state, list.handle, *port, &Host::shows));
         };
         std::vector<Label_slot> board;
         std::vector<Cover> covers;
@@ -740,7 +726,7 @@ auto draw_labels(const List_snapshot& list, Evaluation& evaluation, CRhinoDispla
     const auto together = [](const Candidate& left, const Candidate& right) static { return left.part == right.part && left.primitive == right.primitive; };
     const auto selected = [&, parts = parts_of(list, selection)](std::span<const Candidate> alike) {
         const Reader reader{list, evaluation, alike.front().part};
-        return contains(parts, reader.part()) && (!evaluation.complete || outputs(reader.rows(), reader.row())) && is_selected(reader, selection);
+        return contains(parts, reader.part()) && (!evaluation.complete || outputs(reader.row())) && is_selected(reader, selection);
     };
     const auto drawn = [&](Claim claim) {
         return std::ranges::equal_range(std::span<const Candidate>{evaluation.candidates}, claim, {}, &Candidate::claim) | std::views::chunk_by(together) | std::views::filter(selected);
@@ -749,7 +735,7 @@ auto draw_labels(const List_snapshot& list, Evaluation& evaluation, CRhinoDispla
     std::ranges::for_each(drawn(Claim::tick), [&](std::span<const Candidate> ticks) {
         const Candidate& first = ticks.front();
         const Reader reader{list, evaluation, first.part};
-        const Marks& marks = reader.cache(first.primitive).marks;
+        Marks& marks = reader.cache(first.primitive).marks;
         const Resolved_style style = resolved_style_of(reader, as<rhino_ruler>(reader.rows().primitives[first.primitive])->label_style, reader.placement().state, now);
         std::ranges::for_each(ticks | visible_candidates | std::views::filter([&marks](const Candidate& tick) { return tick.run < marks.labels.size(); }), [&](const Candidate& tick) {
             const Mark& mark = marks.labels[tick.run];
@@ -765,7 +751,7 @@ auto draw_labels(const List_snapshot& list, Evaluation& evaluation, CRhinoDispla
 
 // --- [DRAWING]
 
-auto label(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor, const Resolved_style& style, bool focused, std::optional<const Rows&> rows) -> void {
+auto label(CRhinoDisplayPipeline& pipeline, Run& run, const Anchor& anchor, const Resolved_style& style, bool focused, std::optional<const Rows&> rows) -> void {
     const ON_4fRect box = rectangle_of(anchor.box);
     draw_panel(pipeline, box, style, rows);
     draw_rounded_rectangle(pipeline, box, focused ? std::optional{style.inner} : std::nullopt, style);
@@ -774,7 +760,7 @@ auto label(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor
 
 // --- [CAPTIONS]
 
-auto measured(std::optional<Caption>& held, const Caption_key& caption) -> const Run& {
+auto measured(std::optional<Caption>& held, const Caption_key& caption) -> Run& {
     return current(held, caption, [](const Caption_key& key) {
         return measure(std::array{Word{.text = key.text, .font = key.style->font}}, *key.rows, *key.style, key.measures[0], key.measures[1]);
     }).run;

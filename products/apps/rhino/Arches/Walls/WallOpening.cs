@@ -1,6 +1,7 @@
-using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Arches.Viewport.Drawing;
+using BitFaster.Caching;
+using BitFaster.Caching.Lru;
 using Rasm.Editing.Properties;
 using Rasm.Masonry;
 using Rasm.RhinoCommon.Commands;
@@ -22,7 +23,6 @@ using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.Traversals;
 using Rhino;
-using Rhino.Commands;
 using Rhino.DocObjects;
 using Rhino.Input.Custom;
 
@@ -30,21 +30,56 @@ namespace Arches.Walls;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record WallChanges {
-    private static readonly ConditionalWeakTable<RhinoDoc, Atom<WallChanges>> s_documents = [];
+internal sealed record CutArch(Guid Id, Arch State);
 
-    public HashSet<Guid> Touched { get; private init; }
-    public HashSet<Guid> Unsettled { get; private init; }
+internal sealed record WallCuts(Guid Wall, Seq<CutArch> Arches, Seq<Point3d> Corners);
 
-    public static Atom<WallChanges> In(RhinoDoc doc) => s_documents.GetValue(doc, static _ => Atom(new WallChanges()));
+internal sealed record CutWall(WallCuts Cuts, GeometryBase Whole) {
+    private static readonly DictionaryCodec<WallCuts> s_cuts = DictionaryCodec.Json<WallCuts>(nameof(WallCuts), version: 1);
 
-    public Option<WallChanges> Changed(Seq<Guid> walls)
-        => walls.IsEmpty && Unsettled.IsEmpty ? None : Some(this with { Touched = Touched.TryAddRange(walls).TryAddRange(Unsettled), Unsettled = [] });
+    private static readonly ICache<uint, Option<CutWall>> s_walls = new ConcurrentLruBuilder<uint, Option<CutWall>>().WithCapacity(64).WithAtomicGetOrAdd().Build();
 
-    public Option<WallChanges> Reverted(Seq<Guid> walls)
-        => walls.IsEmpty ? None : Some(this with { Unsettled = Unsettled.TryAddRange(walls) });
+    public static DictionaryCodec<CutWall> Codec { get; } = new(nameof(CutWall), 1,
+        static wall => s_cuts.Encode(wall.Cuts).Bind(stored =>
+            Fault.Unless(stored.Set(nameof(Whole), wall.Whole), RhinoReason.Unwritable, wall.Cuts.Wall).Map(_ => stored)),
+        static stored => from cuts in s_cuts.Decode(stored)
+                         from whole in stored.Required<GeometryBase>(nameof(Whole))
+                         select new CutWall(cuts, whole)) {
+        Transformed = Some<Func<CutWall, Transform, Fin<CutWall>>>(static (wall, motion) => wall.Moved(motion)),
+    };
 
-    public WallChanges Settled(Seq<Guid> walls) => this with { Touched = Touched.RemoveRange(walls), Unsettled = Unsettled.RemoveRange(walls) };
+    public static DictionaryCodec<Seq<Placed<MasonryOpening>>> Openings { get; } = DictionaryCodec.Placed<MasonryOpening>(nameof(MasonryOpening), version: 1);
+
+    public Transform Motion { get; private init; } = Transform.Identity;
+
+    public static Option<CutWall> Of(RhinoObject wall)
+        => wall.Geometry is Brep { HasUserData: true } or Extrusion { HasUserData: true }
+            ? s_walls.GetOrAdd(wall.RuntimeSerialNumber, _ => Codec.Read(wall.Geometry).ToOption().Flatten()) : None;
+
+    public static Seq<Point3d> CornersOf(GeometryBase wall)
+        => wall switch {
+            Brep brep => toSeq(brep.Vertices.Select(static vertex => vertex.Location)).Strict(),
+            Extrusion extrusion => WallFit.Solid(extrusion).ToOption().Map(static solid => {
+                using Brep owned = solid;
+                return CornersOf(owned);
+            }).IfNone([]),
+            _ => [],
+        };
+
+    public bool Shapes(GeometryBase wall, double tolerance) {
+        Seq<Point3d> corners = CornersOf(wall);
+        return corners.Count == Cuts.Corners.Count
+            && corners.Zip(Cuts.Corners).ForAll(pair => pair.First.DistanceTo(Motion * pair.Second) <= tolerance);
+    }
+
+    public bool Holds(Seq<CutArch> arches)
+        => Motion == Transform.Identity && Cuts.Arches.Count == arches.Count
+            && arches.ForAll(arch => Cuts.Arches.Exists(known => known.Id == arch.Id && known.State.Coincides(arch.State, 0d)));
+
+    private Fin<CutWall> Moved(Transform motion) {
+        GeometryBase whole = Whole.Duplicate();
+        return Fault.Unless(whole.Transform(motion), RhinoReason.Declined, motion).Map(_ => this with { Whole = whole, Motion = motion });
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -136,13 +171,11 @@ internal static class WallOpening {
 
     public static IO<Unit> Update(RhinoDoc doc, Seq<Guid> walls, bool again = false)
         => Commits.Commit(doc, "Wall opening",
-            from prior in WallChanges.In(doc).ValueIO
             from present in IO.lift(() => walls.Distinct().Choose(id => Live(doc, id)).Strict())
             from claimed in present.IterM(wall => Claimed(doc, wall))
             from followed in Followed(doc, present)
             from cut in present.IterM(wall => Recut(doc, wall, again))
-            from settled in WallChanges.In(doc).SwapIO(_ => prior.Settled(walls))
-            select unit, new Redraw.Silent()).OnMainThread;
+            select cut, new Redraw.Silent()).OnMainThread;
 
     private static IO<Unit> Linked(RhinoDoc doc, RhinoObject owner, Func<Seq<Guid>, Seq<Guid>> change)
         => ArchObjects.Definition.Edit(doc, owner, state => state with { Walls = change(state.Walls).Distinct().Strict() });
@@ -224,36 +257,20 @@ internal static class WallOpening {
 
     // --- [FOLLOWING]
 
-    public static IO<T> Following<T>(RhinoDoc doc, string name, IO<T> edit, bool echo = false)
-        => Commits.Commit(doc, name,
-            from value in edit
-            from grouped in ArchObjects.Definition.Settled(doc)
-            from settled in Settled(doc)
-            select value, new Redraw.AllViews(Deferred: true), echo);
-
     public static IO<Unit> Follow(RhinoDoc doc) {
-        Atom<WallChanges> changes = WallChanges.In(doc);
+        HostEvent<(Seq<Guid> Walls, bool Reverted)> touched = (DocumentEvents.ObjectAdded.In(doc) + DocumentEvents.ObjectDeleted.In(doc) + DocumentEvents.ObjectUndeleted.In(doc))
+                .Choose(change => Optional(change.TheObject).Filter(static found => !found.IsInstanceDefinitionGeometry)
+                    .Map(found => (Walls: WallsOf(found), Reverted: doc.UndoActive || doc.RedoActive)))
+            + DocumentEvents.AttributesChanged.In(doc).Choose(change => Optional(change.RhinoObject).Filter(static found => !found.IsInstanceDefinitionGeometry)
+                .Map(found => (Walls: WallsOf(found), Reverted: doc.UndoActive || doc.RedoActive || doc.GetRedoRecords().Length > 0)).Filter(static row => !row.Walls.IsEmpty));
         return from standing in ObjectTarget.All.InSpace(ActiveSpace.None, Walls).In(doc)
-               from opened in changes.SwapMaybeIO(held => held.Reverted(standing.Filter(static wall => CutWall.Of(wall).IsSome).Map(static wall => wall.Id).Strict()))
-               from shaped in (DocumentEvents.ObjectAdded.In(doc) + DocumentEvents.ObjectDeleted.In(doc) + DocumentEvents.ObjectUndeleted.In(doc)).Subscribe(change =>
-                   ignore(Optional(change.TheObject).Filter(static found => !found.IsInstanceDefinitionGeometry)
-                       .Iter(found => Mark(WallsOf(found), doc.UndoActive || doc.RedoActive))))
-               from styled in DocumentEvents.AttributesChanged.In(doc).Subscribe(change =>
-                   ignore(Conversions.Present(!change.RhinoObject.IsInstanceDefinitionGeometry, WallsOf(change.RhinoObject)).Filter(static walls => !walls.IsEmpty)
-                       .Iter(walls => Mark(walls, doc.UndoActive || doc.RedoActive || doc.GetRedoRecords().Length > 0))))
-               from ended in RhinoCommands.Ended.In(doc)
-                   .Choose(static args => Conversions.Present(Command.GetCommandStack().All(args.CommandId.Equals), unit)).Within(_ => Settled(doc))
-               from idle in HostEvent.Of(changes).PerTurn().Within(_ => IO.lift(Command.InCommand).Bind(busy => busy ? unitIO : Settled(doc)))
+               from stale in atomIO(toHashSet(standing.Filter(static wall => CutWall.Of(wall).IsSome).Map(static wall => wall.Id)))
+               from reverted in touched.Subscribe(row => ignore(Conversions.Present(row.Reverted, row.Walls).Iter(walls => stale.Swap(held => held.TryAddRange(walls)))))
+               from followed in Commits.Follow(doc, "Wall opening",
+                   touched.Choose(row => Conversions.Present(!row.Reverted && !(row.Walls.IsEmpty && stale.Value.IsEmpty), row.Walls)),
+                   rows => stale.ValueIO.Bind(held => stale.SwapIO(static _ => []) >> Settled(doc, (rows.Flatten() + toSeq(held)).Distinct().Strict())))
                select unit;
-
-        void Mark(Seq<Guid> walls, bool reverted) => ignore(changes.SwapMaybe(held => reverted ? held.Reverted(walls) : held.Changed(walls)));
     }
-
-    private static IO<Unit> Settled(RhinoDoc doc)
-        => from held in WallChanges.In(doc).ValueIO
-           let walls = toSeq(held.Touched)
-           from settled in walls.IsEmpty ? unitIO : Settled(doc, walls) >> WallChanges.In(doc).SwapIO(_ => held.Settled(walls)).Map(unit)
-           select settled;
 
     private static IO<Unit> Settled(RhinoDoc doc, Seq<Guid> walls)
         => Update(doc, walls) | @catch(static error => error.IsExpected && !error.IsCancellation, error => walls is [_]

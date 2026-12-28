@@ -254,8 +254,8 @@ public sealed record ScalarScope(Func<Bound, int, double> Component, Func<Scalar
         WidgetStyleState.Disabled, WidgetStyleState.Faulted, WidgetStyleState.Pressed, WidgetStyleState.Selected, WidgetStyleState.Hover,
     ];
 
-    public Option<Func<Bound, int, double>> InitialComponent { get; init; }
-    public Option<Func<Bound, int, double>> RequestedComponent { get; init; }
+    public Func<Bound, int, double> InitialComponent { get => field ?? Component; init; }
+    public Func<Bound, int, double> RequestedComponent { get => field ?? Component; init; }
     public Option<(double Value, ReadoutFormat Format)> Displacement { get; init; }
     public Func<Key, Key, UnitPoint, Point3d> Control { get; init; } = static (_, _, _) => Point3d.Unset;
     public Func<UnitPoint, Point2d> Viewport { get; init; } = static _ => Point2d.Unset;
@@ -277,8 +277,8 @@ public sealed record ScalarScope(Func<Bound, int, double> Component, Func<Scalar
         => (read switch {
             { Kind: rhino_operation_kind.initial } => InitialComponent,
             { Kind: rhino_operation_kind.requested } => RequestedComponent,
-            _ => None,
-        }).IfNone(Component)(read.Of, read.Component);
+            _ => Component,
+        })(read.Of, read.Component);
 
     internal Option<WidgetStyleState> Resolved(WidgetPart part) => s_precedence.Find(state => In(part, state));
 

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <compare>
 #include <concepts>
@@ -14,7 +15,6 @@
 #include <numeric>
 #include <ranges>
 #include <span>
-#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -43,6 +43,14 @@ auto integrated(double from, double to, std::invocable<double> auto rate) {
 }
 
 inline auto wide(packed_float2 point) -> simd_double2 { return simd_double(simd_float2(point)); }
+
+inline auto seed_at(packed_float2 place) -> std::uint32_t {
+    const auto [across, down] = std::bit_cast<std::array<std::uint32_t, 2>>(place);
+    return mixed_word(mixed_word(across) ^ down);
+}
+
+MEANING("Seed of a path with these curves. One that states none keeps the draws of the place it starts at")
+inline auto seed_of(const vector_path& path, std::span<const vector_curve> curves) -> std::uint32_t { return path.seed != 0U || curves.empty() ? path.seed : seed_at(curves.front().start); }
 
 inline auto met(simd_double2 one, simd_double2 other) -> bool { return std::is_eq(one.x <=> other.x) && std::is_eq(one.y <=> other.y); }
 
@@ -204,12 +212,12 @@ struct Outlined_paths {
 };
 
 struct Limit {
-    std::string_view control;
+    scheduling::Control_name control;
     double value;
     double least;
     double most;
 
-    Limit(std::string_view named [[clang::lifetimebound]], auto stated, auto low, auto high)
+    Limit(scheduling::Control_name named, auto stated, auto low, auto high)
         : control{named}, value{static_cast<double>(stated)}, least{static_cast<double>(low)}, most{static_cast<double>(high)} {}
 };
 

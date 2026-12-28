@@ -5,7 +5,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <format>
@@ -15,12 +14,16 @@
 #include <string_view>
 #include <vector>
 
+#include "graphics/materials/answers.hpp"
 #include "graphics/materials/interface.h"
-#include "graphics/materials/interface_digest.h"
 #include "graphics/scheduling/pace.h"
-#include "graphics/shading/texture_memory.h"
+#include "graphics/shading/textures.h"
 
 namespace {
+
+using material::finished;
+using material::library;
+using material::made_by;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -45,27 +48,6 @@ constexpr std::array lanes{
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto finished(std::invocable<const material_error**> auto call) -> void {
-    const material_error* error{};
-    const auto status = call(&error);
-    const std::unique_ptr<const material_error, std::constant_wrapper<material_error_destroy>> held{error};
-    INFO((held != nullptr ? held->message : ""));
-    REQUIRE(status == material_status_done);
-}
-
-template <typename Made, auto Destroy>
-auto made_by(std::invocable<Made**, const material_error**> auto call) -> std::unique_ptr<Made, std::constant_wrapper<Destroy>> {
-    Made* made{};
-    finished([&](const material_error** error) { return call(&made, error); });
-    return std::unique_ptr<Made, std::constant_wrapper<Destroy>>{made};
-}
-
-auto library() -> const material_library& {
-    static const auto opened = made_by<material_library, material_library_destroy>(
-        [](material_library** made, const material_error** error) static { return material_library_open(materials_interface_digest, nullptr, nullptr, 0U, nullptr, made, error); });
-    return *opened;
-}
 
 auto program_of(std::string_view text) -> Program {
     auto design = made_by<material_design, material_design_destroy>(

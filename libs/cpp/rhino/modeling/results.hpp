@@ -12,8 +12,8 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/requirements.hpp"
 #include "data/outcomes/traversal.hpp"
-#include "rhino/arguments.hpp"
 #include "rhino/errors.hpp"
 #include "rhino/geometry.hpp"
 
@@ -48,7 +48,9 @@ auto piece_of(const ON_Geometry* _Nullable lent [[clang::lifetimebound]]) -> std
     return values::as<Piece>(lent).and_then([](const Piece& piece) static {
         const auto brep = data::outcomes::borrowed(ON_Brep::Cast(&piece));
         const auto mesh = data::outcomes::borrowed(ON_Mesh::Cast(&piece));
-        return values::require((!brep || brep->IsValidTopology()) && (!mesh || !mesh->IsCorrupt(false, true, nullptr)), values::Rhino_error::invalid).transform([&piece] { return std::cref(piece); });
+        return data::outcomes::require((!brep || brep->IsValidTopology()) && (!mesh || !mesh->IsCorrupt(false, true, nullptr)), values::Rhino_error::invalid).transform([&piece] {
+            return std::cref(piece);
+        });
     });
 }
 

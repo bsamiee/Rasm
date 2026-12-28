@@ -92,7 +92,7 @@ public abstract record MaterialPlacement(TextureMappingType Shape) {
 
     protected static IO<Seq<Mesh>> Tessellated(RhinoDoc doc, GeometryBase shape)
         => use(Calls.Of(() => MeshingParameters.DocumentCurrentSetting(doc)))
-            .Bind(meshing => Scopes.Acquired(IO.lift(() => MeshRequest.Tessellate(shape, MeshType.Render, Some(meshing)).Map(static parts => toSeq(parts)))));
+            .Bind(meshing => MeshRequest.Tessellate(shape, MeshType.Render, Some(meshing)));
 
     protected static IO<Seq<T>> Surfaces<T>(GeometryBase shape, Func<Surface, T> read)
         => shape switch {
@@ -208,11 +208,10 @@ public sealed record MappedPlacement(TextureMappingType Shape) : MaterialPlaceme
     // --- [ROUND_SHAPES]
 
     private static IO<Sphere> Fitted(GeometryBase shape)
-        => Scopes.Acquired(IO.lift(() => MeshRequest.Tessellate(shape, MeshType.Render).Map(static parts => toSeq(parts))))
-            .Bind(parts => IO.lift(Fin<Sphere> () => Sphere.FitSphereToPoints(parts.Bind(static part => toSeq(part.Vertices.ToPoint3dArray()))) switch {
+        => MeshRequest.Tessellate(shape, MeshType.Render).Bind(parts => IO.lift(Fin<Sphere> () => Sphere.FitSphereToPoints(parts.Bind(static part => toSeq(part.Vertices.ToPoint3dArray()))) switch {
                 { IsValid: true } sphere => sphere,
-                _ => Fault.Of(RhinoReason.Mismatched, shape.ObjectType),
-            }));
+            _ => Fault.Of(RhinoReason.Mismatched, shape.ObjectType),
+        }));
 
     private static Plane Facing(Point3d origin, Vector3d axis, Vector3d toward) {
         Vector3d across = toward - toward * axis * axis;

@@ -24,6 +24,25 @@ pub struct Page {
     headers: Vec<usize>,
 }
 
+impl Page {
+    pub fn cells(&self) -> impl Iterator<Item = Cell<'_>> { (0..self.locations.len()).map(|index| self.cell(index)) }
+
+    fn cell(&self, index: usize) -> Cell<'_> {
+        let Location { table, row, slot, column, bounds, ranges } = &self.locations[index];
+        let table = &self.tables[*table];
+        let tag = table.tagged.as_ref().and_then(|tagged| tagged.cells.get(*row)?.get(*slot));
+        Cell { page: self, table, source: &table.rows[*row].cells[*slot], tag, row: *row, column: *column, bounds: *bounds, ranges }
+    }
+
+    pub fn selection(&self, area: Rect) -> impl Iterator<Item = Cell<'_>> {
+        let area = area.abs().intersect(self.text.size.to_rect());
+        let window = corners(area);
+        self.cells().filter(move |cell| {
+            cell.bounds.is_some_and(|bounds| !area.intersect(bounds).is_zero_area()) && (cell.table.tagged.is_none() || cell.ranges.is_empty() || cell.regions().any(|quad| intersects(quad, window)))
+        })
+    }
+}
+
 #[derive(Debug, Clone)]
 struct Location {
     table: usize,
@@ -44,25 +63,6 @@ pub struct Cell<'page> {
     pub mut(self) column: usize,
     pub mut(self) bounds: Option<Rect>,
     pub mut(self) ranges: &'page [Range<usize>],
-}
-
-impl Page {
-    fn cell(&self, index: usize) -> Cell<'_> {
-        let Location { table, row, slot, column, bounds, ranges } = &self.locations[index];
-        let table = &self.tables[*table];
-        let tag = table.tagged.as_ref().and_then(|tagged| tagged.cells.get(*row)?.get(*slot));
-        Cell { page: self, table, source: &table.rows[*row].cells[*slot], tag, row: *row, column: *column, bounds: *bounds, ranges }
-    }
-
-    pub fn cells(&self) -> impl Iterator<Item = Cell<'_>> { (0..self.locations.len()).map(|index| self.cell(index)) }
-
-    pub fn selection(&self, area: Rect) -> impl Iterator<Item = Cell<'_>> {
-        let area = area.abs().intersect(self.text.size.to_rect());
-        let window = corners(area);
-        self.cells().filter(move |cell| {
-            cell.bounds.is_some_and(|bounds| !area.intersect(bounds).is_zero_area()) && (cell.table.tagged.is_none() || cell.ranges.is_empty() || cell.regions().any(|quad| intersects(quad, window)))
-        })
-    }
 }
 
 impl Cell<'_> {
@@ -108,6 +108,7 @@ where I: IntoIterator<Item = usize> {
             .flat_map(|context| context.mcid_rows.iter().rev())
             .map(|((scope, mcid), _)| (*mcid, scope))
             .into_group_map();
+
         let (raw, size) = frame(page);
         let media = page.media_box();
         let sheet = raw.transform_rect_bbox(Rect::new(media.x0, media.y0, media.x1, media.y1));
@@ -118,6 +119,7 @@ where I: IntoIterator<Item = usize> {
             let rect = Rect::from_origin_size((f64::from(bounds.x), f64::from(bounds.y)), (f64::from(bounds.width), f64::from(bounds.height)));
             transform.transform_rect_bbox(rect)
         };
+
         let glyphs = LazyCell::new(|| RTree::bulk_load(text.centers().map(|(point, bytes)| GeomWithData::new([point.x, point.y], bytes)).collect()));
         let mut marked = |id: &u32| {
             let scope = scopes.get_mut(id)?.pop()?;
@@ -128,6 +130,7 @@ where I: IntoIterator<Item = usize> {
             let ranges = area.into_iter().flat_map(geometric).map(|glyph| glyph.data.clone()).sorted_unstable_by_key(|range| range.start);
             coalesced(ranges).collect::<Vec<_>>()
         };
+
         let cells = tables.iter().enumerate().flat_map(|(table, source)| placements(source).map(move |cell| (table, cell)));
         let locations = cells
             .map(|(table, (row, slot, column, cell, applied))| {
@@ -147,6 +150,7 @@ where I: IntoIterator<Item = usize> {
                 Location { table, row, slot, column, bounds, ranges }
             })
             .collect::<Vec<_>>();
+
         let headers = locations
             .iter()
             .positions(|location| {

@@ -122,18 +122,18 @@ internal closed record OutputExport {
                 select written,
         });
 
-    public IO<Seq<string>> OmittedForLut(RhinoDoc doc, EffectChain stack) => this is Lut ? LutGraph(doc, stack).Map(Omitted) : IO.pure(Seq<string>());
-
-    public IO<Unit> WriteTo(RhinoDoc doc, EffectChain stack, FilePath path, FileWriteMode mode) => FilePublication.Write(path, stream => Encoded(doc, stack, stream), mode);
-
     // --- [ENCODING]
 
     internal IO<Unit> Encoded(RhinoDoc doc, EffectChain stack, Stream stream, Option<CameraView> camera = default,
         Option<Func<Seq<string>, IO<Unit>>> report = default, Option<Rectangle> window = default)
         => this switch {
             Lut { Table: var table } =>
-                from graph in LutGraph(doc, stack)
-                from reported in report.Traverse(tell => Omitted(graph) is { IsEmpty: false } omitted ? tell(omitted) : unitIO).As()
+                from run in GradeEffect.Run(Some(doc), stack)
+                from extent in Framed(doc)
+                from context in run.Context(extent)
+                from graph in stack.Graph(new Picture.Frame(), context, run.Files)
+                let omitted = graph.Omitted.Map(static effect => effect.Kind.Name).Distinct().Strict()
+                from reported in report.Filter(_ => !omitted.IsEmpty).Traverse(tell => tell(omitted)).As()
                 from renderer in MetalRenderer.Default
                 from baked in table.Baked(graph, renderer)
                 from metadata in OutputTarget.Metadata(doc)
@@ -146,7 +146,7 @@ internal closed record OutputExport {
                 from extent in IO.lift(PixelExtent.Validated(shown.Pixels.Width, shown.Pixels.Height))
                 from coordinates in Coordinates(view, stack, extent, window)
                 from written in Exr(doc, stream, coordinates, ExrChannels.Rgba, metadata => metadata with {
-                    Fields = metadata.Fields.Add(nameof(StMap), "R=U G=V B=valid A=valid; pixel centers; lower-left UV origin"),
+                    Fields = metadata.Fields.Add(nameof(StMap), "R=U G=V A=valid; pixel centers; lower-left UV origin"),
                 }, Some(shown))
                 select written,
             Reference reference =>
@@ -200,17 +200,8 @@ internal closed record OutputExport {
            from coordinates in MetalRenderer.Default.Bind(renderer => renderer.Rendered(local, output))
            select coordinates;
 
-    private static IO<EffectGraph> LutGraph(RhinoDoc doc, EffectChain stack)
-        => from run in GradeEffect.Definition.Run(Some(doc), stack)
-           from extent in Framed(doc)
-           from context in run.Context(extent)
-           from graph in stack.Graph(new Picture.Frame(), context, run.Files)
-           select graph;
-
-    private static Seq<string> Omitted(EffectGraph graph) => graph.Omitted.Map(static effect => effect.Kind.Name).Distinct().Strict();
-
     private static IO<Unit> Printed(RhinoDoc doc, EffectChain stack, LegendChoice choice)
-        => from run in GradeEffect.Definition.Run(Some(doc), stack)
+        => from run in GradeEffect.Run(Some(doc), stack)
            from bands in choice.Bands(stack.Formation, run)
            from printed in IO.lift(() => bands.Iter(static band => RhinoApp.WriteLine(LocalText.Of(
                "{0:+0.00;-0.00} to {1:+0.00;-0.00} stops: {2:0.###} {3:0.###} {4:0.###}", band.Low, band.High, band.Color.X, band.Color.Y, band.Color.Z).Local))).OnMainThread

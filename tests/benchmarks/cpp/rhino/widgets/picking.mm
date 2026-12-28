@@ -19,9 +19,9 @@
 #include "rhino/identities.h"
 #include "rhino/widgets/drawing/styles.hpp"
 #include "rhino/widgets/drawing/views.hpp"
+#include "rhino/widgets/lists/display_lists.h"
+#include "rhino/widgets/lists/display_lists.hpp"
 #include "rhino/widgets/lists/evaluations.hpp"
-#include "rhino/widgets/lists/lists.h"
-#include "rhino/widgets/lists/lists.hpp"
 #include "scene.hpp"
 
 namespace bench::widgets {
@@ -104,7 +104,6 @@ auto perspective_view(CRhinoViewport& viewport) -> std::optional<rhino::widgets:
             });
             verify(state, last == expected_parts.back(), "projected pick missed or misidentified a part");
             verify(state, digest(expected_parts), digest(picked));
-            processed(state, count, count * sizeof(rhino_part));
         });
     });
 }

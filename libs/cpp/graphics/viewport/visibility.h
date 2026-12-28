@@ -8,6 +8,7 @@
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
 
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/textures.h"
@@ -115,50 +116,100 @@ static_assert(sizeof(viewport_sun) == 16U && alignof(viewport_sun) == 4U);
 static_assert(sizeof(viewport_exposure) == 216U && alignof(viewport_exposure) == 4U);
 static_assert(__builtin_offsetof(viewport_exposure, reading) == 172U && __builtin_offsetof(viewport_exposure, lift) == 196U);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [PRESETS]
+
+PRESET viewport_occlusion viewport_occlusion_standard = {
+    .occlusion = {.radius = 0.6F, .thickness = 0.15F, .power = 1.2F, .slices = 2U, .steps = 6U}, .filter = {.smoothing = 0.4F, .normal_power = 8.0F, .stride = 2U}
+};
+
+PRESET viewport_shadow viewport_shadow_contact = {
+    .contact = {.thickness = 0.12F, .growth = 1.0F, .soft = {0.15F, 0.4F}, .fade = 0.3F, .steps = 12U},
+    .sun = {0.0F, 0.0F, 1.0F},
+    .sun_cosine = 1.0F,
+    .reach = 0.8F,
+    .lift = 0.01F,
+    .strength = 1.0F,
+    .samples = 1U
+};
+
+PRESET viewport_reflection viewport_reflection_ground = {
+    .environment = {0.15F, 0.2F, 0.28F, 1.0F},
+    .reach = 12.0F,
+    .thickness = 0.25F,
+    .steps = 32.0F,
+    .reflectance = 0.04F,
+    .tolerance = 0.01F,
+    .lift = 0.02F,
+    .roughness = 0.15F,
+    .edge_fade = 0.12F,
+    .alignment = 0.75F,
+    .distance_fade = 0.75F
+};
+
+PRESET viewport_exposure viewport_exposure_standard = {.up = {0.0F, 0.0F, 1.0F}, .reading = viewport_exposure_reading_received, .rim = 1.0F, .rays = 1U, .lift = 0.01F, .reach = 1000.0F, .mask = 255U};
 
 #ifdef __METAL_VERSION__
 namespace viewport {
 
-template <typename Suns, typename Visible>
-[[gnu::always_inline]] static inline auto exposed(
-    const viewport_exposure settings, const Suns suns, const Surface surface, const uint2 pixel, const metal::texture2d<float, metal::access::read> before, const Visible visible) -> float2 {
-    const float3 up(settings.up);
-    const metal::float3x3 frame = shading::basis(surface.normal);
-    const auto skyward = [&](const uint index) {
-        const float3 direction = frame * sample_sequence(pixel, settings.sequence + index, 0U)(0U).hemisphere();
-        const float altitude = metal::dot(up, direction);
-        const float sent = 1.0F + metal::clamp(settings.contrast, 0.0F, 0.995F) * (2.0F * metal::max(altitude, 0.0F) - 1.0F);
-        return float2(altitude > 0.0F ? sent * visible(direction) : 0.0F, sent);
-    };
-    const auto sunward = [&](const uint index) {
-        const viewport_sun sun = suns[index];
-        const float3 direction = shading::basis(float3(sun.direction)) * sample_sequence(pixel, settings.sequence, index)(0U).cap(1.0F - settings.rim);
-        const float cosine = metal::dot(direction, surface.normal);
-        const float landing = sun.light * metal::mix(1.0F, metal::saturate(cosine), settings.falloff);
-        return float2(cosine > 0.0F && landing > 0.0F && metal::dot(direction, up) > 0.0F ? landing * visible(direction) : 0.0F, sun.light);
-    };
-    const bool sky = settings.suns == 0U;
-    const uint count = sky ? settings.rays : settings.suns;
-    return fold(Steps<viewport_exposure_most_rays>(surface.coverage > 0.0F ? count : 0U), read_or(before, pixel, float4(0.0F)).rg, [&](const uint index, const float2 held) {
-        return held + (sky ? skyward(index) : sunward(index));
-    });
-}
+struct Mip_grid {
+    uint2 base;
+    uint level;
 
-static inline auto exposure_texel(const viewport_exposure settings, const float2 total, const float coverage) -> float4 {
-    const float share = safe_div(total.x, total.y);
-    const auto number = [&] {
-        switch (settings.reading) {
-        case viewport_exposure_reading_received:
-            return settings.whole > 0.0F ? share * settings.whole : total.x;
-        case viewport_exposure_reading_share:
-            return share;
-        case viewport_exposure_reading_shade:
-            return 1.0F - share;
-        }
-    };
-    return coverage > 0.0F ? float4(number(), coverage, 0.0F, 1.0F) : float4(0.0F);
-}
+    auto extent() const -> uint2 { return metal::max(uint2(1U), base >> level); }
+
+    auto cell(const uint2 at) const -> uint2 { return metal::min(at >> level, extent() - 1U); }
+
+    auto walls(const uint2 at, const bool2 far) const -> float2 { return float2(metal::select(at << level, metal::select((at + 1U) << level, base, at + 1U == extent()), far)); }
+};
+
+struct Exposure_textures {
+    metal::texture2d<float, metal::access::write> output [[texture(0)]];
+    metal::texture2d<float, metal::access::write> total [[texture(1)]];
+    metal::texture2d<float, metal::access::read> positions [[texture(2)]];
+    metal::texture2d<float, metal::access::read> normals [[texture(3)]];
+    metal::texture2d<uint, metal::access::read> identities [[texture(4)]];
+    metal::texture2d<float, metal::access::read> depths [[texture(5)]];
+    metal::texture2d<float, metal::access::read> before [[texture(6)]];
+
+    template <typename Visible>
+    [[gnu::always_inline]] auto expose(const viewport_exposure settings, constant viewport_sun* const suns, const Visible visible) const -> void {
+        const uint2 pixel = grid_position();
+        const Surface surface = Surfaces<shading_camera_view>{settings.camera, positions, normals, identities, depths}.at(pixel);
+        const float3 origin = shading::lifted(surface.position, surface.normal, settings.lift);
+        const float3 up(settings.up);
+        const metal::float3x3 frame = shading::basis(surface.normal);
+        const auto arrived = [&](const float3 direction, const float light) { return light > 0.0F && metal::dot(direction, up) > 0.0F && visible(Ray{origin, direction}) ? light : 0.0F; };
+        const auto skyward = [&](const uint index) {
+            const float3 direction = frame * sample_sequence(pixel, settings.sequence + index, 0U)(0U).hemisphere();
+            const float sent = 1.0F + metal::clamp(settings.contrast, 0.0F, 0.995F) * (2.0F * metal::max(metal::dot(up, direction), 0.0F) - 1.0F);
+            return float2(arrived(direction, sent), sent);
+        };
+        const auto sunward = [&](const uint index) {
+            const viewport_sun sun = suns[index];
+            const float3 direction = shading::basis(float3(sun.direction)) * sample_sequence(pixel, settings.sequence, index)(0U).cap(1.0F - settings.rim);
+            const float cosine = metal::dot(direction, surface.normal);
+            return float2(arrived(direction, cosine > 0.0F ? sun.light * metal::mix(1.0F, metal::saturate(cosine), settings.falloff) : 0.0F), sun.light);
+        };
+        const bool built = surface.coverage > 0.0F && surface.identity.cut == 0U;
+        const uint count = settings.suns == 0U ? settings.rays : settings.suns;
+        const float2 sum = fold(Steps<viewport_exposure_most_rays>(built ? count : 0U), read_or(before, pixel, float4(0.0F)).rg, [&](const uint index, const float2 held) {
+            return held + (settings.suns == 0U ? skyward(index) : sunward(index));
+        });
+        const float share = safe_div(sum.x, sum.y);
+        const auto number = [&] {
+            switch (settings.reading) {
+            case viewport_exposure_reading_received:
+                return settings.whole > 0.0F ? share * settings.whole : sum.x;
+            case viewport_exposure_reading_share:
+                return share;
+            case viewport_exposure_reading_shade:
+                return 1.0F - share;
+            }
+        };
+        total.write(float4(sum, 0.0F, 1.0F), pixel);
+        write_bound(output, surface.coverage > 0.0F ? float4(present(number(), built), surface.coverage, 0.0F, 1.0F) : float4(0.0F), pixel);
+    }
+};
 
 }
 #endif

@@ -1,6 +1,7 @@
 #include "populations.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -13,14 +14,15 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/fields/scatter.h"
+#include "sprites.h"
 
 namespace graphics::effects {
 
 namespace {
 
 using scheduling::buffer;
+using scheduling::chain_of;
 using scheduling::every;
-using scheduling::Field_chain;
 using scheduling::greatest_finite;
 using scheduling::includes;
 using scheduling::least_normal;
@@ -53,7 +55,7 @@ auto accepted(const effect_population& asked, const scheduling_request& request,
         within("emission.tiles", emission.tiles, 1.0, std::floor(std::sqrt(most / deep))),
         within("emission.clearance", double{emission.clearance}, 0.0, greatest_finite),
         within("emission.contact", double{emission.contact}, 0.0, 1.0),
-        within("fields", Field_chain::of(asked.fields).pictures, 0.0, most_pictures),
+        within("fields", chain_of(asked.fields).pictures, 0.0, most_pictures),
         within("capacity", asked.capacity, emits ? 1.0 : 0.0, most));
 }
 
@@ -63,7 +65,7 @@ auto planned(const effect_population& asked, const scheduling_request& request) 
     return accepted(asked, request, deep).transform([&] {
         Plan plan{request, effect_population_role_elements};
         const auto threads = emission.tiles * emission.tiles * deep;
-        const auto chain = Field_chain::of(fields);
+        const auto chain = chain_of(fields);
         const scheduling::Reads driven{.records = {Record{emission}, Record{chain.bytes}}, .constants = {chain.form}, .handles = chain.handles(plan, effect_population_role_followed, 1U)};
         const auto over = [&](const char* function) {
             return scheduling_pass{
@@ -104,12 +106,38 @@ auto planned(const effect_population& asked, const scheduling_request& request) 
     });
 }
 
+// --- [SPRITES]
+
+auto planned(const effect_population_sprites& sprites, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
+    return every(within("capacity", sprites.capacity, 1.0, 0x1p28), within("drawn.colors", sprites.drawn.colors, 1.0, greatest_finite)).transform([&] {
+        const auto capacity = std::uint64_t{sprites.capacity};
+        Plan plan{request, effect_population_sprites_role_sprites};
+        const std::array written{
+            plan.result(effect_population_sprites_role_sprites, buffer(capacity * sizeof(effect_sprite))), plan.result(effect_population_sprites_role_count, buffer(sizeof(std::uint32_t)))
+        };
+        plan.update({.function = "population_sprites", .grid = {sprites.capacity, 1U, 1U}, .cut = scheduling_axis_flags_x},
+            written,
+            {.resources =
+                    {plan.required(effect_population_sprites_role_draw, buffer(sizeof(population_draw))),
+                        plan.required(effect_population_sprites_role_elements, buffer(capacity * sizeof(population_element))),
+                        plan.required(effect_population_sprites_role_colors, scheduling::plane(scheduling_format_any, 0U, 0U))},
+                .records = {Record{sprites}}},
+            scheduling_access_written);
+        return plan;
+    });
 }
 
 }
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [INTERFACE]
 
 extern "C" auto effect_population_plan(const effect_population* population, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::effects::planned(*population, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*population, *request); }, storage, size, refusal);
+}
+
+extern "C" auto effect_population_sprites_plan(const effect_population_sprites* sprites, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept
+    -> std::size_t {
+    return scheduling::stated([&] { return planned(*sprites, *request); }, storage, size, refusal);
+}
+
 }

@@ -3,7 +3,6 @@ using System.Drawing;
 using System.Numerics;
 using MaterialStudio.Editing;
 using MaterialStudio.Surfaces;
-using NetTopologySuite.Geometries;
 using Rasm.Drafting;
 using Rasm.Drafting.Linework;
 using Rasm.Drafting.Sheets;
@@ -16,6 +15,7 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
 using Rasm.Materials;
 using Rasm.Materials.Designs;
+using Rasm.Materials.Layouts;
 using Rasm.Materials.Maps;
 using Rasm.RhinoCommon.Capture;
 using Rasm.RhinoCommon.Documents;
@@ -28,6 +28,7 @@ using Rasm.RhinoCommon.UI;
 using Rasm.Skia.Panels;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
+using Rhino;
 using Rhino.DocObjects;
 using Rhino.Runtime;
 
@@ -91,27 +92,68 @@ internal sealed record AgedDesign(MaterialDesign Design, Seq<(string Place, Seq<
 internal sealed record JointSection(UnitsNet.Length Width, Seq<(double Across, double Height)> Points) {
     private const int Steps = 240;
     private const double Reach = 1.5;
+    private const int Coarsest = 512;
+    private const int Finest = 4_096;
+
+    private static readonly UnitsNet.Length s_detail = UnitsNet.Length.FromMillimeters(0.5m);
 
     internal double Depth => Points.Map(static point => point.Height).Max(double.NegativeInfinity) - Points[Points.Count / 2].Height;
 
-    internal static Option<JointSection> Of(LaidUnits laid, MaterialMaps maps, double scale) {
-        double joint = laid.Joint.Meters.ToDouble();
-        double width = laid.Width.Meters.ToDouble();
-        return toSeq(laid.Middles.Bind(static line => toSeq(line.Coordinates.Zip(line.Coordinates.Skip(1))))
-                .OrderByDescending(static pair => double.Abs(pair.First.X - pair.Second.X) - double.Abs(pair.First.Y - pair.Second.Y))).Head
-            .Filter(_ => joint > 0d)
-            .Map(pair => {
-                Vector2 along = Vector2.Normalize(new Vector2((float)(pair.Second.X - pair.First.X), (float)(pair.Second.Y - pair.First.Y)));
-                (double x, double y) = ((pair.First.X + pair.Second.X) / 2d, (pair.First.Y + pair.Second.Y) / 2d);
-                return new JointSection(laid.Joint, toSeq(Enumerable.Range(0, Steps + 1)).Map(step => (2d * step / Steps - 1d) * Reach * joint).Choose(across =>
-                    maps.Sample(Texel(x - along.Y * across / width, y + along.X * across / width), material_property.coat_height)
-                        .Map(height => (across, height.X * scale))).Strict());
-            }).Filter(static section => section.Points.Count > Steps);
+    private static Complex Way(LayoutJoint joint) => joint.Line.Segments[^1].End - joint.Line.Start;
 
-        System.Drawing.Point Texel(double x, double y) => new(Wrapped(x, maps.Extent.Width), Wrapped(1d - y, maps.Extent.Height));
+    internal static IO<Option<JointSection>> Read(RhinoDoc doc, MaterialFinish finish, Seq<LayoutJoint> joints) {
+        int texels = int.Clamp((int)BitOperations.RoundUpToPowerOf2((uint)double.Ceiling((finish.Width / s_detail).ToDouble())), Coarsest, Finest);
+        return toSeq(joints.Filter(static joint => joint.Width > 0d).OrderByDescending(static joint => double.Abs(Way(joint).Real) - double.Abs(Way(joint).Imaginary))).Head
+            .Traverse(joint => from source in finish.Maps(Some(doc))
+                               from extent in IO.lift(PixelExtent.Validated(texels, texels))
+                               from maps in MaterialBake.InBackground(source.Read(extent, [material_property.coat_height]))
+                               select Of(joint, maps, finish.Formed.Meters.ToDouble(), finish.Scale)).As()
+            .Map(static read => read.Filter(static section => section.Points.Count > Steps));
+    }
+
+    private static JointSection Of(LayoutJoint joint, MaterialMaps maps, double formed, double scale) {
+        Complex middle = joint.Line.Start + Way(joint) / 2d;
+        Complex across = Complex.ImaginaryOne * Way(joint) / Complex.Abs(Way(joint));
+        return new JointSection(UnitsNet.Length.FromMeters(Quantities.Exact(joint.Width * scale)), toSeq(Range(0, Steps + 1)).Map(step => (2d * step / Steps - 1d) * Reach * joint.Width)
+            .Choose(off => maps.Sample(Texel((middle + off * across) / formed), material_property.coat_height).Map(height => (off * scale, height.X * scale))).Strict());
+
+        System.Drawing.Point Texel(Complex share) => new(Wrapped(share.Real, maps.Extent.Width), Wrapped(1d - share.Imaginary, maps.Extent.Height));
 
         static int Wrapped(double share, int side) => int.Clamp((int)((share - double.Floor(share)) * side), 0, side - 1);
     }
+}
+
+internal sealed record SampleBond(MaterialPieces Repeat, double PerArea) {
+    internal static IO<Option<Fin<SampleBond>>> Read(MaterialFinish finish) {
+        double span = BondLines.Repeats * finish.Formed.Meters.ToDouble();
+        UnitsNet.Length side = finish.Width * BondLines.Repeats;
+        return finish.Design.Controls<material_units>().IsEmpty ? IO.pure(Option<Fin<SampleBond>>.None)
+            : +(BondLines.Read(finish).Map(repeat => Some(Fin.Succ(new SampleBond(repeat, repeat.Pieces.Map(static piece => piece.Outline.Bounds)
+                    .Sum(box => Inside(box.Min.X, box.Max.X) * Inside(box.Min.Y, box.Max.Y)) / (side * side).SquareMeters.ToDouble()))))
+                | @catch(static error => !error.IsCancellation, static error => IO.pure(Some(Fin.Fail<SampleBond>(error)))));
+
+        double Inside(double low, double high) => double.Clamp((double.Min(high, span) - double.Max(low, 0d)) / (high - low), 0d, 1d);
+    }
+}
+
+internal sealed record SampleWall(LaidRun Run, UnitsNet.Area Flat, UnitsNet.Area Bent) {
+    internal Seq<(Option<string> Lot, int Count)> Lots
+        => toSeq(Run.Orders.Bind(static order => order.Bought).GroupBy(static bought => bought.Lot.Bind(static lot => lot.Name))
+            .Select(static lot => (lot.Key, lot.Sum(static bought => bought.Count)))).Strict();
+
+    internal Seq<string> Told(double perArea)
+        => Conversions.Present(!Run.Faces.IsEmpty,
+                string.Create(LocalText.Culture, $"This wall: {Flat.SquareMeters.ToDouble():N2} m², {Run.Whole:N0} whole units and {Run.Cuts.Count:N0} cut, {Run.Bought:N0} to buy before breakage")).ToSeq()
+            + Conversions.Present(Bent > UnitsNet.Area.Zero, Run.Faces.IsEmpty
+                ? string.Create(LocalText.Culture, $"This wall: {Bent.SquareMeters.ToDouble():N2} m², about {perArea * Bent.SquareMeters.ToDouble():N0} units")
+                : string.Create(LocalText.Culture, $"Its curved faces: {Bent.SquareMeters.ToDouble():N2} m², about {perArea * Bent.SquareMeters.ToDouble():N0} more")).ToSeq();
+
+    internal static IO<SampleWall> Read(StudioState state, MaterialFinish finish)
+        => from reached in new MaterialTarget.Surfaces(state.Selected.Map(static row => row.Target).Strict()).Reached(state.Document)
+           from run in Placement.Laid(state, finish, reached)
+           from bent in WallSurface.Area(state.Document, reached)
+           let unit = Quantities.From(1d, state.Units.Length)
+           select new SampleWall(run, unit * unit * Quantities.Exact(run.Faces.Sum(static face => face.Outline.Area * face.PerMeter * face.PerMeter)), bent);
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -177,7 +219,7 @@ internal static class SampleSheet {
                 from print in IO.lift(PagePrint.Validated(sheet.Extent, PrintPaper.Of(sheet), DrawingScale.Full, state.Bench.Delivery.Density))
                 from page in Drawn(state, finish, print)
                 from saved in Captures.Save(state.Document, new CaptureOutput.Pdf(IterableNE.singleton(page), new PageText()),
-                    new CaptureDestination.Files(new FileOutput(new OutputFolder.Absolute(file.Folder), new Stem.Literal(stem), FileWriteMode.Overwrite)))
+                    new FileOutput(new OutputFolder.Absolute(file.Folder), new Stem.Literal(stem), FileWriteMode.Overwrite))
                 from shown in FileViewer.Reveal(saved.Map(static row => row.Path).Strict())
                 select shown).Bracket();
     }
@@ -210,14 +252,14 @@ internal static class SampleSheet {
         AgedDesign aged = AgedDesign.Of(finish.Design);
         SampleLayout layout = new(sheet.DrawingSpace.Inset(UnitsNet.Length.FromMillimeters(5)), !aged.Controls.IsEmpty);
         Seq<double> years = Seq(0d, asked.Oldest / 3d, asked.Oldest);
-        return from read in +(LaidUnits.Read(state.Document, finish, UnitsNet.Length.FromMillimeters(0.5)).Map(static read => Some(read))
-                   | @catch(static error => error.Only(RhinoReason.Missing), static _ => IO.pure(Option<(LaidUnits Laid, MaterialMaps Maps)>.None)))
-               from walls in read.Bind(_ => state.Reach.Target(state)).Traverse(target => WallSurface.Of(state.Document, finish, target)).As()
+        return from bond in SampleBond.Read(finish)
+               let listed = bond.Bind(static read => read.ToOption())
+               from wall in state.Finish.Filter(_ => listed.IsSome && !state.Selected.IsEmpty).Traverse(worn => SampleWall.Read(state, worn)).As()
+               from section in JointSection.Read(state.Document, finish, listed.Map(static held => held.Repeat.Joints).IfNone([]))
                from font in IO.lift(() => state.Document.DimStyles.Current.Font).OnMainThread
                let lettered = fun((string said, UnitsNet.Length x, UnitsNet.Length top) => Text(font, said, x, top, SampleLayout.Lettering))
                from sample in Picture(finish, finish.Design, asked, layout.Sample)
                from states in layout.Ages.Zip(years).MapM(row => IO.lift(aged.After(row.Second)).Bind(design => Picture(finish, design, asked, row.First)))
-               let section = read.Bind(held => JointSection.Of(held.Laid, held.Maps, finish.Scale))
                from texts in IO.lift((
                    Seq(Text(font, state.Title, layout.Field.Left, layout.Field.Top, SampleLayout.Lettering * 2),
                        lettered(Heading(state, finish, asked, aged), layout.Field.Left, layout.Field.Top - SampleLayout.Leading * 2),
@@ -226,7 +268,7 @@ internal static class SampleSheet {
                    + section.Map(held => lettered(
                        $"Joint, {state.Units.Format(held.Width)} wide and {state.Units.Format(UnitsNet.Length.FromMeters(Quantities.Exact(held.Depth)))} deep, at {Named(state, Magnified(held, layout.Section))}",
                        layout.Section.Left, layout.Section.Bottom - SampleLayout.Lettering * 0.6m)).ToSeq()
-                   + Noted(Notes(state, finish, read.Map(static held => held.Laid), walls.IfNone([])), layout.Notes, lettered)
+                   + Noted(Notes(state, finish, bond, wall), layout.Notes, lettered)
                    + Ruled(state, asked.Printed, layout.Sample).Map(tick => lettered(tick.Name, tick.At, layout.Sample.Bottom - UnitsNet.Length.FromMillimeters(5)))).Traverse(identity).As())
                select (sample.Cons(states) + Ruler(state, asked.Printed, layout.Sample) + section.Map(held => Profile(held, layout.Section)).ToSeq() + texts).Strict();
     }
@@ -322,27 +364,30 @@ internal static class SampleSheet {
             Some: line => lines.Take(lines.Count - 1).Add($"{line} {word}"),
             None: () => lines.Add(word)));
 
-    private static Seq<string> Notes(StudioState state, MaterialFinish finish, Option<LaidUnits> laid, Seq<WallSurface> walls)
-        => laid.Map(held => Counted(state, finish, held, walls)).IfNone([]) + Sources(finish.Design);
+    private static Seq<string> Notes(StudioState state, MaterialFinish finish, Option<Fin<SampleBond>> bond, Option<SampleWall> wall)
+        => bond.Map(read => read.Match(Succ: held => Counted(state, finish, held, wall), Fail: static error => [$"No count of its units: {error.Message}"])).IfNone([]) + Sources(finish.Design);
 
-    private static Seq<string> Counted(StudioState state, MaterialFinish finish, LaidUnits laid, Seq<WallSurface> walls) {
-        Envelope unit = laid.Units.Map(static held => held.Face.EnvelopeInternal).Fold(new Envelope(), static (widest, held) => held.Width > widest.Width ? held : widest);
-        double perArea = laid.Units.Count / (laid.Width * laid.Width).SquareMeters.ToDouble();
-        (int whole, int cut) = walls.Map(wall => laid.Counted(wall.Region)).Fold((Whole: 0, Cut: 0), static (sum, held) => (sum.Whole + held.Whole, sum.Cut + held.Cut));
-        double area = walls.Sum(static wall => wall.Area.SquareMeters.ToDouble());
-        Seq<(string Name, double Share)> mix = Mix(finish.Design);
+    private static Seq<string> Counted(StudioState state, MaterialFinish finish, SampleBond bond, Option<SampleWall> wall) {
+        (double length, double height, _) = bond.Repeat.Pieces.MaxBy(static piece => piece.Size.Length)?.Size ?? default;
+        Seq<double> joints = toSeq(bond.Repeat.Joints.Map(static joint => joint.Width).Order()).Strict();
+        string narrow = Sized(joints.Head.IfNone(0d));
+        string wide = Sized(joints.Last.IfNone(0d));
         return [
-            $"Units of {state.Units.Format(laid.Width * Quantities.Exact(unit.Width))} by {state.Units.Format(laid.Width * Quantities.Exact(unit.Height))}, joints of {state.Units.Format(laid.Joint)}",
-            string.Create(LocalText.Culture, $"{perArea:N1} units to a square meter"),
-            .. walls.IsEmpty ? Seq<string>() : [string.Create(LocalText.Culture, $"This wall: {area:N2} m², about {whole:N0} whole units and {cut:N0} cut")],
-            .. mix.Map(lot => walls.IsEmpty
-                ? string.Create(LocalText.Culture, $"{lot.Name}: {lot.Share:P0} of the mix, {lot.Share * perArea:N1} to a square meter")
-                : string.Create(LocalText.Culture, $"{lot.Name}: {lot.Share:P0} of the mix, about {lot.Share * (whole + cut):N0} on this wall")),
+            string.Equals(narrow, wide, StringComparison.Ordinal)
+                ? $"Units of {Sized(length)} by {Sized(height)}, joints of {wide}"
+                : $"Units of {Sized(length)} by {Sized(height)}, joints of {narrow} to {wide}",
+            string.Create(LocalText.Culture, $"{bond.PerArea:N1} units to a square meter"),
+            .. wall.ToSeq().Bind(held => held.Told(bond.PerArea)),
+            .. Mix(finish.Design).Map(lot => wall.Bind(held => held.Lots.Find(row => row.Lot.Exists(name => string.Equals(name, lot.Entry, StringComparison.OrdinalIgnoreCase)))).Match(
+                Some: bought => string.Create(LocalText.Culture, $"{lot.Name}: {lot.Share:P0} of the mix, {bought.Count:N0} to buy"),
+                None: () => string.Create(LocalText.Culture, $"{lot.Name}: {lot.Share:P0} of the mix, {lot.Share * bond.PerArea:N1} to a square meter"))),
         ];
+
+        string Sized(double meters) => state.Units.Format(UnitsNet.Length.FromMeters(Quantities.Exact(meters * finish.Scale)));
     }
 
-    private static Seq<(string Name, double Share)> Mix(MaterialDesign design)
-        => Blend.Of(design).Bind(blend => blend.Lots.Weights(design).ToSeq().Bind(shares => blend.Names.Zip(shares.Rows, static (name, share) => (name.Title, share.Part))))
+    private static Seq<(string Entry, string Name, double Share)> Mix(MaterialDesign design)
+        => Blend.Of(design).Bind(blend => blend.Lots.Weights(design).ToSeq().Bind(shares => blend.Names.Zip(shares.Rows, static (name, share) => (name.Entry, name.Title, share.Part))))
             .Filter(static lot => lot.Part is > 0d and < 1d).Strict();
 
     private static Seq<string> Sources(MaterialDesign design)

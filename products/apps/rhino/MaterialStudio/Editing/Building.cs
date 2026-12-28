@@ -70,7 +70,7 @@ internal sealed class Building {
     private const double Extremes = 0.02;
 
     internal static ObjectForming Forming { get; } = new(new SurfaceMeasurement(
-        UnitsNet.Length.FromMeters(Finest), new SurfaceMeasures((WallMeasure.All.Map(static measure => measure.Property) + LaidObject.Reads).Distinct().Strict())));
+        UnitsNet.Length.FromMeters(Finest), new SurfaceMeasures(WallMeasure.All.Map(static measure => measure.Property).Strict())));
 
     private readonly RhinoDoc _document;
     private readonly Atom<Seq<SurfaceTarget>> _asked = Atom(Seq<SurfaceTarget>());
@@ -93,7 +93,7 @@ internal sealed class Building {
     internal static IO<Unit> Show(RhinoDoc doc, Option<WallMeasure> held)
         => Of(doc)._held.SwapMaybeIO(prior => Conversions.Present(prior != held, held)).Map(unit);
 
-    internal static IO<Unit> Load { get; } = when(IO.lift(static () => DesignMaterial.Forming.IsSucc), DocumentEvents.Each(static doc => Forming.Follow(doc))).As();
+    internal static IO<Unit> Load { get; } = when(IO.lift(static () => FormedMaterial.Forming.IsSucc), DocumentEvents.Each(static doc => Forming.Follow(doc))).As();
 
     internal static IO<Unit> Follow(RhinoDoc doc)
         => from scope in IO.env
@@ -125,7 +125,7 @@ internal sealed class Building {
 
     private IO<Unit> Replaced(Seq<ReachedSurface> reached)
         => (from earlier in _reading.Exchange(static held => held with { IsMeasuring = true, Refusal = None })
-            from made in Scopes.Acquired(Forming.Measurement.Measure(_document, reached, earlier.Walls), fresh => Released(fresh, earlier.Walls))
+            from made in Scopes.Acquired(Forming.Measurement.Measure(_document, reached, earlier.Walls), fresh => SurfaceMeasurement.Dropped(fresh, earlier.Walls))
             from read in MaterialBake.InBackground(IO.lift(() => BuildingReading.Of(made)))
             from settled in Settled(read)
             select settled).BracketFail();
@@ -133,10 +133,7 @@ internal sealed class Building {
     private IO<Unit> Told(Func<BuildingReading, BuildingReading> change) => _reading.Exchange(change).Map(static _ => unit);
 
     private IO<Unit> Settled(BuildingReading next)
-        => Scopes.Clear(_colors) >> _reading.Exchange(_ => next).Bind(prior => Released(prior.Walls, next.Walls));
-
-    private static IO<Unit> Released(Seq<MeasuredObject> walls, Seq<MeasuredObject> kept)
-        => IO.lift(() => Calls.Disposed(walls.Filter(wall => !kept.Exists(held => ReferenceEquals(held.Mesh, wall.Mesh)))));
+        => Scopes.Clear(_colors) >> _reading.Exchange(_ => next).Bind(prior => SurfaceMeasurement.Dropped(prior.Walls, next.Walls));
 
     // --- [COLORS]
 
@@ -161,9 +158,9 @@ internal sealed class Building {
         => IO.lift(state.Stored.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialEntry)))).Bind(entry => new MaterialTarget.Uses(entry.Id).Reached(state.Document));
 
     private static IO<Seq<ReachedSurface>> Shared(StudioState state, Seq<PlacedObject> changed)
-        => changed.IsEmpty || DesignMaterial.Forming.IsFail ? IO.pure(Seq<ReachedSurface>())
+        => changed.IsEmpty || FormedMaterial.Forming.IsFail ? IO.pure(Seq<ReachedSurface>())
             : Wearing(state).Bind(rows => rows.Filter(row => row.Placed.Within.IsEmpty && changed.Exists(placed => placed.Path == row.Placed.Path)).Strict()
-                .FilterM(row => new SurfaceTarget(row.Placed.Object.Id, row.Faces.Head.IfNone(ComponentIndex.Unset)).Material(state.Document).Map(static worn => worn is DesignMaterial))).Bracket();
+                .FilterM(row => row.Material(state.Document).Map(static worn => worn is DesignMaterial))).Bracket();
 
     internal static IO<Unit> Write(StudioState state, string label, Seq<PlacedObject> changed, IO<Unit> edit) {
         IO<Unit> alone = Commits.Commit(state.Document, label, edit);
@@ -192,7 +189,7 @@ internal sealed class Building {
         },
         Row.Run<StudioState>("Form on These Walls", static state => Forming.Assign(state.Document, Walls(state)).Bind(static made =>
             IO.lift(Fault.Unless(!made.IsEmpty, RhinoReason.Missing, nameof(DesignMaterial))))) with {
-            Shown = static state => state.Bench.Guided && !state.Selected.IsEmpty && !state.Selected.ForAll(static row => row.IsFormed),
+            Shown = static state => FormedMaterial.Forming.IsSucc && state.Bench.Guided && !state.Selected.IsEmpty && !state.Selected.ForAll(static row => row.IsFormed),
             Help = "Give the selected walls maps of their own, sheltered, rained on and worn as they stand here. They keep the shared design, and form again when the building changes.",
         },
         Row.Run<StudioState>("Show the Shared Maps", static state => ObjectForming.Release(state.Document, Walls(state)).Map(static _ => unit)) with {

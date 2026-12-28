@@ -3,6 +3,7 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Materials.Maps;
+using static Rasm.Materials.MaterialTypes;
 
 namespace Rasm.Materials.Interchange;
 
@@ -10,7 +11,7 @@ namespace Rasm.Materials.Interchange;
 
 internal enum LaneFit { Unit, Peak, Span }
 
-internal sealed record SurfacePicture(string Suffix, Seq<material_property> Sources, Func<MetallicRoughness, Vector4> Pack) {
+internal sealed record SurfacePicture(string Suffix, Seq<material_property> Sources, Func<material_exchange, Vector4> Pack) {
     internal static Seq<material_property> Coated { get; } = [material_property.coat, material_property.coat_ior, material_property.coat_darkening];
     internal static Seq<material_property> Substrate { get; } = [
         material_property.@base, material_property.conductor, material_property.conductor_weight, material_property.subsurface, material_property.subsurface_scatter_anisotropy,
@@ -27,13 +28,11 @@ internal sealed record SurfacePicture(string Suffix, Seq<material_property> Sour
     internal LaneFit Colors { get; init; }
     internal LaneFit Second { get; init; }
 
-    internal static SurfacePicture Normal { get; } = new("normal", [material_property.slope], static point => Facing(point.Slope)) { Whole = true };
+    internal static SurfacePicture Normal { get; } = new("normal", [material_property.slope], static point => Facing(point.slope)) { Whole = true };
 
-    internal static Vector4 Facing(Vector2 slope) => new((MetallicRoughness.NormalOf(slope) * 0.5f) + new Vector3(0.5f), 1f);
+    internal static Vector4 Facing(Vector2 slope) => new((material_slope_normal(slope) * 0.5f) + new Vector3(0.5f), 1f);
 
-    internal MeasuredPicture Measured(MaterialMaps maps) => new(this, maps, maps.Range(Sources[0], Sources.Tail, Packed));
-
-    internal Vector4 Packed(material_texel texel, Vector4 _) => Pack(MetallicRoughness.Of(texel));
+    internal MeasuredPicture Measured(MaterialMaps maps) => new(this, maps, maps.Range(Sources[0], Sources.Tail, (texel, _) => Pack(material_exchanged(texel))));
 }
 
 internal sealed record MeasuredPicture(SurfacePicture Picture, MaterialMaps Maps, LaneRange Range) {
@@ -42,7 +41,7 @@ internal sealed record MeasuredPicture(SurfacePicture Picture, MaterialMaps Maps
     internal Vector4 Scale { get; } = Fitted(Picture, Range);
 
     private static Vector4 Fitted(SurfacePicture picture, LaneRange range) {
-        float strongest = MetallicRoughness.Largest(range.Most.AsVector3());
+        float strongest = SurfaceModel.Largest(range.Most.AsVector3());
         Vector4 whole = picture.Colors is LaneFit.Peak && strongest > 0f ? new Vector4(new Vector3(strongest), 1f) : Vector4.One;
         return picture.Second switch {
             LaneFit.Unit => whole,
@@ -59,20 +58,12 @@ internal sealed record MeasuredPicture(SurfacePicture Picture, MaterialMaps Maps
 
     internal bool IsMap => Range.Least != Range.Most;
 
-    internal string FileName(string stem) => $"{stem}_{Picture.Suffix}{ImageFormat.Png.Extension}";
+    internal string FileName(string stem) => MaterialPictures.FileName(stem, Picture.Suffix);
 
-    internal IO<Unit> Write(Stream stream) {
-        PixelContent content = Picture.Color ? new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.Srgb) : new PixelContent.Values();
-        Func<Vector4, Vector4> encode = content.Encoding.Map(ColorEncoding.LinearSrgb.Transform).IfNone(identity);
-        PixelStream pixels = Maps.Stream(content, Picture.Sources[0], Picture.Sources.Tail,
-            (texel, value) => encode(Vector4.Clamp(Stored(Picture.Packed(texel, value)), Vector4.Zero, Vector4.One)));
-        return new ImageFile.Png(pixels, Picture.Wide ? OutputDepth.UInt16 : OutputDepth.UInt8, Range.Varies(3))
-            .Write(FileMetadata.Empty with { Density = Maps.Pitch.Map(static pitch => 1d / (double)pitch.Inches) }, stream);
-    }
+    internal IO<Unit> Write(Stream stream)
+        => Maps.Write(Picture.Sources, texel => Stored(Picture.Pack(material_exchanged(texel))), Picture.Color, Picture.Wide ? OutputDepth.UInt16 : OutputDepth.UInt8, Range.Varies(3), FileMetadata.Empty, stream);
 
-    internal IO<byte[]> Bytes => Held(Write);
-
-    internal static IO<byte[]> Held(Func<Stream, IO<Unit>> write) => IO.lift(static () => new MemoryStream()).Bind(stream => write(stream).Map(_ => stream.ToArray()));
+    internal IO<byte[]> Bytes => MaterialPictures.Held(Write);
 
     private Vector4 Stored(Vector4 value) {
         Vector4 fitted = (value - Offset) / Scale;
@@ -85,37 +76,17 @@ internal sealed record MeasuredPicture(SurfacePicture Picture, MaterialMaps Maps
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-internal static class SurfaceSamples {
-    extension(MaterialValues values) {
-        internal MaterialValues With(Seq<material_property> properties, material_texel stated)
-            => properties.Fold(values, (held, property) => held.With(property, MaterialTexels.At(ref stated, property.Channel)));
-    }
+internal static class MaterialPictures {
+    internal static string FileName(string stem, string suffix) => $"{stem}_{suffix}{ImageFormat.Png.Extension}";
 
-    internal static MapPlacement Placed(MapPlacement stated, Option<((WrapMode Across, WrapMode Down) Edges, Option<string> Chart)> read)
-        => read.Map(held => (stated, held.Chart) switch {
-            (MapPlacement.Unwrapped own, _) => own with { Edges = held.Edges },
-            (_, { IsSome: true } chart) => new MapPlacement.Unwrapped(chart) { Edges = held.Edges },
-            (var other, _) => other with { Edges = held.Edges },
-        }).IfNone(stated);
+    internal static IO<byte[]> Held(Func<Stream, IO<Unit>> write) => IO.lift(static () => new MemoryStream()).Bind(stream => write(stream).Map(_ => stream.ToArray()));
 
-    internal static Fin<MaterialMaps> Maps(FrozenDictionary<string, PixelFrame> pictures, (WrapMode Across, WrapMode Down) edges, Seq<material_property> properties, (Seq<material_property> Properties, material_texel Texel) stated,
-        Func<Func<string, Vector4, Func<int, Vector4>>, Func<int, material_texel>> texel) {
-        ImmutableArray<MaterialChannel> restored = [.. stated.Properties.Map(static property => property.Channel)];
-        Seq<material_property> written = (properties + stated.Properties).Distinct().Strict();
-        return toSeq(pictures.Values.OrderByDescending(static picture => (long)picture.Size.Width * picture.Size.Height)).Head.Match(
-            None: () => MaterialMaps.Of(MaterialValues.Empty.With(written, Restored(texel(static (_, absent) => _ => absent)(0)))),
-            Some: largest => {
-                FrozenDictionary<string, Func<int, Vector4>> samples = pictures.ToFrozenDictionary(static row => row.Key,
-                    row => MaterialMaps.Resized(row.Value, largest.Size, edges), StringComparer.Ordinal);
-                Func<int, material_texel> held = texel((key, absent) => samples.TryGetValue(key, out Func<int, Vector4>? sample) ? sample : _ => absent);
-                return MaterialMaps.Of(largest.Size, largest.Window, written, index => Restored(held(index)));
-            });
-
-        material_texel Restored(material_texel read) {
-            material_texel source = stated.Texel;
-            foreach (MaterialChannel channel in restored.AsSpan())
-                MaterialTexels.At(ref source, channel).CopyTo(MaterialTexels.At(ref read, channel));
-            return read;
+    extension(MaterialMaps maps) {
+        internal IO<Unit> Write(Seq<material_property> sources, Func<material_texel, Vector4> lanes, bool color, OutputDepth depth, bool alpha, FileMetadata metadata, Stream stream) {
+            PixelContent content = color ? new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.Srgb) : new PixelContent.Values();
+            Func<Vector4, Vector4> encode = content.Encoding.Map(ColorEncoding.LinearSrgb.Transform).IfNone(identity);
+            return new ImageFile.Png(maps.Stream(content, sources[0], sources.Tail, (texel, _) => encode(Vector4.Clamp(lanes(texel), Vector4.Zero, Vector4.One))), depth, alpha)
+                .Write(metadata with { Density = maps.Pitch.Map(static pitch => 1d / (double)pitch.Inches) }, stream);
         }
     }
 }

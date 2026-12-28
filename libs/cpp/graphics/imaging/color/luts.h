@@ -5,14 +5,10 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/color/transfers.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/textures.h"
-#include "records.h"
-#endif
-
-#if defined(__cplusplus) && !defined(__METAL_VERSION__)
-extern "C" {
+#include "measures.h"
+#include "step_arguments.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -33,7 +29,7 @@ typedef struct Cube_parameters {
     uint32_t size;
     packed_float3 domain_minimum;
     packed_float3 domain_maximum;
-    metal_table_texture lattice MEANING("Entries in rows of any width, red first, then green, then blue");
+    metal_table_texture lattice MEANING("Entries in rows of any width, red first, then green, then blue. None reads them behind the record");
     metal_table_texture_3d volume MEANING("Entries as a volume, in place of the rows");
     float kept_tone MEANING("Share of the picture's own light and dark kept, 0 takes the table's");
     float kept_color MEANING("Share of the picture's own color kept, 0 takes the table's");
@@ -59,56 +55,14 @@ typedef struct Channel_curve_parameters {
     uint32_t hue_adjust;
 } Channel_curve_parameters;
 
-typedef struct Affine_parameters {
-    metal_packed_float4x4 matrix;
-} Affine_parameters;
-
-typedef struct Range_parameters {
-    float gain;
-    float offset;
-    float low;
-    float high;
-} Range_parameters;
-
-typedef struct Cdl_parameters {
-    uint32_t forward;
-    uint32_t clamps;
-    packed_float3 slope;
-    packed_float3 offset;
-    packed_float3 power;
-    float saturation;
-    packed_float3 luma;
-} Cdl_parameters;
-
-typedef struct Signal_color {
-    packed_float4 color;
-} Signal_color;
-
 static_assert(sizeof(Cube_parameters) == 64U && alignof(Cube_parameters) == 8U);
 static_assert(__builtin_offsetof(Cube_parameters, lattice) == 32U && __builtin_offsetof(Cube_parameters, volume) == 40U);
 static_assert(sizeof(Monotonic_span_parameters) == 12U && alignof(Monotonic_span_parameters) == 4U);
 static_assert(sizeof(Channel_curve_parameters) == 80U && alignof(Channel_curve_parameters) == 8U);
-static_assert(sizeof(Affine_parameters) == 64U && alignof(Affine_parameters) == 4U);
-static_assert(sizeof(Range_parameters) == 16U && alignof(Range_parameters) == 4U);
-static_assert(sizeof(Cdl_parameters) == 60U && alignof(Cdl_parameters) == 4U);
-static_assert(sizeof(Signal_color) == 16U && alignof(Signal_color) == 4U);
-
-#if defined(__cplusplus) && !defined(__METAL_VERSION__)
-}
-#endif
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
-static inline auto channel_order(const float3 color) -> uint3 {
-    const float3 value = metal::select(color, float3(-INFINITY), metal::isnan(color));
-    const float high = metal::max3(value.r, value.g, value.b);
-    const float low = metal::min3(value.r, value.g, value.b);
-    const uint first = value.r == high ? 0U : uint(value.g != high) + 1U;
-    const uint last = value.b == low ? 2U : uint(value.g == low);
-    return uint3(first, 3U - first - last, last);
-}
-
 template <typename Read>
 [[gnu::always_inline, gnu::flatten]] inline auto lattice_sampled(const float3 color, const Cube_parameters parameters, const Read read) -> float3 {
     const auto interpolated = [&] {
@@ -143,18 +97,15 @@ template <typename Read>
     return parameters.kept_tone != 0.0F || parameters.kept_color != 0.0F ? parted() : looked;
 }
 
-template <typename Table>
-[[gnu::always_inline, gnu::flatten]] inline auto cube_from(const float3 color, const Cube_parameters parameters, const Table table) -> float3 {
-    return cube_looked(color, parameters, [&](const uint3 at) { return table_entry(table, at.x + parameters.size * (at.y + parameters.size * at.z)).rgb; });
+[[gnu::always_inline, gnu::flatten]] inline auto cube_applied(const float3 color, const Cube_parameters parameters, const Step_payload payload) -> float3 {
+    const Step_texels lattice = payload.texels(parameters.lattice);
+    const bool solid = !metal::is_null_texture(parameters.volume);
+    return cube_looked(
+        color, parameters, [&](const uint3 at) { return (solid ? parameters.volume.read(at, 0U) : table_entry(lattice, at.x + parameters.size * (at.y + parameters.size * at.z))).rgb; });
 }
 
-[[gnu::always_inline, gnu::flatten]] inline auto cube_applied(const float3 color, const Cube_parameters parameters) -> float3 {
-    const auto held = [&] { return cube_looked(color, parameters, [&](const uint3 at) { return parameters.volume.read(at, 0U).rgb; }); };
-    return metal::is_null_texture(parameters.volume) ? cube_from(color, parameters, parameters.lattice) : held();
-}
-
-template <typename Table>
-[[gnu::always_inline, gnu::flatten]] inline auto channel_curve_from(const float3 color, const Channel_curve_parameters parameters, const Table table) -> float3 {
+[[gnu::always_inline, gnu::flatten]] inline auto channel_curve_applied(const float3 color, const Channel_curve_parameters parameters, const Step_payload payload) -> float3 {
+    const Step_texels table = payload.texels(parameters.table);
     const auto entries = [&](const uint3 index) {
         const float3 first = table_entry(table, index.x).rgb;
         return metal::all(index == index.x) ? first : float3(first.r, table_entry(table, index.y).g, table_entry(table, index.z).b);
@@ -210,48 +161,5 @@ template <typename Table>
         return parameters.hue_adjust != 0U && present(color) ? restored(value) : value;
     };
     return parameters.length == 0U ? color : mapped();
-}
-
-[[gnu::always_inline, gnu::flatten]] inline auto channel_curve_applied(const float3 color, const Channel_curve_parameters parameters) -> float3 {
-    return channel_curve_from(color, parameters, parameters.table);
-}
-
-inline auto affine_applied(const float3 color, const Affine_parameters parameters) -> float3 { return (transform(parameters.matrix) * float4(color, 1.0F)).rgb; }
-
-inline auto range_applied(const float3 color, const Range_parameters parameters) -> float3 { return metal::clamp(color * parameters.gain + parameters.offset, parameters.low, parameters.high); }
-
-template <bool Inverted>
-inline auto agx_log(const float3 light) -> float3 {
-    const float below = 10.0F;
-    const float above = 15.0F;
-    const float slope = 1.0F / (below + above);
-    const float black = 0.18F * metal::exp2(-below);
-    const float offset = -slope * metal::log2(black);
-    const float toe = slope / (black * 0x1.62E430p-1F);
-    const Log_curve_parameters curve = {
-        .log2_slope = {slope, slope, slope},
-        .log_side_offset = {offset, offset, offset},
-        .linear_side_slope = {1.0F, 1.0F, 1.0F},
-        .linear_side_offset = {0.0F, 0.0F, 0.0F},
-        .has_camera = 1U,
-        .linear_side_break = {black, black, black},
-        .linear_slope = {toe, toe, toe},
-    };
-    return log_curve_applied(curve, light, Inverted);
-}
-
-inline auto cdl_applied(const float3 color, const Cdl_parameters parameters) -> float3 {
-    const auto bounded = [&](const float3 value) { return parameters.clamps != 0U ? metal::saturate(value) : value; };
-    const auto raised = [&](const float3 value) {
-        const float3 signal = metal::select(value, float3(0.0F), metal::isnan(value));
-        return metal::select(metal::powr(metal::max(bounded(signal), 0.0F), float3(parameters.power)), signal, bool3(parameters.clamps == 0U) && signal < 0.0F);
-    };
-    const auto saturated = [&](const float3 value) {
-        const float luma = metal::dot(value, float3(parameters.luma));
-        return metal::fma(float3(parameters.saturation), value - luma, float3(luma));
-    };
-    const float3 slope = float3(parameters.slope);
-    const float3 offset = float3(parameters.offset);
-    return bounded(parameters.forward != 0U ? saturated(raised(metal::fma(color, slope, offset))) : (raised(saturated(bounded(color))) - offset) * slope);
 }
 #endif

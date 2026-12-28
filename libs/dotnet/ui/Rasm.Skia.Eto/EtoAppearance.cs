@@ -26,8 +26,8 @@ public static class EtoAppearance {
         bool Italic,
         string Culture,
         long Version,
-        TextFace Face,
-        TextFace Code,
+        TextStyle TextStyle,
+        TextStyle Code,
         float ControlHeight,
         NodaTime.Duration Repeat);
 
@@ -61,8 +61,8 @@ public static class EtoAppearance {
         CultureInfo culture = CultureInfo.CurrentUICulture;
         MeasuredMetrics metrics = Metrics(culture.Name, s_version.Value);
         ColorScheme scheme = new(Tone(SystemColors.WindowBackground), Tone(SystemColors.ControlText), Tone(SystemColors.Highlight));
-        return new HostAppearance(scheme, metrics.Face, metrics.Size, metrics.ControlHeight, Rounding.Standard.Share, metrics.Repeat, new QuantityFormat(culture), fonts) {
-            CodeFace = metrics.Code,
+        return new HostAppearance(scheme, metrics.TextStyle, metrics.Size, metrics.ControlHeight, Rounding.Standard.Share, metrics.Repeat, new QuantityFormat(culture), fonts) {
+            CodeStyle = metrics.Code,
             Choices = DisplayChoice.Current,
             Modifiers = Application.Instance.CommonModifier is Keys.Application ? ModifierConvention.Apple : ModifierConvention.Standard,
         };
@@ -86,8 +86,8 @@ public static class EtoAppearance {
                     font.Italic,
                     culture,
                     version,
-                    Face(font),
-                    CodeFace(font.Size),
+                    Style(font),
+                    CodeStyle(font.Size),
                     probe.GetPreferredSize().Height,
                     OperatingSystem.IsWindows() ? Repeated() : NodaTime.Duration.FromSeconds(1d / 30d));
                 _ = s_metrics.Swap(_ => Some(measured));
@@ -95,16 +95,16 @@ public static class EtoAppearance {
             });
     }
 
-    public static TextFace Face(Font font)
+    public static TextStyle Style(Font font)
         => new() {
             Family = font.FamilyName,
             Weight = (int)(font.Bold ? SKFontStyleWeight.Bold : SKFontStyleWeight.Normal),
             Italic = font.Italic,
         };
 
-    private static TextFace CodeFace(float size) {
+    private static TextStyle CodeStyle(float size) {
         using Font font = new(FontFamilies.MonospaceFamilyName, size);
-        return Face(font);
+        return Style(font);
     }
 
     [SupportedOSPlatform("windows")]

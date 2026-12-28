@@ -41,6 +41,20 @@ public sealed partial class BuiltInLinetype {
 }
 
 public readonly union LinetypeRef(BuiltInLinetype, ComponentRef<Linetype>, Linetype) {
+    internal ObjectLinetypeSource Source
+        => this switch {
+            BuiltInLinetype pattern when pattern == BuiltInLinetype.ByLayer => ObjectLinetypeSource.LinetypeFromLayer,
+            BuiltInLinetype pattern when pattern == BuiltInLinetype.ByParent => ObjectLinetypeSource.LinetypeFromParent,
+            BuiltInLinetype or ComponentRef<Linetype> or Linetype => ObjectLinetypeSource.LinetypeFromObject,
+        };
+
+    internal static Option<LinetypeRef> Of(ObjectLinetypeSource source, int index)
+        => source switch {
+            ObjectLinetypeSource.LinetypeFromLayer => Some<LinetypeRef>(BuiltInLinetype.ByLayer),
+            ObjectLinetypeSource.LinetypeFromParent => Some<LinetypeRef>(BuiltInLinetype.ByParent),
+            ObjectLinetypeSource.LinetypeFromObject => FromHost(index),
+        };
+
     public static Option<LinetypeRef> FromHost(int index)
         => index >= 0
             ? Some<LinetypeRef>(new ComponentRef<Linetype>(index))
@@ -53,11 +67,7 @@ public readonly union LinetypeRef(BuiltInLinetype, ComponentRef<Linetype>, Linet
 
     public static IO<LinetypeRef> Read(ObjectAttributes attributes)
         => Scopes.Acquired(IO.lift(() => Optional(attributes.GetCustomLinetype()))).Map(custom =>
-            (custom.Map<LinetypeRef>(static pattern => pattern) || (attributes.LinetypeSource switch {
-                ObjectLinetypeSource.LinetypeFromLayer => Some<LinetypeRef>(BuiltInLinetype.ByLayer),
-                ObjectLinetypeSource.LinetypeFromParent => Some<LinetypeRef>(BuiltInLinetype.ByParent),
-                ObjectLinetypeSource.LinetypeFromObject => FromHost(attributes.LinetypeIndex),
-            })).IfNone(static () => BuiltInLinetype.Continuous));
+            (custom.Map<LinetypeRef>(static pattern => pattern) || Of(attributes.LinetypeSource, attributes.LinetypeIndex)).IfNone(static () => BuiltInLinetype.Continuous));
 
     public IO<int> Resolve(RhinoDoc doc)
         => (this switch {
@@ -68,25 +78,20 @@ public readonly union LinetypeRef(BuiltInLinetype, ComponentRef<Linetype>, Linet
         }).OnMainThread;
 
     internal IO<Unit> Apply(RhinoDoc doc, ObjectAttributes staged) {
-        return this switch {
-            Linetype custom => IO.lift(() => {
-                staged.LinetypeSource = ObjectLinetypeSource.LinetypeFromObject;
+        ObjectLinetypeSource source = Source;
+        return this is Linetype custom
+            ? IO.lift(() => {
+                staged.LinetypeSource = source;
                 staged.SetCustomLinetype(custom);
-            }),
-            BuiltInLinetype pattern when pattern == BuiltInLinetype.ByLayer => Listed(ObjectLinetypeSource.LinetypeFromLayer, -1),
-            BuiltInLinetype pattern when pattern == BuiltInLinetype.ByParent => Listed(ObjectLinetypeSource.LinetypeFromParent, -1),
-            BuiltInLinetype or ComponentRef<Linetype> => Resolve(doc).Bind(index => Listed(ObjectLinetypeSource.LinetypeFromObject, index)),
-        };
-
-        IO<Unit> Listed(ObjectLinetypeSource source, int index)
-            => IO.lift(() => {
+            })
+            : Resolve(doc).Bind(index => IO.lift(() => {
                 staged.RemoveCustomLinetype();
-                (staged.LinetypeSource, staged.LinetypeIndex) = (source, index);
-            });
+                (staged.LinetypeSource, staged.LinetypeIndex) = (source, source is ObjectLinetypeSource.LinetypeFromObject ? index : -1);
+            }));
     }
 }
 
-public sealed record LinetypeTableState(LinetypeRef Current, ObjectLinetypeSource CurrentLinetypeSource, double LinetypeScale);
+public sealed record LinetypeTableState(LinetypeRef Current, double LinetypeScale);
 
 public sealed record LinetypePreview(Seq<Seq<Vector2>> Dashes, Seq<Seq<Vector2>> CurveShapes, Seq<Seq<Vector2>> TextSurfaceShapes);
 
@@ -135,7 +140,10 @@ public sealed class Linetypes : CurrentTable<Linetype> {
     protected override Seq<(Func<Linetype, object?> Read, Func<Linetype, Step<Linetype>> Take)> Contents => [
         (static row => Segments(row), static prior => SetPattern(Pattern(prior))),
         (static row => Taper(row), static prior => SetTaper(Taper(prior))),
-        (static row => row.HasShapes ? WithShapes(row, static rows => rows.Map(static shape => (shape.LocalOffset, ComponentContent.Hash(shape.Geometry))).Strict(), static _ => []) : [],
+        (static row => row.HasShapes ? ReadShapes(row).IfFail([]).Map(static shape => {
+            using GeometryBase held = shape.Geometry;
+            return (shape.LocalOffset, ComponentContent.Hash(held));
+        }).Strict() : [],
             static prior => Step.Write<Linetype>(row => (prior.HasShapes ? Shapes(prior) : IO.pure(Seq<LinetypeShape>())).Bind(shapes => IO.lift(() => {
                 row.RemoveAllShapes();
                 return Calls.Each(shapes, (shape, at) => Fault.Unless(shape.Geometry switch {
@@ -200,7 +208,7 @@ public sealed class Linetypes : CurrentTable<Linetype> {
     public static IO<Seq<LinetypeShape>> Shapes(Linetype linetype)
         => Scopes.Acquired(IO.lift(() => ReadShapes(linetype)), static shapes => IO.lift(() => Calls.Disposed(shapes.Map(static shape => shape.Geometry)))).OnMainThread;
 
-    internal static unsafe Fin<Seq<LinetypeShape>> ReadShapes(Linetype linetype)
+    private static unsafe Fin<Seq<LinetypeShape>> ReadShapes(Linetype linetype)
         => Native.Available
             ? Native.GeometryRows<rhino_linetype_shape, LinetypeShape>(
                     linetype.Name,
@@ -208,11 +216,6 @@ public sealed class Linetypes : CurrentTable<Linetype> {
                     rows => DocumentNative.rhino_linetype_shapes_read((ON_Linetype*)Native.ConstPointer(linetype), *rows),
                     linetype)
             : Native.Unavailable;
-
-    internal static T WithShapes<T>(Linetype linetype, Func<Seq<LinetypeShape>, T> read, Func<Error, T> unavailable)
-        => ReadShapes(linetype).Match(rows => {
-            try { return read(rows); } finally { _ = Calls.Disposed(rows.Map(static row => row.Geometry)); }
-        }, unavailable);
 
     // --- [STANDARD]
 
@@ -241,28 +244,16 @@ public sealed class Linetypes : CurrentTable<Linetype> {
         => IO.lift(() => Conversions.Required(LinetypeRef.FromHost(doc.Linetypes.LinetypeIndexForObject(target)), subject: target.Id)).OnMainThread;
 
     public static IO<LinetypeTableState> ReadTable(RhinoDoc doc)
-        => IO.lift(() => {
-            ObjectLinetypeSource source = doc.Linetypes.CurrentLinetypeSource;
-            Option<LinetypeRef> current = source switch {
-                ObjectLinetypeSource.LinetypeFromLayer => Some<LinetypeRef>(BuiltInLinetype.ByLayer),
-                ObjectLinetypeSource.LinetypeFromParent => Some<LinetypeRef>(BuiltInLinetype.ByParent),
-                ObjectLinetypeSource.LinetypeFromObject => LinetypeRef.FromHost(doc.Linetypes.CurrentLinetypeIndex),
-            };
-            return Conversions.Required(current).Map(held => new LinetypeTableState(held, source, doc.Linetypes.LinetypeScale));
-        }).OnMainThread;
+        => IO.lift(() => Conversions.Required(LinetypeRef.Of(doc.Linetypes.CurrentLinetypeSource, doc.Linetypes.CurrentLinetypeIndex))
+            .Map(current => new LinetypeTableState(current, doc.Linetypes.LinetypeScale))).OnMainThread;
 
     public static IO<Unit> WriteTable(RhinoDoc doc, LinetypeTableState state) {
         IO<(ObjectLinetypeSource Source, double Scale)> held = IO.lift(() => (doc.Linetypes.CurrentLinetypeSource, doc.Linetypes.LinetypeScale));
+        ObjectLinetypeSource source = state.Current.Source;
         return Commits.Write(doc,
-            from source in IO.lift(Conversions.Known(state.CurrentLinetypeSource))
             from scale in IO.lift(Fault.Unless(state.LinetypeScale is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, state.LinetypeScale))
             from prior in held
-            from current in state.Current switch {
-                BuiltInLinetype pattern when pattern == BuiltInLinetype.ByLayer => IO.lift(Fault.Unless(source is ObjectLinetypeSource.LinetypeFromLayer, RhinoReason.Declined, state)),
-                BuiltInLinetype pattern when pattern == BuiltInLinetype.ByParent => IO.lift(Fault.Unless(source is ObjectLinetypeSource.LinetypeFromParent, RhinoReason.Declined, state)),
-                Linetype custom => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, custom.Name)),
-                BuiltInLinetype or ComponentRef<Linetype> => state.Current.Resolve(doc).Bind(index => Table.MakeCurrent(doc, index)),
-            }
+            from current in when(source is ObjectLinetypeSource.LinetypeFromObject, state.Current.Resolve(doc).Bind(index => Table.MakeCurrent(doc, index))).As()
             from written in EditTransaction.Run(edit => edit.Apply(
                 Set((source, state.LinetypeScale)), _ => when(held.Map(settings => settings == (source, state.LinetypeScale)), Set(prior)).As()))
             select written);

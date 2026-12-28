@@ -21,14 +21,27 @@ dependencies = [
 metal  = ["rasm-bindings[metal]"]
 scenes = ["rasm-solvers"]         # A scene document whose layers draw what its solvers compute
 
+[dependency-groups]
+build = ["hatchling", "packaging"]
+
 # --- [BUILD_SYSTEM] ---------------------------------------------------------------------
 
 [build-system]
-requires      = ["hatchling"]
+requires      = ["hatchling", "packaging"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build]
 dev-mode-dirs              = ["../../../../.config/python/rasm-visual-effects"]
-exclude                    = ["*", "!*.py", "!py.typed"]
+exclude                    = ["*", "!*.py", "!py.typed", "hatch_build.py"]
 targets.wheel.only-include = ["."]
 targets.wheel.sources      = { "." = "rasm/visual_effects" }
+
+[tool.hatch.build.hooks.custom]
+configuration = "xcode"
+exports       = ["chart_", "effect_", "field_", "graphics_", "imaging_", "reconstruction_", "scheduling_", "shading_", "vector_", "viewport_"]
+headers       = ["graphics/charts:graphics/effects:graphics/imaging:graphics/reconstruction:graphics/scheduling:graphics/session:graphics/shading:graphics/vector:graphics/viewport"]
+platform      = "darwin-arm64"
+projects      = ["rasm-graphics"]
+
+[tool.uv]
+cache-keys = [{ file = "pyproject.toml" }, { file = "hatch_build.py" }, { env = "CLANG_PATH" }, { file = "../../../cpp/graphics/**/*.{h,in,jq,json,metal,sh}" }] # An editable install holds the listing of these declarations

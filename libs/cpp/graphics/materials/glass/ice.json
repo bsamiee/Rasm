@@ -1,14 +1,40 @@
 {
     "material_units": {
-        "sawn_ice": { "cell": "running", "tolerance": { "shift": [0.004, 0.004], "turn": 0.006, "wander": 0.002, "reach": 0.08, "raggedness": 0.5, "span": 1.0 }, "edge": { "width": 0.01, "depth": 0.006, "fullness": 1.6, "corner": 0.01 }, "joint": [0.02, 0.02], "depth": 0.05, "turns": 1, "seed": 3 },
-        "ice_cubes": { "cell": "stack", "tolerance": { "shift": [0.002, 0.002], "turn": 0.06, "reach": 0.02, "wander": 0.0004, "span": 1.0 }, "edge": { "width": 0.004, "depth": 0.0035, "fullness": 2.0, "corner": 0.004 }, "size": [0.039, 0.039], "joint": [0.009, 0.009], "depth": 0.03, "turns": 4, "seed": 2 }
+        "sawn_ice": { "bond": "running", "tolerance": { "shift": [0.004, 0.004], "turn": 0.006, "wander": 0.002, "reach": 0.08, "raggedness": 0.5, "span": 1.0 }, "edge": { "width": 0.01, "depth": 0.006, "fullness": 1.6, "corner": 0.01 }, "joint": [0.02, 0.02], "depth": 0.05, "turns": 1, "seed": 3 },
+        "ice_cubes": {
+            "source": "TABESON Monogram Ice Cube, 40 mm on a side. Rounding and spacing estimated",
+            "bond": "stack",
+            "tolerance": { "shift": [0.002, 0.002], "turn": 0.06, "reach": 0.02, "wander": 0.0004, "span": 1.0 },
+            "edge": { "width": 0.004, "depth": 0.0035, "fullness": 2.0, "corner": 0.004 },
+            "size": [0.04, 0.04],
+            "joint": [0.009, 0.009],
+            "depth": 0.03,
+            "turns": 4,
+            "seed": 2
+        }
     },
     "material_roughness": { "ice": { "amplitude": 0.00425, "wavelength": 0.2, "hurst": 0.8, "ductility": 0.45 } },
     "material_solid": {
         "black_ice": {
             "matrix": "ice",
             "zoning": { "layers": { "attitude": "along_face" }, "second": "white_ice", "share": 0.009, "skin": 0.1, "onset": 0.2, "apart": 0.7, "content": { "clouds": { "size": 0.2, "stretch": 0.4, "contrast": 1.2, "hurst": 0.6 } } },
-            "inclusions": [{ "content": 0.00084, "diameter": 0.006, "spread": 1.5, "shallowest": 0.03, "deepest": 0.4, "clustering": 2.2, "cluster": 0.15 }],
+            "inclusions": [
+                {
+                    "bodies": {
+                        "grading": {
+                            "sieves": [
+                                { "opening": 0.017, "passing": 1.0 },
+                                { "opening": 0.00212, "passing": 0.0 }
+                            ]
+                        },
+                        "shape": "ball",
+                        "volume": 0.00084,
+                        "clustering": { "reach": [0.21, 0.21, 0.21], "contrast": 2.2 }
+                    },
+                    "shallowest": 0.03,
+                    "deepest": 0.4
+                }
+            ],
             "clefts": [
                 {
                     "cracks": {
@@ -73,15 +99,49 @@
             "synonyms": ["clear ice block", "sculpture ice"],
             "matrix": "ice",
             "zoning": { "layers": { "attitude": "along_face" }, "second": "white_ice", "share": 0.012, "skin": 0.05, "onset": 0.04, "content": { "clouds": { "size": 0.05, "stretch": 0.4, "contrast": 1.2, "hurst": 0.6 } } },
-            "inclusions": [{ "content": 0.002, "diameter": 0.0022, "spread": 1.2, "shallowest": 0.2, "deepest": 0.9, "clustering": 1.8, "cluster": 0.05 }],
+            "inclusions": [
+                {
+                    "bodies": {
+                        "grading": {
+                            "sieves": [
+                                { "opening": 0.00505, "passing": 1.0 },
+                                { "opening": 0.000958, "passing": 0.0 }
+                            ]
+                        },
+                        "shape": "ball",
+                        "volume": 0.002,
+                        "clustering": { "reach": [0.07, 0.07, 0.07], "contrast": 1.8 }
+                    },
+                    "shallowest": 0.2,
+                    "deepest": 0.9
+                }
+            ],
             "clefts": [{ "base": "healed_crack", "cracks": { "network": { "attitude": { "strike": 0.7, "lean": 0.45 }, "spacing": 0.16, "length": 0.22, "depth": 0.12, "share": 0.3, "aperture": 0.0002 } }, "depth": 0.07, "air": 0.35, "hackle": 0.024, "contrast": 1.3 }],
             "faces": [{ "swell": { "base": "melt", "amplitude": 0.000248, "wavelength": 0.09 }, "roughness": 0.04 }, { "swell": { "base": "melt", "amplitude": 0.000331, "wavelength": 0.12 } }],
             "thickness": 0.12
         },
         "cloudy_ice": {
+            "source": "Carte, Proc. Phys. Soc. 77, 757 (1961), six bubbles per cubic millimeter at 0.5 mm/min. Six spheres of the nominal tube diameter of 120 um occupy 0.543 percent. Spread, cracks and clear skin of a fifth of the side estimated",
             "matrix": "ice",
-            "zoning": { "layers": { "attitude": "along_face" }, "second": "white_ice", "share": 1.0, "skin": 0.0065, "onset": 0.0016, "closing": 0.5, "content": { "clouds": { "size": 0.012, "stretch": 0.4, "contrast": 1.6, "hurst": 0.6 } } },
-            "inclusions": [{ "content": 0.006, "diameter": 0.0009, "spread": 0.8, "shallowest": 0.3, "deepest": 0.7, "clustering": 2.2, "cluster": 0.012, "seed": 1 }],
+            "zoning": { "layers": { "attitude": "along_face" }, "second": "white_ice", "share": 1.0, "skin": 0.008, "onset": 0.002, "closing": 0.5, "content": { "clouds": { "size": 0.012, "stretch": 0.4, "contrast": 1.6, "hurst": 0.6 } } },
+            "inclusions": [
+                {
+                    "bodies": {
+                        "grading": {
+                            "sieves": [
+                                { "opening": 0.00018, "passing": 1.0 },
+                                { "opening": 0.00006, "passing": 0.0 }
+                            ]
+                        },
+                        "shape": "ball",
+                        "volume": 0.00543,
+                        "clustering": { "reach": [0.0168, 0.0168, 0.0168], "contrast": 2.2 },
+                        "seed": 1
+                    },
+                    "shallowest": 0.3,
+                    "deepest": 0.7
+                }
+            ],
             "clefts": [
                 {
                     "base": "healed_crack",
@@ -92,13 +152,14 @@
                 }
             ],
             "faces": [{ "swell": { "base": "melt", "amplitude": 0.000331, "wavelength": 0.05 }, "roughness": 0.04 }, { "swell": { "base": "melt", "amplitude": 0.000331, "wavelength": 0.05 } }],
-            "thickness": 0.039
+            "thickness": 0.04
         },
         "snow_ice": {
+            "source": "Cyclic strengthening of lake ice, Svalbard blocks cut 1.2 by 0.7 by 0.5 m and viewed here from the long edge. Clouds and melt estimated",
             "matrix": "ice",
             "zoning": { "layers": { "attitude": "along_face" }, "second": "white_ice", "share": 0.05, "content": { "clouds": { "size": 0.05, "stretch": 5.0, "contrast": 1.4, "hurst": 0.6 } } },
             "faces": [{ "swell": { "base": "melt", "amplitude": 0.000496, "wavelength": 0.06 }, "roughness": 0.09 }, { "swell": { "base": "melt", "amplitude": 0.000827, "wavelength": 0.2 } }],
-            "thickness": 0.3
+            "thickness": 0.7
         },
         "glacier_ice": {
             "synonyms": ["blue ice"],
@@ -109,11 +170,28 @@
                     "beds": { "thickness": 0.018, "variation": 1.0, "correlation": 0.3, "extent": 40.0, "pinching": 1.0, "gradation": 0.35, "doublings": 4 },
                     "attitude": { "strike": -0.4708, "lean": 0.2208 }
                 },
-                "content": { "grading": { "contrast": 1.6, "coherence": 0.35 }, "clouds": { "size": 0.075, "stretch": 2.0, "contrast": 0.8, "hurst": 0.6 } },
+                "content": { "grading": { "contrast": 2.1, "coherence": 0.35 }, "clouds": { "size": 0.075, "stretch": 2.0, "contrast": 0.8, "hurst": 0.6 } },
                 "second": "white_ice",
                 "share": 0.065
             },
-            "inclusions": [{ "content": 0.0011, "diameter": 0.0018, "spread": 1.0, "elongation": 1.0, "direction": 1.1, "disorder": 0.2, "deepest": 0.04, "clustering": 2.0, "cluster": 0.1 }],
+            "inclusions": [
+                {
+                    "bodies": {
+                        "grading": {
+                            "sieves": [
+                                { "opening": 0.0036, "passing": 1.0 },
+                                { "opening": 0.0009, "passing": 0.0 }
+                            ]
+                        },
+                        "shape": "ball",
+                        "volume": 0.0011,
+                        "clustering": { "reach": [0.14, 0.14, 0.14], "contrast": 2.0 }
+                    },
+                    "stretch": 2.0,
+                    "direction": 1.1,
+                    "deepest": 0.04
+                }
+            ],
             "clefts": [
                 {
                     "base": "healed_crack",
@@ -132,8 +210,38 @@
             "matrix": "ice",
             "zoning": { "layers": { "attitude": "along_face" }, "second": "white_ice", "share": 0.16, "content": { "clouds": { "size": 0.03, "stretch": 1.4, "contrast": 1.1, "hurst": 0.4 } } },
             "inclusions": [
-                { "content": 0.0529, "diameter": 0.0011, "spread": 1.4, "elongation": 0.4, "disorder": 3.1416, "shallowest": 0.02, "deepest": 0.5, "clustering": 1.0, "cluster": 0.05, "seed": 10 },
-                { "base": "stones", "color": [0.2, 0.16, 0.11], "content": 0.0006, "diameter": 0.0006, "spread": 1.4, "shallowest": 0.02, "deepest": 0.4, "clustering": 2.6, "cluster": 0.12 }
+                {
+                    "bodies": {
+                        "grading": {
+                            "sieves": [
+                                { "opening": 0.0029, "passing": 1.0 },
+                                { "opening": 0.000417, "passing": 0.0 }
+                            ]
+                        },
+                        "shape": { "base": "ball", "elongation": 0.714 },
+                        "volume": 0.0529,
+                        "clustering": { "reach": [0.07, 0.07, 0.07], "contrast": 1.0 },
+                        "seed": 10
+                    },
+                    "shallowest": 0.02,
+                    "deepest": 0.5
+                },
+                {
+                    "base": "stones",
+                    "bodies": {
+                        "grading": {
+                            "sieves": [
+                                { "opening": 0.00158, "passing": 1.0 },
+                                { "opening": 0.000227, "passing": 0.0 }
+                            ]
+                        },
+                        "volume": 0.0006,
+                        "clustering": { "reach": [0.168, 0.168, 0.168], "contrast": 2.6 }
+                    },
+                    "matter": { "color": [0.2, 0.16, 0.11] },
+                    "shallowest": 0.02,
+                    "deepest": 0.4
+                }
             ],
             "faces": [{ "swell": { "base": "melt", "amplitude": 0.00165, "wavelength": 0.14 }, "roughness": 0.22 }, { "swell": { "base": "melt", "amplitude": 0.00248, "wavelength": 0.2 } }],
             "thickness": 0.35
@@ -185,16 +293,16 @@
             "source": "Stacks of single and joined bubbles in clusters under 0.4 m across, types A and B of Walter Anthony et al., Limnol. Oceanogr. Methods 8, 592 (2010). Spacing and frost are chosen"
         },
         "methane_beads": { "growth": "along_face", "spacing": 0.16, "diameter": 0.012, "spread": 1.4, "stretch": -0.7, "layers": 5, "shallowest": 0.02, "deepest": 0.19, "drift": 0.02, "raggedness": 0.2, "frosting": 0.55, "seed": 9, "source": "Chosen for the small discs between the stacks of a methane seep" },
-        "trains": { "spacing": 0.055, "diameter": 0.002, "spread": 0.6, "stretch": 16.0, "layers": 4, "shallowest": 0.042, "deepest": 0.378, "drift": 0.003, "frosting": 0.45, "seed": 5, "source": "Tubes 10 to 60 mm long and 1 to 3 mm wide reported for Canadian Arctic lake ice, the report itself not read" },
-        "top_grains": { "spacing": 0.012, "diameter": 0.0014, "spread": 1.2, "layers": 2, "shallowest": 0.0, "deepest": 0.084, "drift": 0.004, "frosting": 0.6, "seed": 6, "source": "Chosen for the white ice at the top of a sawn block" }
+        "trains": { "spacing": 0.055, "diameter": 0.002, "spread": 0.6, "stretch": 16.0, "layers": 4, "shallowest": 0.05, "deepest": 0.45, "drift": 0.003, "frosting": 0.45, "seed": 5, "source": "Estimated for slow growth in a lake, four rows of air tubes in the middle four fifths of a 0.5 m cover" },
+        "top_grains": { "spacing": 0.012, "diameter": 0.0014, "spread": 1.2, "layers": 2, "shallowest": 0.0, "deepest": 0.1, "drift": 0.004, "frosting": 0.6, "seed": 6, "source": "Chosen for the white ice at the top of a sawn block" }
     },
     "material_ice_tubes": {
         "cube": {
-            "strands": { "length": 0.0034, "length_spread": 0.6, "width": 0.00015, "width_spread": 0.45, "depth": -1e-5, "orientation_spread": 0.1, "density": 0.42, "density_spread": 0.8, "taper": 0.8, "seed": 6 },
-            "from": 0.0045,
-            "to": 0.0125,
+            "strands": { "length": 0.0024, "length_spread": 0.6, "width": 0.00012, "width_spread": 0.45, "depth": -1e-5, "orientation_spread": 0.1, "density": 0.25, "density_spread": 0.8, "taper": 0.8, "seed": 6 },
+            "from": 0.006,
+            "to": 0.014,
             "frosting": 0.75,
-            "source": "Tubes 2 to 5 mm long, 0.1 to 0.2 mm wide and 0.5 mm apart, read from a photograph of a cube 39 mm wide"
+            "source": "Bari and Hallett, J. Glaciol. 13 (1974), Fig. 21. Diffusivity of 1e-9 m2/s divided by growth of 0.5 mm/min gives 120 um across. Length of twenty diameters, depth and distribution estimated"
         }
     },
     "material_ice_candling": {
@@ -210,7 +318,7 @@
             "source": "Melt starts along the crystal boundaries and frees single crystals, Peters Lake, J. Glaciol. S2 crystals average 1 to 25 mm, lakeice.squarespace.com. Width of the openings is chosen"
         },
         "river": { "growth": "along_face", "breadth": 0.006, "disorder": 1.0, "parting": 0.0003, "groove": 0.0004, "standing": 0.0003, "roughness": 0.175, "seed": 11, "source": "Chosen for the fine crystals of frazil ice" },
-        "sawn_edge": { "breadth": 0.013, "disorder": 0.8, "parting": 0.0002, "groove": 0.0004, "standing": 0.0004, "roughness": 0.25, "seed": 7, "source": "Columns 5 to 20 mm wide read from a photograph of a sawn block" }
+        "sawn_edge": { "breadth": 0.017, "disorder": 0.8, "parting": 0.0002, "groove": 0.0004, "standing": 0.0004, "roughness": 0.25, "seed": 7, "source": "Cyclic strengthening of lake ice, Fig. 1, columns 17 plus or minus 3 mm across at Longyearbyen. Surface relief estimated" }
     },
     "material_scratches": {
         "skates": {

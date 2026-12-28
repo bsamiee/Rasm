@@ -14,9 +14,10 @@ import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.addons.layout.buttons import Button
+from rasm.addons.layout.forms import properties
 from rasm.addons.layout.items import Layout, separator
 from rasm.addons.layout.presets import PresetList
-from rasm.addons.layout.properties import DataPath, properties, Property
+from rasm.addons.layout.properties import DataPath, Property
 from rasm.addons.layout.tables import Table, TableRow
 from rasm.addons.lists import UIList
 from rasm.addons.operators.calls import OperatorCall
@@ -25,7 +26,7 @@ from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.panels import Panel
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.settings.attachments import Attachment
-from rasm.addons.settings.definitions import PropertyCallbacks, with_callbacks
+from rasm.addons.settings.definitions import PropertyCallbacks
 from rasm.addons.settings.presets import Preset
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.scopes import Scenes, ViewLayers
@@ -35,13 +36,13 @@ from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write, WriteReport
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.materials.overrides import Clay, LayerMaterial, ShaderAovs
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.names import label
 from rasm.records.transactions import commit
 from rasm.render.view_layers.collections import Extent, restrict_collection, RESTRICTIONS, split_layers
 from rasm.render.view_layers.freestyle import Freestyle, LINE_STYLES
 from rasm.render.view_layers.line_art import DRAWINGS, INKS, LineArt
+from rasm.render.view_layers.overrides import Clay, LayerMaterial, ShaderAovs
 from rasm.render.view_layers.selection import colors, layer_listing, layer_of, LAYER_TAG, LayerTag, Palette, rename_layers, render_alone, rendered_layers, Role, SATURATION, spread, VALUE
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -170,7 +171,7 @@ def view_layer_override(setups: dict[str, LayerMaterial], call: Call[Overriding]
         def described(*, enabled: bool) -> Outcome[None]:
             role = (Role.DATA if enabled else Role.BEAUTY).name
             tagged = LAYER_TAG.read(call.addon, layer).bind(lambda tag: write(tag, {"role": role})).map(lambda _: None) if isinstance(setup, ShaderAovs) else Ok(None)
-            return tagged.bind(lambda _: setup.prepare(scene, call.context).map(lambda _: None) if enabled else Ok(None))
+            return tagged.bind(lambda _: setup.prepare(scene, call.context) if enabled else Ok(None))
 
         return setup.install(call.addon.manifest.id).bind(toggled).map(lambda _: Finished())
 
@@ -345,11 +346,11 @@ class LayerControls(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Command that renders the active layer whole in one of the materials."""
         setups = {setup.ownership.key.upper(): setup for setup in self.materials}
         rows = ((key, label(setup.ownership.key), (inspect.getdoc(type(setup)) or "").partition("\n")[0].removesuffix(".")) for key, setup in setups.items())
-        return Operator.of(with_callbacks(Overriding, setup=PropertyCallbacks(items=enum_items(rows))))(partial(view_layer_override, setups))
+        return Operator.of(Overriding, callbacks={"setup": PropertyCallbacks(items=enum_items(rows))})(partial(view_layer_override, setups))
 
     def declarations(self, _addon: Addon, /) -> Declarations:
-        """Registers every command, whichever panels are placed."""
-        return self.solo, self.rename, self.tint, self.override, self.copy, self.paste, self.split, self.restrict, self.copy_freestyle
+        """Registers the materials a layer can show and every command, whichever panels are placed."""
+        return *(setup.ownership for setup in self.materials), self.solo, self.rename, self.tint, self.override, self.copy, self.paste, self.split, self.restrict, self.copy_freestyle
 
     # --- [PANELS]
 

@@ -41,12 +41,13 @@ it.layer(layer, { excludeTestServices: true })('main', (suite) => {
     );
 
     suite.effect.each([
-        { name: 'a failed program', env: {}, expected: 23 },
+        { name: 'a failed program', env: { FAIL: 'true' }, expected: 23 },
+        { name: 'an interruption with an explicit exit code', env: { INTERRUPT_EXIT_CODE: '17' }, expected: 17 },
         { name: 'an invalid prefixed setting despite a valid supplied default', env: { INGEST_PORT: 'invalid' }, expected: 1 },
     ])(
         'reports the failure exit code for $name',
         Effect.fnUntraced(function* ({ env, expected }) {
-            const { status } = yield* runProcess(PROGRAM, { env: { ...ENV, ...env, FAIL: 'true' }, extendEnv: false, accepts: Function.constTrue, timeout: '5 seconds' });
+            const { status } = yield* runProcess(PROGRAM, { env: { ...ENV, ...env }, extendEnv: false, accepts: Function.constTrue, timeout: '5 seconds' });
             assert.deepStrictEqual(status, { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(expected) });
         }),
     );

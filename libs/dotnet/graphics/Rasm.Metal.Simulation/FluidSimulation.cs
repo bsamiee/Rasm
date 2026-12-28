@@ -259,32 +259,28 @@ public sealed record FluidScene {
         return BoundFields.Of(renderer, Sources.Choose(static source => source.Shape.Field) + Bodies.Choose(static body => body.Shape.Field), rows)
             .Map(fields => new BoundFluidScene(
                 new simulation_fluid_scene {
+                    fuel = Fuel.Map(static fuel => fuel.Record).IfNone(default(simulation_fuel)),
                     air = Medium.Record, tracked = Tracked.Fold(0u, static (kept, quantity) => kept | (1u << (int)quantity)), passing = fields.Passing ? 1u : 0u,
                     fluid = new simulation_fluid_parameters {
                         gravity = Gravity, buoyancy = Buoyancy, wind = Wind, drag = drag.Value.X, fading = Fading.Record, viscosity = (float)Medium.Viscosity.SquareMetersPerSecond,
                         diffusivity = (float)Diffusivity.SquareMetersPerSecond, confinement = confinement.Value.X, sharpness = Sharpness,
                     },
                 },
-                [.. Sources.Zip(sources, (source, stated) => stated.Record with { shape = source.Shape.Record(fields) })], [.. Bodies.Map(body => body.Record(fields))],
-                Fuel.Map(static fuel => fuel.Record), fields));
+                [.. Sources.Zip(sources, (source, stated) => stated.Record with { shape = source.Shape.Record(fields) })], [.. Bodies.Map(body => body.Record(fields))], fields));
 
         static nint Number(string member)
             => FollowedNumbers.Place<simulation_fluid_scene>(nameof(simulation_fluid_scene.fluid)) + FollowedNumbers.Place<simulation_fluid_parameters>(member);
     }
 }
 
-internal sealed unsafe record BoundFluidScene(
-    simulation_fluid_scene Record, simulation_fluid_source[] Sources, simulation_body[] Bodies, Option<simulation_fuel> Fuel, BoundFields Fields) {
+internal sealed unsafe record BoundFluidScene(simulation_fluid_scene Record, simulation_fluid_source[] Sources, simulation_body[] Bodies, BoundFields Fields) {
     internal delegate scheduling_status SceneCall(simulation_fluid_scene* scene);
 
     internal scheduling_status Stated(SceneCall call) {
         using PinnedMemory pins = new();
         simulation_fluid_scene stated = Record with {
-            sources = pins.Of<simulation_fluid_source>(Sources),
-            source_count = (nuint)Sources.Length,
-            bodies = pins.Of<simulation_body>(Bodies),
-            body_count = (nuint)Bodies.Length,
-            fuel = Fuel.IsSome ? pins.Of<simulation_fuel>(Fuel.ToSeq().ToArray()) : null,
+            sources = new() { first = pins.Of<simulation_fluid_source>(Sources), count = (uint)Sources.Length },
+            bodies = new() { first = pins.Of<simulation_body>(Bodies), count = (uint)Bodies.Length },
             follows = Fields.Stated(pins),
         };
         scheduling_status status = call(&stated);
@@ -325,14 +321,16 @@ public sealed record SolvedMotion(IMTLTexture Texture, [property: Description("H
 }
 
 public sealed unsafe class FluidSimulation : SimulationSolver {
-    private FluidSimulation(MetalRenderer renderer, SimulationLibrary library, nint fluid)
-        : base(renderer, library, fluid, static address => NativeMethods.simulation_fluid_destroy((simulation_fluid*)address)) { }
+    public SimulationDomain Domain { get; }
+
+    private FluidSimulation(MetalRenderer renderer, SimulationLibrary library, nint fluid, SimulationDomain domain)
+        : base(renderer, library, fluid, static address => NativeMethods.simulation_fluid_destroy((simulation_fluid*)address)) => Domain = domain;
 
     internal static IO<FluidSimulation> Of(SimulationWorld world, SimulationLibrary library, SimulationDomain domain, FluidResolution resolution, FluidScene scene)
         => scene.Bound(world.Renderer).Bind(bound => world.Made<simulation_fluid, FluidSimulation>(nameof(FluidSimulation), (native, fluid, error) => bound.Stated(stated => {
             (simulation_domain box, simulation_resolution cells) = (domain.Record, resolution.Record);
             return NativeMethods.simulation_fluid_create(native, &box, &cells, stated, fluid, error);
-        }), (renderer, fluid) => new FluidSimulation(renderer, library, fluid)));
+        }), (renderer, fluid) => new FluidSimulation(renderer, library, fluid, domain)));
 
     [Description("Holds from the next frame the world solves. Earlier ones keep the scenes they ran with")]
     public IO<Unit> Edit(FluidScene scene)

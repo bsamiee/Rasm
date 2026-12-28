@@ -189,7 +189,7 @@ inline auto material_wafer::reflected(const float coating, const float etching, 
     const float aged = present ? wear.browning * smootherstep(0.0F, wear.bleached, sheltered) : 0.0F;
     const float3 passed = metal::mix(float3(1.0F), float3(wear.browned) * float3(wear.browned), aged);
     const auto strung = [&](const Surface_state before, const material_electrode ribbon, const Dual<2> cover, const float3 stained) {
-        const auto conductor = metallic_beneath(dielectric_surface(), float3(ribbon.color) * passed * stained, ribbon.roughness, 0.0F);
+        const auto conductor = material_constituent{.color = float3(ribbon.color) * passed * stained, .metalness = 1.0F, .roughness = ribbon.roughness}.surface();
         return before.replaced(conductor, cover, material_photovoltaic_constituent_metal).raised(cover * ribbon.rise);
     };
     const auto celled = [&] {
@@ -197,7 +197,9 @@ inline auto material_wafer::reflected(const float coating, const float etching, 
         const float drift = wafer.film_drift > 0.0F && side > 0.0F ? rough<2U>(at, patch_wavelength * side, brownian, branch(branch(wafer.seed, cell), 4U)).value : 0.0F;
         const float coating = wafer.film * metal::max(1.0F + wafer.film_spread * normal_quantile(draw.y) + wafer.film_drift * drift, 0.0F);
         const Surface_state sound = bare.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::element>(
-            metallic_beneath(dielectric_surface(), wafer.reflected(coating, wafer.etched(at, cell), ambient) * passed, wafer.roughness, 0.0F), uint(material_photovoltaic_constituent_cell), cell);
+            material_constituent{.color = wafer.reflected(coating, wafer.etched(at, cell), ambient) * passed, .metalness = 1.0F, .roughness = wafer.roughness}.surface(),
+            uint(material_photovoltaic_constituent_cell),
+            cell);
         const float turned = wear.trail > 0.0F ? wear.trailed * (1.0F - smootherstep(0.6F * wear.trail, wear.trail, sheltered)) : 0.0F;
         const Surface_state gathered = strung(sound, fingers, fingers.line(y, x, extent.yx), metal::mix(float3(1.0F), float3(wear.stain), turned));
         const Dual<2> split = cracked ? outline_coverage(crack, wear.opening) : Dual<2>();

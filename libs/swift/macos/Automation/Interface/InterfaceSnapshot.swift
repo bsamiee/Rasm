@@ -1,6 +1,6 @@
 public import AccessibilityControl
 internal import Algorithms
-internal import AppKit
+public import AppKit
 public import CoreGraphics
 internal import Encoding
 public import Foundation
@@ -12,7 +12,7 @@ public import OrderedCollections
 public struct InterfaceSnapshot: Encodable, Sendable {
     public struct ControlDescriptor: Encodable, Equatable, Sendable {
         public let kind: Control.Kind
-        public let role: String
+        public let role: NSAccessibility.Role.RawValue
         public let label: Control.Label?
         public let labels: [String]?
         public let section: String?

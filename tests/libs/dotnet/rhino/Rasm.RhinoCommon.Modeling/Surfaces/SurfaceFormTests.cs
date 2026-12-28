@@ -11,21 +11,19 @@ namespace Rasm.RhinoCommon.Modeling.Tests.Surfaces;
 
 public sealed class SurfaceFormTests {
     [Fact]
-    public Task AQuadraticPatchReproducesItsMixedPartialBetweenStations()
-        => Gen.Int[1, 17].Select(Gen.Int[1, 17]).SampleAsync(static async (uStep, vStep) => {
-            Seq<double> u = [-1d, 2d];
-            Seq<double> v = [-2d, 0d, 3d];
-            Seq<(Point3d Point, Vector3d UTangent, Vector3d VTangent, Vector3d Twist)> stations =
-                (from x in u
-                 from y in v
-                 select (new Point3d(x, y, 2d * x * x + 3d * x * y + 5d * y * y),
-                     new Vector3d(1d, 0d, 4d * x + 3d * y), new Vector3d(0d, 1d, 3d * x + 10d * y), new Vector3d(0d, 0d, 3d))).Strict();
-            using Surface surface = await RhinoHost.RunAsync(new SurfaceForm.Hermite(u, v, stations).Run(ModelGrid.Model, Plane.WorldXY));
-
-            Point2d at = new(-1d + uStep / 6d, vStep / 6d);
-            Assert.True(surface.Evaluate(at.X, at.Y, 2, out _, out Vector3d[] partials));
-            Assert.InRange((partials[3] - new Vector3d(0d, 0d, 3d)).Length, 0d, ModelGrid.Model.Absolute);
-        }, iter: 16);
+    public async Task AQuadraticPatchReproducesItsMixedPartialBetweenStations() {
+        Seq<double> u = [-1d, 2d];
+        Seq<double> v = [-2d, 0d, 3d];
+        Seq<(Point3d Point, Vector3d UTangent, Vector3d VTangent, Vector3d Twist)> stations =
+            (from x in u
+             from y in v
+             select (new Point3d(x, y, 2d * x * x + 3d * x * y + 5d * y * y),
+                 new Vector3d(1d, 0d, 4d * x + 3d * y), new Vector3d(0d, 1d, 3d * x + 10d * y), new Vector3d(0d, 0d, 3d))).Strict();
+        using Surface surface = await RhinoHost.RunAsync(new SurfaceForm.Hermite(u, v, stations).Run(ModelGrid.Model, Plane.WorldXY));
+        Assert.True(surface.Evaluate(0.3, 1.7, 2, out Point3d point, out Vector3d[] partials));
+        RhinoHost.PointsClose(new Point3d(0.3, 1.7, 0.18 + 1.53 + 14.45), point, ModelGrid.Model.Absolute);
+        Assert.InRange((partials[3] - new Vector3d(0d, 0d, 3d)).Length, 0d, ModelGrid.Model.Absolute);
+    }
 
     [Fact]
     public Task RationalCoefficientsPreserveThePatchOnItsOriginalParameterDomains()
@@ -37,16 +35,12 @@ public sealed class SurfaceFormTests {
                     Vector256.Create(0d, 3d, 1d, 0.1d), Vector256.Create(1d, 0d, 0d, 0d), Vector256<double>.Zero,
                 ]).ThrowIfFail();
             Plane frame = new(new Point3d(3d, 7d, -2d), Vector3d.YAxis, Vector3d.ZAxis);
-
             using Surface surface = await RhinoHost.RunAsync(new SurfaceForm.Spline(net).Run(ModelGrid.Model, frame));
-
             double u = 3d * alongU - 1d;
             double v = 4d * alongV + 1d;
             double weight = 1d + 0.25 * u + 0.1 * v;
-            Point3d expected = frame.PointAt((2d * u + u * v) / weight, 3d * v / weight, (u * u + v) / weight);
-            RhinoHost.PointsClose(expected, surface.PointAt(u, v), ModelGrid.Model.Absolute);
-            Assert.Equal(new Interval(-1d, 2d), surface.Domain(0));
-            Assert.Equal(new Interval(1d, 5d), surface.Domain(1));
+            RhinoHost.PointsClose(frame.PointAt((2d * u + u * v) / weight, 3d * v / weight, (u * u + v) / weight), surface.PointAt(u, v), ModelGrid.Model.Absolute);
+            Assert.Equal((new Interval(-1d, 2d), new Interval(1d, 5d)), (surface.Domain(0), surface.Domain(1)));
         }, iter: 16);
 
     [Fact]

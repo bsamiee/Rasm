@@ -84,7 +84,7 @@ static inline auto spread_links(const float2 cell, const float2 grain, const flo
 
 // --- [FRONT]
 
-static inline auto traveled(const Grid_cells before, const Grid grid, const int3 cell) -> float {
+static inline auto traveled(const metal::texture3d<float, metal::access::read> before, const Grid grid, const int3 cell) -> float {
     constexpr uint3 sides(3U, 3U, 1U);
     const auto offset = [&](const uint index) { return int3(cell_of(index, sides)) - int3(1, 1, 0); };
     const auto distances = collected<9U>([&](const uint index) {
@@ -108,12 +108,12 @@ static inline auto traveled(const Grid_cells before, const Grid grid, const int3
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel]] void simulation_reaction_ground(Grid_output links [[texture(0)]],
-    Grid_output local [[texture(1)]],
-    const Grid_field rates [[texture(2)]],
-    const Grid_field pace [[texture(3)]],
-    const Grid_field grain [[texture(4)]],
-    const Grid_cells openness [[texture(5)]],
+[[kernel]] void simulation_reaction_ground(metal::texture3d<float, metal::access::write> links [[texture(0)]],
+    metal::texture3d<float, metal::access::write> local [[texture(1)]],
+    const metal::texture3d<float> rates [[texture(2)]],
+    const metal::texture3d<float> pace [[texture(3)]],
+    const metal::texture3d<float> grain [[texture(4)]],
+    const metal::texture3d<float, metal::access::read> openness [[texture(5)]],
     constant simulation_reaction_leg& leg [[buffer(0)]]) {
     const uint3 cell = grid_index();
     const Grid grid = Grid::of(leg.domain, links);
@@ -124,10 +124,10 @@ static inline auto traveled(const Grid_cells before, const Grid grid, const int3
         float4(metal::saturate(pictured(pace, grid, place, float4(1.0F)).x), pictured(rates, grid, place, float4(float2(parameters.rates), 0.0F, 0.0F)).xy, float(is_open(openness, cell))), cell);
 }
 
-[[kernel]] void simulation_reaction_raise(Grid_output after [[texture(0)]],
-    const Grid_cells before [[texture(1)]],
-    const Grid_field raised [[texture(2)]],
-    const Grid_cells openness [[texture(3)]],
+[[kernel]] void simulation_reaction_raise(metal::texture3d<float, metal::access::write> after [[texture(0)]],
+    const metal::texture3d<float, metal::access::read> before [[texture(1)]],
+    const metal::texture3d<float> raised [[texture(2)]],
+    const metal::texture3d<float, metal::access::read> openness [[texture(3)]],
     constant simulation_reaction_leg& leg [[buffer(0)]]) {
     const uint3 cell = grid_index();
     const Grid grid = Grid::of(leg.domain, after);
@@ -147,10 +147,10 @@ static inline auto traveled(const Grid_cells before, const Grid grid, const int3
     after.write(float4(amounts, passes ? float2(leg.start, 0.0F) : held.zw), cell);
 }
 
-[[kernel, required_threads_per_threadgroup(padded, padded, 1)]] void simulation_reaction_advance(Grid_output after [[texture(0)]],
-    const Grid_cells before [[texture(1)]],
-    const Grid_cells links [[texture(2)]],
-    const Grid_cells local [[texture(3)]],
+[[kernel, required_threads_per_threadgroup(padded, padded, 1)]] void simulation_reaction_advance(metal::texture3d<float, metal::access::write> after [[texture(0)]],
+    const metal::texture3d<float, metal::access::read> before [[texture(1)]],
+    const metal::texture3d<float, metal::access::read> links [[texture(2)]],
+    const metal::texture3d<float, metal::access::read> local [[texture(3)]],
     constant simulation_reaction_leg& leg [[buffer(0)]],
     threadgroup Reaction_ground* const ground [[threadgroup(0)]],
     threadgroup float2* const amounts [[threadgroup(1)]],

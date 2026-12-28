@@ -47,12 +47,8 @@ public closed record Content<T> where T : notnull {
             Failed => None,
         };
 
+    public static implicit operator Content<T>(Fin<T> arrival)
+        => arrival.Match<Content<T>>(Succ: static value => new Ready(value), Fail: static error => new Failed(error));
+
     public Content<T> Requested(Option<Progress> work) => new Pending { Prior = Current, Work = work };
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public static class Content {
-    public static Content<T> Arrived<T>(Fin<T> arrival) where T : notnull
-        => arrival.Match<Content<T>>(Succ: static value => new Content<T>.Ready(value), Fail: static error => new Content<T>.Failed(error));
 }

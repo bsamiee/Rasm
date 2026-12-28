@@ -82,7 +82,7 @@ struct Particle_company {
 struct Particle_surroundings {
     Particle_company company;
     Flow flow;
-    Grid_field walls;
+    metal::texture3d<float> walls;
     float3 size;
     simulation_medium medium;
     uint seconds;
@@ -219,7 +219,23 @@ typedef struct SUBJECT(motion) simulation_particle_move {
 typedef struct SUBJECT(motion) simulation_particle_collision {
     float bounce PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the speed into a surface it keeps as it leaves");
     float grip PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the speed along a surface lost at each touch");
+    packed_float3 center PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Middle of a body in their way at the end of the step, beside the sides of the box and what stands in the fluid");
+    packed_float3 extent PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Half the size of that body. All zeros for none");
+    float radius PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Rounding of it. Half the extent on every axis gives a ball, and on two a pillar");
+    metal_packed_quaternion turn PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Rotation of it about its middle. All zeros leave it upright");
+    packed_float3 velocity PARAMETER(parameter_unit_meter_per_second, -INFINITY, INFINITY, "Travel of it");
     FORCE
+#ifdef __METAL_VERSION__
+    auto surface(const float3 point) const -> float4 {
+        const float3 local = shading::inverse_rotated(float4(turn), point - float3(center));
+        const float3 beyond = metal::abs(local) - (float3(extent) - radius);
+        const float3 out = metal::max(beyond, 0.0F);
+        const float widest = metal::max3(beyond.x, beyond.y, beyond.z);
+        const float3 toward = widest > 0.0F ? safe_normalize(out) : float3(beyond == widest);
+        const float3 facing = metal::select(float3(-1.0F), float3(1.0F), local >= 0.0F);
+        return float4(safe_normalize(rotated(float4(turn), toward * facing)), metal::length(out) + metal::min(widest, 0.0F) - radius);
+    }
+#endif
 } simulation_particle_collision;
 
 typedef struct SUBJECT(motion) simulation_particle_end {
@@ -237,7 +253,9 @@ typedef enum __attribute__((enum_extensibility(closed))) simulation_particle_qua
     simulation_particle_quantity_temperature MEANING("K"),
     simulation_particle_quantity_draw MEANING("Four even draws from 0 to 1 that a particle keeps for life"),
     simulation_particle_quantity_kin MEANING("Four even draws from 0 to 1 that a particle shares with its parent and that one's other children"),
-    simulation_particle_quantity_source MEANING("Place of its source in the design")
+    simulation_particle_quantity_source MEANING("Place of its source in the design"),
+    simulation_particle_quantity_home MEANING("m along each axis, the place of its birth. An attraction whose center follows it draws each particle back to where it came from"),
+    simulation_particle_quantity_color MEANING("Color it was born with, linear and premultiplied")
 } simulation_particle_quantity;
 
 typedef struct simulation_particle_reading {
@@ -253,7 +271,7 @@ enum { simulation_field_kind_particle = field_kind_added };
 
 static_assert(sizeof(simulation_particle_gravity) == 12U && sizeof(simulation_particle_air) == 20U && sizeof(simulation_particle_turbulence) == 28U);
 static_assert(sizeof(simulation_particle_attraction) == 48U && sizeof(simulation_particle_limit) == 20U && sizeof(simulation_particle_flock) == 28U && sizeof(simulation_particle_burning) == 28U);
-static_assert(sizeof(simulation_particle_heat) == 12U && sizeof(simulation_particle_collision) == 8U && sizeof(simulation_particle_reading) == 8U);
+static_assert(sizeof(simulation_particle_heat) == 12U && sizeof(simulation_particle_collision) == 64U && sizeof(simulation_particle_reading) == 8U);
 
 // --- [PRESETS]
 
@@ -265,8 +283,20 @@ PRESET simulation_particle_gravity simulation_particle_gravity_earth = {.acceler
 
 PRESET simulation_particle_air simulation_particle_air_still = {.strength = 1.0F};
 
+PRESET simulation_particle_air simulation_particle_air_coarse_sand = {.wind = {1.6F, 0.2F, 0.0F}, .rate = 9.80665F / 3.0F};
+
+PRESET simulation_particle_air simulation_particle_air_dust = {.wind = {2.2F, 0.9F, 0.0F}, .rate = 9.80665F / 0.25F};
+
 PRESET simulation_particle_turbulence simulation_particle_turbulence_breeze = {
     .strength = 0.6F, .size = 0.8F, .turnover = 1.5F, .roughness = 0.63F, .octaves = 3U, .form = simulation_turbulence_form_air
+};
+
+PRESET simulation_particle_turbulence simulation_particle_turbulence_coarse_sand = {
+    .strength = 0.12F, .size = 0.35F, .turnover = 1.0F, .roughness = 0.5F, .octaves = 1U, .form = simulation_turbulence_form_air
+};
+
+PRESET simulation_particle_turbulence simulation_particle_turbulence_dust = {
+    .strength = 0.35F, .size = 0.3F, .turnover = 1.0F, .roughness = 0.5F, .octaves = 1U, .form = simulation_turbulence_form_air
 };
 
 PRESET simulation_particle_burning simulation_particle_burning_iron = {.ignition = 500.0F, .heat = 7.4e6F, .supply = 4.0e-5F, .fresh = 7870.0F, .burnt = 5180.0F, .residue = 1.38F, .capacity = 800.0F};
@@ -322,6 +352,10 @@ template <typename Read>
             return unit_draws(pcg(uint4(particle.kin, seed, 1U, 0U)));
         case simulation_particle_quantity_source:
             return float4(float(particle.source));
+        case simulation_particle_quantity_home:
+            return float4(float3(read.host.home.place), 0.0F);
+        case simulation_particle_quantity_color:
+            return float4(read.host.home.color);
         }
     };
     return Field_sample(found());
@@ -466,26 +500,60 @@ inline auto simulation_particle_move::operator()(const Particle_flight held, con
 }
 
 inline auto simulation_particle_collision::operator()(const Particle_flight held, const thread Particle_surroundings& around) const -> Particle_flight {
+    constexpr uint cells_crossed = 16U;
+    constexpr uint marches = 16U;
     const Flow flow = around.flow;
     const Grid sides = flow.grid;
     const float3 start(held.particle.before);
-    const float3 position(held.particle.position);
-    const float3 velocity(held.particle.velocity);
-    const float open = flow.open(sides.place(position));
-    const auto struck = [&] {
-        const float before = flow.open(sides.place(start));
-        const float share = metal::saturate(safe_div(metal::max(before - 0.5F, 0.0F), before - open));
-        const float3 contact = metal::mix(start, position, share);
-        const float3 place = sides.place(contact);
-        const float3 slope = volume_slope(sides.spacing, [&](const int3 beside) { return flow.open(place + float3(beside)); });
-        const float3 normal = safe_normalize(metal::any(slope != 0.0F) ? slope : start - position);
-        const float3 wall = metal::is_null_texture(around.walls) ? float3(0.0F) : Flow{sides, around.walls, flow.faces, float3(0.0F)}(place);
+    const auto rebounded = [&](const float3 velocity, const float3 wall, const float3 normal) {
         const float3 relative = velocity - wall;
         const float speed = metal::dot(relative, normal);
-        const float3 rebound = wall + (relative - speed * normal) * (1.0F - grip) - bounce * speed * normal;
-        const float3 left = speed < 0.0F ? rebound : velocity;
-        const float lift = held.particle.radius + metal::max(0.5F - before, 0.0F) * sides.narrowest();
-        return held.going(contact + lift * normal + (1.0F - share) * held.interval * left, left);
+        return speed < 0.0F ? wall + (relative - speed * normal) * (1.0F - grip) - bounce * speed * normal : velocity;
+    };
+    const auto enclosed = [&] {
+        const float3 position(held.particle.position);
+        const float3 crossed = metal::abs(position - start) / sides.spacing;
+        const uint parts = metal::max(Steps<cells_crossed>(metal::ceil(metal::max3(crossed.x, crossed.y, crossed.z))).count, 1U);
+        const auto along = [&](const float part) { return metal::mix(start, position, part / float(parts)); };
+        const auto openness = [&](const uint part) { return flow.open(sides.place(along(float(part)))); };
+        const uint part = fold(Steps<cells_crossed>(parts), 0U, [](const uint index, const uint) { return index + 1U; }, [&](const uint passed) { return passed == 0U || openness(passed) >= 0.5F; });
+        const float open = openness(part);
+        const auto struck = [&] {
+            const float before = openness(part - 1U);
+            const float met = float(part - 1U) + metal::saturate(safe_div(metal::max(before - 0.5F, 0.0F), before - open));
+            const float3 contact = along(met);
+            const float3 place = sides.place(contact);
+            const float3 slope = volume_slope(sides.spacing, [&](const int3 beside) { return flow.open(place + float3(beside)); });
+            const float3 normal = safe_normalize(metal::any(slope != 0.0F) ? slope : start - position);
+            const float3 wall = metal::is_null_texture(around.walls) ? float3(0.0F) : Flow{sides, around.walls, flow.faces, float3(0.0F)}(place);
+            const float3 left = rebounded(float3(held.particle.velocity), wall, normal);
+            const float lift = held.particle.radius + metal::max(0.5F - before, 0.0F) * sides.narrowest();
+            return held.going(contact + lift * normal + (1.0F - met / float(parts)) * held.interval * left, left);
+        };
+        return open < 0.5F ? struck() : held;
+    };
+    const auto blocked = [&](const Particle_flight flown) {
+        const float3 wall(velocity);
+        const float3 from = start + held.interval * wall;
+        const float3 way = float3(flown.particle.position) - from;
+        const float whole = metal::length(way);
+        const float grain = flown.particle.radius;
+        const auto apart = [&](const float share) { return surface(from + share * way).w - grain; };
+        const float met = fold(
+            Steps<marches>(),
+            0.0F,
+            [&](const uint, const float share) { return share + metal::max(safe_div(apart(share), whole, 1.0F), 0x1p-10F); },
+            [&](const float share) { return share < 1.0F && apart(share) > 0.0F; });
+        const float share = metal::min(met, 1.0F);
+        const float3 contact = from + share * way;
+        const float4 near = surface(contact);
+        const auto touched = [&] {
+            const float3 left = rebounded(float3(flown.particle.velocity), wall, near.xyz);
+            const float3 slid = contact + (1.0F - share) * held.interval * (left - wall);
+            const float4 beside = surface(slid);
+            return flown.going(slid + metal::max(grain - beside.w, 0.0F) * beside.xyz, left);
+        };
+        return metal::any(float3(extent) != 0.0F) && near.w <= grain ? touched() : flown;
     };
     const auto confined = [&](const Particle_flight flown) {
         const float3 radius = metal::min(0.5F * around.size, flown.particle.radius);
@@ -499,7 +567,7 @@ inline auto simulation_particle_collision::operator()(const Particle_flight held
         const float glide = metal::any(hit) ? 1.0F - grip : 1.0F;
         return flown.going(sides.origin + landed, speed * metal::select(float3(glide), float3(-bounce), hit));
     };
-    return confined(open < 0.5F ? struck() : held);
+    return confined(blocked(metal::is_null_texture(flow.faces) ? held : enclosed()));
 }
 
 inline auto simulation_particle_end::operator()(const Particle_flight held, const thread Particle_surroundings&) const -> Particle_flight { return held.ended(when >= 0.5F); }

@@ -20,18 +20,11 @@ public sealed class HistoryEditorTests {
     private static double Amount(AgedEvent aged, double years) => aged.Amount.In(driver => driver == s_years ? Some(years) : None);
 
     [Fact]
-    public void AnEventLastsFromItsFirstChangeToItsLast() {
-        AxisRange years = Years(Aged(new(0d, 0d), new(12d, 0d), new(30d, 0.8), new(50d, 0.8)));
-
-        Assert.Equal((12f, 30f), (years.From, years.To));
-    }
-
-    [Fact]
-    public void AMovedEventComesOnTheSameWayOnlyLater() {
+    public void AnEventLastsFromItsFirstChangeToItsLastAndComesOnTheSameWayOnceMoved() {
         AgedEvent soot = Aged(new(0d, 0d), new(12d, 0d), new(20d, 0.6), new(30d, 0.8), new(50d, 0.8));
         AgedEvent moved = AgedEvent.Timed.Set(new Cue.Clip(AxisRange.Validated(17f, 35f).ThrowIfFail()), soot);
 
-        Assert.Equal((17f, 35f), (Years(moved).From, Years(moved).To));
+        Assert.Equal((12f, 30f, 17f, 35f), (Years(soot).From, Years(soot).To, Years(moved).From, Years(moved).To));
         Assert.All([6d, 14d, 20d, 26d, 40d], year => Assert.Equal(Amount(soot, year), Amount(moved, year + 5d), 9));
     }
 

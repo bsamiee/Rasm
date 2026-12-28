@@ -32,8 +32,14 @@ extern "C" {
 [[gnu::nothrow]] MEANING("Passes that shade a surface by a table of tones, or by the color of its material alone") size_t viewport_tone_plan(
     const viewport_toning* toning, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
+[[gnu::nothrow]] MEANING("Passes that lay a lit picture over the surfaces it shows, from wherever its camera stood, so a view turns at once while light is still being drawn") size_t viewport_lit_plan(
+    const viewport_lighting* lighting, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
 [[gnu::nothrow]] MEANING("Passes that lay a repeating picture over surfaces from the planes they face, as a color for their tones or as a relief for their normals") size_t viewport_texture_plan(
     const viewport_texturing* texturing, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+[[gnu::nothrow]] MEANING("Passes that show a picture on a board that stands in the scene, behind what lies before it") size_t viewport_board_plan(
+    const viewport_board* board, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 [[gnu::nothrow]] MEANING("Passes that lighten ridges, darken creases and part near from far over a picture") size_t viewport_relief_plan(
     const viewport_relief* relief, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);

@@ -5,7 +5,7 @@
 #include <span>
 #include <vector>
 
-#include "bake.hpp"
+#include "graphics/materials/bake.hpp"
 #include "graphics/scheduling/pace.h"
 #include "graphics/scheduling/queue.h"
 #include "graphics/scheduling/queue.hpp"
@@ -16,9 +16,11 @@ using graphics::scheduling::failure;
 using graphics::scheduling::Failure;
 using graphics::scheduling::Step;
 
+namespace graphics::materials {
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto material_bake::record(const material_window& window, id<MTLCommandBuffer> commands) -> std::expected<void, Failure> {
+auto Bake::record(const material_window& window, id<MTLCommandBuffer> commands) -> std::expected<void, Failure> {
     const auto& library = *stages.program->library;
     std::vector<Step> steps{};
     bool lasting{};
@@ -30,7 +32,7 @@ auto material_bake::record(const material_window& window, id<MTLCommandBuffer> c
         return steps_.gather().transform([&](bool found) { lasting = found; });
     };
     const auto sent = [&] {
-        std::ranges::for_each(graphics::scheduling::filled(stages.program->backing), [&](id backing) {
+        std::ranges::for_each(scheduling::filled(stages.program->backing), [&](id backing) {
             [commands addCompletedHandler:^(id<MTLCommandBuffer>) {
                 static_cast<void>(backing);
             }];
@@ -52,4 +54,6 @@ auto material_bake::record(const material_window& window, id<MTLCommandBuffer> c
     return commands.device != library.device()                ? failure(Cause::invalid, "the command buffer and the bake use different devices")
            : commands.status > MTLCommandBufferStatusEnqueued ? failure(Cause::invalid, "the bake requires a command buffer still open for encoding")
                                                               : recorded();
+}
+
 }

@@ -4,7 +4,6 @@ using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Materials.Designs;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render;
@@ -34,7 +33,7 @@ internal static class SavedDesigns {
     internal static PresetLocation Model { get; } = RenderSettingsSource.Stored;
     internal static Option<PresetLocation> Studio => s_studio.Value.Map<PresetLocation>(static folder => new PresetLocation.Shared(folder));
 
-    internal static PresetLibrary<SavedDesign> Library { get; } = new(nameof(SavedDesigns), DictionaryCodec.Info<SavedDesign>(),
+    internal static PresetLibrary<SavedDesign> Library { get; } = new(nameof(SavedDesigns), RhinoJson.Info<SavedDesign>(),
         new StateReading<Seq<PresetLocation>>(IO.lift(static () => Seq(Mine, Model) + Studio.ToSeq()), HostEvent.Of(s_studio).Signal().Feed),
         IO.lift(TimeProvider.System.GetCurrentInstant));
 

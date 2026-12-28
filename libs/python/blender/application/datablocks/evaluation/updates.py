@@ -6,10 +6,8 @@ from functools import partial, reduce
 from typing import Literal, Self
 
 import bpy
-from expression import Ok, Option, option
-import msgspec
+from expression import Ok
 
-from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import BpyStruct, definition_at, rna_definition
 from rasm.records.faults import Outcome
@@ -31,18 +29,6 @@ class UpdateKind(Flag):
         return reduce(cls.__or__, (kind for kind, flagged in zip(cls, flags) if flagged), cls(0))
 
 
-class IdUpdate(msgspec.Struct, frozen=True, kw_only=True):
-    """Original ID changes kept past handler call."""
-
-    reference: IdReference[bpy.types.ID]
-    changes: UpdateKind
-
-    @classmethod
-    def of(cls, item: bpy.types.DepsgraphUpdate) -> Option[Self]:
-        """Copies native update during handler call, Nothing for an update naming no ID."""
-        return option.of_optional(item.id).map(lambda block: cls(reference=IdReference.of(block), changes=UpdateKind.of(item)))
-
-
 type MessageKey = bpy.types.bpy_prop | bpy.types.Struct | type[BpyStruct] | tuple[bpy.types.Struct | type[BpyStruct], str] | Descriptor
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -51,7 +37,10 @@ type MessageKey = bpy.types.bpy_prop | bpy.types.Struct | type[BpyStruct] | tupl
 def when_updated(
     ids: tuple[type[bpy.types.ID], ...], body: Callable[[bpy.types.Scene, tuple[bpy.types.DepsgraphUpdate, ...]], Outcome[None]], /, *, changes: UpdateKind | None = None
 ) -> Callable[[bpy.types.Scene, bpy.types.Depsgraph], Outcome[None]]:
-    """Returns a depsgraph handler body running `body` with the updates to these ID types, of any kind unless `changes` names some, and doing nothing when none matches."""
+    """Returns a depsgraph handler body running `body` with the updates to these ID types, of any kind unless `changes` names some, and doing nothing when none matches.
+
+    Blender ends an update with the call. `IdReference.of(item.id)` and `UpdateKind.of(item)` outlast it.
+    """
 
     def handled(scene: bpy.types.Scene, depsgraph: bpy.types.Depsgraph, /) -> Outcome[None]:
         updates = tuple(item for item in depsgraph.updates if isinstance(item.id, ids) and (changes is None or UpdateKind.of(item) & changes))
@@ -93,4 +82,4 @@ def _sent(key: MessageKey, send: partial[None], /) -> None:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["IdUpdate", "MessageKey", "UpdateKind", "publish_rna", "subscribe_rna", "when_updated"]
+__all__ = ["MessageKey", "UpdateKind", "publish_rna", "subscribe_rna", "when_updated"]

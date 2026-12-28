@@ -9,13 +9,14 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <iterator>
 #include <limits>
 #include <numbers>
-#include <numeric>
 #include <optional>
 #include <ranges>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "data/outcomes/traversal.hpp"
@@ -63,16 +64,18 @@ struct Sliver {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto halves_of(const Shape& shape) -> std::vector<Half_edge> {
+auto halves_of(const Shape& shape, const Progress& progress) -> std::expected<std::vector<Half_edge>, mesh_status> {
     std::vector<Half_edge> halves(3UZ * shape.triangles.size());
-    each(halves.size(), sites_per_task, [&](std::size_t index) {
+    const auto state = [&](std::size_t index) {
         const auto corner = index % 3UZ;
         const auto& corners = shape.triangles[index / 3UZ];
         const auto [low, high] = std::minmax({corners[corner], corners[(corner + 1UZ) % 3UZ]});
         halves[index] = {.ends = {low, high}, .triangle = static_cast<std::uint32_t>(index / 3UZ), .corner = static_cast<std::uint32_t>(corner)};
+    };
+    return each(halves.size(), sites_per_task, progress, state).transform([&] {
+        oneapi::tbb::parallel_sort(halves);
+        return std::move(halves);
     });
-    oneapi::tbb::parallel_sort(halves);
-    return halves;
 }
 
 // --- [CROSSINGS]
@@ -184,8 +187,7 @@ auto shared_edge(const Shape& shape, const Topology& made, const Half_edge& firs
 
 }
 
-auto connected(const Shape& shape) -> Topology {
-    constexpr auto flat_share = 1.0e-5F;
+auto connected(const Shape& shape, const Progress& progress) -> std::expected<Topology, mesh_status> {
     const auto count = shape.triangles.size();
     Topology made{
         .edges = {},
@@ -195,59 +197,61 @@ auto connected(const Shape& shape) -> Topology {
         .areas = std::vector<float>(count)
     };
     std::vector<std::uint32_t> longest(count, absent);
-    each(count, sites_per_task, [&](std::size_t triangle) {
+    std::vector<Half_edge> halves;
+    std::vector<std::uint32_t> partners(3UZ * count);
+    std::vector<std::size_t> leaders;
+    const auto leads = [&](std::size_t index) { return partners[index] == absent || partners[index] > index; };
+    const auto face = [&](std::size_t triangle) {
+        constexpr auto flat_share = 1.0e-5F;
         const Eigen::Matrix3f places = shape.corners(static_cast<std::uint32_t>(triangle));
         const Eigen::Vector3f lengths{(places.col(1) - places.col(0)).norm(), (places.col(2) - places.col(1)).norm(), (places.col(0) - places.col(2)).norm()};
-        const Eigen::Vector3f face = shape.face(static_cast<std::uint32_t>(triangle));
+        const Eigen::Vector3f across = shape.face(static_cast<std::uint32_t>(triangle));
         const float size = lengths.maxCoeff();
-        const float doubled = face.norm();
+        const float doubled = across.norm();
         const bool flat = !(doubled > flat_share * size * size);
-        made.normals[triangle] = flat ? Eigen::Vector3f::Zero() : Eigen::Vector3f{face / doubled};
+        made.normals[triangle] = flat ? Eigen::Vector3f::Zero() : Eigen::Vector3f{across / doubled};
         made.areas[triangle] = flat ? 0.0F : 0.5F * doubled;
         longest[triangle] = flat ? static_cast<std::uint32_t>(std::distance(lengths.begin(), std::ranges::max_element(lengths))) : absent;
-    });
-
-    const auto halves = halves_of(shape);
-    std::vector<std::uint32_t> partners(halves.size());
-    each(halves.size(), sites_per_task, [&](std::size_t index) { partners[index] = partner(shape, made, halves, static_cast<std::uint32_t>(index)); });
-    const auto leads = [&](std::size_t index) { return partners[index] == absent || partners[index] > index; };
-    const auto leaders = std::views::indices(halves.size()) | std::views::filter(leads) | std::ranges::to<std::vector>();
-    std::vector<std::uint32_t> numbers(halves.size());
-    each(leaders.size(), sites_per_task, [&](std::size_t edge) { numbers[leaders[edge]] = static_cast<std::uint32_t>(edge); });
-    each(halves.size(), sites_per_task, [&](std::size_t index) {
-        const auto& half = halves[index];
-        const auto other = partners[index];
-        made.sides[half.triangle][half.corner] = numbers[leads(index) ? index : other];
-        made.across[half.triangle][half.corner] = other == absent ? absent : 3U * halves[other].triangle + halves[other].corner;
-    });
-
-    constexpr std::uint32_t most_slivers = 16U;
-    std::ranges::for_each(
-        std::views::indices(static_cast<std::uint32_t>(count)) | std::views::filter([&](std::uint32_t triangle) { return longest[triangle] != absent; }), [&](std::uint32_t triangle) {
-            const auto last = data::outcomes::iterate(Sliver{.triangle = triangle, .left = most_slivers}, [&](const Sliver& at) {
-                const bool flat = at.left > 0U && longest[at.triangle] != absent;
-                return flat ? made.beyond(at.triangle, longest[at.triangle]).transform([&](std::uint32_t corner) { return Sliver{.triangle = corner / 3U, .left = at.left - 1U}; }) : std::nullopt;
-            });
-            made.normals[triangle] = made.normals[last.triangle];
+    };
+    const auto pair = [&](std::vector<Half_edge> sorted) {
+        halves = std::move(sorted);
+        return each(halves.size(), sites_per_task, progress.part(0.3), [&](std::size_t index) { partners[index] = partner(shape, made, halves, static_cast<std::uint32_t>(index)); });
+    };
+    const auto number = [&] {
+        leaders = std::views::indices(halves.size()) | std::views::filter(leads) | std::ranges::to<std::vector>();
+        std::vector<std::uint32_t> numbers(halves.size());
+        each(leaders.size(), sites_per_task, [&](std::size_t edge) { numbers[leaders[edge]] = static_cast<std::uint32_t>(edge); });
+        return each(halves.size(), sites_per_task, progress.part(0.1), [&](std::size_t index) {
+            const auto& half = halves[index];
+            const auto other = partners[index];
+            made.sides[half.triangle][half.corner] = numbers[leads(index) ? index : other];
+            made.across[half.triangle][half.corner] = other == absent ? absent : 3U * halves[other].triangle + halves[other].corner;
         });
-
-    made.edges.resize(leaders.size());
-    each(leaders.size(), sites_per_task, [&](std::size_t edge) {
-        const auto& half = halves[leaders[edge]];
-        const auto other = partners[leaders[edge]];
-        made.edges[edge] = other == absent ? free_edge(shape, made, half) : shared_edge(shape, made, half, halves[other]);
-    });
-    return made;
-}
-
-auto fanned(const Shape& shape) -> Fans {
-    Fans made{.starts = std::vector(shape.points.size() + 1UZ, 0U), .corners = std::vector<std::uint32_t>(3UZ * shape.triangles.size())};
-    std::ranges::for_each(shape.triangles | std::views::join, [&](std::uint32_t point) { ++made.starts[point + 1U]; });
-    std::partial_sum(made.starts.begin(), made.starts.end(), made.starts.begin());
-    std::vector<std::uint32_t> filled(made.starts.begin(), std::ranges::prev(made.starts.end()));
-    std::ranges::for_each(
-        std::views::indices(static_cast<std::uint32_t>(made.corners.size())), [&](std::uint32_t corner) { made.corners[filled[shape.triangles[corner / 3U][corner % 3U]]++] = corner; });
-    return made;
+    };
+    const auto lean = [&](std::size_t index) {
+        constexpr std::uint32_t most_slivers = 16U;
+        const Sliver first{.triangle = static_cast<std::uint32_t>(index), .left = longest[index] != absent ? most_slivers : 0U};
+        const auto last = data::outcomes::iterate(first, [&](const Sliver& at) {
+            const bool flat = at.left > 0U && longest[at.triangle] != absent;
+            return flat ? made.beyond(at.triangle, longest[at.triangle]).transform([&](std::uint32_t corner) { return Sliver{.triangle = corner / 3U, .left = at.left - 1U}; }) : std::nullopt;
+        });
+        made.normals[index] = made.normals[last.triangle];
+    };
+    const auto join = [&] {
+        made.edges.resize(leaders.size());
+        return each(leaders.size(), sites_per_task, progress.part(0.2), [&](std::size_t edge) {
+            const auto& half = halves[leaders[edge]];
+            const auto other = partners[leaders[edge]];
+            made.edges[edge] = other == absent ? free_edge(shape, made, half) : shared_edge(shape, made, half, halves[other]);
+        });
+    };
+    return each(count, sites_per_task, progress.part(0.1), face)
+        .and_then([&] { return halves_of(shape, progress.part(0.2)); })
+        .and_then(pair)
+        .and_then(number)
+        .and_then([&] { return each_in_turn(count, progress.part(0.1), lean); })
+        .and_then(join)
+        .transform([&] { return std::move(made); });
 }
 
 auto entered(const Shape& shape, const Entry& from) -> std::optional<Entry> {

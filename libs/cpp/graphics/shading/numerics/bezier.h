@@ -6,39 +6,7 @@
 
 #include "graphics/shading/primitives.h"
 #include "iteration.h"
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-static inline auto determinant(const float2 a, const float2 b) -> float {
-#pragma METAL fp math_mode(safe)
-#pragma METAL fp contract(off)
-    const float product = a.y * b.x;
-    return metal::fma(a.x, b.y, -product) + metal::fma(-a.y, b.x, product);
-}
-
-struct Quadratic_equation {
-    float quadratic;
-    float half_linear;
-    float constant_term;
-};
-
-static inline auto quadratic_roots(const Quadratic_equation equation, const float discriminant) -> float2 {
-#pragma METAL fp math_mode(safe)
-    const float q = -equation.half_linear - metal::copysign(metal::precise::sqrt(metal::max(discriminant, 0.0F)), equation.half_linear);
-    const float root = q / equation.quadratic;
-    const float conjugate = discriminant > 0.0F && q != 0.0F ? equation.constant_term / q : root;
-    return metal::copysign(1.0F, equation.half_linear) > 0.0F ? float2(root, conjugate) : float2(conjugate, root);
-}
-
-template <typename Speed>
-[[gnu::always_inline]] static inline auto traveled_length(const float2 range, const Speed speed) -> float {
-    constexpr float2 nodes(0.3399810436F, 0.8611363116F);
-    constexpr float2 node_shares(0.6521451549F, 0.3478548451F);
-    const float half_width = 0.5F * (range.y - range.x);
-    const float middle = 0.5F * (range.x + range.y);
-    const auto speeds = [&](const float node) { return speed(middle - half_width * node) + speed(middle + half_width * node); };
-    return half_width * metal::dot(node_shares, float2(speeds(nodes.x), speeds(nodes.y)));
-}
+#include "special_functions.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -114,10 +82,6 @@ struct Quadratic_arc {
 
     auto velocity(const float t) const -> float2 { return 2.0F * sampled(float2(t), start, control, end).tangent; }
 
-    auto length(const float2 range) const -> float {
-        return traveled_length(range, [&](const float t) { return metal::length(velocity(t)); });
-    }
-
     auto between(const float2 range) const -> Quadratic_arc { return {at(range.x), metal::mix(metal::mix(start, control, range.x), metal::mix(control, end, range.x), range.y), at(range.y)}; }
 
     auto winding(const float2 point) const -> int {
@@ -133,9 +97,7 @@ struct Quadratic_arc {
             return float(step) * determinant(from, to) < 0.0F ? step : 0;
         };
         const auto curved = [&] {
-            const float bend = last.y - first.y;
-            const float discriminant = determinant(float2(first.y, bend), float2(from.y, first.y));
-            const float2 t = bend == 0.0F ? float2(-0.5F * (from.y / first.y)) : quadratic_roots({bend, first.y, from.y}, discriminant);
+            const auto [discriminant, t] = quadratic_roots(float3(last.y - first.y, first.y, from.y));
             const bool2 right = sampled(metal::saturate(t), float2(start.x), float2(control.x), float2(end.x), float2(point.x)).position > 0.0F && crossed;
             return discriminant >= 0.0F ? int(right.x) - int(right.y) : 0;
         };
@@ -165,12 +127,8 @@ struct Quadratic_arc {
             const float mixed = metal::dot(first, bend);
             const float constant_term = (2.0F * metal::length_squared(first) + metal::dot(from, bend)) / 3.0F;
             const float3 coefficients = float3(squared, mixed, constant_term) / metal::max3(squared, metal::abs(mixed), metal::abs(constant_term));
-            const float discriminant = determinant(coefficients.yx, coefficients.zy);
-            const auto inflections = [&] {
-                const float2 roots = metal::saturate(quadratic_roots({coefficients.x, coefficients.y, coefficients.z}, discriminant));
-                return float2(metal::min(roots.x, roots.y), metal::max(roots.x, roots.y));
-            };
-            const float2 turns = discriminant > 0.0F && coefficients.x > 0.0F ? inflections() : float2(0.0F);
+            const Quadratic_roots inflections = quadratic_roots(coefficients);
+            const float2 turns = inflections.discriminant > 0.0F && coefficients.x > 0.0F ? metal::saturate(inflections.at) : float2(0.0F);
             const auto minimum = [&](const float2 held, const float2 range) {
                 const auto stepped = [&](const uint, const float4 root) {
                     const float t = root.z;
@@ -329,7 +287,12 @@ struct Cubic_curve {
     }
 
     auto length(const float2 range) const -> float {
-        return traveled_length(range, [&](const float t) { return metal::length(velocity(t)); });
+        constexpr float2 nodes(0.3399810436F, 0.8611363116F);
+        constexpr float2 node_shares(0.6521451549F, 0.3478548451F);
+        const float half_width = 0.5F * (range.y - range.x);
+        const float middle = 0.5F * (range.x + range.y);
+        const auto speeds = [&](const float node) { return metal::length(velocity(middle - half_width * node)) + metal::length(velocity(middle + half_width * node)); };
+        return half_width * metal::dot(node_shares, float2(speeds(nodes.x), speeds(nodes.y)));
     }
 };
 

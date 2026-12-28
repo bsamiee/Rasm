@@ -1,7 +1,7 @@
 using System.Drawing;
 using System.Globalization;
 using System.Numerics;
-using Darkroom.Queue.Planning;
+using Darkroom.Queue;
 using Rasm.Drafting.Sheets;
 using Rasm.Editing;
 using Rasm.Editing.Fields;

@@ -42,11 +42,6 @@ static inline uint32_t imaging_distance_sets(const imaging_distance_transform tr
 static inline uint32_t imaging_distance_laps(const metal_wrap_mode_code wrap) { return wrap == metal_wrap_mode_code_periodic ? 2U : 1U; }
 
 #ifndef __METAL_VERSION__
-static inline uint64_t imaging_distance_bytes(const imaging_distance_transform transform, const uint32_t width, const uint32_t height) {
-    const uint64_t texels = width;
-    return texels * height * imaging_distance_sets(transform) * (4U * imaging_distance_laps(transform.down) + 2U);
-}
-
 [[gnu::nothrow]] MEANING("Passes that find the nearest site of each set, or the distance to the edge between two") size_t imaging_distance_plan(
     const imaging_distance_transform* _Nonnull transform, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
@@ -55,7 +50,7 @@ static inline uint64_t imaging_distance_bytes(const imaging_distance_transform t
 #endif
 #else
 
-// --- [SHADER_TYPES] --------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Site_column {
     static constexpr constant uint longest = SHRT_MAX;
@@ -144,11 +139,7 @@ struct Nearest_sites {
     }
 };
 
-// --- [SHADER_OPERATIONS] ---------------------------------------------------------------
-
-static inline auto offset_storage(device packed_ushort2* const storage, const uint2 extent, const imaging_distance_transform transform) -> device short* {
-    return reinterpret_cast<device short*>(storage + imaging_distance_sets(transform) * imaging_distance_laps(transform.down) * extent.x * extent.y);
-}
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Marked>
 static inline auto site_offsets(const uint width, const uint laps, device short* const offsets, const uint pitch, const Marked marked) -> void {
@@ -171,8 +162,6 @@ static inline auto site_offsets(const uint width, const uint laps, device short*
         return distance;
     });
 }
-
-static inline auto site_label(const int4 sites) -> float4 { return float4(sites + 1) / float(USHRT_MAX); }
 
 static inline auto labeled_sites(const float4 label) -> int4 { return int4(metal::rint(label * float(USHRT_MAX))) - 1; }
 

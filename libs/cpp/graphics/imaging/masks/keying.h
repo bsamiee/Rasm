@@ -69,8 +69,7 @@ template <typename Backing>
             const float2 others(seen[order.y], seen[order.z]);
             return seen[order.x] - metal::mix(metal::min(others.x, others.y), metal::max(others.x, others.y), key.balance);
         };
-        const float whole = standing(light);
-        const float share = whole > 0.0F ? standing(rgb) / whole : 0.0F;
+        const float share = safe_div(standing(rgb), standing(light));
         return share > held.share ? Backed{light, share} : held;
     });
     const float through = linearstep(key.subject, metal::max(key.backing, key.subject + FLT_EPSILON), most.share) * (1.0F - core);

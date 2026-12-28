@@ -4,10 +4,10 @@
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "skin.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/fields/noise.h"
-#include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
@@ -19,9 +19,8 @@
 typedef struct SUBJECT(pattern) material_marking_pattern {
     material_fracture_network lines MEANING("Lines the marking follows, narrowing to a point where one ends");
     float band PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Total width the marking extends beyond both sides of a line opening, 0 for no lines");
-    packed_float2 patch PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between patches along the body and across it, 0 for none") USUAL(0.01F, 0.6F);
-    float irregularity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Departure of a patch from its place, over the distance to the next, rosettes of a cat below 0.5 and the coat of a cow at 1");
-    float raggedness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Departure of its outline, over its radius") USUAL(0.05F, 0.6F);
+    material_rows patches MEANING("Rows patches stand in, none without a pitch. Rosettes of a cat keep near their places, and the patches of a cow lie anywhere");
+    float raggedness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Departure of the outline of a patch, over its radius") USUAL(0.05F, 0.6F);
     float stripe PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance from stripe to stripe, 0 for none") USUAL(0.01F, 0.15F);
     float turn PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction of the stripes, from straight across the body");
     float share PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Share of the skin patches or stripes take");
@@ -31,7 +30,7 @@ typedef struct SUBJECT(pattern) material_marking_pattern {
     float scatter PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Standard deviation of every border from one scale or hair to the next");
     uint32_t seed SEED("Draw of the patches and stripes");
 #ifdef __METAL_VERSION__
-    auto drawn() const -> bool { return band > 0.0F || share * metal::max(stripe, metal::min(patch.x, patch.y)) > 0.0F; }
+    auto drawn() const -> bool { return band > 0.0F || (share > 0.0F && (stripe > 0.0F || patches.laid())); }
 
     auto shares(const Surface_location root, const float footprint, const float own) const -> struct Marking_shares;
 #endif
@@ -67,9 +66,8 @@ struct Marking_shares {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto material_marking_pattern::shares(const Surface_location root, const float footprint, const float own) const -> Marking_shares {
-    const float2 pitch(patch);
+    const float2 pitch(patches.pitch);
     const float narrow = metal::min(pitch.x, pitch.y);
-    const metal::float2x2 sides = root.tile();
     const Surface_location wide = root.widened(safe_div(footprint, root.footprint(), 1.0F));
     const float2 radius = pitch * metal::sqrt(-metal::log(1.0F - share) * M_1_PI_F);
     const auto classed = [&](const float depth, const float softness, const float width) -> Marking_shares {
@@ -89,17 +87,15 @@ inline auto material_marking_pattern::shares(const Surface_location root, const 
         const float seen = frequency_clamp(footprint / narrow);
         const float hollow = border > 0.0F ? metal::max(1.0F - border / smallest, 0.0F) : 0.0F;
         const auto near = [&]() -> Marking_shares {
-            const Lattice_tiling tiling = lattice_tiling(metal::float2x2(sides[0] / pitch, sides[1] / pitch));
-            const auto lattice = Lattice<2>::at(tiling.laid * (root.point.xy / pitch), tiling.period, tiling.slant);
+            const auto spots = patches.around(Skin_place{.at = wide, .along = root.point.x, .counted = root.point.y, .width = 1.0F}, branch(seed, 2U));
             const auto strayed = [&](const float amount, const uint lane) {
                 return amount > 0.0F ? 1.0F + amount * rough<4U>(wide, patch_wavelength * narrow, brownian, branch(seed, lane)).value : 1.0F;
             };
             const float outline = strayed(0.5F * raggedness, 1U);
-            const float depth = neighborhood<2>(-FLT_MAX, [&](const float deepest, const int2 corner) {
-                const float4 draw = unit_draws(lattice.neighbor<true>(corner), branch(seed, 2U));
-                const float2 away = (lattice.local - float2(corner) - 0.5F - irregularity * (draw.xy - 0.5F)) * pitch;
-                const float size = 0.75F + 0.5F * draw.z;
-                return metal::max(deepest, (size * outline - metal::length(away / radius)) * smallest);
+            const float depth = unrolled<0, int(row_neighbors)>(-FLT_MAX, [&](const int index, const float deepest) {
+                const Row_member spot = spots[uint(index)];
+                const float size = 0.75F + 0.5F * unit_draws(spot.words).z;
+                return metal::max(deepest, (size * outline - metal::length(spot.offset / radius)) * smallest);
             });
             return classed(depth, 0.0F, border * metal::max(strayed(breaking, 4U), 0.0F));
         };
@@ -110,7 +106,7 @@ inline auto material_marking_pattern::shares(const Surface_location root, const 
     const auto striped = [&]() -> Marking_shares {
         constexpr float repeats = 2.0F;
         const Wavelets<Steady_heading, 3U> waves{.frequency = repeats, .spread = breaking, .impulses = 3U, .heading = {turn}};
-        const Dual<2> level = gabor_noise(waves, branch(seed, 3U)).repeating(sides, float2(repeats * stripe))(root.point.xy, footprint);
+        const Dual<2> level = gabor_noise(waves, branch(seed, 3U)).repeating(root.tile(), float2(repeats * stripe))(root.point.xy, footprint);
         const float number = math_tau / stripe;
         const float run = metal::rsqrt(metal::length_squared(level.slope) + number * number * (level.value * level.value + level.variance) + FLT_MIN);
         return classed((level.value + normal_quantile(share)) * run, metal::sqrt(level.variance) * run, border);

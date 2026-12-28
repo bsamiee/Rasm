@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <compare>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -11,7 +12,7 @@
 
 #include "formats.hpp"
 #include "rhino/identities.h"
-#include "rhino/widgets/lists/lists.h"
+#include "rhino/widgets/lists/display_lists.h"
 
 namespace rhino::widgets {
 
@@ -58,10 +59,34 @@ struct Line {
     bool accent;
 };
 
+struct Placed_glyph {
+    ON_2dPoint at;
+    double angle;
+
+    auto operator==(const Placed_glyph&) const -> bool = default;
+};
+
+struct Raster_key {
+    ON_Color ink;
+    ON_Color accent;
+    double angle;
+    ON_4iRect region;
+    std::vector<Placed_glyph> glyphs;
+
+    auto operator==(const Raster_key&) const -> bool = default;
+};
+
+struct Raster {
+    Raster_key key;
+    std::shared_ptr<const std::vector<std::uint8_t>> pixels;
+    CRhinoCacheHandle cache{};
+};
+
 struct Run {
     std::vector<Line> lines;
     ON_2dPoint min;
     ON_2dPoint max;
+    std::optional<Raster> raster{};
 };
 
 struct Lettering {
@@ -96,7 +121,7 @@ struct Candidate_key {
     std::uint32_t primitive;
     std::uint32_t run;
 
-    auto operator==(const Candidate_key&) const -> bool = default;
+    auto operator<=>(const Candidate_key&) const -> std::strong_ordering = default;
 };
 
 struct Field {
@@ -106,11 +131,6 @@ struct Field {
     std::uint16_t accelerator{};
     Candidate_key candidate{};
     std::size_t occurrence{};
-};
-
-struct Placed_glyph {
-    ON_2dPoint at;
-    double angle;
 };
 
 struct Anchor {
@@ -137,7 +157,7 @@ constexpr auto font_of(const rhino_style& style, rhino_style_state state) noexce
 
 auto measure(std::span<const Word> words, const Rows& rows, const rhino_style& row, double size, double dpi, bool railed = false) -> Run;
 
-auto write(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor, const Resolved_style& style) -> void;
+auto write(CRhinoDisplayPipeline& pipeline, Run& run, const Anchor& anchor, const Resolved_style& style) -> void;
 
 auto plate_of(const Run& run, const rhino_style& row, double dpi) -> ON_BoundingBox;
 

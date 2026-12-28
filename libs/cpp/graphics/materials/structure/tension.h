@@ -9,6 +9,7 @@
 #ifdef __METAL_VERSION__
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
+#include "graphics/shading/fields/section.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
@@ -16,7 +17,6 @@
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
-#include "ridges.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -265,7 +265,7 @@ inline auto material_tension::operator()(const Surface_state held) const -> Surf
         };
         const auto sheet = held.surface.transmission.a > 0.0F ? drawn() : held.surface;
         const auto open = with<&metal_surface_properties::opacity>(sheet, sheet.opacity * (1.0F - found.hole.value));
-        const auto metal_ring = metallic_beneath(dielectric_surface(), float3(ring), ring_roughness, 0.0F);
+        const auto metal_ring = material_constituent{.color = ring, .metalness = 1.0F, .roughness = ring_roughness}.surface();
         return held.with<&Surface_state::surface>(phase_mixed(open, metal_ring, found.ring.value)).raised(found.rise);
     };
     return thickness > 0.0F ? taut() : held;

@@ -4,20 +4,8 @@ internal import HashTreeCollections
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct BarrierTracker: Sendable {
-    struct Access: Sendable {
-        var reads: MTLStages = []
-        var writes: MTLStages = []
-
-        var stages: MTLStages { reads.union(writes) }
-
-        mutating func formUnion(_ access: Self) {
-            reads.formUnion(access.reads)
-            writes.formUnion(access.writes)
-        }
-    }
-
     struct Accesses: Sendable {
-        private(set) var regions: [StorageIdentity.Region: Access] = [:]
+        private(set) var regions: [StorageIdentity.Region: ResourceAccess] = [:]
 
         init(_ usages: [PassResourceUsage] = []) { add(usages) }
 
@@ -27,19 +15,16 @@ struct BarrierTracker: Sendable {
         }
 
         private mutating func add(_ usages: [PassResourceUsage]) {
-            usages.forEach { usage in
-                let access = Access(reads: usage.access.readStages, writes: usage.access.writeStages)
-                usage.storageRegions.forEach { region in regions[region, default: Access()].formUnion(access) }
-            }
+            usages.forEach { usage in usage.storageRegions.forEach { region in regions[region, default: ResourceAccess()].formUnion(usage.access) } }
         }
 
         mutating func include(_ incoming: Self) -> Self {
             var uncovered = Self()
             incoming.regions.forEach { region, access in
-                let known = regions[region, default: Access()]
-                let new = Access(reads: access.reads.subtracting(known.stages), writes: access.writes.subtracting(known.writes))
+                let known = regions[region, default: ResourceAccess()]
+                let new = ResourceAccess(reads: access.reads.subtracting(known.stages), writes: access.writes.subtracting(known.writes))
                 uncovered.regions[region] = new.stages.isEmpty ? nil : new
-                regions[region, default: Access()].formUnion(access)
+                regions[region, default: ResourceAccess()].formUnion(access)
             }
             return uncovered
         }

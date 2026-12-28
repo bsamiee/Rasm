@@ -41,32 +41,18 @@ struct Bound_rows {
     bool moving{};
 };
 
-struct Enclosure {
-    id<MTLTexture> _Nullable faces{};
-    id<MTLTexture> _Nullable walls{};
-    id<MTLTexture> _Nullable skins{};
-};
-
 struct Standing {
-    Enclosure enclosure{};
+    id<MTLTexture> _Nullable faces{};
     std::shared_ptr<const Lease> lease{};
 };
-
-enum class Skins : std::uint8_t { none, resisting, warming };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [GRIDS]
 
-constexpr auto along(MTLSize cells, std::size_t axis) -> std::size_t { return std::array{cells.width, cells.height, cells.depth}[axis]; }
-
-constexpr auto each_axis(MTLSize cells, auto change) -> MTLSize { return {change(cells.width), change(cells.height), change(cells.depth)}; }
-
-inline auto extent(id<MTLTexture> _Nullable texture) -> MTLSize { return {.width = texture.width, .height = texture.height, .depth = texture.depth}; }
-
 constexpr auto dimensions(const simulation_domain& domain) -> std::array<float, 3> { return {domain.size.x, domain.size.y, domain.size.z}; }
 
-inline auto bounded(const simulation_domain& domain) -> Rule {
+inline auto bounded(const simulation_domain& domain) -> scheduling::Rule {
     const auto paired = [](const auto& ends) static {
         const auto& [lower, upper] = ends;
         return std::max(lower, upper) <= simulation_side_periodic && (lower == simulation_side_periodic) == (upper == simulation_side_periodic);
@@ -79,50 +65,30 @@ inline auto bounded(const simulation_domain& domain) -> Rule {
 }
 
 inline auto resolved(const simulation_domain& domain, float cell) -> MTLSize {
-    constexpr auto most = static_cast<float>(simulation_most_side + 1);
-    const auto halving = [](std::size_t count) static {
-        constexpr auto odd_parts = 3U * 5U;
-        const auto odd = count >> static_cast<std::size_t>(std::countr_zero(count));
-        return count == 1U || (count % 2U == 0U && odd < odd_parts && odd_parts % odd == 0U);
-    };
-    const auto wanted = [&](float length) {
-        const auto count = static_cast<std::size_t>(std::clamp(std::round(length / cell), 1.0F, most));
-        return *std::ranges::find_if(std::views::iota(count, 2U * count + 1U), halving);
-    };
-    const auto [x, y, z] = dimensions(domain);
-    return {.width = wanted(x), .height = wanted(y), .depth = wanted(z)};
+    std::array<std::uint32_t, 3> cells{};
+    simulation_domain_cells_read(&domain, cell, cells.data());
+    return {.width = cells[0], .height = cells[1], .depth = cells[2]};
 }
-
-constexpr auto count_of(MTLSize cells) -> std::size_t { return cells.width * cells.height * cells.depth; }
-
-constexpr auto longest_of(MTLSize cells) -> std::size_t { return std::max({cells.width, cells.height, cells.depth}); }
 
 // --- [MEMORY]
 
 constexpr auto volume(MTLPixelFormat format, MTLSize cells) -> scheduling::Shape { return {.format = format, .extent = cells, .type = MTLTextureType3D}; }
 
 inline auto allocatable(MTLSize cells) -> std::expected<MTLSize, scheduling::Failure> {
-    return valid({{.holds = longest_of(cells) <= simulation_most_side, .reason = std::format("a grid takes at most {} cells along an axis", +simulation_most_side)}}).transform([&] { return cells; });
+    return scheduling::valid(
+        {{.holds = std::max({cells.width, cells.height, cells.depth}) <= simulation_most_side, .reason = std::format("a grid takes at most {} cells along an axis", +simulation_most_side)}})
+        .transform([&] { return cells; });
 }
 
 // --- [FIELDS]
 
 inline auto field_of(id<MTLTexture> texture, const simulation_domain& domain, std::uint32_t slot, double time) -> field_picture {
-    const auto beyond = [&](std::size_t axis) {
-        const auto lower = std::span{domain.lower}[axis];
-        const bool held = along(extent(texture), axis) == 1U || (lower == simulation_side_closed && std::span{domain.upper}[axis] == simulation_side_closed);
-        return lower == simulation_side_periodic ? metal_wrap_mode_code_periodic : held ? metal_wrap_mode_code_clamp : metal_wrap_mode_code_black;
-    };
-    return {
-        .picture = {.texture = (__bridge void*)texture, .content = field_picture_content_data, .form = field_picture_form_volume, .slot = slot},
-        .place = {.basis = field_basis_site, .origin = domain.origin},
-        .extent = domain.size,
-        .sides = {beyond(0U), beyond(1U), beyond(2U)},
-        .unit = parameter_unit_one,
-        .scale = 1.0F,
-        .lanes = 1U,
-        .time = static_cast<float>(time)
-    };
+    const std::array cells{static_cast<std::uint32_t>(texture.width), static_cast<std::uint32_t>(texture.height), static_cast<std::uint32_t>(texture.depth)};
+    auto volume = simulation_domain_field(&domain, cells.data());
+    volume.picture.texture = (__bridge void*)texture;
+    volume.picture.slot = slot;
+    volume.time = static_cast<float>(time);
+    return volume;
 }
 
 // --- [ROWS]
@@ -142,8 +108,6 @@ inline auto named(const Kept_fields& follows) -> std::vector<id<MTLAllocation>> 
     return follows.textures() | std::views::transform([](void* texture) static -> id<MTLAllocation> { return (__bridge id<MTLTexture>)texture; }) | std::ranges::to<std::vector>();
 }
 
-inline auto follows_field(bool followed) -> scheduling::Constant { return {.index = simulation_constant_followed, .value = followed ? 1U : 0U}; }
-
 struct Bodies {
     std::vector<simulation_body> held{};
     std::shared_ptr<const Kept_fields> follows{};
@@ -152,7 +116,7 @@ struct Bodies {
 
     static auto of(std::span<const simulation_body> stated, std::shared_ptr<const Kept_fields> follows, std::size_t list) -> std::expected<Bodies, scheduling::Failure> {
         Bodies made{.held = stated | std::ranges::to<std::vector>(), .follows = std::move(follows), .list = list};
-        return valid({{.holds = stated.size() <= simulation_most_bodies, .reason = std::format("a scene takes at most {} bodies", +simulation_most_bodies)}})
+        return scheduling::valid({{.holds = stated.size() <= simulation_most_bodies, .reason = std::format("a scene takes at most {} bodies", +simulation_most_bodies)}})
             .and_then([&] { return made.rows({}); })
             .transform([&](const Bound_rows& rows) {
                 made.moving = rows.moving;
@@ -160,38 +124,33 @@ struct Bodies {
             });
     }
 
-    auto rows(Field_moment moment) const -> std::expected<Bound_rows, scheduling::Failure> { return followed(Rows{}, *follows, list, std::span{held}, moment).transform(bound); }
+    auto rows(Field_moment moment) const -> std::expected<Bound_rows, scheduling::Failure> {
+        return followed(Rows{}, follows->stated(), list, std::span{held}, moment).transform_error(refusal_of).transform(bound);
+    }
 };
 
 // --- [PASSES]
 
-inline auto cleared(id<MTLTexture> _Nullable cells) -> scheduling::Pass { return {.kernel = {.name = "simulation_clear"}, .grid = extent(cells), .textures = {cells}}; }
-
-inline auto walled(const simulation_domain& domain, const Bodies& bodies, const Enclosure& enclosure, Field_moment moment) -> std::expected<scheduling::Pass, scheduling::Failure> {
-    return bodies.rows(moment).transform([&](Bound_rows rows) {
-        const simulation_standing standing{.domain = domain, .bodies = rows.count, .time = static_cast<float>(moment.time), .interval = static_cast<float>(moment.interval)};
-        return scheduling::Pass{
-            .kernel = {.name = "simulation_walls", .constants = {follows_field(rows.follows)}},
-            .grid = extent(enclosure.faces),
-            .textures = {enclosure.faces, enclosure.walls, enclosure.skins},
-            .arguments = {{.slot = 0U, .value = scheduling::bytes(standing)}, {.slot = 1U, .value = std::move(rows.bytes)}},
-            .reached = std::move(rows.reached),
-            .weight = static_cast<double>(rows.count)
-        };
-    });
-}
-
-inline auto stood(Step& step, const simulation_domain& domain, const Bodies& bodies, MTLSize cells, Skins skins, const Standing& before, std::vector<std::shared_ptr<const Lease>>& leases)
+inline auto stood(Step& step, const simulation_domain& domain, const Bodies& bodies, MTLSize cells, const Standing& before, std::vector<std::shared_ptr<const Lease>>& leases)
     -> std::expected<Standing, scheduling::Failure> {
     const auto placed = [&] {
+        const Field_moment moment{.time = step.moment.start(), .interval = step.moment.interval};
         Fresh fresh{step.pool};
-        const auto image = [&](bool wanted) { return wanted ? fresh.image(volume(MTLPixelFormatRGBA16Float, cells)) : nil; };
-        const Enclosure enclosure{.faces = image(true), .walls = image(skins != Skins::none), .skins = image(skins == Skins::warming)};
+        const auto faces = fresh.image(volume(MTLPixelFormatRGBA16Float, cells));
+        const auto walled = [&](Bound_rows rows) {
+            const simulation_standing standing{.domain = domain, .bodies = rows.count, .time = static_cast<float>(moment.time), .interval = static_cast<float>(moment.interval)};
+            return step.schedule.run(scheduling::Pass{
+                .kernel = {.name = "simulation_walls", .constants = {{.index = simulation_constant_followed, .value = rows.follows ? 1U : 0U}}},
+                .grid = cells,
+                .textures = {faces, nil, nil},
+                .arguments = {{.slot = 0U, .value = scheduling::bytes(standing)}, {.slot = 1U, .value = std::move(rows.bytes)}},
+                .reached = std::move(rows.reached),
+                .weight = static_cast<double>(rows.count)
+            });
+        };
         return fresh.lease().and_then([&](const std::shared_ptr<const Lease>& lease) {
             leases.push_back(lease);
-            return walled(domain, bodies, enclosure, {.time = step.moment.start(), .interval = step.moment.interval})
-                .and_then([&](const scheduling::Pass& pass) { return step.schedule.run(pass); })
-                .transform([&] { return Standing{.enclosure = enclosure, .lease = lease}; });
+            return bodies.rows(moment).and_then(walled).transform([&] { return Standing{.faces = faces, .lease = lease}; });
         });
     };
     const bool stays = !step.begins && !bodies.moving;

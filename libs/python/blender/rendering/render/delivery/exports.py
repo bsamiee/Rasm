@@ -95,7 +95,7 @@ class Encoding(bpy.types.PropertyGroup):
     def storage(self) -> Outcome[Storage]:
         """How the writer stores pixels, the writer's own compression while none is chosen."""
         level = {"level": self.quality} if self.compression == Quality.__name__ else {}
-        packed: Outcome[Option[Compression]] = converted_value(Compression, self.compression, {"kind": self.compression, **level}).map(Some) if self.use_compression else Ok(NOTHING)
+        packed: Outcome[Compression | None] = converted_value(Compression, self.compression, {"kind": self.compression, **level}) if self.use_compression else Ok(None)
         return packed.map(lambda chosen: Storage(depth=Depth[self.depth], compression=chosen, coding=Coding.BLUE_NOISE if self.use_dither else Coding.ROUNDED))
 
 
@@ -170,7 +170,7 @@ class Export(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             return {
                 "display": PyOpenColorIO.GetCurrentConfig().getDefaultDisplay(),
                 "depth": (depth if depth in writer.depths else writer.depths[0]).name,
-                "use_compression": properties.storage.map(lambda stored: stored.compression.filter(lambda held: writer.name in held.writers).is_some()).default_value(value=False),
+                "use_compression": properties.storage.map(lambda stored: stored.compression is not None and writer.name in stored.compression.writers).default_value(value=False),
             }
 
         return Operator.of(Still, condition=IDLE, invoke=SaveFile[Still](extensions=lambda properties: properties.writer.suffixes), seed=seeded, options=frozenset())(self.export_still)
@@ -188,7 +188,7 @@ class Export(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         def exported(source: CompletedRender) -> Outcome[Finished]:
             def written(file: ImageFile, exposure: DisplayView, optics: Option[Optics], matrix: NDArray[numpy.float64]) -> Outcome[Finished]:
-                dng = LinearRaw(camera=Camera(make="Blender", model=bpy.app.version_string), exposure=exposure.exposure, optics=optics)
+                dng = LinearRaw(camera=Camera(make="Blender", model=bpy.app.version_string), exposure=exposure.exposure, optics=optics.to_optional())
                 return dng.written(target, file.pixels[..., :3], matrix).map(lambda _: Finished.wrote((target,)))
 
             def formed(raw: RenderSource) -> Outcome[Finished]:

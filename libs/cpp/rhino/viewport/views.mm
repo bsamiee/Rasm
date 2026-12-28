@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/requirements.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "displays.hpp"
 #include "rhino/arguments.hpp"
@@ -32,8 +33,13 @@
 #include "rhino/pixels.h"
 #include "rhino/threads.hpp"
 
+using data::outcomes::all;
 using data::outcomes::borrowed;
+using data::outcomes::build_from;
 using data::outcomes::each;
+using data::outcomes::filled;
+using data::outcomes::present;
+using data::outcomes::require;
 using data::outcomes::traverse;
 
 namespace rhino::viewport {
@@ -67,10 +73,11 @@ struct Settings {
             const auto following = std::ranges::next(std::ranges::find(active, this), 1, active.end());
             auto later = std::ranges::subrange(following, active.end()) | std::views::transform(&Settings::changes) | std::views::join;
             const auto successor = std::ranges::find_if(later, std::bind_front(&Change::matches, std::cref(current)));
-            const auto undone = successor == later.end() ? values::pooled_catch(values::outcome_of, current.undo) : values::all().transform([&] { successor->undo = std::move(current.undo); });
+            const auto undone =
+                successor == later.end() ? values::pooled_catch(values::outcome_of, current.undo) : all<values::Rhino_error>().transform([&] { successor->undo = std::move(current.undo); });
             return result ? undone : result;
         };
-        const auto outcome = std::ranges::fold_left(changes | std::views::reverse, values::all(), revert);
+        const auto outcome = std::ranges::fold_left(changes | std::views::reverse, all<values::Rhino_error>(), revert);
         changes.clear();
         std::erase(active, this);
         return outcome;
@@ -80,8 +87,8 @@ struct Settings {
         const auto serial = target.RuntimeSerialNumber();
         changes.emplace_back(field, serial, [serial, undo = std::move(revert)] {
             return borrowed(std::remove_reference_t<decltype(target)>::FromRuntimeSerialNumber(serial))
-                .transform([&](auto& host) { return values::build_from([&] { return std::invoke(undo, host); }); })
-                .value_or(values::all());
+                .transform([&](auto& host) { return build_from<values::Rhino_error>([&] { return std::invoke(undo, host); }); })
+                .value_or(all<values::Rhino_error>());
         });
     }
 
@@ -99,11 +106,11 @@ auto resolve_viewport(std::uint32_t document, const rhino_uuid& id) -> std::expe
     const auto find_by_id = [&] {
         const auto wanted = std::bit_cast<ON_UUID>(id);
         return values::require_main_thread()
-            .and_then([&] { return values::require(!ON_UuidIsNil(wanted), values::Rhino_error::invalid); })
-            .and_then([&] { return values::present(CRhinoViewport::FromViewportId(wanted), values::Rhino_error::missing); })
+            .and_then([&] { return require(!ON_UuidIsNil(wanted), values::Rhino_error::invalid); })
+            .and_then([&] { return present(CRhinoViewport::FromViewportId(wanted), values::Rhino_error::missing); })
             .and_then([&](const CRhinoViewport& view) {
                 return viewport_at(view.DocumentRuntimeSerialNumber(), id).and_then([&](const CRhinoViewport& live) {
-                    return values::present(&live == &view ? &live : nullptr, values::Rhino_error::missing);
+                    return present(&live == &view ? &live : nullptr, values::Rhino_error::missing);
                 });
             });
     };
@@ -121,10 +128,10 @@ auto viewport_in(const CRhinoDoc& document, const rhino_uuid& id) -> std::expect
         const auto found = std::ranges::find(views, wanted, &CRhinoViewport::ViewportId);
         return found == views.end() ? std::nullopt : std::optional<const CRhinoViewport&>{*found};
     };
-    return values::require(!ON_UuidIsNil(wanted), values::Rhino_error::invalid).and_then([&] { return values::require(!document.IsClosing(), values::Rhino_error::missing); }).and_then([&] {
+    return require(!ON_UuidIsNil(wanted), values::Rhino_error::invalid).and_then([&] { return require(!document.IsClosing(), values::Rhino_error::missing); }).and_then([&] {
         const auto viewport = borrowed(document.ViewportFromId(wanted));
         const bool matches = viewport && viewport->ViewportId() == wanted && viewport->DocumentRuntimeSerialNumber() == document.RuntimeSerialNumber();
-        return values::present(matches ? viewport : find_detail_viewport(), values::Rhino_error::missing);
+        return present(matches ? viewport : find_detail_viewport(), values::Rhino_error::missing);
     });
 }
 
@@ -133,53 +140,42 @@ auto viewport_at(std::uint32_t document, const rhino_uuid& id) -> std::expected<
 }
 
 auto writable_viewport_at(std::uint32_t document, const rhino_uuid& id) -> std::expected<std::reference_wrapper<CRhinoViewport>, values::Rhino_error> {
-    return viewport_at(document, id).and_then([](const CRhinoViewport& view) static { return values::present(viewport_of(view.RuntimeSerialNumber()), values::Rhino_error::missing); });
+    return viewport_at(document, id).and_then([](const CRhinoViewport& view) static { return present(viewport_of(view.RuntimeSerialNumber()), values::Rhino_error::missing); });
 }
 
 // --- [EDITS]
 
 auto set_camera(CRhinoViewport& viewport, ON_Viewport camera, const ON_UUID& id, const ON_3dPoint& target, bool record) -> std::expected<void, values::Rhino_error> {
     camera.ChangeViewportId(id);
-    return values::require(viewport.SetVP(camera, BOOL32{0}, static_cast<BOOL32>(record)), values::Rhino_error::declined).transform([&] { viewport.SetTarget(target, BOOL32{0}, BOOL32{0}); });
+    return require(viewport.SetVP(camera, BOOL32{0}, static_cast<BOOL32>(record)), values::Rhino_error::declined).transform([&] { viewport.SetTarget(target, BOOL32{0}, BOOL32{0}); });
 }
 
 namespace {
 
 auto edit_viewport(CRhinoViewport& viewport, const rhino_viewport_edit& edit) -> std::expected<void, values::Rhino_error> {
     const auto restore = [&viewport](const CRhinoViewport& snapshot) {
-        return values::require(snapshot.View().m_vp.IsValid(), values::Rhino_error::invalid).and_then([&] {
+        return require(snapshot.View().m_vp.IsValid(), values::Rhino_error::invalid).and_then([&] {
             const ON_UUID identity = viewport.ViewportId();
             ON_3dmView state{snapshot.View()};
             state.m_vp.ChangeViewportId(identity);
             viewport.SetView(state);
-            return values::require(viewport.ViewportId() == identity, values::Rhino_error::mismatched);
+            return require(viewport.ViewportId() == identity, values::Rhino_error::mismatched);
         });
     };
     const auto place = [&](const ON_Viewport& camera) {
-        return values::require(camera.IsValid() && camera.TargetPoint().IsValid(), values::Rhino_error::invalid).and_then([&] {
+        return require(camera.IsValid() && camera.TargetPoint().IsValid(), values::Rhino_error::invalid).and_then([&] {
             return set_camera(viewport, camera, viewport.ViewportId(), camera.TargetPoint(), edit.records_projection);
         });
     };
-    const auto show_z_axis = [&viewport](bool visible) {
-        const auto shown = [&] { return viewport.View().m_bShowConstructionZAxis == visible; };
-        const auto show = [&] {
-            ON_3dmView changed{viewport.View()};
-            changed.m_bShowConstructionZAxis = visible;
-            viewport.SetView(changed);
-            return shown();
-        };
-        return values::require(shown() || show(), values::Rhino_error::declined);
-    };
-    const auto apply = [](auto stated, auto change) static { return stated.transform(change).value_or(values::all()); };
-    return apply(borrowed(edit.state), restore).and_then([&] { return apply(borrowed(edit.projection), place); }).and_then([&] { return apply(borrowed(edit.construction_z_axis), show_z_axis); });
+    const auto apply = [](auto stated, auto change) static { return stated.transform(change).value_or(all<values::Rhino_error>()); };
+    return apply(borrowed(edit.state), restore).and_then([&] { return apply(borrowed(edit.projection), place); });
 }
 
 }
 
-extern "C" rhino_status rhino_viewport_edit_apply(uint32_t document, rhino_uuid viewport, const rhino_viewport_edit* edit) noexcept {
-    return values::boundary(
-        [document, &viewport](
-            const rhino_viewport_edit& stated) { return writable_viewport_at(document, viewport).and_then([&stated](CRhinoViewport& found) { return edit_viewport(found, stated); }); },
+extern "C" rhino_status rhino_viewport_edit_apply(CRhinoViewport* viewport, const rhino_viewport_edit* edit) noexcept {
+    return values::boundary([](CRhinoViewport& target, const rhino_viewport_edit& stated) static { return values::require_main_thread().and_then([&] { return edit_viewport(target, stated); }); },
+        borrowed(viewport),
         borrowed(edit));
 }
 
@@ -203,7 +199,7 @@ auto set_objects(Settings& held, CRhinoDisplayPipeline& pipeline, const rhino_vi
                 const auto resolved = draw_list(prior);
                 const ObjectArray empty;
                 target.SetCustomDrawList(resolved ? *resolved : empty);
-                return values::all(resolved);
+                return all(resolved);
             });
             pipeline.SetCustomDrawList(listed);
         });
@@ -219,15 +215,15 @@ auto change_settings(Settings& held, CRhinoViewport& viewport, const rhino_viewp
         case rhino_viewport_flags_level_of_detail:
             return pipeline([&](CRhinoDisplayPipeline& target) {
                 held.remember(field, target, [level = target.m_nLOD](CRhinoDisplayPipeline& host) {
-                    return values::require(level == 0U ? host.ResetLevelOfDetail() : host.SetLevelOfDetail(level), values::Rhino_error::declined);
+                    return require(level == 0U ? host.ResetLevelOfDetail() : host.SetLevelOfDetail(level), values::Rhino_error::declined);
                 });
-                return values::require(target.SetLevelOfDetail(request.level_of_detail), values::Rhino_error::declined);
+                return require(target.SetLevelOfDetail(request.level_of_detail), values::Rhino_error::declined);
             });
         case rhino_viewport_flags_samples:
             return pipeline([&](CRhinoDisplayPipeline& target) {
-                return values::present(target.Engine(), values::Rhino_error::declined).and_then([&](CRhinoDisplayEngine& engine) {
+                return present(target.Engine(), values::Rhino_error::declined).and_then([&](CRhinoDisplayEngine& engine) {
                     const auto write = [identity = &engine](CRhinoDisplayPipeline& host, int samples) {
-                        return values::require(host.Engine() == identity && identity->SetMultiSampleMode(samples), values::Rhino_error::declined);
+                        return require(host.Engine() == identity && identity->SetMultiSampleMode(samples), values::Rhino_error::declined);
                     };
                     return held.apply(field, target, engine.GetMultiSampleMode(), write, request.samples);
                 });
@@ -250,7 +246,7 @@ auto change_settings(Settings& held, CRhinoViewport& viewport, const rhino_viewp
         case rhino_viewport_flags_frame_rate:
             return pipeline([&](CRhinoDisplayPipeline& target) {
                 return values::positive(request.frame_rate).and_then([&](double rate) {
-                    const auto write = [](CRhinoDisplayPipeline& host, double value) static { return values::require(host.SetDesiredFrameRate(value), values::Rhino_error::declined); };
+                    const auto write = [](CRhinoDisplayPipeline& host, double value) static { return require(host.SetDesiredFrameRate(value), values::Rhino_error::declined); };
                     return held.apply(field, target, target.m_dDesiredFrameRate, write, rate);
                 });
             });
@@ -258,7 +254,7 @@ auto change_settings(Settings& held, CRhinoViewport& viewport, const rhino_viewp
             return pipeline([&](CRhinoDisplayPipeline& target) {
                 held.remember(field, target, [enabled = target.DynamicDisplayDowngradeEnabled()](CRhinoDisplayPipeline& host) { host.EnableDynamicDisplayDowngrade(enabled); });
                 target.EnableDynamicDisplayDowngrade(request.downgrade);
-                return values::all();
+                return all<values::Rhino_error>();
             });
         case rhino_viewport_flags_none:
             return {};
@@ -287,11 +283,11 @@ auto apply_settings(Displays& displays, const rhino_viewport_settings& settings)
 namespace {
 
 auto match_perspective(std::uint32_t serial, std::span<const rhino_point> world, std::span<const rhino_screen_point> screen) -> std::expected<ON_Viewport, values::Rhino_error> {
-    return values::require(screen.size() >= 6U, values::Rhino_error::out_of_range).and_then([&] {
-        return values::build_from(
+    return require(screen.size() >= 6U, values::Rhino_error::out_of_range).and_then([&] {
+        return build_from(
             [](CRhinoView& view, const ON_SimpleArray<POINT>& pixels, const ON_SimpleArray<ON_3dPoint>& points) static -> std::expected<ON_Viewport, values::Rhino_error> {
-                return values::require(std::ranges::all_of(points, &ON_3dPoint::IsValid), values::Rhino_error::invalid).and_then([&] {
-                    return values::filled(ON_3dmView{}, values::Rhino_error::declined, [&](ON_3dmView& matched) {
+                return require(std::ranges::all_of(points, &ON_3dPoint::IsValid), values::Rhino_error::invalid).and_then([&] {
+                    return filled(ON_3dmView{}, values::Rhino_error::declined, [&](ON_3dmView& matched) {
                         return RhinoPerspectiveMatch(&view, pixels, points, matched);
                     }).transform([](const ON_3dmView& matched) static { return matched.m_vp; });
                 });
@@ -308,7 +304,7 @@ extern "C" rhino_status rhino_perspective_match(uint32_t view, const rhino_point
     return values::boundary(
         [=](ON_Viewport& target) {
             return values::require_main_thread()
-                .and_then([=] { return values::build_from(std::bind_front<match_perspective>(view), values::elements_of(world, count), values::elements_of(screen, count)); })
+                .and_then([=] { return build_from(std::bind_front<match_perspective>(view), values::elements_of(world, count), values::elements_of(screen, count)); })
                 .transform([&target](const ON_Viewport& matched) { target = matched; });
         },
         borrowed(viewport));

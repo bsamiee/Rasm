@@ -19,6 +19,7 @@ extension parameter_unit {
         case parameter_unit_pascal: UnitPressure.newtonsPerMetersSquared
         case parameter_unit_kelvin: UnitTemperature.kelvin
         case parameter_unit_joule: UnitEnergy.joules
+        case parameter_unit_lux: UnitIlluminance.lux
         default: nil
         }
     }

@@ -83,6 +83,10 @@ auto page_key(constant Material_pages& table, const uint object, const Surface_l
     return object * table.count + held.before + within.y * held.pages.x + within.x + 1U;
 }
 
+auto supplied_at(constant Material_supply* const rows, constant Material_pages& table, const float2 at) {
+    return Supplies{rows, [=, &table](const metal_table_texture map) { return held_lanes(bilinear(map, at / float2(table.size) * float2(texture_extent(map)), table.across, table.down)); }};
+}
+
 auto note_key(device metal::atomic_uint* const keys, const uint key) -> void {
     const uint first = mixed_word(key);
     fold(
@@ -196,12 +200,12 @@ auto note_key(device metal::atomic_uint* const keys, const uint key) -> void {
 
 [[kernel]] void material_pages_opened(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const metal::texture2d<float, metal::access::sample> heights [[texture(1)]],
-    const metal::texture2d<float, metal::access::sample> mesh [[texture(2)]],
     constant Relief_sky_view& settings [[buffer(0)]],
     const device Material_page* pages [[buffer(1)]],
     constant Material_pages& table [[buffer(material_pages_buffer)]],
     const device Material_listed* listed [[buffer(material_listed_buffer)]],
-    const device uint* slots [[buffer(material_slots_buffer)]]) {
+    const device uint* slots [[buffer(material_slots_buffer)]],
+    constant Material_supply* supplies [[buffer(material_supplies_buffer), function_constant(material_has_supplies)]]) {
     const Page_texel own = Page_texel::under(pages, grid_position());
     const Prepared_pages prepared{table, listed, slots, own.page.object};
     const float2 texel(own.page.texel);
@@ -212,22 +216,20 @@ auto note_key(device metal::atomic_uint* const keys, const uint key) -> void {
     const auto sampled = [&](const float2 offset, const float level) { return prepared.height(heights, own.at + offset * texel, float(own.page.level) + level); };
     const float4 sky = sky_view(
         safe_div(height_slope(height), texel), settings.slices, [&](const float2 along, const float tangent) { return horizon_slope(sampled, texel, settings, height(int2(0)), along, tangent); });
-    const float open = metal::is_null_texture(mesh) ? 1.0F : spanning_value(mesh, table, own.at).z;
-    output.write(float4(raster_up(sky.xyz), sky.w * open), own.stored);
+    output.write(supplied_at(supplies, table, own.at).sky(float4(raster_up(sky.xyz), sky.w)), own.stored);
 }
 
 [[kernel]] void material_pages_curved(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const metal::texture2d<float, metal::access::read> heights [[texture(1)]],
-    const metal::texture2d<float, metal::access::sample> mesh [[texture(2)]],
     constant Relief_curvature& settings [[buffer(0)]],
     const device Material_page* pages [[buffer(1)]],
     constant Material_pages& table [[buffer(material_pages_buffer)]],
     const device Material_listed* listed [[buffer(material_listed_buffer)]],
-    const device uint* slots [[buffer(material_slots_buffer)]]) {
+    const device uint* slots [[buffer(material_slots_buffer)]],
+    constant Material_supply* supplies [[buffer(material_supplies_buffer), function_constant(material_has_supplies)]]) {
     const Page_texel own = Page_texel::under(pages, grid_position());
     const Prepared_pages prepared{table, listed, slots, own.page.object};
     const Dual<2> relief = prepared.duals(heights, own.at, metal::max(prepared.level_of(settings.radius), float(own.page.level)))[0];
     const auto [convexity, axis] = principal_curvature(relief, float2(1.0F));
-    const float2 body = metal::is_null_texture(mesh) ? float2(0.0F) : spanning_value(mesh, table, own.at).xy;
-    output.write(float4(combine_curvatures(convexity, body), axis), own.stored);
+    output.write(float4(supplied_at(supplies, table, own.at).convexity(convexity, settings.radius), axis), own.stored);
 }

@@ -10,6 +10,7 @@ using Rasm.Editing.Values;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
 using Rasm.Typography;
+using Rasm.Unicode;
 using SkiaSharp;
 
 namespace Rasm.Skia.AppKit;

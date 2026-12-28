@@ -24,7 +24,7 @@ internal sealed partial class LayerReader {
 
     private static ChannelNaming Layers(string beauty, string depth, string position, Matrix4x4 fromZUp, Matrix4x4 viewAxes)
         => new(beauty, role => RenderGuide.For(role).Map(guide => guide.Map(depth: depth, normal: nameof(RenderGuide.Normal), albedo: "DiffCol", objectId: "IndexOB", materialId: "IndexMA")).IfNone(role.ToString),
-            position, nameof(FramePlaneKind.InverseDepth), fromZUp, viewAxes) { MatteLayer = static role => RenderGuide.For(role).Map(static guide => guide.Channel.Channel.ToString()).IfNone(role.ToString) };
+            position, nameof(FrameLayerKind.InverseDepth), fromZUp, viewAxes) { MatteLayer = static role => RenderGuide.For(role).Map(static guide => guide.Channel.Channel.ToString()).IfNone(role.ToString) };
 }
 
 [SmartEnum<string>]

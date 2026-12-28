@@ -4,7 +4,7 @@ from collections.abc import Callable, Collection, Iterable, Mapping
 import copy
 from functools import cached_property, lru_cache, partial
 from itertools import chain, starmap
-from typing import Annotated, Final
+from typing import Annotated, Final, override
 
 import bpy
 from expression import Error, Ok, option, snd
@@ -24,14 +24,14 @@ from rasm.rasters.analysis import temporal
 from rasm.rasters.analysis.temporal import TemporalFrame
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
-from rasm.render.cameras.views import view_cameras
+from rasm.render.cameras import view_cameras
 from rasm.render.execution.replay import COLOR_PASS, LayerPasses, MOTION_PASS, PassSource, ScenePasses, Tile
 from rasm.render.paths.templates import OutputPath, ScenePaths
 from rasm.render.queues.plans import JobScope, Plan, ranged, scene_of
-from rasm.render.resolution.regions import Framing
+from rasm.render.resolution.framing import Framing
 from rasm.render.view_layers.selection import layer_of, rendered_layers
 from rasm.render_jobs.outputs import NumberKey
-from rasm.render_jobs.queues.inventory import Frames, JobCamera
+from rasm.render_jobs.queues.jobs import Frames, JobCamera
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -43,16 +43,19 @@ class FollowUpSettings(bpy.types.PropertyGroup):
 
     enabled: Annotated[bool, bpy.props.BoolProperty(name="Enabled", description="Queue temporal denoise after the regular delivery")]
 
+    def blended(self, center: TemporalFrame, previous: TemporalFrame | None, following: TemporalFrame | None, /) -> Outcome[NDArray[numpy.float32]]:
+        """Returns the picture of a frame made from it and those beside it, which each form states."""
+        raise NotImplementedError(type(self), center, previous, following)
 
-class FollowUp[G: FollowUpSettings](msgspec.Struct, frozen=True, kw_only=True, dict=True):
-    """Plans temporal deliveries and binds the reconstruction to the job scene's settings."""
+
+class FollowUp(msgspec.Struct, frozen=True, kw_only=True, dict=True):
+    """Second delivery of each job, a frame at a time from the frames beside it, as the settings of the job's scene state."""
 
     key: Identifier
-    form: type[G]
-    blended: Callable[[G, TemporalFrame, TemporalFrame | None, TemporalFrame | None], Outcome[NDArray[numpy.float32]]]
+    form: type[FollowUpSettings]
 
     @cached_property
-    def settings(self) -> Attachment[G]:
+    def settings(self) -> Attachment[FollowUpSettings]:
         """Scene settings for this follow-up."""
         return Attachment(key=self.key, form=self.form, owner=bpy.types.Scene)
 
@@ -63,14 +66,14 @@ class FollowUp[G: FollowUpSettings](msgspec.Struct, frozen=True, kw_only=True, d
 
     def blended_frame(self, addon: Addon, scene: bpy.types.Scene, center: TemporalFrame, previous: TemporalFrame | None, following: TemporalFrame | None) -> Outcome[NDArray[numpy.float32]]:
         """Reconstructs the current layer and view from the available neighbors."""
-        return self.settings.read(addon, scene).bind(lambda settings: self.blended(settings, center, previous, following))
+        return self.settings.read(addon, scene).bind(lambda settings: settings.blended(center, previous, following))
 
     def planned(self, addon: Addon, plan: Plan) -> Outcome[Plan]:
         """Declares producer and delivery scopes without writing authored scene data."""
         day = plan.moment.astimezone().date()
 
         def scoped(index: int, scope: JobScope, scene: bpy.types.Scene) -> Outcome[tuple[JobScope, ...]]:
-            def enabled(settings: G) -> Outcome[tuple[JobScope, ...]]:
+            def enabled(settings: FollowUpSettings) -> Outcome[tuple[JobScope, ...]]:
                 if not settings.enabled:
                     return Ok((scope,))
                 frames = scope.frames or ranged(scene)
@@ -109,6 +112,10 @@ class TemporalDenoise(FollowUpSettings):
     value: Annotated[float, bpy.props.FloatProperty(name="Value Threshold", description="Value distance zeroing neighbor weight", min=0.0, default=DEFAULTS.value)]
     max_weight: Annotated[float, bpy.props.FloatProperty(name="Max Weight", description="Largest share per neighbor frame", min=0.0, max=1 / 3, default=DEFAULTS.max_weight)]
     tolerance: Annotated[float, bpy.props.FloatProperty(name="Motion Tolerance", description="Allowed reverse-motion error in pixels", min=0.0, default=DEFAULTS.tolerance)]
+
+    @override
+    def blended(self, center: TemporalFrame, previous: TemporalFrame | None, following: TemporalFrame | None, /) -> Outcome[NDArray[numpy.float32]]:
+        return temporal.reconstruct(temporal.TemporalDenoise(**{field: getattr(self, field) for field in temporal.TemporalDenoise.__struct_fields__}), center, previous, following)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -219,15 +226,9 @@ def reconstructed(passes: PassSource, blend: Blend, /, *, scene: str, frames: Fr
     return read
 
 
-def denoised(settings: TemporalDenoise, center: temporal.TemporalFrame, previous: temporal.TemporalFrame | None, following: temporal.TemporalFrame | None) -> Outcome[NDArray[numpy.float32]]:
-    """Reconstructs the center frame with the selected scene settings."""
-    parameters = temporal.TemporalDenoise(**{field: getattr(settings, field) for field in temporal.TemporalDenoise.__struct_fields__})
-    return temporal.reconstruct(parameters, center, previous, following)
-
-
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-temporal_denoise: Final = FollowUp(key="temporal_denoise", form=TemporalDenoise, blended=denoised)
+temporal_denoise: Final = FollowUp(key="temporal_denoise", form=TemporalDenoise)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

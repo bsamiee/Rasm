@@ -33,7 +33,7 @@ struct ImageUpscalerTests {
         }
         let enlarged = try await upscaler.upscale(CIImage(cgImage: picture.image()))
         expectNoDifference(enlarged.extent.size, CGSize(width: picture.width * factor, height: picture.height * factor))
-        let reduced = try await RasterRevision(enlarged).preview(maximumPixelDimension: picture.width)
+        let reduced = try await RasterRevision(enlarged).preview(longestSide: picture.width)
         try Raster(reduced).expect(matches: picture, within: 16)
     }
 }

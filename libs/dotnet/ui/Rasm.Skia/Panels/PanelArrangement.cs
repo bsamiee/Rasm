@@ -6,7 +6,6 @@ using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
-using Rasm.Skia.Controls.Navigation;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Sessions;
@@ -29,7 +28,7 @@ internal sealed record EdgeHandle : View.Component {
         return state == PanelState.Closed ? Empty : Buttons.Pressable([CommandAppearance.Chevron(context.RightToLeft ? toward with { X = toward.X.Complement } : toward)],
             Panel.Settable ? Some<Interaction>(new Interaction.Press(_ => Panel.Write(EditPhase.Commit, collapsed ? PanelState.Docked : PanelState.Collapsed))) : None,
             new AccessibilityProperties { Label = Readout.Words.Write(context.Format.Culture, collapsed ? "Panel.Show" : "Panel.Hide"), Expanded = !collapsed },
-            DisclosureState.Marks(collapsed, Panel.Settable), StyleRole.EdgeHandle) with { Key = Panel.Key };
+            collapsed ? [StyleState.Chosen] : [], StyleRole.EdgeHandle) with { Key = Panel.Key };
     }
 }
 

@@ -3,11 +3,11 @@
 from collections.abc import Callable
 from contextlib import ExitStack
 from enum import auto, Enum
-from functools import cached_property
+from functools import cached_property, partial
 from typing import Annotated, ClassVar, Final
 
 import bpy
-from expression import Error, Ok, option
+from expression import Ok, option
 import msgspec
 
 from rasm.addons.addon import Addon
@@ -15,43 +15,38 @@ from rasm.addons.layout.buttons import Button
 from rasm.addons.layout.forms import Form
 from rasm.addons.layout.items import Layout
 from rasm.addons.layout.presets import PresetList
-from rasm.addons.lifecycle.callbacks import Startup
 from rasm.addons.menus import Menu
 from rasm.addons.operators.dialogs import Popup
 from rasm.addons.operators.operator import Call, Operator, with_service
 from rasm.addons.operators.results import Finished
 from rasm.addons.panels import Panel
 from rasm.addons.registration.declarations import Declaration, Declarations
-from rasm.addons.settings.attachments import Attached, Attachment, RetentionSettings
+from rasm.addons.settings.attachments import Attachment, RetentionSettings
 from rasm.addons.settings.preferences import Preference
 from rasm.addons.settings.presets import Preset
-from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.scopes import Scenes
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna import conditions
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member
+from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.datablocks.snapshots.recovery import RevertibleEdit
-from rasm.records.faults import accumulated, combined, Fault, Outcome
+from rasm.records.faults import combined, completed, Outcome
 from rasm.records.hashes import content_hash
 from rasm.records.history import Retention
 from rasm.records.transactions import commit
 from rasm.render.capture.results import RENDERS
 from rasm.render.capture.slots import added_slot
-from rasm.render.execution.render import render_scope, RenderCall
-from rasm.render.execution.renderers import NATIVE_RENDERER, Renderer
+from rasm.render.execution.render import NATIVE_RENDERER, render_scope, RenderCall, Renderer
 from rasm.render.files.controls import FileOutputs, PassRouting
 from rasm.render.files.written import Written
 from rasm.render.paths.templates import OutputPath, ScenePaths
-from rasm.render.resolution.controls import FrameSize
-from rasm.render.resolution.overscan import remove_overscan
 from rasm.render.view_layers.selection import layer_of
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-RENDER_HISTORY: Final = Preference(key="render_history", form=RetentionSettings)
+RENDER_HISTORY: Final = Preference("render_history", RetentionSettings)
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -92,23 +87,6 @@ class RenderOverride(bpy.types.PropertyGroup):
     catcher: Annotated[bool, bpy.props.BoolProperty(name="Shadow Catcher")]
 
 
-class RenderBinding(msgspec.Struct, frozen=True):
-    """Override store, pass routing, and recovery one render binds."""
-
-    held: Attached[RenderOverride]
-    routing: PassRouting
-    recovery: RevertibleEdit
-
-    def restored(self, scene: bpy.types.Scene) -> Outcome[None]:
-        """Reverts scene overrides once its render finishes, then reconciles pass routing to the restored settings."""
-        addon = self.routing.addon
-
-        def rerouted() -> Outcome[None]:
-            return self.routing.reconciled(scene, ScenePaths.path(addon, scene)).map(lambda _: None)
-
-        return combined(remove_overscan(scene, addon.manifest.id), self.recovery.revert(scene)).bind(lambda grown, set_up: rerouted() if grown or set_up else Ok(None))
-
-
 class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Render operators with temporary scene overrides, each render running through `render`."""
 
@@ -117,127 +95,73 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     presets: ClassVar[Preset[Snapshot]] = Preset(key="render_override", decoder=msgspec.json.Decoder(Snapshot))
     bakes: ClassVar[Preset[Snapshot]] = Preset(key="bake", decoder=msgspec.json.Decoder(Snapshot))
     bake_presets: ClassVar[Menu] = PresetList.settings(bakes, Scenes(), ("render.bake",)).menu()
-    prerequisites: ClassVar[tuple[Declaration, ...]] = (override, RENDER_HISTORY, RENDERS, FrameSize.attachment, *FileOutputs.prerequisites)
+    prerequisites: ClassVar[tuple[Declaration, ...]] = (override, RENDER_HISTORY, RENDERS, *FileOutputs.prerequisites)
 
     # --- [COMMANDS]
 
     @cached_property
     def rendering(self) -> Operator[Launch]:
-        """Slot render command binding overrides on call."""
-        return Operator.of(Launch, invoke=Popup[Launch].dialog(), options=frozenset())(with_service(self.bound, self.render_slot))
+        """Command that renders into a slot with the overrides of the scene."""
+        return Operator.of(Launch, invoke=Popup[Launch].dialog(), options=frozenset())(with_service(FileOutputs.bound, self.render_slot))
 
     @cached_property
     def viewporting(self) -> Operator[Launch]:
-        """Viewport render command binding overrides on call."""
-        return Operator.of(
-            Launch,
-            invoke=Popup[Launch].dialog(),
-            options=frozenset(),
-            condition=conditions.Equals(descriptor=Descriptor(root=bpy.types.SpaceView3D, prop=bpy.types.Space.bl_rna.properties["type"]), accepted=("VIEW_3D",)),
-        )(with_service(self.bound, self.render_viewport))
+        """Command that renders the 3D View with the overrides of the scene."""
+        in_viewport = conditions.Equals(descriptor=Descriptor(root=bpy.types.SpaceView3D, prop=bpy.types.Space.bl_rna.properties["type"]), accepted=("VIEW_3D",))
+        return Operator.of(Launch, invoke=Popup[Launch].dialog(), options=frozenset(), condition=in_viewport)(with_service(FileOutputs.bound, self.render_viewport))
 
-    # --- [OVERRIDES]
-
-    def bound(self, addon: Addon) -> Outcome[RenderBinding]:
-        """Binds override store, frame size, pass routing, and recovery."""
-        return combined(self.override.bound(addon), FileOutputs.bound(addon)).map(lambda override, routing: RenderBinding(override, routing, RevertibleEdit.of(addon.manifest.id, "render_restore")))
-
-    def render_slot(self, bound: RenderBinding, call: Call[Launch]) -> Outcome[Finished]:
+    def render_slot(self, outputs: PassRouting, call: Call[Launch]) -> Outcome[Finished]:
         """Renders into the chosen slot under temporary scene overrides."""
 
-        def rendered(addon: Addon, scene: bpy.types.Scene, options: RenderCall) -> Outcome[tuple[Written, ...]]:
-            return self.render.render(scene, options, namespace=addon.manifest.id, finished=RENDERS[addon].delivery(scene, layers=options.layers))
+        def rendered(scene: bpy.types.Scene, part: RenderCall) -> Outcome[tuple[Written, ...]]:
+            return self.render.render(scene, part, namespace=call.addon.manifest.id, finished=RENDERS[call.addon].delivery(scene, layers=part.layers))
 
-        return self.launched(bound, call, rendered, call.properties.layer if call.properties.use_layer else None)
+        return self._launched(outputs, call, rendered, call.properties.layer if call.properties.use_layer else None)
 
-    def render_viewport(self, bound: RenderBinding, call: Call[Launch]) -> Outcome[Finished]:
+    def render_viewport(self, outputs: PassRouting, call: Call[Launch]) -> Outcome[Finished]:
         """Renders the 3D view under temporary scene overrides."""
 
-        def viewport(addon: Addon, scene: bpy.types.Scene, options: RenderCall) -> Outcome[None]:
-            with render_scope(scene, options) as ready:
-                return ready.bind(lambda _: call_operator(bpy.ops.render.opengl, {"animation": options.frames is not None, "write_still": options.frames is None and bool(options.write)})).bind(
-                    lambda _: RENDERS[addon].read_active(scene, viewport_effects(call.context, scene))
-                )
+        def viewport(scene: bpy.types.Scene, part: RenderCall) -> Outcome[None]:
+            with render_scope(scene, part) as ready:
+                shown = ready.bind(lambda _: call_operator(bpy.ops.render.opengl, {"animation": part.frames is not None, "write_still": part.frames is None and bool(part.write)}))
+                return shown.bind(lambda _: RENDERS[call.addon].read_active(scene, viewport_effects(call.context, scene)))
 
-        return self.launched(bound, call, viewport, None)
+        return self._launched(outputs, call, viewport, None)
 
-    def launched(self, bound: RenderBinding, call: Call[Launch], render: Callable[[Addon, bpy.types.Scene, RenderCall], Outcome[object]], chosen: str | None) -> Outcome[Finished]:
-        """Renders into chosen slot under temporary overrides, their prior values recorded first, restoring them once the render ends, refusing a scene holding the overrides of an unfinished render."""
-        addon, record = call.addon, call.properties
+    def _launched(self, outputs: PassRouting, call: Call[Launch], render: Callable[[bpy.types.Scene, RenderCall], Outcome[object]], chosen: str | None, /) -> Outcome[Finished]:
+        """Sets the scene up as its settings and overrides state, renders it, and gives everything back before it answers. A slot added for the render stays once it holds one."""
+        addon, launch = call.addon, call.properties
 
-        def scene_render(scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> Outcome[Finished]:
-            member = chosen or scene.name
+        def started(scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> Outcome[Finished]:
+            member, animation = chosen or scene.name, range(scene.frame_start, scene.frame_end + 1, max(1, scene.frame_step))
+            part = RenderCall(frames=animation if launch.animation else None, write=None if launch.animation else launch.write_still, layers=None if chosen is None else (chosen,))
 
-            def prepared(captured: Snapshot, path: OutputPath) -> Outcome[None]:
-                override = bound.held.struct(scene)
-                presets = self.presets.loaded(addon, override.preset).map(lambda snapshot: (snapshot,)) if override.use_preset else Ok(())
-                writes = (
-                    *((scene, snapshot) for snapshot in presets.default_value(())),
-                    (scene, Snapshot.of(bpy.types.Scene, {"render.use_stamp_note": True, "render.stamp_note_text": f"{member} v{path.version} {content_hash(Snapshot, captured).hex()}"})),
-                    *(
-                        (
-                            item,
-                            Snapshot.of(
-                                bpy.types.Object,
-                                ({"is_shadow_catcher": True} if override.catcher else {})
-                                if item.select_get(view_layer=layer)
-                                else {"is_holdout": True}
-                                if Isolation[override.isolation] is Isolation.HOLDOUT
-                                else {"visible_camera": False},
-                            ),
-                        )
-                        for item in (scene.objects if override.use_isolation else ())
-                    ),
-                )
-                return (
-                    presets
-                    .bind(lambda _: bound.recovery.apply(scene, writes))
-                    .bind(lambda _: bound.routing.reconciled(scene, Ok(path)))
-                    .bind(lambda _: FrameSize.grow(addon, scene))
-                    .map(lambda _: None)
-                )
+            def overridden(held: ExitStack, override: RenderOverride, captured: Snapshot, path: OutputPath) -> Outcome[OutputPath]:
+                note = {"render.use_stamp_note": True, "render.stamp_note_text": f"{member} v{path.version} {content_hash(Snapshot, captured).hex()}"}
+                others = {"is_holdout": True} if Isolation[override.isolation] is Isolation.HOLDOUT else {"visible_camera": False}
+                chosen_values = {"is_shadow_catcher": True} if override.catcher else {}
+                isolated = ((item, chosen_values if item.select_get(view_layer=layer) else others) for item in (scene.objects if override.use_isolation else ()))
+                preset = self.presets.loaded(addon, override.preset).bind(lambda values: values.apply(scene, scope=held).outcome) if override.use_preset else Ok(None)
+                return preset.bind(lambda _: completed(write(owner, values, scope=held) for owner, values in ((scene, note), *isolated) if values)).map(lambda _: path)
 
-            def rendered_call(_: None) -> Outcome[None]:
-                frames = range(scene.frame_start, scene.frame_end + 1, max(1, scene.frame_step)) if record.animation else None
-                return render(addon, scene, RenderCall(frames=frames, write=None if record.animation else record.write_still, layers=None if chosen is None else (chosen,))).map(lambda _: None)
+            def slotted(rollback: ExitStack, path: OutputPath) -> Outcome[None]:
+                return added_slot(rollback, scene, f"{member} v{path.version}") if TargetSlot[launch.slot] is TargetSlot.SNAPSHOT else Ok(None)
 
-            def slotted(title: str) -> Outcome[None]:
-                return added_slot(rollback, scene, title) if TargetSlot[record.slot] is TargetSlot.SNAPSHOT else Ok(None)
+            with call.context.temp_override(scene=scene, view_layer=layer), ExitStack() as held, ExitStack() as rollback:
+                read = combined(self.override.read(addon, scene), Snapshot.capture(scene, owned=addon.owns), ScenePaths.path(addon, scene))
+                ready = read.bind(partial(overridden, held)).bind(lambda path: outputs.set_up(scene, path, scope=held).bind(lambda _: slotted(rollback, path)))
+                return commit(ready.bind(lambda _: render(scene, part)).map(lambda _: Finished()), rollback)
 
-            with ExitStack() as rollback, ExitStack() as recovery:
-                recovery.callback(addon.log.logging_faults(bound.restored), scene)
-                outcome = (
-                    combined(Snapshot.capture(scene, owned=addon.owns), ScenePaths.path(addon, scene))
-                    .bind(lambda captured, path: prepared(captured, path).bind(lambda _: slotted(f"{member} v{path.version}")))
-                    .bind(rendered_call)
-                )
-                recovery.pop_all()
-                return commit(combined(outcome, bound.restored(scene)).map(lambda *_: Finished()), rollback)
+        def within(scene: bpy.types.Scene) -> Outcome[Finished]:
+            return (context_member(call.context, bpy.types.ViewLayer) if chosen is None else layer_of(scene, chosen)).bind(partial(started, scene))
 
-        def checked(scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> Outcome[Finished]:
-            return bound.recovery.pending(scene).bind(lambda held: Error(Fault.of(BlenderReason.TAKEN, scene, member=bound.recovery.name)) if held else scene_render(scene, layer))
-
-        def selected(scene: bpy.types.Scene) -> Outcome[Finished]:
-            def run_in(layer: bpy.types.ViewLayer) -> Outcome[Finished]:
-                with call.context.temp_override(scene=scene, view_layer=layer):
-                    return checked(scene, layer)
-
-            return (context_member(call.context, bpy.types.ViewLayer) if chosen is None else layer_of(scene, chosen)).bind(run_in)
-
-        return context_member(call.context, bpy.types.Scene).bind(selected)
+        return context_member(call.context, bpy.types.Scene).bind(within)
 
     # --- [REGISTRATION]
 
-    def declarations(self, addon: Addon) -> Outcome[Declarations]:
-        """Builds declarations and override recovery, restoring the scenes an unfinished render left held after every file load and once registration ends."""
-
-        def built(bound: RenderBinding) -> Outcome[Declarations]:
-            def loaded() -> Outcome[None]:
-                return accumulated(map(bound.restored, bpy.data.scenes)).map(lambda _: None)
-
-            return Ok((PresetList.settings(self.presets, Scenes(), ("render", "cycles", "eevee")).menu(), self.bake_presets, self.rendering, self.viewporting, Startup(loaded)))
-
-        return self.bound(addon).bind(built)
+    def declarations(self, _addon: Addon) -> Declarations:
+        """Returns the commands and the presets of the overrides and of bakes."""
+        return PresetList.settings(self.presets, Scenes(), ("render", "cycles", "eevee")).menu(), self.bake_presets, self.rendering, self.viewporting
 
     # --- [SECTIONS]
 

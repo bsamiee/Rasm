@@ -8,7 +8,7 @@ use super::Ledger;
 // --- [FIXTURE] -------------------------------------------------------------------------
 
 fn accounts(width: u32) -> (Ledger, Workspace, FieldId, RecordId) {
-    let mut ledger = Ledger::new((32, false));
+    let mut ledger = Ledger::new((32, Some(16)));
     let workspace = &mut ledger.workspace;
     let entry = must(workspace.record(Ledger::FIRST));
     let sheet = entry.sheet;
@@ -21,7 +21,7 @@ fn accounts(width: u32) -> (Ledger, Workspace, FieldId, RecordId) {
         let columns = (must(u32::try_from(fields.len()))..width).map(|column| FieldId(Uuid::from_u128(u128::from(column) << 64)));
         fields.extend(columns.clone().map(|id| (id, Field { required: true, ..Field::new(id.to_string(), FieldKind::Text) })));
         snapshot.records.iter_mut().filter(|(_, record)| record.sheet == sheet).for_each(|(id, record)| {
-            record.values.extend(columns.clone().map(|field| (field, LiteralValue::Text(format!("{id}/{field}")))));
+            record.values.extend(columns.clone().map(|column| (column, LiteralValue::Text(format!("{id}/{column}")))));
         });
     }));
     let previous = workspace.clone();

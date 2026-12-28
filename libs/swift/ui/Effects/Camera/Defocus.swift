@@ -75,10 +75,3 @@ public import SwiftUI
         }
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension SurfaceEffect where Self == Defocus {
-    public static var defocus: Self { Self() }
-    public static func defocus(radius: EffectLength) -> Self { Self(.even(radius)) }
-}

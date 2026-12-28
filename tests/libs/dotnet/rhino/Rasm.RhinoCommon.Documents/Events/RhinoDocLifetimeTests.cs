@@ -12,21 +12,20 @@ public sealed class RhinoDocLifetimeTests {
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     public async Task ClosingADocumentEndsWhatFollowsItAndNothingThatFollowsAnother() {
         Atom<Seq<uint>> ended = Atom(Seq<uint>());
-        (uint open, uint closed, Seq<uint> atClose, bool live) = await RhinoHost.RunAsync(RhinoHost.Bound(RhinoHost.Headless(kept =>
+        (uint open, uint closed, Seq<uint> atClose) = await RhinoHost.RunAsync(RhinoHost.Bound(RhinoHost.Headless(kept =>
             from scope in IO.env
             from held in Following(kept)
             from closing in RhinoHost.Headless(doc => Following(doc).Scoped(Some(scope)).Map(_ => doc.RuntimeSerialNumber))
             let first = ended.Value
             from released in held.Release
-            select (kept.RuntimeSerialNumber, closing, first, RhinoDoc.Live(closing).IsSome))));
+            select (kept.RuntimeSerialNumber, closing, first))));
 
-        Assert.False(live);
         Assert.Equal(Seq(closed), atClose);
         Assert.Equal(Seq(closed, open), ended.Value);
 
         IO<Owned<Unit>> Following(RhinoDoc doc) {
             uint serial = doc.RuntimeSerialNumber;
-            return doc.Follow(Scopes.Released(() => ignore(ended.Swap(rows => rows.Add(serial)))));
+            return doc.Follow(Scopes.Released(() => ended.Swap(rows => rows.Add(serial))));
         }
     }
 

@@ -13,24 +13,17 @@ namespace Rasm.Metal.Tests.Pictures;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class PictureGraphTests {
-    [Fact]
-    public void ACompositeReportsTheRangeFaultOfItsProceduralChild() {
-        PixelExtent extent = PixelExtent.Validated(8, 8).ThrowIfFail();
-        Picture invalid = new Picture.Generated(extent, new ProceduralField.Noise(NoiseSource.Default, Matrix3x2.Identity, double.NaN, default));
-        Picture composited = BlendingMode.Add.Composite(new Picture.Frame(), invalid, 1f, []);
+    private static readonly PixelExtent s_extent = PixelExtent.Validated(8, 8).ThrowIfFail();
 
-        Expect.FailedReason(TestHost.Renderer.Rendered(composited, extent).RunSafe(), ImagingReason.Range);
-    }
+    public static TheoryData<Picture> Timeless { get; } = [
+        new Picture.Generated(s_extent, new ProceduralField.Noise(NoiseSource.Default, Matrix3x2.Identity, double.NaN, default)),
+        new Picture.Frame().Through(new Warp(new WarpMap.Drawn(new Turbulence { Noise = NoiseSource.Default, Amount = Vector2.One }, Time: double.NaN))),
+    ];
 
-    [Fact]
-    public void ACompositeReportsTheRangeFaultOfItsWarpedChild() {
-        PixelExtent extent = PixelExtent.Validated(8, 8).ThrowIfFail();
-        Picture frame = new Picture.Frame();
-        Picture invalid = frame.Through(new Warp(new WarpMap.Drawn(new Turbulence { Noise = NoiseSource.Default, Amount = Vector2.One }, Time: double.NaN)));
-        Picture composited = BlendingMode.Add.Composite(frame, invalid, 1f, []);
-
-        Expect.FailedReason(TestHost.Renderer.Rendered(composited, extent).RunSafe(), ImagingReason.Range);
-    }
+    [Theory]
+    [MemberData(nameof(Timeless), DisableDiscoveryEnumeration = true)]
+    public void ACompositeReportsTheRangeFaultOfAPictureUnderIt(Picture invalid)
+        => _ = Expect.FailedReason(TestHost.Renderer.Rendered(BlendingMode.Add.Composite(new Picture.Frame(), invalid, 1f, []), s_extent).RunSafe(), ImagingReason.Range);
 
     [Fact]
     public void FusedNonlinearGradingRespectsCoverageAndPreservesZeroAlphaEmission() {
@@ -89,13 +82,12 @@ public sealed class PictureGraphTests {
 
     [Fact]
     public void APictureThatNeedsADenoiserNamesTheEffectBeforeItIsDrawn() {
-        PixelExtent extent = PixelExtent.Validated(8, 8).ThrowIfFail();
-        Picture picture = new Picture.Denoised(TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, Vector4.One), extent),
+        Picture picture = new Picture.Denoised(TextureSamples.Pass(PixelSamples.Create(s_extent.Width, s_extent.Height, Vector4.One), s_extent),
             new DenoiseFilter<Picture>(DenoiseKind.Lightmap, DenoiseQuality.Fast));
 
-        Fault<MetalReason> refusal = Expect.FailedReason(TestHost.Renderer.Rendered(picture, extent).RunSafe(), MetalReason.NoDenoiser);
+        Fault<MetalReason> refusal = Expect.FailedReason(TestHost.Renderer.Rendered(picture, s_extent).RunSafe(), MetalReason.NoDenoiser);
 
         Assert.Equal(nameof(Denoise), refusal.Subject);
-        Assert.False(MetalRenderer.Default.Run().Support.Denoising);
+        Assert.False(TestHost.Renderer.Support.Denoising);
     }
 }

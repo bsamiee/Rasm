@@ -4,7 +4,7 @@ use core::panic::Location;
 use calamine::{CellErrorType, Data, Dimensions, ExcelDateTime, ExcelDateTimeType, MAX_CELLS};
 use chrono::{NaiveDate, NaiveTime, TimeDelta};
 use formualizer_common::{ExcelError, ExcelErrorKind, LiteralValue};
-use rasm_workbooks::projection::{Cell, Columns, Coverage, Import, ProjectionError, Refusal};
+use rasm_workbooks::projection::{Cell, Columns, ConversionError, Coverage, Import, Refusal};
 use rasm_workbooks::{Content, Field, FieldId, FieldKind, ModelError, RecordId, Sheet, SheetId, Workbook, WorkbookId, WorkbooksError, Workspace, reading, xlsx};
 use uuid::Uuid;
 
@@ -15,7 +15,7 @@ use crate::fixtures::{grid, xlsx_sheet};
 
 #[test]
 fn imports_absolute_columns_in_the_requested_order_with_typed_values() -> Result<(), Failure> {
-    let [count, observed, date, interval, failure, label] = [1, 2, 3, 4, 5, 6].map(|n| FieldId(Uuid::from_u128(n)));
+    let [count, observed, date, interval, failure, label] = [1, 2, 3, 4, 5, 6].map(|id| FieldId(Uuid::from_u128(id)));
     let started = NaiveDate::from_ymd_opt(1904, 1, 1).ok_or(Location::caller())?;
     let when = started.and_hms_opt(12, 0, 0).ok_or(Location::caller())?;
     let source = grid((6, 12), [[
@@ -36,7 +36,7 @@ fn imports_absolute_columns_in_the_requested_order_with_typed_values() -> Result
         (label, LiteralValue::Text("0014".to_owned())),
     ])]);
     assert_matches!(Import::new([(11, count)])?.range(&source, Coverage::Overlay(None)).next(), None);
-    assert_matches!(Import::new([(12, count), (13, count)]), Err(ModelError::DuplicateField(field)) if field == count);
+    assert_matches!(Import::new([(12, count), (13, count)]), Err(ModelError::Field { field, reason: rasm_workbooks::FieldViolation::Duplicate }) if field == count);
     Ok(())
 }
 
@@ -66,11 +66,11 @@ fn applies_sparse_workbook_rows_by_key_without_erasing_absent_fields() -> Result
     let coverage = Coverage::Overlay(None);
     let before = workspace.snapshot();
     let interrupted = reading::cells(&mut source, "Inventory", None)?.chain([Err(calamine::Error::Msg("interrupted worksheet"))]);
-    let mut delivered = 0;
-    let rows = import.cells(interrupted, coverage).inspect(|row| delivered += usize::from(row.is_ok()));
+    let delivered = core::cell::Cell::new(0);
+    let rows = import.cells(interrupted, coverage).inspect(|row| delivered.set(delivered.get() + usize::from(row.is_ok())));
     let failure = workspace.try_upsert(key, rows.map(|row| row.map(|(_, values)| values)), || added);
-    assert_matches!(failure, Err(ProjectionError::Workbook(WorkbooksError::Read(calamine::Error::Msg("interrupted worksheet")))));
-    assert_eq!(delivered, 1);
+    assert_matches!(failure, Err(ConversionError::Workbook(WorkbooksError::Read(calamine::Error::Msg("interrupted worksheet")))));
+    assert_eq!(delivered.get(), 1);
     assert_eq!(workspace.snapshot(), before);
 
     let input = reading::cells(&mut source, "Inventory", None)?;
@@ -127,9 +127,9 @@ fn sparse_rows_expose_duplicate_cells_and_stop_when_row_order_reverses() -> Resu
     let [field, other] = [1, 2].map(|id| FieldId(Uuid::from_u128(id)));
     let import = Import::new([(3, field), (3, other)])?;
     let mut rows = import.cells([10, 10, 20, 15, 30].map(|row| Ok(calamine::Cell::new((row, 3), Data::Int(i64::from(row))))), Coverage::Overlay(None));
-    assert_matches!(rows.next(), Some(Err(ProjectionError::RepeatedCell { row: 10, column: 3 })));
+    assert_matches!(rows.next(), Some(Err(ConversionError::RepeatedCell { row: 10, column: 3 })));
     assert_eq!(rows.next().transpose()?, Some((20, vec![(field, LiteralValue::Int(20)), (other, LiteralValue::Int(20))])));
-    assert_matches!(rows.next(), Some(Err(ProjectionError::RowOrder { previous: 20, row: 15 })));
+    assert_matches!(rows.next(), Some(Err(ConversionError::RowOrder { previous: 20, row: 15 })));
     assert_matches!(rows.next(), None);
     Ok(())
 }
@@ -148,7 +148,7 @@ fn sparse_rows_do_not_expose_a_record_interrupted_by_a_read_error() -> Result<()
         Coverage::Overlay(None),
     );
     assert_eq!(rows.next().transpose()?, Some((1, vec![(field, LiteralValue::Int(7))])));
-    assert_matches!(rows.next(), Some(Err(ProjectionError::Workbook(WorkbooksError::Read(calamine::Error::Msg("interrupted worksheet"))))));
+    assert_matches!(rows.next(), Some(Err(ConversionError::Workbook(WorkbooksError::Read(calamine::Error::Msg("interrupted worksheet"))))));
     assert_matches!(rows.next(), None);
     assert_matches!(rows.next(), None);
     Ok(())
@@ -160,7 +160,7 @@ fn import_reports_the_exact_host_error_code_when_the_engine_has_no_equivalent() 
     let import = Import::new([(9, field)])?;
     let range = grid((4, 9), [[Data::Error(CellErrorType::Blocked)], [Data::Error(CellErrorType::Calc)]])?;
     let mut rows = import.range(&range, Coverage::Overlay(None));
-    assert_matches!(rows.next(), Some(Err(ProjectionError::Import { row: 4, column: 9, source: Refusal::ErrorCode(code) })) if code == "#BLOCKED!");
+    assert_matches!(rows.next(), Some(Err(ConversionError::Import { row: 4, column: 9, source: Refusal::ErrorCode(code) })) if code == "#BLOCKED!");
     assert_eq!(rows.next().transpose()?, Some((5, vec![(field, ExcelError::new(ExcelErrorKind::Calc).into())])));
     Ok(())
 }
@@ -178,16 +178,16 @@ fn iso_clock_times_keep_their_type_and_chrono_leap_seconds_cannot_be_written_as_
     let value = to_cell(&times[0].1[0].1).to_data()?;
     let published = grid((4, 6), [[value]])?;
     assert_eq!(import.range(&published, Coverage::Overlay(None)).next().transpose()?, Some((4, vec![(field, LiteralValue::Time(clock))])));
-    assert_matches!(to_cell(&times[1].1[0].1).to_data(), Err(ProjectionError::Export { source: Refusal::Civil(_), .. }));
+    assert_matches!(to_cell(&times[1].1[0].1).to_data(), Err(ConversionError::Export { source: Refusal::Civil(_), .. }));
     Ok(())
 }
 
 #[test]
 fn projects_selected_record_order_and_fields_into_an_xlsx_writer() -> Result<(), Failure> {
     let book = WorkbookId(Uuid::from_u128(1));
-    let [sheet, elsewhere] = [2, 3].map(|n| SheetId(Uuid::from_u128(n)));
-    let [location, stock, archived_location] = [4, 5, 9].map(|n| FieldId(Uuid::from_u128(n)));
-    let [north, west, other] = [6, 7, 8].map(|n| RecordId(Uuid::from_u128(n)));
+    let [sheet, elsewhere] = [2, 3].map(|id| SheetId(Uuid::from_u128(id)));
+    let [location, stock, archived_location] = [4, 5, 9].map(|id| FieldId(Uuid::from_u128(id)));
+    let [north, west, other] = [6, 7, 8].map(|id| RecordId(Uuid::from_u128(id)));
     let fields = [(location, Field::new("Location", FieldKind::Text)), (stock, Field::new("Stock", FieldKind::Integer))];
     let mut data = Workspace::new([(
         book,
@@ -206,17 +206,17 @@ fn projects_selected_record_order_and_fields_into_an_xlsx_writer() -> Result<(),
     let mut output = rust_xlsxwriter::Workbook::new();
     xlsx::block(output.add_worksheet(), (3, 8), &table)?;
     assert_eq!(xlsx_sheet(output.save_to_buffer()?)?, grid((3, 8), [[Data::from("Stock"), Data::from("Location")], [Data::Float(0.0), Data::from("West")], [Data::Float(12.0), Data::from("North")]])?);
-    assert_matches!(columns.rows([other], Cell::to_data).next(), Some(Err(ProjectionError::Model(ModelError::WrongSheet { record, sheet: target }))) if record == other && target == sheet);
-    assert_matches!(columns.range(core::iter::repeat_n(north, MAX_CELLS), Cell::to_data), Err(ProjectionError::Range(_)));
+    assert_matches!(columns.rows([other], Cell::to_data).next(), Some(Err(ConversionError::Model(ModelError::WrongSheet { record, sheet: target, actual }))) if record == other && target == sheet && actual == elsewhere);
+    assert_matches!(columns.range(core::iter::repeat_n(north, MAX_CELLS), Cell::to_data), Err(ConversionError::Range(_)));
     Ok(())
 }
 
 #[test]
 fn caller_renders_a_cross_workbook_link_with_its_target_value() -> Result<(), Failure> {
-    let [work_orders, staff] = [1, 2].map(|n| WorkbookId(Uuid::from_u128(n)));
-    let [orders, people] = [3, 4].map(|n| SheetId(Uuid::from_u128(n)));
-    let [assignee, name] = [5, 6].map(|n| FieldId(Uuid::from_u128(n)));
-    let [order, person] = [7, 8].map(|n| RecordId(Uuid::from_u128(n)));
+    let [work_orders, staff] = [1, 2].map(|id| WorkbookId(Uuid::from_u128(id)));
+    let [orders, people] = [3, 4].map(|id| SheetId(Uuid::from_u128(id)));
+    let [assignee, name] = [5, 6].map(|id| FieldId(Uuid::from_u128(id)));
+    let [order, person] = [7, 8].map(|id| RecordId(Uuid::from_u128(id)));
     let mut data = Workspace::new([
         (staff, Workbook::new("Staff", [(people, Sheet::new("People", [(name, Field::new("Name", FieldKind::Text))]))])),
         (work_orders, Workbook::new("Work orders", [(orders, Sheet::new("Orders", [(assignee, Field::new("Assignee", FieldKind::Link { sheet: people, many: false }))]))])),
@@ -243,6 +243,6 @@ fn lists_and_links_require_an_explicit_representation() {
     let linked = [RecordId(Uuid::from_u128(3))];
     [Content::Value(&list), Content::Links(&linked)].into_iter().for_each(|content| {
         let cell = Cell { record, field, content };
-        assert_matches!(cell.to_data(), Err(ProjectionError::Export { record: got_record, field: got_field, .. }) if (got_record, got_field) == (record, field));
+        assert_matches!(cell.to_data(), Err(ConversionError::Export { record: got_record, field: got_field, .. }) if (got_record, got_field) == (record, field));
     });
 }

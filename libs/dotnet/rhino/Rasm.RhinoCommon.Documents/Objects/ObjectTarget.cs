@@ -87,7 +87,7 @@ public closed record ObjectTarget {
 
     public sealed record Definition(Guid Id) : ObjectTarget;
 
-    public sealed record InstancesOf(Guid Definition) : ObjectTarget;
+    public sealed record InstancesOf(Guid Id) : ObjectTarget;
 
     public sealed record At(params Seq<Seq<Guid>> Paths) : ObjectTarget;
 
@@ -133,8 +133,8 @@ public closed record ObjectTarget {
             Named named => named.State.ObjectIds(doc).Bind(ids => IO.lift(() => Located(ids, doc.Objects.FindId))),
             Definition definition => IO.lift(() => Conversions.Required(doc.InstanceDefinitions.Find(definition.Id, ignoreDeletedInstanceDefinitions: true), subject: definition.Id)
                 .Map(static found => Conversions.Rows(found.GetObjects()))),
-            InstancesOf placed => Definitions.Local(doc, placed.Definition).Bind(_ => All.Every(ObjectType.InstanceReference).In(doc))
-                .Map(found => found.Filter(item => item is InstanceObject { InstanceDefinition: { } definition } && definition.Id == placed.Definition).Strict()).Bracket(),
+            InstancesOf placed => Definitions.Local(doc, placed.Id).Bind(_ => All.Every(ObjectType.InstanceReference).In(doc))
+                .Map(found => found.Filter(item => item is InstanceObject { InstanceDefinition: { } definition } && definition.Id == placed.Id).Strict()).Bracket(),
             At => Placed(doc).Map(static found => Unique(found.Map(static placed => placed.Object))),
             InGroup group => Groups.Find(doc, group.Address).Map(found => Conversions.Rows(doc.Groups.GroupMembers(found.Index))),
             LayerTree tree => Layers.Table.Find(doc, tree.Root).Bind(root => {
@@ -155,20 +155,7 @@ public closed record ObjectTarget {
             UserString query => IO.lift(() => Conversions.Rows(doc.Objects.FindByUserString(
                 query.Key, query.Value.IfNone("*"), query.CaseSensitive, query.SearchGeometry, query.SearchAttributes, query.Filter))),
             WithMaterial material => IO.lift(() => Conversions.Rows(doc.Objects.GetObjectList(Matching(ObjectType.None, markups: false, material: material.MaterialIndex)))),
-            Union union => union.Targets.MapM(target => target.In(doc))
-                .Map(static sets => Unique(sets.Flatten())),
-            Intersect intersect => intersect.Targets.Head.Match(
-                Some: first => first.In(doc).Bind(rows => intersect.Targets.Tail.FoldM(
-                    toHashSet(rows.Map(static found => found.RuntimeSerialNumber)),
-                    (shared, target) => target.In(doc).Map(next => shared.Intersect(next.Map(static found => found.RuntimeSerialNumber))))
-                    .Map(shared => rows.Filter(found => shared.Contains(found.RuntimeSerialNumber)).Strict())),
-                None: () => IO.pure(Seq<RhinoObject>())),
-            Except except =>
-                from included in except.Included.In(doc)
-                from excluded in except.Excluded.In(doc)
-                let denied = excluded.Map(static found => found.RuntimeSerialNumber).ToFrozenSet()
-                select included.Filter(found => !denied.Contains(found.RuntimeSerialNumber)).Strict(),
-            Where where => where.Source.In(doc).Map(rows => rows.Filter(where.Predicate).Strict()),
+            Union or Intersect or Except or Where => Combined(target => target.In(doc), static found => found.RuntimeSerialNumber, static found => found),
         }).OnMainThread;
 
     public IO<Seq<PlacedObject>> Placed(RhinoDoc doc)
@@ -181,16 +168,7 @@ public closed record ObjectTarget {
                         (named.Contains(piece.Path) ? BlockEntry.Keep : BlockEntry.Skip) | (around.Contains(piece.Path) ? BlockEntry.Open : BlockEntry.Skip));
                 })
                 .Bind(found => IO.lift(() => Calls.Each(at.Paths, (path, index) => Conversions.Required(found.Find(piece => piece.Path == path), index, path)))),
-            Union union => union.Targets.MapM(target => target.Placed(doc)).Map(static sets => toSeq(sets.Flatten().DistinctBy(static piece => piece.Path)).Strict()),
-            Intersect intersect => intersect.Targets.MapM(target => target.Placed(doc)).Map(static sets => sets.Tail.Fold(sets.Head.IfNone([]), static (shared, next) => {
-                FrozenSet<Seq<Guid>> paths = next.Map(static piece => piece.Path).ToFrozenSet();
-                return shared.Filter(piece => paths.Contains(piece.Path)).Strict();
-            })),
-            Except except => from included in except.Included.Placed(doc)
-                             from excluded in except.Excluded.Placed(doc)
-                             let denied = excluded.Map(static piece => piece.Path).ToFrozenSet()
-                             select included.Filter(piece => !denied.Contains(piece.Path)).Strict(),
-            Where where => where.Source.Placed(doc).Map(found => found.Filter(piece => where.Predicate(piece.Object)).Strict()),
+            Union or Intersect or Except or Where => Combined(target => target.Placed(doc), static piece => piece.Path, static piece => piece.Object),
             _ => from found in In(doc)
                  let members = found.Filter(static item => item.IsInstanceDefinitionGeometry).Map(static item => item.Id).ToFrozenSet()
                  from blocks in members.Count is 0 ? IO.pure(Seq<RhinoObject>()) : All.InSpace(ActiveSpace.None, ObjectType.InstanceReference).In(doc)
@@ -199,6 +177,23 @@ public closed record ObjectTarget {
                      (members.Contains(piece.Object.Id) ? BlockEntry.Keep : BlockEntry.Skip) | (piece.Object is InstanceObject ? BlockEntry.Open : BlockEntry.Skip))
                  select (standing + inside).Strict(),
         }).OnMainThread;
+
+    private IO<Seq<T>> Combined<T, TKey>(Func<ObjectTarget, IO<Seq<T>>> resolve, Func<T, TKey> key, Func<T, RhinoObject> drawn) where TKey : notnull {
+        return this switch {
+            Union union => union.Targets.MapM(resolve).Map(sets => toSeq(sets.Flatten().DistinctBy(key)).Strict()),
+            Intersect intersect => intersect.Targets.MapM(resolve).Map(sets => sets.Tail.Fold(sets.Head.IfNone([]), (held, next) => Kept(held, next, shared: true))),
+            Except except => from included in resolve(except.Included)
+                             from excluded in resolve(except.Excluded)
+                             select Kept(included, excluded, shared: false),
+            Where where => resolve(where.Source).Map(rows => rows.Filter(row => where.Predicate(drawn(row))).Strict()),
+            _ => resolve(this),
+        };
+
+        Seq<T> Kept(Seq<T> rows, Seq<T> others, bool shared) {
+            FrozenSet<TKey> keys = others.Map(key).ToFrozenSet();
+            return rows.Filter(row => keys.Contains(key(row)) == shared).Strict();
+        }
+    }
 
     private static Seq<RhinoObject> Unique(IEnumerable<RhinoObject> rows)
         => toSeq(rows.DistinctBy(static found => found.RuntimeSerialNumber)).Strict();

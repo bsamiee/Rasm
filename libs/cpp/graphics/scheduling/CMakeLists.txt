@@ -1,15 +1,21 @@
 project(rasm-scheduling VERSION 0.1.0 DESCRIPTION "Run compute passes on Metal 4 queues in measured commands that leave the display its share of the GPU")
+include("${CMAKE_CURRENT_LIST_DIR}/../shading/listing/listing.cmake")
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
 add_library(${PROJECT_NAME}-abi STATIC ordering.cpp pace.cpp)
 target_interface(${PROJECT_NAME}-abi)
-target_sources(${PROJECT_NAME}-abi PUBLIC FILE_SET HEADERS FILES ordering.hpp outcome.hpp pace.hpp plan.hpp)
+target_limits(${PROJECT_NAME}-abi graphics/shading)
+target_sources(
+    ${PROJECT_NAME}-abi
+    PUBLIC FILE_SET HEADERS FILES limits.hpp ordering.hpp outcome.hpp pace.hpp plan.hpp
+)
 target_link_libraries(${PROJECT_NAME}-abi PUBLIC rasm-outcomes rasm-shading)
 if(APPLE AND NOT CMAKE_OSX_ARCHITECTURES)
     add_library(
         ${PROJECT_NAME}
         STATIC
+        clock.m
         encoding.mm
         operations.mm
         pipelines.mm

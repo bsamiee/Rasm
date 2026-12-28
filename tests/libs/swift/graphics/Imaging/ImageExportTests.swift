@@ -23,8 +23,8 @@ private func written(_ source: CGImageSource?, in space: CFString = CGColorSpace
 @Suite(.temporaryFolder) struct ImageExportTests {
     private let context = CIContext(options: [.useSoftwareRenderer: true])
 
-    @Test(arguments: [(1, .rgba8, "png", true), (2, .rgba8, "png", false), (3, .rgba16Float, "tiff", true), (100, .rgba8, "png", true)] as [(Int, StreamingPixelLayout, String, Bool)])
-    func aFileHoldsThePictureHoweverManyRowsAreWrittenAtOnce(rows: Int, layout: StreamingPixelLayout, type: String, premultiplies: Bool) async throws {
+    @Test(arguments: [(1, .rgba8, "png", true), (2, .rgba8, "png", false), (3, .rgba16Float, "tiff", true), (100, .rgba8, "png", true)] as [(Int, BitmapLayout, String, Bool)])
+    func aFileHoldsThePictureHoweverManyRowsAreWrittenAtOnce(rows: Int, layout: BitmapLayout, type: String, premultiplies: Bool) async throws {
         let url = try TemporaryFolder.current.url.appending(path: "picture.\(type)")
         let context = CIContext(options: [.useSoftwareRenderer: true, .outputPremultiplied: premultiplies])
         try await RasterRevision(picture.image()).export(to: url, layout: layout, context: context, maximumStripBytes: rows * picture.width * layout.bytesPerPixel)
@@ -58,6 +58,17 @@ private func written(_ source: CGImageSource?, in space: CFString = CGColorSpace
         expectNoDifference(shown, Set(shown).sorted())
     }
 
+    @Test(arguments: [8, 16]) func aGrayPictureStaysGrayAndTakesNoCoverageItLacked(depth: Int) async throws {
+        let gray = try CGImage.drawn(
+            width: 4, height: 3, space: CGColorSpace.genericGrayGamma2_2, layout: depth == 8 ? .init(alpha: .none) : .init(alpha: .none, byteOrder: .order16Little), bitsPerComponent: depth,
+            fill: CGColor(gray: 0.5, alpha: 1))
+        let url = try TemporaryFolder.current.url.appending(path: "gray.png")
+        try await RasterRevision(gray).export(to: url, context: context)
+        let kept = try #require(CGImageSourceCreateWithURL(url as CFURL, nil).flatMap { source in CGImageSourceCreateImageAtIndex(source, 0, nil) })
+        expectNoDifference(kept.colorSpace?.model, .monochrome)
+        expectNoDifference([kept.bitsPerComponent, kept.bitsPerPixel], [depth, depth])
+    }
+
     @Test(
         arguments: [
             ("picture.txt", 84, .refused(.init(.unsupported, stating: "picture.txt: public.plain-text is no format pictures are written in"))), ("picture.png", 83, .unmet(.capacity(21, limit: 20))),
@@ -68,7 +79,8 @@ private func written(_ source: CGImageSource?, in space: CFString = CGColorSpace
         let url = folder.appending(path: name)
         try Data("kept".utf8).write(to: url)
         await #expect(throws: failure) {
-            let encoding = ImageEncoding(range: .sdr, auxiliaryData: [.hdrGainMap: [CFString: Any]() as CFDictionary])
+            let gainMap = try #require(AuxiliaryImage([kCGImageAuxiliaryDataInfoData: Data()] as CFDictionary))
+            let encoding = ImageEncoding(range: .sdr, auxiliaryImages: [.hdrGainMap: gainMap])
             try await RasterRevision(picture.image()).export(to: url, as: encoding, layout: .rgba8, context: context, within: PixelBudget(bytes: budget))
         }
         expectNoDifference(try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).map(\.lastPathComponent), [name])

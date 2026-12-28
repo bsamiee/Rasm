@@ -14,7 +14,6 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/structure/impressions.h"
-#include "graphics/materials/weathering/liquids.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
@@ -142,20 +141,20 @@ struct Tow_section {
 inline auto material_chips::pressed(const Surface_state held) const -> Cloth_layer {
     const Strand_sample sample = chips.sampled<material_strand_visits / 2U>(straight_guide(held.stock, 0.0F, held.period), fiber);
     const float cover = sample.coverage();
-    const float resolved = sample.order > 0.0F ? frequency_clamp(metal::length(sample.offset().slope) / chips.width) : 0.0F;
+    const float resolved = sample.order > 0.0F ? frequency_clamp(metal::length(sample.offset.slope) / chips.width) : 0.0F;
     const float2 draw = normal_quantile(unit_draws(sample.element, 1U).xyz).xy;
     const auto towed = [&] {
-        const Dual<2> phase = sample.offset() / tow_pitch;
+        const Dual<2> phase = sample.offset / tow_pitch;
         const Dual<2> seen = sample.order > 0.0F ? frequency_clamp(length(gradient(phase))) : 0.0F;
         const float power = 0.5F * M_PI_F * M_PI_F * tow_rise * tow_rise * cover;
         const Dual<2> spread = sample.order > 0.0F ? hidden(phase, power, seen.value) : held.stock.hidden(power / (tow_pitch * tow_pitch));
         return (0.5F + 0.5F * seen * cospi(phase * 2.0F)) * (tow_rise * sample.area()) + spread;
     };
     const Dual<2> packets = tow_pitch * tow_rise * cover > 0.0F ? towed() : Dual<2>();
-    const Dual<2> tilted = sample.offset() * (tilt * resolved * draw.x) * sample.area();
+    const Dual<2> tilted = sample.offset * (tilt * resolved * draw.x) * sample.area();
     const Dual<2> rise = sample.height + sample.texture.rise.field() + packets + tilted;
     const float2 lean = metric_relief(held.stock, rise).slope;
-    const float2 run = metric_relief(held.stock, sample.run()).slope * sample.half_length;
+    const float2 run = metric_relief(held.stock, sample.run).slope * sample.half_length;
     const float2 way = run + safe_div(sample.texture.drift, cover) * float2(-run.y, run.x);
     const float standing = sample.half_length > 0.0F ? metal::sqrt(metal::saturate(1.0F - metal::length_squared(run))) : 0.0F;
     const float3 axis = safe_normalize(float3(way, metal::dot(way, lean) + standing));
@@ -318,7 +317,7 @@ inline auto material_composite::spacings() const -> metal::array<Pattern_steps, 
         const material_fiber fiber = !woven ? chopped.fiber : tows.weft_shows(cloth, site.point.xy) ? cloth.weft.yarn.fiber : cloth.warp.yarn.fiber;
         const auto bare = with<&metal_surface_properties::opacity, &metal_surface_properties::thin_wall>(fibers.state.surface, 1.0F, 0.0F);
         const auto wet = soaked(bare, fiber, fiber_volume * first.ply.depth(), 0.0F);
-        const auto drowned = submerged(phase_mixed(matrix, wet, share), resin, sanded > 0.0F ? layup.adhesive.roughness : roughness, metal::max(depth.value, 0.0F));
+        const auto drowned = resin.over(phase_mixed(matrix, wet, share), metal::max(depth.value, 0.0F), sanded > 0.0F ? layup.adhesive.roughness : roughness);
         const Dual<2> dimples = layup.holds(material_ply_body_core) ? core.dimpled(at, held.period) : Dual<2>();
         const float shadow = holes.pressed.value * fiber_horizon(holes.rise.value, pinholes.size);
         const Surface_state plate = fibers.state.with<&Surface_state::surface,
@@ -336,9 +335,7 @@ inline auto material_composite::spacings() const -> metal::array<Pattern_steps, 
             uint(share > 0.5F ? material_composite_constituent_fiber : material_composite_constituent_resin),
             share > 0.5F ? fibers.state.element : bed.element,
             metal::mix(raw.local_visibility, fibers.state.local_visibility, share) * (1.0F - shadow));
-        const float median = air.grading.diameter();
-        const material_inclusions bubbles{.content = air.volume, .diameter = median, .spread = metal::log2(air.grading.coarsest() / median), .deepest = 1.0F, .seed = branch(air.seed, 1U)};
-        return aired ? plate >> bubbles : plate;
+        return aired ? plate >> material_inclusions{.bodies = air, .deepest = 1.0F} : plate;
     };
 
     // --- [CUT]

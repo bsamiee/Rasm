@@ -130,7 +130,7 @@ internal static class ToneScope {
         (s_reference, Line(0.44f, 0.85f)),
         (s_white, Line(0.38f, 0.85f) with {
             Strokes = Seq(new Stroke(PanelInterface.Inked(Fraction.Create(0.38f))) {
-                Cap = SKStrokeCap.Butt, Patterns = [Seq<PathEffect>(PathEffect.Dash.Validated([1f, 2f]).ThrowIfFail())],
+                Cap = SKStrokeCap.Butt, Patterns = [Seq<PathEffect>(PathEffect.Dash.Validated([1f, 2f]).ThrowIfFail() with { Fits = true })],
             }),
         }),
         (s_probe, Line(0.68f, 1f)),
@@ -216,7 +216,7 @@ internal static class ToneScope {
         Scale light = ExposureScale(exposure.Domain);
         Figure density = compact
             ? new Figure.Bars(centers, picture) { MinimumPixels = Factor.Clamped(1.4f) }
-            : new Figure.Curve(centers, picture) { Fill = new Floor.Baseline(0f), Interpolation = Interpolation.Monotone };
+            : new Figure.Curve(centers, picture) { Fill = Some<Floor>(0f), Interpolation = Interpolation.Monotone };
         Seq<Series> series = rgb ? channels.Map(channel => new Series(channel.Name, new Figure.Curve(centers, channel.Counts) {
             Interpolation = Interpolation.Monotone,
         }) { Key = new Key.Ordinal((uint)channel.Index), Role = s_channel, Color = channel.Color, Keys = s_bins }) : [

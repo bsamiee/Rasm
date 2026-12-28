@@ -13,12 +13,12 @@ from rasm.datablocks.objects.collections import change_members, collection_entri
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import struct_at
 from rasm.datablocks.rna.writes import write
-from rasm.records.faults import completed, Outcome
+from rasm.records.faults import Outcome
 from rasm.records.transactions import commit
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-LINK_STATE: Final = Descriptor.of(bpy.types.CollectionLightLinking, "link_state", bpy.types.EnumProperty)
+LINK_STATE: Final = Descriptor.of(bpy.types.CollectionObject, "light_linking.link_state", bpy.types.EnumProperty)
 RECEIVERS: Final = Descriptor(root=bpy.types.ObjectLightLinking, prop=bpy.types.ObjectLightLinking.bl_rna.properties["receiver_collection"])
 BLOCKERS: Final = Descriptor(root=bpy.types.ObjectLightLinking, prop=bpy.types.ObjectLightLinking.bl_rna.properties["blocker_collection"])
 LINK_SETS: Final[Mapping[Descriptor, Ownership[bpy.types.Collection]]] = MappingProxyType({
@@ -55,14 +55,9 @@ def link_light(
     def fill(collection: bpy.types.Collection) -> Outcome[bpy.types.Collection]:
         mine = ownership.tag(namespace, collection).filter(lambda tag: tag.source == owner).is_some()
         stale = tuple(item for item in collection_entries(collection) if item not in states) if replace and mine else ()
-
-        def set_states() -> Outcome[None]:
-            entries = collection_entries(collection)
-            return completed(write(entries[item].light_linking, {LINK_STATE.prop.identifier: state}, scope=rollback) for item, state in states.items()).map(lambda _: None)
-
+        entries = {item: {LINK_STATE.path: state} for item, state in states.items()}
         return (
-            change_members(collection, link=states, unlink=stale, scope=rollback)
-            .bind(lambda _: set_states())
+            change_members(collection, link=states, unlink=stale, entries=entries, scope=rollback)
             .bind(lambda _: write(slot, {link.prop.identifier: collection}, scope=rollback))
             .map(lambda _: collection)
         )

@@ -25,7 +25,8 @@ enum { effect_drops_most = 16384, effect_drops_most_arrivals = 512, effect_drops
 typedef enum __attribute__((enum_extensibility(closed))) effect_drops_role : uint32_t {
     effect_drops_role_picture MEANING("The scene seen through the wet pane"),
     effect_drops_role_scene MEANING("Light of the scene behind what the picture shows of the pane, premultiplied, which the caller gives"),
-    effect_drops_role_whole MEANING("Light of the scene behind the whole pane at any size, with its smaller levels, which the caller gives for a tile. Without it drops show the tile alone"),
+    effect_drops_role_whole
+    MEANING("Light of the scene behind the whole pane at any size, which the caller gives for a tile. Smaller levels make it finer and cheaper. Without it drops show the tile alone"),
     effect_drops_role_form MEANING("Height of the water in millimeters, its slope to the right and down, and micrometers of fog. One the caller gives is drawn as it is, and the pane stands still"),
     effect_drops_role_drops MEANING("Drops on the pane as effect_drop, kept from frame to frame"),
     effect_drops_role_film MEANING("Micrometers of water left behind by running drops, and of fog, kept from frame to frame")
@@ -52,12 +53,12 @@ typedef struct SUBJECT(form) effect_drops {
     packed_float2 contact PARAMETER(parameter_unit_radian, 0.05F, 3.0F, "Angle at which the edge of a drop draws back, and at which it moves on. Far apart on dirty glass, close on waxed")
         USUAL(0.2F, 1.9F);
     float retention PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Hold of the pane over that the angles give") USUAL(0.5F, 1.5F);
-    float tension PARAMETER(parameter_unit_newton_per_meter, 0.001F, 1.0F, "Surface tension, 0.073 for clean water");
-    float viscosity PARAMETER(parameter_unit_pascal_second, 0.0001F, 100.0F, "Resistance to flow, 0.001 for water");
+    float tension PARAMETER(parameter_unit_newton_per_meter, 0x1p-126F, __FLT_MAX__, "Surface tension, 0.073 for clean water") USUAL(0.001F, 1.0F);
+    float viscosity PARAMETER(parameter_unit_pascal_second, 0x1p-126F, __FLT_MAX__, "Resistance to flow, 0.001 for water") USUAL(0.0001F, 100.0F);
     float width PARAMETER(parameter_unit_one, 0.1F, 100.0F, "Width of a drop that strikes over the one the rainfall gives it") USUAL(0.5F, 3.0F);
     float start PARAMETER(parameter_unit_one, 0.0F, 0.8F, "Share of the pane drops cover when it starts") USUAL(0.0F, 0.4F);
     float condensing PARAMETER(parameter_unit_millimeter_per_hour, -10.0F, 10.0F, "Water of the air that settles on the pane as fog, below 0 where a warm pane clears") USUAL(-0.1F, 0.1F);
-    float angle PARAMETER(parameter_unit_radian, 0.01F, 3.0F, "Angle the pane spans across, which decides how far a drop turns the scene") USUAL(0.3F, 1.5F);
+    float angle PARAMETER(parameter_unit_radian, 0x1p-126F, 3.0F, "Angle the pane spans across, which decides how far a drop turns the scene") USUAL(0.3F, 1.5F);
     uint32_t capacity PARAMETER(parameter_unit_one, 16, effect_drops_most, "Most drops at once") USUAL(1024, 8192);
     uint32_t seed SEED("Draw of the drops");
 } effect_drops;

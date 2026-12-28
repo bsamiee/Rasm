@@ -2,7 +2,7 @@
 
 from collections.abc import Iterable, Iterator, Mapping
 import ctypes
-from functools import cache, cached_property
+from functools import cached_property
 from itertools import chain
 from pathlib import Path
 from typing import Final
@@ -11,14 +11,14 @@ from expression import Error, Ok
 import msgspec
 
 from rasm.bindings.library import Handle
-from rasm.bindings.listing import Listing, named
+from rasm.bindings.listing import named
 from rasm.bindings.metal import Texture, Volume
 from rasm.bindings.values import Records
 from rasm.records.faults import combined, Fault, keyed, Outcome, Reason
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-LIBRARY: Final = "graphics"
+SHIPPED: Final = Path(__file__).with_name("graphics")
 _PLAN: Final = "_plan"
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -83,7 +83,7 @@ class Planned(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
 
 class Catalog(msgspec.Struct, frozen=True, eq=False, dict=True):
-    """Operations of the native library by name, read from its listing on any machine."""
+    """Operations of the native library by name, read from its listing on any machine, as `Records.read(SHIPPED).map(Catalog)` gives them where none can be drawn."""
 
     records: Records
 
@@ -138,12 +138,6 @@ class Catalog(msgspec.Struct, frozen=True, eq=False, dict=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-@cache
-def packaged_catalog() -> Outcome[Catalog]:
-    """Reads the packaged listing of operations, on a machine that need not draw them."""
-    return Listing.read(Path(__file__).parent / f"{LIBRARY}.json").map(lambda listing: Catalog(Records(listing=listing)))
-
-
 def _listed[T](value: "T | tuple[T, ...]", /) -> tuple[T, ...]:
     return value if isinstance(value, tuple) else (value,)
 
@@ -180,4 +174,4 @@ def _replaced(value: Mapping[str, object], slots: Mapping[Volume, Volume], /) ->
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Catalog", "Operation", "Result", "Stream", "packaged_catalog"]
+__all__ = ["SHIPPED", "Catalog", "Operation", "Result", "Stream"]

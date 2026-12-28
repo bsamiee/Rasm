@@ -13,7 +13,6 @@ dependencies = [
     "expression",
     "hypothesis",
     "msgspec",
-    "packaging",
     "pytest",
     "pytest-randomly", # Random test order and seeds, loaded by `-p randomly`
     "pytest-socket",   # Network refusal inside tests, loaded by `-p pytest_socket`
@@ -22,19 +21,14 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-arrays    = ["numpy"]                                                                                                   # Seeded plates and array digests
-bench     = ["memray; sys_platform != 'win32'", "psutil", "pytest-benchmark", "pytest-memray; sys_platform != 'win32'"] # Benchmark fixture, memory budgets, allocation captures, and resident bytes off Darwin
-fonts     = ["fonttools"]                                                                                               # Probe fonts built in memory
-ocio      = ["opencolorio; python_version == '3.13'"]                                                                   # Session OCIO config on Blender's interpreter
-telemetry = ["opentelemetry-api", "opentelemetry-test-utils", "structlog"]                                              # Context, provider state and logging isolation
+arrays    = ["numpy"]                                                      # Seeded plates and array digests
+bench     = ["pytest-benchmark", "pytest-memray; sys_platform != 'win32'"] # Benchmark fixture and memory budgets
+fonts     = ["fonttools"]                                                  # Probe fonts built in memory
+ocio      = ["opencolorio; python_version == '3.13'"]                      # Session OCIO config on Blender's interpreter
+telemetry = ["opentelemetry-api", "opentelemetry-test-utils", "structlog"] # Context, provider state and logging isolation
 
 [project.entry-points.pytest11]
 rasm_testing = "rasm.testing.plugin"
-
-[project.entry-points."pytest11.optional"]
-rasm_telemetry = "rasm.testing.telemetry"
-rasm_bench     = "rasm.testing.bench"
-rasm_ocio      = "rasm.testing.ocio"
 
 # --- [BUILD_SYSTEM] ---------------------------------------------------------------------
 

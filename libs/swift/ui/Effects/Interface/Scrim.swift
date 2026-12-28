@@ -16,9 +16,9 @@ public import SwiftUI
         case level(Double)
     }
 
-    public var text: Color
+    public var text: EffectColor
     public var contrast: Contrast = .text
-    public var color: Color? = nil
+    public var color: EffectColor? = nil
     public var opacity: ClosedRange<CGFloat> = 0...1
     public var outline: LayerOutline = .bounds
     public var feather: EffectLength = 0
@@ -29,15 +29,15 @@ public import SwiftUI
     public var softening: CGFloat = 0
 
     public var drivers: EffectDriver { outline.drivers }
-    public var authoredColors: Set<Color> { .stated(text, color) }
+    public var authoredColors: [EffectColor] { [text, color].compactMap(\.self) }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let context = frame.context
         let edge = outline.edge(in: frame)
         let isSolid = context.reduceTransparency && outline != .bounds
         let softening = context.reduceTransparency ? 1 : softening.unitShare
-        let ink = context.resolveLinearSRGB(text)
-        let tint = color.map(context.resolveLinearSRGB)
+        let ink = text.sRGB(in: context)
+        let tint = color?.sRGB(in: context)
         let measured: (kind: effect_scrim_measure, picture: Image?, level: Double, history: CGFloat) =
             switch measure {
             case .content: (.content, nil, 0, 0)

@@ -17,17 +17,16 @@ from rasm.datablocks.rna.conditions import Equals
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import context_member
 from rasm.records.faults import combined, Fault, Outcome, Reason
-from rasm.records.files import RecordFile
-from rasm.render.execution.renderers import Renderer
+from rasm.render.execution.render import Renderer
 from rasm.render.files.controls import PassRouting
 from rasm.render.queues.plans import Dispatch, Plan, plan_scenes
 from rasm.render.queues.preferences import QueuePreferences, SentPlan
-from rasm.render.queues.progress import Observed, QueueState, Refused, REFUSED_DECODER
+from rasm.render.queues.progress import Observed, QueueState, read_submission, Refused
 from rasm.render.queues.temporal import FollowUp
 from rasm.render.sets.members import Members
-from rasm.render_jobs.queues.files import QueueFile, QueueFiles, RunFile, Watched
+from rasm.render_jobs.queues.files import QueueFile, QueueFiles, Watched
 from rasm.render_jobs.queues.notices import Listener, Notice, publish
-from rasm.render_jobs.workers.targets import Submission, SUBMISSION_DECODER
+from rasm.render_jobs.workers.targets import Submission
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -77,13 +76,10 @@ class Dispatcher(msgspec.Struct, frozen=True):
             return Ok(NOTHING) if sent.queue is None else sent.queue.watch(known.to_optional()).map(Some).or_else_with(lambda _: Ok(known))
 
         def submitted(plan: str) -> Outcome[Option[Submission]]:
-            def found(files: QueueFiles) -> Outcome[Option[Submission]]:
-                return RecordFile(path=files.path(plan, RunFile.SENT), decoder=SUBMISSION_DECODER).found()
-
-            return found(state.host.files).bind(lambda here: Ok(here) if here.is_some() else found(beside))
+            return read_submission(state.host.files, plan).bind(lambda here: Ok(here) if here.is_some() else read_submission(beside, plan))
 
         def read(plan: str) -> Outcome[Option[Observed]]:
-            return combined(submitted(plan), RecordFile(path=state.host.files.path(plan, RunFile.REFUSED), decoder=REFUSED_DECODER).found()).bind(
+            return combined(submitted(plan), state.refusal(plan).found()).bind(
                 lambda sent, refused: (
                     sent
                     .map(partial(watched, plan))
@@ -104,7 +100,7 @@ class Dispatcher(msgspec.Struct, frozen=True):
             .bind(
                 lambda found: next(
                     (Ok((sent, file, run)) for held in found.to_list() for sent in held.sent.to_list() for file in option.of_optional(sent.queue).to_list() for run in held.run.to_list()),
-                    Error(Fault.of(Reason.ABSENT, self.queued, member=RunFile.PROGRESS)),
+                    Error(Fault.of(Reason.ABSENT, self.queued, member="progress of a run")),
                 )
             )
         )
@@ -129,7 +125,7 @@ class Dispatcher(msgspec.Struct, frozen=True):
                     return state.refused(plan, refusal, timeout=datetime.timedelta()).map(lambda _: False)
                 case _:
                     state.observed = fresh
-                    return Ok(fresh.map(lambda held: held.next(preferences.settings.silence)).default_value(value=False))
+                    return Ok(fresh.map(lambda held: held.next(preferences.settings.machine_timeout)).default_value(value=False))
 
         match state.reading:
             case (answer, ended) if not answer.empty():

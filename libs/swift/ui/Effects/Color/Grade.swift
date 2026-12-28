@@ -3,7 +3,7 @@ internal import EffectsLayout
 public import Imaging
 internal import ImagingLayout
 public import Rendering
-public import SwiftUI
+internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -24,12 +24,12 @@ public struct Grade: DrawnEffect {
 
     private let steps: Steps
     public let drivers: EffectDriver
-    public let authoredColors: Set<Color>
+    public let authoredColors: [EffectColor]
 
     public init(_ steps: [ColorStep]) { (self.steps, drivers, authoredColors) = (.stated(Self.records(of: steps)), [], []) }
 
     public init<Value: Hashable & Sendable>(
-        following value: Value, drivers: EffectDriver = [], colors: Set<Color> = [], _ steps: @escaping @Sendable (Value, EffectFrame) -> [ColorStep]
+        following value: Value, drivers: EffectDriver = [], colors: [EffectColor] = [], _ steps: @escaping @Sendable (Value, EffectFrame) -> [ColorStep]
     ) {
         (self.steps, self.drivers, authoredColors) = (.following(ConcurrencyExtras.AnyHashableSendable(value), { frame in steps(value, frame) }), drivers, colors)
     }

@@ -19,11 +19,11 @@
 
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/overloaded.hpp"
+#include "data/outcomes/requirements.hpp"
 #include "drawings.h"
 #include "frames.h"
 #include "modes.h"
 #include "picks.h"
-#include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
 #include "rhino/buffers.h"
 #include "rhino/errors.hpp"
@@ -96,6 +96,7 @@ struct Offscreen_shot {
     std::optional<const ON_3dmView&> focus{};
     std::optional<const rhino_frame_mask&> mask{};
     bool conduits{};
+    std::function<std::expected<void, values::Rhino_error>(CRhinoDisplayPipeline&)> before_frame{};
     std::function<std::expected<void, values::Rhino_error>(CRhinoDisplayPipeline&)> in_frame{};
     std::function<std::expected<void, values::Rhino_error>(CRhinoDisplayPipeline&)> after_frame{};
 };
@@ -215,7 +216,7 @@ inline auto viewport_of(unsigned int serial, unsigned int document) -> std::opti
 }
 
 inline auto pipeline_of(const CRhinoViewport& viewport) -> std::expected<std::reference_wrapper<CRhinoDisplayPipeline>, values::Rhino_error> {
-    return values::present(viewport.DisplayPipeline(), values::Rhino_error::missing);
+    return data::outcomes::present(viewport.DisplayPipeline(), values::Rhino_error::missing);
 }
 
 auto resolve_viewport(std::uint32_t document, const rhino_uuid& id) -> std::expected<std::reference_wrapper<const CRhinoViewport>, values::Rhino_error>;
@@ -239,6 +240,8 @@ inline auto screen_port_of(const ON_Viewport& viewport) -> std::optional<rhino_f
     rhino_frame_screen_port port{};
     return viewport.GetScreenPort(&port.left, &port.right, &port.bottom, &port.top, &port.near_depth, &port.far_depth) ? std::optional{port} : std::nullopt;
 }
+
+inline auto output_pass(const CRhinoDisplayPipeline& pipeline) -> bool { return pipeline.RequiresCompleteDraw() || pipeline.InViewCapture() || CRhinoPrintInfo::GetActiveDrawPrintInfo() != nullptr; }
 
 inline auto drawn_viewport_of(const CRhinoDisplayPipeline& pipeline) -> ON_UUID { return active_viewport_of(pipeline).transform(&CRhinoViewport::ViewportId).value_or(pipeline.VP().ViewportId()); }
 

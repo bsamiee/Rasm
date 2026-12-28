@@ -2,7 +2,6 @@ public import AccessibilityControl
 internal import Algorithms
 public import AppKit
 internal import Applications
-internal import CoreGraphics
 internal import Desktop
 public import Encoding
 internal import MemberwiseInit

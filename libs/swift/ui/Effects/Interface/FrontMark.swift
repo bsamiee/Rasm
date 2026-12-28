@@ -2,6 +2,7 @@ public import CoreGraphics
 public import EffectsLayout
 internal import Foundation
 internal import MemberwiseInit
+public import Rendering
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -23,15 +24,15 @@ public import SwiftUI
     public var course: Course
     public var pace: Pace = .area
     public var outline: LayerOutline = .bounds
-    public var fill: Color = .clear
-    public var crest: Color = .white
+    public var fill: EffectColor = .clear
+    public var crest: EffectColor = .white
     public var width: EffectLength = 1.5
     public var feather: CGFloat = 0
     public var glow: EffectLength = 0
     public var glowShare: CGFloat = 0
     public var picture: Image? = nil
     public var base: CGFloat = 1
-    public var tint: Color = .clear
+    public var tint: EffectColor = .clear
     public var trail: EffectLength = 0
     public var grid: EffectLength = 0
     public var gridOpacity: CGFloat = 0
@@ -43,7 +44,7 @@ public import SwiftUI
         case .line, .turn, .wipe: outline.drivers
         }
     }
-    public var authoredColors: Set<Color> { [fill, crest, tint] }
+    public var authoredColors: [EffectColor] { [fill, crest, tint] }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let share = Double(progress.unitShare)
@@ -65,7 +66,7 @@ public import SwiftUI
         let leaving = min(max((1 - share) / max(Double(fade), .leastNormalMagnitude), 0), 1)
         var record = effect_front()
         (record.wipe, record.seed, record.progress) = (path.wipe, path.seed, Float(reached))
-        (record.fill, record.crest, record.tint) = (context.resolveLinearSRGB(fill), context.resolveLinearSRGB(crest), context.resolveLinearSRGB(tint))
+        (record.fill, record.crest, record.tint) = (fill.sRGB(in: context), crest.sRGB(in: context), tint.sRGB(in: context))
         (record.width, record.feather, record.base) = (Float(width), feather.unitShare, base.unitShare)
         record.glow = SIMD2(Float(max(0, frame.points(glow))), glowShare.unitShare)
         (record.wake, record.grid, record.guides) = (Float(max(0, frame.points(trail))), Float(max(0, frame.points(grid))), gridOpacity.unitShare)
@@ -90,18 +91,16 @@ private struct WipePath {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension SurfaceEffect where Self == FrontMark {
-    public static func holdFill(_ progress: CGFloat, from press: LayerPosition = .pointer(), outline: LayerOutline = .bounds, fill: Color = .accentColor) -> Self {
+    public static func holdFill(_ progress: CGFloat, from press: LayerPosition = .pointer(), outline: LayerOutline = .bounds, fill: EffectColor = .stated(.accentColor)) -> Self {
         Self(progress: progress, course: .point(press), outline: outline, fill: fill, glow: 7.5, glowShare: 0.28)
     }
 
-    public static func scanReveal(_ progress: CGFloat, over picture: Image, angle: Angle = .zero, color: Color = .cyan) -> Self {
+    public static func scanReveal(_ progress: CGFloat, over picture: Image, angle: Angle = .zero, color: EffectColor = .stated(.cyan)) -> Self {
         Self(
             progress: progress, course: .line(angle), pace: .distance, crest: color, width: 36, feather: 0.75, picture: picture, base: 0.2, tint: color.opacity(0.35), trail: 80, grid: 16,
             gridOpacity: 0.3, fade: 0.08)
     }
 }
-
-extension effect_transition_wipe: @retroactive Equatable { public static func == (left: Self, right: Self) -> Bool { identical(left, right) } }
 
 extension WipePath {
     init(_ course: FrontMark.Course, in frame: EffectFrame) {

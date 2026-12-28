@@ -2,21 +2,19 @@
 
 from typing import Annotated, Final, override
 
-import bpy
 import msgspec
 
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, EffectScale, Mix
 from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations.coordinates import PixelGrid
 from rasm.compositing.operations.masks import luminance
-from rasm.compositing.operations.motion import Clock, origin
+from rasm.compositing.operations.motion import RandomPattern
 from rasm.nodes.expressions import array_api
-from rasm.nodes.expressions.conditions import compare, where
 from rasm.nodes.expressions.textures import WhiteNoise
 from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, positive, vector_math
 from rasm.rasters.arithmetic import gaussian
 from rasm.rasters.color.processors import GRAY
-from rasm.rasters.sampling.noise import Seed, stream
+from rasm.rasters.sampling.noise import stream
 from rasm.records.faults import Outcome
 from rasm.records.fields import NonNegative, Unit
 from rasm.render.view_layers.passes import PassRequest
@@ -27,29 +25,33 @@ from rasm.render.view_layers.passes import PassRequest
 class SensorNoise(CompositorRecord, frozen=True, kw_only=True):
     """Adds the noise of a digital camera, strongest against dark areas."""
 
-    shot: Annotated[Input[NonNegative], msgspec.Meta(description="Noise of the light itself, as its deviation at middle gray", extra={"usual": (0.0, 0.05)})] = 0.02
-    read: Annotated[Input[NonNegative], msgspec.Meta(description="Noise of the electronics, the same at every brightness", extra={"usual": (0.0, 0.01)})] = 0.0
+    shot: Annotated[Input[NonNegative], msgspec.Meta(description="Noise of the light itself, as the deviation of one photosite at middle gray", extra={"usual": (0.0, 0.15)})] = 0.06
+    read: Annotated[Input[NonNegative], msgspec.Meta(description="Noise of the electronics, as the deviation of one photosite at every brightness", extra={"usual": (0.0, 0.03)})] = 0.0
+    photosites: Annotated[
+        Input[int], msgspec.Meta(ge=1, description="Photosites along the greater side of the sensor, several of which a smaller picture averages in each pixel", extra={"usual": (2000, 12000)})
+    ] = 6000
     color: Annotated[Input[Unit], msgspec.Meta(description="Noise of its own in each channel, none for brightness noise alone")] = 1.0
-    seed: Input[Seed] = 0
-    clock: Clock = Clock(speed=24.0)
+    pattern: RandomPattern = RandomPattern()
 
     requested = PassRequest(precise=True)
 
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
-        """Adds normal draws per pixel, their variance rising with the light from the read noise."""
+        """Adds normal draws per pixel, their variance rising with the light from the read noise and falling with the photosites each pixel averages."""
         source, grid = inputs.color, PixelGrid.of(inputs.color)
         own, shared = math("SQRT", self.color), math("SQRT", math("SUBTRACT", 1.0, self.color))
-        site = vector_math("FLOOR", grid.base / grid.inverse) + origin(self.seed, float(stream(SensorNoise)), math("FLOOR", self.clock.time()))
+        site = vector_math("FLOOR", grid.base / grid.inverse) + self.pattern.offset(stream(SensorNoise))
         draws = tuple(WhiteNoise(noise_dimensions="4D").node(site, float(index)) for index in range(4))
         (common, red), (green, blue) = gaussian(draws[0], draws[1], array_api), gaussian(draws[2], draws[3], array_api)
-        gain, floor = math("MULTIPLY", self.shot, self.shot) / GRAY, math("MULTIPLY", self.read, self.read)
+        share = math("MINIMUM", inputs.space.greater / self.photosites, 1.0)
+        shot, read = share * self.shot, share * self.read
+        gain, floor = shot * shot / GRAY, read * read
 
         def noisy(level: Expr) -> Expr:
             channels = vector_math("POWER", vector_math("MULTIPLY_ADD", vector_math("MAXIMUM", source, (0.0, 0.0, 0.0)), gain, floor), (0.5, 0.5, 0.5))
             brightness = math("SQRT", math("MULTIPLY_ADD", positive(level), gain, floor))
             scatter = vector_math("SCALE", combine_xyz(red, green, blue), own) * channels + common * shared * brightness
-            return where(compare("EQUAL", source["Alpha"], 0.0, data_type=bpy.types.NodeSocketFloat, epsilon=0.0), source, vector_math("ADD", source, scatter))
+            return vector_math("ADD", source, scatter)
 
         return luminance(inputs.config, source).map(noisy)
 

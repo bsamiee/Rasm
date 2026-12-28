@@ -17,10 +17,11 @@ struct AccessibilitySwitchTests {
 
     @Test(
         arguments: [
-            (.success(true), [true, true], true), (.success(false), [false, true], false), (.failure(.refused), [false, true], false), (.failure(.unanswered), [false, false], false),
-            (.failure(.unansweredMayHaveRun), [false, false], true), (.failure(.circuitOpen(retryAfter: .seconds(1))), [false, false], false)
-        ] as [(Result<Bool, AutomationError>, [Bool], Bool)]) func enablingDistinguishesRetryFromRestoration(
-            acknowledged: Result<Bool, AutomationError>, settledBeforeAndAfterLaunch: [Bool], owed: Bool
+            (.success(true), [.enabled, .enabled], true), (.success(false), [.available, .refused], false), (.failure(.refused), [.available, .refused], false),
+            (.failure(.unanswered), [.available, .available], false), (.failure(.unansweredMayHaveRun), [.unconfirmed, .unconfirmed], true),
+            (.failure(.circuitOpen(retryAfter: .seconds(1))), [.available, .available], false)
+        ] as [(Result<Bool, AutomationError>, [AccessibilitySwitch], Bool)]) func enablingDistinguishesRetryFromRestoration(
+            acknowledged: Result<Bool, AutomationError>, beforeAndAfterLaunch: [AccessibilitySwitch], owed: Bool
         )
     {
         let states = [false, true].map { launched in
@@ -28,7 +29,7 @@ struct AccessibilitySwitchTests {
             held.wrote(true, acknowledged: acknowledged, launched: launched)
             return held
         }
-        expectNoDifference(states.map(\.isSettled), settledBeforeAndAfterLaunch)
+        expectNoDifference(states, beforeAndAfterLaunch)
         expectNoDifference(states.map(\.isOwed), [owed, owed])
     }
 

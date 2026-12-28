@@ -9,18 +9,18 @@ from urllib.parse import SplitResult
 from uuid import uuid4
 
 import bpy
-from expression import Error, Ok, option
+from expression import Error, identity, Ok, option
 import msgspec
 
 from rasm.blend_files.assets.libraries import AssetLibrary
-from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.operators import call_operator, OperatorValue
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import rna_definition
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
-from rasm.records.transactions import commit, unwrap
+from rasm.records.transactions import commit, remove_on_exit, unwrap
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -46,18 +46,15 @@ class Project(msgspec.Struct, frozen=True, kw_only=True):
     @classmethod
     def current(cls) -> Self | None:
         """Reads the open project, `None` outside one."""
-        held = bpy.data.project
-        return (
-            cls(
-                name=held.name,
-                root=Path(held.root_path),
-                variables=MappingProxyType({row.name: (value, row.description) for row in held.variables if (value := _variable_value(row)) is not None}),
-                libraries=tuple(map(AssetLibrary.of, held.asset_libraries)),
-                splash=Path(held.splash_image_path) if held.splash_image_path else None,
-                color_config=held.ocio_config_path if held.ocio_config == "PATH" else held.ocio_config,
-            )
-            if held is not None
-            else None
+        if (held := bpy.data.project) is None:
+            return None
+        return cls(
+            name=held.name,
+            root=Path(held.root_path),
+            variables=MappingProxyType({row.name: (value, row.description) for row in held.variables if (value := _variable_value(row)) is not None}),
+            libraries=tuple(map(AssetLibrary.of, held.asset_libraries)),
+            splash=Path(held.splash_image_path) if held.splash_image_path else None,
+            color_config=held.ocio_config_path if held.ocio_config == "PATH" else held.ocio_config,
         )
 
     def create(self, **options: OperatorValue) -> Outcome[bpy.types.BlenderProject]:
@@ -71,33 +68,21 @@ class Project(msgspec.Struct, frozen=True, kw_only=True):
     def apply(self) -> Outcome[bpy.types.BlenderProject]:
         """Writes the settings to the open project at `root` and saves it, leaving it as it was on a fault."""
         held = option.of_optional(bpy.data.project).filter(lambda project: Path(project.root_path).resolve() == self.root.resolve())
-        return held.to_result_with(lambda: Fault.of(Reason.ABSENT, self.root, member=bpy.types.BlenderProject.__name__)).bind(self._applied)
+        found = held.to_result_with(lambda: Fault.of(Reason.ABSENT, self.root, member=bpy.types.BlenderProject.__name__))
+        return found.bind(lambda project: bpy_call(self.root, self._applied, project).bind(identity))
 
     def _applied(self, project: bpy.types.BlenderProject, /) -> Outcome[bpy.types.BlenderProject]:
-        color: dict[str, Value]
-        match self.color_config:
-            case None:
-                color = {}
-            case str(preset) if preset in Descriptor.of(bpy.types.BlenderProject, "ocio_config", bpy.types.EnumProperty).prop.enum_items:
-                color = {"ocio_config": preset}
-            case location:
-                color = {"ocio_config": "PATH", "ocio_config_path": str(location)}
-        fields: dict[str, Value] = {"name": self.name, **color, **({"splash_image_path": str(self.splash)} if self.splash is not None else {})}
+        config, presets = self.color_config, Descriptor.of(bpy.types.BlenderProject, "ocio_config", bpy.types.EnumProperty).prop.enum_items
+        color: dict[str, Value] = {"ocio_config": config} if isinstance(config, str) and config in presets else {"ocio_config": "PATH", "ocio_config_path": str(config)}
+        fields: dict[str, Value] = {"name": self.name, **(color if config is not None else {}), **({"splash_image_path": str(self.splash)} if self.splash is not None else {})}
 
-        try:
-            with ExitStack() as rollback:
-                rollback.callback(setattr, project, "is_dirty", project.is_dirty)
-                rollback.callback(setattr, project, "active_variable_index", project.active_variable_index)
-                rollback.callback(setattr, project, "active_asset_library", project.active_asset_library)
-                return commit(
-                    write(project, fields, scope=rollback)
-                    .bind(lambda _: accumulated(_place_variable(project.variables, rollback, name, value) for name, value in self.variables.items()))
-                    .bind(lambda _: accumulated(_place_library(library, project, rollback) for library in self.libraries))
-                    .bind(lambda _: call_operator(bpy.ops.project.config_save, {}).map(lambda _: project) if project.is_dirty else Ok(project)),
-                    rollback,
-                )
-        except (ReferenceError, RuntimeError, ValueError) as error:
-            return Error(Fault.of(BlenderReason.REFUSED, self.root, error))
+        with ExitStack() as rollback:
+            rollback.callback(setattr, project, "is_dirty", project.is_dirty)
+            rollback.callback(setattr, project, "active_variable_index", project.active_variable_index)
+            rollback.callback(setattr, project, "active_asset_library", project.active_asset_library)
+            variables = write(project, fields, scope=rollback).bind(lambda _: accumulated(_place_variable(project.variables, rollback, name, value) for name, value in self.variables.items()))
+            libraries = variables.bind(lambda _: accumulated(_place_library(library, project, rollback) for library in self.libraries))
+            return commit(libraries.bind(lambda _: call_operator(bpy.ops.project.config_save, {}) if project.is_dirty else Ok(None)).map(lambda _: project), rollback)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -107,23 +92,16 @@ class Project(msgspec.Struct, frozen=True, kw_only=True):
 
 def _place_library(library: AssetLibrary, project: bpy.types.BlenderProject, scope: ExitStack, /) -> Outcome[object]:
     """Adds a library, or edits the row with its UUID, else the one with its name and kind."""
-    rows = project.asset_libraries
-    match library.source:
-        case SplitResult() as source:
-            remote, place, location = True, "remote_url", source.geturl()
-        case Path() as source:
-            remote, place, location = False, "path", str(source)
-    identity = str(library.uuid) if library.uuid is not None else ""
-    prior = next((row for row in rows if (row.uuid == identity if identity else (row.name, row.use_remote_url) == (library.name, remote))), None)
+    rows, source = project.asset_libraries, library.source
+    remote, place, location = (True, "remote_url", source.geturl()) if isinstance(source, SplitResult) else (False, "path", str(source))
+    uuid = str(library.uuid or uuid4())
+    prior = next((row for row in rows if (row.uuid == uuid if library.uuid is not None else (row.name, row.use_remote_url) == (library.name, remote))), None)
     match prior:
         case None if remote and not location:
             return Error(Fault.of(Reason.ABSENT, library.name, member=place))
         case None:
-            row = rows.new(name=library.name, uuid=identity or str(uuid4()), directory="" if remote else location, remote_url=location if remote else "")
-            if row is None:
-                return Error(Fault.of(Reason.ABSENT, rows, member=library.name))
-            scope.callback(rows.remove, row)
-            return write(row, library.settings)
+            made = option.of_optional(rows.new(name=library.name, uuid=uuid, directory="" if remote else location, remote_url=location if remote else ""))
+            return remove_on_exit(scope, rows.remove, made.to_result_with(lambda: Fault.of(Reason.ABSENT, rows, member=library.name))).bind(lambda row: write(row, library.settings))
         case row if row.use_remote_url == remote:
             return write(row, {"name": library.name, place: location, **library.settings}, scope=scope)
         case _:
@@ -169,11 +147,8 @@ def _place_variable(rows: bpy.types.ProjectVariables, scope: ExitStack, name: st
 
 
 def _new_variable(rows: bpy.types.ProjectVariables, scope: ExitStack, name: str, kind: "rna_enums.ProjectVariableTypeItems", fields: Mapping[str, Value], index: int, /) -> Outcome[None]:
-    def filled(row: bpy.types.ProjectVariable) -> Outcome[None]:
-        scope.callback(rows.remove, row)
-        return write(row, fields).map(lambda _: rows.move(len(rows) - 1, index))
-
-    return option.of_optional(rows.new(name, type=kind)).to_result_with(lambda: Fault.of(Reason.ABSENT, rows, member=name)).bind(filled)
+    made = option.of_optional(rows.new(name, type=kind)).to_result_with(lambda: Fault.of(Reason.ABSENT, rows, member=name))
+    return remove_on_exit(scope, rows.remove, made).bind(lambda row: write(row, fields)).map(lambda _: rows.move(len(rows) - 1, index))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

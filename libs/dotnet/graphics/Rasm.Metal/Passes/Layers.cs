@@ -57,14 +57,13 @@ internal static class Layers {
             picture = Number(layer.Picture), transmission = layer.Transmission.Map(Number).IfNone(default(metal_table_texture)), mask = layer.Mask.Map(Number).IfNone(default(metal_table_texture)),
             fields = layer.Fields.IsSome ? count : 0u,
         })];
-        return from extent in IO.lift(destination.Dimensions)
-               from drawn in scope.Record(nameof(Planners.imaging_layers_plan), pins => new imaging_layers {
-                   layers = pins.Of<Layer_parameters>(records), layer_count = (nuint)records.Length,
-                   fields = (void**)pins.Of<nint>(chains.Map(chain => (nint)pins.Of(chain.Bytes)).ToArray()), field_count = (nuint)chains.Count,
-               }, extent, ((uint)imaging_layers_role.picture, destination),
-                   ((uint)imaging_layers_role.ground, Some(ground)).Cons((toSeq(named) + chains.Bind(static chain => chain.Pictures))
-                       .Map(static (picture, index) => ((uint)imaging_layers_role.laid + (uint)index, Some(picture)))))
-               select drawn;
+        return scope.Record(nameof(Planners.imaging_layers_plan), pins => new imaging_layers {
+            layers = pins.Of<Layer_parameters>(records), layer_count = (nuint)records.Length,
+            fields = (void**)pins.Of<nint>(chains.Map(chain => (nint)pins.Of(chain.Bytes)).ToArray()), field_count = (nuint)chains.Count,
+        }, (imaging_layers_role.picture, destination), [
+            (imaging_layers_role.ground, ground),
+            .. (toSeq(named) + chains.Bind(static chain => chain.Pictures)).Map(static (picture, index) => (imaging_layers_role.laid + (uint)index, new PlannedSource(picture))),
+        ]);
 
         metal_table_texture Number(MPSImage picture) => new() { handle = (ulong)System.Array.IndexOf(named, picture) + 1UL };
     }

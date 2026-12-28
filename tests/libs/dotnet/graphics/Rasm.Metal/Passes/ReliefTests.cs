@@ -23,23 +23,13 @@ public sealed class ReliefTests {
         return [.. measured.View.Span];
     }
 
-    [Theory]
-    [InlineData(0.001f, 0.002f, -2f, 0.5f)]
-    [InlineData(0.004f, 0.0005f, -0.5f, 2f)]
-    public async Task ARampLeansItsNormalByItsRiseOverTheTexelSizeInMeters(float width, float height, float left, float up) {
-        Vector4[] normals = await MeasuredAsync(Rising(s_extent, static at => at.X * 0.002f + at.Y * 0.001f), new(Grid(new(width, height)), new ReliefMeasure.Normals()));
-
-        Vector3 expected = Vector3.Normalize(new(left, up, 1f));
-        Assert.All(normals, normal => Expect.Close(expected, normal.AsVector3(), 1e-3));
-    }
-
     [Fact]
-    public async Task APeriodicEdgeTakesItsSlopeAcrossTheSeam() {
-        ReliefGrid grid = Grid(new(0.001f)) with { Across = WrapMode.Periodic, Down = WrapMode.Periodic };
-        Vector4[] normals = await MeasuredAsync(Rising(s_extent, static at => at.X * 0.001f), new(grid, new ReliefMeasure.Normals()));
+    public async Task ARampLeansItsNormalByItsRiseOverTheTexelSizeInMetersAndAcrossThePeriodicSeam() {
+        ReliefGrid grid = Grid(new(0.001f, 0.002f)) with { Across = WrapMode.Periodic };
 
-        Expect.Close(Vector3.Normalize(new(1.5f, 0f, 1f)), normals[0].AsVector3(), 1e-3);
-        Expect.Close(Vector3.Normalize(new(-1f, 0f, 1f)), normals[s_extent.Width / 2].AsVector3(), 1e-3);
+        Vector4[] normals = await MeasuredAsync(Rising(s_extent, static at => at.X * 0.002f + at.Y * 0.001f), new(grid, new ReliefMeasure.Normals()));
+
+        Assert.All(normals, static (normal, at) => Expect.Close(Vector3.Normalize(new(at % s_extent.Width is 0 or 4 ? 3f : -2f, 0.5f, 1f)), normal.AsVector3(), 1e-3));
     }
 
     [Fact]

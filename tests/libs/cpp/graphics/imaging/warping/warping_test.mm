@@ -9,13 +9,14 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <numbers>
 #include <ranges>
 #include <span>
+#include <string>
 #include <utility>
 #include <vector>
 
+#include "graphics/scheduling/plan.hpp"
 #include "metal/image.hpp"
 #include "metal/operation.hpp"
 #include "testing/tolerance.hpp"
@@ -27,6 +28,7 @@ extern "C" {
 }
 
 namespace imaging {
+namespace {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -41,126 +43,84 @@ struct Moved_plane {
 
 // --- [RECORDS]
 
-constexpr auto padded = [](std::vector<std::byte> bytes) static {
-    bytes.resize((bytes.size() + 15U) / 16U * 16U);
+auto padded(const auto&... parts) -> std::vector<std::byte> {
+    constexpr auto alignment = sizeof(metal_step_header);
+    auto bytes = graphics::scheduling::Record{parts...}.bytes;
+    bytes.resize((bytes.size() + alignment - 1U) / alignment * alignment);
     return bytes;
-};
+}
 
-constexpr auto joined = [](std::vector<std::byte> held, const std::vector<std::byte>& next) static {
-    held.append_range(next);
-    return held;
-};
+auto stepped(const auto&... parts) -> std::vector<std::byte> {
+    const auto body = padded(parts...);
+    return padded(metal_step_header{.stride = static_cast<std::uint32_t>(sizeof(metal_step_header) + body.size()), .reserved = {}}, body);
+}
 
-constexpr auto bytes_of = [](const auto& record) static { return padded(std::as_bytes(std::span{&record, 1U}) | std::ranges::to<std::vector>()); };
+auto chained(const auto&... maps) -> std::vector<std::byte> { return stepped(stepped(maps)...); }
 
-constexpr auto stepped = [](const std::vector<std::byte>& content) static {
-    return joined(bytes_of(metal_step_header{.stride = static_cast<std::uint32_t>(sizeof(metal_step_header) + content.size()), .reserved = {}}), content);
-};
+constexpr auto map_of(warp_map_code kind, warp_edge edge = warp_edge_open) -> Warp_map { return {.kind = kind, .share = 1.0F, .across = edge, .down = edge, .fields = 0U}; }
 
-constexpr auto chained = [](const std::vector<std::vector<std::byte>>& maps) static {
-    return stepped(std::ranges::fold_left(maps, std::vector<std::byte>{}, [](const std::vector<std::byte>& held, const std::vector<std::byte>& map) static { return joined(held, stepped(map)); }));
-};
+auto listed(warp_map_code kind, const auto& rows) -> std::vector<std::byte> { return padded(padded(Warp_rows{.map = map_of(kind), .count = static_cast<std::uint32_t>(rows.size())}), rows); }
 
-constexpr auto map_of = [](warp_map_code kind) static { return Warp_map{.kind = kind, .share = 1.0F, .across = warp_edge_open, .down = warp_edge_open, .fields = 0U}; };
+constexpr auto homography(std::array<packed_float4, 4> rows, warp_edge edge = warp_edge_open) -> Warp_homography {
+    return {.map = map_of(warp_map_code_homography, edge), .matrix = {.rows = {rows[0], rows[1], rows[2], rows[3]}}};
+}
 
-constexpr auto homography = [](std::array<packed_float4, 4> rows, warp_edge edge = warp_edge_open) static {
-    auto map = map_of(warp_map_code_homography);
-    map.across = edge;
-    map.down = edge;
-    return bytes_of(Warp_homography{.map = map, .matrix = {.rows = {rows[0], rows[1], rows[2], rows[3]}}});
-};
+constexpr auto shifted(float right, float down = 0.0F, warp_edge edge = warp_edge_open) -> Warp_homography {
+    return homography({{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {right, down, 0, 1}}}, edge);
+}
 
-constexpr auto shifted = [](float right, float down = 0.0F, warp_edge edge = warp_edge_open) static { return homography({{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {right, down, 0, 1}}}, edge); };
-
-constexpr auto sampled = [](metal_wrap_mode_code wrap, std::uint32_t moments = 1U) static {
-    return Warp_sampling{
-        .softened = {},
-        .sampling = metal_sampling_code_linear,
-        .reach = 1,
-        .across = wrap,
-        .down = wrap,
-        .share = 1.0F,
-        .axis = {0.5F, 0.5F},
-        .sides = warp_sides_both,
-        .taps = 256U,
-        .shutter = {},
-        .moments = moments,
-        .frames = 1U,
-        .interval = 1.0F
-    };
-};
-
-constexpr auto lens = [](shading_camera_projection kind, float width, float height) static {
+auto through_a_fisheye(std::uint32_t side, float heading) -> Warp_lens {
     constexpr float quarter = std::numbers::pi_v<float> / 2.0F;
-    const float span = kind == shading_camera_projection_fisheye ? quarter : 1.0F;
-    return shading_camera_lens{.kind = kind, .width = static_cast<std::uint32_t>(width), .height = static_cast<std::uint32_t>(height), .size = {span, span * height / width}, .sweep = quarter};
-};
+    return {
+        .map = map_of(warp_map_code_lens),
+        .output = {.kind = shading_camera_projection_fisheye, .width = side, .height = side, .size = {quarter, quarter}, .sweep = quarter},
+        .input = {.kind = shading_camera_projection_rectilinear, .width = side, .height = side, .size = {1.0F, 1.0F}, .sweep = quarter},
+        .turn = {0.0F, std::sin(0.5F * heading), 0.0F, std::cos(0.5F * heading)}
+    };
+}
 
-constexpr auto seen_through = [](const shading_camera_lens& output, const shading_camera_lens& input, float heading) static {
-    return bytes_of(Warp_lens{.map = map_of(warp_map_code_lens), .output = output, .input = input, .turn = {0.0F, std::sin(0.5F * heading), 0.0F, std::cos(0.5F * heading)}});
-};
+constexpr auto sampled(metal_wrap_mode_code wrap, std::uint32_t moments = 1U) -> Warp_sampling {
+    return {.sampling = metal_sampling_code_linear, .reach = 1, .across = wrap, .down = wrap, .share = 1.0F, .axis = {0.5F, 0.5F}, .taps = 256U, .moments = moments, .frames = 1U, .interval = 0.5F};
+}
 
 // --- [PASSES]
 
-constexpr auto warped =
-    [](const Image& image, const std::vector<Moved_plane>& planes, const Warp_sampling& sampling, const std::vector<std::vector<std::byte>>& moments, std::vector<id<MTLAllocation>> read = {}) static {
-        const auto blank = [&](const auto&) {
-            const std::vector<std::array<float, 4>> texels(image.extent.width * image.extent.height);
-            return checked(image.gpu.texture(image.extent, MTLPixelFormatRGBA32Float, MTLTextureUsageShaderWrite, std::as_bytes(std::span{texels})));
-        };
-        const auto outputs = planes | std::views::transform(blank) | std::ranges::to<std::vector>();
-        const auto frames = planes | std::views::transform([](const Moved_plane& plane) static {
-            return Warp_frame{.picture = std::bit_cast<metal_table_texture>(plane.picture.gpuResourceID), .motion = {}, .field = plane.field, .absent = plane.absent, .reserved = 0U};
-        }) | std::ranges::to<std::vector>();
-        const auto contents = std::ranges::fold_right(planes, 0U, [](const Moved_plane& plane, std::uint32_t held) static { return (held << 4U) | plane.content; });
-        const auto record = std::ranges::fold_left(moments, bytes_of(sampling), joined);
-        const auto bound = [](const auto& row) static {
-            const auto [index, texture] = row;
-            return test::metal::Texture_binding{.index = static_cast<NSUInteger>(index), .texture = texture};
-        };
-        read.append_range(planes | std::views::transform([](const Moved_plane& plane) static -> id<MTLAllocation> { return plane.picture; }));
-        const std::vector<Step> steps{test::metal::Dispatch{
-            .entry = "imaging_warp",
-            .grid = image.extent,
-            .buffers = {{.index = 0, .buffer = checked(image.gpu.upload(record))}, {.index = 1, .buffer = checked(image.gpu.upload(frames))}},
-            .textures = outputs | std::views::enumerate | std::views::transform(bound) | std::ranges::to<std::vector>(),
-            .indirect_resources = std::move(read),
-            .constants = {{.index = warp_constant_contents, .value = contents}, {.index = warp_constant_followed, .value = false}}
-        }};
-        static_cast<void>(checked(image.gpu.run(steps)));
-        return outputs | std::views::transform([&](id<MTLTexture> output) { return checked(image.gpu.read_texture<std::array<float, 4>>(output)); }) | std::ranges::to<std::vector>();
-    };
-
-constexpr auto placed = [](const Image& image, const Warp_sampling& sampling, const std::vector<std::byte>& moment, bool exchanged) static {
-    const Warp_placement placement{.width = 0U, .height = 0U, .moment = 0U, .exchanged = exchanged ? 1U : 0U, .parting = 0.0F};
-    return image.pass(
-        {.entry = "imaging_warp_places",
-            .buffers = {{.index = 0, .buffer = checked(image.gpu.upload(joined(bytes_of(sampling), moment)))}, {.index = 1, .buffer = image.uniform(placement)}},
-            .constants = {{.index = warp_constant_followed, .value = false}}});
-};
-
-constexpr auto brushed = [](const Image& image, std::span<const Warp_stroke> strokes) static {
-    const auto side = static_cast<std::uint32_t>(image.extent.width);
-    const Warp_brushing brushing{.work = {.width = side, .height = side, .count = static_cast<std::uint32_t>(strokes.size()), .kept = 1.0F}, .strokes = strokes.data()};
-    return test::metal::Operation_stage{side, side}.picture(imaging_warp_strokes_plan, brushing, warp_strokes_role_offsets, {});
-};
-
-constexpr auto scribble = [](std::size_t count) static {
-    return std::views::indices(count) | std::views::transform([](std::size_t index) static {
-        const auto turn = 2.3999632F * static_cast<float>(index);
-        const auto away = 0.42F * std::sqrt((static_cast<float>(index) + 0.5F) / 60.0F);
-        return Warp_stroke{
-            .center = {0.5F + (away * std::cos(turn)), 0.5F + (away * std::sin(turn))},
-            .travel = {0.05F * std::sin(turn), 0.05F * std::cos(turn)},
-            .radius = 0.12F,
-            .pressure = index % 3U == 0U ? 0.4F : 0.0F,
-            .turn = index % 3U == 1U ? 0.5F : 0.0F,
-            .falloff = 2.0F,
-            .restored = index % 7U == 0U ? 0.5F : 0.0F,
-            .frozen = index % 11U == 5U ? 0.8F : 0.0F
-        };
+auto warped(const Image& image, const std::vector<Moved_plane>& planes, const Warp_sampling& sampling, const auto&... moments) -> std::vector<std::vector<std::array<float, 4>>> {
+    const auto outputs = planes
+                         | std::views::transform([&](const Moved_plane&) { return checked(image.gpu.texture(image.extent, MTLPixelFormatRGBA32Float, MTLTextureUsageShaderWrite)); })
+                         | std::ranges::to<std::vector>();
+    const auto frames = planes | std::views::transform([](const Moved_plane& plane) static {
+        return Warp_frame{.picture = std::bit_cast<metal_table_texture>(plane.picture.gpuResourceID), .motion = {}, .field = plane.field, .absent = plane.absent, .reserved = 0U};
     }) | std::ranges::to<std::vector>();
-};
+    const auto contents = std::ranges::fold_right(planes, 0U, [](const Moved_plane& plane, std::uint32_t held) static { return (held << 4U) | plane.content; });
+    const auto bound = [](NSUInteger index, id<MTLTexture> output) static { return test::metal::Texture_binding{.index = index, .texture = output}; };
+    const std::vector<Step> steps{test::metal::Dispatch{
+        .entry = "imaging_warp",
+        .grid = image.extent,
+        .buffers = {{.index = 0, .buffer = checked(image.gpu.upload(padded(padded(sampling), moments...)))}, {.index = 1, .buffer = checked(image.gpu.upload(frames))}},
+        .textures = std::views::zip_transform(bound, std::views::indices(outputs.size()), outputs) | std::ranges::to<std::vector>(),
+        .indirect_resources = planes | std::views::transform([](const Moved_plane& plane) static -> id<MTLAllocation> { return plane.picture; }) | std::ranges::to<std::vector>(),
+        .constants = {{.index = warp_constant_contents, .value = contents}, {.index = warp_constant_followed, .value = false}}
+    }};
+    static_cast<void>(checked(image.gpu.run(steps)));
+    return outputs | std::views::transform([&](id<MTLTexture> output) { return checked(image.gpu.read_texture<std::array<float, 4>>(output)); }) | std::ranges::to<std::vector>();
+}
+
+auto traced(const Image& image, std::string entry, const auto& settings, const std::vector<std::byte>& moment, std::vector<test::metal::Texture_binding> optional = {})
+    -> std::vector<std::array<float, 4>> {
+    return image.pass(
+        {.entry = std::move(entry),
+            .buffers = {{.index = 0, .buffer = checked(image.gpu.upload(padded(padded(sampled(metal_wrap_mode_code_clamp)), moment)))}, {.index = 1, .buffer = image.uniform(settings)}},
+            .textures = std::move(optional),
+            .constants = {{.index = warp_constant_followed, .value = false}}});
+}
+
+auto brushed(std::uint32_t side, std::span<const Warp_stroke> strokes) -> std::vector<std::array<float, 4>> {
+    const Warp_brushing brushing{.work = {.width = side, .height = side, .count = static_cast<std::uint32_t>(strokes.size()), .kept = 1.0F}, .strokes = strokes.data()};
+    return test::metal::Operation_stage{side, side}.picture(imaging_warp_strokes_plan, brushing, warp_strokes_role_offsets);
+}
+
+}
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -171,69 +131,63 @@ TEST_CASE("A picture one map pushes past its edge comes back whole, unless that 
     CAPTURE(edge);
     with_image(16, 4, [edge](const Image& image) {
         const auto ramp = [](NSUInteger x, NSUInteger y) static { return std::array{static_cast<float>(x) / 16.0F, static_cast<float>(y) / 4.0F, 0.5F, 1.0F}; };
-        const auto shown = warped(image, {{.picture = image.plane(16, 4, ramp)}}, sampled(metal_wrap_mode_code_clamp), {chained({shifted(6, 0, edge), shifted(-6)})});
+        const auto shown = warped(image, {{.picture = image.plane(16, 4, ramp)}}, sampled(metal_wrap_mode_code_clamp), chained(shifted(6, 0, edge), shifted(-6)));
         image.each_pixel(shown.front(), [&](NSUInteger x, NSUInteger y, const auto& texel) {
             CAPTURE(x, y);
-            CHECK_THAT(texel, Catch::Matchers::RangeEquals(edge == warp_edge_black && x >= 10U ? std::array{0.0F, 0.0F, 0.0F, 0.0F} : ramp(x, y), test::Tolerance{.absolute = 1e-4}));
+            CHECK_THAT(texel, Catch::Matchers::RangeEquals(edge == warp_edge_black && x >= 10U ? std::array<float, 4>{} : ramp(x, y), test::Tolerance{.absolute = 1e-4}));
         });
     });
 }
 
-TEST_CASE("An open shutter leaves one even trail between two moments", "[gpu][warp]") {
+TEST_CASE("Rows read in turn each spread a lamp evenly over their own part of its way and keep all of its light", "[gpu][warp]") {
     constexpr NSUInteger width = 64;
-    constexpr NSUInteger lamp = 40;
-    constexpr float way = 16.0F;
-    with_image(width, 2, [](const Image& image) static {
-        const auto source = image.plane(width, 2, [](NSUInteger x, NSUInteger) static { return std::array{x == lamp ? 1.0F : 0.0F, 0.0F, 0.0F, 1.0F}; });
+    constexpr NSUInteger rows = 8;
+    with_image(width, rows, [](const Image& image) static {
+        const auto lamp = image.plane(width, rows, [](NSUInteger x, NSUInteger) static { return std::array{x == 40U ? 1.0F : 0.0F, 0.0F, 0.0F, 1.0F}; });
         auto sampling = sampled(metal_wrap_mode_code_clamp, 2U);
         sampling.shutter.seconds = 0.5F;
-        const auto shown = warped(image, {{.picture = source}}, sampling, {chained({shifted(0)}), chained({shifted(way)})}).front();
-        CHECK_THAT(std::ranges::fold_left(shown | std::views::take(width) | std::views::transform([](const auto& texel) static { return texel[0]; }), 0.0F, std::plus{}),
-            Catch::Matchers::WithinAbs(1.0, 0.02));
-        std::ranges::for_each(shown | std::views::take(lamp - 1U) | std::views::drop(lamp - 14U), [](const auto& texel) static { CHECK_THAT(texel[0], Catch::Matchers::WithinRel(1.0F / way, 0.2F)); });
-    });
-}
-
-TEST_CASE("Rows read in turn each see their own moment", "[gpu][warp]") {
-    constexpr NSUInteger side = 32;
-    with_image(side, side, [](const Image& image) static {
-        const auto source = image.plane(side, side, [](NSUInteger x, NSUInteger) static { return std::array{static_cast<float>(x), 0.0F, 0.0F, 1.0F}; });
-        auto sampling = sampled(metal_wrap_mode_code_clamp, 2U);
-        sampling.shutter.readout = packed_float2{0.0F, 0.02F};
-        const auto shown = warped(image, {{.picture = source, .content = warp_content_averaged}}, sampling, {chained({shifted(0)}), chained({shifted(8)})}).front();
-        std::ranges::for_each(std::views::indices(side), [&](NSUInteger y) {
-            CAPTURE(y);
-            CHECK_THAT(shown[(y * side) + 10U][0], Catch::Matchers::WithinAbs(10.0 + (8.0 * (static_cast<double>(y) + 0.5) / static_cast<double>(side)), 0.05));
+        sampling.shutter.readout = packed_float2{0.0F, 0.5F};
+        const auto shown = warped(image, {{.picture = lamp}}, sampling, chained(shifted(0)), chained(shifted(16))).front();
+        std::ranges::for_each(std::views::indices(rows), [&](NSUInteger row) {
+            CAPTURE(row);
+            const auto trail = Light_moments::of(std::span{shown}.subspan(row * width, width), width);
+            CHECK_THAT(trail.light, Catch::Matchers::WithinAbs(1.0, 1e-3));
+            CHECK_THAT(trail.across, Catch::Matchers::WithinAbs(35.5 - static_cast<double>(row), 0.05));
+            CHECK_THAT(trail.wide, Catch::Matchers::WithinAbs(8.0 * 8.0 / 12.0, 0.25));
         });
     });
 }
 
-TEST_CASE("An exchanged map reads back to the same picture", "[gpu][warp]") {
-    constexpr NSUInteger side = 24;
-    with_image(side, side, [](const Image& image) static {
-        const auto source = image.plane(side, side, [](NSUInteger x, NSUInteger y) static { return std::array{static_cast<float>(x) / side, static_cast<float>(y) / side, 0.25F, 1.0F}; });
-        const auto chain = chained(
-            {homography({{{0.9F, 0.1F, 0, 0.002F}, {-0.08F, 0.95F, 0, 0}, {0, 0, 1, 0}, {1.5F, 0.5F, 0, 1}}}),
-                bytes_of(Warp_polar{.map = map_of(warp_map_code_polar), .center = {0.4F, 0.6F}, .radius = 0.4F, .turn = 0.6F, .falloff = 1.0F})});
-        const auto sampling = sampled(metal_wrap_mode_code_clamp);
-        const auto map = image.plane(placed(image, sampling, chain, true), side);
-        const Warp_picture reading{
-            .map = map_of(warp_map_code_picture),
-            .reading = warp_reading_places,
-            .plane = std::bit_cast<metal_table_texture>(map.gpuResourceID),
-            .gain = warp_gain_exchanged,
-            .farthest = {},
-            .sampling = metal_sampling_code_linear,
-            .reach = 1,
-            .carried = 0.0F,
-            .reserved = 0U
-        };
-        const auto direct = warped(image, {{.picture = source}}, sampling, {chain}).front();
-        const auto exchanged = warped(image, {{.picture = source}}, sampling, {chained({bytes_of(reading)})}, {map}).front();
-        image.each_pixel(exchanged, [&](NSUInteger x, NSUInteger y, const auto& texel) {
+TEST_CASE("An exchanged map holds the place each pixel shows in shares from the lower left, as other programs read one", "[gpu][warp]") {
+    constexpr float width = 24;
+    constexpr float height = 16;
+    with_image(24, 16, [](const Image& image) static {
+        image.each_pixel(traced(image, "imaging_warp_places", Warp_placement{.exchanged = 1U}, chained(shifted(3, 2))), [](NSUInteger x, NSUInteger y, const auto& place) static {
             CAPTURE(x, y);
-            const auto inside = std::min(x, y) > 0U && std::max(x, y) + 1U < side;
-            CHECK_THAT(texel, Catch::Matchers::RangeEquals(direct[(y * side) + x], test::Tolerance{.absolute = inside ? 5e-3 : 5e-2}));
+            const auto right = std::min(static_cast<float>(x) + 3.5F, width - 0.5F) / width;
+            const auto below = std::min(static_cast<float>(y) + 2.5F, height - 0.5F) / height;
+            CHECK_THAT(place, Catch::Matchers::RangeEquals(std::array{right, 1.0F - below, 0.0F, 1.0F}, test::Tolerance{.absolute = 1e-6}));
+        });
+    });
+}
+
+TEST_CASE("Moves read at nearest sampling take each pixel whole", "[gpu][warp]") {
+    constexpr NSUInteger width = 8;
+    with_image(width, 1, [](const Image& image) static {
+        const auto color = [](NSUInteger x) static { return std::array{static_cast<float>(x) / width, 1.0F - static_cast<float>(x * x) / 64.0F, 0.5F, 1.0F}; };
+        const auto moves = image.plane(width, 1, [](NSUInteger x, NSUInteger) static { return std::array{x % 2U == 0U ? 1.0F : -1.0F, 0.0F, 0.0F, 1.0F}; });
+        const Warp_picture swapped{
+            .map = map_of(warp_map_code_picture),
+            .reading = warp_reading_offsets,
+            .plane = std::bit_cast<metal_table_texture>(moves.gpuResourceID),
+            .gain = {.rows = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}},
+            .sampling = metal_sampling_code_nearest
+        };
+        const auto shown =
+            warped(image, {{.picture = image.plane(width, 1, [&](NSUInteger x, NSUInteger) { return color(x); })}, {.picture = moves}}, sampled(metal_wrap_mode_code_clamp), chained(swapped));
+        image.each_pixel(shown.front(), [&](NSUInteger x, NSUInteger, const auto& texel) {
+            CAPTURE(x);
+            CHECK_THAT(texel, Catch::Matchers::RangeEquals(color(x ^ 1U), test::Tolerance{.absolute = 1e-4}));
         });
     });
 }
@@ -241,158 +195,121 @@ TEST_CASE("An exchanged map reads back to the same picture", "[gpu][warp]") {
 // --- [PLANES]
 
 TEST_CASE("Depth, normals and identities follow a picture through a lens and a turn of the camera", "[gpu][warp]") {
-    constexpr NSUInteger side = 32;
+    constexpr std::uint32_t side = 32;
     constexpr float distance = 2.0F;
     const auto heading = GENERATE(0.0F, 0.4F);
     CAPTURE(heading);
     with_image(side, side, [heading](const Image& image) {
-        const auto wall = lens(shading_camera_projection_rectilinear, side, side);
         const auto shown = warped(image,
             {{.picture = image.solid({distance, 0, 0, 1}, side, side), .content = warp_content_depth, .absent = -1.0F},
                 {.picture = image.solid({0, 0, 1, 1}, side, side), .content = warp_content_normal},
                 {.picture = image.solid({7, 0, 0, 1}, side, side), .content = warp_content_exact, .absent = -3.0F}},
             sampled(metal_wrap_mode_code_black),
-            {chained({seen_through(lens(shading_camera_projection_fisheye, side, side), wall, heading)})});
-        const auto middle = (side / 2U * side) + (side / 2U);
+            chained(through_a_fisheye(side, heading)));
+        constexpr auto middle = (side / 2U * side) + (side / 2U);
         CHECK_THAT(shown[0][middle][0], Catch::Matchers::WithinRel(distance / std::cos(heading), 0.02F));
-        CHECK_THAT((std::array{shown[1][middle][0], shown[1][middle][1], shown[1][middle][2]}),
-            Catch::Matchers::RangeEquals(std::array{-std::sin(heading), 0.0F, std::cos(heading)}, test::Tolerance{.absolute = 1e-3}));
+        CHECK_THAT(std::span{shown[1][middle]}.first<3>(), Catch::Matchers::RangeEquals(std::array{-std::sin(heading), 0.0F, std::cos(heading)}, test::Tolerance{.absolute = 1e-3}));
         CHECK_THAT(shown[2][middle][0], Catch::Matchers::WithinULP(7.0F, 0));
         CHECK_THAT(shown[2].front()[0], Catch::Matchers::WithinULP(-3.0F, 0));
     });
 }
 
-TEST_CASE("Normals turn and flip with the picture that holds them", "[gpu][warp]") {
+TEST_CASE("Normals and motion turn and flip with the picture that holds them, less the motion of the maps", "[gpu][warp]") {
     const auto flipped = GENERATE(false, true);
     CAPTURE(flipped);
     with_image(8, 8, [flipped](const Image& image) {
-        const auto quarter = homography({{{0, 1, 0, 0}, {-1, 0, 0, 0}, {0, 0, 1, 0}, {8, 0, 0, 1}}});
-        const auto mirror = homography({{{-1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {8, 0, 0, 1}}});
-        const auto expected = flipped ? std::array{-0.6F, 0.0F, 0.8F} : std::array{0.0F, 0.6F, 0.8F};
-        const auto turned =
-            warped(image, {{.picture = image.solid({0.6F, 0.0F, 0.8F, 1.0F}, 8, 8), .content = warp_content_normal}}, sampled(metal_wrap_mode_code_clamp), {chained({flipped ? mirror : quarter})})
-                .front();
-        image.each_pixel(turned, [&](NSUInteger x, NSUInteger y, const auto& texel) {
-            CAPTURE(x, y);
-            CHECK_THAT((std::array{texel[0], texel[1], texel[2]}), Catch::Matchers::RangeEquals(expected, test::Tolerance{.absolute = 1e-4}));
-        });
-    });
-}
-
-TEST_CASE("A still picture under a moving map moves the other way", "[gpu][warp]") {
-    with_image(8, 8, [](const Image& image) static {
-        auto sampling = sampled(metal_wrap_mode_code_clamp, 2U);
-        sampling.interval = 0.5F;
+        const auto turn = flipped ? homography({{{-1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {8, 0, 0, 1}}}) : homography({{{0, 1, 0, 0}, {-1, 0, 0, 0}, {0, 0, 1, 0}, {8, 0, 0, 1}}});
         const motion_field field{.across = {1, 0}, .down = {0, 1}, .span = 0.25F, .moment = 0.0F, .confident = 0U, .fit = picture_fit_stretched};
-        const auto moved =
-            warped(image, {{.picture = image.solid({0, 0, 0, 1}, 8, 8), .content = warp_content_motion, .field = field}}, sampling, {chained({shifted(0)}), chained({shifted(4, -2)})}).front();
-        CHECK_THAT((std::array{moved[36][0], moved[36][1]}), Catch::Matchers::RangeEquals(std::array{-2.0F, 1.0F}, test::Tolerance{.absolute = 1e-3}));
+        const auto shown = warped(image,
+            {{.picture = image.solid({0.6F, 0.0F, 0.8F, 1.0F}, 8, 8), .content = warp_content_normal}, {.picture = image.solid({1, 3, 0, 1}, 8, 8), .content = warp_content_motion, .field = field}},
+            sampled(metal_wrap_mode_code_clamp, 2U),
+            chained(turn),
+            chained(turn, shifted(4, -2)));
+        const auto normal = flipped ? std::array{-0.6F, 0.0F, 0.8F} : std::array{0.0F, 0.6F, 0.8F};
+        const auto motion = flipped ? std::array{1.0F, 4.0F} : std::array{4.0F, 1.0F};
+        CHECK_THAT(std::span{shown[0][36]}.first<3>(), Catch::Matchers::RangeEquals(normal, test::Tolerance{.absolute = 1e-3}));
+        CHECK_THAT(std::span{shown[1][36]}.first<2>(), Catch::Matchers::RangeEquals(motion, test::Tolerance{.absolute = 1e-3}));
     });
 }
 
 // --- [STROKES]
 
 TEST_CASE("A long push drags the picture along without folding it", "[gpu][warp]") {
-    constexpr NSUInteger side = 64;
-    with_image(side, side, [](const Image& image) static {
-        const std::array push{Warp_stroke{.center = {0.5F, 0.5F}, .travel = {0.5F, 0.0F}, .radius = 0.15F, .falloff = 2.0F}};
-        const auto ways = brushed(image, push);
-        const auto place = [&](NSUInteger x) { return (static_cast<float>(x) + 0.5F) / side + ways[(side / 2U * side) + x][0]; };
-        CHECK(std::ranges::all_of(std::views::indices(side - 1U), [&](NSUInteger x) { return place(x + 1U) > place(x); }));
+    constexpr std::uint32_t side = 64;
+    @autoreleasepool {
+        const auto ways = brushed(side, std::array{Warp_stroke{.center = {0.5F, 0.5F}, .travel = {0.5F, 0.0F}, .radius = 0.15F, .falloff = 2.0F}});
+        const auto place = [&](std::uint32_t x) { return (static_cast<float>(x) + 0.5F) / side + ways[(side / 2U * side) + x][0]; };
+        CHECK(std::ranges::all_of(std::views::indices(side - 1U), [&](std::uint32_t x) { return place(x + 1U) > place(x); }));
         CHECK(place(46) < 0.35F);
-    });
+    }
 }
 
 TEST_CASE("A stroke that freezes holds against the strokes after it alone", "[gpu][warp]") {
-    constexpr NSUInteger side = 9;
-    with_image(side, side, [](const Image& image) static {
-        const Warp_stroke before{.center = {0.5F, 0.5F}, .travel = {0.0F, 0.02F}, .radius = 0.4F, .falloff = 2.0F};
-        const Warp_stroke freeze{.center = {0.5F, 0.5F}, .radius = 0.2F, .frozen = 1.0F};
-        const Warp_stroke after{.center = {0.5F, 0.5F}, .travel = {0.02F, 0.0F}, .radius = 0.4F, .falloff = 2.0F};
-        const auto center = [](const auto& ways) static { return std::array{ways[40][0], ways[40][1]}; };
-        CHECK_THAT(center(brushed(image, std::array{before, freeze, after})), Catch::Matchers::RangeEquals(std::array{0.0F, -0.02F}, test::Tolerance{.absolute = 1e-3}));
-        CHECK_THAT(center(brushed(image, std::array{before, after})), Catch::Matchers::RangeEquals(std::array{-0.02F, -0.02F}, test::Tolerance{.absolute = 1e-3}));
-    });
-}
-
-TEST_CASE("Strokes laid into a plane move each place as strokes in a chain do", "[gpu][warp]") {
-    constexpr NSUInteger side = 48;
-    with_image(side, side, [](const Image& image) static {
-        const auto moving = scribble(60) | std::views::filter([](const Warp_stroke& stroke) static { return stroke.frozen == 0.0F; }) | std::ranges::to<std::vector>();
-        const Warp_rows rows{.map = map_of(warp_map_code_strokes), .count = static_cast<std::uint32_t>(moving.size())};
-        const auto listed = joined(bytes_of(rows), padded(std::as_bytes(std::span{moving}) | std::ranges::to<std::vector>()));
-        const auto places = placed(image, sampled(metal_wrap_mode_code_clamp), chained({listed}), false);
-        image.each_pixel(brushed(image, moving), [&](NSUInteger x, NSUInteger y, const auto& way) {
-            CAPTURE(x, y);
-            const auto& place = places[(y * side) + x];
-            const std::array expected{place[0] - ((static_cast<float>(x) + 0.5F) / side), place[1] - ((static_cast<float>(y) + 0.5F) / side)};
-            CHECK_THAT((std::array{way[0], way[1]}), Catch::Matchers::RangeEquals(expected, test::Tolerance{.absolute = 2e-6}));
-        });
-    });
-}
-
-TEST_CASE("Freezing ends a run of strokes, and a run holds as many as follow one another", "[warp]") {
-    const Warp_stroke push{.travel = {0.1F, 0.0F}, .radius = 0.1F};
-    const Warp_stroke freeze{.radius = 0.1F, .frozen = 1.0F};
-    const auto passes = [](std::span<const Warp_stroke> strokes) static {
-        const Warp_brushing brushing{.work = {.width = 64U, .height = 64U, .count = static_cast<std::uint32_t>(strokes.size()), .kept = 1.0F}, .strokes = strokes.data()};
-        const scheduling_request request{.width = 32U, .height = 32U};
-        std::vector<std::byte> storage(imaging_warp_strokes_plan(&brushing, &request, nullptr, 0U, nullptr));
-        REQUIRE(!storage.empty());
-        REQUIRE(imaging_warp_strokes_plan(&brushing, &request, storage.data(), storage.size(), nullptr) == storage.size());
-        return static_cast<const scheduling_plan*>(__builtin_assume_aligned(storage.data(), alignof(scheduling_plan)))->pass_count;
-    };
-    CHECK(passes({}) == 1U);
-    CHECK(passes(std::array{push, push, push}) == 1U);
-    CHECK(passes(std::array{push, push, freeze, freeze}) == 1U);
-    CHECK(passes(std::array{push, freeze, freeze, push, push}) == 3U);
+    const Warp_stroke before{.center = {0.5F, 0.5F}, .travel = {0.0F, 0.02F}, .radius = 0.4F, .falloff = 2.0F};
+    const Warp_stroke freeze{.center = {0.5F, 0.5F}, .radius = 0.2F, .frozen = 1.0F};
+    const Warp_stroke after{.center = {0.5F, 0.5F}, .travel = {0.02F, 0.0F}, .radius = 0.4F, .falloff = 2.0F};
+    @autoreleasepool {
+        const auto held = brushed(9, std::array{before, freeze, after});
+        const auto loose = brushed(9, std::array{before, after});
+        CHECK_THAT(std::span{held[40]}.first<2>(), Catch::Matchers::RangeEquals(std::array{0.0F, -0.02F}, test::Tolerance{.absolute = 1e-3}));
+        CHECK_THAT(std::span{loose[40]}.first<2>(), Catch::Matchers::RangeEquals(std::array{-0.02F, -0.02F}, test::Tolerance{.absolute = 1e-3}));
+    }
 }
 
 // --- [BOUNDS]
 
-TEST_CASE("The bound of a tile holds what its pixels read, and little more", "[gpu][warp]") {
-    constexpr NSUInteger side = 64;
+TEST_CASE("The bound of a tile holds what its pixels read through each kind of map, and little more", "[gpu][warp]") {
+    constexpr std::uint32_t side = 64;
     constexpr std::uint32_t tile = 32;
-    const auto count = GENERATE(0UZ, 12UZ);
-    CAPTURE(count);
-    with_image(2, 2, [count](const Image& image) {
-        const auto strokes = scribble(count);
-        const Warp_rows rows{.map = map_of(warp_map_code_strokes), .count = static_cast<std::uint32_t>(strokes.size())};
-        const auto moment = chained(
-            {homography({{{0.8F, 0.1F, 0.02F, 0.001F}, {-0.1F, 0.7F, 0, 0}, {0, 0, 1, 0}, {3, 5, 0, 1}}}),
-                joined(bytes_of(rows), padded(std::as_bytes(std::span{strokes}) | std::ranges::to<std::vector>()))});
+    const auto leaning = homography({{{0.8F, 0.1F, 0.02F, 0.001F}, {-0.1F, 0.7F, 0, 0}, {0, 0, 1, 0}, {3, 5, 0, 1}}});
+    const std::array strokes{
+        Warp_stroke{.center = {0.4F, 0.5F}, .travel = {0.05F, 0.02F}, .radius = 0.2F, .falloff = 2.0F},
+        Warp_stroke{.center = {0.5F, 0.6F}, .radius = 0.2F, .turn = -0.5F, .falloff = 2.0F, .frozen = 0.8F},
+        Warp_stroke{.center = {0.6F, 0.4F}, .radius = 0.2F, .pressure = 0.4F, .turn = 0.5F, .falloff = 2.0F, .restored = 0.5F}
+    };
+    const std::vector moments{
+        chained(leaning),
+        chained(leaning, listed(warp_map_code_strokes, strokes)),
+        chained(through_a_fisheye(side, 0.4F)),
+        chained(Warp_polar{.map = map_of(warp_map_code_polar), .center = {0.4F, 0.6F}, .radius = 0.4F, .turn = 0.6F, .falloff = 1.0F, .zoom = 0.5F}),
+        chained(Warp_polar{.map = map_of(warp_map_code_polar), .center = {0.4F, 0.9F}, .held = {0.0F, 1.0F}, .radius = 0.2F, .swell = 1.0F}),
+        chained(Warp_waves{.map = map_of(warp_map_code_waves), .center = {0.3F, 0.4F}, .wavelength = {0.4F, 0.6F}, .amplitude = {0.5F, 1.0F}, .amount = {0.05F, 0.03F}, .decay = 1.0F, .count = 3U}),
+        chained(Warp_edges{.map = map_of(warp_map_code_edges), .band = 0.3F, .curl = 0.1F, .pinch = 0.4F}),
+        chained(listed(warp_map_code_ripples, std::array{Warp_ripple{.center = {0.3F, 0.4F}, .age = 1.0F, .amplitude = 0.1F, .frequency = 12.0F, .speed = 0.5F, .decay = 2.0F}})),
+        chained(listed(warp_map_code_poles, std::array{Warp_pole{.center = {0.25F, 0.3F}, .strength = 0.05F, .circulation = 0.03F, .exponent = 1.0F, .core = 0.1F}}))
+    };
+    with_image(2, 2, [&](const Image& image) {
         const auto sampling = sampled(metal_wrap_mode_code_clamp);
         const Warp_regions regions{.width = side, .height = side, .source_width = side, .source_height = side, .tile = tile, .cuts = tile};
-        const auto measured = image.pass(
-            {.entry = "imaging_warp_regions",
-                .buffers = {{.index = 0, .buffer = checked(image.gpu.upload(joined(bytes_of(sampling), moment)))}, {.index = 1, .buffer = image.uniform(regions)}},
-                .constants = {{.index = warp_constant_followed, .value = false}}});
-        image.each_pixel(measured, [&](NSUInteger x, NSUInteger y, const auto& bounds) {
-            CAPTURE(x, y);
-            const auto low = std::array{static_cast<float>(x * tile), static_cast<float>(y * tile)};
-            const auto reach = imaging_warp_reach(
-                &sampling, moment.data(), moment.size(), packed_float2{static_cast<float>(side), static_cast<float>(side)}, {.low = {low[0], low[1]}, .high = {low[0] + tile, low[1] + tile}});
-            const auto within = [&](float edge) { return std::clamp(edge, 0.0F, static_cast<float>(side)); };
-            CHECK(reach.source.low.x <= within(bounds[0]) + 1e-3F);
-            CHECK(reach.source.low.y <= within(bounds[1]) + 1e-3F);
-            CHECK(reach.source.high.x >= within(bounds[2]) - 1e-3F);
-            CHECK(reach.source.high.y >= within(bounds[3]) - 1e-3F);
-            CHECK((count > 0U || reach.source.high.x - reach.source.low.x <= within(bounds[2]) - within(bounds[0]) + 3.0F));
+        std::ranges::for_each(std::views::enumerate(moments), [&](const auto& row) {
+            const auto& [map, moment] = row;
+            image.each_pixel(traced(image, "imaging_warp_regions", regions, moment, {{.index = 1, .texture = nil}}), [&](NSUInteger x, NSUInteger y, const auto& read) {
+                constexpr float slack = 0.1F;
+                const std::array low{static_cast<float>(x * tile), static_cast<float>(y * tile)};
+                const auto reach =
+                    imaging_warp_reach(&sampling, moment.data(), moment.size(), packed_float2{float{side}, float{side}}, {.low = {low[0], low[1]}, .high = {low[0] + tile, low[1] + tile}});
+                const std::array from{reach.source.low.x, reach.source.low.y};
+                const std::array to{reach.source.high.x, reach.source.high.y};
+                const std::array farthest{reach.farthest.x, reach.farthest.y};
+                std::ranges::for_each(std::views::indices(low.size()), [&](std::size_t axis) {
+                    CAPTURE(map, x, y, axis);
+                    const auto within = [](float edge) static { return std::clamp(edge, 0.0F, float{side}); };
+                    CHECK(from[axis] <= within(read[axis]) + slack);
+                    CHECK(to[axis] >= within(read[axis + 2U]) - slack);
+                    CHECK(farthest[axis] >= within(std::max(low[axis] - read[axis], read[axis + 2U] - low[axis] - tile)) - slack);
+                    CHECK((map > 0 || to[axis] - from[axis] <= within(read[axis + 2U]) - within(read[axis]) + 3.0F));
+                });
+            });
         });
     });
 }
 
-TEST_CASE("A chain reaches as far as its maps move, and no farther where they move nothing", "[warp]") {
+TEST_CASE("A part of the result that shows nothing reads nothing, whatever map follows", "[warp]") {
     const auto sampling = sampled(metal_wrap_mode_code_clamp);
-    const auto reached = [&](const std::vector<std::byte>& map) {
-        const auto moment = chained({map});
-        return imaging_warp_reach(&sampling, moment.data(), moment.size(), packed_float2{400, 200}, {.low = {0, 0}, .high = {400, 200}}).farthest;
-    };
-    CHECK_THAT(reached(shifted(12, -7)).x, Catch::Matchers::WithinAbs(13.0, 1e-3));
-    CHECK_THAT(reached(shifted(12, -7)).y, Catch::Matchers::WithinAbs(8.0, 1e-3));
-    CHECK_THAT(reached(bytes_of(Warp_turbulence{.map = map_of(warp_map_code_turbulence), .amount = {0.02F, 0.01F}})).x, Catch::Matchers::WithinAbs(5.0, 1e-3));
-    CHECK_THAT(reached(bytes_of(Warp_picture{.map = map_of(warp_map_code_picture), .reading = warp_reading_offsets, .farthest = {0.05F, 0.0F}})).x, Catch::Matchers::WithinAbs(11.0, 1e-3));
-    CHECK_THAT(reached(bytes_of(Warp_picture{.map = map_of(warp_map_code_picture), .reading = warp_reading_offsets})).x, Catch::Matchers::WithinAbs(400.0, 1e-3));
+    const auto moment = chained(shifted(-20, 0, warp_edge_black), shifted(3));
+    const auto reach = imaging_warp_reach(&sampling, moment.data(), moment.size(), {64.0F, 64.0F}, {.low = {0.0F, 0.0F}, .high = {8.0F, 64.0F}});
+    CHECK(reach.source.high.x < reach.source.low.x);
+    CHECK((std::array{reach.farthest.x, reach.farthest.y} == std::array{0.0F, 0.0F}));
 }
 
 // --- [POSES]
@@ -407,8 +324,8 @@ TEST_CASE("Four corners reach four others from either side, and folded ones are 
         const auto along = [&](float x, float y, float w) { return (from.x * x) + (from.y * y) + w; };
         const float depth = along(pinned.matrix.rows[0].w, pinned.matrix.rows[1].w, pinned.matrix.rows[3].w);
         CHECK(depth > 0.0F);
-        CHECK_THAT(along(pinned.matrix.rows[0].x, pinned.matrix.rows[1].x, pinned.matrix.rows[3].x) / depth, Catch::Matchers::WithinAbs(to.x, 1e-2));
-        CHECK_THAT(along(pinned.matrix.rows[0].y, pinned.matrix.rows[1].y, pinned.matrix.rows[3].y) / depth, Catch::Matchers::WithinAbs(to.y, 1e-2));
+        CHECK_THAT(along(pinned.matrix.rows[0].x, pinned.matrix.rows[1].x, pinned.matrix.rows[3].x) / depth, Catch::Matchers::WithinAbs(double{to.x}, 1e-2));
+        CHECK_THAT(along(pinned.matrix.rows[0].y, pinned.matrix.rows[1].y, pinned.matrix.rows[3].y) / depth, Catch::Matchers::WithinAbs(double{to.y}, 1e-2));
     });
     const Warp_corners crossed{.places = {{0, 0}, {256, 192}, {256, 0}, {0, 192}}};
     CHECK(warp_pinned(facade, crossed).fits == 0U);

@@ -148,7 +148,7 @@ auto month_of(const shading_climate& climate, std::size_t month) -> Sums {
 
 }
 
-// --- [EXPORTS] -------------------------------------------------------------------------
+// --- [INTERFACE]
 
 auto shading_climate_year_of(const shading_climate* const climate) noexcept -> shading_climate_year {
     constexpr auto midwinter = 0UZ;

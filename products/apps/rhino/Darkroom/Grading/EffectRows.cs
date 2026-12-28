@@ -11,6 +11,7 @@ using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Commands;
+using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Views;
@@ -171,12 +172,10 @@ internal static class EffectRows {
                         Row.Change<Effect>(Wording.Write(culture, "Picture.Reset"), held => LookLibrary.Basis(workspace.BaseLook, held) with { Id = held.Id, On = held.On }),
                         Row.Run<Effect>(Wording.Write(culture, "Picture.SaveEffect"), held =>
                             FinishingPanel.Interface.Ask(workspace.Document, new Question<Looks.Look.Single>(Wording.Write(culture, "Picture.SaveEffect"),
-                                new Looks.Look.Single(Guid.CreateVersion7(), held.Kind.Name, LookPlace.Document, held),
+                                new Looks.Look.Single(Guid.CreateVersion7(), held.Kind.Name, RenderSettingsSource.Stored, held),
                                 new Group<Looks.Look.Single>(Row.Of(static (Looks.Look.Single draft) => draft.Name),
-                                    Row.Choose<Looks.Look.Single, LookPlace>(Wording.Write(culture, "Command.Place"), _ => workspace.Looks.SavePlaces,
-                                        static (draft, place) => draft with { Place = place }) with {
-                                        Face = (_, place) => new Item<LookPlace>(Wording.Place(place, culture)),
-                                    })), draft => EffectGallery.Updated(workspace, new LookEdit.Saved(draft with { Name = draft.Name.Trim() }), culture))),
+                                    LookRows.Placed<Looks.Look.Single>(Wording.Write(culture, "Command.Place"), workspace.Looks, static (draft, place) => draft with { Location = place }))),
+                                draft => LookLibrary.Save(workspace.Document, draft))),
                         Remove(workspace),
                     ],
                 }.Styled(presentation: Some<Func<(View Caption, Option<View> Picture, Option<View> Toggle, Option<View> Value), View>>(parts => {

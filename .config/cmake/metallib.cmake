@@ -65,9 +65,9 @@ function(target_metallib target)
     list(APPEND driver_sources "${CMAKE_SOURCE_DIR}/libs/typescript/system/files/clone-file.ts" "${CMAKE_SOURCE_DIR}/libs/typescript/observability/errors/system-error.ts")
     file(GLOB texture_sources CONFIGURE_DEPENDS "${textures}/*")
     if(CMAKE_CXX_CLANG_TIDY)
-        set(stripped "1")
+        set(released "1")
     else()
-        set(stripped "$<CONFIG:Release>")
+        set(released "$<CONFIG:Release>")
     endif()
 
     set(metal_config .config/metal.cfg)
@@ -131,10 +131,9 @@ function(target_metallib target)
     string(REGEX REPLACE "^.+$" CODEGEN codegen "${library_EMBEDDED_IN}")
     add_custom_command(
         OUTPUT "${output}"
-        BYPRODUCTS "$<${stripped}:${output}sym>"
+        BYPRODUCTS "$<${released}:${output}sym>"
         COMMAND "${node}" "${driver}" --link "${metal_toolchain}" "${CMAKE_SOURCE_DIR}" "${output}" ${metal_options} -frecord-sources ${library_LINK_OPTIONS} -- ${air_files} ${linked}
-        COMMAND "$<${stripped}:${xcrun};--sdk;macosx;metal-dsymutil;--flat;--remove-source;${output}>"
-        COMMAND "$<${stripped}:${xcrun};--sdk;macosx;metal-strip;-S;${output}>"
+        COMMAND "$<${released}:${xcrun};--sdk;macosx;metal-dsymutil;--flat;--remove-source;${output}>"
         DEPENDS ${air_files} ${linked} "${metal_config}" ${driver_sources} ${codegen}
         COMMAND_EXPAND_LISTS
         VERBATIM
@@ -147,4 +146,22 @@ function(target_metallib target)
         add_custom_target(${target}_metallib ALL DEPENDS "${output}")
         add_dependencies(${target} ${target}_metallib)
     endif()
+endfunction()
+
+function(target_metal_archive target)
+    find_program(jq jq REQUIRED)
+    set(archive "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${target}.mtl4archive")
+    set(captured "${CMAKE_BINARY_DIR}/metal/archives/${target}.captured.mtl4-json")
+    set(script "${CMAKE_BINARY_DIR}/metal/archives/${target}.mtl4-json")
+    set(placed [[.libraries |= map(.path = $folder + "/" + ((.path | tostring | split("/") | last // "" | select(endswith(".metallib"))) // $own))]])
+    file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/metal/archives")
+    add_custom_command(
+        OUTPUT "${archive}"
+        COMMAND ${ARGN} "${captured}"
+        COMMAND "${jq}" --arg folder "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}" --arg own "${target}.metallib" "${placed}" "${captured}" > "${script}"
+        COMMAND "${xcrun}" --sdk macosx metal-tt -macos-version-min "${CMAKE_OSX_DEPLOYMENT_TARGET}" "${script}" -o "${archive}"
+        DEPENDS "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${target}.metallib" "${ARGV1}"
+        VERBATIM
+    )
+    add_custom_target(${target}_archive DEPENDS "${archive}")
 endfunction()

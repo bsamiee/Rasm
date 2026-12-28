@@ -5,7 +5,7 @@
     <PropertyGroup>
         <Version>0.1.0</Version>
         <Description>Measure the curvature, shelter, thickness, edges, contact and running water of triangle meshes among the meshes around them</Description>
-        <InterfaceLibrary>rasm-meshes</InterfaceLibrary>
+        <PortableLibrary>rasm-meshes</PortableLibrary>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
@@ -21,6 +21,6 @@
     </ItemGroup>
 
     <ItemGroup Label="Bindings">
-        <BindingHeader Include="$(NativeSources)meshes/*.h" Exclude="$(NativeSources)meshes/body.h" Access="Public" LibraryPath="$(InterfaceLibrary)" />
+        <BindingHeader Include="$(NativeSources)meshes/*.h" Exclude="$(NativeSources)meshes/body.h" Access="Public" LibraryPath="$(PortableLibrary)" />
     </ItemGroup>
 </Project>

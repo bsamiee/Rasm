@@ -30,6 +30,7 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/requirements.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "graphics/materials/texel.h"
 #include "graphics/scheduling/outcome.hpp"
@@ -41,6 +42,7 @@
 #include "rhino/callbacks.hpp"
 #include "rhino/errors.h"
 #include "rhino/errors.hpp"
+#include "rhino/events/changes.hpp"
 #include "rhino/geometry.hpp"
 #include "rhino/identities.h"
 #include "rhino/identities.hpp"
@@ -52,8 +54,13 @@
 #include "surfaces.h"
 #include "surfaces.hpp"
 
+using data::outcomes::all;
 using data::outcomes::borrowed;
+using data::outcomes::build_from;
+using data::outcomes::decode_optional;
 using data::outcomes::each;
+using data::outcomes::present;
+using data::outcomes::require;
 using data::outcomes::traverse;
 
 namespace rhino::shading {
@@ -70,39 +77,6 @@ constexpr rhino_shading_bound unseen{.left = std::numeric_limits<std::uint32_t>:
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class Document_changes final : public CRhinoEventWatcher {
-public:
-    Document_changes() {
-        Register();
-        Enable(TRUE);
-    }
-
-    ~Document_changes() override { UnRegister(); }
-
-    auto count() const -> std::uint64_t { return count_.load(std::memory_order_relaxed); }
-
-    auto OnAddObject(CRhinoDoc&, CRhinoObject&) -> void override { add(); }
-
-    auto OnDeleteObject(CRhinoDoc&, CRhinoObject&) -> void override { add(); }
-
-    auto OnUnDeleteObject(CRhinoDoc&, CRhinoObject&) -> void override { add(); }
-
-    auto OnModifyObjectAttributes(CRhinoDoc&, CRhinoObject&, const CRhinoObjectAttributes&) -> void override { add(); }
-
-    auto OnUpdateObjectMesh(CRhinoDoc&, CRhinoObject&, ON::mesh_type) -> void override { add(); }
-
-    auto OnDocumentPropertiesChanged(CRhinoDoc&) -> void override { add(); }
-
-    auto LayerTableEvent(layer_event, const CRhinoLayerTable&, int, const ON_Layer*) -> void override { add(); }
-
-    auto InstanceDefinitionTableEvent(idef_event, const CRhinoInstanceDefinitionTable&, int, const ON_InstanceDefinition*) -> void override { add(); }
-
-private:
-    auto add() -> void { count_.fetch_add(1U, std::memory_order_relaxed); }
-
-    std::atomic<std::uint64_t> count_{};
-};
-
 struct Environment {
     std::array<id<MTLResource>, 2> maps;
     metal_environment row{};
@@ -114,8 +88,7 @@ struct Environment {
         const auto handle = [](id<MTLTexture> texture) static { return metal_filtered_texture{.handle = std::bit_cast<std::uint64_t>(texture.gpuResourceID)}; };
         const auto& [x, y, z, w] = stated.document_to_map_quaternion;
         const auto& [red, green, blue] = stated.gain_rgb;
-        return values::all(values::require(radiance != nil && filtered != nil, values::Rhino_error::invalid),
-            values::require(filtered.mipmapLevelCount > 1U && stated.white_nits > 0.0F, values::Rhino_error::out_of_range))
+        return all(require(radiance != nil && filtered != nil, values::Rhino_error::invalid), require(filtered.mipmapLevelCount > 1U && stated.white_nits > 0.0F, values::Rhino_error::out_of_range))
             .transform([&] {
                 return Environment{
                     .maps = {radiance, filtered},
@@ -144,8 +117,7 @@ public:
                                     .transform_error(viewport::refusal_of);
             MTLFunctionConstantValues* const constants = [MTLFunctionConstantValues new];
             [constants setConstantValue:&composited type:MTLDataTypeBool atIndex:rhino_shading_constant_composited];
-            return values::build_from(
-                [&](std::shared_ptr<graphics::scheduling::Queue> queue, id<MTLFunction> vertex) { return std::shared_ptr<Engine>{new Engine{std::move(queue), library, vertex}}; },
+            return build_from([&](std::shared_ptr<graphics::scheduling::Queue> queue, id<MTLFunction> vertex) { return std::shared_ptr<Engine>{new Engine{std::move(queue), library, vertex}}; },
                 opened,
                 function_of(library, @"rhino_shading_surface", constants));
         });
@@ -249,7 +221,7 @@ struct Shading final : CRhinoDisplayConduit, values::Live_registration, std::ena
     std::shared_ptr<const std::vector<Surface>> surfaces{std::make_shared<const std::vector<Surface>>()};
     std::flat_set<std::uint32_t> slots{};
     std::optional<Environment> environment{};
-    Document_changes changes{};
+    std::shared_ptr<const events::Document_changes> changes{events::watch_documents()};
     Mesh_cache meshes{};
     std::shared_ptr<const Scene> scene{};
     std::map<ON_UUID, Viewport, std::remove_cv_t<decltype(values::uuid_less)>> viewports{};
@@ -370,9 +342,7 @@ auto Visibility::read(const Engine& engine, const rhino_shading_pixels& wanted) 
                 {.slot = 3U, .value = graphics::scheduling::bytes(grid(wanted.first_pixel_x, wanted.first_pixel_y, wanted.pixels_per_texel))}},
         .reached = scene.parts | std::views::transform(&Scene::Part::resources) | std::views::join | std::ranges::to<std::vector<id<MTLAllocation>>>()
     }};
-    return values::all(values::require(first != nil, values::Rhino_error::invalid),
-        values::require(wanted.pixels_per_texel > 0U, values::Rhino_error::out_of_range),
-        values::require(fits, values::Rhino_error::mismatched))
+    return all(require(first != nil, values::Rhino_error::invalid), require(wanted.pixels_per_texel > 0U, values::Rhino_error::out_of_range), require(fits, values::Rhino_error::mismatched))
         .and_then([&] { return engine.run(std::span{&pass, 1UZ}); });
 }
 
@@ -395,9 +365,9 @@ auto Material::of(std::shared_ptr<const Visibility> visibility, const rhino_shad
         };
         std::array<std::uint32_t, rhino_shading_most_maps> channels{};
         std::ranges::fill(channels, rhino_shading_absent);
-        return values::all(values::require(stated.pixels_per_texel > 0U, values::Rhino_error::out_of_range),
-            values::require(rows.size() <= channels.size() && std::ranges::all_of(rows, writes), values::Rhino_error::out_of_range),
-            values::require(std::ranges::all_of(maps, usable), values::Rhino_error::mismatched))
+        return all(require(stated.pixels_per_texel > 0U, values::Rhino_error::out_of_range),
+            require(rows.size() <= channels.size() && std::ranges::all_of(rows, writes), values::Rhino_error::out_of_range),
+            require(std::ranges::all_of(maps, usable), values::Rhino_error::mismatched))
             .transform([&] {
                 std::ranges::transform(rows, channels.begin(), [](const rhino_shading_map& row) static { return std::bit_cast<std::uint32_t>(std::to_array(row.texel_float_of_lane)); });
                 return Material{
@@ -409,7 +379,7 @@ auto Material::of(std::shared_ptr<const Visibility> visibility, const rhino_shad
                 };
             });
     };
-    return values::build_from(made, values::present(stated.mean_texel, values::Rhino_error::invalid), values::elements_of(stated.maps, stated.map_count));
+    return build_from(made, present(stated.mean_texel, values::Rhino_error::invalid), values::elements_of(stated.maps, stated.map_count));
 }
 
 namespace {
@@ -484,7 +454,7 @@ auto lighting_of(const CRhinoDisplayPipeline& pipeline, double meters, const std
         std::ranges::copy(rows, std::begin(lighting.lights));
         return lighting;
     };
-    return values::build_from(build, values::present(pipeline.Engine(), values::Rhino_error::unsupported), values::present(pipeline.DisplayAttrs(), values::Rhino_error::unsupported));
+    return build_from(build, present(pipeline.Engine(), values::Rhino_error::unsupported), present(pipeline.DisplayAttrs(), values::Rhino_error::unsupported));
 }
 
 // --- [CONDUIT]
@@ -523,7 +493,7 @@ auto Shading::ExecConduit(CRhinoDisplayPipeline& pipeline, UINT channel, bool&) 
     const values::Protected_region region;
     const auto keep = shared_from_this();
     values::contain([&] {
-        return values::require(active() && !surfaces->empty(), values::Rhino_error::declined).and_then([&] {
+        return require(active() && !surfaces->empty(), values::Rhino_error::declined).and_then([&] {
             return channel == CSupportChannels::SC_OBJECTDISPLAYATTRS ? hide(pipeline) : shade(pipeline, channel == CSupportChannels::SC_PREDRAWTRANSPARENTOBJECTS);
         });
     });
@@ -538,22 +508,22 @@ auto Shading::hide(const CRhinoDisplayPipeline& pipeline) const -> std::expected
         const auto instance = seen.objects.find(object.ModelObjectId());
         return seen.source.surfaces == surfaces && instance != seen.objects.end() && held.number_of(instance->second) != 0U;
     };
-    return values::build_from(
+    return build_from(
         [&](CDisplayPipelineAttributes& attributes, const CRhinoObject& object, const Viewport& held) {
             attributes.m_bShadeSurface = attributes.m_bShadeSurface && !(held.now != nullptr && drawn(held, object));
         },
-        values::present(m_pDisplayAttrs, values::Rhino_error::missing),
-        values::present(m_pChannelAttrs, values::Rhino_error::missing).and_then([](const CChannelAttributes& held) static { return values::present(held.m_pObject, values::Rhino_error::missing); }),
-        values::present(awaited ? &*awaited : live, values::Rhino_error::missing));
+        present(m_pDisplayAttrs, values::Rhino_error::missing),
+        present(m_pChannelAttrs, values::Rhino_error::missing).and_then([](const CChannelAttributes& held) static { return present(held.m_pObject, values::Rhino_error::missing); }),
+        present(viewport::output_pass(pipeline) ? (awaited ? &*awaited : nullptr) : live, values::Rhino_error::missing));
 }
 
 auto Shading::shade(CRhinoDisplayPipeline& pipeline, bool translucent) -> std::expected<void, values::Rhino_error> {
     const bool shaded = borrowed(pipeline.DisplayAttrs()).transform(&CDisplayPipelineAttributes::m_bShadeSurface).value_or(false) && pipeline.RealtimeDisplayMode() == nullptr;
-    return values::require(shaded, values::Rhino_error::declined).and_then([&] {
+    return require(shaded, values::Rhino_error::declined).and_then([&] {
         return viewport::draw_in_pass(pipeline, [&](const viewport::Pass& pass) {
             const auto frame = pass.frame.get().flags;
             const auto wanted = (frame & rhino_frame_flags_printing) != 0U ? rhino_shading_flags_prints : rhino_shading_flags_captures;
-            const bool live = (frame & (rhino_frame_flags_printing | rhino_frame_flags_view_capture | rhino_frame_flags_requires_complete_draw)) == 0U;
+            const bool live = !viewport::output_pass(pipeline);
             const auto draw = [&](Viewport& into, rhino_shading_event_kind kind) {
                 return (translucent ? std::expected<void, values::Rhino_error>{} : update(pipeline, pass, into, kind)).and_then([&] { return composite(pipeline, pass, into, translucent); });
             };
@@ -563,9 +533,11 @@ auto Shading::shade(CRhinoDisplayPipeline& pipeline, bool translucent) -> std::e
             };
             const auto in_output = [&] {
                 auto* const begun = translucent ? (awaited ? &*awaited : nullptr) : &awaited.emplace();
-                return values::present(begun, values::Rhino_error::missing).and_then([&](Viewport& into) { return draw(into, rhino_shading_event_kind_show_before_return); });
+                return present(begun, values::Rhino_error::missing).and_then([&](Viewport& into) { return draw(into, rhino_shading_event_kind_show_before_return); });
             };
-            return values::require(live || magic_enum::enum_flags_test(flags, wanted), values::Rhino_error::declined).and_then([&] { return live ? in_view() : in_output(); });
+            const bool draws = live || magic_enum::enum_flags_test(flags, wanted);
+            awaited = draws ? std::move(awaited) : std::nullopt;
+            return require(draws, values::Rhino_error::declined).and_then([&] { return live ? in_view() : in_output(); });
         });
     });
 }
@@ -580,7 +552,7 @@ auto Shading::update(CRhinoDisplayPipeline& pipeline, const viewport::Pass& pass
         return engine != nullptr && engine->device() == device ? std::expected<void, values::Rhino_error>{} : Engine::open(device).transform(keep);
     };
     const auto resolved = [&](const CRhinoDoc& shown) {
-        Scene::Source source{.surfaces = surfaces, .motions = motions_of(pipeline), .changes = changes.count(), .device = device};
+        Scene::Source source{.surfaces = surfaces, .motions = motions_of(pipeline), .changes = changes->shapes.load(std::memory_order_relaxed), .device = device};
         const auto keep = [&](std::shared_ptr<const Scene> made) { scene = std::move(made); };
         return scene != nullptr && scene->source == source ? std::expected<void, values::Rhino_error>{} : Scene::of(shown, std::move(source), meshes).transform(keep);
     };
@@ -613,7 +585,7 @@ auto Shading::update(CRhinoDisplayPipeline& pipeline, const viewport::Pass& pass
         return std::move(storing.outcome).transform_error(viewport::refusal_of);
     };
     return opened()
-        .and_then([&] { return values::present(pipeline.GeometrySource(), values::Rhino_error::missing); })
+        .and_then([&] { return present(pipeline.GeometrySource(), values::Rhino_error::missing); })
         .and_then(resolved)
         .and_then([&] { return View::of(pipeline, pass, scene, borrowed(into.now.get())); })
         .and_then(seen);
@@ -654,13 +626,13 @@ auto Shading::composite(const CRhinoDisplayPipeline& pipeline, const viewport::P
         [encoder setVertexBuffer:seen.part_rows offset:0U atIndex:0U];
         [encoder setVertexBuffer:seen.instance_rows offset:0U atIndex:1U];
         [encoder setVertexBuffer:drawn.rows offset:0U atIndex:2U];
-        return values::all(bind_record(pass, drawn.now->camera, MTLRenderStageVertex | MTLRenderStageFragment, 3U), bind_record(pass, lighting, MTLRenderStageFragment, 0U));
+        return all(bind_record(pass, drawn.now->camera, MTLRenderStageVertex | MTLRenderStageFragment, 3U), bind_record(pass, lighting, MTLRenderStageFragment, 0U));
     };
     const auto wanted = [&](const Run& run) {
         const auto& row = drawn.now->scene->parts[run.part].row;
         return run.shown && (row.translucent != 0U) == translucent && drawn.shown.contains(row.slot);
     };
-    return values::require(drawn.now != nullptr && std::ranges::any_of(drawn.runs, wanted), values::Rhino_error::missing)
+    return require(drawn.now != nullptr && std::ranges::any_of(drawn.runs, wanted), values::Rhino_error::missing)
         .and_then([&] { return lighting_of(pipeline, drawn.now->scene->meters, environment); })
         .and_then(bind)
         .and_then([&] { return each(drawn.runs | std::views::filter(wanted), draw); });
@@ -683,7 +655,7 @@ auto Shading::open(const ON_UUID& viewport, rhino_shading_view& view) -> std::ex
     const auto found = viewports.find(viewport);
     const bool awaits = awaited && awaited->published != nullptr && awaited->published->viewport_id == viewport;
     const auto published = awaits ? awaited->published : found != viewports.end() ? found->second.published : nullptr;
-    return values::require(published != nullptr && engine != nullptr, values::Rhino_error::missing).transform([&] {
+    return require(published != nullptr && engine != nullptr, values::Rhino_error::missing).transform([&] {
         view = {
             .viewport = std::bit_cast<rhino_uuid>(viewport),
             .generation = published->generation,
@@ -726,11 +698,11 @@ auto Shading::redraw() const -> void {
 // --- [REGISTRATION]
 
 auto Shadings::add(std::uint32_t document, rhino_shading_flags flags, rhino_shading_callbacks callbacks) -> std::expected<rhino_handle, values::Rhino_error> {
-    return values::all(values::require_callbacks(callbacks), values::document_of(document).transform([](const CRhinoDoc&) static {})).and_then([&] {
+    return all(values::require_callbacks(callbacks), values::document_of(document).transform([](const CRhinoDoc&) static {})).and_then([&] {
         return shadings_.add([&] {
             auto shading = std::make_shared<Shading>(document, flags, values::Registration{callbacks, closing_});
             shading->Enable(document);
-            return values::require(shading->IsEnabled(), values::Rhino_error::declined).and_then([&] { return values::Live_registration::adopt(std::move(shading)); });
+            return require(shading->IsEnabled(), values::Rhino_error::declined).and_then([&] { return values::Live_registration::adopt(std::move(shading)); });
         });
     });
 }
@@ -742,8 +714,7 @@ auto Shadings::apply(const rhino_shading_edit& edit, rhino_handle shading) const
             held->redraw();
         });
     };
-    return values::build_from(
-        change, shadings_.copy(shading), values::elements_of(edit.surfaces, edit.surface_count).and_then(Surface::of), values::decode_optional(borrowed(edit.environment), Environment::of));
+    return build_from(change, shadings_.copy(shading), values::elements_of(edit.surfaces, edit.surface_count).and_then(Surface::of), decode_optional(borrowed(edit.environment), Environment::of));
 }
 
 auto Shadings::open(rhino_shading_view& view, rhino_handle shading, const rhino_uuid& viewport) const -> std::expected<std::unique_ptr<rhino_shading_snapshot>, values::Rhino_error> {
@@ -786,7 +757,7 @@ extern "C" rhino_status rhino_shading_snapshot_show(rhino_shading_snapshot* snap
                 };
                 values::on_main_thread() ? deliver() : values::post(std::move(deliver));
             };
-            return values::build_from(decode, held.visibility(), values::elements_of(materials, count)).and_then([&](std::vector<Material> decoded) {
+            return build_from(decode, held.visibility(), values::elements_of(materials, count)).and_then([&](std::vector<Material> decoded) {
                 return each(decoded, [&](const Material& material) { return held.engine->prepare(held.view->format, material.channels); }).transform([&] { show(std::move(decoded)); });
             });
         },

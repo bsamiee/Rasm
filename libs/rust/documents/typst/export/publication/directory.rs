@@ -10,6 +10,8 @@ use xxhash_rust::xxh3::{Xxh3Default, xxh3_128};
 
 use super::{Commit, File, FileReceipt, Receipt, Retirement, Sink};
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 impl Sink for Dir {
     type File = FileReceipt;
     type Directory = (u64, u64);
@@ -67,6 +69,12 @@ impl FileReceipt {
     }
 }
 
+fn at_path<T>(path: &VirtualPath, operate: impl FnOnce(&Path, &OsStr) -> io::Result<T>) -> io::Result<T> {
+    let target = path.realize(Path::new("")).map_err(io::Error::other)?;
+    let (parent, name) = target.parent().zip(target.file_name()).ok_or(io::ErrorKind::InvalidInput)?;
+    operate(parent, name)
+}
+
 fn directory(root: &Dir, path: &Path, mut created: Option<&mut dyn FnMut(VirtualPath, (u64, u64))>) -> io::Result<Dir> {
     path.ancestors().collect::<Vec<_>>().into_iter().rev().filter_map(|path| path.file_name().map(|name| (path, name))).try_fold(root.try_clone()?, |parent, (path, name)| {
         match parent.open_dir_nofollow(name) {
@@ -85,12 +93,6 @@ fn directory(root: &Dir, path: &Path, mut created: Option<&mut dyn FnMut(Virtual
             result => result,
         }
     })
-}
-
-fn at_path<T>(path: &VirtualPath, operate: impl FnOnce(&Path, &OsStr) -> io::Result<T>) -> io::Result<T> {
-    let target = path.realize(Path::new("")).map_err(io::Error::other)?;
-    let (parent, name) = target.parent().zip(target.file_name()).ok_or(io::ErrorKind::InvalidInput)?;
-    operate(parent, name)
 }
 
 fn identity(metadata: &Metadata) -> (u64, u64) { (metadata.dev(), metadata.ino()) }

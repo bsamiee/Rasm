@@ -16,15 +16,15 @@ public sealed class MotionTimingTests {
         => Gen.Int[10, 2_000].Select(Gen.Int[10, 2_000], Gen.Double[-0.9d, 0.9d]).Sample(static (response, length, bounce) => {
             NodaTime.Duration responded = NodaTime.Duration.FromMilliseconds(response);
             TimingCurve.Eased eased = new(NodaTime.Duration.FromMilliseconds(length), Easing.EaseInOut);
-            rhino_transition faded = Motion.Timed(s_reduced, lessMotion: false).ThrowIfFail();
+            rhino_transition faded = PartMotion.Timed(s_reduced, lessMotion: false).ThrowIfFail();
 
-            Assert.Equal(faded, Motion.Timed(new TimingCurve.Spring(responded) { Bounce = Bounce.Validated((float)bounce).ThrowIfFail() }, lessMotion: true).ThrowIfFail());
-            Assert.Equal(faded, Motion.Timed(new TimingCurve.Decay(responded), lessMotion: true).ThrowIfFail());
-            Assert.Equal(Motion.Timed(eased, lessMotion: false).ThrowIfFail(), Motion.Timed(eased, lessMotion: true).ThrowIfFail());
-            Assert.Equal(rhino_easing.spring, Motion.Timed(new TimingCurve.Spring(responded), lessMotion: false).ThrowIfFail().easing);
+            Assert.Equal(faded, PartMotion.Timed(new TimingCurve.Spring(responded) { Bounce = Bounce.Validated((float)bounce).ThrowIfFail() }, lessMotion: true).ThrowIfFail());
+            Assert.Equal(faded, PartMotion.Timed(new TimingCurve.Decay(responded), lessMotion: true).ThrowIfFail());
+            Assert.Equal(PartMotion.Timed(eased, lessMotion: false).ThrowIfFail(), PartMotion.Timed(eased, lessMotion: true).ThrowIfFail());
+            Assert.Equal(rhino_easing.spring, PartMotion.Timed(new TimingCurve.Spring(responded), lessMotion: false).ThrowIfFail().easing);
         });
 
     [Fact]
     public void AnInstantCurveStaysInstantAtEveryMotionLevel()
-        => Assert.All([true, false], static less => Assert.Equal(new rhino_transition(), Motion.Timed(TimingCurve.Instant, less).ThrowIfFail()));
+        => Assert.All([true, false], static less => Assert.Equal(new rhino_transition(), PartMotion.Timed(TimingCurve.Instant, less).ThrowIfFail()));
 }

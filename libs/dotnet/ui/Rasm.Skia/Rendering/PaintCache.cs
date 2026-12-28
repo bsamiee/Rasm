@@ -53,10 +53,10 @@ internal sealed class PaintCache(PaintDevice device, SKImageInfo target, SKSurfa
 
     // --- [SCALE_INDEPENDENT_SLOTS]
 
-    internal ResourceCache<TextLayout, SKPath> TextOutlines { get; } = new(Release, pool);
+    internal ResourceCache<TextLayout, Outline.Traced> Letters { get; } = new(Release, pool);
     internal ResourceCache<OutlineKey, Outline> Outlines { get; } = new(Release, pool);
-    internal ResourceCache<MarkKey, Outline.Traced> Interiors { get; } = new(Release, pool);
-    internal ResourceCache<MarkKey, Outline.Traced> Contours { get; } = new(Release, pool);
+    internal ResourceCache<(MarkKey Mark, bool Interior), Outline.Traced> Traces { get; } = new(Release, pool);
+    internal ResourceCache<(Outline Shape, StrokeLine Line), SKPath> Dashes { get; } = new(Release, pool);
     internal ResourceCache<MarkKey, Seq<(int Step, Outline.Traced Cells)>> Levels { get; } = new(
         static value => Disposables.DisposeAll(value.Map<Action>(static level => level.Cells.Dispose)), pool);
     private ResourceCache<(FontCollection Fonts, ArtKey Key), LoadedArtwork> Arts { get; } = new(Release, pool);
@@ -71,28 +71,20 @@ internal sealed class PaintCache(PaintDevice device, SKImageInfo target, SKSurfa
     internal ResourceCache<(OutlineKey Outline, float Density, float Sigma), Option<Paint.Image>> Slopes { get; } = new(
         static value => value.Iter(static map => map.Source.Dispose()), pool);
     private ResourceCache<ImageSource.Backed, SKImage> Pictures { get; } = new(Release, pool);
-    private ResourceCache<(uint ImageId, bool Mipmapped), Option<SKImage>> Uploads { get; } = new(Release, pool);
-    private ResourceCache<(uint ImageId, SKRectI Subset), Option<SKImage>> Crops { get; } = new(Release, pool);
-    internal ResourceCache<FillKey, Option<SKImageFilter>> Filters { get; } = new(Release, pool);
-    internal ResourceCache<FillKey, Option<SKPaint>> Brushes { get; } = new(Release, pool);
+    private ResourceCache<(uint ImageId, Option<SKRectI> Subset, bool Mipmapped), Option<SKImage>> Prepared { get; } = new(Release, pool);
+    internal ResourceCache<(FillKey Fill, Option<(Backdrop Backdrop, Option<uint> SlopeId)> Behind), Option<SKImageFilter>> Filters { get; } = new(Release, pool);
+    internal ResourceCache<(FillKey Fill, Option<StrokeLine> Line, float Alpha), Option<SKPaint>> Brushes { get; } = new(Release, pool);
     internal ResourceCache<(LayoutNode Layout, uint ImageId, SKRect Crop, SKRect Target, SKSamplingOptions Sampling, HashMap<StyleState, float> Tones, bool Extended),
         Option<SKPaint>> Valued { get; } = new(Release, pool);
-    internal ResourceCache<(LayoutNode Layout, MarkKey Mark, HashMap<StyleState, float> Tones, float Clock), SKPicture> Dots { get; } = new(Release, pool);
-    internal ResourceCache<(LayoutNode Layout, MarkKey Mark, Option<Marker> Marker, SKColorF Color, double Sample), Option<SKPicture>> Stamps { get; } = new(Release, pool);
-    internal ResourceCache<(LayoutNode Layout, MarkKey Mark, Option<SKColorF> Lead, HashMap<StyleState, float> Tones, bool Extended), Option<SKPicture>> Fields { get; } = new(
-        Release, pool);
+    internal ResourceCache<MarkPicture, Option<SKPicture>> Marks { get; } = new(Release, pool);
     private ResourceCache<(OutlineKey Key, SKColorF Color), SKPicture> Glyphs { get; } = new(Release, pool);
     private ResourceCache<(FontCollection Fonts, ArtKey Key, double Sample), Option<SKPicture>> ArtFrames { get; } = new(Release, pool);
     private ResourceCache<Seq<(Shadow Shadow, SKColorF Color)>, SKPaint> Casts { get; } = new(Release, pool);
-    private ResourceCache<(SKStrokeCap Cap, SKStrokeJoin Join, float Miter, Seq<PathEffect> Pattern, SKColorF Color, float Width, float Clock, Option<SKBlender> Blend),
-        SKPaint> Strokes { get; } = new(Release, pool);
     private ResourceCache<(SKPoint From, SKPoint To, float Start, float End), SKPaint> Fades { get; } = new(Release, pool);
     private ResourceCache<(float Alpha, Option<FillKey> Filter, Option<SKBlender> Blend), SKPaint> LayerPaints { get; } = new(Release, pool);
     private ResourceCache<SKColorF, SKPaint> Tints { get; } = new(Release, pool);
-    private ResourceCache<(SKColorF Color, Option<SKBlender> Blend), SKPaint> Solids { get; } = new(Release, pool);
+    private ResourceCache<(SKColorF Color, Option<SKBlender> Blend, float Blur, Option<StrokeLine> Line), SKPaint> Solids { get; } = new(Release, pool);
     private ResourceCache<(LayoutNode.Text Layout, TextSelection Selection), (TextLayout Set, Inking Ink, TextLayout CaretSet)> Drafts { get; } = new(release: null, pool);
-    private ResourceCache<(SKColorF Color, float Width, float Blur), SKPaint> GlyphPaints { get; } = new(Release, pool);
-    internal ResourceCache<(FillKey Fill, Backdrop Backdrop, Option<uint> SlopeId), Option<SKImageFilter>> BackdropFilters { get; } = new(Release, pool);
     internal ResourceCache<(GlassStyle Style, bool Dark, uint SlopeId, SKRect Frame), Option<SKPaint>> GlassRims { get; } = new(Release, pool);
 
     // --- [LAYERS]
@@ -147,18 +139,6 @@ internal sealed class PaintCache(PaintDevice device, SKImageInfo target, SKSurfa
 
     // --- [PAINTS]
 
-    internal SKPaint Stroke(ResourceLease resources, Stroke stroke, SKColorF color, float width, uint ordinal, float clock, Option<SKBlender> blend) {
-        Seq<PathEffect> pattern = stroke.Pattern(ordinal);
-        float at = pattern.Exists(static effect => effect.Timed) ? clock : 0f;
-        return Strokes.GetOrAdd(resources, (stroke.Cap, stroke.Join, stroke.MiterLimit, pattern, color, width, at, blend), () => {
-            using SKPathEffect? effect = PathEffect.Compose(pattern, width, at).ValueUnsafe();
-            return SkiaColors.Tagged(new SKPaint {
-                IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = width,
-                StrokeCap = stroke.Cap, StrokeJoin = stroke.Join, StrokeMiter = stroke.MiterLimit, PathEffect = effect, Blender = blend.ValueUnsafe(),
-            }, color);
-        });
-    }
-
     internal SKPaint FadeMask(ResourceLease resources, (SKPoint From, SKPoint To, float Start, float End) fade)
         => Fades.GetOrAdd(resources, fade, () => SKShader.CreateLinearGradient(
             fade.From, fade.To,
@@ -170,8 +150,12 @@ internal sealed class PaintCache(PaintDevice device, SKImageInfo target, SKSurfa
             ? color().Map(tint => Tints.GetOrAdd(resources, tint, () => tint.Tinting().Using(static filter => new SKPaint { ColorFilter = filter })))
             : None;
 
-    internal SKPaint Solid(ResourceLease resources, SKColorF color, Option<SKBlender> blend)
-        => Solids.GetOrAdd(resources, (color, blend), () => SkiaColors.Tagged(new SKPaint { IsAntialias = true, Blender = blend.ValueUnsafe() }, color));
+    internal SKPaint Solid(ResourceLease resources, SKColorF color, Option<SKBlender> blend = default, float blur = 0f, Option<StrokeLine> line = default)
+        => Solids.GetOrAdd(resources, (color, blend, blur, line), () => {
+            using SKMaskFilter? softened = blur > 0f ? SKMaskFilter.CreateBlur(SKBlurStyle.Normal, blur) : null;
+            return line.Fold(SkiaColors.Tagged(new SKPaint { IsAntialias = true, Blender = blend.ValueUnsafe(), MaskFilter = softened }, color),
+                static (paint, stroke) => stroke.Styled(paint));
+        });
 
     internal (TextLayout Set, Inking Ink, TextLayout CaretSet) Draft(ResourceLease resources, LayoutNode.Text layout, TextSelection selection)
         => Drafts.GetOrAdd(resources, (layout, selection), () => {
@@ -183,23 +167,9 @@ internal sealed class PaintCache(PaintDevice device, SKImageInfo target, SKSurfa
                 => Typesetting.Composed(layout.Typeset.Fonts, layout.Inner, text, Some(selection), layout.Typeset.Culture, layout.Typeset.Width);
         });
 
-    internal SKPaint GlyphPaint(ResourceLease resources, SKColorF color, float width = 0f, float sigma = 0f)
-        => (width is > 0f and < float.PositiveInfinity ? width : 0f,
-            sigma is > 0f and < float.PositiveInfinity ? sigma : 0f) switch {
-                (0f, 0f) => Solid(resources, color, None),
-                (var w, var s) => GlyphPaints.GetOrAdd(resources, (color, w, s), () => {
-                    using SKMaskFilter? blur = s > 0f ? SKMaskFilter.CreateBlur(SKBlurStyle.Normal, s) : null;
-                    return SkiaColors.Tagged(new SKPaint {
-                        IsAntialias = true,
-                        Style = w > 0f ? SKPaintStyle.Stroke : SKPaintStyle.Fill,
-                        StrokeWidth = w, StrokeCap = SKStrokeCap.Square, StrokeJoin = SKStrokeJoin.Round, MaskFilter = blur,
-                    }, color);
-                }),
-            };
-
     internal Option<SKPicture> Glyph(ResourceLease resources, OutlineKey key, SKColorF color)
         => Outline.Keyed(this, resources, key).Map(outline => Glyphs.GetOrAdd(resources, (key, color),
-            () => Recorded(key.Frame, canvas => outline.Draw(canvas, Solid(resources, color, None)))));
+            () => Recorded(key.Frame, canvas => outline.Draw(canvas, Solid(resources, color)))));
 
     // --- [IMAGES]
 
@@ -214,13 +184,13 @@ internal sealed class PaintCache(PaintDevice device, SKImageInfo target, SKSurfa
         SKRectI subset = SKRectI.Intersect(SKRectI.Ceiling(crop, outwards: true), bounds);
         bool filtered = sampling.UseCubic || sampling.IsAniso || sampling.Filter is not SKFilterMode.Nearest || sampling.Mipmap is not SKMipmapMode.None;
         Option<SKImage> isolated = filtered && !subset.IsEmpty && subset != bounds
-            ? Crops.GetOrAdd(resources, (source.UniqueId, subset), () => Optional(Cropped(source, subset)))
+            ? Prepared.GetOrAdd(resources, (source.UniqueId, Some(subset), false), () => Optional(Cropped(source, subset)))
             : None;
         SKImage image = isolated.IfNone(source);
         SKRect area = isolated.IsSome ? NodePlace.Absolute(crop, new SKPoint(-subset.Left, -subset.Top)) : crop;
         bool mipmapped = rendering.PrefersMipmaps(density);
         Option<SKImage> uploaded = (_device is PaintDevice.Graphite or PaintDevice.Ganesh { Context: GRContext }) && (!image.IsTextureBacked || mipmapped)
-            ? Uploads.GetOrAdd(resources, (image.UniqueId, mipmapped), () => Optional(_device switch {
+            ? Prepared.GetOrAdd(resources, (image.UniqueId, None, mipmapped), () => Optional(_device switch {
                 PaintDevice.Graphite graphite => image.ToTextureImage(graphite.Recorder, mipmapped),
                 PaintDevice.Ganesh { Context: GRContext context } => image.ToTextureImage(context, mipmapped),
                 PaintDevice.Raster or PaintDevice.Ganesh => null,

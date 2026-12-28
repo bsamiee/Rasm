@@ -2,12 +2,10 @@ using System.Drawing;
 using Darkroom.Looks;
 using Darkroom.Output.Formats;
 using Darkroom.Queue;
-using Darkroom.Queue.Planning;
 using NodaTime;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render;
@@ -93,8 +91,8 @@ internal sealed record DeliveryPlan(Seq<PlannedFile> Files, long FreeBytes, Fold
 
         internal static IO<Frame> Read(KeptGeneration saved)
             => (KeptFrames.Metadata(saved, KeptSize.Print) | @catch(static error => error.IsExpected && !error.IsCancellation && !error.Is(Errors.Cancelled),
-                   static error => IO.lift(() => Session.Failed(error)).Map(Option<FrameMetadata>.None)))
-               .Map(found => found.Match(Some: info => new Frame(saved, info.Camera, info.Region, info.Channels), None: () => new Frame(saved, None, None, None)));
+                   static error => IO.lift(() => Session.Failed(error)).Map(Option<FrameArchive>.None)))
+               .Map(found => found.Match(Some: info => new Frame(saved, Some(info.Camera), Some(info.Window), Some(FrameSource.ChannelsFor(info.Guides))), None: () => new Frame(saved, None, None, None)));
     }
 
     private sealed record Quote((NamePart Stem, OutputName Name) Name, Func<FilePath, PlannedFile> File) {
@@ -131,8 +129,8 @@ internal sealed record DeliveryPlan(Seq<PlannedFile> Files, long FreeBytes, Fold
             return new(workspace.Queue.Output, workspace.Deliverable.Strict(), workspace.Looks, workspace.ActiveLook, workspace.Stack,
                 Conversions.Present(retained, workspace.Run.Committed), retained ? workspace.Run.Grades : [], workspace.Run.Work.Filter(_ => retained).Map(static work => work.Id)) {
                 Published = retained ? workspace.Run.Published : [],
-                Versions = retained ? toHashMap(workspace.Deliverable.Choose(entry => workspace.Run.ProgressOf(entry.Id)
-                    .Bind(static held => held.Version).Map(version => (entry.Id, version)))) : [],
+                Versions = retained ? toHashMap(workspace.Deliverable.Choose(entry => workspace.Run.JobOf(entry.Id)
+                    .Bind(static held => held.Job.OutputVersion).Map(version => (entry.Id, version)))) : [],
             };
         }
 
@@ -286,7 +284,7 @@ internal sealed record DeliveryPlan(Seq<PlannedFile> Files, long FreeBytes, Fold
            select key;
 
     private static Fin<Guid> Identity<T>(T recipe) where T : notnull
-        => new StoreCodec<T>.Json(DictionaryCodec.Info<T>()).Encode(recipe)
+        => new StoreCodec<T>.Json(RhinoJson.Info<T>()).Encode(recipe)
             .Map(static content => ContentKeys.Of(typeof(T).Name, content.Bytes.Span).Id);
 
     private static Fin<Seq<Quote>> Auxiliary(OutputCapture capture, Option<FilePath> document, string title, Option<CameraView> camera) {

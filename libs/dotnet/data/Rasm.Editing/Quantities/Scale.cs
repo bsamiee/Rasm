@@ -19,7 +19,7 @@ public readonly record struct Limit(double At, Option<Error> Refusal = default) 
     public static implicit operator double(Limit limit) => limit.At;
 }
 
-public sealed record Landmark(double At, string Name) {
+public sealed record Detent(double At, string Name) {
     public Option<Key> Of { get; init; }
 
     public string Title => Name is [var first, .. var rest] ? $"{char.ToUpperInvariant(first)}{rest}" : Name;
@@ -55,7 +55,7 @@ public sealed record Scale(Notation Notation) {
     private Option<(double Low, double High)> Grasped { get; init; }
 
     public Option<double> Whole { get; init; }
-    public Seq<Landmark> Landmarks { get => field.Filter(mark => double.IsFinite(mark.At) && Passed(mark.At).IsNone); init; }
+    public Seq<Detent> Detents { get => field.Filter(mark => double.IsFinite(mark.At) && Passed(mark.At).IsNone); init; }
 
     public double Step { get; init; }
 
@@ -169,7 +169,7 @@ public sealed record Scale(Notation Notation) {
                 Usual = Usual.Map(held => (held.Low * factor, held.High * factor)),
                 Grasped = Grasped.Map(held => (held.Low * factor, held.High * factor)),
                 Whole = Whole.Map(held => held * factor),
-                Landmarks = Landmarks.Map(mark => mark with { At = mark.At * factor }).Strict(),
+                Detents = Detents.Map(mark => mark with { At = mark.At * factor }).Strict(),
                 Step = Step * factor,
                 Tolerance = Tolerance.Map(held => held * factor),
                 CustomOrigin = CustomOrigin.Map(held => held * factor),
@@ -218,15 +218,15 @@ public sealed record Scale(Notation Notation) {
     private static double Magnitude(double value)
         => double.Abs(value) is > 0d and < double.PositiveInfinity and var size ? double.Pow(10d, double.Floor(double.Log10(size)) - 1d) : StepSize.Fine.Factor;
 
-    // --- [LANDMARKS]
+    // --- [DETENTS]
 
-    public Option<Landmark> LandmarkAt(double value) => Landmarks.Find(mark => Near(Sized(value), mark.At));
+    public Option<Detent> DetentAt(double value) => Detents.Find(mark => Near(Sized(value), mark.At));
 
     private double Caught(double value) {
         double sized = Sized(value);
-        return Pitch.Bind(reach => Optional(Landmarks.MinBy(Distance)).Filter(mark => Distance(mark) <= reach)).Map(mark => Held(value, mark.At)).IfNone(value);
+        return Pitch.Bind(reach => Optional(Detents.MinBy(Distance)).Filter(mark => Distance(mark) <= reach)).Map(mark => Held(value, mark.At)).IfNone(value);
 
-        double Distance(Landmark mark) => double.Abs(Coordinate(sized) - Coordinate(mark.At));
+        double Distance(Detent mark) => double.Abs(Coordinate(sized) - Coordinate(mark.At));
     }
 
     // --- [MOVES]

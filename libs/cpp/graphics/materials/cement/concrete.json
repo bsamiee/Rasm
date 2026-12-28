@@ -95,6 +95,7 @@
                     ]
                 },
                 "volume": 0.65,
+                "effort": 15.0,
                 "rolled": { "content": 0.05, "reach": 0.01, "sizing": 1.0 }
             },
             "parts": [{ "name": "sandstone" }, { "name": "basalt" }, { "name": "quartz" }, { "name": "ironstone" }, { "name": "granite" }, { "name": "sand", "kind": "paste_grain", "share": 0.0012, "fining": 3.0 }]
@@ -121,6 +122,7 @@
                 },
                 "shape": { "base": "crushed", "facets": 0.36, "breakage": 0.88 },
                 "volume": 0.56,
+                "effort": 15.0,
                 "film": 0.0005,
                 "clustering": { "reach": [0.3, 0.3, 0.3], "contrast": 0.12 },
                 "seed": 20
@@ -145,6 +147,7 @@
                 },
                 "shape": "river",
                 "volume": 0.58,
+                "effort": 15.0,
                 "film": 0.0003,
                 "clustering": { "reach": [0.2, 0.2, 0.2], "contrast": 0.07 },
                 "seed": 21
@@ -158,10 +161,10 @@
         }
     },
     "material_units": {
-        "precast_panels": { "source": "Panels of 3 by 1.5 m with open joints. Joints and chips are estimates", "cell": "stack", "size": [2.99, 1.49], "joint": [0.01, 0.01], "depth": 0.012, "edge": "crisp", "turns": 1, "seed": 44 },
+        "precast_panels": { "source": "Panels of 3 by 1.5 m with open joints. Joints and chips are estimates", "bond": "stack", "size": [2.99, 1.49], "joint": [0.01, 0.01], "depth": 0.012, "edge": "crisp", "turns": 1, "seed": 44 },
         "sawn_bays": {
             "source": "Cuts a quarter through a slab of 150 mm, 30 times its depth apart. Their lips raveled as the green slab was sawn. Every number is an estimate",
-            "cell": "stack",
+            "bond": "stack",
             "size": [4.496, 4.496],
             "joint": [0.004, 0.004],
             "depth": 0.038,
@@ -178,7 +181,6 @@
             "aggregate": "against_form",
             "exposure": { "hold": 0.3, "hold_spread": 0.08, "debonding": 0.55, "residue": 0.85 },
             "air": "air_on_steel",
-            "vibration": 15.0,
             "seed": 1
         },
         "steel_formed": { "base": "poured", "source": "A wall in lifts against framed steel panels. Every tie hole filled", "lifts": "cast_in_place", "form": "steel", "ties": "plugged", "seed": 2 },
@@ -187,14 +189,21 @@
             "source": "A mix that flows and needs no vibration, in one pour against polished steel. studies/evidence/masonry/cement.md, Voids: size and count: a mix with a flow of 525 mm keeps 108 voids of 2 to 5 mm in a square meter and none larger",
             "matrix": { "skin": { "burnish": 0.7 } },
             "cement": "rich",
-            "vibration": 0.0,
+            "aggregate": { "packing": { "effort": 0.0 } },
             "air": { "volume": 0.0008, "seed": 18 },
             "lifts": { "height": 0.0 },
             "form": { "opened": 0.04 },
             "ties": { "radius": 0.0 },
             "seed": 3
         },
-        "blowholed": { "base": "steel_formed", "source": "The same wall placed without vibration. studies/evidence/masonry/cement.md, Voids: share of the face: 4.6 to 5.5% on a wall judged to have large voids", "vibration": 0.0, "air": { "base": "air_on_film", "volume": 0.05 }, "form": { "variety": 0.4 }, "seed": 4 },
+        "blowholed": {
+            "base": "steel_formed",
+            "source": "The same wall placed without vibration. studies/evidence/masonry/cement.md, Voids: share of the face: 4.6 to 5.5% on a wall judged to have large voids",
+            "aggregate": { "packing": { "effort": 0.0 } },
+            "air": { "base": "air_on_film", "volume": 0.05 },
+            "form": { "variety": 0.4 },
+            "seed": 4
+        },
         "honeycombed": {
             "base": "steel_formed",
             "source": "Places the vibrator never reached, where the paste ran out from between the stones. Their share and depth are estimates",
@@ -221,7 +230,7 @@
             "base": "smooth_cast",
             "source": "Precast panels of white cement from three batches. Tints are estimates",
             "matrix": "white_paste",
-            "aggregate": "pale_against_form",
+            "aggregate": { "base": "pale_against_form", "packing": { "effort": 0.0 } },
             "batches": [
                 { "name": "first", "tint": [1.0, 1.0, 1.0], "share": 0.5 },
                 { "name": "second", "tint": [0.95, 0.94, 0.92], "share": 0.3 },
@@ -301,7 +310,12 @@
             ]
         },
         "board_formed_concrete_wall": { "synonyms": ["board-marked concrete", "beton brut", "shuttered concrete"], "source": "studies/evidence/masonry/cement.md, Skin at the form", "width": 1.8, "stages": [{ "chain": "sawn_board_form" }, { "stage": "material_concrete", "base": "board_marked" }] },
-        "torn_board_formed_concrete_wall": { "synonyms": ["damaged board-formed concrete"], "source": "studies/evidence/masonry/cement.md, The damaged board wall", "width": 2.5, "stages": [{ "chain": "worn_board_form" }, { "stage": "material_concrete", "base": "torn_board_marked" }] },
+        "torn_board_formed_concrete_wall": {
+            "synonyms": ["damaged board-formed concrete"],
+            "source": "studies/evidence/masonry/cement.md, Skin at the form: boards past the 3 pours they serve at most",
+            "width": 2.0,
+            "stages": [{ "chain": "worn_board_form" }, { "stage": "material_concrete", "base": "torn_board_marked" }]
+        },
         "charred_log_formed_concrete_wall": {
             "synonyms": ["burnt formwork", "tamped concrete"],
             "source": "Concrete tamped by hand in layers of 0.5 m against trunks burnt out of it, as published for the Bruder Klaus chapel. Its paste is open at the foot of a layer, torn between two trunks, and blackest beside the tear. Every other number is an estimate",
@@ -321,7 +335,7 @@
                 {
                     "stage": "material_concrete",
                     "base": "poured",
-                    "vibration": 0.0,
+                    "aggregate": { "packing": { "effort": 0.0 } },
                     "lifts": { "height": 0.5, "seam": 0.002, "bleed": 0.3, "depth": 0.12, "tone": 0.05, "seed": 9 },
                     "exposure": {
                         "recess": {
@@ -377,7 +391,7 @@
         },
         "weathered_board_formed_wall": {
             "synonyms": ["repaired board-formed concrete", "pointed foot of a concrete wall"],
-            "source": "studies/evidence/masonry/cement.md, The damaged board wall: a foot of 700 mm pointed by hand, a top ground back, joints that leaked and some of the torn places patched. Heights and shares of the work are choices",
+            "source": "The same boards, their wall mended: a foot of half a meter pointed by hand from the ground, a top ground back as far as an arm reaches down, joints that leaked and some of the torn places patched. Heights and shares of the work are designed",
             "width": 2.4,
             "fields": {
                 "down": { "stage": "field_ramp", "start": [0.0, 0.0, 0.0], "end": [0.0, 1.0, 0.0] },
@@ -410,8 +424,8 @@
                         "share": {
                             "field": "down",
                             "knots": [
-                                [1.66, 0.0],
-                                [1.74, 1.0]
+                                [1.86, 0.0],
+                                [1.94, 1.0]
                             ],
                             "blend": "linear"
                         },
@@ -427,8 +441,8 @@
                     "load": {
                         "field": "down",
                         "knots": [
-                            [0.4, 1.0],
-                            [0.5, 0.0]
+                            [0.55, 1.0],
+                            [0.65, 0.0]
                         ],
                         "blend": "linear"
                     }

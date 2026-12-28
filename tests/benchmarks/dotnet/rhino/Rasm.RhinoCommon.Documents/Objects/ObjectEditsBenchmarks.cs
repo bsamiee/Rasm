@@ -53,18 +53,21 @@ public class ObjectEditsBenchmarks {
                 int second = document.Layers.Add("BatchB", Color.DarkOrange);
                 DigestValidator.Require(nameof(Commit), first >= 0 && second >= 0);
                 using ObjectAttributes attributes = new() { LayerIndex = first };
-                ImmutableArray<(Guid Id, Line Baseline)> placed = new DeterministicLcg(381u).Generate(Objects, (rng, index) => {
+                Random random = new(381);
+                ImmutableArray<(Guid Id, Line Baseline)> placed = [.. Enumerable.Range(0, Objects).Select(index => {
                     cancellation.ThrowIfCancellationRequested();
-                    (Point3d start, DeterministicLcg next) = rng.NextTriple(-50d, 50d, static (x, y, z) => new Point3d(x, y, z));
+                    Point3d start = new(Drawn(), Drawn(), Drawn());
                     Line line = new(start, start + new Vector3d(2d + index % 5, 1d, 0d));
                     Guid id = document.Objects.AddLine(line, attributes);
                     DigestValidator.Require(nameof(Commit), id != Guid.Empty);
-                    return ((id, line), next);
-                }).Items;
+                    return (id, line);
+                })];
                 document.UndoRecordingEnabled = true;
                 int stride = Objects / Edits;
                 return (first, second, toSeq(Enumerable.Range(0, Edits).Select(index => placed[index * stride])).Strict(),
                     stride > 1 ? Some(placed[1]) : None);
+
+                double Drawn() => double.Lerp(-50d, 50d, random.NextDouble());
             }).OnMainThread, cancellation);
             _ids = _edited.Map(static row => row.Id).Strict();
             ObjectTarget target = new ObjectTarget.Ids(_ids);

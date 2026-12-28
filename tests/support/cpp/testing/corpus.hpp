@@ -4,11 +4,11 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdio>
 #include <filesystem>
-#include <fstream>
-#include <ios>
-#include <iterator>
+#include <memory>
 #include <ranges>
+#include <utility>
 #include <vector>
 
 namespace test {
@@ -22,9 +22,19 @@ inline auto seeds_of(const std::filesystem::path& corpus) -> std::vector<std::fi
 }
 
 inline auto bytes_of(const std::filesystem::path& seed) -> std::vector<std::uint8_t> {
-    std::ifstream file{seed, std::ios::binary};
-    REQUIRE(file.is_open());
-    return {std::istreambuf_iterator<char>{file}, {}};
+#ifdef _WIN32
+    const std::unique_ptr<std::FILE, std::constant_wrapper<std::fclose>> file{_wfopen(seed.c_str(), L"rb")};
+#else
+    const std::unique_ptr<std::FILE, std::constant_wrapper<std::fclose>> file{std::fopen(seed.c_str(), "rb")};
+#endif
+    REQUIRE(file != nullptr);
+    std::vector<std::uint8_t> bytes(std::filesystem::file_size(seed));
+    std::ranges::generate(bytes, [&file] {
+        const auto byte = std::fgetc(file.get());
+        REQUIRE(byte != EOF);
+        return static_cast<std::uint8_t>(byte);
+    });
+    return bytes;
 }
 
 }

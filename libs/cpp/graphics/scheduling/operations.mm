@@ -16,7 +16,6 @@
 #include <ranges>
 #include <string>
 #include <utility>
-#include <variant>
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
@@ -106,9 +105,9 @@ struct Need {
 
 // --- [PLANS]
 
-auto resources_of(const scheduling_plan& plan [[clang::lifetimebound]]) -> std::span<const scheduling_resource> { return viewed(plan.resources, plan.resource_count); }
+auto resources_of(const scheduling_plan& plan [[clang::lifetimebound]]) -> std::span<const scheduling_resource> { return borrowed(plan.resources, plan.resource_count); }
 
-auto passes_of(const scheduling_plan& plan [[clang::lifetimebound]]) -> std::span<const scheduling_pass> { return viewed(plan.passes, plan.pass_count); }
+auto passes_of(const scheduling_plan& plan [[clang::lifetimebound]]) -> std::span<const scheduling_pass> { return borrowed(plan.passes, plan.pass_count); }
 
 auto usage_of(scheduling_access access) -> MTLTextureUsage {
     switch (access) {
@@ -124,9 +123,10 @@ auto usage_of(scheduling_access access) -> MTLTextureUsage {
 
 auto touch(const scheduling_pass& pass, std::invocable<std::uint32_t, scheduling_access, MTLTextureUsage> auto visit) -> void {
     const auto target = [&](const scheduling_target& drawn) { std::invoke(visit, drawn.resource, drawn.access, MTLTextureUsageRenderTarget); };
-    std::ranges::for_each(viewed(pass.arguments, pass.argument_count), [&](const scheduling_argument& argument) { std::invoke(visit, argument.resource, argument.access, usage_of(argument.access)); });
+    std::ranges::for_each(
+        borrowed(pass.arguments, pass.argument_count), [&](const scheduling_argument& argument) { std::invoke(visit, argument.resource, argument.access, usage_of(argument.access)); });
     std::ranges::for_each(borrowed(pass.draw), [&](const scheduling_draw& draw) {
-        std::ranges::for_each(viewed(draw.targets, draw.target_count), target);
+        std::ranges::for_each(borrowed(draw.targets, draw.target_count), target);
         std::ranges::for_each(borrowed(draw.depth), target);
     });
     std::invoke(visit, pass.counted, scheduling_access_read, MTLTextureUsageUnknown);
@@ -203,12 +203,13 @@ auto fits(id<MTLResource> _Nullable resource, std::size_t offset, const scheduli
 }
 
 auto part_of(id<MTLTexture> _Nullable whole, const scheduling_argument& argument) -> std::expected<id<MTLTexture> _Nullable, Failure> {
-    const auto selected = [&] {
-        return valid({{.holds = argument.plane == 0U || whole.textureType == MTLTextureType2DArray, .reason = "one slice of a volume cannot be bound by itself"},
-                         {.holds = argument.level <= whole.mipmapLevelCount && argument.plane <= whole.arrayLength, .reason = "a pass binds a level or a plane its texture lacks"}})
-            .and_then([&] { return required<id<MTLTexture>>(view_of(whole, argument.level, argument.plane), "no view of a texture"); });
+    const auto selected = [&](id<MTLTexture> held) {
+        return valid({{.holds = argument.plane == 0U || held.textureType == MTLTextureType2DArray, .reason = "one slice of a volume cannot be bound by itself"},
+                         {.holds = argument.level <= held.mipmapLevelCount && argument.plane <= held.arrayLength, .reason = "a pass binds a level or a plane its texture lacks"}})
+            .and_then([&] { return required<id<MTLTexture>>(view_of(held, argument.level, argument.plane), "no view of a texture"); });
     };
-    return whole == nil || (argument.level == 0U && argument.plane == 0U) ? std::expected<id<MTLTexture> _Nullable, Failure>{whole} : selected();
+    const auto parted = argument.level != 0U || argument.plane != 0U ? filled(whole) : std::nullopt;
+    return parted.transform(selected).value_or(std::expected<id<MTLTexture> _Nullable, Failure>{whole});
 }
 
 auto place_of(const Section& section, std::uint32_t place) -> Placed { return place != 0U ? section.placed[place - 1U] : Placed{}; }
@@ -230,11 +231,11 @@ auto concrete(scheduling_resource content, const Bound& given, const scheduling_
 
 auto kernel_of(const Section& section, const scheduling_pass& stated) -> Kernel {
     constexpr auto listed = [](const char* const* _Nullable names, std::size_t count) static {
-        return viewed(names, count) | std::views::transform([](const char* name) static { return std::string{name}; }) | std::ranges::to<std::vector>();
+        return borrowed(names, count) | std::views::transform([](const char* name) static { return std::string{name}; }) | std::ranges::to<std::vector>();
     };
     return {
         .name = stated.function,
-        .constants = viewed(stated.constants, stated.constant_count) | std::views::transform([](const scheduling_constant& constant) static {
+        .constants = borrowed(stated.constants, stated.constant_count) | std::views::transform([](const scheduling_constant& constant) static {
             return Constant{.index = constant.index, .value = constant.value, .type = constant.type};
         }) | std::ranges::to<std::vector>(),
         .reachable = listed(stated.linked, stated.linked_count),
@@ -253,11 +254,11 @@ auto kernel_of(const Section& section, const scheduling_pass& stated) -> Kernel 
 auto size_of(std::span<const std::uint32_t, 3> sides) -> MTLSize { return MTLSizeMake(sides[0], sides[1], sides[2]); }
 
 auto bound_at(const Section& section, const scheduling_pass& stated, scheduling_stage stage) -> std::expected<Pass, Failure> {
-    auto arguments = viewed(stated.arguments, stated.argument_count) | std::views::filter([stage](const scheduling_argument& argument) { return argument.stage == stage; });
+    auto arguments = borrowed(stated.arguments, stated.argument_count) | std::views::filter([stage](const scheduling_argument& argument) { return argument.stage == stage; });
     auto records = arguments | std::views::filter([](const scheduling_argument& argument) static {
         return argument.kind == scheduling_argument_kind_record;
     }) | std::views::transform([](const scheduling_argument& argument) static {
-        return std::pair{argument.slot, viewed(static_cast<const std::byte*>(argument.bytes), argument.size) | std::ranges::to<std::vector>()};
+        return std::pair{argument.slot, borrowed(static_cast<const std::byte*>(argument.bytes), argument.size) | std::ranges::to<std::vector>()};
     }) | std::ranges::to<std::map>();
     Pass pass{.kernel = {}};
     const auto picture = [&](const scheduling_argument& argument) { return part_of(static_cast<id<MTLTexture>>(place_of(section, argument.resource).resource), argument); };
@@ -313,7 +314,7 @@ auto detailed(Failure failure, std::string key, std::uint64_t place) -> Failure 
 
 // --- [PLANNING]
 
-[[clang::no_sanitize("function")]] auto ask(const Operation& operation, const scheduling_request& request, std::span<std::byte> storage, scheduling_refusal& refusal) -> std::size_t {
+auto ask(const Operation& operation, const scheduling_request& request, std::span<std::byte> storage, scheduling_refusal& refusal) -> std::size_t {
     return operation.planner(operation.record, &request, storage.data(), storage.size(), &refusal);
 }
 
@@ -760,7 +761,7 @@ auto Queue::Lowering::entered(const Section& section, std::vector<Step>& steps, 
             auto touched = joins ? std::move(open.touched) : drawn ? accesses(pass, true) : std::vector<Access>{};
             touched.append_range(bound);
             open.touched = std::move(touched);
-            joins ? last->draws.append_range(std::move(drawn->draws)) : steps.push_back(std::move(step));
+            joins ? last->draws.append_range(drawn->draws | std::views::as_rvalue) : steps.push_back(std::move(step));
         });
     }).transform([&] {
           steps.append_range(section.after);
@@ -792,7 +793,7 @@ auto Queue::Lowering::pass_of(const Section& section, const scheduling_pass& sta
 
 auto Queue::Lowering::drawing_of(const Section& section, const scheduling_pass& stated, const scheduling_draw& drawn, Pass pass) const -> std::expected<Step, Failure> {
     const auto depth = borrowed(drawn.depth);
-    const auto targets = viewed(drawn.targets, drawn.target_count);
+    const auto targets = borrowed(drawn.targets, drawn.target_count);
     const auto target = [&](const scheduling_target& into) -> std::expected<Target, Failure> {
         const auto texture = static_cast<id<MTLTexture>>(place_of(section, into.resource).resource);
         return valid({{.holds = texture != nil || lent_, .cause = Cause::missing, .reason = "a draw lacks a target"}}).transform([&] {
@@ -817,7 +818,7 @@ auto Queue::Lowering::drawing_of(const Section& section, const scheduling_pass& 
         return Color_target{.format = color.texture.pixelFormat, .blend = into.blend, .written = into.access != scheduling_access_read};
     };
     const auto first = targets.empty() ? depth : borrowed(targets.data());
-    pass.written.append_range(viewed(stated.arguments, stated.argument_count) | std::views::transform(writes) | std::views::join);
+    pass.written.append_range(borrowed(stated.arguments, stated.argument_count) | std::views::transform(writes) | std::views::join);
     Drawing drawing{.size = first.transform(size).value_or(MTLSize{}), .draws = {Draw{.pass = std::move(pass)}}};
     auto& draw = drawing.draws.front();
     const auto bound = [&](std::size_t stage) {

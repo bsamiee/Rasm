@@ -1,7 +1,8 @@
 {
     "simulation_fluid_parameters": {
         "air": { "synonyms": ["smoke", "fire", "fog"], "source": "Air at 20 C. A cell far wider than 1 mm spreads more than either number by itself", "gravity": [0.0, -9.81, 0.0], "buoyancy": 1.0, "viscosity": 1.5e-5, "diffusivity": 2e-5, "sharpness": 1.0 },
-        "water": { "base": "air", "synonyms": ["ink", "dye"], "source": "Water at 20 C, with a dye that hardly spreads by itself", "viscosity": 1e-6, "diffusivity": 1e-9 }
+        "water": { "base": "air", "synonyms": ["ink", "dye"], "source": "Water at 20 C, with a dye that hardly spreads by itself", "viscosity": 1e-6, "diffusivity": 1e-9 },
+        "soap_film": { "base": "water", "synonyms": ["bubble film"], "source": "Water, slowed by the air on both sides of a film 1 um thick. The drag is an estimate for patches 1 cm wide that move 10 cm a second", "drag": 30.0 }
     },
     "simulation_fluid_source": {
         "plain": {
@@ -41,8 +42,8 @@
         "ink_drop": {
             "base": "plain",
             "synonyms": ["dye", "drop in water"],
-            "source": "Ink 3 percent heavier than the water it falls in, an estimate",
-            "shape": { "radius": 0.004, "extent": [0.004, 0.004, 0.004] },
+            "source": "The metric drop of pharmacy, 20 to the milliliter. Ink 3 percent heavier than the water it falls in is an estimate",
+            "shape": { "radius": 0.0023, "extent": [0.0023, 0.0023, 0.0023] },
             "matter": { "smoke": 30.0, "color": [0.02, 0.03, 0.12] },
             "rates": { "smoke": 1000.0 },
             "active": [0.0, 0.05]
@@ -125,7 +126,33 @@
             "fluid": "air",
             "air": "air",
             "fuel": "wood",
-            "sources": [{ "base": "hearth", "shape": { "field": "patches", "lane": "y" } }]
+            "sources": [
+                {
+                    "base": "hearth",
+                    "rates": {
+                        "temperature": {
+                            "field": "patches",
+                            "lane": "y",
+                            "value": 1.0,
+                            "knots": [
+                                [0.0, 0.0],
+                                [1.0, 1.0]
+                            ],
+                            "blend": "linear"
+                        },
+                        "fuel": {
+                            "field": "patches",
+                            "lane": "y",
+                            "value": 0.00161,
+                            "knots": [
+                                [0.0, 0.0],
+                                [1.0, 0.00161]
+                            ],
+                            "blend": "linear"
+                        }
+                    }
+                }
+            ]
         },
         "patchy_fog": {
             "synonyms": ["wisps of fog", "broken fog"],
@@ -133,7 +160,97 @@
             "fields": { "patches": { "stage": "field_noise", "place": { "basis": "site" }, "wavelength": [0.1, 0.1, 0.1], "evolution": 1.0, "seed": 5, "basis": "perlin", "octaves": { "detail": 0.0, "roughness": 0.5, "lacunarity": 2.0 } } },
             "fluid": "air",
             "air": "air",
-            "sources": [{ "base": "cold_fog", "shape": { "field": "patches", "lane": "y" } }]
+            "sources": [
+                {
+                    "base": "cold_fog",
+                    "rates": {
+                        "temperature": {
+                            "field": "patches",
+                            "lane": "y",
+                            "value": 20.0,
+                            "knots": [
+                                [0.0, 0.0],
+                                [1.0, 20.0]
+                            ],
+                            "blend": "linear"
+                        },
+                        "smoke": {
+                            "field": "patches",
+                            "lane": "y",
+                            "value": 20.0,
+                            "knots": [
+                                [0.0, 0.0],
+                                [1.0, 20.0]
+                            ],
+                            "blend": "linear"
+                        }
+                    }
+                }
+            ]
+        },
+        "soap_film": {
+            "synonyms": ["soap film", "bubble colors", "marginal regeneration"],
+            "source": "A film standing upright in a frame 10 cm wide and high, in a box 0.25 mm deep with its first corner at 0 and closed sides. Smoke is the water past the thinnest film: 4 kg/m3 for each um. Thin patches start along both side rims and rise, thick ones sink from the upper. The rims after https://arxiv.org/abs/2401.03931, up to 10 cm a second after https://doi.org/10.1103/PhysRevLett.118.048001, read in its abstract alone. Thickness and the size of the patches are estimates",
+            "fields": { "patches": { "stage": "field_noise", "place": { "basis": "site" }, "wavelength": [0.008, 0.008, 0.0], "evolution": 1.0, "seed": 6, "basis": "perlin", "octaves": { "detail": 0.0, "roughness": 0.5, "lacunarity": 2.0 } } },
+            "fluid": "soap_film",
+            "air": "soap_film",
+            "sources": [
+                { "base": "plain", "shape": { "radius": 0.0, "extent": [1.0, 1.0, 1.0] }, "matter": { "smoke": 3.2 }, "rates": { "smoke": 200.0 }, "active": [0.0, 0.05] },
+                {
+                    "base": "plain",
+                    "shape": { "radius": 0.0, "center": [0.001, 0.05, 0.000125], "extent": [0.0015, 0.05, 0.001] },
+                    "matter": { "smoke": 2.1 },
+                    "rates": {
+                        "smoke": {
+                            "field": "patches",
+                            "lane": "y",
+                            "value": 0.0,
+                            "knots": [
+                                [0.6, 0.0],
+                                [0.8, 30.0]
+                            ],
+                            "blend": "linear"
+                        }
+                    },
+                    "active": [0.05, 1000000000.0]
+                },
+                {
+                    "base": "plain",
+                    "shape": { "radius": 0.0, "center": [0.099, 0.05, 0.000125], "extent": [0.0015, 0.05, 0.001] },
+                    "matter": { "smoke": 2.1 },
+                    "rates": {
+                        "smoke": {
+                            "field": "patches",
+                            "lane": "y",
+                            "value": 0.0,
+                            "knots": [
+                                [0.6, 0.0],
+                                [0.8, 30.0]
+                            ],
+                            "blend": "linear"
+                        }
+                    },
+                    "active": [0.05, 1000000000.0]
+                },
+                {
+                    "base": "plain",
+                    "shape": { "radius": 0.0, "center": [0.05, 0.099, 0.000125], "extent": [0.05, 0.0015, 0.001] },
+                    "matter": { "smoke": 6.0 },
+                    "rates": {
+                        "smoke": {
+                            "field": "patches",
+                            "lane": "y",
+                            "value": 0.0,
+                            "knots": [
+                                [0.6, 0.0],
+                                [0.8, 30.0]
+                            ],
+                            "blend": "linear"
+                        }
+                    },
+                    "active": [0.05, 1000000000.0]
+                }
+            ]
         }
     }
 }

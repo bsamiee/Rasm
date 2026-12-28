@@ -1,7 +1,6 @@
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using Eto.Forms;
-using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -65,20 +64,8 @@ internal sealed record ViewCatalog(Seq<HostView> Rows) {
 
     internal static IO<Unit> Pages(OptionsDialogPage.PageType dialog, Option<RhinoDoc> document, ICollection<OptionsDialogPage> pages)
         => Loaded<HostView.Page>()
-            .Bind(listed => listed.Filter(page => page.Kind == dialog).ChooseM(page => Page(page, new RowScope(page.Identity, document))))
+            .Bind(listed => listed.Filter(page => page.Kind == dialog).ChooseM(page => page.Built(document)))
             .Bind(built => IO.lift(() => built.Iter(pages.Add)));
-
-    public static IO<Option<OptionsDialogPage>> Page(HostView.Page page, RowScope scope)
-        => page.Presentation.Platforms.IsCurrent
-            ? Condition.Applies(page.Visible, scope).Bind(shown => shown ? BuiltPage(page, scope) : IO.pure(Option<OptionsDialogPage>.None))
-            : IO.pure(Option<OptionsDialogPage>.None);
-
-    private static IO<Option<OptionsDialogPage>> BuiltPage(HostView.Page page, RowScope scope)
-        => page.SubPages.ChooseM(sub => Page(sub, scope with { Identity = sub.Identity })).Map(children => {
-            DefinedOptionsPage built = new(page, scope.Document);
-            built.Children.AddRange(children);
-            return Some<OptionsDialogPage>(built);
-        });
 
     internal static IO<Unit> ObjectPages(ObjectPropertiesPageCollection collection)
         => Loaded<HostView.PropertiesPage>().Bind(listed => IO.lift(() => listed.Iter(page => collection.Add(new DefinedPropertiesPage(page)))));

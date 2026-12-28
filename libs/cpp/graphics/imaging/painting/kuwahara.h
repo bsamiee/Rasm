@@ -26,24 +26,32 @@ enum { kuwahara_reach = 64, imaging_kuwahara_pairs = 64 };
 typedef struct SUBJECT(pattern) imaging_kuwahara {
     float radius PARAMETER(parameter_unit_short_side, 0.0F, 1.0F, "Distance from the middle of a brush to its rim") USUAL(0.002F, 0.03F);
     float least PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that radius where the picture of radii is black");
-    float sharpness PARAMETER(parameter_unit_one, 0.0F, 64.0F, "Power by which the calmest side of the brush outweighs the others. High values cut the picture into flat patches") USUAL(1.0F, 16.0F);
+    float sharpness PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Power by which the calmest side of the brush outweighs the others. High values cut the picture into flat patches")
+        USUAL(1.0F, 16.0F);
     float eccentricity PARAMETER(parameter_unit_one, -0.9F, 4.0F, "How far a brush stretches along the form. 0 keeps it round and reads no form, below 0 it lies across") USUAL(0.0F, 1.0F);
     float uniformity PARAMETER(parameter_unit_short_side, 0.0F, 1.0F, "Distance over which the direction of form is averaged") USUAL(0.0F, 0.01F);
     float hold PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the picture kept where it changes most");
     float faintest PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Change of light between neighbors from which the picture is kept") USUAL(0.0F, 0.1F);
     float strongest PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Change at which the whole share is kept") USUAL(0.05F, 0.5F);
-    uint32_t labeled SUPPLIED("1 where the picture of regions holds integers, 0 where it holds numbers");
+#ifdef __METAL_VERSION__
+    auto scaled(const float side, const float share) const -> imaging_kuwahara {
+        return with<&imaging_kuwahara::radius, &imaging_kuwahara::uniformity>(*this, side * share * radius, side * uniformity);
+    }
+
+    auto reach(const struct Orientation flow) const -> float2;
+#endif
 } imaging_kuwahara;
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_kuwahara_role : uint32_t {
     imaging_kuwahara_role_finished,
     imaging_kuwahara_role_picture,
     imaging_kuwahara_role_radii MEANING("Share of the radius each place takes, in red"),
-    imaging_kuwahara_role_regions MEANING("A number for each region. A brush reads its own alone"),
+    imaging_kuwahara_role_labels MEANING("A whole number for each region, stored as an integer. A brush reads its own alone"),
+    imaging_kuwahara_role_numbers MEANING("The same for a picture that stores its numbers as fractions"),
     imaging_kuwahara_role_form MEANING("Direction of form as a structure tensor, for brushes that lie along another form than that of the picture")
 } imaging_kuwahara_role;
 
-static_assert(sizeof(imaging_kuwahara) == 36U && alignof(imaging_kuwahara) == 4U);
+static_assert(sizeof(imaging_kuwahara) == 32U && alignof(imaging_kuwahara) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -131,20 +139,13 @@ static inline auto brushed(const Steps<Most> pairs, const Tap tap, const float4 
     }).flattened(pixel, straight, sharpness);
 }
 
-struct Kuwahara_brush {
-    float radius;
-    float sharpness;
-    float eccentricity;
-    float uniformity;
-
-    auto reach(const Orientation flow) const -> float2 {
-        const float stretch = 1.0F + eccentricity * flow.coherence;
-        return float2(radius * stretch, radius / stretch);
-    }
-};
+inline auto imaging_kuwahara::reach(const Orientation flow) const -> float2 {
+    const float stretch = 1.0F + eccentricity * flow.coherence;
+    return float2(radius * stretch, radius / stretch);
+}
 
 template <typename Tap>
-[[gnu::always_inline]] static inline auto kuwahara(const Kuwahara_brush brush, const float pixel, const Tap tap) -> float4 {
+[[gnu::always_inline]] static inline auto kuwahara(const imaging_kuwahara brush, const float pixel, const Tap tap) -> float4 {
     const float4 center = tap(float2(0.0F));
     const auto painted = [&] {
         const auto tensor = [&](const float2 point) {

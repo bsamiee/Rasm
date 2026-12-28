@@ -22,12 +22,12 @@
                 "buckle": 0.9,
                 "support": 2.4
             },
-            { "stage": "material_stamping", "base": "washers", "rows": { "base": "pan_rows", "spacing": [2.4, 0.62], "margin": [1.2, 0.521] } },
-            { "stage": "material_stamping", "base": "hex_heads", "rows": { "base": "pan_rows", "spacing": [2.4, 0.62], "margin": [1.2, 0.521] } },
+            { "stage": "material_stamping", "base": "washers", "shapes": { "rows": { "base": "pan_rows", "spacing": [2.4, 0.62], "margin": [1.2, 0.521] } } },
+            { "stage": "material_stamping", "base": "hex_heads", "shapes": { "rows": { "base": "pan_rows", "spacing": [2.4, 0.62], "margin": [1.2, 0.521] } } },
             { "stage": "material_alloy", "base": "carbon_steel" },
             { "stage": "material_metal_finish", "base": "roll_ground" },
             {
-                "stage": "material_painted_metal",
+                "stage": "material_protective_paint",
                 "base": "weathered_steel",
                 "paint": {
                     "coats": [

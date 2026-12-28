@@ -15,9 +15,9 @@
 #include <type_traits>
 #include <utility>
 
-#include "arguments.hpp"
 #include "boundary.hpp"
 #include "callbacks.hpp"
+#include "data/outcomes/requirements.hpp"
 #include "errors.h"
 #include "errors.hpp"
 
@@ -104,7 +104,7 @@ Registration(Callbacks, std::stop_token = {}) -> Registration<Callbacks>;
 struct Live_registration : Protected_region::Retire_node {
     template <std::derived_from<Live_registration> Entry>
     static auto adopt(std::shared_ptr<Entry> registration) noexcept -> std::expected<std::shared_ptr<Entry>, Rhino_error> {
-        return require(registration->callbacks.active(), Rhino_error::missing).transform([&registration] noexcept {
+        return data::outcomes::require(registration->callbacks.active(), Rhino_error::missing).transform([&registration] noexcept {
             registration->callbacks.adopt();
             registration->registered_.store(true, std::memory_order_release);
             return std::move(registration);
@@ -141,6 +141,6 @@ private:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-constexpr auto require_callbacks(const Callback_table auto& callbacks) noexcept -> std::expected<void, Rhino_error> { return require(callbacks.on != nullptr, Rhino_error::invalid); }
+constexpr auto require_callbacks(const Callback_table auto& callbacks) noexcept -> std::expected<void, Rhino_error> { return data::outcomes::require(callbacks.on != nullptr, Rhino_error::invalid); }
 
 }

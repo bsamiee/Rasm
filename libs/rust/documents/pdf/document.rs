@@ -31,9 +31,6 @@ struct Source {
     encrypted: OnceLock<bool>,
 }
 
-#[derive(Clone, derive_more::Debug)]
-pub struct Document(#[debug(skip)] Arc<Source>);
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Scope {
     Document,
@@ -52,6 +49,9 @@ impl Scope {
         structure.dereference(reference)?.0.ok_or_else(|| lopdf::Error::ObjectIdMismatch.into())
     }
 }
+
+#[derive(Clone, derive_more::Debug)]
+pub struct Document(#[debug(skip)] Arc<Source>);
 
 impl Document {
     pub fn new(bytes: impl Into<Arc<Vec<u8>>>, password: Option<&SecretString>) -> Result<Self, PdfError> {

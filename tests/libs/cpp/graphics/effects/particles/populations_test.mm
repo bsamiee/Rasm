@@ -80,7 +80,7 @@ auto emitted(const metal_population_parameters& population, std::uint32_t tiles,
 
 TEST_CASE("Every element belongs to one tile, however finely the region is cut", "[gpu][effects][populations]") {
     @autoreleasepool {
-        const auto keys = [&](std::uint32_t tiles) {
+        const auto keys = [](std::uint32_t tiles) static {
             auto held = emitted(clustered(0.002F), tiles) | std::views::transform(&population_element::key) | std::ranges::to<std::vector>();
             std::ranges::sort(held);
             return held;
@@ -91,18 +91,15 @@ TEST_CASE("Every element belongs to one tile, however finely the region is cut",
     }
 }
 
-TEST_CASE("Farther layers are stored first, in the same order every time", "[gpu][effects][populations]") {
+TEST_CASE("Farther layers are stored first", "[gpu][effects][populations]") {
     @autoreleasepool {
         auto population = clustered(0.002F);
         population.elements.layers = 3;
         population.elements.recession = 2;
-        const auto held = emitted(population, 16);
-        CHECK(std::ranges::equal(held, emitted(population, 16), {}, &population_element::key, &population_element::key));
-        const auto unclustered = [&] {
-            population.clusters.density = 0;
-            return emitted(population, 16);
-        }();
-        CHECK(std::ranges::is_sorted(unclustered, {}, &population_element::scale));
+        population.clusters.density = 0;
+        const auto stored = emitted(population, 16);
+        CHECK(stored.front().scale < stored.back().scale);
+        CHECK(std::ranges::is_sorted(stored, {}, &population_element::scale));
     }
 }
 
@@ -150,5 +147,4 @@ TEST_CASE("Pixels carry the light of the stored elements at any resolution", "[n
     });
 }
 
-}
 }

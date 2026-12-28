@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO.Hashing;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using Metal;
 using MetalPerformanceShaders;
 using Rasm.Imaging;
@@ -35,6 +36,7 @@ internal closed record Work {
     public sealed record Layers(Picture Backdrop, Seq<LaidPicture<Picture>> Laid) : Work;
     public sealed record Kernel(KernelRecord Record, Seq<KernelSource> Reads, Option<PixelExtent> Extent = default) : Work;
     public sealed record Run(KernelRun Stated, KernelRecord Record) : Work;
+    public sealed record Planned(KernelRun Stated, KernelPlan Plan) : Work;
     public sealed record Output(UInt128 Run, int Index, bool Textured) : Work;
 
     public sealed record Render(
@@ -81,6 +83,9 @@ internal sealed class PictureGraph {
     [Description("Pictures of coded streams whose earlier ones can be drawn again, each after those it reads")]
     internal Seq<(Picture.Generated Picture, CodedFrame Frame, UInt128 Digest)> Coded { get; private set; }
 
+    [Description("Pictures drawn in commands of their own, which the commands of a host take only where they are kept already")]
+    internal ImmutableHashSet<UInt128> Apart { get; private set; } = [];
+
     private PictureGraph(Func<ImageSource, Fin<UInt128>> content, Func<PixelKernel, Fin<bool>> stitched, GpuSupport support, Option<FramePixels> supplied)
         => (_content, _stitched, _support, _supplied) = (content, stitched, support, supplied);
 
@@ -107,6 +112,11 @@ internal sealed class PictureGraph {
 
     private UInt128 Retain(UInt128 digest) {
         _retained = _retained.Add(digest);
+        return digest;
+    }
+
+    private UInt128 Separate(UInt128 digest) {
+        Apart = Apart.Add(digest);
         return digest;
     }
 
@@ -139,7 +149,7 @@ internal sealed class PictureGraph {
 
     private static Seq<GraphItem> Inputs(GraphItem item)
         => item switch {
-            KernelRun run => (run.Kernel.Reads + run.Kernel.Reads.Bind(static read => Rowed(read)) + Handled(run.Kernel.Record) + run.Outputs.Bind(static output => output switch {
+            KernelRun run => (Read(run) + run.Outputs.Bind(static output => output switch {
                 KernelOutput.Updated updated => Seq(updated.Prior),
                 KernelOutput.Picture picture => picture.Like.Map(static like => (KernelResource)like).ToSeq(),
                 KernelOutput.Volume or KernelOutput.Rows => [],
@@ -151,6 +161,9 @@ internal sealed class PictureGraph {
             Picture pass => PictureDigest.Inputs(pass).Map(static read => new GraphItem(read)),
             KernelResource => [],
         };
+
+    private static Seq<KernelResource> Read(KernelRun run)
+        => run.Reads + run.Reads.Bind(static read => Rowed(read)) + (run.Work is PixelKernel { Record: var record } ? Handled(record) : []);
 
     private static Seq<KernelResource> Handled(BoundRecord<KernelResource> record) => record.Handles.Map(static handle => handle.Source);
 
@@ -164,7 +177,8 @@ internal sealed class PictureGraph {
                 Work.Supplied => Some(Seq(key)),
                 Work.Render { Stable: false } or Work.Data { Source: ImageSource.Held { Resource.Version.IsNone: true } } => None,
                 Work.Run { Stated: var run } when Held(run).Exists(static held => held.Version.IsNone) || run.Outputs.Exists(static output => output is KernelOutput.Updated { Prior: var prior } && Held(prior).IsSome) => None,
-                Work.Data or Work.Cached or Work.FusedChain or Work.Layers or Work.Kernel or Work.Run or Work.Output or Work.Render =>
+                Work.Planned { Stated: var run, Plan.Version: var version } when version.IsNone || Held(run).Exists(static held => held.Version.IsNone) => None,
+                Work.Data or Work.Cached or Work.FusedChain or Work.Layers or Work.Kernel or Work.Run or Work.Planned or Work.Output or Work.Render =>
                     inputs.Traverse(input => _lowered[input].Bound).As().Map(static dependencies => dependencies.Flatten().Distinct().Strict()),
             };
             _lowered.TryAdd(key, new Node(key, work, inputs, Readers: 0, bound, Key: None));
@@ -172,7 +186,7 @@ internal sealed class PictureGraph {
         });
 
     private static Seq<IGpuResource> Held(KernelRun run)
-        => (run.Kernel.Reads + run.Kernel.Reads.Bind(static read => Rowed(read)) + Handled(run.Kernel.Record)).Choose(static read => Held(read));
+        => Read(run).Choose(static read => Held(read));
 
     private static Option<IGpuResource> Held(KernelResource read)
         => read switch {
@@ -190,9 +204,14 @@ internal sealed class PictureGraph {
                 new PictureDigest(self.Identity, HashRead, Content).Appended((new XxHash128().Integer(3).Integer(backdrop), Seq(backdrop)), layers.Laid)),
             Work.Kernel kernel => HashRecord((new XxHash128().Integer(2).Integer(kernel.Reads.Count).Optional(kernel.Extent, static (written, extent) => written.Integer(extent.Width).Integer(extent.Height)), []), kernel.Record)
                 .Bind(record => kernel.Reads.FoldM(record, HashSource).As()),
-            Work.Run run => HashRecord((new XxHash128().Integer(4).Integer(run.Stated.Kernel.Reads.Count).Integer(run.Stated.Outputs.Count), []), run.Record)
-                .Bind(record => run.Stated.Kernel.Reads.FoldM(record, HashRead).As())
+            Work.Run run => HashRecord((new XxHash128().Integer(4).Integer(run.Stated.Reads.Count).Integer(run.Stated.Outputs.Count), []), run.Record)
+                .Bind(record => run.Stated.Reads.FoldM(record, HashRead).As())
                 .Bind(read => run.Stated.Outputs.FoldM(read, HashOutput).As()),
+            Work.Planned { Plan: var plan, Stated: var run } => plan.Reads.FoldM(
+                    (Digest: new XxHash128().Integer(8).Integer(PictureDigest.s_library(plan.Library)).Integer((long)plan.Planner).Integer(plan.Size.Width).Integer(plan.Size.Height)
+                        .Integer(plan.Version.IfNone(() => (UInt128)(uint)RuntimeHelpers.GetHashCode(plan))).Rows(plan.Writes, static (written, role) => written.Integer(role)), Edges: Seq<UInt128>()),
+                    (read, given) => HashRead((read.Digest.Integer(given.Role), read.Edges), given.Resource)).As()
+                .Bind(read => run.Outputs.FoldM(read, HashOutput).As()),
             Work.Output output => (new XxHash128().Integer(5).Integer(output.Run).Integer(output.Index), Seq(output.Run)),
             Work.Render render => render.Digest(new PictureDigest(self.Identity, HashRead, Content)),
             Work.Supplied or Work.Data or Work.Cached => new PictureDigest(self.Identity, HashRead, Content).Appended((new XxHash128(), []), work),
@@ -251,7 +270,7 @@ internal sealed class PictureGraph {
 
     private static Option<TextureKey> Key(Node node, Option<Seq<(UInt128 Digest, UInt128 Value)>> stamps)
         => node.Work switch {
-            Work.Supplied or Work.Render { CacheOutput: false } or Work.Data { Source: ImageSource.Held } or Work.Run { Stated.Outputs: not [KernelOutput.Picture] }
+            Work.Supplied or Work.Render { CacheOutput: false } or Work.Data { Source: ImageSource.Held } or Work.Run { Stated.Outputs: not [KernelOutput.Picture] } or Work.Planned { Stated.Outputs: not [KernelOutput.Picture] }
                 or Work.Output { Textured: false } => None,
             _ => stamps.Map(held => TextureKey.Pass(node.Digest) with {
                 Content = held.IsEmpty ? default : held.Fold(new XxHash128(), static (digest, stamp) => digest.Integer(stamp.Value)).GetCurrentHashAsUInt128(),
@@ -339,16 +358,19 @@ internal sealed class PictureGraph {
         };
 
     private Fin<UInt128> Taken(GraphItem item, KernelRun run, int output, Func<KernelOutput, bool> sort, bool textured = true)
-        => from stated in run.Outputs.At(output).Filter(sort).ToFin(Fault.Of(ImagingReason.Unsupported, (run.Kernel.Entry, Output: output)))
+        => from stated in run.Outputs.At(output).Filter(sort).ToFin(Fault.Of(ImagingReason.Unsupported, (run.Function, Output: output)))
            from made in Walked(run)
            from digest in Lower(item, new Work.Output(made, output, textured))
            select digest;
 
     private Fin<UInt128> Ran(KernelRun run)
-        => from record in KernelRecord.Of(run.Kernel).Map(record => record with { Grid = run.Grid, GroupBytes = run.GroupBytes })
+        => run.Work switch { PixelKernel kernel => Ran(run, kernel), KernelPlan plan => Lower(run, new Work.Planned(run, plan)) };
+
+    private Fin<UInt128> Ran(KernelRun run, PixelKernel kernel)
+        => from record in KernelRecord.Of(kernel).Map(record => record with { Grid = run.Grid, GroupBytes = run.GroupBytes })
            from step in run is {
-               Outputs: [KernelOutput.Picture { Extent.IsNone: true, Channels: 4 }], Grid.IsNone: true, GroupBytes: 0, Kernel: { Reads: [Picture input], Constants.IsEmpty: true },
-           } ? _stitched(run.Kernel).Map(joins => joins ? Some(input) : None) : Option<Picture>.None
+               Outputs: [KernelOutput.Picture { Extent.IsNone: true, Channels: 4 }], Grid.IsNone: true, GroupBytes: 0,
+           } && kernel is { Reads: [Picture input], Constants.IsEmpty: true } ? _stitched(kernel).Map(joins => joins ? Some(input) : None) : Option<Picture>.None
            from digest in Lower(run, step.Match<Work>(Some: read => new Work.FusedChain(read, [record]), None: () => new Work.Run(run, record)))
            select digest;
 
@@ -377,14 +399,14 @@ internal sealed class PictureGraph {
             Picture.Warped warped => WarpMaps.Moved(warped.Input, warped.Warp, warped.Role).Bind(moved => Walked(moved)),
             Picture.Generated { Field: ProceduralField.STMap map } generated =>
                 WarpMaps.Places(map.Warp, new Picture.Frame(), Some(map), Some(generated.Extent)).Bind(places => Walked(places)),
-            Picture.Generated { Field: ProceduralField.DensityLayer layer } generated when layer.Source.Basis is not NoiseBasis.White =>
-                Sampled(generated, frame => layer with { Frame = frame * layer.Frame }, layer.Source.Basis is NoiseBasis.Voronoi ? 2 : 1,
+            Picture.Generated { Field: ProceduralField.DensityLayer layer } generated when layer.Source.Basis is not White =>
+                Sampled(generated, frame => layer with { Frame = frame * layer.Frame }, layer.Source.Basis is Voronoi ? 2 : 1,
                     double.Min(double.Abs(layer.Source.ScaleX), double.Abs(layer.Source.ScaleY))),
             Picture.Generated { Field: CodedFrame coded } generated =>
                 Walked(coded.Picture).Map(read => _lowered.TryGetValue(read, out Node? given) && given.Constant).Bind(replays =>
                     Lower(generated, Codecs.Coded(coded, generated.Extent, replays)).Map(digest => {
                         Coded += replays ? Seq((generated, coded, digest)) : [];
-                        return digest;
+                        return replays ? Separate(digest) : digest;
                     })),
             Picture.Generated generated => ProceduralKernels.Generated(generated).Bind(work => Lower(generated, work)),
             Picture.Convolved convolved => Lower(convolved, Work.Transform(convolved.Input, convolved, static (scope, pass, source, destination) =>
@@ -400,9 +422,9 @@ internal sealed class PictureGraph {
             },
             Picture.Sorted sorted => Lower(sorted, Filtering.Plan(sorted)),
             Picture.Denoised denoised => Lower(denoised, Work.Transform(denoised.Input, denoised, DenoisedPicture.Encode,
-                retain: denoised.Filter.Kind is not (DenoiseKind.Albedo or DenoiseKind.Normal))),
+                retain: denoised.Filter.Kind is not (DenoiseKind.Albedo or DenoiseKind.Normal))).Map(Separate),
             Picture.Reconstructed view => Lower(view, Work.Transform(view.Input, view, ReconstructedPicture.Encode, static (pass, _) => pass.Extent, stable: false)),
-            Picture.Kernel kernel => Fault.Of(ImagingReason.Unsupported, kernel.Run.Kernel.Entry),
+            Picture.Kernel kernel => Fault.Of(ImagingReason.Unsupported, kernel.Run.Function),
         };
 
     private static Work Uniform(Picture input, QuantizationScheme.Uniform uniform)

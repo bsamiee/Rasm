@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using Rasm.Editing.Fields;
@@ -48,22 +49,6 @@ public abstract record Bound(Key Key, string Name) {
     public abstract TResult Read<TResult>(IShapeReader<TResult> reader);
 }
 
-public closed record FieldValue<T> where T : notnull {
-    public sealed record Uniform(T Value) : FieldValue<T>;
-
-    public sealed record Mixed(Seq<T> Samples, Option<T> Reference) : FieldValue<T> {
-        public Option<(double Low, double High)> Range
-            => Samples.Choose(Domain<T>.Number).Filter(double.IsFinite)
-                .Fold((Low: double.PositiveInfinity, High: double.NegativeInfinity),
-                    static (ends, value) => (double.Min(ends.Low, value), double.Max(ends.High, value))) switch {
-                        (double.PositiveInfinity, _) => None,
-                        var ends => Some(ends),
-                    };
-    }
-
-    public sealed record Absent : FieldValue<T>;
-}
-
 public sealed record Bound<T>(Key Key, string Name, Option<T> Value, Func<Edit<T>, IO<Unit>> Edited) : Bound(Key, Name) where T : notnull {
     public Func<Edit<T>, IO<Unit>> Edited {
         get;
@@ -76,12 +61,18 @@ public sealed record Bound<T>(Key Key, string Name, Option<T> Value, Func<Edit<T
     public Seq<(string Name, T Value)> Presets { get; init; }
     public Seq<Command<Unit>> Actions { get; init; }
     internal Seq<Option<T>> Observed { get; init; }
-    public Option<T> Reference => Observed.Choose(static value => value).Head;
+    [Description("The values targets hold where they differ")]
+    public Seq<T> Samples => Observed.Choose(static value => value);
+    public Option<T> Reference => Samples.Head;
     public Option<IO<Unit>> Restored { get; init; }
 
-    public FieldValue<T> ValueState
-        => Mixed ? new FieldValue<T>.Mixed(Observed.Choose(static value => value), Reference)
-            : Value.Match<FieldValue<T>>(Some: static value => new FieldValue<T>.Uniform(value), None: static () => new FieldValue<T>.Absent());
+    public Option<(double Low, double High)> Range
+        => Samples.Choose(Domain<T>.Number).Filter(double.IsFinite)
+            .Fold((Low: double.PositiveInfinity, High: double.NegativeInfinity),
+                static (ends, value) => (double.Min(ends.Low, value), double.Max(ends.High, value))) switch {
+                    (double.PositiveInfinity, _) => None,
+                    var ends => Some(ends),
+                };
 
     public override bool Changed => Default.Exists(rest => Some(rest) != Value);
 
@@ -109,10 +100,10 @@ public sealed record Bound<T>(Key Key, string Name, Option<T> Value, Func<Edit<T
             ? unitIO
             : Edited(new Edit<T>(EditPhase.Step, value => Domain.Nudged(value, steps, size).IfNone(() => value)));
 
-    public IO<Unit> Write(EditPhase phase, T value) => Edited(Edit.To(phase, value));
+    public IO<Unit> Write(EditPhase phase, T value) => Edited(new(phase, value));
 
     public Fin<StagedEdit> Prepared(T value)
-        => (Settable ? Staging : None).Map(stage => stage(Edit.To(EditPhase.Commit, value))).ToFin(Fault.Of(EditingReason.ReadOnly, Key));
+        => (Settable ? Staging : None).Map(stage => stage(new(EditPhase.Commit, value))).ToFin(Fault.Of(EditingReason.ReadOnly, Key));
 
     public Bound<TInner> Focused<TInner>(
         Func<T, Option<TInner>> read,
@@ -179,7 +170,7 @@ public sealed record Bound<T>(Key Key, string Name, Option<T> Value, Func<Edit<T
         => Domain.Times(CoordinateScale).Map(times => Domain<T>.Multiplied(value, times)).IfNone(() => value);
 
     public Option<Measurement<T>> Measured(Option<QuantityFormat> fallback = default)
-        => Numbers.Of<T>().Map(numbers => new Measurement<T>(this, numbers, fallback.Map(Formatted).IfNone(() => Format)));
+        => Numbers<T>.Derived.Map(numbers => new Measurement<T>(this, numbers, fallback.Map(Formatted).IfNone(() => Format)));
 
     public override TResult Read<TResult>(IShapeReader<TResult> reader) => reader.Read<T>();
 

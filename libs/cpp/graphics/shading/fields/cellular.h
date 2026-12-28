@@ -204,6 +204,56 @@ struct Elongated_norm {
 
 constexpr constant float2 level_samples{0.30F, 0.50F};
 
+// --- [WALLS]
+
+struct Cell_walls {
+    static constexpr constant float for_radius = 0.19328F;
+    static constexpr constant float where_met MEANING("Area three walls add where they meet, over the square of their rounding") = 13.0F;
+    static constexpr constant float crowding MEANING("Share a net loses where its cells are as unequal as they get") = 0.06F;
+
+    float width MEANING("Mean width of a wall over the spacing");
+    float spread MEANING("Farthest a wall departs from it, over it. Past 1 some walls are missing");
+    float corner MEANING("Radius of the corners of a cell over the spacing, which thickens walls where they meet");
+
+    auto rounding() const -> float { return metal::max(for_radius * corner, 0x1p-10F); }
+
+    MEANING("Mean of the widths drawn, and of their squares, over the stated one") auto drawn() const -> float2 {
+        return spread > 1.0F ? float2(1.5F, 1.0F + spread) * ((1.0F + spread) * (1.0F + spread) / (6.0F * spread)) : float2(1.0F, 1.0F + spread * spread / 3.0F);
+    }
+
+    MEANING("Share the rounded corners cover") auto meeting() const -> float {
+        const float square = rounding() * rounding();
+        return where_met * square * (1.0F + 10.0F * square);
+    }
+
+    MEANING("Share of the area the walls cover") auto share(const float sizes) const -> float {
+        const float2 covered = width * float2(1.0F, width) * drawn();
+        return metal::saturate((2.0F * covered.x - covered.y + meeting() * (1.0F - width * width)) * (1.0F - crowding * sizes));
+    }
+
+    MEANING("Walls as wide as it takes to cover a share of the area, their corners no rounder than it has room for") auto covering(const float area, const float sizes) const -> Cell_walls {
+        const float wanted = area / (1.0F - crowding * sizes);
+        const Cell_walls rounded{width, spread, metal::min(corner, metal::sqrt(wanted / (2.0F * where_met)) / for_radius)};
+        const float2 mean = drawn();
+        const float bend = mean.y + rounded.meeting();
+        return {(mean.x - metal::sqrt(metal::fdim(mean.x * mean.x, bend * (wanted - rounded.meeting())))) / bend, spread, rounded.corner};
+    }
+};
+
+template <int N>
+struct Rounded_least {
+    Dual<N> mass = 0.0F;
+    float least = INFINITY;
+
+    [[gnu::always_inline]] auto joined(const Dual<N> face, const float rounding) const -> Rounded_least {
+        const float next = metal::min(least, face.value);
+        const float kept = mass.value > 0.0F ? metal::exp((next - least) / rounding) : 0.0F;
+        return {mass * kept + exp((next - face) * (1.0F / rounding)), next};
+    }
+
+    auto level(const float rounding) const -> Dual<N> { return least - log(mass) * rounding; }
+};
+
 // --- [CELLS]
 
 template <typename Norm, typename At, uint Ranked>
@@ -575,17 +625,18 @@ struct Cellular {
         return cells.norm.quadratic() ? Dual<L>{0.5F * lead / apart, -toward / apart} : lead < 2.0F * cells.norm.limits(Rank).y * nearest ? cornered() : Dual<L>{INFINITY};
     }
 
+    auto within(const float gap) const -> Reach {
+        const float span = metal::length(first.from) + gap;
+        return {gap + reach(cells.norm.quadratic() ? span * span - first.weight : first.order + gap * cells.norm.limits(Rank).y), metal::max(cells.norm.ball(), 2.0F)};
+    }
+
     [[gnu::always_inline]] auto nearest_wall(const metal::vec<float, L> frequency = 1.0F) const -> Wall {
         struct Nearest {
             float gap;
             metal::vec<int, L> beyond;
         };
 
-        const auto bound = [&](const Nearest held) {
-            const float gap = metal::max(held.gap, 0.0F) * frequency[highest_lane(frequency)];
-            const float span = metal::length(first.from) + gap;
-            return Reach{gap + reach(cells.norm.quadratic() ? span * span - first.weight : first.order + gap * cells.norm.limits(Rank).y), metal::max(cells.norm.ball(), 2.0F)};
-        };
+        const auto bound = [&](const Nearest held) { return within(metal::max(held.gap, 0.0F) * frequency[highest_lane(frequency)]); };
         const auto level = [&](const Batch sites) {
             const auto toward = collected<uint(L)>([&](const uint axis) { return (sites.from[axis] - first.from[int(axis)]) * frequency[int(axis)]; });
             return 0.5F * (squared_length(sites.from) - sites.weight - first.order) * metal::rsqrt(squared_length(toward));
@@ -610,11 +661,35 @@ struct Cellular {
         return {metal::all(found == first.offset) ? Dual<L>(INFINITY) : wall(beyond, INFINITY, frequency), beyond};
     }
 
-    [[gnu::always_inline]] auto border() const -> Dual<N> {
-        const float mean = 0.5F * cells.norm.roundness() / float(Rank + 1);
+    auto border_spectrum(const float mean, const float variance) const -> Spectrum {
         constexpr metal::array<float2, 4> samples{{{0.031F, 1.00F}, {0.022F, 0.50F}, {0.030F, 1.10F}, {0.035F, 1.25F}}};
-        constexpr float2 sampled = samples[Rank - 1];
-        return at.resolved({mean, mean * mean * float(Rank) / float(Rank + 2), sampled.x, sampled.y}, [&]() __attribute__((always_inline)) { return lifted(max(nearest_wall().gap, 0.0F)); });
+        return {mean, variance, samples[Rank - 1].x, samples[Rank - 1].y};
+    }
+
+    auto border_mean() const -> float { return 0.5F * cells.norm.roundness() / float(Rank + 1); }
+
+    [[gnu::always_inline]] auto border() const -> Dual<N> {
+        const float mean = border_mean();
+        return at.resolved(border_spectrum(mean, mean * mean * float(Rank) / float(Rank + 2)), [&]() __attribute__((always_inline)) { return lifted(max(nearest_wall().gap, 0.0F)); });
+    }
+
+    [[gnu::always_inline]] auto face(const Cell_walls walls) const -> Dual<N> {
+        constexpr float negligible = 8.0F;
+        const float rounding = walls.rounding();
+        const float further = 0.5F * walls.width * (1.0F + walls.spread) + negligible * rounding;
+        const auto met = searched(
+            lattice.local,
+            Rounded_least<L>{},
+            [&](const Rounded_least<L> held, const metal::vec<int, L> offset) {
+                const auto faced = [&] {
+                    const Site beyond = site(offset);
+                    const float drawn = unit_draws(pcg(first.words + beyond.words)).x;
+                    return held.joined(wall(beyond, INFINITY) - 0.5F * walls.width * (1.0F + walls.spread * (2.0F * drawn - 1.0F)), rounding);
+                };
+                return metal::all(offset == first.offset) ? held : faced();
+            },
+            [&](const Rounded_least<L> held) { return within(held.least + further); });
+        return lifted(met.level(rounding));
     }
 
     auto section(const metal::vec<float, L> origin, const metal::vec<float, L> axis) const -> Section {
@@ -742,6 +817,13 @@ struct Crack {
     Dual<N> border;
     uint identity;
     uint generation;
+};
+
+template <int N>
+struct Walled_cell {
+    Dual<N> face MEANING("Distance to the face of the nearest wall over the spacing, below 0 inside it. Past half the width of the wall it can step");
+    Dual<N> covered MEANING("Share of the pixel in walls");
+    Dual<N> draw MEANING("Number of the cell, from 0 to 1");
 };
 
 struct Voronoi_section {
@@ -938,6 +1020,39 @@ static inline auto cracked(const Cells<Norm, Ranked> cells, const At at, const u
         const auto gap = found.border() * (1.0F / frequency);
         const bool nearer = gap.value < held.border.value;
         return Crack<At::variables>{nearer ? gap : held.border, found.identity(), nearer ? generation : held.generation};
+    });
+}
+
+MEANING("Cells with walls that have a body. Each further set stands in the walls of the one before, its cells smaller by the ratio") template <uint Ranked, typename At>
+static inline auto walled(const Cells<Euclidean_norm, Ranked> cells, const Cell_walls walls, const At at, const uint sets = 0U, const float ratio = 0.5F) -> Walled_cell<At::variables> {
+    constexpr uint most = 3U;
+    constexpr int N = At::variables;
+    const float share = walls.share(cells.weight);
+    const auto standing = [&](const uint index, const Walled_cell<N> held) -> Walled_cell<N> {
+        const float size = metal::powr(ratio, float(index));
+        const auto place = at.scaled(1.0F / size).branched(index);
+        const auto found = cells.nearest()(place);
+        const Dual<N> own = found.face(walls);
+        const Dual<N> face = index > 0U ? Rounded_least<N>{}.joined(own, walls.rounding()).joined(held.face * (-1.0F / size) - walls.width, walls.rounding()).level(walls.rounding()) : own;
+        const float mean = found.border_mean();
+        const float middle = mean - 0.5F * walls.width;
+        const auto beneath = [&]() __attribute__((always_inline)) {
+            const float across = metal::max(metal::length(place.across(face)), FLT_MIN);
+            const float inside = 0.5F - face.value / across;
+            return face.mapped(metal::saturate(inside), inside > 0.0F && inside < 1.0F ? -1.0F / across : 0.0F);
+        };
+        const Dual<N> shown = place.resolved(found.border_spectrum(middle, 0.5F * mean * mean), [&]() __attribute__((always_inline)) { return face; }) * size;
+        const Dual<N> covered = place.resolved(found.border_spectrum(share, share * (1.0F - share)), beneath);
+        const Dual<N> draw = place.resolved({0.5F, 1.0F / 12.0F, level_samples.x, level_samples.y}, [&]() __attribute__((always_inline)) { return Dual<N>(unit_draws(pcg(found.first.words)).y); });
+        const auto nested = [&] {
+            const Dual<N> seen = place.resolved(found.border_spectrum(0.0F, 0.0F), []() __attribute__((always_inline)) { return Dual<N>(1.0F); });
+            const bool open = shown.value > held.face.value;
+            return Walled_cell<N>{mix(held.face, max(held.face, shown), seen), held.covered * covered, open ? mix(held.draw, draw, seen) : held.draw};
+        };
+        return index > 0U ? nested() : Walled_cell<N>{shown, covered, draw};
+    };
+    return fold(Steps<most + 1U>(1U + metal::min(sets, most)), Walled_cell<N>{0.0F, 1.0F, 0.0F}, [&](const uint index, const Walled_cell<N> held) {
+        return held.covered.value > 0.0F ? standing(index, held) : held;
     });
 }
 #endif

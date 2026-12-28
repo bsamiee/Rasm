@@ -41,9 +41,9 @@ impl<'document, 'language> Session<'document, 'language> {
             .workbook
             .worksheets
             .iter()
-            .map(|sheet| match sheet.shared_formulas.is_empty() {
-                true => Vec::new(),
-                false => sheet.sheet_data.cells().filter_map(|(row, column, cell)| matches!(*cell, Cell::SpillCell { .. }).then_some((row, column))).collect(),
+            .map(|sheet| {
+                let active = (!sheet.shared_formulas.is_empty()).then_some(&sheet.sheet_data);
+                active.into_iter().flat_map(SheetData::cells).filter_map(|(row, column, cell)| matches!(*cell, Cell::SpillCell { .. }).then_some((row, column))).collect()
             })
             .collect();
         Ok(Self { book, model, pending: BTreeMap::new(), spills })
@@ -108,6 +108,8 @@ impl<'document, 'language> Session<'document, 'language> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [CALCULATION]
+
 pub fn model<'language>(book: &mut Workbook, locale: &str, timezone: &str, language: &'language str) -> Result<Model<'language>, WorkbooksError> {
     let mut bytes = Vec::new();
     let preferences = book.calculation_properties().full_calc_on_load().then(|| {
@@ -122,18 +124,33 @@ pub fn model<'language>(book: &mut Workbook, locale: &str, timezone: &str, langu
 
     let mut model = load_from_xlsx_bytes(&bytes, book.properties().title(), locale, timezone, language)?;
     let workbook = &mut model.workbook;
-    workbook
-        .worksheets
-        .iter_mut()
-        .filter(|sheet| !sheet.shared_formulas.is_empty() && !workbook.shared_strings.is_empty())
-        .for_each(|sheet| {
-            let data = &mut sheet.sheet_data;
-            spill_strings(data, &workbook.shared_strings).into_iter().for_each(|(row, column, cell)| drop(data.set_cell(row, column, cell)));
-        });
+    let spills = |data: &SheetData| -> Vec<(i32, i32, Cell)> {
+        data.cells()
+            .filter_map(|(row, column, cell)| match *cell {
+                Cell::ArrayFormula { r: (width, height), .. } if width > 1 || height > 1 => Some((row, column, width, height)),
+                _ => None,
+            })
+            .flat_map(|(top, left, width, height)| (top..top + height).map(move |row| (row, (top, left), left + width - 1)))
+            .flat_map(|(row, anchor, right)| data.cells_in_row_between(row, anchor.1, right).map(move |(column, cell)| (row, column, anchor, cell)))
+            .filter_map(|(row, column, anchor, cell)| match *cell {
+                Cell::SharedString { si, s: style } => {
+                    let value = workbook.shared_strings.get(si.checked_cast::<usize>()?)?;
+                    Some((row, column, Cell::SpillCell { a: anchor, v: SpillValue::Text(value.clone()), s: style }))
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    workbook.worksheets.iter_mut().filter(|sheet| !sheet.shared_formulas.is_empty() && !workbook.shared_strings.is_empty()).for_each(|sheet| {
+        let data = &mut sheet.sheet_data;
+        spills(data).into_iter().for_each(|(row, column, cell)| drop(data.set_cell(row, column, cell)));
+    });
     Ok(model)
 }
 
 pub fn recalculate(book: &mut Workbook, locale: &str, timezone: &str) -> Result<Vec<Uncached>, WorkbooksError> { Session::new(book, locale, timezone, &get_default_language().code)?.recalculate() }
+
+// --- [FORMULA_RESULTS]
 
 fn publish<'sheet>(target: &'sheet mut Worksheet, sheet: u32, data: &'sheet SheetData, spills: &'sheet mut Vec<(i32, i32)>) -> impl Iterator<Item = Uncached> {
     spills.drain(..).filter(|&(row, column)| data.cell(row, column).is_none_or(|cell| matches!(*cell, Cell::EmptyCell { .. }))).for_each(|(row, column)| {
@@ -143,25 +160,6 @@ fn publish<'sheet>(target: &'sheet mut Worksheet, sheet: u32, data: &'sheet Shee
         matches!(*cell, Cell::SpillCell { .. }).then(|| spills.push((row, column)));
         cache(target, CellReferenceIndex { sheet, row, column }, cell.as_ref())
     })
-}
-
-fn spill_strings(data: &SheetData, strings: &[String]) -> Vec<(i32, i32, Cell)> {
-    data
-        .cells()
-        .filter_map(|(row, column, cell)| match *cell {
-            Cell::ArrayFormula { r: (width, height), .. } if width > 1 || height > 1 => Some((row, column, width, height)),
-            _ => None,
-        })
-        .flat_map(|(top, left, width, height)| (top..top + height).map(move |row| (row, (top, left), left + width - 1)))
-        .flat_map(|(row, anchor, right)| data.cells_in_row_between(row, anchor.1, right).map(move |(column, cell)| (row, column, anchor, cell)))
-        .filter_map(|(row, column, anchor, cell)| match *cell {
-            Cell::SharedString { si, s: style } => {
-                let value = strings.get(usize::try_from(si).ok()?)?;
-                Some((row, column, Cell::SpillCell { a: anchor, v: SpillValue::Text(value.clone()), s: style }))
-            }
-            _ => None,
-        })
-        .collect()
 }
 
 fn cache(worksheet: &mut Worksheet, at: CellReferenceIndex, cell: &Cell) -> Option<Uncached> {

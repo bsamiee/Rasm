@@ -16,8 +16,8 @@ from rasm.datablocks.ids.ownership import OwnershipTag, property_identifier
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
-from rasm.materials.forming.chains import carriers, GAP, insert_node, shading_node, surface_socket
-from rasm.materials.forming.processes import Place, Process, Stock
+from rasm.materials.forming.fields import Place
+from rasm.materials.forming.processes import Process, Stock
 from rasm.materials.forming.recipes import PROCESSES
 from rasm.materials.forming.shading import shade_surface
 from rasm.materials.slots import assign_material
@@ -26,19 +26,21 @@ from rasm.materials.surfaces.outputs import subdivided
 from rasm.materials.weathering.storms import storm, Water
 from rasm.nodes.expressions.values import Expr, Input, mix
 from rasm.nodes.geometry.evaluation import attach_modifier
-from rasm.nodes.groups.definitions import NodeGroup
-from rasm.nodes.groups.functions import GroupFunction, node_group
+from rasm.nodes.geometry.fields import shader_attribute
+from rasm.nodes.groups.definitions import GroupFunction, node_group, NodeGroup
 from rasm.nodes.groups.graphs import End
 from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.interfaces.socket_types import base_socket
 from rasm.nodes.interfaces.sockets import Fixed
+from rasm.nodes.trees.chains import Chain
 from rasm.nodes.trees.editing import emptied, group_tree, new_node, set_group_tree, tree_of
 from rasm.nodes.trees.keys import KeyedTree
 from rasm.nodes.trees.links import interface_sockets, links_of, new_link, socket_at
 from rasm.nodes.trees.reconciliation import reconcile_tree
-from rasm.nodes.trees.traversal import nested
+from rasm.nodes.trees.traversal import nested, predecessors
 from rasm.records.faults import combined, completed, Fault, Outcome, Reason, typed
 from rasm.records.fields import Identifier
+from rasm.records.iterables import reachable
 from rasm.records.names import words
 from rasm.records.transactions import commit, remove_on_exit
 
@@ -47,6 +49,25 @@ from rasm.records.transactions import commit, remove_on_exit
 NAMESPACE: Final = "surface_processes"
 """Name files keep every group under, whichever extension placed it, so a material is the same to all of them."""
 _SPACING: Final = "relief_spacing"
+
+
+def _shaded(tree: bpy.types.NodeTree, /) -> bpy.types.NodeSocket | None:
+    """Surface input of the node that shades it: the one the material output shows, else any in the tree."""
+    output = tree.get_output_node("ALL") if isinstance(tree, bpy.types.ShaderNodeTree) else None
+    shown = () if output is None else reachable((output,), predecessors(tree).__getitem__)
+    shading = (node for node in (*shown, *tree.nodes) if any(isinstance(socket, bpy.types.NodeSocketShader) for socket in node.outputs))
+    return next((socket for node in shading for socket in node.inputs if isinstance(socket, bpy.types.NodeSocketBundle) and socket.enabled), None)
+
+
+def _passed(inlet: bpy.types.NodeSocket, /) -> bool:
+    """Whether the node of an input hands its surface on, shades it or takes it apart, in place of only reading it."""
+    node = inlet.node
+    handed = () if node is None else (isinstance(outlet, bpy.types.NodeSocketBundle | bpy.types.NodeSocketShader) for outlet in node.outputs)
+    return isinstance(node, bpy.types.NodeSeparateBundle) or any(handed)
+
+
+SURFACE_CHAIN: Final = Chain(carries=lambda socket: isinstance(socket, bpy.types.NodeSocketBundle), end=_shaded, follows=_passed)
+"""Nodes the surface of a material passes through: processes, a group an artist made, a stock bundle node. One that only reads a surface, as Surface Properties, keeps reading where it did."""
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -93,12 +114,12 @@ class _Placement(msgspec.Struct, frozen=True):
 
         def added(done: Outcome[tuple[bpy.types.Node, ...]], item: Process | GroupFunction[...], /) -> Outcome[tuple[bpy.types.Node, ...]]:
             def behind(nodes: tuple[bpy.types.Node, ...], /) -> Outcome[tuple[bpy.types.Node, ...]]:
-                lead = next((node for node in reversed(nodes) if surface_socket(node, output=True).is_some()), None)
+                lead = next((node for node in reversed(nodes) if SURFACE_CHAIN.socket(node, output=True) is not None), None)
                 return self.joined(item, lead or after, None if lead else before).map(lambda node: (*nodes, node))
 
             return done.bind(behind)
 
-        if shading_node(self.tree).is_some():
+        if _shaded(self.tree) is not None:
             return reduce(added, given, Ok(()))
         stated = bool(given) and isinstance(given[0], Stock)
         opened = self.opened(material, given[0] if stated else Stock(meters_per_unit=self.meters_per_unit))
@@ -111,7 +132,7 @@ class _Placement(msgspec.Struct, frozen=True):
         def shown(stock: bpy.types.Node, shading: bpy.types.Node, output: bpy.types.Node, /) -> Outcome[bpy.types.Node]:
             ends = (("surface", "Surface"), ("displacement", "Displacement"))
             links = (combined(control_socket(shading, key, output=True), socket_at(output.inputs, inlet)).bind(partial(new_link, self.tree)) for key, inlet in ends)
-            output.location_absolute = (shading.location_absolute.x + shading.width + GAP, shading.location_absolute.y)
+            output.location_absolute = (shading.location_absolute.x + shading.width + SURFACE_CHAIN.gap, shading.location_absolute.y)
             return completed((_read(self.tree, stock, shading), *links)).map(lambda _: stock)
 
         def closed(stock: bpy.types.Node, /) -> Outcome[bpy.types.Node]:
@@ -123,15 +144,15 @@ class _Placement(msgspec.Struct, frozen=True):
 
     def joined(self, item: Process | GroupFunction[...], after: bpy.types.Node | None, before: bpy.types.Node | bpy.types.NodeSocket | None, /) -> Outcome[bpy.types.Node]:
         """Adds a node and joins it to the chain: one that hands a surface on goes into it, and one that only reads takes the surface there."""
-        lead = after or next(reversed(carriers(self.tree)), None)
+        lead = after or next(reversed(SURFACE_CHAIN.nodes(self.tree)), None)
 
         def linked(node: bpy.types.Node, /) -> Outcome[object]:
-            match surface_socket(node, output=False), surface_socket(node, output=True):
-                case Some(entry), Some():
+            match SURFACE_CHAIN.socket(node), SURFACE_CHAIN.socket(node, output=True):
+                case bpy.types.NodeSocket() as entry, bpy.types.NodeSocket():
                     further = (socket for socket in node.inputs if isinstance(socket, bpy.types.NodeSocketBundle) and socket != entry)
-                    spliced = insert_node(node, after=after, before=before, scope=self.rollback)
+                    spliced = SURFACE_CHAIN.insert(node, after=after, before=before, scope=self.rollback)
                     return spliced.bind(lambda _: completed(_read(self.tree, link.from_node, node, socket) for socket in further for link in links_of(entry)))
-                case Some(), _:
+                case bpy.types.NodeSocket(), _:
                     return _read(self.tree, lead, node)
                 case _:
                     return Ok(None)
@@ -152,7 +173,7 @@ class _Placement(msgspec.Struct, frozen=True):
         def recorded(group: NodeGroup, /) -> Outcome[bpy.types.Node]:
             scaled = isinstance(item, GroupFunction) and any(socket.key == "meters_per_unit" for socket in group.interface.socket_items("INPUT"))
             given = {**values, **seeded, **({"meters_per_unit": self.meters_per_unit} if scaled else {})}
-            added = group.insert(self.tree, NAMESPACE, given, after=beside, location=corner, gap=GAP, versioned=True, scope=self.rollback)
+            added = group.insert(self.tree, NAMESPACE, given, after=beside, location=corner, gap=SURFACE_CHAIN.gap, versioned=True, scope=self.rollback)
             return added.bind(lambda node: placed.write(node).map(lambda _: _titled(node, group.name)))
 
         return _definition(term).bind(recorded)
@@ -221,7 +242,7 @@ def place_processes(
         holder: Material to go on in, or the object that wears it.
         processes: Processes, and node functions such as `surface_properties` or `blend_surfaces`, whose further surface inputs start on the same surface.
         name: Name of a new material, which then takes the active slot of the object.
-        after: Node the first follows, as `insert_node` takes it.
+        after: Node the first follows, as `SURFACE_CHAIN.insert` takes it.
         before: Node the first leads to, or one input of it. With neither, they go last.
         meters_per_unit: Meters in one unit of the scene.
         scope: Undoes the placement when it unwinds.
@@ -249,9 +270,8 @@ def place_processes(
 
 def _read(tree: bpy.types.NodeTree, source: bpy.types.Node | None, node: bpy.types.Node, inlet: bpy.types.NodeSocket | None = None, /) -> Outcome[object]:
     """Hands a node the surface another gives, where there is one."""
-    outlet = option.of_optional(source).bind(lambda held: surface_socket(held, output=True))
-    ends = outlet.map2(lambda out, into: new_link(tree, out, into), option.of_optional(inlet).or_else_with(lambda: surface_socket(node, output=False)))
-    return ends.default_value(Ok(None))
+    outlet, entry = None if source is None else SURFACE_CHAIN.socket(source, output=True), inlet or SURFACE_CHAIN.socket(node)
+    return Ok(None) if outlet is None or entry is None else new_link(tree, outlet, entry)
 
 
 def _titled(node: bpy.types.Node, name: str, /) -> bpy.types.Node:
@@ -261,7 +281,7 @@ def _titled(node: bpy.types.Node, name: str, /) -> bpy.types.Node:
 
 
 def _definition(term: Expr, /) -> Outcome[NodeGroup]:
-    return typed(NodeGroup, term.kind, term.content.to_optional())
+    return typed(NodeGroup, term.kind, term.content)
 
 
 def control_socket(node: bpy.types.Node, control: Identifier, /, *, output: bool = False) -> Outcome[bpy.types.NodeSocket]:
@@ -336,7 +356,7 @@ def object_value(*, number: Input[float] = 0.0, vector: Place = (0.0, 0.0, 0.0),
     Returns:
         The value as a number, a vector or a color, whichever the control it is linked to takes.
     """
-    own = Expr(kind=bpy.types.ShaderNodeAttribute, members={"attribute_type": "INSTANCER", "attribute_name": attribute}, socket="Fac", socket_type=bpy.types.NodeSocketFloat)
+    own = shader_attribute(attribute, source="INSTANCER")
     held = own.at("Alpha", bpy.types.NodeSocketFloat) > 0.0
     return {
         "number": mix(held, number, own),
@@ -374,7 +394,7 @@ def vary_by_object(control: bpy.types.NodeSocket, /, values: Mapping[bpy.types.O
 
         def fed(group: NodeGroup, shared: Value, /) -> Outcome[bpy.types.Node]:
             """Puts the reading node in front of the control, with the value or the link the control had."""
-            corner = (node.location_absolute.x - 180.0 - GAP, node.location_absolute.y - 24.0 * tuple(node.inputs).index(control))
+            corner = (node.location_absolute.x - 180.0 - SURFACE_CHAIN.gap, node.location_absolute.y - 24.0 * tuple(node.inputs).index(control))
             added = group.insert(tree, NAMESPACE, {key: shared}, location=corner, versioned=True, scope=rollback)
             return added.bind(lambda reader: reading.write(reader).bind(lambda _: joined(reader)).map(lambda _: reader))
 
@@ -434,11 +454,11 @@ def displace(receiver: bpy.types.Object, material: bpy.types.Material, spacing_m
 
 
 def rain_on(receiver: bpy.types.Object, /, *, attribute: str = "water", meters_per_unit: float = 1.0, scope: ExitStack | None = None) -> Outcome[bpy.types.NodesModifier]:
-    """Rains on an object as the animation plays, and wets its material with what runs, soaks in and dries.
+    """Rains on an object, and wets its material with what runs, soaks in and dries.
 
     The storm is a modifier and the wetting a Water process, both under one attribute, so each can be
-    changed alone and an object can hold several storms. Objects that share a material share its Water
-    process, which leaves those without a storm dry.
+    changed alone and an object can hold several storms, the rain and what falls from a gutter. Objects
+    that share a material share its Water process, which leaves those without a storm dry.
 
     Returns:
         The modifier, whose inputs are the weather.
@@ -456,4 +476,4 @@ def rain_on(receiver: bpy.types.Object, /, *, attribute: str = "water", meters_p
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["control_socket", "displace", "object_value", "place_processes", "rain_on", "update_processes", "vary_by_object"]
+__all__ = ["SURFACE_CHAIN", "control_socket", "displace", "place_processes", "rain_on", "update_processes", "vary_by_object"]

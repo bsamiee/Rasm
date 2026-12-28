@@ -18,7 +18,3 @@ internal import SwiftUI
         return EffectDraw(record, reach: .square(record.radius), spread: .zero, dithers: true)
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension SurfaceEffect where Self == Sharpen { public static var sharpen: Self { Self() } }

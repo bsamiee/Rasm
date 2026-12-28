@@ -8,7 +8,7 @@ from bl_ui import UI_MT_button_context_menu
 from bl_ui.space_node import NODE_MT_add, NODE_MT_context_menu
 from bl_ui.space_view3d import VIEW3D_MT_object_context_menu
 import bpy
-from expression import Error, option
+from expression import option
 import msgspec
 
 from rasm.addons.addon import Addon
@@ -17,17 +17,16 @@ from rasm.addons.menus import Append, Menu
 from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
-from rasm.addons.registration.declarations import Declarations, declared_by
+from rasm.addons.registration.declarations import Declarations
 from rasm.datablocks.rna.conditions import ACTIVE_OBJECT, Equals
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import struct_at
 from rasm.datablocks.rna.values import length_scale
-from rasm.materials.forming.chains import insert_node, remove_node, surface_nodes, surface_socket
-from rasm.materials.forming.placement import displace, place_processes, rain_on, update_processes, vary_by_object
+from rasm.materials.forming.placement import displace, place_processes, rain_on, SURFACE_CHAIN, update_processes, vary_by_object
 from rasm.materials.forming.processes import Process, summary
 from rasm.materials.forming.recipes import PROCESSES, RECIPES
-from rasm.nodes.groups.functions import GroupFunction
+from rasm.nodes.groups.definitions import GroupFunction
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.names import label
@@ -99,7 +98,7 @@ class ProcessMenu(msgspec.Struct, frozen=True, kw_only=True):
             _, start = starts[call.properties.process]
             match call.context.space_data:
                 case bpy.types.SpaceNodeEditor(id=bpy.types.Material() as material, edit_tree=tree) if tree is not None and tree == material.node_tree:
-                    active = option.of_optional(tree.nodes.active).filter(lambda node: surface_socket(node, output=True).is_some()).to_optional()
+                    active = option.of_optional(tree.nodes.active).filter(lambda node: SURFACE_CHAIN.socket(node, output=True) is not None).to_optional()
                     return place_processes(material, start, after=active, meters_per_unit=_scaled(call.context)).map(lambda _: Finished())
                 case _:
                     return (
@@ -125,12 +124,12 @@ class ProcessMenu(msgspec.Struct, frozen=True, kw_only=True):
         processes = ((trade, Button(OperatorCall(place, {"process": f"{trade}_{name}"}), text=label(name))) for trade, group in self.processes.items() for name in group)
         mesh = (("mesh", Button(displace_formed_material)), ("mesh", Button(rain_on_object)))
         menu = Menu.grouped((*materials, *processes, *mesh), key=self.key, description="Form a material from the processes it went through", search=True)
-        return declared_by((
+        return (
             Append(target=NODE_MT_add, items=(Button(menu),), condition=_SHADER_EDITOR),
             Append(target=VIEW3D_MT_object_context_menu, items=(Button(menu),), condition=ACTIVE_OBJECT),
             Append(target=NODE_MT_context_menu, items=(Button(update),), condition=_SHADER_EDITOR),
             *_EDITS,
-        ))
+        )
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
@@ -149,25 +148,14 @@ def _shown[K](context: bpy.types.Context, path: str, kind: type[K], /) -> Outcom
 @Operator.of(StepChoice, condition=_SHADER_EDITOR, icon="SORT_ASC")
 def move_material_process(call: Call[StepChoice]) -> Outcome[OperatorResult]:
     """Moves the active node one place along the chain of its material."""
-
-    def moved(node: bpy.types.Node, order: tuple[bpy.types.Node, ...], /) -> Outcome[bpy.types.Node]:
-        at = order.index(node) if node in order else -1
-        match call.properties.direction:
-            case "EARLIER" if at > 0:
-                return insert_node(node, before=order[at - 1])
-            case "LATER" if 0 <= at < len(order) - 1:
-                return insert_node(node, after=order[at + 1])
-            case direction:
-                return Error(Fault.of(Reason.OUTSIDE, node, direction.lower(), member="a place inside its chain"))
-
-    chain = _shown(call.context, "space_data.edit_tree", bpy.types.NodeTree).bind(surface_nodes)
-    return combined(_shown(call.context, "space_data.edit_tree.nodes.active", bpy.types.Node), chain).bind(moved).map(lambda _: Finished())
+    offset = {"EARLIER": -1, "LATER": 1}[call.properties.direction]
+    return _shown(call.context, "space_data.edit_tree.nodes.active", bpy.types.Node).bind(lambda node: SURFACE_CHAIN.move(node, offset)).map(lambda _: Finished())
 
 
 @Operator.of(condition=_SHADER_EDITOR, icon="X")
 def remove_material_process(call: Call) -> Outcome[OperatorResult]:
     """Takes the active node out of its material, what followed it then following the one before."""
-    return _shown(call.context, "space_data.edit_tree.nodes.active", bpy.types.Node).bind(remove_node).map(lambda _: Finished())
+    return _shown(call.context, "space_data.edit_tree.nodes.active", bpy.types.Node).bind(SURFACE_CHAIN.remove).map(lambda _: Finished())
 
 
 @Operator.of(NameChoice, condition=_SHADER_EDITOR, icon="OBJECT_DATA")
@@ -192,7 +180,7 @@ def displace_formed_material(call: Call[ReliefChoice]) -> Outcome[OperatorResult
 
 @Operator.of(condition=ACTIVE_OBJECT, icon="MOD_FLUIDSIM")
 def rain_on_object(call: Call) -> Outcome[OperatorResult]:
-    """Rains on the active object as the animation plays, water and salt running over its mesh."""
+    """Rains on the active object, water and salt running over its mesh, at one moment or as the animation plays."""
     return _shown(call.context, "active_object", bpy.types.Object).bind(lambda receiver: rain_on(receiver, meters_per_unit=_scaled(call.context))).map(lambda _: Finished())
 
 

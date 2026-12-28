@@ -30,12 +30,12 @@ internal closed record MaterialTile {
     }
 
     internal sealed record Stock(MaterialCandidate Material) : MaterialTile {
-        internal static Seq<MaterialTile> All { get; } = MaterialCandidate.Of(MaterialListing.Current).Filter(static material => RoleOf(material) == Some(material_role.substance))
+        internal static Seq<MaterialTile> All { get; } = MaterialCandidate.Of(MaterialListing.Current).Filter(static material => material.Role == Some(material_role.substance))
             .Map(static MaterialTile (material) => new Stock(material)).Strict();
 
         internal Guid Id { get; } = Guid.NewGuid();
         internal Key Place { get; } = KeyOf(Material);
-        internal Lazy<Fin<MaterialDesign>> Read { get; } = new(() => Designed(Material));
+        internal Lazy<Fin<MaterialDesign>> Read { get; } = new(() => Material.Open());
         internal string Shelf => Material is MaterialCandidate.Preset { Record.Title: var title } ? title : "Several Layers";
 
         internal Seq<string> Words
@@ -70,15 +70,8 @@ internal closed record MaterialTile {
 
     // --- [LAYERS]
 
-    private static Option<material_role> RoleOf(MaterialCandidate material)
-        => material switch {
-            MaterialCandidate.Preset { Record.Role: var role } => role,
-            MaterialCandidate.Chain { Stages.Role: var role } => Some(role),
-            MaterialCandidate.Own => None,
-        };
-
     internal static Option<StageList> Laying(MaterialCandidate material)
-        => RoleOf(material).Bind(static role => role switch {
+        => material.Role.Bind(static role => role switch {
             material_role.finish => Some(StageList.Formed),
             material_role.wear => Some(StageList.Weathered),
             material_role.part or material_role.substance or material_role.join or material_role.field => None,
@@ -86,14 +79,7 @@ internal closed record MaterialTile {
 
     internal static Option<MaterialTile> Laid((Key Key, string Title, MaterialDesign Design) body, MaterialCandidate finish)
         => Laying(finish).Map<MaterialTile>(list => new Layered(body.Key, body.Title, "On the material in hand", (body.Design, KeyOf(finish)), [finish.Title],
-            () => Designed(finish).Bind(part => body.Design.Edit(MaterialEdit.Lay(part, list)))));
-
-    private static Fin<MaterialDesign> Designed(MaterialCandidate material)
-        => material switch {
-            MaterialCandidate.Preset { Record: var record, Look: var look } => MaterialDesign.Of(record, look),
-            MaterialCandidate.Chain { Name: var chain } => MaterialDesign.Empty().Bind(design => design.Edit(MaterialEdit.Chain(chain))),
-            MaterialCandidate.Own { Title: var title, Design: var text } => text.ToFin(Fault.Of(RhinoReason.Missing, title)).Bind(MaterialDesign.From),
-        };
+            () => finish.Open().Bind(part => body.Design.Edit(MaterialEdit.Lay(part, list)))));
 
     // --- [READS]
 

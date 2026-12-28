@@ -9,15 +9,7 @@ use super::{Cache, Slot, Storage, missing, parse};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone)]
-pub struct Sources(Arc<[(FileId, File)]>);
-
-#[derive(Debug)]
-pub struct Dependency<'sources> {
-    pub bytes: &'sources FileResult<Bytes>,
-    pub source: Option<&'sources FileResult<Source>>,
-    pub read_bytes: bool,
-}
+// --- [DEPENDENCIES]
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileChange {
@@ -27,35 +19,32 @@ pub enum FileChange {
 }
 
 #[derive(Debug)]
-struct File {
-    bytes: FileResult<Bytes>,
-    source: Parsed,
+pub struct Dependency<'sources> {
+    pub bytes: &'sources FileResult<Bytes>,
+    pub source: Option<&'sources FileResult<Source>>,
+    pub read_bytes: bool,
 }
 
-#[derive(Debug)]
-enum Parsed {
-    Observed { source: FileResult<Source>, read_bytes: bool },
-    Derived(OnceLock<FileResult<Source>>),
-}
-
-impl File {
-    const fn dependency(&self) -> Dependency<'_> {
-        match &self.source {
-            Parsed::Observed { source, read_bytes } => Dependency { bytes: &self.bytes, source: Some(source), read_bytes: *read_bytes },
-            Parsed::Derived(_) => Dependency { bytes: &self.bytes, source: None, read_bytes: true },
+impl Dependency<'_> {
+    fn change(&self, id: FileId, next: &dyn Storage) -> Option<FileChange> {
+        match (self.source, self.read_bytes) {
+            (Some(previous), true) => {
+                let (source, bytes) = next.source_file(id);
+                match (differs(previous, &source, same_source), differs(self.bytes, &bytes, same_bytes)) {
+                    (true, true) => Some(FileChange::Both),
+                    (true, false) => Some(FileChange::Source),
+                    (false, true) => Some(FileChange::Bytes),
+                    (false, false) => None,
+                }
+            }
+            (Some(previous), false) => differs(previous, &next.source(id), same_source).then_some(FileChange::Source),
+            (None, _) => differs(self.bytes, &next.file(id), same_bytes).then_some(FileChange::Bytes),
         }
     }
-
-    fn source(&self, id: FileId) -> FileResult<Source> {
-        match &self.source {
-            Parsed::Observed { source, .. } => source,
-            Parsed::Derived(source) => source.get_or_init(|| self.bytes.as_ref().map_err(Clone::clone).and_then(|bytes| parse(id, bytes))),
-        }
-        .clone()
-    }
 }
 
-// --- [PROJECTION] ----------------------------------------------------------------------
+#[derive(Debug, Clone)]
+pub struct Sources(Arc<[(FileId, File)]>);
 
 impl Sources {
     pub fn ids(&self) -> impl ExactSizeIterator<Item = FileId> + '_ { self.0.iter().map(|(id, _)| *id) }
@@ -78,50 +67,6 @@ impl Sources {
     }
 }
 
-impl Dependency<'_> {
-    fn change(&self, id: FileId, next: &dyn Storage) -> Option<FileChange> {
-        match (self.source, self.read_bytes) {
-            (Some(previous), true) => {
-                let (source, bytes) = next.source_file(id);
-                match (differs(previous, &source, same_source), differs(self.bytes, &bytes, same_bytes)) {
-                    (true, true) => Some(FileChange::Both),
-                    (true, false) => Some(FileChange::Source),
-                    (false, true) => Some(FileChange::Bytes),
-                    (false, false) => None,
-                }
-            }
-            (Some(previous), false) => differs(previous, &next.source(id), same_source).then_some(FileChange::Source),
-            (None, _) => differs(self.bytes, &next.file(id), same_bytes).then_some(FileChange::Bytes),
-        }
-    }
-}
-
-fn differs<T>(previous: &FileResult<T>, next: &FileResult<T>, equal: impl FnOnce(&T, &T) -> bool) -> bool {
-    match (previous, next) {
-        (Ok(previous), Ok(next)) => !equal(previous, next),
-        (Err(previous), Err(next)) => previous != next,
-        _ => true,
-    }
-}
-
-fn same_source(previous: &Source, next: &Source) -> bool {
-    let coordinates = |source: &Source, line| {
-        let byte = source.lines().line_to_byte(line)?;
-        Some((byte, source.lines().byte_to_utf16(byte)?))
-    };
-    previous.id() == next.id()
-        && (ptr::eq(previous.root(), next.root())
-            || previous.text() == next.text()
-                && previous.root() == next.root()
-                && previous.lines().len_lines() == next.lines().len_lines()
-                && (0..previous.lines().len_lines()).all(|line| coordinates(previous, line) == coordinates(next, line)))
-}
-
-fn same_bytes(previous: &Bytes, next: &Bytes) -> bool {
-    let (previous, next) = (previous.as_slice(), next.as_slice());
-    ptr::eq(previous, next) || previous == next
-}
-
 impl Storage for Sources {
     fn source(&self, id: FileId) -> FileResult<Source> { self.get(id).ok_or_else(|| missing(id))?.source(id) }
 
@@ -138,11 +83,18 @@ impl Storage for Sources {
     }
 }
 
-// --- [CAPTURE] -------------------------------------------------------------------------
+// --- [SOURCE_TEXT]
 
-pub(crate) struct Observations<'store> {
-    cache: Cache<&'store dyn Storage>,
-    main: (FileId, OnceLock<Slot>),
+#[derive(Debug)]
+enum Parsed {
+    Observed { source: FileResult<Source>, read_bytes: bool },
+    Derived(OnceLock<FileResult<Source>>),
+}
+
+#[derive(Debug)]
+struct File {
+    bytes: FileResult<Bytes>,
+    source: Parsed,
 }
 
 impl From<Slot> for File {
@@ -152,6 +104,30 @@ impl From<Slot> for File {
             source: value.source.into_inner().map_or_else(|| Parsed::Derived(OnceLock::new()), |source| Parsed::Observed { source, read_bytes: value.read_bytes.into_inner().is_some() }),
         }
     }
+}
+
+impl File {
+    const fn dependency(&self) -> Dependency<'_> {
+        match &self.source {
+            Parsed::Observed { source, read_bytes } => Dependency { bytes: &self.bytes, source: Some(source), read_bytes: *read_bytes },
+            Parsed::Derived(_) => Dependency { bytes: &self.bytes, source: None, read_bytes: true },
+        }
+    }
+
+    fn source(&self, id: FileId) -> FileResult<Source> {
+        match &self.source {
+            Parsed::Observed { source, .. } => source,
+            Parsed::Derived(source) => source.get_or_init(|| self.bytes.as_ref().map_err(Clone::clone).and_then(|bytes| parse(id, bytes))),
+        }
+        .clone()
+    }
+}
+
+// --- [FILE_READS]
+
+pub(crate) struct Observations<'store> {
+    cache: Cache<&'store dyn Storage>,
+    main: (FileId, OnceLock<Slot>),
 }
 
 impl<'store> Observations<'store> {
@@ -200,4 +176,32 @@ impl Storage for Observations<'_> {
             slot.bytes.clone()
         })
     }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn differs<T>(previous: &FileResult<T>, next: &FileResult<T>, equal: impl FnOnce(&T, &T) -> bool) -> bool {
+    match (previous, next) {
+        (Ok(previous), Ok(next)) => !equal(previous, next),
+        (Err(previous), Err(next)) => previous != next,
+        _ => true,
+    }
+}
+
+fn same_bytes(previous: &Bytes, next: &Bytes) -> bool {
+    let (previous, next) = (previous.as_slice(), next.as_slice());
+    ptr::eq(previous, next) || previous == next
+}
+
+fn same_source(previous: &Source, next: &Source) -> bool {
+    let coordinates = |source: &Source, line| {
+        let byte = source.lines().line_to_byte(line)?;
+        Some((byte, source.lines().byte_to_utf16(byte)?))
+    };
+    previous.id() == next.id()
+        && (ptr::eq(previous.root(), next.root())
+            || previous.text() == next.text()
+                && previous.root() == next.root()
+                && previous.lines().len_lines() == next.lines().len_lines()
+                && (0..previous.lines().len_lines()).all(|line| coordinates(previous, line) == coordinates(next, line)))
 }

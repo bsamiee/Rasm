@@ -32,7 +32,7 @@ public sealed class AffineMapTests {
     [Fact]
     public void EqualAxisLengthsCannotHideShearFromADistanceField() {
         AffineMap skew = AffineMap.Validated(new(5, 0, 0), new(3, 4, 0), new(0, 0, 5), default).ThrowIfFail();
-        ScalarField ball = ScalarField.Sphere.Validated(default, 1d).ThrowIfFail();
+        ScalarField ball = ScalarField.Sphere(default, 1d).ThrowIfFail();
 
         Expect.FailedReason(ScalarField.Transformed.Validated(ball, skew, 0.01d), GeometryReason.Distorted);
     }

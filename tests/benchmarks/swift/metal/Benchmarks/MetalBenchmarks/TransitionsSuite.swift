@@ -64,6 +64,7 @@ internal func registerTransitions() {
     register(PictureTransition<effect_transition_panels>.foldingScreen, ["preset": "foldingScreen"])
     register(PictureTransition<effect_transition_page>.pagePeel, ["preset": "pagePeel"])
     register(GenieTransition(target: region(0.46, 0.08)), as: "GenieTransition.encode", [:])
+    register(GrainTransition.coarseSand, as: "GrainTransition.encode", ["preset": "coarseSand"])
     register(ContainerTransition(from: region(0.1, 0.4), to: region(0.35, 0.55)), as: "ContainerTransition.encode", [:])
 
     registerMetalWorkload("PictureTransition.encode", tags: ["preset": "motionMorph"]) { resolution async throws(RenderingError) in
@@ -89,4 +90,5 @@ internal func registerTransitions() {
     }
 
     register(PictureTransition<effect_transition_shatter>.blast, ["preset": "blast"])
+    register(PictureTransition<effect_transition_shatter>.crazedPane, ["preset": "crazedPane"])
 }

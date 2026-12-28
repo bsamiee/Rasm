@@ -28,7 +28,8 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_ground_weather_r
     effect_ground_weather_role_picture MEANING("The scene after the weather"),
     effect_ground_weather_role_scene MEANING("Light of the dry scene, premultiplied, which the caller gives"),
     effect_ground_weather_role_depth MEANING("Depth of the scene, coded as the view states. Without it the ground is level, at the height the scene states"),
-    effect_ground_weather_role_whole MEANING("Light of the whole picture at any size, with its smaller levels, which the caller gives for a tile. Without it wet ground mirrors the tile alone"),
+    effect_ground_weather_role_whole
+    MEANING("Light of the whole picture at any size, which the caller gives for a tile. Smaller levels make it finer and cheaper. Without it wet ground mirrors the tile alone"),
     effect_ground_weather_role_whole_depth MEANING("Depth of the whole picture, coded as its view states, which goes with that light"),
     effect_ground_weather_role_normals MEANING("Unit normals of the scene, y up, which the caller gives. Without them they follow from the depth"),
     effect_ground_weather_role_sky MEANING("Share of the sky each place sees, in red. Without it the sky is open"),
@@ -45,19 +46,19 @@ typedef struct SUBJECT(form) effect_ground_soil {
     float seepage PARAMETER(parameter_unit_millimeter_per_hour, 0.0F, 10000.0F, "Water that drains away through soaked ground. 0 for concrete, 10 for loam, 200 for sand") USUAL(0.0F, 200.0F);
     float roughness PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Height of its grit, which stands out of a thin film or a dusting of snow") USUAL(0.0002F, 0.01F);
     float hollows PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Deviation of its height, whose hollows hold puddles") USUAL(0.0F, 0.02F);
-    float spacing PARAMETER(parameter_unit_meter, 0.01F, 1000.0F, "Distance from one hollow to the next") USUAL(0.3F, 5.0F);
+    float spacing PARAMETER(parameter_unit_meter, 0x1p-126F, __FLT_MAX__, "Distance from one hollow to the next") USUAL(0.3F, 5.0F);
     float run PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Length of slope above a place whose water runs past it") USUAL(0.5F, 20.0F);
     uint32_t seed SEED("Draw of the hollows");
 } effect_ground_soil;
 
 typedef struct SUBJECT(form) effect_ground_snow {
-    float density PARAMETER(parameter_unit_kilogram_per_cubic_meter, 10.0F, 917.0F, "Mass of a cubic meter as it lies. 60 fresh, 200 settled, 400 old") USUAL(50.0F, 400.0F);
+    float density PARAMETER(parameter_unit_kilogram_per_cubic_meter, 1.0F, __FLT_MAX__, "Mass of a cubic meter as it lies. 60 fresh, 200 settled, 400 old") USUAL(50.0F, 400.0F);
     packed_float2 repose PARAMETER(parameter_unit_radian, 0.0F, 1.5707963F, "Slope at which it starts to slide, and slope that holds none") USUAL(0.4F, 1.2F);
     float drifting PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Snow a strong wind moves from exposed places to the lee, over what fell") USUAL(0.0F, 1.5F);
-    float drift PARAMETER(parameter_unit_meter, 0.01F, 1000.0F, "Distance from one drift to the next") USUAL(0.5F, 10.0F);
+    float drift PARAMETER(parameter_unit_meter, 0x1p-126F, __FLT_MAX__, "Distance from one drift to the next") USUAL(0.5F, 10.0F);
     float raggedness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Unevenness of its depth and of the edge where it ends, which decides how a thaw opens it") USUAL(0.0F, 0.5F);
     float melt_height PARAMETER(parameter_unit_meter, -100000.0F, 100000.0F, "Height below which it has melted. The least for none");
-    float feather PARAMETER(parameter_unit_meter, 0.001F, 10000.0F, "Height over which it thins out above that") USUAL(0.1F, 100.0F);
+    float feather PARAMETER(parameter_unit_meter, 0x1p-126F, __FLT_MAX__, "Height over which it thins out above that") USUAL(0.1F, 100.0F);
     packed_float3 color REFLECTANCE("Share of light clean snow sends back");
     float relief PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Slope of its own small waves") USUAL(0.0F, 0.4F);
     float sparkle PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Light of a facet that flashes, over that of the snow around it") USUAL(0.0F, 10.0F);

@@ -28,11 +28,11 @@ public sealed partial record Volume {
     [Description("Way in meters its billows and wisps travel each second in the world, as wind carries them")]
     public Vector3 Wind { get; init; }
 
-    [Description("Times a second its billows turn into others"), Range(0d, double.PositiveInfinity), Usual(0d, 1d)]
-    public float Change { get; init; }
-
     [Description("Way in meters a flame's folds rise each second"), Range(0d, double.PositiveInfinity), Usual(0d, 5d)]
     public float Rise { get; init; }
+
+    [Description("Turns a flame's folds make each second"), Range(0d, double.PositiveInfinity), Usual(0d, 4d)]
+    public float Turnover { get; init; }
 
     [Description("Number of the volume its density comes from, among those given with the picture, counted from 1. None for matter that fills the box evenly")]
     public Option<int> Density { get; init; }
@@ -46,7 +46,7 @@ public sealed partial record Volume {
     [Description("Number of the volume its color comes from, in place of the tint")]
     public Option<int> Color { get; init; }
 
-    internal bool Moves => (Wind != Vector3.Zero || Change is not 0f) && Variation > 0f || (Form is VolumeForm.Flame && Rise is not 0f);
+    internal bool Moves => (Wind != Vector3.Zero || Noise.Evolution is not 0f) && Variation > 0f || (Form is VolumeForm.Flame && this is not { Rise: 0f, Turnover: 0f });
 }
 
 // --- [SCENE]
@@ -59,9 +59,12 @@ public sealed record VolumeScene : IEffect<VolumeScene> {
     public static VolumeScene Default { get; } = Bank(Volume.Fog);
     public static VolumeScene Wisps { get; } = Bank(Volume.Wisps);
     public static VolumeScene Dust { get; } = Bank(Volume.Dust);
-    public static VolumeScene Campfire { get; } = new() { Volumes = [Volume.Campfire with { Rise = 1.5f }] };
-    public static VolumeScene Candle { get; } = new() { Volumes = [Volume.Candle] };
-    public static VolumeScene Torch { get; } = new() { Volumes = [Volume.Torch with { Rise = 2f }] };
+    public static VolumeScene Campfire { get; } = new() { Volumes = [Volume.Campfire with { Rise = 1.5f, Turnover = 1f }] };
+    public static VolumeScene Bonfire { get; } = new() { Volumes = [Volume.Bonfire with { Rise = 3.5f, Turnover = 1f }] };
+    public static VolumeScene Torch { get; } = Burning(Volume.Torch with { Rise = 2f, Turnover = 1.5f }, 5_000d);
+    public static VolumeScene Candle { get; } = Burning(Volume.Candle with { Rise = 0.4f, Turnover = 0.5f }, 5_000d);
+    public static VolumeScene Lighter { get; } = Burning(Volume.Candle with { Flame = Flame.Lighter, Fire = Fire.Gas, Rise = 0.35f, Turnover = 0.5f }, 5_000d);
+    public static VolumeScene GasJet { get; } = Burning(Volume.GasJet with { Rise = 0.5f, Turnover = 0.5f }, 150d);
 
     [Description("Boxes of matter and flames, which may overlap. Up to 8 hold matter and the rest are flames"), MaxLength(64)]
     public Seq<Volume> Volumes { get; init; }
@@ -72,15 +75,23 @@ public sealed record VolumeScene : IEffect<VolumeScene> {
     [Description("Light from above and below, and the care the volumes are drawn with")]
     public VolumeView View { get; init; } = s_daylit;
 
+    [Description("Light of flames and hot gas the picture shows as 1. Lamps and the sky state theirs in the values of the picture"), Range(1e-9d, double.PositiveInfinity), Usual(10d, 1e5d)]
+    public UnitsNet.Luminance White { get; init; } = UnitsNet.Luminance.FromCandelasPerSquareMeter(2_000d);
+
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
     public EffectNeeds Needs => (Volumes.Exists(static volume => volume.Moves) ? Clock.Needs : EffectNeeds.None) with { OptionalGuides = [PlaneRole.Depth] };
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => context.View.Map(camera => Some<EffectResult>(context.Field(
-            new ProceduralField.Volumes(this, camera, Clock.At(context).Time.TotalSeconds, context.Stream) {
-                Scene = Some(input.Converted(context.Encoding, s_light)), Depth = context.Guide(PlaneRole.Depth), Grids = context.Volumes,
-            }).Converted(s_light, context.Encoding)));
+        => context.View.Map(camera => Some<EffectResult>(Seen(input, camera, context.Guide(PlaneRole.Depth), context)));
+
+    [Description("A picture seen through the scene by a camera")]
+    internal Picture Seen(Picture input, Camera camera, Option<Picture> depth, EffectContext context)
+        => context.Field(new ProceduralField.Volumes(this, camera, Clock.At(context).Time.TotalSeconds, context.Stream) {
+            Scene = Some(input.Converted(context.Encoding, s_light)), Depth = depth, Grids = context.Volumes,
+        }).Converted(s_light, context.Encoding);
+
+    private static VolumeScene Burning(Volume flame, double white) => new() { Volumes = [flame], White = UnitsNet.Luminance.FromCandelasPerSquareMeter(white) };
 
     private static VolumeScene Bank(Volume matter)
         => new() { Volumes = [matter with { SizeX = UnitsNet.Length.FromMeters(80), SizeY = UnitsNet.Length.FromMeters(6), SizeZ = UnitsNet.Length.FromMeters(80), Feather = UnitsNet.Length.FromMeters(2) }] };

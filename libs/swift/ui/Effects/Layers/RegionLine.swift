@@ -1,6 +1,7 @@
 public import Color
 public import CoreGraphics
 public import EffectsLayout
+public import Rendering
 internal import ShadingLayout
 public import SwiftUI
 
@@ -60,6 +61,10 @@ extension RegionLine {
         return Self(covering: wave, opacity: opacity, colors: colors, cyclesPerSecond: cyclesPerSecond)
     }
 
+    public static func beam(_ colors: [PerceptualColor] = [], thickness: CGFloat = 1.5, lapsPerSecond: Double = 0.3125) -> Self {
+        Self(.beam, thickness: thickness, side: -1, colors: colors.isEmpty ? nil : ColorGradient(colors: colors + colors.prefix(1)), cyclesPerSecond: lapsPerSecond)
+    }
+
     public static func lit(from angle: Angle, shade: Float = 0, thickness: CGFloat = 1, side: Float = 0) -> Self {
         var line = effect_layer_line.solid
         (line.wave.turns, line.wave.offset) = (SIMD4(1, 0, 0, 0), Float(angle.degrees / 360))
@@ -82,12 +87,6 @@ extension LayerStyle {
         style.style.side = effect_layer_style_side_around
         return style
     }
-
-    public func colored(_ color: LayerColor) -> Self {
-        var style = self
-        style.ink = .even(color)
-        return style
-    }
 }
 
 // --- [WAVES]
@@ -106,18 +105,17 @@ extension effect_layer_line {
     public static let snap = effect_layer_line_snap
     public static let neon = effect_layer_line_neon
     public static let shimmer = effect_layer_line_shimmer
+    public static let beam = effect_layer_line_beam
 
     public static func ants(dash: CGFloat) -> Self {
         var line = effect_layer_line_ants
         line.wave.turns.z = Float(1 / (2 * max(dash, .ulpOfOne)))
         return line
     }
-
-    public static func == (left: Self, right: Self) -> Bool { identical(left, right) }
 }
 
 extension [LayerStyle] {
-    public static func ants(_ first: Color = .white, _ second: Color = .black, dash: CGFloat = 5, thickness: CGFloat = 1, pointsPerSecond: Double = 18) -> Self {
+    public static func ants(_ first: EffectColor = .white, _ second: EffectColor = .black, dash: CGFloat = 5, thickness: CGFloat = 1, pointsPerSecond: Double = 18) -> Self {
         [
             .stroke(RegionLine(thickness: thickness), color: first),
             .stroke(RegionLine(.ants(dash: dash), thickness: thickness, cyclesPerSecond: pointsPerSecond / (2 * Double(max(dash, .ulpOfOne)))), color: second)

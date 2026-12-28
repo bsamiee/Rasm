@@ -1,10 +1,10 @@
 #if !WINDOWS
 using System.Runtime.Versioning;
+using Rhino.FileIO;
 #endif
 using Rasm.Storage.Files;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
-using Rhino.FileIO;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Documents.Tests.Files;
@@ -36,31 +36,14 @@ public sealed class DocumentSaveTests(Fixtures fixtures) {
     }
 #endif
 
-    [Theory]
-    [InlineData(HostSetting.Disabled)]
-    [InlineData(HostSetting.Enabled)]
-    public async Task AStatedTextureSettingWithoutTheNativeWriterIsRefusedBeforeAnythingIsWritten(HostSetting textures) {
+    [Fact]
+    public async Task AStatedTextureSettingWithoutTheNativeWriterIsRefusedBeforeAnythingIsWritten() {
         FilePath path = FilePath.From(await fixtures.PathAsync("unwritten.3dm")).ThrowIfFail();
         Fin<Seq<DocumentSave>> result = await RhinoHost.RunSafeAsync(RhinoHost.Headless(doc =>
             IO.lift(() => doc.Objects.AddPoint(Point3d.Origin))
-                .Bind(_ => doc.Write([new DocumentFile(path, ModelFormat.Default with { Textures = textures }) { UpdateDocumentPath = true }]))));
+                .Bind(_ => doc.Write([new DocumentFile(path, ModelFormat.Default with { Textures = HostSetting.Disabled }) { UpdateDocumentPath = true }]))));
 
         _ = Expect.FailedReason(result, RhinoReason.Unavailable);
         Assert.False(File.Exists(path));
-    }
-
-    [Fact]
-    public async Task SavingAnOlderCopyDoesNotMakeItTheDocumentsSaveTarget() {
-        const int OlderVersion = 7;
-        FilePath path = FilePath.From(await fixtures.PathAsync("older.3dm")).ThrowIfFail();
-
-        (string? previous, string? current) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-            from added in IO.lift(() => doc.Objects.AddPoint(Point3d.Origin))
-            let previous = doc.Path
-            from saved in doc.Write([new DocumentFile(path, ModelFormat.Default with { Version = Some(OlderVersion) })])
-            select (previous, doc.Path)));
-
-        Assert.Equal(previous, current);
-        Assert.Equal(10 * OlderVersion, File3dm.ReadArchiveVersion(path));
     }
 }

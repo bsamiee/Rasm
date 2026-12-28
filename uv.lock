@@ -28,7 +28,6 @@ members = [
     "rasm-bench-cli",
     "rasm-bench-fonts",
     "rasm-bench-records",
-    "rasm-bench-telemetry",
     "rasm-bindings",
     "rasm-bindings-tests",
     "rasm-cli",
@@ -7734,12 +7733,9 @@ version = "0.1.0"
 source = { virtual = "tests/benchmarks/python/terminal/cli" }
 dependencies = [
     { name = "expression" },
-    { name = "msgspec" },
-    { name = "opentelemetry-sdk" },
     { name = "pytest" },
     { name = "rasm-cli" },
     { name = "rasm-records" },
-    { name = "rasm-telemetry" },
     { name = "rasm-testing", extra = ["telemetry"] },
 ]
 
@@ -7752,9 +7748,7 @@ dependencies = [
     { name = "msgspec" },
     { name = "pytest" },
     { name = "rasm-fonts" },
-    { name = "rasm-records" },
     { name = "rasm-testing", extra = ["fonts"] },
-    { name = "uharfbuzz" },
 ]
 
 [[package]]
@@ -7762,24 +7756,9 @@ name = "rasm-bench-records"
 version = "0.1.0"
 source = { virtual = "tests/benchmarks/python/data/records" }
 dependencies = [
-    { name = "expression" },
-    { name = "msgspec" },
     { name = "numpy" },
-    { name = "pytest" },
     { name = "rasm-records" },
     { name = "rasm-testing" },
-]
-
-[[package]]
-name = "rasm-bench-telemetry"
-version = "0.1.0"
-source = { virtual = "tests/benchmarks/python/observability/telemetry" }
-dependencies = [
-    { name = "msgspec" },
-    { name = "opentelemetry-sdk" },
-    { name = "pytest" },
-    { name = "rasm-telemetry" },
-    { name = "rasm-testing", extra = ["telemetry"] },
 ]
 
 [[package]]
@@ -7799,12 +7778,19 @@ metal = [
     { name = "pyobjc-framework-metal", marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
 ]
 
+[package.dev-dependencies]
+build = [
+    { name = "hatchling" },
+    { name = "packaging" },
+]
+
 [[package]]
 name = "rasm-bindings-tests"
 version = "0.1.0"
 source = { virtual = "tests/libs/python/graphics/bindings" }
 dependencies = [
     { name = "msgspec" },
+    { name = "numpy" },
     { name = "pytest" },
     { name = "rasm-bindings" },
     { name = "rasm-records" },
@@ -7878,8 +7864,7 @@ dependencies = [
     { name = "pytest" },
     { name = "rasm-fonts" },
     { name = "rasm-records" },
-    { name = "rasm-testing", extra = ["bench", "fonts"] },
-    { name = "skia-pathops" },
+    { name = "rasm-testing", extra = ["fonts"] },
 ]
 
 [[package]]
@@ -7956,14 +7941,20 @@ metal = [
     { name = "rasm-bindings", extra = ["metal"] },
 ]
 
+[package.dev-dependencies]
+build = [
+    { name = "hatchling" },
+    { name = "packaging" },
+]
+
 [[package]]
 name = "rasm-solvers-tests"
 version = "0.1.0"
 source = { virtual = "tests/libs/python/graphics/solvers" }
 dependencies = [
-    { name = "msgspec" },
+    { name = "expression" },
     { name = "pytest" },
-    { name = "rasm-bindings" },
+    { name = "rasm-records" },
     { name = "rasm-solvers" },
     { name = "rasm-testing" },
 ]
@@ -8033,7 +8024,6 @@ dependencies = [
     { name = "expression" },
     { name = "hypothesis" },
     { name = "msgspec" },
-    { name = "packaging" },
     { name = "pytest" },
     { name = "pytest-randomly" },
     { name = "pytest-socket" },
@@ -8046,8 +8036,6 @@ arrays = [
     { name = "numpy" },
 ]
 bench = [
-    { name = "memray", marker = "sys_platform != 'win32'" },
-    { name = "psutil" },
     { name = "pytest-benchmark" },
     { name = "pytest-memray", marker = "sys_platform != 'win32'" },
 ]
@@ -8079,6 +8067,12 @@ metal = [
 ]
 scenes = [
     { name = "rasm-solvers" },
+]
+
+[package.dev-dependencies]
+build = [
+    { name = "hatchling" },
+    { name = "packaging" },
 ]
 
 [[package]]

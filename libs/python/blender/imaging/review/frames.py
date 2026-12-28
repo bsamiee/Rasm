@@ -26,7 +26,7 @@ from rasm.addons.screens.image_editor import image_editors, shown_image
 from rasm.image_data.color import image_editor_view, working_space
 from rasm.image_data.images import source_file
 from rasm.rasters.analysis.metering import Samples
-from rasm.rasters.analysis.scopes import Clipping, stop_contours, StopHistogram
+from rasm.rasters.analysis.scopes import Clipping, stop_contours
 from rasm.rasters.color.processors import basis
 from rasm.rasters.color.viewing import captured_scene_source, converted_image, DisplayView
 from rasm.rasters.files.buffers import rgba
@@ -34,7 +34,7 @@ from rasm.rasters.files.images import ImageFile, read_codes, read_file
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.files import make_folder, remove_folder
 from rasm.records.hashes import ContentHash
-from rasm.render.capture.frames import CompletedRender, Consume
+from rasm.render.capture.frames import CompletedRender
 from rasm.render.capture.results import RENDERS, ResultRead
 from rasm.render.previews.feeds import PictureFeed
 from rasm.review.history import HISTORY, scene_referred
@@ -104,7 +104,7 @@ class Frame(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
         def stops(plane: NDArray[numpy.float32]) -> tuple[float, NDArray[numpy.float32]]:
             sample = Samples.in_basis(plane[pixel], self.basis)
-            return float(StopHistogram.stop_of(sample.luminance)[0, 0]), sample.color[0, 0]
+            return float(Samples.exposures(sample.luminance)[0, 0]), sample.color[0, 0]
 
         exposure, color = stops(self.linear)
         before = "" if self.before is None else f", {stops(self.before)[0]:+.1f} before effects"
@@ -244,7 +244,7 @@ class Frames(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             )
 
         def filed(file: PictureFile) -> Outcome[Frame]:
-            pixels = combined(read_file(file.path, config, colorspace=Some(file.space)), captured_scene_source(config, file.space))
+            pixels = combined(read_file(file.path, config, colorspace=file.space), captured_scene_source(config, file.space))
             linear = pixels.bind(lambda held, encoding: converted_image(config, source.working, held, source=encoding))
             return linear.bind(lambda held: framed(held, None, None, file.path))
 
@@ -270,7 +270,7 @@ class Frames(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def declarations(addon: Addon) -> Declarations:
         """Returns the reader that keeps the integer file of each finished render."""
 
-        def kept(completed: CompletedRender) -> Outcome[Option[str]]:
+        def kept(completed: CompletedRender) -> Outcome[None]:
             gone = tuple(folder for folder in WRITTEN_CODES[addon].iterdir() if not folder.name.isdecimal() or int(folder.name) not in RENDERS[addon].held)
             seq.iter(lambda folder: addon.log.faults(remove_folder(folder)))(gone)
 
@@ -278,9 +278,9 @@ class Frames(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 files = _written_codes(addon, number)
                 return make_folder(files.folder).bind(lambda _: files.keep_codes(path))
 
-            return completed.codes.bind(lambda path: Ok(NOTHING) if path is None or completed.number is None else stored(completed.number, path).map(lambda _: NOTHING))
+            return completed.codes.bind(lambda path: Ok(None) if path is None or completed.number is None else stored(completed.number, path).map(lambda _: None))
 
-        def read(_scene: bpy.types.Scene, _config: PyOpenColorIO.Config) -> Outcome[Consume]:
+        def read(_scene: bpy.types.Scene, _config: PyOpenColorIO.Config) -> Outcome[Callable[[CompletedRender], Outcome[None]]]:
             return Ok(kept)
 
         return (ResultRead(capture=read, codes=True),)

@@ -34,41 +34,23 @@ auto rain_seen(float turn, float rise) -> effect_precipitation_scene {
     const float upward = std::sin(rise);
     return {
         .time = 100'000.25,
-        .lamps = nullptr,
-        .surroundings = {},
-        .storm =
-            {.spells =
-                    {{.wind = {.velocity = {4, 0, 2}, .roughness = 0.03F, .gustiness = 0, .gust_length = 20, .gust_life = 10, .seed = 1},
-                        .fall = {.rate = 25, .frozen = 0, .temperature = 270, .mist = 0, .seed = 3}}},
-                .count = 1},
+        .storm = {.spells = {{.wind = {.velocity = {4, 0, 2}, .roughness = 0.03F, .gust_length = 20, .gust_life = 10, .seed = 1}, .fall = {.rate = 25, .temperature = 270, .seed = 3}}}, .count = 1},
         .look =
-            {.streak = {.longest = 10000, .tail_width = 1, .tail_opacity = 1, .head_opacity = 1, .falloff = 1, .softness = 0},
+            {.streak = {.longest = 10000, .tail_width = 1, .tail_opacity = 1, .head_opacity = 1, .falloff = 1},
                 .count = 4,
                 .width = 1,
                 .pace = 1,
-                .sway = 0,
-                .rimed = 0,
-                .curtains = 0,
-                .ringing = 0,
                 .tint = {1, 1, 1},
-                .light = 0,
                 .nearest = 1,
                 .farthest = 41,
-                .shutter = 0,
-                .aperture = 0,
                 .focus = 10,
                 .sheets = 3},
-        .travel = {},
-        .view =
-            {.camera =
-                    {.view_to_world = {.rows = {{across, 0, -along, 0}, {-upward * along, level, -upward * across, 0}, {level * along, -upward, level * across, 0}, {30, 50, -20, 1}}},
-                        .lens = {.kind = shading_camera_projection_rectilinear, .width = side, .height = side, .size = {0.4F, 0.4F}}},
-                .depth = {.scale = 1, .offset = 0, .empty = std::numeric_limits<float>::infinity(), .reciprocal = 0},
-                .jitter = {}},
-        .whole = {},
-        .shelter = {},
-        .lamp_count = 0,
-        .encoding = {}
+        .view = {
+            .camera =
+                {.view_to_world = {.rows = {{across, 0, -along, 0}, {-upward * along, level, -upward * across, 0}, {level * along, -upward, level * across, 0}, {30, 50, -20, 1}}},
+                    .lens = {.kind = shading_camera_projection_rectilinear, .width = side, .height = side, .size = {0.4F, 0.4F}}},
+            .depth = {.scale = 1, .empty = std::numeric_limits<float>::infinity()}
+        }
     };
 }
 
@@ -100,7 +82,7 @@ TEST_CASE("Rain hides the share of a view its drops cross, whichever way the eye
     }
 }
 
-TEST_CASE("A shower of 8 mm an hour leaves 0.51 of the contrast of a hill 500 m away", "[gpu][precipitation]") {
+TEST_CASE("The drops Marshall and Palmer counted in a shower of 8 mm an hour leave 0.51 of the contrast of a hill 500 m away", "[gpu][precipitation]") {
     @autoreleasepool {
         const test::metal::Operation_stage stage{side, side};
         auto scene = rain_seen(0, 0);

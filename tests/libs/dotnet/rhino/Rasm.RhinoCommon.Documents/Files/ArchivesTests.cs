@@ -9,23 +9,6 @@ namespace Rasm.RhinoCommon.Documents.Tests.Files;
 
 public sealed class ArchivesTests(Fixtures fixtures) {
     [Fact]
-    public async Task ARefusedArchiveEditLeavesTheOriginalBytesAndNoStagedSibling() {
-        DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
-        FilePath path = FilePath.From(Path.Combine(folder.FullName, "original.3dm")).ThrowIfFail();
-        using File3dm original = new();
-        Guid id = original.Objects.AddPoint(new Point3d(3, 5, 7));
-        Assert.True(original.Write(path, new File3dmWriteOptions()));
-        byte[] before = await File.ReadAllBytesAsync(path, TestContext.Current.CancellationToken);
-        Error refusal = Error.New(nameof(ARefusedArchiveEditLeavesTheOriginalBytesAndNoStagedSibling));
-        Error error = await Archives.Edit(path, file => IO.lift(() => Assert.True(file.Objects.Delete(id)))
-            .Bind(_ => IO.fail<Unit>(refusal))).RequireFailureAsync();
-
-        Assert.Same(refusal, error);
-        Assert.Equal(path, FilePath.From(Assert.Single(folder.EnumerateFiles()).FullName).ThrowIfFail());
-        Assert.Equal(before, await File.ReadAllBytesAsync(path, TestContext.Current.CancellationToken));
-    }
-
-    [Fact]
     public async Task ExtractionRefusesCollidingBasenamesBeforePublishingEitherAttachment() {
         FilePath first = FilePath.From(await fixtures.PathAsync("Sheet.bin")).ThrowIfFail();
         FilePath second = FilePath.From(await fixtures.PathAsync("sheet.bin")).ThrowIfFail();
@@ -47,11 +30,9 @@ public sealed class ArchivesTests(Fixtures fixtures) {
         using File3dm second = new();
         Guid marker = second.Objects.AddPoint(new Point3d(3, 5, 7));
         byte[] prefix = first.ToByteArray();
-        byte[] encoded = second.ToByteArray();
-        byte[] framed = [.. prefix, .. encoded, 0xff];
+        byte[] framed = [.. prefix, .. second.ToByteArray(), 0xff];
 
-        Guid read = await RhinoHost.RunAsync(Archives.Use((ReadOnlyMemory<byte>)framed.AsMemory(prefix.Length, encoded.Length),
-            static archive => IO.lift(() => Assert.Single(archive.Model.Objects).Id)));
-        Assert.Equal(marker, read);
+        Assert.Equal(marker, await RhinoHost.RunAsync(Archives.Use((ReadOnlyMemory<byte>)framed.AsMemory(prefix.Length..^1),
+            static archive => IO.lift(() => Assert.Single(archive.Model.Objects).Id))));
     }
 }

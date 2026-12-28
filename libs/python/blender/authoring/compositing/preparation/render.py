@@ -20,9 +20,9 @@ from rasm.compositing.effects.catalog import EffectCatalog, SceneEffects
 from rasm.compositing.effects.declaration import CompositorRecord, needs_preparation, Prepared, Stage, StagedEffect
 from rasm.compositing.effects.entries import PlacedEffect
 from rasm.compositing.effects.graphs import CameraFrame, effect_group, GroupContext
-from rasm.compositing.preparation.graph import Authored, Owner, Preparation, StagedScene
-from rasm.compositing.preparation.stacks import stack_stages
+from rasm.compositing.preparation.graph import Authored, Owner, Preparation, stack_stages, StagedScene
 from rasm.compositing.stacks.store import PlacedStack, SceneStacks
+from rasm.datablocks.animation.curves import animated_paths
 from rasm.datablocks.evaluation.depsgraph import SceneFrame
 from rasm.datablocks.ids.ownership import OwnershipTag, Persistence
 from rasm.datablocks.ids.references import IdName
@@ -47,11 +47,11 @@ from rasm.records.fields import Identifier
 from rasm.records.hashes import content_hash
 from rasm.records.transactions import unwrap
 from rasm.render.capture.stored_passes import StoredPasses
-from rasm.render.compositor_effects import COLOR_INPUT, COLOR_RESULT, effect_curves
+from rasm.render.compositor_effects import COLOR_INPUT, COLOR_RESULT
 from rasm.render.execution.render import FrameFinished, listening, render, render_scope, RenderCall, rendered_as
 from rasm.render.execution.replay import engined, PassSource, replaying, ScenePasses
 from rasm.render.files.written import Written
-from rasm.render.resolution.overscan import render_rasters, stated_rasters
+from rasm.render.resolution.framing import render_rasters, stated_rasters
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -168,10 +168,11 @@ class StagedRender(msgspec.Struct, frozen=True, kw_only=True):
         effects = SceneEffects(scene, self.catalog, namespace)
 
         def direct(held: PlacedEffect) -> Outcome[tuple[Preparation, ...]]:
-            if not issubclass(held.effect.record, StagedEffect):
+            owner = held.owner
+            if not issubclass(held.effect.record, StagedEffect) or not isinstance(owner, bpy.types.SceneCompositorEffect):
                 return Ok(())
-            return combined(held.structure(), held.read()).map(
-                lambda structure, now: (((held.owner, ((), held.effect, structure, {}))),) if effect_curves(scene, held.owner) or needs_preparation(now.record) else ()
+            return combined(held.structure(), held.read(), animated_paths(owner)).map(
+                lambda structure, now, keyed: ((owner, ((), held.effect, structure, {})),) if keyed or needs_preparation(now.record) else ()
             )
 
         def stacked(held: PlacedStack) -> Outcome[tuple[Preparation, ...]]:
@@ -211,27 +212,27 @@ class StagedRender(msgspec.Struct, frozen=True, kw_only=True):
 class PreparedStages:
     """Prepares each view and retains images until the native frame finishes."""
 
-    __slots__ = ("images", "precision", "rasters", "staging")
+    __slots__ = ("images", "kept", "precision", "rasters", "staging")
 
     def __init__(self, staging: StagedScene, precision: Precision, rasters: Option[tuple[Raster, Raster]]) -> None:
         """Keep the input rasters and preparation state for this scene."""
         self.staging, self.precision, self.rasters = staging, precision, rasters
         self.images: dict[SceneFrame, list[bpy.types.Image]] = {}
+        self.kept: dict[object, object] = {}
 
     def image(self, path: Path, buffers: tuple[tuple[str, OpenImageIO.ImageBuf], ...]) -> Outcome[bpy.types.Image]:
         """Writes prepared pixels as one EXR part per view and loads them as one premultiplied data image, multiview across views."""
         views = tuple(name for name, _ in buffers)
         headed = len(views) > 1
 
-        def parts(_output: OpenImageIO.ImageOutput) -> tuple[Subimage, ...]:
-            return tuple(
-                Subimage(
-                    spec=buffer.spec(),
-                    attributes=(("view", OpenImageIO.TypeString, name), ("multiView", OpenImageIO.TypeDesc(f"string[{len(views)}]"), views)) if headed else (),
-                    pixels=partial(pixels, buffer),
-                )
-                for name, buffer in buffers
+        parts = tuple(
+            Subimage(
+                spec=buffer.spec(),
+                attributes=(("view", OpenImageIO.TypeString, name), ("multiView", OpenImageIO.TypeDesc(f"string[{len(views)}]"), views)) if headed else (),
+                pixels=partial(pixels, buffer),
             )
+            for name, buffer in buffers
+        )
 
         def recorded(live: bpy.types.Image) -> bpy.types.Image:
             self.images.setdefault(SceneFrame.of(self.staging.scene), []).append(live)
@@ -241,7 +242,7 @@ class PreparedStages:
             return (write(live, {"use_multiview": True, "views_format": "INDIVIDUAL"}) if headed else Ok(None)).map(lambda _: live)
 
         def loaded(held: Path, space: PyOpenColorIO.ColorSpace) -> Outcome[bpy.types.Image]:
-            return load_image(held, ImageSettings(colorspace=space.getName(), alpha_mode="PREMUL"), use=tagged, check_existing=False, scope=self.staging.scope)
+            return load_image(held, ImageSettings(colorspace=space.getName(), alpha_mode="PREMUL"), check_existing=False, scope=self.staging.scope).bind(tagged)
 
         return color_space(self.staging.config, PyOpenColorIO.ROLE_DATA).bind(lambda space: emitted(path, parts).bind(lambda held: loaded(held, space))).map(recorded)
 
@@ -282,6 +283,7 @@ class PreparedStages:
                         rasters=rasters,
                         scene=evaluated,
                         precision=self.precision,
+                        kept=self.kept,
                     )
 
                     def run(held: CompositorRecord) -> Outcome[Option[Prepared]]:
@@ -355,9 +357,9 @@ class PreparedStages:
                     NodeGroup
                     .of(effect.kind, render_groups[0].interface, {COLOR_RESULT.key: result}, bpy.types.CompositorNodeTree, name=effect.title)
                     .map(lambda group: msgspec.structs.replace(group, single=False, saved=Persistence.RUNTIME))
-                    .bind(lambda group: group.install(namespace, of=Some(self.staging.scene)))
+                    .bind(lambda group: group.install(namespace, source=self.staging.scene))
                     .map(owned_tree)
-                    .bind(lambda tree: PlacedEffect.stored(namespace, effect.record).write(tree, record).map(lambda _: tree))
+                    .bind(lambda tree: PlacedEffect(effect=effect, scene=self.staging.scene, owner=owner, namespace=namespace).codec.write(tree, record).map(lambda _: tree))
                 )
 
             with bpy.context.temp_override(scene=self.staging.scene):

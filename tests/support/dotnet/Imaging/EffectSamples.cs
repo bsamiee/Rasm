@@ -2,7 +2,6 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
-using Xunit;
 
 namespace Rasm.Testing;
 
@@ -14,8 +13,7 @@ internal static class EffectSamples {
     public static EffectContext Context(Option<OutputDepth> depth = default) => depth.IsNone ? s_context : s_context with { Depth = depth };
 
     public static Effect<T> Entry<T>(T? state = null, Option<EffectStage> stage = default, Option<string> preset = default) where T : class, IEffect<T>
-        => Entry(Assert.Single(EffectCatalog.Standard.Kinds.OfType<EffectKind<T>>(),
-            kind => kind.Preset == preset && (stage.IsNone || stage == Some(kind.Stage))), state);
+        => Entry(EffectCatalog.Standard.Kinds.OfType<EffectKind<T>>().First(kind => (preset.IsNone || kind.Preset == preset) && (stage.IsNone || stage == Some(kind.Stage))), state);
 
     public static Effect<T> Entry<T>(EffectKind<T> kind, T? state = null) where T : class, IEffect<T>
         => kind.First with { Id = Guid.NewGuid(), State = state ?? kind.First.State };

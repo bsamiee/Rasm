@@ -1,0 +1,22 @@
+{
+    "material_stamping": {
+        "piping": {
+            "synonyms": ["welting", "piped edge", "cord-filled seam"],
+            "source": "Leather or cloth sewn round a cord of 5 mm, down both long sides of a panel half a meter long. Sizes are estimates",
+            "shapes": { "rows": { "spacing": [0.5, 0.0], "margin": [0.25, 0.006] }, "extent": [0.496, 0.008], "ground": "unit" },
+            "section": { "corners": [{ "place": -0.7, "height": 1.0, "radius": 0.8 }, { "radius": 0.05 }] },
+            "gauge": 0.0045
+        }
+    },
+    "material_pressing": {
+        "even": { "share": 1.0, "depth": 1.0, "pressure": 1.0, "closing": 1.0 },
+        "shallow": { "share": 1.0, "depth": 0.8, "pressure": 0.5, "closing": 0.5 },
+        "grained": { "synonyms": ["embossed", "plated grain"], "share": 1.0, "depth": 1.6667, "pressure": 0.6, "closing": 0.6 },
+        "blind_tooled": { "synonyms": ["blind embossing", "debossed"], "share": 1.0, "plane": -0.00066667, "pressure": 0.9, "closing": 0.9, "darkening": 0.7, "glazing": 0.4 },
+        "machine": { "synonyms": ["machine-calendered", "machine finish"], "share": 1.0, "plane": -6e-6, "give": 3e-6, "pressure": 0.3, "glazing": 0.1 },
+        "super": { "synonyms": ["supercalendered"], "share": 1.0, "plane": -2e-5, "give": 1e-6, "pressure": 0.55, "glazing": 0.4, "closing": 0.12 },
+        "plate": { "synonyms": ["hot-pressed", "plate finish"], "share": 1.0, "plane": -0.0002, "give": 4e-6, "pressure": 0.95, "glazing": 0.35 },
+        "chintz": { "synonyms": ["glazed cotton", "friction-calendered"], "share": 1.0, "plane": 4e-5, "give": 5e-6, "pressure": 1.0, "glazing": 0.7, "closing": 0.1 },
+        "moire": { "synonyms": ["watered silk"], "share": 1.0, "plane": 2e-5, "give": 1e-5, "pressure": 0.9, "glazing": 0.5, "rib": 0.0005, "across": 1.5708, "skew": 0.02, "stretch": 0.01, "stray": 0.0012, "reach": 0.06, "seed": 2 }
+    }
+}

@@ -24,8 +24,7 @@ from rasm.addons.layout.items import Label, Layout, separator
 from rasm.addons.layout.properties import DataPath, icon_view, Property
 from rasm.addons.lifecycle.callbacks import Subscription
 from rasm.addons.operators.dialogs import Popup
-from rasm.addons.operators.gestures import Travel
-from rasm.addons.operators.modal import Modal
+from rasm.addons.operators.modal import Modal, Travel
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult, Report
 from rasm.addons.panels import Panel
@@ -122,6 +121,7 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     icon: Icon
     frames: Frames
     view: Callable[[Addon, bpy.types.Scene], Outcome[DisplayView]] = lambda _addon, scene: Ok(display_view(scene))
+    follow_scene: bool = False
     limit: int = 1 << 30
     tint: int = 2048
     gates: tuple[Threshold, ...] = (
@@ -171,7 +171,7 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def browsed(self, addon: Addon, context: bpy.types.Context) -> Outcome[Browsing]:
         """Returns the window manager's browser."""
-        return combined(self.browsing.bound(addon), context_member(context, bpy.types.WindowManager)).map(lambda bound, window_manager: bound.struct(window_manager))
+        return self.browsing.read(addon, context)
 
     def chosen(self, addon: Addon, context: bpy.types.Context) -> Outcome[StoredRender]:
         """Returns the stored render the gallery shows and every command reads: the last of the shown one's camera before it, or the picked one."""
@@ -285,10 +285,10 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             case _:
                 return Ok(NOTHING)
 
-    def difference(self, addon: Addon, metrics: Metrics) -> Outcome[Option[tuple[tuple[gpu.types.GPUTexture, Color], ...]]]:
+    def difference(self, addon: Addon, context: bpy.types.Context) -> Outcome[Option[tuple[tuple[gpu.types.GPUTexture, Color], ...]]]:
         """Returns the tint of what changed in the theme's error text color, once it is measured."""
-        tint = display_color(metrics.preferences.themes[0].info.info_error_text)
-        match self.frames.place(addon, bpy.context).bind(partial(self.changes.shown, addon)):
+        tint = display_color(Metrics.read(context).theme.info.info_error_text)
+        match self.frames.place(addon, context).bind(partial(self.changes.shown, addon)):
             case Some(Ok(plane)):
                 return plane.texture.map(lambda texture: Some(((texture, tint),)))
             case _:
@@ -459,7 +459,8 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             self.compare,
             Subscription(self.compare.settings, ("mode",), refreshed),
             Subscription(self.browsing, None, refreshed),
-            Overlay(area=image_editors(self.compare.shown), read=partial(self.difference, addon), draw=draw_masks, draw_type="POST_VIEW", triggers=(self.changes.changed(addon),)),
+            *((Subscription(bpy.types.Window, ("scene",), HISTORY[addon].follow),) if self.follow_scene else ()),
+            Overlay(area=image_editors(self.compare.shown), read=self.difference, draw=draw_masks, draw_type="POST_VIEW", triggers=(self.changes.changed(addon),)),
         )
 
 

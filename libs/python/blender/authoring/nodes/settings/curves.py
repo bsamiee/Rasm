@@ -6,7 +6,6 @@ from types import MappingProxyType
 from typing import Annotated, Final, Literal, override, TYPE_CHECKING
 
 import bpy
-from expression import Some
 import msgspec
 
 from rasm.datablocks.rna.structs import BpyStruct, find_struct
@@ -65,7 +64,7 @@ class CurvePoints(EditorSettings, frozen=True, kw_only=True):
     def node(self, value: Input, /, *, factor: Input[float] = 1.0) -> Expr:
         """Builds the Float, Vector or RGB Curves node its maps fill, over a value and at a factor."""
         kind, shape = _NODES[self.closure_type]
-        return msgspec.structs.replace(Expr.of(kind, factor, value, socket_type=shape), content=Some(self))
+        return msgspec.structs.replace(Expr.of(kind, factor, value, socket_type=shape), content=self)
 
     @property
     @override
@@ -133,13 +132,16 @@ class ColorRamp(EditorSettings, frozen=True, kw_only=True):
 
     def node(self, factor: Input[float], /) -> Expr:
         """Builds the Color Ramp node reading this ramp at a factor."""
-        return Expr(kind=bpy.types.ShaderNodeValToRGB, inputs=(("Fac", factor),), content=Some(self), socket="Color", socket_type=bpy.types.NodeSocketColor)
+        return Expr(kind=bpy.types.ShaderNodeValToRGB, inputs=(("Fac", factor),), content=self, socket="Color", socket_type=bpy.types.NodeSocketColor)
 
     @property
     @override
     def points(self) -> Mapping[str, tuple[Mapping[str, Value], ...]]:
         return {"elements": tuple({"position": stop.position, "color": (*stop.color, stop.alpha)} for stop in sorted(self.stops, key=lambda stop: stop.position))}
 
+
+EDITORS: Final[Mapping[object, type[CurvePoints] | type[ColorRamp]]] = MappingProxyType({kind: editor for editor in (CurvePoints, ColorRamp) for kind in editor.closures})
+"""What a closure socket of each kind is edited as."""
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

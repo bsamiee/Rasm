@@ -1,4 +1,7 @@
-"""What the last edit of a tree declared, kept in the tree so the next edit tells a person's changes from its own."""
+"""What the last edit of a tree declared, kept in the tree so the next edit tells a person's changes from its own.
+
+Keys are any text here, as a node or socket a script took over from a person goes by the name or identifier it had.
+"""
 
 from collections.abc import Iterable, Mapping
 from contextlib import ExitStack
@@ -17,27 +20,26 @@ from rasm.datablocks.rna.structs import BpyStruct, rna_definition
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import differing
 from rasm.records.faults import completed, Outcome
-from rasm.records.fields import Identifier
 from rasm.records.hashes import ContentHash
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Side = Literal["INPUT", "OUTPUT", "PANEL", "TOGGLE"]
-type Wire = tuple[Identifier, str, Identifier, str]
+type Wire = tuple[str, str, str, str]
 
 
 class DeclaredItem(msgspec.Struct, frozen=True, omit_defaults=True):
     """Interface item by side and key, with the identifier Blender gave it, its panel, its members and the curve or ramp drawn in it."""
 
     side: Side
-    key: Identifier
+    key: str
     identifier: str | int = ""
-    parent: Identifier | None = None
+    parent: str | None = None
     members: dict[str, Value] = {}
     drawn: ContentHash | None = None
 
     @property
-    def address(self) -> tuple[Side, Identifier]:
+    def address(self) -> tuple[Side, str]:
         """Side and key, which tell a panel, its checkbox, an input and an output of one key apart."""
         return self.side, self.key
 
@@ -56,7 +58,7 @@ class DeclaredNode(msgspec.Struct, frozen=True, omit_defaults=True):
 
     digest: ContentHash | None = None
     derived: bool = True
-    parent: Identifier | None = None
+    parent: str | None = None
     members: dict[str, Value] = {}
     inputs: dict[str, Value] = {}
     outputs: dict[str, Value] = {}
@@ -67,38 +69,34 @@ class DeclaredNode(msgspec.Struct, frozen=True, omit_defaults=True):
 # --- [RECORDS]
 
 
-def last_declared[T](holder: bpy.types.NodeTree | bpy.types.Node, namespace: str, form: type[T], /) -> T:
-    """Reads what the last edit under a namespace declared of a tree or node, a blank record where no edit left one this release reads."""
-    return recalled(holder, property_identifier(namespace, "declared"), form) or form()
+def recalled[T](holder: bpy.types.ID | bpy.types.Node, namespace: str, form: type[T], /, *, slot: str = "declared") -> T | None:
+    """Reads the record the last edit under a namespace left on a tree or node, `None` where it left none of this form."""
+    return (
+        option
+        .of_optional(holder.get(property_identifier(namespace, slot)))
+        .bind(lambda held: catch(msgspec.msgpack.Decoder(form).decode, exception=msgspec.DecodeError)(held).to_option())
+        .to_optional()
+    )
 
 
-def declare(holder: bpy.types.NodeTree | bpy.types.Node, namespace: str, record: DeclaredTree | DeclaredNode, rollback: ExitStack | None, /) -> Outcome[bool]:
-    """Stores what an edit declared, a rollback putting the earlier record back."""
-    return remembered(holder, property_identifier(namespace, "declared"), record, rollback)
-
-
-def recalled[T](holder: bpy.types.ID | bpy.types.Node, slot: str, form: type[T], /) -> T | None:
-    """Reads the record a custom property holds, `None` where it holds none of this form."""
-    return option.of_optional(holder.get(slot)).bind(lambda held: catch(msgspec.msgpack.Decoder(form).decode, exception=msgspec.DecodeError)(held).to_option()).to_optional()
-
-
-def remembered(holder: bpy.types.ID | bpy.types.Node, slot: str, record: object, rollback: ExitStack | None, /) -> Outcome[bool]:
-    """Stores a changed record under a custom property, which a rollback puts back or removes."""
-    prior, encoded = holder.get(slot), msgspec.msgpack.encode(record, enc_hook=numpy.generic.item)
+def remembered(holder: bpy.types.ID | bpy.types.Node, namespace: str, record: object, rollback: ExitStack | None, /, *, slot: str = "declared") -> Outcome[bool]:
+    """Stores a changed record on a tree or node, which a rollback puts back or removes."""
+    name, encoded = property_identifier(namespace, slot), msgspec.msgpack.encode(record, enc_hook=numpy.generic.item)
+    prior = holder.get(name)
 
     def restore() -> None:
         match prior:
             case None:
-                holder.pop(slot, None)
+                holder.pop(name, None)
             case _:
-                holder[slot] = prior
+                holder[name] = prior
 
     def stored(_: None) -> bool:
         if rollback is not None:
             rollback.callback(restore)
         return True
 
-    return Ok(False) if encoded == prior else bpy_call(slot, holder.__setitem__, slot, encoded).map(stored)
+    return Ok(False) if encoded == prior else bpy_call(name, holder.__setitem__, name, encoded).map(stored)
 
 
 # --- [MEMBERS]
@@ -125,8 +123,8 @@ def native_defaults(struct: BpyStruct, paths: Iterable[str], /) -> dict[str, Val
 
 
 def writable_members(struct: BpyStruct, /) -> dict[str, Value]:
-    """Copies every member a rollback can write back, the name left out."""
-    return {descriptor.path: descriptor.read(struct) for descriptor in Descriptor.saved(struct) if not descriptor.prop.is_readonly}
+    """Copies every member that can be written back, the name left out and a choice that stands on no item."""
+    return {descriptor.path: descriptor.read(struct) for descriptor in Descriptor.saved(struct) if descriptor.valued() and descriptor.restorable(struct).is_some()}
 
 
 def applied_changes(changes: Iterable[Outcome[bool]], /) -> Outcome[bool]:

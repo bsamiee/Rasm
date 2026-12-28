@@ -150,14 +150,15 @@ public enum MaterialSurface: Sendable {
         edits.withLock { _ in
             var radiance: UnsafeMutableRawPointer?
             var filtered: UnsafeMutableRawPointer?
-            let record = unsafe library.runtime.lighting_environment_read(handle, &radiance, &filtered)
+            var sun = metal_light()
+            let record = unsafe library.runtime.lighting_environment_read(handle, &radiance, &filtered, &sun)
             func map(_ held: UnsafeMutableRawPointer?) -> any MTLTexture {
                 switch unsafe held {
                 case let held?: unsafe Unmanaged<any MTLTexture>.fromOpaque(held).takeUnretainedValue()
                 case nil: preconditionFailure("A lighting holds both of its maps")
                 }
             }
-            return unsafe Environment(record: record, sun: library.runtime.lighting_sun_read(handle), radiance: map(radiance), filtered: map(filtered))
+            return unsafe Environment(record: record, sun: sun, radiance: map(radiance), filtered: map(filtered))
         }
     }
 }
@@ -355,7 +356,7 @@ public enum MaterialSurface: Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension material_view: @retroactive Equatable { public static func == (left: Self, right: Self) -> Bool { identical(left, right) } }
+extension material_view: NativeRecord {}
 
 extension MaterialLibrary {
     public var rigs: OrderedDictionary<String, Preset> { stages[String(describing: material_light_rig.self)]?.presets ?? [:] }

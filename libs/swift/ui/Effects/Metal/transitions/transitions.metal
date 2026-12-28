@@ -4,11 +4,16 @@
 
 #include "graphics/effects/effect.h"
 #include "graphics/effects/transitions/flat.h"
+#include "graphics/effects/transitions/letters.h"
 #include "graphics/effects/transitions/prisms.h"
 #include "graphics/effects/transitions/sheets.h"
 #include "graphics/shading/kernel.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"
+#include "graphics/vector/glyphs.h"
 #include "view.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -40,6 +45,29 @@ struct Layer_picture {
         const float2 inset = 0.5F * metal::min(bounds.zw, float2(pixel));
         return layer.sample(bounds.xy + metal::clamp(uv * bounds.zw, inset, bounds.zw - inset));
     }
+};
+
+struct Letter_picture {
+    SwiftUI::Layer layer;
+    metal_pixel_encoding pixels;
+    float2 origin;
+    float2 low;
+    float2 high;
+    float2 beyond;
+    float2 moved;
+    float2 across;
+    float blur;
+    bool alone;
+
+    auto at(const float2 place) const -> half4 {
+        const auto tap = [&](const float shift) {
+            const float2 read = place - moved + across * shift;
+            return alone || (metal::all(read >= low) && metal::all(read < high)) ? layer.sample(origin + read) : half4(0.0H);
+        };
+        return swept(tap, blur);
+    }
+
+    auto stored(const float2 uv) const -> half4 { return at(metal::mix(low, high, uv) + beyond); }
 };
 
 struct Image_picture {
@@ -87,9 +115,10 @@ struct Packed_lane {
     }
 };
 
+template <typename Source>
 struct Layer_pair {
     struct Side {
-        const Layer_picture& layer;
+        const Source& layer;
         const Image_picture& destination;
         bool local;
         bool mirrored;
@@ -139,22 +168,22 @@ struct Guide_picture {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Geometry>
-[[gnu::always_inline]] static inline auto changed(const effect_transition_scene& scene, const Geometry& geometry, const Transition_location at, const Layer_pair pictures) -> float4 {
+[[gnu::always_inline]] static inline auto changed(const effect_transition_scene& scene, const Geometry& geometry, const Transition_location at, const Layer_pair<Layer_picture> pictures) -> float4 {
     return transition_drawn(scene, geometry, at, pictures);
 }
 
-[[gnu::always_inline]] static inline auto changed(const effect_transition_scene& scene, const effect_transition_prisms& settings, const Transition_location place, const Layer_pair pictures)
-    -> float4 {
+[[gnu::always_inline]] static inline auto changed(
+    const effect_transition_scene& scene, const effect_transition_prisms& settings, const Transition_location place, const Layer_pair<Layer_picture> pictures) -> float4 {
     constexpr uint samples = effect_transition_prisms::least_taps;
     constexpr uint card_columns = uint(M_SQRT2_F) + 1U;
     const bool arriving = !pictures.first.local;
     const auto& second = pictures.second;
     const Transition_location at = located(scene, place);
-    const Layer_pair::Side back{second.layer, second.destination, second.local, second.mirrored, arriving ? 1.0F - settings.ground.a : 1.0F};
-    const Layer_pair faces{pictures.first, back, pictures.moves, pictures.guides, pictures.lane};
+    const Layer_pair<Layer_picture>::Side back{second.layer, second.destination, second.local, second.mirrored, arriving ? 1.0F - settings.ground.a : 1.0F};
+    const Layer_pair<Layer_picture> faces{pictures.first, back, pictures.moves, pictures.guides, pictures.lane};
     const effect_transition_prisms card = with<&effect_transition_prisms::turn, &effect_transition_prisms::ground>(settings, M_PI_F, arriving ? float4(0.0F) : settings.ground);
     const Prism_form form = Prism_form::of(scene, card, at);
-    const auto field = Wipe_field<Layer_pair>::of(scene.wipe, scene.frame.seed, at, pictures);
+    const auto field = Wipe_field<Layer_pair<Layer_picture>>::of(scene.wipe, scene.frame.seed, at, pictures);
     const auto delay = [&](const float2 cell, const float2 home) {
         return pictures.lane.held() ? pictures.lane.level(form.indices(uint2(cell))) : field(with<&Transition_location::uv>(at, at.frame_uv(home)));
     };
@@ -198,7 +227,7 @@ template <typename Geometry>
         const Layer_picture source = page(separation);
         const Layer_picture incoming = page(-separation);
         const bool arriving = pictured < 0.0F;
-        const Layer_pair pictures{{source, target, !arriving, mirrored}, {incoming, target, arriving || separation != 0.0F, mirrored}, moves, guides, lane};
+        const Layer_pair<Layer_picture> pictures{{source, target, !arriving, mirrored}, {incoming, target, arriving || separation != 0.0F, mirrored}, moves, guides, lane};
         const Transition_location at{.uv = uv, .extent = extent, .pixel = float2(pixel)};
         const auto endpoint = [&](const bool to) { return float4(to ? pictures.second.stored(uv) : pictures.first.stored(uv)); };
         return half4(transition_between(scene.timing.progress, endpoint, [&] { return display_encoded(changed(scene, geometry, at, pictures), pixels); }));
@@ -244,6 +273,83 @@ template <typename Geometry>
         return viewed(position, layer, bounds, scene, scene, {moves, uint(move_count), uint2(move_grid)}, {guides, uint(guide_count), uint2(guide_grid)}, gray, red, image, layout);
     };
     return record == nullptr || size < int(sizeof(effect_transition_scene)) ? layer.sample(position) : shown();
+}
+
+[[stitchable]] half4 effect_text_transition_view(const float2 position,
+    const SwiftUI::Layer layer,
+    const float4 bounds,
+    const device void* const record,
+    const int size,
+    const device void* const lines,
+    const int,
+    const device void* const slots,
+    const int,
+    const device void* const change,
+    const int change_size,
+    const device float* const moves,
+    const int move_count,
+    const float2 move_grid,
+    const device float* const guides,
+    const int guide_count,
+    const float2 guide_grid,
+    const half4 gray,
+    const half4 red,
+    const metal::texture2d<half> image,
+    const float2 guide) {
+    const float pixel = swiftui_pixel_width(position);
+    const auto unchanged = [&] { return layer.sample(position); };
+    return load_record<effect_text_transition>(record, size, unchanged, [&](const effect_text_transition text) {
+        const device effect_text_line* const rows = static_cast<const device effect_text_line*>(lines);
+        const device effect_text_slot* const places = static_cast<const device effect_text_slot*>(slots);
+        const auto turned = [&](const float2 pair) { return text.vertical != 0U ? pair.yx : pair; };
+        const bool alone = text.lines == 0U;
+        const bool leaving = text.leaving != 0U;
+        const float2 local = position - bounds.xy;
+        const float2 axes = turned(local);
+        const uint row = partition_point(0U, text.lines, [&](const uint index) { return rows[index].end <= axes.y; });
+        const auto lined = [&] {
+            const effect_text_line line = rows[row];
+            const uint place = alone ? line.first : partition_point(line.first, line.last, [&](const uint index) { return places[index].end <= axes.x; });
+            const auto shown = [&] {
+                const effect_text_slot slot = places[place];
+                const float time = metal::saturate((text.elapsed - text.stagger * slot.rank) / text.duration);
+                const float phase = smootherstep(time);
+                const float here = leaving ? 1.0F - phase : phase;
+                const float2 low = turned(float2(slot.start, line.start));
+                const float2 high = turned(float2(slot.end, line.end));
+                const float2 extent = high - low;
+                const float2 seen = (local - low) / extent;
+                const float2 inset = metal::min(0.5F * pixel / extent, 0.5F);
+                const float2 held = metal::clamp(seen, inset, 1.0F - inset);
+                const float2 across = turned(float2(0.0F, 1.0F));
+                const metal_pixel_encoding pixels{swiftui_display_encoding(gray, red), metal_pixel_alpha_premultiplied};
+                const Letter_picture letter{layer, pixels, bounds.xy, low, high, (seen - held) * extent, across * (text.rise * (1.0F - here)), across, text.blur * (1.0F - here), alone};
+                const auto dimmed = [&] { return letter.at(local) * half(reveal_opacity(local, here, text.grain, text.softness)); };
+                const auto played = [&](const effect_transition_scene stated) {
+                    const float side = line.side * metal::min(extent.x, extent.y) / (line.end - line.start);
+                    const float slope = time * (1.0F - time);
+                    const effect_transition_scene scene = with<&effect_transition_scene::frame, &effect_transition_scene::timing>(stated,
+                        with<&effect_transition_frame::side, &effect_transition_frame::seed>(stated.frame, side, branch(stated.frame.seed, uint(slot.rank))),
+                        with<&effect_transition_timing::progress, &effect_transition_timing::rate>(stated.timing, phase, 30.0F * slope * slope / text.duration));
+                    const bool mirrored = scene.frame.mirrored != 0U;
+                    const Image_picture nothing{image, pixels, float4(0.0F), float2(1.0F), false};
+                    const Layer_pair<Letter_picture> pictures{
+                        {letter, nothing, leaving, mirrored},
+                        {letter, nothing, !leaving, mirrored},
+                        {moves, uint(move_count), uint2(move_grid)},
+                        {guides, uint(guide_count), uint2(guide_grid)},
+                        {image, guide, guide}
+                    };
+                    const Transition_location at{.uv = float2(mirrored ? 1.0F - held.x : held.x, held.y), .extent = extent, .pixel = float2(pixel)};
+                    const auto endpoint = [&](const bool to) { return to != leaving ? float4(letter.at(local)) : float4(0.0F); };
+                    return half4(transition_between(phase, endpoint, [&] { return display_encoded(transition_drawn(scene, scene, at, pictures), pixels); }));
+                };
+                return load_record<effect_transition_scene>(change, change_size, dimmed, played);
+            };
+            return alone || (place < line.last && axes.x >= places[place].start) ? shown() : unchanged();
+        };
+        return alone || (row < text.lines && axes.y >= rows[row].start) ? lined() : unchanged();
+    });
 }
 
 template <typename Geometry>

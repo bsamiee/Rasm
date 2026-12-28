@@ -526,7 +526,7 @@ auto planned(const imaging_lighting& lighting, const scheduling_request& request
     const auto height = pyramid_level_side(down, halvings);
     const bool kept = halvings == 0U && across == request.width && down == request.height;
     const auto share = [](auto pixels, std::uint32_t side) static { return static_cast<float>(pixels) / static_cast<float>(side); };
-    const packed_float4 part{share(region.left, request.width), share(region.top, request.height), share(across, request.width), share(down, request.height)};
+    const std::array part{share(region.left, request.width), share(region.top, request.height), share(across, request.width), share(down, request.height)};
     const Record record{lighting};
     const auto small = [&](imaging_light_role role, scheduling_format format) {
         const auto held = plan.supplied(role);
@@ -558,9 +558,8 @@ auto planned(const imaging_lighting& lighting, const scheduling_request& request
     const auto rows = scene_rows(lighting.light, width, height);
     const auto readings = [&](const scheduling_resource& content) {
         const auto pixels = plane(scheduling_format_rgba32_float, width, height);
-        const auto levels = plan.run({.function = "imaging_quantities"}, pixels, {.resources = {scene, Resource::none, subject}, .records = {Record{light_alone(rows.front())}}});
         const imaging_ranks wanted{.shares = shares.data(), .count = shares.size(), .order = imaging_ranks_order_first, .lanes = 0U};
-        const auto ranks = ranked(plan, levels, pixels, wanted, rank_table(wanted));
+        const auto ranks = ranked(plan, {.picture = scene, .selection = subject}, light_alone(rows.front()), pixels, wanted, rank_table(wanted));
         const auto slopes = plan.run({.function = "imaging_light_slopes"}, plane(scheduling_format_rgba16_float, width, height), {.resources = {present}, .records = {record}});
         const std::span all{rows};
         const auto table = measured_rows(plan, {.picture = scene, .selection = subject, .ranks = ranks}, all.first(imaging_light_row_present), content);
@@ -582,23 +581,21 @@ auto planned(const imaging_lighting& lighting, const scheduling_request& request
 
 }
 
-}
-
 #pragma clang assume_nonnull end
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [INTERFACE]
 
 extern "C" auto imaging_lighting_plan(const imaging_lighting* lighting, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated(
-        [&] { return graphics::imaging::accepted(*lighting, *request).transform([&] { return graphics::imaging::planned(*lighting, *request); }); }, storage, size, refusal);
+    return scheduling::stated([&] { return accepted(*lighting, *request).transform([&] { return planned(*lighting, *request); }); }, storage, size, refusal);
 }
 
 extern "C" auto imaging_light_read(const imaging_lighting* lighting, const float* readings, const float* facings, imaging_light* light) noexcept -> void {
     constexpr auto lanes = 4UZ;
     const auto table = data::outcomes::borrowed(readings, lanes * measured_columns * imaging_light_row_count);
     const auto faces = data::outcomes::borrowed(facings, lanes * imaging_light_facing_side * imaging_light_facing_side);
-    const auto pi = graphics::imaging::half_turn;
-    *light = graphics::imaging::read(table, imaging_light_row_whole).weight > 0.0F
-                 ? graphics::imaging::answered(*lighting, table, faces)
-                 : imaging_light{.direction = {0.0F, 0.0F, 1.0F}, .turn_spread = pi, .height_spread = 0.5F * pi, .size_spread = 0.5F * pi};
+    *light = read(table, imaging_light_row_whole).weight > 0.0F
+                 ? answered(*lighting, table, faces)
+                 : imaging_light{.direction = {0.0F, 0.0F, 1.0F}, .turn_spread = half_turn, .height_spread = 0.5F * half_turn, .size_spread = 0.5F * half_turn};
+}
+
 }

@@ -50,7 +50,7 @@ public sealed class ShownInterface<TState> : IDisposable where TState : notnull 
            from store in Scoped(state, RhinoQuantities.Of(doc))
            from model in new WidgetDefinition<TState>(declared.Model) { Clock = declared.Clock, InViewport = declared.InViewport }
                .Show(new WidgetSource<TState>.State(state, new WidgetHost.Overlay { Document = Some(doc) }.Where(view => declared.Viewports(view.View))) {
-                   Drafted = declared.Drafted.Map<Func<Option<(Option<HashSet<Key>> Selection, TState Value)>, IO<Unit>>>(draft => held => draft(doc, held)),
+                   Drafted = draft => declared.Drafted(doc, draft),
                    Panel = view,
                }, store)
            from area in use(ViewportArea.Open(doc, control.Host, declared.Viewports, model.Targets,

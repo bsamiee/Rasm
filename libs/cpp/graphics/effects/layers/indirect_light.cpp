@@ -129,11 +129,9 @@ auto planned(const effect_indirect_light& light, const scheduling_request& reque
 
 }
 
-}
-
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
-
 extern "C" auto effect_indirect_light_plan(const effect_indirect_light* light, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept
     -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::effects::planned(*light, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*light, *request); }, storage, size, refusal);
+}
+
 }

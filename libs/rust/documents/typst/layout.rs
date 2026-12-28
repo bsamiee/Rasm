@@ -11,17 +11,19 @@ use typst_kit::diagnostics::DiagnosticWorld;
 use typst_syntax::Span;
 use typst_utils::{LazyHash, Protected};
 
-use self::frame::union;
+use self::geometry::union;
 use crate::TypstError;
 use crate::compilation::with_diagnostics;
 
+// --- [MODULES] -------------------------------------------------------------------------
+
 pub(crate) mod curve;
 pub(crate) mod frame;
+pub(crate) mod geometry;
 mod illustration;
 pub mod partition;
 
-pub use self::frame::ink_bounds;
-pub use self::illustration::embed;
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(derive_more::Debug)]
 pub struct Layout<'scope, 'world> {
@@ -64,6 +66,8 @@ impl<'scope, 'world> Layout<'scope, 'world> {
     }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 pub fn with_context<T>(world: &dyn DiagnosticWorld, introspector: &dyn Introspector, context: &Context<'_>, run: impl FnOnce(&mut Layout<'_, '_>) -> SourceResult<T>) -> Result<Warned<T>, TypstError> {
     let library = world.library();
     let traced = Traced::default();
@@ -97,3 +101,8 @@ pub(crate) fn enclose(frame: Frame, bounds: Rect) -> Frame {
         }
     }
 }
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+pub use self::frame::ink_bounds;
+pub use self::illustration::embed;

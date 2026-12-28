@@ -86,6 +86,7 @@ inline auto material_shell_growth::grown(const Surface_location at) const -> Sur
 // --- [LUSTER]
 
 inline auto material_nacre::operator()(const Surface_state held) const -> Surface_state {
+    constexpr float faintest = 0.2F;
     const float facing = layers.attitude()[0].z;
     const auto lustrous = [&] {
         const Dual<2> thickness = evenness.content(layers, layers.restored(held.stock), held.strain.field(), seed) * tablet;
@@ -103,7 +104,7 @@ inline auto material_nacre::operator()(const Surface_state held) const -> Surfac
                 float4(safe_div(flash, share * whole), share),
                 metal::max(held.surface.roughness, mosaic),
                 1.0F,
-                safe_div(tilted, float3(metal::max3(tilted.x, tilted.y, tilted.z))));
+                safe_div(tilted, metal::max(straight, faintest * metal::max3(straight.x, straight.y, straight.z)), float3(1.0F)));
         return held.with<&Surface_state::surface>(pearly);
     };
     return weight * metal::abs(facing) > 0.0F ? lustrous() : held;
@@ -145,7 +146,7 @@ inline auto material_shell::operator()(const Surface_state held) const -> Surfac
     };
     const Dual<2> hills = swell > 0.0F ? undulation(held.stock, float3(swelling), seed) * swell : Dual<2>();
     const Dual<2> rise = (ribs > 0U ? ribbed() : Dual<2>()) + hills + (strong.crest + fine.crest) * ridge;
-    const material_constituent matter = mixed<Mixing::intimate>(body, winter, 1.0F - (1.0F - strong.dark) * (1.0F - fine.dark));
+    const material_constituent matter = mixed(body, winter, 1.0F - (1.0F - strong.dark) * (1.0F - fine.dark));
     return held.raised(rise).with<&Surface_state::surface, &Surface_state::stock>(matter.filling(dielectric_surface(float3(1.0F), roughness), metal::max(thickness + rise.value, 0.0F)), at);
 }
 

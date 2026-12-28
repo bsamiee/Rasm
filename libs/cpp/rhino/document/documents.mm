@@ -21,6 +21,7 @@
 #include <utility>
 
 #include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/requirements.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "documents.hpp"
 #include "rhino/arguments.hpp"
@@ -35,7 +36,10 @@
 #include "rhino/threads.hpp"
 
 using data::outcomes::borrowed;
+using data::outcomes::build_from;
 using data::outcomes::each;
+using data::outcomes::present;
+using data::outcomes::require;
 
 namespace rhino::document {
 
@@ -98,7 +102,7 @@ extern "C" rhino_status rhino_documents_read(rhino_documents* documents) noexcep
 
 extern "C" rhino_status rhino_document_close(uint32_t document) noexcept {
     return values::boundary(
-        [=] { return document_at(document).and_then([=](const CRhinoDoc& held) { return values::require(held.IsClosing() || CRhinoDoc::CloseDocument(document), values::Rhino_error::declined); }); });
+        [=] { return document_at(document).and_then([=](const CRhinoDoc& held) { return require(held.IsClosing() || CRhinoDoc::CloseDocument(document), values::Rhino_error::declined); }); });
 }
 
 // --- [PAGES]
@@ -110,10 +114,9 @@ auto sort_groups(CRhinoDoc& doc, std::span<const std::int32_t> order, std::int32
     auto ranks = std::views::indices(order.size())
                  | std::views::transform([order](std::size_t position) { return std::pair{order[position], position}; })
                  | std::ranges::to<ankerl::unordered_dense::map<std::int32_t, std::size_t>>();
-    return values::require(ranks.size() == order.size(), values::Rhino_error::invalid)
-        .and_then([&] {
-            return each(order, values::naming(refused, [&table](std::int32_t index) { return values::require(table.PageViewGroupFromIndex(index, false) != nullptr, values::Rhino_error::missing); }));
-        })
+    return require(ranks.size() == order.size(), values::Rhino_error::invalid)
+        .and_then(
+            [&] { return each(order, [&table](std::int32_t index) { return require(table.PageViewGroupFromIndex(index, false) != nullptr, values::Rhino_error::missing); }, values::naming(refused)); })
         .transform([&] {
             const auto compare = [](const CRhinoPageViewGroup* left, const CRhinoPageViewGroup* right, void* context) static -> int {
                 const auto key_of = [&held = *static_cast<const ankerl::unordered_dense::map<std::int32_t, std::size_t>*>(context)](const CRhinoPageViewGroup* group) {
@@ -136,7 +139,7 @@ auto sort_groups(CRhinoDoc& doc, std::span<const std::int32_t> order, std::int32
 
 extern "C" rhino_status rhino_page_view_groups_sort(uint32_t document, const int32_t* _Nullable indices, size_t count, int32_t* refused) noexcept {
     return values::boundary(
-        [document, indices, count](std::int32_t& named) { return values::build_from(std::bind_back(sort_groups, std::ref(named)), document_at(document), values::elements_of(indices, count)); },
+        [document, indices, count](std::int32_t& named) { return build_from(std::bind_back(sort_groups, std::ref(named)), document_at(document), values::elements_of(indices, count)); },
         values::cleared(refused, -1));
 }
 
@@ -156,8 +159,8 @@ auto write_facts(const CRhinoFileWriteOptions& options, values::Text_rows& texts
     const bool located = options.GetDestinationFileName(path) || options.GetFileName(path);
     const auto* const description = options.WriteFailedReasonDescription();
     const auto stated = options.WriteFailedReason() == CRhinoFileWriteOptions::kUserCanceled ? std::optional{rhino_write_state_canceled} : write_states.encode(options.WriteState());
-    return values::present(stated, values::Rhino_error::unsupported).and_then([&](rhino_write_state state) {
-        return values::build_from(
+    return present(stated, values::Rhino_error::unsupported).and_then([&](rhino_write_state state) {
+        return build_from(
             [&](rhino_text target, rhino_text reason) {
                 return rhino_file_write{
                     .file_type = std::bit_cast<rhino_uuid>(options.FileTypeId()),
@@ -179,13 +182,13 @@ auto write_facts(const CRhinoFileWriteOptions& options, values::Text_rows& texts
 }
 
 auto set_destination(CRhinoFileWriteOptions& options, const ON_wString& target) -> std::expected<void, values::Rhino_error> {
-    return values::require(!target.IsEmpty(), values::Rhino_error::invalid).and_then([&] {
+    return require(!target.IsEmpty(), values::Rhino_error::invalid).and_then([&] {
         ON_UUID format = ON_nil_uuid;
         unsigned int index{};
         const bool model = ON_FileSystemPath::FilePathHas3dmExtension(target.Array(), false);
         const bool supported = model || (CRhinoFileWriteOptions::GetFileTypeIdAndIndexFromFileName(target, format, index) && !ON_UuidIsNil(format));
-        return values::require(supported, values::Rhino_error::unsupported).and_then([&] {
-            return values::require(((model && options.FileTypeIs3dm()) || options.SetFileTypeIdAndIndex(format, index)) && options.SetFileName(target), values::Rhino_error::invalid);
+        return require(supported, values::Rhino_error::unsupported).and_then([&] {
+            return require(((model && options.FileTypeIs3dm()) || options.SetFileTypeIdAndIndex(format, index)) && options.SetFileName(target), values::Rhino_error::invalid);
         });
     });
 }
@@ -200,7 +203,7 @@ auto write_file(const CRhinoFileWriteOptions& options, const ON_wString& target,
         const auto& [read, write] = access;
         const bool current = std::invoke(read, staged);
         const bool enabled = magic_enum::enum_flags_test(stated, flag) ? magic_enum::enum_flags_test(chosen, flag) : flag == rhino_write_flags_textures ? current : std::invoke(read, options);
-        return values::require(enabled == current || std::invoke(write, staged, enabled), values::Rhino_error::invalid);
+        return require(enabled == current || std::invoke(write, staged, enabled), values::Rhino_error::invalid);
     };
     return set_destination(staged, target).and_then([&] { return each(write_settings, apply); }).and_then([&] {
         const auto previous = properties.IOSettings();
@@ -233,8 +236,7 @@ extern "C" rhino_status rhino_document_file_write(
     return values::boundary(
         [=](const CRhinoFileWriteOptions& asked, const rhino_rows& receiver) {
             values::Text_rows texts;
-            return values::build_from(
-                [&](const ON_wString& target, rhino_write_flags given, rhino_write_flags chosen, CRhinoDoc& found) { return write_file(asked, target, given, chosen, found, texts); },
+            return build_from([&](const ON_wString& target, rhino_write_flags given, rhino_write_flags chosen, CRhinoDoc& found) { return write_file(asked, target, given, chosen, found, texts); },
                 values::terminated_text(path),
                 values::flag_set_of(stated),
                 values::flag_set_of(values),
@@ -250,7 +252,7 @@ extern "C" rhino_status rhino_document_file_write_read(uint32_t document, rhino_
         [document](const rhino_rows& receiver) {
             values::Text_rows texts;
             return document_at(document)
-                .and_then([](const CRhinoDoc& found) static { return values::present(found.WriteFileInProgress(), values::Rhino_error::missing); })
+                .and_then([](const CRhinoDoc& found) static { return present(found.WriteFileInProgress(), values::Rhino_error::missing); })
                 .and_then([&texts](const CRhinoFileWriteOptions& options) { return write_facts(options, texts); })
                 .transform([&receiver](const rhino_file_write& facts) { values::deliver(receiver, std::views::single(facts)); });
         },
@@ -274,7 +276,7 @@ extern "C" rhino_status rhino_undo_records_read(uint32_t document, rhino_undo_re
 
 extern "C" rhino_status rhino_undo_records_cull(uint32_t document, uint32_t kept, size_t budget, rhino_undo_records* records) noexcept {
     return values::boundary(borrowed(records), [document, kept, budget] {
-        return values::build_from(
+        return build_from(
             [budget](int floor, CRhinoDoc& found) {
                 const auto before = found.UndoRecordCount();
                 found.CullUndoRecords(floor, budget);

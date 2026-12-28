@@ -1,7 +1,7 @@
 use core::num::NonZero;
 use core::panic::Location;
 
-use arrow_array::cast::AsArray;
+use arrow_array::cast::AsArray as _;
 use arrow_array::types::Date32Type;
 use chrono::NaiveDate;
 use formualizer_common::LiteralValue::{Array, Date, Empty, Int};
@@ -22,7 +22,7 @@ fn customer_renewals_filter_against_a_computed_deadline_and_group_as_dates() -> 
     let [renewal, parent, deadline, customer, due, cutoff, peers] = [4, 5, 6, 7, 8, 9, 10].map(|id| FieldId(Uuid::from_u128(id)));
     let [group, current, later, blank, first, second, third, unlinked] = [11, 12, 13, 14, 15, 16, 17, 18].map(|id| RecordId(Uuid::from_u128(id)));
     let link = FieldKind::Link { sheet: customers, many: false };
-    let formula = Formula { expression: "=DATE(2028,2,29)".to_owned(), bindings: Default::default() };
+    let formula = Formula { expression: "=DATE(2028,2,29)".to_owned(), bindings: std::collections::BTreeMap::default() };
     let accounts = Sheet::new("Customers", [
         (renewal, Field::new("Renewal", FieldKind::Date)),
         (parent, Field::new("Parent", link.clone())),

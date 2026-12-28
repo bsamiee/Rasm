@@ -40,7 +40,7 @@ public class ParagraphBenchmarks : IDisposable {
         try {
             MountedPanel panel = MountedPanel.Open(Script, MountedPanel.Viewport);
             _panel = panel;
-            string text = MountedPanel.Prose(Script, Words, DeterministicLcg.DefaultSeed);
+            string text = MountedPanel.Prose(Script, Words, seed: 0);
             _codePoints = text.EnumerateRunes().Count();
             View.Text view = new(text) {
                 MaxLines = Mode switch {

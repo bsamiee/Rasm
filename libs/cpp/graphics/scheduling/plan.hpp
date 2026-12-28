@@ -22,20 +22,14 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
-#include "data/outcomes/traversal.hpp"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/kernel.h"
+#include "limits.hpp" // IWYU pragma: export
 #include "plan.h"
 
 #pragma clang assume_nonnull begin
 
 namespace graphics::scheduling {
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-inline constexpr auto least_normal = double{std::numeric_limits<float>::min()};
-inline constexpr auto greatest_finite = double{std::numeric_limits<float>::max()};
-inline constexpr auto unlimited = std::numeric_limits<double>::infinity();
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -599,12 +593,15 @@ constexpr auto any_size(scheduling_resource content) -> scheduling_resource {
     return content;
 }
 
-constexpr auto halved(scheduling_resource content) -> scheduling_resource {
-    content.extent[0] = (content.extent[0] + 1U) / 2U;
-    content.extent[1] = (content.extent[1] + 1U) / 2U;
-    content.step = std::max(content.step, 1U) * 2U;
+constexpr auto halved(scheduling_resource content, std::uint32_t times = 1U) -> scheduling_resource {
+    const auto last = (1U << times) - 1U;
+    content.extent[0] = (content.extent[0] + last) >> times;
+    content.extent[1] = (content.extent[1] + last) >> times;
+    content.step = std::max(content.step, 1U) << times;
     return content;
 }
+
+auto listed(const std::ranges::contiguous_range auto& rows, const auto& absent) -> Record { return std::ranges::empty(rows) ? Record{absent} : Record{rows}; }
 
 // --- [ARGUMENTS]
 
@@ -629,35 +626,21 @@ constexpr auto constant(std::uint32_t index, Value value) -> scheduling_constant
 
 // --- [REFUSALS]
 
-auto within(std::string_view control, auto value, auto least, auto most, std::uint32_t row = 0U) -> std::expected<void, scheduling_refusal> {
-    const scheduling_refusal stated{.control = control.data(), .value = static_cast<double>(value), .least = static_cast<double>(least), .most = static_cast<double>(most), .row = row, .reserved = 0U};
-    return stated.value >= stated.least && stated.value <= stated.most ? std::expected<void, scheduling_refusal>{} : std::unexpected{stated};
-}
-
-auto every(const std::same_as<std::expected<void, scheduling_refusal>> auto&... checks) -> std::expected<void, scheduling_refusal> {
-    const std::array outcomes{checks...};
-    const auto refused = std::ranges::find_if_not(outcomes, [](const auto& outcome) static { return outcome.has_value(); });
-    return refused != outcomes.end() ? *refused : std::expected<void, scheduling_refusal>{};
-}
-
 inline auto sized(const scheduling_request& request, double most = grid_longest_side) -> std::expected<void, scheduling_refusal> {
     return every(within("width", request.width, 1.0, most), within("height", request.height, 1.0, most));
 }
 
-inline auto supplies(const scheduling_request& request, std::uint32_t role, std::string_view control, bool needed = true, std::uint32_t row = 0U) -> std::expected<void, scheduling_refusal> {
+inline auto supplies(const scheduling_request& request, std::uint32_t role, Control_name control, bool needed = true, std::uint32_t row = 0U) -> std::expected<void, scheduling_refusal> {
     return within(control, includes(request.held, role) ? 1.0 : 0.0, needed ? 1.0 : 0.0, 1.0, row);
 }
 
-template <std::ranges::input_range Rows, typename Check>
-auto each_row(Rows&& rows, Check check) -> std::expected<void, scheduling_refusal> {
-    return data::outcomes::each(
-        std::views::zip(std::views::iota(1U), std::forward<Rows>(rows)), [&check](const auto& numbered) { return std::invoke(check, std::get<1>(numbered), std::get<0>(numbered)); });
-}
-
-template <typename Settings>
-auto planner_of(std::size_t (*plan)(const Settings* _Nonnull, const scheduling_request*, void* _Nullable, std::size_t, scheduling_refusal* _Nullable)) -> scheduling_planner {
-    return std::bit_cast<scheduling_planner>(plan);
-}
+template <auto plan>
+inline constexpr scheduling_planner planner_of =
+    []<typename Settings>(std::size_t (*)(const Settings* _Nonnull, const scheduling_request*, void* _Nullable, std::size_t, scheduling_refusal* _Nullable)) static -> scheduling_planner {
+    return [](const void* settings, const scheduling_request* request, void* _Nullable storage, std::size_t size, scheduling_refusal* _Nullable refusal) static {
+        return plan(static_cast<const Settings*>(settings), request, storage, size, refusal);
+    };
+}(plan);
 
 template <typename Result>
 concept Written_result = requires(const Result& made, std::span<std::byte> room) {
@@ -670,16 +653,6 @@ struct Field_chain {
     std::uint32_t pictures;
     scheduling_constant form;
 
-    static auto of(const void* _Nullable fields) -> Field_chain {
-        const auto stated = [fields](std::size_t length) { return data::outcomes::borrowed(static_cast<const std::byte*>(fields), length); };
-        field_chain_header header{};
-        std::ranges::copy(stated(sizeof(header)), std::as_writable_bytes(std::span{&header, 1UZ}).begin());
-        std::vector<std::byte> bytes(std::from_range, stated(header.bytes));
-        bytes.resize(std::max(bytes.size(), sizeof(header)) + header.pictures * sizeof(std::uint64_t));
-        const auto form = header.steps == 0U ? field_chain_form_none : header.form;
-        return {.bytes = std::move(bytes), .pictures = header.pictures, .form = constant(field_form_constant, form)};
-    }
-
     auto handles(Plan& plan, std::uint32_t first_role, std::size_t record, std::size_t start = 0UZ) const -> std::vector<Handle> {
         const auto table = start + bytes.size() - pictures * sizeof(std::uint64_t);
         const auto bound = [&](std::uint32_t slot) {
@@ -687,6 +660,16 @@ struct Field_chain {
         };
         return std::views::indices(pictures) | std::views::transform(bound) | std::ranges::to<std::vector>();
     }
+};
+
+inline constexpr auto chain_of = [](const void* _Nullable fields) static {
+    const auto stated = [fields](std::size_t length) { return data::outcomes::borrowed(static_cast<const std::byte*>(fields), length); };
+    field_chain_header header{};
+    std::ranges::copy(stated(sizeof(header)), std::as_writable_bytes(std::span{&header, 1UZ}).begin());
+    std::vector<std::byte> bytes(std::from_range, stated(header.bytes));
+    bytes.resize(std::max(bytes.size(), sizeof(header)) + header.pictures * sizeof(std::uint64_t));
+    const auto form = header.steps == 0U ? field_chain_form_none : header.form;
+    return Field_chain{.bytes = std::move(bytes), .pictures = header.pictures, .form = constant(field_form_constant, form)};
 };
 
 template <std::invocable Operation>

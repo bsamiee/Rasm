@@ -1,12 +1,14 @@
 use core::{iter, slice};
 
-use typst::layout::{Abs, Frame, FrameItem, GroupItem, Point, Rect, Size, Transform};
+use typst::layout::{Frame, FrameItem, GroupItem, Point, Rect, Size, Transform};
 use typst::visualize::{Image, ImageKind, Shape};
 
-use self::geometry::{Clip, Coverage};
+use super::geometry::{Clip, Coverage, intersect, union};
 use crate::fonts::glyph_bounds;
 
-pub(crate) mod geometry;
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [TRAVERSAL]
 
 pub(crate) fn project_frames<'frame, S, T>(
     roots: impl IntoIterator<Item = (&'frame Frame, S)>,
@@ -44,6 +46,8 @@ where
     })
     .flatten()
 }
+
+// --- [INK_BOUNDS]
 
 #[must_use]
 pub fn ink_bounds(frame: &Frame) -> Option<Rect> { project_frames([(frame, None)], Clip::descend, |clip, item, transform| item_ink(item, transform, clip.as_deref())).reduce(union) }
@@ -86,11 +90,4 @@ pub(crate) fn image_ink(image: &Image, size: Size) -> Option<Rect> {
         }
         ImageKind::Raster(_) | ImageKind::Pdf(_) => Some(allocated),
     }
-}
-
-pub(crate) fn union(left: Rect, right: Rect) -> Rect { Rect::new(left.min.min(right.min), left.max.max(right.max)) }
-
-pub(crate) fn intersect(clip: Rect, ink: Rect) -> Option<Rect> {
-    let rect = Rect::new(clip.min.max(ink.min), clip.max.min(ink.max));
-    rect.size().all(|&length| length > Abs::zero()).then_some(rect)
 }

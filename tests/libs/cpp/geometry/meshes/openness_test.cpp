@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <numbers>
 #include <ranges>
+#include <span>
 #include <vector>
 
 #include "geometry/meshes/atlas.h"
@@ -30,7 +31,8 @@ TEST_CASE("half the sky is open beside an endless wall") {
     const mesh_openness sky{.toward = {}, .spread = 0.5F * std::numbers::pi_v<float>, .reach = 0.0F, .error = 0.005F, .space = mesh_space_scene};
     const auto site = site_near(*stage.scene, {.x = -0.01F, .y = 0.0F, .z = 0.0F});
     packed_float4 open{};
-    REQUIRE(mesh_openness_measure(stage.scene.get(), &site, 1UZ, &sky, &open, nullptr) == mesh_status_done);
+    const auto places = listed(*stage.scene, std::span{&site, 1UZ});
+    REQUIRE(mesh_openness_measure(&places, &sky, nullptr, nullptr, &open, nullptr) == mesh_status_done);
     CHECK_THAT(float{open.w}, Catch::Matchers::WithinAbs(0.5, 0.02));
     CHECK(open.x < -0.3F);
 }
@@ -45,7 +47,8 @@ TEST_CASE("a moved sill changes the wall in the windows it reaches alone") {
     const mesh_openness sky{.toward = {.z = 1.0F}, .spread = 0.5F * std::numbers::pi_v<float>, .reach = 0.0F, .error = 0.02F, .space = mesh_space_raster};
     const auto measured = [&](const mesh_scene& scene, const mesh_window& window) {
         std::vector<float> received(std::size_t{window.width} * window.height);
-        REQUIRE(mesh_atlas_openness_measure(atlas.get(), &scene, 0U, &window, &sky, 0.05F, nullptr, nullptr, nullptr, received.data()) == mesh_status_done);
+        const auto places = charted(*atlas, window, &scene, 0.05F);
+        REQUIRE(mesh_openness_measure(&places, &sky, nullptr, nullptr, nullptr, received.data()) == mesh_status_done);
         return received;
     };
     const mesh_window whole{.x = 0U, .y = 0U, .width = side, .height = side};
@@ -53,7 +56,7 @@ TEST_CASE("a moved sill changes the wall in the windows it reaches alone") {
     const auto fresh = measured(*after.scene, whole);
     std::vector<mesh_window> windows(64UZ);
     std::size_t count{};
-    REQUIRE(mesh_openness_changes_find(atlas.get(), before.scene.get(), after.scene.get(), 0U, &sky, windows.data(), windows.size(), &count) == mesh_status_done);
+    REQUIRE(mesh_openness_changes_find(atlas.get(), before.scene.get(), after.scene.get(), 0U, &sky, nullptr, nullptr, windows.data(), windows.size(), &count) == mesh_status_done);
     REQUIRE(count <= windows.size());
     windows.resize(count);
     CHECK(std::ranges::fold_left(windows, 0U, [](std::uint32_t area, const mesh_window& window) static { return area + window.width * window.height; }) < side * side / 8U * 5U);
@@ -71,7 +74,8 @@ TEST_CASE("a part set into a wall leaves the wall its own thickness") {
     const auto site = site_near(*stage.scene, {.x = 0.0F, .y = 0.0F, .z = 0.0F});
     const mesh_thickness asked{.spread = 0.0F, .reach = 0.0F, .error = 0.05F};
     float depth{};
-    REQUIRE(mesh_thickness_measure(stage.scene.get(), &site, 1UZ, &asked, &depth, nullptr) == mesh_status_done);
+    const auto places = listed(*stage.scene, std::span{&site, 1UZ});
+    REQUIRE(mesh_thickness_measure(&places, &asked, nullptr, nullptr, &depth, nullptr) == mesh_status_done);
     CHECK_THAT(depth, Catch::Matchers::WithinRel(0.2, 0.01));
 }
 
@@ -85,12 +89,14 @@ TEST_CASE("a plate gives its own thickness at any spread, and an open sheet none
     const mesh_thickness asked{.spread = spread, .reach = 0.0F, .error = 0.05F};
     std::array<float, 2> depths{};
     std::array<mesh_site, 2> ends{};
-    REQUIRE(mesh_thickness_measure(stage.scene.get(), sites.data(), sites.size(), &asked, depths.data(), ends.data()) == mesh_status_done);
+    const auto places = listed(*stage.scene, sites);
+    REQUIRE(mesh_thickness_measure(&places, &asked, nullptr, nullptr, depths.data(), ends.data()) == mesh_status_done);
     CHECK_THAT(depths[0], Catch::Matchers::WithinRel(0.04, 0.001));
     CHECK(depths[1] == 0.0F);
     CHECK(ends[1].body == none);
     packed_float4 across{};
-    REQUIRE(mesh_sites_read(stage.scene.get(), ends.data(), 1UZ, mesh_space_scene, &across, nullptr, nullptr, nullptr) == mesh_status_done);
+    const auto exits = listed(*stage.scene, std::span{ends}.first(1UZ));
+    REQUIRE(mesh_sites_read(&exits, mesh_space_scene, {}, nullptr, nullptr, &across, nullptr, nullptr, nullptr, nullptr) == mesh_status_done);
     CHECK_THAT(float{across.z}, Catch::Matchers::WithinAbs(0.0, 1.0e-5));
 }
 

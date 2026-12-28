@@ -6,7 +6,9 @@ use typst::utils::Get as _;
 use typst_layout::PagedDocument;
 
 use super::{Imposition, Layout, LayoutError, Rotation, Sheet, Slot, Stock, bounds, contains_rect, pad, positive};
-use crate::layout::frame::{intersect, union};
+use crate::layout::geometry::{intersect, union};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 impl Layout {
     pub fn impose<'source>(self, source: &'source PagedDocument, pages: &[Option<NonZero<usize>>], mut stock: impl FnMut(NonZero<usize>) -> Stock) -> Result<Imposition<'source>, LayoutError> {

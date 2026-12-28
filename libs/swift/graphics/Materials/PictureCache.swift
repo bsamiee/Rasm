@@ -88,14 +88,14 @@ final class PictureCache: Sendable {
     }
 
     func picture(_ source: Source) async throws(RenderingError) -> MaterialProgram.ImageBinding {
-        switch source.picture.fileURL {
-        case nil: try await decoded(source)
-        case let url?: try await kept(source, at: url)
+        switch source.picture.source {
+        case .texture(let texture): MaterialProgram.ImageBinding(texture)
+        case .file, .image, .content, .made: try await kept(source)
         }
     }
 
-    private func kept(_ source: Source, at url: URL) async throws(RenderingError) -> MaterialProgram.ImageBinding {
-        let key = Key(source: source, modified: Self.modified(url))
+    private func kept(_ source: Source) async throws(RenderingError) -> MaterialProgram.ImageBinding {
+        let key = Key(source: source, modified: source.picture.fileURL.flatMap(Self.modified))
         return switch pictures.withLock({ held in held[key]?.binding }) {
         case let binding?: binding
         case nil:
@@ -120,8 +120,7 @@ final class PictureCache: Sendable {
             case nil: throw .unreadable(url)
             }
         case .image(let drawn): (name, image, texels) = ("The image", CIImage(cgImage: drawn, options: options), Texels(drawn))
-        case .texture(let texture): return MaterialProgram.ImageBinding(texture)
-        case .content, .made: throw .unmet(.requiredInput)
+        case .content, .made, .texture: throw .unmet(.requiredInput)
         }
         let bounds = try image.extent.finitePixelExtent()
         let isEncoded = isColor && texels.depth == .byte && image.colorSpace?.name == CGColorSpace.sRGB

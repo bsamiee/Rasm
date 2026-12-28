@@ -70,6 +70,13 @@ inline auto channels_applied(const float4 color, const float2 point, const Chann
 
 inline auto opaque_applied(const float4 color, const float2) -> float4 { return float4(color.rgb, 1.0F); }
 
+inline auto depth_applied(const float4 color, const float2, const shading_camera_depth coding) -> float4 { return float4(float3(coding(color.r)), 1.0F); }
+
+inline auto normals_applied(const float4 sum, const float2) -> float4 {
+    const float3 magnitude = metal::abs(sum.rgb);
+    return float4(safe_normalize(sum.rgb / metal::max3(magnitude.x, magnitude.y, magnitude.z)), 1.0F);
+}
+
 inline auto reciprocal_applied(const float4 color, const float2) -> float4 { return float4(float3(1.0F / color.r), 1.0F); }
 
 inline auto world_position_applied(const float4 color, const float2 point, const World_position_parameters parameters) -> float4 {

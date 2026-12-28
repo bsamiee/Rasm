@@ -40,6 +40,9 @@ struct Matrix_face {
     Dual<2> pressed MEANING("Share of its skin that the form, the blade or the hand closed here, 0 on a side that was cut") = 1.0F;
     Dual<2> openness MEANING("Share of its pores that pressing or tooling left open, with the tone between its grains") = 1.0F;
     Dual<2> standing MEANING("Share of its relief that tooling, water or a foot left standing") = 1.0F;
+    Dual<2> bubbles MEANING("Share of its face that bubbles leave open") = 0.0F;
+    Dual<2> sunk MEANING("Height of its face in them, below 0") = 0.0F;
+    Dual<2> clearance MEANING("Meters to a strip or a wall the bodies set in it stop at") = FLT_MAX;
 };
 #endif
 
@@ -106,6 +109,12 @@ typedef struct ROLE(substance, 0.1F) SUBJECT(form) material_matrix {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+MEANING("Opened to liquids over a share of the solid face, by pits as deep as the mean over the texel says") [[gnu::always_inline]] static inline auto hollowed(
+    const Surface_state held, const Dual<2> share, const Dual<2> sunk) -> Surface_state {
+    const Dual<2> pores = mix(held.pores, 1.0F, share);
+    return held.with<&Surface_state::pores, &Surface_state::pore_depth>(pores, safe_div(held.pore_depth * held.pores * (1.0F - share) + sunk, pores));
+}
+
 // --- [SPOTS]
 
 [[gnu::always_inline]] inline auto material_spots::settled(const Surface_state held, const Dual<2> kept, const Dual<2> amplitude) const -> Surface_state {
@@ -153,17 +162,11 @@ typedef struct ROLE(substance, 0.1F) SUBJECT(form) material_matrix {
         const Spot_sample found = scattered();
         const Dual<2> area = found.cover * retained;
         const Dual<2> rise = found.rise * retained * amplitude;
-        const Dual<2> opened = area * opening;
-        const Dual<2> pores = mix(held.pores, 1.0F, opened);
-        const auto pitted = [&] { return safe_div(held.pore_depth * held.pores * (1.0F - opened) + max(-rise, 0.0F) * opening, pores); };
         const float hidden = area.value * opacity;
         const float3 tint = metal::mix(float3(dark), float3(color), safe_div(found.tone, found.cover.value));
         const auto spot = with<&metal_surface_properties::base, &metal_surface_properties::conductor, &metal_surface_properties::edge, &metal_surface_properties::roughness>(
             held.surface, float4(tint, 1.0F), float4(tint, metalness), float3(1.0F), roughness);
-        return held
-            .with<&Surface_state::surface, &Surface_state::pores, &Surface_state::pore_depth>(
-                hidden > 0.0F ? phase_mixed(held.surface, spot, hidden) : held.surface, pores, relief < 0.0F ? pitted() : held.pore_depth)
-            .raised(rise);
+        return hollowed(held, area * opening, max(-rise, 0.0F) * opening).with<&Surface_state::surface>(hidden > 0.0F ? phase_mixed(held.surface, spot, hidden) : held.surface).raised(rise);
     };
     return share * size * retained.value > 0.0F ? spotted() : held;
 }
@@ -223,8 +226,8 @@ inline auto material_matrix::crest() const -> float { return farthest_deviation 
 
         const Surface_state filled = laid.with<&Surface_state::height, &Surface_state::coat>(Dual<2>(), laid.coat - laid.height) >> spots;
         return {
-            .state = filled.with<&Surface_state::height, &Surface_state::coat>(laid.height, laid.coat),
-            .grains = (bands.height - bands.support) * amplitude + filled.height,
+            .state = hollowed(filled.with<&Surface_state::height, &Surface_state::coat>(laid.height, laid.coat), face.bubbles, max(-face.sunk, 0.0F)),
+            .grains = (bands.height - bands.support) * amplitude + filled.height + face.sunk,
             .covered = covered,
             .host = host
         };

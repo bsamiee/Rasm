@@ -7,6 +7,7 @@
         <RhinoHost>true</RhinoHost>
         <TargetExt>.rhp</TargetExt>
         <IsPublishable>true</IsPublishable>
+        <PackageLicenseExpression>GPL-3.0-or-later</PackageLicenseExpression>
         <SupportedPlatforms>macOS</SupportedPlatforms>
     </PropertyGroup>
 </Project>

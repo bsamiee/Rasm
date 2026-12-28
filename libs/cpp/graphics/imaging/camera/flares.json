@@ -1,95 +1,117 @@
 {
-    "imaging_lamp": {
-        "lamp": { "title": "Lamp", "source": "Estimated, a disc as wide as the glow of the classic flare", "light": [1.0, 1.0, 1.0], "radius": 0.0533 }
+    "imaging_lamp": { "disc": { "title": "Disc", "source": "Estimated, a disc as wide as the glow of the classic flare", "light": [1.0, 1.0, 1.0], "radius": 0.0533 } },
+    "imaging_flare_answer": { "steady": { "title": "Steady", "source": "Nothing changes as the lamp moves", "light": [1.0, 1.0, 1.0], "size": 1.0 } },
+    "imaging_flare_element": {
+        "glow": { "title": "Glow", "source": "Estimated", "shape": "glow", "copies": 1, "light": [1.0, 1.0, 1.0], "first": 1.0, "last": 1.0, "spacing": 1.0, "size": 0.05, "softness": 0.02, "sharpness": 1.0, "answer": "steady" },
+        "star": { "title": "Star", "source": "Estimated", "base": "glow", "shape": "star", "size": 0.5, "softness": 0.0, "falloff": 2.0, "rays": 30.0, "sharpness": 3.0 },
+        "streak": { "title": "Streak", "source": "Estimated", "base": "glow", "shape": "streak", "size": 0.8, "width": 0.01, "softness": 0.0, "falloff": 2.0, "lamps": 1.0 },
+        "ring": { "title": "Ring", "source": "Estimated, a ring around the middle of the picture", "base": "glow", "shape": "ring", "light": [0.1, 0.1, 0.1], "first": 0.0, "last": 0.0, "size": 0.476, "width": 0.0356, "softness": 0.0089 },
+        "opening": { "title": "Ghosts of the opening", "source": "Estimated", "base": "glow", "shape": "opening", "copies": 7, "light": [0.1, 0.1, 0.1], "first": 0.6, "last": -1.4, "spacing": 1.45, "variation": 0.72, "size": 0.0533, "softness": 0.0293 }
     },
-    "imaging_ghost_copies": {
-        "three_images": { "title": "Three images", "source": "Estimated", "count": 3, "sizes": [2.13, -0.97], "softness": [0.0074, 0.0148], "modulation": 0.25, "shift": 0.012 }
+    "imaging_flare": {
+        "normal": { "title": "Normal lens", "source": "The lens of that name, with rays of dust estimated", "lens": "normal", "dust": { "wavelength": [1.0, 1.0, 1.0], "basis": "perlin", "octaves": { "roughness": 0.5, "lacunarity": 2.0 }, "perlin": { "fractal": "fbm", "gain": 1.0 } }, "reflected": 1.0 }
     },
-    "imaging_shafts": {
-        "beams": { "title": "Beams", "source": "Estimated", "lamp": { "light": [0.55, 0.55, 0.55] }, "reach": 1.02, "density": 1.0, "falloff": 2.0, "samples": 32 }
-    },
+    "imaging_ghost_copies": { "three_images": { "title": "Three images", "source": "Estimated", "count": 3, "sizes": [2.13, -0.97], "softness": [0.0074, 0.0148], "modulation": 0.25, "shift": 0.012 } },
+    "imaging_shafts": { "beams": { "title": "Beams", "source": "Estimated", "light": [0.55, 0.55, 0.55], "reach": 1.02, "density": 1.0, "falloff": 2.0, "samples": 32 } },
     "imaging_flare_scene": {
         "classic": {
             "title": "Classic",
             "source": "Estimated, a glow, a star, a streak, a halo and seven ghosts",
-            "flare": {
-                "lens": { "pupil": { "iris": { "blades": 6, "rotation": 1.0471976, "roundness": 0.0, "squeeze": 1.0 }, "axial_color": 0.055, "spherical": -0.2, "barrel": 0.35 } },
-                "dust": { "wavelength": [1.0, 1.0, 1.0], "basis": "perlin", "octaves": { "roughness": 0.5, "lacunarity": 2.0 }, "perlin": { "fractal": "fbm", "gain": 1.0 } },
-                "reflected": 1.0
-            },
+            "flare": { "base": "normal", "lens": { "pupil": { "iris": { "blades": 6, "rotation": 1.0471976, "roundness": 0.0, "squeeze": 1.0 }, "axial_color": 0.055, "spherical": -0.2, "barrel": 0.35 } } },
             "elements": [
-                { "shape": "glow", "copies": 1, "colors": { "first": 0, "count": 2 }, "light": [2.639, 2.639, 2.639], "first": 1.0, "last": 1.0, "spacing": 1.0, "size": 0.0533, "softness": 0.0178 },
-                { "shape": "star", "copies": 1, "colors": { "first": 2, "count": 2 }, "light": [1.231, 1.231, 1.231], "first": 1.0, "last": 1.0, "spacing": 1.0, "size": 0.5, "falloff": 2.0, "rays": 30.0, "sharpness": 3.0 },
-                { "shape": "streak", "copies": 1, "colors": { "first": 4, "count": 2 }, "light": [0.812, 0.812, 0.812], "first": 1.0, "last": 1.0, "spacing": 1.0, "size": 0.864, "width": 0.00711, "falloff": 2.0 },
-                { "shape": "ring", "copies": 1, "colors": { "first": 6, "count": 1 }, "light": [0.1015, 0.1015, 0.1015], "spacing": 1.0, "size": 0.476, "width": 0.0356, "softness": 0.0089 },
-                { "shape": "opening", "copies": 7, "colors": { "first": 7, "count": 3 }, "light": [0.0981, 0.0981, 0.0981], "first": 0.6, "last": -1.4, "spacing": 1.45, "variation": 0.72, "size": 0.0533, "softness": 0.0293 }
+                {
+                    "base": "glow",
+                    "colors": [
+                        [1.0, 0.96, 0.88],
+                        [1.0, 0.72, 0.38]
+                    ],
+                    "light": [2.639, 2.639, 2.639],
+                    "size": 0.0533,
+                    "softness": 0.0178
+                },
+                {
+                    "base": "star",
+                    "colors": [
+                        [1.0, 0.94, 0.84],
+                        [0.78, 0.88, 1.0]
+                    ],
+                    "light": [1.231, 1.231, 1.231]
+                },
+                {
+                    "base": "streak",
+                    "colors": [
+                        [0.58, 0.86, 1.0],
+                        [0.14, 0.42, 1.0]
+                    ],
+                    "light": [0.812, 0.812, 0.812],
+                    "size": 0.864,
+                    "width": 0.00711,
+                    "lamps": 0.0
+                },
+                { "base": "ring", "colors": [[0.82, 0.9, 1.0]], "light": [0.1015, 0.1015, 0.1015] },
+                {
+                    "base": "opening",
+                    "colors": [
+                        [0.26, 0.82, 0.78],
+                        [0.74, 0.32, 0.92],
+                        [1.0, 0.58, 0.22]
+                    ],
+                    "light": [0.0981, 0.0981, 0.0981]
+                }
             ],
-            "colors": [
-                { "light": [1.0, 0.96, 0.88, 1.0] },
-                { "light": [1.0, 0.72, 0.38, 1.0] },
-                { "light": [1.0, 0.94, 0.84, 1.0] },
-                { "light": [0.78, 0.88, 1.0, 1.0] },
-                { "light": [0.58, 0.86, 1.0, 1.0] },
-                { "light": [0.14, 0.42, 1.0, 1.0] },
-                { "light": [0.82, 0.9, 1.0, 1.0] },
-                { "light": [0.26, 0.82, 0.78, 1.0] },
-                { "light": [0.74, 0.32, 0.92, 1.0] },
-                { "light": [1.0, 0.58, 0.22, 1.0] }
-            ]
+            "ghosts": { "base": "three_images", "count": 0 },
+            "shafts": { "base": "beams", "light": [0.0, 0.0, 0.0] }
         },
-        "three_blades": {
-            "title": "Three blades",
-            "source": "Estimated",
-            "base": "classic",
-            "flare": { "lens": { "pupil": { "iris": { "blades": 3, "rotation": 0.179, "roundness": 0.332 }, "axial_color": -0.1 } } }
-        },
-        "mirror_rings": {
-            "title": "Mirror lens",
-            "source": "Estimated, ghosts as thin rings around the mirror in the middle",
-            "base": "classic",
-            "flare": { "lens": { "pupil": { "iris": { "roundness": 0.796, "obstruction": 0.902 }, "axial_color": 0.189 } } }
-        },
-        "mirror_hexagons": {
-            "title": "Mirror lens with six blades",
-            "source": "Estimated",
-            "base": "classic",
-            "flare": { "lens": { "pupil": { "iris": { "obstruction": 0.902 }, "axial_color": 0.052 } } }
-        },
-        "round_ghosts": {
-            "title": "Round opening",
-            "source": "Estimated",
-            "base": "classic",
-            "flare": { "lens": { "pupil": { "iris": { "blades": 16, "roundness": 1.0 }, "axial_color": 0.012 } } }
-        },
+        "three_blades": { "title": "Three blades", "source": "Estimated", "base": "classic", "flare": { "lens": { "pupil": { "iris": { "blades": 3, "rotation": 0.179, "roundness": 0.332 }, "axial_color": -0.1 } } } },
+        "mirror_rings": { "title": "Mirror lens", "source": "Estimated, ghosts as thin rings around the mirror in the middle", "base": "classic", "flare": { "lens": { "pupil": { "iris": { "roundness": 0.796, "obstruction": 0.902 }, "axial_color": 0.189 } } } },
+        "mirror_hexagons": { "title": "Mirror lens with six blades", "source": "Estimated", "base": "classic", "flare": { "lens": { "pupil": { "iris": { "obstruction": 0.902 }, "axial_color": 0.052 } } } },
+        "round_ghosts": { "title": "Round opening", "source": "Estimated", "base": "classic", "flare": { "lens": { "pupil": { "iris": { "blades": 16, "roundness": 1.0 }, "axial_color": 0.012 } } } },
         "anamorphic": {
             "title": "Anamorphic",
-            "source": "Auto-Panatar 40 mm at T4, lens library of ShareGrid. Places and lengths read from a still, light estimated",
-            "flare": { "reflected": 1.0 },
+            "source": "Computed for a lens of our own: two cylinders of -100 and 200 mm, each with two equal faces, before a 50 mm lens at f/4 on a picture 18.6 mm high, for a lamp of the first look 0.6 short sides left of the middle. Each piece is one pair of faces, and its light follows from its beam and length. Tint and level estimated",
+            "base": "classic",
+            "flare": "normal",
             "elements": [
-                { "shape": "glow", "copies": 1, "light": [1.6, 1.8, 2.0], "first": 1.0, "last": 1.0, "spacing": 1.0, "size": 0.05, "softness": 0.02 },
-                { "shape": "streak", "copies": 1, "light": [0.03, 0.08, 0.24], "first": 1.0, "last": 1.0, "spacing": 1.0, "offset": [0.43, 0.0], "size": 0.07, "width": 0.01, "falloff": 0.5, "fullness": 5.0, "taper": 0.0, "lamps": 1.0 },
-                { "shape": "streak", "copies": 1, "light": [0.08, 0.16, 0.26], "first": 1.0, "last": 1.0, "spacing": 1.0, "offset": [0.655, 0.0], "size": 0.075, "width": 0.01, "falloff": 0.5, "fullness": 5.0, "taper": 0.0, "lamps": 1.0 },
-                { "shape": "streak", "copies": 1, "light": [0.1, 0.18, 0.28], "first": 1.0, "last": 1.0, "spacing": 1.0, "offset": [1.07, 0.0], "size": 0.23, "width": 0.01, "falloff": 0.5, "fullness": 5.0, "taper": 0.0, "lamps": 1.0 },
-                { "shape": "streak", "copies": 1, "light": [0.02, 0.08, 0.2], "first": 1.0, "last": 1.0, "spacing": 1.0, "offset": [1.38, 0.0], "size": 0.54, "width": 0.01, "falloff": 0.5, "fullness": 5.0, "taper": 0.0, "lamps": 1.0 },
-                { "shape": "streak", "copies": 1, "light": [0.06, 0.14, 0.2], "first": 1.0, "last": 1.0, "spacing": 1.0, "offset": [0.695, 0.1], "size": 0.065, "width": 0.01, "falloff": 0.5, "fullness": 1.0, "taper": 1.0, "lamps": 1.0 },
-                { "shape": "streak", "copies": 1, "light": [0.05, 0.12, 0.2], "first": 1.0, "last": 1.0, "spacing": 1.0, "offset": [1.04, 0.09], "size": 0.2, "width": 0.01, "falloff": 0.5, "fullness": 1.0, "taper": 1.0, "lamps": 1.0 }
+                { "base": "glow", "light": [1.6, 1.8, 2.0] },
+                { "base": "streak", "light": [0.07, 0.13, 0.2], "offset": [0.467, 0.0], "size": 0.12, "falloff": 0.5, "fullness": 1.0 },
+                { "base": "streak", "light": [0.026, 0.048, 0.074], "offset": [0.56, 0.0], "size": 0.098, "falloff": 0.5, "fullness": 1.0 },
+                { "base": "streak", "light": [0.068, 0.127, 0.195], "offset": [0.729, 0.0], "size": 0.119, "falloff": 0.5, "fullness": 1.0 },
+                { "base": "streak", "light": [0.038, 0.071, 0.109], "offset": [1.072, 0.0], "size": 0.785, "falloff": 0.5, "fullness": 1.0 },
+                { "base": "streak", "light": [0.56, 1.04, 1.6], "offset": [1.214, 0.0], "size": 0.068, "falloff": 0.5, "fullness": 1.0 },
+                { "base": "streak", "light": [0.038, 0.071, 0.109], "offset": [-0.555, 0.0], "size": 1.912, "falloff": 0.5, "fullness": 1.0 }
             ]
         },
         "phone": {
             "title": "Phone against the sun",
-            "source": "Blahnik and Voelker, Zeiss 2016, figure 1.12. Pitch, turn, size and stretch read from the picture within 10 of its pixels, light and the fade beyond the first ring estimated",
-            "flare": { "lens": { "pupil": { "iris": { "blades": 8, "rotation": 0.0, "roundness": 1.0, "squeeze": 1.0 }, "axial_color": 0.0 } }, "reflected": 1.0 },
+            "source": "Computed for a camera of our own: pixels of 1.22 um as a grating, f/2.2, and a filter 0.7 mm before a sensor 3.69 mm high. A copy is one order of green light, drawn out from its blue to its red end. Light, softness and the strength of the orders estimated",
+            "base": "classic",
+            "flare": { "base": "normal", "lens": { "pupil": { "iris": { "blades": 8, "rotation": 0.0, "roundness": 1.0, "squeeze": 1.0 }, "axial_color": 0.0, "barrel": 0.0 } } },
             "elements": [
-                { "shape": "glow", "copies": 1, "light": [1.6, 1.8, 2.0], "first": 1.0, "last": 1.0, "spacing": 1.0, "size": 0.05, "softness": 0.02 },
-                { "shape": "opening", "copies": 25, "light": [0.3, 0.1, 0.15], "first": 1.0, "last": 1.0, "spacing": 1.0, "pitch": 0.2, "growth": 0.35, "size": 0.062, "softness": 0.025, "colors": { "first": 0, "count": 5 }, "turn": -0.1 }
-            ],
-            "colors": [
-                { "light": [1.0, 1.0, 1.0, 0.0] },
-                { "light": [1.0, 1.0, 1.0, 1.0] },
-                { "light": [1.0, 1.0, 1.0, 0.6] },
-                { "light": [1.0, 1.0, 1.0, 0.2] },
-                { "light": [1.0, 1.0, 1.0, 0.0] }
+                { "base": "glow", "light": [1.6, 1.8, 2.0] },
+                {
+                    "base": "opening",
+                    "copies": 9,
+                    "light": [0.3, 0.1, 0.1],
+                    "first": 1.0,
+                    "last": 1.0,
+                    "spacing": 1.0,
+                    "pitch": 0.19,
+                    "growth": 0.36,
+                    "size": 0.086,
+                    "softness": 0.025,
+                    "colors": [
+                        [0.0, 0.0, 0.0],
+                        [1.35, 1.35, 1.35],
+                        [0.5, 0.5, 0.5],
+                        [0.0, 0.0, 0.0]
+                    ],
+                    "variation": 0.0
+                }
             ]
-        }
+        },
+        "double_gauss": { "title": "Double Gauss, traced", "source": "Reflections traced through the prescription of that name", "base": "classic", "flare": { "base": "normal", "lens": { "focus": "double_gauss" } }, "elements": [], "glass": "double_gauss" },
+        "triplet": { "title": "Triplet, traced", "source": "Reflections traced through the prescription of that name", "base": "classic", "flare": { "base": "normal", "lens": { "focus": "triplet" } }, "elements": [], "glass": "triplet" },
+        "beams": { "title": "Beams of light", "source": "Estimated, shafts alone", "base": "classic", "flare": "normal", "elements": [], "shafts": "beams" },
+        "images": { "title": "Images in the glass", "source": "Estimated, images of the picture alone", "base": "classic", "flare": "normal", "elements": [], "ghosts": "three_images" }
     }
 }

@@ -83,7 +83,7 @@ class LightList(msgspec.Struct, frozen=True, kw_only=True):
             key="light_list",
             title="Lights",
             items=(
-                UIList(
+                UIList[bpy.types.Object](
                     key="emitters",
                     collection=DataPath(bpy.types.Scene, "objects"),
                     active=DataPath(bpy.types.LayerObjects, "active"),

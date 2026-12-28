@@ -6,7 +6,7 @@ using Arches.Walls;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
 using Rasm.Geometry.Curves;
-using Rasm.Masonry.Arches;
+using Rasm.Masonry;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
@@ -28,8 +28,8 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool OutwardDepth { get; init; }
 
-    private static readonly ICache<(ArchShape Shape, ArchRing Ring, double Span), RingSection> s_sections =
-        new ConcurrentLruBuilder<(ArchShape Shape, ArchRing Ring, double Span), RingSection>().WithCapacity(64).WithAtomicGetOrAdd().Build();
+    private static readonly ICache<(ArchShape Shape, ArchRing Ring, double Span, double Tolerance), Fin<RingSection>> s_sections =
+        new ConcurrentLruBuilder<(ArchShape Shape, ArchRing Ring, double Span, double Tolerance), Fin<RingSection>>().WithCapacity(64).WithAtomicGetOrAdd().Build();
 
     private static readonly ConditionalWeakTable<Arch, Lazy<Fin<Seq<Arch>>>> s_bays = [];
 
@@ -59,14 +59,16 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
     public Rhino.Geometry.Plane Facing => new(Span.Frame.Origin + Up * Stilt, Span.Frame.XAxis, Up);
 
     [JsonIgnore]
-    public Option<RingSection> Section => Ring.Map(SectionOf);
+    public Option<RingSection> Section => Stonework.ToOption();
+
+    internal Fin<RingSection> Stonework => Ring.ToFin(Fault.Of(ArchReason.Line, subject: null)).Bind(ring => SectionOf(ring));
 
     internal Seq<Complex> OpeningRoof => Section.Map(static section => section.Roof).IfNone(() => Shape.Profile.Line.Sampled());
 
-    private RingSection SectionOf(ArchRing ring)
-        => s_sections.GetOrAdd((Shape, ring.Facing(), Length), static key => {
+    private Fin<RingSection> SectionOf(ArchRing ring, double tolerance = RhinoMath.ZeroTolerance)
+        => s_sections.GetOrAdd((Shape, ring.Facing(), Length, tolerance), static key => {
             double scale = 1d / key.Span;
-            return new RingSection(key.Shape, key.Ring.Scaled(scale, scale, scale));
+            return RingSection.Of(key.Shape, key.Ring.Scaled(scale, scale, scale), key.Tolerance * scale);
         });
 
     [JsonIgnore]
@@ -108,14 +110,12 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
     public ArcPolygon Splayed(ArcPolygon face, double depth)
         => new(face.Shell.Map(corner => corner with { Position = Splayed(corner.Position, depth) }).Strict());
 
-    public Option<(Line Front, Line Back)> Footprint(bool outsideRing = false)
-        => Ring.Map(ring => {
-            Vector3d extension = Span.Frame.XAxis * Section.Filter(_ => outsideRing)
-                .Map(section => double.Max(0d, ArchProfile.Foot.Real - section.JambAt(Floor).Real) * Length).IfNone(0d);
-            Line front = new(Span.Start - extension, Span.End + extension);
-            Func<Point3d, Point3d> back = AtDepth(ring.Depth);
-            return (front, new Line(back(front.From), back(front.To)));
-        });
+    public (Line Front, Line Back) Footprint(bool outsideRing = false) {
+        Vector3d extension = Span.Frame.XAxis * Section.Filter(_ => outsideRing)
+            .Map(section => double.Max(0d, ArchProfile.Foot.Real - section.JambAt(Floor).Real) * Length).IfNone(0d);
+        Line front = new(Span.Start - extension, Span.End + extension);
+        return (front, Ring.Map(ring => AtDepth(ring.Depth)).Map(back => new Line(back(front.From), back(front.To))).IfNone(front));
+    }
 
     // --- [BAYS]
 
@@ -201,7 +201,7 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
            select accepted;
 
     private Fin<ArchRing> Accepted(ArchRing ring, double tolerance)
-        => from section in SectionOf(ring).Accepted(tolerance / Length)
+        => from section in SectionOf(ring, tolerance)
            from depth in Fault.Unless(ring.Depth > tolerance && double.IsFinite(ring.Depth), ArchReason.DepthClosed, ring.Depth)
            from orders in Fault.Unless((ring.Rings - 1) * ring.Step < ring.Depth - tolerance && double.IsFinite(ring.Step), ArchReason.OrdersDeep, (ring.Rings, ring.Step))
            from jambs in Fault.Unless(1d + ring.Splay(ring.Depth) / Length is > 0d and < double.PositiveInfinity && double.IsFinite(ring.Skew(ring.Depth)),

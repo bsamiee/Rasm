@@ -116,12 +116,11 @@ static inline packed_float3 shading_weather_wind_between(
 #ifndef __METAL_VERSION__
 #pragma clang unsafe_buffer_usage begin
 
-static inline uint32_t shading_weather_level_above(const shading_weather_level* const levels, const uint32_t next, const uint32_t last, const float height) {
-    return next < last && levels[next].height <= height ? shading_weather_level_above(levels, next + 1U, last, height) : next;
-}
-
 static inline packed_float3 shading_weather_wind_aloft(const shading_weather_wind wind, const shading_weather_level* const levels, const uint32_t count, const float height) {
-    const uint32_t next = count > 1U ? shading_weather_level_above(levels, 1U, count - 1U, levels[0].height + height) : 0U;
+    uint32_t next = 1U;
+    while (next + 1U < count && levels[next].height - levels[0].height <= height) {
+        next++;
+    }
     return count > 1U ? shading_weather_wind_between(wind, levels[next - 1U], levels[next], levels[0].height, height) : shading_weather_wind_at(wind, height);
 }
 
@@ -326,7 +325,7 @@ struct Rain_rings {
                 return draw.z < chance && age > 0.0F && age < 1.0F && near ? spread() : Dual<2>();
             };
             const float pitch = 0.594F * wavelength;
-            const Dual<3> churned = lattice_gradient<3>(Lattice<3>::at(float3(point / pitch, crests * time)), branch(seed, 2U));
+            const Dual<3> churned = gradient_noise<Dual<3>>(float3(point / pitch, crests * time), branch(seed, 2U));
             const Dual<2> crowded = along(churned, float3(1.0F / pitch, 0.0F, 0.0F), float3(0.0F, 1.0F / pitch, 0.0F)) * crowd;
             return visible * fold(Steps<around.x * around.y * around.z>(), crowded, [&](const uint index, const Dual<2> held) { return held + ring(index); });
         };

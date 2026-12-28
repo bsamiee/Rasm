@@ -46,7 +46,7 @@ internal import Tagged
                 let pictured: Result<ImagePalette?, RenderingError> =
                     switch await Self.picture(on: display) {
                     case let file? where Self.isStill(file):
-                        await Result { () async throws(RenderingError) in try await ImagePalette.extract(from: .file(file), count: swatchCount, queue: capture.imagingQueue) }
+                        await Result { () async throws(RenderingError) in try await ImagePalette.extract(from: .file(file), count: swatchCount, context: capture.imagingQueue?.ciContext) }
                     case .some, nil: .success(nil)
                     }
                 switch pictured {

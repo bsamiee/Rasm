@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Drawing;
 using Metal;
+using Rasm.Imaging;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pictures;
@@ -29,7 +30,7 @@ public sealed record FrameTextures(FrameTexture Read, FrameTexture Write, Frozen
     public Option<Rectangle> Region { get; init; }
 
     [Description("A frame goes ahead of other work. State another pace for a render nobody is watching, such as one that goes to a file")]
-    public GpuPace Pace { get; init; } = GpuPace.Frame;
+    public WorkPace Pace { get; init; } = WorkPace.Frame;
 
     [Description("Whether the textures already hold their pictures. One that does not state its content is then read where that finds work kept from an earlier frame")]
     public bool Settled { get; init; }
@@ -58,7 +59,7 @@ public sealed record FrameTextures(FrameTexture Read, FrameTexture Write, Frozen
             Some: role => Guides.TryGetValue(role, out FrameTexture guide) ? Some(guide) : None,
             None: () => Some(Read));
 
-    internal Unit Raised() => Signals.Iter(static signal => signal.Event.SignaledValue = signal.Value);
+    internal Unit Raised() => Signals.Filter(static signal => signal.Event.SignaledValue < signal.Value).Iter(static signal => signal.Event.SignaledValue = signal.Value);
 
     internal Fin<Unit> Kept(CommandResources resources)
         => (Seq(Read, Write) + toSeq(Guides.Values)).Traverse(texture => texture.Kept(resources)).As().Map(static _ => unit);

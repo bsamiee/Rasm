@@ -214,17 +214,19 @@ extension URL {
             let partitions = [configuration, sources + [stamp], headers, textures].flatMap { ["--"] + $0.map(\.filePath) }
             let compiler = try Result { try context.tool(named: "MetalCompiler") }.mapError(ShaderPluginError.tool).get()
             let digest = [
-                "-Dinterface_root:PATH=\(directory.filePath)", "-Dinterface_include:PATH=\(includeRoot.filePath)", "-Dinterface_headers:STRING=\(interface.map(\.filePath).joined(separator: ";"))",
-                "-Dinterface_output:STRING=\(constant.filePath);\(stamp.filePath)", "-Dinterface_content:STRING=let \(interfaceConstant): UInt64 = 0x@digest@;[[visible]] void layout_@digest@() {}",
-                "-P", script.filePath
+                "-Dinterface_root:PATH=\(directory.filePath)", "-Dinterface_include:PATH=\(includeRoot.filePath)", "-Dinterface_headers:STRING=\(interface.map(\.filePath).joined(separator: ";"))"
             ]
+            let stated = ["-Dinterface_output:STRING=\(constant.filePath)", "-Dinterface_content:STRING=let \(interfaceConstant): UInt64 = 0x@digest@", "-P", script.filePath]
+            let marked = digest + ["-Dinterface_output:STRING=\(stamp.filePath)", "-Dinterface_content:STRING=[[visible]] void layout_@digest@() {}", "-P", script.filePath]
+            let marking = marked.indices.map { "\"$\($0 + 1)\"" }.joined(separator: " ")
+            let compile = ["-c", "cmake \(marking) && shift \(marked.count) && exec \"$@\"", "sh"] + marked + [compiler.url.filePath, output.filePath, directory.filePath]
             return [
                 .buildCommand(
-                    displayName: "Generate \(target.name) shader interface", executable: URL(filePath: "/usr/bin/env"), arguments: ["cmake"] + digest, inputFiles: interface + [script],
+                    displayName: "Generate \(target.name) shader interface", executable: URL(filePath: "/usr/bin/env"), arguments: ["cmake"] + digest + stated, inputFiles: interface + [script],
                     outputFiles: [constant]),
                 .buildCommand(
-                    displayName: "Compile \(target.name) Metal library", executable: compiler.url, arguments: [output.filePath, directory.filePath] + options + partitions,
-                    inputFiles: configuration + sources + headers + textures + [constant, compiler.url], outputFiles: [output])
+                    displayName: "Compile \(target.name) Metal library", executable: URL(filePath: "/bin/sh"), arguments: compile + options + partitions,
+                    inputFiles: configuration + sources + headers + textures + [script, compiler.url], outputFiles: [output])
             ]
         } ?? []
     }

@@ -9,7 +9,7 @@ from shutil import copyfile
 from typing import Final, Literal
 
 import bpy
-from expression import Error, Ok, Some
+from expression import Error, Ok
 from expression.collections import seq
 from MaterialX.PyMaterialXCore import createDocument, Document, Node
 from MaterialX.PyMaterialXFormat import writeToXmlString
@@ -176,7 +176,7 @@ def material_document(name: str, live: LiveTree, frame: Frame, lost: Callable[[F
         try:
             made = shader(terminal, held)
         except InexpressibleError as cause:
-            lost(Fault.of(TextureReason.OMITTED, name, ". ".join(map(str, cause.args)), member=f"its {terminal.lower()}"))
+            lost(Fault.of(TextureReason.OMITTED, name, str(cause), member=f"its {terminal.lower()}"))
         else:
             owner = document.addNode("volumematerial", f"{worn.getName()}_volume", "material") if terminal == "Volume" else worn
             owner.setConnectedNode(f"{terminal.lower()}shader", made)
@@ -218,7 +218,7 @@ def _image(pictures: _Pictures, lost: Callable[[Faults], None], picture: bpy.typ
     config = PyOpenColorIO.GetCurrentConfig()
     match image_colorspace(picture, config).bind(lambda space: read_image(picture, config, working=space.getName())):
         case Ok(image):
-            return pictures.add(stem, ".exr", {"": lambda path: image.written(path, Storage(compression=Some(Deflate())), {}, config)})
+            return pictures.add(stem, ".exr", {"": lambda path: image.written(path, Storage(compression=Deflate()), {}, config)})
         case Error(faults):
             lost(faults)
             return None
@@ -250,7 +250,7 @@ def _baked(
         plain = pixels if not color else pixels.bind(lambda held: space_processor(config, working_space(), REC709_SCENE).map(lambda turn: applied(turn, held)))
         image = plain.map(lambda held: ImageFile(pixels=held, colorspace=REC709_SCENE if color else PyOpenColorIO.ROLE_DATA))
         stem = bpy.path.clean_name(f"{socket.node.label or socket.node.name}_{socket.name}") if socket.node is not None else socket.name
-        return image.map(lambda held: pictures.add(stem, ".exr", {"": lambda path: held.written(path, Storage(compression=Some(Deflate())), {}, config)}))
+        return image.map(lambda held: pictures.add(stem, ".exr", {"": lambda path: held.written(path, Storage(compression=Deflate()), {}, config)}))
 
     match run_steps(bake_maps(context, receiver, {socket.name: Bake(image=(texels, texels), source={material: socket}, displaced=False)}, uv_map=uv_map)).bind(filed):
         case Ok(file):
@@ -322,7 +322,7 @@ def material_plan(document: Document, material: Node, scene: Callable[..., Scene
     """
     losses: list[Fault] = []
     receiving = scene(lost=losses.extend)
-    read = value_reader(document, receiving, partial(read_closure, receiving))
+    read = value_reader(document, receiving, read_closure)
     filling = document.getNode(f"{material.getName()}_volume")
 
     def terminal(name: str, owner: Node, /) -> Input:
@@ -332,7 +332,7 @@ def material_plan(document: Document, material: Node, scene: Callable[..., Scene
         try:
             return read(port).term
         except MaterialXError as cause:
-            losses.extend(Fault.of(TextureReason.OMITTED, material.getNamePath(), ". ".join(map(str, cause.args)), member=f"its {name.removesuffix('shader')}"))
+            losses.extend(Fault.of(TextureReason.OMITTED, material.getNamePath(), str(cause), member=f"its {name.removesuffix('shader')}"))
             return None
 
     front, back = (terminal(f"{side}surfaceshader", material) for side in ("", "back"))

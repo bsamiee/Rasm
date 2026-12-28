@@ -44,7 +44,7 @@ public struct VoiceActivity: Equatable, Sendable {
 
 @MemberwiseInit(.public) public struct VoiceOrb: SurfaceEffect, ComputeEffect {
     @MemberwiseInit(.public) public struct Fluid: Equatable, Sendable {
-        public var ribbon: Color = Color(.sRGBLinear, red: 0.75, green: 0.90, blue: 1)
+        public var ribbon: EffectColor = .light(SIMD4(0.75, 0.90, 1, 1))
         public var opacity: ClosedRange<Float> = 0.68...0.96
         public var frequency: Float = 2
         public var turbulence: Float = 1
@@ -60,9 +60,9 @@ public struct VoiceActivity: Equatable, Sendable {
     }
 
     public var activity: VoiceActivity
-    public var listening: Color = .cyan
-    public var thinking: Color = .indigo
-    public var speaking: Color = .mint
+    public var listening: EffectColor = .stated(.cyan)
+    public var thinking: EffectColor = .stated(.indigo)
+    public var speaking: EffectColor = .stated(.mint)
     public var rim: EffectLength = 8
     public var fluid: Fluid = Fluid()
     public var skin: LayerMaterial? = .glass(roughness: 0.5)
@@ -88,12 +88,12 @@ private struct OrbFluid: DrawnEffect {
     func draw(in frame: EffectFrame) -> EffectDraw {
         let (context, fluid, activity) = (frame.context, orb.fluid, orb.activity)
         let mix = SIMD3<Float>(activity.mix)
-        let listening: SIMD4<Float> = context.resolveLinearSRGB(orb.listening) * mix.x
-        let thinking: SIMD4<Float> = context.resolveLinearSRGB(orb.thinking) * mix.y
-        let speaking: SIMD4<Float> = context.resolveLinearSRGB(orb.speaking) * mix.z
+        let listening: SIMD4<Float> = orb.listening.sRGB(in: context) * mix.x
+        let thinking: SIMD4<Float> = orb.thinking.sRGB(in: context) * mix.y
+        let speaking: SIMD4<Float> = orb.speaking.sRGB(in: context) * mix.z
         let bands = SIMD3<Float>(activity.bands)
         let record = effect_orb(
-            color: listening + thinking + speaking, ribbon: context.resolveLinearSRGB(fluid.ribbon), bands: .init(x: bands.x, y: bands.y, z: bands.z), level: Float(activity.level),
+            color: listening + thinking + speaking, ribbon: fluid.ribbon.sRGB(in: context), bands: .init(x: bands.x, y: bands.y, z: bands.z), level: Float(activity.level),
             opacity: SIMD2(fluid.opacity.lowerBound, fluid.opacity.upperBound), agitation: mix.y, phase: Float(activity.phase - activity.phase.rounded(.down)),
             rim: Float(max(0, frame.points(orb.rim))), frequency: max(0, fluid.frequency), turbulence: max(0, fluid.turbulence), emission: max(0, fluid.emission),
             ribbon_gain: max(0, fluid.ribbonGain), halo_gain: max(0, fluid.haloGain), resting: max(0, fluid.resting), haze: max(0, fluid.haze), sheet: max(0, fluid.sheet), swirl: fluid.swirl,
@@ -115,7 +115,7 @@ extension VoiceActivity.State {
 }
 
 extension VoiceOrb {
-    public var authoredColors: Set<Color> { Set([listening, thinking, speaking, fluid.ribbon]).union(lighting.colors) }
+    public var authoredColors: [EffectColor] { [listening, thinking, speaking, fluid.ribbon] + lighting.colors }
     public var drivers: EffectDriver { lighting.drivers }
 
     public func passes(context _: EffectContext, budget _: EffectBudget) -> [EffectPass] {

@@ -40,6 +40,8 @@ impl<'xml> Value<'xml> {
         self.select(Step::Qualifier(name))?.literal()
     }
 
+    // --- [COLLECTIONS_AND_QUALIFIERS]
+
     #[must_use]
     pub fn array(self) -> Option<(RdfCollectionType, impl Iterator<Item = Self>)> {
         let (kind, node) = self.array_node()?;
@@ -62,6 +64,18 @@ impl<'xml> Value<'xml> {
         })
     }
 
+    pub(super) fn alternatives(self) -> impl Iterator<Item = Self> { self.array().into_iter().filter_map(|(kind, items)| matches!(kind, RdfCollectionType::Alt).then_some(items)).flatten() }
+
+    pub(super) fn array_node(self) -> Option<(RdfCollectionType, Node)> {
+        let child = self.base().elements().exactly_one().ok()?;
+        let name = child.name()?;
+        [RdfCollectionType::Seq, RdfCollectionType::Bag, RdfCollectionType::Alt].into_iter().find(|kind| name == (Namespace::Rdf.url(), kind.rdf_type())).map(|kind| (kind, child.node))
+    }
+
+    pub(super) fn items(self, node: Node) -> impl Iterator<Item = Self> { Self { node, ..self }.elements().filter(|item| item.name() == Some((Namespace::Rdf.url(), "li"))) }
+
+    // --- [PATHS]
+
     #[must_use]
     pub fn at(self, path: &[Step<'_>]) -> Option<Self> { path.iter().try_fold(self, |value, &step| value.select(step)) }
 
@@ -76,15 +90,7 @@ impl<'xml> Value<'xml> {
 
     pub(super) fn translations(self, language: &str) -> impl Iterator<Item = Self> { self.alternatives().filter(move |item| item.language().is_some_and(|label| label.eq_ignore_ascii_case(language))) }
 
-    pub(super) fn alternatives(self) -> impl Iterator<Item = Self> { self.array().into_iter().filter_map(|(kind, items)| matches!(kind, RdfCollectionType::Alt).then_some(items)).flatten() }
-
-    pub(super) fn array_node(self) -> Option<(RdfCollectionType, Node)> {
-        let child = self.base().elements().exactly_one().ok()?;
-        let name = child.name()?;
-        [RdfCollectionType::Seq, RdfCollectionType::Bag, RdfCollectionType::Alt].into_iter().find(|kind| name == (Namespace::Rdf.url(), kind.rdf_type())).map(|kind| (kind, child.node))
-    }
-
-    pub(super) fn items(self, node: Node) -> impl Iterator<Item = Self> { Self { node, ..self }.elements().filter(|item| item.name() == Some((Namespace::Rdf.url(), "li"))) }
+    // --- [RDF_STRUCTURE]
 
     pub(super) fn base(self) -> Self { self.chain().last().map_or(self, |(value, _)| value) }
 
@@ -114,6 +120,8 @@ impl<'xml> Value<'xml> {
             .filter(|child| child.name().is_some_and(|(namespace, local)| namespace != Namespace::Rdf.url() || local == "Description"))
             .filter(|_| self.tree.children(self.node).filter_map(|node| self.tree.text_str(node)).all(|text| text.trim().is_empty()))
     }
+
+    // --- [XML_NODES]
 
     fn elements(self) -> impl Iterator<Item = Self> { self.tree.children(self.node).filter(move |&node| self.tree.is_element(node)).map(move |node| Self { node, ..self }) }
 

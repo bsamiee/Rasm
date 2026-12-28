@@ -56,7 +56,8 @@ internal sealed unsafe class SurfaceShading {
                         translucent = row.Translucent,
                     })];
                 fixed (rhino_shaded_surface* first = rows) {
-                    rhino_status status = HostNative.rhino_shading_surfaces_set(session, _shading, first, (nuint)rows.Length);
+                    rhino_shading_edit edit = new() { surfaces = first, surface_count = (nuint)rows.Length, replaces_surfaces = true };
+                    rhino_status status = HostNative.rhino_shading_edit_apply(session, _shading, &edit);
                     GC.KeepAlive(surfaces);
                     return status;
                 }
@@ -65,8 +66,10 @@ internal sealed unsafe class SurfaceShading {
 
     internal IO<Unit> Light(Option<(metal_environment Environment, IMTLTexture Radiance, IMTLTexture Filtered)> around)
         => Native.Call<Unit>(nameof(Light), (session, _) => {
-            nint held = (nint)session;
-            rhino_status status = Native.Sent<rhino_shading_environment, rhino_status>(around.Map(Row), row => HostNative.rhino_shading_environment_set((rhino_session*)held, _shading, row));
+            rhino_status status = Native.Sent(around.Map(Row), row => {
+                rhino_shading_edit edit = new() { environment = row, replaces_environment = true };
+                return HostNative.rhino_shading_edit_apply(session, _shading, &edit);
+            });
             GC.KeepAlive(around);
             return status;
         });
@@ -80,42 +83,36 @@ internal sealed unsafe class SurfaceShading {
 
     // --- [VIEWS]
 
-    internal IO<ShadingLease> Lease(Guid viewport)
+    internal IO<ShadingSnapshot> Snapshot(Guid viewport)
         => Scopes.Acquired(
-                Native.Call<(rhino_shading_view View, nint Lease)>(viewport, (session, opened) =>
-                    HostNative.rhino_shading_lease_open(session, _shading, viewport, &opened->View, (rhino_shading_lease**)&opened->Lease)),
-                static held => IO.lift(() => HostNative.rhino_shading_lease_close((rhino_shading_lease*)held.Lease)))
-            .Map(static opened => new ShadingLease(opened.Lease, opened.View.viewport, opened.View.generation));
+                Native.Call<(rhino_shading_view View, nint Snapshot)>(viewport, (session, opened) =>
+                    HostNative.rhino_shading_snapshot_open(session, _shading, viewport, &opened->View, (rhino_shading_snapshot**)&opened->Snapshot)),
+                static held => IO.lift(() => HostNative.rhino_shading_snapshot_close((rhino_shading_snapshot*)held.Snapshot)))
+            .Map(static opened => new ShadingSnapshot(opened.Snapshot, opened.View.viewport, opened.View.generation));
 }
 
-internal sealed unsafe class ShadingLease(nint lease, Guid viewport, ulong generation) {
+internal sealed unsafe class ShadingSnapshot(nint snapshot, Guid viewport, ulong generation) {
     internal Guid Viewport { get; } = viewport;
     internal ulong Generation { get; } = generation;
 
-    internal IO<Option<Rectangle>> Seen
-        => IO.lift(() => Native.Rows<rhino_shading_area, rhino_shading_area>(Viewport, identity, rows => HostNative.rhino_shading_lease_areas((rhino_shading_lease*)lease, *rows))
+    internal IO<Option<Rectangle>> Read(Option<(System.Drawing.Point First, int Spacing, IMTLTexture Places, IMTLTexture Steps)> into = default)
+        => IO.lift(() => Native.Sent(into.Map(static pixels => new rhino_shading_pixels {
+            place_meters_rgba32float = (void*)(nint)pixels.Places.Handle, step_meters_per_pixel_rgba16float = (void*)(nint)pixels.Steps.Handle,
+            first_pixel_x = (uint)pixels.First.X, first_pixel_y = (uint)pixels.First.Y, pixels_per_texel = (uint)pixels.Spacing,
+        }), pixels => Native.Rows<rhino_shading_area, rhino_shading_area>(Viewport, identity, areas => HostNative.rhino_shading_snapshot_read((rhino_shading_snapshot*)snapshot, pixels, *areas), into))
             .Map(static areas => areas.Find(static area => area.visible_pixels > 0u)
                 .Map(static area => new Rectangle((int)area.first_pixel_x, (int)area.first_pixel_y, (int)area.pixel_width, (int)area.pixel_height))));
 
-    internal IO<Unit> Read(System.Drawing.Point first, int spacing, IMTLTexture places, IMTLTexture steps)
-        => IO.lift(() => Native.Value<Unit>(Viewport, _ => {
-            rhino_shading_pixels wanted = new() {
-                place_meters_rgba32float = (void*)(nint)places.Handle, step_meters_per_pixel_rgba16float = (void*)(nint)steps.Handle,
-                first_pixel_x = (uint)first.X, first_pixel_y = (uint)first.Y, pixels_per_texel = (uint)spacing,
-            };
-            return HostNative.rhino_shading_lease_read((rhino_shading_lease*)lease, &wanted);
-        }, places, steps));
-
-    internal IO<Unit> Finish(material_texel mean, System.Drawing.Point first, int spacing, Seq<(IMTLTexture Texture, Seq<int> Floats)> maps)
+    internal IO<Unit> Show(material_texel mean, System.Drawing.Point first, int spacing, Seq<(IMTLTexture Texture, Seq<int> Floats)> maps)
         => IO.lift(() => Native.Value<Unit>(Viewport, _ => {
             material_texel texel = mean;
             rhino_shading_map[] rows = [.. maps.Map(Row)];
             fixed (rhino_shading_map* shown = rows) {
-                rhino_shading_finish finish = new() {
+                rhino_shading_material material = new() {
                     mean_texel = &texel, maps = shown, map_count = (nuint)rows.Length,
                     first_pixel_x = (uint)first.X, first_pixel_y = (uint)first.Y, pixels_per_texel = (uint)spacing,
                 };
-                return HostNative.rhino_shading_lease_finish((rhino_shading_lease*)lease, &finish, 1);
+                return HostNative.rhino_shading_snapshot_show((rhino_shading_snapshot*)snapshot, &material, 1);
             }
         }, maps));
 

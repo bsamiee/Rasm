@@ -15,12 +15,11 @@ const Input = Schema.declare((input): input is NonNullable<TargetConfiguration['
 const Env = Schema.Struct(Struct.Record(['files', 'prefixes', 'keys'], Schema.Array(Schema.String)));
 const Reply = Schema.Struct({
     ...Struct.Record(['indexHtml', 'root', 'previewRoot'], Schema.String),
-    ...Struct.Record(['cacheDirs', 'outputs'], Schema.Array(Schema.String)),
+    ...Struct.Record(['cacheDirs', 'outputs', 'folders', 'tsconfigs'], Schema.Array(Schema.String)),
     ...Struct.Record(['library', 'buildable', 'hasServer'], Schema.Boolean),
     servers: Schema.Record(Schema.Literals(['serve', 'preview']), Schema.Struct({ port: Schema.Int, host: Schema.optionalKey(Schema.String), readySignal: Schema.Boolean })),
     inputs: Schema.Array(Input),
-    buildEnv: Env,
-    serveEnvs: Schema.Array(Env),
+    environments: Schema.NonEmptyArray(Env),
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -62,7 +61,16 @@ const plugin = Plugin({
                       const build = targetName('build');
                       const serve = targetName('serve');
                       const environment = { build: getGraphTimeDotEnvForTask(root, build), serve: getGraphTimeDotEnvForTask(root, serve) };
-                      const { evaluated, ...config } = yield* Plugin.config({ context, file, module: import.meta.resolve('#/resolve-config'), reply: Reply, specifiers: ['vite'], task: { environment, ...(outDir !== undefined && { outDir: join(workspaceRoot, outDir) }) }, codegen: targetName('codegen') });
+                      const { evaluated, ...config } = yield* Plugin.config({
+                          context,
+                          file,
+                          module: import.meta.resolve('#/resolve-config'),
+                          reply: Reply,
+                          specifiers: ['vite'],
+                          task: { environment, ...(outDir !== undefined && { outDir: join(workspaceRoot, outDir) }) },
+                          codegen: targetName('codegen'),
+                          typescript: ({ folders, tsconfigs }) => ({ folders: Array.dedupe(folders.map(relativize)), tsconfigs }),
+                      });
                       const { workspace } = Plugin.imports({ workspaceRoot, file, files: evaluated.loaded, specifiers: NxWorkspace.dependencyNames(sections) });
                       const linkedPackages = yield* Effect.forEach(
                           workspace.filter((dependency) => dependency.root !== root && isProject(dependency.root)),
@@ -72,7 +80,7 @@ const plugin = Plugin({
                       const prerequisites = [...implicitDependencies, ...linkedPackages.filter(Struct.get('needsBuild')).map((dependency) => NxWorkspace.projectSelector(dependency.root))];
                       const prerequisiteDeps = prerequisites.length > 0 ? [{ projects: prerequisites, target: build }] : [];
                       const outDirArgs = (basedir: string) => (outDir === undefined ? [] : ['--outDir', posix.relative(relativize(basedir), outDir) || '.']);
-                      const { files, keys } = evaluated.buildEnv;
+                      const [{ files, keys }] = evaluated.environments;
                       const folders = ownedPaths(evaluated.outputs);
                       const caches = ownedPaths(evaluated.cacheDirs);
                       const targets = [
@@ -117,8 +125,8 @@ const plugin = Plugin({
                               return evaluated.hasServer && (verb === 'serve' || evaluated.buildable) ? [{ verb, platforms, target }] : [];
                           }).flat(),
                       ];
-                      const envs = [evaluated.buildEnv, ...evaluated.serveEnvs];
                       return {
+                          externalNodes: config.externalNodes,
                           projects: {
                               [root]: {
                                   ...(evaluated.buildable && { projectType: evaluated.library ? ('library' as const) : ('application' as const) }),
@@ -129,8 +137,13 @@ const plugin = Plugin({
                           folders: workspace.map(Struct.get('root')),
                           sources: [...config.sources, ...Option.toArray(relativeWithin(evaluated.indexHtml)).map(escapeGlob), ...linkedPackages.flatMap(Struct.get('sources'))],
                           listings: linkedPackages.flatMap(Struct.get('listings')),
-                          installed: [...config.installed, ...envs.flatMap(Struct.get('files')), ...[build, serve].flatMap((target) => getEnvPathsForTask(root, target).map((envFile) => join(workspaceRoot, envFile))), ...Array.fromNullishOr(NxWorkspace.findManifest(pathToFileURL(join(workspaceRoot, file)).href))],
-                          environment: ['NODE_ENV', 'NX_LOAD_DOT_ENV_FILES', 'CACHE_DIR', ...envs.flatMap(Struct.get('prefixes')).map((prefix) => `${prefix}*`)],
+                          installed: [
+                              ...config.installed,
+                              ...evaluated.environments.flatMap(Struct.get('files')),
+                              ...[build, serve].flatMap((target) => getEnvPathsForTask(root, target).map((envFile) => join(workspaceRoot, envFile))),
+                              ...Array.fromNullishOr(NxWorkspace.findManifest(pathToFileURL(join(workspaceRoot, file)).href)),
+                          ],
+                          environment: ['NODE_ENV', 'NX_LOAD_DOT_ENV_FILES', 'CACHE_DIR', ...evaluated.environments.flatMap(Struct.get('prefixes')).map((prefix) => `${prefix}*`)],
                       };
                   })
                 : {};

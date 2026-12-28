@@ -27,7 +27,10 @@ typedef struct SUBJECT(age) material_foam {
     float parting PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Deviation of the logarithm of that share between places") USUAL(0.0F, 1.5F);
     float reach PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Depth of liquid by which rafts have parted, 0 keeping them everywhere alike");
     float raft PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Size of a raft") USUAL(0.02F, 1.0F);
-    float hole PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Size of the largest hole in the lace a raft breaks into") USUAL(0.005F, 0.1F);
+    float hole PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Mean size of the holes in the lace a raft breaks into, 0 for a raft that thins alike everywhere") USUAL(0.005F, 0.1F);
+    float sizes PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Spread of the sizes of those holes, 0 for holes alike and 1 for small ones beside large ones");
+    float spread PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Farthest a wall of the lace departs from the mean width, over it. Past 1 some are missing and their holes run together") USUAL(0.0F, 1.0F);
+    float corner PARAMETER(parameter_unit_one, 0.0F, 0.6F, "Radius of the corners of a hole over the mean size, which thickens the lace where its walls meet") USUAL(0.0F, 0.5F);
     float bubble PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Diameter of the largest bubbles") USUAL(0.0005F, 0.01F);
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of a bubble's skin with the finer bubbles on it");
     uint32_t seed SEED("Draw of the rafts");
@@ -75,8 +78,9 @@ typedef struct ROLE(wear, 0.1F) SUBJECT(age) material_condensation {
 #ifdef __METAL_VERSION__
 
 #include "fronts.h"
-#include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/boolean_model.h"
+#include "graphics/shading/fields/cellular.h"
+#include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/fields/shapes.h"
@@ -89,29 +93,20 @@ typedef struct ROLE(wear, 0.1F) SUBJECT(age) material_condensation {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto clouded(const material_constituent solved, const float depth) -> float {
-    return metal::dot(safe_div(solved.matter().sheet(depth).reflected, float3(solved.color)), float3(1.0F / 3.0F));
-}
-
 static inline auto submerged(const metal_surface_properties bed, const material_constituent liquid, const float roughness, const float depth) -> metal_surface_properties {
-    const material_constituent body = liquid.solved();
-    const float index = refractive_index(body.ior, body.dispersion)({float4(photopic_wavelength), 0.0F}).x;
-    const auto beheld = [&](const metal_surface_properties below, const float3 passed) { return overlaid(below, passed, index, roughness, depth); };
-    return phase_mixed(beheld(bed, body.transmitted(2.0F * depth).rgb), beheld(dielectric_surface(float3(body.color), 1.0F), float3(1.0F)), clouded(body, depth));
+    return liquid.over(bed, depth, roughness);
 }
 
 inline auto material_foam::operator()(const Surface_state wet, const Dual<2> depth) const -> Surface_state {
-    constexpr float ripened_area = 2.0F / 3.0F;
     const auto floating = [&] {
-        const Dual<2> dense = min(max(amount * uneven(wet.site, raft, parting, branch(seed, 1U)) * exp(depth * -safe_div(1.0F, reach)), FLT_EPSILON), 1.0F);
-        const auto torn = [](const Dual<2> wall, const Boolean_element<2> place) { return wall * (1.0F - shape_coverage(length(place.local) - metal::sqrt(1.0F - place.draw.x * place.draw.x))); };
-        const auto laced = [&] {
-            return boolean_fold<2>(Boolean_model{.share = -metal::log(dense.value) / ripened_area, .size = hole},
-                wet.site,
-                branch(seed, 2U),
-                Dual<2>(1.0F),
-                torn,
-                [&](const Dual<2> wall, const Dual<2> drawn_wall, const Boolean_level sieve) { return wall * mix(dense, drawn_wall, sieve.seen); });
+        const Dual<2> dense = min(amount * uneven(wet.site, raft, parting, branch(seed, 1U)) * exp(depth * -safe_div(1.0F, reach)), 1.0F);
+        const auto laced = [&]() -> Dual<2> {
+            constexpr float closing = 0.05F;
+            const Cells<Euclidean_norm, 1U> holes{{}, 1.0F, sizes};
+            const Place<2, 2, true> level{in_plane(wet.site), metal::float2x2(1.0F), int2(0), branch(seed, 2U), 0U};
+            const Dual<2> walls = walled(holes, Cell_walls{0.0F, spread, corner}.covering(dense.value, sizes), level.repeating(wet.site.tile(), float2(hole))).covered;
+            const float closed = metal::fdim(dense.value, 1.0F - closing) / closing;
+            return mix(walls, Dual<2>(1.0F), Dual<2>(closed * closed));
         };
         const Dual<2> lace = hole > 0.0F ? laced() : dense;
         const float packed = -metal::log(1.0F - 0.5F * M_PI_F * metal::rsqrt(3.0F));
@@ -156,14 +151,12 @@ inline auto material_liquid::operator()(const Surface_state held) const -> Surfa
     };
     const Surface_state soaked = damp.value > 0.0F ? imbibed() : held;
     const auto poured = [&] {
-        const auto liquid = submerged(soaked.surface, body, roughness, depth.value);
+        const auto liquid = body.over(soaked.surface, depth.value, roughness);
         const Dual<2> still = water.value > 0.0F ? max(held.coat, level) + water : Dual<2>(level);
         const Dual<2> top = max(still + meniscus + swell, held.coat + film);
         const float cover = metal::max(float(film > 0.0F), shape_coverage(-depth).value);
-        const Surface_state wet = soaked.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::coat, &Surface_state::pores>(phase_mixed(soaked.surface, liquid, cover),
-            flooded ? uint(material_liquid_constituent_liquid) : held.constituent,
-            top,
-            soaked.pores * (1.0F - cover * clouded(body.solved(), depth.value)));
+        const Surface_state wet = soaked.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::coat, &Surface_state::pores>(
+            phase_mixed(soaked.surface, liquid, cover), flooded ? uint(material_liquid_constituent_liquid) : held.constituent, top, soaked.pores * (1.0F - cover * body.solved().hiding(depth.value)));
         return foam(wet, standing);
     };
     return depth.value > 0.0F ? poured() : soaked;
@@ -195,12 +188,12 @@ inline auto material_liquid::operator()(const Surface_state held) const -> Surfa
     constexpr float strewn = 0.75F;
     const Surface_location at = held.site;
     const float widest = 0.5F * largest;
-    const float cap = 1.0F / metal::tan(contact);
+    const Cap_shape cap = Cap_shape::meeting(contact);
     const auto left = [&](const float base) { return metal::saturate(1.0F - dried * (widest / base) * (widest / base)); };
     const auto limed = [&](const float base) { return (1.0F - left(base)) * metal::min(base / widest, 1.0F); };
     const auto resting = [&](const Dual<2> square, const Dual<2> base) {
         const Dual<2> inside = max(1.0F - square, 0.0F);
-        const Dual<2> full = inside * base / (sqrt(inside + cap * cap) + cap);
+        const Dual<2> full = cap(inside) * base;
         const Dual<2> area = shape_coverage(sqrt(square) - 1.0F);
         const float standing = left(base.value);
         return Drops{.rise = full * standing, .water = area * float(standing > 0.0F), .ring = exp(full * (-1.0F / tide)) * area * limed(base.value)};
@@ -237,7 +230,6 @@ inline auto material_liquid::operator()(const Surface_state held) const -> Surfa
     const Drops ran = metal::min3(runs, run_length, share) > 0.0F ? trailed() : Drops{};
 
     const metal::float2x2 pixels = inverted(metal::float2x2(at.dx.xy, at.dy.xy));
-    const float steepness = -metal::log(metal::cos(contact)) * (1.0F + cap * cap) - 0.5F;
     const Drops wet = fold(Steps<material_condensation_grades>(coverage > 0.0F ? grades : 0U), ran, [&](const uint grade, const Drops over) {
         const float size = metal::ldexp(largest * margin, -int(grade));
         const Dual<2> room = size < regrowth * largest * margin ? over.clear : min(over.clear, over.way);
@@ -267,15 +259,15 @@ inline auto material_liquid::operator()(const Surface_state held) const -> Surfa
         return over.beside(
             {found.rise * seen,
                 found.water * seen + lost * float(standing > 0.0F),
-                found.ring * seen + lost * metal::min(2.0F * tide * cap / base, 1.0F) * limed(base),
+                found.ring * seen + lost * metal::min(2.0F * tide * cap.slant / base, 1.0F) * limed(base),
                 drawn.clear,
                 1.0F - coverage * (1.0F - seen),
-                covering * drawn.sieve.hidden() * steepness * standing});
+                covering * drawn.sieve.hidden() * cap.steepness() * standing});
     });
 
     const Dual<2> water = min(wet.water, 1.0F);
     const Dual<2> ring = min(wet.ring, 1.0F);
-    const Dual<2> beaded = at.hidden(2.0F * wet.hidden);
+    const Dual<2> beaded = at.hidden(wet.hidden);
     const Surface_state damp = held.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat, &Surface_state::moisture>(
         phase_mixed(held.surface, overlaid(held.surface, float3(1.0F), ior, 0.0F, wet.rise.value), water.value),
         held.height + beaded,

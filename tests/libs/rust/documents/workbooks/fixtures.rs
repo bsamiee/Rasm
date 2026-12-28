@@ -9,6 +9,14 @@ use crate::errors::Failure;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+pub(super) fn decode<'data, T>(bytes: &'data [u8]) -> Result<T, Failure>
+where T: serde::Deserialize<'data> {
+    let mut input = serde_json::Deserializer::from_slice(bytes);
+    let value = serde_path_to_error::deserialize(&mut input)?;
+    input.end()?;
+    Ok(value)
+}
+
 #[track_caller]
 pub(super) fn serialized_sheet(workbook: &Workbook) -> Result<Range<Data>, Failure> {
     let mut bytes = Vec::new();

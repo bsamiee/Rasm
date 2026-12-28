@@ -2,10 +2,8 @@ internal import AccessibilityControl
 internal import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import CasePathsCore
-internal import Concurrency
 internal import CoreGraphics
 internal import Encoding
-internal import MemberwiseInit
 internal import Processes
 internal import Synchronization
 

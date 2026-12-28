@@ -7,7 +7,6 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
 #include "picture.h"
-#include "star_field.h"
 #include "stars.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

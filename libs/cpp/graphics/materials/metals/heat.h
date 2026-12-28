@@ -2,7 +2,6 @@
 
 #include "alloys.h"
 #include "graphics/materials/stage.h"
-#include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -10,14 +9,11 @@
 typedef struct SUBJECT(color) material_heat {
     float temperature PARAMETER(parameter_unit_kelvin, 0.0F, 4000.0F, "Temperature where the heat reached, light showing from 800") USUAL(293.0F, 1600.0F);
     float ambient PARAMETER(parameter_unit_kelvin, 0.0F, 4000.0F, "Temperature it falls to far away");
-    float origin PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Distance along that direction at which it starts to fall");
-    float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction it falls in");
-    float reach PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Distance over which its excess falls by 2.72, 0 for a body heated through") USUAL(0.02F, 0.5F);
-    float unevenness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the excess between places over the excess") USUAL(0.0F, 0.1F);
-    float patch PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between hot and cool places, 0 for an even heat") USUAL(0.01F, 0.2F);
-    uint32_t seed SEED("Draw of those places");
+    float reach PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Distance over which its excess falls by 2.72, 0 for a body heated through") USUAL(0.005F, 0.5F);
+    float beyond PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Distance of a place from the heat, below 0 inside it, which a ramp, a drawn line or an edge can drive. A weld gives its own")
+        USUAL(0.0F, 0.5F);
 #ifdef __METAL_VERSION__
-    auto operator()(const struct Surface_location at) const -> float;
+    auto kelvin() const -> float { return ambient + (temperature - ambient) * metal::exp(-safe_div(metal::max(beyond, 0.0F), reach)); }
 #endif
 } material_heat;
 
@@ -48,17 +44,11 @@ typedef struct ROLE(finish, 0.2F) SUBJECT(color) material_heat_tint {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto material_heat::operator()(const Surface_location at) const -> float {
-    const float beyond = metal::max(plane_axis(at, bearing(direction)).value - origin, 0.0F);
-    const float place = patch > 0.0F ? rough(at, patch_wavelength * patch, growth_hurst, seed).value : 0.0F;
-    return ambient + (temperature - ambient) * metal::exp(-safe_div(beyond, reach)) * metal::max(1.0F + unevenness * place, 0.0F);
-}
-
 inline auto material_glow::operator()(const Surface_state held) const -> Surface_state {
     constexpr float opaque = 100.0F;
     constexpr float dimmest = 500.0F;
     const auto surface = held.surface;
-    const float hot = heat(held.site) - chill * (1.0F - surface.conductor.a);
+    const float hot = heat.kelvin() - chill * (1.0F - surface.conductor.a);
     const auto glowing = [&] {
         const metal_thermal_emitter emitter{.temperature = hot, .optical_depth = opaque};
         const float3 black = observed(visible_light, emitter).light();
@@ -79,7 +69,7 @@ inline auto material_glow::operator()(const Surface_state held) const -> Surface
 inline auto material_heat_tint::over(const Surface_state held, const float relief) const -> Surface_state {
     constexpr float thickest = 10.0F;
     const auto grown = [&] {
-        const float growth = order * metal::log(hold / period) + activation * (1.0F / reference - 1.0F / metal::max(heat(held.site), 1.0F));
+        const float growth = order * metal::log(hold / period) + activation * (1.0F / reference - 1.0F / metal::max(heat.kelvin(), 1.0F));
         const material_tarnish oxide = with<&material_tarnish::thickness>(film, metal::min(film.thickness * metal::exp(growth), thickest));
         return oxide.over(held, relief);
     };

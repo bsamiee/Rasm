@@ -41,27 +41,27 @@ fn block_round_trips_through_a_styled_open_document(
     ])?;
 
     let mut opened = load(&save(&mut book, Vec::new())?)?;
-    let sheet = opened.sheet_mut(0);
-    let print = block(sheet, (2, 3), &data)?.ok_or(Location::caller())?;
+    let target = opened.sheet_mut(0);
+    let print = block(target, (2, 3), &data)?.ok_or(Location::caller())?;
     assert_eq!(print, CellRange::local(2, 3, 3, 7));
-    sheet.add_print_range(print);
-    sheet.set_header_rows(2, 2);
+    target.add_print_range(print);
+    target.set_header_rows(2, 2);
 
     let reopened = load(&save(&mut opened, Vec::new())?)?;
-    let sheet = reopened.sheet(0);
-    assert_eq!(sheet.cellstyle(2, 3), Some(&style));
+    let restored = reopened.sheet(0);
+    assert_eq!(restored.cellstyle(2, 3), Some(&style));
     assert_eq!(reopened.cellstyle(style.as_str()).and_then(|style| style.cellstyle().attr("fo:background-color")), Some("#0c212e"));
-    assert_eq!(sheet.formula(2, 3), None);
-    assert_eq!(sheet.value(2, 3).as_i64_opt(), Some(18));
-    assert_eq!(sheet.formula(2, 4).map(String::as_str), Some("of:=40+1"));
-    assert_eq!(sheet.value(2, 4).as_i64_opt(), Some(41));
-    assert_eq!(sheet.value(2, 5).as_datetime_opt().map(|date| date.to_string()).as_deref(), Some("1904-01-01 12:00:00"));
-    assert_eq!(sheet.value(2, 6).as_timeduration_opt().map(|time| time.num_milliseconds()), Some(97_804_125));
-    assert_eq!(sheet.value(2, 7).as_str_opt(), Some("=literal <&>"));
-    assert_eq!(sheet.value(3, 3), &Value::Boolean(true));
-    assert_eq!(sheet.value(3, 4).as_f64_opt(), Some(2.75));
-    assert_eq!(sheet.formula(6, 3).map(String::as_str), Some("of:=SUM([.D3:.H3])"));
-    assert_eq!(sheet.print_ranges().map(Vec::as_slice), Some([CellRange::local(2, 3, 3, 7)].as_slice()));
+    assert_eq!(restored.formula(2, 3), None);
+    assert_eq!(restored.value(2, 3).as_i64_opt(), Some(18));
+    assert_eq!(restored.formula(2, 4).map(String::as_str), Some("of:=40+1"));
+    assert_eq!(restored.value(2, 4).as_i64_opt(), Some(41));
+    assert_eq!(restored.value(2, 5).as_datetime_opt().map(|date| date.to_string()).as_deref(), Some("1904-01-01 12:00:00"));
+    assert_eq!(restored.value(2, 6).as_timeduration_opt().map(|time| time.num_milliseconds()), Some(97_804_125));
+    assert_eq!(restored.value(2, 7).as_str_opt(), Some("=literal <&>"));
+    assert_eq!(restored.value(3, 3), &Value::Boolean(true));
+    assert_eq!(restored.value(3, 4).as_f64_opt(), Some(2.75));
+    assert_eq!(restored.formula(6, 3).map(String::as_str), Some("of:=SUM([.D3:.H3])"));
+    assert_eq!(restored.print_ranges().map(Vec::as_slice), Some([CellRange::local(2, 3, 3, 7)].as_slice()));
     Ok(())
 }
 

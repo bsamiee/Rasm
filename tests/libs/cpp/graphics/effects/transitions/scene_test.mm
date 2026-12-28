@@ -20,9 +20,8 @@ namespace {
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-constexpr metal_pixel_encoding straight_light{.encoding = {.primaries = shading_color_primaries_rec709, .transfer = shading_color_transfer_linear}, .alpha = metal_pixel_alpha_straight};
-
 auto at_moment(effect_transition transition, float progress, float rate) -> effect_transition {
+    constexpr metal_pixel_encoding straight_light{.alpha = metal_pixel_alpha_straight};
     transition.scene.frame.source = straight_light;
     transition.scene.frame.destination = straight_light;
     transition.scene.frame.output = straight_light;
@@ -31,16 +30,9 @@ auto at_moment(effect_transition transition, float progress, float rate) -> effe
     return transition;
 }
 
-auto drawn(const effect_transition& transition, test::metal::Picture_size size) -> std::vector<std::array<float, 4>> {
-    const test::metal::Operation_stage stage{size.width, size.height};
-    const auto wave = [&](float phase) {
-        return stage.plane([=](std::uint32_t x, std::uint32_t y) -> std::array<float, 4> {
-            const auto across = (static_cast<float>(x) + 0.5F) / static_cast<float>(size.width);
-            const auto down = (static_cast<float>(y) + 0.5F) / static_cast<float>(size.height);
-            return {0.5F + 0.4F * std::sin(6.0F * across + phase), 0.5F + 0.4F * std::cos(5.0F * down - phase), 0.3F + 0.5F * across * down, 1.0F};
-        });
-    };
-    return stage.picture(effect_transition_plan, transition, effect_transition_role_picture, {{effect_transition_role_first, wave(0.0F)}, {effect_transition_role_second, wave(2.0F)}});
+auto from_dark_to_light(const effect_transition& transition, const test::metal::Operation_stage& stage) -> std::vector<std::array<float, 4>> {
+    const auto even = [&](float light) { return stage.plane([=](std::uint32_t, std::uint32_t) -> std::array<float, 4> { return {light, light, light, 1.0F}; }); };
+    return stage.picture(effect_transition_plan, transition, effect_transition_role_picture, {{effect_transition_role_first, even(0.0F)}, {effect_transition_role_second, even(1.0F)}});
 }
 
 auto width_of_ramp(const std::vector<std::array<float, 4>>& texels, std::uint32_t width) -> double {
@@ -88,9 +80,20 @@ TEST_CASE("One transition looks alike at three times the size", "[gpu][effects][
         constexpr std::uint32_t times = 3U;
         constexpr test::metal::Picture_size small{.width = 160U, .height = 90U};
         constexpr test::metal::Picture_size large{.width = small.width * times, .height = small.height * times};
-        const auto transition = at_moment(*look, progress, 0.0F);
-        const auto coarse = drawn(transition, small);
-        const auto fine = drawn(transition, large);
+        const auto drawn = [&](test::metal::Picture_size size) {
+            const test::metal::Operation_stage stage{size.width, size.height};
+            const auto wave = [&](float phase) {
+                return stage.plane([=](std::uint32_t x, std::uint32_t y) -> std::array<float, 4> {
+                    const auto across = (static_cast<float>(x) + 0.5F) / static_cast<float>(size.width);
+                    const auto down = (static_cast<float>(y) + 0.5F) / static_cast<float>(size.height);
+                    return {0.5F + 0.4F * std::sin(6.0F * across + phase), 0.5F + 0.4F * std::cos(5.0F * down - phase), 0.3F + 0.5F * across * down, 1.0F};
+                });
+            };
+            return stage.picture(
+                effect_transition_plan, at_moment(*look, progress, 0.0F), effect_transition_role_picture, {{effect_transition_role_first, wave(0.0F)}, {effect_transition_role_second, wave(2.0F)}});
+        };
+        const auto coarse = drawn(small);
+        const auto fine = drawn(large);
         const auto mean = [&](std::size_t place, std::size_t channel) {
             const auto first = (place / small.width * large.width + place % small.width) * times;
             const auto sum = std::ranges::fold_left(
@@ -107,17 +110,15 @@ TEST_CASE("Every place shows the second picture from the moment its arrival stat
     const auto progress = GENERATE(0.2F, 0.5F, 0.8F);
     CAPTURE(progress);
     @autoreleasepool {
-        constexpr test::metal::Picture_size size{.width = 96U, .height = 54U};
         constexpr float beside = 0.01F;
         auto wipe = at_moment(effect_transition_linear_wipe, progress, 0.0F);
         wipe.scene.wipe.angle = 0.6F;
         wipe.scene.wipe.roughness = 0.3F;
         wipe.scene.wipe.grain = 0.3F;
         wipe.scene.fronts[0].duration = 0.0F;
-        const test::metal::Operation_stage stage{size.width, size.height};
-        const auto even = [&](float light) { return stage.plane([=](std::uint32_t, std::uint32_t) -> std::array<float, 4> { return {light, light, light, 1.0F}; }); };
+        const test::metal::Operation_stage stage{96U, 54U};
         const auto arrivals = stage.picture(effect_transition_plan, wipe, effect_transition_role_arrival);
-        const auto seen = stage.picture(effect_transition_plan, wipe, effect_transition_role_picture, {{effect_transition_role_first, even(0.0F)}, {effect_transition_role_second, even(1.0F)}});
+        const auto seen = from_dark_to_light(wipe, stage);
         const auto differs = [&](std::size_t at) {
             const auto arrival = arrivals[at][0];
             return (arrival < progress - beside && seen[at][0] < 1.0F) || (arrival > progress + beside && seen[at][0] > 0.0F);
@@ -131,7 +132,8 @@ TEST_CASE("Every place shows the second picture from the moment its arrival stat
 
 TEST_CASE("A pane hides what lies behind it until its cracks part", "[gpu][effects][transitions]") {
     const auto seed = GENERATE(0U, 1U, 2U);
-    CAPTURE(seed);
+    const auto sites = GENERATE(0U, 48U);
+    CAPTURE(seed, sites);
     @autoreleasepool {
         auto pane = at_moment(effect_transition_breaking_pane, 0.0005F, 0.0F);
         pane.scene.frame.seed = seed;
@@ -140,13 +142,12 @@ TEST_CASE("A pane hides what lies behind it until its cracks part", "[gpu][effec
         pane.shatter.cracks.radials = 9U;
         pane.shatter.cracks.forks = 2U;
         pane.shatter.cracks.straying = 1.0F;
+        pane.shatter.sites = sites;
+        pane.shatter.concentration = 0.58F;
         pane.shatter.settle = 0.0F;
         pane.shatter.speed = 0.0F;
         pane.shatter.tumble = 0.0F;
-        const test::metal::Operation_stage stage{192U, 108U};
-        const auto even = [&](float light) { return stage.plane([=](std::uint32_t, std::uint32_t) -> std::array<float, 4> { return {light, light, light, 1.0F}; }); };
-        const auto seen = stage.picture(effect_transition_plan, pane, effect_transition_role_picture, {{effect_transition_role_first, even(0.0F)}, {effect_transition_role_second, even(1.0F)}});
-        CHECK(std::ranges::max(seen | std::views::transform([](const std::array<float, 4>& texel) static { return texel[0]; })) < 0.01F);
+        CHECK(std::ranges::none_of(from_dark_to_light(pane, {192U, 108U}), [](const std::array<float, 4>& texel) static { return texel[0] >= 0.01F; }));
     }
 }
 

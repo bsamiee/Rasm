@@ -40,8 +40,8 @@ internal static class GradePanel {
 
     private static readonly Limits s_graph = new(new StyleLength { Controls = 2f }, new StyleLength { Controls = 3f });
 
-    private static IO<Unit> Saved(Workspace workspace, LookDraft draft)
-        => EffectGallery.Updated(workspace, new LookEdit.Saved(new Looks.Look.Stack(draft.Id, draft.Name.Trim(), draft.Place, draft.Stack) { Basis = draft.Basis, Controls = draft.Controls }), LocalText.Culture)
+    private static IO<Unit> Saved(Workspace workspace, Looks.Look.Stack draft)
+        => LookLibrary.Save(workspace.Document, draft)
             >> Workspace.Write(workspace.Document, view => view with { Naming = view.Naming.Filter(active => active.Id != draft.Id) });
 
     internal static View Of(Workspace workspace, Form<Workspace> form, PhysicalAxis axis) {
@@ -171,10 +171,10 @@ internal static class GradePanel {
             History(Wording.Write(LocalText.Culture, "Picture.Undo"), Overlays.IconFor("Undo"), static doc => UndoRecords.Move(doc, -1).Map(unit)),
             History(Wording.Write(LocalText.Culture, "Picture.Redo"), Overlays.IconFor("Redo"), static doc => UndoRecords.Move(doc, 1).Map(unit)),
             line with { Width = PanelInterface.Fixed(1f), Height = PanelInterface.Fixed(16f) },
-            .. workspace.BaseLook.Filter(look => workspace.LookChanged && look.Place.Writable).Map(look => Row.Run<Workspace>(Wording.Write(culture, "Look.Update"), state =>
-                EffectGallery.Updated(state, new LookEdit.Updated(look.Id, state.Stack), culture)).Button(form.State)).ToSeq(),
+            .. workspace.BaseLook.Filter(look => workspace.LookChanged && look.Location.IsSome).Map(look => Row.Run<Workspace>(Wording.Write(culture, "Look.Update"), state =>
+                LookLibrary.Edit(state.Document, look, held => held with { Effects = state.Stack })).Button(form.State)).ToSeq(),
             (Row.Change<Workspace>(Wording.Write(culture, "Picture.Save"), static state =>
-                state with { View = state.View with { Naming = state.View.Naming || Some(LookDraft.Suggested(state)) } }).Styled(icon: Overlays.IconFor("Save")) with {
+                state with { View = state.View with { Naming = state.View.Naming || Some(Looks.Look.Stack.Drafted(state)) } }).Styled(icon: Overlays.IconFor("Save")) with {
                 Help = Wording.Write(culture, "Picture.SaveLook"),
             }).Button(form.State)]) {
             Align = UnitPoint.Leading, Gap = Gap.Float, Width = Sizing.Fill,
@@ -231,18 +231,16 @@ internal static class GradePanel {
                             : name.Edited(edit),
                     }) { Submitted = Some<Func<string, IO<Unit>>>(text => Saved(workspace, draft with { Name = text })) },
                     new View.Flex(PhysicalAxis.Horizontal,
-                        (Row.Choose<Workspace, LookPlace>(Wording.Place(draft.Place, culture), static state => state.Looks.SavePlaces,
-                            static (state, place) => state with { View = state.View with { Naming = state.View.Naming.Map(held => held with { Place = place }) } }) with {
-                            Face = static (_, place) => new Item<LookPlace>(Wording.Place(place, LocalText.Culture)),
-                        }).Button(snapshot),
+                        LookRows.Placed<Workspace>(Wording.Place(draft.Location, culture), workspace.Looks,
+                            static (state, place) => state with { View = state.View with { Naming = state.View.Naming.Map(held => held with { Location = place }) } }).Button(snapshot),
                         Row.Change<Workspace>(Wording.Write(culture, "Picture.Cancel"), static state =>
                             state with { View = state.View with { Naming = None } }).Button(snapshot),
                         (Row.Run<Workspace>(Wording.Write(culture, "Picture.Keep"), static state =>
-                            state.View.Naming.ToFin(Fault.Of(FinishingReason.Missing, nameof(LookDraft)))
+                            state.View.Naming.ToFin(Fault.Of(FinishingReason.Missing, nameof(WorkspaceView.Naming)))
                                 .Map(held => Saved(state, held))) with { Emphasis = Emphasis.Primary }).Button(snapshot)));
             },
             None: () => new Group<Workspace>(workspace.Looks.Stacks.Map(look => (Row<Workspace>)Row.Run<Workspace>(look.DisplayName(culture), state =>
-                EffectGallery.ApplyLook(state, look, culture) >> Workspace.Write(state.Document, static view => view with { Preview = None })))) {
+                EffectGallery.ApplyLook(state, look) >> Workspace.Write(state.Document, static view => view with { Preview = None })))) {
                 Key = new Key.Named(nameof(Title)), Name = Wording.Write(culture, "Picture.Choose"), Folded = true,
             }.Button(snapshot, face: Some<View>(new View.Flex(PhysicalAxis.Horizontal, [
                 new View.Text(workspace.LookHeading(culture)) { Role = TypeRole.Title, MaxLines = 1 },

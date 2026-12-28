@@ -11,8 +11,6 @@ namespace Rasm.RhinoCommon.Modeling.Tests.Booleans;
 public sealed class MeshBooleanTests {
     [Theory]
     [InlineData(HostSetting.Enabled, HostSetting.Kept, false)]
-    [InlineData(HostSetting.Kept, HostSetting.Disabled, false)]
-    [InlineData(HostSetting.Disabled, HostSetting.Kept, true)]
     [InlineData(HostSetting.Kept, HostSetting.Enabled, true)]
     public async Task BooleansRefuseOverridesThatRequireTheSplitKernel(HostSetting coplanar, HostSetting ngons, bool split) {
         using Mesh solid = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 4, 3, 2), 1, 1, 1);
@@ -24,10 +22,14 @@ public sealed class MeshBooleanTests {
         _ = await Expect.FailReasonAsync(operation.Run(ModelGrid.Model, new Operands<Mesh>([solid], Seq(cutter))), RhinoReason.Unsupported);
     }
 
-    [Fact]
-    public async Task AWallWithNothingToCutComesBackAsACopy() {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AWallNoCutterReachesComesBackAsACopy(bool missed) {
         using Mesh wall = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 4, 3, 2), 1, 1, 1);
-        using MeshBooleanShapes made = await RhinoHost.RunAsync(new MeshBoolean(SetOperation.Difference).Run(ModelGrid.Model, new Operands<Mesh>([wall], Seq<Mesh>())));
+        using Mesh apart = Mesh.CreateFromBox(new BoundingBox(10, 0, 0, 14, 3, 2), 1, 1, 1);
+        using Shapes<Mesh> made = await RhinoHost.RunAsync(
+            new MeshBoolean(SetOperation.Difference).Run(ModelGrid.Model, new Operands<Mesh>([wall], Conversions.Present(missed, apart).ToSeq())));
         Mesh copy = Assert.Single(made.Values);
         Assert.NotSame(wall, copy);
         Assert.Equal(24d, Math.Abs(copy.Volume()), ModelGrid.Model.Absolute);

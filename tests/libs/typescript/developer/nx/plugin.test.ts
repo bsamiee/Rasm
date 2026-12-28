@@ -187,7 +187,7 @@ describe('Plugin.imports', () => {
         { source: "import './ambient.d.ts';", reached: [] },
         { source: "import type { A } from './a.ts';", reached: [] },
         { source: "import type {\n    A,\n} from './a.ts';", reached: [] },
-        { source: "import { type A } from './a.ts';", reached: [] },
+        { source: "import { type A } from './a.ts';", reached: ['app/a.ts'] },
         { source: "import { type A, live } from './a.ts';", reached: ['app/a.ts'] },
         { source: "import type * as A from './a.ts';", reached: [] },
         { source: "import type from './a.ts';", reached: ['app/a.ts'] },

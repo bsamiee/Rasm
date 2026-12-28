@@ -1,6 +1,7 @@
 internal import Algorithms
 internal import ChartsLayout
 internal import Concurrency
+public import Interface
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
@@ -13,7 +14,7 @@ public import VectorLayout
 @MemberwiseInit(.public) public struct SeriesLayer: ChartLayer {
     @MemberwiseInit(.public) public struct Halo: Equatable, Sendable {
         public var width: Float
-        public var color: SIMD4<Float>
+        public var color: EffectColor
     }
 
     @MemberwiseInit(.public) public struct Line: Equatable, Sendable {
@@ -22,7 +23,7 @@ public import VectorLayout
         public var width: Float = 2
         public var style: VectorStrokeStyle = .standard
         public var medium: vector_medium? = nil
-        public var color: SIMD4<Float> = SIMD4(0, 0, 0, 1)
+        public var color: EffectColor = .theme(\.primaryInk)
         public var halo: Halo? = nil
     }
 
@@ -51,8 +52,8 @@ public import VectorLayout
     public var bar: Double = 3
     public var gap: Double = 1
     public var playhead: Float = 0
-    public var played: SIMD4<Float>
-    public var remaining: SIMD4<Float>
+    public var played: EffectColor
+    public var remaining: EffectColor
     public var contrast: Float = 0.35
 }
 
@@ -135,7 +136,9 @@ extension SeriesLayer {
 
     private func drawn(on page: ChartPage, graph: inout PassGraph) throws(RenderingError) -> [Pass] {
         try RenderingError.require(bands.allSatisfy { band in lines.indices.contains(band.upper) && band.lower.map(lines.indices.contains) ?? true }, .parameters)
-        let gathers = lines.contains { line in line.medium != nil || line.color.w < 1 || line.halo.map { halo in halo.color.w < 1 } ?? false }
+        let inks = lines.map { line in line.color.sRGB(in: page.context) }
+        let halos = lines.map { line in line.halo?.color.sRGB(in: page.context) }
+        let gathers = lines.contains { line in line.medium != nil } || (inks + halos.compactMap(\.self)).contains { ink in ink.w < 1 }
         let layers = (gathers ? 2 : 1) * (lines.contains { line in line.halo != nil } ? 2 : 1)
         let pieces = Int(vector_ribbon_group_limit) * Int(vector_ribbon_group_pieces) / layers
         let ribbons = lines.enumerated().map { index, line in
@@ -154,7 +157,7 @@ extension SeriesLayer {
             let paths = lines.indices.map { index in reduced.plan.path(of: UInt32(index)) }
             let drawing = VectorRibbons(
                 strokes: lines.map { line in line.stroke(widened: 0) } + lines.map { line in line.stroke(widened: line.halo?.width ?? 0, isEven: true) },
-                paints: (lines.map(\.color) + lines.map { line in line.halo?.color ?? .zero }).map(page.ink),
+                paints: (inks + halos.map { halo in halo ?? .zero }).map(page.ink),
                 joined: VectorRibbons.Joined(paths: .array(paths), joints: .buffer(joints), distances: .buffer(distances)), view: page.placement.view(nearest: 0x1p-20), page: page.sheet(of: paper),
                 heights: paper.heights, gathers: gathers)
             let parts = lines.indices.map { index in
@@ -170,7 +173,7 @@ extension SeriesLayer {
     }
 
     private func filled(_ band: Band, over buckets: any MTLBuffer, by plan: chart_buckets, on page: ChartPage) -> Pass {
-        let knots = band.colors.knots
+        let knots = band.colors.knots(in: page.context)
         var record = unsafe chart_band()
         unsafe (record.frame, record.page, record.buckets, record.scale) = (page.geometry, page.placement, plan, band.colors.scale)
         unsafe (record.upper, record.lower) = (UInt32(band.upper), band.lower.map { lower in UInt32(lower) } ?? chart_series_none)
@@ -231,8 +234,9 @@ extension WaveformLayer {
         let scale = frame.across.scale
         func bucket(_ value: Float) -> Double { Double(scale.coordinate(of: value) / reduced.plan.size - reduced.plan.first) }
         let across = ChartAxis(from: bucket(scale.lowest), to: bucket(scale.highest))
+        let (past, ahead) = (played.sRGB(in: page.context), remaining.sRGB(in: page.context))
         func layer(from low: ChartColumn, to high: ChartColumn, colored colors: (SIMD4<Float>) -> SIMD4<Float>) -> BarLayer {
-            let stops = [(0, played), (playhead, played), (playhead, remaining), (1, remaining)].map { share, color in ColorScale.Stop(share: held(share, in: 0...1), color: colors(color)) }
+            let stops = [(0, past), (playhead, past), (playhead, ahead), (1, ahead)].map { share, color in ColorScale.Stop(share: held(share, in: 0...1), color: .light(colors(color))) }
             let edge = chart_edge(corners: SIMD4(repeating: Float(bar) / 2), gap: SIMD2(Float(gap), 0), least: SIMD2(0, Float(page.pixel)))
             return BarLayer(
                 BarLayer.Rows(across: (low: .rows, high: ChartColumn.rows.shifted(by: 1)), up: (low: low, high: high), color: ChartChannel(.number(0), scale: across.scale, stops: stops)),
@@ -242,11 +246,8 @@ extension WaveformLayer {
         let height = MemoryLayout<chart_sample>.offset(of: \.up) ?? 0
         switch (try column(\.least, plus: height), try column(\.most, plus: height), try column(\.root_mean_square)) {
         case (let least?, let most?, let loudness?):
-            let peaks = layer(from: least, to: most) { color in SIMD4(color.lowHalf, SIMD2(color.z, color.w * quiet)) }
-            let loud = layer(from: .number(-frame.up.origin), to: loudness) { color in
-                let covered = color.w * quiet
-                return SIMD4(color.lowHalf, SIMD2(color.z, covered < 1 ? (color.w - covered) / (1 - covered) : 0))
-            }
+            let peaks = layer(from: least, to: most) { color in color.faded(by: quiet) }
+            let loud = layer(from: .number(-frame.up.origin), to: loudness) { color in color.faded(by: color.w * quiet < 1 ? (1 - quiet) / (1 - color.w * quiet) : 0) }
             let (low, high) = (frame.up.lowest - frame.up.origin, frame.up.highest - frame.up.origin)
             let (upright, turned) = (ChartFrame(across: across, up: ChartAxis(from: low, to: high)), ChartFrame(across: across, up: ChartAxis(from: -low, to: -high)))
             return try [(peaks, upright), (loud, upright), (loud, turned)].enumerated().map { index, member throws(RenderingError) in

@@ -11,16 +11,15 @@ from expression.extra.result import catch
 import msgspec
 
 from rasm.addons.addon import Addon
-from rasm.addons.drawing.canvas import Canvas, DrawType, GPU_OBJECTS
+from rasm.addons.drawing.canvas import Canvas, DrawType
 from rasm.addons.lifecycle.callbacks import Handler, Subscription
 from rasm.addons.registration.classes import Interface
 from rasm.addons.registration.declarations import Declarations
 from rasm.addons.registration.lifetimes import Handlers, scoped
 from rasm.addons.screens.areas import AreaQuery
 from rasm.addons.settings.attachments import Attachment
-from rasm.addons.theme import Metrics
 from rasm.datablocks.errors import BlenderReason, bpy_call
-from rasm.datablocks.evaluation.updates import UpdateKind, when_updated
+from rasm.datablocks.evaluation.updates import when_updated
 from rasm.datablocks.rna.conditions import Equals
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import BpyStruct
@@ -32,15 +31,8 @@ if TYPE_CHECKING:
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type DrawCallback = Callable[[Option[tuple[int, int]]], None]
-type RedrawTrigger = tuple[type[BpyStruct] | Attachment[bpy.types.PropertyGroup], str] | HandlerTrigger | RedrawSignal
-
-
-class HandlerTrigger(msgspec.Struct, frozen=True, kw_only=True):
-    """Redraws after data-blocks of the given types change, or on every call of an app handler without types."""
-
-    ids: tuple[type[bpy.types.ID], ...] = ()
-    changes: UpdateKind | None = None
-    handlers: Handlers = msgspec.field(default_factory=lambda: bpy.app.handlers.depsgraph_update_post)
+type RedrawTrigger = tuple[type[BpyStruct] | Attachment[bpy.types.PropertyGroup], str] | type[bpy.types.ID] | Handlers | RedrawSignal
+"""A property by its owner and name, data-blocks of a type, an event of `bpy.app.handlers`, or a signal of the extension's own."""
 
 
 class RedrawSignal:
@@ -78,10 +70,11 @@ class Overlay[S](msgspec.Struct, frozen=True, kw_only=True):
     """A drawing over every editor a query matches, or under the pointer in editors of the `cursor` space type.
 
     `read` returns the state to draw at each redraw, or nothing to draw nothing. What either function refuses or raises is logged once.
+    `triggers` name what makes it draw again.
     """
 
     area: AreaQuery
-    read: Callable[[Metrics], Outcome[Option[S]]]
+    read: Callable[[Addon, bpy.types.Context], Outcome[Option[S]]]
     draw: Callable[[S, Canvas], object]
     draw_type: DrawType = "POST_PIXEL"
     triggers: tuple[RedrawTrigger, ...] = ()
@@ -109,9 +102,9 @@ class Overlay[S](msgspec.Struct, frozen=True, kw_only=True):
                     with canvas.drawn():
                         self.draw(held, canvas)
 
-            addon.log.faults(bpy_call(space, self.read, Metrics.read()).bind(identity).bind(partial(bpy_call, space, drawn)))
+            addon.log.faults(bpy_call(space, self.read, addon, context).bind(identity).bind(partial(bpy_call, space, drawn)))
 
-        return (GPU_OBJECTS, *triggered(addon, self.triggers, refreshed)), callback
+        return triggered(addon, self.triggers, refreshed), callback
 
     def declarations(self, addon: Addon) -> Declarations:
         """Holds the draw handler. The drawing hides with the editor's own overlays unless told not to."""
@@ -166,21 +159,18 @@ def triggered(addon: Addon, triggers: tuple[RedrawTrigger, ...], refresh: Callab
                 later()
                 return Ok(None)
 
-            def held(trigger: RedrawTrigger) -> Outcome[AbstractContextManager[Outcome[None]]]:
+            def held(trigger: RedrawTrigger) -> AbstractContextManager[Outcome[None]]:
                 match trigger:
-                    case HandlerTrigger(handlers=handlers, ids=()):
-                        return Ok(Handler(handlers, deferring).held(addon))
-                    case HandlerTrigger(handlers=handlers, ids=ids, changes=changes):
-                        return Ok(Handler(handlers, when_updated(ids, deferring, changes=changes)).held(addon))
-                    case RedrawSignal() as signal:
-                        return Ok(signal.followed(refresh))
-                    case (owner, member):
-                        form: Outcome[type[BpyStruct]] = owner.bound(addon).map(lambda attached: attached.form) if isinstance(owner, Attachment) else Ok(owner)
-                        return form.bind(
-                            lambda kind: Descriptor.resolve(kind, member, bpy.types.Property).map(lambda descriptor: Subscription(kind, (descriptor.prop.identifier,), refresh).held(addon))
-                        )
+                    case RedrawSignal():
+                        return trigger.followed(refresh)
+                    case type():
+                        return Handler(bpy.app.handlers.depsgraph_update_post, when_updated((trigger,), deferring)).held(addon)
+                    case tuple():
+                        return Subscription(trigger[0], (trigger[1],), refresh).held(addon)
+                    case event:
+                        return Handler(event, deferring).held(addon)
 
-            yield accumulated(held(trigger).bind(stack.enter_context) for trigger in triggers).map(lambda _: None)
+            yield accumulated(stack.enter_context(held(trigger)) for trigger in triggers).map(lambda _: None)
 
     attachments = tuple(trigger[0] for trigger in triggers if isinstance(trigger, tuple) and isinstance(trigger[0], Attachment))
     return (*attachments, Interface(opened))
@@ -188,4 +178,4 @@ def triggered(addon: Addon, triggers: tuple[RedrawTrigger, ...], refresh: Callab
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["HandlerTrigger", "Overlay", "RedrawSignal", "RedrawTrigger", "triggered"]
+__all__ = ["Overlay", "RedrawSignal", "RedrawTrigger", "triggered"]

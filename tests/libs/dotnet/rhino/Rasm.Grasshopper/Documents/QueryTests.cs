@@ -1,12 +1,7 @@
-using System.Runtime.InteropServices;
-using System.Runtime.Versioning;
-using Eto.Drawing;
 using Grasshopper2.Doc;
 using Grasshopper2.Extensions;
 using Grasshopper2.Parameters;
 using Grasshopper2.Parameters.Special;
-using Grasshopper2.UI.Flex;
-using Grasshopper2.UI.Skinning;
 using Grasshopper2.Undo;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Tests.Components;
@@ -23,79 +18,40 @@ public sealed class QueryTests {
         => RhinoHost.RunAsync((
             from graph in Definition.With<Subtraction>()
             let outlet = graph.Component.Parameters.Output(0)
-            let gate = new Relay()
-            let behind = new Relay()
-            let bypass = new Relay()
+            let gate = new Relay { UserName = "gate" }
+            let behind = new Relay { UserName = "behind" }
+            let bypass = new Relay { UserName = "bypass" }
             from wired in IO.lift(() => {
-                Assert.All([gate, behind, bypass], item => Assert.True(graph.Document.Objects.Add(item)));
-                Assert.True(Connections.Connect(outlet, gate, ActionList.Empty));
-                Assert.True(Connections.Connect(outlet, bypass, ActionList.Empty));
-                Assert.True(Connections.Connect(gate, behind, ActionList.Empty));
-                Assert.True(Connections.Connect(behind, graph.Component.Parameters.Input(0), ActionList.Empty));
+                Assert.All([gate, behind, bypass], relay => Assert.True(graph.Document.Objects.Add(relay)));
+                Assert.All(Seq<(IParameter Source, IParameter Target)>((outlet, gate), (outlet, bypass), (gate, behind), (behind, graph.Component.Parameters.Input(0))),
+                    static wire => Assert.True(Connections.Connect(wire.Source, wire.Target, ActionList.Empty)));
             })
             let start = new ObjectQuery(outlet)
-            let downstream = start.Related(Relationship.Outputs)
+            let found = fun((ObjectQuery query) => toSeq(query.Find(graph.Document).Map(static item => item.UserName).Order(StringComparer.Ordinal)).Strict())
             from observed in IO.lift(() => {
-                Assert.Empty(start.Related(Relationship.Outputs, depth: 0).Find(graph.Document));
-                Assert.Equal(new[] { gate.InstanceId, bypass.InstanceId }.Order(),
-                    start.Related(Relationship.Outputs, depth: 1).Find(graph.Document).Select(static item => item.InstanceId).Order());
-                Assert.Same(bypass, Assert.Single(start.Related(Relationship.Outputs, through: item => item != gate).Find(graph.Document)));
-                Assert.Same(behind, Assert.Single(start.Related(Relationship.Inputs, depth: 1).Find(graph.Document)));
-                Assert.Equal(new[] { gate.InstanceId, bypass.InstanceId, behind.InstanceId }.Order(),
-                    downstream.Find(graph.Document).Select(static item => item.InstanceId).Order());
+                Assert.Empty(found(start.Related(Relationship.Outputs, depth: 0)));
+                Assert.Equal(["bypass", "gate"], found(start.Related(Relationship.Outputs, depth: 1)));
+                Assert.Equal(["behind", "bypass", "gate"], found(start.Related(Relationship.Outputs)));
+                Assert.Equal(["bypass"], found(start.Related(Relationship.Outputs, through: item => item != gate)));
+                Assert.Equal(["behind"], found(start.Related(Relationship.Inputs, depth: 1)));
             })
             select unit).Bracket().OnMainThread);
-
-    public static TheoryData<SelectionMode, int, int[]> Transitions
-        => new() {
-            { SelectionMode.Promote, 3, [1, 2, 5] },
-            { SelectionMode.Include, 2, [0, 1, 2, 5] },
-            { SelectionMode.Exclude, 1, [0] },
-            { SelectionMode.Inverse, 3, [0, 2, 5] },
-        };
 
     [Theory]
-    [MemberData(nameof(Transitions))]
+    [InlineData(SelectionMode.Promote, 3, new[] { 1, 2, 5 })]
+    [InlineData(SelectionMode.Include, 2, new[] { 0, 1, 2, 5 })]
+    [InlineData(SelectionMode.Exclude, 1, new[] { 0 })]
+    [InlineData(SelectionMode.Inverse, 3, new[] { 0, 2, 5 })]
     public Task SelectionCountsOnlyChangedObjectsEvenWhenBothQueriesFindTheSameMember(SelectionMode mode, int changes, int[] selected)
         => RhinoHost.RunAsync((
-            from document in GrasshopperHost.Inert
-            let rows = new[] {
-                new Relay { UserName = "bay-10" }, new Relay { UserName = "bay-1" }, new Relay { UserName = "end" },
-                new Relay { UserName = "bay-3" }, new Relay { UserName = "bay-4" }, new Relay { UserName = "bay-2" },
-            }
-            from placed in IO.lift(() => {
-                Assert.All(rows, row => Assert.True(document.Objects.Add(row)));
-                rows[0].Selection = ObjectSelection.Selected;
-                rows[1].Selection = ObjectSelection.Selected;
-            })
-            let matching = ObjectQuery.Matching("BAY-?") & ObjectQuery.Everything.Where(item => item != rows[4])
-            let included = matching | new ObjectQuery(Seq(rows[1].InstanceId, rows[1].InstanceId, rows[2].InstanceId))
-            from changed in (included - new ObjectQuery(rows[3])).Select(document, mode)
+            from graph in RelayGraph.Of(Seq("bay-10", "bay-1", "end", "bay-3", "bay-4", "bay-2").Map(static name => new Relay { UserName = name }).Strict())
+            from prior in IO.lift(() => Assert.All([0, 1], at => graph[at].Selection = ObjectSelection.Selected))
+            let matching = ObjectQuery.Matching("BAY-?") & ObjectQuery.Everything.Where(item => item != graph[4])
+            let included = matching | new ObjectQuery(Seq(graph[1].InstanceId, graph[1].InstanceId, graph[2].InstanceId))
+            from changed in (included - new ObjectQuery(graph[3])).Select(graph.Document, mode)
             from observed in IO.lift(() => {
                 Assert.Equal(changes, changed);
-                Assert.Equal(selected, rows.Index().Where(static pair => pair.Item.Selected).Select(static pair => pair.Index));
-            })
-            select unit).Bracket().OnMainThread);
-
-    [Fact]
-    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
-    public Task ReversingAWindowIncludesThePartlyCoveredObjectButNotItsNeighbour()
-        => RhinoHost.RunAsync((
-            from document in GrasshopperHost.Inert
-            let relay = new Relay()
-            let other = new Relay()
-            from added in IO.lift(() => {
-                Assert.True(document.Objects.Add(relay, new PointF(100, 100)));
-                Assert.True(document.Objects.Add(other, new PointF(600, 600)));
-                relay.Attributes.Layout(Shape.Default);
-                other.Attributes.Layout(Shape.Default);
-            })
-            let box = relay.Attributes.Bounds
-            let start = new PointF(box.Left - 1, box.Top - 1)
-            let end = new PointF(box.Center.X, box.Bottom + 1)
-            from observed in IO.lift(() => {
-                Assert.Empty(ObjectQuery.Within(new WindowSelection(start).Adapt(end)).Find(document));
-                Assert.Same(relay, Assert.Single(ObjectQuery.Within(new WindowSelection(end).Adapt(start)).Find(document)));
+                Assert.Equal(selected, Enumerable.Range(0, graph.Relays.Count).Where(at => graph[at].Selected));
             })
             select unit).Bracket().OnMainThread);
 }

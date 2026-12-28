@@ -1,5 +1,6 @@
 """A finish kept outside a scene, with the working space its colors were picked in."""
 
+from collections.abc import Mapping
 from contextlib import ExitStack
 from functools import partial
 import os
@@ -10,7 +11,6 @@ from typing import Final, final, Self
 
 import bpy
 from expression import Error, Ok
-from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 import numpy
@@ -19,7 +19,7 @@ import PyOpenColorIO
 
 from rasm.compositing.color.working_space import converted
 from rasm.compositing.effects.catalog import EffectCatalog, SceneEffects
-from rasm.compositing.effects.declaration import Entry
+from rasm.compositing.effects.declaration import CompositorRecord, Entry
 from rasm.compositing.operations.blending import Blend
 from rasm.compositing.preparation.render import StagedRender
 from rasm.compositing.stacks.layers import Adjustment, IMAGE_OUTPUT, LayerStack, RenderPass, StackLayer
@@ -32,10 +32,11 @@ from rasm.rasters.color.processors import space_processor
 from rasm.rasters.files.buffers import pixels
 from rasm.rasters.files.images import ImageFile
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
-from rasm.records.transactions import unwrap
+from rasm.records.fields import Name
+from rasm.records.transactions import commit, unwrap
 from rasm.render.capture.color_origins import origin_space, output_origin
 from rasm.render.compositor_effects import Enabled
-from rasm.render.execution.render import RenderCall
+from rasm.render.execution.render import private, RenderCall
 from rasm.render.execution.replay import COLOR_PASS, LayerPasses, Tile
 from rasm.render.formats import OutputFormat
 
@@ -46,9 +47,50 @@ PICTURE: Final = "Picture"
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
+type Finish = SceneLook | LayerStack | StackLayer | Entry
+
+
 @final
-class Look[T: LayerStack | StackLayer | Entry](msgspec.Struct, frozen=True, kw_only=True):
-    """A stack, a layer or an effect with every value it holds, as a file or a preset keeps it.
+class SceneLook[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
+    """Everything that finishes a scene: its effects by name in stack order, and the layer stack that runs with the evaluations it runs in."""
+
+    effects: Mapping[Name, Entry[R]] = {}
+    stack: LayerStack[R] | None = None
+    enables: frozenset[Enabled] = frozenset(Enabled)
+
+    @property
+    def entries(self) -> tuple[Entry[R], ...]:
+        """Every effect, those of the layer stack first."""
+        layers = () if self.stack is None else self.stack.layers
+        return (*(entry for layer in layers for entry in layer.effects), *self.effects.values())
+
+    @classmethod
+    def read(cls, effects: SceneEffects, /) -> "Outcome[SceneLook]":
+        """Reads what finishes a scene, as the artist left it."""
+        stack = SceneStacks(effects).find().to_option().to_optional()
+        layers: Outcome[LayerStack | None] = Ok(None) if stack is None else stack.read()
+        return combined(effects.read(), layers).map(lambda held, found: SceneLook(effects=held, stack=found, enables=frozenset(Enabled) if stack is None else Enabled.read(stack.owner)))
+
+    def write(self, effects: SceneEffects, /, *, files: bool = True, scope: ExitStack | None = None) -> Outcome[bool]:
+        """Gives a scene this finish in place of its own, answering whether anything changed.
+
+        An effect or a layer that keeps its name or key keeps its keyframes. Effects the look lacks go once the rest is in place, which no scope takes back.
+
+        Returns:
+            Whether anything changed, or a fault that leaves the scene as it was.
+        """
+        stacks, stack = SceneStacks(effects), LayerStack() if self.stack is None else self.stack
+        with ExitStack() as rollback:
+            layered = partial(stacks.write, stack, enables=self.enables, files=files, scope=rollback) if stack.layers or stacks.entries() else lambda: Ok(False)
+            placed = effects.write(self.effects, scope=rollback).bind(lambda wrote: layered().map(lambda changed: wrote or changed))
+            done = commit(placed, rollback, scope)
+        leaving = tuple(held.owner.name for held in effects.entries() if held.owner.name not in self.effects)
+        return done.bind(lambda wrote: accumulated(map(effects.remove, leaving)).map(lambda _: wrote or bool(leaving)))
+
+
+@final
+class Look[T: Finish](msgspec.Struct, frozen=True, kw_only=True):
+    """The finish of a scene, a stack, a layer or an effect with every value it holds, as a file or a preset keeps it.
 
     `working_space` is the interop ID of the colorspace its colors are in, linear Rec.709 unless stated.
     """
@@ -62,14 +104,14 @@ class Look[T: LayerStack | StackLayer | Entry](msgspec.Struct, frozen=True, kw_o
         return cls(content=content, working_space=bpy.data.colorspace.working_space_interop_id)
 
     @staticmethod
-    def form(catalog: EffectCatalog, content: type[T], /) -> GenericAlias:
-        """Returns the type a decoder reads a look of a catalog's effects as."""
-        return GenericAlias(Look, (GenericAlias(content, (catalog.form,)),))
+    def decoder[C: Finish](catalog: EffectCatalog, content: type[C], /) -> "msgspec.json.Decoder[Look[C]]":
+        """Returns the decoder of looks over a catalog's effects, which presets take as it is."""
+        return msgspec.json.Decoder(GenericAlias(Look, (GenericAlias(content, (catalog.form,)),)))
 
-    @classmethod
-    def decode(cls, raw: bytes, catalog: EffectCatalog, content: type[T], /) -> Outcome[Self]:
+    @staticmethod
+    def decode[C: Finish](raw: bytes, catalog: EffectCatalog, content: type[C], /) -> "Outcome[Look[C]]":
         """Reads the JSON `encode` wrote, a fault for text no look of these effects has."""
-        return catch(msgspec.json.Decoder(cls.form(catalog, content)).decode, exception=msgspec.DecodeError)(raw).map_error(partial(Fault.of, Reason.UNREADABLE, cls))
+        return catch(Look.decoder(catalog, content).decode, exception=msgspec.DecodeError)(raw).map_error(partial(Fault.of, Reason.UNREADABLE, Look))
 
     def encode(self) -> bytes:
         """Writes the look as JSON that a caller can put inside a file of its own."""
@@ -106,30 +148,38 @@ class Look[T: LayerStack | StackLayer | Entry](msgspec.Struct, frozen=True, kw_o
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _pictorial(content: LayerStack | StackLayer | Entry, /) -> Outcome[LayerStack | Entry]:
+def _pictorial(content: Finish, /) -> Outcome[SceneLook]:
     """Returns a finish as a picture alone can show it, or a fault for each layer and effect that reads more of a render."""
-    layers = () if isinstance(content, Entry) else content.layers if isinstance(content, LayerStack) else (content,)
-    entries = (content,) if isinstance(content, Entry) else tuple(entry for layer in layers for entry in layer.effects)
+    match content:
+        case SceneLook():
+            look = content
+        case Entry():
+            look = SceneLook(effects={PICTURE: msgspec.structs.replace(content, enables=frozenset(Enabled))})
+        case StackLayer():
+            look = SceneLook(stack=LayerStack((content,)))
+        case LayerStack():
+            look = SceneLook(stack=content)
+    layers = () if look.stack is None else look.stack.layers
     pictures = tuple(layer for layer in layers if isinstance(layer.source, RenderPass) and layer.source.output == IMAGE_OUTPUT)
     refused = partial(Fault.of, Reason.OUTSIDE, "A finished picture")
     others = (layer for layer in layers if layer not in pictures and not isinstance(layer.source, Adjustment))
-    reading = (entry for entry in entries if (request := entry.record.requested) is not None and (request.passes or request.engines))
+    reading = (entry for entry in look.entries if (request := entry.record.requested) is not None and (request.passes or request.engines))
     faults = (
         *(Error(refused(layer.name, member="layers that read the picture of a view layer")) for layer in others),
         *(Error(refused(type(entry.record), member="effects that read no render pass")) for entry in reading),
     )
-    beneath = () if pictures else (StackLayer(PICTURE, RenderPass(layer=PICTURE)),)
-    return accumulated(faults).map(lambda _: content if isinstance(content, Entry) else LayerStack((*beneath, *layers)))
+    beneath = () if pictures or not layers else (StackLayer(PICTURE, RenderPass(layer=PICTURE)),)
+    return accumulated(faults).map(lambda _: msgspec.structs.replace(look, stack=LayerStack((*beneath, *layers)) if layers else None))
 
 
 def _graded(
-    image: ImageFile, catalog: EffectCatalog, config: PyOpenColorIO.Config, namespace: str, frame: int, content: LayerStack | Entry, linear: PyOpenColorIO.CPUProcessor, /
+    image: ImageFile, catalog: EffectCatalog, config: PyOpenColorIO.Config, namespace: str, frame: int, look: SceneLook, linear: PyOpenColorIO.CPUProcessor, /
 ) -> Outcome[ImageFile]:
     """Renders a scene whose view layers answer with the picture, under the finish, and reads what it wrote."""
     height, width = image.pixels.shape[:2]
     aspect = image.header.get_float_attribute("PixelAspectRatio", 1.0)
     tile = Tile(planes=((COLOR_PASS, image.transformed(linear, PyOpenColorIO.ROLE_SCENE_LINEAR).rgba()),))
-    sources = () if isinstance(content, Entry) else tuple(layer.source.layer for layer in content.layers if isinstance(layer.source, RenderPass))
+    sources = () if look.stack is None else tuple(layer.source.layer for layer in look.stack.layers if isinstance(layer.source, RenderPass))
     names = tuple(dict.fromkeys(sources or (PICTURE,)))
     passes = dict.fromkeys(names, LayerPasses(passes=(COLOR_PASS,), tiles=lambda _: (Ok(tile),)))
     before = frozenset(block.session_uid for block in bpy.data.all_ids)
@@ -138,9 +188,11 @@ def _graded(
         scope.callback(lambda: unwrap(remove_ids(tuple(block for block in bpy.data.all_ids if block.session_uid not in before))))
         target = Path(folder, "graded.exr")
         scene, camera = bpy.data.scenes.new(PICTURE), bpy.data.objects.new(PICTURE, bpy.data.cameras.new(PICTURE))
+        scope.enter_context(private(scene))
         scene.collection.objects.link(camera)
         scene.view_layers[0].name = names[0]
-        seq.iter(scene.view_layers.new)(names[1:])
+        for name in names[1:]:
+            scene.view_layers.new(name)
         settings: dict[str, Value | BpyStruct] = {
             "camera": camera,
             "frame_current": frame,
@@ -157,21 +209,18 @@ def _graded(
             **OutputFormat.lossless().members("render.image_settings"),
         }
 
-        def placed() -> Outcome[object]:
-            effects = SceneEffects(scene, catalog, namespace)
-            return effects.place(msgspec.structs.replace(content, enables=frozenset(Enabled))) if isinstance(content, Entry) else SceneStacks(effects).add(content, files=False)
-
         def read() -> Outcome[ImageFile]:
             left = output_origin(config, (entry for entry in scene.compositor_effects if entry.enable_for_render)).bind(partial(origin_space, config))
-            space = left.to_result_with(partial(Fault.of, Reason.ABSENT, type(content), member="colorspace of its result"))
+            space = left.to_result_with(partial(Fault.of, Reason.ABSENT, SceneLook, member="colorspace of its result"))
             shown = slice(None) if image.alpha_channel is not None else slice(3)
             return combined(space, pixels(OpenImageIO.ImageBuf(str(target)))).map(lambda name, values: msgspec.structs.replace(image, pixels=values[..., shown], colorspace=name))
 
         call = RenderCall(write=True, passes=lambda _scene, _frame: Ok(passes))
-        return write(scene, settings).bind(lambda _: placed()).bind(lambda _: StagedRender(catalog=catalog).render(scene, call, namespace=namespace)).bind(lambda _: read())
+        placed = write(scene, settings).bind(lambda _: look.write(SceneEffects(scene, catalog, namespace), files=False))
+        return placed.bind(lambda _: StagedRender(catalog=catalog).render(scene, call, namespace=namespace)).bind(lambda _: read())
 
 
-def _stored(content: LayerStack | StackLayer | Entry, /) -> object:
+def _stored(content: Finish, /) -> object:
     """Values of a finish as Blender stores them, without the keys a stack gives and with what an entry leaves open filled in."""
 
     def filled(entry: Entry) -> Entry:
@@ -188,10 +237,11 @@ def _stored(content: LayerStack | StackLayer | Entry, /) -> object:
             case _:
                 return value
 
-    layers = content.layers if isinstance(content, LayerStack) else (content,)
-    return tuple(held(msgspec.to_builtins(filled(part) if isinstance(part, Entry) else msgspec.structs.replace(part, _effects=tuple(map(filled, part.effects))))) for part in layers)
+    layers = () if not isinstance(content, SceneLook) or content.stack is None else content.stack.layers
+    parts = (*content.effects.values(), *layers) if isinstance(content, SceneLook) else content.layers if isinstance(content, LayerStack) else (content,)
+    return tuple(held(msgspec.to_builtins(filled(part) if isinstance(part, Entry) else msgspec.structs.replace(part, _effects=tuple(map(filled, part.effects))))) for part in parts)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Look"]
+__all__ = ["Look", "SceneLook"]

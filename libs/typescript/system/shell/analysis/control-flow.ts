@@ -1,10 +1,11 @@
 import { Combiner, Data, Effect, HashMap, Iterable, Option, Predicate } from 'effect';
+import type { AnalysisContext } from '#/analysis/context';
 import { Parameter } from '#/evaluation/parameter';
 import { Scope } from '#/evaluation/scope';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const scopes = Option.makeReducer(Combiner.make((left: Scope, right: Scope) => left.join(right)));
+const outcomes = Option.makeReducer(Combiner.make((left: AnalysisContext, right: AnalysisContext) => left.join(right)));
 const succeeded = Parameter.of('0');
 const failed = Parameter.of('1');
 
@@ -12,82 +13,84 @@ const failed = Parameter.of('1');
 
 type End = 'zero' | 'nonzero' | 'returns' | 'exits' | { readonly _tag: 'breaks' | 'continues'; readonly level: number };
 
-class ControlFlow extends Data.Class<{ readonly ends: HashMap.HashMap<End, Scope> }> {
+class ControlFlow extends Data.Class<{ readonly ends: HashMap.HashMap<End, AnalysisContext> }> {
     static readonly none = new ControlFlow({ ends: HashMap.empty() });
 
-    static of(end: End, scope: Scope): ControlFlow {
-        return new ControlFlow({ ends: HashMap.make([end, scope]) });
+    static of(end: End, context: AnalysisContext): ControlFlow {
+        return new ControlFlow({ ends: HashMap.make([end, context]) });
     }
 
-    static succeed(scope: Scope): ControlFlow {
-        return ControlFlow.of('zero', scope.withStatus(succeeded));
+    static succeed(context: AnalysisContext, scope = context.scope): ControlFlow {
+        return ControlFlow.of('zero', context.with({ scope: scope.withStatus(succeeded) }));
     }
 
-    static fail(scope: Scope, status = Scope.failed): ControlFlow {
-        return ControlFlow.of('nonzero', scope.withStatus(status));
+    static fail(context: AnalysisContext, status = Scope.failed): ControlFlow {
+        return ControlFlow.of('nonzero', context.with({ scope: context.scope.withStatus(status) }));
     }
 
-    static unknownStatus(scope: Scope): ControlFlow {
-        return ControlFlow.join([ControlFlow.succeed(scope), ControlFlow.fail(scope)]);
+    static unknownStatus(context: AnalysisContext, scope = context.scope): ControlFlow {
+        const after = scope === context.scope ? context : context.with({ scope });
+        return ControlFlow.join([ControlFlow.succeed(after), ControlFlow.fail(after)]);
     }
 
-    static decide(truth: Option.Option<boolean>, scope: Scope): ControlFlow {
-        return Option.match(truth, { onNone: () => ControlFlow.unknownStatus(scope), onSome: (holds) => (holds ? ControlFlow.succeed(scope) : ControlFlow.fail(scope, failed)) });
+    static decide(truth: Option.Option<boolean>, context: AnalysisContext): ControlFlow {
+        return Option.match(truth, { onNone: () => ControlFlow.unknownStatus(context), onSome: (holds) => (holds ? ControlFlow.succeed(context) : ControlFlow.fail(context, failed)) });
     }
 
-    static fromStatus(scope: Scope): ControlFlow {
-        return Option.match(scope.succeeded, { onNone: () => ControlFlow.unknownStatus(scope), onSome: (holds) => ControlFlow.of(holds ? 'zero' : 'nonzero', scope) });
+    static fromStatus(context: AnalysisContext): ControlFlow {
+        return Option.match(context.scope.succeeded, { onNone: () => ControlFlow.unknownStatus(context), onSome: (holds) => ControlFlow.of(holds ? 'zero' : 'nonzero', context) });
     }
 
-    // --- [SCOPES]
+    // --- [OUTCOMES]
 
     static join(flows: Iterable<ControlFlow>): ControlFlow {
-        return Iterable.reduce(flows, ControlFlow.none, (left, right) => (HashMap.isEmpty(left.ends) ? right : new ControlFlow({ ends: HashMap.reduce(right.ends, left.ends, (ends, scope, end) => HashMap.modifyAt(ends, end, (prior) => scopes.combine(prior, Option.some(scope)))) })));
+        const entries = Iterable.flatMap(flows, (flow) => flow.ends);
+        return new ControlFlow({ ends: Iterable.reduce(entries, ControlFlow.none.ends, (ends, [end, context]) => HashMap.modifyAt(ends, end, (prior) => outcomes.combine(prior, Option.some(context)))) });
     }
 
-    reach(...ends: readonly End[]): Option.Option<Scope> {
-        return scopes.combineAll(ends.length === 0 ? Iterable.map(HashMap.values(this.ends), Option.some) : ends.map((end) => HashMap.get(this.ends, end)));
+    reach(...ends: readonly End[]): Option.Option<AnalysisContext> {
+        return outcomes.combineAll(ends.length === 0 ? Iterable.map(HashMap.values(this.ends), Option.some) : ends.map((end) => HashMap.get(this.ends, end)));
     }
 
-    map(change: (scope: Scope, end: End) => Scope): ControlFlow {
+    map(change: (context: AnalysisContext, end: End) => AnalysisContext): ControlFlow {
         return new ControlFlow({ ends: HashMap.map(this.ends, change) });
     }
 
     // --- [TRANSITIONS]
 
-    route(arms: Readonly<Partial<Record<Extract<End, string>, (scope: Scope) => ControlFlow>>>): ControlFlow {
-        return ControlFlow.join(Iterable.map(this.ends, ([end, scope]) => (Predicate.isString(end) ? arms[end]?.(scope) : undefined) ?? ControlFlow.of(end, scope)));
+    route(arms: Readonly<Partial<Record<Extract<End, string>, (context: AnalysisContext) => ControlFlow>>>): ControlFlow {
+        return ControlFlow.join(Iterable.map(this.ends, ([end, context]) => (Predicate.isString(end) ? arms[end]?.(context) : undefined) ?? ControlFlow.of(end, context)));
     }
 
     without(...ends: readonly End[]): ControlFlow {
         return new ControlFlow({ ends: HashMap.removeMany(this.ends, ends) });
     }
 
-    follow<E, R>(next: (scope: Scope) => Effect.Effect<ControlFlow, E, R>, ...ends: readonly End[]): Effect.Effect<ControlFlow, E, R> {
+    follow<E, R>(next: (context: AnalysisContext) => Effect.Effect<ControlFlow, E, R>, ...ends: readonly End[]): Effect.Effect<ControlFlow, E, R> {
         return Option.match(this.reach(...ends), {
             onNone: () => Effect.succeed(this),
-            onSome: (scope) => {
+            onSome: (context) => {
                 const remaining = this.without(...ends);
-                return HashMap.isEmpty(remaining.ends) ? next(scope) : Effect.map(next(scope), (flow) => ControlFlow.join([remaining, flow]));
+                return HashMap.isEmpty(remaining.ends) ? next(context) : Effect.map(next(context), (flow) => ControlFlow.join([remaining, flow]));
             },
         });
     }
 
-    branch<E, R>(zero: (scope: Scope) => Effect.Effect<ControlFlow, E, R>, nonzero: (scope: Scope) => Effect.Effect<ControlFlow, E, R>): Effect.Effect<ControlFlow, E, R> {
+    branch<E, R>(zero: (context: AnalysisContext) => Effect.Effect<ControlFlow, E, R>, nonzero: (context: AnalysisContext) => Effect.Effect<ControlFlow, E, R>): Effect.Effect<ControlFlow, E, R> {
         const follow = (end: End, arm: typeof zero) => Option.match(HashMap.get(this.ends, end), { onNone: () => Effect.succeed(ControlFlow.none), onSome: arm });
         return Effect.zipWith(follow('zero', zero), follow('nonzero', nonzero), (met, unmet) => ControlFlow.join([this.without('zero', 'nonzero'), met, unmet]));
     }
 
     negate(): ControlFlow {
-        return this.route({ zero: (scope) => ControlFlow.fail(scope, failed), nonzero: ControlFlow.succeed });
+        return this.route({ zero: (context) => ControlFlow.fail(context, failed), nonzero: ControlFlow.succeed });
     }
 
     settleStatus(end: End): ControlFlow {
-        return Option.match(HashMap.get(this.ends, end), { onNone: () => this, onSome: (scope) => ControlFlow.join([this.without(end), ControlFlow.fromStatus(scope)]) });
+        return Option.match(HashMap.get(this.ends, end), { onNone: () => this, onSome: (context) => ControlFlow.join([this.without(end), ControlFlow.fromStatus(context)]) });
     }
 
-    contain(outer: Scope): ControlFlow {
-        return ControlFlow.join(Iterable.map(HashMap.values(this.ends), ({ status }) => ControlFlow.fromStatus(outer.withStatus(status))));
+    contain(outer: AnalysisContext): ControlFlow {
+        return ControlFlow.join(Iterable.map(HashMap.values(this.ends), (after) => ControlFlow.fromStatus(outer.inherit(after).with({ scope: outer.scope.withStatus(after.scope.status) }))));
     }
 }
 

@@ -1,26 +1,23 @@
-"""A watcher's status poll while the machines of a run finish frames."""
+"""Status of a queue, which its panel reads again for every redraw while machines finish frames."""
 
 import datetime
 import hashlib
 from pathlib import Path
 
-from expression import Some
 import msgspec
-import pytest
 
 from rasm.render_jobs.queues.files import QueueFiles
-from rasm.render_jobs.queues.inventory import FixedCamera, Frames, Job, RenderQueue, Task
-from rasm.render_jobs.queues.progress import Forecast, Progress, Rendered
-from rasm.testing.bench import BenchmarkFixture, counted, digest_bytes, traced
+from rasm.render_jobs.queues.jobs import Frames, Job, JobCamera, RenderQueue, Task
+from rasm.render_jobs.queues.progress import Progress, Rendered
+from rasm.testing.bench import BenchmarkFixture, digest_bytes, traced
 from rasm.testing.outcomes import settled
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("shots,count", [(12, 48), (48, 120)], ids=("shots=12-frames=48", "shots=48-frames=120"))
-def test_render_progress_poll(benchmark: BenchmarkFixture, tmp_path: Path, shots: int, count: int) -> None:
-    """Read the queue and its run and forecast a mix of finished, active and queued shots."""
-    camera = FixedCamera(camera="Camera")
+def test_render_progress_poll(benchmark: BenchmarkFixture, tmp_path: Path) -> None:
+    """Read the queue and its run and forecast 48 shots of 120 frames, a third finished, a third begun and a third waiting."""
+    shots, count, camera = 48, 120, JobCamera(camera="Camera")
     start, step = 1001, 2
     frames = tuple(range(start, start + count * step, step))
     samples = tuple(16 << (shot % 3) for shot in range(shots))
@@ -56,15 +53,14 @@ def test_render_progress_poll(benchmark: BenchmarkFixture, tmp_path: Path, shots
     settled(file.progress.write(Progress(finished=finished)))
     now = datetime.datetime(2026, 12, 1, 12, tzinfo=datetime.UTC)
 
-    def poll() -> tuple[tuple[Task, ...], Forecast]:
+    def poll() -> tuple[tuple[Task, ...], datetime.datetime]:
         watched = settled(file.watch())
-        (forecast,) = watched.progress.forecast(watched.queue, now).to_list()
-        return watched.progress.remaining(watched.queue), forecast
+        (finish,) = watched.progress.forecast(watched.queue, now).to_list()
+        return watched.progress.remaining(watched.queue), finish
 
-    remaining, forecast = benchmark(poll)
+    remaining, finish = benchmark(poll)
     expected = tuple(Task(job=queue.keys[shot], frame=frame) for shot, done in enumerate(completed) for frame in frames[done:])
     left = datetime.timedelta(seconds=sum(samples[queue.keys.index(task.job)] for task in expected))
     assert remaining == expected
-    assert abs(forecast.left - left) < datetime.timedelta(milliseconds=1)
-    assert forecast.finish == Some(now + forecast.left)
-    benchmark.extra_info.update(digest=digest_bytes(msgspec.json.encode(remaining)), **counted(poll, calls=4), **traced(poll))
+    assert abs(finish - now - left) < datetime.timedelta(milliseconds=1)
+    benchmark.extra_info.update(digest=digest_bytes(msgspec.json.encode(remaining)), **traced(poll))

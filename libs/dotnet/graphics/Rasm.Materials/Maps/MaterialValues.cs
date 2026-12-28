@@ -17,13 +17,14 @@ public closed record MapPlacement((WrapMode Across, WrapMode Down) Edges) {
 }
 
 public sealed record MaterialValues {
-    public static MaterialValues Empty { get; } = new(material_texel.Unformed, default);
+    public static MaterialValues Empty { get; } = new(material_texel.Unformed, default, default);
 
     public material_texel Texel { get; }
     internal HashSet<int> Lanes { get; }
+    internal HashSet<int> Varying { get; }
 
-    private MaterialValues(material_texel texel, HashSet<int> lanes)
-        => (Texel, Lanes) = (lanes.Contains((int)material_property.coat_height) ? texel : texel with { coat_height = texel.height }, lanes);
+    private MaterialValues(material_texel texel, HashSet<int> lanes, HashSet<int> varying)
+        => (Texel, Lanes, Varying) = (lanes.Contains((int)material_property.coat_height) ? texel : texel with { coat_height = texel.height }, lanes, varying);
 
     // --- [CREATION]
 
@@ -36,7 +37,8 @@ public sealed record MaterialValues {
     public static MaterialValues Of(material_texel least, material_texel most) {
         float[] low = MaterialTexels.Floats(ref least).ToArray();
         float[] high = MaterialTexels.Floats(ref most).ToArray();
-        return new(least, toHashSet(Enumerable.Range(0, low.Length).Where(lane => low[lane] == high[lane])));
+        ILookup<bool, int> lanes = Enumerable.Range(0, low.Length).ToLookup(lane => low[lane] == high[lane]);
+        return new(least, toHashSet(lanes[true]), toHashSet(lanes[false]));
     }
 
     // --- [STATEMENTS]
@@ -53,20 +55,25 @@ public sealed record MaterialValues {
 
     // --- [CHANGES]
 
-    public MaterialValues With(material_property property, ReadOnlySpan<float> values) => new(Texel.With(property, values), Lanes.TryAddRange(property.Lanes));
+    public MaterialValues With(material_property property, ReadOnlySpan<float> values) => new(Texel.With(property, values), Lanes.TryAddRange(property.Lanes), Varying.RemoveRange(property.Lanes));
 
     public MaterialValues With(material_property property, int lane, float value) {
         material_texel texel = Texel;
         MaterialTexels.At(ref texel, property.Channel)[lane] = value;
-        return new(texel, Lanes.TryAdd((int)property + lane));
+        return new(texel, Lanes.TryAdd((int)property + lane), Varying.Remove((int)property + lane));
     }
 
     public MaterialValues With(material_property property, LaneRange range)
-        => toSeq(Enumerable.Range(0, property.Channel.Lanes)).Fold(this, (held, lane) => range.Constant(lane).Fold(held, (stated, value) => stated.With(property, lane, value)));
+        => toSeq(Enumerable.Range(0, property.Channel.Lanes)).Fold(this, (held, lane) => range.Constant(lane).Match(
+            Some: value => held.With(property, lane, value),
+            None: () => new MaterialValues(held.Texel, held.Lanes.Remove((int)property + lane), held.Varying.TryAdd((int)property + lane))));
 
-    internal MaterialValues Mapped(material_property property, Func<Vector4, Vector4> value) => new(Texel.With(property, value(Texel.Values(property))), Lanes);
+    internal MaterialValues Mapped(material_property property, Func<Vector4, Vector4> value) => new(Texel.With(property, value(Texel.Values(property))), Lanes, Varying);
 
-    internal MaterialValues Without(material_property property) => new(Texel.With(property, property.Channel.Unformed.AsSpan()), Lanes.RemoveRange(property.Lanes));
+    internal MaterialValues Without(material_property property) => new(Texel.With(property, property.Channel.Unformed.AsSpan()), Lanes.RemoveRange(property.Lanes), Varying.RemoveRange(property.Lanes));
 
-    internal MaterialValues Shared(MaterialValues other) => new(Texel, Lanes.Intersect(other.Lanes).Intersect(Of(Texel, other.Texel).Lanes));
+    internal MaterialValues Shared(MaterialValues other) {
+        MaterialValues both = Of(Texel, other.Texel);
+        return new(Texel, Lanes.Intersect(other.Lanes).Intersect(both.Lanes), Varying.TryAddRange(other.Varying).TryAddRange(both.Varying));
+    }
 }

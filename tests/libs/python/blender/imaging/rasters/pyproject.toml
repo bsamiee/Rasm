@@ -6,7 +6,6 @@ version = "0.1.0"
 
 dependencies = [
     "av",
-    "colour-science",
     "expression",
     "flip-evaluator",
     "hypothesis",
@@ -20,7 +19,7 @@ dependencies = [
     "pytest",
     "rasm-rasters[photos,video]",
     "rasm-records",
-    "rasm-testing[arrays,bench,ocio]",
+    "rasm-testing[ocio]",
     "scipy",
     "tifffile",
 ]

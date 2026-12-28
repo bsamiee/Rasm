@@ -81,6 +81,7 @@ auto planned(const simulation_particle_drawing& drawing, const scheduling_reques
                 sprites,
                 {.resources =
                         {supplied(simulation_particle_sprites_role_particles, std::uint64_t{drawing.capacity} * sizeof(simulation_particle)),
+                            supplied(simulation_particle_sprites_role_homes, std::uint64_t{drawing.capacity} * sizeof(simulation_particle_home)),
                             plan.supplied(simulation_particle_sprites_role_order, scheduling::counts(drawing.capacity)),
                             store,
                             plan.supplied(simulation_particle_sprites_role_fluence, {.kind = scheduling_resource_kind_volume})},
@@ -93,16 +94,13 @@ auto planned(const simulation_particle_drawing& drawing, const scheduling_reques
 
 }
 
-}
-
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
-
 extern "C" auto simulation_particle_sprites_plan(const simulation_particle_drawing* drawing, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept
     -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::simulation::planned(*drawing, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*drawing, *request); }, storage, size, refusal);
 }
 
 extern "C" auto simulation_particle_sprites_pictures_read(const simulation_particle_drawing* drawing, field_picture_slot* slots, std::size_t count) noexcept -> std::size_t {
-    return graphics::simulation::named(
-        [&] { return graphics::simulation::shown(*drawing).transform([](const auto& made) static { return graphics::simulation::slots_of(made.rows); }); }, slots, count);
+    return named([&] { return shown(*drawing).transform([](const auto& made) static { return slots_of(made.rows); }); }, slots, count);
+}
+
 }

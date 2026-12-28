@@ -1,4 +1,4 @@
-"""Sockets and links of live trees: finding a socket, joining two, their order, the reroutes a link runs through, a node put on them, and their reconciliation."""
+"""Sockets and links of live trees: finding a socket, joining two, their order, the reroutes a link runs through, and their reconciliation."""
 
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import ExitStack
@@ -12,17 +12,18 @@ from expression.extra.result import catch
 import msgspec
 
 from rasm.datablocks.errors import BlenderReason
-from rasm.datablocks.rna.structs import owning_id
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
 from rasm.nodes.interfaces.items import matched_items
-from rasm.nodes.trees.declarations import applied_changes
 from rasm.nodes.trees.editing import remove_item
 from rasm.records.faults import accumulated, combined, completed, Fault, Faults, Outcome, Reason
 from rasm.records.iterables import grouped
 from rasm.records.transactions import commit, unwrap
 
 # --- [TYPES] ----------------------------------------------------------------------------
+
+type LinkRow = tuple[bpy.types.NodeSocket, bpy.types.NodeSocket, bool | None]
+"""Output, input and mute flag of a link, `None` keeping the flag it has."""
 
 
 class SocketAddress(msgspec.Struct, frozen=True, kw_only=True):
@@ -104,6 +105,11 @@ def top_first(tree: bpy.types.NodeTree, /) -> tuple[bpy.types.NodeLink, ...]:
     return tuple(sorted(tree.links, key=lambda link: link.multi_input_sort_id, reverse=True))
 
 
+def link_rows(tree: bpy.types.NodeTree, /) -> tuple[LinkRow, ...]:
+    """Read every link as `set_links` takes it, those into one multi-input socket top first."""
+    return tuple((source, target, link.is_muted) for link in top_first(tree) for _, source, _, target in (endpoints(link),))
+
+
 def rerouted(tree: bpy.types.NodeTree, /) -> Callable[[bpy.types.NodeLink], tuple[bpy.types.NodeSocket, tuple[bpy.types.NodeReroute, ...]]]:
     """Follows links back through reroutes to the socket they start at, with the reroutes passed, nearest the link first, over the tree as it stands."""
     feeding = {link.to_node: link for link in tree.links if isinstance(link.to_node, bpy.types.NodeReroute)}
@@ -141,7 +147,7 @@ def ordered(desired: tuple[bpy.types.NodeLink, ...]) -> Outcome[None]:
 
 def preserve_links(tree: bpy.types.NodeTree, rollback: ExitStack, /) -> None:
     """Keep socket identities, mute flags and sibling order until a graph edit commits."""
-    before = tuple((SocketAddress.of(source), SocketAddress.of(target), link.is_muted) for link in top_first(tree) for _, source, _, target in (endpoints(link),))
+    before = tuple((SocketAddress.of(source), SocketAddress.of(target), muted) for source, target, muted in link_rows(tree))
 
     @rollback.callback
     def restore() -> None:
@@ -152,7 +158,7 @@ def preserve_links(tree: bpy.types.NodeTree, rollback: ExitStack, /) -> None:
 
 def reconcile_links(
     tree: bpy.types.NodeTree,
-    wanted: tuple[tuple[bpy.types.NodeSocket, bpy.types.NodeSocket, bool | None], ...],
+    wanted: tuple[LinkRow, ...],
     candidates: tuple[bpy.types.NodeLink, ...],
     prune: Callable[[bpy.types.NodeLink], bool] = lambda _: True,
     /,
@@ -195,12 +201,12 @@ def reconcile_links(
     return completed(remove_item(tree, link) for link in obsolete).bind(lambda _: completed(map(connect, reversed(rows)))).bind(sort)
 
 
-def set_links(tree: bpy.types.NodeTree, rows: Iterable[tuple[bpy.types.NodeSocket, bpy.types.NodeSocket, bool | None]], /, *, scope: ExitStack | None = None) -> Outcome[bool]:
+def set_links(tree: bpy.types.NodeTree, rows: Iterable[LinkRow], /, *, scope: ExitStack | None = None) -> Outcome[bool]:
     """Gives a tree exactly these links, leaving each that is already there as it is.
 
     Args:
         tree: Tree whose links are set.
-        rows: Output, input and mute flag of every link, `None` keeping the flag it has. Those into one multi-input socket come top first, as `links_of` reads them.
+        rows: Every link, those into one multi-input socket top first, as `link_rows` reads them.
         scope: Puts every link back in its place when it unwinds.
 
     Returns:
@@ -212,53 +218,6 @@ def set_links(tree: bpy.types.NodeTree, rows: Iterable[tuple[bpy.types.NodeSocke
         return commit(edit.map(lambda done: done[1]), rollback, scope)
 
 
-def insert_on_links(
-    source: bpy.types.NodeSocket, node: bpy.types.Node, /, *, inlet: bpy.types.NodeSocket | None = None, outlet: bpy.types.NodeSocket | None = None, gap: float = 80.0, scope: ExitStack | None = None
-) -> Outcome[bpy.types.Node]:
-    """Puts a node between an output and everything that reads it, as dropping it on those links does.
-
-    Every link keeps its mute flag and its place on a multi-input socket, and unframed nodes behind the source move aside.
-
-    Args:
-        source: Output whose readers then read the node.
-        node: Node to put there.
-        inlet: Input that takes the output, the first enabled one of its type by default.
-        outlet: Output the readers take, the first enabled one of that type by default.
-        gap: Space left behind the node.
-        scope: Puts links and positions back when it unwinds.
-
-    Returns:
-        The node.
-    """
-
-    def port(given: bpy.types.NodeSocket | None, sockets: bpy.types.NodeInputs | bpy.types.NodeOutputs, /) -> Outcome[bpy.types.NodeSocket]:
-        fitting = (socket for socket in sockets if socket.enabled and socket.type == source.type)
-        return option.of_optional(given or next(fitting, None)).to_result_with(partial(Fault.of, Reason.ABSENT, sockets, member=source.type))
-
-    def rewire(tree: bpy.types.NodeTree, entry: bpy.types.NodeSocket, leaving: bpy.types.NodeSocket, rollback: ExitStack, /) -> Outcome[bool]:
-        readers = tuple((leaving if origin == source and link.is_valid else origin, target, link.is_muted) for link in top_first(tree) for _, origin, _, target in (endpoints(link),))
-        address, hidden = SocketAddress.of(source), source.hide
-        rollback.callback(lambda: address.socket().bind(lambda socket: write(socket, {"hide": hidden})))
-        return set_links(tree, ((source, entry, False), *readers), scope=rollback)
-
-    def make_room(tree: bpy.types.NodeTree, rollback: ExitStack, /) -> Outcome[bool]:
-        lead = source.node
-        loose = () if lead is None or not links_of(source) else tuple(other for other in tree.nodes if other.parent is None and other not in {node, lead})
-        behind = tuple(other for other in loose if lead is not None and other.location_absolute.x > lead.location_absolute.x)
-        return applied_changes(write(other, {"location": (other.location.x + node.width + gap, other.location.y)}, scope=rollback).map(bool) for other in behind)
-
-    def inserted(rollback: ExitStack, tree: bpy.types.NodeTree, /) -> Outcome[bpy.types.Node]:
-        return (
-            combined(port(inlet, node.inputs), port(outlet, node.outputs))
-            .bind(lambda entry, leaving: make_room(tree, rollback).bind(lambda _: rewire(tree, entry, leaving, rollback)))
-            .map(lambda _: node)
-        )
-
-    with ExitStack() as rollback:
-        held = owning_id(node, bpy.types.NodeTree).to_result_with(partial(Fault.of, Reason.ABSENT, node, member=bpy.types.NodeTree))
-        return commit(held.bind(partial(inserted, rollback)), rollback, scope)
-
-
 # --- [SOCKETS]
 
 
@@ -268,7 +227,7 @@ def socket_at(sockets: bpy.types.NodeInputs | bpy.types.NodeOutputs, identifier:
 
 
 def socket_index(sockets: Iterable[bpy.types.NodeSocket], aliases: Mapping[str, str] = MappingProxyType({}), /) -> dict[str | int, bpy.types.NodeSocket]:
-    """Index a live side by native ID, declared key, preferred label and enabled position."""
+    """Index a live side by declared key, native ID, preferred label and enabled position, the first that has an address deciding."""
     entries = tuple(sockets)
     named = tuple(socket for socket in entries if not isinstance(socket, bpy.types.NodeSocketVirtual))
     enabled = tuple(socket for socket in named if socket.enabled)
@@ -276,8 +235,8 @@ def socket_index(sockets: Iterable[bpy.types.NodeSocket], aliases: Mapping[str, 
     return {
         **dict(enumerate(enabled)),
         **{socket.name: socket for socket in (*reversed(named), *reversed(enabled))},
-        **{key: identifiers[value] for key, value in aliases.items() if value in identifiers},
         **identifiers,
+        **{key: identifiers[value] for key, value in aliases.items() if value in identifiers},
     }
 
 
@@ -300,4 +259,4 @@ def interface_sockets(tree: bpy.types.NodeTree, side: Literal["INPUT", "OUTPUT"]
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["SocketAddress", "endpoints", "insert_on_links", "interface_sockets", "links_of", "new_link", "set_links", "socket_at", "socket_index", "top_first"]
+__all__ = ["SocketAddress", "endpoints", "interface_sockets", "link_rows", "links_of", "new_link", "set_links", "socket_at", "socket_index", "top_first"]

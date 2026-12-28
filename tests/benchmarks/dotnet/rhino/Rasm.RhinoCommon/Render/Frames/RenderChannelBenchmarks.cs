@@ -23,8 +23,9 @@ public class RenderChannelBenchmarks {
     [GlobalSetup]
     public void Prepare() {
         int height = Width is 64 ? Width : Width * 9 / 16;
-        ImmutableArray<Vector4> plate = new DeterministicLcg(DeterministicLcg.DefaultSeed).Generate(checked(Width * height), static (rng, index) =>
-            rng.NextTriple(0d, 1d, (r, g, b) => new Vector4((float)r, (float)g, (float)b, 0.25f + 0.75f * (index % 8 / 7f)))).Items;
+        Random random = new(0);
+        ImmutableArray<Vector4> plate = [.. Enumerable.Range(0, checked(Width * height)).Select(index =>
+            new Vector4(random.NextSingle(), random.NextSingle(), random.NextSingle(), 0.25f + 0.75f * (index % 8 / 7f)))];
         _planes = toSeq(Range(0, Channels))
             .Map(channel => new Memory2D<float>([.. plate.Select(pixel => pixel[channel])], height, Width))
             .Strict();

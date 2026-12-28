@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using System.Numerics;
 using System.Runtime.InteropServices;
-using Foundation;
 using Metal;
 using MetalPerformanceShaders;
 using Rasm.ClangSharp;
@@ -52,34 +51,22 @@ internal static class Films {
 
     // --- [PROCESSES]
 
-    internal static unsafe Fin<Work> Table(ProceduralField.FilmTable table, PixelExtent extent) {
-        Film_tables stages = Stages(table.Process, table.Working);
-        return Work.Draw((table, extent), extent, (scope, _, destination) =>
-            scope.Record([new PlannedOperation(BundledNativeLibrary.Export(nameof(Planners.imaging_film_table_plan)),
-                pins => (nint)pins.Of<Film_tables>(new[] { stages }), extent,
-                [new((uint)film_role.table, Some<IMTLResource>(destination.Texture), Filled: false)])], table).Map(static _ => unit));
+    internal static Fin<Work> Table(ProceduralField.FilmTable table, PixelExtent extent) {
+        Film_process process = table.Process.Parameters(table.Working);
+        return Work.Draw(table, extent, (scope, _, destination) => scope.Record(nameof(Planners.imaging_film_table_plan), _ => process, (film_role.table, destination)));
     }
 
-    private static Film_tables Stages(FilmProcess process, Gamut working) => new() {
-        camera = process.Camera.Parameters(working), print = process.Print.Map(stage => stage.Parameters(working)).IfNone(default(Film_stage)),
-        printing = process.Printing.Parameters(), projection = process.Projection.Parameters(), working = working.Parameters(),
-    };
-
-    internal static KernelRecord Grained(PositionalOperation.PictureGrain grain) {
-        return KernelRecord.Of(bind => new Picture_grain {
+    internal static KernelRecord Grained(PositionalOperation.PictureGrain grain)
+        => KernelRecord.Of(bind => new Picture_grain {
             scan = grain.Scan.Map(plane => bind(plane)).IfNone(default(metal_table_texture)), chroma = grain.Chroma,
-            crystals = grain.Stock.Grain.Parameters(), image = (film_image_code)grain.Stock.Image, ceiling = new Vector4(Ceiling(0), Ceiling(1), Ceiling(2), Ceiling(3)),
             grain = new Film_grain {
                 frame = new Film_frame {
                     stage = film_stage_code.camera, index = unchecked((int)grain.Seed.Draw), reel = unchecked((uint)grain.Seed.Seed) ^ grain.Seed.Stream,
                     pixel = (float)grain.Pixel.Micrometers, origin = grain.Origin.Parameters(),
                 },
-                amount = grain.Amount,
+                amount = grain.Amount, crystals = FilmTypes.film_crystals(grain.Stage.Parameters(Gamut.StandardRgb)),
             },
-        });
-
-        float Ceiling(int layer) => grain.Stock.Layers.At(layer).Map(static held => held.Curve.Contrast * (held.Curve.Shoulder - held.Curve.Toe)).IfNone(0f);
-    }
+        }).Called(ShaderFunction.ImagingPictureGrain);
 
     // --- [FRAMES]
 
@@ -104,35 +91,11 @@ internal static class Films {
 
     [Description("Stack of the pictures marks take, with the smaller copies a mark far off reads")]
     private static IO<Option<MPSImage>> Drawings(CommandScope scope, Seq<Picture> pictures)
-        => pictures.IsEmpty ? IO.pure(Option<MPSImage>.None)
-            : from images in pictures.MapM(scope.Image)
-              from size in IO.lift(images[0].Dimensions)
-              from stack in scope.Rented(() => new MTLTextureDescriptor {
-                  TextureType = MTLTextureType.k2DArray, PixelFormat = MTLPixelFormat.RGBA16Float, Width = (nuint)size.Width, Height = (nuint)size.Height, ArrayLength = (nuint)images.Count,
-                  MipmapLevelCount = (nuint)(int.Log2(int.Max(size.Width, size.Height)) + 1), StorageMode = MTLStorageMode.Private, Usage = MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite,
-              })
-              from drawn in images.Map((image, slice) => Copied(scope, image, stack, slice)).IterM(identity)
-              from reduced in scope.Stream.Blit(blit => blit.GenerateMipmaps(stack))
-              from wrapped in scope.Wrap(stack)
-              select Some(wrapped);
-
-    private static IO<Unit> Copied(CommandScope scope, MPSImage image, IMTLTexture stack, int slice)
-        => from view in use(IO.lift(() => Optional(stack.CreateTextureView(stack.PixelFormat, MTLTextureType.k2D, new NSRange(0, 1), new NSRange(slice, 1)))
-               .ToFin(Fault.Of(MetalReason.Refused, (stack.ArrayLength, slice)))))
-           from plane in scope.Wrap(view)
-           from copied in scope.Dispatch(new KernelRecord(ShaderFunction.PresentCopy), plane, [Some(image)])
-           select copied;
+        => pictures.IsEmpty ? IO.pure(Option<MPSImage>.None) : pictures.MapM(scope.Image).Bind(images => scope.Leveled(images, MTLTextureType.k2DArray)).Map(static stack => Some(stack));
 
     // --- [REACH]
 
-    [Description("How far a picture on film reads around a pixel, refused where it reads all of it")]
-    internal static Fin<EffectReach> Reach(ImageFilter filter)
-        => filter switch {
-            ImageFilter.Photographed film => Planned(film).Window().Bind(window => (window.Across, window.Down)
-                .Apply((across, down) => new EffectReach(int.Max(across, down), window.Step)).As().ToFin(Fault.Of(ImagingReason.Unsupported, filter.GetType()))),
-            ImageFilter.Worn { Film.Wear.Gate: var gate } worn => gate.Map(held => Read(Gated(worn, held, 0u, 0u))).IfNone(static () => new EffectReach(0)),
-            _ => Fault.Of(ImagingReason.Unsupported, filter.GetType()),
-        };
+    internal static Fin<EffectReach> Reach(ImageFilter.Worn worn) => worn.Film.Wear.Gate.Map(gate => Read(Gated(worn, gate, 0u, 0u))).IfNone(static () => new EffectReach(0));
 
     private static Fin<EffectReach> Read(Film_gate gate) {
         Vector2 texels = FilmTypes.imaging_film_gate_reach(gate) / gate.marking.frame.pixel;
@@ -140,7 +103,7 @@ internal static class Films {
             .Map(_ => new EffectReach(int.CreateSaturating(float.Ceiling(float.Max(texels.X, texels.Y))) + 1));
     }
 
-    private static unsafe PlannedOperation Planned(ImageFilter.Photographed film)
+    internal static unsafe PlannedOperation Planned(ImageFilter.Photographed film)
         => new(BundledNativeLibrary.Export(nameof(Planners.imaging_film_plan)), pins => (nint)pins.Of<Film_photograph>(new[] { Stated(pins, film) }), film.Run.Extent,
             [new PlannedResource((uint)film_role.scene, None, Filled: true)]) { Wanted = 1UL << (int)film_role.picture };
 
@@ -158,13 +121,13 @@ internal static class Films {
                     KernelRecord.Rows<uint>((uint)film.Leaks.Count),
                 ],
             }),
-            (film.Wear.Wears, rows.Behind(film.Wear.Damage.Parameters(placed, marks, events), ShaderFunction.ImagingFilmDamage)),
+            (film.Wear.Wears, rows.Behind(film.Wear.Damage.Parameters(placed, marks, events, FilmTypes.film_dye_depths(film.Stock.Parameters()), pictured: 1u), ShaderFunction.ImagingFilmDamage)),
             .. film.Wear.Gate.ToSeq().Map(gate => (Drawn: true, Record: rows.Behind(Gated(worn, gate, marks, events), ShaderFunction.ImagingFilmGate))),
         ];
         Seq<KernelRecord> drawn = steps.Filter(static step => step.Drawn).Map(static step => step.Record).Strict();
         return (from valid in IO.lift(Fault.Unless(
                     film.Leaks.Count <= (int)Light_leak_limit.leaks && film.Wear.Marks.Count <= (int)Film_damage_limit.populations && film.Wear.Events.Count <= (int)Film_damage_limit.events
-                        && film.Wear.Marks.ForAll(static held => held.Points.Count <= (int)Film_damage_limit.points) && (!film.Wear.Wears || film.Wear.Damage.Stock is not FilmStockCode.None),
+                        && film.Wear.Marks.ForAll(static held => held.Points.Count <= (int)Film_damage_limit.points),
                     ImagingReason.Range, (film.Leaks.Count, film.Wear)))
                 from guide in worn.Run.Guide.Traverse(target.Scope.Image).As()
                 from drawings in Drawings(target.Scope, worn.Run.Drawings)
@@ -179,22 +142,17 @@ internal static class Films {
     // --- [PHOTOGRAPHS]
 
     internal static IO<Unit> Photographed(Target target, ImageFilter.Photographed film)
-        => (from before in film.Before.Traverse(target.Read).As()
-            from passed in film.Passed.Traverse(target.Read).As()
-            from guide in film.Run.Guide.Traverse(target.Scope.Image).As()
-            from drawings in Drawings(target.Scope, film.Run.Drawings)
-            from drawn in target.Scope.Record(nameof(Planners.imaging_film_plan), pins => Stated(pins, film), target.Extent,
-                ((uint)(film.Transmits ? film_role.transmitted : film_role.picture), target.Destination), [
-                    ((uint)film_role.scene, Some(target.Source)), ((uint)film_role.exposed, before), ((uint)film_role.transmitted, passed),
-                    ((uint)film_role.guide, guide), ((uint)film_role.drawings, drawings),
-                ])
+        => (from drawings in Drawings(target.Scope, film.Run.Drawings)
+            from drawn in target.Scope.Record(nameof(Planners.imaging_film_plan), pins => Stated(pins, film), (film.Transmits ? film_role.transmitted : film_role.picture, target.Destination), [
+                (film_role.scene, target.Source), (film_role.exposed, film.Before), (film_role.transmitted, film.Passed), (film_role.guide, film.Run.Guide), (film_role.drawings, drawings),
+            ])
             select drawn).Bracket();
 
     private static unsafe Film_photograph Stated(PinnedMemory pins, ImageFilter.Photographed pass) {
         (FilmPhotograph film, FilmRun run) = (pass.Film, pass.Run);
         Film_frame negative = Placed(film.Gauge, run, Running(film.Sticks, run.Time), film.First, film_stage_code.camera);
         return new() {
-            process = Stages(film.Process, pass.Working), gauge = film.Gauge.Parameters(), print_gauge = film.PrintGauge.Map(static gauge => gauge.Parameters()).IfNone(default(Film_gauge)),
+            process = film.Process.Parameters(pass.Working), gauge = film.Gauge.Parameters(), print_gauge = film.PrintGauge.Map(static gauge => gauge.Parameters()).IfNone(default(Film_gauge)),
             exposure = new Film_exposure {
                 light = pass.Layered ? film_light_code.layers : film_light_code.color,
                 flicker = film.Flicker * FilmTypes.imaging_film_drift(negative, Exposing, float.Abs(negative.gauge.rate)),
@@ -211,7 +169,7 @@ internal static class Films {
     private static unsafe Film_strip Strip(PinnedMemory pins, FilmWear wear, Vector3 grain, uint reel)
         => new() {
             grain = grain, reel = reel, wear = MarkRows.Of(wear).Pinned(pins),
-            damage = Pinned(pins, Some(wear).Filter(static held => held.Wears).Map(static held => held.Damage.Parameters(default(Film_frame), 0u, 0u))),
+            damage = Pinned(pins, Some(wear).Filter(static held => held.Wears).Map(static held => held.Damage.Parameters(default(Film_frame), 0u, 0u, Vector3.Zero, pictured: 0u))),
         };
 
     private static unsafe Film_passage Passage(PinnedMemory pins, FilmWear wear)
@@ -230,7 +188,7 @@ internal static class Films {
         return target.Scope.Record(nameof(Planners.imaging_film_burn_plan), _ => new Imaging_film_burning {
             seconds = seconds, burn = pass.Burn.Parameters(), stop = stop, frame = shown with { reel = unchecked((uint)pass.Strip.Seed) ^ pass.Strip.Stream },
             stopped = FilmTypes.film_frame_index(gauge, stop.start),
-        }, target.Extent, ((uint)Imaging_film_burn_role.transmitted, target.Destination), [((uint)Imaging_film_burn_role.picture, Some(target.Source))]);
+        }, (Imaging_film_burn_role.transmitted, target.Destination), [(Imaging_film_burn_role.picture, target.Source)]);
     }
 }
 

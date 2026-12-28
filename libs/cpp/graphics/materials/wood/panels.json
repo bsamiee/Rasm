@@ -111,7 +111,7 @@
             },
             "band": { "plies": [{ "name": "strip", "thickness": 0.0006, "substance": "oak" }], "adhesive": "hot_melt", "bond": 0.0001, "seed": 18 }
         },
-        "sapele_burl": { "base": "oak_veneered", "source": "Matched leaves of sapele burl on the same core", "substances": { "oak": { "wood": "sapele_burl", "veneer": "crown_book" } } },
+        "sapele_burl": { "base": "oak_veneered", "source": "Matched leaves of sapele burl on the same core", "substances": { "oak": { "wood": { "base": "sapele", "stem": { "base": "burl", "years": { "rhythm": { "gradation": 0.3 } } }, "grain": "burl" }, "veneer": "crown_book" } } },
         "laminated_veneer": {
             "source": "Laminated veneer lumber: 3 mm sheets, every grain along the beam, dark lines of phenolic glue",
             "substances": [{ "name": "spruce", "base": "pine_veneer", "wood": { "wood": "spruce", "stem": "conifer", "grain": "straight", "trees": 1 } }],
@@ -168,7 +168,7 @@
             "substances": [
                 {
                     "name": "strands",
-                    "wood": { "wood": { "base": "pine", "sapwood": [0.62, 0.42, 0.24], "heartwood": [0.32, 0.16, 0.075], "living": 0.068 }, "stem": { "base": "pole", "radius": 0.09 }, "grain": "straight", "defects": { "stain": { "base": "blue_stain", "share": 0.07 } }, "trees": 12 },
+                    "wood": { "wood": { "base": "pine", "sapwood": [0.62, 0.42, 0.24], "heartwood": [0.32, 0.16, 0.075], "living": 0.068 }, "stem": { "base": "pole", "radius": 0.09 }, "grain": "straight", "defects": { "stain": { "base": "blue_stain", "places": { "share": 0.07 } } }, "trees": 12 },
                     "flakes": "strands"
                 }
             ],
@@ -248,8 +248,8 @@
             "layup": { "plies": [{ "name": "board", "body": "core", "thickness": 0.0032, "substance": "fibers" }], "waves": { "amplitude": 8e-5, "wavelength": 0.02, "finest": 0.006, "hurst": 1.0, "ductility": 1.0 }, "seed": 26 }
         },
         "hardboard_dry": { "base": "hardboard", "source": "Blond hardboard of 3.2 mm from a dry process", "substances": { "fibers": { "fibers": "hard_dry" } } },
-        "oak_flakes": { "base": "oriented", "source": "Large knotty flakes of a decorative board", "substances": { "strands": { "wood": "knotty_oak", "flakes": { "distance": 0.12, "chips": { "displaced": 0.2 } } } } },
-        "veneer_offcuts": { "base": "chipboard", "source": "Offcuts of sapele burl pressed as a decorative board", "substances": { "particles": { "wood": "sapele_burl", "flakes": { "distance": 0.16 } } } }
+        "oak_flakes": { "base": "oriented", "source": "Large knotty flakes of a decorative board", "substances": { "strands": { "wood": { "base": "oak", "stem": "limby" }, "flakes": { "distance": 0.12, "chips": { "displaced": 0.2 } } } } },
+        "veneer_offcuts": { "base": "chipboard", "source": "Offcuts of sapele burl pressed as a decorative board", "substances": { "particles": { "wood": { "base": "sapele", "stem": { "base": "burl", "years": { "rhythm": { "gradation": 0.3 } } }, "grain": "burl" }, "flakes": { "distance": 0.16 } } } }
     },
     "material_particle_kind": {
         "cork": {

@@ -28,6 +28,7 @@ namespace {
 struct Water {
     std::vector<packed_float2> runoff;
     std::vector<float> arriving;
+    std::vector<float> unsheltered;
     std::vector<float> splash;
 
     auto row(std::size_t index, std::size_t width) const -> float {
@@ -47,8 +48,9 @@ auto drained(const mesh_scene& scene, const mesh_rain& rain, const mesh_drainage
 auto water_on(const mesh_atlas& atlas, const mesh_drainage& drainage, std::uint32_t side) -> Water {
     const auto count = std::size_t{side} * side;
     const mesh_window whole{.x = 0U, .y = 0U, .width = side, .height = side};
-    Water water{.runoff = std::vector<packed_float2>(count), .arriving = std::vector<float>(count), .splash = std::vector<float>(count)};
-    REQUIRE(mesh_atlas_drainage_measure(&atlas, &drainage, 0U, &whole, 0.005F, 0.0F, nullptr, nullptr, water.runoff.data(), water.arriving.data(), water.splash.data()) == mesh_status_done);
+    const auto places = charted(atlas, whole);
+    Water water{.runoff = std::vector<packed_float2>(count), .arriving = std::vector<float>(count), .unsheltered = std::vector<float>(count), .splash = std::vector<float>(count)};
+    REQUIRE(mesh_drainage_measure(&drainage, &places, 0.005F, nullptr, nullptr, water.runoff.data(), water.arriving.data(), water.unsheltered.data(), water.splash.data()) == mesh_status_done);
     return water;
 }
 
@@ -74,6 +76,7 @@ TEST_CASE("water on a slope gathers the ground above it") {
     CHECK_THAT(water.row(31UZ, 64UZ), Catch::Matchers::WithinRel(1.0, 0.05));
     CHECK_THAT(water.row(60UZ, 64UZ), Catch::Matchers::WithinRel(2.0 * 60.5 / 64.0, 0.05));
     CHECK_THAT(water.arriving[32UZ * 64UZ + 32UZ], Catch::Matchers::WithinRel(0.8944, 0.05));
+    CHECK_THAT(water.unsheltered[32UZ * 64UZ + 32UZ], Catch::Matchers::WithinRel(0.8944, 1.0e-3));
 }
 
 TEST_CASE("a wall takes the water of the roof that ends on it, across the seam between their charts") {
@@ -107,6 +110,7 @@ TEST_CASE("a moved sill keeps driven rain off another stretch of wall, and carry
     CHECK(std::ranges::max(std::views::zip_transform([](float a, float b) static { return std::abs(a - b); }, water.arriving, carried.arriving)) < 1.0e-4F);
     constexpr auto under = 40UZ * side;
     CHECK(water.arriving[under + 96UZ] < 0.05F);
+    CHECK_THAT(water.unsheltered[under + 96UZ], Catch::Matchers::WithinRel(0.5, 0.02));
     CHECK_THAT(water.arriving[under + 32UZ], Catch::Matchers::WithinRel(0.5, 0.02));
     CHECK(water_on(*atlas, *first, side).arriving[under + 32UZ] < 0.05F);
 }

@@ -6,14 +6,6 @@
 #include "graphics/shading/fields/control.h"
 #endif
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-#ifdef __METAL_VERSION__
-#define SCALAR(function) metal::function
-#else
-#define SCALAR(function) __builtin_##function##f
-#endif
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum __attribute__((enum_extensibility(closed))) value_transfer : uint32_t {
@@ -21,8 +13,8 @@ typedef enum __attribute__((enum_extensibility(closed))) value_transfer : uint32
     value_transfer_logarithmic MEANING("Equal ratios take equal room. Both ends lie on one side of 0"),
     value_transfer_symmetric MEANING("Straight near 0 and logarithmic beyond, so values of either sign share one scale"),
     value_transfer_power,
-    value_transfer_ranked MEANING(
-        "Equal numbers of values take equal room. A picture one row high holds values in rising order, each with as many of the data below it as below the next. The ends are shares")
+    value_transfer_ranked
+    MEANING("Equal numbers of values take equal room. A picture one row high holds values in rising order, each with as many of the data below it as below the next. The ends are shares")
 } value_transfer;
 
 typedef struct value_scale {
@@ -61,9 +53,7 @@ static_assert(sizeof(value_band) == 12U && sizeof(value_ticks) == 24U);
 
 static inline float value_scale_side(const value_scale scale) { return scale.lowest + scale.highest < 0.0F ? -1.0F : 1.0F; }
 
-MEANING("Place of a value where the scale is straight")
-
-static inline float value_scale_coordinate(const value_scale scale, const float value) {
+MEANING("Place of a value where the scale is straight") static inline float value_scale_coordinate(const value_scale scale, const float value) {
     const float side = value_scale_side(scale);
     switch (scale.transfer) {
     case value_transfer_linear:
@@ -95,9 +85,7 @@ static inline float value_scale_at_coordinate(const value_scale scale, const flo
     return coordinate;
 }
 
-MEANING("Way between two values where the scale is straight, the short way round where they repeat")
-
-static inline float value_scale_rise(const value_scale scale, const float from, const float to) {
+MEANING("Way between two values where the scale is straight, the short way round where they repeat") static inline float value_scale_rise(const value_scale scale, const float from, const float to) {
     const float rise = SCALAR(fabs)(value_scale_coordinate(scale, to) - value_scale_coordinate(scale, from));
     const float turn = scale.period > 0.0F ? value_scale_coordinate(scale, scale.period) : 0.0F;
     return turn > 0.0F ? SCALAR(fmin)(rise, SCALAR(fabs)(turn - rise)) : rise;
@@ -112,16 +100,12 @@ static inline float value_scale_fraction(const value_scale scale, const float co
 
 // --- [SHARES]
 
-MEANING("An even scale from one value to another")
-
-static inline value_scale value_scale_between(const float lowest, const float highest) {
+MEANING("An even scale from one value to another") static inline value_scale value_scale_between(const float lowest, const float highest) {
     const value_scale scale = {lowest, highest, lowest, 0.0F, 1.0F, lowest, 0.0F, 0.0F, value_transfer_linear};
     return scale;
 }
 
-MEANING("Share of a place where the scale is straight, with the middle value at 0.5")
-
-static inline float value_scale_share_at(const value_scale scale, const float coordinate) {
+MEANING("Share of a place where the scale is straight, with the middle value at 0.5") static inline float value_scale_share_at(const value_scale scale, const float coordinate) {
     const float middle = value_scale_fraction(scale, value_scale_coordinate(scale, scale.middle));
     const float place = value_scale_fraction(scale, coordinate);
     const float centered = place < middle ? 0.5F * place / middle : 1.0F - 0.5F * (1.0F - place) / (1.0F - middle);
@@ -136,9 +120,7 @@ static inline float value_scale_coordinate_at(const value_scale scale, const flo
     return low + place * (value_scale_coordinate(scale, scale.highest) - low);
 }
 
-MEANING("Share of a value, below 0 and above 1 beyond the ends")
-
-static inline float value_scale_share(const value_scale scale, const float value) {
+MEANING("Share of a value, below 0 and above 1 beyond the ends") static inline float value_scale_share(const value_scale scale, const float value) {
     const float first = scale.lowest < scale.highest ? scale.lowest : scale.highest;
     const float held = scale.period > 0.0F ? value - scale.period * SCALAR(floor)((value - first) / scale.period) : value;
     return value_scale_share_at(scale, value_scale_coordinate(scale, held));
@@ -146,9 +128,8 @@ static inline float value_scale_share(const value_scale scale, const float value
 
 static inline float value_scale_value(const value_scale scale, const float share) { return value_scale_at_coordinate(scale, value_scale_coordinate_at(scale, share)); }
 
-MEANING("Share on one scale of the value at a share of another, without passing through the value where both bend alike")
-
-static inline float value_scale_share_from(const value_scale scale, const value_scale other, const float share) {
+MEANING("Share on one scale of the value at a share of another, without passing through the value where both bend alike") static inline float value_scale_share_from(
+    const value_scale scale, const value_scale other, const float share) {
     const float coordinate = value_scale_coordinate_at(other, share);
     const float turned = value_scale_side(scale) * value_scale_side(other);
     const bool bent = scale.strength < other.strength || scale.strength > other.strength || turned < 0.0F;
@@ -158,19 +139,15 @@ static inline float value_scale_share_from(const value_scale scale, const value_
 
 // --- [BANDS]
 
-MEANING("The scale with its range cut into a number of equal bands")
-
-static inline value_scale value_scale_banded(const value_scale scale, const float bands) {
+MEANING("The scale with its range cut into a number of equal bands") static inline value_scale value_scale_banded(const value_scale scale, const float bands) {
     const float span = value_scale_coordinate(scale, scale.highest) - value_scale_coordinate(scale, scale.lowest);
     const value_scale banded = {scale.lowest, scale.highest, scale.middle, scale.period, scale.strength, scale.lowest, SCALAR(fabs)(span) / bands, 1.0F, scale.transfer};
     return banded;
 }
 
-static inline float value_scale_clipped(const float share) { return SCALAR(fmin)(SCALAR(fmax)(share, 0.0F), 1.0F); }
+MEANING("A share held between 0 and 1") static inline float value_scale_clipped(const float share) { return SCALAR(fmin)(SCALAR(fmax)(share, 0.0F), 1.0F); }
 
-MEANING("Band between two edges, named by the number of the edge below it")
-
-static inline value_band value_scale_band_at(const value_scale scale, const float number) {
+MEANING("Band between two edges, named by the number of the edge below it") static inline value_band value_scale_band_at(const value_scale scale, const float number) {
     const float origin = value_scale_coordinate(scale, scale.origin);
     const float below = value_scale_clipped(value_scale_share_at(scale, origin + number * scale.interval));
     const float above = value_scale_clipped(value_scale_share_at(scale, origin + (number + 1.0F) * scale.interval));
@@ -224,9 +201,7 @@ static inline float value_tick_number(const value_ticks ticks, const float value
     return value / ticks.step;
 }
 
-MEANING("Value of a tick by its number, counted from the first")
-
-static inline float value_tick(const value_ticks ticks, const float number) {
+MEANING("Value of a tick by its number, counted from the first") static inline float value_tick(const value_ticks ticks, const float number) {
     const float at = ticks.first + number;
     const float decade = SCALAR(floor)(at / ticks.divisions);
     const float among = at - decade * ticks.divisions;
@@ -245,18 +220,7 @@ static inline float value_tick(const value_ticks ticks, const float number) {
     return at * ticks.step;
 }
 
-static inline value_ticks value_ticks_between(const value_ticks spacing, const float lowest, const float highest) {
-    const float rounding = 0x1p-10F;
-    const float start = value_tick_number(spacing, lowest);
-    const float end = value_tick_number(spacing, highest);
-    const float first = SCALAR(ceil)(SCALAR(fmin)(start, end) - rounding);
-    const value_ticks ticks = {first, SCALAR(fmax)(SCALAR(floor)(SCALAR(fmax)(start, end) + rounding) - first + 1.0F, 0.0F), spacing.step, spacing.divisions, spacing.unit, spacing.transfer};
-    return ticks;
-}
-
-MEANING("Round values that mark a scale, at most about as many as asked for")
-
-static inline value_ticks value_scale_ticks(const value_scale scale, const float most) {
+MEANING("Round values that mark a scale, at most about as many as asked for") static inline value_ticks value_scale_ticks(const value_scale scale, const float most) {
     const float low = SCALAR(fmin)(scale.lowest, scale.highest);
     const float high = SCALAR(fmax)(scale.lowest, scale.highest);
     const float even = (high - low) / most;
@@ -272,7 +236,14 @@ static inline value_ticks value_scale_ticks(const value_scale scale, const float
     const float reach = SCALAR(log10)(1.0F + SCALAR(fmax)(SCALAR(fabs)(low), SCALAR(fabs)(high)) / scale.strength);
     const value_ticks symmetric = {0.0F, 0.0F, SCALAR(ceil)(2.0F * reach / most), 1.0F, scale.strength, value_transfer_symmetric};
     const bool wide = scale.transfer == value_transfer_logarithmic && decades > 0.4F;
-    return value_ticks_between(wide ? logarithmic : scale.transfer == value_transfer_symmetric ? symmetric : straight, low, high);
+    const value_ticks spacing = wide ? logarithmic : scale.transfer == value_transfer_symmetric ? symmetric : straight;
+    const float rounding = 0x1p-10F;
+    const float start = value_tick_number(spacing, low);
+    const float end = value_tick_number(spacing, high);
+    const float first = SCALAR(ceil)(SCALAR(fmin)(start, end) - rounding);
+    const float count = SCALAR(fmax)(SCALAR(floor)(SCALAR(fmax)(start, end) + rounding) - first + 1.0F, 0.0F);
+    const value_ticks ticks = {first, count, spacing.step, spacing.divisions, spacing.unit, spacing.transfer};
+    return ticks;
 }
 
 #else

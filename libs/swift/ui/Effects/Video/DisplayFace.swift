@@ -3,6 +3,7 @@ internal import Foundation
 public import Imaging
 public import ImagingLayout
 internal import MemberwiseInit
+public import Rendering
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -14,9 +15,7 @@ public import SwiftUI
     private var seen: Display_view { view ?? imaging_display_view(display) }
 
     public var drivers: EffectDriver { display.screen.rate > 0 && (display.cells.dither > 0 || seen.shutter > 0) ? .clock : [] }
-    public var withoutFlashes: Self { with { effect in effect.view = seen.steady } }
-
-    public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs.display, rhs.display) && identical(lhs.seen, rhs.seen) }
+    public var withoutFlashes: Self { with { effect in effect.view?.shutter = 0 } }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let size = frame.bounds.size
@@ -27,13 +26,3 @@ public import SwiftUI
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension SurfaceEffect where Self == DisplayFace { public static var displayFace: Self { Self() } }
-
-extension Display_view {
-    internal var steady: Self {
-        var view = self
-        view.shutter = 0
-        return view
-    }
-}

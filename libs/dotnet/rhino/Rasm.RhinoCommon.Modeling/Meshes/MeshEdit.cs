@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Drawing;
 using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents;
@@ -53,39 +54,22 @@ public sealed record MeshBoundary(Seq<int> Vertices, Polyline Outline) {
     private static bool Follows(Seq<int> corners, int start, int end) => Enumerable.Range(0, corners.Count).Any(at => corners[at] == start && corners[(at + 1) % corners.Count] == end);
 }
 
-public closed record MeshSelection {
-    public sealed record FaceLoop(int Face, Seq<int> Chosen) : MeshSelection;
-
-    public sealed record EdgeRidge(int Edge, Seq<int> Chosen) : MeshSelection;
-
+public sealed record MeshSelection(ComponentIndex Next, Seq<int> Chosen = default) {
     public bool Iterative { get; init; }
 
     public IO<Seq<int>> Extended(Mesh mesh) {
-        Fin<Seq<int>> Extend(ComponentIndexType kind, Seq<int> chosen, int next, Func<int[], int, bool, int[]> grow)
-            => mesh.Within(kind, chosen.Add(next)).Map(_ => Conversions.Rows(grow([.. chosen], next, Iterative)));
-
-        return Calls.OnGeometry([mesh], IO.lift(() => this switch {
-            FaceLoop loop => Extend(ComponentIndexType.MeshFace, loop.Chosen, loop.Face, mesh.ExtendSelectionByFaceLoop),
-            EdgeRidge ridge => Extend(ComponentIndexType.MeshTopologyEdge, ridge.Chosen, ridge.Edge, mesh.ExtendSelectionByEdgeRidge),
+        return Calls.OnGeometry([mesh], IO.lift(() => Next.ComponentIndexType switch {
+            ComponentIndexType.MeshFace => Grown(mesh.ExtendSelectionByFaceLoop),
+            ComponentIndexType.MeshTopologyEdge => Grown(mesh.ExtendSelectionByEdgeRidge),
+            var kind => Fault.Of(RhinoReason.Mismatched, kind),
         }));
+
+        Fin<Seq<int>> Grown(Func<int[], int, bool, int[]> grow)
+            => mesh.Within(Next.ComponentIndexType, Chosen.Add(Next.Index)).Map(_ => Conversions.Rows(grow([.. Chosen], Next.Index, Iterative)));
     }
 }
 
 public enum QuadSplit { Default, ShortDiagonal, LongDiagonal, MinimumArea, MaximumArea, MinimumNormalAngle, MaximumNormalAngle }
-
-public readonly union FacePatch((ComponentIndex Vertex, int Edge), (int First, int Second), (ComponentIndex A, ComponentIndex B, ComponentIndex C)) {
-    internal Fin<Seq<ComponentIndex>> On(Mesh mesh)
-        => this switch {
-            ValueTuple<ComponentIndex, int>(var vertex, var edge) => Vertices([vertex]).Bind(corners => mesh.Within(corners.Add(new ComponentIndex(ComponentIndexType.MeshTopologyEdge, edge)))),
-            ValueTuple<int, int>(var a, var b) => mesh.Within([new ComponentIndex(ComponentIndexType.MeshTopologyEdge, a), new ComponentIndex(ComponentIndexType.MeshTopologyEdge, b)]),
-            ValueTuple<ComponentIndex, ComponentIndex, ComponentIndex>(var a, var b, var c) => Vertices([a, b, c]).Bind(mesh.Within),
-            null => Fault.Of(RhinoReason.Missing, nameof(FacePatch)),
-        };
-
-    internal static Fin<Seq<ComponentIndex>> Vertices(Seq<ComponentIndex> corners)
-        => Calls.Each(corners, static (corner, index) => Fault.Ensure(corner,
-            static held => held.ComponentIndexType is ComponentIndexType.MeshVertex or ComponentIndexType.MeshTopologyVertex, RhinoReason.Mismatched, index));
-}
 
 public closed record MeshEdit : GeometryEdit<Mesh> {
 
@@ -98,10 +82,9 @@ public closed record MeshEdit : GeometryEdit<Mesh> {
         int removed = mesh.Faces.RemoveZeroAreaFaces(ref repaired);
         return removed < 0 ? removed : removed + repaired;
     });
-    public static MeshEdit CullDuplicateFaces { get; } = new Plain(nameof(CullDuplicateFaces), static mesh => {
-        using Mesh? extracted = mesh.Faces.ExtractDuplicateFaces();
-        return extracted?.Faces.Count ?? 0;
-    });
+    public static MeshEdit CullDuplicateFaces { get; } = new Plain(nameof(CullDuplicateFaces), static mesh => Dropped(mesh.Faces.ExtractDuplicateFaces()));
+    public static MeshEdit CullHangingFaces { get; } = new Plain(nameof(CullHangingFaces), static mesh => Dropped(mesh.ExtractNonManifoldEdges(selective: true)));
+    public static MeshEdit FaceOutward { get; } = new Plain(nameof(FaceOutward), static mesh => Outward(mesh).Return(0L));
     public static MeshEdit UnifyNormals { get; } = new Plain(nameof(UnifyNormals), static mesh => mesh.UnifyNormals());
     public static MeshEdit ComputeNormals { get; } = new Plain(nameof(ComputeNormals), static mesh =>
         mesh.FaceNormals.ComputeFaceNormals() && mesh.Normals.ComputeNormals() ? mesh.Normals.Count : -1);
@@ -118,9 +101,20 @@ public closed record MeshEdit : GeometryEdit<Mesh> {
 
     public sealed record Unweld(double Angle) : MeshEdit { public bool ModifyNormals { get; init; } = true; }
 
-    public sealed record UnweldEdges(Seq<int> Edges) : MeshEdit { public bool ModifyNormals { get; init; } = true; }
+    public sealed record UnweldAt(Seq<ComponentIndex> Components) : MeshEdit {
+        public bool ModifyNormals { get; init; } = true;
 
-    public sealed record UnweldVertices(Seq<int> Vertices) : MeshEdit { public bool ModifyNormals { get; init; } = true; }
+        internal Fin<Unit> Applied(Mesh mesh)
+            => mesh.Within(Components).Bind(held => {
+                int[] at = [.. held.Map(static component => component.Index)];
+                return held.Map(static component => component.ComponentIndexType).Distinct().Strict() switch {
+                    [ComponentIndexType.MeshTopologyEdge] => Fault.Unless(mesh.UnweldEdge(at, ModifyNormals), RhinoReason.Declined, this),
+                    [ComponentIndexType.MeshTopologyVertex] =>
+                        Fault.Unless(UnweldTopologyVertices(owner: null, Interop.NativeGeometryNonConstPointer(mesh), at.Length, at, ModifyNormals), RhinoReason.Declined, this),
+                    _ => Fault.Of(RhinoReason.Mismatched, Components),
+                };
+            });
+    }
 
     public sealed record CombineIdentical : MeshEdit {
         public bool IgnoreNormals { get; init; }
@@ -137,7 +131,7 @@ public closed record MeshEdit : GeometryEdit<Mesh> {
         public bool UpdateNormals { get; init; } = true;
 
         internal IO<Unit> Applied(Mesh mesh)
-            => from vertices in IO.lift(() => FacePatch.Vertices(Changes.Map(static row => row.At)).Bind(mesh.Within))
+            => from vertices in IO.lift(() => Corners(mesh, Changes.Map(static row => row.At)))
                let targets = vertices.Zip(Changes, (vertex, row) => vertex.ComponentIndexType is ComponentIndexType.MeshVertex
                    ? Seq((At: vertex.Index, row.Change))
                    : toSeq(mesh.TopologyVertices.MeshVertexIndices(vertex.Index)).Map(at => (At: at, row.Change))).Flatten().Strict()
@@ -157,6 +151,7 @@ public closed record MeshEdit : GeometryEdit<Mesh> {
 
     public sealed record MatchEdges(double Distance) : MeshEdit { public bool Ratchet { get; init; } }
 
+    [Description("Without edges or a length every rim closes, the outer one of a sheet as well. A hole no polygon spans stays open, as MeshBoundary shows")]
     public sealed record FillHoles : MeshEdit {
         public Seq<int> Edges { get; init; }
         public Option<double> Longest { get; init; }
@@ -191,13 +186,11 @@ public closed record MeshEdit : GeometryEdit<Mesh> {
                 from shells in Scopes.Acquired(Calls.Many(() => mesh.SplitDisjointPieces()))
                 let kept = shells.Filter(shell => shell.Faces.Count >= Faces && shell.GetBoundingBox(accurate: false).Diagonal.Length >= Diameter).Strict()
                 from present in IO.lift(Fault.Unless(!kept.IsEmpty, RhinoReason.Missing, this))
-                from joined in kept.Count == shells.Count
-                    ? IO.pure(mesh)
-                    : Scopes.Transfer(static () => new Mesh(), whole => IO.lift(() => whole.Append(kept)).Map(_ => whole))
+                from joined in kept.Count == shells.Count ? IO.pure(mesh) : MeshCombination.Appended(kept)
                 select joined).Bracket();
     }
 
-    public sealed record Patch(FacePatch Face) : MeshEdit;
+    public sealed record Patch(params Seq<ComponentIndex> Components) : MeshEdit;
 
     public sealed record Flip : MeshEdit {
         public bool VertexNormals { get; init; } = true;
@@ -236,17 +229,24 @@ public closed record MeshEdit : GeometryEdit<Mesh> {
 
     // --- [TOPOLOGY]
 
-    public sealed record CollapseByEdgeLength(double Edge) : MeshEdit { public bool Longer { get; init; } }
+    public sealed record CollapseFaces : MeshEdit {
+        public Option<double> EdgesBelow { get; init; }
+        public Option<double> EdgesAbove { get; init; }
+        public Option<Interval> Areas { get; init; }
+        public Option<double> AspectRatiosBelow { get; init; }
 
-    public sealed record CollapseByArea(double Below, double Above) : MeshEdit;
+        internal Fin<Unit> Applied(Mesh mesh)
+            => Seq(
+                EdgesBelow.Map<Func<int>>(length => () => mesh.CollapseFacesByEdgeLength(bGreaterThan: false, length)),
+                EdgesAbove.Map<Func<int>>(length => () => mesh.CollapseFacesByEdgeLength(bGreaterThan: true, length)),
+                Areas.Map<Func<int>>(areas => () => mesh.CollapseFacesByArea(areas.Max, areas.Min)),
+                AspectRatiosBelow.Map<Func<int>>(ratio => () => mesh.CollapseFacesByByAspectRatio(ratio))).Somes().Strict() switch {
+                    [] => Fault.Of(RhinoReason.Missing, nameof(CollapseFaces)),
+                    var passes => passes.FoldM(unit, (_, collapse) => Fault.Unless(collapse() >= 0, RhinoReason.Declined, this)).As(),
+                };
+    }
 
-    public sealed record CollapseByAspectRatio(double Below) : MeshEdit;
-
-    public sealed record CollapseFace(int Face) : MeshEdit;
-
-    public sealed record CollapseVertex(int Vertex) : MeshEdit { public Option<int> Into { get; init; } }
-
-    public sealed record CollapseEdge(int Edge) : MeshEdit;
+    public sealed record Collapse(ComponentIndex At) : MeshEdit { public Option<int> Into { get; init; } }
 
     public sealed record SwapEdge(int Edge) : MeshEdit;
 
@@ -258,10 +258,11 @@ public closed record MeshEdit : GeometryEdit<Mesh> {
 
     // --- [SHAPE]
 
-    public sealed record Refine(Refinement Scheme, int Level) : MeshEdit {
+    public sealed record Refine(int Level) : MeshEdit {
+        public Option<LoopFormula> Loop { get; init; }
         public CreaseEdges NakedEdges { get; init; } = CreaseEdges.Auto;
 
-        public IO<(Mesh Mesh, Seq<int> Vertices)> Tracked(Mesh mesh) => Calls.OnGeometry([mesh], Scheme.Refined(mesh, Level, NakedEdges, track: true));
+        public IO<(Mesh Mesh, Seq<int> Vertices)> Tracked(Mesh mesh) => Operations.Detached(Seq(mesh), held => MeshRefinement.Refined(held[0], this, track: true));
     }
 
     public sealed record Reduce(int Faces) : MeshEdit {
@@ -278,7 +279,7 @@ public closed record MeshEdit : GeometryEdit<Mesh> {
         internal IO<ReduceMeshParameters> Applied(Conditions conditions, Mesh mesh)
             => from valid in IO.lift(Fault.Unless(Faces > 0 && Accuracy is >= 1 and <= 10, RhinoReason.OutOfRange, (Faces, Accuracy)))
                from aligned in IO.lift(() => Fault.Unless(FaceTags.IsEmpty || FaceTags.Count == mesh.Faces.Count, RhinoReason.Mismatched, (FaceTags.Count, mesh.Faces.Count)))
-               from held in IO.lift(() => FacePatch.Vertices(Locked).Bind(vertices => mesh.Within(vertices)))
+               from held in IO.lift(() => Corners(mesh, Locked))
                from token in cancelToken
                let parameters = new ReduceMeshParameters {
                    DesiredPolygonCount = Faces,
@@ -294,11 +295,6 @@ public closed record MeshEdit : GeometryEdit<Mesh> {
                from accepted in IO.lift(token.IsCancellationRequested ? Errors.Cancelled : Fault.Unless(reduced, RhinoReason.Declined, nameof(Mesh.Reduce),
                    inner: Conversions.Present(parameters.Error).Map(static report => Error.New(report))))
                select parameters;
-    }
-
-    public sealed record Smooth(Smoothing Smoothing) : MeshEdit {
-        public int Iterations { get; init; } = 1;
-        public Seq<int> Vertices { get; init; }
     }
 
     public sealed record Displace(Relief Relief) : MeshEdit;
@@ -348,12 +344,7 @@ public closed record MeshEdit : GeometryEdit<Mesh> {
                         return Edited(mesh, rhino_mesh_edit_kind.weld_edges, new() { weld = new() { edges = first, count = (nuint)held.Count } });
                 }))),
             Unweld unweld => Step.Write<Mesh>(mesh => IO.lift(() => mesh.Unweld(unweld.Angle, unweld.ModifyNormals))),
-            UnweldEdges unweld => Step.At<Mesh>(ComponentIndexType.MeshTopologyEdge, unweld.Edges, (mesh, held) => !held.IsEmpty && mesh.UnweldEdge(held, unweld.ModifyNormals)),
-            UnweldVertices unweld => Step.At<Mesh>(ComponentIndexType.MeshTopologyVertex, unweld.Vertices, (mesh, held) => {
-                bool changed = !held.IsEmpty && UnweldTopologyVertices(owner: null, Interop.NativeGeometryNonConstPointer(mesh), held.Count, [.. held], unweld.ModifyNormals);
-                GC.KeepAlive(mesh);
-                return changed;
-            }),
+            UnweldAt unweld => Step.Write<Mesh>(mesh => IO.lift(() => unweld.Applied(mesh))),
             CombineIdentical combine => Step.Write<Mesh>(mesh => IO.lift(() => ignore(mesh.Vertices.CombineIdentical(combine.IgnoreNormals, combine.IgnoreAttributes)))),
             Align { Vertices.IsEmpty: true } align => Counted(mesh => mesh.Vertices.Align(align.Distance, align.OnlyNaked, align.Average)),
             Align align => Step.At<Mesh>(ComponentIndexType.MeshVertex, align.Vertices, (mesh, held) => {
@@ -364,10 +355,10 @@ public closed record MeshEdit : GeometryEdit<Mesh> {
             Rebuild rebuild => Modified(mesh => Mesh.RebuildMesh(mesh, rebuild.PreserveTexture, rebuild.PreserveColors)),
             HealNaked heal => Step.Of<Mesh>(mesh => mesh.HealNakedEdges(heal.Distance)),
             MatchEdges match => Step.Of<Mesh>(mesh => mesh.MatchEdges(match.Distance, match.Ratchet)),
-            FillHoles { Edges.IsEmpty: true, Longest.IsNone: true } => Step.Of<Mesh>(static mesh => mesh.FillHoles()),
+            FillHoles { Edges.IsEmpty: true, Longest.IsNone: true } => Step.Of<Mesh>(static mesh => mesh.IsClosed || mesh.FillHoles()),
             FillHoles fill => Step.Write<Mesh>(mesh => fill.Applied(conditions, mesh)),
             CullShells cull => Step.Then<Mesh>(cull.Applied),
-            Patch patch => Step.Write<Mesh>(mesh => IO.lift(() => patch.Face.On(mesh)).Bind(held => Calls.Accepted(() => mesh.PatchSingleFace(held)))),
+            Patch patch => Step.Write<Mesh>(mesh => IO.lift(() => mesh.Within(patch.Components)).Bind(held => Calls.Accepted(() => mesh.PatchSingleFace(held)))),
             Plain plain => Counted(plain.Change),
             Flip flip => Step.Write<Mesh>(mesh => IO.lift(() => mesh.Flip(flip.VertexNormals, flip.FaceNormals, flip.Winding, flip.NgonBoundaries))),
             DeleteFaces delete => Step.At<Mesh>(ComponentIndexType.MeshFace, delete.Faces, (mesh, held) => {
@@ -391,17 +382,15 @@ public closed record MeshEdit : GeometryEdit<Mesh> {
             }),
             Subdivide { Faces.IsEmpty: true } => Step.Of<Mesh>(static mesh => mesh.Subdivide()),
             Subdivide subdivide => Step.At<Mesh>(ComponentIndexType.MeshFace, subdivide.Faces, static (mesh, held) => mesh.Subdivide(held)),
-            CollapseByEdgeLength length => Counted(mesh => mesh.CollapseFacesByEdgeLength(length.Longer, length.Edge)),
-            CollapseByArea area => Counted(mesh => mesh.CollapseFacesByArea(area.Below, area.Above)),
-            CollapseByAspectRatio ratio => Counted(mesh => mesh.CollapseFacesByByAspectRatio(ratio.Below)),
-            CollapseFace face => Step.Then<Mesh>(mesh => IO.lift(() =>
-                mesh.Within(ComponentIndexType.MeshFace, [face.Face]).Bind(_ => Edited(mesh, rhino_mesh_edit_kind.collapse_face, new() { face = face.Face })))),
-            CollapseVertex collapse => Step.Then<Mesh>(mesh => IO.lift(() =>
-                mesh.Within(ComponentIndexType.MeshTopologyVertex, Seq(collapse.Vertex) + collapse.Into.ToSeq())
-                    .Bind(_ => Edited(mesh, rhino_mesh_edit_kind.collapse_vertex, new() {
-                        vertex = new() { vertex = collapse.Vertex, into = Conversions.Unset(collapse.Into) },
-                    })))),
-            CollapseEdge collapse => Step.At<Mesh>(ComponentIndexType.MeshTopologyEdge, [collapse.Edge], static (mesh, held) => mesh.TopologyEdges.CollapseEdge(held[0])),
+            CollapseFaces collapse => Step.Write<Mesh>(mesh => IO.lift(() => collapse.Applied(mesh))),
+            Collapse { At.ComponentIndexType: ComponentIndexType.MeshTopologyVertex } collapse => Step.Then<Mesh>(mesh => IO.lift(() =>
+                mesh.Within(ComponentIndexType.MeshTopologyVertex, collapse.At.Index.Cons(collapse.Into.ToSeq()))
+                    .Bind(_ => Edited(mesh, rhino_mesh_edit_kind.collapse_vertex, new() { vertex = new() { vertex = collapse.At.Index, into = Conversions.Unset(collapse.Into) } })))),
+            Collapse { Into.IsSome: true } collapse => Step.Then<Mesh>(_ => IO.fail<Mesh>(Fault.Of(RhinoReason.Unsupported, collapse))),
+            Collapse { At.ComponentIndexType: ComponentIndexType.MeshFace } collapse => Step.Then<Mesh>(mesh => IO.lift(() =>
+                mesh.Within(ComponentIndexType.MeshFace, [collapse.At.Index]).Bind(_ => Edited(mesh, rhino_mesh_edit_kind.collapse_face, new() { face = collapse.At.Index })))),
+            Collapse collapse => Step.Write<Mesh>(mesh => IO.lift(() => Fault.Unless(collapse.At.ComponentIndexType is ComponentIndexType.MeshTopologyEdge, RhinoReason.Mismatched, collapse.At)
+                .Bind(_ => mesh.Within(Seq(collapse.At)))).Bind(held => Calls.Accepted(() => mesh.TopologyEdges.CollapseEdge(held[0].Index)))),
             SwapEdge swap => Step.At<Mesh>(ComponentIndexType.MeshTopologyEdge, [swap.Edge], static (mesh, held) =>
                 mesh.TopologyEdges.IsSwappableEdge(held[0]) && mesh.TopologyEdges.SwapEdge(held[0])),
             MergeFaces merge => Step.At<Mesh>(ComponentIndexType.MeshTopologyEdge, [merge.Edge], static (mesh, held) => mesh.Faces.MergeAdjacentFaces(held[0])),
@@ -420,9 +409,8 @@ public closed record MeshEdit : GeometryEdit<Mesh> {
                             });
                     })
                 select made),
-            Refine refine => Step.Then<Mesh>(mesh => refine.Scheme.Refined(mesh, refine.Level, refine.NakedEdges, track: false).Map(static made => made.Mesh)),
+            Refine refine => Step.Then<Mesh>(mesh => MeshRefinement.Refined(mesh, refine, track: false).Map(static made => made.Mesh)),
             Reduce reduce => Step.Write<Mesh>(mesh => reduce.Applied(conditions, mesh).Map(static _ => unit)),
-            Smooth smooth => smooth.Smoothing.Meshes(smooth.Iterations, smooth.Vertices),
             Displace { Relief: MeshDisplacementInfo texture } => Modified(mesh => mesh.WithDisplacement(texture)),
             Displace displace => Step.Write<Mesh>(displace.Relief.Raise),
             SoftenEdges soften => Modified(mesh => mesh.WithEdgeSoftening(soften.Radius, soften.Chamfer, soften.Faceted, soften.Force,
@@ -445,6 +433,18 @@ public closed record MeshEdit : GeometryEdit<Mesh> {
         };
 
     private static Step<Mesh> Counted(Func<Mesh, long> change) => Step.Count(change, static count => count >= 0);
+
+    internal static Unit Outward(Mesh mesh)
+        => Conversions.Present(mesh.SolidOrientation() < 0, mesh)
+            .Iter(static inward => inward.Flip(vertexNormals: true, faceNormals: true, faceOrientation: true, ngonsBoundaryDirection: true));
+
+    private static Fin<Seq<ComponentIndex>> Corners(Mesh mesh, Seq<ComponentIndex> corners)
+        => Calls.Each(corners, static (corner, index) => Fault.Ensure(corner,
+            static held => held.ComponentIndexType is ComponentIndexType.MeshVertex or ComponentIndexType.MeshTopologyVertex, RhinoReason.Mismatched, index)).Bind(held => mesh.Within(held));
+
+    private static long Dropped(Mesh? extracted) {
+        using (extracted) return extracted?.Faces.Count ?? 0L;
+    }
 
     private static bool[] Mask(int count, Seq<int> held) => [.. Enumerable.Range(0, count).Select(toHashSet(held).Contains)];
 

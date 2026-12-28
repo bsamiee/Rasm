@@ -133,7 +133,7 @@ class SolarDay(msgspec.Struct, frozen=True, kw_only=True):
 
     @classmethod
     def of(cls, site: Site, date: datetime.date) -> Outcome["SolarDay"]:
-        """Solves solar noon and horizon crossings on the site clock, `OVERFLOW` fault past its calendar."""
+        """Solves solar noon and horizon crossings on the site clock, `OUTSIDE` fault past its calendar."""
         zone = site.clock
         epoch = datetime.datetime(1970, 1, 1, tzinfo=datetime.UTC)
 

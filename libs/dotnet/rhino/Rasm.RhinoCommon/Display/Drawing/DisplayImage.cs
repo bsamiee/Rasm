@@ -25,7 +25,7 @@ public sealed partial class DisplayPixelFormat {
 
     internal Fin<int> Stride(System.Drawing.Size size, nuint stride, nuint length)
         => Fault.Unless(size is { Width: > 0, Height: > 0 } && stride <= int.MaxValue && length <= int.MaxValue
-            && (long)stride % Bytes == 0 && (long)stride / Bytes >= size.Width && (long)stride * size.Height == (long)length,
+            && (long)stride % Bytes == 0 && (long)stride / Bytes >= size.Width && (long)length <= (long)stride * size.Height && (long)length >= (long)stride * (size.Height - 1) + (long)size.Width * Bytes,
             RhinoReason.OutOfRange, (size, stride, length)).Map(_ => (int)stride);
 }
 

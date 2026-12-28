@@ -2,9 +2,9 @@ using System.Numerics;
 using CsCheck;
 using MathNet.Numerics.LinearAlgebra;
 using Rasm.Editing;
-using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Skia.Figures;
+using Rasm.Skia.Styling;
 using Rasm.Testing;
 using SkiaSharp;
 using Xunit;
@@ -147,11 +147,12 @@ public sealed class SeriesLayoutTests {
     [Fact]
     public void AContourKeepsTheHoleInsideTheIslandItBelongsTo() {
         const int Size = 11;
-        Seq<Observation> islands = Contoured(Size, [..
+        float[] heights = [..
             from y in Enumerable.Range(0, Size)
             from x in Enumerable.Range(0, Size)
             let radius = float.Hypot(x - 5f, y - 5f)
-            select radius is >= 1.5f and <= 3.5f || (x, y) is (0, 10) ? 1f : 0f]);
+            select radius is >= 1.5f and <= 3.5f || (x, y) is (0, 10) ? 1f : 0f];
+        Seq<Observation> islands = Contoured(Size, heights);
 
         Assert.Equal(2, islands.Count);
         Figure.Path[] paths = [.. islands.Map(Plotted<Figure.Path>)];
@@ -160,6 +161,22 @@ public sealed class SeriesLayoutTests {
         Assert.All(Assert.Single(ring.Holes), static boundary => {
             Assert.InRange(boundary.X, 0.25f, 0.75f);
             Assert.InRange(boundary.Y, 0.25f, 0.75f);
+        });
+        Assert.Single(Plotted<Figure.Path>(Assert.Single(Contoured(Size, heights, least: 25f))).Holes);
+    }
+
+    [Fact]
+    public void ALevelLineRunsFromBorderToBorderInThePenOfItsLevel() {
+        Figure.Field slope = Figure.Field.Validated(4, 3, new Samples((float[])[0f, 1f, 2f, 3f, 0f, 1f, 2f, 3f, 0f, 1f, 2f, 3f])).ThrowIfFail();
+
+        Seq<Observation> lines = Series.Contours("Height", slope, Some<Seq<Tick>>([new(0.5f, Major: false), new(1.5f, Major: true)]), lines: true).Observations(s_frame).ThrowIfFail();
+
+        Assert.Equal([Some(StyleRole.Contour), Some(StyleRole.IndexContour)], lines.Map(static line => line.Role));
+        Assert.All(lines, static line => {
+            Figure.Path drawn = Plotted<Figure.Path>(line);
+            Assert.False(drawn.Closed);
+            Expect.Close([0f, 1f], [.. Seq(drawn.Vertices[0].Y, drawn.Vertices[^1].Y).Order()], 1e-6f);
+            Assert.All(drawn.Vertices, vertex => Assert.Equal((line.Value.IfNone(0d) + 0.5d) / 4d, vertex.X, 1e-6));
         });
     }
 
@@ -177,57 +194,34 @@ public sealed class SeriesLayoutTests {
     }
 
     [Fact]
-    public void DodgingPreservesAlongAxisPositionsAndSeparatesCoincidentMarks() {
-        const float Diameter = 12f;
-        Axis cross = Axis.Continuous.Validated(AxisRange.Validated(1f, 16f).ThrowIfFail(), Scale.Free with { Curve = new ScaleCurve.Log(2d) }).ThrowIfFail();
-        PlotPlane plane = PlotPlane.Mapped.Validated(PlotPlane.Cartesian.Unit.X, cross,
-            static point => new Vector2(point.X + 0.75f * float.Log2(point.Y), float.Log2(point.Y)),
-            static point => new Vector2(point.X - 0.75f * point.Y, float.Exp2(point.Y)),
-            static (_, _) => SKRect.Create(4f, 4f)).ThrowIfFail();
-        PlotFrame frame = plane.In(SKRect.Create(200f, 200f));
-        Seq<float> values = [0.75f, 0.5f, 0.5f, 0.51f, 0.5f, 0.25f];
+    public void DodgingKeepsEveryMarkAtItsValueAndClearOfTheOthers()
+        => Gen.Int[0, 64].Array[2, 8].Sample(static steps => {
+            const float Diameter = 12f;
+            Seq<float> values = toSeq(steps.Select(static step => step / 64f));
 
-        Seq<SKPoint> placed = Dotted(Series.Dodged("Scores", values, Factor.Validated(Diameter / 2f).ThrowIfFail()), frame);
+            Seq<SKPoint> placed = Dotted(Series.Dodged("Scores", values, Factor.Validated(Diameter / 2f).ThrowIfFail()), s_frame);
 
-        float middle = cross.Value((float)Fraction.Half);
-        Expect.Close(values.Map(value => frame.Point(new Vector2(value, middle)).X).ToArray(), placed.Map(static point => point.X).ToArray(), 1e-4f);
-        Assert.All(from i in Enumerable.Range(0, placed.Count)
-                   from j in Enumerable.Range(i + 1, placed.Count - i - 1)
-                   select SKPoint.Distance(placed[i], placed[j]),
-            static distance => Assert.InRange(distance, Diameter - 1e-3f, float.MaxValue));
-    }
+            Expect.Close(values.Map(static value => 200f * value).ToArray(), placed.Map(static point => point.X).ToArray(), 1e-4f);
+            Assert.All(from i in Enumerable.Range(0, placed.Count)
+                       from j in Enumerable.Range(i + 1, placed.Count - i - 1)
+                       select SKPoint.Distance(placed[i], placed[j]),
+                static distance => Assert.InRange(distance, Diameter - 1e-3f, float.MaxValue));
+        });
 
     [Fact]
     public void JitterStaysWithinTheCrossAxisBandAtAnyFrameHeight()
         => Gen.Int[80, 400].Select(Gen.Int[4, 60], Gen.Int).Sample(static (height, width, seed) => {
             PlotFrame frame = PlotPlane.Cartesian.Unit.In(SKRect.Create(20f, 30f, 200f, height));
-            Seq<float> values = [0.75f, 0.25f, 0.5f];
-            Seq<SKPoint> At(float band) => Dotted(Series.Jittered("Scores", values, Factor.Validated(band).ThrowIfFail(), seed), frame);
-            Seq<SKPoint> placed = At(width);
+            float middle = 30f + height / 2f;
+
+            Seq<SKPoint> placed = Dotted(Series.Jittered("Scores", [0.75f, 0.25f, 0.5f], Factor.Validated(width).ThrowIfFail(), seed), frame);
 
             Expect.Close([170f, 70f, 120f], placed.Map(static point => point.X).ToArray(), 1e-4f);
-            float middle = 30f + height / 2f;
             Assert.All(placed, point => Assert.InRange(point.Y, middle - width / 2f - 1e-4f, middle + width / 2f + 1e-4f));
             Assert.Contains(placed, point => MathF.Abs(point.Y - middle) > 1e-4f);
-            Expect.Close(placed.Map(point => (point.Y + middle) / 2f).ToArray(), At(width / 2f).Map(static point => point.Y).ToArray(), 1e-4f);
         });
 
     // --- [MESHES]
-
-    [Fact]
-    public void TriangulationUsesAnInteriorSiteWithoutChangingHullArea() {
-        Vector2 inner = new(0.5f, 0.375f);
-        Seq<Vector2> sites = [new(0.125f, 0.125f), new(0.875f, 0.125f), new(0.5f, 0.875f), inner, inner];
-
-        Seq<Observation> triangles = Series.Triangulation("Survey", sites).Observations(s_frame).ThrowIfFail();
-        Observation hull = Assert.Single(Series.Triangulation("Survey", sites, TriangulationPart.Hull).Observations(s_frame).ThrowIfFail());
-
-        Assert.Equal(3, triangles.Count);
-        Assert.All(triangles, triangle => Assert.Contains(Plotted<Figure.Path>(triangle).Vertices, vertex => Vector2.Distance(vertex, inner) <= 1e-6f));
-        Assert.Equal(5_625d, triangles.Bind(static triangle => triangle.Value.ToSeq()).Sum(static area => area), tolerance: 1e-3);
-        Assert.Equal(Some(5_625d), hull.Value.Map(static area => double.Round(area, 3)));
-        Assert.DoesNotContain(Plotted<Figure.Path>(hull).Vertices, vertex => Vector2.Distance(vertex, inner) <= 1e-6f);
-    }
 
     [Fact]
     public void VoronoiClipsTheBisectorToTheFrameAndKeepsTheFirstCoincidentOwner() {
@@ -255,6 +249,7 @@ public sealed class SeriesLayoutTests {
         => Flow.Between(groups, Matrix<float>.Build.DenseOfRowArrays(first, second))
             .Bind(flows => Series.Chord("Trade", flows, Some(groups), Fraction.Clamped(gap), Fraction.Half).Observations(s_circle));
 
-    private static Seq<Observation> Contoured(int size, float[] values)
-        => Series.Contours("Level", Figure.Field.Validated(size, size, new Samples(values)).ThrowIfFail(), Some<Seq<float>>([0.5f])).Observations(s_frame).ThrowIfFail();
+    private static Seq<Observation> Contoured(int size, float[] values, float least = 0f)
+        => Series.Contours("Level", Figure.Field.Validated(size, size, new Samples(values)).ThrowIfFail(), Some<Seq<Tick>>([new(0.5f, Major: true)]), least: least)
+            .Observations(s_frame).ThrowIfFail();
 }

@@ -76,7 +76,9 @@ file sealed class ProviderHost(MeshProvider provider) : RenderMeshProvider {
             select started;
         return building.Bind(held => held switch {
             { IsCompletedSuccessfully: false } => Answered(_finished.TryGet(place, out Seq<Instance> earlier) ? earlier : given, previous.Hash, Flags.Incomplete),
-            { Result: var result } => result.Match(Succ: made => Answered(made, uint.CreateTruncating(hash), Flags.None), Fail: _ => IO.pure((Option<RenderMeshes>.None, request.Flags | Flags.Canceled))),
+            { Result: var result } => result.Match(
+                Succ: made => Answered(made, uint.CreateTruncating(hash), Flags.None),
+                Fail: _ => IO.pure((Option<RenderMeshes>.None, request.Flags | Flags.Canceled))),
         });
 
         IO<(Option<RenderMeshes>, Flags)> Answered(Seq<Instance> instances, uint stated, Flags added)

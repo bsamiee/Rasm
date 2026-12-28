@@ -1,4 +1,5 @@
 @unsafe @preconcurrency internal import Metal
+internal import SchedulingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -12,7 +13,7 @@ struct RenderAttachments: Sendable {
     init(_ descriptor: MTL4RenderPassDescriptor, device: any MTLDevice, stages: MTLStages = .fragment) throws(RenderingError) {
         let attachmentStages: MTLStages = [.fragment, .tile]
         try RenderingError.require(!stages.isEmpty && attachmentStages.isSuperset(of: stages), .encoderStages(attachmentStages))
-        let colors: [MTLRenderPassAttachmentDescriptor?] = (0..<maximumColorAttachmentCount).map { descriptor.colorAttachments[$0] }
+        let colors: [MTLRenderPassAttachmentDescriptor?] = (0..<Int(scheduling_color_limit)).map { descriptor.colorAttachments[$0] }
         let formats = colors.map { $0?.texture?.pixelFormat ?? .invalid }
         colorFormats = formats.lastIndex { $0 != .invalid }.map { Array(formats[...$0]) } ?? []
         let attachments = (colors + [descriptor.depthAttachment, descriptor.stencilAttachment]).compactMap(\.self)

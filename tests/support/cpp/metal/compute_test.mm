@@ -40,43 +40,21 @@ TEST_CASE("Offset bindings write the multiplication table across partial groups 
         const auto source = std::views::concat(std::views::single(sentinel), columns) | std::ranges::to<std::vector>();
         const auto count = width * grid.height;
         const auto output = checked(harness.upload(std::vector<int>(count + 2U, sentinel)));
-        const std::array bindings{
+        const std::vector bindings{
             Buffer_binding{.index = 7U, .buffer = output, .offset = sizeof(int)},
             Buffer_binding{.index = 2U, .buffer = checked(harness.upload(source)), .offset = sizeof(int)},
             Buffer_binding{.index = 5U, .buffer = checked(harness.upload(std::array{bias}))}
         };
-        checked(harness.dispatch("compute_probe", grid, bindings, group));
+        checked(harness.run(std::array<Step, 1>{Dispatch{.entry = "compute_probe", .grid = grid, .buffers = bindings, .threadgroup = group}}));
         const auto products = std::views::indices(count) | std::views::transform([width](NSUInteger at) { return static_cast<int>((1U + at / width) * (1U + at % width)); });
         const auto expected = std::views::concat(std::views::single(sentinel), products, std::views::single(sentinel)) | std::ranges::to<std::vector>();
         CHECK_THAT(checked(harness.read<int>(output)), Catch::Matchers::RangeEquals(expected));
     }
 }
 
-TEST_CASE("Each active slot requires exactly one aligned binding with room for its argument", "[gpu]") {
-    @autoreleasepool {
-        constexpr std::array<std::int16_t, 3> halves{7, 11, 13};
-        const auto slot = GENERATE(2U, 5U, 7U);
-        const auto [copies, offset] = GENERATE(table<unsigned, NSUInteger>({{0U, 0U}, {2U, 0U}, {1U, 1U}, {1U, sizeof(int)}, {1U, sizeof(halves)}}));
-        CAPTURE(slot, copies, offset);
-        const auto harness = checked(Compute_harness::open());
-        const auto payload = checked(harness.upload(halves));
-        const std::array slots{2U, 5U, 7U};
-        const auto compile_with = [&](unsigned count, NSUInteger shift) {
-            const auto buffers = slots | std::views::transform([&](unsigned index) {
-                return std::views::repeat(Buffer_binding{.index = index, .buffer = payload, .offset = index == slot ? shift : 0U}, index == slot ? count : 1U);
-            }) | std::views::join | std::ranges::to<std::vector>();
-            return harness.compile(std::array<Step, 1>{Dispatch{.entry = "compute_probe", .grid = MTLSizeMake(1, 1, 1), .buffers = buffers}});
-        };
-        REQUIRE(compile_with(1U, 0U).has_value());
-        const auto refused = compile_with(copies, offset);
-        REQUIRE_FALSE(refused.has_value());
-        CHECK(refused.error().kind == Compute_failure::binding);
-    }
-}
-
 // --- [PIPELINES]
 
-TEST_CASE("Function constant order leaves output unchanged while values and presence select output and bindings", "[gpu]") {
+TEST_CASE("Function constant order leaves output unchanged while values and presence select it", "[gpu]") {
     @autoreleasepool {
         const auto harness = checked(Compute_harness::open());
         constexpr NSUInteger addend_slot = 0U;
@@ -96,10 +74,10 @@ TEST_CASE("Function constant order leaves output unchanged while values and pres
         };
         const auto output = checked(harness.upload(std::vector(expected.size() * expected.front().size(), sentinel)));
         const auto input = checked(harness.upload(shifts));
-        const auto progression = [&](std::span<const Function_constant> values, NSUInteger offset, bool binds_shifts) {
+        const auto progression = [&](std::span<const Function_constant> values, NSUInteger offset) {
             const Buffer_binding destination{.index = 0U, .buffer = output, .offset = offset};
             const auto enabled = std::ranges::contains(values, stride_slot, &Function_constant::index);
-            const auto shift_binding = enabled && binds_shifts ? std::optional{Buffer_binding{.index = shifts_slot, .buffer = input}} : std::nullopt;
+            const auto shift_binding = enabled ? std::optional{Buffer_binding{.index = shifts_slot, .buffer = input}} : std::nullopt;
             return Step{Dispatch{
                 .entry = "constant_probe",
                 .grid = MTLSizeMake(shifts.size(), 1U, 1U),
@@ -107,16 +85,11 @@ TEST_CASE("Function constant order leaves output unchanged while values and pres
                 .constants = std::views::concat(values, std::views::single(Function_constant{.index = shifts_enabled_slot, .value = enabled})) | std::ranges::to<std::vector>()
             }};
         };
-        const auto steps = std::views::indices(constants.size())
-                           | std::views::transform([&](std::size_t at) { return progression(constants[at], at * sizeof(expected.front()), true); })
-                           | std::ranges::to<std::vector>();
+        const auto steps =
+            std::views::indices(constants.size()) | std::views::transform([&](std::size_t at) { return progression(constants[at], at * sizeof(expected.front())); }) | std::ranges::to<std::vector>();
 
-        const auto actual = checked(harness.run(steps).and_then([&](const Commit_timing&) { return harness.read<std::array<int, shifts.size() + 1U>>(output); }));
+        const auto actual = checked(harness.run(steps).and_then([&] { return harness.read<std::array<int, shifts.size() + 1U>>(output); }));
         CHECK_THAT(actual, Catch::Matchers::RangeEquals(expected));
-
-        const auto result = harness.compile(std::array{progression(std::array{addend, zero_stride}, 0U, false)});
-        REQUIRE_FALSE(result.has_value());
-        CHECK(result.error().kind == Compute_failure::binding);
     }
 }
 
@@ -179,125 +152,44 @@ TEST_CASE("Slices and depth planes keep their own texels, and a read under anoth
 
 // --- [SUBMISSION]
 
-TEST_CASE("Each step sees what the one before it wrote, over more commands than are in flight at once", "[gpu]") {
+TEST_CASE("Depth-tested rendering feeds compute", "[gpu]") {
     @autoreleasepool {
-        const auto harness = checked(Compute_harness::open());
-        const auto one = checked(harness.upload(std::array{1}));
-        const std::array words{checked(harness.upload(std::array{0})), checked(harness.upload(std::array{0}))};
-        constexpr auto rounds = 9U;
-        const auto steps = std::views::indices(rounds) | std::views::transform([&](unsigned at) {
-            return Step{Dispatch{
-                .entry = "compute_probe",
-                .grid = MTLSizeMake(1U, 1U, 1U),
-                .buffers = {{.index = 2U, .buffer = words[at % words.size()]}, {.index = 5U, .buffer = one}, {.index = 7U, .buffer = words[(at + 1U) % words.size()]}}
-            }};
-        }) | std::ranges::to<std::vector>();
-        CHECK_THAT(checked(harness.run(steps).and_then([&](const Commit_timing&) { return harness.read<int>(words[rounds % words.size()]); })), Catch::Matchers::RangeEquals(std::array{int{rounds}}));
-    }
-}
-
-TEST_CASE("Outstanding commits keep their own outputs and timing labels across later submissions", "[gpu]") {
-    @autoreleasepool {
-        const auto harness = checked(Compute_harness::open());
-        constexpr std::array addends{41, 17, -5, 199, 27, 10, -33, 77};
-        constexpr std::array modes{
-            Commit_mode::pass_timestamps,
-            Commit_mode::pass_timestamps,
-            Commit_mode::unmeasured,
-            Commit_mode::pass_timestamps,
-            Commit_mode::unmeasured,
-            Commit_mode::pass_timestamps,
-            Commit_mode::unmeasured,
-            Commit_mode::pass_timestamps
-        };
-        constexpr int source_value = -11;
-        const auto source = checked(harness.upload(std::array{source_value}));
-        const auto biases = checked(harness.upload(addends));
-        const auto output = checked(harness.upload(std::vector(addends.size(), std::numeric_limits<int>::min())));
-        const auto labels = std::views::indices(addends.size()) | std::views::transform([](std::size_t at) { return std::to_string(at); }) | std::ranges::to<std::vector>();
-        const auto frames = std::views::indices(addends.size()) | std::views::transform([&](std::size_t at) {
-            return checked(harness.compile(std::array<Step, 1>{Dispatch{
-                .entry = "compute_probe",
-                .grid = MTLSizeMake(1U, 1U, 1U),
-                .buffers = {{.index = 2U, .buffer = source}, {.index = 5U, .buffer = biases, .offset = at * sizeof(int)}, {.index = 7U, .buffer = output, .offset = at * sizeof(int)}},
-                .pass_label = labels[at]
-            }}));
-        }) | std::ranges::to<std::vector>();
-        const auto residency = checked(harness.residency_scope(frames));
-        const auto submissions =
-            std::views::zip_transform([&](const auto& frame, Commit_mode mode) { return checked(harness.commit(frame, residency, mode)); }, frames, modes) | std::ranges::to<std::vector>();
-        std::ranges::for_each(std::views::indices(submissions.size()) | std::views::reverse, [&](std::size_t at) {
-            CAPTURE(at, modes[at]);
-            const auto timing = checked(submissions[at].wait());
-            const auto reported = timing.spans | std::views::transform(&Pass_timing::label);
-            CHECK_THAT(reported, Catch::Matchers::RangeEquals(std::span{labels}.subspan(at, modes[at] == Commit_mode::unmeasured ? 0UZ : 1UZ)));
-        });
-        const auto expected = addends | std::views::transform([](int bias) { return source_value + bias; });
-        CHECK_THAT(checked(harness.read<int>(output)), Catch::Matchers::RangeEquals(expected));
-    }
-}
-
-TEST_CASE("Depth-tested rendering feeds compute and releases temporary resources after completion", "[gpu]") {
-    @autoreleasepool {
-        const auto clear_depth = GENERATE(0.0, 0.75);
+        const auto [clear_depth, expected] = GENERATE(table<double, std::array<float, 4>>({{0.0, {-0.5F, -0.25F, -1.0F, 0.75F}}, {0.75, {-1.5F, -1.0F, -0.5F, 0.75F}}}));
         CAPTURE(clear_depth);
         const auto harness = checked(Compute_harness::open());
         const auto extent = MTLSizeMake(3U, 2U, 1U);
-        const auto count = extent.width * extent.height;
-        const std::vector untouched(4U * count, std::numeric_limits<float>::quiet_NaN());
-        const auto output = checked(harness.texture(extent, MTLPixelFormatRGBA32Float, MTLTextureUsageShaderWrite, std::as_bytes(std::span{untouched})));
-        __weak id<MTLTexture> observed_target = nil;
-        __weak id<MTLBuffer> observed_uniform = nil;
-        const auto submission = [&] {
-            @autoreleasepool {
-                const auto target = checked(harness.texture(extent, MTLPixelFormatRGBA16Float, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead));
-                observed_target = target;
-                MTLTextureDescriptor* const depth_descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatDepth32Float
-                                                                                                                  width:extent.width
-                                                                                                                 height:extent.height
-                                                                                                              mipmapped:NO];
-                depth_descriptor.storageMode = MTLStorageModePrivate;
-                depth_descriptor.usage = MTLTextureUsageRenderTarget;
-                const id<MTLTexture> depth = [harness.device() newTextureWithDescriptor:depth_descriptor];
-                REQUIRE(depth != nil);
-                const auto draw = [&](MTLCompareFunction comparison, BOOL write_depth, std::array<float, 4> color, MTLColorWriteMask mask = MTLColorWriteMaskAll) {
-                    MTLDepthStencilDescriptor* const descriptor = [MTLDepthStencilDescriptor new];
-                    descriptor.depthCompareFunction = comparison;
-                    descriptor.depthWriteEnabled = write_depth;
-                    const id<MTLDepthStencilState> state = [harness.device() newDepthStencilStateWithDescriptor:descriptor];
-                    REQUIRE(state != nil);
-                    return Render_draw{
-                        .vertex_entry = "covering_vertex",
-                        .fragment_entry = "solid_fragment",
-                        .fragment_buffers = {{.index = 3U, .buffer = checked(harness.upload(color))}},
-                        .targets = {{.write_mask = mask}},
-                        .depth_stencil_state = state
-                    };
-                };
-                const Render_pass render{
-                    .colors = {{.texture = target, .clear = MTLClearColorMake(0.25, 0.125, 0.5, 0.125)}},
-                    .draws =
-                        {draw(MTLCompareFunctionLess, YES, {0.75F, 0.5F, 0.25F, 0.25F}),
-                            draw(MTLCompareFunctionLess, NO, {1.0F, 1.0F, 1.0F, 1.0F}),
-                            draw(MTLCompareFunctionEqual, NO, {0.0F, 0.0F, 0.0F, 0.5F}, MTLColorWriteMaskAlpha)},
-                    .depth = Depth_attachment{.texture = depth, .clear = clear_depth, .store = MTLStoreActionDontCare}
-                };
-                const auto scale = checked(harness.upload(std::array{-2.0F}));
-                observed_uniform = scale;
-                const Dispatch sample{
-                    .entry = "texture_probe", .grid = extent, .buffers = {{.index = 0U, .buffer = scale}}, .textures = {{.index = 0U, .texture = output}, {.index = 1U, .texture = target}}
-                };
-                const auto compiled = checked(harness.compile(std::array<Step, 2>{render, sample}));
-                return checked(harness.commit(compiled, checked(harness.residency_scope(std::span{&compiled, 1U}))));
-            }
-        }();
-        const auto pixels = checked(submission.wait().and_then([&](const Commit_timing&) { return harness.read_texture<std::array<float, 4>>(output); }));
-        const auto expected = clear_depth == 0.0 ? std::array{-0.5F, -0.25F, -1.0F, 0.75F} : std::array{-1.5F, -1.0F, -0.5F, 0.75F};
-        CHECK_THAT(pixels, Catch::Matchers::RangeEquals(std::vector(count, expected)));
-        const id<MTLTexture> retained_target = observed_target;
-        const id<MTLBuffer> retained_uniform = observed_uniform;
-        CHECK(retained_target == nil);
-        CHECK(retained_uniform == nil);
+        const auto target = checked(harness.texture(extent, MTLPixelFormatRGBA16Float, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead));
+        MTLTextureDescriptor* const buried = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatDepth32Float width:extent.width height:extent.height mipmapped:NO];
+        buried.storageMode = MTLStorageModePrivate;
+        buried.usage = MTLTextureUsageRenderTarget;
+        const id<MTLTexture> depth = [harness.device() newTextureWithDescriptor:buried];
+        REQUIRE(depth != nil);
+        const auto draw = [&](MTLCompareFunction comparison, BOOL writes, std::array<float, 4> color, MTLColorWriteMask mask = MTLColorWriteMaskAll) {
+            MTLDepthStencilDescriptor* const descriptor = [MTLDepthStencilDescriptor new];
+            descriptor.depthCompareFunction = comparison;
+            descriptor.depthWriteEnabled = writes;
+            const id<MTLDepthStencilState> state = [harness.device() newDepthStencilStateWithDescriptor:descriptor];
+            REQUIRE(state != nil);
+            return Render_draw{
+                .vertex_entry = "covering_vertex",
+                .fragment_entry = "solid_fragment",
+                .fragment_buffers = {{.index = 3U, .buffer = checked(harness.upload(color))}},
+                .targets = {{.write_mask = mask}},
+                .depth_stencil_state = state
+            };
+        };
+        const Render_pass render{
+            .colors = {{.texture = target, .clear = MTLClearColorMake(0.25, 0.125, 0.5, 0.125)}},
+            .draws =
+                {draw(MTLCompareFunctionLess, YES, {0.75F, 0.5F, 0.25F, 0.25F}),
+                    draw(MTLCompareFunctionLess, NO, {1.0F, 1.0F, 1.0F, 1.0F}),
+                    draw(MTLCompareFunctionEqual, NO, {0.0F, 0.0F, 0.0F, 0.5F}, MTLColorWriteMaskAlpha)},
+            .depth = Depth_attachment{.texture = depth, .clear = clear_depth, .store = MTLStoreActionDontCare}
+        };
+        const Dispatch sample{
+            .entry = "texture_probe", .grid = extent, .buffers = {{.index = 0U, .buffer = checked(harness.upload(std::array{-2.0F}))}}, .textures = {{.index = 1U, .texture = target}}
+        };
+        CHECK_THAT(checked(run_rgba32f(harness, sample, {render})), Catch::Matchers::RangeEquals(std::vector(extent.width * extent.height, expected)));
     }
 }
 

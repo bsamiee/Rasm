@@ -38,10 +38,8 @@
     "material_units": {
         "wall_tile": {
             "bond": "stack",
-            "joints": [
-                { "base": "perpend", "width": 0.002, "least": 0.0014, "most": 0.003, "depth": 0.004 },
-                { "base": "bed", "width": 0.002, "least": 0.0014, "most": 0.003, "depth": 0.004 }
-            ],
+            "joint": [0.002, 0.002],
+            "depth": 0.004,
             "tolerance": { "shift": [0.0002, 0.0002], "size": [0.0002, 0.0002], "tilt": [0.0015, 0.0015], "turn": 0.0008, "thickness": 0.0002 },
             "edge": { "width": 0.0014, "depth": 0.0008, "fullness": 2.0, "corner": 0.0006 },
             "size": [0.123, 0.123],
@@ -51,10 +49,8 @@
         },
         "finger_tile": {
             "bond": "stack",
-            "joints": [
-                { "base": "perpend", "width": 0.003, "least": 0.0021, "most": 0.0045, "depth": 0.004 },
-                { "base": "bed", "width": 0.003, "least": 0.0021, "most": 0.0045, "depth": 0.004 }
-            ],
+            "joint": [0.003, 0.003],
+            "depth": 0.004,
             "tolerance": { "shift": [0.0003, 0.0003], "size": [0.0003, 0.0003], "tilt": [0.004, 0.0015], "turn": 0.001, "thickness": 0.0004, "wander": 0.0001, "reach": 0.05 },
             "edge": { "width": 0.002, "depth": 0.001, "fullness": 2.0, "corner": 0.001 },
             "size": [0.0803, 0.3541],
@@ -64,10 +60,8 @@
         },
         "zellige": {
             "bond": "stack",
-            "joints": [
-                { "base": "perpend", "width": 0.0014, "least": 0.00098, "most": 0.0021, "depth": 0.004 },
-                { "base": "bed", "width": 0.0014, "least": 0.00098, "most": 0.0021, "depth": 0.004 }
-            ],
+            "joint": [0.0014, 0.0014],
+            "depth": 0.004,
             "tolerance": { "shift": [0.0004, 0.0004], "size": [0.0006, 0.0006], "tilt": [0.012, 0.012], "turn": 0.005, "thickness": 0.0008, "wander": 0.0004, "reach": 0.03 },
             "edge": { "chips": { "share": 0.2, "size": 0.01, "slope": 0.25, "jag": 0.4, "hurst": 0.74, "halvings": 3 }, "width": 0.0012, "depth": 0.0006, "fullness": 1.4, "corner": 0.0008 },
             "size": [0.0996, 0.0996],
@@ -76,7 +70,7 @@
             "seed": 7
         },
         "fishscale_tile": {
-            "cell": "fishscale",
+            "bond": "fishscale",
             "tolerance": { "shift": [0.0003, 0.0003], "tilt": [0.004, 0.004], "turn": 0.002, "thickness": 0.0002, "wander": 0.00012, "reach": 0.03, "raggedness": 0.5 },
             "edge": { "width": 0.0025, "depth": 0.0014, "fullness": 2.0, "corner": 0.0008 },
             "size": [0.076, 0.1765],
@@ -85,12 +79,12 @@
             "cut": [1.0, 1.0, 1.0],
             "seed": 61
         },
-        "penny_tile": { "base": "fishscale_tile", "cell": "penny", "size": [0.0485, 0.0485], "seed": 62 },
-        "roundel_tile": { "base": "fishscale_tile", "cell": "roundel", "size": [0.3095, 0.3095], "seed": 63 },
-        "large_tile": { "base": "wall_tile", "size": [0.2285, 0.2285], "joints": { "perpend": { "width": 0.0015, "least": 0.00105, "most": 0.00225 }, "bed": { "width": 0.0015, "least": 0.00105, "most": 0.00225 } }, "edge": { "width": 0.0012, "depth": 0.0006 } },
+        "penny_tile": { "base": "fishscale_tile", "bond": "penny", "size": [0.0485, 0.0485], "seed": 62 },
+        "roundel_tile": { "base": "fishscale_tile", "bond": "roundel", "size": [0.3095, 0.3095], "seed": 63 },
+        "large_tile": { "base": "wall_tile", "size": [0.2285, 0.2285], "joint": [0.0015, 0.0015], "edge": { "width": 0.0012, "depth": 0.0006 } },
         "mosaic": {
             "base": "fishscale_tile",
-            "cell": "octagon",
+            "bond": "octagon",
             "size": [0.0993, 0.0993],
             "joint": [0.0007, 0.0007],
             "tolerance": { "shift": [0.0002, 0.0002], "size": [0.0003, 0.0003], "tilt": [0.012, 0.012], "turn": 0.006, "thickness": 0.0005, "wander": 0.00025, "reach": 0.02, "raggedness": 0.6 },
@@ -98,7 +92,7 @@
             "turns": 1,
             "seed": 64
         },
-        "bannai": { "base": "wall_tile", "bond": "bannai", "joints": { "perpend": { "width": 0.004, "least": 0.0028, "most": 0.006 }, "bed": { "width": 0.004, "least": 0.0028, "most": 0.006 } }, "size": [0.2, 0.047], "turns": 1 }
+        "bannai": { "base": "wall_tile", "bond": "bannai", "joint": [0.004, 0.004], "size": [0.2, 0.047], "turns": 1 }
     },
     "material_joint": { "wall_tile": { "recess": 0.0012, "hollow": 0.0003, "fullness": 2.0, "feather": 2.0 }, "finger_tile": { "recess": 0.0012, "hollow": 0.0004, "fullness": 2.0, "feather": 2.0 }, "zellige": { "recess": 0.0008, "fullness": 2.0, "feather": 1.0 } },
     "material_pointing": { "tile_grout": { "mortar": "grout_pale", "joint": "wall_tile" }, "gypsum": { "base": "tile_grout", "mortar": { "matrix": { "body": { "color": [0.68, 0.64, 0.57] } } }, "joint": "zellige" } },
@@ -112,18 +106,10 @@
         "frit_tile": { "base": "wall_tile", "clays": [{ "name": "frit", "body": "clay_frit" }], "units": "finger_tile", "kiln": { "temperature": 1323.0 } },
         "smoked_tile": { "base": "stoneware_tile", "clays": [{ "name": "smoked", "body": "clay_smoked" }], "kiln": { "temperature": 1253.0 } },
         "terracotta_tile": { "base": "wall_tile", "clays": ["red"], "kiln": { "temperature": 1253.0, "gradient": 40.0, "lots": { "tile": { "spread": 25.0, "stray": 0.12, "size": 0.005, "bow": 0.06 } } } },
-        "terracotta_paver": { "base": "terracotta_tile", "formings": ["sandfaced"], "units": { "tolerance": "molded", "edge": "handled", "joints": { "perpend": { "width": 0.01, "least": 0.007, "most": 0.015 }, "bed": { "width": 0.01, "least": 0.007, "most": 0.015 } } } },
+        "terracotta_paver": { "base": "terracotta_tile", "formings": ["sandfaced"], "units": { "tolerance": "molded", "edge": "handled", "joint": [0.01, 0.01] } },
         "zellige_tile": { "base": "terracotta_tile", "formings": ["chiseled"], "units": "zellige", "kiln": { "lots": { "tile": { "size": 0.0045, "bow": 0.08 } } } },
-        "maiolica_tile": {
-            "base": "terracotta_tile",
-            "clays": [{ "name": "maiolica", "body": { "base": "clay_porcelain", "matrix": { "body": { "color": [0.68, 0.585, 0.44] }, "porosity": 0.25 } } }],
-            "units": { "size": [0.1505, 0.1505], "joints": { "perpend": { "width": 0.0015, "least": 0.00105, "most": 0.00225 }, "bed": { "width": 0.0015, "least": 0.00105, "most": 0.00225 } } }
-        },
-        "talavera_tile": {
-            "base": "maiolica_tile",
-            "clays": { "maiolica": { "body": { "matrix": { "body": { "color": [0.41, 0.335, 0.25] } } } } },
-            "units": { "size": [0.17, 0.17], "joints": { "perpend": { "width": 0.0065, "least": 0.00455, "most": 0.00975 }, "bed": { "width": 0.0065, "least": 0.00455, "most": 0.00975 } }, "edge": { "width": 0.002, "depth": 0.001, "fullness": 2.0, "corner": 0.006 } }
-        },
+        "maiolica_tile": { "base": "terracotta_tile", "clays": [{ "name": "maiolica", "body": { "base": "clay_porcelain", "matrix": { "body": { "color": [0.68, 0.585, 0.44] }, "porosity": 0.25 } } }], "units": { "size": [0.1505, 0.1505], "joint": [0.0015, 0.0015] } },
+        "talavera_tile": { "base": "maiolica_tile", "clays": { "maiolica": { "body": { "matrix": { "body": { "color": [0.41, 0.335, 0.25] } } } } }, "units": { "size": [0.17, 0.17], "joint": [0.0065, 0.0065], "edge": { "width": 0.002, "depth": 0.001, "fullness": 2.0, "corner": 0.006 } } },
         "haft_rangi_tile": { "base": "maiolica_tile", "units": "large_tile" },
         "mosaic_pieces": { "base": "maiolica_tile", "units": "mosaic" },
         "bannai_brick": { "base": "terracotta_tile", "clays": ["limy"], "units": "bannai", "kiln": { "temperature": 1363.0 } },
@@ -583,12 +569,12 @@
         },
         "painted_under_glaze": {
             "base": "clear",
-            "source": "Cobalt, copper and a raised red clay on white slip, https://www.mdpi.com/2075-163X/13/7/977. Copper half gone about 1.1 mm past its cell and cobalt about 0.4 mm, crazes 15 to 40 mm apart, measured on Iznik tile O11489 of the V&A, https://framemark.vam.ac.uk/collections/2006AM8347/full/full/0/default.jpg. Width and stain of the crazes are estimates",
+            "source": "Cobalt, copper and a raised red clay on white slip, https://www.mdpi.com/2075-163X/13/7/977. Past its line copper halves every 1.0 to 1.2 mm from 0.5 to 0.9 of its cell, and cobalt every 0.5 to 0.7 mm from a fifth, measured on two Iznik tiles given to the public domain, Cleveland Museum of Art 1915.651.a and .b, https://clevelandart.org/art/1915.651.a. Crazes 14 mm apart, for a glaze that shrinks 1e-6 per kelvin more than its body over 500 K, by equation 1 of https://patents.google.com/patent/US7722246B1/en. That mismatch and the stain of the crazes are estimates",
             "glazes": [
                 {
                     "glaze": {
                         "base": "clear",
-                        "melt": { "film": { "thickness": 0.0002, "ior": 1.58 }, "cracks": { "base": "crazed_glaze", "pattern": { "network": { "spacing": 2.0, "length": 2.0 }, "filling": { "base": "crackle_stain", "opacity": 0.5, "alteration_strength": 0.15 } }, "depth": 0.0002, "spacing": 1.0, "loss": 0.0004 } },
+                        "melt": { "film": { "thickness": 0.0002, "ior": 1.58 }, "cracks": { "base": "crazed_glaze", "pattern": { "network": { "spacing": 2.0, "length": 2.0 }, "filling": { "base": "crackle_stain", "opacity": 0.5, "alteration_strength": 0.15 } }, "depth": 0.0002, "spacing": 0.715, "loss": 0.0005 } },
                         "temperature": 1173.0,
                         "maturity": 1173.0
                     }
@@ -596,7 +582,8 @@
             ],
             "decorations": [
                 { "base": "slip", "name": "slip" },
-                { "base": "under_glaze", "name": "blue", "motif": "eight_pointed_star", "color": { "dyes": [{ "base": "cobalt", "name": "cobalt", "share": 0.03 }] }, "spreading": 0.0004, "outline": { "width": 0.001 } },
+                { "base": "under_glaze", "name": "blue", "motif": "eight_pointed_star", "color": { "dyes": [{ "base": "cobalt", "name": "cobalt", "share": 0.024 }] }, "outline": { "width": 0.001 } },
+                { "base": "under_glaze", "name": "blue_halo", "motif": "eight_pointed_star", "color": { "dyes": [{ "base": "cobalt", "name": "cobalt", "share": 0.006 }] }, "spreading": 0.0006 },
                 { "base": "under_glaze", "name": "turquoise", "motif": "star_corners", "color": { "dyes": [{ "base": "copper_in_alkali", "name": "copper", "share": 0.12 }] }, "spreading": 0.0011, "outline": { "width": 0.001 } },
                 { "base": "under_glaze", "name": "red", "motif": "star_heart", "color": { "colorants": [{ "name": "red", "pigment": "pigment_iron_oxide_red", "share": 0.45 }] }, "thickness": 0.00012, "relief": 0.0001, "shoulder": 0.0008, "bleeding": 0.0, "outline": { "width": 0.001 } }
             ]

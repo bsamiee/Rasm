@@ -18,7 +18,7 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
-#include "lists.h"
+#include "display_lists.h"
 #include "rhino/enumerations.hpp"
 #include "rhino/geometry.h"
 #include "rhino/geometry.hpp"
@@ -163,7 +163,9 @@ inline auto drag_motions(const Rows& rows [[clang::lifetimebound]], std::optiona
 
 // --- [MOTIONS]
 
-auto frame_at(const Reader& reader, const rhino_plane& axes, const rhino_place& origin) -> ON_Plane;
+auto frame_at(const Reader& reader, const rhino_place& origin, const rhino_vector& xaxis, const rhino_vector& yaxis) -> ON_Plane;
+
+auto frame_at(const Reader& reader, const rhino_motion& motion) -> ON_Plane;
 
 auto motion_value_of(const Reader& reader, const rhino_motion& motion, std::size_t index, double value) -> double;
 

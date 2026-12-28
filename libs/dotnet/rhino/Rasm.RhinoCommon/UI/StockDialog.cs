@@ -110,7 +110,7 @@ public static class StockDialog {
         Option<Rhino.UI.NamedColorList> palette = default, Func<Unicolour, IO<Unit>>? preview = null)
         => Asked(Answered(() => {
             Color4f held = initial.Map(static color => color.ToColor4f()).IfNone(Color4f.White);
-            System.Drawing.Color plain = held.AsSystemColor();
+            System.Drawing.Color plain = RhinoTheme.ToColor(held.ToUnicolour());
             return alpha || preview is not null
                 ? Conversions.Present(ShowColorDialog(Parent(owner), ref held, alpha, palette.ValueUnsafe(),
                     Optional(preview).Map(write => new OnColorChangedEvent(shown => ignore(Session.Run(write(shown.ToUnicolour()))))).ValueUnsafe()), held)

@@ -16,6 +16,7 @@
 #include <string>
 #include <string_view>
 
+#include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "graphics/emulation/formats.hpp"
 #include "graphics/emulation/kernel.hpp"
@@ -31,7 +32,6 @@ using graphics::emulation::kernel_named;
 using graphics::scheduling::Cause;
 using graphics::scheduling::failure;
 using graphics::scheduling::Failure;
-using graphics::scheduling::viewed;
 
 namespace graphics::materials {
 
@@ -46,7 +46,7 @@ constexpr char own_listing[]{
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto listing_of(const material_shaders& source) -> std::string {
-    const auto stated = viewed(source.listing, source.listing_size);
+    const auto stated = data::outcomes::borrowed(source.listing, source.listing_size);
     const auto beside = [&] {
         std::ifstream file{std::filesystem::path{source.path}.replace_extension(".json"), std::ios::binary};
         return std::string{std::istreambuf_iterator<char>{file}, {}};

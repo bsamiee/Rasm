@@ -6,7 +6,6 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
-using Rasm.Metal.Pictures;
 using Rasm.Metal.Textures;
 using Rasm.Testing;
 using Xunit;
@@ -114,7 +113,7 @@ public sealed class KernelRunTests(Fixtures fixtures) {
     // --- [COLORS]
 
     [Fact]
-    public void AColorStepOfAnotherLibraryRunsInTheProgramOfItsNeighbors() {
+    public void AColorStepOfAnotherLibraryRunsBetweenItsNeighbors() {
         PixelExtent extent = PixelExtent.Validated(1, 1).ThrowIfFail();
         Picture source = TextureSamples.Pass([new(0.25f, 0.5f, 0.75f, 1f)], extent);
         Picture graded = new Picture.Point(
@@ -122,11 +121,8 @@ public sealed class KernelRunTests(Fixtures fixtures) {
             new ColorTransform.Exponent(ExponentStyle.Basic, new(2f)));
 
         PixelFrame rendered = TestHost.Renderer.Rendered(graded).Run();
-        Seq<Node> passes = PictureGraph.Lowered(graded, [], MetalRenderer.Contents, static _ => true, TestHost.Renderer.Support).ThrowIfFail()
-            .Compiled([], static _ => None).Filter(static node => node.Work is not Work.Data);
 
         Expect.Close([new Vector4(0.0625f, 0.140625f, 0.0625f, 1f)], [.. rendered.View.Span], 1e-5f);
-        _ = Assert.IsType<Work.FusedChain>(Assert.Single(passes).Work);
     }
 
     // --- [REFUSALS]

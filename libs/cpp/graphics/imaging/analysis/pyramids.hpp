@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "graphics/scheduling/plan.hpp"
+#include "graphics/shading/primitives.h"
 #include "pyramids.h"
 
 #pragma clang assume_nonnull begin
@@ -34,11 +35,14 @@ constexpr auto format_ceiling(scheduling_format format) -> float {
 inline auto fill_levels(scheduling::Plan& plan, scheduling::Resource picture, const scheduling_resource& content, const std::vector<Pyramid_level>& levels, Imaging_pyramid settings) -> void {
     const auto width = content.extent[0];
     const auto height = content.extent[1];
-    settings.ceiling = format_ceiling(content.format);
+    const auto cells = [&](std::uint32_t halvings) { return std::uint64_t{pyramid_level_side(width, halvings)} * pyramid_level_side(height, halvings); };
+    settings.ceiling = std::max(settings.ceiling, format_ceiling(content.format));
     settings.extent = {width, height};
-    const auto totals = plan.scratch(scheduling::buffer(pyramid_scratch_bytes(width, height), true));
     std::vector<scheduling_argument> arguments{
-        scheduling::texture(pyramid_level_slots, picture), scheduling::storage(2U, totals, scheduling_access_updated), scheduling::memory(0U, pyramid_tile_bytes())
+        {.kind = scheduling_argument_kind_texture, .slot = pyramid_level_slots, .resource = std::to_underlying(picture), .access = scheduling_access_read, .reach = {1U, 1U}},
+        scheduling::storage(2U, plan.scratch(scheduling::buffer(sizeof(std::uint32_t), true)), scheduling_access_updated),
+        scheduling::storage(3U, plan.scratch(scheduling::buffer((cells(pyramid_tile_levels) + cells(2U * pyramid_tile_levels)) * sizeof(packed_float4))), scheduling_access_updated),
+        scheduling::memory(0U, (std::uint64_t{pyramid_tile_reach} * pyramid_tile_reach + pyramid_tile_threads * pyramid_tile_threads + 1U) * sizeof(packed_float4))
     };
     std::ranges::transform(
         levels, std::back_inserter(arguments), [](const Pyramid_level& level) static { return scheduling::texture(level.halvings, level.target, scheduling_access_written, level.mip + 1U); });
@@ -61,7 +65,9 @@ inline auto leveled(scheduling::Plan& plan, scheduling::Resource picture, schedu
 
 inline auto reduced(scheduling::Plan& plan, scheduling::Resource picture, const scheduling_resource& content, std::uint32_t halvings, const Imaging_pyramid& settings) -> scheduling::Resource {
     const auto made = [&] {
-        const auto smaller = plan.scratch(scheduling::plane(content.format, pyramid_level_side(content.extent[0], halvings), pyramid_level_side(content.extent[1], halvings)));
+        auto level = scheduling::plane(content.format, pyramid_level_side(content.extent[0], halvings), pyramid_level_side(content.extent[1], halvings));
+        level.step = std::max(content.step, 1U) << halvings;
+        const auto smaller = plan.scratch(level);
         fill_levels(plan, picture, content, {{.halvings = halvings, .target = smaller, .mip = 0U}}, settings);
         return smaller;
     };

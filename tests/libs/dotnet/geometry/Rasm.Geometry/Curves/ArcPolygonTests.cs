@@ -58,7 +58,7 @@ public sealed class ArcPolygonTests {
 
         Assert.Equal(2, left.Count);
         Assert.Equal(3d, left.Sum(static piece => piece.Area), 1e-12);
-        Assert.All(left, static piece => Assert.Equal(1d, piece.Shell.Zip(piece.Rings[0]).Filter(static row => row.First.IsCut).Sum(static row => Complex.Abs(row.Second.To - row.Second.From)), 1e-12));
+        Assert.All(left, static piece => Assert.Equal(1d, piece.Shell.Zip(piece.Rings[0]).Filter(static row => row.First.IsCut).Sum(static row => row.Second.Length), 1e-12));
     }
 
     [Fact]

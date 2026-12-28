@@ -10,7 +10,7 @@
 #include "graphics/shading/fields/evaluation.h"
 #include "graphics/shading/textures.h"
 #include "measures.h"
-#include "records.h"
+#include "step_arguments.h"
 #include "tone.h"
 #endif
 
@@ -40,10 +40,10 @@ typedef enum __attribute__((enum_extensibility(closed))) Hue_curve_kind_code : u
     hue_curve_kind_code_hue_fx
 } Hue_curve_kind_code;
 
-typedef struct Grading_style_parameters {
-    float saturation_scale;
-    Grading_style_code style;
-    Log_curve_parameters encoding;
+typedef struct SUBJECT(color) Grading_style_parameters {
+    float saturation_scale PARAMETER(parameter_unit_one, 1e-3F, 16.0F, "Factor that brings a saturated color of the style to a saturation of about 1") USUAL(1.0F, 4.0F);
+    Grading_style_code style MEANING("Numbers the picture holds");
+    Log_curve_parameters encoding MEANING("Curve from light to the stops a grade of light works in, unused by the other styles");
 } Grading_style_parameters;
 
 typedef struct Imaging_exposure {
@@ -54,6 +54,27 @@ typedef struct Imaging_transfer {
     shading_transfer curve;
     uint32_t inverted MEANING("1 turns codes into light, 0 light into codes");
 } Imaging_transfer;
+
+typedef struct Affine_parameters {
+    metal_packed_float4x4 matrix;
+} Affine_parameters;
+
+typedef struct Range_parameters {
+    float gain;
+    float offset;
+    float low;
+    float high;
+} Range_parameters;
+
+typedef struct Cdl_parameters {
+    uint32_t forward;
+    uint32_t clamps;
+    packed_float3 slope;
+    packed_float3 offset;
+    packed_float3 power;
+    float saturation;
+    packed_float3 luma;
+} Cdl_parameters;
 
 typedef struct Primary_parameters {
     packed_float3 offset;
@@ -192,6 +213,9 @@ typedef struct Ramp_parameters {
 
 static_assert(sizeof(Grading_style_parameters) == 84U && alignof(Grading_style_parameters) == 4U);
 static_assert(sizeof(Imaging_exposure) == 12U && alignof(Imaging_exposure) == 4U && sizeof(Imaging_transfer) == 236U && alignof(Imaging_transfer) == 4U);
+static_assert(sizeof(Affine_parameters) == 64U && alignof(Affine_parameters) == 4U);
+static_assert(sizeof(Range_parameters) == 16U && alignof(Range_parameters) == 4U);
+static_assert(sizeof(Cdl_parameters) == 60U && alignof(Cdl_parameters) == 4U);
 static_assert(sizeof(Primary_parameters) == 92U && alignof(Primary_parameters) == 4U);
 static_assert(sizeof(imaging_tone_zone) == 24U && alignof(imaging_tone_zone) == 4U && sizeof(imaging_tone_zones) == 124U && alignof(imaging_tone_zones) == 4U);
 static_assert(sizeof(Tone_parameters) == 96U && alignof(Tone_parameters) == 8U);
@@ -204,35 +228,6 @@ static_assert(sizeof(Ink_change) == 16U && alignof(Ink_change) == 4U);
 static_assert(sizeof(Selective_color_parameters) == 104U && alignof(Selective_color_parameters) == 8U);
 static_assert(sizeof(Wheels_parameters) == 84U && alignof(Wheels_parameters) == 4U);
 static_assert(sizeof(Ramp_parameters) == 40U && alignof(Ramp_parameters) == 8U);
-
-// --- [PRESETS] -------------------------------------------------------------------------
-
-PRESET imaging_tone_zones imaging_tone_zones_linear SOURCE("OpenColorIO, GradingTone, linear style") = {
-    .blacks = {1.0F, 1.0F, 1.0F, 1.0F, 0.0F, 4.0F},
-    .shadows = {1.0F, 1.0F, 1.0F, 1.0F, 2.0F, -7.0F},
-    .midtones = {1.0F, 1.0F, 1.0F, 1.0F, 0.0F, 8.0F},
-    .highlights = {1.0F, 1.0F, 1.0F, 1.0F, -2.0F, 9.0F},
-    .whites = {1.0F, 1.0F, 1.0F, 1.0F, 0.0F, 8.0F},
-    .contrast = 1.0F
-};
-
-PRESET imaging_tone_zones imaging_tone_zones_log SOURCE("OpenColorIO, GradingTone, logarithmic style") = {
-    .blacks = {1.0F, 1.0F, 1.0F, 1.0F, 0.4F, 0.4F},
-    .shadows = {1.0F, 1.0F, 1.0F, 1.0F, 0.5F, 0.0F},
-    .midtones = {1.0F, 1.0F, 1.0F, 1.0F, 0.4F, 0.6F},
-    .highlights = {1.0F, 1.0F, 1.0F, 1.0F, 0.3F, 1.0F},
-    .whites = {1.0F, 1.0F, 1.0F, 1.0F, 0.4F, 0.5F},
-    .contrast = 1.0F
-};
-
-PRESET imaging_tone_zones imaging_tone_zones_video SOURCE("OpenColorIO, GradingTone, video style") = {
-    .blacks = {1.0F, 1.0F, 1.0F, 1.0F, 0.4F, 0.4F},
-    .shadows = {1.0F, 1.0F, 1.0F, 1.0F, 0.6F, 0.0F},
-    .midtones = {1.0F, 1.0F, 1.0F, 1.0F, 0.4F, 0.7F},
-    .highlights = {1.0F, 1.0F, 1.0F, 1.0F, 0.2F, 1.0F},
-    .whites = {1.0F, 1.0F, 1.0F, 1.0F, 0.5F, 0.5F},
-    .contrast = 1.0F
-};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -248,7 +243,7 @@ uint32_t imaging_tone_zones_table(imaging_tone_zones zones, Grading_style_code s
 #ifdef __METAL_VERSION__
 template <bool Inverse>
 inline auto styled(const Grading_style_parameters style, const float3 color) -> float3 {
-    return style.style == grading_style_code_linear ? log_curve_applied(style.encoding, color, Inverse) : color;
+    return style.style == grading_style_code_linear ? style.encoding(color, Inverse) : color;
 }
 
 static inline auto hsy_saturation(const Grading_style_parameters style, const float3 rgb, const float luma) -> float {
@@ -356,9 +351,9 @@ template <typename Lanes>
     return metal::select(metal::select(metal::all(settled) ? t : solved(), (tail[1] * t + tail[2]) * t + tail[3], tailing), t, identity);
 }
 
-template <typename Table>
-[[gnu::always_inline]] inline auto tone_zones_from(const float3 color, const Tone_parameters parameters, const Table zones) -> float3 {
+[[gnu::always_inline]] inline auto tone_applied(const float3 color, const Tone_parameters parameters, const Step_payload payload) -> float3 {
     const auto graded = [&] {
+        const Step_texels zones = payload.texels(parameters.zones);
         const float3 encoded = styled<false>(parameters.style, color);
         const float3 result = fold(Steps<imaging_tone_table_rows / 4>(metal::min(parameters.zone_count, zones.get_height() / 4U)), encoded, [&](const uint zone, const float3 held) {
             const uint row = 4U * zone;
@@ -368,8 +363,6 @@ template <typename Table>
     };
     return parameters.zone_count != 0U ? graded() : color;
 }
-
-[[gnu::always_inline]] inline auto tone_applied(const float3 color, const Tone_parameters parameters) -> float3 { return tone_zones_from(color, parameters, parameters.zones); }
 
 template <int N, typename Lanes>
 [[gnu::always_inline]] inline auto curve_value(const metal::vec<float, N> t, const Lanes lanes, const metal::vec<float, N> identity) -> metal::vec<float, N> {
@@ -396,18 +389,16 @@ template <int N, typename Lanes>
     return metal::select(identity, metal::any(present) ? solved() : identity, present);
 }
 
-template <typename Table>
-[[gnu::always_inline]] inline auto rgb_curve_from(const float3 color, const Rgb_curve_parameters parameters, const Table curves) -> float3 {
+[[gnu::always_inline]] inline auto rgb_curve_applied(const float3 color, const Rgb_curve_parameters parameters, const Step_payload payload) -> float3 {
+    const Step_texels curves = payload.texels(parameters.curves);
     const float3 encoded = styled<false>(parameters.style, color);
     const float3 curved = curve_value(encoded, table_lanes(curves, uint3(0U, 1U, 2U)), encoded);
     const float3 mastered = styled<true>(parameters.style, curve_value(curved, table_lanes(curves, uint3(3U)), curved));
     return parameters.preserve_hue == 0.0F ? mastered : preserve_hue(styled<true>(parameters.style, curved), mastered, parameters.preserve_hue);
 }
 
-[[gnu::always_inline]] inline auto rgb_curve_applied(const float3 color, const Rgb_curve_parameters parameters) -> float3 { return rgb_curve_from(color, parameters, parameters.curves); }
-
-template <typename Table>
-[[gnu::always_inline]] inline auto hue_curve_from(const float3 color, const Hue_curve_parameters parameters, const Table curves) -> float3 {
+[[gnu::always_inline]] inline auto hue_curve_applied(const float3 color, const Hue_curve_parameters parameters, const Step_payload payload) -> float3 {
+    const Step_texels curves = payload.texels(parameters.curves);
     const float3 weights = float3(parameters.luminance);
     const float3 hsy = to_hsy(color, weights, parameters.style);
     const float level = styled<false>(parameters.style, float3(hsy.z)).x;
@@ -425,19 +416,17 @@ template <typename Table>
     return from_hsy(float3(hue + shifts.y, saturation, graded), weights, parameters.style);
 }
 
-[[gnu::always_inline]] inline auto hue_curve_applied(const float3 color, const Hue_curve_parameters parameters) -> float3 { return hue_curve_from(color, parameters, parameters.curves); }
-
-template <typename Table>
-inline auto selective_color_from(const float3 color, const Selective_color_parameters parameters, const Table families) -> float3 {
+inline auto selective_color_applied(const float3 color, const Selective_color_parameters parameters, const Step_payload payload) -> float3 {
     const float3 light = metal::max(color, 0.0F);
     const float high = metal::max3(light.r, light.g, light.b);
     const float low = metal::min3(light.r, light.g, light.b);
-    const float purity = high > 0.0F ? 1.0F - low / high : 0.0F;
+    const float purity = 1.0F - safe_div(low, high, 1.0F);
     const float stops = (light_stops(metal::dot(light, float3(parameters.luminance))) - metal::log2(parameters.middle)) / parameters.reach;
     const auto density = [](const Ink_change change) { return float3(change.ink) + change.black; };
     const float2 ends = metal::smoothstep(0.0F, 1.0F, float2(stops, -stops));
     const float3 neutral = metal::mix(metal::mix(density(parameters.neutrals), density(parameters.whites), ends.x), density(parameters.blacks), ends.y);
     const auto hued = [&] {
+        const Step_texels families = payload.texels(parameters.families);
         const float hue = hexcone_hue(light);
         const uint count = metal::min(parameters.count, families.get_width());
         const auto center = [&](const uint family) { return families.read(uint2(family, 1U)).r; };
@@ -457,11 +446,28 @@ inline auto selective_color_from(const float3 color, const Selective_color_param
     return parameters.monochrome == 0.0F ? printed : metal::mix(printed, float3(metal::dot(printed, float3(parameters.response))), parameters.monochrome);
 }
 
-inline auto selective_color_applied(const float3 color, const Selective_color_parameters parameters) -> float3 { return selective_color_from(color, parameters, parameters.families); }
+inline auto affine_applied(const float3 color, const Affine_parameters parameters) -> float3 { return (transform(parameters.matrix) * float4(color, 1.0F)).rgb; }
+
+inline auto range_applied(const float3 color, const Range_parameters parameters) -> float3 { return metal::clamp(color * parameters.gain + parameters.offset, parameters.low, parameters.high); }
 
 inline auto exposure_applied(const float3 color, const Imaging_exposure exposure) -> float3 { return color * metal::exp2(float3(exposure.stops)); }
 
 inline auto transferred(const float3 color, const Imaging_transfer step) -> float3 { return transfer_applied(color, step.curve, step.inverted != 0U); }
+
+inline auto cdl_applied(const float3 color, const Cdl_parameters parameters) -> float3 {
+    const auto bounded = [&](const float3 value) { return parameters.clamps != 0U ? metal::saturate(value) : value; };
+    const auto raised = [&](const float3 value) {
+        const float3 signal = metal::select(value, float3(0.0F), metal::isnan(value));
+        return metal::select(metal::powr(metal::max(bounded(signal), 0.0F), float3(parameters.power)), signal, bool3(parameters.clamps == 0U) && signal < 0.0F);
+    };
+    const auto saturated = [&](const float3 value) {
+        const float luma = metal::dot(value, float3(parameters.luma));
+        return metal::fma(float3(parameters.saturation), value - luma, float3(luma));
+    };
+    const float3 slope = float3(parameters.slope);
+    const float3 offset = float3(parameters.offset);
+    return bounded(parameters.forward != 0U ? saturated(raised(metal::fma(color, slope, offset))) : (raised(saturated(bounded(color))) - offset) * slope);
+}
 
 inline auto primary_applied(const float3 color, const Primary_parameters parameters) -> float3 {
     const float3 power = float3(parameters.power);
@@ -473,7 +479,7 @@ inline auto primary_applied(const float3 color, const Primary_parameters paramet
     const float3 rgb = parameters.preserve_hue == 0.0F ? bent : preserve_hue(color, bent, parameters.preserve_hue);
     const float high = metal::max3(rgb.r, rgb.g, rgb.b);
     const float low = metal::max(metal::min3(rgb.r, rgb.g, rgb.b), 0.0F);
-    const float spread = high > 0.0F ? 1.0F - low / high : 1.0F;
+    const float spread = 1.0F - safe_div(low, high);
     const float muted = metal::select(spread * spread * 0.5F, (1.0F - spread) * (1.0F - spread), parameters.vibrance > 0.0F);
     const float chroma = parameters.saturation * (1.0F + parameters.vibrance * muted);
     return metal::clamp(metal::mix(float3(metal::dot(float3(parameters.luminance), rgb)), rgb, chroma), parameters.clamp_black, parameters.clamp_white);
@@ -490,15 +496,13 @@ inline auto wheels_applied(const float3 color, const Wheels_parameters parameter
     return metal::mix(float3(metal::dot(luminance, balanced)), balanced, share);
 }
 
-template <typename Table>
-inline auto ramp_from(const float3 color, const Ramp_parameters parameters, const Table colors, const Table opacity) -> float3 {
+inline auto ramp_applied(const float3 color, const Ramp_parameters parameters, const Step_payload payload) -> float3 {
     const float luma = metal::dot(float3(parameters.luminance), color);
     const float lightness = metal::copysign(metal::fast::powr(metal::abs(luma), 1.0F / 3.0F), luma);
-    const auto mapped = [&](const Table table) { return ramp_sample(table, 0U, table.get_width(), parameters.offset, (lightness - parameters.darkest) / (parameters.lightest - parameters.darkest)); };
-    return metal::mix(color, mapped(colors).rgb, mapped(opacity).x);
+    const float place = (lightness - parameters.darkest) / (parameters.lightest - parameters.darkest);
+    const auto mapped = [&](const Step_texels table) { return ramp_sample(table, 0U, table.get_width(), parameters.offset, place); };
+    return metal::mix(color, mapped(payload.texels(parameters.colors)).rgb, mapped(payload.texels(parameters.opacity, 1)).x);
 }
-
-inline auto ramp_applied(const float3 color, const Ramp_parameters parameters) -> float3 { return ramp_from(color, parameters, parameters.colors, parameters.opacity); }
 
 // --- [SELECTIVE]
 
@@ -545,10 +549,10 @@ inline auto dyed(const float3 rgb, const float density) -> float3 {
     return float4(shown(), color.a);
 }
 
-[[gnu::always_inline]] inline auto selective_grade_applied(const float4 color, const Step_site site, const Imaging_selective_grade grade, const Step_records records) -> float4 {
+[[gnu::always_inline]] inline auto selective_grade_applied(const float4 color, const Step_site site, const Imaging_selective_grade grade, const Step_payload payload) -> float4 {
     const auto picked = [&]() __attribute__((always_inline)) {
-        const Field_textures textures = Field_textures::behind(records.first, grade.canvas.lengths(site.extent));
-        return selected(records.first, grade.canvas.site(site.point, site.extent), Selection_host{textures, associated(color)});
+        const Field_textures textures = Field_textures::behind(payload.first, grade.canvas.lengths(site.extent));
+        return selected(payload.first, grade.canvas.site(site.point, site.extent), Selection_host{textures, associated(color)});
     };
     return selective_graded(color, grade, (1.0F - grade.outside) * (grade.fields != 0U ? picked() : 1.0F));
 }
@@ -586,9 +590,9 @@ inline auto move_weight(const float3 place, const float3 center, const float3 re
     });
 }
 
-[[gnu::always_inline]] inline auto color_moves_applied(const float3 color, const Imaging_color_moves moves, const Step_records records) -> float3 {
+[[gnu::always_inline]] inline auto color_moves_applied(const float3 color, const Imaging_color_moves moves, const Step_payload payload) -> float3 {
     const float3 start = rgb_to_oklab(color);
-    const float3 goal = color_carried(start, moves, reinterpret_cast<const device Imaging_color_move*>(records.first));
+    const float3 goal = color_carried(start, moves, reinterpret_cast<const device Imaging_color_move*>(payload.first));
     return metal::all(goal == start) ? color : oklab_to_rgb(goal);
 }
 #endif

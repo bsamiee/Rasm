@@ -8,12 +8,6 @@
         <_BindingGenerators Condition="'$(DesignTimeBuild)' != 'true'">GenerateBindings;WriteInterfaceDigest</_BindingGenerators>
     </PropertyGroup>
 
-    <PropertyGroup Label="Clang">
-        <_BindingLanguage Condition="'$(_BindingLanguage)' == ''">c</_BindingLanguage>
-        <_BindingStandard Condition="'$(_BindingStandard)' == '' and $(_BindingLanguage.EndsWith('++'))">c++2d</_BindingStandard>
-        <_BindingStandard Condition="'$(_BindingStandard)' == ''">c2y</_BindingStandard>
-    </PropertyGroup>
-
     <!-- [ITEM_DEFINITIONS] ────────────────────────────────────────────────────────── -->
 
     <ItemDefinitionGroup Label="Bindings">
@@ -27,7 +21,7 @@
     <ItemGroup Label="Generator" Condition="'@(BindingHeader)' != ''">
         <NxRuntimeInput Include="ClangSharpPInvokeGenerator --version;clang++ -dumpversion" />
         <_BindingTool Include="ClangSharpPInvokeGenerator;ClangSharpPInvokeGenerator.exe;clang++;clang++.exe" />
-        <_BindingOption Include="--language=$(_BindingLanguage);--std=$(_BindingStandard);--additional=-Werror;--additional=-ffreestanding;--additional=--target=arm64-apple-macos" />
+        <_BindingOption Include="--language=c;--std=c2y;--additional=-Werror;--additional=-ffreestanding;--additional=--target=arm64-apple-macos" />
         <_BindingOption Include="--config=types=unix;--generate=generated-code=type;--generate=enum-member-type-name=false;--generate=funcs-with-body=false;--generate=file-scoped-namespaces;--with-constant-folded-value=%2a;--log=exclusions" />
         <_BindingOption Include="--additional=-Denum_extensibility(...)=;--additional=-Dswift_attr(...)=;--additional=-Dswift_name(...)=" />
     </ItemGroup>

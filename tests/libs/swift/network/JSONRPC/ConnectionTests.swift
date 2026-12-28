@@ -1,6 +1,5 @@
 internal import AsyncAlgorithms
 internal import CasePathsCore
-internal import Clocks
 internal import Concurrency
 internal import CustomDump
 internal import Encoding
@@ -157,17 +156,30 @@ private func control(_ method: String, _ id: JSONValue?) -> [String: JSONValue] 
         expectNoDifference(total, 2)
     }
 
-    @Test func aRequestPastItsLimitFailsAndStopsItsPeer() async throws {
-        let (limit, clock) = (Duration.seconds(10), TestClock())
-        let (failure, interrupt, id) = try await Peer.connect(options: .init(clock: clock)) { connection, peer in
+    @Test func aTimedOutRequestInterruptsItsPeerAndDiscardsLateReplies() async throws {
+        let limit = Duration.seconds(10)
+        let sent = Deferred<Void, Never>()
+        let clock = HeldClock { remaining in
+            switch remaining {
+            case limit: try await sent.value()
+            default: try await Task.waitForCancellation()
+            }
+        }
+        let total = try await Peer.connect(options: .init(clock: clock)) { connection, peer in
             async let expired = Result { () async throws(JSONRPCError) in try await connection.request(.sum, [1], within: limit) }
             let id = try #require(try await peer.sent()["id"])
-            await clock.advance(by: limit)
+            sent.resolve()
             let failed = await expired
-            return (failed[case: \.failure], try await peer.sent(), id)
+            expectNoDifference(failed[case: \.failure]?[case: \.timedOut], limit)
+            let interrupt = try await peer.sent()
+            expectNoDifference(interrupt, control("Interrupt", id))
+            async let answer = connection.request(.sum, [2])
+            let next = try #require(try await peer.sent()["id"])
+            try peer.reply(["id": id, "result": .integer(1)])
+            try peer.reply(["id": next, "result": .integer(2)])
+            return try await answer
         }
-        expectNoDifference(failure?[case: \.timedOut], limit)
-        expectNoDifference(interrupt, control("Interrupt", id))
+        expectNoDifference(total, 2)
     }
 
     @Test func aTimedOutCallKeepsItsSlotUntilTheWriterTakesItsInterrupt() async throws {
@@ -206,21 +218,6 @@ private func control(_ method: String, _ id: JSONValue?) -> [String: JSONValue] 
         expectNoDifference(interrupt, control("Interrupt", id))
         expectNoDifference(sent["params"], .array([.integer(3)]))
         expectNoDifference(total, 3)
-    }
-
-    @Test func aReplyPastItsLimitLeavesTheNextRequestAlone() async throws {
-        let (limit, clock) = (Duration.seconds(10), TestClock())
-        let total = try await Peer.connect(options: .init(clock: clock)) { connection, peer in
-            async let expired = Result { () async throws(JSONRPCError) in try await connection.request(.sum, [1], within: limit) }
-            let id = try #require(try await peer.sent()["id"])
-            await clock.advance(by: limit)
-            _ = (await expired, try await peer.sent())
-            try peer.reply(["id": id, "result": .integer(1)])
-            async let answer = connection.request(.sum, [2])
-            try peer.reply(["id": try #require(try await peer.sent()["id"]), "result": .integer(2)])
-            return try await answer
-        }
-        expectNoDifference(total, 2)
     }
 
     @Test func sendsNoInterruptForAnAnsweredRequest() async throws {
@@ -277,7 +274,7 @@ private func control(_ method: String, _ id: JSONValue?) -> [String: JSONValue] 
     }
 
     @Test func aStreamWithNoIdleLimitStaysOpenPastTheTimeoutOfTheConnection() async throws {
-        let clock = TestClock()
+        let clock = HeldClock.passing([])
         let chunk = try await Peer.connect(options: .init(timeout: .seconds(1), clock: clock)) { connection, peer in
             let consuming = Deferred<Void, Never>()
             async let chunk = connection.stream(.sum, idleLimit: nil) { (replies: ResponseStream<Int, JSONRPCError>) async throws(JSONRPCError) in
@@ -287,7 +284,7 @@ private func control(_ method: String, _ id: JSONValue?) -> [String: JSONValue] 
             }
             let id = try #require(try await peer.sent()["id"])
             try await consuming.value()
-            await clock.advance(by: .seconds(3_600))
+            clock.advance(by: .seconds(3_600))
             try peer.reply(["id": id, "chunk": .bool(true), "result": .array([.integer(4)])])
             return try await chunk
         }

@@ -7,6 +7,7 @@ using Rasm.Skia.Media;
 using Rasm.Skia.Motion;
 using Rasm.Skia.Styling;
 using Rasm.Typography;
+using Rasm.Unicode;
 using Rhino.ApplicationSettings;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -208,6 +209,10 @@ public sealed record WidgetStyle : Monoid<WidgetStyle> {
     public Option<PointStyle> Point { get; init; }
     public Option<float> PointRotation { get; init; }
 
+    public WidgetStyle Stroked(WidgetPaint paint, Scalar width) => this with { Stroke = Some(paint), Width = Some(width) };
+
+    public WidgetStyle Faded(Scalar opacity) => this with { Opacity = Some(opacity) };
+
     // --- [TEXT]
 
     public Option<string> Face { get; init; }
@@ -219,9 +224,9 @@ public sealed record WidgetStyle : Monoid<WidgetStyle> {
     public Option<bool> Uppercase { get; init; }
 
     internal static string DefaultFace(Option<SolvedTheme> theme)
-        => theme.Bind(static held => held.Host.Face.Family).IfNone(static () => AppearanceSettings.DefaultFontFaceName);
+        => theme.Bind(static held => held.Host.TextStyle.Family).IfNone(static () => AppearanceSettings.DefaultFontFaceName);
 
-    internal TextFace Typeface(string family)
+    internal TextStyle Typeface(string family)
         => new() {
             Family = Face.IfNone(family),
             Weight = Weight.Map(FaceWeight),

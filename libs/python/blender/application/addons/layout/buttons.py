@@ -4,17 +4,17 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass, KW_ONLY
 from functools import partial
-from typing import Final, Literal, TYPE_CHECKING, TypeIs
+from typing import ClassVar, Final, Literal, TYPE_CHECKING, TypeIs
 
 import bpy
-from expression import Error, Ok, option
+from expression import Ok
 
 from rasm.addons.addon import Addon
-from rasm.addons.icons import Icon, icon_declarations
-from rasm.addons.layout.items import LayoutIcon
+from rasm.addons.icons import Icon, icon_declarations, LayoutIcon
 from rasm.addons.layout.properties import label_keywords, LabelKeywords
 from rasm.addons.operators.calls import OperatorCall, PopupClass, PopupKind, PopupTarget, ResolvedCall
-from rasm.addons.operators.operator import Draw, Operator, OperatorType
+from rasm.addons.operators.jobs import JOBS
+from rasm.addons.operators.operator import Call, Draw, Operator, OperatorType
 from rasm.addons.registration.declarations import Declarations, declared_by
 from rasm.addons.theme import WidgetRole
 from rasm.datablocks.operators import operator_idname, OperatorFunction
@@ -61,25 +61,17 @@ class Button:
 
     def declarations(self, _addon: Addon, /) -> Declarations:
         """Acquires the packaged icon and the command, menu, panel or shelf the button names."""
-        return (*icon_declarations(option.of_optional(self.icon)), *declared_by(held.opened if isinstance(held, PopupClass) else held for held in (self.target, self.hold)))
+        return (*icon_declarations(self.icon), *declared_by(held.opened if isinstance(held, PopupClass) else held for held in (self.target, self.hold)))
 
     def drawn(self, addon: Addon, /) -> Outcome[Draw[BpyStruct]]:
         """Resolves the button's name, values and icon once."""
-        return LayoutIcon.of(addon, self._symbol).map(partial(self._draw, addon))
+        operator = self.target.operator if isinstance(self.target, OperatorCall) else self.target
+        return LayoutIcon.of(addon, operator.icon if self.icon is None and isinstance(operator, OperatorType) else self.icon).map(partial(self._draw, addon))
 
     def draw(self, layout: bpy.types.UILayout, context: bpy.types.Context, addon: Addon, /) -> None:
         """Draws a button made during this redraw, logging a refusal."""
-        symbol = self._symbol
-        match Ok(LayoutIcon(symbol)) if symbol is None or isinstance(symbol, str) else LayoutIcon.of(addon, symbol):
-            case Ok(icon):
-                self._draw(addon, icon)(layout, context, context, addon)
-            case Error(faults):
-                addon.log.record(faults)
-
-    @property
-    def _symbol(self) -> Icon | None:
-        operator = self.target.operator if isinstance(self.target, OperatorCall) else self.target
-        return self.icon if self.icon is not None or not isinstance(operator, OperatorType) else operator.icon
+        for drawn in addon.log.to_option(self.drawn(addon)).to_list():
+            drawn(layout, context, context, addon)
 
     def _draw(self, addon: Addon, icon: LayoutIcon, /) -> Draw[BpyStruct]:
         label = label_keywords(self.text, self.text_ctxt, translate=self.translate)
@@ -126,6 +118,35 @@ class Button:
                 return layout.operator(name, emboss=self.emboss, depress=self.depress, search_weight=self.search_weight, **label, **shown)
 
 
+@Operator.of(icon="CANCEL", options=frozenset({"INTERNAL"}))
+def stop_jobs(call: Call) -> None:
+    """Stops the operators that run and wait. What they have finished stays."""
+    JOBS[call.addon].close()
+
+
+@dataclass(frozen=True, slots=True)
+class JobProgress:
+    """Share done of the operator that runs in steps, with the button `stop`, and nothing while none runs."""
+
+    stop: ClassVar[Operator] = stop_jobs
+
+    def declarations(self, _addon: Addon, /) -> Declarations:
+        """Registers the jobs and the button."""
+        return JOBS, self.stop
+
+    def drawn(self, _addon: Addon, /) -> Outcome[Draw[BpyStruct]]:
+        """Reads the running job at each redraw."""
+        return Ok(self.draw)
+
+    @staticmethod
+    def draw(layout: bpy.types.UILayout, context: bpy.types.Context, _data: BpyStruct, addon: Addon, /) -> None:
+        """Draws the row during a redraw."""
+        if (job := JOBS[addon].running) is not None:
+            row = layout.row(align=True)
+            row.progress(factor=job.share, text=job.title)
+            Button(stop_jobs, text="").draw(row, context, addon)
+
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
@@ -147,4 +168,4 @@ def _is_context(name: str, /) -> "TypeIs[rna_enums.OperatorContextItems]":
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Button"]
+__all__ = ["Button", "JobProgress"]

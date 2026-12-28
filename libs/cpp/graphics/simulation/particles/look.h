@@ -80,6 +80,7 @@ typedef struct SUBJECT(light) simulation_particle_drawing {
 
 typedef enum __attribute__((enum_extensibility(closed))) simulation_particle_sprites_role : uint32_t {
     simulation_particle_sprites_role_particles,
+    simulation_particle_sprites_role_homes,
     simulation_particle_sprites_role_order,
     simulation_particle_sprites_role_store MEANING("Counts of a state, which the sprites take as their own count too"),
     simulation_particle_sprites_role_fluence MEANING("Light that arrives inside the volumes, effect_volume_role_froxel_fluence. It takes the place of the sun and the sky"),

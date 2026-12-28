@@ -50,8 +50,9 @@ public:
         : stages_{stages}, end_{surface} {}
 
     auto planned() -> Forming_plan {
-        Formed_chain chain{.settled = true, .shows = loses(end_)};
+        Formed_chain chain{.settled = true, .shows = shows(end_, 0.0F)};
         plan_.end = formed(chain, {.surface = end_});
+        plan_.shown = shown_alone();
         assign_slots();
         return std::move(plan_);
     }
@@ -59,8 +60,10 @@ public:
 private:
     auto stage_at(Placed at) const -> const Stage_inputs& { return stages_[at.surface - 1U]; }
 
-    auto loses(std::size_t surfaces) const -> bool {
-        return std::ranges::any_of(stages_.first(surfaces), [](const Stage_inputs& stage) static { return stage.loss != material_loss_none; });
+    auto shows(std::size_t surfaces, float spanned) const -> bool {
+        const auto joins = [=](const Stage_inputs& stage) { return stage.second != 0U && std::is_eq(stage.spanned <=> spanned); };
+        return std::ranges::any_of(stages_.first(surfaces), [](const Stage_inputs& stage) static { return stage.loss != material_loss_none; })
+               && (spanned <= 0.0F || std::ranges::any_of(stages_, joins));
     }
 
     static auto beside(Placed at, std::size_t surface) -> Placed { return {.surface = surface, .place = at.place, .spanned = at.spanned}; }
@@ -155,14 +158,13 @@ private:
     }
 
     auto evened(Placed ground, float spanned) -> std::size_t {
-        const bool joined = std::ranges::any_of(stages_, [=](const Stage_inputs& stage) { return stage.second != 0U && std::is_eq(stage.spanned <=> spanned); });
-        auto& chain = evened_.try_emplace(Placed{.place = ground.place, .spanned = spanned}, Formed_chain{.settled = true, .shows = joined && loses(end_)}).first->second;
+        auto& chain = evened_.try_emplace(Placed{.place = ground.place, .spanned = spanned}, Formed_chain{.settled = true, .shows = shows(end_, spanned)}).first->second;
         return formed(chain, {.surface = ground.surface, .place = ground.place, .spanned = spanned});
     }
 
-    auto break_at(Placed at) -> const Found_break& {
+    auto break_at(Placed at) -> Found_break {
         const auto find = [&] {
-            Formed_chain chain{.shows = at.spanned <= 0.0F && loses(at.surface - 1U)};
+            Formed_chain chain{.shows = shows(at.surface - 1U, at.spanned)};
             form_to(chain, inputs_of(chain, at));
             show_inputs(chain, at);
             const auto taken = lost(chain, at);
@@ -198,6 +200,7 @@ private:
                 const auto row = rows.size();
                 const auto reader = static_cast<std::uint32_t>(row);
                 reading.top = static_cast<std::uint32_t>(step.kept - 1U);
+                reading.node = static_cast<std::uint32_t>(step.node);
                 plan_.readings.push_back(reading);
                 const auto below = self(ground,
                     {.reader = reader, .loss = static_cast<std::uint32_t>(step.taken), .flags = fresh && stage.loss != material_loss_none ? std::uint32_t{material_reading_fresh} : 0U},
@@ -233,6 +236,26 @@ private:
         });
         chain.states.at(end) = chain.steps.at(end).after = states[1U];
         chain.steps.at(end).kept = plan_.depths;
+    }
+
+    auto shown_alone() const -> std::size_t {
+        const auto ends = [](const Forming_step& step) static { return step.worn == 1U && step.spanned <= 0.0F; };
+        const bool once = plan_.places == 0U && std::ranges::count_if(plan_.steps, ends) == 1;
+        const auto event = once ? std::ranges::find_if(plan_.steps, ends)->node + 1U : 0U;
+        std::set<std::size_t> under{};
+        const auto visit = [&](this const auto& self, std::size_t surface) -> void {
+            const bool fresh = surface != 0U && under.insert(surface).second;
+            std::ranges::for_each(fresh ? std::vector{stages_[surface - 1U].before, stages_[surface - 1U].second} : std::vector<std::size_t>{}, self);
+        };
+        visit(event);
+        under.erase(event);
+        const auto lies = [&](std::size_t surface) { return under.contains(surface); };
+        const auto bares = [&](const auto& numbered) {
+            const auto& [index, stage] = numbered;
+            const auto surface = static_cast<std::size_t>(index) + 1U;
+            return std::ranges::any_of(stage.named, lies) || (surface != event && !lies(surface) && (lies(stage.before) || lies(stage.second)));
+        };
+        return std::ranges::any_of(std::views::enumerate(stages_.first(end_)), bares) ? 0U : event;
     }
 
     // --- [SLOTS]
@@ -292,8 +315,6 @@ auto Forming_plan::copies(const Forming_step& step) const -> std::size_t {
 auto Forming_plan::nodes() const -> std::vector<std::size_t> {
     return steps | std::views::filter(forms) | std::views::transform(&Forming_step::node) | std::ranges::to<std::set>() | std::ranges::to<std::vector>();
 }
-
-auto Forming_plan::shows_once() const -> bool { return places == 0U && std::ranges::count(steps, Forming_work::depths, &Forming_step::work) == 1; }
 
 auto plan_formings(std::span<const Stage_inputs> stages, std::size_t surface) -> Forming_plan { return Planner{stages, surface}.planned(); }
 

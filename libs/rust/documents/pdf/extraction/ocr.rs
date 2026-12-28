@@ -33,6 +33,8 @@ const EM: f32 = 1000.0;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [RECOGNIZED_TEXT]
+
 #[derive(Debug, Clone)]
 pub struct Recognition {
     pub output: OcrOutput,
@@ -56,11 +58,6 @@ struct Run<'text> {
     size: f32,
 }
 
-struct Fonts<'text> {
-    symbols: IndexSet<&'text str>,
-    resources: Vec<(Vec<u8>, ObjectId)>,
-}
-
 impl<'text> Run<'text> {
     fn new(glyphs: Vec<&'text str>, logical: Option<&'text str>, [top_left, top_right, bottom_right, bottom_left]: [Point; 4]) -> Option<Self> {
         let baseline = ((top_right - top_left) + (bottom_right - bottom_left)) * 0.5;
@@ -74,7 +71,109 @@ impl<'text> Run<'text> {
     }
 }
 
+// --- [FONT_RESOURCES]
+
+struct Fonts<'text> {
+    symbols: IndexSet<&'text str>,
+    resources: Vec<(Vec<u8>, ObjectId)>,
+}
+
+impl<'text> Fonts<'text> {
+    fn new(edits: &mut lopdf::Document, glyphs: impl Iterator<Item = &'text str>) -> Result<Self, lopdf::Error> {
+        let symbols = glyphs.collect::<IndexSet<_>>();
+        let resources = match symbols.first() {
+            None => Vec::new(),
+            Some(_) => {
+                let mut procedure = Content::new();
+                procedure.start_shape_glyph(EM, 0.0, 0.0, EM, EM);
+                let procedure = edits.try_add_object(Stream::new(Dictionary::new(), procedure.finish().into_vec()))?;
+                let bbox = || [0.0, 0.0, EM, EM].map(Object::from).to_vec();
+                let descriptor = edits.try_add_object(dictionary! {
+                    "Type" => "FontDescriptor",
+                    "FontName" => "OCR",
+                    "Flags" => i64::from(pdf_writer::types::FontFlags::SYMBOLIC.bits()),
+                    "FontBBox" => bbox(),
+                    "ItalicAngle" => 0,
+                    "Ascent" => EM,
+                    "Descent" => 0,
+                    "CapHeight" => EM,
+                    "StemV" => 0,
+                })?;
+                symbols
+                    .iter()
+                    .chunks(CODES)
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, subset)| {
+                        let mut cmap = UnicodeCmap::<u8>::new(Name(b"Adobe-Identity-UCS"), SystemInfo { registry: Str(b"Adobe"), ordering: Str(b"UCS"), supplement: 0 });
+                        let names = (u8::MIN..=u8::MAX)
+                            .zip(subset)
+                            .map(|(code, glyph)| {
+                                cmap.pair_with_multiple(code, glyph.chars());
+                                format!("g{code}").into_bytes()
+                            })
+                            .collect::<Vec<_>>();
+                        let length = names.len();
+                        let char_procs = names.iter().map(|name| (name.clone(), Object::Reference(procedure))).collect::<Dictionary>();
+                        let differences = iter::once(Object::Integer(0)).chain(names.into_iter().map(Object::Name)).collect::<Vec<_>>();
+                        let unicode = edits.try_add_object(Stream::new(Dictionary::new(), cmap.finish().into_vec()))?;
+                        edits
+                            .try_add_object(dictionary! {
+                                "Type" => "Font",
+                                "Subtype" => "Type3",
+                                "Name" => "OCR",
+                                "FontBBox" => bbox(),
+                                "FontMatrix" => [EM.recip(), 0.0, 0.0, EM.recip(), 0.0, 0.0].map(Object::from).to_vec(),
+                                "FontDescriptor" => descriptor,
+                                "Encoding" => dictionary! { "Type" => "Encoding", "Differences" => differences },
+                                "CharProcs" => char_procs,
+                                "FirstChar" => 0,
+                                "LastChar" => i64::try_from(length)? - 1,
+                                "Widths" => vec![Object::from(EM); length],
+                                "Resources" => Dictionary::new(),
+                                "ToUnicode" => unicode,
+                            })
+                            .map(|font| (format!("F{index}").into_bytes(), font))
+                    })
+                    .collect::<Result<_, _>>()?
+            }
+        };
+        Ok(Self { symbols, resources })
+    }
+
+    fn layer(&self, paper: Rect, runs: &[Run<'_>]) -> Result<Stream, lopdf::Error> {
+        let mut stream = Content::new();
+        stream.begin_text().set_text_rendering_mode(TextRenderingMode::Invisible);
+        let mut used = BTreeSet::new();
+        runs.iter().for_each(|Run { glyphs, logical, matrix, scale, size }| {
+            logical.iter().for_each(|text| {
+                stream.begin_marked_content_with_properties(Name(b"Span")).properties().actual_text(TextStr(text));
+            });
+            stream.set_text_matrix(*matrix).set_horizontal_scaling(*scale);
+            glyphs.iter().filter_map(|glyph| self.symbols.get_index_of(glyph)).chunk_by(|index| index / CODES).into_iter().for_each(|(font, codes)| {
+                used.insert(font);
+                let bytes = codes.map(|code| (code % CODES).saturating_cast::<u8>()).collect::<Vec<_>>();
+                stream.set_font(Name(&self.resources[font].0), *size).show(Str(&bytes));
+            });
+            logical.iter().for_each(|_| {
+                stream.end_marked_content();
+            });
+        });
+        stream.end_text();
+        let fonts = used
+            .into_iter()
+            .map(|index| {
+                let (name, object) = &self.resources[index];
+                (name.clone(), Object::Reference(*object))
+            })
+            .collect::<Dictionary>();
+        form(paper, dictionary! { FONT => fonts }, stream.finish().into_vec())
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [TEXT_LAYER]
 
 pub fn recognize<E>(raster: Rasterized, read: impl FnOnce(&DynamicImage) -> Result<OcrOutput, E>) -> Result<Recognition, E> {
     let Rasterized { image, pixels_to_page } = raster;
@@ -184,98 +283,3 @@ fn missing<'text>(text: &'text str, corners: [Point; 4], indexed: &mut RTree<Rec
 }
 
 fn rectangle(rect: Rect) -> Rectangle<[f64; 2]> { Rectangle::from_corners([rect.x0, rect.y0], [rect.x1, rect.y1]) }
-
-// --- [FONT]
-
-impl<'text> Fonts<'text> {
-    fn new(edits: &mut lopdf::Document, glyphs: impl Iterator<Item = &'text str>) -> Result<Self, lopdf::Error> {
-        let symbols = glyphs.collect::<IndexSet<_>>();
-        let resources = match symbols.first() {
-            None => Vec::new(),
-            Some(_) => {
-                let mut procedure = Content::new();
-                procedure.start_shape_glyph(EM, 0.0, 0.0, EM, EM);
-                let procedure = edits.try_add_object(Stream::new(Dictionary::new(), procedure.finish().into_vec()))?;
-                let bbox = || [0.0, 0.0, EM, EM].map(Object::from).to_vec();
-                let descriptor = edits.try_add_object(dictionary! {
-                    "Type" => "FontDescriptor",
-                    "FontName" => "OCR",
-                    "Flags" => i64::from(pdf_writer::types::FontFlags::SYMBOLIC.bits()),
-                    "FontBBox" => bbox(),
-                    "ItalicAngle" => 0,
-                    "Ascent" => EM,
-                    "Descent" => 0,
-                    "CapHeight" => EM,
-                    "StemV" => 0,
-                })?;
-                symbols
-                    .iter()
-                    .chunks(CODES)
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, subset)| {
-                        let mut cmap = UnicodeCmap::<u8>::new(Name(b"Adobe-Identity-UCS"), SystemInfo { registry: Str(b"Adobe"), ordering: Str(b"UCS"), supplement: 0 });
-                        let names = (u8::MIN..=u8::MAX)
-                            .zip(subset)
-                            .map(|(code, glyph)| {
-                                cmap.pair_with_multiple(code, glyph.chars());
-                                format!("g{code}").into_bytes()
-                            })
-                            .collect::<Vec<_>>();
-                        let length = names.len();
-                        let char_procs = names.iter().map(|name| (name.clone(), Object::Reference(procedure))).collect::<Dictionary>();
-                        let differences = iter::once(Object::Integer(0)).chain(names.into_iter().map(Object::Name)).collect::<Vec<_>>();
-                        let unicode = edits.try_add_object(Stream::new(Dictionary::new(), cmap.finish().into_vec()))?;
-                        edits
-                            .try_add_object(dictionary! {
-                                "Type" => "Font",
-                                "Subtype" => "Type3",
-                                "Name" => "OCR",
-                                "FontBBox" => bbox(),
-                                "FontMatrix" => [EM.recip(), 0.0, 0.0, EM.recip(), 0.0, 0.0].map(Object::from).to_vec(),
-                                "FontDescriptor" => descriptor,
-                                "Encoding" => dictionary! { "Type" => "Encoding", "Differences" => differences },
-                                "CharProcs" => char_procs,
-                                "FirstChar" => 0,
-                                "LastChar" => i64::try_from(length)? - 1,
-                                "Widths" => vec![Object::from(EM); length],
-                                "Resources" => Dictionary::new(),
-                                "ToUnicode" => unicode,
-                            })
-                            .map(|font| (format!("F{index}").into_bytes(), font))
-                    })
-                    .collect::<Result<_, _>>()?
-            }
-        };
-        Ok(Self { symbols, resources })
-    }
-
-    fn layer(&self, paper: Rect, runs: &[Run<'_>]) -> Result<Stream, lopdf::Error> {
-        let mut stream = Content::new();
-        stream.begin_text().set_text_rendering_mode(TextRenderingMode::Invisible);
-        let mut used = BTreeSet::new();
-        runs.iter().for_each(|Run { glyphs, logical, matrix, scale, size }| {
-            logical.iter().for_each(|text| {
-                stream.begin_marked_content_with_properties(Name(b"Span")).properties().actual_text(TextStr(text));
-            });
-            stream.set_text_matrix(*matrix).set_horizontal_scaling(*scale);
-            glyphs.iter().filter_map(|glyph| self.symbols.get_index_of(glyph)).chunk_by(|index| index / CODES).into_iter().for_each(|(font, codes)| {
-                used.insert(font);
-                let bytes = codes.map(|code| (code % CODES).saturating_cast::<u8>()).collect::<Vec<_>>();
-                stream.set_font(Name(&self.resources[font].0), *size).show(Str(&bytes));
-            });
-            logical.iter().for_each(|_| {
-                stream.end_marked_content();
-            });
-        });
-        stream.end_text();
-        let fonts = used
-            .into_iter()
-            .map(|index| {
-                let (name, object) = &self.resources[index];
-                (name.clone(), Object::Reference(*object))
-            })
-            .collect::<Dictionary>();
-        form(paper, dictionary! { FONT => fonts }, stream.finish().into_vec())
-    }
-}

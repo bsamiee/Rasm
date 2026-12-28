@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/requirements.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "displays.hpp"
 #include "rhino/arguments.hpp"
@@ -36,7 +37,13 @@
 #include "rhino/slot_map.hpp"
 #include "rhino/threads.hpp"
 
+using data::outcomes::all;
 using data::outcomes::borrowed;
+using data::outcomes::build_from;
+using data::outcomes::decode_optional;
+using data::outcomes::filled;
+using data::outcomes::present;
+using data::outcomes::require;
 using data::outcomes::traverse;
 
 namespace rhino::viewport {
@@ -177,7 +184,7 @@ private:
 // --- [FILTERS]
 
 auto decode_styles(std::span<const rhino_pick_style> styles) -> std::expected<std::uint32_t, values::Rhino_error> {
-    return values::require(std::ranges::all_of(styles, style_bit), values::Rhino_error::invalid).transform([&] {
+    return require(std::ranges::all_of(styles, style_bit), values::Rhino_error::invalid).transform([&] {
         return std::ranges::fold_left(styles | std::views::transform(style_bit), 0U, std::bit_or{});
     });
 }
@@ -199,7 +206,7 @@ auto decode_rule(const rhino_pick_filter& description) -> std::expected<Pick_rul
                                                 | closed_mesh
                                                 | open_mesh;
     const std::uint32_t attributes = description.attributes == accept_all_attributes ? 0U : description.attributes;
-    return values::build_from(
+    return build_from(
         [&](std::span<const rhino_uuid> ids, std::uint32_t styles) {
             auto getter = attributes == 0U ? nullptr : std::make_unique<CRhinoGetObject>();
             std::ranges::for_each(borrowed(getter.get()), [&](CRhinoGetObject& target) { target.SetGeometryAttributeFilter(attributes); });
@@ -210,7 +217,7 @@ auto decode_rule(const rhino_pick_filter& description) -> std::expected<Pick_rul
                 .ids = ids | std::views::transform(&std::bit_cast<ON_UUID, rhino_uuid>) | std::ranges::to<ankerl::unordered_dense::set<ON_UUID, ON_UuidHasher>>()
             };
         },
-        values::require((attributes & ~parent_attributes) == 0U, values::Rhino_error::invalid).and_then([&] { return values::elements_of(description.ids, description.id_count); }),
+        require((attributes & ~parent_attributes) == 0U, values::Rhino_error::invalid).and_then([&] { return values::elements_of(description.ids, description.id_count); }),
         values::elements_of(description.styles, description.style_count).and_then(decode_styles));
 }
 
@@ -242,7 +249,7 @@ auto Pick_filters::release(rhino_handle handle) noexcept -> std::expected<void, 
 // --- [PIXELS]
 
 auto rectangle_of(const rhino_region& area) -> std::expected<ON_4iRect, values::Rhino_error> {
-    return values::filled(ON_4iRect{area.x, area.y, 0, 0}, values::Rhino_error::invalid, [&](ON_4iRect& rect) {
+    return filled(ON_4iRect{area.x, area.y, 0, 0}, values::Rhino_error::invalid, [&](ON_4iRect& rect) {
         return area.width > 0 && area.height > 0 && !ckd_add(&rect.right, area.x, area.width) && !ckd_add(&rect.bottom, area.y, area.height);
     });
 }
@@ -252,7 +259,7 @@ namespace {
 auto visible_objects(CRhinoView& view, std::optional<const rhino_region&> region) -> std::expected<std::vector<rhino_uuid>, values::Rhino_error> {
     ON_4iRect client = ON_4iRect::Zero;
     view.GetClientRect(client);
-    return values::decode_optional(region, rectangle_of).transform([&](const std::optional<ON_4iRect>& requested) {
+    return decode_optional(region, rectangle_of).transform([&](const std::optional<ON_4iRect>& requested) {
         ON_4iRect clipped = client;
         ON_SimpleArray<const CRhinoObject*> objects{};
         const bool search = !client.IsRectEmpty() && (!requested || clipped.IntersectRect(client, *requested));
@@ -272,7 +279,7 @@ auto read_hits(CRhinoView& view, std::span<const rhino_screen_point> locations, 
         const auto sample = [&](const CRhinoDib& map) {
             const auto width = map.Width();
             const auto height = map.Height();
-            return values::require(width > 0 && height > 0 && std::in_range<int>(width) && std::in_range<int>(height), values::Rhino_error::declined).transform([&] {
+            return require(width > 0 && height > 0 && std::in_range<int>(width) && std::in_range<int>(height), values::Rhino_error::declined).transform([&] {
                 const ON_2iSize logical{client.Width(), client.Height()};
                 const ON_2iSize frame{static_cast<int>(width), static_cast<int>(height)};
                 const auto saved = values::disjoint(locations, output) ? std::vector<rhino_screen_point>{} : std::vector{std::from_range, locations};
@@ -286,13 +293,13 @@ auto read_hits(CRhinoView& view, std::span<const rhino_screen_point> locations, 
                 });
             });
         };
-        return std::ranges::none_of(locations, in_client) ? values::all().transform([&] { std::ranges::fill(output, missed); })
-                                                          : values::require(!pipeline.GeneratingSelectionMap(), values::Rhino_error::declined)
-                                                                .and_then([&] { return values::present(pipeline.GetSelectionMap(), values::Rhino_error::declined); })
+        return std::ranges::none_of(locations, in_client) ? all<values::Rhino_error>().transform([&] { std::ranges::fill(output, missed); })
+                                                          : require(!pipeline.GeneratingSelectionMap(), values::Rhino_error::declined)
+                                                                .and_then([&] { return present(pipeline.GetSelectionMap(), values::Rhino_error::declined); })
                                                                 .and_then(sample);
     };
-    return values::require(view.RhinoViewType() == CRhinoView::rhino_view_type, values::Rhino_error::unsupported)
-        .and_then([&] { return values::present(view.DisplayPipeline(), values::Rhino_error::missing); })
+    return require(view.RhinoViewType() == CRhinoView::rhino_view_type, values::Rhino_error::unsupported)
+        .and_then([&] { return present(view.DisplayPipeline(), values::Rhino_error::missing); })
         .and_then(read);
 }
 
@@ -310,9 +317,8 @@ extern "C" rhino_status rhino_visible_objects_read(uint32_t view, const rhino_re
 }
 
 extern "C" rhino_status rhino_screen_hits_read(uint32_t view, const rhino_screen_point* points, rhino_object_component* hits, size_t count) noexcept {
-    return values::boundary([=] {
-        return values::require_main_thread().and_then([=] { return values::build_from(read_hits, values::view_of(view), values::elements_of(points, count), values::elements_of(hits, count)); });
-    });
+    return values::boundary(
+        [=] { return values::require_main_thread().and_then([=] { return build_from(read_hits, values::view_of(view), values::elements_of(points, count), values::elements_of(hits, count)); }); });
 }
 
 // --- [CLIPPING]
@@ -349,21 +355,21 @@ auto choose(const rhino_choice_request& request) -> std::expected<rhino_choice, 
         const auto count = static_cast<int>(request.count);
         const auto contains = [count](int index) { return index >= 0 && index < count; };
         const auto candidate = [document = view.DocumentRuntimeSerialNumber()](const rhino_object_component& row) {
-            return values::require(row.object.document == document, values::Rhino_error::mismatched)
-                .and_then([&] { return values::reference_of(row); })
-                .and_then([](std::optional<CRhinoObjRef> named) static { return values::present(std::move(named), values::Rhino_error::invalid); });
+            return require(row.object.document == document, values::Rhino_error::mismatched).and_then([&] { return values::reference_of(row); }).and_then([](std::optional<CRhinoObjRef> named) static {
+                return present(std::move(named), values::Rhino_error::invalid);
+            });
         };
-        return values::require(request.count != 0U && std::in_range<int>(request.count), values::Rhino_error::invalid)
+        return require(request.count != 0U && std::in_range<int>(request.count), values::Rhino_error::invalid)
             .and_then([&] { return values::elements_of(request.candidates, request.count); })
             .and_then([&](auto inputs) { return traverse(inputs, candidate); })
             .and_then([&](const std::vector<CRhinoObjRef>& candidates) {
                 int selected = -1;
                 const int answer = RhinoChooseOneObject(
                     &view, POINT{.x = request.at.x, .y = request.at.y}, count, candidates.data(), &selected, contains(request.preferred) ? request.preferred : -1, nullptr, request.offers_all);
-                return values::present(answers.encode(answer), values::Rhino_error::declined).and_then([&](rhino_choice_kind kind) {
+                return present(answers.encode(answer), values::Rhino_error::declined).and_then([&](rhino_choice_kind kind) {
                     const bool selected_one = kind == rhino_choice_kind_one || kind == rhino_choice_kind_only;
                     const bool indexed = contains(selected);
-                    return values::require(!selected_one || indexed, values::Rhino_error::failed).transform([&] {
+                    return require(!selected_one || indexed, values::Rhino_error::failed).transform([&] {
                         return rhino_choice{.kind = kind, .index = indexed && kind != rhino_choice_kind_all ? selected : -1};
                     });
                 });

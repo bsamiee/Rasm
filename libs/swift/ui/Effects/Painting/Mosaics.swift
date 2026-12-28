@@ -20,15 +20,18 @@ internal import Synchronization
     public var block: EffectLength? = nil
     public var joint: EffectLength? = nil
     public var bevel: EffectLength? = nil
-    public var grout: Color? = nil
+    public var grout: EffectColor? = nil
     public var laid: [imaging_mosaic_role: any MTLTexture] = [:]
+    public var guides: RowGuides = RowGuides()
 
-    private var joints: Color { grout ?? Color(light: work.setting.grout, opacity: work.setting.covering) }
+    public var drivers: EffectDriver { guides.drivers }
 
-    public var authoredColors: Set<Color> { [joints] }
+    private var joints: EffectColor { grout ?? .light(work.setting.grout, opacity: work.setting.covering) }
+
+    public var authoredColors: [EffectColor] { [joints] }
 
     public static func == (left: Self, right: Self) -> Bool {
-        identical(left.work, right.work) && (left.block, left.joint, left.bevel, left.grout) == (right.block, right.joint, right.bevel, right.grout)
+        identical(left.work, right.work) && (left.block, left.joint, left.bevel, left.grout, left.guides) == (right.block, right.joint, right.bevel, right.grout, right.guides)
             && left.laid.mapValues { picture in ObjectIdentifier(picture) } == right.laid.mapValues { picture in ObjectIdentifier(picture) }
     }
 
@@ -41,7 +44,7 @@ internal import Synchronization
     }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
-        let grout = frame.context.resolveRGBA(joints)
+        let grout = joints.displayP3(in: frame.context)
         let placed = placed(in: grout, over: frame)
         let isGrid = placed.arrangement == .lattice && laid.isEmpty && placed.cuts.scatter == 0 && placed.cuts.wander == 0
         return EffectDraw(
@@ -52,7 +55,13 @@ internal import Synchronization
         let source = try textures.content()
         let placed = placed(in: frame.context.straight(joints, in: frame.context.working(for: source)), over: frame)
         try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
-            input, output, _ throws(RenderingError) in [.plan(placed.plan(of: input, reading: laid, into: output))]
+            input, output, graph throws(RenderingError) in
+            try guides.passes(Self.self, for: (input.pixelFormat, placed.size, placed.proportion), of: input, into: output, by: textures, in: frame, into: &graph) {
+                step, shown, stream in
+                var placed = placed
+                placed.course = guides.course(work.course, at: step)
+                return placed.plan(of: input, led: guides.pictures, reading: laid, into: shown, on: stream, step: stream.map { _ in step.index })
+            }
         }
     }
 }
@@ -89,16 +98,15 @@ internal import Synchronization
     public var page: imaging_glyph_page = .terminal
     public var glyphs: Glyphs = .characters(" .:-=+*#%@")
     public var cell: EffectLength? = nil
-    public var text: Color? = nil
-    public var paper: Color? = nil
+    public var text: EffectColor? = nil
+    public var paper: EffectColor? = nil
+    public var guides: RowGuides = RowGuides()
 
-    private var colors: [Color] { [text ?? Color(light: page.text, opacity: page.inking), paper ?? Color(light: page.paper, opacity: page.covering)] }
+    public var drivers: EffectDriver { guides.drivers }
 
-    public var authoredColors: Set<Color> { Set(colors) }
+    private var colors: [EffectColor] { [text ?? .light(page.text, opacity: page.inking), paper ?? .light(page.paper, opacity: page.covering)] }
 
-    public static func == (left: Self, right: Self) -> Bool {
-        identical(left.page, right.page) && (left.glyphs, left.cell, left.text, left.paper) == (right.glyphs, right.cell, right.text, right.paper)
-    }
+    public var authoredColors: [EffectColor] { colors }
 
     private func size(over frame: EffectFrame) -> Float { max(frame.share(of: cell) ?? page.size, frame.pixelShare) }
 
@@ -117,9 +125,9 @@ internal import Synchronization
     }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
-        let (inks, sheet) = (colors.map(frame.context.resolveRGBA), sheet(over: frame))
+        let (inks, sheet) = (colors.map { color in color.displayP3(in: frame.context) }, sheet(over: frame))
         let placed = placed(in: inks, setting: sheet, over: frame)
-        let isRanked = placed.shaping == 0 && placed.evenness == 1 && placed.jitter == 0 && placed.coloring != .glyph_coloring_code_per_cell
+        let isRanked = placed.course.following == 0 && placed.shaping == 0 && placed.evenness == 1 && placed.jitter == 0 && placed.coloring != .glyph_coloring_code_per_cell
         return EffectDraw(
             placed, colors: inks, picture: sheet.drawn.map { drawn in .image(drawn.image) },
             reach: frame.reach(of: placed.size, proportion: placed.aspect, turned: placed.follow > 0), refusal: isRanked ? nil : .textureInputs)
@@ -141,24 +149,23 @@ internal import Synchronization
         }
         var placed = placed(in: colors.map { color in frame.context.straight(color, in: working) }, setting: sheet, over: frame)
         placed.luminance = .init(working.gamut.luminanceWeights)
-        let page = placed
+        let set = placed
         try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
-            input, output, _ throws(RenderingError) in [.plan(page.plan(of: input, from: glyphs, into: output))]
+            input, output, graph throws(RenderingError) in
+            try guides.passes(Self.self, for: (input.pixelFormat, set.size, set.aspect), of: input, into: output, by: textures, in: frame, into: &graph) {
+                step, shown, stream in
+                var page = set
+                page.course = guides.course(set.course, at: step)
+                return page.plan(of: input, from: glyphs, led: guides.pictures, into: shown, on: stream, step: stream.map { _ in step.index })
+            }
         }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension SurfaceEffect where Self == Mosaic { public static var mosaic: Self { Self() } }
-extension SurfaceEffect where Self == GlyphMosaic { public static var glyphMosaic: Self { Self() } }
-
 extension GlyphMosaic.Glyphs {
     public static func characters(_ characters: String, font: String? = nil) -> Self { .text(characters.map { character in String(character) }, font: font) }
-}
-
-extension Color {
-    internal init(light: packed_float3, opacity: Float) { self.init(.sRGBLinear, red: Double(light.x), green: Double(light.y), blue: Double(light.z), opacity: Double(opacity)) }
 }
 
 extension EffectFrame {

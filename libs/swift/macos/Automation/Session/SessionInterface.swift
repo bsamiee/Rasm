@@ -12,7 +12,6 @@ internal import Foundation
 internal import IdentifiedCollections
 internal import OrderedCollections
 internal import Processes
-internal import Synchronization
 internal import WindowServer
 
 // --- [VALUES] --------------------------------------------------------------------------

@@ -7,7 +7,6 @@
 #ifdef __METAL_VERSION__
 #include "graphics/shading/camera.h"
 #include "graphics/shading/color/blending.h"
-#include "luts.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -84,6 +83,15 @@ static inline auto straight_color(const float4 texel, const metal_pixel_alpha al
 }
 
 // --- [HUE]
+
+static inline auto channel_order(const float3 color) -> uint3 {
+    const float3 value = metal::select(color, float3(-INFINITY), metal::isnan(color));
+    const float high = metal::max3(value.r, value.g, value.b);
+    const float low = metal::min3(value.r, value.g, value.b);
+    const uint first = value.r == high ? 0U : uint(value.g != high) + 1U;
+    const uint last = value.b == low ? 2U : uint(value.g == low);
+    return uint3(first, 3U - first - last, last);
+}
 
 inline auto hexcone_hue(const float3 rgb) -> float {
     const uint3 order = channel_order(rgb);

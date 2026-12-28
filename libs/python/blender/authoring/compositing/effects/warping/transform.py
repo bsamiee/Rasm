@@ -10,38 +10,27 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, Some
 import msgspec
 
-from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, DerivedInputs, Mix
+from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, DerivedInputs, Mix, Start
 from rasm.compositing.effects.entries import PlacedEffect
 from rasm.compositing.effects.graphs import GraphInputs
-from rasm.compositing.operations.coordinates import Border, dimensions, extended, FrameSpace, PIN_ROWS, pin_rows, pinned
-from rasm.compositing.operations.motion import Clock, origin, SHUTTER, ShutterPoses, trailed
+from rasm.compositing.operations.coordinates import Border, dimensions, FrameSpace, PIN_ROWS, pin_rows, pinned, Placement, WarpSampling
+from rasm.compositing.operations.motion import Clock, random_offset, SHUTTER, ShutterPoses, trailed
 from rasm.compositing.operations.optics import camera_info, turned_camera
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.expressions.conditions import switch
-from rasm.nodes.expressions.matrices import invert_matrix
 from rasm.nodes.expressions.textures import Noise
-from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, vector_math
+from rasm.nodes.expressions.values import combine_xyz, Expr, Input, invert_matrix, math, vector_math
 from rasm.nodes.interfaces.controls import item_key, replace_controls
 from rasm.nodes.interfaces.panels import Interface
 from rasm.nodes.interfaces.sockets import PanelToggle
 from rasm.rasters.frames import Homography, Quad
 from rasm.rasters.sampling.noise import Seed, stream
-from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, Fault, Outcome, Reason, typed
 from rasm.records.fields import Identifier, NonNegative
-from rasm.render.cameras.views import camera_type
+from rasm.render.cameras import camera_type
 from rasm.render.view_layers.passes import PassRequest
 
 # --- [TYPES] ----------------------------------------------------------------------------
-
-
-class Placement(msgspec.Struct, frozen=True, kw_only=True):
-    """Position, turn and size of the picture in the frame."""
-
-    position: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Shift in frame fractions")] = (0.0, 0.0)
-    rotation: Annotated[Input[float], msgspec.Meta(description="Counterclockwise turn about the pivot", extra={"unit": "rad", "usual": (-0.175, 0.175)})] = 0.0
-    scale: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Size sideways and upward, below zero mirroring the picture")] = (1.0, 1.0)
-    skew: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Slant sideways and upward", extra={"unit": "rad"})] = (0.0, 0.0)
-    pivot: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Point that stays in place, in frame fractions")] = (0.5, 0.5)
 
 
 class Perspective(msgspec.Struct, frozen=True, kw_only=True):
@@ -95,7 +84,7 @@ class Transform(CompositorRecord, frozen=True, kw_only=True):
     """Moves, turns, sizes, tilts, pins or shakes the picture, sampling it once."""
 
     placement: Placement = Placement()
-    extension: Annotated[Input[Border], msgspec.Meta(description="What lies past the edges of the picture")] = Border.BLACK
+    sampling: WarpSampling = WarpSampling(extension_x=Border.BLACK, extension_y=Border.BLACK, interpolation="Bilinear")
     perspective: Perspective = Perspective()
     corner_pin: CornerPin = CornerPin()
     shake: CameraShake = CameraShake()
@@ -133,8 +122,7 @@ class Transform(CompositorRecord, frozen=True, kw_only=True):
 
         begin, middle, blur = vector_math("ADD", frame.fraction, (0.0, 0.0, 1.0)), (0.5, 0.5, 1.0), self.motion_blur
         opened, closed = at(0), at(1)
-        uv = frame.covered(switch(blur.use, mapped(self, 0.0, begin), mapped(*opened, begin))).keyed("uv")
-        image = extended(source, uv, self.extension, clipped=True)
+        image = self.sampling.read(source, switch(blur.use, mapped(self, 0.0, begin), mapped(*opened, begin)).keyed("place"), frame)
         beside = vector_math("ADD", middle, vector_math("DIVIDE", (1.0, 0.0, 0.0), dimensions(source)))
         ends = (frame.sampled(mapped(*closed, mapped(*opened, frame.from_uv(place)), forward=True)) for place in (middle, beside))
         return Ok(switch(blur.use, image, switch(self.still, trailed(image, source, *ends), image)))
@@ -152,7 +140,7 @@ class Transform(CompositorRecord, frozen=True, kw_only=True):
         """
         placed, shake, blur = self.placement, self.shake, self.motion_blur
         time = math("MULTIPLY_ADD", seconds, shake.clock.speed, shake.clock.time())
-        x, y, angle, stops = (shake.noise.evolving(combine_xyz(time + origin(shake.seed, float(stream(CameraShake, axis)))["X"]), 0.0) * 2.0 - 1.0 for axis in range(4))
+        x, y, angle, stops = (shake.noise.evolving(combine_xyz(time + random_offset(shake.seed, float(stream(CameraShake, axis)))["X"]), 0.0) * 2.0 - 1.0 for axis in range(4))
         shaken = frame.placement(
             switch(shake.use, (0.0, 0.0, 0.0), vector_math("DIVIDE", vector_math("MULTIPLY", combine_xyz(x, y), shake.position), frame.extent)),
             switch(shake.use, 0.0, angle * shake.rotation),
@@ -161,7 +149,7 @@ class Transform(CompositorRecord, frozen=True, kw_only=True):
             (0.5, 0.5, 0.0),
         )
         moved = frame.placement(vector_math("SCALE", blur.travel, offset), math("MULTIPLY", blur.turn, offset), math("POWER", 2.0, math("MULTIPLY", blur.zoom, offset)), (0.0, 0.0, 0.0), placed.pivot)
-        return moved @ (shaken @ frame.placement(placed.position, placed.rotation, placed.scale, placed.skew, placed.pivot))
+        return moved @ (shaken @ placed.matrix(frame))
 
     @property
     def still(self) -> Expr:
@@ -181,12 +169,12 @@ def stated_point(corner: object, /) -> TypeIs[tuple[float, float]]:
     return isinstance(corner, tuple)
 
 
-def pinned_rows(placed: PlacedEffect[Transform], /) -> Outcome[Mapping[Identifier, Value]]:
+def pinned_rows(placed: PlacedEffect, /) -> Outcome[Mapping[Identifier, Value]]:
     """Computes the matrix rows of the corner pin, which change nothing while the pin is off or its corners cross."""
-    return placed.read().bind(lambda held: held.record.corner_pin.quad.map(Homography.of).default_value(Ok(NOTHING))).map(pin_rows)
+    return placed.read().bind(lambda held: typed(Transform, placed, held.record)).bind(lambda held: held.corner_pin.quad.map(Homography.of).default_value(Ok(NOTHING))).map(pin_rows)
 
 
-def checked(placed: PlacedEffect[Transform], /) -> Outcome[None]:
+def checked(placed: PlacedEffect, /) -> Outcome[None]:
     """Refuses pinned corners that cross or fold, and a tilted view through a camera without perspective."""
 
     def convex(quad: Quad) -> Outcome[None]:
@@ -196,13 +184,13 @@ def checked(placed: PlacedEffect[Transform], /) -> Outcome[None]:
         tilted = Ok(None) if held.perspective == Perspective() else camera_type("PERSP").check(bpy.context, placed.scene)
         return accumulated((held.corner_pin.quad.map(convex).default_value(Ok(None)), tilted)).map(lambda _: None)
 
-    return placed.read().bind(lambda held: refused(held.record))
+    return placed.read().bind(lambda held: typed(Transform, placed, held.record)).bind(refused)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 POSES: Final = ShutterPoses(
-    sockets=tuple(socket for socket in Interface.from_record(Transform()).socket_items("INPUT") if not socket.key.startswith((item_key(Transform.extension), item_key(Transform.corner_pin))))
+    sockets=tuple(socket for socket in Interface.from_record(Transform()).socket_items("INPUT") if not socket.key.startswith((item_key(Transform.sampling), item_key(Transform.corner_pin))))
 )
 transform: Final = CompositorEffect(
     Transform,
@@ -212,9 +200,15 @@ transform: Final = CompositorEffect(
     synonyms=("move", "rotate", "scale", "zoom", "flip", "mirror", "shear", "skew", "corner pin", "keystone", "perspective", "tilt", "camera shake", "handheld", "jitter", "motion blur"),
     check=checked,
     derives=(DerivedInputs(of=pinned_rows, sockets=PIN_ROWS), POSES.derived),
-    animates=POSES.keyed,
+    starts=(
+        Start(
+            name="Tile",
+            record=Transform(placement=Placement(scale=(1.0 / 3.0, 1.0 / 3.0)), sampling=WarpSampling(extension_x=Border.MIRROR, extension_y=Border.MIRROR)),
+            synonyms=("tiling", "repeat", "motion tile", "mirror tile", "grid"),
+        ),
+    ),
 )
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Transform", "transform"]
+__all__ = ["CornerPin", "Perspective", "Transform", "transform"]

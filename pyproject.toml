@@ -746,7 +746,7 @@ select = ["ALL"]
 # --- [PLUGINS]
 
 flake8-bandit             = { check-typed-exception = true }
-flake8-boolean-trap       = { extend-allowed-calls = ["expression.Ok", "expression.Some", "iter"] }
+flake8-boolean-trap       = { extend-allowed-calls = ["expression.Ok", "expression.Some", "iter", "rasm.nodes.expressions.values.Expr.of"] }
 flake8-import-conventions = { aliases = {}, banned-from = ["builtins"] }
 flake8-pytest-style       = { parametrize-names-type = "csv", raises-extend-require-match-for = ["AttributeError", "KeyError", "RuntimeError", "TypeError", "msgspec.ValidationError"] }
 flake8-self               = { extend-ignore-names = ["_PropertyDeferred"] }                                                                                                              # Blender's deferred property type
@@ -768,6 +768,7 @@ task-tags                 = ["---", "FIXME", "TODO", "XXX"]                     
 
 "libs/python/blender/authoring/{compositing/{color,effects},materials/weathering}/**/*.py" = ["function-call-in-parameter-default"] # Node groups take their controls as frozen records, and ruff reads no `frozen=True`
 "libs/python/blender/imaging/rasters/files/buffers.py"                                     = ["banned-api"]                         # Pixel operations are plain calls with no event loop, so a thread pool of their own shares the rows
+"libs/python/blender/rendering/render_jobs/workers/supervision.py"                         = ["banned-api"]                         # A supervisor runs in no event loop, and one thread tells of its changes in order
 "libs/python/observability/telemetry/logs.py"                                              = ["banned-api"]                         # Holds the stdlib logger under each bound logger, the `logging.getLogger` call every other module leaves to it
 "libs/python/observability/telemetry/process.py"                                           = ["banned-api", "import-private-name"]  # Configures structlog and standard logging, reads the OpenTelemetry environment carrier and the system-metrics defaults
 

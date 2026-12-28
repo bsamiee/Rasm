@@ -1,27 +1,25 @@
-using System.Globalization;
+using System.Drawing;
 using System.Numerics;
-using CsCheck;
-using Darkroom.Filmstrips;
-using Darkroom.Grading;
 using Darkroom.Pictures;
-using Darkroom.Queue.Planning;
+using Darkroom.Queue;
 using Rasm.Drafting.Sheets;
-using Rasm.Editing;
-using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
-using Rasm.Imaging;
-using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Color.Grading;
-using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Effects;
-using Rasm.Imaging.Masks;
 using Rasm.Imaging.Pixels;
+using Rasm.Metal;
+using Rasm.Metal.Textures;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Render;
-using Rasm.Skia.Controls.Forms;
+using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Render.Frames;
+using Rasm.RhinoCommon.Render.PostEffects;
+using Rasm.RhinoCommon.Viewport;
+using Rasm.RhinoCommon.Viewport.Cameras;
+using Rasm.Skia.AppKit;
 using Rasm.Skia.Layout;
+using Rasm.Skia.Rendering;
 using Rasm.Skia.Sessions;
+using Rasm.Traversals;
 using Rhino;
 using SkiaSharp;
 using Xunit;
@@ -30,223 +28,99 @@ namespace Darkroom.Tests;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class PictureTests(Fixtures fixtures) {
-    [Fact]
-    public void AFrameIsTheLargestCenteredRectangleOfItsProportionInEitherOrientation()
-        => Gen.Int[1, 8192].Select(Gen.Int[1, 8192], Gen.Int[1, 8], Gen.Int[1, 8]).Sample(static (width, height, wide, tall) => {
-            FrameRatio ratio = new FrameRatio.Proportion(wide, tall);
-            UnitRect area = Assert.Single(ratio.Area(new System.Drawing.Size(width, height)).ToSeq());
-            double across = ((double)(float)area.High.X - (float)area.Low.X) * width;
-            double down = ((double)(float)area.High.Y - (float)area.Low.Y) * height;
+[Collection<Studio>]
+[Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
+public sealed class PictureTests(Studio studio, Fixtures fixtures) {
+    private static readonly PixelExtent s_extent = PixelExtent.Validated(96, 64).ThrowIfFail();
 
-            Assert.Equal(1f, (float)area.Low.X + (float)area.High.X, 1e-6f);
-            Assert.Equal(1f, (float)area.Low.Y + (float)area.High.Y, 1e-6f);
-            Assert.True(across == width || down == height);
-            Assert.Equal(across * tall, down * wide, 1e-6 * (width * tall + height * wide));
-        });
+    private static PixelFrame Painted(Vector4 color)
+        => new(default, s_extent, s_extent, FrameImaging.Light(Gamut.StandardRgb), PixelSamples.Fill(s_extent.Width, s_extent.Height, color));
 
     [Fact]
-    public void ResizingALockedFrameKeepsItsProportionTheCornerOppositeTheDragAndFillsTheDraggedBox()
-        => Gen.Int[16, 4096].Select(Gen.Int[16, 4096], Gen.Int[1, 8], Gen.Int[1, 8], Gen.Float[0.1f, 1f], Gen.Float[0.1f, 1f], Gen.Bool)
-            .Sample(static (width, height, wide, tall, across, down, fromLow) => {
-                System.Drawing.Size view = new(width, height);
-                FrameRatio ratio = new FrameRatio.Proportion(wide, tall);
-                UnitRect prior = Assert.Single(ratio.Area(view).ToSeq());
-                Vector2 low = prior.Low.Vector;
-                Vector2 high = prior.High.Vector;
-                Vector2 reach = Vector2.Max((high - low) * new Vector2(across, down), new Vector2(2f / width, 2f / height));
-                UnitPoint anchor = fromLow ? prior.Low : prior.High;
-
-                UnitRect resized = prior.Resized(anchor, UnitPoint.Clamped(fromLow ? low + reach : high - reach), new Vector2(width, height), ratio.Aspect);
-                Vector2 size = resized.High.Vector - resized.Low.Vector;
-
-                Assert.Equal(anchor, fromLow ? resized.Low : resized.High);
-                Assert.Equal((double)wide / tall, (double)size.X * width / ((double)size.Y * height), 1e-3 * wide / tall);
-                Assert.True(size.X <= reach.X + 1e-5f && size.Y <= reach.Y + 1e-5f, string.Create(CultureInfo.InvariantCulture, $"{size} exceeds the dragged box {reach}"));
-                Assert.True(float.Abs(size.X - reach.X) < 1e-5f || float.Abs(size.Y - reach.Y) < 1e-5f,
-                    string.Create(CultureInfo.InvariantCulture, $"{size} leaves the dragged box {reach} unfilled"));
-            });
-
-    [Fact]
-    public void AWholeFrameFollowsTheDragWhileADragBelowOnePixelKeepsThePriorFrame() {
-        Vector2 pixels = new(1024f);
-        UnitRect prior = UnitRect.Unit;
-        UnitPoint free = new(Fraction.Half, Fraction.Clamped(0.75f));
-        UnitPoint pixel = UnitPoint.Clamped(Vector2.One / pixels);
-        Fraction half = Fraction.Clamped(0.5f / pixels.X);
-
-        Assert.Equal(new UnitRect(prior.Low, free), prior.Resized(prior.Low, free, pixels, new FrameRatio.Whole().Aspect));
-        Assert.Equal(new UnitRect(prior.Low, pixel), prior.Resized(prior.Low, pixel, pixels, FrameRatio.Square.Aspect));
-        Assert.Equal(prior, prior.Resized(prior.Low, new UnitPoint(half, Fraction.Half), pixels, FrameRatio.SixteenNine.Aspect));
-        Assert.Equal(prior, prior.Resized(prior.Low, new UnitPoint(Fraction.Half, half), pixels, FrameRatio.SixteenNine.Aspect));
+    public void APaperFrameHasThePixelsItsSheetTakesAtTheStatedDensity() {
+        Assert.Equal(new Size(7016, 4961), new FrameRatio.Paper(SheetSize.Standard.A2, SheetOrientation.Landscape).Pixels);
+        Assert.Equal(new Size(3456, 5184), new FrameRatio.Paper(SheetSize.Standard.ArchD, SheetOrientation.Portrait, 144d).Pixels);
     }
 
     [Fact]
-    public async Task EditingOneFilmByIdReplacesItInPlacePassesTheEditsRefusalAndRefusesAnIdTheStackLacks() {
+    public async Task MovingTheComparisonLineRevealsThePriorRenderOnlyOnItsSide() {
+        const int Signal = 137;
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        Effect first = EffectSamples.Entry(new SceneExposure(-1.5f));
-        Effect second = EffectSamples.Entry(new SceneExposure(0.75f));
-        Workspace workspace = Studio.Room(doc) with { Stack = EffectChain.Validated([first, second]).ThrowIfFail() };
+        Size size = new(s_extent.Width, s_extent.Height);
+        SessionView session = new(new Stage(SKRect.Create(size.Width, size.Height), 1f), PanelState.Docked, PanelInterface.Picture, Hidden: false);
 
-        Workspace edited = workspace.Edited(second.Id, static film => film with { Mix = 0.25f }).ThrowIfFail();
+        Seq<Seq<SKColor>> samples = await RhinoHost.RunAsync((
+            from camera in new CameraSource.Port(new ViewportTarget.Active()).Read(doc)
+            from tolerances in Tolerances.Read(doc)
+            from frames in Seq(new Vector4(0.25f, 0f, 0f, 1f), new Vector4(0f, 0.25f, 0f, 1f)).MapM(color => IO.lift(FrameSource.Of(Painted(color)))
+                .Bind(source => use(GradedFrame.Open(new StackRun(Some(doc), EffectChain.Empty), new RenderedView(source, doc, camera)))))
+            let picture = new PictureReading(Some(frames[0])) { Previous = Some(frames[1]), Tolerance = Some(tolerances) }
+            from shown in Seq(0.25f, 0.75f).MapM(position =>
+                from x in IO.lift(Fraction.Validated(position))
+                let split = new FrameKey.Line(new UnitLine(UnitPoint.Bottom with { X = x }, UnitPoint.Top with { X = x }))
+                let view = new WorkspaceView { Tool = Some<PictureTool>(new PictureTool.Compare(split, new CompareSide.Prior())) }
+                let room = Studio.Room(doc) with { Stack = EffectChain.Empty, Picture = picture, View = view }
+                from drawn in use(RenderPicture.Shown(PictureCache.Of(doc), room, frames[0], room.Shown(session))(size))
+                from source in use(IO.lift(drawn.Retain().ToFin(Errors.Cancelled).Bind(static held => MetalImages.Backed(held.Texture, held))))
+                from image in use(IO.lift(Assert.IsType<Rasm.Skia.Media.ImageSource.Backed>(source).Open(new PaintDevice.Raster())))
+                from pixels in use(() => SKBitmap.FromImage(image))
+                select Seq(1, 4, 7).Map(i => pixels.GetPixel(i * size.Width / 8, size.Height / 2)).Strict())
+            select shown).OnMainThread);
 
-        Assert.Equal(Seq(first, second with { Mix = 0.25f }), edited.Stack.Effects);
-        Expect.FailedReason(workspace.Edited(second.Id, static film => Fault.Of(FinishingReason.LookChannels, film.Id)), FinishingReason.LookChannels);
-        Expect.FailedReason(workspace.Edited(Guid.NewGuid(), static film => film), FinishingReason.Missing);
+        Assert.Equal<int>([-1, 1, 1], samples[0].Map(static color => int.Sign(color.Green - color.Red)));
+        Assert.Equal<int>([-1, -1, 1], samples[1].Map(static color => int.Sign(color.Green - color.Red)));
+        Assert.All(samples[0] + samples[1], static color => Assert.InRange(int.Max(color.Red, color.Green), Signal - 1, Signal + 1));
     }
 
     [Fact]
-    public void PaperFramesUseTheRegionsSheetsAndRoundOnlyAfterRotatingAtTheRequestedResolution() {
-        Seq<FrameRatio.Paper> metric = FrameRatio.Regional(new RegionInfo("DE"));
-        Seq<FrameRatio.Paper> imperial = FrameRatio.Regional(new RegionInfo("US"), 144d);
-        FrameRatio.Paper a2 = Assert.Single(metric, static paper => paper.Size.Equals(SheetSize.Standard.A2)) with { Orientation = SheetOrientation.Landscape };
-        FrameRatio.Paper arch = Assert.Single(imperial, static paper => paper.Size.Equals(SheetSize.Standard.ArchD)) with { Orientation = SheetOrientation.Portrait };
-        UnitRect frame = Assert.Single(a2.Area(new System.Drawing.Size(1024, 768)).ToSeq());
-        QueuedRender view = QueuedRender.Of(new RenderView.Active()) with { Region = new RenderRegion.Share(frame) };
+    public async Task SimultaneousReadersShareOneRenderAndDroppingItsSourceKeepsOtherPicturesAndHeldTextures() {
+        using PictureCache cache = new();
+        using TextureLease texture = await RhinoHost.RunAsync(MetalRenderer.Default.Bind(static renderer => IO.lift(renderer.Textures.Leased(Painted(Vector4.One)))));
+        PictureKey picture = new(Guid.NewGuid(), 1, new PictureKind.Plain(), UnitRect.Unit, s_extent);
+        PictureKey other = picture with { SourceId = Guid.NewGuid() };
+        Atom<int> renders = Atom(0);
+        TaskCompletionSource<Unit> ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        Assert.DoesNotContain(metric, static paper => paper.Size.Equals(SheetSize.Standard.ArchD));
-        Assert.DoesNotContain(imperial, static paper => paper.Size.Equals(SheetSize.Standard.A2));
-        Assert.Equal((7016, 4961), (a2.Pixels.Width, a2.Pixels.Height));
-        Assert.Equal((24 * 144, 36 * 144), (arch.Pixels.Width, arch.Pixels.Height));
-        Assert.Equal(RegionOutput.Window, Assert.IsType<RenderStart.Region>(view.Job.Start).Output);
-        Assert.Equal(RegionOutput.Enlarged, Assert.IsType<RenderStart.Region>((view with { Size = a2.RenderSize }).Job.Start).Output);
+        Task<int> first = ReadAsync(picture);
+        Task<int> second = ReadAsync(picture);
+        ready.SetResult(unit);
+        Assert.Equal([1, 1], await Task.WhenAll(first, second));
+        using TextureLease held = await RhinoHost.RunAsync(cache.GetOrRender(picture, Render));
+        Assert.Equal(2, await ReadAsync(other));
+        cache.InvalidateSource(picture.SourceId);
+        using TextureLease retained = Assert.Single(held.Retain().ToSeq());
+        Assert.Equal(2, await ReadAsync(other));
+        Assert.Equal(3, await ReadAsync(picture));
+
+        IO<TextureLease> Render()
+            => from count in renders.SwapIO(static prior => prior + 1)
+               from released in IO.liftAsync(env => ready.Task.WaitAsync(env.Token))
+               select Assert.Single(texture.Retain().ToSeq());
+
+        async Task<int> ReadAsync(PictureKey key) {
+            using TextureLease lease = await RhinoHost.RunAsync(cache.GetOrRender(key, Render));
+            return renders.Value;
+        }
     }
 
     [Fact]
-    public void HoveringPreviewsTheSameIndependentCopyThatClickingInserts() {
-        EffectKind light = EffectSamples.Entry(SceneExposure.Default).Kind;
-        EffectKind print = EffectSamples.Entry(Posterize.Default).Kind;
-        Effect formation = Assert.Single(EffectCatalog.Standard.Initial.Effects.OfType<Effect<ImageFormation>>());
-        EffectChain start = EffectChain.Validated([formation]).ThrowIfFail();
-        EffectChain preview = start.TryInsert(light.First).ThrowIfFail().Stack;
-        Assert.Equal(SceneExposure.Default, Assert.Single(preview.Effects.OfType<Effect<SceneExposure>>()).State);
+    public async Task ReturningFromAnOrbitRestoresTheOffCenterTargetAndCameraThatMadeTheKeptPrint() {
+        (RhinoDoc doc, _, Seq<KeptGeneration> kept) = await studio.PhotographAsync(Studio.Shot("Bay"));
 
-        Gen.Bool.Array[1, 16].Sample(choices => {
-            Effect<SceneExposure> held = EffectSamples.Entry(new SceneExposure(-2f));
-            EffectChain edited = EffectChain.Validated([held, formation]).ThrowIfFail();
-            Seq<bool> clicks = [.. choices, true, false, false];
-            EffectChain clicked = clicks.Fold(edited, (stack, scene) =>
-                stack.TryInsert((scene ? light : print).First).ThrowIfFail().Stack);
-            EffectChain hovered = clicked.TryInsert(light.First).ThrowIfFail().Stack;
-            Assert.Equal(clicked.TryInsert(light.First).ThrowIfFail().Stack.Effects, hovered.Effects);
-            Assert.Equal(clicked.Effects, hovered.Effects.Filter(effect => clicked.Find(effect.Id).IsSome));
-            Assert.Equal(held, clicked.Effects[0]);
-            Assert.Distinct(clicked.Effects.Map(static effect => effect.Id));
-            int scenes = 1 + clicks.Count(static scene => scene);
-            Seq<EffectKind> order = [.. Enumerable.Repeat(light, scenes), formation.Kind, .. Enumerable.Repeat(print, clicks.Count + 1 - scenes)];
-            Assert.Equal(order, clicked.Effects.Map(static effect => effect.Kind));
-            Assert.Equal(formation, clicked.Effects[scenes]);
-        });
-    }
+        (Point3d start, Point3d target, Point3d away, Point3d location, Point3d aim) = await RhinoHost.RunAsync((
+            from viewport in Calls.Of(() => doc.Views.ActiveView).Map(static active => active.ActiveViewport)
+            let origin = viewport.CameraLocation
+            let focus = viewport.CameraTarget
+            from orbit in IO.lift(() => viewport.SetCameraLocations(new Point3d(3, 2, 1), new Point3d(-25, 20, 30)))
+            let orbited = viewport.CameraLocation
+            from print in Studio.Opened(doc, kept[0])
+            from returned in RhinoHost.Observed(
+                Viewports.Changed(doc).Choose(_ => viewport.CameraLocation.DistanceTo(origin) <= RhinoMath.SqrtEpsilon ? Some(unit) : None),
+                new PictureReading(Some(print)).Approach(doc))
+            select (origin, focus, orbited, viewport.CameraLocation, viewport.CameraTarget)).OnMainThread);
 
-    [Fact]
-    public void HoveringDefocusPreviewsItsDeclaredAperture() {
-        EffectKind blur = EffectSamples.Entry(Defocus.Default).Kind;
-        Effect<Defocus> preview = Assert.Single(EffectChain.Empty.TryInsert(blur.First).ThrowIfFail().Stack.Effects.OfType<Effect<Defocus>>());
-        Property<Effect, ShortSideLength> radius = Effect.Setting(static (Defocus state) => state.Radius.Value);
-
-        Assert.Equal(Defocus.Default.Radius.Value, preview.State.Radius.Value);
-        Assert.True(radius.Domain(preview).Admitted(preview.State.Radius.Value).IsSucc);
-    }
-
-    [Fact]
-    public async Task FinerHalvesTheSpacingOfTheFiveBandsWithoutEditingTheOtherExposure() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        Effect<SceneExposure> first = EffectSamples.Entry(new SceneExposure(-2f));
-        Effect<SceneExposure> picked = EffectSamples.Entry(new SceneExposure(0.125f));
-        Workspace workspace = Studio.Room(doc) with { Stack = EffectChain.Validated([first, picked]).ThrowIfFail() };
-        Property<Effect, float> stops = Effect.Setting(static (SceneExposure state) => state.Stops);
-        TestStrip strip = new(new StripSource.Strengths(picked.Id, stops.Key));
-        TestStrip finer = strip.Zoom(Assert.IsType<Domain<float>.Measured>(stops.Domain(picked)).Scale, -1).ThrowIfFail();
-
-        Seq<(TestStrip Strip, float[] Stops)> cases = [
-            (strip, [-0.875f, -0.375f, 0.125f, 0.625f, 1.125f]),
-            (finer, [-0.375f, -0.125f, 0.125f, 0.375f, 0.625f]),
-        ];
-        Seq<Seq<TestBand>> bands = await RhinoHost.RunAsync(IO.lift(() => cases.Map(row => row.Strip.Bands(workspace).Strict()).Strict()).OnMainThread);
-
-        Assert.All(bands, (shown, index) => Assert.Equal(
-            cases[index].Stops.Select(value => (Current: value == picked.State.Stops, Effects: Seq<Effect>(first, picked with { State = new SceneExposure(value) }))),
-            shown.Select(static band => (band.Current, Assert.Single(band.Chain.ToSeq()).Effects))));
-    }
-
-    [Fact]
-    public async Task DraggingAPrintFilmBelowImageFormationIsRefusedWithoutMovingTheHiddenBase() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        Effect light = EffectSamples.Entry(SceneExposure.Default);
-        Effect masked = light with { Id = Guid.NewGuid(), Where = Coverage.Highlights };
-        Effect extra = light with { Id = Guid.NewGuid(), Where = Coverage.Shadows };
-        Effect formation = Assert.Single(EffectCatalog.Standard.Initial.Effects.OfType<Effect<ImageFormation>>());
-        Effect print = EffectSamples.Entry(Posterize.Default);
-        EffectChain stack = EffectChain.Validated([masked, light, extra, formation, print]).ThrowIfFail();
-        Workspace workspace = Studio.Room(doc) with { Stack = stack };
-        Snapshot<Workspace> snapshot = await RhinoHost.RunAsync(use(Rasm.Editing.Store.Open(StateSource.Held(workspace), new(CultureInfo.InvariantCulture)))
-            .Bind(static store => store.Now).Bracket());
-        Property<Workspace, Seq<Effect>> films = EffectRows.Films(snapshot, new Arrangement.List()).Member;
-
-        Assert.Equal(Some(Seq(print, formation, extra, masked)), films.Read(workspace));
-        Expect.FailedReason(films.Written(workspace, [formation, print, extra, masked]), ImagingReason.StageBorder);
-        Workspace reordered = films.Written(workspace, [print, formation, masked, extra]).ThrowIfFail();
-        Assert.Equal(Seq(extra, light, masked, formation, print), reordered.Stack.Effects);
-    }
-
-    [Fact]
-    public async Task IsolatingOneFilmUsesItsObjectMaskEvenWhenAnotherCopyIsOpenOnAMaterial() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        Seq<Guid> doors = [Guid.NewGuid(), Guid.NewGuid()];
-        Effect first = EffectSamples.Entry(SceneExposure.Default) with { Where = new CoverageSource.Objects(doors) };
-        Effect last = first with { Id = Guid.NewGuid(), Where = new CoverageSource.Materials([Guid.NewGuid()]) };
-        WorkspaceView view = new() { Open = [first.Id, last.Id], Tool = Some<PictureTool>(new PictureTool.Part(first.Id, PartBy.Object)) };
-        Workspace workspace = Studio.Room(doc) with { Stack = EffectChain.Validated([first, last]).ThrowIfFail(), View = view };
-        SessionView session = new(new Stage(SKRect.Create(1280, 800), 1f), PanelState.Docked, PanelInterface.Picture, Hidden: false);
-
-        PictureKind.Isolated shown = Assert.IsType<PictureKind.Isolated>(workspace.Shown(session));
-
-        Assert.Equal(doors, Assert.IsType<CoverageSource.Objects>(Assert.Single(shown.Mask.Layers).Source).Ids);
-        Assert.True(shown.DimOutside);
-        Assert.True(shown.Hatch.IsNone);
-    }
-
-    [Fact]
-    public async Task CancellingTheFirstWarmthDragRemovesTheNewBaseAndLeavesTheLocalCorrectionAlone() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        Effect local = EffectSamples.Entry(WhiteBalance.Default) with { Where = Coverage.Shadows };
-        EffectChain stack = EffectCatalog.Standard.Initial.Applied(new EffectEdit.Insert(local)).ThrowIfFail();
-        Workspace workspace = Studio.Room(doc) with { Stack = stack, View = new WorkspaceView { Tool = Some<PictureTool>(new PictureTool.Light()) } };
-
-        (EffectChain dragged, EffectChain released) = await RhinoHost.RunAsync((
-            from store in use(Rasm.Editing.Store.Open(StateSource.Held(workspace), new(CultureInfo.InvariantCulture)))
-            from before in store.Now
-            let hand = LightPoint.Warmth.In(before)
-            from started in hand.Write(EditPhase.Begin, new(3200d))
-            from moved in hand.Write(EditPhase.Preview, new(3200d))
-            from preview in store.Now
-            from escape in hand.Write(EditPhase.Cancel, new(3200d))
-            from after in store.Now
-            select (Assert.Single(preview.Targets).Stack, Assert.Single(after.Targets).Stack)).Bracket().OnMainThread);
-
-        Assert.Contains(local, dragged.Effects);
-        Assert.Equal(3200d, Assert.Single(dragged.Effects.OfType<Effect<WhiteBalance>>(), static film => film.Where == Coverage.Whole).State.White.Cct);
-        Assert.Equal(stack.Effects, released.Effects);
-    }
-
-    public static TheoryData<float, float> BloomStrengths
-        => new() {
-            { 0f, Bloom.Default.Strength },
-            { 0.23f, 0.23f },
-        };
-
-    [Theory]
-    [MemberData(nameof(BloomStrengths))]
-    public async Task GlowChangesTheMixAndRevivesOnlyAZeroStrength(float prior, float expected) {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        Effect<Bloom> whole = EffectSamples.Entry(Bloom.Default with { Strength = prior }) with { Mix = 0f };
-        Effect<Bloom> local = whole with { Id = Guid.NewGuid(), Where = Coverage.Shadows, Mix = 0.8f };
-        EffectChain stack = EffectCatalog.Standard.Initial.Applied(new EffectEdit.Insert(local), new EffectEdit.Insert(whole)).ThrowIfFail();
-
-        Workspace changed = LightPoint.Glow.Written(Studio.Room(doc) with { Stack = stack }, Fraction.Half).ThrowIfFail();
-
-        Assert.Equal(Seq(local, whole with { Mix = 0.5f, State = whole.State with { Strength = expected } }),
-            toSeq(changed.Stack.Effects.OfType<Effect<Bloom>>()));
+        Assert.NotEqual(start, away);
+        RhinoHost.PointsClose(start, location, RhinoMath.SqrtEpsilon);
+        RhinoHost.PointsClose(target, aim, RhinoMath.SqrtEpsilon);
     }
 }

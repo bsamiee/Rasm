@@ -1,5 +1,4 @@
-using System.Runtime.InteropServices.Marshalling;
-using Microsoft.Win32.SafeHandles;
+using Rasm.ClangSharp;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.RhinoCommon.Documents;
@@ -23,24 +22,15 @@ public sealed record EdgeSlide : IDomains<EdgeSlide> {
 }
 
 public sealed unsafe class EdgeSlider<TGeometry> where TGeometry : GeometryBase {
-    private sealed class Handle : SafeHandleZeroOrMinusOneIsInvalid {
-        public Handle(nint address) : base(ownsHandle: true) => SetHandle(address);
+    private readonly NativeResource _native;
 
-        protected override bool ReleaseHandle() {
-            ModelingNative.rhino_edge_slider_destroy((rhino_edge_slider*)handle);
-            return true;
-        }
-    }
-
-    private readonly Handle _handle;
-
-    private EdgeSlider(Handle handle) => _handle = handle;
+    private EdgeSlider(NativeResource native) => _native = native;
 
     public static IO<EdgeSlider<TGeometry>> Open(TGeometry geometry, Seq<ComponentIndex> components, double minimumEdgeLength)
         => Scopes.Acquired(Scopes.Acquired(Calls.Copied(geometry)).Bind(own => IO.lift(() => Created(own, components, minimumEdgeLength))).Bracket())
-            .Map(static handle => new EdgeSlider<TGeometry>(handle));
+            .Map(static native => new EdgeSlider<TGeometry>(native));
 
-    private static Fin<Handle> Created(TGeometry geometry, Seq<ComponentIndex> components, double minimumEdgeLength)
+    private static Fin<NativeResource> Created(TGeometry geometry, Seq<ComponentIndex> components, double minimumEdgeLength)
         => from valid in geometry.Within(components)
            from rows in Calls.Each(valid, (component, at) => (component.ComponentIndexType, geometry) switch {
                (ComponentIndexType.MeshTopologyEdge, Mesh) or (ComponentIndexType.SubdEdge, SubD) => Fin.Succ((Edge: Some(component.Index), Vertex: Option<int>.None)),
@@ -51,7 +41,7 @@ public sealed unsafe class EdgeSlider<TGeometry> where TGeometry : GeometryBase 
            let edges = rows.Choose(static row => row.Edge).Distinct().ToArray()
            let vertices = rows.Choose(static row => row.Vertex).Distinct().ToArray()
            from created in Native.Value<nint>(geometry.ObjectType, made => Created(geometry, edges, vertices, minimumEdgeLength, made), geometry, edges, vertices)
-           select new Handle(created);
+           select new NativeResource(created, static address => ModelingNative.rhino_edge_slider_destroy((rhino_edge_slider*)address));
 
     private static rhino_status Created(GeometryBase geometry, int[] edges, int[] vertices, double minimumEdgeLength, nint* made) {
         fixed (int* edge = edges, vertex = vertices) {
@@ -75,14 +65,10 @@ public sealed unsafe class EdgeSlider<TGeometry> where TGeometry : GeometryBase 
             });
 
     private rhino_status Held(Func<nint, rhino_status> call) {
-        SafeHandleMarshaller<Handle>.ManagedToUnmanagedIn held = new();
         try {
-            held.FromManaged(_handle);
-            return call(held.ToUnmanaged());
-        } catch (ObjectDisposedException) when (_handle.IsClosed) {
+            return _native.Retained(call);
+        } catch (ObjectDisposedException) when (_native.IsClosed) {
             return rhino_status.missing;
-        } finally {
-            held.Free();
         }
     }
 }

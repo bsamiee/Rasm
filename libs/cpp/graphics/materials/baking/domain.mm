@@ -2,15 +2,20 @@
 
 #include <simd/simd.h>
 
+#include <bit>
 #include <cmath>
 #include <functional>
+#include <map>
 #include <ranges>
 #include <span>
 #include <utility>
 
+#include "data/outcomes/borrowed.hpp"
+#include "delivery.h"
 #include "graphics/materials/layouts/drawn.h"
 #include "graphics/materials/layouts/unit_list.h"
 #include "graphics/materials/library.hpp"
+#include "graphics/vector/paths.h"
 #include "steps.hpp"
 
 using graphics::scheduling::Range;
@@ -54,14 +59,12 @@ auto map_mask(Recorder& recorder, const material_outline& outline) -> Placement_
     const MTLTextureSwizzleChannels channels{.red = static_cast<MTLTextureSwizzle>(MTLTextureSwizzleRed + outline.channel)};
     const id<MTLTexture> mask = recorder.storing.kept([&] { return scheduling::required(levels_of(borrowed(outline.mask), 0U, 1U, channels), "the mask has no view of its channel"); });
     const imaging_outline drawn{.domain = recorder.domain.relief, .boundary = {.level = level}};
-    const auto edges = recorder.run(imaging_outline_plan,
-        drawn,
+    const auto edges = recorder.run<imaging_outline_plan>(drawn,
         raster,
         {{imaging_outline_role_mask, mask}, {imaging_outline_role_coverage, borrowed(bounds.positions)}, {imaging_outline_role_charts, borrowed(bounds.charts)}},
         {{imaging_outline_role_distance, nil}});
     const auto search = region_search(recorder.domain, {.low = level, .high = INFINITY, .diagonal = outline.diagonal, .capacity = outline.capacity});
-    const auto found = recorder.run(imaging_regions_plan,
-        search,
+    const auto found = recorder.run<imaging_regions_plan>(search,
         raster,
         {{imaging_region_role_values, mask}, {imaging_region_role_elements, borrowed(bounds.charts)}, {imaging_region_role_coverage, borrowed(bounds.positions)}},
         {{imaging_region_role_numbers, nil}, {imaging_region_role_regions, nil}});
@@ -81,8 +84,40 @@ auto heights_from(Recorder& recorder, id<MTLTexture> normals, const Relief_relax
     const auto& [texel, across, down] = recorder.domain.relief;
     const simd_float2 extent{static_cast<float>(normals.width), static_cast<float>(normals.height)};
     const imaging_relief asked{.domain = {.texel_size = recorder.domain.size() / extent, .across = across, .down = down}, .relaxation = relaxation};
-    return recorder.run(imaging_relief_plan, asked, MTLSizeMake(normals.width, normals.height, 1U), {{imaging_relief_role_normals, normals}}, {{imaging_relief_role_heights, nil}})
+    return recorder.run<imaging_relief_plan>(asked, MTLSizeMake(normals.width, normals.height, 1U), {{imaging_relief_role_normals, normals}}, {{imaging_relief_role_heights, nil}})
         .texture(imaging_relief_role_heights);
+}
+
+// --- [SUPPLIES]
+
+#define KNOWN_ROW(name, ...) property == material_property_##name ||
+#define UNKNOWN_ROW(...)
+
+auto can_start(material_property property) -> bool {
+    constexpr std::array measured{material_property_sky, material_property_visibility, material_property_convexity, material_property_coat_height};
+    return MATERIAL_SURFACE(KNOWN_ROW) MATERIAL_PROPERTIES(KNOWN_ROW, KNOWN_ROW, UNKNOWN_ROW) std::ranges::contains(measured, property);
+}
+
+auto holds(const material_supply& supply, material_property property) -> bool { return std::ranges::contains(lanes_of(supply.lanes, supply.lane_count, 1U), property, &material_lane::property); }
+
+auto is_whole(const material_supply& supply) -> bool { return holds(supply, material_property_region) || holds(supply, material_property_geometry_normal); }
+
+auto rows_of(const material_supply& supply) -> std::vector<Material_supply> {
+    const auto unformed = std::bit_cast<std::array<float, material_texel_lanes>>(material_texel_unformed());
+    const auto handle = std::bit_cast<std::uint64_t>(borrowed(supply.texture).gpuResourceID);
+    std::map<material_property, Material_supply> rows{};
+    std::ranges::for_each(std::views::enumerate(lanes_of(supply.lanes, supply.lane_count, material_property_lanes(std::span{supply.lanes}.front().property))), [&](const auto& entry) {
+        const auto& [channel, lane] = entry;
+        const auto [place, fresh] = rows.try_emplace(
+            lane.property, Material_supply{.map = {.handle = handle}, .property = lane.property, .finished = supply.basis == material_supply_basis_finished ? 1U : 0U, .radius = supply.radius});
+        auto& row = place->second;
+        std::ranges::copy(std::span{unformed}.subspan(lane.property, fresh ? material_property_lanes(lane.property) : 0U), std::span{row.bias}.begin());
+        const bool ranged = std::is_neq(lane.least <=> lane.most);
+        std::span{row.scale}[lane.lane] = ranged ? lane.most - lane.least : 1.0F;
+        std::span{row.bias}[lane.lane] = ranged ? lane.least : 0.0F;
+        row.channels |= static_cast<std::uint32_t>(channel) << (8U * lane.lane);
+    });
+    return rows | std::views::values | std::ranges::to<std::vector>();
 }
 
 }
@@ -117,6 +152,11 @@ auto parts_of(const Window& window, Texels side) -> std::vector<Window> {
 }
 
 // --- [DOMAIN]
+
+auto Domain::hold(scheduling::Storing& storing) -> void {
+    const auto rows = data::outcomes::borrowed(std::exchange(bounds.continuations, nullptr), bounds.continuation_count);
+    continuations = rows.empty() ? continuations : storing.copy(rows);
+}
 
 auto Domain::at_pitch(float pitch) const -> Domain {
     const auto whole = size();
@@ -171,18 +211,65 @@ auto Domain::region(const Tile& tile, std::uint32_t stride, metal_grid_origin co
 
 // --- [START]
 
-auto Environment::samples() const -> std::array<id<MTLTexture> _Nullable, 9U> {
-    return {
-        borrowed(given.relief),
-        borrowed(given.normals),
-        borrowed(given.sky),
-        borrowed(given.curvature),
-        borrowed(given.ground),
-        borrowed(given.runoff),
-        borrowed(given.hardness),
-        borrowed(given.supply),
-        borrowed(given.mesh)
+auto lanes_of(std::span<const material_lane> lanes, std::uint32_t count, std::uint32_t whole) -> std::vector<material_lane> {
+    const auto& first = lanes.front();
+    return count > 0U ? lanes.first(count) | std::ranges::to<std::vector>() : std::views::indices(whole) | std::views::transform([&](std::uint32_t lane) {
+        return material_lane{.property = first.property, .lane = lane, .least = first.least, .most = first.most};
+    }) | std::ranges::to<std::vector>();
+}
+
+auto states_supply(const Library& library, const material_supply& supply) -> bool {
+    const auto held = supply.lane_count <= material_plane_lanes ? lanes_of(supply.lanes, supply.lane_count, 1U) : std::vector<material_lane>{};
+    const auto states = [&](const material_lane& lane) { return can_start(lane.property) && states_lane(library, lane); };
+    const auto as_stored = [&](const auto& entry) {
+        const auto& [channel, lane] = entry;
+        return lane.property == held.front().property && std::cmp_equal(lane.lane, channel) && std::is_eq(lane.least <=> lane.most);
     };
+    return !held.empty() && std::isfinite(supply.radius) && supply.radius >= 0.0F
+           && library.accepts(borrowed(supply.texture), MTLTextureUsageShaderRead, holds(supply, material_property_region) ? MTLDataTypeUInt : MTLDataTypeFloat)
+           && (is_whole(supply) ? std::ranges::all_of(std::views::enumerate(held), as_stored) : std::ranges::all_of(held, states));
+}
+
+Environment::Environment(const material_environment& stated)
+    : supplies{std::from_range, data::outcomes::borrowed(stated.supplies, stated.supply_count)},
+      relaxation{data::outcomes::borrowed(stated.passes.relaxation)},
+      exposure{data::outcomes::borrowed(stated.passes.exposure)},
+      weathering{data::outcomes::borrowed(stated.passes.weathering)},
+      wash{data::outcomes::borrowed(stated.passes.wash)},
+      grouping{data::outcomes::borrowed(stated.passes.grouping)},
+      outline{data::outcomes::borrowed(stated.passes.outline)},
+      ground{borrowed(stated.passes.ground)},
+      runoff{borrowed(stated.passes.runoff)},
+      rainfall{borrowed(stated.passes.rainfall)},
+      hardness{borrowed(stated.passes.hardness)},
+      finest{stated.passes.finest} {
+    std::ranges::stable_sort(supplies, {}, &material_supply::radius);
+}
+
+auto Environment::supplied(material_property property) const -> id<MTLTexture> _Nullable {
+    const auto found = std::ranges::find_if(supplies, [=](const material_supply& supply) { return holds(supply, property); });
+    return found != supplies.end() ? borrowed(found->texture) : nil;
+}
+
+auto Environment::finishes(material_property property) const -> bool {
+    return std::ranges::any_of(supplies, [=](const material_supply& supply) { return supply.basis == material_supply_basis_finished && holds(supply, property); });
+}
+
+auto Environment::maps() const -> std::vector<id<MTLTexture>> {
+    auto held = supplies | std::views::transform([](const material_supply& supply) static { return borrowed(supply.texture); }) | std::ranges::to<std::vector<id<MTLTexture>>>();
+    held.append_range(std::array{ground, runoff, rainfall, hardness} | std::views::filter([](id<MTLTexture> _Nullable map) static { return map != nil; }));
+    return held;
+}
+
+auto Environment::supply(scheduling::Pass pass) const -> scheduling::Pass {
+    auto rows = supplies | std::views::filter(std::not_fn(is_whole)) | std::views::transform(rows_of) | std::views::join | std::ranges::to<std::vector>();
+    std::ranges::stable_sort(rows, {}, &Material_supply::property);
+    std::ranges::for_each(data::outcomes::borrowed(rows.empty() ? nullptr : &rows), [&](const std::vector<Material_supply>& known) {
+        pass.kernel.constants.push_back({.index = material_supplies_constant, .value = static_cast<std::uint32_t>(known.size()), .type = scheduling_constant_type_uint});
+        pass.arguments.push_back({.slot = material_supplies_buffer, .value = std::as_bytes(std::span{known}) | std::ranges::to<std::vector>()});
+        pass.reached.append_range(maps());
+    });
+    return pass;
 }
 
 auto Environment::hold(scheduling::Storing& storing) -> void {
@@ -194,7 +281,7 @@ auto Environment::hold(scheduling::Storing& storing) -> void {
         storing.outcome = storing.outcome.and_then([&] { return size > 0U ? std::expected<void, scheduling::Failure>{} : std::expected<void, scheduling::Failure>{scheduling::refused(refusal)}; });
         outlines = storing.room<std::byte>(size, MTLResourceStorageModeShared);
         vector_paths_areas(drawing.paths, drawing.rule, drawing.flatness, nullptr, outlines.contents, outlines != nil ? size : 0U, nullptr);
-        const auto stated = scheduling::viewed(drawing.units, count);
+        const auto stated = data::outcomes::borrowed(drawing.units, count);
         units = storing.copy(std::views::indices(count) | std::views::transform([&](std::size_t path) {
             const auto& area = areas[path];
             auto unit = stated.empty() ? material_set_unit{.element = static_cast<std::uint32_t>(path) + 1U} : stated[path];
@@ -208,15 +295,13 @@ auto Environment::hold(scheduling::Storing& storing) -> void {
 }
 
 auto place(Recorder& recorder, const Environment& environment) -> Placement_maps {
-    const auto& given = environment.given;
     const auto drawn = [&](const material_outline& outline) {
         return environment.outlines == nil ? map_mask(recorder, outline)
                                            : Placement_maps{.rows = environment.units, .stock = recorder.storing.copy(std::span{&outline.stock, 1UZ}), .outlines = environment.outlines};
     };
     auto maps = environment.outline.transform(drawn).value_or(Placement_maps{});
-    maps.relief = given.relief != nullptr    ? borrowed(given.relief)
-                  : given.normals != nullptr ? heights_from(recorder, borrowed(given.normals), environment.relaxation.value_or(usual_relaxation))
-                                             : nil;
+    const auto normals = environment.normals();
+    maps.relief = normals != nil ? heights_from(recorder, normals, environment.relaxation.value_or(usual_relaxation)) : environment.raised;
     return maps;
 }
 
@@ -227,7 +312,7 @@ auto placement_bytes(const Domain& domain, const Environment& environment) -> He
     constexpr auto labeling = 5.0 * sizeof(std::uint32_t);
     const auto texels = domain.all().texels();
     const bool pictured = environment.outline && environment.outlines == nil;
-    const bool raised = environment.given.relief == nullptr && environment.given.normals != nullptr;
+    const bool raised = environment.normals() != nil;
     return {
         .kept = texels * ((pictured ? drawn + region_bytes() : 0.0) + (raised ? sizeof(float) : 0.0)) + static_cast<double>(environment.outlines.length + environment.units.length),
         .working = texels * std::max(pictured ? labeling + domain.nearest_bytes() : 0.0, raised ? integrating : 0.0)

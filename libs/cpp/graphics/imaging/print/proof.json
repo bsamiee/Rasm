@@ -10,13 +10,23 @@
                 { "name": "yellow", "base": "offset", "ink": "offset_yellow" }
             ]
         },
+        "stochastic_offset": {
+            "process": "offset",
+            "sheet": "flat",
+            "plates": [
+                { "name": "black", "base": "stochastic_offset", "ink": "offset_black", "neutral": 0.6 },
+                { "name": "cyan", "base": "stochastic_offset", "ink": "offset_cyan" },
+                { "name": "magenta", "base": "stochastic_offset", "ink": "offset_magenta" },
+                { "name": "yellow", "base": "stochastic_offset", "ink": "offset_yellow" }
+            ]
+        },
         "offset_two_inks": {
-            "source": "Angles of a job in cyan and magenta scanned at 1,200 dpi. With no black, the strongest ink takes 45 degrees",
+            "source": "Usual angles where no black prints, the strongest ink at 45 degrees and the other 30 away",
             "process": "offset",
             "sheet": "flat",
             "plates": [
                 { "name": "cyan", "base": "offset", "ink": "offset_cyan", "screen": { "angle": 0.785398 } },
-                { "name": "magenta", "base": "offset", "ink": "offset_magenta", "screen": { "angle": 1.32645 } }
+                { "name": "magenta", "base": "offset", "ink": "offset_magenta", "screen": { "angle": 1.308997 } }
             ]
         },
         "offset_on_card": {
@@ -40,6 +50,7 @@
                 { "name": "yellow", "base": "newsprint", "ink": "newsprint_yellow" }
             ]
         },
+        "black_newsprint": { "base": "newsprint", "plates": [{ "name": "black", "base": "newsprint", "ink": "newsprint_black", "screen": { "angle": 0.785398 }, "neutral": 0.7 }] },
         "risograph": {
             "process": "risograph",
             "sheet": "flat",
@@ -47,7 +58,8 @@
                 { "name": "yellow", "base": "risograph", "ink": "risograph_yellow" },
                 { "name": "fluorescent_pink", "base": "risograph", "ink": "risograph_fluorescent_pink" },
                 { "name": "blue", "base": "risograph", "ink": "risograph_blue" }
-            ]
+            ],
+            "head": { "marks": "risograph", "diffusion": "stencil" }
         },
         "screen_print": {
             "process": "screen_print",
@@ -88,9 +100,10 @@
                 { "name": "black", "base": "woodblock", "ink": "lampblack", "screen": { "tool": 0.00025 }, "neutral": 0.9 }
             ]
         },
-        "thermal": { "process": "thermal", "sheet": "flat", "plates": [{ "name": "black", "base": "thermal", "ink": "thermal_black", "neutral": 1.0 }] },
+        "thermal": { "process": "thermal", "sheet": "flat", "plates": [{ "name": "black", "base": "thermal", "ink": "thermal_black", "neutral": 1.0 }], "head": { "marks": "thermal", "diffusion": "single_dots" } },
+        "facsimile": { "base": "thermal", "head": { "marks": "facsimile", "diffusion": "single_dots" } },
         "photocopy": { "process": "photocopy", "sheet": "flat", "plates": [{ "name": "black", "base": "photocopy", "ink": "toner_black", "neutral": 1.0 }] },
-        "dot_matrix": { "process": "dot_matrix", "sheet": "flat", "plates": [{ "name": "black", "base": "dot_matrix", "ink": "ribbon_black", "neutral": 1.0 }] },
+        "dot_matrix": { "process": "dot_matrix", "sheet": "flat", "plates": [{ "name": "black", "base": "dot_matrix", "ink": "ribbon_black", "neutral": 1.0 }], "head": { "marks": "dot_matrix", "diffusion": "single_dots" } },
         "screen_print_on_dark": {
             "process": "screen_print_on_dark",
             "sheet": "flat",
@@ -113,22 +126,7 @@
                 { "name": "yellow", "base": "inkjet", "ink": "inkjet_yellow" }
             ],
             "head": { "marks": "inkjet", "diffusion": "inkjet" }
-        }
-    },
-    "Scanned_picture": {
-        "moved_by_hand": {
-            "source": "Read by eye from pictures moved over a scanner, shaken, then swung, then held",
-            "scan": { "base": "flatbed", "split": 0.0002 },
-            "keys": [
-                { "travel": -0.13 },
-                { "travel": -0.12, "slip": [0.012, 0.0] },
-                { "travel": -0.108, "slip": [-0.01, 0.002] },
-                { "travel": -0.097, "slip": [0.011, 0.0] },
-                { "travel": -0.085, "slip": [-0.012, 0.003] },
-                { "travel": -0.04, "slip": [0.03, 0.02], "turn": 0.05 },
-                { "travel": 0.02, "slip": [-0.025, 0.045], "turn": -0.03 },
-                { "travel": 0.06, "slip": [-0.025, 0.045], "turn": -0.03 }
-            ]
-        }
+        },
+        "spattered_lithograph": { "process": "spattered_lithograph", "sheet": "flat", "plates": [{ "name": "black", "base": "spattered_lithograph", "ink": "offset_black", "neutral": 1.0 }] }
     }
 }

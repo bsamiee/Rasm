@@ -6,37 +6,43 @@ from functools import partial
 import os
 from pathlib import Path
 import sys
-from typing import Protocol
+from typing import Annotated, Protocol
 from uuid import uuid4
 
 import bpy
 from expression import Error, Ok
 from expression.collections import seq
 from expression.extra.result import catch
+import msgspec
 
 from rasm.datablocks.rna.writes import write
-from rasm.nodes.trees.traversal import nested
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.files import remove_folder
 from rasm.render.capture.results import Queued, RENDERS
 from rasm.render.capture.slots import slots_of
 from rasm.render.capture.stored_passes import StoredPasses
-from rasm.render.execution.render import FrameFinished, RenderCall, rendered_scenes
-from rasm.render.execution.renderers import NATIVE_RENDERER, Renderer
+from rasm.render.execution.render import FrameFinished, NATIVE_RENDERER, RenderCall, rendered_scenes, Renderer
 from rasm.render.execution.replay import PassSource
+from rasm.render.files.nodes import file_output_nodes
 from rasm.render.files.written import native_files, node_files, Written
 from rasm.render.paths.templates import ScenePaths
 from rasm.render.queues.plans import scene_of
-from rasm.render.queues.progress import no_trailing
+from rasm.render.queues.progress import no_trailing, RunCommand
 from rasm.render.queues.queue import Dispatcher
 from rasm.render.queues.temporal import Blend, reconstructed
-from rasm.render_jobs.queues.inventory import Job, RenderFrames, Task
+from rasm.render_jobs.queues.jobs import Job, Task
 from rasm.render_jobs.workers.batches import Batch, receive_batch
-from rasm.render_jobs.workers.commands import RunCommand
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Publish = Callable[[tuple[Written, ...]], Outcome[tuple[Written, ...]]]
+
+
+class RenderFrames(msgspec.Struct, frozen=True, kw_only=True):
+    """Scene and frames the `render` command renders."""
+
+    scene: str
+    frames: Annotated[tuple[int, ...], msgspec.Meta(min_length=1)]
 
 
 class FrameRender(Protocol):
@@ -55,7 +61,7 @@ class FrameRender(Protocol):
 def work(namespace: str, /, *, renderer: Renderer = NATIVE_RENDERER) -> None:
     """Renders the tasks a supervisor sends on standard input in a Blender with no extension, and ends it with status 1 on a fault.
 
-    A script starts it for a queue of `render_queue` through `HostCommands(commands={RunCommand.WORK: ("--python-expr", "...")})`, with this call and its own namespace.
+    A script starts it for a queue of `render_queue` through `HostCommands(work=("--python-expr", "..."))`, with this call and its own namespace.
     """
 
     def rendered(scene: bpy.types.Scene, call: RenderCall, /, *, alone: bool, publish: Publish | None) -> Outcome[tuple[Written, ...]]:
@@ -72,9 +78,9 @@ def commanded(dispatcher: Dispatcher, arguments: RenderFrames, trailing: tuple[s
     """Renders the requested scene frames under an output root."""
 
     def placed(scene: bpy.types.Scene, root: Path) -> Outcome[tuple[Path, ...]]:
-        path = ScenePaths.path(dispatcher.addon, scene).bind(lambda held: dispatcher.routing.placed(scene, held.under(root)))
+        ready = ScenePaths.path(dispatcher.addon, scene).bind(lambda path: dispatcher.routing.set_up(scene, path.under(root)))
         call = RenderCall(frames=arguments.frames)
-        return path.bind(lambda _: deliver_frames(scene, call, "render", dispatcher.addon.manifest.id, partial(_dispatched, dispatcher), alone=len(arguments.frames) == 1))
+        return ready.bind(lambda _: deliver_frames(scene, call, "render", dispatcher.addon.manifest.id, partial(_dispatched, dispatcher), alone=len(arguments.frames) == 1))
 
     match trailing:
         case (output_root,):
@@ -198,10 +204,8 @@ def write_aside(scope: ExitStack, scene: bpy.types.Scene, folder: str, /) -> Out
     """
     path = scene.render.filepath
     head = path[: len(path) - len(os.path.split(path)[1])]
-    trees = nested(effect.node_group for effect in scene.compositor_effects if effect.node_group is not None)
-    nodes = (node for tree in trees if tree.is_editable for node in tree.nodes if isinstance(node, bpy.types.CompositorNodeOutputFile))
     own = write(scene.render, {"filepath": f"{head}{folder}/{path[len(head) :]}"}, scope=scope)
-    routed = accumulated(write(node, {"directory": f"{node.directory}{'' if node.directory.endswith(('/', os.sep)) else '/'}{folder}/"}, scope=scope) for node in nodes)
+    routed = accumulated(write(node, {"directory": f"{node.directory}{'' if node.directory.endswith(('/', os.sep)) else '/'}{folder}/"}, scope=scope) for node in file_output_nodes(scene))
     return combined(own, routed).map(lambda *_: None)
 
 

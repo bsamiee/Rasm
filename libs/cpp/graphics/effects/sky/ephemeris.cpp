@@ -260,8 +260,8 @@ auto bodies_of(const effect_sky_place& place) -> effect_sky_bodies {
 
 }
 
+// --- [INTERFACE]
+
+extern "C" auto effect_sky_bodies_read(const effect_sky_place* place) noexcept -> effect_sky_bodies { return bodies_of(*place); }
+
 }
-
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
-
-extern "C" auto effect_sky_bodies_read(const effect_sky_place* place) noexcept -> effect_sky_bodies { return graphics::effects::bodies_of(*place); }

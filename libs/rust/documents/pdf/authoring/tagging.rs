@@ -59,6 +59,8 @@ impl<'structure> Marks<'structure> {
         }
     }
 
+    // --- [CONTENT_IDENTIFIERS]
+
     pub(super) fn ranges(&mut self, page: usize, layer: usize, count: usize) -> impl Iterator<Item = (Range<usize>, Option<&mut Option<Identifier>>)> {
         self.elements
             .range_mut([page, layer, 0]..[page, layer, count])
@@ -76,6 +78,10 @@ impl<'structure> Marks<'structure> {
 
     pub(super) fn link(&mut self, address: [usize; 2]) -> Option<(&'structure str, &mut Option<Identifier>)> { self.links.get_mut(&address).map(|(description, id)| (*description, id)) }
 
+    // --- [TAG_TREE]
+
+    pub(super) fn tree(&self, roots: &[Structure]) -> Result<TagTree, TagError> { roots.iter().map(|root| self.node(root)).collect::<Result<Vec<_>, _>>().map(TagTree::from) }
+
     #[stacksafe::stacksafe]
     fn node(&self, region: &Structure) -> Result<Node, TagError> {
         match region {
@@ -84,18 +90,6 @@ impl<'structure> Marks<'structure> {
                 self.elements.get(&[page, layer, index]).copied().flatten().map(Node::from).ok_or(TagError::Content { page, layer: Some(layer), index, duplicate: false }),
             &Structure::Link { page, index, .. } => self.links.get(&[page, index]).and_then(|&(_, id)| id).map(Node::from).ok_or(TagError::Content { page, layer: None, index, duplicate: false }),
         }
-    }
-
-    pub(super) fn tree(&self, roots: &[Structure]) -> Result<TagTree, TagError> { roots.iter().map(|root| self.node(root)).collect::<Result<Vec<_>, _>>().map(TagTree::from) }
-}
-
-fn insert<T, const N: usize>(entry: Entry<'_, [usize; N], T>, value: T, error: TagError) -> Result<(), TagError> {
-    match entry {
-        Entry::Vacant(slot) => {
-            slot.insert(value);
-            Ok(())
-        }
-        Entry::Occupied(_) => Err(error),
     }
 }
 
@@ -111,4 +105,14 @@ pub(super) fn marked(
     let drawn = paint(surface);
     enabled.then(|| surface.end_tagged());
     drawn.map(|painted| slot.zip(id.filter(|_| painted)).into_iter().for_each(|(slot, id)| *slot = Some(id)))
+}
+
+fn insert<T, const N: usize>(entry: Entry<'_, [usize; N], T>, value: T, error: TagError) -> Result<(), TagError> {
+    match entry {
+        Entry::Vacant(slot) => {
+            slot.insert(value);
+            Ok(())
+        }
+        Entry::Occupied(_) => Err(error),
+    }
 }

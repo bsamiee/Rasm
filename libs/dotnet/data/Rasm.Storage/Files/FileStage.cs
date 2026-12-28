@@ -42,7 +42,7 @@ internal sealed class FileStage {
         => from path in Beside(folder, Temporary)
            from value in NativeFiles.OffUi(IO.lift(() => new FileStream(path, new FileStreamOptions {
                Mode = FileMode.CreateNew,
-               Access = FileAccess.Write,
+               Access = FileAccess.ReadWrite,
                Share = FileShare.None,
                Options = FileOptions.Asynchronous,
            }))).Using(stream =>

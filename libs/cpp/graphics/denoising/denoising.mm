@@ -54,7 +54,27 @@ using graphics::scheduling::valid;
 
 namespace {
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr auto mebibyte = std::uint64_t{1} << 20U;
+constexpr MTLResourceOptions stage_options = MTLResourceStorageModePrivate | MTLResourceHazardTrackingModeTracked;
+constexpr std::array converted_formats{
+    MTLPixelFormatRGBA8Unorm,
+    MTLPixelFormatRGBA8Unorm_sRGB,
+    MTLPixelFormatRGBA8Snorm,
+    MTLPixelFormatBGRA8Unorm,
+    MTLPixelFormatBGRA8Unorm_sRGB,
+    MTLPixelFormatRGB10A2Unorm,
+    MTLPixelFormatBGR10A2Unorm,
+    MTLPixelFormatRG11B10Float,
+    MTLPixelFormatRGB9E5Float,
+    MTLPixelFormatRGBA16Unorm,
+    MTLPixelFormatRGBA16Snorm
+};
+
 // --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [QUEUE]
 
 struct Run {
     std::mutex lock{};
@@ -139,26 +159,6 @@ __attribute__((objc_subclassing_restricted, visibility("hidden")))
 @end
 
 namespace {
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-constexpr auto mebibyte = std::uint64_t{1} << 20U;
-constexpr MTLResourceOptions stage_options = MTLResourceStorageModePrivate | MTLResourceHazardTrackingModeTracked;
-constexpr std::array converted_formats{
-    MTLPixelFormatRGBA8Unorm,
-    MTLPixelFormatRGBA8Unorm_sRGB,
-    MTLPixelFormatRGBA8Snorm,
-    MTLPixelFormatBGRA8Unorm,
-    MTLPixelFormatBGRA8Unorm_sRGB,
-    MTLPixelFormatRGB10A2Unorm,
-    MTLPixelFormatBGR10A2Unorm,
-    MTLPixelFormatRG11B10Float,
-    MTLPixelFormatRGB9E5Float,
-    MTLPixelFormatRGBA16Unorm,
-    MTLPixelFormatRGBA16Snorm
-};
-
-// --- [TYPES] ---------------------------------------------------------------------------
 
 // --- [IMAGES]
 
@@ -378,8 +378,6 @@ auto accepted(const denoising_request& request, id<MTLDevice> device) -> std::ex
 }
 
 }
-
-// --- [FILTER] --------------------------------------------------------------------------
 
 struct denoising_filter {
     denoising_filter(DNOWatchedQueue* queue, oidn::DeviceRef device)
@@ -668,7 +666,7 @@ private:
     std::array<id<MTLBuffer> _Nullable, 3> stages_{};
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [FILTERS]
 
 auto denoising_filter_create(METAL_OBJECT(MTLCommandQueue) queue, denoising_filter* _Nullable* _Nonnull filter, void* _Nullable* _Nullable error) noexcept -> scheduling_status {
     return reported(error, [&] {

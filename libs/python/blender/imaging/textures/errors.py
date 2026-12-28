@@ -1,6 +1,7 @@
 """Losses of texture and material work, and MaterialX graph errors."""
 
 from enum import StrEnum
+from typing import override
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -14,7 +15,11 @@ class TextureReason(StrEnum):
 
 
 class MaterialXError(ValueError):
-    """MaterialX operation, operand or connection outside the supported graph."""
+    """MaterialX operation, operand or connection outside the supported graph, named from the place to the cause."""
+
+    @override
+    def __str__(self) -> str:
+        return ". ".join(map(str, self.args))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

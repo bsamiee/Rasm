@@ -1,7 +1,6 @@
 """How a picture is written: Blender's image format settings as one value, what follows from them, and presets of them."""
 
-from collections.abc import Generator, Mapping
-from contextlib import contextmanager, ExitStack
+from collections.abc import Mapping
 import os
 from pathlib import Path
 from types import MappingProxyType
@@ -19,7 +18,6 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.paths import beneath, joined
 from rasm.datablocks.rna.structs import context_member, struct_at
 from rasm.datablocks.rna.values import Value
-from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.rasters.files.buffers import Depth
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
@@ -37,7 +35,7 @@ EXTENSIONS: Final = MappingProxyType({
 SETTINGS: Final = tuple(leaf for setting in Descriptor.saved(bpy.types.ImageFormatSettings) for leaf in setting.leaves() if leaf.valued())
 LINEAR_SPACE: Final = bpy.types.ImageFormatSettings.bl_rna.properties["linear_colorspace_settings"].identifier
 
-IMAGE, MOVIE = (Descriptor.of(bpy.types.Scene, path, bpy.types.PointerProperty) for path in ("render.image_settings", "render.ffmpeg"))
+IMAGE, MOVIE = (Descriptor.of(bpy.types.Scene, path, bpy.types.Property) for path in ("render.image_settings", "render.ffmpeg"))
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -148,15 +146,6 @@ class OutputFormat(msgspec.Struct, frozen=True):
         """Returns the settings of a File Output node that writes this format to a folder, its file names starting with `name`. Braces in both stay as they are."""
         directory, stem = (os.fsdecode(bpy.path.template_escape(os.fspath(part))) for part in (folder, name))
         return {"directory": directory, "file_name": stem, **self.members("format")}
-
-    @contextmanager
-    def held(self, settings: bpy.types.ImageFormatSettings, /) -> Generator[Outcome[None]]:
-        """Writes the format for the scope. Everything it changed or reset returns on exit, and at once where a setting is refused."""
-        with ExitStack() as rollback:
-            outcome = write(settings, self.values, scope=rollback).map(lambda _: None)
-            if outcome.is_error():
-                rollback.close()
-            yield outcome
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

@@ -179,11 +179,13 @@ Functions a manifest calls:
 |  [03]   | `target_components(<target> <target>…)`                            | Composes a shared library of other targets and publishes their C headers                        |
 |  [04]   | `target_frameworks(<target> <scope> …)`                            | Links Apple frameworks by path in the tree and by name once installed                           |
 |  [05]   | `target_metallib(<target> …)`                                      | Compiles the shader library of a target, after `include(metallib)`                              |
-|  [06]   | `package_listing(<output> PACKAGES <folders>…)`                    | Generates a listing or preset source from package folders, with optional dependencies in `FROM` |
-|  [07]   | `target_listing(<target> PACKAGES <targets>… EXPORTS <prefixes>…)` | Writes and installs `<target>.json` with the package records, C interface and digest            |
-|  [08]   | `target_presets(<target> <folder>…)`                               | Adds `<folder>/presets.h` with one `<record>_<look>` constant per fixed look                    |
-|  [09]   | `target_metal_sources(<target> SOURCES <files>…)`                  | Lowers shaders to C++ and links the emulation library                                           |
-|  [10]   | `target_metal_host_sources(<target> <files>…)`                     | Compiles host sources as C++ for emulation                                                      |
+|  [06]   | `target_metal_archive(<target> <program> …)`                       | Adds `<target>_archive`, compiling pipelines ahead for every GPU into `<target>.mtl4archive`    |
+|  [07]   | `package_listing(<output> PACKAGES <folders>…)`                    | Generates a listing or preset source from package folders, with optional dependencies in `FROM` |
+|  [08]   | `target_listing(<target> PACKAGES <targets>… EXPORTS <prefixes>…)` | Writes and installs `<target>.json` with the package records, C interface and digest            |
+|  [09]   | `target_presets(<target> <folder>…)`                               | Adds `<folder>/presets.h` with one `<record>_<look>` constant per fixed look                    |
+|  [10]   | `target_limits(<target> <folder>…)`                                | Compiles the ranges a folder states with `PARAMETER` into a library, for its plans to refuse by |
+|  [11]   | `target_metal_sources(<target> SOURCES <files>…)`                  | Lowers shaders to C++ and links the emulation library                                           |
+|  [12]   | `target_metal_host_sources(<target> <files>…)`                     | Compiles host sources as C++ for emulation                                                      |
 
 - Leave `LANGUAGES` out of `project()`, as the root enables the languages of each system and Linux has no `OBJCXX`
 - Name the target in each `add_library` itself, as Nx reads a loop variable there as one target called `${library}`
@@ -459,8 +461,10 @@ Metal suites build and run on Apple silicon, one case on the GPU at a time:
 - Cases run under API and shader validation. Tag a case `[native]` where validation changes what it measures or takes minutes
 - Cases tagged `[ends]` run before every other case of their suite, which wait for them to pass. Use one where a shader can run without end
 - `target_metallib` writes `<target>.metallib` under `CMAKE_RUNTIME_OUTPUT_DIRECTORY`. A `LISTING` function receives the output path, both digests and the published `INTERFACE` sources
-- `presets.h` ends in a list of its looks, `<FOLDER>_PRESETS(APPLY)`. An output named `*.swift` holds them as static members, importing the modules in `LISTING_MODULES`
+- Plans refuse a member past the limits `target_limits` compiled with `within_limits(record, record.member)`, and an entry of a list with `entry_within_limits<&Record::list>(entry, row, entry.member)`, both in `scheduling/limits.hpp`. Naming no member checks every limit of the record
+- `presets.h` ends in a list of its looks, `<FOLDER>_PRESETS(APPLY)`. An output named `*.swift` holds them as static members, and the controls of each annotated record as text of its extension
 - Looks that follow a field or hold a picture stay out of both, with a line in the build output
+- Faults name their file and line, all in one run. Those of a listed package stop its build, and one of a package it draws from warns and leaves out that look or limit
 - Other hosts read a look by its name from the listing
 - A package adds facts of its own through a `listing.jq` beside its headers, as materials do for stages and channels
 - Presets, checkouts and `nx check` share each compiled shader through one store keyed by the content of every file read and the flags
@@ -469,7 +473,9 @@ Metal suites build and run on Apple silicon, one case on the GPU at a time:
 - The materials project supplies its stage declarations and public headers in `INTERFACE`. Their contents pair the shader library with its listing
 - The precompiled textures module records the SDK modules it imports in its dependency file. Their signatures can change when the system rebuilds the module cache
 - `EMBEDDED_IN` names the sources that use `#embed "<target>.metallib"`, and adds its folder to where they look
-- Release builds move the sources and line tables of a Metal library to `<target>.metallibsym` beside it, which Xcode opens to show the source of a capture
+- Release builds move the sources of a Metal library to `<target>.metallibsym` beside it, which Xcode opens to show the source of a capture
+- Libraries keep their line tables, as `metal-strip` leaves every pipeline of an archive unfound
+- The program `target_metal_archive` runs is a target or a path. It opens the built library, builds its pipelines and writes their script to the path in its last argument
 - `LINK_OPTIONS` reaches the link alone. `LINK_LIBRARIES` names targets whose Metal libraries this one links against
 - Use `docs/Swift.md` for Metal compiler flags in `.config/metal.cfg`
 
@@ -498,6 +504,7 @@ Metal suites build and run on Apple silicon, one case on the GPU at a time:
 In a versioned project, `package.cmake` packages each interface, static or shared library publishing headers or sources in a file set.
 
 - Each packaged target installs every set in `INTERFACE_HEADER_SETS` and `INTERFACE_SOURCE_SETS`, and the `.metallib` `target_metallib` builds for it
+- Component `Symbols` holds the `.metallibsym` of each shader library, embedded ones included. A full install and the `TXZ` leave it out
 - Manifests install other runtime files themselves
 - Each shared library installs CPS through `install(PACKAGE_INFO)` as `<target>::<target>`
 - Other targets of a project share one CMake config under `<project>::`, so one project can hold both kinds on the systems that build them
@@ -514,7 +521,7 @@ In a versioned project, `package.cmake` packages each interface, static or share
 
 CMake’s File API lists binaries for dependents under `artifacts`. The separate `install` entry describes the destinations of install rules.
 
-- .NET reads `xcode` and `xcode-asan` dylibs from the library's folder under the preset’s output directory. The cached `build` supplies them
+- .NET reads `xcode` and `xcode-asan` libraries on macOS and `release` ones elsewhere from the library's folder under the preset’s output directory. The cached `build` supplies them
 - `rasm-denoising` holds the Open Image Denoise libraries it loads beside its own. Windows arm64 reads `vec0.dll` from the `llvm` install
 - `.config/dotnet/ClangSharp.targets` runs `digest.cmake` in script mode for the `InterfaceDigest` a C# binding compares at load
 - Bindings fail their build on a built `.digest` that differs from the headers they read

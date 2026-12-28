@@ -46,8 +46,8 @@ typedef struct SUBJECT(pattern) Picture_grain {
 } Picture_grain;
 
 static_assert(sizeof(Film_crystals) == 140U && alignof(Film_crystals) == 4U);
-static_assert(sizeof(Film_grain) == 196U && alignof(Film_grain) == 4U);
-static_assert(sizeof(Picture_grain) == 208U && alignof(Picture_grain) == 8U);
+static_assert(sizeof(Film_grain) == 208U && alignof(Film_grain) == 4U);
+static_assert(sizeof(Picture_grain) == 224U && alignof(Picture_grain) == 8U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -237,7 +237,7 @@ struct Crystal_lattice {
     const Film_frame frame = grain.frame;
     const Film_crystals film = grain.crystals;
     const float4 ceiling = film.ceiling;
-    const float2 at = corner + float2(float(frame.origin.x), float(frame.origin.y));
+    const float2 at = frame.cells(corner);
     const uint2 cell = uint2(int2(metal::floor(at)));
     const uint field = branch(frame.draws(0U), uint(frame.index));
     const float pixel = frame.pixel;

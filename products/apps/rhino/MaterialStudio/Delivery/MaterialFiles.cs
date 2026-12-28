@@ -1,9 +1,12 @@
 using MaterialStudio.Editing;
+using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
+using Rasm.Materials;
+using Rasm.Materials.Designs;
 using Rasm.Materials.Interchange;
 using Rasm.Materials.Maps;
 using Rasm.RhinoCommon.Documents;
@@ -31,6 +34,7 @@ namespace MaterialStudio.Delivery;
 internal static class MaterialFiles {
     private static FileExtension DesignExtension { get; } = FileExtension.Named("json").ThrowIfFail();
     private static FileExtension LibraryExtension { get; } = FileExtension.Named("rmtl").ThrowIfFail();
+    private static FileExtension WeavingExtension { get; } = FileExtension.Named("wif").ThrowIfFail();
 
     private static readonly Seq<MaterialFormat> s_surfaces = MaterialFormat.Listed.Filter(static format => format is not (MaterialExr or TextureSet)).Strict();
 
@@ -59,13 +63,16 @@ internal static class MaterialFiles {
 
     private static IO<Unit> Browse(StudioState state)
         => StockDialog.Files("Open Materials", new FileRules(FileChoice.Open) {
-            Kinds = [("Materials", [DesignExtension.To(), LibraryExtension.To(), .. MaterialFormat.Listed.Bind(static format => format.Extensions)])],
+            Kinds = [("Materials", [DesignExtension.To(), LibraryExtension.To(), WeavingExtension.To(), .. MaterialFormat.Listed.Bind(static format => format.Extensions)])],
         }, state.Document).Bind(paths => Import(state, paths));
 
     private static IO<Unit> Import(StudioState state, Seq<FilePath> paths) {
         (Seq<FilePath> materials, Seq<FilePath> textures) = paths.Partition(static file =>
-            Matches(file, DesignExtension) || Matches(file, LibraryExtension) || s_surfaces.Exists(format => format.Holds(file.To())));
-        return Added(state.Document, materials.Strict()) >> TextureImport.Choose(state, textures);
+            Matches(file, DesignExtension) || Matches(file, LibraryExtension) || Matches(file, WeavingExtension) || s_surfaces.Exists(format => format.Holds(file.To())));
+        return (materials.Strict(), Weave(state)) switch {
+            ([var only], { IsSome: true } woven) when Matches(only, WeavingExtension) => woven.Traverse(place => Rewoven(state, place, only)).As().Map(unit),
+            (var opened, _) => Added(state.Document, opened),
+        } >> TextureImport.Choose(state, textures);
     }
 
     private static IO<Unit> Added(RhinoDoc doc, Seq<FilePath> files)
@@ -77,6 +84,26 @@ internal static class MaterialFiles {
                          select materials.Choose(static content => Optional(content as RenderMaterial)).Map(static material => material.Id).Strict())
                 .Bracket().Bind(materials => materials.Head.Map(id => StudioState.Open(doc, id)).IfNone(unitIO)).OnMainThread,
         });
+
+    // --- [WEAVES]
+
+    private static Option<string> Weave(StudioState state)
+        => state.Finish.Bind(static finish => finish.Design.Controls<material_weave>().Choose(static weave => weave.Place.ToOption()).Last);
+
+    private static IO<Unit> Rewoven(StudioState state, string place, FilePath file)
+        => from text in IO.liftAsync(env => File.ReadAllTextAsync(file.To(), env.Token))
+           from woven in StudioState.Source(state.Document).Write(new Commit<StudioState>($"Weave {Path.GetFileNameWithoutExtension(file.To())}", held =>
+               held.Finish.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialFinish))).Bind(finish => finish.Design.Edit(MaterialEdit.Weave(place, text)).Map(design => held.With(finish with { Design = design })))) {
+               Selection = Some(HashSet(state.Identity)),
+           })
+           select woven;
+
+    private static IO<Unit> Saved(StudioState state, string place)
+        => from finish in IO.lift(state.Finish.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialFinish))))
+           from text in IO.lift(() => finish.Design.WeavingFile(place))
+           from file in Ask(state.Document, FileChoice.Save, "Save Weaving File", WeavingExtension.To())
+           from saved in FilePublication.Write(file, stream => IO.lift(() => stream.Write(System.Text.Encoding.UTF8.GetBytes(text))), durability: Durability.Atomic)
+           select unit;
 
     // --- [QUESTIONS]
 
@@ -151,10 +178,8 @@ internal static class MaterialFiles {
            select unit;
 
     private static IO<Unit> Streamed(RhinoDoc doc, MaterialFinish finish, int texels, FilePath file)
-        => from forming in IO.lift(static () => DesignMaterial.Forming)
-           from design in DesignMaterial.Resolve(finish.Design, doc)
-           from saved in MaterialBake.InBackground(FilePublication.Write(file, stream => forming.Write(finish with { Design = design }, texels, stream), durability: Durability.Atomic))
-           select saved;
+        => DesignMaterial.Resolve(finish.Design, doc).Bind(design => MaterialBake.InBackground(
+            FilePublication.Write(file, stream => (finish with { Design = design }).Write(stream, texels), durability: Durability.Atomic)));
 
     // --- [OBJECTS]
 
@@ -186,7 +211,7 @@ internal static class MaterialFiles {
 
     internal static Seq<Command<StudioState>> Sources { get; } = [
         Row.Run<StudioState>("Open…", static state => Browse(state)) with {
-            Help = "A design, a Rhino material, a MaterialX, glTF or USD file, an EXR with every channel, or a ZIP of maps.",
+            Help = "A design, a Rhino material, a MaterialX, glTF or USD file, an EXR with every channel, a ZIP of maps, or a weaving file. A weaving file weaves the cloth in hand, or makes a new one.",
         },
         Row.Run<StudioState>("From Maps…", static state => TextureImport.Browse(state)) with { Help = "Make a Physically Based material from image files." },
         Row.Run<StudioState>("New Physically Based", static state => IO.lift(static () => new PhysicalMaterial())
@@ -205,6 +230,10 @@ internal static class MaterialFiles {
             Row.Run<StudioState>("Save Rhino Material", static state => state.Held.Wearable(state.Document)
                 .Bind(appearance => Library(state.Document, appearance.Create(state.Document, state.Name)))) with {
                 Help = "Editable, with its images. Opening it needs Material Studio when it holds a design.",
+            },
+            Row.Run<StudioState>("Save Weaving File…", static state => Weave(state).ToFin(Fault.Of(RhinoReason.Missing, nameof(material_weave))).Map(place => Saved(state, place))) with {
+                Shown = static state => Weave(state).IsSome,
+                Help = "The weave as a WIF file for looms and weaving programs: threading, tie-up, treadling, and the yarns. Fades, a figure and dyes along a yarn stay out of it.",
             }) { Name = "Design", Help = "The material itself, to go on editing.", Shown = static state => state.Appearance.IsSome },
         new Group<StudioState>(
             Row.Of(Property.Of(static (StudioState state) => state.Bench.Delivery.Texels) with {

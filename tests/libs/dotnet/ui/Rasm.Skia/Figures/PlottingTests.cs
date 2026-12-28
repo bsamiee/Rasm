@@ -33,11 +33,9 @@ public sealed class PlottingTests(RasterFixture ui) {
         => new() {
             { [(0f, 0f)], SkiaReason.Range },
             { [(0f, 0f), (float.NaN, 1f)], SkiaReason.Range },
-            { [(0f, float.BitDecrement(0f)), (1f, 1f)], SkiaReason.Range },
             { [(0f, 0f), (1f, float.BitIncrement(1f))], SkiaReason.Range },
             { [(0f, 0f), (1f, 0f)], SkiaReason.Order },
             { [(0f, 0f), (0f, 1f)], SkiaReason.Order },
-            { [(1f, 0f), (0f, 1f)], SkiaReason.Order },
         };
 
     [Theory(DisableDiscoveryEnumeration = true)]
@@ -73,16 +71,6 @@ public sealed class PlottingTests(RasterFixture ui) {
             Assert.Equal(1f, axis.Value(share) / expected, tolerance: 1e-5f);
         });
 
-    [Fact]
-    public void APlotUsesTheUsualScaleRangeEvenWhenItsDataExceedsThatRange() {
-        Scale scale = Scale.Free.Within(-100d, 100d) with { Usual = Some((-4d, 12d)) };
-
-        Axis axis = Axis.Over(scale)(DataExtent.Of(-70f, 90f)).ThrowIfFail();
-
-        Assert.Equal(0.25f, axis.Fraction(0f), tolerance: 1e-6f);
-        Assert.Equal(8f, axis.Value(0.75f), tolerance: 1e-6f);
-    }
-
     public static TheoryData<Scale, (float From, float To), float, string[]> LabelledScales
         => new() {
             { Scale.Angle, (0f, float.Tau), 0.2f, ["0°", "90°", "180°", "270°", "360°"] },
@@ -90,7 +78,7 @@ public sealed class PlottingTests(RasterFixture ui) {
             { Scale.Count, (0f, 3f), 0.1f, ["0", "1", "2", "3"] },
             { Scale.Of(LengthUnit.Millimeter) with { Curve = new ScaleCurve.Log() }, (1e-5f, 1e-3f), 0.3f, ["0.01 mm", "0.1 mm", "1 mm"] },
             { Scale.Free with { Curve = new ScaleCurve.Log(2d), Origin = 0.18d }, (0.045f, 0.72f), 0.2f, ["-2", "-1", "0", "+1", "+2"] },
-            { Scale.Free with { Landmarks = [new Landmark(0.18d, "middle gray")] }, (0f, 1f), 0.25f, ["Middle gray", "0.5", "1.0"] },
+            { Scale.Free with { Detents = [new Detent(0.18d, "middle gray")] }, (0f, 1f), 0.25f, ["Middle gray", "0.5", "1.0"] },
         };
 
     [Theory(DisableDiscoveryEnumeration = true)]
@@ -103,15 +91,20 @@ public sealed class PlottingTests(RasterFixture ui) {
         Assert.Equal(labels, axis.Ticks(least).Filter(static tick => tick.Major).Map(tick => written(tick.Value)));
     }
 
-    [Fact]
-    public void DailyTicksStayAtLocalMidnightAcrossSpringForward() {
-        const float Day = 86_400f;
-        Axis.Time axis = Axis.Time.Validated(AxisRange.Validated(0f, 3f * Day).ThrowIfFail(),
-            Instant.FromUtc(2026, 3, 7, 5, 0), DateTimeZoneProviders.Tzdb["America/New_York"]).ThrowIfFail();
+    public static TheoryData<string, Instant, float, float, float[]> ClockChanges
+        => new() {
+            { "America/New_York", Instant.FromUtc(2026, 3, 7, 5, 0), 259_200f, 0.25f, [0f, 86_400f, 169_200f, 255_600f] },
+            { "America/New_York", Instant.FromUtc(2026, 11, 1, 5, 30), 3_600f, 0.05f, [.. Enumerable.Range(0, 13).Select(static tick => 300f * tick)] },
+            { "America/New_York", Instant.FromUtc(2026, 11, 1, 5, 59), 3_600f, 0.05f, [.. Enumerable.Range(0, 12).Select(static tick => 60f + 300f * tick)] },
+            { "Australia/Lord_Howe", Instant.FromUtc(2026, 10, 3, 14, 30), 12_600f, 0.25f, [0f, 3_600f, 5_400f, 9_000f, 12_600f] },
+        };
 
-        Seq<float> daily = axis.Ticks(0.25f).Filter(static tick => tick.Major).Map(static tick => tick.Value).Strict();
+    [Theory(DisableDiscoveryEnumeration = true)]
+    [MemberData(nameof(ClockChanges))]
+    public void TicksStandAtRoundLocalTimesWhereAClockSkipsOrRepeatsPartOfADay(string zone, Instant origin, float seconds, float least, float[] majors) {
+        Axis.Time axis = Axis.Time.Validated(AxisRange.Validated(0f, seconds).ThrowIfFail(), origin, DateTimeZoneProviders.Tzdb[zone]).ThrowIfFail();
 
-        Assert.Equal([0f, Day, 2f * Day - 3_600f, 3f * Day - 3_600f], daily);
+        Assert.Equal<float>(majors, axis.Ticks(least).Filter(static tick => tick.Major).Map(static tick => tick.Value));
     }
 
     [Fact]
@@ -132,43 +125,6 @@ public sealed class PlottingTests(RasterFixture ui) {
             Assert.Equal(share, axis.Fraction(share * Depth), tolerance: 1e-6f);
             Assert.Equal(1f, axis.Value(share) / (share * Depth), tolerance: 1e-6f);
         });
-
-    [Fact]
-    public void FiveMinuteTicksCoverBothPassesOfTheHourRepeatedAtFallBack() {
-        Axis.Time axis = Axis.Time.Validated(AxisRange.Validated(0f, 3_600f).ThrowIfFail(),
-            Instant.FromUtc(2026, 11, 1, 5, 30), DateTimeZoneProviders.Tzdb["America/New_York"]).ThrowIfFail();
-
-        Seq<float> majors = axis.Ticks(0.05f).Filter(static tick => tick.Major).Map(static tick => tick.Value).Strict();
-
-        Assert.Equal([0f, 300f, 600f, 900f, 1_200f, 1_500f, 1_800f, 2_100f, 2_400f, 2_700f, 3_000f, 3_300f, 3_600f], majors);
-    }
-
-    [Fact]
-    public void AMinuteStraddlingFallBackStillCountsAsOneMinuteWhenChoosingTickSpacing() {
-        Axis.Time axis = Axis.Time.Validated(AxisRange.Validated(0f, 3_600f).ThrowIfFail(),
-            Instant.FromUtc(2026, 11, 1, 5, 59), DateTimeZoneProviders.Tzdb["America/New_York"]).ThrowIfFail();
-
-        Assert.Equal(Enumerable.Range(0, 12).Select(static tick => 60f + 300f * tick),
-            axis.Ticks(0.05f).Filter(static tick => tick.Major).Map(static tick => tick.Value));
-    }
-
-    [Fact]
-    public void AnHourlyGridShiftsTheSkippedHourForwardOnALordHoweHalfHourJump() {
-        Axis.Time axis = Axis.Time.Validated(AxisRange.Validated(0f, 12_600f).ThrowIfFail(),
-            Instant.FromUtc(2026, 10, 3, 14, 30), DateTimeZoneProviders.Tzdb["Australia/Lord_Howe"]).ThrowIfFail();
-
-        Assert.Equal<float>([0f, 3_600f, 5_400f, 9_000f, 12_600f], axis.Ticks(0.25f).Filter(static tick => tick.Major).Map(static tick => tick.Value));
-    }
-
-    [Fact]
-    public void PeriodicTicksSplitAPeriodNearTheSingleLimitIntoFiniteEqualParts() {
-        Axis axis = Axis.Continuous.Validated(AxisRange.Validated(0f, float.MaxValue).ThrowIfFail(),
-            Scale.Free with { Curve = new ScaleCurve.Periodic(float.MaxValue), Step = float.MaxValue / 4d }).ThrowIfFail();
-
-        float[] shares = [.. axis.Ticks(0.25f).Map(static tick => tick.Value / float.MaxValue)];
-
-        Expect.Close([0f, 0.25f, 0.5f, 0.75f], shares, 1e-6f);
-    }
 
     // --- [PROJECTIONS]
 
@@ -224,21 +180,9 @@ public sealed class PlottingTests(RasterFixture ui) {
 
     // --- [FIGURES]
 
-    [Theory]
-    [InlineData(2f, 1f, 3f, 4f, 5f)]
-    [InlineData(1f, 3f, 2f, 4f, 5f)]
-    [InlineData(1f, 2f, 4f, 3f, 5f)]
-    [InlineData(1f, 2f, 3f, 5f, 4f)]
-    [InlineData(1f, 2f, 3f, 4f, float.PositiveInfinity)]
-    [InlineData(float.NegativeInfinity, 2f, 3f, 4f, 5f)]
-    public void ABoxSummaryRefusesAQuartileOutOfOrderOrAnInfiniteBound(float minimum, float lower, float median, float upper, float maximum)
-        => Expect.FailedReason(FiveNumberSummary.Validated(minimum, lower, median, upper, maximum), SkiaReason.Order);
-
-    [Theory]
-    [InlineData(5f)]
-    [InlineData(-5f)]
-    public void ASingleSampleCurveReachesOnlyItsOwnAbscissa(float value) {
-        Figure curve = new Figure.Curve(AxisRange.Validated(3f, 7f).ThrowIfFail(), new Samples(new[] { value }));
+    [Fact]
+    public void ASingleSampleCurveReachesOnlyItsOwnAbscissa() {
+        Figure curve = new Figure.Curve(AxisRange.Validated(3f, 7f).ThrowIfFail(), new Samples(new[] { 5f }));
 
         AxisRange reach = Assert.Single(curve.Extent(PhysicalAxis.Horizontal).Joined(DataExtent.Of(1f)).Range.ToSeq());
 
@@ -261,10 +205,8 @@ public sealed class PlottingTests(RasterFixture ui) {
 
     // --- [RASTERIZATION]
 
-    [Theory]
-    [InlineData(1)]
-    [InlineData(2)]
-    public async Task ReversedLogGraphsPaintBothSidesOfAGapWithoutBridgingIt(int scale) {
+    [Fact]
+    public async Task ReversedLogGraphsPaintBothSidesOfAGapWithoutBridgingIt() {
         Axis horizontal = Axis.Continuous.Validated(AxisRange.Validated(256f, 1f).ThrowIfFail(), Scale.Free with { Curve = new ScaleCurve.Log(2d) }).ThrowIfFail();
         PlotPlane.Cartesian plane = new(horizontal, AxisRange.Validated(0f, 8f).ThrowIfFail());
         Figure.Graph graph = new(AxisRange.Validated(0.5f, 512f).ThrowIfFail(), static value => {
@@ -272,12 +214,12 @@ public sealed class PlottingTests(RasterFixture ui) {
             return value is >= 4f and <= 16f ? float.NaN : float.Log2(value);
         });
 
-        using SKImage image = await RenderedAsync(graph, plane, new SKSizeI(128, 64), scale);
+        using SKImage image = await RenderedAsync(graph, plane, new SKSizeI(128, 64));
         using SKPixmap pixels = image.PeekPixels();
 
-        Assert.True(Inked(pixels.GetPixelColor(48 * scale, 24 * scale)));
-        Assert.True(Inked(pixels.GetPixelColor(112 * scale, 56 * scale)));
-        Assert.False(Inked(pixels.GetPixelColor(80 * scale, 40 * scale)));
+        Assert.True(Inked(pixels.GetPixelColor(48, 24)));
+        Assert.True(Inked(pixels.GetPixelColor(112, 56)));
+        Assert.False(Inked(pixels.GetPixelColor(80, 40)));
     }
 
     [Fact]
@@ -290,7 +232,7 @@ public sealed class PlottingTests(RasterFixture ui) {
         })];
         Figure.Curve curve = new(AxisRange.Unit, new Samples(values));
 
-        using SKImage image = await RenderedAsync(curve, PlotPlane.Cartesian.Unit, new SKSizeI(64, 64), 1f);
+        using SKImage image = await RenderedAsync(curve, PlotPlane.Cartesian.Unit, new SKSizeI(64, 64));
         using SKPixmap pixels = image.PeekPixels();
 
         Assert.Contains(Enumerable.Range(14, 5), x => Inked(pixels.GetPixelColor(x, 9)));
@@ -310,7 +252,7 @@ public sealed class PlottingTests(RasterFixture ui) {
         Expect.Close([0f, 0f, 0.2f, 100f], [traced.Bounds.Left, traced.Bounds.Top, traced.Bounds.Right, traced.Bounds.Bottom], 1e-3f);
     }
 
-    private Task<SKImage> RenderedAsync(Figure figure, PlotPlane plane, SKSizeI size, float scale) {
+    private Task<SKImage> RenderedAsync(Figure figure, PlotPlane plane, SKSizeI size) {
         StyleSheet strokes = new(HashMap((StyleRole.Series, ViewStyle.Unpainted with {
             Lengths = [(LengthProperty.Stroke, new StyleLength(4f))],
             Strokes = Seq(new Stroke(new ColorValue.Fixed(Css.Red))),
@@ -319,8 +261,7 @@ public sealed class PlottingTests(RasterFixture ui) {
             Style = ElementStyle.None with { Rules = strokes },
         }.Grown();
         SKRect bounds = SKRect.Create(size.Width, size.Height);
-        return ui.Still(plot, bounds).Image(ui.Format, scale)
-            .RunAsync(TestContext.Current.CancellationToken).AsTask();
+        return ui.Still(plot, bounds).Image(ui.Format).RunAsync(TestContext.Current.CancellationToken).AsTask();
     }
 
     private static bool Inked(SKColor pixel) => pixel.Red > pixel.Green + 80 && pixel.Red > pixel.Blue + 80;

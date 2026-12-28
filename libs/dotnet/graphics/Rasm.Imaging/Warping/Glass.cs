@@ -66,13 +66,22 @@ public sealed record Glass : IEffect<Glass> {
     [Description("Width over which its rim falls to the side toward the picture, 0 for a cut edge"), Usual(0d, 0.1d)]
     public ShortSideLength Bezel { get; init; } = ShortSideLength.Create(0f);
 
+    [Description("What the glass shows where light bends past the left and right of the picture. A repeat needs its whole width in one drawing")]
+    public WrapMode Across { get; init; } = WrapMode.Mirror;
+
+    [Description("The same above and below it, where a repeat needs its whole height")]
+    public WrapMode Down { get; init; } = WrapMode.Mirror;
+
     [Description("Lamps the glass mirrors. The middle of the pane stands upright at the origin, seen along the second axis of the world, and its short side is a meter long"), MaxLength(32)]
     public Seq<EffectLamp> Lamps { get; init; }
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         ColorEncoding light = ColorEncoding.Linear(context.Working);
-        return Some<EffectResult>(new Picture.Filtered(input.Converted(context.Encoding, light),
-            new ImageFilter.Glazed(this, context.Canvas, context.Window.Map(static held => held.Origin).IfNone(Point.Empty), context.Working)).Converted(light, context.Encoding));
+        return Fault.Unless(
+                (Across != WrapMode.Periodic || context.Extent.Width == context.Canvas.Width) && (Down != WrapMode.Periodic || context.Extent.Height == context.Canvas.Height),
+                ImagingReason.Unsupported, (Across, Down, context.Extent, context.Canvas))
+            .Map(_ => Some<EffectResult>(new Picture.Filtered(input.Converted(context.Encoding, light),
+                new ImageFilter.Glazed(this, context.Canvas, context.Window.Map(static held => held.Origin).IfNone(Point.Empty), context.Working)).Converted(light, context.Encoding)));
     }
 }
 

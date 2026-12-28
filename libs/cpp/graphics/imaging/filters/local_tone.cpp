@@ -7,7 +7,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <initializer_list>
 #include <iterator>
 #include <limits>
 #include <ranges>
@@ -41,13 +40,6 @@ using scheduling::within;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct Bounded {
-    const char* control;
-    float value;
-    double least;
-    double most;
-};
-
 struct Averaged {
     std::uint32_t planes;
     std::uint32_t first;
@@ -73,63 +65,47 @@ auto reference_count(const Local_tone& tone) -> std::uint32_t {
 
 // --- [REFUSALS]
 
-auto widening(std::span<const Detail_gain> gains) -> std::expected<void, scheduling_refusal> {
-    return each_row(gains, [gains](const Detail_gain& gain, std::uint32_t row) {
-        const float least = row == 1U ? std::numeric_limits<float>::min() : gains[row - 2U].width;
-        return within("gains.width", gain.width, double{least}, greatest_finite, row);
-    });
-}
-
-auto tiled(const Tone_equalization& equalization, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
-    constexpr auto most = 64U;
-    return every(within("tone.equalization.columns", equalization.columns, 1.0, std::min(request.width, most)),
-        within("tone.equalization.rows", equalization.rows, 1.0, std::min(request.height, most)),
-        within("tone.equalization.range", equalization.range, least_normal, greatest_finite),
-        within("tone.equalization.darkest", equalization.darkest, -greatest_finite, greatest_finite),
-        within("tone.equalization.limit", equalization.limit, 1.0, greatest_finite),
-        within("tone.equalization.amount", equalization.amount, -greatest_finite, greatest_finite));
-}
-
-auto bounded(std::initializer_list<Bounded> controls) -> std::expected<void, scheduling_refusal> {
-    return each_row(controls, [](const Bounded& control, std::uint32_t) static { return within(control.control, control.value, control.least, control.most); });
-}
-
-auto toned(const Local_tone& tone) -> std::expected<void, scheduling_refusal> {
-    const auto finite = [](const char* control, float value) static { return Bounded{.control = control, .value = value, .least = -greatest_finite, .most = greatest_finite}; };
-    return bounded(
-        {finite("tone.pivot", tone.pivot),
-            finite("tone.contrast.x", tone.contrast.x),
-            finite("tone.contrast.y", tone.contrast.y),
-            finite("tone.lift.x", tone.lift.x),
-            finite("tone.lift.y", tone.lift.y),
-            finite("tone.detail.x", tone.detail.x),
-            finite("tone.detail.y", tone.detail.y),
-            finite("tone.haze.strength", tone.haze.strength),
-            {.control = "tone.reach", .value = tone.reach, .least = least_normal, .most = greatest_finite},
-            {.control = "tone.noise", .value = tone.noise, .least = 0.0, .most = greatest_finite}});
-}
-
-auto cleared(const Haze& haze) -> std::expected<void, scheduling_refusal> {
-    return bounded(
-        {{.control = "tone.haze.minimum_transmission", .value = haze.minimum_transmission, .least = least_normal, .most = 1.0},
-            {.control = "tone.haze.veil_power", .value = haze.veil_power, .least = least_normal, .most = greatest_finite}});
-}
-
 auto carried(const Tone_by_area& settings, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
+    constexpr auto most_areas = 64U;
     const auto& tone = settings.tone;
+    const auto& [darkest, range, limit, amount, columns, rows] = tone.equalization;
+    const auto gains = borrowed(settings.gains, settings.gain_count);
     const bool reads_scene = request.wanted != std::uint64_t{1} << local_tone_role_veil;
-    return sized(request)
-        .and_then([&] { return supplies(request, local_tone_role_scene, "scene", reads_scene); })
-        .and_then([&] { return within("tone.edge", tone.edge, least_normal, greatest_finite); })
-        .and_then([&] {
-            const auto darker = double{std::nextafter(tone.darkest, std::numeric_limits<float>::max())};
-            return within("tone.brightest", tone.brightest, darker, double{tone.darkest} + double{tone.edge} * static_cast<double>(local_tone_references - 1U));
-        })
-        .and_then([&] { return toned(tone); })
-        .and_then([&] { return clears(tone) ? cleared(tone.haze) : std::expected<void, scheduling_refusal>{}; })
-        .and_then([&] { return every(within("density", settings.density, 0.0, greatest_finite), within("area", settings.area, 0.0, 1.0), within("veil", settings.veil, 0.0, 1.0)); })
-        .and_then([&] { return widening(borrowed(settings.gains, settings.gain_count)); })
-        .and_then([&] { return equalizes(tone) || includes(request.wanted, local_tone_role_curves) ? tiled(tone.equalization, request) : std::expected<void, scheduling_refusal>{}; });
+    const std::expected<void, scheduling_refusal> unread{};
+    const auto finite = [](scheduling::Control_name control, float value) static { return within(control, value, -greatest_finite, greatest_finite); };
+    const auto positive = [](scheduling::Control_name control, float value) static { return within(control, value, least_normal, greatest_finite); };
+    const auto wider = [gains](const Detail_gain& gain, std::uint32_t row) {
+        return within("gains.width", gain.width, row == 1U ? std::numeric_limits<float>::min() : gains[row - 2U].width, greatest_finite, row);
+    };
+    return every(sized(request),
+        supplies(request, local_tone_role_scene, "scene", reads_scene),
+        positive("tone.edge", tone.edge),
+        within("tone.brightest",
+            tone.brightest,
+            std::nextafter(tone.darkest, std::numeric_limits<float>::max()),
+            double{tone.darkest} + double{tone.edge} * static_cast<double>(local_tone_references - 1U)),
+        finite("tone.pivot", tone.pivot),
+        finite("tone.contrast.x", tone.contrast.x),
+        finite("tone.contrast.y", tone.contrast.y),
+        finite("tone.lift.x", tone.lift.x),
+        finite("tone.lift.y", tone.lift.y),
+        finite("tone.detail.x", tone.detail.x),
+        finite("tone.detail.y", tone.detail.y),
+        positive("tone.reach", tone.reach),
+        within("tone.noise", tone.noise, 0.0, greatest_finite),
+        finite("tone.haze.strength", tone.haze.strength),
+        clears(tone) ? every(within("tone.haze.minimum_transmission", tone.haze.minimum_transmission, least_normal, 1.0), positive("tone.haze.veil_power", tone.haze.veil_power)) : unread,
+        within("density", settings.density, 0.0, greatest_finite),
+        within("area", settings.area, 0.0, 1.0),
+        within("veil", settings.veil, 0.0, 1.0),
+        each_row(gains, wider),
+        equalizes(tone) || includes(request.wanted, local_tone_role_curves) ? every(within("tone.equalization.columns", columns, 1.0, std::min(request.width, most_areas)),
+                                                                                  within("tone.equalization.rows", rows, 1.0, std::min(request.height, most_areas)),
+                                                                                  positive("tone.equalization.range", range),
+                                                                                  finite("tone.equalization.darkest", darkest),
+                                                                                  within("tone.equalization.limit", limit, 1.0, greatest_finite),
+                                                                                  finite("tone.equalization.amount", amount))
+                                                                            : unread);
 }
 
 // --- [SIZES]
@@ -155,12 +131,8 @@ auto band_gains(std::span<const Detail_gain> gains, std::uint32_t side, std::uin
 
 // --- [LEVELS]
 
-auto halved_often(scheduling_resource content, std::uint32_t halvings) -> scheduling_resource {
-    return std::ranges::fold_left(std::views::indices(halvings), content, [](const scheduling_resource& finer, std::uint32_t) static { return halved(finer); });
-}
-
 auto level_content(const Averaged& averages, const scheduling_resource& picture, std::uint32_t level) -> scheduling_resource {
-    auto content = halved_often(picture, level);
+    auto content = halved(picture, level);
     content.kind = scheduling_resource_kind_planes;
     content.extent[2] = averages.planes;
     return averages.last == 0U ? scheduling_resource{} : content;
@@ -169,7 +141,7 @@ auto level_content(const Averaged& averages, const scheduling_resource& picture,
 auto begun(Plan& plan, const Local_tone_pass& pass, const scheduling_resource& picture, const Averaged& bases, const Averaged& hazes, const std::vector<Resource>& reads) -> std::array<Resource, 2> {
     const auto built = [&](const Averaged& base, const Averaged& haze, std::uint32_t level) {
         const auto taps = static_cast<float>(1U << (2U * level));
-        const auto texels = halved_often(picture, level);
+        const auto texels = halved(picture, level);
         return plan.run(
             {.function = "imaging_tone_averages", .grid = {texels.extent[0], texels.extent[1], 1U}, .cut = scheduling_axis_flags_all, .weight = taps * static_cast<float>(base.planes + haze.planes)},
             std::array{level_content(base, picture, level), level_content(haze, picture, level)},
@@ -272,10 +244,10 @@ auto planned(const Tone_by_area& settings, const scheduling_request& request) ->
 
 }
 
-}
-
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [INTERFACE]
 
 extern "C" auto imaging_local_tone_plan(const Tone_by_area* tone, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*tone, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*tone, *request); }, storage, size, refusal);
+}
+
 }

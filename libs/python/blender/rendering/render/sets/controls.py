@@ -13,9 +13,10 @@ import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.addons.layout.buttons import Button
+from rasm.addons.layout.forms import properties
 from rasm.addons.layout.items import Content, Layout
 from rasm.addons.layout.presets import PresetList
-from rasm.addons.layout.properties import DataPath, properties, Property
+from rasm.addons.layout.properties import DataPath, Property
 from rasm.addons.layout.tables import Table
 from rasm.addons.lifecycle.callbacks import Handler
 from rasm.addons.lifecycle.resources import Resource
@@ -26,7 +27,7 @@ from rasm.addons.operators.operator import Call, Operator, with_service
 from rasm.addons.operators.results import OperatorResult
 from rasm.addons.panels import Panel
 from rasm.addons.registration.declarations import Declaration, Declarations
-from rasm.addons.settings.attachments import Attachment, TextRecord
+from rasm.addons.settings.attachments import Attachment
 from rasm.datablocks.evaluation.updates import when_updated
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import context_member
@@ -49,7 +50,7 @@ from rasm.render.sets.commands import (
     render_set_unsync,
 )
 from rasm.render.sets.locks import SETTING_LOCKS
-from rasm.render.sets.members import Category, Form, KEY, Members, MemberScope, Membership, OWNERSHIP, SceneMembership, Sets
+from rasm.render.sets.members import CATEGORIES, Category, Form, KEY, Members, MemberScope, Membership, OWNERSHIP, SceneMembership, Sets
 from rasm.render.sets.setups import Capture, SetupScope
 
 if TYPE_CHECKING:
@@ -63,15 +64,15 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
 
     Attributes:
         capture: What a setup keeps of a member, `SettingSetups()` for its settings alone.
-        categories: Settings members share, each with a sync command, presets and a panel of its own.
+        categories: Settings members share, each with a sync command, presets and a panel of its own. Every render setting by the job it does while none are named.
     """
 
     key: ClassVar[Identifier] = KEY
-    record: ClassVar[TextRecord[Sets]] = TextRecord(key="render_set", form=Sets)
+    shared: ClassVar[Attachment[Sets]] = Attachment(key="render_set", form=Sets, owner=bpy.types.WindowManager, text=True)
     scenes: ClassVar[Attachment[SceneMembership]] = Attachment(key="render_set", form=SceneMembership, owner=bpy.types.Scene)
     layers: ClassVar[Attachment[Membership]] = Attachment(key="render_set", form=Membership, owner=bpy.types.ViewLayer)
     capture: Capture[C]
-    categories: tuple[Category, ...] = ()
+    categories: tuple[Category, ...] = CATEGORIES
 
     # --- [BINDING]
 
@@ -83,7 +84,7 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
         selections = accumulated(
             accumulated(Descriptor.resolve(category.root, setting, bpy.types.Property) for setting in category.settings).map(lambda found: (category, found)) for category in self.categories
         )
-        return combined(self.record.attachment.bound(addon), self.scenes.bound(addon), self.layers.bound(addon), selections).map(
+        return combined(self.shared.bound(addon), self.scenes.bound(addon), self.layers.bound(addon), selections).map(
             lambda sets, scenes, layers, selected: Members(
                 addon=addon, sets=sets, scenes=scenes, layers=layers, categories=MappingProxyType(dict(selected)), recovery=RevertibleEdit.of(addon.manifest.id, "render_set_sync")
             )
@@ -234,7 +235,7 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
     @cached_property
     def controls(self) -> Resource[Outcome[tuple[Members, tuple[Content, ...]]]]:
         """Holds the same bound controls during registration and drawing."""
-        return Resource(made=lambda addon: nullcontext(self._resolve(addon).map(lambda members: (members, self.rows(members)))), prerequisites=(self.record, self.scenes, self.layers))
+        return Resource(made=lambda addon: nullcontext(self._resolve(addon).map(lambda members: (members, self.rows(members)))), prerequisites=(self.shared, self.scenes, self.layers))
 
     @property
     def prerequisites(self) -> tuple[Declaration, ...]:

@@ -1,5 +1,6 @@
 {
     "Display_view": {
+        "straight": { "title": "Straight on", "source": "Chosen, the view imaging_display_view gives a display with light of its own", "distance": 2.0, "zoom": 1.0, "photosite": 1.5, "lamp": [-0.4, 0.6, 0.7], "lamp_radius": 0.1, "headroom": 1.0, "spill": 1.0 },
         "filmed": {
             "title": "Filmed at an angle",
             "source": "Estimated, a camera in the hand before a television, open for 1/50 s",
@@ -18,21 +19,20 @@
         }
     },
     "Display_layout": {
-        "aperture_grille": { "source": "Proportions estimated", "aspect": 1.0, "triad": [0.33333334, 0.0], "count": 1, "apertures": [{ "center": [0.16666667, 0.5], "half_extent": [0.125, 0.5] }] },
-        "slot_mask": { "source": "Proportions estimated", "aspect": 0.5, "triad": [0.16666667, 0.0], "staggered": 1, "count": 1, "apertures": [{ "center": [0.083333336, 0.25], "half_extent": [0.0645, 0.215], "corner": 0.03 }] },
-        "dot_mask": { "source": "Hexagonal dots. Size of the holes estimated", "aspect": 1.7320508, "triad": [-0.5, -0.28867513], "staggered": 1, "count": 1, "apertures": [{ "center": [0.5, 0.28867513], "half_extent": [0.24, 0.24], "corner": 0.24 }] },
-        "stripe": { "title": "RGB stripe", "source": "Proportions estimated", "aspect": 1.0, "triad": [0.33333334, 0.0], "count": 1, "apertures": [{ "center": [0.16666667, 0.5], "half_extent": [0.135, 0.44] }] },
-        "light_emitting_diodes": { "title": "Light emitting diodes", "source": "Proportions estimated", "aspect": 1.0, "triad": [0.0, 0.13], "count": 1, "apertures": [{ "center": [0.5, 0.37], "half_extent": [0.1, 0.045], "corner": 0.012 }] },
-        "dots": { "title": "Dot matrix", "source": "Proportions estimated", "aspect": 1.017, "count": 1, "apertures": [{ "center": [0.5, 0.5085], "half_extent": [0.455, 0.455] }] },
-        "ribs": { "title": "Ribs of a plasma panel", "source": "Proportions estimated", "aspect": 1.0, "triad": [0.33333334, 0.0], "count": 1, "apertures": [{ "center": [0.16666667, 0.5], "half_extent": [0.125, 0.46], "corner": 0.02 }] },
-        "mirrors": { "title": "Micromirrors", "source": "Proportions estimated", "aspect": 1.0, "count": 1, "apertures": [{ "center": [0.5, 0.5], "half_extent": [0.47, 0.47] }] },
-        "paper": { "title": "Electronic paper", "source": "Cells without a gap", "aspect": 1.0, "count": 1, "apertures": [{ "center": [0.5, 0.5], "half_extent": [0.5, 0.5] }] },
+        "aperture_grille": { "source": "Proportions estimated", "aspect": 1.0, "triad": [0.33333334, 0.0], "apertures": [{ "center": [0.16666667, 0.5], "half_extent": [0.125, 0.5] }] },
+        "slot_mask": { "source": "Proportions estimated", "aspect": 0.5, "triad": [0.16666667, 0.0], "staggered": 1, "apertures": [{ "center": [0.083333336, 0.25], "half_extent": [0.0645, 0.215], "corner": 0.03 }] },
+        "dot_mask": { "source": "Hexagonal dots. Size of the holes estimated", "aspect": 1.7320508, "triad": [-0.5, -0.28867513], "staggered": 1, "apertures": [{ "center": [0.5, 0.28867513], "half_extent": [0.24, 0.24], "corner": 0.24 }] },
+        "stripe": { "title": "RGB stripe", "source": "Proportions estimated", "aspect": 1.0, "triad": [0.33333334, 0.0], "apertures": [{ "center": [0.16666667, 0.5], "half_extent": [0.135, 0.44] }] },
+        "light_emitting_diodes": { "title": "Light emitting diodes", "source": "Proportions estimated", "aspect": 1.0, "triad": [0.0, 0.13], "apertures": [{ "center": [0.5, 0.37], "half_extent": [0.1, 0.045], "corner": 0.012 }] },
+        "dots": { "title": "Dot matrix", "source": "Proportions estimated", "aspect": 1.017, "apertures": [{ "center": [0.5, 0.5085], "half_extent": [0.455, 0.455] }] },
+        "ribs": { "title": "Ribs of a plasma panel", "source": "Proportions estimated", "aspect": 1.0, "triad": [0.33333334, 0.0], "apertures": [{ "center": [0.16666667, 0.5], "half_extent": [0.125, 0.46], "corner": 0.02 }] },
+        "mirrors": { "title": "Micromirrors", "source": "Proportions estimated", "aspect": 1.0, "apertures": [{ "center": [0.5, 0.5], "half_extent": [0.47, 0.47] }] },
+        "paper": { "title": "Electronic paper", "source": "Cells without a gap", "aspect": 1.0, "apertures": [{ "center": [0.5, 0.5], "half_extent": [0.5, 0.5] }] },
         "pentile_diamond": {
             "title": "Diamond PenTile",
             "source": "Proportions estimated",
             "aspect": 1.0,
             "staggered": 1,
-            "count": 4,
             "apertures": [
                 { "center": [0.15, 0.15], "half_extent": [0.098, 0.098], "light": [1.0, 0.0, 0.0], "corner": 0.02, "angle": 0.7853982 },
                 { "center": [0.65, 0.15], "half_extent": [0.105, 0.105], "light": [0.0, 0.0, 1.0], "corner": 0.02, "angle": 0.7853982 },
@@ -45,7 +45,6 @@
             "aspect": 1.4,
             "slant": 0.17,
             "indexed": 1,
-            "count": 8,
             "apertures": [
                 { "center": [0.5, 0.22], "half_extent": [0.19, 0.042], "corner": 0.019 },
                 { "center": [0.735, 0.46], "half_extent": [0.042, 0.19], "corner": 0.019 },
@@ -62,7 +61,6 @@
             "aspect": 1.4,
             "slant": 0.12,
             "indexed": 1,
-            "count": 15,
             "apertures": [
                 { "center": [0.5, 0.2], "half_extent": [0.21, 0.034], "corner": 0.01 },
                 { "center": [0.755, 0.45], "half_extent": [0.034, 0.21], "corner": 0.01 },
@@ -218,7 +216,7 @@
         "projector_crystals": {
             "title": "LCD projector",
             "source": "Estimated",
-            "screen": { "face": { "size": [2.0, 1.5] }, "rate": 60.0, "leak": 0.003, "pitch": 0.001953, "layout": { "aspect": 1.0, "count": 1, "apertures": [{ "center": [0.5, 0.5], "half_extent": [0.42, 0.42] }] } },
+            "screen": { "face": { "size": [2.0, 1.5] }, "rate": 60.0, "leak": 0.003, "pitch": 0.001953, "layout": { "aspect": 1.0, "apertures": [{ "center": [0.5, 0.5], "half_extent": [0.42, 0.42] }] } },
             "phosphor": { "primaries": "rec709" },
             "cells": { "emission": 1.0, "levels": 256.0, "gamma": 2.2 },
             "projection": { "distance": 3.0, "falloff": 0.3, "softness": 0.5, "fringe": 0.0012, "wall": [0.78, 0.77, 0.74], "gain": 1.0 }

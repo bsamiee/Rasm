@@ -11,27 +11,31 @@ namespace Rasm.Skia.Rendering;
 internal sealed record FillKey(LayoutNode Layout, int Index, HashMap<StyleState, float> Tones, SKRect Frame, float Headroom, float Clock, Option<SKPoint> Pointer);
 
 internal sealed record FillContext(PaintPass Pass, LayoutNode Layout, PaintContext Context, SKRect Frame, int Index) {
+    internal Option<RoleStyle> Apart { get; init; }
+
     internal PaintTarget Target
-        => new(Frame, Color, length => Layout.Style[length], icon => icon switch {
+        => new(Frame, Color, length => Apart.IfNone(Layout.Style)[length], icon => icon switch {
             Icon.Art art => Pass.ArtFrame(Layout, art),
             Icon.Outlined { Shape: var shape } => Color(Layout.Style.Text).Bind(color => Pass.Cache.Glyph(Pass.Resources, OutlineKey.Glyph(shape, Layout, shape.Grid.Box), color)),
         }) {
             Corners = Layout.Corners,
-            Clock = (float)Pass.Time(Layout).TotalSeconds,
+            Clock = Clock,
             Pointer = Pass.PointerAt(Layout),
             Boundary = Pass.Cache.Boundary,
             ResolvePigment = Pigment,
         };
 
-    internal Option<SKColorF> Color(ColorValue value) => Context.Color(value, Layout);
-    internal Option<Unicolour> Pigment(ColorValue value) => Context.Pigment(value, Layout);
+    internal float Clock => (float)Pass.Time(Layout).TotalSeconds;
+
+    internal Option<SKColorF> Color(ColorValue value) => Apart.Match(Some: style => style.Color(value), None: () => Context.Color(value, Layout));
+    internal Option<Unicolour> Pigment(ColorValue value) => Apart.Match(Some: style => style.Pigment(value), None: () => Context.Pigment(value, Layout));
 
     internal FillKey Key(PaintInputs inputs)
-        => new(Layout, Index, Context.Tones, Frame, inputs.RequestsHeadroom ? Pass.Cache.Boundary.Headroom : 0f,
+        => new(Layout, Apart.IsSome ? ~Index : Index, Context.Tones, Frame, inputs.RequestsHeadroom ? Pass.Cache.Boundary.Headroom : 0f,
             inputs.Timed || inputs.Arts.Exists(icon => icon switch {
                 Icon.Art art => Pass.Art(Layout, art).Exists(static media => media.Media.Animated),
                 Icon.Outlined => false,
-            }) ? (float)Pass.Time(Layout).TotalSeconds : 0f,
+            }) ? Clock : 0f,
             inputs.Pointing ? Pass.PointerAt(Layout) : None);
 }
 
@@ -46,16 +50,24 @@ internal static class Fills {
                 ? parent.Children.Rev() : parent.Children;
     }
 
-    internal static Option<SKPaint> Painted(FillContext held, Paint fill)
-        => fill switch {
-            Paint.Solid solid => held.Color(solid.Color).Map(color => held.Pass.Cache.Solid(held.Pass.Resources, color, None)),
-            Paint.Hatch hatch => held.Pass.Cache.Brushes.GetOrAdd(held.Pass.Resources, held.Key(hatch.Inputs), () => held.Color(hatch.Color).Map(color => hatch.Lined(color))),
-            Paint.NinePatch => held.Pass.Cache.Solid(held.Pass.Resources, SKColors.Black, None),
-            Paint.Gradient or Paint.Effect or Paint.Noise or Paint.Image or Paint.Art
-                => held.Pass.Cache.Brushes.GetOrAdd(held.Pass.Resources, held.Key(fill.Inputs), () => fill.Shader(held.Target).Map(shader => shader.Using(owned => new SKPaint {
-                    IsAntialias = true, Shader = owned, IsDither = fill is Paint.Gradient or Paint.Effect,
-                }))),
+    internal static Option<SKPaint> Painted(FillContext held, Paint fill, Option<StrokeLine> line = default, float alpha = 1f) {
+        return (fill, line.IsSome) switch {
+            (Paint.Solid { Color: var ink }, _) => Inked(ink, alpha),
+            (Paint.Hatch { Color: var ink, Screening: var screening }, false) => Inked(ink, screening),
+            (Paint.NinePatch, false) => held.Pass.Cache.Solid(held.Pass.Resources, SKColors.Black),
+            (Paint.Hatch or Paint.NinePatch, true) or (Paint.Gradient or Paint.Effect or Paint.Noise or Paint.Image or Paint.Art, _)
+                => held.Pass.Cache.Brushes.GetOrAdd(held.Pass.Resources, (held.Key(fill.Inputs), line, alpha), () => fill.Shader(held.Target).Map(Brushed)),
         };
+
+        Option<SKPaint> Inked(ColorValue ink, float share)
+            => held.Color(ink).Map(color => held.Pass.Cache.Solid(held.Pass.Resources, color.WithAlpha(color.Alpha * share), line: line));
+
+        SKPaint Brushed(SKShader shader) {
+            using SKShader owned = shader;
+            return line.Fold(SkiaColors.Tagged(new SKPaint { IsAntialias = true, Shader = owned, IsDither = fill is Paint.Gradient or Paint.Effect }, new SKColorF(0f, 0f, 0f, alpha)),
+                static (paint, stroke) => stroke.Styled(paint));
+        }
+    }
 
     internal static void Draw(SKCanvas canvas, Outline shape, SKRect frame, Paint fill, SKPaint paint) {
         bool clipped = fill is Paint.Hatch or Paint.NinePatch;
@@ -63,12 +75,21 @@ internal static class Fills {
         if (clipped)
             shape.Clip(canvas, SKClipOperation.Intersect);
 
-        if (fill is Paint.NinePatch patch) {
-            patch.Draw(canvas, frame, paint);
-            return;
-        }
+        _ = fill switch {
+            Paint.NinePatch patch => fun(() => patch.Draw(canvas, frame, paint))(),
+            Paint.Hatch hatch => hatch.Draw(canvas, frame, paint),
+            Paint.Solid or Paint.Gradient or Paint.Effect or Paint.Noise or Paint.Image or Paint.Art => fun(() => shape.Draw(canvas, paint))(),
+        };
+    }
 
-        shape.Draw(canvas, paint);
+    internal static Unit Stroke(SKCanvas canvas, FillContext held, Stroke stroke, Outline shape, float width, uint ordinal = 0u, float alpha = 1f) {
+        StrokeLine line = stroke.Line(width, ordinal, held.Clock);
+        return Painted(held, stroke.Paint, line, alpha).Iter(paint => {
+            if (line.Fits)
+                canvas.DrawPath(held.Pass.Cache.Dashes.GetOrAdd(held.Pass.Resources, (shape, line), () => shape.Dashed(line)), paint);
+            else
+                shape.Draw(canvas, paint);
+        });
     }
 }
 
@@ -81,7 +102,7 @@ internal static class Icons {
             Icon.Outlined { Shape: var shape } => (from ink in color()
                                                    from traced in Outline.Keyed(pass.Cache, pass.Resources, outline(shape))
                                                    select (traced, ink))
-                .Iter(held => held.traced.Draw(canvas, pass.Cache.Solid(pass.Resources, held.ink, None))),
+                .Iter(held => held.traced.Draw(canvas, pass.Cache.Solid(pass.Resources, held.ink))),
         };
 
     private static void DrawArtwork(SKCanvas canvas, SKPicture picture, SKRect box, Func<SKPoint, SKPoint>? snap, Option<SKPaint> tint) {

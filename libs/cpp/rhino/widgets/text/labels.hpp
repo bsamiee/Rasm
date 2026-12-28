@@ -7,13 +7,12 @@
 #include <memory>
 #include <optional>
 #include <span>
-#include <tuple>
 #include <vector>
 
 #include "lettering.hpp"
 #include "rhino/identities.h"
 #include "rhino/widgets/drawing/styles.hpp"
-#include "rhino/widgets/lists/lists.h"
+#include "rhino/widgets/lists/display_lists.h"
 #include "rhino/widgets/lists/rows.hpp"
 
 namespace rhino::widgets {
@@ -93,13 +92,11 @@ struct Caption {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline constexpr auto claim_of = [](const Candidate& held) static noexcept { return std::tuple{held.claim, held.part, held.primitive}; };
-
 constexpr auto candidate_key_of(const Candidate& held) noexcept -> Candidate_key { return {.claim = held.claim, .part = held.part, .primitive = held.primitive, .run = held.run}; }
 
 auto resolve_candidates(std::span<Label_slot> board, std::span<const Cover> covers, std::span<const Panel_footprint> panels, const View& view) -> void;
 
-auto measured(std::optional<Caption>& held [[clang::lifetimebound]], const Caption_key& caption) -> const Run&;
+auto measured(std::optional<Caption>& held [[clang::lifetimebound]], const Caption_key& caption) -> Run&;
 
 // --- [DRAWING]
 
@@ -109,6 +106,6 @@ auto declutter(const Scene& state, List& drawing, Evaluation& evaluation, CRhino
 
 auto draw_labels(const List_snapshot& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline, const Selection& selection, Clock::time_point now) -> void;
 
-auto label(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor, const Resolved_style& style, bool focused, std::optional<const Rows&> rows) -> void;
+auto label(CRhinoDisplayPipeline& pipeline, Run& run, const Anchor& anchor, const Resolved_style& style, bool focused, std::optional<const Rows&> rows) -> void;
 
 }

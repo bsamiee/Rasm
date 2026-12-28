@@ -3,7 +3,7 @@ using Arches.Placement;
 using Arches.Viewport;
 using Arches.Walls;
 using Rasm.Editing;
-using Rasm.Masonry.Arches;
+using Rasm.Masonry;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents.Attachments;
@@ -51,7 +51,7 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
                 static (doc, id) => new WidgetSource<ArchState>.State(ArchState.Selected(doc, Some(id)), new WidgetHost.Overlay { Document = Some(doc), Owner = Some(id) }) {
                     Presence = IO.pure(WidgetPresence.Shown with { Waits = true }),
                     InspectionKey = Some(Eto.Forms.Keys.Control),
-                    Drafted = Some<Func<Option<(Option<HashSet<Key>> Selection, ArchState Value)>, IO<Unit>>>(held => ShowDraft(doc, id, held.Map(static draft => draft.Value))),
+                    Drafted = held => ShowDraft(doc, id, held.Map(static draft => draft.Value)),
                 }))).Map(unit),
         ],
         Toolbars = new RuiFile {
@@ -67,11 +67,7 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
     private static Atom<HashSet<Guid>> Drafts(RhinoDoc doc) => s_drafted.GetValue(doc, static _ => Atom(HashSet<Guid>()));
 
     private static IO<Unit> ShowDraft(RhinoDoc doc, Guid owner, Option<ArchState> draft)
-        => Drafts(doc).SwapMaybeIO(active => (draft.IsSome, active.Contains(owner)) switch {
-            (true, false) => Some(active.Add(owner)),
-            (false, true) => Some(active.Remove(owner)),
-            _ => None,
-        }).Map(unit);
+        => Drafts(doc).SwapMaybeIO(active => draft.IsSome == active.Contains(owner) ? None : Some(draft.IsSome ? active.Add(owner) : active.Remove(owner))).Map(unit);
 
     private static IO<Unit> RetainLooks(RhinoDoc doc) {
         Atom<HashSet<Guid>> drafted = Drafts(doc);

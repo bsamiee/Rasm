@@ -7,7 +7,6 @@ using Metal;
 using ObjCRuntime;
 using Rasm.ClangSharp;
 using Rasm.Imaging;
-using Rasm.Metal.Pipelines;
 using Rasm.Metal.Textures;
 
 namespace Rasm.Metal.Commands;
@@ -29,14 +28,14 @@ internal sealed unsafe class GraphicsSession : IDisposable {
     // --- [OPENING]
 
     internal static Fin<GraphicsSession> Of(MetalRenderer renderer)
-        => renderer.Opened(typeof(GraphicsSession), queue => Try.lift(() => Opened(queue, renderer.Textures)).Run()
+        => renderer.Opened(renderer.Pipelines, queue => Try.lift(() => Opened(queue, renderer.Textures, renderer.Pipelines)).Run()
             .MapFail(static error => error.HasException<DllNotFoundException>() ? Fault.Of(MetalReason.Missing, typeof(NativeMethods), inner: error) : error));
 
-    private static Fin<GraphicsSession> Opened(IMTL4CommandQueue queue, TexturePool textures) {
+    private static Fin<GraphicsSession> Opened(IMTL4CommandQueue queue, TexturePool textures, PipelineFiles pipelines) {
         using PinnedMemory pins = new();
         (nint room, nint context) = textures.NativeRoom;
         scheduling_opening opening = new() {
-            archives = pins.Text(Path.Join(PipelineArchive.Folder().FullName, nameof(GraphicsSession))),
+            archives = Named(pipelines.Folder), shipped = Named(pipelines.Shipped), script = Named(pipelines.Script),
             memory = new scheduling_memory { room = (delegate* unmanaged[Cdecl]<void*, ulong, ulong>)room, context = (void*)context },
         };
         scheduling_opening* stated = &opening;
@@ -47,6 +46,8 @@ internal sealed unsafe class GraphicsSession : IDisposable {
         return NativeMethods.graphics_interface_verify(NativeMethods.InterfaceDigest).Answered(null, typeof(NativeMethods))
             .Bind(_ => NativeMethods.graphics_session_open((void*)(nint)queue.Handle, stated, opened, told).Answered(*told, nameof(IMTL4CommandQueue)))
             .Map(_ => new GraphicsSession(*opened));
+
+        sbyte* Named(Option<string> path) => (sbyte*)path.Map(held => (nint)pins.Text(held)).IfNone(0);
     }
 
     // --- [RECORDING]
@@ -54,7 +55,7 @@ internal sealed unsafe class GraphicsSession : IDisposable {
     internal Fin<HashMap<(int Operation, uint Role), IMTLResource>> Record(CommandStream stream, Seq<PlannedOperation> operations, object subject)
         => Written(stream, operations, subject)
             .BindFail(error => stream.Purpose is not CommandPurpose.Lent && error is Fault<MetalReason> fault && fault.HasReason(MetalReason.Unsupported)
-                ? Prepared(operations, subject).Bind(_ => Written(stream, operations, subject))
+                ? Prepared(operations.Map(static operation => operation.Undated).Strict(), subject).Bind(_ => Written(stream, operations, subject))
                 : error)
             .Map(made => made.Map(resource => stream.Resources.Hold(resource)));
 
@@ -108,12 +109,12 @@ internal sealed unsafe class GraphicsSession : IDisposable {
     }
 
     internal IO<HashMap<(int Operation, uint Role), IMTLResource>> Run(
-        Seq<PlannedOperation> operations, GpuPace pace, object subject, Option<IProgress<double>> progress = default)
+        Seq<PlannedOperation> operations, WorkPace pace, object subject, Option<IProgress<double>> progress = default)
         => IO.liftAsync(environment => Task.Run(() => Running(operations, pace, subject, progress, environment.Token), CancellationToken.None))
             .Bind(static outcome => IO.lift(outcome));
 
     private Fin<HashMap<(int Operation, uint Role), IMTLResource>> Running(
-        Seq<PlannedOperation> operations, GpuPace pace, object subject, Option<IProgress<double>> progress, CancellationToken token)
+        Seq<PlannedOperation> operations, WorkPace pace, object subject, Option<IProgress<double>> progress, CancellationToken token)
         => NativeCall.Watched(token, progress.ValueUnsafe(), (cancelled, share) => {
             using PlannedCall call = new(operations);
             graphics_submission submission = new() { pace = pace.Parameters, cancelled = cancelled, share = share };
@@ -123,7 +124,12 @@ internal sealed unsafe class GraphicsSession : IDisposable {
 
     // --- [PARTS]
 
-    internal Fin<GraphicsShaders> Shaders(Assembly library)
+    [Description("Shaders of another library, read once for this GPU. None for those of this one")]
+    internal static Fin<Option<GraphicsShaders>> Shaders(MetalRenderer renderer, Assembly library)
+        => library == typeof(GraphicsSession).Assembly ? Option<GraphicsShaders>.None
+            : Of(renderer).Bind(session => renderer.Opened((typeof(GraphicsShaders), library), _ => session.Shaders(library))).Map(static shaders => Some(shaders));
+
+    private Fin<GraphicsShaders> Shaders(Assembly library)
         => Try.lift(() => Native.Retained(session => {
             using UnmanagedMemoryStream bytes = NativeCall.Shaders(library);
             scheduling_shaders source = new() { bytes = bytes.PositionPointer, size = (nuint)bytes.Length };

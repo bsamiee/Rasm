@@ -93,11 +93,11 @@ fn recalculate_updates_a_shrinking_text_spill_and_preserves_cells_and_styles() -
 
     assert_eq!(recalculate(&mut book, "en", "UTC")?, []);
     assert!(book.calculation_properties().full_calc_on_load());
-    let sheet = book.sheet(0)?;
-    let formula = sheet.cell("B1").and_then(umya_spreadsheet::Cell::formula_obj).ok_or(Location::caller())?;
+    let calculated = book.sheet(0)?;
+    let formula = calculated.cell("B1").and_then(umya_spreadsheet::Cell::formula_obj).ok_or(Location::caller())?;
     assert_eq!(formula.reference(), "B1");
-    assert!(sheet.cell("B2").is_none_or(|cell| !cell.is_formula()));
-    assert_eq!(sheet.cell("B3").and_then(|cell| cell.style().font()).map(umya_spreadsheet::Font::bold), Some(true));
+    assert!(calculated.cell("B2").is_none_or(|cell| !cell.is_formula()));
+    assert_eq!(calculated.cell("B3").and_then(|cell| cell.style().font()).map(umya_spreadsheet::Font::bold), Some(true));
     let second = serialized_sheet(&book)?;
     assert_eq!(second.get_value((0, 1)), Some(&Data::from("item 1")));
     assert_eq!(second.get_value((1, 1)), Some(&Data::Empty));
@@ -162,9 +162,9 @@ fn what_if_data_tables_refuse_recalculation_without_discarding_saved_values() ->
     sheet.cell_mut("B3").set_value_number(23);
 
     assert_matches!(recalculate(&mut book, "en", "UTC"), Err(WorkbooksError::Load(ironcalc::error::XlsxError::NotImplemented(feature))) if feature == "data table formulas");
-    let sheet = book.sheet(0)?;
-    assert_eq!((sheet.value_number("B2"), sheet.value_number("B3")), (Some(17.0), Some(23.0)));
-    assert_eq!(sheet.cell("B2").and_then(umya_spreadsheet::Cell::formula_obj).map(umya_spreadsheet::CellFormula::formula_type), Some(&umya_spreadsheet::CellFormulaValues::DataTable));
+    let calculated = book.sheet(0)?;
+    assert_eq!((calculated.value_number("B2"), calculated.value_number("B3")), (Some(17.0), Some(23.0)));
+    assert_eq!(calculated.cell("B2").and_then(umya_spreadsheet::Cell::formula_obj).map(umya_spreadsheet::CellFormula::formula_type), Some(&umya_spreadsheet::CellFormulaValues::DataTable));
     Ok(())
 }
 
@@ -177,8 +177,8 @@ fn recalculate_reports_oversized_text_and_removes_its_stale_cache() -> Result<()
     sheet.cell_mut("C1").set_formula("1+2");
 
     assert_matches!(recalculate(&mut book, "en", "UTC")?.as_slice(), [Uncached::TextTooLong { at: CellReferenceIndex { sheet: 0, row: 1, column: 2 } }]);
-    let sheet = book.sheet(0)?;
-    let cell = sheet.cell("B1").ok_or(Location::caller())?;
+    let calculated = book.sheet(0)?;
+    let cell = calculated.cell("B1").ok_or(Location::caller())?;
     assert_eq!(cell.formula(), "A1&A1");
     assert_matches!(cell.raw_value(), CellRawValue::Empty);
     assert_eq!(serialized_sheet(&book)?.get_value((0, 2)), Some(&Data::Float(3.0)));
@@ -228,9 +228,9 @@ fn model_supports_repeated_calculation_without_rebuilding_the_workbook() -> Resu
     editable.cell_mut("A1").set_value_number(10);
     editable.cell_mut("B1").set_formula("A1*3").set_formula_result_number(30);
     let mut calculation = model(&mut book, "en", "UTC", "en")?;
-    calculation.update_cell_with_number(0, 1, 1, 4.0).map_err(|_| Location::caller())?;
+    calculation.update_cell_with_number(0, 1, 1, 4.0).map_err(std::io::Error::other)?;
     calculation.evaluate();
-    assert_eq!(calculation.get_cell_value_by_index(0, 1, 2).map_err(|_| Location::caller())?, CellValue::Number(12.0));
+    assert_eq!(calculation.get_cell_value_by_index(0, 1, 2).map_err(std::io::Error::other)?, CellValue::Number(12.0));
     assert_eq!(book.sheet(0)?.value_number("B1"), Some(30.0));
     Ok(())
 }
@@ -254,19 +254,19 @@ fn session_publishes_literal_edits_and_cross_sheet_caches_in_the_same_revision()
         assert_matches!(session.set_input(formula, 99.0.into()), Err(WorkbooksError::Calculation { at, .. }) if at == formula);
         assert_matches!(session.set_input(amount, f64::NAN.into()), Err(WorkbooksError::Calculation { at, .. }) if at == amount);
         assert_eq!(session.recalculate()?, []);
-        assert_eq!(session.model().get_cell_value_by_index(1, 1, 1).map_err(|_| Location::caller())?, CellValue::Number(12.0));
+        assert_eq!(session.model().get_cell_value_by_index(1, 1, 1).map_err(std::io::Error::other)?, CellValue::Number(12.0));
         session.set_input(amount, 7.0.into())?;
         assert_eq!(session.recalculate()?, []);
-        session.set_input(amount, CellValue::None)?;
-    }
-    let inputs = book.sheet_by_name("Inputs")?;
-    assert_eq!(inputs.value_number("A1"), Some(7.0));
-    assert_eq!(inputs.cell("A1").and_then(|cell| cell.style().font()).map(umya_spreadsheet::Font::bold), Some(true));
-    assert_matches!(inputs.cell("B1").map(umya_spreadsheet::Cell::raw_value), Some(CellRawValue::String(text)) if text.as_ref() == "=1+2");
+        session.set_input(amount, CellValue::None)?
+    };
+    let updated = book.sheet_by_name("Inputs")?;
+    assert_eq!(updated.value_number("A1"), Some(7.0));
+    assert_eq!(updated.cell("A1").and_then(|cell| cell.style().font()).map(umya_spreadsheet::Font::bold), Some(true));
+    assert_matches!(updated.cell("B1").map(umya_spreadsheet::Cell::raw_value), Some(CellRawValue::String(literal)) if literal.as_ref() == "=1+2");
     let mut bytes = Vec::new();
     umya_spreadsheet::writer::xlsx::write_writer(&book, &mut bytes)?;
     let mut loaded = Xlsx::new(Cursor::new(bytes)).map_err(calamine::Error::from)?;
-    let summary = loaded.worksheet_range("Summary").map_err(calamine::Error::from)?;
-    assert_eq!(summary, grid((0, 0), [[Data::Float(21.0), Data::Bool(true)]])?);
+    let output = loaded.worksheet_range("Summary").map_err(calamine::Error::from)?;
+    assert_eq!(output, grid((0, 0), [[Data::Float(21.0), Data::Bool(true)]])?);
     Ok(())
 }

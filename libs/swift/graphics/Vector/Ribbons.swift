@@ -1,7 +1,7 @@
 internal import Algorithms
 internal import MemberwiseInit
 @unsafe @preconcurrency package import Metal
-package import Rendering
+public import Rendering
 public import VectorLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -38,8 +38,6 @@ extension vector_sketch {
     public static let pencil = Self(passes: 2, overshoot: 4, wobble: 0.6, wavelength: 1, end_pressure: 0.6, pressing: 1, fading: 0, fading_reach: 0, seed: 83)
 }
 
-extension vector_sketch: Equatable { public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs, rhs) } }
-
 extension vector_medium {
     fileprivate static let even = {
         var medium = Self()
@@ -47,10 +45,6 @@ extension vector_medium {
         return medium
     }()
 }
-
-extension vector_medium: Equatable { public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs, rhs) } }
-
-extension vector_page: Equatable { public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs, rhs) } }
 
 extension VectorStrokeStyle {
     package func scaled(by factor: Float) -> Self {
@@ -99,11 +93,10 @@ extension VectorRibbons {
             slot(vector_ribbon_slot_widths): .array(widths.isEmpty ? [vector_width()] : widths)
         ]
         let shared: [Pass.Binding: Pass.Argument] = [slot(vector_ribbon_slot_ribbons): ribbons, slot(vector_ribbon_slot_strokes): .array(records), slot(vector_ribbon_slot_view): .value(view)]
-        let constants = FunctionConstants(
-            Dictionary(uniqueKeysWithValues: [
-                constant(vector_ribbon_constant_gathers, gathers), constant(vector_ribbon_constant_identified, isIdentified), constant(vector_ribbon_constant_inked, isInked),
-                constant(vector_ribbon_constant_sketched, isSketched)
-            ]))
+        let constants = Dictionary(uniqueKeysWithValues: [
+            constant(vector_ribbon_constant_gathers, gathers), constant(vector_ribbon_constant_identified, isIdentified), constant(vector_ribbon_constant_inked, isInked),
+            constant(vector_ribbon_constant_sketched, isSketched)
+        ])
         return .mesh(
             .mesh(
                 "vector_ribbon_mesh", object: "vector_ribbon_object", fragment: "vector_ribbon_fragment", library: .bundle(VectorScene.shaders), constants: constants,

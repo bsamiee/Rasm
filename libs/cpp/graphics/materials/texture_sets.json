@@ -62,5 +62,5 @@
         "specular_gloss": { "names": ["specular_smoothness", "specular_glossiness", "specular_gloss", "spec_gloss"], "channels": ["specular_color.0", "specular_color.1", "specular_color.2", "-joined_roughness"], "color": true },
         "mask": { "names": ["mask_map"], "channels": ["base_metalness", "visibility", "wear", "-joined_roughness"] }
     },
-    "packed_letters": { "o": "visibility", "a": "visibility", "r": "joined_roughness", "g": "-joined_roughness", "s": "-joined_roughness", "m": "base_metalness", "h": "height", "d": "height" }
+    "packed_letters": { "ao": "visibility", "o": "visibility", "a": "visibility", "r": "joined_roughness", "g": "-joined_roughness", "s": "-joined_roughness", "m": "base_metalness", "h": "height", "d": "height" }
 }

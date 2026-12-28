@@ -29,10 +29,8 @@ typedef struct Warp_mesh {
 extern "C" {
 #endif
 
-[[gnu::nothrow]] MEANING("Writes the plane a mesh is read from: the nodes, and under them the bounds of each cell. It has the columns of the mesh and twice its rows less "
-                         "one") void imaging_warp_mesh_plane(const Warp_mesh* _Nonnull mesh, simd_float4* _Nonnull plane);
-
-[[gnu::nothrow]] MEANING("Farthest the mesh moves a point of the picture, as shares of its width and height") packed_float2 imaging_warp_mesh_farthest(const Warp_mesh* _Nonnull mesh);
+[[gnu::nothrow]] MEANING("Writes the plane a mesh is read from: the nodes, and under them the bounds of each cell. It has the columns of the mesh and twice its rows less one. Answers the farthest "
+                         "the mesh moves a point of the picture, as shares of its width and height") packed_float2 imaging_warp_mesh_plane(const Warp_mesh* _Nonnull mesh, simd_float4* _Nonnull plane);
 
 #ifdef __cplusplus
 }

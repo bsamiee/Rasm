@@ -1,4 +1,3 @@
-public import Imaging
 internal import Interface
 @unsafe @preconcurrency public import Metal
 public import Rendering
@@ -21,6 +20,7 @@ public struct PlotArea: View {
     }
 
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.effectFailures) private var failures
     @State private var size = CGSize(width: 1, height: 1)
     @State private var pointed: CGPoint?
     private let shown: Shown
@@ -38,9 +38,14 @@ public struct PlotArea: View {
     public var body: some View {
         let program: MetalSurfaceProgram<Shown> = .encoder(on: .sharedRunLoop()) { graph, drawing throws(RenderingError) in
             let (shown, page) = (drawing.state, drawing.frame)
-            try shown.frame.encode(shown.layers, into: drawing.textures.destination, size: page.bounds.size, in: page.context.destination, session: drawing.session, graph: &graph)
+            try shown.frame.encode(shown.layers, into: drawing.textures.destination, size: page.bounds.size, in: page.context, session: drawing.session, graph: &graph)
         }
-        MetalSurface(MetalSurfaceContent(state: shown, program: program, cadence: .demand)).contentShape(Rectangle()).onGeometryChange(for: CGSize.self, of: \.size) { measured in
+        MetalSurface(MetalSurfaceContent(state: shown, program: program, cadence: .demand)).onStatusChange { [failures] status in
+            switch status {
+            case .faulted(let error), .unavailable(let error): failures?.found([error])
+            case .idle, .preparing, .active, .paused: ()
+            }
+        }.contentShape(Rectangle()).onGeometryChange(for: CGSize.self, of: \.size) { measured in
             size = measured.width > 0 && measured.height > 0 ? measured : size
         }.gesture(SpatialTapGesture().onEnded { tap in Task { await answer(tap.location, to: onSelection) } }, isEnabled: onSelection != nil).onPointerSample(isEnabled: onPointing != nil) { sample in
             pointed = sample.isInside ? sample.location : nil
@@ -63,9 +68,9 @@ public struct PlotArea: View {
 
 extension ChartFrame {
     public func encode(
-        _ layers: [any ChartLayer], into target: any MTLTexture, size: CGSize, in space: PixelColorSpace, session: ComputeEffectSession, load: MTLLoadAction = .clear, graph: inout PassGraph
+        _ layers: [any ChartLayer], into target: any MTLTexture, size: CGSize, in context: EffectContext, session: ComputeEffectSession, load: MTLLoadAction = .clear, graph: inout PassGraph
     ) throws(RenderingError) {
-        let page = ChartPage(self, size: size, into: target, in: space.stored(in: target.pixelFormat), session: session)
+        let page = ChartPage(self, size: size, into: target, in: context, session: session)
         let passes = try layers.enumerated().map { index, layer throws(RenderingError) in try layer.passes(on: page.instance(index), graph: &graph) }
         try graph.encode([Pass.render(into: target, load: load, label: "Chart.Ground")] + passes.flatMap(\.self), label: "Chart")
     }
@@ -125,4 +130,4 @@ extension ChartFrame {
     }
 }
 
-extension ChartLayer { fileprivate func equals(_ other: any ChartLayer) -> Bool { other as? Self == self } }
+extension ChartLayer { package func equals(_ other: any ChartLayer) -> Bool { other as? Self == self } }

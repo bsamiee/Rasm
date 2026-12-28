@@ -3,63 +3,18 @@ import process, { type ProcessEventMap } from 'node:process';
 import { layerNodeHttp } from '@effect/platform-node/NodeHttpClient';
 import { ATTR_SERVICE_INSTANCE_ID } from '@opentelemetry/semantic-conventions';
 import { ATTR_PROCESS_PID } from '@opentelemetry/semantic-conventions/incubating';
-import {
-    Array,
-    Cause,
-    Config,
-    Context,
-    Deferred,
-    type Duration,
-    Effect,
-    Exit,
-    Fiber,
-    FiberDiagnostics,
-    Formatter,
-    Function,
-    Latch,
-    Layer,
-    Logger,
-    LogLevel,
-    Match,
-    Option,
-    PartitionedSemaphore,
-    Pool,
-    Predicate,
-    PubSub,
-    Queue,
-    Record,
-    References,
-    Runtime,
-    Schema,
-    SchemaTransformation,
-    Semaphore,
-    Struct,
-    Supervisor,
-    flow,
-} from 'effect';
+import { Array, Cause, Config, Context, type Duration, Effect, Exit, FiberDiagnostics, Formatter, Function, Layer, Logger, LogLevel, Match, Option, Predicate, References, Runtime, Schema, SchemaTransformation, Struct, Supervisor, flow } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { Headers, type HttpClient, HttpTraceContext } from 'effect/http';
 import { OtlpExporter } from 'effect/observability';
 import { UserDirectories } from 'effect/persistence';
+import { fiberWaits } from '#/fiber-waits';
 import { LogRecord } from '#/logs/record';
 import { RotatingFile } from '#/logs/rotating-file.node';
 import { SystemLog } from '#/logs/system';
 import { runtimeMetrics } from '#/metrics/runtime.node';
 import { SystemStatistics } from '#/metrics/system-statistics.node';
 import { Telemetry } from '#/telemetry';
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-const PRIMITIVES: Record.ReadonlyRecord<string, Predicate.Predicate<unknown>> = {
-    Deferred: Deferred.isDeferred,
-    Latch: Latch.isLatch,
-    PartitionedSemaphore: PartitionedSemaphore.isPartitionedSemaphore,
-    Pool: Pool.isPool,
-    PubSub: PubSub.isPubSub,
-    Queue: Queue.isQueue,
-    Semaphore: Semaphore.isSemaphore,
-    Subscription: PubSub.isSubscription,
-};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -78,13 +33,6 @@ const LogTarget = Schema.Trim.pipe(Schema.decode(SchemaTransformation.toLowerCas
 const logDirectory = (serviceName: string) => {
     const directories = UserDirectories.make();
     return Effect.orDie(process.platform === 'darwin' ? Effect.map(directories.home, (home) => join(home, 'Library', 'Logs', serviceName)) : directories.state(serviceName));
-};
-
-const describeWait = (state: FiberDiagnostics.FiberState) => {
-    const awaited = state._tag === 'Blocked' ? state.blockedOn : undefined;
-    const fibers = Array.fromIterable(Predicate.isIterable(awaited) ? awaited : [awaited]).filter(Fiber.isFiber);
-    const primitive = Record.keys(Record.filter(PRIMITIVES, (isHeld) => isHeld(awaited)));
-    return [...fibers.map(({ id }) => `fiber #${id}`), ...primitive].join(', ') || state._tag.toLowerCase();
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -126,17 +74,18 @@ const openSystemLog = (serviceName: string, record: ReturnType<typeof LogRecord.
 
 const watchFibers = Effect.fnUntraced(function* (quietFor: Duration.Input) {
     const diagnostics = yield* FiberDiagnostics.make();
-    yield* FiberDiagnostics.watch(diagnostics, {
-        quietFor,
-        onStall: (states) => {
-            states.forEach((state) => {
-                Effect.logWarning('fiber stands still').pipe(Effect.annotateLogs({ 'fiber.id': state.fiber.id, 'fiber.waits_on': describeWait(state), ...(state.parent && { 'fiber.parent_id': state.parent.id }) }), Effect.runSyncWith(Context.add(state.fiber.context, Supervisor.Supervisor, undefined))<void, never>);
-            });
-        },
-    });
+    const report = (state: FiberDiagnostics.FiberState) => {
+        const { fiber, parent } = state;
+        const waits = state._tag === 'Blocked' ? fiberWaits(state.blockedOn, (id) => `fiber #${id}`).join(', ') : '';
+        Effect.logWarning('fiber stands still').pipe(Effect.annotateLogs({ 'fiber.id': fiber.id, 'fiber.waits_on': waits || state._tag.toLowerCase(), ...(parent && { 'fiber.parent_id': parent.id }) }), Effect.runSyncWith(Context.add(fiber.context, Supervisor.Supervisor, undefined))<void, never>);
+    };
     yield* Effect.addFinalizer((exit) =>
-        FiberDiagnostics.unjoinedDefects(diagnostics, { except: Option.getOrUndefined(Exit.getCause(exit)) }).pipe(Effect.flatMap(Effect.forEach(({ fiberId, cause }) => Effect.logError('defect of a fiber nobody joined', cause).pipe(Effect.annotateLogs({ 'fiber.id': fiberId })), { discard: true }))),
+        FiberDiagnostics.settle(diagnostics).pipe(
+            Effect.andThen(FiberDiagnostics.unjoinedDefects(diagnostics, { except: Option.getOrUndefined(Exit.getCause(exit)) })),
+            Effect.flatMap(Effect.forEach(({ fiberId, cause }) => Effect.logError('defect of a fiber nobody joined', cause).pipe(Effect.annotateLogs({ 'fiber.id': fiberId })), { discard: true })),
+        ),
     );
+    yield* FiberDiagnostics.watch(diagnostics, { quietFor, onStall: (states) => states.forEach(report) });
     return Supervisor.layer(diagnostics);
 }, Layer.unwrap);
 

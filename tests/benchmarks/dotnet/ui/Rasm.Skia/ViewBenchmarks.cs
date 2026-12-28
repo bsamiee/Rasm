@@ -21,6 +21,7 @@ public class ViewBenchmarks : IDisposable {
     private MountedPanel? _panel;
     private Mount? _start;
     private Seq<PaneContent> _contents;
+    private ImmutableArray<string> _labels = [];
     private ulong _expected;
 
     [Params(40, 160, 640)]
@@ -31,6 +32,7 @@ public class ViewBenchmarks : IDisposable {
         try {
             MountedPanel panel = MountedPanel.Open(TextScript.Latin, MountedPanel.Viewport);
             _panel = panel;
+            _labels = [.. Enumerable.Range(0, Rows).Select(static index => MountedPanel.Prose(TextScript.Latin, words: 3, index))];
             Mount start = panel.Mount.Show(Inspector(Rows, revision: 0u), NodaTime.Duration.Zero).ThrowIfFail().Next;
             _start = start;
             _contents = Inspector(Rows, revision: 1u);
@@ -64,10 +66,10 @@ public class ViewBenchmarks : IDisposable {
 
     // --- [CONTENT]
 
-    private static Seq<PaneContent> Inspector(int rows, uint revision)
+    private Seq<PaneContent> Inspector(int rows, uint revision)
         => [new PaneContent(MountedPanel.Pane, new Place.Panel(), Tier.Panel, new View.Scroll(PhysicalAxis.Vertical, Section(0, rows, revision))) { Width = Sizing.Fill }];
 
-    private static View Section(int first, int count, uint revision)
+    private View Section(int first, int count, uint revision)
         => count <= Spread
             ? new View.Flex(PhysicalAxis.Vertical, toSeq(Enumerable.Range(first, count)).Map(View (index) => Field(index, revision)).Strict())
             : new View.Adaptive(_ => new View.Flex(PhysicalAxis.Vertical, [
@@ -75,23 +77,21 @@ public class ViewBenchmarks : IDisposable {
                 .. Parts(first, count).Map(part => Section(part.First, part.Count, revision)),
             ])) { Key = new Key.Named(Heading(first, count)) };
 
-    private static View.Adaptive Field(int index, uint revision)
+    private View.Adaptive Field(int index, uint revision)
         => new(_ => new View.Flex(PhysicalAxis.Horizontal,
-            new View.Text(Label(index)) { MaxLines = 1, Width = Sizing.Fill },
+            new View.Text(_labels[index]) { MaxLines = 1, Width = Sizing.Fill },
             new View.Text(Value(index, revision)) { Style = StyleRole.Caption, MaxLines = 1 })) { Key = new Key.Ordinal((uint)index) };
 
     private static Seq<(int First, int Count)> Parts(int first, int count)
         => toSeq(Enumerable.Range(0, Spread)).Map(part => (First: first + (int)((long)count * part / Spread), End: first + (int)((long)count * (part + 1) / Spread)))
             .Map(static part => (part.First, Count: part.End - part.First)).Filter(static part => part.Count > 0).Strict();
 
-    private static Seq<string> Texts(int first, int count, uint revision)
+    private Seq<string> Texts(int first, int count, uint revision)
         => count <= Spread
-            ? toSeq(Enumerable.Range(first, count)).Bind(index => Seq(Label(index), Value(index, revision)))
+            ? toSeq(Enumerable.Range(first, count)).Bind(index => Seq(_labels[index], Value(index, revision)))
             : Heading(first, count).Cons(Parts(first, count).Bind(part => Texts(part.First, part.Count, revision)));
 
     private static string Heading(int first, int count) => string.Create(CultureInfo.InvariantCulture, $"Rows {first} to {first + count - 1}");
-
-    private static string Label(int index) => MountedPanel.Prose(TextScript.Latin, words: 3, DeterministicLcg.DefaultSeed + (uint)index * 17u);
 
     private static string Value(int index, uint revision) => $"{((uint)index * 17u + (index is 0 ? revision : 0u)) % 100u}%";
 

@@ -28,6 +28,24 @@
             "values": [0.0702, 0.0702, 0.0704, 0.115, 0.111, 0.136, 0.141, 0.131, 0.148, 0.191, 0.261, 0.358, 0.53, 0.654, 0.729, 0.833, 0.91, 0.93, 0.899, 0.807, 0.69, 0.595, 0.424, 0.251, 0.166, 0.108, 0.072, 0.0484, 0.0317, 0.0201, 0.00543]
         },
         "ektachrome_yellow": { "source": "Kodak H-1-5294, traced", "shortest": 0.38, "interval": 0.01, "values": [0.5, 0.5, 0.501, 0.634, 0.762, 0.856, 0.913, 0.909, 0.862, 0.74, 0.599, 0.449, 0.308, 0.2, 0.117, 0.0629, 0.0295, 0.0077] },
+        "ektachrome_commercial_cyan": {
+            "source": "Kodak Research Laboratories, Groet, Liberman and Richey, Journal of the SMPTE 68, January 1959, figure 4, traced",
+            "shortest": 0.4,
+            "interval": 0.01,
+            "values": [0.322, 0.241, 0.174, 0.123, 0.0869, 0.0589, 0.0384, 0.0252, 0.0198, 0.0219, 0.0301, 0.045, 0.0637, 0.0878, 0.127, 0.201, 0.266, 0.352, 0.455, 0.553, 0.674, 0.784, 0.873, 0.94, 0.981, 1.0, 1.0, 0.97, 0.917, 0.854, 0.79]
+        },
+        "ektachrome_commercial_magenta": {
+            "source": "Kodak Research Laboratories, Groet, Liberman and Richey, Journal of the SMPTE 68, January 1959, figure 4, traced",
+            "shortest": 0.4,
+            "interval": 0.01,
+            "values": [0.0726, 0.116, 0.146, 0.161, 0.163, 0.156, 0.155, 0.18, 0.236, 0.317, 0.429, 0.58, 0.771, 0.894, 0.963, 0.981, 0.934, 0.841, 0.707, 0.551, 0.406, 0.287, 0.202, 0.148, 0.112, 0.0871, 0.0684, 0.0539, 0.0427, 0.0354, 0.0307]
+        },
+        "ektachrome_commercial_yellow": {
+            "source": "Kodak Research Laboratories, Groet, Liberman and Richey, Journal of the SMPTE 68, January 1959, figure 4, traced",
+            "shortest": 0.4,
+            "interval": 0.01,
+            "values": [0.668, 0.755, 0.841, 0.914, 0.968, 0.989, 0.946, 0.826, 0.665, 0.489, 0.341, 0.239, 0.167, 0.129, 0.0988, 0.0627, 0.044, 0.0331, 0.0262, 0.0218, 0.019, 0.0181, 0.0176, 0.0173, 0.0169, 0.0166, 0.0164, 0.0161, 0.0159, 0.0156, 0.0153]
+        },
         "print_cyan": {
             "source": "Kodak H-1-2383, traced",
             "shortest": 0.38,
@@ -848,6 +866,22 @@
             "balance": 5500.0,
             "image": "unexposed",
             "evidence": { "sensitivity": "measured", "dyes": "measured", "curve": "fitted", "grain": "fitted", "inhibition": "estimated", "optics": "estimated", "developer": "estimated", "reciprocity": "estimated" }
+        },
+        "ektachrome_commercial": {
+            "base": "ektachrome_100d",
+            "title": "Ektachrome Commercial",
+            "source": "Kodak Research Laboratories, Groet, Liberman and Richey, Journal of the SMPTE 68, January 1959, for Type 7255 of 1958. Dyes, curves through printing and visual filters, and the hold of red and blue on green traced from figures 4 to 7, to 0.04 of density. Exposure follows from its index of 25. Sensitivity, grain, depths and development are those of Ektachrome 100D",
+            "layers": {
+                "[0]": { "curve": { "toe": -1.62, "shoulder": 0.58, "contrast": 1.36, "toe_width": 0.185, "shoulder_width": 0.286 }, "inhibition": { "[1]": 0.035 } },
+                "[1]": { "curve": { "toe": -1.61, "shoulder": 0.515, "contrast": 0.853, "toe_width": 0.158, "shoulder_width": 0.262 } },
+                "[2]": { "curve": { "toe": -1.97, "shoulder": 0.375, "contrast": 0.971, "toe_width": 0.28, "shoulder_width": 0.285 }, "inhibition": { "[1]": 0.1 } }
+            },
+            "dyes": ["ektachrome_commercial_cyan", "ektachrome_commercial_magenta", "ektachrome_commercial_yellow"],
+            "support": { "density": { "shortest": 0.3, "interval": 0.6, "values": [0.07, 0.07] } },
+            "halation": "motion_picture_negative",
+            "middle_exposure": -0.4,
+            "balance": 3200.0,
+            "evidence": { "sensitivity": "estimated", "grain": "estimated" }
         },
         "kodachrome_64": {
             "source": "Kodak E-88, charts read by eye to 0.03 of density. Crystals follow Ektachrome, scaled to its visual rms of 10, scatter from its modulation transfer. Inhibition, depths and halation assumed",

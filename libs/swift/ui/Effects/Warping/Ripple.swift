@@ -9,7 +9,7 @@ internal import simd
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @MemberwiseInit(.public) public struct Ripple: WarpStep, FiniteSurfaceEffect {
-    @MemberwiseInit(.public) public struct Style: Hashable, Sendable {
+    @MemberwiseInit(.public) public struct Style: Codable, Hashable, Sendable {
         public static let water = Self()
         public static let subtle = Self(amplitude: 4, wavelength: 44, speed: 520, trail: 88, damping: 2.1, highlight: 0.03)
         public static let shockwave = Self(amplitude: 14, wavelength: 110, speed: 800, trail: 220, damping: 2, highlight: 0.18)
@@ -56,8 +56,6 @@ internal import simd
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension SurfaceEffect where Self == Ripple { public static var ripple: Self { Self() } }
 
 extension Ripple.Wave {
     private var speed: Float { min(max(0, Float(style.speed)), .greatestFiniteMagnitude) }

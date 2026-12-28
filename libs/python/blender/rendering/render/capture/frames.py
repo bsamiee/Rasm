@@ -1,6 +1,6 @@
 """Saved multilayer render pixels, source selection, and capture metadata."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from functools import partial
 from itertools import groupby
 from pathlib import Path
@@ -58,17 +58,43 @@ class RenderSource(msgspec.Struct, frozen=True, kw_only=True):
         return option.of_optional(self.camera).map(physical).default_value(Ok(NOTHING))
 
 
+class RenderOrigin(msgspec.Struct, frozen=True, kw_only=True):
+    """File, scene and camera a render shows by name, its engine, the number of the output path it rendered under, and its frame.
+
+    What nobody knows is empty, or `None`, as is the number of a path without one.
+    """
+
+    blend_file: str = ""
+    scene_name: str = ""
+    camera_name: str = ""
+    engine: str = ""
+    version: int | None = None
+    sample: SceneFrame | None = None
+
+    @classmethod
+    def of(cls, scene: bpy.types.Scene, /, *, blend_file: str | None = None, version: int | None = None) -> Self:
+        """Names a render of a scene as it stands, from the open file unless `blend_file` names the one it was copied from."""
+        return cls(
+            blend_file=bpy.data.filepath if blend_file is None else blend_file,
+            scene_name=scene.name,
+            camera_name="" if scene.camera is None else scene.camera.name,
+            engine=scene.render.engine,
+            version=version,
+            sample=SceneFrame.of(scene),
+        )
+
+
 class CompletedRender(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """Finished render in one multilayer file, how its pixels are encoded, and what made it.
 
-    `number` is the render's own for the session, so a slot, a stored copy and a drawing can name the same one. A picture made with effects nobody knows has no `space`, `sample` or camera.
+    `number` is the render's own for the session, so a slot, a stored copy and a drawing can name the same one. A picture made with effects nobody knows has no `space`, and an `origin` without camera and frame.
     """
 
     file: Multilayer
     config: PyOpenColorIO.Config
     number: int | None = None
     picture: ContentHash | None = None
-    sample: SceneFrame | None = None
+    origin: RenderOrigin = RenderOrigin()
     encoding: Outcome[Option[PyOpenColorIO.Processor]]
     source_encoding: Outcome[Option[PyOpenColorIO.Processor]]
     scene: Option[IdReference[bpy.types.Scene]] = NOTHING
@@ -76,16 +102,11 @@ class CompletedRender(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     raw: Option[RenderSource] = NOTHING
     view: Option[DisplayView] = NOTHING
     finished: str | None = None
-    blend_file: str = ""
-    scene_name: str = ""
-    camera_name: str = ""
-    engine: str = ""
-    version: int | None = None
     codes: Outcome[Path | None] = Ok(None)
     written: tuple[Written, ...] = ()
 
     @classmethod
-    def stored(cls, file: Multilayer, config: PyOpenColorIO.Config, *, space: Option[str], raw: Option[RenderSource] = NOTHING, sample: SceneFrame | None = None) -> Self:
+    def stored(cls, file: Multilayer, config: PyOpenColorIO.Config, *, space: Option[str], raw: Option[RenderSource] = NOTHING, origin: RenderOrigin | None = None) -> Self:
         """Reads an explicitly selected ordinary file under current color definitions without copying the OCIO config."""
         encodings = {name: captured_scene_source(config, name) for name in dict.fromkeys((*space.to_list(), *(source.space for source in raw.to_list())))}
         return cls(
@@ -93,7 +114,7 @@ class CompletedRender(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             config=config,
             space=space,
             raw=raw,
-            sample=sample,
+            origin=origin or RenderOrigin(),
             finished=raw.bind(lambda source: option.of_optional(source.layer)).to_optional(),
             encoding=space.to_result_with(partial(Fault.of, Reason.ABSENT, file.path, member="encoding colorspace")).bind(lambda name: encodings[name]),
             source_encoding=raw.to_result_with(partial(Fault.of, Reason.ABSENT, file.path, member="raw render source")).bind(lambda source: encodings[source.space]),
@@ -114,9 +135,6 @@ class CompletedRender(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         return self.raw.to_result_with(partial(Fault.of, Reason.ABSENT, self.file.path, member="raw render source")).bind(lambda raw: source_image(self.file, self.config, raw, layer=layer, view=view))
 
 
-type Consume = Callable[[CompletedRender], Outcome[Option[str]]]
-
-
 class FrameCapture(msgspec.Struct, frozen=True, kw_only=True):
     """What made one frame, read while its scene still stands at it."""
 
@@ -130,12 +148,7 @@ class FrameCapture(msgspec.Struct, frozen=True, kw_only=True):
     layers: tuple[str, ...]
     view: DisplayView | None
     optics: tuple[float, float] | None
-    sample: SceneFrame | None
-    blend_file: str
-    scene_name: str
-    camera_name: str
-    engine: str
-    version: int | None
+    origin: RenderOrigin
 
     @classmethod
     def of(
@@ -182,7 +195,7 @@ class FrameCapture(msgspec.Struct, frozen=True, kw_only=True):
                 return scene.evaluated_get(bpy.context.evaluated_depsgraph_get()).camera
 
         def read(space: PyOpenColorIO.ColorSpace) -> Self:
-            linear, known = space.getName(), effects is not None
+            linear, known, origin = space.getName(), effects is not None, RenderOrigin.of(scene, blend_file=blend_file, version=version)
             output = output_origin(config, effects).bind(resolved) if effects is not None else NOTHING
             camera = evaluated() if known else None
             match camera:
@@ -201,12 +214,7 @@ class FrameCapture(msgspec.Struct, frozen=True, kw_only=True):
                 layers=tuple(held.name for held in scene.view_layers if held.use) if layer is None else (layer,),
                 view=view if known else None,
                 optics=optics,
-                sample=SceneFrame.of(scene) if known else None,
-                blend_file=blend_file,
-                scene_name=scene.name,
-                camera_name="" if camera is None else camera.name,
-                engine=scene.render.engine,
-                version=version,
+                origin=origin if known else msgspec.structs.replace(origin, camera_name="", sample=None),
             )
 
         return color_space(config, PyOpenColorIO.ROLE_SCENE_LINEAR).map(read)
@@ -229,7 +237,7 @@ class FrameCapture(msgspec.Struct, frozen=True, kw_only=True):
             config=self.config,
             number=self.number,
             picture=picture,
-            sample=self.sample,
+            origin=self.origin,
             scene=Some(self.scene),
             space=space,
             raw=Some(RenderSource(space=self.source_space, layer=layer, view=self.view, camera=self.optics)) if raw else NOTHING,
@@ -237,11 +245,6 @@ class FrameCapture(msgspec.Struct, frozen=True, kw_only=True):
             finished=finished,
             encoding=space.to_result_with(partial(Fault.of, Reason.ABSENT, file.path, member="encoding colorspace")).bind(lambda name: self.encodings[name]),
             source_encoding=self.encodings[self.source_space],
-            blend_file=self.blend_file,
-            scene_name=self.scene_name,
-            camera_name=self.camera_name,
-            engine=self.engine,
-            version=self.version,
             codes=Ok(None) if codes is None else codes,
             written=written,
         )
@@ -261,7 +264,8 @@ def source_image(file: Multilayer, config: PyOpenColorIO.Config, raw: RenderSour
         layer
         .or_else_with(lambda: option.of_optional(raw.layer))
         .to_result_with(partial(Fault.of, Reason.UNMET, file.path, member="raw render view layer"))
-        .bind(lambda name: combined_part(file, config, layer=Some(name), view=view))
+        .bind(lambda name: combined_layer(file, layer=Some(name), view=view))
+        .bind(partial(combined_image, file, config))
         .map(lambda image: msgspec.structs.replace(image, colorspace=raw.space))
     )
 
@@ -275,16 +279,6 @@ def owners_of(file: Multilayer) -> Mapping[str, tuple[Layer, ...]]:
 def combined_channels(available: tuple[str, ...]) -> tuple[str, ...]:
     """Selects the native Combined color channels with alpha when present."""
     return "R", "G", "B", *(channel for channel in available if channel == "A")
-
-
-def combined_pass(path: str, config: PyOpenColorIO.Config, layer: Option[str] = NOTHING, *, view: Option[str] = NOTHING) -> Outcome[ImageFile]:
-    """Reads associated Combined RGBA and requires a view when the selected layer is multiview."""
-    return Multilayer.read(Path(path)).bind(lambda file: combined_part(file, config, layer=layer, view=view))
-
-
-def combined_part(file: Multilayer, config: PyOpenColorIO.Config, *, layer: Option[str] = NOTHING, view: Option[str] = NOTHING, preferred: Option[str] = NOTHING) -> Outcome[ImageFile]:
-    """Selects the Combined owner, then its native camera-view part."""
-    return combined_layer(file, layer=layer, view=view, preferred=preferred).bind(partial(combined_image, file, config))
 
 
 def combined_image(file: Multilayer, config: PyOpenColorIO.Config, layer: Layer, /) -> Outcome[ImageFile]:
@@ -322,9 +316,9 @@ def picture_hash(file: Multilayer, layer: str | None = None, /) -> Outcome[Conte
             return Error(Fault.of(Reason.ABSENT, file.path, member=COMBINED))
         case found:
             views = sorted(found, key=lambda held: str(file.parts[held.part].get_string_attribute("view")))
-            return file.planes((held, combined_channels(held.channels)) for held in views).map(lambda planes: content_hash(CompletedRender, arrays=planes))
+            return file.planes(held.picked(combined_channels(held.channels)) for held in views).map(lambda planes: content_hash(CompletedRender, arrays=planes))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["CompletedRender", "Consume", "RenderSource", "picture_hash"]
+__all__ = ["CompletedRender", "RenderOrigin", "RenderSource", "picture_hash"]

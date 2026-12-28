@@ -15,12 +15,6 @@ internal import simd
 
 extension Warp {
     @MemberwiseInit(.public) public struct Radial: WarpStep {
-        public static let twirl = Self(turn: .degrees(60))
-        public static let bulge = Self(swell: 0.35)
-        public static let kaleidoscope = Self(radius: 0, mirrors: 3, mirrorAngle: .degrees(90))
-        public static let wound = Self(radius: 0, unrolling: .disc)
-        public static let unrolled = Self(radius: 0, unrolling: .strip)
-
         public var center: UnitPoint = .center
         public var share: Varying = 1
         public var radius: Float = 0.5
@@ -54,8 +48,6 @@ extension Warp {
         public var share: Varying = 1
 
         public func maps(in frame: EffectFrame) -> [WarpMap] { poles.isEmpty ? [] : [WarpMap(poles)] }
-
-        public static func == (lhs: Self, rhs: Self) -> Bool { lhs.share == rhs.share && lhs.poles.elementsEqual(rhs.poles, by: identical) }
     }
 
     @MemberwiseInit(.public) public struct Brush: WarpStep {
@@ -87,8 +79,6 @@ extension Warp {
                 return Laid(offsets: try planes.laid(strokes, over: picture, into: &graph), share: share)
             }
         }
-
-        public static func == (lhs: Self, rhs: Self) -> Bool { lhs.share == rhs.share && lhs.strokes.elementsEqual(rhs.strokes, by: identical) }
     }
 
     @MemberwiseInit(.public) public struct Drag: WarpStep {
@@ -99,7 +89,7 @@ extension Warp {
         }
 
         public var center: UnitPoint = .center
-        public var radius: CGFloat = 64
+        public var radius: EffectLength = 64
         public var strength: CGFloat = 0.85
         public var mode: Mode = .push
         public var falloff: CGFloat = 2
@@ -114,7 +104,7 @@ extension Warp {
             let gain = Float(strength)
             let travel = SIMD2(Float(velocity.dx), Float(velocity.dy)) * (Float(pressure) * gain / side)
             let stroke = Warp_stroke(
-                center: frame.context.interaction.location(resting: center).vector, travel: mode == .push ? travel : .zero, radius: Float(max(frame.context.pixelLength, radius)) / side,
+                center: frame.context.interaction.location(resting: center).vector, travel: mode == .push ? travel : .zero, radius: Float(max(Double(frame.context.pixelLength), frame.points(radius))) / side,
                 pressure: mode == .pinch ? -gain : 0, turn: mode == .twirl ? -Float(turn.radians) * gain : 0, falloff: Float(max(1, falloff)), restored: 0, frozen: 0, resting: 0, reserved: 0)
             return [WarpMap(CollectionOfOne(stroke))]
         }
@@ -137,18 +127,18 @@ extension Warp {
         public var direction: Angle = .zero
         public var spread: Angle = .zero
         public var phase: Double = 0
-        public var rate: Double = 0.8
+        public var cyclesPerSecond: Double = 0.8
         public var decay: Float = 1.8
         public var turn: Angle = .zero
         public var radius: Float = 0.75
-        public var seed: Int32 = 0
+        public var seed: UInt32 = 0
 
-        public var drivers: EffectDriver { rate != 0 ? .clock : [] }
+        public var drivers: EffectDriver { cyclesPerSecond != 0 ? .clock : [] }
 
         internal func record(at time: Double) -> Warp_waves {
             Warp_waves(
                 map: .init(), center: center.vector, wavelength: SIMD2(wavelength.lowerBound, wavelength.upperBound), amplitude: SIMD2(amplitude.lowerBound, amplitude.upperBound), amount: amount,
-                direction: Float(direction.radians), spread: Float(spread.radians), phase: Float(phase - time * rate), decay: max(0, decay), turn: Float(turn.radians), radius: max(0, radius),
+                direction: Float(direction.radians), spread: Float(spread.radians), phase: Float(phase - time * cyclesPerSecond), decay: max(0, decay), turn: Float(turn.radians), radius: max(0, radius),
                 profile: profile, count: min(count, Self.counts.upperBound), seed: metal_seed_parameters(seed: seed, stream: "wave-warp"))
         }
 
@@ -158,36 +148,30 @@ extension Warp {
     }
 
     @MemberwiseInit(.public) public struct Turbulence: WarpStep {
-        public static let heat = Self()
-        public static let underwater = Self(amount: SIMD2(0.015, 0.01275), cell: CGSize(width: 0.23, height: 0.11), rise: 0.045, evolution: 0.24)
-        public static let oldGlass = Self(amount: SIMD2(0.009, 0.00495), cell: CGSize(width: 0.038, height: 0.21), rise: 0, evolution: 0)
-
         public var share: Varying = 1
         public var amount: SIMD2<Float> = SIMD2(0.004, 0.0014)
         public var cell: CGSize = CGSize(width: 0.05, height: 0.022)
-        public var rise: CGFloat = 0.35
-        public var evolution: CGFloat = 0.35
-        public var noise: Noise = Noise()
-        public var seed: Int32 = 0
+        public var noise: Noise = Noise(drift: CGSize(width: 0, height: 0.35), changesPerSecond: 0.35)
+        public var seed: UInt32 = 0
 
         public var edges: Edges { .clamped }
-        public var drivers: EffectDriver { rise != 0 || evolution != 0 || noise.drift != .zero || noise.evolution != 0 ? .clock : [] }
+        public var drivers: EffectDriver { noise.isMoving ? .clock : [] }
 
         public func maps(in frame: EffectFrame) -> [WarpMap] {
             let record = Warp_turbulence(
-                map: .init(), noise: noise.layout(cell: cell, rise: rise, evolution: evolution, time: frame.context.time, seed: metal_seed_parameters(seed: seed, stream: "turbulence")), amount: amount)
+                map: .init(), noise: noise.layout(cell: cell, time: frame.context.time, seed: metal_seed_parameters(seed: seed, stream: "turbulence")), amount: amount)
             return [WarpMap(record)]
         }
     }
 
     @MemberwiseInit(.public) public struct EdgeCurl: WarpStep {
         public var band: Float = 0.18
-        public var curl: CGFloat = 18
+        public var curl: EffectLength = 18
         public var pinch: Float = 0.015
         public var share: Varying = 1
 
         public func maps(in frame: EffectFrame) -> [WarpMap] {
-            let record = Warp_edges(map: .init(), band: min(max(band, .leastNormalMagnitude), 0.5), curl: Float(curl) / frame.bounds.size.extent.min(), pinch: pinch)
+            let record = Warp_edges(map: .init(), band: min(max(band, .leastNormalMagnitude), 0.5), curl: Float(frame.points(curl)) / frame.bounds.size.extent.min(), pinch: pinch)
             return [WarpMap(record)]
         }
     }
@@ -231,12 +215,9 @@ extension Warp {
             let nodes = points.enumerated().map { index, point in SIMD4(point, SIMD2(heights.indices.contains(index) ? heights[index] : 0, 1)) }
             let (texels, farthest) = nodes.withUnsafeBufferPointer { nodes -> ([SIMD4<Float>], SIMD2<Float>) in
                 var mesh = unsafe Warp_mesh(nodes: nodes.baseAddress!, columns: UInt32(columns), rows: UInt32(rows))
-                let count = columns * (2 * rows - 1)
-                let plane = unsafe [SIMD4<Float>](unsafeUninitializedCapacity: count) { texels, written in
-                    unsafe imaging_warp_mesh_plane(&mesh, texels.baseAddress!)
-                    written = count
-                }
-                return unsafe (plane, imaging_warp_mesh_farthest(&mesh))
+                var plane = [SIMD4<Float>](repeating: .zero, count: columns * (2 * rows - 1))
+                let farthest = unsafe imaging_warp_mesh_plane(&mesh, &plane)
+                return (plane, farthest)
             }
             let extent = frame.bounds.size.extent
             return WarpMap(.grid(texels, columns: columns), reading: .landings, farthest: farthest * extent / extent.min(), in: frame)
@@ -260,7 +241,7 @@ extension Warp {
         }
 
         public var source: Source = .field(.clouds(scale: 0.15))
-        public var strength: CGFloat = 14
+        public var strength: EffectLength = 14
         public var axes: SIMD2<Float> = .one
         public var sampleRadius: CGFloat = 1
         public var border: Border = .open
@@ -276,7 +257,7 @@ extension Warp {
         public func maps(in frame: EffectFrame) -> [WarpMap] {
             let side = frame.bounds.size.extent.min()
             let texel = sampleRadius * frame.context.pixelLength
-            let amount = axes * Float(strength)
+            let amount = axes * Float(frame.points(strength))
             let rise = amount * Float(texel) / (side * side)
             let farthest = (simd_abs(amount) + 2 * Float(texel)) / side
             func gain(_ ways: SIMD2<Float>) -> metal_packed_float4x4 { .init(rows: (SIMD4(ways.x, 0, 0, 0), SIMD4(0, ways.y, 0, 0), .zero, SIMD4(0, 0, 0, 1))) }
@@ -317,10 +298,6 @@ extension Warp {
         public var farthest: EffectLength? = nil
         public var border: Border = .open
         public var share: Varying = 1
-
-        public static func == (lhs: Self, rhs: Self) -> Bool {
-            lhs.vectors == rhs.vectors && identical(lhs.field, rhs.field) && (lhs.seconds, lhs.farthest) == (rhs.seconds, rhs.farthest) && (lhs.border, lhs.share) == (rhs.border, rhs.share)
-        }
 
         private func carried(_ texels: [SIMD4<Float>], columns: Int, in frame: EffectFrame) -> WarpMap {
             let extent = frame.bounds.size.extent
@@ -365,17 +342,14 @@ extension motion_field {
 }
 
 extension SurfaceEffect where Self == Warp.Radial {
-    public static var twirl: Self { .twirl }
-    public static var bulge: Self { .bulge }
-    public static var kaleidoscope: Self { .kaleidoscope }
-    public static var polar: Self { .wound }
+    public static var twirl: Self { Self(turn: .degrees(60)) }
+    public static var bulge: Self { Self(swell: 0.35) }
+    public static var kaleidoscope: Self { Self(radius: 0, mirrors: 3, mirrorAngle: .degrees(90)) }
+    public static var polar: Self { Self(radius: 0, unrolling: .disc) }
+    public static var unrolled: Self { Self(radius: 0, unrolling: .strip) }
 }
-extension SurfaceEffect where Self == Warp.Drag { public static var drag: Self { Self() } }
-extension SurfaceEffect where Self == Warp.Waves { public static var waves: Self { Self() } }
+
 extension SurfaceEffect where Self == Warp.Turbulence {
-    public static var heatVibration: Self { .heat }
-    public static var underwater: Self { .underwater }
-    public static var oldGlass: Self { .oldGlass }
+    public static var underwater: Self { Self(amount: SIMD2(0.015, 0.01275), cell: CGSize(width: 0.23, height: 0.11), noise: Noise(drift: CGSize(width: 0, height: 0.045), changesPerSecond: 0.24)) }
+    public static var oldGlass: Self { Self(amount: SIMD2(0.009, 0.00495), cell: CGSize(width: 0.038, height: 0.21), noise: Noise()) }
 }
-extension SurfaceEffect where Self == Warp.EdgeCurl { public static var edgeCurl: Self { Self() } }
-extension SurfaceEffect where Self == Warp.Displacement { public static var displacement: Self { Self() } }

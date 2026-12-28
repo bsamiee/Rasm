@@ -52,17 +52,18 @@ public sealed class ObjectEditsTests(Fixtures fixtures) {
     }
 
     [Fact]
-    public async Task ATypeMismatchAfterAnEditRollsBackTheEarlierObjectAndIdentifiesTheOffender() {
-        (Guid line, Fin<Committed<Seq<Guid>>> outcome, Point3d restored) = await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
-            from point in IO.lift(() => doc.Objects.AddPoint(Point3d.Origin))
+    public async Task ATypeMismatchRollsBackTheEarlierObjectAndCountsTheOffenderAmongSkippedOnes() {
+        (Guid line, Fin<Seq<Guid>> outcome, Point3d restored) = await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
+            from protects in use(static () => new ObjectAttributes { Mode = ObjectMode.Locked })
+            let locked = doc.Objects.AddPoint(new Point3d(1, 0, 0), protects)
+            let point = doc.Objects.AddPoint(Point3d.Origin)
             let line = doc.Objects.AddLine(Point3d.Origin, new Point3d(2, 3, 5))
-            from result in Commits.Record(doc, nameof(ObjectEdits.Edit),
-                ObjectEdits.Edit<Point>(doc, new ObjectTarget.Ids([point, line]), static _ => [Step.Transformed<Point>(Transform.Translation(3, 5, 7))]),
-                new Redraw.Silent()).Try().Run().As()
-            select (line, result, Assert.IsType<Point>(Assert.IsType<PointObject>(doc.Objects.FindId(point)).Geometry).Location)));
+            from result in ObjectEdits.Edit<Point>(doc, new ObjectTarget.Ids([locked, point, line]), static _ => [Step.Transformed<Point>(Transform.Translation(3, 5, 7))])
+                .Try().Run().As()
+            select (line, result, Assert.IsType<PointObject>(doc.Objects.FindId(point)).PointGeometry.Location)));
 
         Fault<RhinoReason> failure = Expect.FailedReason(outcome, RhinoReason.Mismatched);
-        Assert.Equal((line, Some(1)), (Assert.IsType<Guid>(failure.Subject), failure.Index));
+        Assert.Equal((line, Some(2)), (Assert.IsType<Guid>(failure.Subject), failure.Index));
         Assert.Equal(Point3d.Origin, restored);
     }
 
@@ -111,117 +112,90 @@ public sealed class ObjectEditsTests(Fixtures fixtures) {
     // --- [REMOVALS]
 
     [Fact]
-    public async Task ARefusedDeleteReportsEveryProtectedPositionAndRollsBackOnlyItsOwnWrites() {
-        (Fin<Committed<Seq<Guid>>> result, Guid[] before, Guid[] after, uint prior, uint[] undo, bool redo) =
+    public async Task ADeleteReportsEveryProtectedObjectAndTakesThemInOneUndoOnceProtectionIsIgnored() {
+        (Guid[] placed, Fin<Seq<Guid>> refused, bool standing, int records, Seq<Guid> removed, bool gone, ObjectMode[] restored) =
             await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
                 from layer in use(static () => new Layer { Name = "Survey", IsLocked = true })
                 from locked in use(static () => new ObjectAttributes { Mode = ObjectMode.Locked })
                 from hidden in use(static () => new ObjectAttributes { Mode = ObjectMode.Hidden })
                 from protectedLayer in use(() => new ObjectAttributes { LayerIndex = doc.Layers.Add(layer) })
-                from placed in Commits.Record(doc, "Survey points", IO.lift(() => new[] {
+                from placed in Commits.Commit(doc, "Survey points", IO.lift(() => new[] {
                     doc.Objects.AddPoint(Point3d.Origin),
                     doc.Objects.AddPoint(new Point3d(1, 0, 0), locked),
                     doc.Objects.AddPoint(new Point3d(2, 0, 0)),
                     doc.Objects.AddPoint(new Point3d(3, 0, 0), hidden),
                     doc.Objects.AddPoint(new Point3d(4, 0, 0), protectedLayer),
                 }), new Redraw.Silent())
-                from removed in Commits.Record(doc, "Clear survey", ObjectEdits.Remove(doc, new ObjectTarget.Ids(toSeq(placed.Value)), Prune.Delete), new Redraw.Silent())
-                    .Try().Run().As()
-                select (removed, placed.Value, placed.Value.Select(id => Assert.IsType<PointObject>(doc.Objects.FindId(id)).Id).ToArray(),
-                    Assert.IsType<Recording.Own>(placed.Recording).SerialNumber, doc.GetUndoRecords().Select(static row => row.SerialNumber).ToArray(), doc.Redo())));
+                from refused in ObjectEdits.Remove(doc, new ObjectTarget.Ids(toSeq(placed)), Prune.Delete).Try().Run().As()
+                let standing = placed.All(id => doc.Objects.FindId(id) is not null)
+                let records = doc.GetUndoRecords().Length + doc.GetRedoRecords().Length
+                let ids = new[] { placed[3], placed[1] }
+                from removed in ObjectEdits.Remove(doc, new ObjectTarget.Ids(toSeq(ids)), Prune.Delete, ObjectModes.Ignored)
+                let gone = ids.All(id => doc.Objects.FindId(id) is null)
+                from undone in Calls.Accepted(doc.Undo)
+                select (placed, refused, standing, records, removed, gone, ids.Select(id => Assert.IsType<PointObject>(doc.Objects.FindId(id)).Attributes.Mode).ToArray())));
 
-        Assert.Equal(Seq(1, 3, 4).Map(index => (Some(RhinoReason.Declined), Some(index), before[index])),
-            result.RequireFailure().Failures<Fault<RhinoReason>>().Map(static fault => (fault.Reason, fault.Index, Assert.IsType<Guid>(fault.Subject))));
-        Assert.Equal(before, after);
-        Assert.Equal(prior, Assert.Single(undo));
-        Assert.False(redo);
-    }
-
-    [Fact]
-    public async Task PurgeLeavesProtectedObjectsAloneAndReleasesTheOtherSerialsEvenAfterARefusal() {
-        (Fin<Seq<Guid>> result, bool gone, Guid protectedId, Guid retained) = await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
-            from layer in use(static () => new Layer { Name = "Reference", IsLocked = true })
-            from attributes in use(() => new ObjectAttributes { LayerIndex = doc.Layers.Add(layer) })
-            from locked in IO.lift(() => doc.Objects.AddPoint(Point3d.Origin, attributes))
-            from ordinary in IO.lift(() => doc.Objects.AddPoint(new Point3d(3, 2, 1)))
-            let serial = Assert.IsType<PointObject>(doc.Objects.FindId(ordinary)).RuntimeSerialNumber
-            from removed in ObjectEdits.Remove(doc, new ObjectTarget.Ids([locked, ordinary]), Prune.Purge).Try().Run().As()
-            select (removed, doc.Objects.Find(serial) is null, locked, Assert.IsType<PointObject>(doc.Objects.FindId(locked)).Id)));
-
-        Fault<RhinoReason> unfinished = result.RequireFailure().Single<Fault<RhinoReason>>();
-        Fault<RhinoReason> refusal = unfinished.Inner.IfNone(Errors.None).Single<Fault<RhinoReason>>();
-        Assert.Equal(Some(RhinoReason.Unfinished), unfinished.Reason);
-        Assert.Equal((Some(RhinoReason.Declined), Some(0), protectedId), (refusal.Reason, refusal.Index, Assert.IsType<Guid>(refusal.Subject)));
+        Assert.Equal(Seq(1, 3, 4).Map(index => (Some(RhinoReason.Declined), Some(index), placed[index])),
+            refused.RequireFailure().Failures<Fault<RhinoReason>>().Map(static fault => (fault.Reason, fault.Index, Assert.IsType<Guid>(fault.Subject))));
+        Assert.Equal((true, 1), (standing, records));
+        Assert.Equal([placed[3], placed[1]], removed);
         Assert.True(gone);
-        Assert.Equal(protectedId, retained);
-    }
-
-    [Fact]
-    public async Task AnExplicitOverrideDeletesInTargetOrderAndOneUndoRestoresBothProtectedModes() {
-        (Guid[] order, Seq<Guid> removed, bool absent, ObjectMode[] restored) = await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
-            from locked in use(static () => new ObjectAttributes { Mode = ObjectMode.Locked })
-            from hidden in use(static () => new ObjectAttributes { Mode = ObjectMode.Hidden })
-            from first in IO.lift(() => doc.Objects.AddPoint(Point3d.Origin, locked))
-            from second in IO.lift(() => doc.Objects.AddPoint(new Point3d(1, 0, 0), hidden))
-            let ids = new[] { second, first }
-            from deleted in Commits.Record(doc, "Remove references",
-                ObjectEdits.Remove(doc, new ObjectTarget.Ids(toSeq(ids)), Prune.Delete, ObjectModes.Ignored), new Redraw.Silent())
-            let absent = ids.All(id => doc.Objects.FindId(id) is null)
-            from undone in Calls.Accepted(doc.Undo)
-            select (ids, deleted.Value, absent, ids.Select(id => Assert.IsType<PointObject>(doc.Objects.FindId(id)).Attributes.Mode).ToArray())));
-
-        Assert.Equal(order, removed);
-        Assert.True(absent);
         Assert.Equal([ObjectMode.Hidden, ObjectMode.Locked], restored);
     }
 
     [Fact]
-    public async Task AnUnresolvedIdPreventsEvenAnEarlierIrreversiblePurge() {
+    public async Task APurgeTakesNothingBesideAnUnknownIdAndLeavesOnlyProtectedObjects() {
         Guid missing = Guid.NewGuid();
-        (Guid id, Fin<Seq<Guid>> result, Guid survivor) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-            from id in IO.lift(() => doc.Objects.AddPoint(Point3d.Origin))
-            from result in ObjectEdits.Remove(doc, new ObjectTarget.Ids([id, missing]), Prune.Purge, ObjectModes.Ignored).Try().Run().As()
-            select (id, result, Assert.IsType<PointObject>(doc.Objects.FindId(id)).Id)));
+        (Fin<Seq<Guid>> unknown, bool standing, Fin<Seq<Guid>> partial, bool gone, Guid locked, bool kept) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+            from layer in use(static () => new Layer { Name = "Reference", IsLocked = true })
+            from attributes in use(() => new ObjectAttributes { LayerIndex = doc.Layers.Add(layer) })
+            let locked = doc.Objects.AddPoint(Point3d.Origin, attributes)
+            let ordinary = doc.Objects.AddPoint(new Point3d(3, 2, 1))
+            let serial = doc.Objects.FindId(ordinary).RuntimeSerialNumber
+            from unknown in ObjectEdits.Remove(doc, new ObjectTarget.Ids([ordinary, missing]), Prune.Purge, ObjectModes.Ignored).Try().Run().As()
+            let standing = doc.Objects.Find(serial) is not null
+            from partial in ObjectEdits.Remove(doc, new ObjectTarget.Ids([locked, ordinary]), Prune.Purge).Try().Run().As()
+            select (unknown, standing, partial, doc.Objects.Find(serial) is null, locked, doc.Objects.FindId(locked) is not null)));
 
-        Fault<RhinoReason> fault = Expect.FailedReason(result, RhinoReason.Missing);
-        Assert.Equal(Some(1), fault.Index);
-        Assert.Equal(missing, Assert.IsType<Guid>(fault.Subject));
-        Assert.Equal(id, survivor);
+        Fault<RhinoReason> absent = Expect.FailedReason(unknown, RhinoReason.Missing);
+        Assert.Equal((Some(1), missing, true), (absent.Index, Assert.IsType<Guid>(absent.Subject), standing));
+        Fault<RhinoReason> unfinished = partial.RequireFailure().Single<Fault<RhinoReason>>();
+        Fault<RhinoReason> refusal = unfinished.Inner.IfNone(Errors.None).Single<Fault<RhinoReason>>();
+        Assert.Equal(Some(RhinoReason.Unfinished), unfinished.Reason);
+        Assert.Equal((Some(RhinoReason.Declined), Some(0), locked), (refusal.Reason, refusal.Index, Assert.IsType<Guid>(refusal.Subject)));
+        Assert.Equal((true, true), (gone, kept));
     }
 
     // --- [SECTIONS]
 
     [Fact]
-    public async Task ASectionAcrossTwoSolidsReturnsTheirDistinctPerimetersInTargetOrderAndLeavesTheActiveDocumentInPlace() {
+    public async Task ASectionAcrossTwoSolidsReturnsTheirPerimetersInTargetOrderAndLeavesTheActiveDocumentInPlace() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         (uint? before, double[] lengths, uint? after) = await RhinoHost.RunAsync((
             from first in use(static () => Brep.CreateFromBox(new BoundingBox(0, 0, -1, 2, 3, 1)))
             from second in use(static () => Brep.CreateFromBox(new BoundingBox(5, 0, -1, 10, 7, 1)))
-            let one = doc.Objects.AddBrep(first)
-            let two = doc.Objects.AddBrep(second)
+            let ids = Seq(doc.Objects.AddBrep(second), doc.Objects.AddBrep(first))
             let prior = RhinoDoc.ActiveDoc?.RuntimeSerialNumber
-            from cuts in ObjectEdits.Sections(doc, new ObjectTarget.Ids([two, one]), Plane.WorldXY, nameof(Plane.WorldXY))
-            let restored = RhinoDoc.ActiveDoc?.RuntimeSerialNumber
-            select (prior, cuts.Map(static cut => Assert.IsType<Curve>(cut.Geometry, exactMatch: false).GetLength()).ToArray(), restored)).Bracket().OnMainThread);
+            from cuts in ObjectEdits.Sections(doc, new ObjectTarget.Ids(ids), Plane.WorldXY, nameof(Plane.WorldXY))
+            select (prior, cuts.Map(static cut => double.Round(Assert.IsType<Curve>(cut.Geometry, exactMatch: false).GetLength(), 3)).ToArray(),
+                RhinoDoc.ActiveDoc?.RuntimeSerialNumber)).Bracket().OnMainThread);
 
         Assert.Equal(before, after);
-        Assert.Equal(2, lengths.Length);
-        Assert.Equal(24d, lengths[0], ModelGrid.Model.Absolute);
-        Assert.Equal(10d, lengths[1], ModelGrid.Model.Absolute);
+        Assert.Equal([24d, 10d], lengths);
     }
 
     [Fact]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     public async Task ASectionOfADocumentOtherThanTheActiveOneRefusesBeforeCutting() {
-        _ = await fixtures.TakeAsync(RhinoHost.Document);
-        (uint serial, bool apart, Fin<Seq<GeometryPair>> outcome) = await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
+        RhinoDoc active = await fixtures.TakeAsync(RhinoHost.Document);
+        (uint serial, uint? inFront, Fin<Seq<GeometryPair>> outcome) = await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
             from solid in use(static () => Brep.CreateFromBox(new BoundingBox(0, 0, -1, 2, 3, 1)))
             let id = doc.Objects.AddBrep(solid)
-            let apart = RhinoDoc.ActiveDoc is not null && RhinoDoc.ActiveDoc.RuntimeSerialNumber != doc.RuntimeSerialNumber
+            let inFront = RhinoDoc.ActiveDoc?.RuntimeSerialNumber
             from outcome in ObjectEdits.Sections(doc, new ObjectTarget.Ids([id]), Plane.WorldXY, nameof(Plane.WorldXY)).Try().Run().As()
-            select (doc.RuntimeSerialNumber, apart, outcome)));
+            select (doc.RuntimeSerialNumber, inFront, outcome)));
 
-        Assert.True(apart);
+        Assert.Equal(active.RuntimeSerialNumber, inFront);
         Assert.Equal(serial, Assert.IsType<uint>(Expect.FailedReason(outcome, RhinoReason.Unavailable).Subject));
     }
 }

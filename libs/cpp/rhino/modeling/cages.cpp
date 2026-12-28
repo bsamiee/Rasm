@@ -21,6 +21,7 @@
 
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/overloaded.hpp"
+#include "data/outcomes/requirements.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "morphs.h"
 #include "rhino/arguments.hpp"
@@ -33,8 +34,10 @@
 #include "rhino/geometry.hpp"
 
 using data::outcomes::borrowed;
+using data::outcomes::build_from;
 using data::outcomes::each;
 using data::outcomes::Overloaded;
+using data::outcomes::require;
 using data::outcomes::traverse;
 
 namespace rhino::modeling {
@@ -69,27 +72,25 @@ auto each_control(const rhino_cage& cage, auto coordinates, auto visit) -> std::
     const auto& [r, s, _] = cage.cv_count;
     return each(std::views::indices(static_cast<int>(coordinates.size() / coordinates_per_point)), [&](int index) {
         const auto point = coordinates.subspan(static_cast<std::size_t>(index) * coordinates_per_point, coordinates_per_point);
-        return values::require(visit(index % r, index / r % s, index / r / s, ON::homogeneous_rational, point.data()), values::Rhino_error::failed);
+        return require(visit(index % r, index / r % s, index / r / s, ON::homogeneous_rational, point.data()), values::Rhino_error::failed);
     });
 }
 
 auto write_cage(ON_NurbsCage& target, const rhino_cage_definition& definition) -> std::expected<void, values::Rhino_error> {
     const auto& cage = definition.cage;
     const auto capacity = values::product_of(cage.cv_count, int{coordinates_per_point}).and_then([&cage](int size) {
-        return values::require(std::ranges::min(cage.order) >= 2 && std::ranges::equal(cage.order, cage.cv_count, std::ranges::less_equal{}), values::Rhino_error::invalid).transform([size] {
-            return size;
-        });
+        return require(std::ranges::min(cage.order) >= 2 && std::ranges::equal(cage.order, cage.cv_count, std::ranges::less_equal{}), values::Rhino_error::invalid).transform([size] { return size; });
     });
-    return values::build_from(
+    return build_from(
         [&](int size, std::span<const double> points, std::span<const double> knots) {
             const auto offsets = knot_offsets(cage);
             const auto weights = points | std::views::drop(coordinates_per_point - 1U) | std::views::stride(coordinates_per_point);
             const auto& [order0, order1, order2] = cage.order;
             const auto& [r, s, t] = cage.cv_count;
-            return values::require(std::cmp_equal(points.size(), size) && knots.size() == offsets.back(), values::Rhino_error::mismatched)
+            return require(std::cmp_equal(points.size(), size) && knots.size() == offsets.back(), values::Rhino_error::mismatched)
                 .and_then([&] {
                     const bool rational = std::ranges::any_of(weights, std::bind_back(std::not_equal_to{}, 1.0));
-                    return values::require(target.Create(int{axes.size()}, rational, order0, order1, order2, r, s, t), values::Rhino_error::out_of_memory);
+                    return require(target.Create(int{axes.size()}, rational, order0, order1, order2, r, s, t), values::Rhino_error::out_of_memory);
                 })
                 .and_then([&] { return each_control(cage, points, [&target](auto... at) { return target.SetCV(at...); }); })
                 .and_then([&] {
@@ -97,7 +98,7 @@ auto write_cage(ON_NurbsCage& target, const rhino_cage_definition& definition) -
                         const auto& [along, first, last] = axis;
                         std::ranges::copy(knots.subspan(first, last - first), along);
                     });
-                    return values::require(target.IsValid(), values::Rhino_error::invalid);
+                    return require(target.IsValid(), values::Rhino_error::invalid);
                 });
         },
         capacity,
@@ -114,7 +115,7 @@ auto frame_of(const ON_NurbsCage& cage) -> std::expected<ON_Xform, values::Rhino
     const auto origin = corner(0, 0, 0);
     const auto [along_r, along_s, along_t] = std::array{cage.Domain(0), cage.Domain(1), cage.Domain(2)};
     ON_Xform world_to_unit{origin, corner(r - 1, 0, 0) - origin, corner(0, s - 1, 0) - origin, corner(0, 0, t - 1) - origin};
-    return values::require(world_to_unit.Invert(), values::Rhino_error::invalid).transform([&] {
+    return require(world_to_unit.Invert(), values::Rhino_error::invalid).transform([&] {
         return ON_Xform::TranslationTransformation(along_r.Min(), along_s.Min(), along_t.Min()) * ON_Xform::DiagonalTransformation(along_r.Length(), along_s.Length(), along_t.Length())
                * world_to_unit;
     });
@@ -123,7 +124,7 @@ auto frame_of(const ON_NurbsCage& cage) -> std::expected<ON_Xform, values::Rhino
 auto read_cage(const ON_NurbsCage& cage, const ON_Xform& world_to_parameter) -> std::expected<Lattice, values::Rhino_error> {
     const auto& [r, s, t] = cage.m_cv_count;
     Lattice read{.cage = {.world_to_parameter = std::bit_cast<rhino_xform>(world_to_parameter), .order = {cage.Order(0), cage.Order(1), cage.Order(2)}, .cv_count = {r, s, t}}};
-    return values::require(std::cmp_equal(cage.Dimension(), axes.size()) && cage.IsValid(), values::Rhino_error::invalid)
+    return require(std::cmp_equal(cage.Dimension(), axes.size()) && cage.IsValid(), values::Rhino_error::invalid)
         .and_then([&] { return values::product_of(read.cage.cv_count, int{coordinates_per_point}); })
         .and_then([&](int capacity) {
             read.points.resize(static_cast<std::size_t>(capacity));
@@ -142,8 +143,8 @@ auto archived_localizers(std::span<const std::reference_wrapper<const ON_Localiz
     const auto write = [rows] {
         ON_Write3dmBufferArchive archive{0U, 0U, ON_BinaryArchive::CurrentArchiveVersion(), ON::Version()};
         return values::bounded_count<int>(rows.size())
-            .and_then([&](int count) { return values::require(archive.WriteInt(count), values::Rhino_error::failed); })
-            .and_then([&] { return each(rows, [&](const ON_Localizer& row) { return values::require(row.Write(archive), values::Rhino_error::failed); }); })
+            .and_then([&](int count) { return require(archive.WriteInt(count), values::Rhino_error::failed); })
+            .and_then([&] { return each(rows, [&](const ON_Localizer& row) { return require(row.Write(archive), values::Rhino_error::failed); }); })
             .and_then([&] { return values::elements_of(static_cast<const std::uint8_t*>(archive.Buffer()), archive.SizeOfArchive()); })
             .and_then([](std::span<const std::uint8_t> bytes) static { return values::simple_array_of(bytes); });
     };
@@ -154,9 +155,9 @@ auto restore_localizers(ON_MorphControl& control, std::span<const std::uint8_t> 
     const auto read = [&] {
         ON_Read3dmBufferArchive archive{bytes.size(), bytes.data(), false, ON_BinaryArchive::CurrentArchiveVersion(), ON::Version()};
         int count{};
-        return values::require(archive.ReadInt(&count) && count >= 0 && std::cmp_less_equal(count, bytes.size()) && (count == 0 || control.m_localizers.Reserve(static_cast<std::size_t>(count))),
+        return require(archive.ReadInt(&count) && count >= 0 && std::cmp_less_equal(count, bytes.size()) && (count == 0 || control.m_localizers.Reserve(static_cast<std::size_t>(count))),
             values::Rhino_error::invalid)
-            .and_then([&] { return each(std::views::indices(count), [&](int) { return values::require(control.m_localizers.AppendNew().Read(archive), values::Rhino_error::invalid); }); });
+            .and_then([&] { return each(std::views::indices(count), [&](int) { return require(control.m_localizers.AppendNew().Read(archive), values::Rhino_error::invalid); }); });
     };
     return bytes.empty() ? std::expected<void, values::Rhino_error>{} : read();
 }
@@ -222,22 +223,22 @@ auto add_localizer(ON_MorphControl& control, const rhino_localizer& localizer) -
                 }
             });
     };
-    return values::require(ON_IsValid(support) && support >= 0.0 && ON_IsValidPositiveNumber(falloff) && ON_IsValid(support + falloff), values::Rhino_error::invalid)
+    return require(ON_IsValid(support) && support >= 0.0 && ON_IsValidPositiveNumber(falloff) && ON_IsValid(support + falloff), values::Rhino_error::invalid)
         .and_then(add)
-        .and_then([](bool accepted) static { return values::require(accepted, values::Rhino_error::invalid); });
+        .and_then([](bool accepted) static { return require(accepted, values::Rhino_error::invalid); });
 }
 
 // --- [CONTROLS]
 
 template <std::derived_from<ON_Geometry> Geometry>
 auto pair_guides(const rhino_control_pair& pair, auto& origin, auto& target, std::span<ON_Interval> domains, auto whole) -> std::expected<void, values::Rhino_error> {
-    return values::build_from(
+    return build_from(
         [&](const Geometry& from, const Geometry& to, std::span<const rhino_interval> given) {
             const auto stated = given | std::views::transform([](const rhino_interval& domain) static { return std::bit_cast<ON_Interval>(domain); });
-            return values::require(given.empty() || given.size() == domains.size(), values::Rhino_error::mismatched)
+            return require(given.empty() || given.size() == domains.size(), values::Rhino_error::mismatched)
                 .and_then([&] {
-                    return values::require(std::ranges::all_of(stated, [](const ON_Interval& domain) static { return domain.IsValid() && domain.IsIncreasing(); }) && from.GetNurbForm(origin) != 0
-                                               && to.GetNurbForm(target) != 0,
+                    return require(std::ranges::all_of(stated, [](const ON_Interval& domain) static { return domain.IsValid() && domain.IsIncreasing(); }) && from.GetNurbForm(origin) != 0
+                                       && to.GetNurbForm(target) != 0,
                         values::Rhino_error::invalid);
                 })
                 .transform([&] {
@@ -279,11 +280,11 @@ auto shape_control(ON_MorphControl& control, const rhino_control_definition& def
 
 auto create_control(const rhino_control_definition& definition) -> std::expected<std::unique_ptr<ON_MorphControl>, values::Rhino_error> {
     auto made = std::make_unique<ON_MorphControl>();
-    return values::build_from(
+    return build_from(
         [&](double tolerance, std::span<const rhino_localizer> localizers, std::span<const std::uint8_t> opaque) {
             made->m_sporh_tolerance = tolerance;
             return shape_control(*made, definition)
-                .and_then([&] { return values::require(made->IsValid(), values::Rhino_error::invalid); })
+                .and_then([&] { return require(made->IsValid(), values::Rhino_error::invalid); })
                 .and_then([&] { return restore_localizers(*made, opaque); })
                 .and_then([&] { return each(localizers, [&](const rhino_localizer& row) { return add_localizer(*made, row); }); })
                 .transform([&] { return std::move(made); });

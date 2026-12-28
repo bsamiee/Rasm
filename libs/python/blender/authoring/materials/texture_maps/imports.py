@@ -1,13 +1,15 @@
-"""Command that shades the active object with texture files."""
+"""Commands that make a material from picture files: a texture set as it is, or one that repeats from pictures of a surface."""
 
+from collections.abc import Generator, Iterable
 from contextlib import ExitStack
 from functools import partial
 from itertools import takewhile
 from pathlib import Path
-from typing import Annotated, Final
+from typing import Annotated
 
 import bpy
-from expression import Ok, option
+from expression import Ok
+from expression.collections import seq
 import msgspec
 
 from rasm.addons.addon import Addon
@@ -18,17 +20,22 @@ from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.rna.conditions import ACTIVE_OBJECT
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
+from rasm.image_data.images import IMAGE_EXTENSIONS
+from rasm.materials.baking.surfaces import install_maps
+from rasm.materials.designs.materials import active_item, scene_unit
+from rasm.materials.designs.trees import NAMESPACE
 from rasm.materials.slots import assign_material
 from rasm.materials.surfaces.outputs import install_surface
 from rasm.materials.texture_maps.sets import Textured
 from rasm.nodes.trees.editing import emptied
-from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.faults import Outcome
 from rasm.records.names import label, words
+from rasm.records.progress import chained, continued
 from rasm.records.transactions import commit
-
-# --- [VALUES] ---------------------------------------------------------------------------
-
-_IMAGE_EXTENSIONS: Final[tuple[str, ...]] = tuple(sorted(bpy.path.__dict__["extensions_image"]))
+from rasm.textures.materials.maps import MaterialMaps
+from rasm.textures.materials.texture_sets import TextureSet
+from rasm.textures.synthesis.exemplars import Exemplar
+from rasm.textures.synthesis.solver import Synthesis
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -54,7 +61,48 @@ class TextureImport(bpy.types.PropertyGroup):
     midlevel: Annotated[float, bpy.props.FloatProperty(name="Midlevel", description="Texture value at rest", default=0.5)]
 
 
+class RepeatingTile(bpy.types.PropertyGroup):
+    """What the pictures show, and the tile made from them."""
+
+    width: Annotated[
+        float, bpy.props.FloatProperty(name="Picture Width", description="Length of the surface the pictures show from left to right", subtype="DISTANCE", min=0.0001, soft_max=10.0, default=1.0)
+    ]
+    size: Annotated[
+        tuple[float, float],
+        bpy.props.FloatVectorProperty(name="Tile Size", description="Width and height after which the material repeats", size=2, subtype="XYZ_LENGTH", min=0.0001, soft_max=20.0, default=(2.0, 2.0)),
+    ]
+    use_whole_repeats: Annotated[
+        bool, bpy.props.BoolProperty(name="Whole Courses", description="Take the nearest size that holds whole bricks, tiles or threads, so none is cut where the material repeats", default=True)
+    ]
+    texels: Annotated[int, bpy.props.IntProperty(name="Texels", description="Texels on the longer side, fewer where the pictures hold less detail", min=64, soft_min=512, max=16384, default=4096)]
+    evened: Annotated[
+        float,
+        bpy.props.FloatProperty(
+            name="Even Light Past",
+            description="Take out changes in brightness wider than this, as light falling across a photograph. 0 keeps the brightness as it is",
+            subtype="DISTANCE",
+            min=0.0,
+            default=0.0,
+        ),
+    ]
+    effort: Annotated[float, bpy.props.FloatProperty(name="Effort", description="Times each patch is tried again in search of a better fit", min=0.0, soft_max=10.0, default=3.0)]
+    seed: Annotated[int, bpy.props.IntProperty(name="Seed", description="Another number lays the patches another way", min=0)]
+
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _shared_name(paths: Iterable[Path], /) -> str:
+    """Words the names of some files open with, blank where they share none."""
+    shared = takewhile(lambda row: len(set(row)) == 1, zip(*(words(path.stem) for path in paths), strict=False))
+    return " ".join(first for first, *_ in shared)
+
+
+def _unmatched(paths: Iterable[Path], /) -> tuple[Report, ...]:
+    return tuple(("INFO", f"{path.name} matches no map kind") for path in paths)
+
+
+# --- [TEXTURE_SETS]
 
 
 def _texture_controls(layout: bpy.types.UILayout, context: bpy.types.Context, setup: TextureImport, _addon: Addon, /) -> None:
@@ -76,42 +124,80 @@ def _texture_controls(layout: bpy.types.UILayout, context: bpy.types.Context, se
     relief.prop(setup, "midlevel")
 
 
-@Operator.of(TextureImport, condition=ACTIVE_OBJECT, invoke=OpenFiles[TextureImport](extensions=lambda _: _IMAGE_EXTENSIONS), draw=_texture_controls)
+@Operator.of(TextureImport, condition=ACTIVE_OBJECT, invoke=OpenFiles[TextureImport](extensions=lambda _: IMAGE_EXTENSIONS), draw=_texture_controls)
 def import_texture_set(call: Call[TextureImport]) -> Outcome[OperatorResult]:
     """Shade the active object with the texture files chosen, a new material named by the words their names share."""
 
-    def assigned(setup: Textured, unmatched: tuple[Path, ...]) -> Outcome[OperatorResult]:
-        if not setup.maps:
+    def assigned(found: Textured, unmatched: tuple[Path, ...]) -> Outcome[OperatorResult]:
+        if not found.maps:
             return Ok(Cancelled(reason="No chosen file matches a map kind"))
-
         form = call.properties
-        setup = msgspec.structs.replace(
-            setup,
-            openpbr=form.openpbr,
-            projection="BOX" if form.projection == "BOX" else "FLAT",
-            projection_blend=form.projection_blend,
-            uv_map=form.uv_map,
-            repeat=(form.repeat[0], form.repeat[1]),
-            opacity_channel="Alpha" if form.opacity_channel == "Alpha" else "Color",
-            displacement_scale=form.displacement_scale if form.deform else None,
-            midlevel=form.midlevel,
-        )
-        notes: tuple[Report, ...] = tuple(("INFO", f"{path.name} matches no map kind") for path in unmatched)
-        shared = takewhile(lambda row: len(set(row)) == 1, zip(*(words(path.stem) for path in call.paths if path not in unmatched), strict=False))
-        name = " ".join(first for first, *_ in shared) or label(setup.ownership.key)
+        chosen = {name: getattr(form, name) for name in ("openpbr", "projection", "projection_blend", "uv_map", "opacity_channel", "midlevel")}
+        setup = msgspec.structs.replace(found, **chosen, repeat=(form.repeat[0], form.repeat[1]), displacement_scale=form.displacement_scale if form.deform else None)
+        name = _shared_name(path for path in call.paths if path not in unmatched) or label(setup.ownership.key)
 
         def shaded(rollback: ExitStack, item: bpy.types.Object, /) -> Outcome[None]:
             made = setup.ownership.acquire(call.addon.manifest.id, lambda: bpy_call(name, bpy.data.materials.new, name).bind(emptied), scope=rollback)
-            surfaced = made.bind(lambda material: install_surface(material, setup.outputs(), call.addon.manifest.id, scope=rollback))
+            surfaced = made.bind(lambda material: install_surface(material, setup.outputs(), call.addon.manifest.id, method="BOTH" if form.deform else None, scope=rollback))
             return surfaced.bind(partial(assign_material, rollback, item))
 
         with ExitStack() as rollback:
-            item = option.of_optional(call.context.active_object).to_result_with(lambda: Fault.of(Reason.ABSENT, call.context, member="active_object"))
-            return commit(item.bind(partial(shaded, rollback)).map(lambda _: Finished(reports=notes)), rollback)
+            return commit(active_item(call.context).bind(partial(shaded, rollback)).map(lambda _: Finished(reports=_unmatched(unmatched))), rollback)
 
     return Textured.from_paths(call.paths).bind(lambda found: assigned(*found))
 
 
+# --- [REPEATING_TILES]
+
+
+def _tile_controls(layout: bpy.types.UILayout, _context: bpy.types.Context, form: RepeatingTile, _addon: Addon, /) -> None:
+    layout.use_property_split = True
+    seq.iter(partial(layout.prop, form))(("width", "size", "use_whole_repeats", "texels", "evened", "effort", "seed"))
+
+
+def _exemplar(paths: tuple[Path, ...], width: float, evened: float, /) -> Outcome[tuple[Exemplar, tuple[Path, ...]]]:
+    """Reads the pictures of a surface `width` meters across, with the files whose names tell no map."""
+
+    def sized(textures: TextureSet, /) -> Outcome[tuple[Exemplar, tuple[Path, ...]]]:
+        columns, rows = textures.native
+        return msgspec.structs.replace(textures, size=(width, width * rows / columns)).maps().map(lambda maps: (Exemplar(maps=maps, evened=evened or None), textures.unmatched))
+
+    return TextureSet.read(paths).bind(sized)
+
+
+@Operator.of(RepeatingTile, condition=ACTIVE_OBJECT, invoke=OpenFiles[RepeatingTile](extensions=lambda _: IMAGE_EXTENSIONS), draw=_tile_controls, icon="TEXTURE")
+def make_repeating_material(call: Call[RepeatingTile]) -> Generator[float, None, Outcome[OperatorResult]]:
+    """Makes a material that repeats without a seam from a photograph or a scanned set of maps, in the active slot of the active object."""
+    form, paths = call.properties, call.paths
+    whole, texels, effort, seed = form.use_whole_repeats, form.texels, form.effort, form.seed
+    (across, down), width, evened = form.size, form.width, form.evened
+    name = _shared_name(paths) or paths[0].stem
+
+    def shown(item: bpy.types.Object, unmatched: tuple[Path, ...], maps: MaterialMaps, /) -> Generator[float, None, Outcome[OperatorResult]]:
+        worn = yield from install_maps(bpy.context, maps, item, name=name, into=name, namespace=NAMESPACE)
+        return worn.map(lambda _: Finished(reports=(_measured(maps), *_unmatched(unmatched))))
+
+    def solved(item: bpy.types.Object, unit: float, held: tuple[Exemplar, tuple[Path, ...]], /) -> Generator[float, None, Outcome[OperatorResult]]:
+        exemplar, unmatched = held
+        size = across * unit, down * unit
+        plan = Synthesis(size=size, whole=whole, pitch=max(exemplar.pitch, max(size) / texels), effort=effort, seed=seed).solve((exemplar,))
+        return (yield from chained(chained(plan, lambda laid: laid.raster().reading(), share=0.8), partial(shown, item, unmatched), share=0.95))
+
+    def made(item: bpy.types.Object, /) -> Generator[float, None, Outcome[OperatorResult]]:
+        unit = scene_unit(call.context)
+        yield 0.0
+        return (yield from continued(_exemplar(paths, width * unit, evened * unit), partial(solved, item, unit)))
+
+    return (yield from continued(active_item(call.context), made))
+
+
+def _measured(maps: MaterialMaps, /) -> Report:
+    """States the size a tile came out at, which whole courses decide."""
+    rows, columns = maps.extent
+    pitch = maps.pitch or 0.0
+    return "INFO", f"The tile repeats every {columns * pitch:.3g} by {rows * pitch:.3g} m, in {columns} by {rows} texels"
+
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["import_texture_set"]
+__all__ = ["import_texture_set", "make_repeating_material"]

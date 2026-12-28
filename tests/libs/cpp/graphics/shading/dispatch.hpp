@@ -94,7 +94,7 @@ private:
                 }};
             }) | std::ranges::to<std::vector>();
             return std::conditional_t<(Cases.size() > 1U), Probe_samples<Output, Cases>, std::vector<Output>>{test::metal::checked(
-                harness_.run(steps).and_then([&](const auto&) { return harness_.read<Output>(output); }))};
+                harness_.run(steps).and_then([&] { return harness_.read<Output>(output); }))};
         }
     }
 

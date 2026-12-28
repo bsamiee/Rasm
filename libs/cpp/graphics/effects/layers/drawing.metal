@@ -8,8 +8,9 @@
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/textures.h"
+#include "indicators.h"
 #include "ink.h"
-#include "interface.h"
 #include "tube.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -24,14 +25,33 @@ struct Placed_layer {
     metal::texture2d<float> picture;
     float4 rectangle;
     float share;
+    float pixel;
+    metal_wrap_mode_code across;
+    metal_wrap_mode_code down;
+
+    auto covers(const float2 at) const -> float2 { return metal::saturate(0.5F + metal::min(at - rectangle.xy, rectangle.xy + rectangle.zw - at) / pixel); }
+
+    auto read(const float2 at, const metal_wrap_mode_code beside, const metal_wrap_mode_code below) const -> float4 {
+        const float2 size = float2(texture_extent(picture));
+        const float2 texels = pixel * size / rectangle.zw;
+        const float2 point = (at - rectangle.xy) / rectangle.zw * size;
+        const auto gathered = [&] { return anisotropic(picture, point, metal::float2x2(float2(texels.x, 0.0F), float2(0.0F, texels.y)), beside, below); };
+        return metal::all(texels <= 1.0F) ? trilinear(picture, point, 0.0F, beside, below) : gathered();
+    }
 
     auto sample(const float2 at) const -> float4 {
-        constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-        return share > 0.0F ? share * picture.sample(linear, (at - rectangle.xy) / rectangle.zw) : float4(0.0F);
+        const float2 shown = covers(at);
+        return share > 0.0F ? share * shown.x * shown.y * read(at, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp) : float4(0.0F);
     }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline auto held(const Site, const Placed_layer layer, const float2 at) -> float4 {
+    const auto beyond = [&](const metal_wrap_mode_code wrap) { return wrap == metal_wrap_mode_code_black ? metal_wrap_mode_code_clamp : wrap; };
+    const float2 shown = metal::select(float2(1.0F), layer.covers(at), bool2(layer.across == metal_wrap_mode_code_black, layer.down == metal_wrap_mode_code_black));
+    return layer.share > 0.0F ? layer.share * shown.x * shown.y * layer.read(at, beyond(layer.across), beyond(layer.down)) : float4(0.0F);
+}
 
 [[gnu::always_inline]] static inline auto softened(const Layer_site<Placed_layer> at, const float2 place, const metal::float2x2 spread) -> float4 {
     return at.layer.share > 0.0F ? blurs::gathered(at.clamped_linear(), place, spread, at.site.reads, at.site.draw()) : float4(0.0F);
@@ -50,7 +70,6 @@ INSTANTIATE_EFFECT(effect_layer_bleed);
 INSTANTIATE_EFFECT(effect_background_points);
 INSTANTIATE_EFFECT(effect_background_ornament);
 INSTANTIATE_EFFECT(imaging_density_picture);
-INSTANTIATE_EFFECT(imaging_ornament_picture);
 INSTANTIATE_EFFECT(effect_background_studio);
 INSTANTIATE_EFFECT(effect_background_curtains);
 INSTANTIATE_EFFECT(effect_background_silk);
@@ -92,6 +111,6 @@ INSTANTIATE_EFFECT(effect_spotlight);
     const effect_layer_body body = *record;
     const Site site{group.rectangle, in.point, canvas.pixel, canvas.encoding, image, float4(0.0F), colors + group.first_color, step_after<effect_layer_body>(record)};
     const auto held = [&] { return edge_of(body.outline, site, site.items<effect_layer_region>(), body.regions).contour.area(float2(site.pixel)); };
-    const Placed_layer layer{picture, group.rectangle, metal::is_null_texture(picture) ? 0.0F : held()};
+    const Placed_layer layer{picture, group.rectangle, metal::is_null_texture(picture) ? 0.0F : held(), canvas.pixel, group.across, group.down};
     return group.opacity * stored(site, drawn(body, layered(site, layer)));
 }

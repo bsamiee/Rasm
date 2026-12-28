@@ -2,7 +2,7 @@ using System.Globalization;
 using Darkroom.Grading;
 using Darkroom.Looks;
 using Darkroom.Output.Formats;
-using Darkroom.Queue.Planning;
+using Darkroom.Queue;
 using Humanizer;
 using Humanizer.Configuration;
 using Humanizer.Localisation;
@@ -20,6 +20,7 @@ using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render;
+using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI;
 using Rasm.Skia;
 using Rhino;
@@ -54,15 +55,13 @@ internal static class Wording {
                 .IfNone(() => Write(format.Culture, "Undo.Effect.Changed", ("name", effect.Kind.Name))),
         };
 
-    public static string Undo(LookEdit edit, LookLibrary looks, CultureInfo culture)
-        => edit switch {
-            LookEdit.Saved { Look: var look } => Write(culture, "Undo.Look.Kept", ("name", look.Name)),
-            LookEdit.Updated { Look: var id } => Write(culture, "Undo.Look.Updated", ("name", Name(looks, id, culture))),
-            LookEdit.Arranged { Look: var id } => Write(culture, "Undo.Look.Arranged", ("name", Name(looks, id, culture))),
-            LookEdit.Renamed { Name: var name } => Write(culture, "Undo.Look.Renamed", ("name", name)),
-            LookEdit.Moved { Look: var id, Place: var place } => Write(culture, "Undo.Look.Moved", ("name", Name(looks, id, culture)), ("place", Place(place, culture))),
-            LookEdit.Deleted { Look: var id } => Write(culture, "Undo.Look.Deleted", ("name", Name(looks, id, culture))),
-        };
+    public static string Undo(Option<Look> before, Option<Look> after, CultureInfo culture)
+        => (after || before).Map(look => Write(culture, before.Filter(_ => after.IsSome).Map(prior => (prior, look) switch {
+            _ when !string.Equals(prior.Name, look.Name, StringComparison.Ordinal) => "Undo.Look.Renamed",
+            _ when prior.Location != look.Location => "Undo.Look.Moved",
+            (Look.Stack held, Look.Stack next) when held.Controls != next.Controls => "Undo.Look.Arranged",
+            _ => "Undo.Look.Updated",
+        }).IfNone(after.IsSome ? "Undo.Look.Kept" : "Undo.Look.Deleted"), ("name", look.Name), ("place", Place(look.Location, culture)))).IfNone("");
 
     public static string Undo(ViewList before, ViewList after, Option<EffectChain> stack, string fallback) {
         CultureInfo culture = LocalText.Culture;
@@ -82,13 +81,17 @@ internal static class Wording {
     public static string StartText(Option<LocalTime> at, CultureInfo culture)
         => at.Map(time => Write(culture, "Queue.Start.At", ("clock", time.ToString("t", culture)))).IfNone(() => Write(culture, "Queue.Start.Now"));
 
-    public static string AppliedLook(string name, CultureInfo culture) => Write(culture, "Undo.Look.Applied", ("name", name));
-
     public static string Stage(EffectStage stage, CultureInfo culture)
         => Write(culture, stage.Map(sceneLight: "Picture.StageLight", formation: "Picture.StageFormation", display: "Picture.StagePrint"));
 
-    public static string Place(LookPlace place, CultureInfo culture)
-        => Write(culture, place.Map(included: "Place.Included", document: "Place.Document", library: "Place.Library", studio: "Place.Studio"));
+    public static string Place(Option<PresetLocation> location, CultureInfo culture)
+        => Write(culture, location.Match(
+            Some: static place => place switch {
+                PresetLocation.Document => "Place.Document",
+                PresetLocation.User => "Place.Library",
+                PresetLocation.Shared => "Place.Studio",
+            },
+            None: static () => "Place.Included"));
 
     public static Error Reason(CultureInfo culture, string key) => Error.New(Write(culture, key));
 
@@ -151,8 +154,8 @@ internal static class Wording {
     private static string OutputUndo(OutputTarget prior, OutputTarget next, EffectChain stack, string fallback, CultureInfo culture)
         => prior.Format() != next.Format()
             ? Write(culture, "Undo.Files.Format", ("format", next.Title(culture)))
-            : toSeq(prior.Omissions.SymmetricExcept(next.Omissions)).Head
-                .Map(key => Write(culture, next.Omissions.Contains(key) ? "Undo.Files.OmitLayer" : "Undo.Files.IncludeLayer", ("layer", key.Title(stack, culture))))
+            : toSeq(prior.Omitted.SymmetricExcept(next.Omitted)).Head
+                .Map(key => Write(culture, next.Omitted.Contains(key) ? "Undo.Files.OmitLayer" : "Undo.Files.IncludeLayer", ("layer", key.Title(stack, culture))))
                 .IfNone(fallback);
 
     private static string Replaced(Effect prior, Effect next, RhinoDoc doc, QuantityFormat format) {
@@ -199,7 +202,7 @@ internal static class Wording {
                 _ => "Where.TowardLeft",
             }),
             CoverageSource.Shape { Region: var region } => Either("Where.Edges", region.Placement.Center == UnitPoint.Center ? "Where.Center" : "Where.Spot"),
-            CoverageSource.Clouds => Either("Where.BetweenPatches", "Where.Patches"),
+            CoverageSource.Clouds or CoverageSource.Soil => Either("Where.BetweenPatches", "Where.Patches"),
             CoverageSource.Scattered => Either("Where.BetweenClusters", "Where.Clusters"),
             CoverageSource.Facing { Toward: var toward } => Write(culture, (layer.Inverted ? -toward.Z : toward.Z) switch {
                 > 0f => "Where.Upward",
@@ -254,6 +257,4 @@ internal static class Wording {
     }
 
     private static string Name(EffectChain stack, Guid id, CultureInfo culture) => stack.Find(id).Map(static effect => effect.Kind.Name).IfNone(() => id.ToString("D", culture));
-
-    private static string Name(LookLibrary looks, Guid id, CultureInfo culture) => looks.Find(id).Map(static look => look.Name).IfNone(() => id.ToString("D", culture));
 }

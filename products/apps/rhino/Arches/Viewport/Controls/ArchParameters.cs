@@ -9,7 +9,6 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Geometry.Curves;
 using Rasm.Masonry;
-using Rasm.Masonry.Arches;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Widgets;
@@ -54,10 +53,14 @@ internal static class ArchParameters {
     private static Property<ArchState, T> Stone<T>(Expression<Func<ArchRing, T>> member) where T : notnull {
         Property<ArchState, T> property = Property.Of(static (ArchState state) => state.Arch.Ring, member);
         return property with {
-            Write = property.Write.Map<Func<ArchState, T, Fin<ArchState>>>(static write =>
-            (state, value) => write(state, value).Bind(next => state.Fitted(next.Arch)))
+            Write = property.Write.Map<Func<ArchState, T, Fin<ArchState>>>(static write => (state, value) => write(state, value).Bind(next => state.Fitted(next.Arch))),
         };
     }
+
+    private static Property<ArchState, T> Stone<T>(Expression<Func<ArchRing, T>> member, Func<ArchRing, T, ArchRing> change) where T : notnull
+        => Stone(member) with {
+            Write = Some<Func<ArchState, T, Fin<ArchState>>>((state, value) => state.Fitted(state.Arch with { Ring = state.Arch.Ring.Map(ring => change(ring, value)) })),
+        };
 
     private static Property<ArchState, T> Own<T>(Property<ArchState, T> value) where T : notnull
         => value.Under<ArchState>(static state => state.Touched ? Some(state) : None, static (_, next) => next) with {
@@ -67,20 +70,20 @@ internal static class ArchParameters {
     private static Property<ArchState, T> Beside<T>(Property<ArchState, T> value, double still) where T : notnull
         => value with { Key = still is 0d ? value.Key : new Key.Ordinal((uint)(2d * still)).Under(value.Key) };
 
-    private static Seq<Landmark> Shared(ArchState state, string word, Func<Arch, double> at)
-        => state.Beside.Map(other => new Landmark(at(other.Bay), $"{other.Bay.Shape.Type.Title} {word}") { Of = other.Id })
+    private static Seq<Detent> Shared(ArchState state, string word, Func<Arch, double> at)
+        => state.Beside.Map(other => new Detent(at(other.Bay), $"{other.Bay.Shape.Type.Title} {word}") { Of = other.Id })
             .Filter(static mark => mark.At > 0d).Strict();
 
     // --- [SHAPE]
 
     extension(RiseRange range) {
         internal Scale ToScale() {
-            return Scale.Length.Within(At(range.Low), At(range.High)) with {
+            return Scale.Length.Within(At(range.Low, range.Below), At(range.High, range.Above)) with {
                 Signed = true,
-                Landmarks = toSeq(range.Proportions.DistinctBy(static name => name.Rise)).Map(static name => new Landmark(name.Rise, name.Title)).Strict(),
+                Detents = toSeq(range.Proportions.DistinctBy(static name => name.Rise)).Map(static name => new Detent(name.Rise, name.Title)).Strict(),
             };
 
-            static Limit At(RiseLimit limit) => limit.Refusal.Map(reason => Limit.Of(limit.Rise, reason)).IfNone(limit.Rise);
+            static Limit At(double rise, Option<MasonryReason> refusal) => refusal.Map(reason => Limit.Of(rise, reason)).IfNone(rise);
         }
     }
 
@@ -94,7 +97,7 @@ internal static class ArchParameters {
                 : Scale.Length.Above(Limit.Of(Narrowest * state.Metre * double.Abs(state.Arch.Shape.Rise), ArchReason.SpanFollows)) with { Signed = true });
         return rises with {
             High = double.IsPositiveInfinity(rises.High) && state.Arch.Shape.Profile.Foiled ? s_maximumDistance : rises.High,
-            Landmarks = rises.Landmarks + (state.Arch.Plumb && !state.Type.HasSkewback && !state.Arch.Shape.Profile.Foiled
+            Detents = rises.Detents + (state.Arch.Plumb && !state.Type.HasSkewback && !state.Arch.Shape.Profile.Foiled
                 ? Shared(state, "crown", other => other.Plumb ? (other.Top - state.Arch.Facing.Origin) * state.Arch.Up : 0d)
                 : []),
         };
@@ -110,15 +113,14 @@ internal static class ArchParameters {
         Rises);
 
     public static Option<Property<ArchState, double>> Radius(ArchState state, Scale rises, int index)
-        => state.Type.Own.Map(own => own.ToScale().Rescaled(state.Span)).Bind(own => RadiusOn(state, rises, own, index));
+        => state.Type.Own.Bind(own => RadiusOn(state, rises, own.ToScale().Rescaled(state.Span), index));
 
     private static Option<Property<ArchState, double>> RadiusOn(ArchState state, Scale rises, Scale own, int index) {
         ArchShape shape = state.Arch.Shape;
         double span = state.Span;
         double At(double height) {
             ArchProfile profile = shape.Taking(shape.Type, height / span).Profile;
-            return profile.Arcs.At(index).Map(static arc => arc.Radius)
-                .IfNone(() => profile.Line is ProfileLine.Struck { TangentEnd.IsSome: true } ? double.PositiveInfinity : profile.Arcs[^1].Radius) * span;
+            return profile.Arcs.At(index).Map(static arc => arc.Radius).IfNone(() => profile.Arcs[^1].Radius) * span;
         }
 
         Limit start = own.Low.At > rises.Low.At ? own.Low : rises.Low;
@@ -131,7 +133,7 @@ internal static class ArchParameters {
             && radiusAtAnchor >= double.Min(low.At, high.At) && radiusAtAnchor <= double.Max(low.At, high.At);
 
         Scale radii = Scale.Length.Within(low.At < high.At ? low : high, low.At < high.At ? high : low) with {
-            Landmarks = rises.Landmarks.Filter(mark => mark.At >= start && mark.At <= end)
+            Detents = rises.Detents.Filter(mark => mark.At >= start && mark.At <= end)
                 .Map(mark => mark with { At = At(mark.At) }).Filter(static mark => double.IsFinite(mark.At)).Strict(),
         };
         Fin<ArchState> Risen(ArchState held, double radius) {
@@ -148,6 +150,8 @@ internal static class ArchParameters {
             held => held.Arch.Shape.Profile.Arcs.At(index).Map(arc => arc.Radius * held.Span)) { Write = Some(Risen) }, _ => radii))) : None;
     }
 
+    internal static Domain<ArchType>.Offered Types { get; } = new(toSeq(ArchType.Items));
+
     public static Property<ArchState, ArchType> Type { get; } =
         Property.Of(static (ArchState state) => state.Type, static (state, type) =>
             state.Shaped(state.Arch.Shape.Taking(type)).Map(next => next with {
@@ -156,16 +160,12 @@ internal static class ArchParameters {
             Domain = static state => new Domain<ArchType>.Offered(state.Family.Types),
         };
 
-    public static Property<ArchState, string> Name { get; } = Naming<ArchState>(static state => state.Title, static (state, named) =>
-        state.Shaped(state.Arch.Shape.Taking(named.Type, double.CopySign(named.Rise, state.Rise))));
-
-    internal static Property<TState, string> Naming<TState>(Func<TState, string> title, Func<TState, ArchShape, Fin<TState>> taking) where TState : notnull
-        => new(new Key.Named(nameof(Name)), nameof(Name), state => title(state)) {
-            Help = "Any name an arch goes by, in Persian or Latin letters. It sets the profile and the rise",
-            Domain = static _ => new Domain<string>.Text(new TextRules { Placeholder = "panj-o-haft tond" }),
-            Write = Some<Func<TState, string, Fin<TState>>>((state, text) => string.Equals(text, title(state), StringComparison.Ordinal) ? state
-                : (string.IsNullOrWhiteSpace(text) ? None : ArchName.Search(text).Head).ToFin(Fault.Of(ArchReason.NameUnknown, text)).Bind(row => taking(state, row.Shape))),
-        };
+    public static Property<ArchState, string> Name { get; } = new(new Key.Named(nameof(Name)), nameof(Name), static state => state.Title) {
+        Help = "Any name an arch goes by, in Persian or Latin letters. It sets the profile and the rise",
+        Domain = static _ => new Domain<string>.Text(new TextRules { Placeholder = "panj-o-haft tond" }),
+        Write = Some<Func<ArchState, string, Fin<ArchState>>>(static (state, text) => string.Equals(text, state.Title, StringComparison.Ordinal) ? state
+            : ArchShape.Of(text).Bind(named => state.Shaped(state.Arch.Shape.Taking(named.Type, double.CopySign(named.Rise, state.Rise))))),
+    };
 
     public static Property<ArchState, ArchFamily> Family { get; } =
         Property.Of(static (ArchState state) => state.Family, static (state, family) => state with {
@@ -177,13 +177,9 @@ internal static class ArchParameters {
             Domain = static state => new Domain<ArchCrown>.Offered(state.Type.Crowns),
         };
 
-    public static Domain<int>.Measured LobeCount { get; } = new(Scale.Count.Within(
-        Limit.Of(2d, MasonryReason.LobesFew), Limit.Of(ArchShape.MaximumLobes, MasonryReason.LobesMany)));
-
-    public static Property<ArchState, int> Lobes { get; } =
-        Property.Of(static (ArchState state) => state.Lobes, static (state, lobes) => state.Shaped(state.Arch.Shape.Lobed(lobes))) with {
-            Domain = static _ => LobeCount,
-        };
+    public static Property<ArchState, int> Lobes { get; } = Ruled(
+        Property.Of(static (ArchState state) => state.Lobes, static (state, lobes) => state.Shaped(state.Arch.Shape.Lobed(lobes))),
+        static _ => Scale.Count.Within(Limit.Of(2d, MasonryReason.LobesFew), Limit.Of(ArchShape.MaximumLobes, MasonryReason.LobesMany)));
 
     // --- [PLACE]
 
@@ -192,7 +188,7 @@ internal static class ArchParameters {
             Property.Of(static (ArchState state) => state.Span, (state, span) => state.Spanned(still, (held, foot) => held.Reaching(span, foot))),
             state => state.Arch.Row.Rail.IsSome ? OnCurve(state.Span)
                 : Scale.Length.Within(Limit.Of(Narrowest * state.Metre, ArchReason.SpanClosed), still is 0.5 ? s_maximumDistance : double.PositiveInfinity) with {
-                    Landmarks = Shared(state, "span", static other => other.Length),
+                    Detents = Shared(state, "span", static other => other.Length),
                 })), still);
 
     private static Property<ArchState, double> Headed(double still)
@@ -212,14 +208,14 @@ internal static class ArchParameters {
     public static Property<ArchState, double> Stilt { get; } = Length(
         Property.Of(static (ArchState state) => state.Arch.Stilt, static (state, stilt) => state.Fitted(state.Arch with { Stilt = stilt })),
         static state => Scale.Length.Above(Limit.Of(0d, ArchReason.SpringingSunk)) with {
-            Landmarks = new Landmark(0d, "On the floor")
+            Detents = new Detent(0d, "On the floor")
                 .Cons(Shared(state, "springing", other => other.Stilt > 0d ? (other.Facing.Origin - state.Arch.Span.Frame.Origin) * state.Arch.Up : 0d)),
         });
 
     public static Property<ArchState, double> Tilt { get; } = Own(Ruled(
         Property.Of(static (ArchState state) => state.Tilt, static (state, tilt) => state.Arch.Span.Tilted(tilt).Bind(span => state.Fitted(state.Arch with { Span = span }))),
         static _ => Scale.Angle.Within(Limit.Of(0d, ArchReason.FlatOnFloor), Limit.Of(double.Pi, ArchReason.FlatOnFloor)) with {
-            Landmarks = toSeq(Range(0, 13)).Map(static step => new Landmark(step * double.Pi / 12d, step switch { 6 => "Plumb", 0 or 12 => "Flat", _ => "" })).Strict(),
+            Detents = toSeq(Range(0, 13)).Map(static step => new Detent(step * double.Pi / 12d, step switch { 6 => "Plumb", 0 or 12 => "Flat", _ => "" })).Strict(),
         }));
 
     public static Property<ArchState, int> Bays { get; } = Ruled(
@@ -232,7 +228,7 @@ internal static class ArchParameters {
             (Limit minimum, string meeting) = state.Arch.Ring.Map(static ring => (Limit.Of(2d * ring.Foot, ArchReason.RingsOverlap), "Rings meet"))
                 .IfNone(((Limit)0d, "Springings meet"));
             return Scale.Length.Above(minimum) with {
-                Landmarks = [new(minimum.At, meeting), new(state.Span / 4d, "Quarter of the span"), new(state.Span / 2d, "Half the span")],
+                Detents = [new(minimum.At, meeting), new(state.Span / 4d, "Quarter of the span"), new(state.Span / 2d, "Half the span")],
             };
         });
 
@@ -265,24 +261,20 @@ internal static class ArchParameters {
             Ring = ring is 0d ? None : Some(state.Stone with { Crown = ring }),
         })),
         static state => Scale.Length.Within(Limit.Of(0d, ArchReason.NoStones), Widest(state, state.Stone.Taper))
-            with { Landmarks = new Landmark(0d, "A line").Cons(ThrustSolutions.KnownPlaces(state)) });
+            with { Detents = new Detent(0d, "A line").Cons(ThrustSolutions.KnownPlaces(state)) });
 
     public static Property<ArchState, double> Foot { get; } = Length(
-        Stone(static ring => ring.Foot) with {
-            Write = Some<Func<ArchState, double, Fin<ArchState>>>(static (state, foot) => state.Fitted(state.Arch with {
-                Ring = state.Arch.Ring.Map(ring => ring with { Taper = foot / ring.Crown }),
-            })),
-        },
+        Stone(static ring => ring.Foot, static (ring, foot) => ring with { Taper = foot / ring.Crown }),
         static state => Scale.Length.Within(Limit.Of(state.Ring / 4d, MasonryReason.FootBreaks), Widest(state, 1d)) with {
-            Landmarks = [new(state.Ring, "As at the crown"), new(1.5 * state.Ring, "Half as thick again")],
+            Detents = [new(state.Ring, "As at the crown"), new(1.5 * state.Ring, "Half as thick again")],
         });
 
     public static Property<ArchState, double> Depth { get; } = Length(
         Stone(static ring => ring.Depth) with { Write = Some<Func<ArchState, double, Fin<ArchState>>>(static (state, depth) => state.Arch.Deepened(depth).Bind(state.Fitted)) },
         static state => Scale.Length.Within(Limit.Of(Thinnest(state) + (state.Stone.Rings - 1d) * state.Stone.Step, ArchReason.DepthClosed), s_maximumDistance) with {
             Signed = true,
-            Landmarks = Shared(state, "depth", static other => other.Ring.Map(static ring => ring.Depth).IfNone(0d))
-                + state.Arch.Wall.Map(static wall => new Landmark(wall.Depth, "Wall thickness")).ToSeq(),
+            Detents = Shared(state, "depth", static other => other.Ring.Map(static ring => ring.Depth).IfNone(0d))
+                + state.Arch.Wall.Map(static wall => new Detent(wall.Depth, "Wall thickness")).ToSeq(),
         });
 
     public static Property<ArchState, int> StoneCount { get; } = Ruled(
@@ -323,7 +315,7 @@ internal static class ArchParameters {
 
     public static Domain<double>.Measured Skewback { get; } = new(
         Scale.Angle.Within(Limit.Of(double.Pi / 4d, MasonryReason.AbutmentFlat), Limit.Of(17d * double.Pi / 36d, MasonryReason.AbutmentSteep)) with {
-            Landmarks = [new(double.Pi / 3d, "Equilateral")],
+            Detents = [new(double.Pi / 3d, "Equilateral")],
         });
 
     public static Property<ArchState, double> Slope { get; } = Stone(static ring => ring.Slope) with { Domain = static _ => Skewback };
@@ -347,18 +339,18 @@ internal static class ArchParameters {
         },
         static state => {
             double limit = state.Arch.Section.Map(section => double.Max(0d, section.KeystoneLimit * state.Span - state.Ring)).IfNone(double.PositiveInfinity);
-            Seq<Landmark> places = Seq(
-                new Landmark(0d, "Level with the ring"),
-                new Landmark(state.Ring / 4d, "Quarter of the ring"),
-                new Landmark(state.Ring / 2d, "Half the ring")).Filter(mark => mark.At <= limit).Strict();
+            Seq<Detent> places = Seq(
+                new Detent(0d, "Level with the ring"),
+                new Detent(state.Ring / 4d, "Quarter of the ring"),
+                new Detent(state.Ring / 2d, "Half the ring")).Filter(mark => mark.At <= limit).Strict();
             return Scale.Length.Within(Limit.Of(0d, MasonryReason.KeystoneSunk), Limit.Of(double.Min(limit, s_maximumDistance), MasonryReason.HollowPassed)) with {
-                Landmarks = places,
+                Detents = places,
             };
         });
 
     private static readonly Scale s_keyWidths = new(new Notation.Number { Suffix = " ×" }) {
         Low = Limit.Of(0.5, MasonryReason.KeystoneNarrow), High = Limit.Of(2d, MasonryReason.KeystoneWide), Step = 0.05,
-        Landmarks = [new(1d, "As the others"), new(1.5, "Half as wide again")],
+        Detents = [new(1d, "As the others"), new(1.5, "Half as wide again")],
     };
 
     public static Property<ArchState, double> KeyWidth { get; } = Ruled(Stone(static ring => ring.KeyWidth), static _ => s_keyWidths);
@@ -372,20 +364,14 @@ internal static class ArchParameters {
             Limit.Of(double.Max(-double.Pi / 3d, double.Atan2(share * (0.1 * state.Metre - state.Span)
                 - state.Stone.Depth * double.Tan(opposite), state.Stone.Depth)), ArchReason.JambsCross),
             Limit.Of(double.Pi / 3d, ArchReason.JambLevel)) with {
-            Landmarks = new Landmark(0d, "Square").Cons(opposite is 0d
+            Detents = new Detent(0d, "Square").Cons(opposite is 0d
                 ? []
-                : Seq(new Landmark(-opposite, "Skew, jambs parallel"), new Landmark(opposite, "Splay, jambs alike"))),
+                : Seq(new Detent(-opposite, "Skew, jambs parallel"), new Detent(opposite, "Splay, jambs alike"))),
         };
 
-    public static (Property<ArchState, double> Single, Property<ArchState, double> Paired) Jamb(Expression<Func<ArchRing, double>> member, Func<ArchRing, double> opposite) {
-        Property<ArchState, double> single = Ruled(Stone(member), state => Jambs(state, 1d, opposite(state.Stone)));
-        Property<ArchState, double> paired = Beside(Ruled(single, static state => Jambs(state, 0.5)), 0.5) with {
-            Write = Some<Func<ArchState, double, Fin<ArchState>>>(static (state, angle) => state.Fitted(state.Arch with {
-                Ring = state.Arch.Ring.Map(ring => ring with { LeftJamb = angle, RightJamb = angle }),
-            })),
-        };
-        return (single, paired);
-    }
+    public static (Property<ArchState, double> Single, Property<ArchState, double> Paired) Jamb(Expression<Func<ArchRing, double>> member, Func<ArchRing, double> opposite)
+        => (Ruled(Stone(member), state => Jambs(state, 1d, opposite(state.Stone))),
+            Beside(Ruled(Stone(member, static (ring, angle) => ring with { LeftJamb = angle, RightJamb = angle }), static state => Jambs(state, 0.5)), 0.5));
 
     public static Property<ArchState, bool> Thrust { get; } = Property.Of(static (ArchState state) => state.Thrust);
 }

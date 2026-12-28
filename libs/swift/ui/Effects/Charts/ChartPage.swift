@@ -1,11 +1,12 @@
 public import ChartsLayout
 internal import Color
 public import CoreGraphics
-internal import Imaging
+public import Imaging
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 internal import ShadingLayout
+public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -29,7 +30,7 @@ extension ChartLayer {
     public var across: ClosedRange<Double>
     public var up: ClosedRange<Double>
     public var value: Double? = nil
-    public var turn: Double? = nil
+    public var turn: Angle? = nil
 }
 
 public struct ChartPointer: Sendable {
@@ -46,6 +47,7 @@ public struct ChartPage: Sendable {
     public let area: CGRect
     public let pixel: Double
     public let target: any MTLTexture
+    public let context: EffectContext
     public let space: PixelColorSpace
     public private(set) var session: ComputeEffectSession
     public let placement: chart_page
@@ -71,8 +73,9 @@ public struct ChartPage: Sendable {
 // --- [PAGES] ---------------------------------------------------------------------------
 
 extension ChartPage {
-    init(_ frame: ChartFrame, size: CGSize, into target: any MTLTexture, in space: PixelColorSpace, session: ComputeEffectSession) {
-        (self.frame, self.target, self.session, self.space, numbers) = (frame, target, session, space, nil)
+    init(_ frame: ChartFrame, size: CGSize, into target: any MTLTexture, in context: EffectContext, session: ComputeEffectSession) {
+        (self.frame, self.target, self.session, self.context, numbers) = (frame, target, session, context, nil)
+        space = context.destination.stored(in: target.pixelFormat)
         (area, pixel) = (CGRect(origin: .zero, size: size), Double(size.width) / Double(target.width))
         var placement = chart_page(width: Float(size.width), height: Float(size.height), encoding: space.displayEncoding)
         placement.extent = SIMD2(Float(target.width), Float(target.height))
@@ -81,7 +84,7 @@ extension ChartPage {
 
     init(_ frame: ChartFrame, size: CGSize, around point: CGPoint, pixel: Double, into target: any MTLTexture, numbering numbers: any MTLTexture, session: ComputeEffectSession) {
         (self.frame, self.target, self.numbers, self.session, self.pixel) = (frame, target, numbers, session, pixel)
-        (area, space) = (CGRect(origin: .zero, size: size), .extendedLinearSRGB)
+        (area, context, space) = (CGRect(origin: .zero, size: size), .idle, .extendedLinearSRGB)
         let (width, height) = (pixel * Double(target.width), pixel * Double(target.height))
         var placement = chart_page(width: Float(width), height: Float(height), encoding: space.displayEncoding)
         placement.clip.rows.3 = SIMD4(Float(-2 * point.x / width), Float(2 * point.y / height), 0, 1)
@@ -99,12 +102,13 @@ extension ChartPage {
 
 extension ChartPage {
     func channels(_ channels: [ChartChannel], graph: borrowing PassGraph) throws(RenderingError) -> (records: [chart_channel], buffers: [any MTLBuffer]) {
-        let stops = channels.map(\.stops)
-        let all = stops.joined().map { stop in SIMD8(lowHalf: SIMD4(stop.share, 0, 0, 0), highHalf: stop.color) }
+        let all = channels.flatMap { channel in
+            channel.stops.map { stop in SIMD8(lowHalf: SIMD4(stop.share, 0, 0, 0), highHalf: stop.color.sRGB(in: context).faded(by: channel.opacity)) }
+        }
         let knots = try session.resources(of: ChartChannel.self, for: all, in: graph) { allocator throws(RenderingError) in
             try allocator.buffer(copying: (all.isEmpty ? [.zero] : all).map { stop in field_knot(at: stop.lowHalf.x, value: stop.highHalf) }.span, label: "Chart.Knots")
         }
-        let starts = stops.lazy.map(\.count).reductions(0) { start, count in start + count }
+        let starts = channels.lazy.map(\.stops.count).reductions(0) { start, count in start + count }
         let records = zip(channels, starts).map { channel, start in
             let first = unsafe UnsafePointer<field_knot>(bitPattern: UInt(knots.gpuAddress) + UInt(start * MemoryLayout<field_knot>.stride))
             let rows = unsafe field_knot_rows(first: channel.stops.isEmpty ? nil : first, count: UInt32(channel.stops.count), offset: 0)
@@ -115,13 +119,13 @@ extension ChartPage {
         return (records, [knots] + channels.flatMap(\.column.buffers))
     }
 
-    func pass(_ vertex: String, _ fragment: String, _ corners: Pass.Draw, bindings: [Pass.Binding: Pass.Argument], constants: FunctionConstants = [:], label: String) -> Pass {
+    func pass(_ vertex: String, _ fragment: String, _ corners: Pass.Draw, bindings: [Pass.Binding: Pass.Argument], constants: [Int: FunctionConstantValue] = [:], label: String) -> Pass {
         let descriptor = MTL4RenderPassDescriptor.color(target, load: .load)
         descriptor.colorAttachments[1]?.texture = numbers
         (descriptor.colorAttachments[1]?.loadAction, descriptor.colorAttachments[1]?.storeAction) = numbers == nil ? (.dontCare, .dontCare) : (.load, .store)
         let shader = Pass.RenderShader.functions(
             vertex: vertex, fragment: fragment, library: .bundle(EffectLibrary.bundle),
-            constants: FunctionConstants(constants.values.merging([Int(chart_constant.identified.rawValue): .bool(isNumbered)]) { stated, _ in stated }), blendModes: [.premultipliedAlpha, .disabled])
+            constants: constants.merging([Int(chart_constant.identified.rawValue): .bool(isNumbered)]) { stated, _ in stated }, blendModes: [.premultipliedAlpha, .disabled])
         return .render(descriptor: descriptor, label: label) { Pass.RenderCommand.draw(shader, corners, sharedBindings: bindings) }
     }
 
@@ -135,7 +139,7 @@ extension ChartPage {
         unsafe (laid.frame, laid.lattice) = (frame.record(in: CGRect(x: 0, y: 0, width: target.width, height: target.height)), lattice)
         unsafe laid.edge = chart_edge(corners: edge.corners * min(scale.x, scale.y), gap: edge.gap * scale, least: edge.least * scale)
         unsafe (laid.sizing, laid.encoding) = (held(sizing, in: 0...1), placement.encoding)
-        return try unsafe [colors.pass(values, in: lane, covering: coverage, tinted: tints, into: picture, laid: laid)] + ImagePresentation().passes(picture, into: target, load: .load)
+        return try unsafe [colors.pass(values, in: lane, covering: coverage, tinted: tints, into: picture, laid: laid, resolving: context)] + ImagePresentation().passes(picture, into: target, load: .load)
     }
 }
 
@@ -149,7 +153,7 @@ extension ChartPointer {
         }
         let (across, up) = (try await interval(ranges.across), try await interval(ranges.up))
         let value = try await value.count == nil ? nil : value.number(at: row, on: renderer)
-        let turn = try await turn?.number(at: row, on: renderer)
+        let turn = try await turn?.number(at: row, on: renderer).map { turn in Angle.radians(turn) }
         return across.flatMap { across in up.map { up in ChartHit(row: row, across: across, up: up, value: value, turn: turn) } }
     }
 

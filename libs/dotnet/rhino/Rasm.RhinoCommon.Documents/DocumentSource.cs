@@ -112,10 +112,8 @@ public closed record DocumentSource {
                from opened in Claim(window, session
                    ? IO.lift(() => Conversions.Required(Worksession.Open(window.Path), subject: window.Path)).Map(static doc => (doc, false))
                    : Open(window, caller)).Uninterrupted
-               from shown in IO.lift(Fin<bool> () => RhinoDoc.FromRuntimeSerialNumber(opened.Serial) switch {
-                   null or { IsClosing: true } => Fault.Of(RhinoReason.Unfinished, opened.Serial),
-                   var doc => session || opened.Reused || doc.IsHeadless || doc.Views.Any() || viewsReady.Value.Contains(opened.Serial),
-               }).OnMainThread
+               from shown in IO.lift(() => RhinoDoc.Live(opened.Serial).ToFin(Fault.Of(RhinoReason.Unfinished, opened.Serial))
+                       .Map(doc => session || opened.Reused || doc.IsHeadless || doc.Views.Any() || viewsReady.Value.Contains(opened.Serial))).OnMainThread
                    .Bind(ready => unless(ready, Session.Waited(token => turns.WaitAsync(token).ToUnit())).As().Map(_ => ready))
                    .RepeatUntil(static ready => ready)
                from released in watch.Release

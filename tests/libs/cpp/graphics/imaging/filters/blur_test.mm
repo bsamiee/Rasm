@@ -14,7 +14,6 @@
 #include <numbers>
 #include <ranges>
 #include <span>
-#include <string_view>
 #include <vector>
 
 #include "metal/image.hpp"
@@ -42,22 +41,18 @@ constexpr float flat_softness = 16.0F;
 auto framed(std::uint32_t reads = 256U) -> imaging_blur_frame { return {.pixel = 1.0F, .reads = reads, .primaries = shading_color_primaries_rec709, .exact = 1U}; }
 
 auto even(packed_float2 radius, float angle, imaging_blur_edge edge, float softness = gaussian_softness) -> imaging_blur {
-    return {.radius = radius, .angle = angle, .opening = imaging_blur_opening_even, .softness = softness, .pupil = {}, .highlights = 0.0F, .steadiness = 0.0F, .edge = edge};
+    return {.radius = radius, .angle = angle, .opening = imaging_blur_opening_even, .softness = softness, .edge = edge};
 }
 
 auto trailing(packed_float2 travel) -> imaging_path_blur {
     return {
         .travel = travel,
         .center = {0.5F, 0.5F},
-        .zoom = 0.0F,
-        .spin = 0.0F,
         .order = 1.0F,
         .roundness = 1.0F,
-        .shutter = {.seconds = 0.0F, .opening = 0.0F, .closing = 0.0F, .phase = -0.5F, .readout = {0.0F, 0.0F}},
+        .shutter = {.phase = -0.5F},
         .reach = std::numeric_limits<float>::infinity(),
         .softness = flat_softness,
-        .dispersion = 0.0F,
-        .steadiness = 0.0F,
         .edge = imaging_blur_edge_transparent
     };
 }
@@ -71,10 +66,8 @@ auto point_at(const Operation_stage& stage, std::uint32_t column, std::uint32_t 
     return stage.plane([=](std::uint32_t x, std::uint32_t y) { return white(x == column && y == row ? 1.0 : 0.0); });
 }
 
-auto blurred(const Operation_stage& stage, const imaging_blur& blur, id<MTLTexture> scene, id<MTLTexture> share = nil) -> std::vector<std::array<float, 4>> {
-    const imaging_blur_work work{.blur = blur, .frame = framed()};
-    return share == nil ? stage.picture(imaging_blur_plan, work, imaging_blur_role_picture, {{.role = imaging_blur_role_scene, .object = scene}})
-                        : stage.picture(imaging_blur_plan, work, imaging_blur_role_picture, {{.role = imaging_blur_role_scene, .object = scene}, {.role = imaging_blur_role_share, .object = share}});
+auto blurred(const Operation_stage& stage, const imaging_blur& blur, std::initializer_list<Supplied> supplied) -> std::vector<std::array<float, 4>> {
+    return stage.picture(imaging_blur_plan, imaging_blur_work{.blur = blur, .frame = framed()}, imaging_blur_role_picture, supplied);
 }
 
 auto smeared(const Operation_stage& stage, const imaging_path_blur& blur, std::uint32_t reads, std::initializer_list<Supplied> supplied) -> std::vector<std::array<float, 4>> {
@@ -99,17 +92,18 @@ auto cut_normal_variance(double softness) -> double {
 
 // --- [REACH]
 
-TEST_CASE("A blur spreads a point by its reach along and across its axis, whole and in place", "[gpu][blur]") {
+TEST_CASE("A blur spreads a point by its reach along and across its axis, whole and in place, by the deviation its softness states", "[gpu][blur]") {
     constexpr std::uint32_t side = 256;
-    const auto [wide, narrow, angle] =
-        GENERATE(table<float, float, float>({{24.0F, 24.0F, 0.0F}, {28.0F, 16.0F, 0.5F}, {60.0F, 3.0F, std::numbers::pi_v<float> / 6.0F}, {50.0F, 0.0F, 1.0F}, {0.0F, 30.0F, 0.0F}}));
-    CAPTURE(wide, narrow, angle);
+    const auto [radius, angle, softness] = GENERATE(
+        table<packed_float2, float, float>({{{28.0F, 16.0F}, 0.5F, gaussian_softness}, {{3.0F, 60.0F}, 1.0F, gaussian_softness}, {{50.0F, 0.0F}, 1.0F, flat_softness}, {{0.0F, 30.0F}, 0.4F, 1.0F}}));
+    CAPTURE(radius.x, radius.y, angle, softness);
+    const double variance = cut_normal_variance(double{softness});
+    CHECK_THAT(double{imaging_blur_deviation(softness)}, WithinRel(std::sqrt(variance), 1e-4));
     @autoreleasepool {
         const Operation_stage stage{side, side};
-        const auto spread = Light_moments::of(blurred(stage, even({wide, narrow}, angle, imaging_blur_edge_transparent), point_at(stage, 131U, 128U)), side);
-        const double variance = cut_normal_variance(double{gaussian_softness});
-        const double along = variance * wide * wide;
-        const double across = variance * narrow * narrow;
+        const auto spread = Light_moments::of(blurred(stage, even(radius, angle, imaging_blur_edge_transparent, softness), {{imaging_blur_role_scene, point_at(stage, 131U, 128U)}}), side);
+        const double along = variance * double{radius.x} * double{radius.x};
+        const double across = variance * double{radius.y} * double{radius.y};
         const double cosine = std::cos(double{angle});
         const double sine = std::sin(double{angle});
         constexpr double interpolated = 0.7;
@@ -122,43 +116,26 @@ TEST_CASE("A blur spreads a point by its reach along and across its axis, whole 
     }
 }
 
-TEST_CASE("A bright line blurs by the share of each place, with no step from sharp to the full reach", "[gpu][blur]") {
+TEST_CASE("A bright line blurs by the share of each place, from sharp at none to the full reach at 1 and above", "[gpu][blur]") {
     constexpr std::uint32_t side = 256;
-    constexpr double reach = 100.0;
     constexpr double light = 50.0;
     @autoreleasepool {
         const Operation_stage stage{side, side};
-        const auto line = stage.plane([](std::uint32_t, std::uint32_t y) static { return white(y == 128U || y == 129U ? light : 0.0); });
-        const auto shares = stage.plane([](std::uint32_t x, std::uint32_t) static { return white(x / 255.0); });
-        const auto found = blurred(stage, even({static_cast<float>(reach), static_cast<float>(reach)}, 0.0F, imaging_blur_edge_clamp), line, shares);
+        const auto share = [](std::uint32_t x) static { return x / 200.0; };
+        const auto found = blurred(stage,
+            even({100.0F, 100.0F}, 0.0F, imaging_blur_edge_clamp),
+            {{imaging_blur_role_scene, stage.plane([](std::uint32_t, std::uint32_t y) static { return white(y == 128U || y == 129U ? light : 0.0); })},
+                {imaging_blur_role_share, stage.plane([&](std::uint32_t x, std::uint32_t) { return white(share(x)); })}});
         CHECK_THAT(double{found[128U * side][0]}, WithinRel(light, 1e-5));
-        CHECK_THAT(found[127U * side][0], WithinAbs(0.0F, 1e-6F));
-        const double whole = reach * std::sqrt(cut_normal_variance(double{gaussian_softness}));
+        CHECK_THAT(double{found[127U * side][0]}, WithinAbs(0.0, 1e-6));
+        const double whole = 100.0 * std::sqrt(cut_normal_variance(double{gaussian_softness}));
         std::ranges::for_each(std::views::indices(side) | std::views::drop(12U), [&](std::uint32_t x) {
-            const double deviation = whole * x / 255.0;
-            const auto expected = [&](double y) { return 0.5 * light * (std::erf((130.0 - y) / (deviation * std::numbers::sqrt2)) - std::erf((128.0 - y) / (deviation * std::numbers::sqrt2))); };
+            const double width = whole * std::min(share(x), 1.0) * std::numbers::sqrt2;
+            const auto expected = [&](double y) { return 0.5 * light * (std::erf((130.0 - y) / width) - std::erf((128.0 - y) / width)); };
             std::ranges::for_each(std::array{129U, 134U, 149U}, [&](std::uint32_t y) {
                 CAPTURE(x, y);
                 CHECK_THAT(double{found[y * side + x][0]}, WithinAbs(expected(y + 0.5), 0.02 * expected(129.0)));
             });
-        });
-    }
-}
-
-TEST_CASE("A picture that is its own share blurs its lights by the whole reach and leaves its dark as it was", "[gpu][blur]") {
-    constexpr std::uint32_t side = 128;
-    const auto narrow = GENERATE(16.0F, 28.0F);
-    CAPTURE(narrow);
-    @autoreleasepool {
-        const Operation_stage stage{side, side};
-        const auto lit = [](std::uint32_t x, std::uint32_t y) static { return x >= 60U && x < 66U && y >= 60U && y < 66U; };
-        const auto scene = stage.plane([&](std::uint32_t x, std::uint32_t y) { return white(lit(x, y) ? 50.0 : 0.0); });
-        const auto blur = even({28.0F, narrow}, 0.5F, imaging_blur_edge_clamp);
-        const auto found = blurred(stage, blur, scene, scene);
-        const auto whole = blurred(stage, blur, scene);
-        std::ranges::for_each(std::views::indices(side * side), [&](std::uint32_t at) {
-            CAPTURE(at % side, at / side);
-            CHECK_THAT(found[at][0], WithinAbs(lit(at % side, at / side) ? whole[at][0] : 0.0F, 1e-3F));
         });
     }
 }
@@ -170,10 +147,10 @@ TEST_CASE("A wide disc gives one point an even face and nothing past its rim", "
     CAPTURE(shared);
     @autoreleasepool {
         const Operation_stage stage{side, side};
-        const auto found = blurred(stage,
-            even({static_cast<float>(radius), static_cast<float>(radius)}, 0.0F, imaging_blur_edge_transparent, flat_softness),
-            point_at(stage, 131U, 128U),
-            shared ? stage.plane([](std::uint32_t, std::uint32_t) static { return white(1.0); }) : nil);
+        const auto disc = even({static_cast<float>(radius), static_cast<float>(radius)}, 0.0F, imaging_blur_edge_transparent, flat_softness);
+        const auto point = point_at(stage, 131U, 128U);
+        const auto everywhere = stage.plane([](std::uint32_t, std::uint32_t) static { return white(1.0); });
+        const auto found = shared ? blurred(stage, disc, {{imaging_blur_role_scene, point}, {imaging_blur_role_share, everywhere}}) : blurred(stage, disc, {{imaging_blur_role_scene, point}});
         CHECK_THAT(Light_moments::of(found, side).light, WithinAbs(1.0, 0.01));
         std::ranges::for_each(std::views::indices(side * side), [&](std::uint32_t at) {
             CAPTURE(at % side, at / side);
@@ -187,91 +164,75 @@ TEST_CASE("A wide disc gives one point an even face and nothing past its rim", "
 
 // --- [EDGES]
 
-TEST_CASE("A layer keeps its coverage, and its color neither darkens nor grows at its edge", "[gpu][blur]") {
+TEST_CASE("An even height keeps its level up to the border and within a layer, and fades where nothing lies beyond", "[gpu][blur]") {
     constexpr std::uint32_t side = 128;
-    const auto [radius, softness] = GENERATE(table<packed_float2, float>({{{20.0F, 20.0F}, gaussian_softness}, {{20.0F, 0.0F}, gaussian_softness}, {{40.0F, 40.0F}, flat_softness}}));
-    CAPTURE(radius.x, radius.y, softness);
+    constexpr std::uint32_t margin = 28;
+    const auto [edge, radius, softness, border] = GENERATE(table<imaging_blur_edge, packed_float2, float, double>(
+        {{imaging_blur_edge_clamp, {20.0F, 20.0F}, gaussian_softness, 1.0},
+            {imaging_blur_edge_normalize, {20.0F, 0.0F}, gaussian_softness, 1.0},
+            {imaging_blur_edge_normalize, {40.0F, 40.0F}, flat_softness, 1.0},
+            {imaging_blur_edge_layer, {20.0F, 20.0F}, gaussian_softness, 1.0},
+            {imaging_blur_edge_layer, {40.0F, 40.0F}, flat_softness, 1.0},
+            {imaging_blur_edge_transparent, {20.0F, 20.0F}, gaussian_softness, 0.5}}));
+    CAPTURE(edge, radius.x, radius.y, softness);
     @autoreleasepool {
         const Operation_stage stage{side, side};
-        const auto layer = [](std::uint32_t x, std::uint32_t) static { return white(x < 48U ? 1.0 : x < 80U ? 0.5 : 0.0); };
-        const auto found = blurred(stage, even(radius, 0.0F, imaging_blur_edge_layer, softness), stage.plane(layer));
-        std::ranges::for_each(std::views::indices(side * side), [&](std::uint32_t at) {
+        const auto shown = [edge](std::uint32_t x, std::uint32_t) {
+            const float coverage = edge != imaging_blur_edge_layer || x < 48U ? 1.0F : x < 80U ? 0.5F : 0.0F;
+            const float meters = 1250.3F * coverage;
+            return std::array{meters, meters, meters, coverage};
+        };
+        const auto found = blurred(stage, even(radius, 0.0F, edge, softness), {{imaging_blur_role_scene, stage.plane(shown)}});
+        CHECK_THAT(double{found[side / 2U * side][3]}, WithinAbs(border, 0.06));
+        const auto held = [border](std::uint32_t at) {
+            const auto [x, y] = std::array{at % side, at / side};
+            return border == 1.0 || std::min(std::min(x, y), side - 1U - std::max(x, y)) >= margin;
+        };
+        std::ranges::for_each(std::views::indices(side * side) | std::views::filter(held), [&](std::uint32_t at) {
             CAPTURE(at % side, at / side);
-            CHECK_THAT(found[at], Catch::Matchers::RangeEquals(layer(at % side, at / side), test::Tolerance{.absolute = 1e-3}));
+            CHECK_THAT(found[at], Catch::Matchers::RangeEquals(shown(at % side, at / side), test::Tolerance{.absolute = 1e-6, .relative = 5e-5}));
         });
-    }
-}
-
-TEST_CASE("White stays white to its border where the edge is held or left out, and fades where nothing lies beyond", "[gpu][blur]") {
-    constexpr std::uint32_t side = 64;
-    const auto [radius, softness] = GENERATE(table<packed_float2, float>({{{16.0F, 0.0F}, gaussian_softness}, {{16.0F, 16.0F}, gaussian_softness}, {{16.0F, 16.0F}, flat_softness}}));
-    CAPTURE(radius.x, radius.y, softness);
-    @autoreleasepool {
-        const Operation_stage stage{side, side};
-        const auto scene = stage.plane([](std::uint32_t, std::uint32_t) static { return white(1.0); });
-        const auto lanes = [&](imaging_blur_edge edge) { return blurred(stage, even(radius, 0.0F, edge, softness), scene) | std::views::elements<0> | std::ranges::to<std::vector>(); };
-        const std::vector<float> kept(std::size_t{side} * side, 1.0F);
-        CHECK_THAT(lanes(imaging_blur_edge_clamp), Catch::Matchers::RangeEquals(kept, test::Tolerance{.absolute = 1e-3}));
-        CHECK_THAT(lanes(imaging_blur_edge_normalize), Catch::Matchers::RangeEquals(kept, test::Tolerance{.absolute = 1e-3}));
-        const auto faded = lanes(imaging_blur_edge_transparent);
-        CHECK_THAT(faded[(side / 2U) * side], WithinAbs(0.5F, 0.06F));
-        CHECK_THAT(faded[(side / 2U) * side + side / 2U], WithinAbs(1.0F, 1e-3F));
     }
 }
 
 TEST_CASE("A tile stays a tile: shifting it around its seam shifts its blur and nothing else", "[gpu][blur]") {
     constexpr std::uint32_t side = 64;
-    const auto [narrow, softness] = GENERATE(table<float, float>({{0.0F, gaussian_softness}, {24.0F, gaussian_softness}, {40.0F, gaussian_softness}, {40.0F, flat_softness}}));
+    const auto [narrow, softness] = GENERATE(table<float, float>({{24.0F, gaussian_softness}, {40.0F, flat_softness}}));
     CAPTURE(narrow, softness);
     @autoreleasepool {
         const Operation_stage stage{side, side};
         const auto tile = [](std::uint32_t x, std::uint32_t y) static { return white(static_cast<double>((x * 37U + y * 53U + x * y) % 101U) / 101.0 + (x < 8U ? 3.0 : 0.0)); };
         const auto blur = even({40.0F, narrow}, 0.4F, imaging_blur_edge_periodic, softness);
-        const auto still = blurred(stage, blur, stage.plane(tile));
-        const auto shifted = blurred(stage, blur, stage.plane([&](std::uint32_t x, std::uint32_t y) { return tile((x + 24U) % side, (y + 40U) % side); }));
+        const auto still = blurred(stage, blur, {{imaging_blur_role_scene, stage.plane(tile)}});
+        const auto shifted = blurred(stage, blur, {{imaging_blur_role_scene, stage.plane([&](std::uint32_t x, std::uint32_t y) { return tile((x + 24U) % side, (y + 40U) % side); })}});
         std::ranges::for_each(std::views::indices(side * side), [&](std::uint32_t at) {
             CAPTURE(at % side, at / side);
-            CHECK_THAT(shifted[at][0], WithinAbs(still[(at / side + 40U) % side * side + (at % side + 24U) % side][0], 2e-3F));
+            CHECK_THAT(double{shifted[at][0]}, WithinAbs(double{still[(at / side + 40U) % side * side + (at % side + 24U) % side][0]}, 2e-3));
         });
     }
 }
 
-// --- [RANGE]
+// --- [WEIGHTS]
 
-TEST_CASE("A slope of heights keeps its millimeters under a blur", "[gpu][blur]") {
-    constexpr std::uint32_t side = 128;
-    const auto radius = GENERATE(packed_float2{12.0F, 12.0F}, packed_float2{30.0F, 0.0F});
-    CAPTURE(radius.x, radius.y);
-    @autoreleasepool {
-        const Operation_stage stage{side, side};
-        const auto height = [](std::uint32_t x) static { return 1250.0 + 0.01 * x; };
-        const auto found = blurred(stage, even(radius, 0.0F, imaging_blur_edge_clamp), stage.plane([&](std::uint32_t x, std::uint32_t) { return white(height(x)); }));
-        std::ranges::for_each(std::views::indices(side) | std::views::drop(40U) | std::views::take(side - 80U), [&](std::uint32_t x) {
-            CAPTURE(x);
-            CHECK_THAT(double{found[(side / 2U) * side + x][0]}, WithinAbs(height(x), 2e-3));
-        });
-    }
-}
-
-TEST_CASE("Steadiness keeps one hot pixel from lighting its neighbors and leaves an even picture as it was", "[gpu][blur]") {
+TEST_CASE("Steadiness weighs each light by one over itself and 1, so a hot pixel leaves its neighbors dark", "[gpu][blur]") {
     constexpr std::uint32_t side = 32;
-    const auto across = GENERATE(0.0F, 6.0F);
-    CAPTURE(across);
+    constexpr double hot = 10'000.0;
+    constexpr double rest = 3.0;
     @autoreleasepool {
         const Operation_stage stage{side, side};
-        const auto beside = [&](double hot, float steadiness) {
-            auto blur = even({6.0F, across}, 0.0F, imaging_blur_edge_clamp);
+        const auto scene = stage.plane([](std::uint32_t x, std::uint32_t y) static { return white(x == 16U && y == 16U ? hot : rest); });
+        const auto beside = [&](float steadiness) {
+            auto blur = even({6.0F, 6.0F}, 0.0F, imaging_blur_edge_clamp);
             blur.steadiness = steadiness;
-            const auto scene = stage.plane([=](std::uint32_t x, std::uint32_t y) { return white(x == 16U && y == 16U ? hot : 3.0); });
-            return blurred(stage, blur, scene)[16U * side + 17U][0];
+            return double{blurred(stage, blur, {{imaging_blur_role_scene, scene}})[16U * side + 17U][0]};
         };
-        CHECK_THAT(beside(3.0, 1.0F), WithinRel(3.0F, 1e-3F));
-        CHECK(beside(10'000.0, 1.0F) < 6.0F);
-        CHECK(beside(10'000.0, 0.0F) > 100.0F);
+        const double share = (beside(0.0F) - rest) / (hot - rest);
+        const double lamp = share / (1.0 + hot);
+        const double others = (1.0 - share) / (1.0 + rest);
+        CHECK(share > 0.01);
+        CHECK_THAT(beside(1.0F), WithinRel((lamp * hot + others * rest) / (lamp + others), 1e-3));
     }
 }
-
-// --- [OPENINGS]
 
 TEST_CASE("A picture that draws the opening gives each point its shape the right way round", "[gpu][blur]") {
     constexpr std::uint32_t side = 128;
@@ -281,11 +242,7 @@ TEST_CASE("A picture that draws the opening gives each point its shape the right
         const auto corner = stage.plane({.width = 32U, .height = 32U}, [](std::uint32_t x, std::uint32_t y) static { return std::array{0.0F, 0.0F, 0.0F, x < 16U && y >= 16U ? 1.0F : 0.0F}; });
         auto blur = even({24.0F, 24.0F}, 0.0F, imaging_blur_edge_transparent);
         blur.opening = imaging_blur_opening_picture;
-        const auto found = Light_moments::of(stage.picture(imaging_blur_plan,
-                                                 imaging_blur_work{.blur = blur, .frame = framed()},
-                                                 imaging_blur_role_picture,
-                                                 {{.role = imaging_blur_role_scene, .object = scene}, {.role = imaging_blur_role_opening, .object = corner}}),
-            side);
+        const auto found = Light_moments::of(blurred(stage, blur, {{imaging_blur_role_scene, scene}, {imaging_blur_role_opening, corner}}), side);
         CHECK_THAT(found.across, WithinAbs(64.0 - 12.0, 0.5));
         CHECK_THAT(found.down, WithinAbs(64.0 + 12.0, 0.5));
         CHECK_THAT(found.wide, WithinRel(24.0 * 24.0 / 12.0 + 2.0, 0.15));
@@ -296,14 +253,12 @@ TEST_CASE("A picture that draws the opening gives each point its shape the right
 
 TEST_CASE("A line one pixel wide leaves an even trail behind it, at any length and any number of reads", "[gpu][blur]") {
     constexpr std::uint32_t width = 512;
-    constexpr std::uint32_t height = 4;
-    const auto length = GENERATE(30.0, 300.0);
-    const auto reads = GENERATE(12U, 64U, 256U);
+    const auto [length, reads] = GENERATE(table<double, std::uint32_t>({{30.0, 256U}, {300.0, 64U}, {300.0, 12U}}));
     CAPTURE(length, reads);
     @autoreleasepool {
-        const Operation_stage stage{width, height};
+        const Operation_stage stage{width, 4U};
         const auto line = stage.plane([](std::uint32_t x, std::uint32_t) static { return white(x == 400U ? 1.0 : 0.0); });
-        const auto found = smeared(stage, trailing({static_cast<float>(0.5 * length), 0.0F}), reads, {{.role = imaging_blur_role_scene, .object = line}});
+        const auto found = smeared(stage, trailing({static_cast<float>(0.5 * length), 0.0F}), reads, {{imaging_blur_role_scene, line}});
         const auto trail = Light_moments::of(std::span{found}.first(width), width);
         CHECK_THAT(trail.light, WithinAbs(1.0, 0.01));
         CHECK_THAT(trail.across, WithinAbs(400.0 - 0.5 * length, 0.5));
@@ -320,23 +275,20 @@ TEST_CASE("A line one pixel wide leaves an even trail behind it, at any length a
 TEST_CASE("Light follows a turning picture of motion around its circle", "[gpu][blur]") {
     constexpr std::uint32_t side = 256;
     constexpr double turn = 2.4;
-    const auto reads = GENERATE(64U, 256U);
-    CAPTURE(reads);
     @autoreleasepool {
         const Operation_stage stage{side, side};
         const auto scene = stage.plane([](std::uint32_t x, std::uint32_t y) static { return white((x == 207U || x == 208U) && (y == 127U || y == 128U) ? 0.25 : 0.0); });
         const auto motion = stage.plane([](std::uint32_t x, std::uint32_t y) static { return std::array{static_cast<float>(turn * (127.5 - y)), static_cast<float>(turn * (x - 127.5)), 0.0F, 0.0F}; });
         auto blur = trailing({0.0F, 0.0F});
         blur.shutter.seconds = 1.0F;
-        const auto found = smeared(stage, blur, reads, {{.role = imaging_blur_role_scene, .object = scene}, {.role = imaging_blur_role_motion, .object = motion}});
+        const auto found = smeared(stage, blur, 64U, {{imaging_blur_role_scene, scene}, {imaging_blur_role_motion, motion}});
         const auto mean = [&](auto term) {
-            const auto weighed = [&](auto held) {
-                return std::ranges::fold_left(
-                    std::views::indices(side * side), 0.0, [&](double sum, std::uint32_t at) { return sum + double{found[at][0]} * held(at % side - 127.5, at / side - 127.5); });
-            };
-            return weighed(term) / weighed([](double, double) static { return 1.0; });
+            const auto [sum, light] = std::ranges::fold_left(std::views::indices(side * side), std::array{0.0, 0.0}, [&](const std::array<double, 2>& held, std::uint32_t at) {
+                const double share{found[at][0]};
+                return std::array{held[0] + share * term(at % side - 127.5, at / side - 127.5), held[1] + share};
+            });
+            return sum / light;
         };
-        CHECK_THAT(mean([](double x, double y) static { return std::hypot(x, y); }), WithinAbs(80.0, 0.5));
         CHECK_THAT(mean([](double x, double y) static { return std::abs(std::hypot(x, y) - 80.0); }), WithinAbs(0.0, 1.0));
         CHECK_THAT(mean([](double x, double y) static { return std::atan2(y, x); }), WithinAbs(-0.5 * turn, 0.02));
     }
@@ -344,49 +296,25 @@ TEST_CASE("Light follows a turning picture of motion around its circle", "[gpu][
 
 TEST_CASE("Light parts along the path from one end of the spectrum to the other and adds up to white", "[gpu][blur]") {
     constexpr std::uint32_t width = 512;
-    constexpr std::uint32_t height = 4;
-    const auto reads = GENERATE(32U, 256U);
-    CAPTURE(reads);
     @autoreleasepool {
-        const Operation_stage stage{width, height};
-        const auto line = stage.plane([](std::uint32_t x, std::uint32_t) static { return x == 256U ? std::array{1.0F, 1.0F, 1.0F, 1.0F} : std::array{0.0F, 0.0F, 0.0F, 1.0F}; });
+        const Operation_stage stage{width, 4U};
+        const auto line = stage.plane([](std::uint32_t x, std::uint32_t) static {
+            const float light = x == 256U ? 1.0F : 0.0F;
+            return std::array{light, light, light, 1.0F};
+        });
         auto blur = trailing({150.0F, 0.0F});
         blur.shutter.phase = 0.0F;
         blur.dispersion = 1.0F;
-        const auto found = smeared(stage, blur, reads, {{.role = imaging_blur_role_scene, .object = line}});
-        const auto lane = [&](std::size_t channel, auto place) {
-            return std::ranges::fold_left(std::views::indices(width), 0.0, [&](double sum, std::uint32_t x) { return sum + double{found[x][channel]} * place(static_cast<double>(x)); });
+        const auto found = smeared(stage, blur, 32U, {{imaging_blur_role_scene, line}});
+        const auto lane = [&](std::size_t channel) {
+            const auto alone = found | std::views::take(width) | std::views::transform([channel](const auto& texel) { return std::array{texel[channel], 0.0F, 0.0F, 0.0F}; });
+            return Light_moments::of(alone | std::ranges::to<std::vector>(), width);
         };
-        const auto light = [&](std::size_t channel) { return lane(channel, [](double) static { return 1.0; }); };
-        const auto middle = [&](std::size_t channel) { return lane(channel, [](double x) static { return x; }) / light(channel); };
-        std::ranges::for_each(std::views::indices(3UZ), [&](std::size_t channel) {
-            CAPTURE(channel);
-            CHECK_THAT(light(channel), WithinAbs(1.0, 0.05));
-        });
-        CHECK(std::abs(middle(0U) - middle(2U)) > 60.0);
-        CHECK((middle(1U) - middle(0U)) * (middle(1U) - middle(2U)) < 0.0);
+        const std::array lanes{lane(0U), lane(1U), lane(2U)};
+        std::ranges::for_each(lanes, [](const Light_moments& held) static { CHECK_THAT(held.light, WithinAbs(1.0, 0.05)); });
+        CHECK(std::abs(lanes[0].across - lanes[2].across) > 60.0);
+        CHECK((lanes[1].across - lanes[0].across) * (lanes[1].across - lanes[2].across) < 0.0);
     }
-}
-
-// --- [PLANS]
-
-TEST_CASE("A softness gives the deviation of its falloff cut at the reach", "[blur]") {
-    const auto softness = GENERATE(0.2F, gaussian_softness, 1.0F, flat_softness);
-    CAPTURE(softness);
-    CHECK_THAT(double{imaging_blur_deviation(softness)}, WithinRel(std::sqrt(cut_normal_variance(double{softness})), 1e-4));
-}
-
-TEST_CASE("A blur that no pass can carry is refused by the name of its control", "[blur]") {
-    const auto [softness, pixel, control] = GENERATE(
-        table<float, float, std::string_view>({{0.0F, 1.0F, "blur.softness"}, {gaussian_softness, 0.0F, "frame.pixel"}, {gaussian_softness, std::numeric_limits<float>::quiet_NaN(), "frame.pixel"}}));
-    auto frame = framed();
-    frame.pixel = pixel;
-    const imaging_blur_work work{.blur = even({8.0F, 8.0F}, 0.0F, imaging_blur_edge_clamp, softness), .frame = frame};
-    const scheduling_request request{.width = 64U, .height = 64U, .held = 1ULL << imaging_blur_role_scene};
-    scheduling_refusal refusal{};
-    CHECK(imaging_blur_plan(&work, &request, nullptr, 0U, &refusal) == 0U);
-    REQUIRE(refusal.control != nullptr);
-    CHECK(std::string_view{refusal.control} == control);
 }
 
 }

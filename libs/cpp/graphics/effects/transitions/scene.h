@@ -33,6 +33,8 @@ typedef enum __attribute__((enum_extensibility(open))) effect_transition_limit :
     effect_transition_limit_folds = 64U,
     effect_transition_limit_prisms = 512U,
     effect_transition_limit_shards = 1024U,
+    effect_transition_limit_sites = 682U,
+    effect_transition_limit_parts = 3U,
     effect_transition_limit_corners = 8U,
     effect_transition_limit_visits = 32768U,
     effect_transition_limit_meetings = 67108864U,
@@ -54,7 +56,9 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_transition_role 
     effect_transition_role_picture MEANING("The finished picture"),
     effect_transition_role_arrival
     MEANING("Share of the transition at which each place starts to change, how fast that share rises to the right and down in one meter, and the number of the piece the "
-            "place belongs to, 0 for none, for whatever follows the change")
+            "place belongs to, 0 for none, for whatever follows the change"),
+    effect_transition_role_density
+    MEANING("Share of its sites a crazed pane keeps at each place, in red: small shards where it is 1, large ones where it is near 0. A field writes it once, as it stands when the pane breaks")
 } effect_transition_role;
 
 // --- [PICTURES]
@@ -117,7 +121,8 @@ typedef struct SUBJECT(motion) effect_transition_camera {
 typedef struct SUBJECT(motion) effect_transition_wipe {
     simd_float2 center PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Point the wipe grows from, in shares of the frame");
     simd_float2 modes PARAMETER(parameter_unit_one, 0.0F, 32.0F, "Half waves of a standing wave across and down the short side. Above 0 the wipe gathers on its still lines");
-    float angle PARAMETER(parameter_unit_radian, -6.2831853F, 6.2831853F, "Heading of the first side, and the ray a turn starts from where its center lies inside the frame");
+    float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Heading of the first side, and the ray a turn starts from where its center lies inside the frame")
+        USUAL(-3.1415927F, 3.1415927F);
     float corners PARAMETER(parameter_unit_one, 0.0F, 64.0F, "Sides of the outline that grows. 0 is a circle, 1 a straight edge, 2 a slit, 4 a diamond or a square");
     float inset PARAMETER(parameter_unit_one, 0.0F, 0.95F, "How far those sides draw in to a star");
     float winding PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Share of the wipe that runs around the center. 0 closes in, 1 sweeps like a clock, less winds a spiral, below 0 turns back");
@@ -134,7 +139,7 @@ typedef struct SUBJECT(motion) effect_transition_wipe {
     float jitter PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Disorder of the pieces, from squares to splinters");
     float growth PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Share of the wipe each piece or branch spends opening from its middle, below 0 closing onto it");
     float cell_corners PARAMETER(parameter_unit_one, 0.0F, 64.0F, "Sides of the hole a piece opens by, 0 for a circle");
-    float cell_angle PARAMETER(parameter_unit_radian, -6.2831853F, 6.2831853F, "Heading of the first side of that hole");
+    float cell_angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Heading of the first side of that hole") USUAL(-3.1415927F, 3.1415927F);
     float influence PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the guide against the outline");
     packed_float2 light MEANING("Light of the first picture, by its sRGB level, that changes first and last. Equal numbers read the guide picture instead");
     uint32_t hexagonal MEANING("Six-sided pieces in place of squares");
@@ -166,7 +171,7 @@ typedef struct SUBJECT(motion) effect_transition_flow {
     float gradient PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Travel up the light of the pictures") USUAL(0.0F, 0.1F);
     float gradient_width PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance over which that light is compared") USUAL(0.0F, 0.05F);
     float carried PARAMETER(parameter_unit_one, -64.0F, 64.0F, "Share of the motion between the pictures a place is carried along") USUAL(0.0F, 2.0F);
-    float angle PARAMETER(parameter_unit_radian, -6.2831853F, 6.2831853F, "Turn of the travel by eddies, by light and by motion");
+    float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn of the travel by eddies, by light and by motion") USUAL(-3.1415927F, 3.1415927F);
     float turn PARAMETER(parameter_unit_radian, -64.0F, 64.0F, "Turn at the eye of the vortex");
     float radius PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Radius of the vortex");
     float falloff PARAMETER(parameter_unit_one, 0.1F, 16.0F, "Power by which the vortex slows toward its rim");
@@ -236,7 +241,7 @@ typedef struct SUBJECT(form) effect_transition_prisms {
     simd_float4 ground MEANING("Wall and floor behind the prisms, linear, clear at alpha 0");
     simd_float2 count PARAMETER(parameter_unit_one, 0.0F, effect_transition_limit_prisms, "Prisms across and down, in rows that follow the angle. 0 down for square ones");
     simd_float2 extent MEANING("Size of the drawing surface used to place the prism delays");
-    float angle PARAMETER(parameter_unit_radian, -6.2831853F, 6.2831853F, "Heading each prism turns toward");
+    float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Heading each prism turns toward") USUAL(-3.1415927F, 3.1415927F);
     float turn PARAMETER(parameter_unit_radian, 0.1F, 3.1415927F, "Angle between the pictures: a quarter turn is a cube, a half turn a card");
     float lift PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Rise toward the eye halfway") USUAL(0.0F, 1.0F);
     float recede PARAMETER(parameter_unit_meter, 0.0F, 400.0F, "Retreat from the eye halfway") USUAL(0.0F, 2.0F);
@@ -246,7 +251,7 @@ typedef struct SUBJECT(form) effect_transition_prisms {
 } effect_transition_prisms;
 
 typedef struct SUBJECT(form) effect_transition_panels {
-    float angle PARAMETER(parameter_unit_radian, -6.2831853F, 6.2831853F, "Heading the panels close toward");
+    float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Heading the panels close toward") USUAL(-3.1415927F, 3.1415927F);
     float count PARAMETER(parameter_unit_one, 1.0F, effect_transition_limit_folds, "Folds of a screen, or leaves of a door, which has 1 or 2");
     float swing PARAMETER(parameter_unit_radian, 0.0F, 3.1415927F, "Turn of a door leaf about its outer edge, at least a quarter turn to leave the frame. 0 folds a screen");
     float recede PARAMETER(parameter_unit_meter, 0.0F, 400.0F, "Distance the second picture starts behind the panels") USUAL(0.0F, 2.0F);
@@ -261,7 +266,7 @@ typedef struct SUBJECT(form) effect_transition_page {
 } effect_transition_page;
 
 typedef struct SUBJECT(form) effect_transition_curtain {
-    float angle PARAMETER(parameter_unit_radian, -6.2831853F, 6.2831853F, "Heading the cloth is drawn toward");
+    float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Heading the cloth is drawn toward") USUAL(-3.1415927F, 3.1415927F);
     float folds PARAMETER(parameter_unit_one, 1.0F, 64.0F, "Folds across the cloth");
     float fullness PARAMETER(parameter_unit_one, 1.1F, 16.0F, "Width of the cloth over the width it gathers to");
     float irregularity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Spread of width and depth between folds");
@@ -282,6 +287,7 @@ typedef struct SUBJECT(motion) effect_transition_genie {
     packed_float2 near PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Start and end of the side by the edge moving and narrowing, in shares of the transition");
     packed_float2 far PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Start and end of the opposite side following it");
     effect_transition_edge edge MEANING("Edge the picture leaves through");
+    float kept PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that rectangle's depth the picture still fills at the end. 0 draws it into the edge, 1 lands it there whole");
     COSTS(1U, 2U)
 } effect_transition_genie;
 
@@ -306,6 +312,11 @@ typedef struct SUBJECT(motion) effect_transition_morph {
 typedef struct SUBJECT(motion) effect_transition_shatter {
     field_star_crack cracks
         MEANING("How the pane cracks about the place it is struck, from the middle of the frame. Every crack runs to the edge. With no number of them stated, the energy decides it");
+    uint32_t sites PARAMETER(
+        parameter_unit_one, 0U, effect_transition_limit_sites, "Shards the pane crazes into all over, each around a site of its own, as toughened glass does. 0 for the cracks around the blow")
+        USUAL(16U, 400U);
+    float evenness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How evenly those sites lie, from chance to a grid");
+    float concentration PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far they draw in to the place struck, which leaves small shards there and large ones far away");
     float energy PARAMETER(parameter_unit_joule, 0.0F, 1000.0F, "Energy of the blow that goes into cracks. More of it makes more and smaller pieces") USUAL(0.2F, 5.0F);
     float toughness PARAMETER(parameter_unit_joule_per_square_meter, 0.1F, 10000.0F, "Energy a square meter of crack takes. 8 for glass, 100 for acrylic") USUAL(4.0F, 200.0F);
     float rupture PARAMETER(parameter_unit_one, 0.0F, 0.9F, "Share of the transition the cracks take to reach the farthest corner");
@@ -357,33 +368,30 @@ static_assert(sizeof(effect_transition_panels) == 16U && alignof(effect_transiti
 static_assert(sizeof(effect_transition_page) == 16U && alignof(effect_transition_page) == 8U);
 static_assert(sizeof(effect_transition_curtain) == 24U && alignof(effect_transition_curtain) == 4U);
 static_assert(sizeof(effect_transition_melt) == 12U && alignof(effect_transition_melt) == 4U);
-static_assert(sizeof(effect_transition_genie) == 36U && alignof(effect_transition_genie) == 4U);
+static_assert(sizeof(effect_transition_genie) == 40U && alignof(effect_transition_genie) == 4U);
 static_assert(sizeof(effect_transition_container) == 64U && alignof(effect_transition_container) == 16U);
 static_assert(sizeof(effect_transition_morph) == 12U && alignof(effect_transition_morph) == 4U);
-static_assert(sizeof(effect_transition_shatter) == 120U && alignof(effect_transition_shatter) == 4U);
-static_assert(sizeof(effect_transition) == 1040U && alignof(effect_transition) == 16U && __builtin_offsetof(effect_transition, prisms) == 912U);
+static_assert(sizeof(effect_transition_shatter) == 132U && alignof(effect_transition_shatter) == 4U);
+static_assert(sizeof(effect_transition) == 1056U && alignof(effect_transition) == 16U && __builtin_offsetof(effect_transition, prisms) == 912U);
 
 #undef COSTS
-
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wold-style-cast"
 
 // --- [SHARED]
 
 static inline float effect_transition_stepped(const float share, const uint32_t steps) {
-    const float scaled = share * (float)steps;
-    const uint32_t passed = (uint32_t)scaled;
-    return steps > 0U ? (float)(passed + (scaled > (float)passed ? 1U : 0U)) / (float)steps : share;
+    const float scaled = share * STATIC_CAST(float, steps);
+    const uint32_t passed = STATIC_CAST(uint32_t, scaled);
+    return steps > 0U ? STATIC_CAST(float, passed + (scaled > STATIC_CAST(float, passed) ? 1U : 0U)) / STATIC_CAST(float, steps) : share;
 }
 
 static inline simd_float2 effect_transition_counted(const simd_float2 count, const simd_float2 extent) {
-    const simd_float2 squared = {count.x, (float)(uint32_t)(count.x * extent.y / extent.x + 0.5F)};
+    const simd_float2 squared = {count.x, STATIC_CAST(float, STATIC_CAST(uint32_t, count.x* extent.y / extent.x + 0.5F))};
     return count.y > 0.0F ? count : squared;
 }
 
 #ifndef __METAL_VERSION__
 
-// --- [PRESETS] -------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 #define LAMP(around, depth) .light = {.direction = {-0.42F, -0.5F, 0.75F, 0.1F}, .color = {1.0F, 1.0F, 1.0F, 1.0F}, .ambient = around, .shadow = depth}
 #define SHEET(...) .stock = {__VA_ARGS__, .roughness = 0.3F, .ior = 1.5F}, LAMP(0.4F, 0.75F)
@@ -494,6 +502,24 @@ PRESET effect_transition effect_transition_closing_grid = {
 };
 PRESET effect_transition effect_transition_rising_dust = {
     .scene = {WIPE(1.2F, 0.1F, .angle = -1.5707963F, .corners = 1.0F, .roughness = 0.85F, .grain = 0.2F), .flow = {.turbulence = 0.04F, .eddy = 0.2F}}
+};
+PRESET effect_transition effect_transition_coarse_sand = {
+    .scene = {
+        .frame = {.side = 1.2F},
+        .timing = {.seconds = 1.2F},
+        .front_count = 1U,
+        .wipe = {CENTERED, .angle = 0.4F, .corners = 1.0F, .roughness = 0.35F, .grain = 0.24F},
+        .fronts = {{.duration = 0.001F, .behind = 0.399F}}
+    }
+};
+PRESET effect_transition effect_transition_dust = {
+    .scene = {
+        .frame = {.side = 1.2F},
+        .timing = {.seconds = 1.5F},
+        .front_count = 1U,
+        .wipe = {CENTERED, .angle = 3.1415927F, .corners = 1.0F, .roughness = 0.4F, .grain = 0.3F},
+        .fronts = {{.duration = 0.001F, .behind = 0.379F}}
+    }
 };
 PRESET effect_transition effect_transition_glass_clusters = {
     .scene = {
@@ -609,6 +635,11 @@ PRESET effect_transition effect_transition_blast = {
     .geometry = effect_transition_geometry_shatter,
     .shatter = {.cracks = {.center = {0.0F, 0.3F}, GLASS_STAR}, .energy = 1.6F, GLASS_FALL, .speed = 4.0F, .push = -0.3F, .bounce = 0.4F, .steps = 48U}
 };
+PRESET effect_transition effect_transition_crazed_pane = {
+    GLASS_PANE(0.0F),
+    .geometry = effect_transition_geometry_shatter,
+    .shatter = {.cracks = {GLASS_STAR}, .sites = 420U, .evenness = 0.4F, .energy = 1.6F, GLASS_FALL, .speed = 0.6F, .push = 0.2F, .steps = 1U}
+};
 
 #undef CENTERED
 #undef CROSSING
@@ -650,16 +681,20 @@ effect_transition_footprint(const effect_transition* _Nonnull transition, const 
     const float middle = 4.0F * progress * (1.0F - progress);
     const float side = scene->frame.side > 0.0F ? scene->frame.side : 1.0F;
     const float unit = __builtin_fminf(extent.x, extent.y) / side;
-    const float taps = __builtin_fmaxf((float)scene->frame.taps, 1.0F);
+    const float taps = __builtin_fmaxf(STATIC_CAST(float, scene->frame.taps), 1.0F);
     const float blurred = unit * __builtin_fmaxf(camera->mosaic * effect_transition_stepped(middle, camera->mosaic_steps), camera->defocus * middle * __builtin_sqrtf(3.1415927F / taps));
     const float zoomed = __builtin_exp2f(__builtin_fmaxf(-camera->zoom * progress, camera->zoom * (1.0F - progress)));
     const float across = transition->container.from_rect.z + (transition->container.to_rect.z - transition->container.from_rect.z) * progress;
     const float down = transition->container.from_rect.w + (transition->container.to_rect.w - transition->container.from_rect.w) * progress;
+    const effect_transition_genie* const genie = &transition->genie;
+    const bool sideways = genie->edge == effect_transition_edge_left || genie->edge == effect_transition_edge_right;
+    const float narrowed = 1.0F + ((sideways ? genie->into.w : genie->into.z) - 1.0F) * progress;
+    const float shortened = genie->kept > 0.0F ? 1.0F + (genie->kept * (sideways ? genie->into.z : genie->into.w) - 1.0F) * progress : 1.0F;
     switch (transition->geometry) {
     case effect_transition_geometry_flat:
         return __builtin_fmaxf(blurred, 1.0F) * zoomed;
     case effect_transition_geometry_genie:
-        return 1.0F / __builtin_fmaxf(1.0F + (transition->genie.into.z - 1.0F) * progress, 1.0F / __builtin_fmaxf(extent.x, extent.y));
+        return 1.0F / __builtin_fmaxf(__builtin_fminf(narrowed, shortened), 1.0F / __builtin_fmaxf(extent.x, extent.y));
     case effect_transition_geometry_container:
         return 1.0F / __builtin_fmaxf(__builtin_fmaxf(across, down), 1.0F / __builtin_fmaxf(extent.x, extent.y));
     case effect_transition_geometry_prisms:
@@ -679,8 +714,6 @@ MEANING("Passes that carry one picture into the next. Answers the bytes the plan
     const effect_transition* _Nonnull transition, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #endif
-
-#pragma clang diagnostic pop
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 }

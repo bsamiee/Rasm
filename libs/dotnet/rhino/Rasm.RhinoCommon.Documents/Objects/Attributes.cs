@@ -207,15 +207,9 @@ public static unsafe class AttributeSteps {
         => Step.Write<ObjectAttributes>(staged => Attributes.EditDecal(staged, edit).Map(unit));
 
     public static Step<ObjectAttributes> CustomMeshing(Option<MeshingParameters> parameters, bool enabled = true)
-        => Step.Write<ObjectAttributes>(staged => IO.lift(() => parameters.Match(
-            Some: value => {
-                staged.CustomMeshingParameters = value;
-                staged.EnableCustomMeshingParameters = enabled;
-            },
-            None: () => {
-                staged.CustomMeshingParameters = null;
-                staged.EnableCustomMeshingParameters = false;
-            })));
+        => Step.Write<ObjectAttributes>(staged => IO.lift(() => {
+            (staged.CustomMeshingParameters, staged.EnableCustomMeshingParameters) = (parameters.ValueUnsafe(), enabled && parameters.IsSome);
+        }));
 
     // --- [IDENTITY]
 

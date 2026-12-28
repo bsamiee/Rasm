@@ -147,28 +147,24 @@ struct Nucleation {
         };
     }
 
+    MEANING("Way growth covers to a place from its site while the drift carries it on, along the drift and across it") auto reached(const Dual<2> ahead_of, const Dual<2> beside) const -> Dual<2> {
+        const bool carried = carry >= 1.0F;
+        const float widening = carried ? metal::rsqrt(metal::max((carry - 1.0F) * (carry + 1.0F), FLT_MIN)) : 0.0F;
+        const Dual<2> ahead = carried ? max(ahead_of, 0.0F) : ahead_of;
+        const Dual<2> inside = carried ? min(max(beside, -ahead * widening), ahead * widening) : beside;
+        const Dual<2> bent = inside * carry;
+        const Dual<2> squared = ahead * ahead + inside * inside;
+        const Dual<2> root = sqrt(max(squared - bent * bent, 0.0F));
+        const Dual<2> swept = ahead * carry + root;
+        const Dual<2> travelled = ahead.value < 0.0F ? (root - ahead * carry) * (1.0F / ((1.0F - carry) * (1.0F + carry))) : swept.value > 0.0F ? squared / swept : Dual<2>();
+        return carried ? travelled + length(ahead_of - ahead, beside - inside) : travelled;
+    }
+
     template <typename Colonies, typename Strays>
     auto front(const Dual<2> dose, const Dual<2> rate, const Colonies colonies, const Strays strays, const float kept = 1.0F, const Front_entry entry = {}) const -> Front;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [TRANSPORT]
-
-static inline auto drift_adjusted_distance(const Dual<2> along, const Dual<2> across, const float carry) -> Dual<2> {
-    const bool carried = carry >= 1.0F;
-    const float widening = carried ? metal::rsqrt(metal::max((carry - 1.0F) * (carry + 1.0F), FLT_MIN)) : 0.0F;
-    const Dual<2> ahead = carried ? max(along, 0.0F) : along;
-    const Dual<2> inside = carried ? min(max(across, -ahead * widening), ahead * widening) : across;
-    const Dual<2> bent = inside * carry;
-    const Dual<2> squared = ahead * ahead + inside * inside;
-    const Dual<2> root = sqrt(max(squared - bent * bent, 0.0F));
-    const Dual<2> swept = ahead * carry + root;
-    const Dual<2> reached = ahead.value < 0.0F ? (root - ahead * carry) * (1.0F / ((1.0F - carry) * (1.0F + carry))) : swept.value > 0.0F ? squared / swept : Dual<2>();
-    return carried ? reached + length(along - ahead, across - inside) : reached;
-}
-
-// --- [PROPAGATION]
 
 template <typename Colonies, typename Strays>
 inline auto Nucleation::front(const Dual<2> dose, const Dual<2> rate, const Colonies colonies, const Strays strays, const float kept, const Front_entry entry) const -> Front {
@@ -214,7 +210,7 @@ inline auto Nucleation::front(const Dual<2> dose, const Dual<2> rate, const Colo
             const Dual<2> y = across - colony.origin.y;
             const Front_outline rim(away(beside, y, size), outline);
             const Dual<2> closed = 1.0F - shape_coverage(rim.away - 0.5F * (support.x + support.y), support.y - support.x) * (resolved(size) * colony.near);
-            const Dual<2> path = max(drift_adjusted_distance(x, y, carry), FLT_EPSILON * sites.spacing);
+            const Dual<2> path = max(reached(x, y), FLT_EPSILON * sites.spacing);
             const Dual<2> bent = rim.distance(path);
             const Dual<2> arrival = bent * (1.0F / colony.pace) + colony.wait;
             return {arrival + closed * (arrival + exposure), x, y, bent, colony.pace, colony.wait};

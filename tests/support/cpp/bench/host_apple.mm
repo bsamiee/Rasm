@@ -17,7 +17,6 @@
 #include <cstdio>
 #include <functional>
 #include <memory>
-#include <optional>
 #include <print>
 #include <ranges>
 #include <span>
@@ -27,10 +26,7 @@
 #include <vector>
 
 #include "counters.hpp"
-#include "heap.hpp"
 #include "host.hpp"
-
-#pragma weak bench_heap_recorder
 
 extern "C" {
 auto thread_selfcounts(std::uint32_t kind, void* buffer, std::size_t size) -> int;
@@ -83,8 +79,6 @@ auto describe_host(NSProcessInfo* process) -> void {
     benchmark::AddCustomContext("low_power_mode", process.lowPowerModeEnabled ? "true" : "false");
 }
 
-}
-
 auto thread_counters() -> std::function<Counters()> {
     int levels{};
     std::size_t size = sizeof(levels);
@@ -93,31 +87,20 @@ auto thread_counters() -> std::function<Counters()> {
         constexpr std::uint32_t time_energy_cpi_per_level = 6U;
         const bool counted = !usage.empty() && thread_selfcounts(time_energy_cpi_per_level, usage.data(), std::span{usage}.size_bytes()) == 0;
         const auto total = [&usage](std::uint64_t Level_counts::* field) { return static_cast<double>(std::ranges::fold_left(usage | std::views::transform(field), std::uint64_t{}, std::plus{})); };
-        return counted && total(&Level_counts::cycles) > 0.0 ? Counters{
-                                                                   .instructions = total(&Level_counts::instructions),
-                                                                   .cycles = total(&Level_counts::cycles),
-                                                                   .performance_instructions = static_cast<double>(usage.front().instructions),
-                                                                   .performance_cycles = static_cast<double>(usage.front().cycles),
-                                                                   .energy_nj = total(&Level_counts::energy_nj)
-                                                               }
-                                                             : Counters{};
+        return counted && total(&Level_counts::cycles) > 0.0
+                   ? Counters{.instructions = total(&Level_counts::instructions), .cycles = total(&Level_counts::cycles), .performance_cycles = static_cast<double>(usage.front().cycles), .energy_nj = total(&Level_counts::energy_nj)}
+                   : Counters{};
     };
 }
 
-auto process_memory() noexcept -> Counters {
+}
+
+auto footprint_bytes() noexcept -> double {
     std::array<rusage_info_t, sizeof(rusage_info_current) / sizeof(rusage_info_t)> interval{};
-    const bool measured = proc_pid_rusage(getpid(), RUSAGE_INFO_CURRENT, interval.data()) == 0;
-    rusage usage{};
-    const bool peaked = getrusage(RUSAGE_SELF, &usage) == 0;
-    return {
-        .footprint_bytes = measured ? static_cast<double>(std::bit_cast<rusage_info_current>(interval).ri_interval_max_phys_footprint) : uncounted,
-        .resident_peak_bytes = peaked ? static_cast<double>(usage.ru_maxrss) : uncounted
-    };
+    return proc_pid_rusage(getpid(), RUSAGE_INFO_CURRENT, interval.data()) == 0 ? static_cast<double>(std::bit_cast<rusage_info_current>(interval).ri_interval_max_phys_footprint) : uncounted;
 }
 
 auto reset_footprint() noexcept -> bool { return proc_reset_footprint_interval(getpid()) == 0; }
-
-auto heap_recorder() noexcept -> std::optional<const Heap_recorder&> { return &bench_heap_recorder == nullptr ? std::nullopt : std::optional<const Heap_recorder&>{bench_heap_recorder}; }
 
 }
 
@@ -127,7 +110,7 @@ auto main(int argc, char** const argv) -> int {
     @autoreleasepool {
         auto* const process = NSProcessInfo.processInfo;
         return bench::run(std::views::counted(argv, argc),
-            {.describe = [process] { bench::describe_host(process); }, .thermal_state = [process] { return bench::thermal_state(process.thermalState); }},
+            {.describe = [process] { bench::describe_host(process); }, .thermal_state = [process] { return bench::thermal_state(process.thermalState); }, .thread_counters = bench::thread_counters()},
             [](std::string_view message) static { std::println(stderr, "{}", message); });
     }
 }

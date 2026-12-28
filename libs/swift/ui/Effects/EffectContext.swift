@@ -5,7 +5,7 @@ public import Imaging
 public import Interface
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
-internal import Rendering
+public import Rendering
 internal import ShadingLayout
 public import SwiftUI
 
@@ -23,8 +23,8 @@ public struct EffectDriver: OptionSet, Hashable, Sendable {
     public init(rawValue: UInt8) { self.rawValue = rawValue }
 }
 
-public struct EffectContext: Equatable, Sendable {
-    private struct ResolvedColor: Equatable, Sendable {
+public struct EffectContext: Editable, Equatable, Sendable {
+    internal struct ResolvedColor: Equatable, Sendable {
         let sRGB: SIMD4<Float>
         let displayP3: SIMD4<Float>
 
@@ -80,18 +80,19 @@ public struct EffectContext: Equatable, Sendable {
         (self.isRTL, self.destination, self.frameTiming, self.headroom, self.lighting) = (isRTL, destination, frameTiming, headroom, lighting)
     }
 
-    @MainActor public init(environment: EnvironmentValues, interaction: SurfaceInteraction? = nil, time: Double = 0, colors: [Color] = []) {
+    @MainActor public init(environment: EnvironmentValues, interaction: SurfaceInteraction? = nil, time: Double = 0, colors: [EffectColor] = []) {
         self.init(resolving: environment, colors: colors, interaction: interaction ?? environment.surfaceInteractionChannel?.current ?? .idle, time: time)
     }
 
-    internal init(resolving environment: EnvironmentValues, colors: [Color] = [], authoredColors: Set<Color> = [], interaction: SurfaceInteraction = .idle, time: Double = 0) {
+    internal init(resolving environment: EnvironmentValues, colors: [EffectColor] = [], authoredColors: [EffectColor] = [], interaction: SurfaceInteraction = .idle, time: Double = 0) {
         let lighting = environment.sceneLighting?.lighting
-        let resolved = { (color: Color) in ResolvedColor(color.resolvedHDR(in: environment)) }
         self.init(
             appearance: environment.resolvedAppearance, interaction: interaction, time: time, theme: environment.theme.uniforms(in: environment), isRTL: environment.layoutDirection == .rightToLeft,
             lighting: lighting)
-        resolvedColors = Dictionary(uniqueKeysWithValues: authoredColors.union(lighting?.colors ?? []).lazy.map { color in (color, resolved(color)) })
-        self.colors = colors.map { [resolvedColors] color in (resolvedColors[color] ?? resolved(color)).displayP3 }
+        let stated = Set((colors + authoredColors + (lighting?.colors ?? [])).lazy.flatMap(\.stated))
+        resolvedColors = Dictionary(uniqueKeysWithValues: stated.lazy.map { color in (color, ResolvedColor(color.resolvedHDR(in: environment))) })
+        let context = self
+        self.colors = colors.map { color in color.displayP3(in: context) }
     }
 
     public var pixelLength: CGFloat {
@@ -101,12 +102,6 @@ public struct EffectContext: Equatable, Sendable {
     public var colorScheme: ColorScheme { appearance.colorScheme }
     public var contrast: ColorSchemeContrast { appearance.contrast }
     public var reduceTransparency: Bool { appearance.reduceTransparency }
-
-    public func with(_ edit: (inout Self) -> Void) -> Self {
-        var copy = self
-        edit(&copy)
-        return copy
-    }
 
     internal func size(of texture: any MTLTexture) -> CGSize { CGSize(width: CGFloat(texture.width) * pixelLength, height: CGFloat(texture.height) * pixelLength) }
 
@@ -127,28 +122,21 @@ public struct EffectContext: Equatable, Sendable {
         return turns - turns.rounded(.down)
     }
 
+    internal func round(of rate: Double) -> UInt32? { repeated.flatMap { seconds in UInt32(exactly: max(1, (seconds * max(0, rate)).rounded())) } }
+
     public func period(_ rate: Double) -> UInt32 {
-        let whole = repeated.map { seconds in max(1, (seconds * max(0, rate)).rounded()) } ?? Double(UInt64(UInt32.max) + 1)
+        let whole = round(of: rate).map(Double.init) ?? Double(UInt64(UInt32.max) + 1)
         let count = (time * max(0, rate) + 1e-6).rounded(.down)
         return UInt32(exactly: count - whole * (count / whole).rounded(.down)) ?? 0
     }
 
     // --- [COLORS]
 
-    internal func resolveLinearSRGB(_ color: Color) -> SIMD4<Float> { resolvedColors[color]?.sRGB ?? color.resolvedHDR(in: appearance.environmentValues).linearRGBA }
+    internal func resolved(_ color: Color) -> ResolvedColor { resolvedColors[color] ?? ResolvedColor(color.resolvedHDR(in: appearance.environmentValues)) }
 
-    public func perceived(_ color: Color) -> PerceptualColor {
-        let light = resolveLinearSRGB(color)
+    public func perceived(_ color: EffectColor) -> PerceptualColor {
+        let light = color.sRGB(in: self)
         return PerceptualColor(gamut: .sRGB, linear: SIMD3<Double>(SIMD3(light.x, light.y, light.z)), alpha: Double(light.w))
-    }
-
-    public func resolveRGBA(_ color: Color) -> SIMD4<Float> { resolvedColors[color]?.displayP3 ?? ResolvedColor(color.resolvedHDR(in: appearance.environmentValues)).displayP3 }
-
-    internal func resolveColor(_ color: Color?, fallback: KeyPath<ThemeUniforms, SIMD4<Float>>) -> SIMD4<Float> { color.map(resolveRGBA) ?? theme[keyPath: fallback] }
-
-    internal func resolveColor(_ color: Color?, fallback: KeyPath<ThemeUniforms, SIMD4<Float>>, opacity: CGFloat) -> SIMD4<Float> {
-        let base = resolveColor(color, fallback: fallback)
-        return SIMD4(base.x, base.y, base.z, base.w * Float(opacity))
     }
 
     public func themeColor(_ token: KeyPath<ThemeUniforms, SIMD4<Float>>) -> Color { Self.color(inLinearDisplayP3: theme[keyPath: token]) }

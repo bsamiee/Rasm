@@ -115,7 +115,7 @@ typedef struct SUBJECT(pattern) material_yarns {
     float bloom PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Width a yarn gains where its neighbors dive and leave it room") USUAL(0.0F, 0.6F);
     float slack PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Length these warp yarns have over the cloth because their beam ran loose, which puckers a stripe of them as in seersucker")
         USUAL(0.0F, 0.3F);
-    float pucker PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Length of one pucker along them, 0 for none") USUAL(0.002F, 0.01F);
+    float pucker PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Mean distance from one crest of a pucker to the next along them, 0 for none") USUAL(0.002F, 0.01F);
     float raised PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the face under fibers a teasel pulled out of these yarns") USUAL(0.0F, 0.6F);
     uint32_t layer PARAMETER(parameter_unit_one, 0, 3, "Cloth they belong to where the draft weaves more than one at once, 0 for the face. Inside the figure the cloths change places");
     uint32_t gauze PARAMETER(parameter_unit_one, 0, 1, "1 where these warp yarns cross in pairs between one pick and the next, as in leno");
@@ -443,10 +443,11 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
         const Wound_yarn own = wound(0U, point[0].value, by_place);
         const material_yarns* const yarns = yarns_of(0U, own.yarn);
         const auto gathered = [&] {
-            const float reach = yarns->pucker;
+            constexpr float crests = 1.437F;
+            const float reach = yarns->pucker / crests;
             const Dual<2> place = (own.place + 0.5F) * own.pitch + own.side * (point[0] - own.center);
             const Dual<2> border = min(place, own.count * own.pitch - place);
-            const Dual<2> free = ends.runs.count > 1U ? smoothstep(0.0F, 0.75F * reach, border) : Dual<2>(1.0F);
+            const Dual<2> free = ends.runs.count > 1U ? smoothstep(0.0F, 0.3F * reach, border) : Dual<2>(1.0F);
             const auto at = placed(float2(0.0F), pixel).moved(point);
             const auto wave = gradient_noise(branch(seed, 3U)).repeating(tile, float2(reach))(at);
             return free * wave * (reach * metal::sqrt(0.5F * yarns->slack) / M_PI_F);
@@ -756,7 +757,12 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
         const auto band = [&](const int side) -> Band {
             const int axis = 1 - side;
             const float squeezed = bare[side] * (1.0F - means.squeeze[side]);
-            const Band average{occupied(side, widths[side]), occupied(side, squeezed), pressed[side], 1.0F};
+            const auto left = [&](const material_yarn yarn, const float thickness) { return rubbed(yarn, held.stock.point.xy).left(1.0F, thickness).value; };
+            const float standing = order_fold(side == 0 ? ends : picks, float2(0.0F, orders[uint(side)].yarns), 0.0F, [&](const float sum, const material_yarn_run run, const float part) {
+                const material_yarns* const yarns = yarns_of(uint(side), run.yarn);
+                return part > 0.0F ? sum + part * left(yarns->yarn, yarns->form()[0].z) : sum;
+            });
+            const Band average{occupied(side, widths[side]) * standing, occupied(side, squeezed), pressed[side], 1.0F};
             const Dual<2> share = frequency_clamp(0.5F * count[side]) / count[side];
             const Dual<2> at = numbers[side];
             const float nearest = metal::floor(at.value);
@@ -776,7 +782,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
                     const Dual<2> width_scale = (strand.diameter / means.diameter[side]) * gauge;
                     const Dual<2> depth = strand.thickness() * sqrt(gauge);
                     return {
-                        sum.upper + weight * (saturate(widths[side] * width_scale) - average.upper),
+                        sum.upper + weight * (saturate(widths[side] * width_scale) * left(yarn, strand.thickness()) - average.upper),
                         sum.lower + weight * (saturate(squeezed * width_scale) - average.lower),
                         sum.depth + weight * (depth - average.depth),
                         sum.tone + weight.value * lengthwise.value * (lognormal(yarn.shade, variation.value.z) - 1.0F)
@@ -841,7 +847,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
     const float2 opening = pitch * (1.0F - float2(occupied(0, bare.x).value, occupied(1, bare.y).value));
     const float aperture = metal::sqrt(opening.x * opening.y);
     const Crossed_sample sample = sample_filtered_cloth<3U>(held.stock, metal::min(pitch.x, pitch.y), near, far, 0.0F, aperture);
-    const Surface_state cloth = sample.over(held, depth, Embedded);
+    const Surface_state cloth = sample.over(held, depth, Embedded ? 0.0F : storey * (1.0F + cloths));
     const Dual<2> opacity = saturate(sample.first.area() + sample.second.area()).pulled_back(pixel);
     const float2 drawn_out = means.raised * float2(sample.first.cover, sample.second.cover);
     const auto teaseled = [&] {

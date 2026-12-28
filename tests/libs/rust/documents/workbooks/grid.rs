@@ -6,7 +6,7 @@ use formualizer_eval::engine::EvalConfig;
 use formualizer_eval::traits::SourceResolver;
 use formualizer_parse::parser::parse;
 use rasm_workbooks::formulas::Formula;
-use rasm_workbooks::grid::{Area, Grid, GridError, Source};
+use rasm_workbooks::grid::{Area, BindingError, Grid, Source};
 use rasm_workbooks::views::{Comparison, Filter, GroupBy, Sort, View};
 use rasm_workbooks::{Content, Field, FieldId, FieldKind, Link, RecordId, Sheet, SheetId, Workbook, WorkbookId, Workspace};
 use rstest::rstest;
@@ -38,13 +38,13 @@ fn external_range_recalculates_across_independent_workbooks_after_source_rename(
 
     let area = Area::Range { first: "A1".parse()?, last: "A2".parse()?, headings: Vec::new() };
     receiver.bind("[7]Revenue!$A$1:$A$2", Source { workbook, sheet, area })?;
-    let publish = |receiver: &mut Grid, source: &Grid, revision| -> Result<(), GridError> {
-        let engine = source.engine();
-        receiver.publish(workbook, revision, &[], |read_sheet, coord| {
+    let publish = |target: &mut Grid, origin: &Grid, revision| -> Result<(), BindingError> {
+        let engine = origin.engine();
+        target.publish(workbook, revision, &[], |read_sheet, coord| {
             assert_eq!(read_sheet, sheet);
             Ok(engine.get_cell_value(engine.sheet_name(native), coord.row() + 1, coord.col() + 1).unwrap_or(LiteralValue::Empty))
         })?;
-        receiver.engine_mut().evaluate_all()?;
+        target.engine_mut().evaluate_all()?;
         Ok(())
     };
     publish(&mut receiver, &source, 9)?;
@@ -61,8 +61,8 @@ fn external_range_recalculates_across_independent_workbooks_after_source_rename(
     receiver.disconnect(workbook, 11)?;
     receiver.engine_mut().evaluate_all()?;
     assert_matches!(receiver.engine().get_cell_value("Summary", 5, 2), Some(LiteralValue::Error(error)) if error.kind == ExcelErrorKind::Ref);
-    assert_matches!(publish(&mut receiver, &source, 10), Err(GridError::Revision { revision: 10, published: 11, .. }));
-    assert_matches!(publish(&mut receiver, &source, 11), Err(GridError::Revision { revision: 11, published: 11, .. }));
+    assert_matches!(publish(&mut receiver, &source, 10), Err(BindingError::Revision { revision: 10, published: 11, .. }));
+    assert_matches!(publish(&mut receiver, &source, 11), Err(BindingError::Revision { revision: 11, published: 11, .. }));
     publish(&mut receiver, &source, 12)?;
     assert_eq!(receiver.engine().get_cell_value("Summary", 5, 2), Some(LiteralValue::Number(178.0)));
     Ok(())
@@ -80,20 +80,18 @@ fn named_and_structured_inputs_publish_together_and_preserve_previous_revision_o
     grid.publish(workbook, 1, &[], |_, coord| Ok(LiteralValue::Int(i64::from(coord.row() * 2 + coord.col() + 1))))?;
     assert_eq!(grid.engine_mut().evaluate_cell("Overview", 1, 1)?, Some(LiteralValue::Number(8.0)));
 
-    let publish = |grid: &mut Grid, value: LiteralValue, expected: &[Coord]| {
+    let publish = |destination: &mut Grid, value: LiteralValue, expected: &[Coord]| {
         let mut reads = Vec::new();
-        let result = grid.publish(workbook, 2, &[], |_, coord| {
+        let values = indexmap::IndexMap::from([(first, LiteralValue::Number(5.0)), (last, LiteralValue::Number(5.0)), (factor, value)]);
+        let result = destination.publish(workbook, 2, &[], |_, coord| {
             reads.push(coord);
-            Ok(match coord == factor {
-                true => value.clone(),
-                false => LiteralValue::Number(5.0),
-            })
+            Ok(values[&coord].clone())
         });
         assert_eq!(reads, expected);
         result
     };
     let failed = publish(&mut grid, LiteralValue::Pending, &[first, last, factor]);
-    assert_matches!(failed, Err(GridError::Read { at, source, .. }) if at == factor && source.kind == ExcelErrorKind::Ref);
+    assert_matches!(failed, Err(BindingError::Read { at, source, .. }) if at == factor && source.kind == ExcelErrorKind::Ref);
     assert_eq!(grid.engine_mut().evaluate_cell("Overview", 1, 1)?, Some(LiteralValue::Number(8.0)));
 
     publish(&mut grid, LiteralValue::Number(5.0), &[first, last, factor])?;
@@ -115,26 +113,26 @@ fn source_geometry_and_materialization_budget_are_enforced_before_reading() -> R
     let mut grid = Grid::new(config);
     let first = "D8".parse()?;
     let last = "F9".parse()?;
-    let export = |first, last, headings| Source { workbook, sheet, area: Area::Range { first, last, headings } };
-    assert_matches!(grid.bind("Export", export(last, first, Vec::new())), Err(GridError::Bounds { .. }));
-    assert_matches!(grid.bind("Export", export(first, last, vec!["Part".into()])), Err(GridError::Headings { width: 3, count: 1 }));
-    assert_matches!(grid.bind("Export", export(first, last, vec!["Part".into(), " part ".into(), "Cost".into()])), Err(GridError::Heading(_)));
+    let export = |start, end, headings| Source { workbook, sheet, area: Area::Range { first: start, last: end, headings } };
+    assert_matches!(grid.bind("Export", export(last, first, Vec::new())), Err(BindingError::Bounds { .. }));
+    assert_matches!(grid.bind("Export", export(first, last, vec!["Part".into()])), Err(BindingError::Headings { width: 3, count: 1 }));
+    assert_matches!(grid.bind("Export", export(first, last, vec!["Part".into(), " part ".into(), "Cost".into()])), Err(BindingError::Name { reason: rasm_workbooks::grid::NameError::Heading, .. }));
     grid.bind("Export", export(first, last, vec!["Part".into(), "Volume".into(), "Cost".into()]))?;
 
-    let mut reads = 0;
+    let reads = core::cell::Cell::new(0);
     let mut read = |_, _| {
-        reads += 1;
+        reads.set(reads.get() + 1);
         Ok(LiteralValue::Empty)
     };
-    assert_matches!(grid.publish(workbook, 3, &[], &mut read), Err(GridError::Cells { count: 6, limit: 2, .. }));
+    assert_matches!(grid.publish(workbook, 3, &[], &mut read), Err(BindingError::Cells { count: 6, limit: 2, .. }));
     let field = FieldId(Uuid::from_u128(10));
     let items = Sheet::new("Items", [(field, Field::new("Unit", FieldKind::Text))]);
     let workspace = Workspace::new([(workbook, Workbook::new("Stock", [(sheet, items)]))])?;
     let empty = View::default().select(&workspace, sheet)?;
     grid.bind("Export", export(first, first, Vec::new()))?;
     let selections = [("Orders", &empty), ("Archive", &empty)];
-    assert_matches!(grid.publish(workbook, 3, &selections, read), Err(GridError::Cells { count: 3, limit: 2, .. }));
-    assert_eq!(reads, 0);
+    assert_matches!(grid.publish(workbook, 3, &selections, read), Err(BindingError::Cells { count: 3, limit: 2, .. }));
+    assert_eq!(reads.get(), 0);
     Ok(())
 }
 
@@ -151,20 +149,20 @@ fn rebinding_uses_new_identity_at_the_same_revision_and_unbinding_keeps_the_wate
     assert_eq!(grid.engine_mut().evaluate_cell("Revenue", 1, 1)?, Some(LiteralValue::Number(20.0)));
 
     grid.bind("Rate", old.clone())?;
-    let mut rereads = 0;
+    let rereads = core::cell::Cell::new(0);
     grid.publish(old.workbook, 7, &[], |_, _| {
-        rereads += 1;
+        rereads.set(rereads.get() + 1);
         Ok(LiteralValue::Empty)
     })?;
-    assert_eq!(rereads, 0);
+    assert_eq!(rereads.get(), 0);
     let range = Source { area: Area::Range { first: new_cell, last: new_cell, headings: Vec::new() }, ..new.clone() };
-    assert_matches!(grid.bind("Rate", range), Err(GridError::SourceKind(symbol)) if symbol == "Rate");
+    assert_matches!(grid.bind("Rate", range), Err(BindingError::Name { name: symbol, reason: rasm_workbooks::grid::NameError::SourceKind }) if symbol == "Rate");
     assert_eq!(grid.engine_mut().evaluate_cell("Revenue", 1, 1)?, Some(LiteralValue::Number(20.0)));
 
     grid.bind("Rate", new.clone())?;
     assert_matches!(grid.engine_mut().evaluate_cell("Revenue", 1, 1)?, Some(LiteralValue::Error(err)) if err.kind == ExcelErrorKind::Ref);
-    grid.publish(new.workbook, 7, &[], |sheet, cell| {
-        assert_eq!((sheet, cell), (new.sheet, new_cell));
+    grid.publish(new.workbook, 7, &[], |source_sheet, cell| {
+        assert_eq!((source_sheet, cell), (new.sheet, new_cell));
         Ok(LiteralValue::Number(4.0))
     })?;
     assert_eq!(grid.engine_mut().evaluate_cell("Revenue", 1, 1)?, Some(LiteralValue::Number(40.0)));
@@ -174,7 +172,7 @@ fn rebinding_uses_new_identity_at_the_same_revision_and_unbinding_keeps_the_wate
     assert_matches!(grid.engine_mut().evaluate_cell("Revenue", 1, 1)?, Some(LiteralValue::Error(err)) if err.kind == ExcelErrorKind::Ref);
     grid.disconnect(new.workbook, 8)?;
     grid.bind("Rate", new.clone())?;
-    assert_matches!(grid.publish(new.workbook, 7, &[], |_, _| Ok(LiteralValue::Empty)), Err(GridError::Revision { revision: 7, published: 8, .. }));
+    assert_matches!(grid.publish(new.workbook, 7, &[], |_, _| Ok(LiteralValue::Empty)), Err(BindingError::Revision { revision: 7, published: 8, .. }));
     grid.publish(new.workbook, 9, &[], |_, _| Ok(LiteralValue::Number(6.0)))?;
     assert_eq!(grid.engine_mut().evaluate_cell("Revenue", 1, 1)?, Some(LiteralValue::Number(60.0)));
     Ok(())
@@ -195,19 +193,15 @@ fn published_ranges_spill_and_keep_errors_and_prior_snapshots() -> Result<(), Fa
     assert_eq!(grid.engine().get_cell_value("Targets", 3, 3), Some(LiteralValue::Number(2.0)));
 
     let arrays = grid.publish(workbook, 2, &[], |_, _| Ok(LiteralValue::Array(vec![vec![LiteralValue::Pending]])));
-    assert_matches!(arrays, Err(GridError::Read { at, source, .. }) if at == first && source.kind == ExcelErrorKind::Value);
+    assert_matches!(arrays, Err(BindingError::Read { at, source, .. }) if at == first && source.kind == ExcelErrorKind::Value);
     let cancelled = grid.publish(workbook, 2, &[], |_, _| Ok(LiteralValue::Error(ExcelErrorKind::Cancelled.into())));
-    assert_matches!(cancelled, Err(GridError::Read { at, source, .. }) if at == first && source.kind == ExcelErrorKind::Cancelled);
+    assert_matches!(cancelled, Err(BindingError::Read { at, source, .. }) if at == first && source.kind == ExcelErrorKind::Cancelled);
     assert_eq!(grid.engine().get_cell_value("Targets", 3, 3), Some(LiteralValue::Number(2.0)));
 
     std::thread::scope(|scope| {
         let read = scope.spawn(move || earlier.data_body().ok_or_else(|| ExcelError::from(ExcelErrorKind::Ref))?.get(1, 0));
-        let publication = grid.publish(workbook, 2, &[], |_, at| {
-            Ok(match at == first {
-                true => LiteralValue::Boolean(true),
-                false => LiteralValue::Error(ExcelErrorKind::Na.into()),
-            })
-        });
+        let values = indexmap::IndexMap::from([(first, LiteralValue::Boolean(true)), (second, LiteralValue::Error(ExcelErrorKind::Na.into()))]);
+        let publication = grid.publish(workbook, 2, &[], |_, at| Ok(values[&at].clone()));
         assert_matches!(read.join(), Ok(Ok(LiteralValue::Int(2))));
         publication
     })?;
@@ -256,10 +250,10 @@ fn record_projection_recalculates_structured_formulas_in_primary_view_order() ->
     grid.bind("Factor", Source { workbook, sheet, area: Area::Cell(at) })?;
     let formulas = vec![(1, 1, parse("=Factor*SUM(Orders[total])")?), (2, 1, parse("=INDEX(Orders[Quantity],1,1)")?), (3, 1, parse("=SUM(Archive[total])")?)];
     assert_eq!(grid.engine_mut().bulk_set_formulas("Summary", formulas)?, 3);
-    let summary = |grid: &mut Grid, row| grid.engine_mut().evaluate_cell("Summary", row, 1);
-    let orders = view.select(&workspace, sheet)?;
+    let summary = |target: &mut Grid, row| target.engine_mut().evaluate_cell("Summary", row, 1);
+    let selected_orders = view.select(&workspace, sheet)?;
     let archive = view.select_from(&workspace, sheet, [first])?;
-    grid.publish(workbook, 1, &[("Orders", &orders), ("Archive", &archive)], |_, _| Ok(LiteralValue::Int(3)))?;
+    grid.publish(workbook, 1, &[("Orders", &selected_orders), ("Archive", &archive)], |_, _| Ok(LiteralValue::Int(3)))?;
     let earlier = grid.engine().resolve_source_table("Orders")?;
     assert_eq!(earlier.columns(), ["Total", "Quantity"]);
     assert_eq!(earlier.data_height(), 2);
@@ -267,17 +261,17 @@ fn record_projection_recalculates_structured_formulas_in_primary_view_order() ->
     assert_eq!([summary(&mut grid, 1)?, summary(&mut grid, 2)?, summary(&mut grid, 3)?], [72.0, 8.0, 8.0].map(LiteralValue::Number).map(Some));
 
     let linked = View { fields: Some(vec![total, quantity, previous]), ..view.clone() }.select_from(&workspace, sheet, [second])?;
-    let revision = [("Archive", &orders), ("Orders", &linked)];
+    let revision = [("Archive", &selected_orders), ("Orders", &linked)];
     let versions = |sources: &dyn SourceResolver| [sources.source_scalar_version("Factor"), sources.source_table_version("Orders"), sources.source_table_version("Archive")];
     let mut reads = Vec::new();
-    let mut factor = |source, at| {
-        reads.push((source, at));
+    let mut factor = |source, coordinate| {
+        reads.push((source, coordinate));
         Ok(LiteralValue::Int(5))
     };
-    assert_matches!(grid.publish(workbook, 2, &revision[..1], &mut factor), Err(GridError::MissingSelection(symbol)) if symbol == "Orders");
-    assert_matches!(grid.publish(workbook, 2, &[revision[0]; 2], &mut factor), Err(GridError::Symbol(symbol)) if symbol == "Archive");
+    assert_matches!(grid.publish(workbook, 2, &revision[..1], &mut factor), Err(BindingError::Name { name: symbol, reason: rasm_workbooks::grid::NameError::MissingSelection }) if symbol == "Orders");
+    assert_matches!(grid.publish(workbook, 2, &[revision[0]; 2], &mut factor), Err(BindingError::Name { name: symbol, reason: rasm_workbooks::grid::NameError::Symbol }) if symbol == "Archive");
     assert_matches!(grid.publish(workbook, 2, &revision, &mut factor),
-        Err(GridError::Record { record, field, source }) if record == second && field == previous && source.kind == ExcelErrorKind::NImpl);
+        Err(BindingError::Record { record, field, source }) if record == second && field == previous && source.kind == ExcelErrorKind::NImpl);
     assert_eq!(reads, [(sheet, at)]);
     assert_eq!(versions(grid.engine()), [Some(1); 3]);
     assert_eq!(grid.engine().resolve_source_scalar("Factor")?, LiteralValue::Int(3));
@@ -290,15 +284,15 @@ fn record_projection_recalculates_structured_formulas_in_primary_view_order() ->
         &revision,
         |_, _| Ok(LiteralValue::Int(5)),
         |_, _, content| match content {
-            Content::Links([target]) => Ok(workspace.value(*target, quantity).map_err(|_| ExcelErrorKind::Ref)?.clone()),
-            _ => Err(ExcelErrorKind::Ref.into()),
+            Content::Links([target]) => Ok(workspace.value(*target, quantity).map_err(|error| ExcelError::new(ExcelErrorKind::Ref).with_message(error.to_string()))?.clone()),
+            Content::Links(_) | Content::Value(_) => Err(ExcelErrorKind::Ref.into()),
         },
     )?;
     assert_eq!([summary(&mut grid, 1)?, summary(&mut grid, 3)?], [80.0, 24.0].map(LiteralValue::Number).map(Some));
     assert_eq!(versions(grid.engine()), [Some(2); 3]);
     assert_eq!(grid.engine().resolve_source_table("Orders")?.get_cell(0, "Previous")?, LiteralValue::Int(4));
     let ascending = View { sort: sort(false), ..view.clone() };
-    grid.publish_selection("Orders", 2, &orders)?;
+    grid.publish_selection("Orders", 2, &selected_orders)?;
     assert_eq!(summary(&mut grid, 2)?, Some(LiteralValue::Number(8.0)));
     grid.publish_selection("Orders", 2, &ascending.select(&workspace, sheet)?)?;
     assert_eq!(summary(&mut grid, 2)?, Some(LiteralValue::Number(4.0)));
@@ -322,7 +316,7 @@ fn record_projection_recalculates_structured_formulas_in_primary_view_order() ->
 
     grid.disconnect(workbook, 4)?;
     assert_matches!(grid.engine().resolve_source_table("Orders"), Err(error) if error.kind == ExcelErrorKind::Ref);
-    assert_matches!(grid.publish_selection("Orders", 4, &orders), Err(GridError::Revision { .. }));
+    assert_matches!(grid.publish_selection("Orders", 4, &selected_orders), Err(BindingError::Revision { .. }));
     Ok(())
 }
 
@@ -351,19 +345,19 @@ fn record_projection_rejects_ambiguous_cells_and_can_retry_the_same_revision_wit
     let mut grid = Grid::new(EvalConfig::default());
     grid.publish_selection("Entries", 1, &labels.select_from(&workspace, sheet, [record])?)?;
     assert_matches!(grid.publish_selection("Entries", 2, &selected),
-        Err(GridError::Record { record: id, field, source }) if id == record && field == link && source.kind == ExcelErrorKind::NImpl);
-    assert_matches!(grid.publish_selection_with("Entries", 2, &selected, |_, field, _| Ok(match field == lookup {
-        true => LiteralValue::Array(Vec::new()),
-        false => LiteralValue::Empty,
-    })), Err(GridError::Record { field, source, .. }) if field == lookup && source.kind == ExcelErrorKind::Value);
+        Err(BindingError::Record { record: id, field, source }) if id == record && field == link && source.kind == ExcelErrorKind::NImpl);
+    let invalid = indexmap::IndexMap::from([(link, LiteralValue::Empty), (lookup, LiteralValue::Array(Vec::new()))]);
+    let rejected = grid.publish_selection_with("Entries", 2, &selected, |_, field, _| Ok(invalid[&field].clone()));
+    assert_matches!(rejected, Err(BindingError::Record { field, source, .. }) if field == lookup && source.kind == ExcelErrorKind::Value);
     assert_eq!(grid.engine().resolve_source_table("Entries")?.get_cell(0, "Label")?, LiteralValue::Text("Quote".to_owned()));
     grid.publish_selection_with("Entries", 2, &selected, |id, field, content| {
         assert_eq!(id, record);
         match (field, content) {
-            (field, Content::Links([target])) if field == link => Ok(workspace.label(*target).map_err(|_| ExcelErrorKind::Ref)?.cloned().unwrap_or(LiteralValue::Empty)),
+            (field, Content::Links([related])) if field == link =>
+                Ok(workspace.label(*related).map_err(|error| ExcelError::new(ExcelErrorKind::Ref).with_message(error.to_string()))?.cloned().unwrap_or(LiteralValue::Empty)),
             (field, Content::Value(LiteralValue::Array(rows))) if field == lookup =>
-                Ok(LiteralValue::Boolean(matches!(rows.as_slice(), [row] if matches!(row.as_slice(), [LiteralValue::Text(label)] if label == "Estimate")))),
-            _ => Err(ExcelErrorKind::Ref.into()),
+                Ok(LiteralValue::Boolean(matches!(rows, deref!([deref!([LiteralValue::Text(caption)])]) if caption == "Estimate"))),
+            (_, Content::Links(_) | Content::Value(_)) => Err(ExcelErrorKind::Ref.into()),
         }
     })?;
     let published = grid.engine().resolve_source_table("Entries")?;
@@ -372,14 +366,12 @@ fn record_projection_rejects_ambiguous_cells_and_can_retry_the_same_revision_wit
 
     grid.engine_mut().set_cell_formula("Summary", 1, 1, parse("=CONCAT(Entries[Related])")?)?;
     assert_eq!(grid.engine_mut().evaluate_cell("Summary", 1, 1)?, Some(LiteralValue::Text("Estimate".to_owned())));
-    assert_matches!(grid.publish_selection("Entries", 2, &selected), Err(GridError::Record { field, .. }) if field == link);
+    assert_matches!(grid.publish_selection("Entries", 2, &selected), Err(BindingError::Record { field, .. }) if field == link);
+    let display = indexmap::IndexMap::from([(link, LiteralValue::Text("ESTIMATE".to_owned())), (lookup, LiteralValue::Boolean(true))]);
     let mut rendered = Vec::new();
     grid.publish_selection_with("Entries", 2, &selected, |id, field, _| {
         rendered.push((id, field));
-        Ok(match field == link {
-            true => LiteralValue::Text("ESTIMATE".to_owned()),
-            false => LiteralValue::Boolean(true),
-        })
+        Ok(display[&field].clone())
     })?;
     assert_eq!(rendered, [(record, link), (record, lookup)]);
     assert_eq!(grid.engine_mut().evaluate_cell("Summary", 1, 1)?, Some(LiteralValue::Text("ESTIMATE".to_owned())));

@@ -116,7 +116,7 @@ public static class DocumentOperations {
                         .Map(_ => fun(history.Redo)())).OnMainThread);
 
             return document.Exclusively(IO.env.Bind(environment => prior.Traverse(Suspend).As()
-                .Bind(_ => EditTransaction.Performed(document, name, edits, environment)).BracketFail().Map(changed => {
+                .Bind(_ => EditTransaction.Performed(document, name, edits, environment, apart: true)).BracketFail().Map(changed => {
                     _ = prior.Bind(static held => held.Node).Iter(history.Remove);
                     return Some(changed).Filter(static held => held.Node.IsSome);
                 }).OnMainThread.Uninterrupted));

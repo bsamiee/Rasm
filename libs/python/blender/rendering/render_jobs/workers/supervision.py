@@ -1,14 +1,20 @@
 """One machine's part in a run: tasks taken from the saved queue, rendered in a worker of its own and recorded, with sleep held off until the end."""
 
+import base64
 from collections import Counter
-from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
-from contextlib import contextmanager, ExitStack
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from concurrent.futures import Future, ThreadPoolExecutor, wait
+from contextlib import closing, ExitStack
+from contextvars import copy_context
 from datetime import timedelta
 from functools import partial
+import logging
 import math
+import os
 from pathlib import Path, PurePath
-from queue import Queue, SimpleQueue
+from queue import SimpleQueue
 import shlex
+import socket
 import subprocess
 import sys
 import threading
@@ -19,59 +25,132 @@ from expression import Error, Ok, Some
 from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
-from opentelemetry import trace
+from opentelemetry.trace import get_tracer, Link, set_span_in_context, SpanContext
 from wakepy import keep
 
-from rasm.records.faults import combined, Fault, Faults, Outcome, Reason
+from rasm.records.faults import Fault, Faults, Outcome, Reason
 from rasm.records.files import make_folder, Update
 from rasm.records.locks import with_lock
-from rasm.records.structs import Case
 from rasm.render_jobs.errors import JobReason
 from rasm.render_jobs.queues.files import QueueFile, QueueFiles
-from rasm.render_jobs.queues.inventory import RenderQueue, Task
-from rasm.render_jobs.queues.progress import Ending, Heartbeats, Progress, Refusal, Rendered
-from rasm.render_jobs.queues.traces import current_trace, link_to, span_id, under_trace
+from rasm.render_jobs.queues.jobs import RenderQueue, Task
+from rasm.render_jobs.queues.progress import Failure, Heartbeats, Progress, Rendered, Status
 from rasm.render_jobs.workers.batches import Batch, FinishedTask
-from rasm.render_jobs.workers.commands import HostCommands, RunCommand
-from rasm.render_jobs.workers.processes import last_words
+from rasm.render_jobs.workers.processes import attended, last_words, spawn
+from rasm.telemetry.logs import relay_output
 from rasm.telemetry.spans import record_result
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-TRACER: Final = trace.get_tracer(__name__)
+TRACER: Final = get_tracer(__name__)
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class PowerOff(msgspec.Struct, frozen=True, kw_only=True):
-    """Action supplied by the caller for a run that succeeded, taken after a delay in which anyone can call it off."""
+class HostCommands(msgspec.Struct, frozen=True, kw_only=True):
+    """How this machine starts Blender for a queue.
 
-    delay: timedelta
-    perform: Callable[[], Outcome[None]]
+    Attributes:
+        binary: Blender program.
+        files: Folder of the queues this machine keeps to itself.
+        supervise: Arguments that start a program calling `supervise` with the `Run` its last argument holds as base64 JSON, `("--command", "<name>")` for a command an extension registers.
+        work: Arguments that start one calling `receive_batch`, `("--python-expr", "<code>")` for a script's own.
+        logs: Opens a handler writing to a log file.
+        blender: Version of the Blender program. A machine takes no part in a queue another release saved, as Blender opens a newer file without a word and renders it differently. `None` takes part in any.
+        extension: Version of the extension that renders, held against that of a queue it saved.
+        machine: Name this machine goes by in a run, its network name unless given.
+        directory: Folder programs start in, this process's own when absent.
+        environment: Variables laid over this process's own.
+        arguments: Blender arguments ahead of the file and command.
+    """
+
+    binary: str
+    files: QueueFiles
+    supervise: tuple[str, ...]
+    work: tuple[str, ...]
+    logs: Callable[[Path], logging.Handler]
+    blender: str | None = None
+    extension: str | None = None
+    machine: str = msgspec.field(default_factory=socket.gethostname)
+    directory: Path | None = None
+    environment: Mapping[str, str] | None = None
+    arguments: tuple[str, ...] = ()
+
+    def argv(self, command: tuple[str, ...], /, *records: msgspec.Struct, file: str | None = None) -> tuple[str, ...]:
+        """Returns the command line opening `file` and passing each record to the command as base64 JSON."""
+        documents = (base64.b64encode(msgspec.json.encode(record)).decode("ascii") for record in records)
+        return (self.binary, *self.arguments, *(() if file is None else (file,)), *command, *documents)
+
+    def launch(self, argv: tuple[str, ...], /, *, detached: bool = False, owned: bool = False, output: Path | None = None) -> Outcome[subprocess.Popen[bytes]]:
+        """Starts an invocation with this host's directory and environment overrides."""
+        return spawn(argv, detached=detached, owned=owned, directory=self.directory, environment=self.environment, output=output)
+
+    def run(
+        self,
+        log: Path,
+        argv: tuple[str, ...],
+        /,
+        work: Callable[[subprocess.Popen[bytes]], Outcome[None]] = lambda _: Ok(None),
+        *,
+        owned: bool = False,
+        lines: Callable[[Iterable[bytes]], Iterable[bytes]] = lambda lines: lines,
+    ) -> Outcome[None]:
+        """Runs a program in the current trace, retaining its last twenty lines on failure.
+
+        Args:
+            log: File in an existing folder its output is written to.
+            argv: Command line.
+            work: Work done beside the running program.
+            owned: Whether the program ends with this process.
+            lines: Selects the output lines the log takes.
+
+        Returns:
+            What `work` answers, or the fault of a log, launch or exit status that failed.
+        """
+
+        def logged(handler: logging.Handler) -> Outcome[None]:
+            with closing(handler):
+                return self.launch(argv, owned=owned).bind(lambda child: attended(argv, child, work, lambda output: relay_output(lines(output), handler, Path(argv[0]).stem), owned=owned))
+
+        with TRACER.start_as_current_span(type(self).run.__qualname__) as span:
+            return record_result(span, catch(self.logs, exception=OSError)(log).map_error(partial(Fault.of, Reason.UNWRITABLE, log)).bind(logged))
+
+    def missing(self, queue: RenderQueue, /) -> str | None:
+        """Names what this machine lacks to render a queue as the machine that saved it would, `None` where it lacks nothing."""
+        blender = self.blender is not None and self.blender.split(".")[:2] != queue.blender.split(".")[:2]
+        extension = self.extension is not None and queue.extension not in {"", self.extension}
+        return " and ".join((*((f"Blender {queue.blender}",) if blender else ()), *((f"extension {queue.extension}",) if extension else ()))) or None
+
+
+class PowerOff(msgspec.Struct, frozen=True, kw_only=True):
+    """Action for a run that succeeded, shutting the machine down unless another is given, taken after a delay in which anyone can call it off."""
+
+    delay: timedelta = timedelta(minutes=1)
+    perform: Callable[[], Outcome[None]] | None = None
 
 
 class RunSettings(msgspec.Struct, frozen=True, kw_only=True):
     """How the machines of a run share its work.
 
     Attributes:
-        lead_frames: Frames of each job rendered before the rest of any, so every job shows a result and a measured time early.
+        scout_frames: Frames of each job rendered before the rest of any, so every job shows a result and a measured time early.
         retries: Restarts of a crashed worker before a machine gives up the task it crashed on, and the job after a second one in a row.
-        task_limit: Longest time a task may take, opening the file included, before its worker counts as crashed.
+        task_timeout: Longest time a task may take, opening the file included, before its worker counts as crashed.
         interval: Time between looks at the queue, each of which shows that a machine is alive.
-        silence: Time without a look after which the tasks of a machine go to others.
-        absence: Time a machine waits for a drive that is away before it leaves the run, long enough for a server to be serviced.
+        machine_timeout: Time without a look after which the tasks of a machine go to others.
+        drive_timeout: Time a machine waits for a drive that is away before it leaves the run, long enough for a server to be serviced.
     """
 
-    lead_frames: Annotated[int, msgspec.Meta(ge=0)] = 2
+    scout_frames: Annotated[int, msgspec.Meta(ge=0)] = 2
     retries: Annotated[int, msgspec.Meta(ge=0)] = 3
-    task_limit: timedelta | None = None
+    task_timeout: timedelta | None = None
     interval: timedelta = timedelta(seconds=3)
-    silence: timedelta = timedelta(seconds=30)
-    absence: timedelta = timedelta(hours=4)
+    machine_timeout: timedelta = timedelta(seconds=30)
+    drive_timeout: timedelta = timedelta(hours=4)
 
 
-class Run(Case, frozen=True, kw_only=True):
-    """Path of a saved queue and the settings its machines share, decoded by the `supervise` command."""
+class Run(msgspec.Struct, frozen=True, kw_only=True):
+    """Path of a saved queue, from the folder a program starts in where it is relative, and the settings its machines share."""
 
     queue: str
     settings: RunSettings = RunSettings()
@@ -79,13 +158,13 @@ class Run(Case, frozen=True, kw_only=True):
     @property
     def file(self) -> QueueFile:
         """Queue every machine of the run reads."""
-        return QueueFile(path=Path(self.queue))
+        return QueueFile(path=Path(os.path.abspath(self.queue)))
 
 
 class _Supervisor:
     """What this machine knows between two looks at the queue. Its worker's output arrives on a thread of its own, under `signal`."""
 
-    def __init__(self, run: Run, host: HostCommands, changed: Callable[[RenderQueue, Update[Progress]], None]) -> None:
+    def __init__(self, run: Run, host: HostCommands, changed: Callable[[RenderQueue, Update[Progress]], object]) -> None:
         self.settings, self.file, self.host, self.changed = run.settings, run.file, host, changed
         self.signal = threading.Condition()
         self.finished = dict[Task, Rendered]()
@@ -94,10 +173,10 @@ class _Supervisor:
         self.pace: timedelta | None = None
         self.crashes = Counter[Task]()
         self.failing = set[str]()
-        self.refusals: tuple[Refusal, ...] = ()
+        self.failures: tuple[Failure, ...] = ()
         self.heartbeats = Heartbeats()
-        self.joined = self.away = self.interrupted = self.productive = False
-        self.reached = 0.0
+        self.interrupted = self.productive = False
+        self.away: float | None = None
         self.queue: RenderQueue | None = None
         self.progress = Progress()
 
@@ -109,7 +188,7 @@ class _Supervisor:
     @property
     def present(self) -> bool:
         """Whether this machine is in the run, as far as it could read."""
-        return self.away or self.host.machine in self.progress.machines
+        return self.away is not None or self.host.machine in self.progress.machines
 
     # --- [QUEUE]
 
@@ -117,6 +196,7 @@ class _Supervisor:
         """Shows that this machine is alive, reads the queue, and records what is finished here with the tasks it takes next.
 
         While the drive is away the worker goes on with what it has, and everything finished is recorded once the drive is back.
+        A drive that makes a look hang holds up every machine, so each is given its time to beat again after it.
 
         Returns:
             Ok, also for a drive that is away, or the fault of one away for too long, a record nobody can read, a removed queue, or a run this machine could not join.
@@ -128,16 +208,16 @@ class _Supervisor:
 
         def advanced(queue: RenderQueue, seen: Progress, beats: Mapping[str, bytes]) -> Outcome[None]:
             self.heartbeats = self.heartbeats.heard(beats, now)
-            silent = self.heartbeats.silent(self.settings.silence, now)
+            silent = self.heartbeats.silent(self.settings.machine_timeout, now)
 
             def change(held: Progress) -> Progress:
-                return held.advanced(queue, self.host.machine, rendered=rendered, refusals=self.refusals, running=running, room=room, silent=silent, lead_frames=self.settings.lead_frames)
+                return held.advanced(queue, self.host.machine, rendered=rendered, failures=self.failures, running=running, room=room, silent=silent, scout_frames=self.settings.scout_frames)
 
             def recorded(update: Update[Progress]) -> None:
                 with self.signal:
                     self.finished = {task: mark for task, mark in self.finished.items() if task not in rendered}
                 self.pace = next((mark.elapsed for mark in reversed(rendered.values())), self.pace)
-                self.queue, self.progress, self.refusals = queue, update.after, ()
+                self.queue, self.progress, self.failures = queue, update.after, ()
                 if update.after != update.before:
                     self.changed(queue, update)
 
@@ -147,16 +227,19 @@ class _Supervisor:
             queue, seen = state
             return self.file.beats(seen.machines.keys() - {self.host.machine}).bind(partial(advanced, queue, seen))
 
-        match self.file.beat(self.host.machine).bind(lambda _: self.file.read()).bind(read):
-            case Error(faults) if all(fault.reason is Reason.LOCKED or (self.joined and fault.reason in {Reason.UNREADABLE, Reason.UNWRITABLE}) for fault in faults):
+        answer = self.file.beat(self.host.machine).bind(lambda _: self.file.read()).bind(read)
+        if time.monotonic() - now > self.settings.machine_timeout.total_seconds():
+            self.heartbeats = Heartbeats()
+        match answer:
+            case Error(faults) if all(fault.reason is Reason.LOCKED or (self.queue is not None and fault.reason in {Reason.UNREADABLE, Reason.UNWRITABLE}) for fault in faults):
                 if self.file.cleared:
                     return Error(Fault.of(JobReason.CANCELLED, self.file.path))
-                self.away = True
+                self.away = now if self.away is None else self.away
                 if any(fault.reason is not Reason.LOCKED for fault in faults):
                     self.interrupted, self.heartbeats = True, Heartbeats()
-                return Error(faults) if now - self.reached > self.settings.absence.total_seconds() and self.joined else Ok(None)
-            case answer:
-                self.away, self.joined, self.reached = False, True, now
+                return Error(faults) if now - self.away > self.settings.drive_timeout.total_seconds() and self.queue is not None else Ok(None)
+            case _:
+                self.away = None
                 return answer
 
     def wait(self, limit: timedelta, ready: Callable[[], bool] = lambda: False) -> None:
@@ -166,25 +249,35 @@ class _Supervisor:
 
     # --- [WORKER]
 
-    def traced(self, queue: RenderQueue, task: Task, elapsed: timedelta, answer: Outcome[None], /) -> str | None:
-        """Writes the span of a task that has just ended, linked to those it waited for, and returns its id."""
-        job, end = queue.keyed[task.job], time.time_ns()
-        attributes = {"render.job": job.title, "render.frame": task.frame, "render.machine": self.host.machine, **({} if task.tile is None else {"render.tile": task.tile})}
-        with under_trace(self.progress.trace):
-            links = (link for need in self.progress.awaited(queue, task) for link in link_to(current_trace(), need.span))
-            span = TRACER.start_span("render", links=tuple(links), attributes=attributes, start_time=end - elapsed // timedelta(microseconds=1) * 1000)
+    def traced(self, queue: RenderQueue, task: Task, elapsed: timedelta, answer: Outcome[None], /) -> int | None:
+        """Writes the span of a task that has just ended, linked to those it waited for, and returns its id, none for one nobody records."""
+        submitted, end = self.progress.submitted, time.time_ns()
+        origin = submitted.get_span_context()
+        needs = (need.span for need in self.progress.awaited(queue, task) if need.span is not None and origin.is_valid)
+        span = TRACER.start_span(
+            "render",
+            set_span_in_context(submitted),
+            links=tuple(Link(SpanContext(origin.trace_id, need, is_remote=True, trace_flags=origin.trace_flags)) for need in needs),
+            attributes={"render.job": queue.keyed[task.job].title, "render.frame": task.frame, "render.machine": self.host.machine, **({} if task.tile is None else {"render.tile": task.tile})},
+            start_time=end - elapsed // timedelta(microseconds=1) * 1000,
+        )
+        written = span.get_span_context().span_id if span.is_recording() else None
         record_result(span, answer)
         span.end(end)
-        return span_id(span)
+        return written
 
-    def reports(self, queue: RenderQueue, lines: Iterable[bytes], /) -> Iterator[bytes]:
+    def reports(self, queue: RenderQueue, root: str, lines: Iterable[bytes], /) -> Iterator[bytes]:
         """Takes the reports out of what a worker prints."""
+
+        def named(file: str) -> str:
+            path = PurePath(os.path.normpath(file))
+            return path.relative_to(root).as_posix() if path.is_relative_to(root) else file
+
         for line in lines:
             match FinishedTask.read(line):
                 case Some(FinishedTask(task=task, elapsed=elapsed, files=files)):
-                    root = queue.keyed[task.job].output_root
-                    beneath = tuple(str(PurePath(file).relative_to(root)) if PurePath(file).is_relative_to(root) else file for file in files)
-                    mark = Rendered(frame=task.frame, tile=task.tile, elapsed=elapsed, machine=self.host.machine, files=beneath, span=self.traced(queue, task, elapsed, Ok(None)))
+                    span = self.traced(queue, task, elapsed, Ok(None))
+                    mark = Rendered(frame=task.frame, tile=task.tile, elapsed=elapsed, machine=self.host.machine, files=tuple(map(named, files)), span=span)
                     with self.signal:
                         self.handed.pop(task, None)
                         self.finished[task] = mark
@@ -195,14 +288,17 @@ class _Supervisor:
 
     def render(self, queue: RenderQueue, key: str, /) -> Outcome[None]:
         """Renders tasks of a job in one worker for as long as this machine has some, then looks at the queue and judges how the worker ended."""
-        job = queue.keyed[key]
-        batch = Batch(job=job, producer=None if job.raw_source is None else queue.jobs[job.raw_source])
+        jobs = self.file.located(queue).jobs
+        job = jobs[queue.keys.index(key)]
+        batch = Batch(job=job, producer=None if job.raw_source is None else jobs[job.raw_source])
         self.handed, self.started = dict.fromkeys(self.tasks), time.monotonic()
         self.pace, self.interrupted, self.productive = None, False, False
-        answer = self.host.run(self.file.log(self.host.machine), self.host.argv(RunCommand.WORK, file=job.file), partial(self.feed, key, batch), owned=True, lines=partial(self.reports, queue))
+        argv, reports = self.host.argv(self.host.work, file=job.file), partial(self.reports, queue, job.output_root)
+        answer = self.host.run(self.file.log(self.host.machine), argv, partial(self.feed, key, batch), owned=True, lines=reports)
 
         def judged(_: None) -> None:
-            lost = tuple(self.handed)
+            """Counts the end of the worker against the task it was on, unless others took that one over while this machine slept."""
+            lost = tuple(task for task in self.handed if task in self.tasks)
             self.handed.clear()
             if self.productive:
                 self.failing.discard(key)
@@ -225,7 +321,7 @@ class _Supervisor:
         """Leaves a task to other machines. After a second one in a row, with nothing finished between, the whole job, and where only joining tiles fails, every join of it."""
         joins, whole = task.tile is None and bool(queue.keyed[task.job].tiles), task.job in self.failing
         self.failing.add(task.job)
-        self.refusals = (*self.refusals, Refusal(job=task.job, machine=self.host.machine, reason=last_words(faults), task=None if joins or whole else task, tiles=whole or not joins))
+        self.failures = (*self.failures, Failure(job=task.job, machine=self.host.machine, reason=last_words(faults), task=None if joins or whole else task, tiles=whole or not joins))
 
     def feed(self, key: str, batch: Batch, child: subprocess.Popen[bytes]) -> Outcome[None]:
         """Hands a worker its tasks and looks at the queue while it renders them.
@@ -253,13 +349,13 @@ class _Supervisor:
             lines.put(msgspec.json.encode(record) + b"\n")
 
         def awaited() -> bool:
-            return child.returncode is not None or (not self.away and bool(self.finished) and len(self.finished) >= len(self.handed))
+            return child.returncode is not None or (self.away is None and bool(self.finished) and len(self.finished) >= len(self.handed))
 
         def ended() -> Outcome[None]:
             """Reads from the last look whether the worker may go on."""
             with self.signal:
                 running, overdue = tuple(self.handed), time.monotonic() - self.started
-            progress, limit = self.progress, self.settings.task_limit
+            progress, limit = self.progress, self.settings.task_timeout
             regridded = self.queue is not None and key in self.queue.keyed and self.queue.keyed[key].tile != batch.job.tile
             if regridded or progress.ending is not None or progress.stopping or self.host.machine in progress.leaving or not frozenset(running) <= frozenset(self.tasks):
                 return Error(Fault.of(JobReason.CANCELLED, batch.job.title))
@@ -286,10 +382,10 @@ class _Supervisor:
                 match self.look(takes=quitting is None).map_error(lambda _: Fault.of(JobReason.CANCELLED, batch.job.title)).bind(lambda _: ended()):
                     case Error() as fault:
                         return fault
-                    case _ if quitting is None and not self.away and not given():
+                    case _ if quitting is None and self.away is None and not given():
                         send(None)
                         quitting = time.monotonic()
-                    case _ if quitting is not None and time.monotonic() - quitting > self.settings.silence.total_seconds():
+                    case _ if quitting is not None and time.monotonic() - quitting > self.settings.machine_timeout.total_seconds():
                         return Error(Fault.of(JobReason.CANCELLED, batch.job.title))
                     case _:
                         continue
@@ -314,11 +410,11 @@ class _Supervisor:
             outcome = (
                 make_folder(self.file.log(machine).parent)
                 .bind(lambda _: records.found())
-                .bind(lambda held: records.update(started, initial=Progress(trace=current_trace())) if held.filter(lambda progress: machine not in progress.leaving).is_none() else Ok(None))
+                .bind(lambda held: records.update(started, initial=Progress.begun()) if held.filter(lambda progress: machine not in progress.leaving).is_none() else Ok(None))
                 .bind(lambda _: self.look(takes=True))
             )
             while outcome.is_ok() and self.present:
-                if self.away or not self.tasks or self.queue is None:
+                if self.away is not None or not self.tasks or self.queue is None:
                     self.wait(self.settings.interval)
                 else:
                     outcome = self.render(self.queue, self.tasks[0].job)
@@ -329,89 +425,64 @@ class _Supervisor:
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def supervise(run: Run, host: HostCommands, /, *, changed: Callable[[RenderQueue, Update[Progress]], None] = lambda _queue, _update: None, power_off: PowerOff | None = None) -> Outcome[Progress]:
+def supervise(
+    run: Run, host: HostCommands, /, *, changed: Callable[[RenderQueue, Update[Progress]], None] = lambda _queue, _update: None, awake: bool = False, power_off: PowerOff | None = None
+) -> Outcome[Progress]:
     """Renders a saved queue on this machine beside any other that does, until the run has ended.
 
     Machines share nothing but the folder of the queue, and none is in charge. Each takes a task at a time, so one that sleeps, crashes or loses power costs what it was rendering.
-    Another machine takes that over after `RunSettings.silence`. While the drive is away each goes on with what it holds, and leaves the run after `RunSettings.absence`.
+    Another machine takes that over after `RunSettings.machine_timeout`. While the drive is away each goes on with what it holds, and leaves the run after `RunSettings.drive_timeout`.
 
     Args:
         run: Saved queue and the settings its machines share.
         host: How this machine starts a worker, and the name it takes part under.
         changed: Called with the queue and the record before and after each change this machine wrote, so one machine of the run tells of each. It runs on a thread of its own, in order, and delays no rendering. What it raises is raised here once the run has ended.
+        awake: Holds off system sleep meanwhile, the display free to sleep. Where nothing can, as on a server without a session, a warning says so and the machine renders all the same.
         power_off: Action taken once every task of the run is finished, unless someone calls it off.
 
     Returns:
-        The state of the run once it has ended, one that failed with the reasons in its refusals, or once this machine has left it.
-        `UNREADABLE` where this machine does not see the queue, `LOCKED` while it already takes part, and any other fault for a run it could not go on with.
+        The state of the run once it has ended, one that failed with the reasons in its failures, or once this machine has left it.
+        `UNREADABLE` where this machine does not see the queue, `UNMET` where another Blender or extension saved it, which the run then says of every job,
+        `LOCKED` while it already takes part, and any other fault for a run it could not go on with.
     """
-    with _in_order(changed) as (tell, told):
-        supervisor = _Supervisor(run, host, tell)
+    told = list[Future[None]]()
+    with ExitStack() as scope:
+        if awake:
+            scope.enter_context(keep.running())
+        teller = scope.enter_context(ThreadPoolExecutor(max_workers=1))
+        supervisor = _Supervisor(run, host, lambda queue, update: told.append(teller.submit(copy_context().run, changed, queue, update)))
+
+        def joined(queue: RenderQueue) -> Outcome[Progress]:
+            if (missing := host.missing(queue)) is None:
+                return with_lock(run.file.lease(host.machine), lambda: supervisor.supervise().bind(ended), timeout=timedelta())
+            failures = tuple(Failure(job=key, machine=host.machine, reason=f"misses {missing}") for key in queue.keys)
+            noted = run.file.progress.update(lambda held: Ok(msgspec.structs.replace(held, failures=tuple(dict.fromkeys((*held.failures, *failures))))), initial=Progress.begun())
+            return noted.bind(lambda _: Error(Fault.of(Reason.UNMET, host.machine, member=missing)))
 
         def ended(progress: Progress) -> Outcome[Progress]:
-            if progress.ending is not Ending.SUCCEEDED or supervisor.queue is None:
+            if progress.ending is not Status.SUCCEEDED or supervisor.queue is None:
                 return Ok(progress)
-            return QueueFiles(folder=run.file.path.parent).release(run.file.key, supervisor.queue.raw_paths).bind(lambda _: shut_down(progress))
+            return QueueFiles(folder=run.file.path.parent).release(run.file.key, run.file.located(supervisor.queue).raw_paths).bind(lambda _: powered_off(progress))
 
-        def shut_down(progress: Progress) -> Outcome[Progress]:
+        def powered_off(progress: Progress) -> Outcome[Progress]:
             if power_off is None:
                 return Ok(progress)
             deadline = time.monotonic() + power_off.delay.total_seconds()
             while (left := deadline - time.monotonic()) > 0:
                 supervisor.wait(min(run.settings.interval, timedelta(seconds=left)))
                 progress = run.file.progress.read().default_value(progress)
-                if progress.stays_on or progress.ending is not Ending.SUCCEEDED:
+                if progress.stays_on or progress.ending is not Status.SUCCEEDED:
                     return Ok(progress)
-            told()
-            return power_off.perform().map(lambda _: progress)
+            wait(told)
+            return (_shut_down if power_off.perform is None else power_off.perform)().map(lambda _: progress)
 
-        return run.file.inventory.read().bind(lambda _: with_lock(run.file.lease(host.machine), lambda: supervisor.supervise().bind(ended), timeout=timedelta()))
-
-
-@contextmanager
-def _in_order[*Ts](operation: Callable[[*Ts], None], /) -> Generator[tuple[Callable[[*Ts], None], Callable[[], None]]]:
-    """Runs calls on a thread of their own. Yields what takes a call and what waits for those taken so far, and raises the first error of a call on the way out."""
-    calls = Queue[tuple[*Ts] | None]()
-    raised = list[BaseException]()
-
-    def called() -> None:
-        for call in iter(calls.get, None):
-            try:
-                operation(*call)
-            except BaseException as error:  # ruff: ignore[catch-exception-or-base-exception]
-                raised.append(error)
-            finally:
-                calls.task_done()
-
-    def taken(*call: *Ts) -> None:
-        calls.put(call)
-
-    def waited() -> None:
-        calls.join()
-
-    worker = threading.Thread(target=called)
-    worker.start()
-    try:
-        yield taken, waited
-    finally:
-        calls.put(None)
-        worker.join()
-    if raised:
-        raise raised[0]
+        answer = run.file.jobs.read().bind(joined)
+    seq.iter(Future.result)(told)
+    return answer
 
 
-def awake[T](operation: Callable[[], Outcome[T]], /) -> Outcome[T]:
-    """Runs operation while wakepy's `keep.running` mode holds off system sleep, the display free to sleep, a mode failing to activate running nothing."""
-    with ExitStack() as stack:
-        mode = stack.enter_context(keep.running(on_fail="pass"))
-        unheld = partial(Fault.of, Reason.FAILED, mode.result.mode_name if mode.result.method is None else mode.result.method.name)
-        answer = operation() if mode.active else Error(unheld(mode.result.get_failure_text(style="inline")))
-        release = stack.pop_all().close
-    return combined(answer, catch(release, exception=RuntimeError)().map_error(unheld)).map(lambda first, _: first)
-
-
-def shutdown() -> Outcome[None]:
-    """Requests machine shutdown after the supervisor's cancellation window closes."""
+def _shut_down() -> Outcome[None]:
+    """Asks the system to shut this machine down."""
     argv = ("shutdown", "/s", "/t", "0") if sys.platform == "win32" else ("osascript", "-e", 'tell application "System Events" to shut down') if sys.platform == "darwin" else ("shutdown", "-h", "now")
     try:
         subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=True)
@@ -422,4 +493,4 @@ def shutdown() -> Outcome[None]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["PowerOff", "Run", "RunSettings", "awake", "shutdown", "supervise"]
+__all__ = ["HostCommands", "PowerOff", "Run", "RunSettings", "supervise"]

@@ -1,4 +1,6 @@
+using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Traversals;
 using Rhino;
@@ -66,9 +68,8 @@ public static class Commits {
                 select committed).Uninterrupted;
 
         static Fin<Committed<T>> Finish(uint document, uint serial, Fin<T> outcome, bool shared)
-            => RhinoDoc.FromRuntimeSerialNumber(document) is { IsClosing: false } open
-                ? Complete(open, serial, outcome, shared)
-                : outcome.Map(static value => new Committed<T>(value, new Recording.Empty()));
+            => RhinoDoc.Live(document).Map(open => Complete(open, serial, outcome, shared))
+                .IfNone(() => outcome.Map(static value => new Committed<T>(value, new Recording.Empty())));
 
         static Fin<Committed<T>> Complete(RhinoDoc open, uint serial, Fin<T> outcome, bool shared) {
             Fin<Unit> ended = Try.lift(() => Fault.Unless(
@@ -95,12 +96,31 @@ public static class Commits {
         Fin<Unit> Reverted() {
             uint document = doc.RuntimeSerialNumber;
             bool redoEmpty = doc.GetRedoRecords().Length is 0;
-            return UndoRecords.Step(doc, doc.Undo, serial).Map(_ =>
-                Optional(RhinoDoc.FromRuntimeSerialNumber(document))
-                    .Filter(open => redoEmpty && !open.IsClosing && open.CurrentUndoRecordSerialNumber is 0u && open.GetRedoRecords() is [_])
-                    .Iter(static open => open.ClearRedoRecords()));
+            return UndoRecords.Step(doc, doc.Undo, serial).Map(_ => RhinoDoc.Live(document)
+                .Filter(open => redoEmpty && open.CurrentUndoRecordSerialNumber is 0u && open.GetRedoRecords() is [_])
+                .Iter(static open => open.ClearRedoRecords()));
         }
     }
+
+    // --- [FOLLOWING]
+
+    [Description("Raised right before an undo step closes, of a command, a script or a commit. What is written then belongs to that step")]
+    public static HostEvent<Unit> Closing(RhinoDoc doc)
+        => DocumentEvents.UndoRedone.In(doc).Choose(static raised => Conversions.Present(raised.Change.IsBeforeEndRecording, unit));
+
+    [Description("""
+        Runs a change over whatever an edit touched, as the last part of the undo step of that edit. What is touched while no step is open waits for the next turn and gets a step of this name.
+        A refused change is told and leaves the edit standing. Undo and redo run nothing, and neither does what the change touches itself
+        """)]
+    public static IO<Unit> Follow<T>(RhinoDoc doc, string name, HostEvent<T> touched, Func<Seq<T>, IO<Unit>> change)
+        => Scopes.Attached(
+            from pending in atomIO(Seq<T>())
+            let cleared = pending.SwapIO(static _ => []).Map(unit)
+            let followed = pending.ValueIO.Bind(rows => when(!rows.IsEmpty, cleared >> Commit(doc, name, change(rows).Ensuring(cleared))).As())
+            from gathered in touched.Subscribe(row => Conversions.Present(doc is { UndoActive: false, RedoActive: false }, unit).Iter(_ => ignore(pending.Swap(rows => rows.Add(row)))))
+            from closed in Closing(doc).Within(_ => followed)
+            from later in touched.PerTurn(unit, static (_, _) => unit).Within(_ => when(IO.lift(() => !doc.UndoRecordingIsActive), followed).As())
+            select unit);
 
     // --- [REDRAW]
 
@@ -116,7 +136,7 @@ public static class Commits {
         IO<T> WithRedraw(Func<RhinoDoc, IO<Unit>> repaint) {
             return IO.lift(() => doc.RuntimeSerialNumber).OnMainThread.Bind(Ensure);
 
-            IO<T> Ensure(uint serial) => body.Ensuring(Live(serial).Bind(live => live.Map(repaint).IfNone(unitIO)).OnMainThread);
+            IO<T> Ensure(uint serial) => body.Ensuring(Found(serial).Bind(live => live.Map(repaint).IfNone(unitIO)).OnMainThread);
         }
 
         static IO<Unit> RedrawOverlays(RhinoDoc open, Option<RhinoView> target)
@@ -129,7 +149,7 @@ public static class Commits {
             IO<Unit> disable = IO.lift(() => doc.Views.EnableRedraw(enable: false, redrawDocument: false, redrawLayers: false));
             return read.OnMainThread.Bind(prior => {
                 K<IO, Unit> Finish(Fin<T> outcome)
-                    => Live(prior.Serial).Bind(live => live.Match(
+                    => Found(prior.Serial).Bind(live => live.Match(
                         Some: open => {
                             Action enable = () => open.Views.EnableRedraw(prior.Enabled, redrawDocument: false, suppressed.RepaintLayers);
                             Action repaint = () => open.Views.Redraw(suppressed.Deferred);
@@ -144,5 +164,5 @@ public static class Commits {
         }
     }
 
-    private static IO<Option<RhinoDoc>> Live(uint serial) => IO.lift(() => Optional(RhinoDoc.FromRuntimeSerialNumber(serial))).OnMainThread;
+    private static IO<Option<RhinoDoc>> Found(uint serial) => IO.lift(() => Optional(RhinoDoc.FromRuntimeSerialNumber(serial))).OnMainThread;
 }

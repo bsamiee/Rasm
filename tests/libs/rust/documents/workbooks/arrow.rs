@@ -5,9 +5,9 @@ use std::sync::Arc;
 
 use arrow::ipc::reader::StreamReader;
 use arrow::ipc::writer::StreamWriter;
-use arrow_array::cast::AsArray;
+use arrow_array::cast::AsArray as _;
 use arrow_array::types::Int64Type;
-use arrow_array::{ArrayRef, FixedSizeBinaryArray, Int32Array, RecordBatch, RecordBatchReader, StringArray, TimestampMillisecondArray, UInt64Array};
+use arrow_array::{ArrayRef, FixedSizeBinaryArray, Int32Array, RecordBatch, RecordBatchReader as _, StringArray, TimestampMillisecondArray, UInt64Array};
 use arrow_schema::extension::{Json, Uuid};
 use arrow_schema::{DataType, Schema, TimeUnit};
 use chrono::{NaiveDate, NaiveTime, TimeDelta};
@@ -53,13 +53,13 @@ fn fixture() -> Result<Workspace, Failure> {
         Field::new("Anchor", FieldKind::Link { sheet: SHEET, many: false }),
         Field::new("Count", FieldKind::Count(relation)),
     ];
-    let sheet = Sheet::new("Events", FIELDS.into_iter().zip(fields).collect::<indexmap::IndexMap<_, _>>());
+    let sheet = Sheet::new("Events", iter::zip(FIELDS, fields).collect::<indexmap::IndexMap<_, _>>());
     let mut workspace = Workspace::new([(WORKBOOK, Workbook::new("Events", [(SHEET, sheet)]))])?;
     let day = NaiveDate::from_ymd_opt(1959, 11, 5).ok_or(Location::caller())?;
     let time_of_day = NaiveTime::from_hms_nano_opt(13, 43, 57, 123_456_789).ok_or(Location::caller())?;
     workspace.edit(|edit| {
         edit.insert(SHEET, EARLIER, [
-            (label, LiteralValue::Text("".to_owned())),
+            (label, LiteralValue::Text(String::new())),
             (quantity, LiteralValue::Int(i64::MIN)),
             (elapsed, LiteralValue::Duration(TimeDelta::nanoseconds(-987_654_321))),
             (date, LiteralValue::Date(day)),
@@ -96,10 +96,14 @@ fn ordered_batches_round_trip_record_identity_links_choices_and_temporal_values(
     let mut reader = StreamReader::try_new(bytes.as_slice(), None)?;
     assert_eq!(reader.schema(), schema);
     assert_eq!(reader.schema().metadata().get(REVISION), Some(&source.revision().to_string()));
-    let field = |index| schema.field(index);
-    assert!(field(0).try_extension_type::<Uuid>().is_ok());
-    assert_matches!(field(1).data_type(), DataType::LargeList(items) if items.try_extension_type::<Uuid>().is_ok());
-    assert_eq!(field(8).data_type(), &DataType::Timestamp(TimeUnit::Nanosecond, None));
+    schema.field(0).try_extension_type::<Uuid>()?;
+    let items = match schema.field(1).data_type() {
+        DataType::LargeList(items) => Some(items),
+        _ => None,
+    }
+    .ok_or(Location::caller())?;
+    items.try_extension_type::<Uuid>()?;
+    assert_eq!(schema.field(8).data_type(), &DataType::Timestamp(TimeUnit::Nanosecond, None));
 
     let later = reader.next().transpose()?.ok_or(Location::caller())?;
     let earlier = reader.next().transpose()?.ok_or(Location::caller())?;
@@ -164,7 +168,7 @@ fn ordered_lookups_keep_nested_lists_native_and_untyped_formulas_keep_json() -> 
     assert_eq!(inner.values().as_string::<i64>().iter().collect::<Vec<_>>(), [None, Some("")]);
     assert_eq!(batch.schema_ref().field(2).metadata().get(FIELD_ID), Some(&nested.to_string()));
     batch.schema_ref().field(3).try_extension_type::<Json>()?;
-    let value = serde_json::from_str::<LiteralValue>(batch.column(3).as_string::<i64>().value(0))?;
+    let value = crate::fixtures::decode::<LiteralValue>(batch.column(3).as_string::<i64>().value(0).as_bytes())?;
     assert_eq!(value, LiteralValue::Array(vec![vec![LiteralValue::Empty], vec![LiteralValue::Text(String::new())]]));
     Ok(())
 }
@@ -174,7 +178,9 @@ fn a_projected_batch_cannot_silently_duplicate_or_lose_its_identity() -> Result<
     let source = fixture()?;
     let selection = View::default().select(&source, SHEET)?;
     let batch = batches(&selection, NonZero::<usize>::MIN)?.next().transpose()?.ok_or(Location::caller())?;
-    assert_matches!(records(&source, &batch.project(&[0, 1, 1])?, None).err(), Some(ExchangeError::Model(rasm_workbooks::ModelError::DuplicateField(field))) if field == FIELDS[0]);
+    let duplicate = batch.project(&[0, 1, 1])?;
+    let failure = records(&source, &duplicate, None).err();
+    assert_matches!(failure, Some(ExchangeError::Model(rasm_workbooks::ModelError::Field { field, reason: rasm_workbooks::FieldViolation::Duplicate })) if field == FIELDS[0]);
     assert_matches!(records(&source, &batch.project(&[1])?, None).err(), Some(ExchangeError::Arrow(arrow_schema::ArrowError::SchemaError(_))));
     Ok(())
 }
@@ -184,7 +190,7 @@ fn binds_native_query_columns_and_applies_only_present_fields() -> Result<(), Fa
     let mut source = fixture()?;
     let [label, quantity, _, _, _, moment, _, links, _, _] = FIELDS;
     let instant = chrono::DateTime::from_timestamp_millis(-123).ok_or(Location::caller())?.naive_utc();
-    let columns: [(_, ArrayRef); 4] = [
+    let columns: [(_, ArrayRef); _] = [
         ("observed_at", Arc::new(TimestampMillisecondArray::from(vec![Some(-123)]))),
         ("record_uuid", Arc::new(FixedSizeBinaryArray::try_from_iter(iter::once(EARLIER.0.as_bytes()))?)),
         ("quantity_count", Arc::new(Int32Array::from(vec![19]))),
@@ -211,7 +217,7 @@ fn a_late_lossy_value_keeps_an_arrow_merge_atomic() -> Result<(), Failure> {
     let mut source = fixture()?;
     let quantity = FIELDS[1];
     let ids = [EARLIER, LATER];
-    let columns: [(_, ArrayRef); 2] = [("id", Arc::new(FixedSizeBinaryArray::try_from_iter(ids.iter().map(|id| id.0.as_bytes()))?)), ("quantity", Arc::new(UInt64Array::from(vec![4, u64::MAX])))];
+    let columns: [(_, ArrayRef); _] = [("id", Arc::new(FixedSizeBinaryArray::try_from_iter(ids.iter().map(|id| id.0.as_bytes()))?)), ("quantity", Arc::new(UInt64Array::from(vec![4, u64::MAX])))];
     let query = RecordBatch::try_from_iter(columns)?;
     let mut decoded = records(&source, &query, Some(Bindings { sheet: SHEET, identity: 0, fields: &[(1, quantity)] }))?;
     let changed = source.try_edit(|edit| {

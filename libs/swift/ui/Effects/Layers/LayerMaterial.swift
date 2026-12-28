@@ -1,6 +1,7 @@
 public import CoreGraphics
 public import EffectsLayout
 internal import MemberwiseInit
+public import Rendering
 public import ShadingLayout
 public import SwiftUI
 internal import simd
@@ -9,7 +10,7 @@ internal import simd
 
 @MemberwiseInit(.public) public struct LayerMaterial: Equatable, Sendable {
     public var surface: metal_surface_properties
-    public var color: LayerColor? = nil
+    public var color: EffectColor? = nil
     public var colorShare: Float = 1
     public var glints: SIMD2<Float> = .zero
 }
@@ -19,8 +20,6 @@ internal import simd
 // --- [SUBSTANCES]
 
 extension LayerMaterial {
-    public static func == (left: Self, right: Self) -> Bool { left.color == right.color && left.colorShare == right.colorShare && left.glints == right.glints && identical(left.surface, right.surface) }
-
     public static func library(_ surface: metal_surface_properties, pointsPerMeter: CGFloat) -> Self { Self(surface: effect_layer_material(surface, Float(pointsPerMeter))) }
 
     public static func glass(
@@ -47,7 +46,7 @@ extension LayerMaterial {
         }
     }
 
-    public static func opaque(_ color: LayerColor, roughness: Float = 0.5, index: Float = 1.5) -> Self {
+    public static func opaque(_ color: EffectColor, roughness: Float = 0.5, index: Float = 1.5) -> Self {
         var opaque = dielectric(index: index, roughness: roughness) { _ in }
         opaque.color = color
         return opaque
@@ -73,14 +72,15 @@ extension LayerMaterial {
     public static let satinSteel = metal(conductor_austenitic_steel, roughness: 0.32).brushed(0.5)
     public static let roseGold = metal(SIMD3(0.92, 0.57, 0.51), roughness: 0.22).brushed(0.22)
     public static let gunmetal = metal(SIMD3(0.24, 0.26, 0.31), roughness: 0.38).brushed(0.3)
-    public static let anodizedBlue = metal(conductor_aluminium, roughness: 0.3).brushed(0.42).colored(.stated(Color(.sRGBLinear, red: 0.12, green: 0.47, blue: 0.82)))
-    public static let obsidian = opaque(.stated(Color(.sRGBLinear, red: 0.01, green: 0.011, blue: 0.014)), roughness: 0.14)
+    public static let anodizedBlue = metal(conductor_aluminium, roughness: 0.3).brushed(0.42).colored(.light(SIMD4(0.12, 0.47, 0.82, 1)))
+    public static let soapFilm = dielectric(index: 1, roughness: 0) { surface in surface.transmission = .one }.filmed(0.3)
+    public static let obsidian = opaque(.light(SIMD4(0.01, 0.011, 0.014, 1)), roughness: 0.14)
 }
 
 // --- [CHANGES]
 
 extension LayerMaterial {
-    public func colored(_ color: LayerColor?, share: Float = 1) -> Self {
+    public func colored(_ color: EffectColor?, share: Float = 1) -> Self {
         var colored = self
         (colored.color, colored.colorShare) = (color, share)
         return colored
@@ -91,6 +91,12 @@ extension LayerMaterial {
         coated.surface.coat = SIMD4(simd_clamp(color, .zero, .one), min(max(share, 0), 1))
         (coated.surface.coat_roughness, coated.surface.coat_ior) = (min(max(roughness, 0), 1), max(index, 1))
         return coated
+    }
+
+    public func filmed(_ micrometers: Float, share: Float = 1, index: Float = 1.333) -> Self {
+        var filmed = self
+        (filmed.surface.film_weight, filmed.surface.film_thickness, filmed.surface.film_ior) = (min(max(share, 0), 1), max(micrometers, 0), max(index, 1))
+        return filmed
     }
 
     public func brushed(_ share: Float, turned angle: Angle = .zero) -> Self {
@@ -105,7 +111,7 @@ extension LayerMaterial {
 
 extension LayerMaterial {
     internal func record(in context: EffectContext) -> metal_surface_properties {
-        let paint = color?.linear(in: context) ?? .zero
+        let paint = color?.sRGB(in: context) ?? .zero
         let painted = { (held: SIMD4<Float>) in SIMD4(simd_mix(held.lowHalf3, SIMD3(paint.x, paint.y, paint.z), SIMD3(repeating: min(max(paint.w * colorShare, 0), 1))), held.w) }
         var record = surface
         (record.base, record.conductor, record.transmission) = (painted(surface.base), painted(surface.conductor), painted(surface.transmission))
@@ -128,3 +134,5 @@ extension metal_refractive_index {
         return (yellow, yellow > 1 ? (blue - red) / (yellow - 1) : 0)
     }
 }
+
+extension metal_surface_properties: NativeRecord {}

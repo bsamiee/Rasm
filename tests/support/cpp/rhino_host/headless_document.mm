@@ -9,8 +9,11 @@
 #include <optional>
 
 #include "background.h"
+#include "geometry_kernel.hpp"
 
-// --- [HOST] ----------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [HOST]
 
 extern "C" auto RhinoMacLibraryStart(bool headless) -> void;
 
@@ -29,12 +32,12 @@ auto start() -> bool {
         };
         return RhinoApp().IsHeadless() && std::atexit(finish) == 0;
     };
-    return background_install(domain.fileSystemRepresentation, alerts.fileSystemRepresentation) && launch();
+    return test::claim_rhino() && background_install(domain.fileSystemRepresentation, alerts.fileSystemRepresentation) && launch();
 }
 
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [DOCUMENTS]
 
 namespace test {
 

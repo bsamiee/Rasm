@@ -31,31 +31,27 @@ public closed record MeshThickening : IOperation<Mesh, WalledMeshes> {
 
     public IO<WalledMeshes> Run(Conditions conditions, Mesh mesh) => Operations.Abandonable(Seq(mesh), held => Thickened(held[0]));
 
+    private static Fin<Unit> Chosen<T>(Option<T> mode, Action<T> set) where T : struct, Enum => mode.Traverse(static held => Conversions.Known(held)).As().Map(held => held.Iter(set));
+
     private IO<WalledMeshes> Thickened(Mesh mesh)
         => this switch {
             Offset offset =>
                 from made in Calls.Of(() => (mesh.Offset(offset.Distance, offset.Solid, Conversions.Unset(offset.Direction), out List<int> walls), walls))
-                from turned in when(offset.Solid && made.Value.SolidOrientation() < 0, IO.lift(() =>
-                    made.Value.Flip(vertexNormals: true, faceNormals: true, faceOrientation: true, ngonsBoundaryDirection: true))).As()
+                from turned in when(offset.Solid, IO.lift(() => MeshEdit.Outward(made.Value))).As()
                 select new WalledMeshes(made.Value) { Walls = toSeq(made.Out) },
             Extruded extruded =>
                 (from held in IO.lift(() => mesh.Within(extruded.Components))
-                 from modes in IO.lift((
-                     extruded.TextureCoordinates.Traverse(static mode => Conversions.Known(mode)).As(),
-                     extruded.SurfaceParameters.Traverse(static mode => Conversions.Known(mode)).As(),
-                     extruded.FaceDirection.Traverse(static mode => Conversions.Known(mode)).As())
-                     .Apply(static (textures, parameters, direction) => (Textures: textures, Parameters: parameters, Direction: direction)).As())
                  from extruder in use(() => new MeshExtruder(mesh, held) {
                      Transform = extruded.By,
                      UVN = extruded.AlongNormals,
                      EdgeBasedUVN = extruded.EdgeFrames,
                      KeepOriginalFaces = extruded.KeepOriginalFaces,
                  })
-                 from configured in IO.lift(() => {
-                     modes.Textures.Iter(mode => extruder.TextureCoordinateMode = mode);
-                     modes.Parameters.Iter(mode => extruder.SurfaceParameterMode = mode);
-                     modes.Direction.Iter(mode => extruder.FaceDirectionMode = mode);
-                 })
+                 from configured in IO.lift(() => (
+                         Chosen(extruded.TextureCoordinates, mode => extruder.TextureCoordinateMode = mode),
+                         Chosen(extruded.SurfaceParameters, mode => extruder.SurfaceParameterMode = mode),
+                         Chosen(extruded.FaceDirection, mode => extruder.FaceDirectionMode = mode))
+                     .Apply(static (_, _, _) => unit).As())
                  from walled in (from result in Scopes.Captured(() => (Accepted: extruder.ExtrudedMesh(out Mesh moved, out List<ComponentIndex> map), Mesh: moved, Map: map),
                                      static answer => [answer.Mesh])
                                  from accepted in IO.lift(Fault.Unless(result.Accepted, RhinoReason.Declined, extruded.Components))

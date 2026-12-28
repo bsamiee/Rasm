@@ -62,6 +62,7 @@ typedef struct ROLE(field, 1.0F) SUBJECT(variation) material_patches {
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr constant float patch_wavelength MEANING("Wavelength of a noise over the size stated for its patches, which then rise 3.3 sizes apart") = M_SQRT2_F;
+constexpr constant float patch_distance MEANING("Distance between neighboring patches of a noise over its wavelength") = 2.3F;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -120,7 +121,7 @@ static inline auto local_relief(const Surface_state held, const float radius) ->
 
 // --- [PATCHES]
 
-inline auto material_patches::level(const Surface_location at) const -> Dual<2> { return rough(lay_axes(direction, stretch) * at, size, hurst, seed, metal::max(finest, finest_relief)); }
+inline auto material_patches::level(const Surface_location at) const -> Dual<2> { return rough(lay_axes(direction, stretch) * at, size, hurst, seed, finest); }
 
 inline auto material_patches::covered(const Dual<2> level) const -> Dual<2> { return patches(level, share, change_across(border, size, hurst)); }
 

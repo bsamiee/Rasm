@@ -28,25 +28,25 @@ fn formula_compiles_once_and_evaluates_each_record_with_stable_field_ids() -> Re
         bindings: BTreeMap::from([("quantity".into(), quantity), ("unit_price".into(), price), ("state".into(), status), ("qty".into(), quantity), ("notes".into(), unused)]),
     };
 
-    let restored = serde_json::from_str::<Formula>(&serde_json::to_string(&formula)?)?;
+    let restored = crate::fixtures::decode::<Formula>(&serde_json::to_vec(&formula)?)?;
     assert_eq!(restored, formula);
     let compiled = restored.compile()?;
     assert_eq!(compiled.dependencies().collect::<Vec<_>>(), [quantity, price, status]);
     assert!(!compiled.is_volatile());
 
+    let evaluate = |(state, count, rate, expected): (&str, f64, f64, f64)| {
+        let mut read_order = Vec::new();
+        let values = BTreeMap::from([(price, LiteralValue::Number(rate)), (quantity, LiteralValue::Number(count)), (status, LiteralValue::Text(state.to_owned()))]);
+        let observed = compiled.evaluate(|field| {
+            read_order.push(field);
+            values.get(&field).cloned().unwrap_or(LiteralValue::Empty)
+        });
+        assert_eq!(observed.as_serial_number(), Some(expected));
+        assert_eq!(read_order, [quantity, price, status]);
+    };
     thread::scope(|scope| {
-        let handle = &compiled;
-        [("quoted", 5.0, 19.0, 100.0), ("reserved", 8.0, 4.5, 44.0), ("cancelled", 19.0, 4.5, 0.0)].into_iter().for_each(|(state, count, rate, expected)| {
-            let _row = scope.spawn(move || {
-                let mut read_order = Vec::new();
-                let values = BTreeMap::from([(price, LiteralValue::Number(rate)), (quantity, LiteralValue::Number(count)), (status, LiteralValue::Text(state.to_owned()))]);
-                let observed = handle.evaluate(|field| {
-                    read_order.push(field);
-                    values.get(&field).cloned().unwrap_or(LiteralValue::Empty)
-                });
-                assert_eq!(observed.as_serial_number(), Some(expected));
-                assert_eq!(read_order, [quantity, price, status]);
-            });
+        [("quoted", 5.0, 19.0, 100.0), ("reserved", 8.0, 4.5, 44.0), ("cancelled", 19.0, 4.5, 0.0)].into_iter().for_each(|case| {
+            scope.spawn(move || evaluate(case));
         });
     });
     Ok(())
@@ -84,9 +84,8 @@ fn formula_maps_a_linked_list_and_returns_its_array_shape() -> Result<(), Formul
     let compiled = Formula { expression: "=_xlfn.MAP(entries,_xlfn.LAMBDA(amount,ABS(amount)*2))".to_owned(), bindings: BTreeMap::from([("entries".into(), entries)]) }.compile()?;
 
     let observed = compiled.evaluate(|_| LiteralValue::Array(vec![vec![LiteralValue::Int(-5)], vec![LiteralValue::Number(1.25)]]));
-    assert_matches!(observed, LiteralValue::Array(rows)
-        if matches!(rows.as_slice(), [first, second] if matches!((first.as_slice(), second.as_slice()),
-            ([a], [b]) if (a.as_serial_number(), b.as_serial_number()) == (Some(10.0), Some(2.5)))));
+    assert_matches!(&observed, LiteralValue::Array(deref!([deref!([first]), deref!([second])]))
+        if (first.as_serial_number(), second.as_serial_number()) == (Some(10.0), Some(2.5)));
     Ok(())
 }
 
@@ -119,18 +118,18 @@ fn compiled_formula_keeps_its_function_when_an_application_replaces_a_registrati
 #[case::inside_unreached_branch("=IF(FALSE,A1,17)", "A1")]
 fn formula_rejects_positional_references_during_compilation(#[case] expression: &str, #[case] expected: &str) {
     let formula = Formula { expression: expression.to_owned(), bindings: BTreeMap::new() };
-    assert_matches!(formula.compile(), Err(FormulaError::Reference(reference)) if reference == expected);
+    assert_matches!(formula.compile(), Err(FormulaError::Input { name: reference, reason: rasm_workbooks::formulas::ReferenceError::Reference }) if reference == expected);
 }
 
 #[test]
 fn formula_diagnostics_distinguish_parser_errors_and_unbound_or_ambiguous_names() {
     let bindings = BTreeMap::from([("cost".into(), FieldId(Uuid::from_u128(50)))]);
     let missing = Formula { expression: "=COST+tax".to_owned(), bindings: bindings.clone() };
-    assert_matches!(missing.compile(), Err(FormulaError::Unbound(name)) if name == "tax");
+    assert_matches!(missing.compile(), Err(FormulaError::Input { name, reason: rasm_workbooks::formulas::ReferenceError::Unbound }) if name == "tax");
     let syntax = Formula { expression: "=cost+".to_owned(), bindings: bindings.clone() };
     assert_matches!(syntax.compile(), Err(FormulaError::Parse(diagnostic)) if diagnostic.position.is_some());
-    let duplicate = Formula { expression: "=CoSt".to_owned(), bindings: bindings.into_iter().chain([("COST".into(), FieldId(Uuid::from_u128(51)))]).collect() };
-    assert_matches!(duplicate.compile(), Err(FormulaError::Duplicate(name)) if name.eq_ignore_ascii_case("cost"));
+    let duplicate = Formula { expression: "=CoSt".to_owned(), bindings: core::iter::chain(bindings, [("COST".into(), FieldId(Uuid::from_u128(51)))]).collect() };
+    assert_matches!(duplicate.compile(), Err(FormulaError::Input { name, reason: rasm_workbooks::formulas::ReferenceError::Duplicate }) if name.eq_ignore_ascii_case("cost"));
 }
 
 #[test]
@@ -145,7 +144,7 @@ fn volatile_formulas_reproduce_with_supplied_clock_seed_and_epoch() -> Result<()
     let other_epoch = compiled.evaluate_with(&Evaluation { epoch: 9, ..runtime }, read).as_serial_number();
     assert_ne!(first, other_epoch);
     let serial = date_to_serial_for(runtime.date_system, &DateTime::UNIX_EPOCH.date_naive());
-    assert!(first.is_some_and(|n| (serial..serial + 1.0).contains(&n)));
+    assert!(first.is_some_and(|day| (serial..serial + 1.0).contains(&day)));
 
     let current = Formula { expression: "=NOW()".to_owned(), bindings: BTreeMap::new() }.compile()?;
     let expected = date_to_serial_for(DateSystem::Excel1900, &DateTime::UNIX_EPOCH.date_naive());

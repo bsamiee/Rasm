@@ -14,7 +14,9 @@ use super::Series;
 use super::selection::Segment;
 use crate::layout::curve::curve;
 
-// --- [DRAWING] -------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [DRAWING]
 
 #[derive(Debug, Default)]
 pub struct Path(BezPath);
@@ -57,7 +59,7 @@ impl PathContext for Path {
     }
 }
 
-// --- [SERIES] --------------------------------------------------------------------------
+// --- [SERIES_GEOMETRY]
 
 #[derive(Debug)]
 pub struct Trace<'data, T, const N: usize> {
@@ -74,6 +76,8 @@ pub struct Hit<'data, T> {
     pub command: usize,
     pub parameter: f64,
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 impl<T> Series<T, 1> {
     #[must_use]

@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Drawing;
 using System.Globalization;
 using System.Runtime.CompilerServices;
@@ -25,10 +26,12 @@ namespace Rasm.RhinoCommon.Render.PostEffects;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+[Description("What the shell of a plug-in looks for to register an effect")]
 public interface IEffectRegistration {
     public static abstract IO<Unit> Prepare();
 }
 
+[Description("The class Rhino makes for an effect. A plug-in derives one for each, with its id and what it draws in its definition")]
 public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistration
     where TSelf : DefinedEffect<TSelf, TState>, IDefined<EffectDefinition<TState>>, new() where TState : notnull {
     private static readonly Atom<Option<EffectDefinition<TState>>> s_prepared = Atom(Option<EffectDefinition<TState>>.None);
@@ -272,8 +275,7 @@ internal sealed class EffectSection<TState> : EtoPostEffectCollapsibleSection, I
                 subject: (PostEffectId, typeof(RhinoDoc)))))
             .ToOption()
             .Map(doc => (Document: doc, View: _build(doc, State)))
-            .Map(built => (built.View, new HostedSection(this, built.View.Actions, Some(Edited), () => Excluded, visible: true,
-                built.View.Open(Some(built.Document)))));
+            .Map(built => (built.View, new HostedSection(this, built.View, IO.pure(new RowScope(built.View.Identity, Some(built.Document))), Some(Edited), () => Excluded)));
 
     private HostEvent<Unit> Edited => SectionModels.DataChanged(this, ProviderIds.RdkRenderingPostEffects);
 

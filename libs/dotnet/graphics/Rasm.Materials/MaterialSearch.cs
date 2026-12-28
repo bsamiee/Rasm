@@ -1,6 +1,9 @@
 using System.ComponentModel;
+using System.Text;
+using Rasm.ClangSharp;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
+using Rasm.Materials.Designs;
 using Wacton.Unicolour;
 using Wacton.Unicolour.Datasets;
 
@@ -22,6 +25,17 @@ public closed record MaterialCandidate(string Title, Option<Appearance> Appearan
         [Description("Text of its design, none for a material that has a name alone")]
         public Option<string> Design { get; init; }
     }
+
+    [Description("What it does in a design, none for a material of the caller")]
+    public Option<material_role> Role => this switch { Preset { Record.Role: var role } => role, Chain { Stages.Role: var role } => Some(role), Own => None };
+
+    [Description("The material as a design to edit, save and form")]
+    public Fin<MaterialDesign> Open(MaterialLibrary? library = null)
+        => this switch {
+            Preset { Record: var record, Look: var look } => MaterialDesign.Of(record, look, library),
+            Chain { Name: var chain } => MaterialDesign.Of(MaterialEdit.Chain(chain), library),
+            Own { Title: var title, Design: var text } => text.ToFin(Fault.Of(MaterialReason.Missing, title)).Bind(held => MaterialDesign.Read(held, library)),
+        };
 
     [Description("Every preset a design can be laid from and every chain, what forms a body before what is laid over one")]
     public static Seq<MaterialCandidate> Of(MaterialListing listing)
@@ -58,14 +72,14 @@ public closed record MaterialClue {
 }
 
 [Description("What answers one word")]
-public sealed record MaterialAnswer(MaterialClue Clue, [property: Description("1 where the word names the material")] double Worth);
+internal sealed record MaterialAnswer(MaterialClue Clue, [property: Description("1 where the word names the material")] double Worth);
 
 [Description("What some words find among a list of materials")]
-public sealed record MaterialAnswers(
+internal sealed record MaterialAnswers(
     [property: Description("How far each word narrows the list, 0 for one that only joins others")] Seq<double> Weights,
     [property: Description("By number in the list, an answer or none for each word. The design holds every layer that answers one")]
     HashMap<int, (Option<string> Design, Seq<Option<MaterialAnswer>> Words)> Found) {
-    public static MaterialAnswers Empty { get; } = new([], []);
+    internal static MaterialAnswers Empty { get; } = new([], []);
 
     internal Option<HashMap<int, int>> Places { get; init; }
 
@@ -87,6 +101,9 @@ public sealed record MaterialMatch(MaterialCandidate Material, [property: Descri
 
     [Description("Words it leaves unanswered. Words nothing answers are among them")]
     public Seq<string> Missed { get; init; }
+
+    [Description("What was found as a design to edit, save and form, with the layers that answer a word")]
+    public Fin<MaterialDesign> Open(MaterialLibrary? library = null) => Design.Match(Some: text => MaterialDesign.Read(text, library), None: () => Material.Open(library));
 }
 
 // --- [SEARCH]
@@ -112,7 +129,7 @@ public sealed record MaterialSearch {
     public float ColorReach { get; init; } = 1.5f;
 
     [Description("Materials that answer the most of what narrows the list, best first. One whose look is not known yet stays, with what its words are worth")]
-    public Fin<Seq<MaterialMatch>> Rank(
+    internal Fin<Seq<MaterialMatch>> Rank(
         Seq<MaterialCandidate> materials, [Description("What words find in the list, one answer for each run between white space")] Func<string, Fin<MaterialAnswers>> answered,
         [Description("Those a person can be shown, the whole list where nothing says. One left out keeps none of the others from being the closest")] Func<MaterialCandidate, bool>? among = null) {
         Seq<string> words = toSeq(Words.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).Strict();
@@ -192,4 +209,109 @@ public sealed record MaterialSearch {
         => toHashMap((Likeness with { Color = 1f, Texture = 0f, Unmatched = float.Max(Likeness.Unmatched, 0.5f) })
             .Rank(Appearance.Of(Palette.Of(color)), seen, static row => row.Look).Filter(row => row.Difference.Color.Distance < ColorReach)
             .Map(row => (row.Item.Index, new MaterialAnswer(new MaterialClue.Colored(color, row.Difference.Color), ColorWorth * double.Exp(-row.Difference.Color.Distance)))));
+}
+
+// --- [CATALOG]
+
+[Description("Every material of a library beside those of a caller, gathered once for any number of searches")]
+public sealed unsafe class MaterialCatalog : IDisposable {
+    private const int Kept = 4;
+
+    private readonly MaterialLibrary _library;
+    private readonly NativeResource _search;
+    private readonly FrozenDictionary<(string Record, string Preset), int> _listed;
+    private readonly Atom<Seq<(string Text, MaterialAnswers Found)>> _asked = Atom(Seq<(string Text, MaterialAnswers Found)>());
+
+    [Description("Those of the caller first, then the listing")]
+    public Seq<MaterialCandidate> Materials { get; }
+
+    private MaterialCatalog(MaterialLibrary library, Seq<MaterialCandidate.Own> own, nint search) {
+        _library = library;
+        _search = new NativeResource(search, address => library.Table->search_destroy((material_search*)address), library.Native);
+        Materials = own.Map<MaterialCandidate>(static material => material) + MaterialCandidate.Of(library.Listing);
+        _listed = Materials.Map(static (material, index) => (Material: material, Index: index)).Choose(static row => row.Material switch {
+            MaterialCandidate.Preset { Record.Name: var record, Look.Name: var preset } => Some((Name: (record, preset), row.Index)),
+            MaterialCandidate.Chain { Name: var chain } => Some((Name: (chain, ""), row.Index)),
+            MaterialCandidate.Own => None,
+        }).ToFrozenDictionary(static row => row.Name, static row => row.Index);
+    }
+
+    public void Dispose() => _search.Dispose();
+
+    public static Fin<MaterialCatalog> Of(MaterialLibrary library, Seq<MaterialCandidate.Own> own = default) {
+        using PinnedMemory pins = new();
+        nint entries = (nint)pins.Of<material_search_entry>(own.Map(material => new material_search_entry {
+            name = pins.Text(material.Title),
+            terms = (sbyte**)pins.Of<nint>(material.Terms.Map(term => (nint)pins.Text(term)).ToArray()),
+            term_count = (nuint)material.Terms.Count,
+            text = (sbyte*)material.Design.Map(text => (nint)pins.Text(text)).IfNone(0),
+        }).ToArray());
+        return library.Created((native, error) => {
+            material_search* made = null;
+            return (library.Table->search_create(native, (material_search_entry*)entries, (nuint)own.Count, &made, error), (nint)made);
+        }, nameof(MaterialCatalog), made => new MaterialCatalog(library, own, made));
+    }
+
+    [Description("Ranks them for what a person asks. Looks a caller has measured stand in for those the listing leaves out")]
+    public Fin<Seq<MaterialMatch>> Find(
+        MaterialSearch search, Func<MaterialCandidate, Option<Appearance>>? measured = null,
+        [Description("Those a person can be shown, as bodies alone, all of them where nothing says")] Func<MaterialCandidate, bool>? among = null)
+        => search.Rank(measured switch {
+            null => Materials,
+            var known => Materials.Map(material => material with { Appearance = known(material) || material.Appearance }).Strict(),
+        }, Answers, among);
+
+    // --- [WORDS]
+
+    private Fin<MaterialAnswers> Answers(string text)
+        => string.IsNullOrWhiteSpace(text) ? MaterialAnswers.Empty
+            : _asked.Value.Find(row => string.Equals(row.Text, text, StringComparison.Ordinal)).Map(static row => Fin.Succ(row.Found)).IfNone(() => Asked(text).Map(found => {
+                _ = _asked.Swap(rows => (text, found).Cons(rows).Take(Kept).Strict());
+                return found;
+            }));
+
+    private Fin<MaterialAnswers> Asked(string text) {
+        using PinnedMemory pins = new();
+        nint typed = (nint)pins.Text(text);
+        return _search.Retained(search => _library.Created((_, error) => {
+            material_matches* found = null;
+            return (_library.Table->search_find((material_search*)search, (sbyte*)typed, (nuint)Encoding.UTF8.GetByteCount(text), 0f, &found, error), (nint)found);
+        }, text, Read));
+    }
+
+    private MaterialAnswers Read(nint found) {
+        try {
+            material_search_match_list list = _library.Table->matches_read((material_matches*)found);
+            int words = checked((int)list.word_count);
+            return new MaterialAnswers(
+                toSeq(new ReadOnlySpan<material_word>(list.words, words).ToArray()).Map(static word => word.weight).Strict(),
+                toSeq(new ReadOnlySpan<material_search_match>(list.matches, checked((int)list.count)).ToArray())
+                    .Choose(match => Place(match).Map(place => (Place: place, Row: Row(match, words))))
+                    .Fold(HashMap<int, (Option<string> Design, Seq<Option<MaterialAnswer>> Words)>(), static (rows, match) => rows.TryAdd(match.Place, match.Row)));
+        } finally {
+            _library.Table->matches_destroy((material_matches*)found);
+        }
+    }
+
+    private Option<int> Place(material_search_match match)
+        => match.entry switch {
+            > 0 and var entry => Some((int)entry - 1),
+            _ => _listed.TryGetValue((MaterialLibrary.Text(match.record), match.preset is null ? "" : MaterialLibrary.Text(match.preset)), out int place) ? Some(place) : None,
+        };
+
+    private static (Option<string> Design, Seq<Option<MaterialAnswer>> Words) Row(material_search_match match, int words) {
+        Seq<material_answer> answers = toSeq(new ReadOnlySpan<material_answer>(match.answers, words).ToArray());
+        return (answers.Exists(static answer => answer.kind is material_answer_kind.layer) ? Some(MaterialLibrary.Text(match.text)) : None, answers.Map(Answer).Strict());
+    }
+
+    private static Option<MaterialAnswer> Answer(material_answer answer)
+        => (answer.kind switch {
+            material_answer_kind.none => Option<MaterialFact>.None,
+            material_answer_kind.name => MaterialFact.Name,
+            material_answer_kind.look => MaterialFact.Look,
+            material_answer_kind.layer => MaterialFact.Layer,
+            material_answer_kind.control => MaterialFact.Control,
+            material_answer_kind.source => MaterialFact.Source,
+            material_answer_kind.meaning => MaterialFact.Meaning,
+        }).Map(fact => new MaterialAnswer(new MaterialClue.Told(fact, MaterialLibrary.Text(answer.text), MaterialLibrary.Text(answer.place)), answer.worth));
 }

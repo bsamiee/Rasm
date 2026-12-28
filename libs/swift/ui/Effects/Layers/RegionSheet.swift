@@ -6,33 +6,57 @@ internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
 public import Rendering
 internal import ShadingLayout
-public import SwiftUI
+internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @MemberwiseInit(.public) public struct RegionSheet: ComputeEffect {
     public var groups: [RegionGroup]
 
-    public var drivers: EffectDriver { groups.reduce([]) { held, group in held.union(group.body.drivers) } }
-    public var authoredColors: Set<Color> { groups.reduce([]) { held, group in held.union(group.body.authoredColors) } }
+    public var drivers: EffectDriver { groups.reduce([]) { held, group in held.union(group.drivers) } }
+    public var authoredColors: [EffectColor] { groups.flatMap(\.authoredColors) }
     public var withoutTransparency: Self { Self(groups: groups.enumerated().map { index, group in group.solid(over: groups.prefix(index).contains { below in below.covers(group) }) }) }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let target = textures.destination
-        let rows = unsafe SheetRows(groups.filter(\.isDrawable), in: frame, stored: target.pixelFormat)
         switch textures.source {
         case let source? where source !== target: try graph.encode(ImagePresentation(blend: .disabled).passes(source, into: target))
         case .some, nil: ()
         }
+        let runs = try groups.filter(\.isDrawable).map { group throws(RenderingError) in
+            var drawn = group
+            drawn.picture = try group.picture.map { picture throws(RenderingError) in
+                .texture(try picture.drawn(over: group.frame.size, in: frame, like: target, session: textures.session, into: &graph))
+            }
+            return drawn
+        }.runs
+        switch (textures.source, runs.isEmpty) {
+        case (nil, true): try graph.renderPass(descriptor: .color(target, load: .clear), label: "Effects.Clear") { _ in }
+        default: ()
+        }
+        _ = try runs.enumerated().map { index, run throws(RenderingError) in try graph.encode(Self.plan(of: run, onto: target, isCleared: index == 0 && textures.source == nil, in: frame)) }
+    }
+
+    private static func plan(of groups: [RegionGroup], onto target: any MTLTexture, isCleared: Bool, in frame: EffectFrame) -> Pass.Plan {
+        let rows = unsafe SheetRows(groups, in: frame, stored: target.pixelFormat)
         let pictures = rows.pictures.enumerated().compactMap { index, picture in
             effect_layer_sheet_role(rawValue: effect_layer_sheet_role.pictures.rawValue + UInt32(index)).map { role in (role, Pass.Plan.Resource?.some(.texture(picture))) }
         }
-        let isCleared = textures.source == nil
-        let plan = Pass.Plan(
+        return Pass.Plan(
             size: SIMD2(target.width, target.height), reading: Dictionary(uniqueKeysWithValues: pictures), writing: [effect_layer_sheet_role.target: .texture(target)],
             library: .bundle(EffectLibrary.bundle)
         ) { request, storage, bytes, refusal in unsafe rows.withSheet(isCleared: isCleared) { sheet in unsafe effect_layer_sheet_plan(sheet, request, storage, bytes, refusal) } }
-        try graph.encode(plan)
+    }
+}
+
+extension [RegionGroup] {
+    fileprivate var runs: [[RegionGroup]] {
+        let counted = reductions((run: 0, held: Set<ObjectIdentifier>())) { state, group in
+            let own = Set(group.textures.map { picture in ObjectIdentifier(picture) })
+            let joined = state.held.union(own)
+            return joined.count <= Int(effect_layer_most_pictures) ? (run: state.run, held: joined) : (run: state.run + 1, held: own)
+        }
+        return Array(zip(self, counted.dropFirst())).chunked { left, right in left.1.run == right.1.run }.map { run in run.map(\.0) }
     }
 }
 
@@ -57,6 +81,7 @@ internal struct SheetRows: Sendable {
     let pixel: Float
     let encoding: shading_color_encoding
     private let groups: [RegionGroup]
+    private let corner: CGSize
     private let openings: [Float]
     private let bodies: Data
     private let regions: RowList<effect_layer_region>
@@ -71,10 +96,11 @@ internal struct SheetRows: Sendable {
     init(_ stated: [RegionGroup], in frame: EffectFrame, stored format: MTLPixelFormat) {
         let context = frame.context
         let lowered = unsafe stated.map { group in unsafe group.body.lowered(in: EffectFrame(bounds: group.frame, context: context, budget: frame.budget)) }
-        pictures = Array(stated.flatMap { group in [group.picture, group.distances].compactMap(\.self) }.uniqued { picture in ObjectIdentifier(picture) })
+        pictures = Array(stated.flatMap(\.textures).uniqued { picture in ObjectIdentifier(picture) })
         pixel = Float(context.pixelLength)
         encoding = context.destination.stored(in: format).displayEncoding
         groups = stated
+        corner = frame.canvas.map { canvas in CGSize(width: frame.bounds.minX - canvas.minX, height: frame.bounds.minY - canvas.minY) } ?? .zero
         openings = unsafe zip(stated, lowered).map { group, layer in unsafe group.opening(around: layer.edge.regions) }
         bodies = unsafe Data(elements: lowered.map { layer in unsafe layer.record })
         regions = unsafe RowList(lowered.map { layer in unsafe layer.edge.regions })
@@ -102,10 +128,11 @@ internal struct SheetRows: Sendable {
     }
 
     @unsafe private func placed(at index: Int, drawing layer: UnsafePointer<effect_layer>) -> effect_layer_placed {
-        let (group, frame) = (groups[index], groups[index].frame)
+        let (group, frame) = (groups[index], groups[index].frame.offsetBy(dx: corner.width, dy: corner.height))
+        let backing = group.style.surface?.backing ?? LayerBacking()
         return unsafe effect_layer_placed(
             rectangle: SIMD4(Float(frame.minX), Float(frame.minY), Float(frame.width), Float(frame.height)), layer: layer, opening: openings[index], opacity: Float(min(max(group.opacity, 0), 1)),
-            picture: number(of: group.picture), beside: number(of: group.distances))
+            picture: number(of: group.picture?.texture), beside: number(of: group.distances), across: backing.across, down: backing.down)
     }
 
     @unsafe private func body(at index: Int, corners: UnsafePointer<field_section_corner>?) -> effect_layer_body {

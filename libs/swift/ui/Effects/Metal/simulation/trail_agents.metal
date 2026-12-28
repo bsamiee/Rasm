@@ -16,17 +16,17 @@ constexpr constant uint placement_attempts = 8U;
     constant metal_scatter_parameters& starts [[buffer(2)]],
     const device uchar* const fields [[buffer(3)]],
     constant float2& span [[buffer(4)]],
-    const metal::texture2d<float> food [[texture(0)]],
+    metal::texture2d<float, metal::access::write> trail [[texture(0)]],
     const uint index [[thread_position_in_grid]]) {
-    const float2 extent(food.get_width(), food.get_height());
+    const float2 extent(trail.get_width(), trail.get_height());
     const float side = metal::min(extent.x, extent.y);
     const float3 draws = unit_draws(index, seed).xyz;
     const auto clustered = [&] {
-        const Scatter_population elements(starts);
+        const Scatter elements(starts);
         const auto read = scatter_followed(fields, span, starts.time);
         const auto sample = [&](const uint attempt, const float4 held) -> float4 {
             const float4 random = unit_draws(index, seed, attempt, 1U);
-            const auto element = scatter_element(elements, (random.xy - 0.5F) * extent / side, random.z, 0.0F, read);
+            const auto element = elements.element((random.xy - 0.5F) * extent / side, random.z, 0.0F, read);
             const float2 center = element.site * side + 0.5F * extent;
             const float2 offset = bearing(random.w * math_tau) * (metal::fast::sqrt(element.draw.x) * element.size * side);
             const float2 position = center + offset;
@@ -109,11 +109,16 @@ constexpr constant uint placement_attempts = 8U;
 }
 
 [[kernel]] void trail_agents_ink(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> before [[texture(1)]],
-    metal::texture2d<float, metal::access::read> after [[texture(2)]],
+    const metal::texture2d<float> before [[texture(1)]],
+    const metal::texture2d<float> after [[texture(2)]],
+    const metal::texture2d<float> scene [[texture(3)]],
     constant float& share [[buffer(0)]],
     constant float4& tint [[buffer(1)]],
     const uint2 gid [[thread_position_in_grid]]) {
-    const float level = metal::mix(before.read(gid).r, after.read(gid).r, share);
-    output.write(premultiply(tint, -expm1(-level)), gid);
+    constexpr metal::sampler linear(metal::coord::normalized, metal::address::repeat, metal::filter::linear);
+    const float2 place = (float2(gid) + 0.5F) / float2(output.get_width(), output.get_height());
+    const float level = metal::mix(before.sample(linear, place).r, after.sample(linear, place).r, share);
+    const float4 ink = premultiply(tint, -expm1(-level));
+    const float4 behind = metal::is_null_texture(scene) ? float4(0.0F) : scene.read(gid);
+    output.write(ink + behind * (1.0F - ink.a), gid);
 }

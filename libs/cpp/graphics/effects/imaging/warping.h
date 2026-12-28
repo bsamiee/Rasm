@@ -261,12 +261,13 @@ template <typename Layer, typename Read>
 [[gnu::always_inline]] static inline auto drawn(const effect_ripples record, const Layer_site<Layer> at, const Effect_mask<Read> mask) -> float4 {
     const Site site = at;
     const auto ripples = site.items<Warp_ripple>();
+    const Warp_site within{site.position - site.bounds.xy, site.extent()};
     const float3 crest = fold(Steps<uint(warp_most_rows)>(record.count), float3(0.0F), [&](const uint index, const float3 held) {
         const Warp_ripple ripple = ripples[index];
-        const float3 wave = warp_rippled(ripple, site.position - site.bounds.xy, site.extent());
+        const float3 wave = warp_rippled(ripple, within);
         return held + float3(wave.xy, ripple.light * metal::max(wave.z, 0.0F));
     });
-    const float2 seen = site.position - mask.amount * crest.xy;
+    const float2 seen = site.position - mask.amount * within.side() * crest.xy;
     return lit_surface(site.encoding, record.pinned != 0U ? at.clamped(seen) : at.sample(seen), float3(mask.amount * crest.z));
 }
 
@@ -303,7 +304,7 @@ template <typename Layer, typename Read>
             const float2 way = bilinear(headings, place * cells).xy;
             return shading::Motion{way, metal::length(way), 0.0F};
         };
-        return spans.walked(shading::sample_position(uint2(pixel)), uint(sort_walk_taps), ordered, heading);
+        return spans.walked(shading::sample_position(uint2(pixel)), ordered, heading);
     };
     const bool moves = mask.amount != 0.0F && metal::all(pixel >= 0 && pixel < int2(picture));
     const float2 way = !moves ? float2(0.0F) : record.headings.width > 0U ? walked() : lined();

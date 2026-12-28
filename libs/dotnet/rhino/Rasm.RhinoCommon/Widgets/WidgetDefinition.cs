@@ -60,7 +60,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
     public Option<Func<WidgetState<TState>, Transform, RhinoViewport, Widget>> Transforming { get; init; }
     public TimeProvider? Clock { get; init; }
 
-    public WidgetDefinition(Seq<Handle<TState>> handles) : this(state => Monoid.combine(handles.Map(handle => handle.In(state)))) { }
+    public WidgetDefinition(Seq<PropertyHandle<TState>> handles) : this(state => Monoid.combine(handles.Map(handle => handle.In(state)))) { }
 
     // --- [SHOWING]
 
@@ -79,7 +79,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
 
     internal IO<ShownWidget> Shown(WidgetSource<TState>.State source)
         => (from document in IO.lift(() => source.Host.Active)
-            from store in use(Editing.Store.Open(source.Source, RhinoQuantities.Of(document)))
+            from store in use(source.Source.Open(RhinoQuantities.Of(document)))
             from shown in Shown(source, document, store)
             select shown).OnMainThread;
 
@@ -146,7 +146,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
                     + HostEvent.Of(cameras.Ready).Signal()
                     + HostEvent.Of(hosting).Signal())
                 .Within(_ => refreshed)
-            from drafted in source.Drafted.Traverse(draft => Drafts(draft, store, live)).As()
+            from drafted in Drafts(source.Drafted, store, live)
             from pointed in TracksViewport || InViewport.IsSome || source.Host is WidgetHost.Overlay or WidgetHost.Drawn || source.InspectionKey.IsSome
                 ? Pointer.Events.Choose(mouse => Conversions.Present(live.Value && !document.IsClosing
                     && mouse.Kind is not (MouseEventKind.EndMove or MouseEventKind.EndDown or MouseEventKind.EndUp)

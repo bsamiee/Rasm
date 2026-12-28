@@ -1,5 +1,6 @@
-"""Image scopes and color distributions: histograms, stop histograms, vectorscopes, chromatic profiles, clipping, view bands, and CIE xy diagrams."""
+"""Image scopes and color distributions: histograms, waveforms, vectorscopes, chromatic profiles, clipping, view bands, and CIE xy diagrams, each counted in bands of rows."""
 
+from functools import partial, reduce
 import math
 from typing import ClassVar, Self
 
@@ -8,12 +9,12 @@ import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 
-from rasm.rasters.analysis.metering import ClippedCounts, counted, Samples
+from rasm.rasters.analysis.metering import Samples
 from rasm.rasters.color.colorimetry import coordinates
 from rasm.rasters.color.colour_science import colour
-from rasm.rasters.color.processors import basis, chromaticities, converted, GRAY, WorkingSpace, xyz
+from rasm.rasters.color.processors import basis, chromaticities, GRAY, processor, WorkingSpace, xyz
 from rasm.rasters.color.viewing import DisplayView
-from rasm.rasters.files.buffers import by_rows
+from rasm.rasters.files.buffers import applied, by_rows
 from rasm.records.faults import combined, Outcome
 from rasm.records.structs import ArrayRecord
 
@@ -21,90 +22,91 @@ from rasm.records.structs import ArrayRecord
 
 
 class Histogram(ArrayRecord, frozen=True, kw_only=True, eq=False):
-    """Covered luminance and channel counts, linear to one, then four log stops, with union and per-channel clipping summaries."""
+    """Covered pixels by their luminance and channels between ascending `edges`, and those clipped at two levels.
 
-    resolution: ClassVar[int] = 256
-    headroom: ClassVar[int] = 4
+    `clipped` counts below the low level and from the high one on, in any channel and then in red, green and blue.
+    """
+
+    edges: NDArray[numpy.float64]
     counts: NDArray[numpy.intp]
     channels: NDArray[numpy.intp]
-    clipped: Option[ClippedCounts]
-
-    @classmethod
-    def of(
-        cls, config: PyOpenColorIO.Config, plane: NDArray[numpy.float32], clip: Option[tuple[float, float]] = NOTHING, *, working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR
-    ) -> Outcome["Histogram"]:
-        """Counts covered RGB and working-space luminance, `clip` computing union and per-channel clipping outside `[low, high)`."""
-
-        def built(samples: Samples) -> Histogram:
-            color, bins = samples.color[samples.covered], numpy.r_[-numpy.inf, cls.edges(), numpy.inf]
-            return cls(
-                counts=counted(samples.luminance[samples.covered], bins),
-                channels=numpy.stack([counted(channel, bins) for channel in color.T]),
-                clipped=clip.map(lambda levels: ClippedCounts.of(color, levels[0], levels[1])),
-            )
-
-        return Samples.of(config, plane, working=working).map(built)
-
-    @classmethod
-    def edges(cls) -> NDArray[numpy.float64]:
-        """Returns inner luminance bin boundaries."""
-        return numpy.concatenate((numpy.arange(1, cls.resolution) / cls.resolution, numpy.exp2(numpy.arange(cls.resolution * cls.headroom + 1) / cls.resolution)))
-
-    @classmethod
-    def mask(cls, values: NDArray[numpy.float32] | NDArray[numpy.float64], first: int, last: int) -> NDArray[numpy.bool]:
-        """Selects non-NaN values in inclusive bin interval."""
-        bins = numpy.searchsorted(cls.edges(), values, side="right")
-        return (bins >= first) & (bins <= last) & ~numpy.isnan(values).astype(numpy.bool, copy=False)
-
-
-class StopHistogram(ArrayRecord, frozen=True, kw_only=True, eq=False):
-    """Signed exposure-stop histogram on `[-8.0, +6.0]` around `GRAY = 0.18` with dual ungraded and optional graded series and union clipping statistics."""
-
-    low_stop: ClassVar[float] = -8.0
-    high_stop: ClassVar[float] = 6.0
-    edges: NDArray[numpy.float64]
-    ungraded: NDArray[numpy.intp]
-    graded: Option[NDArray[numpy.intp]]
-    channels: NDArray[numpy.intp]
-    clipped: ClippedCounts
-
-    @classmethod
-    def stop_of(cls, luminance: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
-        """Maps working luminance to signed stops relative to `GRAY = 0.18` (`0.18 -> 0.0`)."""
-        return numpy.asarray(numpy.log2(numpy.maximum(luminance, Samples.floor) / GRAY), dtype=numpy.float64)
+    clipped: NDArray[numpy.intp]
+    covered: int
 
     @classmethod
     def of(
         cls,
         config: PyOpenColorIO.Config,
         plane: NDArray[numpy.float32],
+        edges: NDArray[numpy.float64],
+        /,
         *,
-        working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR,
-        graded: NDArray[numpy.float32] | None = None,
-        bins: int = 112,
         clip: tuple[float, float] = (0.0, 1.0),
-        stop_range: tuple[float, float] | None = None,
-    ) -> Outcome["StopHistogram"]:
-        """Counts luminance and channel stops, retaining outliers in the outer bins."""
-        low, high = (cls.low_stop, cls.high_stop) if stop_range is None else stop_range
-        edges = numpy.linspace(low, high, bins + 1, dtype=numpy.float64)
+        working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR,
+    ) -> Outcome[Self]:
+        """Counts a frame between edges of `stops`, `linear` or any others, values past both ends in the outer bins."""
+        bins = numpy.concatenate(([-numpy.inf], edges[1:-1], [numpy.inf]))
 
-        def counts(values: NDArray[numpy.floating]) -> NDArray[numpy.intp]:
-            return counted(values, edges, measured=lambda part: cls.stop_of(part.astype(numpy.float64, copy=False)).clip(low, high))
-
-        def built(matrix: NDArray[numpy.float64]) -> StopHistogram:
-            samples = Samples.in_basis(plane, matrix)
+        def counted(samples: Samples) -> NDArray[numpy.intp]:
             color = samples.color[samples.covered]
-            reference = Samples.in_basis(graded, matrix) if graded is not None else None
-            return cls(
-                edges=edges,
-                ungraded=counts(samples.luminance[samples.finite]),
-                graded=NOTHING if reference is None else Some(counts(reference.luminance[reference.finite])),
-                channels=numpy.stack([counts(channel) for channel in color.T]),
-                clipped=ClippedCounts.of(color, *clip),
-            )
+            past = numpy.stack((color < clip[0], color >= clip[1]), axis=-1)
+            clipped = numpy.vstack((past.any(axis=1).sum(axis=0), past.sum(axis=0)))
+            lanes = numpy.stack([numpy.histogram(lane, bins)[0] for lane in (samples.luminance[samples.finite], *color.T)])
+            return numpy.column_stack((lanes, clipped, numpy.full(4, len(color)))).astype(numpy.intp)
 
-        return basis(config, working).map(built)
+        def built(found: NDArray[numpy.intp]) -> Self:
+            return cls(edges=edges, counts=found[0, :-3], channels=found[1:, :-3], clipped=found[:, -3:-1], covered=int(found[0, -1]))
+
+        return basis(config, working).map(lambda matrix: built(Samples.added(plane, matrix, counted)))
+
+    @staticmethod
+    def stops(low: float = -8.0, high: float = 6.0, bins: int = 112) -> NDArray[numpy.float64]:
+        """Returns edges at even exposure stops from scene gray."""
+        return GRAY * numpy.exp2(numpy.linspace(low, high, bins + 1))
+
+    @staticmethod
+    def linear(headroom: int = 4, resolution: int = 256) -> NDArray[numpy.float64]:
+        """Returns edges even in light up to one, then even in each of `headroom` stops above it."""
+        return numpy.concatenate((numpy.arange(resolution) / resolution, numpy.exp2(numpy.arange(resolution * headroom + 1) / resolution)))
+
+    @property
+    def percent(self) -> tuple[float, float]:
+        """Shares of the covered pixels with a channel past the low and the high level, in percent."""
+        low, high = (100.0 * self.clipped[0] / max(self.covered, 1)).tolist()
+        return low, high
+
+    def mask(self, values: NDArray[numpy.float32 | numpy.float64], first: int, last: int, /) -> NDArray[numpy.bool]:
+        """Marks the values the bins from `first` through `last` count."""
+        bins = numpy.searchsorted(self.edges[1:-1], values, side="right")
+        return (bins >= first) & (bins <= last) & ~numpy.isnan(values)
+
+
+class Waveform(ArrayRecord, frozen=True, kw_only=True, eq=False):
+    """Covered pixels by image column and value, one plane for red, green, blue and luminance with values up its rows."""
+
+    trace: NDArray[numpy.float64]
+
+    @classmethod
+    def of(
+        cls,
+        config: PyOpenColorIO.Config,
+        plane: NDArray[numpy.float32],
+        cells: tuple[int, int],
+        *,
+        value_range: tuple[float, float] = (0.0, 1.0),
+        working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR,
+    ) -> Outcome[Self]:
+        """Counts over `cells` columns and rows, outliers in the outer rows."""
+        width = plane.shape[1]
+        values = numpy.concatenate(([-numpy.inf], numpy.linspace(*value_range, cells[1] + 1)[1:-1], [numpy.inf]))
+        columns = numpy.linspace(0.0, width, min(cells[0], width) + 1)
+
+        def counted(samples: Samples) -> NDArray[numpy.float64]:
+            across = numpy.nonzero(samples.covered)[1]
+            lanes = *samples.color[samples.covered].T, samples.luminance[samples.covered]
+            return numpy.stack([numpy.histogram2d(lane, across, bins=(values, columns))[0] for lane in lanes])
+
+        return basis(config, working).map(lambda matrix: cls(trace=Samples.added(plane, matrix, counted)))
 
 
 class Vectorscope(ArrayRecord, frozen=True, kw_only=True, eq=False):
@@ -118,18 +120,17 @@ class Vectorscope(ArrayRecord, frozen=True, kw_only=True, eq=False):
         cls, config: PyOpenColorIO.Config, plane: NDArray[numpy.float32], cells: tuple[int, int], zoom: float = 1.0, *, working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR
     ) -> Outcome["Vectorscope"]:
         """Returns covered Cb/Cr counts with full-range YCbCr-to-RGB matrix derived from explicit `working` luminance weights."""
+        reach = 0.5 / zoom
 
-        def traced(samples: Samples) -> Vectorscope:
-            chroma, reach = samples.chroma(samples.covered), 0.5 / zoom
+        def counted(samples: Samples) -> NDArray[numpy.float64]:
+            chroma = samples.chroma(samples.covered)
+            cb, cr = chroma[((chroma >= -reach) & (chroma < reach)).all(axis=-1)].T
+            return numpy.histogram2d(cr, cb, bins=(cells[1], cells[0]), range=((-reach, reach), (-reach, reach)))[0]
 
-            def counts(rows: "slice[int, int, None]") -> NDArray[numpy.float64]:
-                part = chroma[rows]
-                cb, cr = part[((part >= -reach) & (part < reach)).all(axis=-1)].T
-                return numpy.histogram2d(cr, cb, bins=(cells[1], cells[0]), range=((-reach, reach), (-reach, reach)))[0]
+        def traced(matrix: NDArray[numpy.float64]) -> Vectorscope:
+            return cls(trace=Samples.added(plane, matrix, counted), inverse=numpy.asarray(colour.models.matrix_YCbCr(matrix[1, (0, 2)]), dtype=numpy.float64))
 
-            return cls(trace=sum(by_rows(counts, *chroma.shape), numpy.zeros((cells[1], cells[0]))), inverse=numpy.asarray(colour.models.matrix_YCbCr(samples.basis[1, (0, 2)]), dtype=numpy.float64))
-
-        return Samples.of(config, plane, working=working).map(traced)
+        return basis(config, working).map(traced)
 
 
 class ChromaticProfile(ArrayRecord, frozen=True, kw_only=True, eq=False):
@@ -146,29 +147,25 @@ class ChromaticProfile(ArrayRecord, frozen=True, kw_only=True, eq=False):
         """Measures hue histogram, chroma spread, and CIE xy centroid of covered pixels in explicit `working` space."""
         hue_edges = numpy.linspace(-math.pi, math.pi, bins + 1, dtype=numpy.float64)
 
-        def profiled(samples: Samples) -> ChromaticProfile:
-            covered = samples.finite
-            if not covered.any():
-                return cls(hue_edges=hue_edges, hue_counts=numpy.zeros(bins, dtype=numpy.intp), mean_chroma=0.0, peak_chroma=0.0, centroid_xy=numpy.full(2, numpy.nan, dtype=numpy.float64))
-            colors, opponents = samples.color[covered], samples.chroma(covered)
-
+        def profiled(matrix: NDArray[numpy.float64]) -> ChromaticProfile:
             def measured(rows: "slice[int, int, None]") -> tuple[NDArray[numpy.float64], NDArray[numpy.intp], NDArray[numpy.float64]]:
-                cb, cr = opponents[rows].T
-                xy = coordinates(colors[rows].astype(numpy.float64) @ samples.basis.T)
+                samples = Samples.in_basis(plane[rows], matrix)
+                cb, cr = samples.chroma(samples.finite).T
+                xy = coordinates(samples.color[samples.finite].astype(numpy.float64) @ matrix.T)
                 valid = xy[numpy.isfinite(xy).all(axis=-1)]
                 return numpy.hypot(cb, cr), numpy.histogram(numpy.arctan2(cr, cb), bins=hue_edges)[0], numpy.append(valid.sum(axis=0), len(valid))
 
-            chroma, counts, sums = zip(*by_rows(measured, *colors.shape), strict=True)
+            chroma, counts, sums = zip(*by_rows(measured, plane.shape[0], 2 * math.prod(plane.shape[1:])), strict=True)
             total, spread = numpy.sum(sums, axis=0), numpy.concatenate(chroma)
             return cls(
                 hue_edges=hue_edges,
                 hue_counts=numpy.sum(counts, axis=0),
-                mean_chroma=float(spread.mean()),
-                peak_chroma=float(numpy.percentile(spread, 95.0, overwrite_input=True, method="inverted_cdf")),
+                mean_chroma=float(spread.mean()) if spread.size else 0.0,
+                peak_chroma=float(numpy.percentile(spread, 95.0, overwrite_input=True, method="inverted_cdf")) if spread.size else 0.0,
                 centroid_xy=numpy.divide(total[:2], total[2], out=numpy.full(2, numpy.nan), where=total[2] > 0.0),
             )
 
-        return Samples.of(config, plane, working=working).map(profiled)
+        return basis(config, working).map(profiled)
 
 
 class Clipping(ArrayRecord, frozen=True, kw_only=True, eq=False):
@@ -241,16 +238,19 @@ class Chromaticity(ArrayRecord, frozen=True, kw_only=True, eq=False):
         working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR,
     ) -> Outcome["Chromaticity"]:
         """Returns xy counts over `cells` spanning the diagram frame from the origin to the `extent` corner, or every fault."""
+        frame = tuple((0.0, float(bound)) for bound in extent)
 
-        def built(tristimulus: NDArray[numpy.float32], working_xy: NDArray[numpy.float64], display: Option[NDArray[numpy.float64]]) -> Chromaticity:
+        def built(built_xyz: PyOpenColorIO.Processor, working_xy: NDArray[numpy.float64], display: Option[NDArray[numpy.float64]]) -> Chromaticity:
+            cpu = built_xyz.getDefaultCPUProcessor()
+
             def counts(rows: "slice[int, int, None]") -> NDArray[numpy.float64]:
-                return numpy.histogramdd(coordinates(tristimulus[rows][..., :3]), bins=cells, range=tuple((0.0, float(bound)) for bound in extent))[0]
+                shown = plane[rows][(plane[rows][..., 3:] > 0.0).all(axis=-1)]
+                return numpy.histogramdd(coordinates(applied(cpu, shown)[..., :3]), bins=cells, range=frame)[0]
 
-            return cls(trace=sum(by_rows(counts, *tristimulus.shape), numpy.zeros(cells)), working=working_xy, display=display)
+            return cls(trace=reduce(numpy.add, by_rows(counts, plane.shape[0], 2 * math.prod(plane.shape[1:]))), working=working_xy, display=display)
 
         shown = view.colorspace(config).filter(lambda space: not space.isData()).map(lambda space: chromaticities(config, space.getName()).map(Some)).default_value(Ok(NOTHING))
-        covered = plane[(plane[..., 3:] > 0.0).all(axis=-1)] if plane.shape[-1] > 3 else plane.reshape(-1, plane.shape[-1])
-        return combined(xyz(config, working).bind(lambda transform: converted(config, transform, covered)), chromaticities(config, working), shown).map(built)
+        return combined(xyz(config, working).bind(partial(processor, config)), chromaticities(config, working), shown).map(built)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -258,7 +258,7 @@ class Chromaticity(ArrayRecord, frozen=True, kw_only=True, eq=False):
 
 def stop_contours(samples: Samples) -> NDArray[numpy.bool]:
     """Marks covered pixels whose right or lower neighbor lies in another whole stop from middle gray."""
-    stops, held = numpy.floor(StopHistogram.stop_of(samples.luminance)), samples.finite
+    stops, held = numpy.floor(Samples.exposures(samples.luminance)), samples.finite
     down = numpy.pad(held[:-1] & held[1:] & (stops[1:] != stops[:-1]), ((0, 1), (0, 0)))
     across = numpy.pad(held[:, :-1] & held[:, 1:] & (stops[:, 1:] != stops[:, :-1]), ((0, 0), (0, 1)))
     return down | across
@@ -275,4 +275,4 @@ def density_trace(density: NDArray[numpy.float64]) -> tuple[NDArray[numpy.float3
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Bands", "ChromaticProfile", "Chromaticity", "Clipping", "Histogram", "StopHistogram", "Vectorscope", "density_trace", "stop_contours"]
+__all__ = ["Bands", "ChromaticProfile", "Chromaticity", "Clipping", "Histogram", "Vectorscope", "Waveform", "density_trace", "stop_contours"]

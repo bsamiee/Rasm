@@ -17,14 +17,14 @@ from numpy.typing import ArrayLike, NDArray
 
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.evaluation.depsgraph import evaluated_depsgraph
-from rasm.datablocks.evaluation.geometry import attribute_values
+from rasm.datablocks.evaluation.geometry import Geometry
 from rasm.datablocks.ids.ownership import Persistence
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.structs import struct_at
 from rasm.datablocks.rna.values import Scalar, Value
 from rasm.datablocks.rna.writes import write
 from rasm.nodes.expressions.values import Expr
-from rasm.nodes.geometry.attributes import STORED_ATTRIBUTES
+from rasm.nodes.geometry.fields import STORED_ATTRIBUTES
 from rasm.nodes.groups.definitions import group_input, NodeGroup
 from rasm.nodes.groups.graphs import RESULT
 from rasm.nodes.interfaces.panels import Interface
@@ -107,34 +107,19 @@ def evaluate_fields(
                 .bind(lambda data: catch(data.foreach_set, exception=TypeError)(member, buffer).map_error(partial(Fault.of, BlenderReason.REFUSED, found)))
             )
 
-        def column_read(points: bpy.types.PointCloud, name: str, /) -> Outcome[Samples]:
-            return (
-                catch(lambda: points.attributes[name], exception=KeyError)()
-                .map_error(partial(Fault.of, Reason.ABSENT, points.attributes, member=name))
-                .bind(lambda attribute: catch(attribute_values, exception=TypeError)(attribute).map_error(partial(Fault.of, BlenderReason.REFUSED, points, member=name)))
-                .map(lambda values: values if native else values.astype(numpy.float32, copy=False))
-            )
-
-        def geometry_read(_: bpy.types.NodesModifier, /) -> Outcome[tuple[Samples, ...]]:
-            return (
-                evaluated_depsgraph(scene.view_layers[0])
-                .bind(lambda depsgraph: catch(holder.evaluated_get(depsgraph).evaluated_geometry, exception=TypeError)().map_error(partial(Fault.of, BlenderReason.REFUSED, holder)))
-                .bind(
-                    lambda geometry: (
-                        option
-                        .of_optional(geometry.pointcloud)
-                        .to_result_with(lambda: Fault.of(Reason.ABSENT, geometry, member="pointcloud"))
-                        .bind(lambda points: accumulated(column_read(points, name) for name, _ in outputs))
-                    )
-                )
-            )
+        def read(found: Geometry, /) -> Outcome[tuple[Samples, ...]]:
+            held = {} if (cloud := found.components.get("POINTCLOUD")) is None else cloud.attributes
+            rows = (option.of_optional(held.get(name)).to_result_with(partial(Fault.of, Reason.ABSENT, holder, member=name)) for name, _ in outputs)
+            return accumulated(rows).map(lambda columns: tuple(numpy.array(column.values, None if native else numpy.float32) for column in columns))
 
         interface = Interface(inputs=(GEOMETRY_SOCKET,), outputs=(msgspec.structs.replace(GEOMETRY_SOCKET, key=RESULT),))
         return (
             accumulated(starmap(attributed, buffers))
             .bind(lambda _: NodeGroup.of(label, interface, {RESULT: geometry}, bpy.types.GeometryNodeTree, name=label))
             .bind(lambda group: attach_modifier(msgspec.structs.replace(group, saved=Persistence.RUNTIME, single=False), holder, namespace, scope=scratch))
-            .bind(geometry_read)
+            .bind(lambda _: evaluated_depsgraph(scene.view_layers[0]))
+            .bind(lambda depsgraph: Geometry.of(holder, depsgraph, attributes=tuple(name for name, _ in outputs), components=("POINTCLOUD",)))
+            .bind(read)
         )
 
 

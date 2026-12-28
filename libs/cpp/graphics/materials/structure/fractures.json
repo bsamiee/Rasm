@@ -129,32 +129,6 @@
             "filling": "banded_calcite",
             "chips": { "share": 0.0 }
         },
-        "calacatta_gold": {
-            "network": {
-                "walls": { "amplitude": 0.0164, "wavelength": 0.4, "hurst": 0.85, "ductility": 0.9 },
-                "attitude": { "strike": 0.52, "lean": 0.25 },
-                "spacing": 0.5,
-                "length": 2.2,
-                "depth": 1.87,
-                "turn": 0.2,
-                "spread": 0.8,
-                "bend": 0.35,
-                "share": 0.95,
-                "aperture": 0.12,
-                "aperture_spread": 0.6,
-                "scaling": 0.8,
-                "bias": 0.9,
-                "zone": 0.7,
-                "zoning": 0.5,
-                "finest": 0.5,
-                "division": 0.92,
-                "maturity": 0.5,
-                "rounding": 0.2,
-                "taper": 0.5,
-                "seed": 5
-            },
-            "filling": "golden_calcite"
-        },
         "lime_checks": { "base": "hairlines", "network": { "depth": 0.01 }, "motion": { "curl": 0.00015, "curl_reach": 0.003 } },
         "stained_crazing": {
             "network": {

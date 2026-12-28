@@ -6,33 +6,23 @@ from enum import Enum
 from functools import cache, reduce
 from inspect import cleandoc, Parameter, Signature
 from itertools import starmap
-from math import pi, tau
+from math import tau
 from typing import Annotated, get_type_hints, override, Self, TypeGuard
 
 import bpy
 import msgspec
 
-from rasm.materials.forming.fields import draws, profile, resolved
+from rasm.materials.forming.fields import Amount, Angle, Direction, draws, fading, Length, Offset, Place, profile, Relief, resolved, Share, Variation, Years
 from rasm.materials.surfaces.inputs import Color, Ior
 from rasm.materials.surfaces.normals import shading_vector, uv_frame
 from rasm.nodes.expressions.conditions import menu_switches
-from rasm.nodes.expressions.values import combine_color, combine_xyz, Expr, Input, math, mix, positive, vector_math, vector_rotate
+from rasm.nodes.expressions.values import clamp, combine_color, combine_xyz, Expr, Input, math, mix, positive, vector_math, vector_rotate
 from rasm.nodes.expressions.zones import combine_bundle, separate_bundle
-from rasm.nodes.groups.functions import GroupFunction, node_group
+from rasm.nodes.groups.definitions import GroupFunction, node_group
 from rasm.nodes.interfaces.controls import controls, item_key, replace_controls
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Amount = Annotated[Input[float], msgspec.Meta(ge=0.0)]
-type Angle = Annotated[Input[float], msgspec.Meta(ge=-pi, le=pi, extra={"unit": "rad"})]
-type Length = Annotated[Input[float], msgspec.Meta(ge=0.0, extra={"unit": "m"})]
-type Offset = Annotated[Input[float], msgspec.Meta(extra={"unit": "m"})]
-type Place = Annotated[Input, bpy.types.NodeSocketVectorTranslation]
-type Direction = Annotated[Input, bpy.types.NodeSocketVectorDirection]
-type Share = Annotated[Input[float], msgspec.Meta(ge=0.0, le=1.0)]
-type Temperature = Annotated[Input[float], msgspec.Meta(ge=0.0, extra={"unit": "K"})]
-type Stretch = Annotated[Input[float], msgspec.Meta(ge=0.05, le=20.0)]
-type Years = Annotated[Input[float], msgspec.Meta(ge=0.0, extra={"unit": "a"})]
 type Formed = Annotated[
     Expr | None, bpy.types.NodeSocketBundle, msgspec.Meta(description="Surface the processes before this one formed. Left open, the process works on bare stock in the object's own meters")
 ]
@@ -118,6 +108,38 @@ class Layer(msgspec.Struct, frozen=True, kw_only=True):
         return msgspec.structs.replace(shown, color=shown.color * self.transmittance)
 
 
+class Solid(msgspec.Struct, frozen=True, kw_only=True):
+    """What a body is like beside its color."""
+
+    roughness: Annotated[Share, msgspec.Meta(description="Roughness of its dry face, inside the finest relief", extra={"usual": (0.05, 0.95)})] = 0.8
+    ior: Ior = 1.5
+    hardness: Annotated[Share, msgspec.Meta(description="Resistance to wear, Mohs over 10")] = 0.5
+    pores: Annotated[Share, msgspec.Meta(description="Open share, which water darkens", extra={"usual": (0.0, 0.5)})] = 0.0
+
+
+class Coating(msgspec.Struct, frozen=True, kw_only=True):
+    """What a wash, a run, dust or a crust is made of."""
+
+    color: Color = (0.5, 0.48, 0.45, 1.0)
+    roughness: Share = 0.9
+    hiding: Annotated[Length, msgspec.Meta(description="Thickness that hides what lies beneath", extra={"usual": (0.000002, 0.0002)})] = 0.0001
+
+    def layer(self, thickness: Input[float], /) -> Layer:
+        """The film at a thickness."""
+        return Layer.of(self.color, self.roughness, thickness, self.hiding)
+
+
+class Crust(Coating, frozen=True, kw_only=True):
+    """Coating that turns from one color to another as it ages."""
+
+    aged: Annotated[Color, msgspec.Meta(description="Color it turns to")] = (0.5, 0.48, 0.45, 1.0)
+    turning: Annotated[Years, msgspec.Meta(description="Time in which it turns")] = 10.0
+
+    def aged_layer(self, thickness: Input[float], years: Expr, /) -> Layer:
+        """The film at a thickness, some years after it formed."""
+        return Layer.of(mix(fading(years, self.turning), self.aged, self.color), self.roughness, thickness, self.hiding)
+
+
 _NOTHING = Layer(substance=Substance(color=combine_color(1.0, 1.0, 1.0), roughness=number(0.8)), thickness=number(0.0))
 
 
@@ -177,7 +199,6 @@ class SurfaceState(msgspec.Struct, frozen=True, kw_only=True):
     heat: Expr = number(0.0)
     age: Expr = number(100.0)
     pores: Expr = number(0.0)
-    pore_depth: Expr = number(0.01)
     moisture: Expr = number(0.0)
     water: Expr = number(0.0)
     deposit: Expr = number(0.0)
@@ -200,6 +221,20 @@ class SurfaceState(msgspec.Struct, frozen=True, kw_only=True):
         """One link that carries the whole surface."""
         return {"surface": combine_bundle(self)}
 
+    @property
+    def condition(self) -> dict[str, Input]:
+        """What its history left of a place, for a bake to keep and a control to follow."""
+        return {
+            "edge_distance": self.edge_distance,
+            "hardness": self.hardness,
+            "heat": self.heat,
+            "age": self.age,
+            "pores": self.pores,
+            "moisture": self.moisture,
+            "water": self.water,
+            "deposit": self.deposit,
+        }
+
     # --- [PIECES]
 
     @property
@@ -216,27 +251,42 @@ class SurfaceState(msgspec.Struct, frozen=True, kw_only=True):
         """Depth below the face the piece was given."""
         return self.plane - self.coat_height
 
+    def sunk(self, reach: Input[float], /) -> Expr:
+        """How far a place lies in a hollow of a depth, from 1 at its floor to -1 on a crest as high."""
+        return clamp(self.hollow / reach, -1.0, 1.0)
+
+    def arris(self, reach: Input[float], /) -> Expr:
+        """How near a place is to the edge of its piece, 1 there and falling off inward over a reach."""
+        return fading(self.edge_distance * -1.0, reach)
+
+    def years(self, age: Input[float], /) -> Expr:
+        """Time weather had, the lesser of its own and the age of the face."""
+        return math("MINIMUM", age, self.age)
+
     # --- [SUBSTANCE]
 
-    def replaced(self, body: Substance, /, *, hardness: Input[float], pores: Input[float] = 0.0, pore_depth: Input[float] | None = None) -> Self:
+    def replaced(self, body: Substance, solid: Solid, /) -> Self:
         """Makes the body of another substance, and keeps its place, its pieces and its relief."""
         return msgspec.structs.replace(
             self,
             body=body,
-            layers=(_NOTHING, _NOTHING, _NOTHING),
-            hardness=number(hardness),
-            pores=number(pores),
-            pore_depth=self.pore_depth if pore_depth is None else number(pore_depth),
-            scattering=number(0.0),
-            refractive_index=combine_xyz(),
-            extinction=combine_xyz(),
-            anisotropy=number(0.0),
-            thin_film_thickness=number(0.0),
+            layers=_BARE.layers,
+            hardness=number(solid.hardness),
+            pores=number(solid.pores),
+            scattering=_BARE.scattering,
+            refractive_index=_BARE.refractive_index,
+            extinction=_BARE.extinction,
+            anisotropy=_BARE.anisotropy,
+            thin_film_thickness=_BARE.thin_film_thickness,
         )
+
+    def made(self, color: Input, solid: Solid, /) -> Self:
+        """Makes the body of a mineral, a paste or a metal by its color and what it is like."""
+        return self.replaced(Substance.of(color, solid.roughness, ior=solid.ior), solid)
 
     def changed(self, change: Callable[[Substance], Substance], /) -> Self:
         """The same surface with one change made to its body and to every layer."""
-        first, second, third = (msgspec.structs.replace(layer, substance=change(layer.substance)) for layer in self.layers)
+        first, second, third = (layer if layer is _NOTHING else msgspec.structs.replace(layer, substance=change(layer.substance)) for layer in self.layers)
         return msgspec.structs.replace(self, body=change(self.body), layers=(first, second, third))
 
     def toned(self, factor: Expr, /) -> Self:
@@ -259,6 +309,14 @@ class SurfaceState(msgspec.Struct, frozen=True, kw_only=True):
             seen, meshed = rise * kept, rise * kept * resolved(self.step * 2.0, pitch)
             hidden = (1.0 - kept * kept) * slope * slope
         return msgspec.structs.replace(self, height=self.height + seen, coat_height=self.coat_height + seen, carried=self.carried + meshed, slope_variance=self.slope_variance + hidden)
+
+    def roughened(self, relief: Relief, place: Expr, seed: Input[float], /, *, octaves: float = 5.0) -> Self:
+        """Moves the body and what lies on it by random relief."""
+        return self.raised(relief.at(place, seed, octaves=octaves), relief.wavelength, deviation=relief.height)
+
+    def mottled(self, variation: Variation, place: Expr, seed: Input[float], /) -> Self:
+        """The same surface with its tone changing from place to place, through every layer."""
+        return self.toned(variation.factor(place, seed))
 
     def coated(self, layer: Layer, /) -> Self:
         """Adds a film or skin that keeps the relief beneath it, the deepest of three earlier layers joining the body."""
@@ -296,11 +354,6 @@ class SurfaceState(msgspec.Struct, frozen=True, kw_only=True):
     def pressed(self, lift: Expr, pitch: Input[float], /, *, deviation: Input[float] = 0.0) -> Self:
         """Cuts into the face where the lift is below 0, and raises it with what lies on it elsewhere."""
         return self.carved(positive(lift * -1.0), pitch).raised(positive(lift), pitch, deviation=deviation)
-
-    def worn(self, depth: Expr, /) -> Self:
-        """Rubs or washes films off without a mark in the relief."""
-        held = self.carved(depth)
-        return msgspec.structs.replace(held, height=self.height, coat_height=self.coat_height, carried=self.carried)
 
     def polished(self, share: Expr, /) -> Self:
         """Takes a share of the roughness off every layer and the relief too fine to see."""
@@ -348,6 +401,8 @@ class SurfaceState(msgspec.Struct, frozen=True, kw_only=True):
         first, second, third = starmap(merged, zip(self.layers, other.layers, strict=True))
         return msgspec.structs.replace(self, **held, body=other.body.over(self.body, share), layers=(first, second, third))
 
+
+_BARE = SurfaceState()
 
 # --- [PROCESS]
 
@@ -431,12 +486,8 @@ class Stock(Process, frozen=True, kw_only=True):
     origin: Annotated[Place, msgspec.Meta(description="Place of the cut in the quarry, the log or the batch")] = (0.0, 0.0, 0.0)
     up: Annotated[Direction, msgspec.Meta(description="Direction against gravity in the world")] = (0.0, 0.0, 1.0)
     color: Color = (0.5, 0.48, 0.45, 1.0)
-    roughness: Share = 0.8
-    ior: Ior = 1.5
+    solid: Solid = Solid()
     relief: Annotated[Offset, msgspec.Meta(description="Height of a measured or painted face")] = 0.0
-    hardness: Annotated[Share, msgspec.Meta(description="Resistance to wear, Mohs over 10")] = 0.5
-    pores: Annotated[Share, msgspec.Meta(description="Open share, which water darkens")] = 0.0
-    pore_depth: Annotated[Length, msgspec.Meta(description="Depth of the open pores")] = 0.01
     age: Annotated[Years, msgspec.Meta(description="Time since the face was made. Weather acts for the lesser of its own years and this")] = 100.0
     vary: Annotated[Share, msgspec.Meta(description="1 gives every object of the scene its own draw, 0 forms equal objects alike")] = 1.0
     step: Annotated[Length, msgspec.Meta(description="Distance between the vertices of a mesh that takes relief, 0 to keep all of it in the shading")] = 0.0
@@ -490,16 +541,12 @@ class Stock(Process, frozen=True, kw_only=True):
             upward=vector_math("NORMALIZE", climbing),
             within=place,
             object=random * self.vary * 512.0,
-            body=Substance.of(self.color, self.roughness, ior=self.ior),
-            hardness=number(self.hardness),
-            pores=number(self.pores),
-            pore_depth=number(self.pore_depth),
             age=number(self.age),
             step=number(self.step),
             footprint=distance * self.meters_per_unit * self.pixel,
             meters_per_unit=number(self.meters_per_unit),
         )
-        return stock.raised(number(self.relief))
+        return stock.made(self.color, self.solid).raised(number(self.relief))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -513,23 +560,4 @@ def _bare() -> dict[str, Input]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = [
-    "Amount",
-    "Angle",
-    "Coordinates",
-    "Direction",
-    "Formed",
-    "Layer",
-    "Length",
-    "Offset",
-    "Place",
-    "Process",
-    "Share",
-    "Stock",
-    "Substance",
-    "SurfaceState",
-    "Temperature",
-    "Years",
-    "number",
-    "picked",
-]
+__all__ = ["Coating", "Coordinates", "Crust", "Formed", "Layer", "Process", "Solid", "Stock", "Substance", "SurfaceState", "number", "picked"]

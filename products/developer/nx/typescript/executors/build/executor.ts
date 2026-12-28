@@ -9,10 +9,6 @@ import { Array, Cause, Clock, Deferred, Effect, FileSystem, Filter, Formatter, F
 
 import { openSolution } from '#/open-solution';
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-const SCRIPT = /\.(?:[cm]?[jt]s|[jt]sx)$/v;
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeEmit = Schema.decodeUnknownOption(Schema.Struct({ outDir: Schema.String }));
@@ -59,10 +55,7 @@ const buildExecutor = executor.batch(
                             path,
                             depth: reachablePaths[path]?.size ?? 0,
                             references: new Set<string>(references),
-                            byOwner: Map.groupBy(
-                                files.values().filter((file) => SCRIPT.test(file)),
-                                (file) => findProjectForPath(normalizePath(relative(root, file)), roots) ?? '',
-                            ),
+                            byOwner: Map.groupBy(files, (file) => findProjectForPath(normalizePath(relative(root, file)), roots) ?? ''),
                             compilerOptions: { ...Struct.omit(options, ['declarationDir', 'outDir', 'plugins']), Effect: undefined, checkers: 1, disableSourceOfProjectReferenceRedirect: true, rootDir: root },
                         }));
                         const packages = Record.map(
@@ -102,7 +95,7 @@ const buildExecutor = executor.batch(
                                         files,
                                         emitted: sources.filter((file) => file !== codegen && !earlier.has(file)),
                                         programOptions: {
-                                            rootFiles: files.concat(ambient),
+                                            rootFiles: [...files, ...ambient],
                                             compilerOptions,
                                             options: { projectReferences: [...referencedRuntimes, ...dependencies.filter((other) => reachablePaths[path]?.has(other.path) === true)].flatMap(({ config }) => (declaredConfigs.has(config) ? [{ path: config }] : [])) },
                                         },

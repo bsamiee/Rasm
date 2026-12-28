@@ -3,8 +3,9 @@
 from functools import partial
 
 import bpy
-from expression import NOTHING, Ok, option, Some, try_downcast
+from expression import NOTHING, Ok, option, try_downcast
 from expression.extra.result import catch
+import msgspec
 import numpy
 from numpy.typing import NDArray
 import OpenImageIO
@@ -37,7 +38,7 @@ def document(stack: PlacedStack, config: PyOpenColorIO.Config, view: DisplayView
     )
 
     def layered[O: bpy.types.SceneCompositorEffect | bpy.types.CompositorNodeGroup](held: PlacedStack[O], at: int) -> Outcome[tuple[DocumentLayers, NDArray[numpy.float32]]]:
-        return combined(held.tree, held.read(), held.nested()).bind(partial(filed, at, held.namespace))
+        return combined(held.group, held.read(), held.nested()).bind(partial(filed, at, held.namespace))
 
     def filed(
         at: int, namespace: str, tree: bpy.types.NodeTree, record: LayerStack, nested: tuple[PlacedStack[bpy.types.CompositorNodeGroup], ...]
@@ -67,13 +68,13 @@ def document(stack: PlacedStack, config: PyOpenColorIO.Config, view: DisplayView
                 return formed(name).map(lambda pixels: (depth.coded(pixels[..., :3]), depth.coded(pixels[..., 3])))
 
             def each(layer: StackLayer) -> Outcome[PixelLayer | LayerGroup]:
-                visible, mode, opacity = layer.key in shown, photoshop(str(layer.blend.mode)), float(layer.blend.opacity)
+                visible, mode, opacity = layer.key in shown, photoshop(str(layer.blend.mode)), msgspec.convert(layer.blend.opacity, float)
                 inner = inside.get(nodes.get(layer.node))
                 if isinstance(layer.source, Adjustment):
                     return color(layer.composite_part).map(lambda codes: PixelLayer(name=layer.name, color=codes[0], alpha=codes[1], visible=visible))
                 if inner is not None and layer.plain:
                     return layered(inner, at).map(lambda held: LayerGroup(name=layer.name, layers=held[0], mode=mode, opacity=opacity, visible=visible))
-                mask = raw(layer.mask_part).map(lambda pixels: Some(depth.coded(pixels[..., 0]))) if layer.blend.masks or layer.matte else Ok(NOTHING)
+                mask = raw(layer.mask_part).map(lambda pixels: depth.coded(pixels[..., 0])) if layer.blend.masks or layer.matte else Ok(None)
                 return combined(color(layer.key), mask).map(lambda codes, cover: PixelLayer(name=layer.name, color=codes[0], alpha=codes[1], mask=cover, mode=mode, opacity=opacity, visible=visible))
 
             return combined(accumulated(map(each, record.layers)), formed(COMPOSITE_PART)).outcome

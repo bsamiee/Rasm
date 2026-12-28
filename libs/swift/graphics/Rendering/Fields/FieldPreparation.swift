@@ -119,6 +119,7 @@ extension RenderingError {
             case .record: (.invalid, "The rows of this field cannot be made, for reason \(refusal.reason) at entry \(refusal.entry), part \(refusal.part)")
             case .list: (.unfit, "Row \(refusal.part) of a list follows this field, which varies from place to place")
             case .distribution: (.missing, "A knot stands at a share of the surface, and this field has not been measured")
+            case .picture: (.missing, "A figure of this shape is read from a picture, and none is given or it is a volume")
             case .capacity: (.unfit, "The lowered fields outgrew the room measured for them")
             case .none, .memory: (.missing, "No memory was left to lower the fields")
             }

@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Drawing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -20,12 +21,18 @@ public closed record PictureSource {
 
     public sealed record Screen(ViewportSet Set, ViewCapture Capture) : PictureSource;
 
-    public sealed record Mode(ViewportSet Set, Guid Id, Option<Size> Pixels = default) : PictureSource {
+    [Description("Views as they are shown, or in a mode by its id, edited by steps on its attributes. With poses, each view is taken from every one of them in turn")]
+    public sealed record View(ViewportSet Set, Option<Guid> Mode = default, Option<Size> Pixels = default) : PictureSource {
         public Seq<Step<DisplayPipelineAttributes>> Steps { get; init; }
-        public bool TransparentBackground { get; init; }
-    }
+        public Seq<CameraPose> Poses { get; init; }
 
-    public sealed record Posed(ViewportTarget Viewport, Seq<CameraPose> Poses, Option<Size> Pixels = default) : PictureSource;
+        internal IO<Bitmap> Taken(ViewportRef row)
+            => (from mode in IO.lift(() => (Mode || Viewports.Mode(row.Viewport)).ToFin(Fault.Of(RhinoReason.Missing, row.Id)))
+                from description in use(Calls.Of(() => DisplayModeDescription.GetDisplayMode(mode)))
+                from edited in EditStage.InPlace<DisplayPipelineAttributes>().Apply(description.DisplayAttributes, Steps)
+                from bitmap in Calls.Of(() => row.View.CaptureToBitmap(Pixels.IfNone(() => row.Viewport.Size), edited))
+                select bitmap).Bracket().OnMainThread;
+    }
 
     public sealed record Depth(DepthSource Source) : PictureSource;
 
@@ -35,29 +42,17 @@ public closed record PictureSource {
         => this switch {
             Printed { Source: var source } => source.Pages(doc).Map(static pages => pages.Map(static page =>
                 page.Drawn(static settings => Captured(Calls.Of(() => ViewCapture.CaptureToBitmap(settings)).OnMainThread, Some(settings.Resolution))))),
-            Screen { Set: var set, Capture: var capture } => Views(doc, set, view => Calls.Of(() => capture.CaptureToBitmap(view))),
-            Mode { Set: var set, Id: var id, Pixels: var pixels, Steps: var steps, TransparentBackground: var transparent } =>
-                from description in use(Calls.Of(() => DisplayModeDescription.GetDisplayMode(id)).OnMainThread)
-                from edited in EditStage.InPlace<DisplayPipelineAttributes>().Apply(description.DisplayAttributes, steps).OnMainThread
-                from views in Views(doc, set, view => Calls.Of(() => {
-                    if (transparent)
-                        edited.FillMode = DisplayPipelineAttributes.FrameBufferFillMode.Transparent;
-                    return view.CaptureToBitmap(pixels.IfNone(() => view.ActiveViewport.Size), edited);
-                }))
-                select views,
-            Posed { Viewport: var viewport, Poses: var poses, Pixels: var pixels } =>
-                from row in Viewports.Resolve(doc, viewport)
-                let size = pixels.IfNone(() => row.Viewport.Size)
-                from sized in IO.lift(Fault.Unless(size is { Width: > 0, Height: > 0 }, RhinoReason.OutOfRange, size))
-                select poses.Map(pose => Captured(CameraView.Within(row, pose.Write, Calls.Of(() => row.View.CaptureToBitmap(size)).OnMainThread))),
-            Depth { Source: var source } => IO.pure(Seq(Captured(DepthReading.Read(doc, source, static reading => reading.Grayscale)))),
+            Screen { Set: var set, Capture: var capture } => Viewports.Resolve(doc, set).Map(rows =>
+                Viewports.Views(rows).Map(view => Captured(Calls.Of(() => capture.CaptureToBitmap(view)).OnMainThread)).Strict()).OnMainThread,
+            View { Set: var set, Poses: var poses } shown => Viewports.Resolve(doc, set).Map(rows =>
+                toSeq(rows.DistinctBy(static row => row.View.RuntimeSerialNumber)).Bind(row => poses.IsEmpty
+                    ? Seq(Captured(shown.Taken(row)))
+                    : poses.Map(pose => Captured(CameraView.Within(row, pose.Write, shown.Taken(row))))).Strict()).OnMainThread,
+            Depth { Source: var source } => IO.pure(Seq(Captured(DepthReading.Read(doc, source, static reading => IO.lift(reading.Grayscale))))),
             Made { Pictures: var pictures } => IO.pure(pictures.Map(static picture => Captured(picture))),
         };
 
     private static IO<(Bitmap Bitmap, Option<double> Density)> Captured(IO<Bitmap> capture, Option<double> density = default) => use(capture).Map(bitmap => (Bitmap: bitmap, Density: density));
-
-    private static IO<Seq<IO<(Bitmap Bitmap, Option<double> Density)>>> Views(RhinoDoc doc, ViewportSet set, Func<RhinoView, IO<Bitmap>> capture)
-        => Viewports.Resolve(doc, set).Map(rows => Viewports.Views(rows).Map(view => Captured(capture(view).OnMainThread)).Strict()).OnMainThread;
 }
 
 public closed record VideoSource {

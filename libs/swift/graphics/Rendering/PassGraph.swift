@@ -134,13 +134,13 @@ public struct PassGraph: ~Copyable, ~Sendable {
 
     // --- [HISTORY]
 
-    package var historyRevision: UInt64 { history.revision }
+    public var historyRevision: UInt64 { history.revision }
 
-    package mutating func onSubmission(of object: AnyObject, _ run: @escaping @Sendable () -> Void) { submittedHistory[ObjectIdentifier(object)] = run }
+    public mutating func onSubmission(of object: AnyObject, _ run: @escaping @Sendable () -> Void) { submittedHistory[ObjectIdentifier(object)] = run }
 
-    package func isPrepared(_ object: AnyObject) -> Bool { submittedHistory[ObjectIdentifier(object)] != nil }
+    public func isPrepared(_ object: AnyObject) -> Bool { submittedHistory[ObjectIdentifier(object)] != nil }
 
-    @discardableResult package mutating func prepare<Value>(
+    @discardableResult public mutating func prepare<Value>(
         _ object: AnyObject, onSubmission: @escaping @Sendable () -> Void, _ encode: (inout Self) throws(RenderingError) -> Value
     ) throws(RenderingError) -> Value? {
         switch isPrepared(object) {

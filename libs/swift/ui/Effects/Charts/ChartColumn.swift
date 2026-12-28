@@ -209,18 +209,17 @@ extension Renderer {
     public var scale: value_scale = value_scale(from: 0, to: 1)
     public var stops: [ColorScale.Stop] = []
     public var blend: field_blend = .linear
+    public var opacity: Float = 1
 
     public static func number(_ value: Double) -> Self { Self(.number(value)) }
 
-    public static func color(_ color: SIMD4<Float>) -> Self { Self(.number(0), stops: [ColorScale.Stop(share: 0, color: color)]) }
+    public static func color(_ color: EffectColor) -> Self { Self(.number(0), stops: [ColorScale.Stop(share: 0, color: color)]) }
 
     public static func colors(_ column: ChartColumn, on scale: ColorScale) -> Self {
-        Self(
-            column, scale: scale.scale, stops: scale.stops.map { stop in ColorScale.Stop(share: stop.share, color: SIMD4(stop.color.lowHalf, SIMD2(stop.color.z, stop.color.w * scale.opacity))) },
-            blend: scale.blend)
+        Self(column, scale: scale.scale, stops: scale.stops, blend: scale.blend, opacity: held(scale.opacity, in: 0...1))
     }
 
-    public static func colors(_ column: ChartColumn, of categories: [SIMD4<Float>]) -> Self {
+    public static func colors(_ column: ChartColumn, of categories: [EffectColor]) -> Self {
         let last = Float(max(categories.count - 1, 1))
         return Self(column, scale: value_scale(from: 0, to: last), stops: categories.enumerated().map { index, color in ColorScale.Stop(share: Float(index) / last, color: color) })
     }
@@ -228,6 +227,6 @@ extension Renderer {
     public static func area(_ column: ChartColumn, over values: ClosedRange<Float>, radius: Float) -> Self {
         var scale = value_scale(from: values.lowerBound, to: values.upperBound)
         (scale.transfer, scale.strength) = (.power, 0.5)
-        return Self(column, scale: scale, stops: [ColorScale.Stop(share: 0, color: .zero), ColorScale.Stop(share: 1, color: SIMD4(repeating: radius))])
+        return Self(column, scale: scale, stops: [ColorScale.Stop(share: 0, color: .light(.zero)), ColorScale.Stop(share: 1, color: .light(SIMD4(repeating: radius)))])
     }
 }

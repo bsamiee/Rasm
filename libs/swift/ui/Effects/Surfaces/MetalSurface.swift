@@ -121,7 +121,7 @@ public struct MetalSurface<State: Equatable & Sendable>: View {
     private var host: MetalSurfaceHost<State>
 
     public init(
-        _ content: MetalSurfaceContent<State>, configuration: MetalSurfaceConfiguration = MetalSurfaceConfiguration(), colors: [Color] = [], pipelines: Set<EffectLibrary.Pipeline> = [],
+        _ content: MetalSurfaceContent<State>, configuration: MetalSurfaceConfiguration = MetalSurfaceConfiguration(), colors: [EffectColor] = [], pipelines: Set<EffectLibrary.Pipeline> = [],
         onPresentation: (@MainActor @Sendable (SurfacePresentation<State>?) -> Void)? = nil, onStatusChange: (@MainActor @Sendable (MetalSurfaceStatus) -> Void)? = nil
     ) { host = MetalSurfaceHost(content: content, configuration: configuration, colors: colors, pipelines: pipelines, onPresentation: onPresentation, statusHandler: onStatusChange) }
 
@@ -192,7 +192,7 @@ private struct MetalSurfaceHost<State: Equatable & Sendable>: NSViewRepresentabl
     @Environment(\.showsSurfaces) private var showsSurfaces
     let content: MetalSurfaceContent<State>
     let configuration: MetalSurfaceConfiguration
-    let colors: [Color]
+    let colors: [EffectColor]
     let pipelines: Set<EffectLibrary.Pipeline>
     let onPresentation: (@MainActor @Sendable (SurfacePresentation<State>?) -> Void)?
     var statusHandler: (@MainActor @Sendable (MetalSurfaceStatus) -> Void)?

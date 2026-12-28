@@ -11,7 +11,7 @@ import PyOpenColorIO
 from rasm.compositing.color.transforms import logarithmic, saturated
 from rasm.nodes.expressions.conditions import switch, where
 from rasm.nodes.expressions.values import combine_color, combine_xyz, Expr, Input, math, vector_math
-from rasm.nodes.groups.functions import node_group
+from rasm.nodes.groups.definitions import node_group
 from rasm.rasters.color.processors import GRAY, Stops
 from rasm.records.faults import Outcome
 from rasm.records.fields import NonNegative
@@ -302,4 +302,4 @@ def tone_contrast_end(value: Expr, gain: Expr, limit: Expr | float) -> Expr:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["LiftGammaGain", "Linear", "Log", "Zone", "tone"]
+__all__ = ["Contrast", "Gain", "LiftGammaGain", "Linear", "Log", "Shift", "Strength", "Zone", "tone"]

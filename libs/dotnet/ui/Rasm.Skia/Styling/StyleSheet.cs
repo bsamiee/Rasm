@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
 using BitFaster.Caching.Lru;
@@ -44,8 +45,8 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
 
     // --- [FACES]
 
-    private static readonly TextFace s_semiBold = new() { Weight = (int)SKFontStyleWeight.SemiBold };
-    private static readonly TextFace s_italic = new() { Italic = true };
+    private static readonly TextStyle s_semiBold = new() { Weight = (int)SKFontStyleWeight.SemiBold };
+    private static readonly TextStyle s_italic = new() { Italic = true };
 
     // --- [STYLES]
 
@@ -77,7 +78,7 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
     private static readonly HashMap<StyleState, ViewStyle> s_tones = [(StyleState.Hovered, s_nested), (StyleState.Pressed, s_nested), (StyleState.Dragged, s_nested)];
     private static readonly ViewStyle s_borderless = new() { Fills = Seq<Paint>(), States = s_tones + s_unbounded };
     private static readonly ViewStyle s_busy = new() { Fills = Seq(new Paint.Solid(s_fill), s_shimmer), States = [(StyleState.LessMotion, Filled(s_pressed))] };
-    private static readonly HashMap<StyleState, ViewStyle> s_edits = [(StyleState.Changed, Texted(s_changed)), (StyleState.Pending, new ViewStyle { Face = s_italic })];
+    private static readonly HashMap<StyleState, ViewStyle> s_edits = [(StyleState.Changed, Texted(s_changed)), (StyleState.Pending, new ViewStyle { TextStyle = s_italic })];
     private static readonly HashMap<StyleState, ViewStyle> s_signaled = Signals(Texted);
     private static readonly HashMap<StyleState, ViewStyle> s_picked = [(StyleState.Chosen, s_chosen),
         (StyleState.Inactive, new ViewStyle { States = [(StyleState.Chosen, new ViewStyle { Fills = Solid(s_pressed), Text = s_strong })] })];
@@ -182,7 +183,7 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
             })],
         }),
         (StyleRole.Selection, Filled(s_accent with { Alpha = Fraction.Create(0.3f) })),
-        (StyleRole.FocusRing, ViewStyle.Unpainted with { Strokes = Seq(new Stroke(s_accent)), Lengths = [(LengthProperty.Stroke, new StyleLength { Stems = 2f })],
+        (StyleRole.FocusRing, Ringed(s_accent) with { Fills = Seq<Paint>(), Lengths = [(LengthProperty.Stroke, new StyleLength { Stems = 2f })],
             States = [(StyleState.Inactive, s_unstroked)] }),
         (StyleRole.Label, new ViewStyle { Type = TypeRole.Label, Lengths = [(LengthProperty.Gap, Gap.Row)], States = s_edits + s_signaled }),
         (StyleRole.Title, ViewStyle.Unpainted with { Type = TypeRole.Title }),
@@ -193,12 +194,12 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
         (StyleRole.Code, ViewStyle.Unpainted with { Type = TypeRole.Code }),
         (StyleRole.OverlayCaption, ViewStyle.Unpainted with { Text = s_strong, TextPaint = new TextPaint { Background = s_ground with { Alpha = Fraction.Create(0.6f) } } }),
         (StyleRole.Keycap, s_quiet with { Fills = Solid(s_fill), Type = TypeRole.Value }),
-        (StyleRole.Badge, s_chosen with { Strokes = Seq<Stroke>(), Face = s_semiBold, Type = TypeRole.Note, Shape = s_pill,
+        (StyleRole.Badge, s_chosen with { Strokes = Seq<Stroke>(), TextStyle = s_semiBold, Type = TypeRole.Note, Shape = s_pill,
             Lengths = [(LengthProperty.Extent, new StyleLength { Gaps = [(Gap.Row, 2f)] }), (LengthProperty.Inset, Gap.Row)] }),
         (StyleRole.Mark, ViewStyle.Unpainted with { TextPaint = Marked(new ColorValue.Hue(HueRole.Warning)), States = Signals(static signal => new ViewStyle { TextPaint = Marked(signal) }) }),
-        (StyleRole.Emphasis, ViewStyle.Unpainted with { Face = s_italic }),
-        (StyleRole.Strong, ViewStyle.Unpainted with { Face = s_semiBold }),
-        (StyleRole.Link, ViewStyle.Unpainted with { Text = s_accent, Face = new TextFace { Underline = UnderlineStyle.SkipInk } }),
+        (StyleRole.Emphasis, ViewStyle.Unpainted with { TextStyle = s_italic }),
+        (StyleRole.Strong, ViewStyle.Unpainted with { TextStyle = s_semiBold }),
+        (StyleRole.Link, ViewStyle.Unpainted with { Text = s_accent, TextStyle = new TextStyle { Underline = UnderlineStyle.SkipInk } }),
         (StyleRole.Stat, ViewStyle.Unpainted with { Type = TypeRole.Figure, States = s_signaled }),
         (StyleRole.ListRow, new ViewStyle { Fills = Seq<Paint>(), Lengths = [(LengthProperty.Extent, s_control), (LengthProperty.Inset, Gap.Cell), (LengthProperty.Gap, Gap.Cell)],
             States = (s_tones + s_picked + s_edits + s_signaled + s_reached).AddOrUpdate(StyleState.Refused, s_refused) }),
@@ -209,9 +210,9 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
         (StyleRole.Sentence, ViewStyle.Unpainted with {
             Type = TypeRole.Prose,
             Within = toHashMap(Seq(StyleRole.Field, StyleRole.Button).Map(static role => (role, ViewStyle.Unpainted with {
-                Type = TypeRole.Prose, Face = new TextFace { Underline = UnderlineStyle.SkipInk },
+                Type = TypeRole.Prose, TextStyle = new TextStyle { Underline = UnderlineStyle.SkipInk },
                 Lengths = [(LengthProperty.Inset, s_none), (LengthProperty.Extent, s_none)],
-                States = s_unbounded.Add(StyleState.Disabled, new ViewStyle { Face = new TextFace { Underline = UnderlineStyle.None } }),
+                States = s_unbounded.Add(StyleState.Disabled, new ViewStyle { TextStyle = new TextStyle { Underline = UnderlineStyle.None } }),
             }))),
         }),
         (StyleRole.Cell, new ViewStyle { Fills = Seq<Paint>(), Type = TypeRole.Value, Lengths = s_controlLengths, States = s_tones + s_picked + s_edits + s_signaled }),
@@ -245,6 +246,8 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
                 }),
             ],
         }),
+        (StyleRole.Contour, new ViewStyle { Fills = Seq<Paint>(), Strokes = Seq(new Stroke(s_data)), Lengths = [(LengthProperty.Stroke, new StyleLength { Stems = 1f })] }),
+        (StyleRole.IndexContour, new ViewStyle { Lengths = [(LengthProperty.Stroke, new StyleLength { Stems = 5f / 3f })] }),
         (StyleRole.Tick, s_quiet with { Type = TypeRole.Note, Lengths = [(LengthProperty.Gap, Gap.Row)], States = [(StyleState.Chosen, Texted(s_strong))] }),
         (StyleRole.Legend, ViewStyle.Unpainted with { Lengths = [(LengthProperty.Extent, Gap.Inner)] }),
         (StyleRole.Crosshair, ViewStyle.Unpainted with { Strokes = Butt(s_strong with { Alpha = Fraction.Half }) }),
@@ -307,10 +310,28 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
         (StyleRole.Field, new ViewStyle { Within = [(StyleRole.Span, Filled(s_pressed))] }),
         (StyleRole.Selection, Filled(s_pressed)),
         (StyleRole.Divider, new ViewStyle { Fills = Seq<Paint>() }),
-        (StyleRole.FocusRing, Stroked(s_strong)),
+        (StyleRole.FocusRing, Ringed(s_strong)),
         (StyleRole.Spinner, Stroked(s_strong)),
         (StyleRole.Link, Texted(s_strong)),
         (StyleRole.Pin, new ViewStyle { States = [(StyleState.Chosen, Filled(s_strong))] }),
+    ]);
+
+    [Description("Lines of a dense panel in three ranks, wider as they grow brighter, with full strength left to letters and data")]
+    public static StyleSheet Instrument { get; } = new([
+        (StyleRole.GridFine, Ranked(0.5f, 0.34f)),
+        (StyleRole.Grid, Ranked(1f, 0.44f)),
+        (StyleRole.Card, Ranked(1f, 0.44f)),
+        (StyleRole.Well, Ranked(1f, 0.44f) with { Within = [(StyleRole.GridFine, Ranked(0.5f, 0.34f)), (StyleRole.Grid, Ranked(1f, 0.44f)), (StyleRole.Trace, Ranked(1.5f, 0.61f))] }),
+        (StyleRole.Divider, Filled(s_strong with { Alpha = Fraction.Create(0.44f) })),
+        (StyleRole.Trace, Ranked(1.5f, 0.61f)),
+        (StyleRole.Ring, Ranked(1.5f, 0.61f)),
+        (StyleRole.Needle, Ranked(1.5f, 0.61f)),
+        (StyleRole.Crosshair, Ranked(1.5f, 0.61f)),
+        (StyleRole.Contour, new ViewStyle { Lengths = [(LengthProperty.Stroke, new StyleLength { Stems = 0.5f })] }),
+        (StyleRole.IndexContour, new ViewStyle { Lengths = [(LengthProperty.Stroke, new StyleLength { Stems = 1f })] }),
+        (StyleRole.Label, Texted(s_strong)),
+        (StyleRole.Caption, Texted(s_strong)),
+        (StyleRole.Tick, Texted(s_strong)),
     ]);
 
     public Seq<StyleRole> Roles => toSeq(Styles.Keys).Strict();
@@ -327,10 +348,10 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
                 ColorValue color = s_quietIcons.Contains(role) ? s_soft : role == StyleRole.Status ? s_accent : s_inherited;
                 HashMap<StyleState, ViewStyle> adjustments = s_iconAdjustments.Find(role).IfNone([]);
                 return (role.Is(StyleRole.Icon) ? ViewStyle.Empty : ViewStyle.Unpainted) with {
-                    Shape = glyph.ShapeFor(available.Grid),
+                    Shape = glyph.Outline,
                     Fills = role == StyleRole.Checkmark ? Seq<Paint>() : Solid(color),
-                    States = glyph.States.Map((state, _) => new ViewStyle {
-                        Shape = glyph.ShapeFor(available.Grid, state),
+                    States = glyph.States.Map(shape => new ViewStyle {
+                        Shape = shape,
                         Fills = Solid(color),
                     }).Union(adjustments, Merge: static (_, under, over) => under.Combine(over)),
                 };
@@ -356,17 +377,22 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
 
     // --- [ROWS]
 
-    private static Seq<Paint> Solid(ColorValue color) => [new Paint.Solid(color)];
+    private static Seq<Paint> Solid(ColorValue color) => [color];
 
     private static ViewStyle Filled(ColorValue color) => new() { Fills = Solid(color) };
 
     private static ViewStyle Stroked(ColorValue color) => new() { Strokes = Seq(new Stroke(color)) };
+
+    private static ViewStyle Ringed(ColorValue color) => new() { Strokes = Seq(new Stroke(color) { Alignment = StrokeAlignment.Outside }) };
 
     private static ViewStyle Texted(ColorValue color) => new() { Text = color };
 
     private static TextPaint Marked(ColorValue signal) => new() { Background = signal with { Alpha = Fraction.Create(0.4f) } };
 
     private static Seq<Stroke> Butt(ColorValue color) => [new Stroke(color) { Cap = SKStrokeCap.Butt }];
+
+    private static ViewStyle Ranked(float stems, float tone)
+        => new() { Strokes = Butt(s_strong with { Alpha = Fraction.Create(tone) }), Lengths = [(LengthProperty.Stroke, new StyleLength { Stems = stems })] };
 
     private static ViewStyle Ruled(Fraction resting, Fraction enhanced)
         => ViewStyle.Unpainted with { Strokes = Butt(s_light with { Alpha = resting }), States = [(StyleState.MoreContrast, new ViewStyle { Strokes = Butt(s_light with { Alpha = enhanced }) })] };

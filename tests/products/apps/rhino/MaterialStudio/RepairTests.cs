@@ -1,3 +1,4 @@
+using System.Numerics;
 using MaterialStudio.Repairs;
 using Rasm.Editing;
 using Rasm.Imaging.Shading;
@@ -8,7 +9,6 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Render.Materials;
 using Rhino;
-using Rhino.DocObjects;
 using Xunit;
 
 namespace MaterialStudio.Tests;
@@ -42,15 +42,16 @@ public sealed class RepairTests(Fixtures fixtures) {
         MaterialDesign aged = Repaired(Brick(), RepairKind.Clean, 5d);
         MaterialDesign both = Repaired(aged, RepairKind.AnotherMaterial, 10d);
 
-        Assert.All(RepairEvent.Of(both).Filter(static held => held.Name == RepairKind.AnotherMaterial.Title), held => Assert.Equal(aged.To(), held.Removed(both).ThrowIfFail().To()));
+        RepairEvent laid = Assert.Single(RepairEvent.Of(both).Filter(static held => held.Name == RepairKind.AnotherMaterial.Title));
+        Assert.Equal(aged.To(), laid.Removed(both).ThrowIfFail().To());
     }
 
     [Fact]
     public void AStrokeIsFeltPastTheMiddleOfTheTallestBlockItCanTake() {
         const double Height = 0.4;
         MaterialDesign brick = Brick();
-        string size = Assert.Single(brick.Steps.Bind(static step => step.Parts<material_units>().Map(part => $"{step.Place}.{part}.{nameof(material_units.size)}")));
-        MaterialDesign blocks = brick.Edit(MaterialEdit.Set(size, Height, Height)).ThrowIfFail();
+        MaterialControl<Vector2> size = Assert.Single(brick.Controls<material_units>()).Control(static (ref material_units units) => ref units.size);
+        MaterialDesign blocks = brick.Edit(size.Set(new Vector2((float)Height))).ThrowIfFail();
         (MaterialDesign repaired, string strokes) = RepairEvent.In(blocks, RepairKind.NewBricks, new RepairPlan(blocks, RepairKind.NewBricks.Title, 10d) { WholeBricks = true }).ThrowIfFail();
 
         Assert.True(Assert.Single(repaired.Step(strokes).Bind(static step => step.Record<field_stroke>()).ToSeq()).reach > Height / 2d);
@@ -63,15 +64,14 @@ public sealed class RepairTests(Fixtures fixtures) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         SurfaceStroke stroke = new(Guid.NewGuid(), [new StrokePoint(new Point3d(1, 0, 1), -Vector3d.YAxis, 0.2, 1d), new StrokePoint(new Point3d(3, 0, 1), -Vector3d.YAxis, 0.2, 1d)]);
         await RhinoHost.RunAsync((
-            from walls in IO.lift(() => Seq(0d, 6d).Map(x => {
-                using Brep wall = new Box(Plane.WorldXY, new Interval(x, x + 4d), new Interval(0d, 0.2), new Interval(0d, 3d)).ToBrep();
-                return Assert.IsType<RhinoObject>(doc.Objects.FindId(doc.Objects.AddBrep(wall)), exactMatch: false);
-            }).Strict())
+            from painted in Studio.Wall(doc, 0d)
+            from bare in Studio.Wall(doc, 6d)
+            let walls = Seq(painted, bare)
             from worn in new MaterialTarget.Surfaces(walls.Map(static wall => SurfaceTarget.Whole(wall.Id))).Assign(doc, new MaterialFinish(Brick()))
-            from selected in Calls.Accepted(() => doc.Objects.Select(walls[0].Id))
+            from selected in Calls.Accepted(() => doc.Objects.Select(painted.Id))
             let before = doc.GetUndoRecords().Length
-            from painted in StudioState.Source(doc).Write(new Commit<StudioState>("Repoint",
-                state => RepairBrush.Drawn(state, new BrushStroke(stroke, Seq<PlacedObject>(walls[0]), UnitsNet.Length.FromMeters(0.2), Erases: false))))
+            from stroked in StudioState.Source(doc).Write(new Commit<StudioState>("Repoint",
+                state => RepairBrush.Drawn(state, new BrushStroke(stroke, Seq<PlacedObject>(painted), UnitsNet.Length.FromMeters(0.2), Erases: false))))
             let steps = doc.GetUndoRecords().Length - before
             from state in StudioState.Read(doc)
             let formed = FormedMaterial.Of(doc, worn.Id).Choose(static held => held.Binding.Read().ToOption()).Map(static surface => surface.Owner).Strict()
@@ -79,11 +79,11 @@ public sealed class RepairTests(Fixtures fixtures) {
             from after in StudioState.Read(doc)
             from asserted in IO.lift(() => {
                 Assert.Equal(1, steps);
-                Assert.Equal([walls[0].Id], formed);
+                Assert.Equal([painted.Id], formed);
                 Assert.All(walls, wall => Assert.Equal(worn.Id, doc.Objects.FindId(wall.Id).GetRenderMaterial(frontMaterial: true).Id));
-                WallRepairs held = Assert.Single(state.Painted);
-                Assert.Equal(walls[0].Id, held.Placed.Object.Id);
-                Assert.Equal(Assert.Single(RepairEvent.Of(Assert.Single(state.Finish.ToSeq()).Design)).Strokes, Assert.Single(held.Strokes.Rows).Field);
+                (PlacedObject marked, MaterialOverrides held) = Assert.Single(state.Painted);
+                Assert.Equal(painted.Id, marked.Object.Id);
+                Assert.Equal(Assert.Single(RepairEvent.Of(Assert.Single(state.Finish.ToSeq()).Design)).Strokes, Assert.Single(held.Strokes).Field);
                 Assert.Empty(after.Painted);
                 Assert.Empty(RepairEvent.Of(Assert.Single(after.Finish.ToSeq()).Design));
             })

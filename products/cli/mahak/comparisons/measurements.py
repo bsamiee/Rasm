@@ -3,16 +3,14 @@
 from collections.abc import Mapping
 import copy
 import math
-from pathlib import Path
-from typing import Final, override
+from typing import Final
 
 from expression import Error, Ok
-import msgspec
 import numpy
 
 from rasm.mahak.comparisons.comparison import Comparison
-from rasm.mahak.comparisons.pictures import displayed
 from rasm.mahak.rubric.media import Medium
+from rasm.mahak.subjects.captures import displayed
 from rasm.mahak.views.frames import Frame
 from rasm.mahak.views.lights import Light
 from rasm.mahak.views.matching import crops, cut_alike
@@ -37,63 +35,6 @@ READINGS: Final[Mapping[Measure, tuple[str, str]]] = {
     Measure.RELIEF_SHAPE: ("relief stands out too much", "relief sinks in too much"),
     Measure.RELIEF_FOLLOWS_COLOR: ("relief follows color", "relief ignores color"),
 }
-
-# --- [TYPES] ----------------------------------------------------------------------------
-
-
-class Measurement(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
-    """How far a thing stands from what is beside it before anybody judged it, with what a grade of it would lack.
-
-    `measures` are over what two parts of the reference differ by, `readings` say which way each lies and `command` has it judged.
-    """
-
-    subject: str
-    medium: Medium
-    study: str
-    digest: str
-    scope: str = ""
-    measures: Mapping[str, float] = {}
-    readings: Mapping[str, str] = {}
-    lacking: tuple[str, ...] = ()
-    evidence: str = ""
-    command: str = ""
-
-    @classmethod
-    def of(cls, comparison: Comparison, command: str, /) -> "Measurement":
-        """Reads what a comparison was measured by, the furthest first, with the command that has it judged."""
-        return cls(
-            subject=comparison.subject,
-            medium=comparison.medium,
-            study=comparison.study,
-            digest=comparison.digest,
-            scope=comparison.coverage.scope,
-            measures=dict(sorted(comparison.measures.items(), key=lambda held: held[1], reverse=True)),
-            readings=comparison.readings,
-            lacking=(*comparison.faults, *comparison.lacking),
-            evidence=str(Comparison.account(comparison.folder).path),
-            command=command,
-        )
-
-    @override
-    def __str__(self) -> str:
-        apart = tuple(f"{self.readings.get(measure, measure)} ({value:.1f})" for measure, value in self.measures.items() if value > 1.0)
-        within = tuple(measure for measure, value in self.measures.items() if value <= 1.0)
-        return "\n  ".join(
-            filter(
-                None,
-                (
-                    f"{self.subject}: not judged",
-                    f"stands apart: {', '.join(apart)}, where two parts of the reference differ by 1" if apart else "",
-                    f"no further than the reference from itself: {', '.join(within)}" if within else "",
-                    "numbers find faults and pass nothing" if self.measures else "nothing measured, as both sides share no flat picture of an even or sunny light",
-                    self.scope,
-                    *(f"still needs: {item}" for item in self.lacking),
-                    str(Path(self.evidence).parent),
-                    f"`{self.command}` has it judged",
-                ),
-            )
-        )
-
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

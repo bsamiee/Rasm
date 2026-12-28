@@ -101,10 +101,10 @@ public static class RenderHosts {
         })));
 
     internal static IO<Unit> Mount(Seq<HostView.Section> views, ICollection<ICollapsibleSection> into)
-        => IO.lift(() => views.Filter(static view => view.Presentation.Platforms.IsCurrent).Iter(view => into.Add(new DefinedSection(view, held =>
+        => IO.lift(() => views.Choose(static view => view.Built(held =>
             SectionModels.Read(held, Provider.RhinoSettings, static settings =>
                     IO.lift(() => Conversions.Required(Optional(settings.ActiveView()).Map(static active => active.Document))))
-                .Bind(document => view.Open(Some(document)))))));
+                .Map(document => new RowScope(view.Identity, Some(document))))).Iter(section => into.Add(section)));
 
     private static IO<Unit> Registered<T>(Seq<T> views, Func<T, PlugIn, IO<Unit>> register) where T : RenderWindowView
         => when(!views.IsEmpty, IO.lift(static () => Session.PlugIn).Bind(plugIn => Calls.Each(views.Filter(static row => row.View.Presentation.Platforms.IsCurrent)

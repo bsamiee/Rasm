@@ -125,6 +125,7 @@ public sealed class DimensionStyles : CurrentTable<DimensionStyle> {
              from scale in use(Calls.Of(() => ScaleValue.Create(paper, model, ScaleValue.ScaleStringFormat.RatioFormat)))
              from written in IO.lift(() => {
                  double Page(UnitsNet.Length length) => Quantities.As(length, units.Page);
+                 double Barbed(Terminator terminator, UnitsNet.Length length) => Page(length) * (terminator == Terminator.RightAngleArrow ? double.Sqrt(2d) : 1d);
                  DimensionMetrics dimensions = metrics.Dimensions;
                  double gap = Page(dimensions.TextGap);
                  (staged.UnitSystem, staged.DimensionScaleValue) = (doc.PageUnitSystem, scale);
@@ -133,7 +134,7 @@ public sealed class DimensionStyles : CurrentTable<DimensionStyle> {
                  (staged.LineSpaceScale, staged.StackHeightScale) = ((metrics.BaselineSpacing / metrics.Height).ToDouble() / advance, (metrics.LowercaseHeight / metrics.Height).ToDouble());
                  (staged.ArrowType1, staged.ArrowType2, staged.LeaderArrowType) = (Arrow(dimensions.Start), Arrow(dimensions.End), Arrow(dimensions.Leader));
                  (staged.ArrowLength, staged.LeaderArrowLength, staged.ClippingArrowLength) =
-                     (Page(dimensions.ArrowLength), Page(dimensions.LeaderArrowLength), Page(dimensions.ArrowLength));
+                     (Barbed(dimensions.Start, dimensions.ArrowLength), Barbed(dimensions.Leader, dimensions.LeaderArrowLength), Page(dimensions.ArrowLength));
                  (staged.ExtensionLineOffset, staged.ExtensionLineExtension, staged.LeaderLandingLength) =
                      (Page(dimensions.ExtensionOffset), Page(dimensions.ExtensionOverrun), Page(dimensions.LeaderLanding));
                  (staged.LengthResolution, staged.AlternateLengthResolution) = (
@@ -143,8 +144,8 @@ public sealed class DimensionStyles : CurrentTable<DimensionStyle> {
              select written).Bracket());
 
     private static DimensionStyle.ArrowType Arrow(Terminator terminator)
-        => terminator.Map(closedArrow: DimensionStyle.ArrowType.SolidTriangle, hollowArrow: DimensionStyle.ArrowType.OpenArrow,
-            openArrow: DimensionStyle.ArrowType.OpenArrow, rightAngleArrow: DimensionStyle.ArrowType.OpenArrow, oblique: DimensionStyle.ArrowType.Tick,
+        => terminator.Map(closedArrow: DimensionStyle.ArrowType.SolidTriangle, hollowArrow: DimensionStyle.ArrowType.SolidTriangle,
+            openArrow: DimensionStyle.ArrowType.SolidTriangle, rightAngleArrow: DimensionStyle.ArrowType.OpenArrow, oblique: DimensionStyle.ArrowType.Tick,
             dot: DimensionStyle.ArrowType.Dot, origin: DimensionStyle.ArrowType.Dot, slenderArrow: DimensionStyle.ArrowType.LongTriangle);
 
     private static IO<double> Advance(DimensionStyle staged)

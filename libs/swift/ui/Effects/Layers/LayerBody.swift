@@ -39,12 +39,14 @@ public import SwiftUI
         let parts = [outline.drivers, surface?.drivers ?? [], foil?.drivers ?? [], flakes?.drivers ?? []] + styles.map(\.drivers)
         return parts.reduce([]) { held, drivers in held.union(drivers) }
     }
-    public var authoredColors: Set<Color> {
-        styles.reduce((surface?.colors ?? []).union(flakes?.color.authored ?? []).union(LayerLighting().colors)) { held, style in held.union(style.authoredColors) }
+    public var authoredColors: [EffectColor] {
+        styles.flatMap(\.authoredColors) + (surface?.colors ?? []) + [flakes?.color].compactMap(\.self) + LayerLighting().colors
     }
     public var degradesOnReduceTransparency: Bool { surface?.passes ?? false }
 
-    public var withoutTransparency: Self { degradesOnReduceTransparency ? with { body in body.surface = surface?.solid(showing: outline.liesOverPart ? .beneath : .color) } : self }
+    public var withoutTransparency: Self { degradesOnReduceTransparency ? with { body in body.surface = surface.flatMap { surface in surface.front.beading.bare < 1 ? surface.solid(showing: outline.liesOverPart ? .beneath : .color) : nil } } : self }
+
+    private var edges: (across: metal_wrap_mode_code, down: metal_wrap_mode_code) { (surface?.backing.across ?? .clamp, surface?.backing.down ?? .clamp) }
 
     @unsafe private func finish(over body: effect_layer_body, in frame: EffectFrame) -> effect_layer_finish? {
         unsafe foil == nil && flakes == nil
@@ -61,35 +63,37 @@ public import SwiftUI
         let reach = unsafe CGSize.square(max(lowered.reach, pixel))
         let spread = unsafe lowered.spread(in: frame.bounds.size, over: pixel)
         let picture = unsafe (lowered.edge.image ?? heights).map(FieldPicture.image)
-        let refusal: InlinePass.Requirement? = unsafe lowered.edge.image != nil && heights != nil && lowered.edge.image != heights ? .distinctImages : nil
+        let refusal: RenderingError? = unsafe lowered.edge.image != nil && heights != nil && lowered.edge.image != heights ? .distinctImages : nil
         let driven = flakes?.scatter.members(at: \effect_layer_finish.flakes) ?? []
-        return switch unsafe (finish(over: record, in: frame), surface) {
-        case (let finish?, _):
-            unsafe EffectDraw(finish, members: driven, payload: lowered.rows, colors: lowered.colors, picture: picture, reach: reach, spread: spread, refusal: refusal)
-        case (nil, nil): unsafe EffectDraw(effect_layer_styles(body: record), payload: lowered.rows, colors: lowered.colors, picture: picture, reach: reach, spread: spread, refusal: refusal)
-        case (nil, .some): unsafe EffectDraw(record, payload: lowered.rows, colors: lowered.colors, picture: picture, reach: reach, spread: spread, refusal: refusal)
-        }
+        var draw =
+            switch unsafe (finish(over: record, in: frame), surface) {
+            case (let finish?, _):
+                unsafe EffectDraw(finish, members: driven, payload: lowered.rows, colors: lowered.colors, picture: picture, reach: reach, spread: spread, refusal: refusal)
+            case (nil, nil): unsafe EffectDraw(effect_layer_styles(body: record), payload: lowered.rows, colors: lowered.colors, picture: picture, reach: reach, spread: spread, refusal: refusal)
+            case (nil, .some): unsafe EffectDraw(record, payload: lowered.rows, colors: lowered.colors, picture: picture, reach: reach, spread: spread, refusal: refusal)
+            }
+        draw.edges = edges
+        return draw
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        let source = try textures.given()
         switch flakes?.scatter.members(at: \effect_layer_finish.flakes).first {
-        case .some: try draw(in: frame).encode(source: source, destination: textures.destination, in: frame, into: &graph, image: textures.image)
-        case nil: try graph.encode(plan(from: source, beside: textures.picture, into: textures.destination, in: frame))
+        case .some: try draw(in: frame).encode(textures, in: frame, into: &graph)
+        case nil: try graph.encode(plan(from: textures.source, beside: textures.picture, into: textures.destination, in: frame))
         }
     }
 
     private func plan(from source: (any MTLTexture)?, beside picture: (any MTLTexture)?, into target: any MTLTexture, in frame: EffectFrame) -> Pass.Plan {
         let finish = unsafe finish(over: effect_layer_body(), in: frame).map { finish in unsafe Data(elements: [finish]) }
         let rows = unsafe SheetRows([RegionGroup(frame: frame.bounds, outline: outline, style: RegionStyle(surface: surface, styles: styles))], in: frame, stored: target.pixelFormat)
-        let (margin, reads) = (frame.margin, UInt32(frame.reads()))
+        let (margin, reads, edges) = (frame.margin, UInt32(frame.reads()), edges)
         return Pass.Plan(
             size: SIMD2(target.width, target.height), reading: [effect_layer_role.layer: source.map { source in .texture(source) }, .beside: picture.map { picture in .texture(picture) }],
             writing: [effect_layer_role.picture: .texture(target)], library: .bundle(EffectLibrary.bundle)
         ) { request, storage, bytes, refusal in
             unsafe rows.withLayers { layers in
                 let planned = { (finish: UnsafePointer<effect_layer_finish>?) in
-                    let drawing = unsafe effect_layer_drawing(layer: layers[0], finish: finish, margin: margin, pixel: rows.pixel, encoding: rows.encoding, reads: reads)
+                    let drawing = unsafe effect_layer_drawing(layer: layers[0], finish: finish, margin: margin, pixel: rows.pixel, encoding: rows.encoding, reads: reads, across: edges.across, down: edges.down)
                     return unsafe withUnsafePointer(to: drawing) { drawing in unsafe effect_layer_plan(drawing, request, storage, bytes, refusal) }
                 }
                 let held = unsafe finish?.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: effect_layer_finish.self) }
@@ -107,7 +111,7 @@ public import SwiftUI
         let edge = outline.edge(in: frame)
         let laid = styles.lowered(in: context, lean: lamps.map { lamp in effect_layer_lamp_lean(lamp, place) }.max() ?? 0)
         let light = effect_layer_light(
-            room: lighting.room.record(in: context), surroundings: SIMD2(min(max(lighting.room.surroundings, 0), 1), Float(max(lighting.room.reach, 0))), origin: place.lowHalf,
+            room: lighting.room.record(in: context), surroundings: SIMD2(min(max(lighting.room.surroundings, 0), 1), Float(max(frame.points(lighting.room.reach), 0))), origin: place.lowHalf,
             white: max(lighting.white, 0), lamps: UInt32(lamps.count))
         let drawn = surface ?? LayerSurface(backing: LayerBacking(opacity: 0))
         let own = outline.liesOverPart ? edge.widest(in: frame) : frame
@@ -118,7 +122,7 @@ public import SwiftUI
         let faces = drawn.front.ribs.corners + drawn.back.ribs.corners
         let record = unsafe effect_layer_body(
             material: material, backing: backing, light: light, outline: drawn.profile.record(of: edge, in: frame, sized: own, corners: first + Self.bytes(of: faces)),
-            front: drawn.front.record(in: context, corners: first), back: drawn.back.record(in: context, corners: first + Self.bytes(of: drawn.front.ribs.corners)), glints: drawn.material.glints, content: drawn.content,
+            front: drawn.front.record(in: own, corners: first), back: drawn.back.record(in: own, corners: first + Self.bytes(of: drawn.front.ribs.corners)), glints: drawn.material.glints, content: drawn.content,
             regions: UInt32(edge.regions.count), styles: UInt32(laid.styles.count), lines: UInt32(laid.lines.count), lean: drawn.tilt.slope(in: frame))
         let through = unsafe surface == nil ? 0 : withUnsafePointer(to: record) { body in unsafe effect_layer_body_reach(body) }
         return unsafe Lowered(

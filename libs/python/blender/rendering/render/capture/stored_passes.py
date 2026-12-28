@@ -30,15 +30,15 @@ from rasm.rasters.frames import Rectangle
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.files import make_folder, remove_file
 from rasm.records.hashes import content_hash, file_hash
-from rasm.render.cameras.views import render_views
+from rasm.render.cameras import render_views
 from rasm.render.capture.slots import private_slot
 from rasm.render.execution.render import framed_region, render, RenderCall, rendered_as, rendered_scenes
 from rasm.render.execution.replay import COLOR_PASS, EnginePass, LayerPasses, MOTION_PASS, ScenePasses, stored_layers, StoredTile, Tile
 from rasm.render.formats import OutputFormat
-from rasm.render.resolution.regions import Framing
+from rasm.render.resolution.framing import Framing
 from rasm.render.view_layers.passes import enable_passes, PassRequest
 from rasm.render.view_layers.selection import layer_of, rendered_layers
-from rasm.render_jobs.queues.inventory import tile_regions
+from rasm.render_jobs.queues.jobs import tile_regions
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -327,7 +327,7 @@ def capture_passes(
                 .bind(lambda _: private_slot(scope, scene))
                 .bind(lambda _: enable_passes(scene, requests, scope=scope))
                 .bind(lambda _: Ok(None) if region is None else framed_region(scope, settings, region, crop=True))
-                .bind(lambda _: scope.enter_context(OutputFormat.lossless(space.getName(), layered=True).held(settings.image_settings)))
+                .bind(lambda _: write(settings.image_settings, OutputFormat.lossless(space.getName(), layered=True).values, scope=scope))
                 .bind(lambda _: render(scene, call, namespace=__name__))
                 .bind(lambda files: Ok(path) if files else Error(Fault.of(Reason.FAILED, scene, path, member="a file of the render")))
             )

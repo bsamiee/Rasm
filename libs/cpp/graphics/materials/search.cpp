@@ -36,7 +36,6 @@ using data::outcomes::iterate;
 using graphics::scheduling::Cause;
 using graphics::scheduling::contain;
 using graphics::scheduling::failure;
-using graphics::scheduling::viewed;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -354,7 +353,7 @@ auto members_of(Lexicon& lexicon, const Definition& stage) -> std::vector<Search
 }
 
 auto names_of(Lexicon& lexicon, const auto& held) -> std::vector<Search_index::Text> {
-    return viewed(held.synonyms, held.synonym_count) | std::views::transform([&](const char* word) { return lexicon.text(material_answer_kind_name, word); }) | std::ranges::to<std::vector>();
+    return borrowed(held.synonyms, held.synonym_count) | std::views::transform([&](const char* word) { return lexicon.text(material_answer_kind_name, word); }) | std::ranges::to<std::vector>();
 }
 
 auto source_of(Lexicon& lexicon, const char* _Nullable source) -> std::vector<Search_index::Text> {
@@ -370,7 +369,7 @@ auto look_of(Lexicon& lexicon, const Definition& record, const material_stage& s
     };
     texts.append_range(names_of(lexicon, preset));
     texts.append_range(names_of(lexicon, stage));
-    texts.append_range(viewed(preset.node->entries, preset.node->entry_count) | std::views::filter([](const material_entry& entry) static {
+    texts.append_range(borrowed(preset.node->entries, preset.node->entry_count) | std::views::filter([](const material_entry& entry) static {
         return !std::string_view{entry.place}.empty();
     }) | std::views::transform([&](const material_entry& entry) {
         const auto place = std::format("formed[0].{}", entry.place);
@@ -414,7 +413,7 @@ auto look_of(Lexicon& lexicon, const material_chain& chain) -> Search_index::Loo
 
 auto look_of(Lexicon& lexicon, const material_search_entry& entry, std::size_t number) -> Search_index::Look {
     std::vector<Search_index::Text> texts{lexicon.text(material_answer_kind_name, entry.name)};
-    texts.append_range(viewed(entry.terms, entry.term_count) | std::views::transform([&](const char* term) { return lexicon.text(material_answer_kind_name, term); }));
+    texts.append_range(borrowed(entry.terms, entry.term_count) | std::views::transform([&](const char* term) { return lexicon.text(material_answer_kind_name, term); }));
     return {
         .title = entry.name,
         .design = entry.text != nullptr ? entry.text : "",
@@ -718,47 +717,41 @@ auto matches_for(std::shared_ptr<const Search_index> index, std::span<const std:
 }
 
 }
-}
 
 // --- [INTERFACE]
 
-using graphics::materials::answered;
-using graphics::materials::Refusal;
-
-auto material_search_create(const material_library* library,
+extern "C" auto material_search_create(const material_library* library,
     const material_search_entry* _Nullable entries,
     size_t count,
     material_search* _Nullable* _Nonnull search,
     const material_error* _Nullable* _Nullable error) noexcept -> material_status {
     return answered(borrowed(error), contain([&] -> std::expected<void, Refusal> {
-        *search = std::make_unique<material_search>(graphics::materials::index_of(graphics::materials::catalog_of(*library), viewed(entries, count))).release();
+        *search = std::make_unique<material_search>(index_of(catalog_of(*library), borrowed(entries, count))).release();
         return {};
     }));
 }
 
-auto material_search_find(
+extern "C" auto material_search_find(
     const material_search* search, const char* text, size_t size, float least, material_matches* _Nullable* _Nonnull matches, const material_error* _Nullable* _Nullable error) noexcept
     -> material_status {
     return answered(borrowed(error), contain([&] -> std::expected<void, Refusal> {
-        const auto held = viewed(text, size);
-        return graphics::materials::letters_of({held.data(), held.size()}).transform([&](std::vector<utf8proc_int32_t> letters) {
-            *matches = graphics::materials::matches_for(
-                search->index, graphics::materials::runs_of(std::move(letters), [](utf8proc_int32_t point) static { return !graphics::materials::is_space(point); }), std::clamp(least, 0.0F, 1.0F))
-                           .release();
+        const auto held = borrowed(text, size);
+        return letters_of({held.data(), held.size()}).transform([&](std::vector<utf8proc_int32_t> letters) {
+            *matches = matches_for(search->index, runs_of(std::move(letters), [](utf8proc_int32_t point) static { return !is_space(point); }), std::clamp(least, 0.0F, 1.0F)).release();
         });
     }));
 }
 
-auto material_matches_read(const material_matches* matches) noexcept -> material_search_match_list {
+extern "C" auto material_matches_read(const material_matches* matches) noexcept -> material_search_match_list {
     return {.matches = matches->matches.data(), .count = matches->matches.size(), .words = matches->words.data(), .word_count = matches->words.size()};
 }
 
-auto material_matches_destroy(material_matches* _Nullable matches) noexcept -> void { const std::unique_ptr<material_matches> held{matches}; }
+extern "C" auto material_matches_destroy(material_matches* _Nullable matches) noexcept -> void { const std::unique_ptr<material_matches> held{matches}; }
 
-auto material_search_destroy(material_search* _Nullable search) noexcept -> void { const std::unique_ptr<material_search> held{search}; }
+extern "C" auto material_search_destroy(material_search* _Nullable search) noexcept -> void { const std::unique_ptr<material_search> held{search}; }
 
-auto material_appearance_measure(const packed_float4* pixels, uint32_t columns, uint32_t rows, float width, Appearance_measurement* measured, const material_error* _Nullable* _Nullable error) noexcept
-    -> material_status {
+extern "C" auto material_appearance_measure(
+    const packed_float4* pixels, uint32_t columns, uint32_t rows, float width, Appearance_measurement* measured, const material_error* _Nullable* _Nullable error) noexcept -> material_status {
     return answered(borrowed(error), contain([&] -> std::expected<void, Refusal> {
         const auto count = std::uint64_t{columns} * rows;
         const bool held = count > 0U && count <= std::numeric_limits<std::int32_t>::max() / 4U;
@@ -768,7 +761,9 @@ auto material_appearance_measure(const packed_float4* pixels, uint32_t columns, 
     }));
 }
 
-auto material_appearance_compare(const Appearance_measurement* first, const Appearance_measurement* second, Appearance_comparison comparison) noexcept -> Appearance_difference {
+extern "C" auto material_appearance_compare(const Appearance_measurement* first, const Appearance_measurement* second, Appearance_comparison comparison) noexcept -> Appearance_difference {
     std::array<float, appearance_comparison_workspace> workspace{};
     return appearance_difference(first, second, comparison, workspace.data());
+}
+
 }

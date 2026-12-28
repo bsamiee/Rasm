@@ -1,0 +1,44 @@
+{
+    "Grading_style_parameters": {
+        "log": { "title": "Logarithmic codes", "source": "OpenColorIO, logarithmic style", "saturation_scale": 4, "style": "log" },
+        "video": { "title": "Video codes", "source": "OpenColorIO, video style", "saturation_scale": 1.25, "style": "video" },
+        "linear": {
+            "title": "Light",
+            "source": "OpenColorIO, linear style, graded in stops from middle gray with a straight foot",
+            "saturation_scale": 1.4,
+            "style": "linear",
+            "encoding": {
+                "log2_slope": [1, 1, 1],
+                "log_side_offset": [2.4751968, 2.4751968, 2.4751968],
+                "linear_side_slope": [1, 1, 1],
+                "linear_side_offset": [-0.00015784985, -0.00015784985, -0.00015784985],
+                "has_camera": 1,
+                "linear_side_break": [0.0041318373, 0.0041318373, 0.0041318373],
+                "linear_slope": [363.0346, 363.0346, 363.0346]
+            }
+        }
+    },
+    "imaging_tone_zones": {
+        "linear": {
+            "title": "Stops of light",
+            "source": "OpenColorIO, GradingTone, linear style",
+            "blacks": { "red": 1, "green": 1, "blue": 1, "master": 1, "start": 0, "width": 4 },
+            "shadows": { "red": 1, "green": 1, "blue": 1, "master": 1, "start": 2, "width": -7 },
+            "midtones": { "red": 1, "green": 1, "blue": 1, "master": 1, "start": 0, "width": 8 },
+            "highlights": { "red": 1, "green": 1, "blue": 1, "master": 1, "start": -2, "width": 9 },
+            "whites": { "red": 1, "green": 1, "blue": 1, "master": 1, "start": 0, "width": 8 },
+            "contrast": 1
+        },
+        "log": {
+            "title": "Logarithmic codes",
+            "source": "OpenColorIO, GradingTone, logarithmic style",
+            "base": "linear",
+            "blacks": { "start": 0.4, "width": 0.4 },
+            "shadows": { "start": 0.5, "width": 0 },
+            "midtones": { "start": 0.4, "width": 0.6 },
+            "highlights": { "start": 0.3, "width": 1 },
+            "whites": { "start": 0.4, "width": 0.5 }
+        },
+        "video": { "title": "Video codes", "source": "OpenColorIO, GradingTone, video style", "base": "log", "shadows": { "start": 0.6 }, "midtones": { "width": 0.7 }, "highlights": { "start": 0.2 }, "whites": { "start": 0.5 } }
+    }
+}

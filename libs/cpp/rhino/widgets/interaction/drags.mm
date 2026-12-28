@@ -23,22 +23,23 @@
 #include <vector>
 
 #include "data/outcomes/overloaded.hpp"
+#include "data/outcomes/requirements.hpp"
 #include "data/outcomes/traversal.hpp"
-#include "rhino/arguments.hpp"
 #include "rhino/errors.hpp"
+#include "rhino/widgets/lists/display_lists.h"
+#include "rhino/widgets/lists/display_lists.hpp"
 #include "rhino/widgets/lists/evaluations.hpp"
-#include "rhino/widgets/lists/lists.h"
-#include "rhino/widgets/lists/lists.hpp"
 #include "rhino/widgets/lists/motions.hpp"
 #include "rhino/widgets/lists/rows.hpp"
 #include "rhino/widgets/lists/scalars.hpp"
-#include "rhino/widgets/primitives/primitives.hpp"
 #include "rhino/widgets/primitives/rulers.hpp"
+#include "rhino/widgets/primitives/shapes.hpp"
 #include "rhino/widgets/text/formats.hpp"
 #include "rhino/widgets/text/lettering.hpp"
 
 using data::outcomes::each;
 using data::outcomes::Overloaded;
+using data::outcomes::require;
 
 namespace rhino::widgets {
 
@@ -465,7 +466,7 @@ auto invert(const Reader& reader,
         };
         const auto next = slice(requested, motion.components);
         const Solution solved = solve(inversion, increments);
-        return values::require(motion.kind != rhino_motion_kind_along || solved.rail, values::Rhino_error::declined).transform([&] {
+        return require(motion.kind != rhino_motion_kind_along || solved.rail, values::Rhino_error::declined).transform([&] {
             candidate = solved.rail;
             std::ranges::copy(std::span{solved.values}.first(solved.count), next.begin());
             carry = Carry{.pointer = motion_of(reader, motion, next).Inverse() * carry.pointer, .start = pressed.inverse * carry.start};
@@ -503,7 +504,7 @@ auto Motion_start::at(const Reader& reader, const rhino_motion& motion, std::spa
         return turns_about_origin(motion) ? ON_Plane{place_of(reader, motion.origin), pose.xaxis, pose.yaxis} : pose;
     };
     const bool local = moves_plane(motion) && motion.kind != rhino_motion_kind_scale;
-    const ON_Plane plane = local ? held() : motion.kind == rhino_motion_kind_outward ? station_of(reader, motion) : frame_at(reader, motion.plane, motion.origin);
+    const ON_Plane plane = local ? held() : motion.kind == rhino_motion_kind_outward ? station_of(reader, motion) : frame_at(reader, motion);
     Motion_axes frame{.plane = plane, .directions = axes_of(plane), .slots = {}, .count = static_cast<std::size_t>(std::popcount(motion.axes))};
     std::ranges::copy(std::views::indices(frame.slots.size()) | std::views::filter([axes = motion.axes](std::size_t axis) { return (axes & (1U << axis)) != 0U; }), frame.slots.begin());
     auto track = motion.kind == rhino_motion_kind_along ? track_of(reader, motion.rail).transform([](const Track& rail) static { return rail; }) : std::nullopt;
@@ -575,7 +576,7 @@ auto digest_of(std::ranges::input_range auto&& values, std::uint64_t seed) -> st
 auto name_of(const Reader& reader, const Magnet& magnet, std::optional<const CRhinoDoc&> document) -> ON_wString {
     const Rows& rows = reader.rows();
     const auto space = format_space(reader.evaluation().viewport);
-    const auto labelled = magnet.landmark.transform([&rows](std::uint32_t landmark) { return text_of(rows, rows.landmarks[landmark].name); }).or_else([&] {
+    const auto labelled = magnet.detent.transform([&rows](std::uint32_t detent) { return text_of(rows, rows.detents[detent].name); }).or_else([&] {
         return magnet.ruler.and_then([&](std::uint32_t primitive) {
             const rhino_ruler& ruler = *as<rhino_ruler>(rows.primitives[primitive]);
             const double station = Calibration::of(reader, ruler, magnet.component).station_of(magnet.value);
@@ -594,9 +595,9 @@ auto attract(const Reader& reader, const Reader& base, Drag& drag, std::uint32_t
     const auto rest = rest_of(reader.list(), component);
     const auto reached = [&](std::uint32_t primitive) {
         const ON_Xform placed = gauge * reader.at(rows.owners[primitive]).placement().frame.sized;
-        return magic_enum::enum_flags_test(as<rhino_ruler>(rows.primitives[primitive])->flags, rhino_ruler_flags_snaps)
-               && std::ranges::any_of(reader.cache(primitive).marks.lines,
-                   [&](const ON_Line& line) { return ON_Line{ON_2dPoint{placed * line.from}, ON_2dPoint{placed * line.to}}.MinimumDistanceTo(at) <= pickbox_radius; });
+        return as<rhino_ruler>(rows.primitives[primitive])->component.count != 0U && std::ranges::any_of(reader.cache(primitive).marks.lines, [&](const ON_Line& line) {
+            return ON_Line{ON_2dPoint{placed * line.from}, ON_2dPoint{placed * line.to}}.MinimumDistanceTo(at) <= pickbox_radius;
+        });
     };
     drag.candidates.assign_range(rulers_of(rows, reader.part(), component) | std::views::filter(reached));
     const auto nearest = [&] -> std::optional<Magnet> {
@@ -626,10 +627,10 @@ auto attract(const Reader& reader, const Reader& base, Drag& drag, std::uint32_t
             })
         };
         const Anchors& anchors = current(drag.anchors, key, [&](const Anchor_key&) {
-            const auto landmarks = [&rows](rhino_range range, double side) {
-                return indices_of(range) | std::views::transform([&rows, side](std::uint32_t index) { return Snap_candidate{.value = side * rows.landmarks[index].at, .landmark = index}; });
+            const auto detents = [&rows](rhino_range range, double side) {
+                return indices_of(range) | std::views::transform([&rows, side](std::uint32_t index) { return Snap_candidate{.value = side * rows.detents[index].at, .detent = index}; });
             };
-            const auto opposite = scale_of(row).mirrored ? row.landmarks : rhino_range{};
+            const auto opposite = scale_of(row).mirrored ? row.detents : rhino_range{};
             const auto marks = [&](std::uint32_t primitive) {
                 return stations_of(reader, primitive)
                        | std::views::transform([calibration = Calibration::of(base, *as<rhino_ruler>(rows.primitives[primitive]), component), primitive](const Ruler_station& station) {
@@ -644,10 +645,10 @@ auto attract(const Reader& reader, const Reader& base, Drag& drag, std::uint32_t
                     std::ranges::transform(read, values.begin(), [&](std::uint32_t index) { return index == component ? candidate.value : trial[index]; });
                     return motion_of(base, motion, std::span{values}.first(read.size()));
                 };
-                return Snap_candidate{.value = candidate.value, .landmark = candidate.landmark, .ruler = candidate.ruler, .point = projected(motion_xform_of(varied, changed))};
+                return Snap_candidate{.value = candidate.value, .detent = candidate.detent, .ruler = candidate.ruler, .point = projected(motion_xform_of(varied, changed))};
             };
-            return std::views::concat(landmarks(row.landmarks, 1.0),
-                       landmarks(opposite, -1.0),
+            return std::views::concat(detents(row.detents, 1.0),
+                       detents(opposite, -1.0),
                        rest | std::views::transform([](double value) { return Snap_candidate{.value = value}; }),
                        drag.candidates | std::views::transform(marks) | std::views::join)
                    | std::views::filter([&limit](const Snap_candidate& candidate) { return limit.Includes(candidate.value); })
@@ -662,10 +663,10 @@ auto attract(const Reader& reader, const Reader& base, Drag& drag, std::uint32_t
             });
         return closest.transform([&](const auto& found) {
             const Snap_candidate& pull = found.second;
-            return Magnet{.rows = key.rows, .landmark = pull.landmark, .ruler = pull.ruler, .component = component, .value = pull.value};
+            return Magnet{.rows = key.rows, .detent = pull.detent, .ruler = pull.ruler, .component = component, .value = pull.value};
         });
     };
-    return row.landmarks.count != 0U || rest.has_value() || !drag.candidates.empty() ? nearest() : std::nullopt;
+    return row.detents.count != 0U || rest.has_value() || !drag.candidates.empty() ? nearest() : std::nullopt;
 }
 
 // --- [STEPS]

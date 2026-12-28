@@ -452,6 +452,14 @@ extension PassGraph {
 
     public mutating func encode(_ frame: FrameInterpolator.Frame, using interpolator: FrameInterpolator) throws(RenderingError) { try interpolator.encode(frame, into: &self) }
 
+    mutating func encode(scaling source: any MTLTexture, to target: any MTLTexture, mode: MTLFXSpatialScalerColorProcessingMode) throws(RenderingError) {
+        let scaler = try history.metalFX.spatial(source: source, target: target, mode: mode, device: commandQueue.device)
+        (scaler.colorTexture, scaler.outputTexture) = (source, target)
+        (scaler.inputContentWidth, scaler.inputContentHeight) = (source.width, source.height)
+        defer { (scaler.colorTexture, scaler.outputTexture) = (nil, nil) }
+        try encode(scaler)
+    }
+
     public mutating func encode(_ scaler: any MTL4FXSpatialScaler) throws(RenderingError) {
         let input = SIMD2(scaler.inputWidth, scaler.inputHeight)
         let output = SIMD2(scaler.outputWidth, scaler.outputHeight)
@@ -547,7 +555,7 @@ extension PassResourceUsage {
             try RenderingError.require(extent.map { $0 == texture.pixelExtent } != false, .matchingExtent)
             let bounds = texture.pixelExtent
             try RenderingError.require(all(offset .>= .zero) && all(offset .< bounds) && all(content .>= .zero) && all(content .<= bounds &- offset), .region)
-            try RenderingError.require(access.writeStages.isEmpty || texture.storageMode == .private, .storageMode(.private))
+            try RenderingError.require(access.writes.isEmpty || texture.storageMode == .private, .storageMode(.private))
             return Self(resource: texture, access: access)
         case nil: throw .unmet(.requiredInput)
         }

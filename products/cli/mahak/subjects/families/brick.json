@@ -4,7 +4,7 @@
         "reference": "Old Industrial Ribbed Running Bond Brick, Terracotta_12143_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_units", "base": "hexagon_pavers", "turns": 1, "size": [0.5, 0.152], "joint": [0.018, 0.016], "depth": 0.02, "cell": "running", "scatter": [0.3, 0.03], "tolerance": "molded", "edge": "worn", "crown": "combed", "cut": [1, 1, 1] },
+            { "stage": "material_units", "base": "hexagon_pavers", "turns": 1, "size": [0.5, 0.152], "joint": [0.018, 0.016], "depth": 0.02, "bond": { "base": "running", "divisions": { "courses": { "scatter": [0, 0.03, 0] }, "stretchers": { "scatter": [0.3, 0, 0] }, "lapped": { "scatter": [0.3, 0, 0] } } }, "tolerance": "molded", "edge": "worn", "crown": "combed", "cut": [1, 1, 1] },
             { "stage": "material_mix", "base": "clay_terracotta", "matrix": { "body": { "color": [0.18, 0.077, 0.046] } } },
             { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.27, 0.2, 0.133] } } }, "joint": { "recess": 0.004 } }
         ]
@@ -110,7 +110,7 @@
         "reference": "Rough Brick Wall, White_10347_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_units", "base": "hexagon_pavers", "turns": 1, "size": [0.832, 0.306], "joint": [0.004, 0.006], "depth": 0.012, "cell": "running", "tolerance": "machined", "edge": "eased", "cut": [4, 4, 4] },
+            { "stage": "material_units", "base": "hexagon_pavers", "turns": 1, "size": [0.832, 0.306], "joint": [0.004, 0.006], "depth": 0.012, "bond": "running", "tolerance": "machined", "edge": "eased", "cut": [4, 4, 4] },
             {
                 "stage": "material_rock",
                 "base": "sandstone",
