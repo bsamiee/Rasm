@@ -461,7 +461,9 @@ auto divided(Plan& plan, const Stage& stage, const Lowered& given, const simulat
         {draft.matter, draft.color, draft.age, stage.burning},
         fed(stage, frame, matter_rows, {from.matter, from.color, from.age, stage.faces, stage.skins, from.faces, from.velocity, from.air, parts}),
         matter_rows.count);
-    const auto loads = made(scheduling_format_rg16_float, coarse);
+    const auto& climb = frame.outside.climb;
+    const bool layered = climb.x != 0.0F || climb.y != 0.0F || climb.z != 0.0F;
+    const auto loads = made(layered ? scheduling_format_rgba16_float : scheduling_format_rg16_float, coarse);
     run(plan, "simulation_matter_weigh", coarse, {loads}, alone({draft.matter, stage.burning}), count_of(fine) / count_of(coarse));
 
     // --- [FORCES]

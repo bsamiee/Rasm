@@ -124,8 +124,8 @@ MEANING("Velocity a source gives at a point: held back along its rim, and carryi
     const float3 point = grid.point(place);
     const simulation_fluid_parameters fluid = numbers_at(step, rows, grid, point, flow_followed != 0U).fluid;
     const float3 current = moment.flow(place);
-    const float2 load = loads.read(index).rg;
-    const float moved = moment.heaviness(loads).yielding(load.x) / step.air.density;
+    const float3 load = loads.read(index).rgb;
+    const float moved = moment.heaviness(loads).yielding(load.xz) / step.air.density;
     const auto toward = [&](const float rate, const float3 wanted) { return -expm1(-rate * step.interval) / step.interval * (wanted - current); };
     const auto smoothed = [&] { return grid.diffusing(fluid.viscosity, step.interval) * laplacian(grid, [&](const int3 beside) { return moment.flow(place + float3(beside)); }); };
     const float3 slowed = fluid.viscosity > 0.0F ? smoothed() : float3(0.0F);
@@ -192,7 +192,7 @@ MEANING("Velocity a source gives at a point: held back along its rim, and carryi
         };
         const float settled = sharpness > 0.0F ? corrected() : forward;
         const simulation_fluid_parameters fluid = numbers_at(step, rows, flow.grid, flow.grid.point(place), flow_followed != 0U).fluid;
-        const float lifted = moment.lift(fluid, heaviness, heaviness.surplus(int3(index), axis), place)[axis];
+        const float lifted = heaviness.lift(fluid, heaviness.surplus(int3(index), axis))[axis];
         const float driven = metal::fma(step.interval, acceleration.sample(grid_linear, across)[axis] + lifted, settled);
         const float resistance = metal::is_null_texture(walls) ? 0.0F : walls.sample(grid_linear, across).w;
         const auto screened = [&] {
@@ -284,8 +284,9 @@ MEANING("Velocity a source gives at a point: held back along its rim, and carryi
     const uint3 index = grid_index();
     const Moment moment = Moment::of(step, velocity, metal::texture3d<float>(), metal::texture3d<float>());
     const Grid grid = moment.flow.grid;
-    const float surplus = loads.read(index).r;
-    const float3 gained = metal::abs(acceleration.read(index).xyz) + metal::abs(moment.lift(step.numbers.fluid, moment.heaviness(loads), surplus, float3(index) + 0.5F));
+    const Heaviness heaviness = moment.heaviness(loads);
+    const float2 surplus = heaviness.surplus(int3(index));
+    const float3 gained = metal::abs(acceleration.read(index).xyz) + metal::abs(heaviness.lift(step.numbers.fluid, surplus));
     const float3 crossed = metal::select(float3(0.0F), (metal::abs(velocity.read(index).xyz) + step.interval * gained) / grid.spacing, grid.cells > 1);
     const float broken = block_mean<simulation_most_refinement>(Blocks::between(matter, velocity), index, [&](const uint3 at) { return float(!present(matter.read(at))); });
     const bool bounded = present(crossed) && present(pressure.read(index).r) && broken == 0.0F;
@@ -294,5 +295,5 @@ MEANING("Velocity a source gives at a point: held back along its rim, and carryi
         metal::simd_is_first() ? void(metal::atomic_fetch_max_explicit(measures + measure, most, metal::memory_order_relaxed)) : void();
     };
     raise(simulation_measure_crossed, bounded ? metal::dot(crossed, 1.0F) : INFINITY);
-    raise(simulation_measure_uneven, metal::abs(surplus));
+    raise(simulation_measure_uneven, metal::abs(surplus.x));
 }

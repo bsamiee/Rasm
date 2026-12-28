@@ -96,7 +96,7 @@ static inline auto grid_over(const simulation_domain domain, const Texture field
 static inline auto dithered(const float4 value, const uint4 place, const uint turn) -> float4 {
     const float4 magnitude = metal::max(as_type<float4>(as_type<uint4>(value) & as_type<uint>(INFINITY)), float(HALF_MIN));
     const float4 draws = metal::fract(unit_draws(pcg(place)) + golden_sequence(turn));
-    return float4(half4(value + float(HALF_EPSILON) * magnitude * (draws - 0.5F)));
+    return metal::select(float4(half4(value + float(HALF_EPSILON) * magnitude * (draws - 0.5F))), value, float4(half4(value)) == value);
 }
 
 // --- [PICTURES]

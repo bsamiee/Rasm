@@ -303,8 +303,9 @@ struct Standing {
     constant simulation_fluid_frame& step [[buffer(0)]]) {
     const uint3 index = grid_index();
     const Gas gas = gas_of(step);
-    const auto held = [&](const uint3 at) { return float2(gas.surplus(Matter::of(matter.read(at))), burning.read(at).r); };
-    loads.write(float4(block_mean<simulation_most_refinement>(Blocks::between(matter, loads), index, held), 0.0F, 0.0F), index);
+    const Grid fine = grid_over(step.domain, matter);
+    const auto held = [&](const uint3 at) { return float3(gas.surplus(Matter::of(matter.read(at))), burning.read(at).r, gas.surplus(resting(step, fine.center(int3(at))))); };
+    loads.write(float4(block_mean<simulation_most_refinement>(Blocks::between(matter, loads), index, held), 0.0F), index);
 }
 
 // --- [TRANSPORT]

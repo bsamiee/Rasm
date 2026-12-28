@@ -82,19 +82,21 @@ struct Heaviness {
     metal::texture3d<float, metal::access::read> loads;
     bool even;
 
-    auto surplus(const int3 cell) const -> float { return loads.read(uint3(cell)).r; }
+    MEANING("Surplus of the cell and of the same cell at rest, both over the density at ground level") auto surplus(const int3 cell) const -> float2 { return loads.read(uint3(cell)).rb; }
 
-    auto surplus(const int3 cell, const uint axis) const -> float {
-        const float own = surplus(cell);
+    auto surplus(const int3 cell, const uint axis) const -> float2 {
+        const float2 own = surplus(cell);
         return 0.5F * (own + grid.beside(cell, -axis_unit(axis), own, [&](const int3 before) { return surplus(before); }));
     }
 
-    auto yielding(const float surplus) const -> float { return even ? 1.0F : 1.0F / (1.0F + surplus); }
+    auto yielding(const float2 weight) const -> float { return even ? 1.0F : 1.0F / (1.0F + weight.x); }
+
+    auto lift(const simulation_fluid_parameters fluid, const float2 weight) const -> float3 { return fluid.buoyancy * (weight.x - weight.y) * yielding(weight) * float3(fluid.gravity); }
 };
 
 static inline auto gas_of(constant simulation_fluid_frame& step) -> Gas { return {step.air, simulation_fuel_lightness(step.numbers.fuel)}; }
 
-static inline auto resting(constant simulation_fluid_frame& step, const float3 point) -> Matter { return Matter::of(float4(aloft(step.outside, point).w, 0.0F, 0.0F, 0.0F)); }
+static inline auto resting(constant simulation_fluid_frame& step, const float3 point) -> Matter { return Matter::of(float4(float(half(aloft(step.outside, point).w)), 0.0F, 0.0F, 0.0F)); }
 
 struct Fed {
     simulation_fluid_feed feed;
@@ -104,20 +106,14 @@ struct Fed {
 
 struct Moment {
     Flow flow;
-    simulation_air air;
     bool even;
 
     template <typename Texture>
     [[gnu::always_inline]] static auto of(constant simulation_fluid_frame& step, const Texture cells, const metal::texture3d<float> velocity, const metal::texture3d<float> faces) -> Moment {
-        return {{grid_over(step.domain, cells), velocity, faces, &step.outside}, step.air, step.even != 0U};
+        return {{grid_over(step.domain, cells), velocity, faces, &step.outside}, step.even != 0U};
     }
 
     auto heaviness(const metal::texture3d<float, metal::access::read> loads) const -> Heaviness { return {flow.grid, loads, even}; }
-
-    auto lift(const simulation_fluid_parameters fluid, const Heaviness& heaviness, const float surplus, const float3 place) const -> float3 {
-        const float beside = 1.0F / simulation_matter_volume(air, flow.outside(place).w, 0.0F) - 1.0F;
-        return fluid.buoyancy * (surplus - beside) * heaviness.yielding(surplus) * float3(fluid.gravity);
-    }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
