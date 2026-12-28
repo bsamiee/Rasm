@@ -84,11 +84,11 @@ public sealed class TexturePool : IDisposable {
 
     private long Free => Budget - (long)Device.CurrentAllocatedSize;
 
-    public TexturePool(IMTLDevice device, Option<long> budget = default) {
+    internal TexturePool(IMTLDevice device) {
         Device = device;
         Contents = new TextureCache(this, _gate);
         _native = new GCHandle<TexturePool>(this);
-        Budget = budget.Filter(static limit => limit > 0L).IfNone(() => (long)device.RecommendedMaxWorkingSetSize);
+        Budget = (long)device.RecommendedMaxWorkingSetSize;
     }
 
     // --- [MEMORY]

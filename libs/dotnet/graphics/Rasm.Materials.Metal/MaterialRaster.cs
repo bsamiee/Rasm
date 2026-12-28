@@ -1,0 +1,319 @@
+using System.ComponentModel;
+using System.Drawing;
+using Metal;
+using Rasm.ClangSharp;
+using Rasm.Imaging.Files;
+using Rasm.Imaging.Pixels;
+using Rasm.Materials.Interchange;
+using Rasm.Materials.Maps;
+using Rasm.Metal;
+using Rasm.Metal.Commands;
+using Rasm.Metal.Textures;
+
+namespace Rasm.Materials.Metal;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [OUTPUTS]
+
+[Description("Texture a bake fills, with what each of its channels holds")]
+public sealed record MaterialPlane(IMTLTexture Texture, params Seq<TextureLane> Lanes) {
+    [Description("Every lane of a property, each as it is")]
+    public static Seq<TextureLane> Every(material_property property)
+        => toSeq(Enumerable.Range(0, property.Channel.Lanes)).Map(lane => new TextureLane(property.Channel, lane)).Strict();
+
+    internal unsafe material_plane Parameters
+        => new() { texture = (void*)(nint)Texture.Handle, lanes = Lanes.Map(Coded).ToArray(), lane_count = (uint)Lanes.Count };
+
+    private static material_lane Coded(TextureLane lane) {
+        LevelRange range = lane.Range.IfNone(lane.Inverted ? new LevelRange(0f, 1f) : new LevelRange(0f, 0f));
+        return new() {
+            property = lane.Channel.Property, lane = (uint)lane.Index,
+            least = lane.Inverted ? range.High : range.Low, most = lane.Inverted ? range.Low : range.High,
+        };
+    }
+}
+
+[Description("Part of a domain to write, and the textures that take it. All have one size")]
+public sealed record MaterialWindow {
+    public Seq<MaterialPlane> Planes { get; init; }
+
+    [Description("Array texture that takes whole rows of the surface record, one slice for each bit of the mask")]
+    public Option<(IMTLTexture Texture, ulong Mask)> Rows { get; init; }
+
+    [Description("First texel of the domain the window covers")]
+    public Point First { get; init; }
+
+    [Description("Texels of the domain along each side of one that is written")]
+    public uint Reduction { get; init; } = 1u;
+
+    internal unsafe material_window Parameters(PinnedMemory pins) => new() {
+        planes = pins.Of<material_plane>(Planes.Map(static plane => plane.Parameters).ToArray()),
+        plane_count = (nuint)Planes.Count,
+        rows = MaterialSurroundings.Pointer(Rows.Map(static rows => rows.Texture)),
+        row_mask = Rows.Map(static rows => rows.Mask).IfNone(0ul),
+        first = new() { x = (uint)First.X, y = (uint)First.Y },
+        reduction = Reduction,
+    };
+}
+
+// --- [FINDINGS]
+
+[Description("What a bake holds and how long it takes")]
+public readonly record struct MaterialCost(
+    [property: Description("Bytes held at most, beside the textures that take the result")] long Bytes,
+    [property: Description("Bytes needed at the least, in the smallest parts")] long Least,
+    [property: Description("Bytes the bake may hold. It forms nothing where it needs more")] long Allowed,
+    [property: Description("Time the whole domain takes, known once every stage has run")] Option<NodaTime.Duration> Time,
+    [property: Description("Parts formed one after another")] int Parts);
+
+[Description("Least and greatest value of each property that was asked for, over the covered texels of a domain")]
+public sealed class MaterialMeasure {
+    internal static Seq<material_property> Stored { get; } = material_texel.Stored.Map(static channel => channel.Property).Strict();
+
+    private readonly material_measure _found;
+
+    public Seq<material_property> Properties { get; }
+
+    [Description("The values that are the same everywhere")]
+    public MaterialValues Constants { get; }
+
+    [Description("Rows of the surface record that differ somewhere, as a window takes them")]
+    public ulong Rows => _found.varying;
+
+    internal MaterialMeasure(material_measure found, Seq<material_property> properties) {
+        (_found, Properties) = (found, properties);
+        Constants = properties.Bind(static property => property.Sources).Distinct()
+            .Fold(MaterialValues.Empty, (held, property) => held.With(property, LaneRange.Of(property, found.least, found.most)));
+    }
+
+    [Description("The properties a texture is needed for")]
+    public Seq<material_property> Varying => Properties.Filter(property => !Constants.Includes(property)).Strict();
+
+    [Description("Range of a stored property. A derived one has none, as its extremes need not lie at those of its sources")]
+    public Option<LaneRange> Range(material_property property) => property.Channel.Derived ? None : Some(LaneRange.Of(property, _found.least, _found.most));
+}
+
+[Description("A formed surface on the GPU: one texture for each property that varies, and the values of all others. It outlives the bake it came from")]
+public sealed record MaterialPlanes(PixelExtent Extent, MapPlacement Placement, MaterialMeasure Measure, Seq<(material_property Property, TextureLease Texture)> Textures) : IDisposable {
+    public Option<TextureLease> Texture(material_property property) => Textures.Find(row => row.Property == property).Map(static row => row.Texture);
+
+    public void Dispose() => ignore(Textures.Iter(static row => row.Texture.Dispose()));
+}
+
+// --- [RASTERS]
+
+[Description("One domain of a material, planned once and formed in parts. It goes on where it was stopped, and takes an edited design without forming the stages before the edit again")]
+public sealed unsafe class MaterialRaster : IDisposable {
+    private sealed class Portion(IProgress<double> whole, double before, double share) : IProgress<double> {
+        public void Report(double value) => whole.Report(before + share * value);
+    }
+
+    private sealed record Unfinished(Seq<material_property> Asked, uint Reduction, MaterialPlanes Planes);
+
+    private const double MeasureShare = 0.5d;
+
+    private readonly MaterialSession _session;
+    private readonly Atom<Option<Unfinished>> _unfinished;
+
+    public PixelExtent Extent { get; }
+
+    public MapPlacement Placement { get; }
+
+    [Description("The design as it is formed now")]
+    public MaterialDesign Design => _session.Program.Design;
+
+    private MaterialRaster(MaterialSession session, Atom<Option<Unfinished>> unfinished, PixelExtent extent, MapPlacement placement)
+        => (_session, _unfinished, Extent, Placement) = (session, unfinished, extent, placement);
+
+    internal static IO<MaterialRaster> Of(MaterialProgram program, MaterialDomain domain, float memory, GpuPace pace)
+        => IO.lift(() => {
+            material_domain planned = domain.Parameters(program.Domain);
+            Atom<Option<Unfinished>> unfinished = Atom(Option<Unfinished>.None);
+            return from extent in PixelExtent.Validated((int)planned.width, (int)planned.height)
+                   from session in MaterialSession.Of(program, domain, (form, instance, error) => {
+                       using PinnedMemory pins = new();
+                       material_domain over = planned;
+                       material_environment around = domain.Surroundings.Parameters(pins);
+                       material_bake* made = null;
+                       material_status status = MaterialLibrary.Table->bake_create(form, instance, &over, &around, memory, pace.Parameters, &made, error);
+                       GC.KeepAlive(domain);
+                       return (status, (nint)made);
+                   }, address => {
+                       MaterialLibrary.Table->bake_destroy((material_bake*)address);
+                       ignore(Abandoned(unfinished));
+                   })
+                   select new MaterialRaster(session, unfinished, extent, domain.Placement(planned));
+        });
+
+    [Description("Stops what is running and lets go of what the bake holds. Finished textures stay with whoever asked for them")]
+    public void Dispose() => _session.Dispose();
+
+    private static Unit Abandoned(Atom<Option<Unfinished>> unfinished) {
+        Option<Unfinished> left = unfinished.Value;
+        ignore(unfinished.Swap(static _ => None));
+        return left.Iter(static held => held.Planes.Dispose());
+    }
+
+    // --- [COST]
+
+    public MaterialCost Cost
+        => _session.Read(static address => {
+            material_cost cost = MaterialLibrary.Table->bake_cost_read((material_bake*)address);
+            return new MaterialCost(checked((long)cost.bytes), checked((long)cost.least), checked((long)cost.allowed),
+                double.IsFinite(cost.seconds) ? Some(NodaTime.Duration.FromSeconds(cost.seconds)) : None, checked((int)cost.parts));
+        });
+
+    private static Option<IProgress<double>> Part(Option<IProgress<double>> progress, double before, double share)
+        => progress.Map<IProgress<double>>(whole => new Portion(whole, before, share));
+
+    private Option<IProgress<double>> Part(Option<IProgress<double>> progress, Rectangle window)
+        => Part(progress, (double)window.Top / Extent.Height, (double)window.Height / Extent.Height);
+
+    // --- [EDITING]
+
+    [Description("Goes on with an edited design, and forms again what lies after the first stage that changed. Pictures both designs show are kept")]
+    public IO<Unit> Edit(MaterialDesign design) => _session.InTurn(Edited(design));
+
+    private IO<Unit> Edited(MaterialDesign design)
+        => from changed in _session.Edited(design, static (address, program, instance, error) => MaterialLibrary.Table->bake_edit((material_bake*)address, program, instance, error))
+           from left in IO.lift(() => changed ? Abandoned(_unfinished) : unit)
+           select left;
+
+    [Description("Forms an edited design, or answers none where a newer one was asked for while this one waited. A design being formed always finishes, so a control that keeps moving keeps showing")]
+    public IO<Option<MaterialPlanes>> Follow(MaterialDesign design, params Seq<material_property> properties)
+        => _session.Newest(Edited(design).Bind(_ => Pictured(Asked(properties), 1u, None)));
+
+    // --- [FORMING]
+
+    private static Seq<material_property> Asked(Seq<material_property> properties) => properties.IsEmpty ? MaterialMeasure.Stored : properties.Distinct().Strict();
+
+    [Description("Finds which properties vary and between which values, so that nobody stores the rest. All stored ones where none is named")]
+    public IO<MaterialMeasure> Measure(Seq<material_property> properties = default, Option<IProgress<double>> progress = default) => _session.InTurn(Measured(Asked(properties), progress));
+
+    private IO<MaterialMeasure> Measured(Seq<material_property> asked, Option<IProgress<double>> progress)
+        => Measuring(asked, 0u, progress).Map(found => new MaterialMeasure(found.Measure, asked));
+
+    private IO<(material_measure Measure, double Share)> Measuring(Seq<material_property> asked, uint parts, Option<IProgress<double>> progress)
+        => _session.Watched((address, cancelled, share, error) => {
+            material_measure measure;
+            ulong rows = asked.Fold(0ul, static (held, property) => held | property.Rows);
+            material_status status = MaterialLibrary.Table->bake_measure((material_bake*)address, rows, parts, cancelled, share, &measure, error);
+            return (status, (measure, *share));
+        }, nameof(Measure), progress);
+
+    [Description("Fills textures of the caller. A write that was stopped goes on when the same window is asked for again")]
+    public IO<Unit> Write(MaterialWindow window, Option<IProgress<double>> progress = default) => _session.InTurn(Written(window, progress));
+
+    private IO<Unit> Written(MaterialWindow window, Option<IProgress<double>> progress, Seq<TextureLease> targets = default) => Writing(window, 0u, progress, targets).Map(static _ => unit);
+
+    private IO<double> Writing(MaterialWindow window, uint parts, Option<IProgress<double>> progress, Seq<TextureLease> targets = default)
+        => _session.Watched((address, cancelled, share, error) => (Sent(window, null, parts, cancelled, share, address, error), *share), window, progress, targets);
+
+    [Description("Measures so many parts more. None until every part is measured")]
+    public IO<Option<MaterialMeasure>> Advance(uint parts, Seq<material_property> properties = default)
+        => IO.lift(() => Asked(properties)).Bind(asked => _session.InTurn(Measuring(asked, uint.Max(1u, parts), None)
+            .Map(found => found.Share < 1d ? None : Some(new MaterialMeasure(found.Measure, asked)))));
+
+    [Description("Writes so many parts more, and says which share of the window is done. All of it is once the share is 1")]
+    public IO<double> Advance(uint parts, MaterialWindow window) => _session.InTurn(Writing(window, uint.Max(1u, parts), None));
+
+    [Description("Records a window into commands of the caller, who commits them. Every stage must have run before, and the window has to fit the pace")]
+    public IO<Unit> Encode(IMTLCommandBuffer commands, MaterialWindow window)
+        => _session.InTurn(IO.lift(() => _session.Library.Compatible(commands.Device)
+            .Bind(_ => _session.Called((address, error) => Sent(window, commands, 0u, null, null, address, error), window))
+            .Map(_ => _session.Program.Pictures.UsedBy(new GpuCommands(commands)))));
+
+    private static material_status Sent(MaterialWindow window, IMTLCommandBuffer? commands, uint parts, uint* cancelled, double* share, nint address, material_error** error) {
+        using PinnedMemory pins = new();
+        material_window stated = window.Parameters(pins);
+        material_status status = MaterialLibrary.Table->bake_write((material_bake*)address, &stated, commands is null ? null : (void*)(nint)commands.Handle, parts, cancelled, share, error);
+        GC.KeepAlive(window);
+        GC.KeepAlive(commands);
+        return status;
+    }
+
+    // --- [RESULTS]
+
+    [Description("""
+        Forms the properties that vary into textures of their own, of all stored ones where none is named. The reduction gives a smaller picture of the whole domain.
+        One that was stopped goes on when the same is asked for again
+        """)]
+    public IO<MaterialPlanes> Planes(Seq<material_property> properties = default, uint reduction = 1u, Option<IProgress<double>> progress = default)
+        => _session.InTurn(Pictured(Asked(properties), reduction, progress));
+
+    private IO<MaterialPlanes> Pictured(Seq<material_property> asked, uint reduction, Option<IProgress<double>> progress)
+        => from planes in IO.lift(() => _unfinished.Value.Filter(held => held.Reduction == reduction && held.Asked == asked)).Bind(held => held.Match(
+               Some: static left => IO.pure(left.Planes),
+               None: () => Begun(asked, reduction, Part(progress, 0d, MeasureShare))))
+           from written in planes.Textures.IsEmpty ? unitIO : Written(new MaterialWindow {
+               Planes = planes.Textures.Map(static row => new MaterialPlane(row.Texture.Texture, MaterialPlane.Every(row.Property))).Strict(), Reduction = reduction,
+           }, Part(progress, MeasureShare, 1d - MeasureShare), planes.Textures.Map(static row => row.Texture)).Catch(static error => !error.Is(Errors.Cancelled), error =>
+               IO.lift(() => Abandoned(_unfinished)).Bind(_ => IO.fail<Unit>(error)))
+           from finished in IO.lift(() => _unfinished.Swap(static _ => None))
+           select planes;
+
+    private IO<MaterialPlanes> Begun(Seq<material_property> asked, uint reduction, Option<IProgress<double>> progress)
+        => (from abandoned in IO.lift(() => Abandoned(_unfinished))
+            from measure in Measured(asked, progress)
+            from extent in IO.lift(PixelExtent.Validated(Extent.Width / (int)reduction, Extent.Height / (int)reduction))
+            from renderer in _session.Library.Renderer
+            from textures in measure.Varying.MapM(property =>
+                use(IO.lift(() => renderer.Textures.Leased(MaterialProgram.Shape(extent, property.Channel.Lanes)))).Map(lease => (property, lease)))
+            let planes = new MaterialPlanes(extent, Placement, measure, textures)
+            from begun in IO.lift(() => _unfinished.Swap(_ => Some(new Unfinished(asked, reduction, planes))))
+            select planes).BracketFail();
+
+    [Description("Forms properties into memory, all stored ones where none is named. Each that is the same everywhere becomes a value")]
+    public IO<MaterialMaps> Maps(Seq<material_property> properties = default, Option<IProgress<double>> progress = default)
+        => _session.InTurn(from measure in Measured(Asked(properties), Part(progress, 0d, MeasureShare))
+                           from renderer in _session.Library.Renderer
+                           from windows in IO.lift(() => Windows(measure.Varying, renderer.Textures))
+                           from maps in measure.Varying.IsEmpty
+                               ? IO.lift(MaterialMaps.Of(measure.Constants)).Map(maps => maps with { Placement = Placement })
+                               : MaterialMaps.Joined(Extent, windows, window => Formed(window, measure, renderer.Textures, Part(Part(progress, MeasureShare, 1d - MeasureShare), window)))
+                           select maps);
+
+    private IO<MaterialMaps> Formed(Rectangle window, MaterialMeasure measure, TexturePool textures, Option<IProgress<double>> progress)
+        => from size in IO.lift(PixelExtent.Validated(window.Width, window.Height))
+           from targets in Leased(measure.Varying.Map(MaterialPlane.Every), size, textures.Mapped)
+           from written in Written(new MaterialWindow { Planes = targets.Map(static target => target.Plane).Strict(), First = window.Location }, progress, targets.Map(static target => target.Lease))
+           from planes in IO.lift(() => measure.Varying.Zip(targets, static (property, target) => (Property: property, target.Lease)).Traverse(row =>
+               PropertyPlane.Of(row.Property, Extent, window, MaterialProgram.Samples(row.Lease.Texture, size, row.Property.Channel.Lanes), measure.Range(row.Property))).As())
+           from maps in IO.lift(MaterialMaps.Of(measure.Constants, planes))
+           select maps with { Placement = Placement };
+
+    [Description("Pictures that form each region when it is read, all together. Files larger than memory are written from them. An edit ends them")]
+    public Seq<PixelStream> Streams(Seq<Seq<TextureLane>> pictures, Option<IProgress<double>> progress = default) {
+        long edition = _session.Edition;
+        return PixelStream.Together(Extent, new Rectangle(Point.Empty, new Size(Extent.Width, Extent.Height)), pictures.Map(static PixelContent (_) => new PixelContent.Values()).Strict(),
+            region => _session.InTurn((from current in IO.lift(() => Fault.Unless(edition == _session.Edition, MetalReason.Invalid, nameof(Edit)))
+                                       from size in IO.lift(PixelExtent.Validated(region.Width, region.Height))
+                                       from renderer in _session.Library.Renderer
+                                       from targets in Leased(pictures, size, renderer.Textures.Mapped)
+                                       from written in Written(new MaterialWindow { Planes = targets.Map(static target => target.Plane).Strict(), First = region.Location },
+                                           Part(progress, region), targets.Map(static target => target.Lease))
+                                       select targets.Map(target => MaterialProgram.Read(target.Lease.Texture, size, target.Plane.Lanes.Count, new PixelContent.Values(), region.Location, Extent)).Strict())
+                .Bracket()));
+    }
+
+    [Description("Writes properties to one EXR, all of them where none is named, holding one band of rows at a time. A placement replaces that of the domain, for a tile laid at another width")]
+    public IO<Unit> Archive(Stream stream, Seq<material_property> properties = default, Option<MapPlacement> placement = default, Option<IProgress<double>> progress = default)
+        => from asked in IO.lift(() => properties.IsEmpty
+               ? MaterialMeasure.Stored + toSeq(MaterialListing.Current.Channels).Filter(static channel => channel.Derived).Map(static channel => channel.Property) : properties)
+           from measure in Measure(asked, Part(progress, 0d, MeasureShare))
+           let stored = measure.Varying.IsEmpty ? measure.Properties.Take(1).Strict() : measure.Varying
+           from saved in MaterialExr.Write(stream, placement.IfNone(Placement), measure.Constants,
+               stored.Zip(Streams(stored.Map(MaterialPlane.Every).Strict(), Part(progress, MeasureShare, 1d - MeasureShare)), static (property, pixels) => (property, pixels)).Strict())
+           select saved;
+
+    private static IO<Seq<(MaterialPlane Plane, TextureLease Lease)>> Leased(Seq<Seq<TextureLane>> pictures, PixelExtent extent, Func<TextureShape, Fin<TextureLease>> lease)
+        => pictures.MapM(lanes => use(IO.lift(() => lease(MaterialProgram.Shape(extent, lanes.Count)))).Map(target => (new MaterialPlane(target.Texture, lanes), target)));
+
+    private Fin<Seq<Rectangle>> Windows(Seq<material_property> varying, TexturePool textures)
+        => from row in PixelExtent.Validated(Extent.Width, 1)
+           from bytes in varying.Traverse(property => textures.MappedBytes(MaterialProgram.Shape(row, property.Channel.Lanes))).As()
+           let held = long.Min(textures.Available / 2 / long.Max(1L, bytes.Sum(static plane => plane)), (long)textures.Device.MaxBufferLength / bytes.Fold(1L, long.Max))
+           let height = (int)long.Clamp(held, 1L, Extent.Height)
+           select toSeq(Enumerable.Sequence(0, Extent.Height - 1, height)).Map(top => new Rectangle(0, top, Extent.Width, int.Min(height, Extent.Height - top))).Strict();
+}

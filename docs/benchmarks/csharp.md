@@ -153,6 +153,7 @@ Each case names the production change that turns it red and the metric that show
 - `PixelFrame` `Samples`: rows allocate a `Vector4[]` each (`alloc_bytes`)
 - `MaterialMaps` `Joined`: a window widens to four lanes before it is copied, or the joined samples are measured again (`alloc_bytes`, `wall_ns`)
 - `MaterialMaps` `Normals`: each texel is gathered from its planes alone in place of a block at a time (`wall_ns`)
+- `MaterialRaster` `EditThird`: an edit forms the stages before the edited one again, or reads its pictures again (`wall_ns`, `alloc_bytes`)
 - `MetalRenderer` `FusedLook`: `Fuse` stops merging point passes or keeps the premultiply pair (`gpu_ns`)
 - `MetalRenderer` `RetainedLook`: scratch textures allocate in place of coming from `TexturePool` (`live_bytes`, `wall_ns`)
 - `MetalRenderer` `InteractiveTailEdit`: `Compiled` ignores the cached `TextureKey` (`gpu_ns`)

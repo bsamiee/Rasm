@@ -76,10 +76,6 @@ public sealed class TextureLease : IDisposable {
     [Description("The texture, for commands that retain it and nobody can wait for. Its pool lets go of it with the last lease and never reuses it")]
     public IMTLTexture Detached() => _hold.Detached();
 
-    public IMTLTexture Reading() => Detached();
-
-    public IMTLTexture Reading(IMTLCommandBuffer command) => UsedBy(new GpuCommands(command));
-
     public void Dispose() => _hold.Dispose();
 }
 
