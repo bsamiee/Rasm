@@ -27,6 +27,7 @@ from rasm.textures.materials.maps import COVERAGE, MaterialMaps, Window
 
 _HELD: Final = 2**30
 _MEASURED: Final = 2**20
+_SAMPLED: Final = 8
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -331,6 +332,11 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     pictures: tuple[Texture, ...]
     handle: Handle
 
+    @property
+    def native(self) -> Handle:
+        """What a record that shows this program takes."""
+        return self.handle
+
     def raster(self, domain: Tile | Atlas, /, **options: Unpack[RasterOptions]) -> Outcome[Raster]:
         """Lays the design over a domain, whose planes the device takes once for as long as the domain lives.
 
@@ -459,6 +465,62 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                             yield share.value
                 bake.begun.clear()
                 return Ok({name: numpy.ascontiguousarray(texture.read()[..., : properties[name].lanes], numpy.float32) for name, texture in outputs.items()})
+
+    def picture(
+        self,
+        pixels: int | tuple[int, int] = 512,
+        /,
+        *,
+        form: str = "plane",
+        toward: tuple[float, float, float] = (0.0, 0.0, 1.0),
+        distance: float = 0.0,
+        share: float = 1.0,
+        method: str = "traced",
+        samples: int | None = None,
+        pace: Mapping[str, float] = MappingProxyType({}),
+    ) -> Generator[float, None, Outcome[Plane]]:
+        """Draws the material in the light the library shows its looks in, on a machine with a GPU.
+
+        Args:
+            pixels: Side of the picture, or its rows and columns.
+            form: `plane`, `sphere` or `cube`, as large as a picture shows the material.
+            toward: Direction from the middle of the form to the camera, z out of the plane.
+            distance: Radii of the form from there to the camera, 0 without perspective.
+            share: Part of the form the picture shows around its middle.
+            method: `traced` for the paths of light, `shaded` for filtered light without shadows, or `formed` for the same with the surface sharp at every pixel.
+            samples: Samples of each pixel, as many as usual without it.
+            pace: Seconds per command, share of the GPU and patience, by `command`, `share` and `timeout`.
+
+        Returns:
+            Linear Rec.709 with coverage in a fourth lane, the top row first.
+
+        Yields:
+            Share of the samples drawn.
+        """
+        native, (rows, columns) = self.library.native, (pixels, pixels) if isinstance(pixels, int) else pixels
+        record, methods = native.records.record, native.records.listing.interface.cases["material_method"]
+        shaped = record("material_shape", {"surfaces": ({"program": self},), "form": form})
+        prepared = combined(
+            shaped.bind(lambda shape: native.create("scene_create", self.name, self.library.handle, ctypes.byref(shape), 1, None)),
+            record("material_view", {"toward": toward, "distance": distance, "share": share}),
+            self.device.create((rows, columns, 4)).bind(lambda texture: record("material_picture", {"radiance": texture}).map(lambda target: (texture, target))),
+            record("scheduling_pace", pace, "pace"),
+            named(methods, method, "picture"),
+        )
+        match prepared.map(lambda scene, view, drawn, paced, way: (scene, view, *drawn, paced, way)):
+            case Error(faults):
+                return Error(faults)
+            case Ok((scene, view, texture, target, paced, way)):
+                shot = native.read("scene_shot_read", scene, view, columns / rows)
+                total, shot.sampling.method = shot.sampling.samples if samples is None else samples, way
+                for start in range(0, total, _SAMPLED):
+                    shot.sampling.samples = min(_SAMPLED, total - start)
+                    match native.call("scene_render", self.name, scene, None, ctypes.byref(shot), 1, ctypes.byref(target), paced, None):
+                        case Error(faults):
+                            return Error(faults)
+                        case Ok(_):
+                            yield min(start + _SAMPLED, total) / total
+                return Ok(numpy.ascontiguousarray(texture.read(), numpy.float32))
 
     def sample(self, points: Plane, channel: str, /, *, footprint: float) -> Outcome[Plane]:
         """Evaluates one property at `(count, 3)` points in meters, each covering `footprint` meters.
