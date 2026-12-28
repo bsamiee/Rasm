@@ -321,7 +321,15 @@ class _Reconciliation:
         prior = OwnershipTag.read(self.namespace, node)
         if prior == Some(mark):
             return Ok(False)
-        self.rollback.callback(prior.map(lambda held: partial(held.write, self.namespace, node)).default_value(partial(node.__delitem__, self.namespace)))
+
+        def restore() -> None:
+            match prior:
+                case Some(held):
+                    held.write(self.namespace, node)
+                case _:
+                    node.pop(self.namespace, None)
+
+        self.rollback.callback(restore)
         return mark.write(self.namespace, node).map(lambda _: True)
 
     def _steps(self, graph: Graph, interface: InterfaceKeys, original: Mapping[Identifier, bpy.types.Node], wires: Wires, /) -> dict[Identifier, Identifier]:
@@ -355,7 +363,6 @@ class _Reconciliation:
         """Gives a node its own value back for what an earlier declaration stated and this one leaves to it, as a new node of its class holds it."""
         if not (members or sockets):
             return Ok(False)
-        kind = owning_id(node, bpy.types.NodeTree).map(type).default_value(bpy.types.NodeTree)
 
         def restored(fresh: bpy.types.Node) -> Outcome[bool]:
             values = ((partial(Ok, node), path, descriptor.read(owner)) for path in members for owner, descriptor in Descriptor.located(fresh, path).to_option().to_list())
@@ -376,7 +383,11 @@ class _Reconciliation:
                     lambda fresh: accumulated((_assign(fresh, spec.paths, scratch), *(group_set(fresh, tree).map(lambda _: True) for tree in attached))).map(lambda _: fresh)
                 )
 
-            return remove_on_exit(scratch, bpy.data.node_groups.remove, new_group(kind, ".defaults")).bind(reference).bind(restored)
+            def blank(tree: bpy.types.NodeTree) -> Outcome[bpy.types.NodeTree]:
+                return remove_on_exit(scratch, bpy.data.node_groups.remove, new_group(type(tree), ".defaults"))
+
+            owner = owning_id(node, bpy.types.NodeTree).to_result_with(partial(Fault.of, Reason.ABSENT, node, member=bpy.types.NodeTree))
+            return owner.bind(blank).bind(reference).bind(restored)
 
     def _values(self, graph: Graph, keyed: OwnedNodes, /) -> Outcome[bool]:
         """Writes the declared socket values, and records what each node was told so a later edit knows what it no longer says."""
@@ -432,7 +443,7 @@ class _Reconciliation:
             return wires.keys[source.node], source.identifier, wires.keys[target], inlet.identifier
 
         recorded = ours if wires.recorded is None else matched_items(((address(link), link) for link in ours), wires.recorded)
-        claim = frozenset((*recorded, *(link for link, (origin, _) in ours.items() if link.to_node in adopted or origin.node in adopted)))
+        claim = frozenset((*(link for link in recorded if link is not None), *(link for link, (origin, _) in ours.items() if link.to_node in adopted or origin.node in adopted)))
         carried = frozenset(reroute for link in ours if link in claim for reroute in ours[link][1])
 
         def resolve(link: Link) -> Outcome[tuple[bpy.types.NodeSocket, bpy.types.NodeSocket, bool | None]]:

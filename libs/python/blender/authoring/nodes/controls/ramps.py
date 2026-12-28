@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping
 from types import MappingProxyType
-from typing import Literal, override
+from typing import Literal, override, TYPE_CHECKING
 
 import bpy
 import msgspec
@@ -14,6 +14,9 @@ from rasm.datablocks.rna.values import Value
 from rasm.nodes.graphs.content import Edited
 from rasm.records.faults import Outcome
 from rasm.records.fields import Unit
+
+if TYPE_CHECKING:
+    from bpy.stub_internal import rna_enums
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -36,8 +39,9 @@ class Ramp(Edited, frozen=True, kw_only=True):
     color_mode: Literal["RGB", "HSV", "HSL"] = "RGB"
     hue_interpolation: Literal["NEAR", "FAR", "CW", "CCW"] = "NEAR"
 
-    @staticmethod
-    def read(holder: BpyStruct, /) -> "Outcome[Ramp]":
+    @classmethod
+    @override
+    def read(cls, holder: BpyStruct, _closure_type: "rna_enums.SocketClosureTypeItems | None" = None, /) -> "Outcome[Ramp]":
         """Captures the stops and interpolation of a native ramp."""
 
         def captured(ramp: bpy.types.ColorRamp) -> Ramp:

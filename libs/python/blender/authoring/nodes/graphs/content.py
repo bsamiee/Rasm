@@ -1,11 +1,11 @@
 """Content of native nodes beyond their members, and the sockets it adds."""
 
 from abc import abstractmethod
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from contextlib import ExitStack
 from functools import partial
 from types import MappingProxyType
-from typing import ClassVar, override, TYPE_CHECKING
+from typing import ClassVar, override, Self, TYPE_CHECKING
 
 import bpy
 from expression import Ok, Option, Some
@@ -86,6 +86,11 @@ class Edited(NodeSettings, frozen=True, kw_only=True):
         closures: ClassVar[Mapping[rna_enums.SocketClosureTypeItems, int]]
         """Point collections each kind of closure socket uses, fewest first."""
 
+    @classmethod
+    @abstractmethod
+    def read(cls, holder: BpyStruct, closure_type: "rna_enums.SocketClosureTypeItems | None" = None, /) -> Outcome[Self]:
+        """Captures what the holder's editor shows, no more of it than a closure socket of the given kind uses."""
+
     @property
     def closure_type(self) -> "rna_enums.SocketClosureTypeItems":
         """Kind of closure socket that edits this content."""
@@ -118,15 +123,20 @@ class Edited(NodeSettings, frozen=True, kw_only=True):
         """Hash of the declaration last written."""
         return content_hash(type(self), self)
 
-    def drawn(self, holder: BpyStruct, rollback: ExitStack, /) -> Outcome[None]:
-        """Writes the declaration into the holder's editor and evaluates its owner again."""
+    def drawn(self, holder: Callable[[], Outcome[BpyStruct]], rollback: ExitStack, /) -> Outcome[bool]:
+        """Writes the declaration into the holder's editor and evaluates its owner again, answering whether anything changed. A rollback resolves the holder anew."""
 
-        def replaced(editor: BpyStruct, prior: Snapshot) -> Outcome[None]:
-            owner = holder.id_data
-            rollback.callback(prior.apply, editor)
-            return msgspec.structs.replace(prior, tree=self.tree).apply(editor).required(editor).map(lambda _: None if owner is None else owner.update_tag())
+        def shown() -> Outcome[BpyStruct]:
+            return holder().bind(lambda live: find_struct(live, self.editor))
 
-        return find_struct(holder, self.editor).bind(lambda editor: Snapshot.capture(editor, inactive=True).bind(partial(replaced, editor)))
+        def replaced(editor: BpyStruct, prior: Snapshot) -> Outcome[bool]:
+            rollback.callback(lambda: shown().bind(lambda live: prior.apply(live).outcome))
+            report, owner = msgspec.structs.replace(prior, tree=self.tree).apply(editor), editor.id_data
+            if report.written and owner is not None:
+                owner.update_tag()
+            return report.required(editor).map(lambda _: bool(report.written))
+
+        return shown().bind(lambda editor: Snapshot.capture(editor, inactive=True).bind(partial(replaced, editor)))
 
     @override
     def holds(self, live: bpy.types.Node, namespace: str, /) -> Outcome[bool]:
@@ -134,7 +144,7 @@ class Edited(NodeSettings, frozen=True, kw_only=True):
 
     @override
     def apply(self, live: bpy.types.Node, namespace: str, _scope: Option[ExitStack], rollback: ExitStack, /) -> Outcome[None]:
-        return self.drawn(live, rollback).bind(lambda _: stamped_mark(namespace, live, Some(self.stamp)))
+        return self.drawn(partial(Ok, live), rollback).bind(lambda _: stamped_mark(namespace, live, Some(self.stamp)))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

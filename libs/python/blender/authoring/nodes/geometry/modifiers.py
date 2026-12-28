@@ -7,17 +7,18 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 import bpy
-from expression import NOTHING, Option
+from expression import NOTHING, Option, Some
 from expression.extra.result import catch
 
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.values import Scalar, Value
 from rasm.datablocks.rna.writes import written
+from rasm.nodes.graphs.content import Edited
 from rasm.nodes.graphs.topology import NodeGroup
-from rasm.nodes.interfaces.keys import InterfaceKeys, runtime_socket
+from rasm.nodes.interfaces.keys import InterfaceKeys
 from rasm.nodes.trees.reconciliation import install_group
-from rasm.records.faults import completed, Fault, Outcome, typed
+from rasm.records.faults import Fault, Outcome, typed
 from rasm.records.fields import Identifier
 from rasm.records.transactions import commit
 
@@ -31,7 +32,7 @@ def attach_modifier(
     group: NodeGroup | bpy.types.GeometryNodeTree,
     owner: bpy.types.Object,
     namespace: str,
-    inputs: Mapping[Identifier, Value | bpy.types.ID] = MappingProxyType({}),
+    inputs: Mapping[Identifier, Value | bpy.types.ID | Edited] = MappingProxyType({}),
     /,
     *,
     name: str | None = None,
@@ -39,22 +40,16 @@ def attach_modifier(
 ) -> Outcome[bpy.types.NodesModifier]:
     """Attach a Geometry Nodes modifier with values by group input key."""
 
-    def attached(tree: bpy.types.GeometryNodeTree, values: tuple[tuple[str, Value | bpy.types.ID], ...], resources: ExitStack, /) -> Outcome[bpy.types.NodesModifier]:
+    def attached(resources: ExitStack, tree: bpy.types.GeometryNodeTree, /) -> Outcome[bpy.types.NodesModifier]:
         def bound(modifier: bpy.types.NodesModifier, /) -> Outcome[bpy.types.NodesModifier]:
             resources.callback(owner.modifiers.remove, modifier)
-            return (
-                written(modifier, ("node_group",), tree)
-                .bind(lambda _: completed(runtime_socket(modifier, key).bind(lambda socket: written(socket, ("value",), value)) for key, value in values))
-                .map(lambda _: modifier)
-            )
+            return written(modifier, ("node_group",), tree).bind(lambda _: InterfaceKeys.of(tree, namespace).write(modifier, inputs, scope=Some(resources))).map(lambda _: modifier)
 
         created = catch(owner.modifiers.new, exception=RuntimeError)(name or group.name, "NODES").map_error(partial(Fault.of, BlenderReason.REFUSED, owner))
         return created.bind(partial(typed, bpy.types.NodesModifier, owner)).bind(bound)
 
     def use(tree: bpy.types.NodeTree, resources: ExitStack, /) -> Outcome[bpy.types.NodesModifier]:
-        return typed(bpy.types.GeometryNodeTree, group.name, tree).bind(
-            lambda geometry: InterfaceKeys.of(geometry, namespace).inputs(inputs).bind(lambda values: attached(geometry, values, resources))
-        )
+        return typed(bpy.types.GeometryNodeTree, group.name, tree).bind(partial(attached, resources))
 
     match group:
         case bpy.types.GeometryNodeTree():

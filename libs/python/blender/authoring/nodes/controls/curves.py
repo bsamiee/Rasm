@@ -1,12 +1,11 @@
 """Native curve maps, their clipping, and coordinate transforms."""
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from contextlib import ExitStack
 from types import MappingProxyType
-from typing import Literal, override
+from typing import Annotated, Literal, override, TYPE_CHECKING
 
 import bpy
-from expression import NOTHING, Option, Some
 import msgspec
 
 from rasm.datablocks.rna.availability import find_struct
@@ -15,6 +14,9 @@ from rasm.datablocks.rna.structs import BpyStruct
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.graphs.content import Edited
 from rasm.records.faults import Outcome
+
+if TYPE_CHECKING:
+    from bpy.stub_internal import rna_enums
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -43,8 +45,8 @@ class CurvePoints(Edited, frozen=True, kw_only=True):
 
     editor = bpy.types.CurveMapping
     closures = MappingProxyType({"FLOAT_CURVE": 1, "VECTOR_CURVES": 3, "RGB_CURVES": 4})
-    maps: tuple[Points, *tuple[Points, ...]]
-    clip: Option[tuple[float, float, float, float]] = NOTHING
+    maps: Annotated[tuple[Points, ...], msgspec.Meta(min_length=1)]
+    clip: tuple[float, float, float, float] | None = None
     handle: Handle | tuple[tuple[Handle, ...], ...] = "VECTOR"
     clipped: bool = False
     extend: Literal["HORIZONTAL", "EXTRAPOLATED"] = "EXTRAPOLATED"
@@ -52,17 +54,18 @@ class CurvePoints(Edited, frozen=True, kw_only=True):
     black_level: tuple[float, ...] | None = None
     white_level: tuple[float, ...] | None = None
 
-    @staticmethod
-    def read(holder: BpyStruct, /) -> "Outcome[CurvePoints]":
-        """Captures the points, handles and clipping of every curve the holder uses."""
-        used = CurvePoints.closures.get(holder.closure_type) if isinstance(holder, bpy.types.NodeSocketClosure | bpy.types.NodeTreeInterfaceSocketClosure) else None
+    @classmethod
+    @override
+    def read(cls, holder: BpyStruct, closure_type: "rna_enums.SocketClosureTypeItems | None" = None, /) -> "Outcome[CurvePoints]":
+        """Captures the points, handles and clipping of every curve the holder uses, a closure socket's own kind deciding where none is given."""
+        kind = holder.closure_type if closure_type is None and isinstance(holder, bpy.types.NodeSocketClosure | bpy.types.NodeTreeInterfaceSocketClosure) else closure_type
+        used = None if kind is None else cls.closures.get(kind)
 
         def captured(mapping: bpy.types.CurveMapping) -> CurvePoints:
             curves = mapping.curves[:used]
-            first, *rest = (tuple((point.location.x, point.location.y) for point in curve.points) for curve in curves)
             return CurvePoints(
-                maps=(first, *rest),
-                clip=Some((mapping.clip_min_x, mapping.clip_min_y, mapping.clip_max_x, mapping.clip_max_y)),
+                maps=tuple(tuple((point.location.x, point.location.y) for point in curve.points) for curve in curves),
+                clip=(mapping.clip_min_x, mapping.clip_min_y, mapping.clip_max_x, mapping.clip_max_y),
                 handle=tuple(tuple(point.handle_type for point in curve.points) for curve in curves),
                 clipped=mapping.use_clip,
                 extend=mapping.extend,
@@ -76,8 +79,8 @@ class CurvePoints(Edited, frozen=True, kw_only=True):
     @property
     @override
     def members(self) -> Mapping[str, Value]:
-        limits = (dict(zip(("clip_min_x", "clip_min_y", "clip_max_x", "clip_max_y"), clip, strict=True)) for clip in self.clip.to_list())
-        return {**super().members, "use_clip": self.clipped, **next(limits, {})}
+        limits = {} if self.clip is None else dict(zip(("clip_min_x", "clip_min_y", "clip_max_x", "clip_max_y"), self.clip, strict=True))
+        return {**super().members, "use_clip": self.clipped, **limits}
 
     @property
     @override
@@ -90,8 +93,11 @@ class CurvePoints(Edited, frozen=True, kw_only=True):
         }
 
     @override
-    def drawn(self, holder: BpyStruct, rollback: ExitStack, /) -> Outcome[None]:
-        return super().drawn(holder, rollback).bind(lambda _: find_struct(holder, bpy.types.CurveMapping)).map(lambda mapping: mapping.reset_view())
+    def drawn(self, holder: Callable[[], Outcome[BpyStruct]], rollback: ExitStack, /) -> Outcome[bool]:
+        def framed() -> Outcome[None]:
+            return holder().bind(lambda live: find_struct(live, bpy.types.CurveMapping)).map(lambda mapping: mapping.reset_view())
+
+        return super().drawn(holder, rollback).bind(lambda changed: framed().map(lambda _: changed))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

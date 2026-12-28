@@ -105,7 +105,7 @@ def edited_interface(keys: InterfaceKeys, desired: Interface, rollback: ExitStac
             for row in ports:
                 live, control = items[row.address], row.control
                 if control is not None and row.address in held and keys.drawn.get(live.identifier) != control.stamp:
-                    yield control.drawn(live.type_recast(), rollback).map(lambda _: True)
+                    yield control.drawn(partial(Ok, live.type_recast()), rollback)
             for name, ours in grouped((row.parent, items[row.address]) for row in rows).items():
                 order = sorted((*ours, *(item for item in panels[name].interface_items if item not in ours)), key=_rank)
                 yield from (Ok(_moved(interface, item, panels[name], position, rollback)) for position, item in enumerate(order) if item in ours)
@@ -129,7 +129,7 @@ def _entered(tree: bpy.types.NodeTree, row: InterfaceRow, parent: bpy.types.Node
     with ExitStack() as scope:
         draft = interface.new_socket(str(row.members["name",]), in_out="OUTPUT" if row.address[0] == "OUTPUT" else "INPUT", parent=parent)
         scope.callback(interface.remove, draft)
-        finished = _written(draft, row.members).bind(lambda _: Ok(None) if row.control is None else row.control.drawn(draft.type_recast(), scope))
+        finished = _written(draft, row.members).bind(lambda _: Ok(None) if row.control is None else row.control.drawn(partial(Ok, draft.type_recast()), scope).map(lambda _: None))
         return (
             remove_on_exit(rollback, interface.remove, finished.bind(lambda _: typed(bpy.types.NodeTreeInterfaceSocket, tree, interface.copy(draft))))
             if tree.users

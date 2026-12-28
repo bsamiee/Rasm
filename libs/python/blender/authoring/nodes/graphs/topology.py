@@ -31,7 +31,6 @@ RESULT: Final[Identifier] = "result"
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type GraphTree = bpy.types.NodeTree
 type Members = Mapping[str | RnaPath, Value] | Mapping[RnaPath, Value] | Mapping[str, Value]
 
 
@@ -114,7 +113,7 @@ class Node(Membered, frozen=True, kw_only=True):
 class Graph(Membered, frozen=True, kw_only=True, dict=True):
     """Desired contents of one node tree, including nodes, links, and zone pairs."""
 
-    kind: type[GraphTree]
+    kind: type[bpy.types.NodeTree]
     nodes: Mapping[Identifier, Node] = MappingProxyType({})
     links: tuple[Link, ...] = ()
     zones: tuple[ZonePair, ...] = ()
@@ -122,7 +121,7 @@ class Graph(Membered, frozen=True, kw_only=True, dict=True):
     @classmethod
     def merged(
         cls,
-        kind: type[GraphTree],
+        kind: type[bpy.types.NodeTree],
         parts: Iterable["Graph"] = (),
         *,
         members: Members = MappingProxyType({}),
@@ -220,4 +219,4 @@ def occurrences(links: Iterable[Link], /) -> Iterable[tuple[Link, int]]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["INPUTS", "OUTPUTS", "RESULT", "End", "Graph", "GraphTree", "Link", "Membered", "Members", "Node", "NodeGroup", "ZonePair", "member_paths"]
+__all__ = ["INPUTS", "OUTPUTS", "RESULT", "End", "Graph", "Link", "Membered", "Members", "Node", "NodeGroup", "ZonePair", "member_paths"]

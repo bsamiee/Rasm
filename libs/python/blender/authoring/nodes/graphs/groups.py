@@ -21,7 +21,7 @@ from rasm.nodes.expressions.lowering import lower_expressions
 from rasm.nodes.expressions.placement import group_input, place_group
 from rasm.nodes.expressions.terms import Expr, Term, widest
 from rasm.nodes.graphs.content import Content
-from rasm.nodes.graphs.topology import encode, End, Graph, GraphTree, INPUTS, Members, Node, NodeGroup, OUTPUTS, RESULT
+from rasm.nodes.graphs.topology import encode, End, Graph, INPUTS, Members, Node, NodeGroup, OUTPUTS, RESULT
 from rasm.nodes.interfaces.declarations import Interface, shown
 from rasm.nodes.interfaces.menus import MenuItem
 from rasm.nodes.interfaces.ports import Socket, value_types
@@ -140,7 +140,7 @@ def operand(control: Part, /) -> Term:
 
 
 def build_group(
-    key: Identifier, interface: Interface, outputs: Mapping[Identifier, Term], kind: type[GraphTree], /, *, name: Option[str] = NOTHING, members: Members = MappingProxyType({})
+    key: Identifier, interface: Interface, outputs: Mapping[Identifier, Term], kind: type[bpy.types.NodeTree], /, *, name: Option[str] = NOTHING, members: Members = MappingProxyType({})
 ) -> Outcome[NodeGroup]:
     """Builds group outputs and anchors otherwise unused native menus."""
     entered = {INPUTS: Node(kind=bpy.types.NodeGroupInput)} if interface.inputs or interface.panels else {}
@@ -168,7 +168,7 @@ def build_group(
     return interface.resolved().bind(lambda resolved: lower_expressions(kind, output).bind(partial(assemble, resolved)))
 
 
-def grouped[**P](*, kind: type[GraphTree], key: Option[Identifier] = NOTHING, name: Option[str] = NOTHING, members: Members = MappingProxyType({})) -> Callable[[Body[P]], Group[P]]:
+def grouped[**P](*, kind: type[bpy.types.NodeTree], key: Option[Identifier] = NOTHING, name: Option[str] = NOTHING, members: Members = MappingProxyType({})) -> Callable[[Body[P]], Group[P]]:
     """Declares an owned group from a callable, each record among its parameters a panel."""
 
     def mapped(result: Term | Mapping[Identifier, Term]) -> TypeIs[Mapping[Identifier, Term]]:

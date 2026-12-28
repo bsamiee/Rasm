@@ -1,11 +1,12 @@
 """Live group interface items indexed by declared side and key."""
 
 from collections.abc import Mapping
+from contextlib import ExitStack
 from functools import cached_property, partial
-from typing import Literal, Self
+from typing import Literal, Self, TYPE_CHECKING
 
 import bpy
-from expression import Error, Ok, option
+from expression import Error, NOTHING, Ok, Option, option
 import msgspec
 
 from rasm.datablocks.ids.ownership import property_identifier
@@ -13,15 +14,21 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.structs import BpyStruct, struct_at
 from rasm.datablocks.rna.values import Value
-from rasm.nodes.graphs.content import SocketMap
+from rasm.nodes.controls.curves import CurvePoints
+from rasm.nodes.controls.ramps import Ramp
+from rasm.nodes.graphs.content import Edited, SocketMap
 from rasm.nodes.interfaces.declarations import Side
 from rasm.nodes.interfaces.sockets import interface_of, interface_sockets
 from rasm.nodes.trees.editing import group_tree
 from rasm.nodes.trees.links import SocketAddress
-from rasm.nodes.trees.writes import recalled
+from rasm.nodes.trees.writes import recalled, written_member
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.hashes import ContentHash
+from rasm.records.transactions import commit
+
+if TYPE_CHECKING:
+    from bpy.stub_internal import rna_enums
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -81,6 +88,11 @@ class InterfaceKeys(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         toggles, inputs, outputs = ({key: str(item.identifier) for (held, key), item in items if held == side} for side in ("TOGGLE", "INPUT", "OUTPUT"))
         return SocketMap(inputs=toggles | inputs, outputs=outputs)
 
+    @cached_property
+    def closures(self) -> Mapping[str, "rna_enums.SocketClosureTypeItems"]:
+        """Kind of curve or ramp each closure input shows, by identifier."""
+        return {socket.identifier: socket.closure_type for socket in interface_sockets(self.tree) if isinstance(socket, bpy.types.NodeTreeInterfaceSocketClosure)}
+
     def item[T: bpy.types.NodeTreeInterfaceItem](self, key: Identifier, kind: type[T], /) -> Outcome[T]:
         """Live item of a kind at a key, input before output, `absent` fault naming the key otherwise."""
         resolved = self.resolved
@@ -111,6 +123,29 @@ class InterfaceKeys(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def bound(self, owner: RuntimeNodeOwner, key: Identifier, /, *, side: Literal["INPUT", "OUTPUT"] = "INPUT") -> Outcome[BpyStruct]:
         """Resolves the current generated property for the owner from which this interface was read."""
         return runtime_socket(owner, self.native(key, side=side), side=side)
+
+    def value(self, owner: RuntimeNodeOwner, key: Identifier, /) -> Outcome[Value | Edited]:
+        """Reads the input value the owner holds for a key, a curve or ramp as drawn in the owner's own editor."""
+        shown = self.closures.get(self.native(key))
+
+        def read(held: BpyStruct) -> Outcome[Value | Edited]:
+            match next((editor for editor in (CurvePoints, Ramp) if shown in editor.closures), None):
+                case None:
+                    return Descriptor.resolve(held, ("value",), bpy.types.Property).map(lambda descriptor: descriptor.read(held))
+                case editor:
+                    return editor.read(held, shown)
+
+        return self.bound(owner, key).bind(read)
+
+    def write(self, owner: RuntimeNodeOwner, values: Mapping[Identifier, Value | bpy.types.ID | Edited], /, *, scope: Option[ExitStack] = NOTHING) -> Outcome[bool]:
+        """Writes input values the owner holds by key, a curve or ramp into the owner's own editor, answering whether any changed. A fault puts every value back, as does the scope when given."""
+
+        def entered(rollback: ExitStack, key: Identifier, value: Value | bpy.types.ID | Edited) -> Outcome[bool]:
+            holder = partial(self.bound, owner, key)
+            return value.drawn(holder, rollback) if isinstance(value, Edited) else written_member(rollback, holder, ("value",), value)
+
+        with ExitStack() as rollback:
+            return commit(accumulated(entered(rollback, key, value) for key, value in values.items()).map(any), rollback, scope)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

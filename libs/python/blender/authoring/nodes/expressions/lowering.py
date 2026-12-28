@@ -16,7 +16,7 @@ from numpy.typing import NDArray
 
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.expressions.terms import broadcast_term, Expr, math, rgba, SCALAR_OPERANDS, Term, xyz
-from rasm.nodes.graphs.topology import encode, End, Graph, GraphTree, Link, Node, NodeGroup, ordered_members, ZonePair
+from rasm.nodes.graphs.topology import encode, End, Graph, Link, Node, NodeGroup, ordered_members, ZonePair
 from rasm.nodes.trees.editing import native
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
@@ -58,7 +58,7 @@ type Inputs = Callable[[Expr], tuple[tuple[str | int, Term], ...]]
 # --- [LOWERING]
 
 
-def lower_expressions(tree: type[GraphTree], *roots: Expr) -> Outcome[Graph]:
+def lower_expressions(tree: type[bpy.types.NodeTree], *roots: Expr) -> Outcome[Graph]:
     """Lowers expressions into one graph, sharing value nodes and leaving out those that change nothing, private occurrences, keyed nodes and kept roots staying."""
     shader = tree is bpy.types.ShaderNodeTree
 

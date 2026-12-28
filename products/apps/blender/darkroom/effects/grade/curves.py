@@ -171,7 +171,7 @@ class Curves(CurveGrade, frozen=True, kw_only=True):
             return Expr(
                 kind=bpy.types.CompositorNodeCurveRGB,
                 inputs=(("Image", image),),
-                content=Some(CurvePoints(maps=maps, clip=Some((low, low, high, high)), tone="STANDARD")),
+                content=Some(CurvePoints(maps=maps, clip=(low, low, high, high), tone="STANDARD")),
                 socket="Image",
                 socket_type=bpy.types.NodeSocketColor,
             ).keyed(key)
@@ -250,9 +250,7 @@ class HueCurves(CurveGrade, frozen=True, kw_only=True):
 
         def table(row: Curve, level: Scalar) -> Expr:
             clip = (row.inputs[0], row.outputs[0], row.inputs[1], row.outputs[1])
-            return Expr(kind=bpy.types.ShaderNodeFloatCurve, inputs=(("Factor", 1.0), ("Value", level)), content=Some(CurvePoints(maps=(held[row.key],), clip=Some(clip)))).keyed(
-                item_key(row.key, "table")
-            )
+            return Expr(kind=bpy.types.ShaderNodeFloatCurve, inputs=(("Factor", 1.0), ("Value", level)), content=Some(CurvePoints(maps=(held[row.key],), clip=clip))).keyed(item_key(row.key, "table"))
 
         def lifted(spaced: Expr, encoded: Expr) -> Outcome[Expr]:
             hue, saturation, stops = spaced["Red"], spaced["Green"], encoded["Blue"]
@@ -311,7 +309,7 @@ def editors(record: CurveGrade) -> tuple[Expr, ...]:
         first = rows[0]
         clip = first.view.default_with(lambda: (min(row.inputs[0] for row in rows), min(row.outputs[0] for row in rows), max(row.inputs[1] for row in rows), max(row.outputs[1] for row in rows)))
         first_map, *rest = (tuple((knot.x, row.axes.shown(knot.x, knot.y)) for knot in knots[row.key]) for row in rows)
-        return Expr(kind=first.node, content=Some(CurvePoints(maps=(first_map, *rest), clip=Some(clip), handle="AUTO", clipped=True))).keyed(first.key)
+        return Expr(kind=first.node, content=Some(CurvePoints(maps=(first_map, *rest), clip=clip, handle="AUTO", clipped=True))).keyed(first.key)
 
     return tuple(map(editor, _editor_channels(record.rows)))
 

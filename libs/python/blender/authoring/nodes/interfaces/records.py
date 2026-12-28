@@ -79,9 +79,18 @@ def parts(held: object, annotation: object = None, /) -> tuple[Part, ...]:
     """Fields of a record in order, or members of a tuple, none for any other value.
 
     Returns:
-        Fields by name, and members by position. A record in a tuple of any length goes by its
-        class, numbered from its second occurrence, so a stage added after others renames none.
+        Fields by name, and members by position. A record in a tuple of any length goes by the
+        text in its `key` field, so an edit of the tuple renames none, else by its class. A name
+        that occurs again is numbered from the second.
     """
+
+    def named(value: object) -> Identifier:
+        match value:
+            case msgspec.Struct(key=str(key)) if key:
+                return key
+            case _:
+                return item_key(type(value))
+
     types = value_types(annotation)
     fixed = tuple(entry for _, metadata in types for entry in metadata if entry is Fixed)
     match held:
@@ -94,12 +103,12 @@ def parts(held: object, annotation: object = None, /) -> tuple[Part, ...]:
             return tuple(Part.of(field.name, getattr(held, field.name), annotated(field.type, fixed)) for field in msgspec.structs.fields(held))
         case tuple():
             kind, metadata = next(((kind, metadata) for kind, metadata in types if get_origin(kind) is tuple), (tuple[object, ...], ()))
-            lanes, classes = get_args(kind), tuple(item_key(type(value)) for value in held)
+            lanes, names = get_args(kind), tuple(map(named, held))
             listed = Ellipsis in lanes
             shared = tuple(msgspec.Meta(description=entry.description, extra=entry.extra) if isinstance(entry, msgspec.Meta) else entry for entry in metadata)
             members = tuple(Part.of(str(index), value, annotated(lane, shared)) for index, (value, lane) in enumerate(zip(held, lanes[:1] * len(held) if listed else lanes, strict=True), 1))
-            named = (name if (count := classes[:index].count(name)) == 1 else f"{name}_{count}" for index, name in enumerate(classes, 1))
-            return tuple(msgspec.structs.replace(part, name=name) if listed and part.socket.is_none() else part for part, name in zip(members, named, strict=True))
+            numbered = (name if (count := names[:index].count(name)) == 1 else f"{name}_{count}" for index, name in enumerate(names, 1))
+            return tuple(msgspec.structs.replace(part, name=name) if listed and part.socket.is_none() else part for part, name in zip(members, numbered, strict=True))
         case _:
             return ()
 

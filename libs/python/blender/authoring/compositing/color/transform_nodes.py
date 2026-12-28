@@ -93,7 +93,7 @@ def table_curves(color: Expr, maps: tuple[Points, Points, Points]) -> Expr:
     (low, _), (high, _) = maps[0][0], maps[0][-1]
     heights = tuple(height for points in maps for _, height in points)
     identity = ((min(0.0, *heights), min(0.0, *heights)), (max(1.0, *heights), max(1.0, *heights)))
-    content = CurvePoints(maps=(*maps, identity), clip=Some((low, identity[0][1], high, identity[1][1])), extend="HORIZONTAL", tone="STANDARD")
+    content = CurvePoints(maps=(*maps, identity), clip=(low, identity[0][1], high, identity[1][1]), extend="HORIZONTAL", tone="STANDARD")
     return Expr(kind=bpy.types.CompositorNodeCurveRGB, inputs=(("Image", color),), content=Some(content), socket="Image", socket_type=bpy.types.NodeSocketColor)
 
 
