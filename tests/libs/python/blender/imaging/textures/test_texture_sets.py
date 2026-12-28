@@ -108,12 +108,14 @@ def test_a_slope_is_whole_at_the_edge_of_a_chart_and_beside_a_gap() -> None:
     numpy.testing.assert_allclose(slope[covered], numpy.broadcast_to((0.5, -0.2), (42, 2)), atol=1e-5)
 
 
-@pytest.mark.parametrize("down", [False, True])
-def test_a_normal_map_tells_itself_which_way_it_points(scan: tuple[TextureSet, NDArray[numpy.float64]], tmp_path: Path, listing: Listing, *, down: bool) -> None:
+@pytest.mark.parametrize("points_down", [False, True])
+def test_a_normal_map_tells_itself_which_way_it_points(tmp_path: Path, listing: Listing, *, points_down: bool) -> None:
     """Read the same relief from a file named `normal` alone, whichever way its green channel runs."""
-    _, normals = scan
+    down, across = (numpy.indices((96, 128)) + 0.5) / 32
+    rise = 0.4 * numpy.cos(math.tau * (across + down))
+    normals = numpy.dstack((-rise, rise, numpy.ones_like(rise))) / numpy.sqrt(1.0 + 2.0 * rise**2)[..., None]
     path = tmp_path / "Slate_normal.png"
-    assert OpenImageIO.ImageBuf(numpy.ascontiguousarray(0.5 + 0.5 * normals * (1.0, -1.0 if down else 1.0, 1.0), numpy.float32)).write(str(path), "uint16")
+    assert OpenImageIO.ImageBuf(numpy.ascontiguousarray(0.5 + 0.5 * normals * (1.0, -1.0 if points_down else 1.0, 1.0), numpy.float32)).write(str(path), "uint16")
     maps = settled(settled(TextureSet.read([path], listing=listing)).maps(listing=listing))
     numpy.testing.assert_allclose(maps["geometry_normal"], normals, atol=1e-3)
 

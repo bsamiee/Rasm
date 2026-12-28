@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Generator, Mapping
 from contextlib import ExitStack
-from functools import cached_property, partial
+from functools import cached_property
 import math
 from pathlib import Path
 from types import MappingProxyType
@@ -19,11 +19,11 @@ from rasm.rasters.color.processors import space_processor
 from rasm.rasters.files.bands import BandFile
 from rasm.rasters.files.buffers import applied, Depth
 from rasm.rasters.files.formats import Storage
-from rasm.records.faults import completed, Fault, Outcome
+from rasm.records.faults import combined, completed, Fault, Outcome
 from rasm.records.files import atomic_write
 from rasm.textures.errors import TextureReason
 from rasm.textures.materials.listing import Listing, packaged_listing, Plane
-from rasm.textures.materials.maps import MaterialFile, MaterialMaps, OpenPBR, Window
+from rasm.textures.materials.maps import COVERAGE, MaterialFile, MaterialMaps, OpenPBR, Window
 from rasm.textures.materials.texture_sets import LAYOUT, TextureFile
 from rasm.textures.materialx.surfaces import surface_document, SurfaceLane, Texture
 
@@ -51,36 +51,35 @@ class _Source(msgspec.Struct, frozen=True, eq=False):
 
     whole: MaterialMaps
     stated: frozenset[str]
-    read: Callable[[Window], Outcome[MaterialMaps]]
+    fetch: Callable[[tuple[str, ...], Window], Outcome[MaterialMaps]]
 
     @classmethod
-    def of(cls, surface: MaterialMaps | MaterialFile, wanted: tuple[str, ...], texels: int, /) -> Outcome["_Source"]:
-        """Opens maps in memory or in a file, and forms the normals of a surface that states heights alone from all of its rows, so no window has an edge in them."""
-
-        def unturned(stated: frozenset[str], /) -> tuple[str, ...]:
-            """Normals that nothing but the heights tells."""
-            return tuple(name for name, slope in _SLOPES.items() if name in wanted and not stated & {name, slope} and stated & {"height", "coat_height"})
-
-        def filed(file: MaterialFile, /) -> Outcome[_Source]:
-            stated = frozenset((*file.layers, *file.summary.values))
-            read_in = (*OpenPBR.properties(file.summary.listing), *wanted, *(slope for name, slope in _SLOPES.items() if name in wanted))
-
-            def read(normals: Mapping[str, Plane], window: Window, /) -> Outcome[MaterialMaps]:
-                rows = numpy.s_[window.top : window.top + window.height]
-                cut = {name: plane if plane.shape[:2] == (1, 1) else plane[rows] for name, plane in normals.items()}
-                return file.maps(read_in, window=window).map(lambda maps: msgspec.structs.replace(maps, values={**maps.values, **cut}))
-
-            formed = file.maps(("height", "coat_height")).map(lambda relief: {name: relief[name] for name in unturned(stated)}) if unturned(stated) else Ok(dict[str, Plane]())
-            return formed.map(lambda normals: cls(file.summary, stated, partial(read, normals)))
-
+    def of(cls, surface: MaterialMaps | MaterialFile, texels: int, /) -> Outcome["_Source"]:
+        """Opens maps in memory or in a file."""
         match surface:
-            case MaterialFile() as file:
-                return file.surveyed(texels=texels).bind(filed)
+            case MaterialFile():
+                return surface.surveyed(texels=texels).map(lambda file: cls(file.summary, frozenset((*file.layers, *file.summary.values)), lambda names, window: file.maps(names, window=window)))
             case maps:
-                stated = frozenset(maps.values)
-                held = msgspec.structs.replace(maps, values={**maps.values, **{name: maps[name] for name in unturned(stated)}}, shape=maps.extent)
-                whole = msgspec.structs.replace(held, limits={name: held.reach(name) for name in held.values})
-                return Ok(cls(whole, stated, lambda window: Ok(whole.window(window))))
+                whole = msgspec.structs.replace(maps, shape=maps.extent, limits={name: maps.reach(name) for name in maps.values})
+                return Ok(cls(whole, frozenset(maps.values), lambda _, window: Ok(whole.window(window))))
+
+    def read(self, wanted: tuple[str, ...], window: Window, /) -> Outcome[MaterialMaps]:
+        """Reads a window with what some properties follow from. Normals that heights alone tell take one row more on each side, so no window has an edge in them."""
+        names = (*OpenPBR.properties(self.whole.listing), *wanted, *(slope for name, slope in _SLOPES.items() if name in wanted))
+        relief = ("height", "coat_height", COVERAGE)
+        told = tuple(name for name, slope in _SLOPES.items() if name in wanted and not self.stated & {name, slope} and self.stated & {"height", "coat_height"})
+        (rows, columns), wraps = self.whole.extent, self.whole.uv_map is None and self.whole.repeats[0]
+        beyond = tuple(row for row in (window.top - 1, window.top + window.height) if told and (wraps or 0 <= row < rows))
+
+        def turned(maps: MaterialMaps, edges: tuple[MaterialMaps, ...], /) -> MaterialMaps:
+            above = window.top - 1 in beyond
+            bands = tuple(msgspec.structs.replace(band, values={name: plane for name, plane in band.values.items() if name in relief}) for band in (*edges[:above], maps, *edges[above:]))
+            grown = msgspec.structs.replace(_stacked(bands), shape=None, repeats=(False, self.whole.repeats[1]))
+            normals = {name: plane if (plane := grown[name]).shape[:2] == (1, 1) else plane[above : above + window.height] for name in told}
+            return msgspec.structs.replace(maps, values={**maps.values, **normals})
+
+        edges = completed(self.fetch(relief, Window(0, row % rows, columns, 1)) for row in beyond)
+        return combined(self.fetch(names, window), edges).map(turned)
 
 
 class _Sheet(msgspec.Struct, frozen=True, eq=False):
@@ -144,14 +143,14 @@ class TextureProfile(msgspec.Struct, frozen=True, dict=True):
             Share done.
         """
         with ExitStack() as scope:
-            started = _Source.of(surface, self.properties, texels).bind(lambda source: self._sheets(scope, source.whole, folder, stem).map(lambda sheets: (source, sheets)))
+            started = _Source.of(surface, texels).bind(lambda source: self._sheets(scope, source.whole, folder, stem).map(lambda sheets: (source, sheets)))
             if isinstance(started, Error):
                 return started
             source, sheets = started.ok
             (rows, columns), luminance = source.whole.extent, self._luminance(source.whole)
             step, thin = max(1, math.isqrt(rows * columns // 2**20)), list[MaterialMaps]()
             for window in Window.cut((rows, columns), (max(1, texels // columns), columns)):
-                maps = source.read(window).bind(lambda held, window=window: completed(sheet.write(held, window, luminance) for sheet in sheets).map(lambda _: held))
+                maps = source.read(self.properties, window).bind(lambda held, window=window: completed(sheet.write(held, window, luminance) for sheet in sheets).map(lambda _: held))
                 if isinstance(maps, Error):
                     return maps
                 thin.append(_thinned(maps.ok, window, step))
@@ -224,8 +223,9 @@ class TextureProfile(msgspec.Struct, frozen=True, dict=True):
             found = next((tuple(packed[name, offset + index] for index in range(count)) for name, offset in whole), None)
             if term == "emission_luminance" and luminance is not None:
                 return (luminance,)
-            read = {*(fed[term][:1] if term in fed else ()), *(("conductor",) if term == "base_color" else ())}
-            varies = max(numpy.ptp(plane, axis=(0, 1)).max(), *(numpy.ptp(maps.reach(name), axis=0).max() for name in read), 0.0) > numpy.finfo(numpy.float32).eps
+            held = (fed[term],) if term in fed else ()
+            ends = tuple(maps.reach(name)[:, offset : offset + count] for name, offset in (*held, *((("conductor", 0),) if term == "base_color" else ())))
+            varies = max(float(numpy.ptp(lanes, axis=0).max()) for lanes in (plane.reshape(-1, count), *ends)) > numpy.finfo(numpy.float32).eps
             if found is not None and varies:
                 return found
             if varies:
@@ -236,7 +236,7 @@ class TextureProfile(msgspec.Struct, frozen=True, dict=True):
             """States the direction of a brushed or turned highlight as one tangent."""
             x, y = axis.mean(axis=(0, 1), dtype=numpy.float64).tolist()
             strength, angle = math.hypot(x, y), 0.5 * math.atan2(y, x)
-            if axis.shape[:2] != (1, 1):
+            if numpy.ptp(axis, axis=(0, 1)).any():
                 losses.extend(Fault.of(TextureReason.APPROXIMATED, stem, "Its files hold one direction for the whole surface", member=f"{prefix}_roughness_anisotropy"))
             tangent = "geometry_tangent" if prefix == "specular" else f"geometry_{prefix}_tangent"
             return {f"{prefix}_roughness_anisotropy": (strength,), tangent: (math.cos(angle), math.sin(angle), 0.0)} if strength > 0.0 else {}
